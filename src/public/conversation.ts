@@ -6,7 +6,7 @@ import type { AdapterRequest, ChatMessage, ImagePart, ProviderAdapter, ProviderI
 import { calculate } from "../tools/builtin/calculate.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import { linkIn, songCall, songCheck, SongDesk, songTool, withoutLink } from "../tools/builtin/song.ts";
-import type { Tool } from "../tools/registry.ts";
+import type { Tool, ToolResult } from "../tools/registry.ts";
 import { Budget, abilityRegistry, declare, type Ability } from "./abilities.ts";
 import type { Control } from "./control.ts";
 import { detectWish, feedbackTool, reply as feedbackReply, type Feedback, type SubmitResult } from "./feedback.ts";
@@ -14,7 +14,7 @@ import { asksForFile, fileFrom, fileTools, fileWish, TurnFiles, type TurnFile } 
 import { helpLine, namesHelpLine } from "./help-line.ts";
 import type { JobQueue } from "./jobs.ts";
 import { FILES_SYSTEM, firstLook, keptFileTools, NO_FILES_NOW, PICTURE_GONE, plainName } from "./kept-files.ts";
-import { documentText, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
+import { documentText, isDocument, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
 import { isPhantom } from "../voice/voice.ts";
 import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
 import { offerTools } from "./tool-offer.ts";
@@ -33,7 +33,7 @@ import { splitCallReply } from "../call/words.ts";
 import { publicFetch, urlsIn, webTools, WebTurn } from "./web.ts";
 import { weatherTool, type Forecasts } from "./weather.ts";
 import { askAgain, gaveUp, KEPT_MS, limitText, untilMorning, type Refusal, type Waited } from "./limits.ts";
-import type { Choice, ModelGate } from "./model-gate.ts";
+import type { Choice, ModelGate, Outcome } from "./model-gate.ts";
 import { asksForNow, askToRemember, inUsersWords, notRemembered, ownSentence, plainYes, type Said } from "./own-words.ts";
 import { QuotaError, START_WORDS, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { calendarSays, wrongWeekday } from "../shared/weekdays.ts";
@@ -119,10 +119,13 @@ const PLAN_OUT = 1_000;
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
-export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
+export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, read_document: 30, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, read_file: 100, forget_file: 30, forget_memory: 20 } as const;
 /** A failure's words come from tools the owner's own line shares ("tell Michael plainly ..."): here the person is this user (E-1484). */
 const forThisUser = (text: string) => text.replace(/\bMichael(?: Haber)?\b/g, "the user");
+const SUSPENDED = "This account is suspended. Contact support.";
+/** So much of one message is read. iMessage lets a person send 250,000 characters, and while one is read nobody else's is (E-1748). */
+const TYPED_CHARS = 40_000;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
 const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600 };
@@ -134,6 +137,20 @@ const remember = z.object({
   expires_in_days: z.number().int().min(1).max(365).optional().describe("For something true only for a while (a trip, a deadline): after this many days it is no longer used. Leave out for lasting facts."),
 }).strict();
 const search = z.object({ query: z.string().trim().min(1).max(200) }).strict();
+
+/**
+ * What a failed model call was, for the gate. `rest`: how long this model is left alone after a rate limit of its own, which must not
+ * count towards the provider's breaker (E-214): what the provider said, a minute when it said nothing. `crowded`: the broker had no
+ * place free at this provider (a few calls at once), which ends in seconds (E-1160). "busy" means the broker sent nothing (E-1503).
+ */
+function failure(e: unknown, stopped: boolean): { outcome: Outcome; rest?: number; crowded?: number } {
+  const { status, retryAfterMs: wait } = e as { status?: unknown; retryAfterMs?: unknown }, message = e instanceof Error ? e.message : "";
+  if (stopped || (typeof status === "number" && status >= 400 && status < 500 && status !== 429)) return { outcome: "caller" };
+  if (status !== 429 || /pool-limit/.test(message)) return { outcome: "provider" };
+  const unsent = /\bbusy\b/.test(message);
+  if (unsent && typeof wait === "number" && wait <= 5_000) return { outcome: "unsent", crowded: wait };
+  return { outcome: unsent ? "unsent" : "rested", rest: Math.min(86_400_000, Math.max(30_000, typeof wait === "number" ? wait : 60_000)) };
+}
 
 /** The quoted lines, for the model only: marked as context that is not the user's own words. */
 const quoteNote = (quoted: readonly string[] | undefined) => {
@@ -211,7 +228,12 @@ export class PlatformChat {
       });
       choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || 300, outcome: "ok" });
       return res.text;
-    } catch (e) { choice.settle({ tokens: 300, outcome: signal.aborted ? "caller" : "provider" }); throw e; }
+    } catch (e) {
+      const { outcome, rest } = failure(e, signal.aborted);
+      choice.settle({ tokens: 300, outcome });
+      if (rest) this.gate.coolDown(choice.candidate.provider, choice.candidate.model, this.now() + rest);
+      throw e;
+    }
   }
 
   private tools(t: Tenant, conversation: string, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], only: ReadonlySet<string> | undefined, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot) {
@@ -301,7 +323,7 @@ export class PlatformChat {
     const zone = () => state?.zone(t.account);
     if (state) abilities.push(declare({ tool: timezoneTool({ account: t.account, state, tainted: () => web.tainted, now: this.now, changed: (z) => this.work?.rezone(t.account, z) }), permissions: ["tenant.settings"], cost: "$0", perDay: ALLOWANCES.set_timezone }));
     if (this.phones) {
-      const p = phoneTools({ link: this.phones.of(t.account), web, said: said.map((m) => m.text), zone, now: this.now });
+      const p = phoneTools({ link: this.phones.of(t.account), sent: this.phones.sent(t.account), web, said: said.map((m) => m.text), zone, now: this.now });
       abilities.push(
         declare({ tool: p.setup, permissions: ["tenant.iphone"], cost: "$0", perDay: ALLOWANCES.iphone_setup }),
         declare({ tool: p.act, permissions: ["tenant.iphone"], cost: "$0", perDay: ALLOWANCES.iphone_do }),
@@ -331,13 +353,17 @@ export class PlatformChat {
     return { listen: ok(sp?.provider), speak: Boolean(sp?.synthesize) && ok(sp?.speakProvider) };
   }
 
+  /** Why nothing this account says is written down now (suspended, or the day's free listening is used up), in words for the person; undefined when it is. */
+  unheard(account: string): string | undefined { return this.control.isSuspended(account) ? SUSPENDED : this.speech && this.gate.mayHear(account, this.speech.provider); }
+
   /** One spoken utterance from the call page written down (ADR-0176): the allowance first, then the engine, the way a voice note is. */
   async listen(account: string, a: TurnAttachment, o: { signal?: AbortSignal; private?: boolean } = {}): Promise<{ text: string } | { error: string; limited?: string }> {
+    if (this.control.isSuspended(account)) return { error: SUSPENDED, limited: "suspended" };
     const privateRequest = Boolean(o.private) || this.store.tenant(account).isPrivate();
     if (!this.callAbilities(account, privateRequest).listen) return { error: "I can't listen here yet. Please type the message.", limited: "no-speech" };
     if (!this.budget.take(account, "call_listen", ALLOWANCES.call_listen)) return { error: `You've used today's ${ALLOWANCES.call_listen} spoken turns; please type for now.`, limited: "user-limit" };
-    const h = await transcribe(a, this.speech, true, AbortSignal.any([AbortSignal.timeout(20_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest);
-    if ("error" in h) return { error: h.error, limited: "speech" };
+    const h = await transcribe(a, this.speech, true, AbortSignal.any([AbortSignal.timeout(20_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest, (seconds) => this.gate.hear(account, this.speech!.provider, seconds));
+    if ("error" in h) return { error: h.error, limited: h.spent ? "user-limit" : "speech" };
     // Whisper writes "Thank you." for a breath or a cough: not something the user said.
     return isPhantom(h.text) ? { error: "", limited: "silence" } : h;
   }
@@ -416,7 +442,7 @@ export class PlatformChat {
    */
   async turn(account: string, conversation: string, text: string, o: { signal?: AbortSignal; private?: boolean; attachments?: readonly TurnAttachment[]; voice?: boolean | "line" | "note"; quoted?: readonly string[]; patienceMs?: number; read?: (a: TurnAttachment) => void; onStep?: (tool: string) => void; keep?: boolean; waited?: Waited;
     background?: { said: string; earlier: string; urls: readonly string[]; files?: boolean } } = {}): Promise<TurnResult> {
-    if (this.control.isSuspended(account)) return { reply: "This account is suspended. Contact support.", limited: "suspended" };
+    if (this.control.isSuspended(account)) return { reply: SUSPENDED, limited: "suspended" };
     const bg = o.background;
     const place = bg ? `${account}:work` : account; // a longer job goes on beside the chat
     if (this.busy.has(place)) return { reply: "IMPEX is still answering your last message. Try again in a moment.", limited: "busy" };
@@ -430,6 +456,10 @@ export class PlatformChat {
       const privateRequest = Boolean(o.private) || t.isPrivate();
       // Attachments (ADR-0170): a voice note's words are the user's own; pictures and text files are untrusted input.
       const notes: string[] = [];
+      if (!bg && text.length > TYPED_CHARS) {
+        text = `${text.slice(0, TYPED_CHARS * 0.75)}\n[…]\n${text.slice(-TYPED_CHARS / 4)}`.toWellFormed(); // the question stands at one of the ends
+        notes.push("That was too long to read at once, so I read its beginning and its end. Send it as a file, or in parts, if I should read all of it.");
+      }
       const images: ImagePart[] = [];
       const fileTexts: { name: string; text: string; whole: boolean }[] = [];
       const uploads: { name: string; type: string; bytes: Buffer }[] = [];
@@ -446,29 +476,39 @@ export class PlatformChat {
         return feedbackReply(r);
       };
       /** Nobody could answer, and nothing was done: the person reads why, and what happens to the message. */
-      const refuse = (reason: Refusal, retryAt?: number): TurnResult => {
+      const refuse = (reason: Refusal, retryAt?: number, part?: boolean): TurnResult => {
         const at = this.now(), vision = canSee && Boolean(o.attachments?.some((a) => a.kind === "image"));
         const again = o.keep ? askAgain(reason, { now: at, retryAt, waited: o.waited }) : undefined;
-        const why = o.keep && again === undefined ? gaveUp(text) : limitText(reason, { now: at, retryAt, zone: this.state?.zone(account), kept: again !== undefined, vision });
+        const why = o.keep && again === undefined ? gaveUp(text) : limitText(reason, { now: at, retryAt, zone: this.state?.zone(account), kept: again !== undefined, part, vision });
         if (again === undefined) store("assistant", why); else if (mine !== undefined) t.dropMessage(mine);
         const help = o.waited && !o.waited.joined && again !== undefined ? "" : helpLine(text); // not again at every try
         return { ...(help ? { urgent: true } : {}), reply: [help, why, again === undefined && notes.length ? `(${notes.join(" ")})` : "", thanks()].filter(Boolean).join("\n\n"), limited: reason, ...(again === undefined ? {} : { again, ...(vision ? { vision } : {}) }), ...(bg && retryAt !== undefined ? { retryAt } : {}) };
       };
+      /** Somebody's text, not the person's own words: kept for later questions (E-1441) and shown to the model as untrusted. */
+      const fileText = (name: string, words: string) => {
+        let kept = true;
+        try { t.keepFile(conversation, name, words, this.now()); } catch (e) { if (!(e instanceof QuotaError)) throw e; kept = false; } // still answered now
+        fileTexts.push({ name, ...firstLook(words, kept) });
+        marks.push(`[file ${name}]`);
+      };
       const canSee = this.gate.eligible(privateRequest).some((c) => c.vision && c.tools);
-      // Writing down a voice note and looking at a picture use up the person's daily allowance: not for a message nobody can
-      // answer now, or every try would.
-      if (o.keep && o.attachments?.some((a) => a.kind !== "file")) {
+      // Writing down a voice note, looking at a picture and opening a document use up the person's daily allowance: not for a
+      // message nobody can answer now, or every try would.
+      if (o.keep && o.attachments?.some((a) => a.kind !== "file" || isDocument(a))) {
         const no = this.closed(account, privateRequest, canSee && o.attachments.some((a) => a.kind === "image"));
-        if (no && !(no.reason === "no-free-model" && no.retryAt !== undefined && no.retryAt - turnStart < (o.patienceMs ?? 0))) return refuse(no.reason, no.retryAt);
+        if (no && !(no.reason === "no-free-model" && no.retryAt !== undefined && no.retryAt - turnStart < (o.patienceMs ?? 0))) return refuse(no.reason, no.retryAt, no.part);
       }
       for (const a of (o.attachments ?? []).slice(0, 6)) {
         if (a.kind === "audio") {
           const allowed = Boolean(this.speech && (this.speech.provider === "local" || this.gate.providerAllowed(this.speech.provider, privateRequest)));
           if (allowed && !this.budget.take(account, "transcribe", ALLOWANCES.transcribe)) { notes.push(`You've sent today's ${ALLOWANCES.transcribe} voice notes; please type for now.`); continue; }
           // Up to four minutes with the wait behind other people's voice notes; each has a minute of its own once it is its turn.
-          const h = await transcribe(a, this.speech, allowed, AbortSignal.any([AbortSignal.timeout(240_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest);
+          const h = await transcribe(a, this.speech, allowed, AbortSignal.any([AbortSignal.timeout(240_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest, (seconds) => this.gate.hear(account, this.speech!.provider, seconds));
           o.read?.(a);
-          if ("text" in h) { heard += `${heard ? "\n" : ""}${h.text}`; marks.push("[voice note]"); } else notes.push(h.error);
+          if ("cut" in h) notes.push("I listened to the first 5 minutes of that recording.");
+          if (!("text" in h)) notes.push(h.error);
+          else if (a.shared) fileText(plainName(a.name ?? "recording"), `Said in this recording:\n${h.text}`);
+          else { heard += `${heard ? "\n" : ""}${h.text}`; marks.push("[voice note]"); }
         } else if (a.kind === "image") {
           if (images.length >= MEDIA_LIMITS.images) { notes.push(`I looked at the first ${MEDIA_LIMITS.images} pictures only.`); continue; }
           if (!canSee) { if (!notes.includes(NO_VISION)) notes.push(NO_VISION); continue; }
@@ -477,17 +517,16 @@ export class PlatformChat {
           if ("error" in p) notes.push(p.error); else { images.push(p); marks.push("[picture]"); }
         } else {
           uploads.push({ name: (a.name ?? "file").slice(0, 120), type: a.mime, bytes: a.bytes });
+          if (isDocument(a) && !this.budget.take(account, "read_document", ALLOWANCES.read_document)) {
+            const used = `You've sent today's ${ALLOWANCES.read_document} documents; paste the part you need as text for now.`;
+            if (!notes.includes(used)) notes.push(used);
+            continue;
+          }
           const doc = await documentText(a);
           const ft = doc ? ("text" in doc ? doc.text : undefined) : textFile(a);
           if (doc && "error" in doc) notes.push(doc.error);
           else if (ft === undefined) notes.push(`I can't read ${a.name ? `“${a.name.slice(0, 60)}”` : "that kind of file"} yet; send text, a picture or a voice note.`);
-          else {
-            const name = plainName(a.name ?? "file");
-            let kept = true;
-            try { t.keepFile(conversation, name, ft, this.now()); } catch (e) { if (!(e instanceof QuotaError)) throw e; kept = false; } // still answered now
-            fileTexts.push({ name, ...firstLook(ft, kept) });
-            marks.push(`[file ${name}]`);
-          }
+          else fileText(plainName(a.name ?? "file"), ft);
         }
       }
       if (heard) text = text.trim() ? `${text}\n[Voice note] ${heard}` : `[Voice note] ${heard}`;
@@ -561,7 +600,7 @@ export class PlatformChat {
       const found = this.feedback && !bg ? detectWish(text) : { signal: "none" as const, excerpt: "" };
       if (this.feedback && found.signal === "explicit" && !o.waited) wish.result = this.feedback.submit(account, found.excerpt, "rule");
       const tools = this.tools(t, conversation, text, saved, web, files, { uploads, previews, turnStart, lastReply: answeredBefore }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
-        [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse()], bg && (bg.files === false ? FINDING_TOOLS : BACKGROUND_TOOLS), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot);
+        [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse().map((m) => ({ text: m.text.replace(/\[file [^[\]]*\]/g, ""), at: m.at }))], bg && (bg.files === false ? FINDING_TOOLS : BACKGROUND_TOOLS), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot); // a file's name is not what the person typed (E-1511)
       // The time is IMPEX's own text, not the user's: reminders need it.
       const zone = this.state?.zone(account), likely = zone ? undefined : this.likelyZone(account);
       const time = clockLine(this.now(), zone, likely, bg !== undefined || !this.state);
@@ -582,9 +621,9 @@ export class PlatformChat {
       // own words, before any model is asked. A finished reply is the answer. Without one a model may try to name the song with the
       // same tool; its own words are never the answer, because a made-up line reads exactly like a real one.
       const spoken = (answer: string) => { const link = linkIn(answer); return !o.voice ? answer : o.voice === true || !link ? withoutLink(answer) : `${withoutLink(answer)}\n[text]\n${link}`; };
-      const lookup = async (call: ToolCall) => {
+      const lookup = async (call: ToolCall, strange = false) => {
         o.onStep?.(call.name);
-        const out = await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(TOOL_MS[call.name] ?? 5_000), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
+        const out: ToolResult = strange ? { text: `${call.name} is not available in this message.`, isError: true } : await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(TOOL_MS[call.name] ?? 5_000), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
         if (!out.isError) did.add(call.name);
         const given = web.clip(out.isError ? forThisUser(out.text) : out.text, OUTPUT_CHARS[call.name] ?? 4000);
         steps.push({ call, text: given, failed: out.isError, ...(out.unknown ? { unknown: true } : {}) });
@@ -607,7 +646,6 @@ export class PlatformChat {
         const c = songCheck(this.songs, `${account}:${conversation}`, { asked: text, answer, since, said: saidBefore, answered: answeredBefore }, Date.now());
         return { ...c, text: spoken(c.text) };
       };
-      let songLooked = Boolean(bg); // the one lookup such a check may ask for: never for a step of a job
       // So does a reminder that is only promised (E-1887): what waits in the queue decides. Their own iPhone may hold an alarm of an
       // earlier message, the text a running job ends with is no reminder, and a mail or a text to somebody else may promise anything.
       const phone = Boolean(this.phones) && !off.has("iphone_do"), own = () => this.state?.zone(account), typed = text.replace(/\[Voice note\]\s*/g, "");
@@ -626,10 +664,10 @@ export class PlatformChat {
           say: (w) => `${w.text ? `“${w.text}”, ` : ""}${sayWhen(w.at, now, zone)}`,
         });
       };
+      let songLooked = Boolean(bg); // the one lookup such a check may ask for: never for a step of a job
       let held = "", heldUntil = 0; // the answer that went back, and until when a better one is waited for
       let answered = false; // a model answered in this turn: the message's one request is spent
       let failed = false; // a model was asked and gave no answer: then "all are busy" is not the reason
-      let early = false; // the last thing a model wrote came with a tool call: "Let me look that up."
       const patience = Date.now() + (o.patienceMs ?? 0);
       const rested = new Set<string>(); // excluded in this turn only for a rate limit: free again after a wait
       let spare = o.patienceMs ? 60 : 0; // rate limits met while waiting do not use up the turn's six rounds
@@ -684,9 +722,9 @@ export class PlatformChat {
             continue;
           }
         }
-        if (!choice.ok && (only || (usedTools && checked("").text))) break; // what is said without a song stands ready, and what a tool found out is the answer then
+        if (!choice.ok && (only || (usedTools && checked("").text))) break; // what is said without a song stands ready, and what a tool found out is the answer
         if (!choice.ok && !bg && (done() || whatIsUnsure(steps).size || files.files.length || written)) break; // something was done or may have been: that is said below, not "try again later"
-        if (!choice.ok) return refuse(failed && choice.reason === "no-free-model" ? "no-answer" : choice.reason, choice.retryAt);
+        if (!choice.ok) return refuse(failed && choice.reason === "no-free-model" ? "no-answer" : choice.reason, choice.retryAt, choice.part);
         // A last-resort provider (open endpoint, may train) gets only this message's own words: no saved memory, mail,
         // earlier messages, attachments, tool results or tools. A turn that already holds more than that skips it, and so does a
         // message that says nothing without the talk before it: "continue" alone can only be answered with something made up (E-1524).
@@ -709,34 +747,26 @@ export class PlatformChat {
         };
         let res;
         try { res = await adapter.complete(req); } catch (e) {
-          // Charged as if the whole reservation was used: a failed call may still have cost the provider allowance.
-          const status = (e as { status?: unknown }).status;
-          const outcome = cancelled() || (typeof status === "number" && status >= 400 && status < 500 && status !== 429) ? "caller" : "provider";
-          // A model's own 429 rests that model only (below); it must not count towards the provider's breaker (E-214).
-          const ownLimit = outcome === "provider" && status === 429 && !/pool-limit/.test(e instanceof Error ? e.message : "");
-          // The broker had no place free at this provider (a few calls at once): nothing was sent and it frees up in seconds,
-          // so its models rest for that moment only, not the half minute of a real rate limit (E-1160).
-          const wait = (e as { retryAfterMs?: unknown }).retryAfterMs;
-          if (ownLimit && /\bbusy\b/.test(e instanceof Error ? e.message : "") && typeof wait === "number" && wait <= 5_000) {
-            choice.settle({ tokens: 0, outcome: "unsent" });
-            this.gate.crowded(choice.candidate.provider, this.now() + wait);
+          // Charged as if the whole reservation was used, but for a rate limit: a failed call may still have cost the provider allowance.
+          const { outcome, rest, crowded } = failure(e, cancelled());
+          const { provider, model: broken } = choice.candidate;
+          choice.settle({ tokens: estTokens, outcome });
+          if (crowded !== undefined) {
+            this.gate.crowded(provider, this.now() + crowded);
             if (spare-- > 0) round--;
             continue;
           }
-          choice.settle({ tokens: estTokens, outcome: ownLimit ? "rested" : outcome });
-          if (outcome === "provider") {
-            const { provider, model: broken } = choice.candidate;
+          if (rest !== undefined) {
+            // This model's own limit (or the provider's per-minute limit on it): it rests, and its siblings stay in play.
+            this.gate.coolDown(provider, broken, this.now() + rest);
+            failedProviders.add(`${provider}/${broken}`);
+            rested.add(`${provider}/${broken}`);
+            if (spare-- > 0) round--;
+          } else if (outcome === "provider") {
             if (/pool-limit/.test(e instanceof Error ? e.message : "")) {
               // The broker's own pool for this provider is used up for today: no turn of anyone's should try it again.
               failedProviders.add(provider);
               this.gate.exhausted(provider, (Math.floor(this.now() / 86_400_000) + 1) * 86_400_000);
-            } else if (status === 429) {
-              // This model's own limit (or the provider's per-minute limit on it): it rests for what the provider said, a
-              // minute when it said nothing, and its siblings stay in play.
-              this.gate.coolDown(provider, broken, this.now() + Math.min(86_400_000, Math.max(30_000, typeof wait === "number" ? wait : 60_000)));
-              failedProviders.add(`${provider}/${broken}`);
-              rested.add(`${provider}/${broken}`);
-              if (spare-- > 0) round--;
             } else {
               failed = true;
               failedProviders.add(`${provider}/${broken}`);
@@ -748,7 +778,7 @@ export class PlatformChat {
             // It refused this request (too long, a tool it cannot take, a model that is gone): asking it again would only be
             // refused again, and did use up all six rounds (E-1366). Its provider is healthy, so its siblings stay in play.
             failed = true;
-            failedProviders.add(`${choice.candidate.provider}/${choice.candidate.model}`);
+            failedProviders.add(`${provider}/${broken}`);
           }
           if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
           continue; // the next round may pick another provider
@@ -761,7 +791,6 @@ export class PlatformChat {
         if (!calls.length) {
           if (only) break;
           reply = added(written, res.text.trim());
-          early = false;
           if (goesInCircles(written + reply, text)) reply = "";
           unfinished = Boolean(reply) && res.stopReason === "max_tokens";
           if (unfinished) {
@@ -776,7 +805,7 @@ export class PlatformChat {
             }
           }
           if (reply || written) {
-            const { look } = checked(reply);
+            const { look } = held || closing || written ? {} : checked(reply); // a song the answer names or a line it gives is looked up once (E-1912)
             if (look && !songLooked) {
               songLooked = true;
               const call: ToolCall = { id: "check", name: look.name, input: look.input };
@@ -796,7 +825,6 @@ export class PlatformChat {
           continue;
         }
         usedTools = true;
-        early = true;
         messages.push({ role: "assistant", text: res.text, toolCalls: calls });
         if (calls.some((c) => LOOKUPS.has(c.name))) lookups++;
         let ran = 0, read = 0;
@@ -807,16 +835,19 @@ export class PlatformChat {
           if (twice) { messages.push({ role: "tool", toolCallId: call.id, text: twice.text, ...(twice.failed ? { isError: true } : {}) }); continue; }
           ran++;
           if (look) read++;
-          const out = await lookup(call);
+          // A page can name a tool this message has nothing to do with: a model that does what it says changes nothing (E-1510).
+          const strange = web.tainted && !offered.some((s) => s.name === call.name) && tools.get(call.name)?.risk !== "read_only";
+          const out = await lookup(call, strange);
           if (only && call.name === only.name && !out.isError && out.answer) { if (out.unsure) otherwise = spoken(out.answer); else reply = spoken(out.answer); }
         }
         if (forgot.lines.length && onlyForgets(text)) break; // its own sentence is the whole answer
       }
       if (only && !reply) reply = otherwise;
       if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
-      if (!only && early && !written) reply = checked("").text || reply; // a song a tool found is the answer when no model is left to say it
       unfinished ||= Boolean(written) && !reply;
       reply = `${written}${reply}`.trim();
+      const sung = only || reply || held ? "" : checked("").text; // a tool found the song and no model said so
+      if (sung) reply = sung;
       if (!only && (reply || held)) {
         // No answer came to that, or only an excuse: the first one stands, unless what it promised is still not so.
         const last = checked(reply && (reply.length >= held.length / 3 || promised(held)) ? reply : held), day = wrongWeekday(last.text, this.now());
@@ -824,7 +855,7 @@ export class PlatformChat {
         if (last.note) notes.push(last.note);
         if (day?.yearNamed) notes.push(calendarSays(day));
       }
-      const wrote = Boolean(reply); // a model did: only its words can be the text of a file (E-1786)
+      const wrote = Boolean(reply) && !sung; // a model did: only its words can be the text of a file (E-1786)
       const forgets = forgot.lines.join("\n");
       if (forgets && !reply && onlyForgets(text)) reply = forgets;
       if (!reply && files.files.length) reply = `Here ${files.files.length === 1 ? "is" : "are"} ${files.files.map((f) => f.name).join(", ")}.`;

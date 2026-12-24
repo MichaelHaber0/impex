@@ -1,6 +1,6 @@
 import { runWithOrigin, saidIn } from "./brain/initiative.ts";
 import { randomUUID } from "node:crypto";
-import { OUTCOME_UNKNOWN, runTask, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type CheckedAnswer, type EarlierWork, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
+import { OUTCOME_UNKNOWN, runTask, urlsIn, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type CheckedAnswer, type EarlierWork, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { IncompleteReason } from "./brain/completion.ts";
 import type { Router } from "./models/router.ts";
 import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
@@ -202,8 +202,18 @@ export interface HandleOptions {
    * give IMPEX new reminders, tasks or goals of its own (ADR-0086).
    */
   unattended?: string;
-  /** For an unattended run: the request it carries out, as written when Michael asked (a scheduled task's or goal's objective), without the run's own instructions. */
+  /**
+   * The text was written by a model whose task had read outside text, or quotes what a watch saw (ADR-0377): a job from the
+   * other machine (E-1691), a scheduled job or goal set up after reading a page (E-1696), a trigger that fired (E-1698). It
+   * sets no rule, the task starts marked, and only `request` counts as Michael's words.
+   */
+  outside?: boolean;
+  /** For an unattended run: the request it carries out, as written when Michael asked (a scheduled task's or goal's objective), without the run's own instructions. With `outside`: what he wrote himself. */
   request?: string;
+  /** With `outside`: what the run has to do, as it was handed over, without what IMPEX put around it. Its answer is held to this, not to all he wrote in the other conversation; it allows nothing. Left out, `request` says it. */
+  brief?: string;
+  /** With `outside`: the part of the text whose addresses it may open without a question, his or checked when it was handed over. A model's own notes and reports are never part of it: an address in them can carry data out. */
+  opens?: string;
   /** The mission (goal id) or scheduled task (job id) an unattended run works for (ADR-0244). */
   mission?: string;
   job?: string;
@@ -414,7 +424,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
   const lastTasks = new Map<string, LastTask>();
   /** What he wrote lately, oldest first, and what IMPEX answered last. */
   const talkBefore = (session: Session) => ({
-    said: session.messages.slice(-RECENT_SAID).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)),
+    said: session.messages.slice(-RECENT_SAID).filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text)),
     answered: session.messages.findLast((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text ?? "",
   });
   const firstCallFor = (session: Session, text: string, talk = session.id): FirstCall | undefined => {
@@ -441,20 +451,21 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const taskStart = lastTaskStart(session.messages);
       const replied = repliedTo(h.quoted);
       const elsewhere = replied.length > 0 && !replied.some((q) => answersLastTask(q, text, session.messages, taskStart));
-      const firstCall = h.unattended || h.carriedOn || h.resume || h.images?.length || ultra || deep || elsewhere ? undefined : firstCallFor(session, text, h.talk);
+      const firstCall = h.unattended || h.outside || h.carriedOn || h.resume || h.images?.length || ultra || deep || elsewhere ? undefined : firstCallFor(session, text, h.talk);
       const last = session.messages.at(-1);
       const unanswered = last?.internal === true && (last.text === GOT_NOTHING || last.text === STOPPED_BEFORE); // kept by the task that got no answer (E-1532)
       const continuing = !firstCall && taskStart >= 0 && (h.resume === true || (isContinuation(text, previous, unanswered) && !elsewhere));
       // For a continuation, recall and preload work from what is being continued, not from the word "continue".
       const objective = continuing ? session.messages[taskStart]!.text : text;
+      const quoted = continuing && session.messages[taskStart]!.untrusted ? "the job above" : objective; // the instructions quote only what he wrote (ADR-0377)
       const { said: saidBefore, answered: lastAnswer } = talkBefore(session);
       const answered = unanswered ? "" : lastAnswer; // that was to an earlier request
       // "No", "that's not it", "no i meant ...": about the question before it, so it gets that question's notes and tools (ADR-0379).
-      const rejected = !continuing && !firstCall && !elsewhere && !h.unattended && !h.carriedOn && Boolean(answered) && rejectsAnswer(text) && !askedSomething(answered);
+      const rejected = !continuing && !firstCall && !elsewhere && !h.unattended && !h.outside && !h.carriedOn && Boolean(answered) && rejectsAnswer(text) && !askedSomething(answered);
       const pointsAt = (h.quoted ?? []).flatMap((q) => q.said ?? []).join("\n").slice(0, 500); // which notes and tools may matter, no more
       const query = continuing ? `${objective}\n${answered.slice(0, 500)}` : rejected ? `${askedBefore(saidBefore)}\n${text}`.trim() : pointsAt ? `${text}\n${pointsAt}` : text;
       // An unattended run's requirements are the request's own (E-1425): the text it was started with also holds a goal's notes.
-      const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart), h.unattended ? h.request ?? "" : objective, h.earlier?.plan) : h.earlier?.plan;
+      const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart), h.unattended ? h.brief ?? h.request ?? "" : objective, h.earlier?.plan) : h.earlier?.plan;
       const carried = plan && (h.unattended || !checkCompletion(plan).ok) ? plan : undefined;
       // Both modes are coding work: the code tools (and the ultracode team) are there from the first step.
       const wanted = [...new Set([...(opts.preload?.(query) ?? []), ...(ultra || deep ? ["code"] : [])])];
@@ -471,9 +482,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const personalityBlock = personalitySettings ? personalityPrompt(personalitySettings) : "";
       // His own message only: a scheduled job, a background goal or anything it read can never set or lift a rule.
       let ruleNote: string | undefined;
-      if (!h.unattended && !h.carriedOn) {
+      if (!h.unattended && !h.carriedOn && !h.outside) {
         try {
-          ruleNote = opts.directives?.onOwnerMessage?.(text, session.id);
+          ruleNote = opts.directives?.onOwnerMessage?.(withoutSteer(text), session.id);
         } catch (e) {
           opts.logger.error("directive_read_failed", { detail: e instanceof Error ? e.message : String(e) });
         }
@@ -532,8 +543,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       });
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
       // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run.
-      const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text));
-      const origin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages, replied.at(-1)), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
+      const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text));
+      const origin = { said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages, replied.at(-1)), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
@@ -541,7 +552,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         const s = await settleActions(task, opts.tools, { signal: h.signal ?? new AbortController().signal, now: opts.now ?? Date.now, fetch: globalThis.fetch, sessionId: session.id });
         if (s.settled) { opts.logger.info("actions_settled", { sessionId: session.id, settled: s.settled, unknown: s.unknown.length }); save(); }
       }
-      const turnNote = continuing ? continuingNote(objective, carried, h.resume === true) : rejected ? LAST_ANSWER_WRONG : "";
+      const turnNote = continuing ? continuingNote(quoted, carried, h.resume === true) : rejected ? LAST_ANSWER_WRONG : "";
       // A report made from his mail that he answers inline is private in this conversation too (E-1498). What stands in this one
       // already needs no comparing: the conversation has the mark or it was made without such data.
       const privateQuote = (h.quoted ?? []).some(({ said }) => {
@@ -582,7 +593,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(opts.people ? { people: opts.people } : {}),
           // Known addresses are read from the whole saved conversation; the model's copy has old results shortened (E-256).
           traceFrom: session.messages, ...(opts.beforeSummary ? { beforeSummary: () => opts.beforeSummary!(session.id) } : {}),
-          ...(h.unattended ? { traceWords: h.request ?? "" } : {}),
+          ...(h.unattended || h.outside ? { traceWords: h.request ?? "" } : {}),
+          ...(h.outside ? { outside: true, knownUrls: urlsIn(h.opens ?? ""), ...(h.brief !== undefined ? { brief: h.brief } : {}) } : {}),
           ...(h.earlier ? { earlier: { did: h.earlier.did, read: h.earlier.read, ...(h.earlier.outside ? { outside: true } : {}) } } : {}),
           ...(h.interim ? { interim: h.interim } : {}),
           ...(h.finding ? { finding: h.finding } : {}),

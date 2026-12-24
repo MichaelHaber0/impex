@@ -61,3 +61,28 @@ binds (a word read as a name by mistake never refuses a send he asked for); a se
 too. The delete and spend kinds now read their words as requests (`askedFor`), so "check my order" asks for no purchase.
 What is still open is ISSUES E-131.
 
+## Addendum 2026-12-23: what he tells IMPEX not to do (E-1745, E-1746, E-1747)
+"Read my mail but don't reply, forward or delete anything" was read as a wish to forward and to delete, and "delete nothing" as a wish to
+delete. All checks of his words now take out what he forbids first (`src/shared/forbids.ts`): the clause of a negation, what "or" adds to
+it, and every item of a list of things not to do. A comma alone starts something new ("don't wait, send it"), so a list has to show itself:
+a later "or" before a verb, an end such as "... anything", or a colon with a list under it. An exact text of his that says "don't" itself
+("tell her: don't ship it") stays his. The playbook hold (ADR-0101) and the public line (iPhone actions, texts, cancelling) read the same way.
+A destroying command needs his word for its kind: "format my text" lets nothing be deleted.
+Known misreadings, all but the first on the safe side (IMPEX says what it left out): "don't delete or, worse, forward it" still allows a
+forward; "can't you just reply to him?", "not now, but when the page changes send it" and "don't add attachments, send the text only, or
+forward it" are refused. English only, like the rest of this guard.
+
+## Addendum 2026-12-24: his signed-in browser after outside text (E-1754)
+The refusals that stand in for a question looked at the fields `path`, `file` and `text`. A page that talked a model into it got IMPEX's
+`.env` as an upload, text in a pop-up, a script of its own and `javascript:` addresses. For the tools of a browser these are refused at
+`full` once outside text was read, unless his own words ask for them:
+- typing, dropping or answering a pop-up with text he did not write. It must be whole words of his ("port" is not in "passport"): from pieces
+  anything could be put together. Typed text reaches the page's scripts even when it is never sent. A key of one sign alone ("#" deletes a
+  mail on many pages) only where he speaks of pressing it;
+- a script, or a file loaded into the browser. The server runs a script through the page's own `eval`, so the page reads every word of it;
+  `browser_snapshot` and `browser_find` read a page without one;
+- an address that is a script, a file or a page made of text, or that can carry data out, read as a browser reads it;
+- a search pattern (`regex` of `browser_find`, `filter` of `browser_network_requests`) with a repeat in it: the server runs it as it is, and one
+  like `(a+)+$` against a page made for it never ends. On every level; words alone, and several with `|`, still search;
+- files, keys and controls: ADR-0087, amendment of the same day.
+What is left: which harmless link of a page is opened can still tell its site a little, and a site he chose gets what he asked to give it.

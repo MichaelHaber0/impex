@@ -64,12 +64,16 @@ interface Live {
   /** Says "I'm on it" when a request takes a while. */
   waiting: ReturnType<typeof setTimeout> | undefined;
   turns: number[]; speaks: number[];
+  /** Sentences being received or written down right now. */
+  hearing: number;
 }
 
 const hash = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 const token = () => crypto.randomBytes(32).toString("hex"); // hex: nothing Markdown clean-up could change
 const TURNS_A_MINUTE = 40;
 const SPEAKS_A_MINUTE = 60;
+/** He says one sentence at a time; a slow answer may overlap with the next. Each is up to 800 KB here until it is written down (E-1513). */
+const HEARS_AT_ONCE = 3;
 
 export type CallDesk = ReturnType<typeof createCallDesk>;
 
@@ -125,6 +129,11 @@ export function createCallDesk(o: CallDeskOptions) {
     },
   });
 
+  /** Whether this is the key of the link that is waiting to be opened. */
+  function holds(given: string): boolean {
+    return Boolean(link && line && now() <= link.until && /^[a-f0-9]{64}$/.test(given) && line.chat() === link.chat && crypto.timingSafeEqual(Buffer.from(hash(given)), Buffer.from(link.hash)));
+  }
+
   return {
     /** The chat calls belong to (set by the iMessage channel once it runs); returns the way to take it back. */
     useLine(l: CallLine): () => void {
@@ -144,15 +153,16 @@ export function createCallDesk(o: CallDeskOptions) {
       return `Tap to talk to me:\n${o.baseUrl.replace(/\/+$/, "")}/call#${t}\nIt works once, for ${Math.round(linkMs / 60_000)} minutes.`;
     },
 
+    holds,
+
     /** Trades a link for a call. The link is used up; a call already open ends. */
     open(given: string): string | undefined {
       const l = link;
-      if (!l || !line || now() > l.until || !/^[a-f0-9]{64}$/.test(given) || line.chat() !== l.chat) return undefined;
-      if (!crypto.timingSafeEqual(Buffer.from(hash(given)), Buffer.from(l.hash))) return undefined;
+      if (!l || !line || !holds(given)) return undefined;
       link = undefined;
       end("replaced");
       const key = token();
-      live = { key: hash(key), chat: l.chat, line, from: now(), seen: now(), events: [], seq: 0, heard: 0, waiting: undefined, turns: [], speaks: [] };
+      live = { key: hash(key), chat: l.chat, line, from: now(), seen: now(), events: [], seq: 0, heard: 0, waiting: undefined, turns: [], speaks: [], hearing: 0 };
       line.attachCall(l.chat, sinkFor(live));
       o.logger.info("call_started");
       return key;
@@ -169,7 +179,12 @@ export function createCallDesk(o: CallDeskOptions) {
         return list.length < most && list.push(now()) > 0;
       };
       return {
-        maySend: () => allow(l.turns, TURNS_A_MINUTE),
+        /** Room for one more sentence, or undefined; the caller gives it back once the sentence is written down. */
+        hear(): (() => void) | undefined {
+          if (l.hearing >= HEARS_AT_ONCE || !allow(l.turns, TURNS_A_MINUTE)) return undefined;
+          l.hearing++;
+          return () => { l.hearing--; };
+        },
         maySpeak: () => allow(l.speaks, SPEAKS_A_MINUTE),
         /** One transcribed sentence. */
         said(words: string, barge: boolean): SpokenOutcome {

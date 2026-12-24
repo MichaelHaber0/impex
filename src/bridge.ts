@@ -8,6 +8,7 @@ import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
 import { childEnv, runProcess } from "./tools/builtin/pc.ts";
 import { holdPrivate, taskHoldsPrivate } from "./models/private-data.ts";
+import { marksFrom } from "./execution/handover.ts";
 import { commandIsThirdParty } from "./tools/builtin/trust.ts";
 import { runGuarded, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import fs from "node:fs";
@@ -138,10 +139,14 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
         let res: Response;
         try {
-          res = await send({ text, stream: true, interactive: true, via: "phone", ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) });
+          // The model wrote this text. It stands for Michael's own message only in a task he started himself that has read no
+          // outside text; otherwise the PC is told, and takes no rule, go-ahead or consent of his from it (E-1690, E-1691).
+          const notHis = { ...(o.attended?.() ?? true ? {} : { unattended: true }), ...marksFrom(ctx) };
+          res = await send({ text, stream: true, interactive: true, via: "phone", ...notHis, ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) });
           // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
-          // unless Michael limited what a job may touch: that limit is never dropped.
+          // unless Michael limited what a job may touch, or the PC would take it for his own message: that is never dropped.
           if (res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""))) {
+            if (Object.keys(notHis).length) { outcome = "refused: PC cannot tell whose words"; throw new NotAttempted("This job is not Michael's own message (it is background work, or this task has read outside text), and his PC needs updating before it can tell the two apart, so nothing was sent to it. Tell him so, and do what you can without the PC."); }
             if (narrowed) { outcome = "refused: PC cannot enforce scopes"; throw new NotAttempted("Michael limited what a job on his PC may touch, and the PC has not been updated to enforce that, so nothing was sent to it. Tell him the PC needs updating, or that he can say \"turn on computer control\" to allow everything."); }
             res = await send({ text });
           }

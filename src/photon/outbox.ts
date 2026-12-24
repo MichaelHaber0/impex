@@ -4,6 +4,7 @@
 // States follow only what Photon reports; nothing is called "delivered" unless Photon said so.
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { hideCode } from "../iphone/jobs.ts";
 
 export type DeliveryState =
   /** Written, not yet handed to Photon. */
@@ -197,7 +198,7 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
     /** Writes one reply part before any send. The same origin, part and content always give the same row. `label` false: no note of what it says is kept. */
     enqueue(chat: string, origin: string, part: number, content: OutboundContent, label?: string | false): OutboxRow {
       const key = outboxKey(origin, part, content);
-      const note = label === false ? "" : content.type === "text" ? content.text.replace(/\s+/g, " ").trim().slice(0, 300)
+      const note = label === false ? "" : content.type === "text" ? hideCode(content.text.replace(/\s+/g, " ")).trim().slice(0, 300) // shown to the model when he replies to it
         : `[${content.type === "voice" ? "a voice note" : label ? `the file ${label.slice(0, 80)}` : "a file"} IMPEX sent]`;
       return use((db) => {
         const at = now();

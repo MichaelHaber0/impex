@@ -17,8 +17,13 @@ export interface Goal {
   id: string;
   title: string;
   objective: string;
-  /** The part of the objective that is IMPEX's own instruction: what a run counts as the request when the rest quotes untrusted evidence (E-891). */
+  /**
+   * What counts as the request where the objective does not: Michael's own words when the goal was started after outside text was
+   * read (E-1696, ADR-0377), or IMPEX's own instruction in a goal it started itself, whose objective quotes evidence (`own`, E-891).
+   */
   ask?: string;
+  /** IMPEX started it itself (a repair of a watched product): `ask` is all there is to do, and nobody looked at what the objective quotes. */
+  own?: true;
   status: GoalStatus;
   createdAt: string;
   updatedAt: string;
@@ -120,7 +125,7 @@ export const MAX_INTERRUPTED = 3;
 export const interruptedWait = (n: number): number => (n <= 1 ? 0 : Math.min(60, 5 * 2 ** (n - 2)) * 60_000);
 
 export interface GoalStore {
-  add(g: { title: string; objective: string; ask?: string; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): Goal;
+  add(g: { title: string; objective: string; ask?: string; own?: true; outside?: boolean; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): Goal;
   list(): Goal[];
   get(id: string): Goal | undefined;
   /** Active goals whose next session is due, oldest first. */
@@ -158,8 +163,11 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
   const read = (f: string): Goal[] => {
     const data = JSON.parse(fs.readFileSync(f, "utf8")) as { goals?: Goal[] };
     const goals = Array.isArray(data.goals) ? data.goals.filter((g) => g && typeof g.id === "string" && typeof g.objective === "string") : [];
-    // Up to 2026-12-22 a refuted item was kept without what was found.
-    for (const g of goals) if (g.unproven) g.unproven = (g.unproven as Array<Refuted | string>).map((r) => (typeof r === "string" ? { item: r, found: "" } : r));
+    for (const g of goals) {
+      if (g.ask !== undefined && !g.outside) g.own = true; // before ADR-0377 only such a goal had an `ask`
+      // Up to 2026-12-22 a refuted item was kept without what was found.
+      if (g.unproven) g.unproven = (g.unproven as Array<Refuted | string>).map((r) => (typeof r === "string" ? { item: r, found: "" } : r));
+    }
     return goals;
   };
   try {
@@ -200,9 +208,9 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     renameRetry(tmp, file);
   };
   return {
-    add({ title, objective, ask, maxRounds, maxHours, parentSession, dueAt }) {
+    add({ title, objective, ask, own, outside, maxRounds, maxHours, parentSession, dueAt }) {
       const goal: Goal = {
-        id: `g_${randomBytes(4).toString("hex")}`, title: title.trim(), objective: objective.trim(), ...(ask?.trim() ? { ask: ask.trim() } : {}), status: "active",
+        id: `g_${randomBytes(4).toString("hex")}`, title: title.trim(), objective: objective.trim(), ...(ask?.trim() || outside ? { ask: ask?.trim() ?? "" } : {}), ...(own || (ask?.trim() && !outside) ? { own: true } : {}), ...(outside ? { outside } : {}), status: "active",
         createdAt: stamp(), updatedAt: stamp(), rounds: 0, maxRounds, costUsd: 0, notes: "", nextRunAt: stamp(), errors: 0,
         startedAt: stamp(), ...(maxHours ? { maxHours } : {}), ...(dueAt ? { dueAt } : {}),
         history: [{ at: stamp(), event: "queued" }],

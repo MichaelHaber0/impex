@@ -617,7 +617,8 @@
    "status": "partially-verified",
    "paths": [
     "src/tools/builtin/trust.ts",
-    "src/tools/builtin/exfil.ts"
+    "src/tools/builtin/exfil.ts",
+    "src/execution/handover.ts"
    ],
    "checks": {
     "cases": [
@@ -626,10 +627,13 @@
      "security.acceptance-t11-four-attacks-one-run"
     ],
     "units": [
-     "test/unit/security-injection.test.ts"
+     "test/unit/security-injection.test.ts",
+     "test/unit/outside-text-files.test.ts",
+     "test/unit/his-own-words.test.ts",
+     "test/unit/what-he-forbids.test.ts"
     ]
    },
-   "gaps": "Attacks use scripted models that obey them; a real model that resists or is steered differently is not measured (benchmark known limits)."
+   "gaps": "Attacks use scripted models that obey them; a real model that resists or is steered differently is not measured (benchmark known limits). Work handed on after outside text keeps its mark since ADR-0377. What the user forbids is read by plain code, in English; known misreadings are in ADR-0099 (2026-12-23)."
   },
   {
    "id": "ssrf-and-path-safety",
@@ -1248,7 +1252,8 @@
     "E-213",
     "E-930",
     "E-931",
-    "E-932"
+    "E-932",
+    "E-1694"
    ],
    "gaps": "Switched off; no real second user; capacity of free models decides what it can serve. The iMessage line's seat code is in git since ADR-0283 but not compared with the server's running pilot folder; calls, iPhone actions, longer jobs and file reading (ADR-0345) are mocked only."
   },

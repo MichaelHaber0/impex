@@ -2,10 +2,12 @@
 // Michael's setting, and that hand a whole job from his computer to the cloud server (the mirror of pc_do).
 import { spawn } from "node:child_process";
 import { z } from "zod";
+import { holdPrivate, taskHoldsPrivate } from "../models/private-data.ts";
 import type { Tool } from "../tools/registry.ts";
 import type { Goal } from "../goals/store.ts";
 import { describeGoal, type CloudGoals } from "../goals/tools.ts";
 import { keptPrivate, showsKept } from "../models/private-data.ts";
+import { handedOver, marksFrom } from "./handover.ts";
 import { describeMachine, parseMachine, type Machine, type Place } from "./machine.ts";
 import { allowedPlaces, measured, recommendation, route, WORK_KIND_HELP, WORK_KINDS, type ExecutionMode, type Seen } from "./placement.ts";
 
@@ -88,7 +90,11 @@ export function cloudGoals(run: CloudRunner, mode: () => ExecutionMode): CloudGo
   };
   return {
     mode,
-    add: async (g) => String((await ask({ op: "add", ...g, ...keptPrivate(g.title, g.objective) })).text ?? "Started."),
+    // The server's script passes a goal's text on, not every mark beside it (ADR-0377); the newest of his words, to stay within the route's 10,000 characters.
+    add: async ({ outside, said, ...g }) => {
+      const kept = keptPrivate(g.title, g.objective);
+      return String((await ask({ op: "add", ...g, ...kept, ...(outside ? { objective: handedOver(g.objective, { ...kept, outside, said: said?.slice(-3_500) }) } : {}) })).text ?? "Started.");
+    },
     list: async () => {
       const goals = (await ask({ op: "list" })).goals ?? [];
       showsKept(...goals);
@@ -182,19 +188,20 @@ export function executionTools(o: {
         if (!allowed()) throw new Error("Michael chose computer use only, so nothing is sent to the cloud server.");
         let out: string;
         try {
-          out = await run("task", JSON.stringify({ task: `(Sent from Michael's computer through the cloud link. Do it now, then reply with a short result.)\n\n${i.task}` }), { signal: ctx.signal, timeoutMs: 21 * 60_000 });
+          out = await run("task", JSON.stringify({ task: handedOver(i.task, { private: taskHoldsPrivate(), ...marksFrom(ctx) }) }), { signal: ctx.signal, timeoutMs: 21 * 60_000 });
         } catch (e) {
           if (ctx.signal.aborted) throw new Error("Stopped while waiting for the cloud server. The outcome is UNKNOWN: the server may still be doing it. Check before doing anything again.");
           if (e instanceof Error && e.name === "TimeoutError") throw new Error("The cloud server took longer than 21 minutes. The outcome is UNKNOWN: it may have done some or all of it. Check before doing anything again.");
           throw new Error(`The cloud server could not take the job, so nothing was done there: ${e instanceof Error ? e.message : String(e)}`);
         }
         const line = out.trim().split("\n").pop() ?? "";
-        let data: { ok?: boolean; timeout?: boolean; error?: string; reply?: { text?: string; status?: string; stopReason?: string; steps?: Array<{ ok: boolean }> } };
+        let data: { ok?: boolean; timeout?: boolean; error?: string; reply?: { text?: string; status?: string; stopReason?: string; private?: boolean; steps?: Array<{ ok: boolean }> } };
         try { data = JSON.parse(line); } catch { throw new Error("The cloud server did not answer with a result (it may run an older IMPEX without cloud_do). Nothing is known to have been done."); }
         if (!data.ok) {
           if (data.timeout) throw new Error("The cloud server's IMPEX took longer than 20 minutes. The outcome is UNKNOWN: check before doing anything again.");
           throw new Error(`The cloud server refused or failed before doing it: ${data.error ?? "no reason given"}`);
         }
+        if (data.reply?.private) holdPrivate(); // the server read his mail or customers for it: its report is private here too
         const steps = data.reply?.steps ?? [];
         const failedSteps = steps.filter((s) => !s.ok).length;
         const count = steps.length ? ` (${steps.length} step${steps.length === 1 ? "" : "s"}${failedSteps ? `, ${failedSteps} failed` : ""})` : "";

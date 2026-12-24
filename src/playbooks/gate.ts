@@ -5,6 +5,7 @@
 // loosens anything: it is checked after his standing rules and the Business OS, and only adds holds.
 import type { TaskOrigin } from "../brain/initiative.ts";
 import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
+import { heForbidsOne, SEND_VERBS, wordsHeAllows } from "../shared/forbids.ts";
 import { PLAYBOOKS, type Playbook } from "./library.ts";
 import type { GoAheadStore } from "./standing.ts";
 
@@ -27,15 +28,16 @@ const VERB: Record<DirectiveAction, string> = {
 /** Whether these words ask for this kind of action. */
 export function wordsAskFor(action: DirectiveAction, words: string): boolean {
   const w = words.toLowerCase().replace(/[’']/g, "'");
+  const asks = wordsHeAllows(words); // a list of things not to do lifts no hold (E-1745)
   if (NOT.test(w)) return false;
-  if ((action === "email" || action === "bulk_email" || action === "messages") && DRAFT_ONLY.test(w) && !/\bsend\b/.test(w)) return false;
-  return GO[action].test(w);
+  if ((action === "email" || action === "bulk_email" || action === "messages") && DRAFT_ONLY.test(w) && !/\bsend\b/.test(asks)) return false;
+  return GO[action].test(asks);
 }
 
 /** These words keep this task's sends back: "drafts only", "don't send them yet". Not just silence about sending. */
 export function wordsHoldBack(words: string): boolean {
   const w = words.toLowerCase().replace(/[’']/g, "'");
-  return NOT.test(w) || (DRAFT_ONLY.test(w) && !/\b(send|post|publish)\b/.test(w));
+  return NOT.test(w) || heForbidsOne(words, SEND_VERBS) || (DRAFT_ONLY.test(w) && !/\b(send|post|publish)\b/.test(w));
 }
 
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */

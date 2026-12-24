@@ -44,7 +44,7 @@ export interface ChatMessage {
   toolCallId?: string; // tool: which call this result answers
   isError?: boolean; // tool: the call failed
   actionAttempted?: boolean; // tool: a non-replayable action was sent to its executor, or any action was cut short while it ran
-  untrusted?: boolean; // tool: external output that affected this task's approval rules; a compaction summary: it condensed such output (audit E-31)
+  untrusted?: boolean; // tool: external output that affected this task's approval rules; a compaction summary: it condensed such output (audit E-31); a user message: not Michael's, but a text handed over after outside text was read (ADR-0377)
   /** tool: Michael's private business data (mail, contacts, customer records); a compaction summary: it condensed
    *  such data. Every model request that carries it goes only to providers that do not train on it (S-02). */
   privateData?: boolean;

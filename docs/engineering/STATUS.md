@@ -45,6 +45,8 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 | Server, public iMessage line and its broker | 5889026 | 2026-12-22 13:34 | `rollback.sh` in `pre-public-line-58890260-20261222T130735Z` |
 | Server, public website (`impex-public.service`) and its broker | 0cbd3cd | 2026-12-13 | public AI is off there |
 
+Not deployed yet (PR 203, 2026-12-23): until then a watched page, feed or mail can still make its job act (E-1698), "don't reply, forward or delete anything" still counts as a wish to forward and delete after outside text (E-1745), one oddly formatted answer can stop an iMessage line for half a minute (E-1749), and the public line has neither the limits of ADR-0375 nor the fair shares of ADR-0376.
+
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
   `git merge-base --is-ancestor <commit> 04699b3`. Deployed is not live-verified: see "Verified capabilities vs not".
 - Server (956 MB of RAM): each release is a new folder, chosen by the systemd drop-in `impex.service.d/98-photon-release.conf`. `~/impex` holds

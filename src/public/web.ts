@@ -29,7 +29,7 @@ const URL_IN_TEXT = /\bhttps?:\/\/[^\s<>"'`)\]]+/gi;
 export function urlsIn(text: string): string[] {
   const out: string[] = [];
   for (const m of text.match(URL_IN_TEXT) ?? []) {
-    try { out.push(new URL(m.replace(/[.,;:!?]+$/, "")).href); } catch { /* not a URL */ }
+    try { out.push(new URL(m.replace(/(?<![.,;:!?])[.,;:!?]+$/, "")).href); } catch { /* not a URL */ }
   }
   return out;
 }

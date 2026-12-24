@@ -257,12 +257,15 @@ export class Workspace {
     if (fs.lstatSync(dst, { throwIfNoEntry: false })) throw new WorkspacePathError(`${b} already exists.`);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     renameRetry(src, dst);
+    // What came from outside still does under its new name (E-1518).
+    const outside = this.isUntrusted(a) ? [b] : [...this.untrusted()].filter((p) => p.startsWith(`${a}/`)).map((p) => b + p.slice(a.length));
+    if (outside.length) this.markUntrusted(outside);
     this.touch();
     return b;
   }
 
   // ------------------------------------------------------------------ provenance
-  /** Files that came from outside (a download, an upload, an extracted archive, a page): reading them taints a task. */
+  /** Files that came from outside (a download, an upload, an extracted archive, a page, what a task wrote after reading one): reading them taints a task. */
   untrusted(): Set<string> {
     try { return new Set(JSON.parse(fs.readFileSync(path.join(this.dir, "untrusted.json"), "utf8")) as string[]); }
     catch { return new Set(); }
@@ -271,6 +274,13 @@ export class Workspace {
     const set = this.untrusted();
     for (const p of paths) set.add(this.rel(p));
     writeAtomic(path.join(this.dir, "untrusted.json"), JSON.stringify([...set].sort()));
+  }
+  /** A tool wrote the whole file: marked when it may hold outside text, unmarked when a clean task wrote it anew (E-1518, as E-1290 for documents). */
+  noteWritten(rel: string, outside: boolean | undefined): void {
+    const clean = this.rel(rel);
+    if (outside) { if (!this.isUntrusted(clean)) this.markUntrusted([clean]); return; }
+    const set = this.untrusted();
+    if (set.delete(clean)) writeAtomic(path.join(this.dir, "untrusted.json"), JSON.stringify([...set].sort()));
   }
   isUntrusted(rel: string): boolean {
     const set = this.untrusted();
@@ -300,7 +310,7 @@ export class Workspace {
     fs.mkdirSync(dir, { recursive: true });
     if (fs.existsSync(this.filesDir)) fs.cpSync(this.filesDir, path.join(dir, "files"), { recursive: true, verbatimSymlinks: true });
     else fs.mkdirSync(path.join(dir, "files"));
-    fs.writeFileSync(path.join(dir, "checkpoint.json"), JSON.stringify({ label: label.slice(0, 200), at: this.owner.now(), ...(outside ? { outside } : {}) }));
+    fs.writeFileSync(path.join(dir, "checkpoint.json"), JSON.stringify({ label: label.slice(0, 200), at: this.owner.now(), untrusted: [...this.untrusted()], ...(outside ? { outside } : {}) }));
     const all = this.checkpoints();
     for (const old of all.slice(0, Math.max(0, all.length - this.owner.quotas.checkpoints))) {
       fs.rmSync(path.join(this.dir, "checkpoints", old.id), { recursive: true, force: true });
@@ -314,6 +324,7 @@ export class Workspace {
     if (!fs.existsSync(src)) throw new Error("No such checkpoint.");
     fs.rmSync(this.filesDir, { recursive: true, force: true });
     fs.cpSync(src, this.filesDir, { recursive: true, verbatimSymlinks: true });
+    try { this.markUntrusted((JSON.parse(fs.readFileSync(path.join(path.dirname(src), "checkpoint.json"), "utf8")) as { untrusted?: string[] }).untrusted ?? []); } catch { /* an old checkpoint: the marks stay as they are */ }
     this.touch();
   }
 

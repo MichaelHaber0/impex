@@ -47,3 +47,34 @@ as whole words. Regression test: "outside UI tools, a call without any of the us
 A browser click is also judged by the name the newest snapshot gives the control it acts on (`interaction.labelsOf`,
 `controlLabels` in `src/mcp/browser-target.ts`): a bare ref such as `e9`, or a vague `account` that resolves to
 "Delete account", asks unless he used that word. Test: "a browser control is judged by the name the page gives it".
+
+## Amendment 2026-12-24: every way to press a control is judged by the page's name for it (E-1754, E-1942)
+Tried with the real browser server (`@playwright/mcp` 0.0.86) on honest pages that carried a stranger's words: 20 of 25 ways to press
+"Delete account" after outside text ran on `auto` and `full` without a question. Now (`src/mcp/browser-target.ts`, `src/governor*.ts`):
+- **What counts as the page.** Names with `: `, `#`, braces or quotes are read. A ref counts only where the server writes it, not inside a
+  name or a text. A click's answer only links to the new page, so that file is read. The console, a script's result, a server's reply and
+  a pop-up's words never count as the page; after a change of tab nobody has seen it.
+- **A click** goes by the thing itself, by what it is a part of, and on a box by the controls in it, since it lands in the middle. Where
+  nothing has a name he is asked on `auto`, and on `full` it is refused. A bin or a paper plane is no name; ×, ☰ and › are.
+- **Nobody can tell** (a selector, a place on the screen, a ref of another page, a box seen only in part, "yes" to a pop-up nobody saw):
+  not run on `auto` and `full`. That is no question to him: the model is told to take a snapshot and use the ref.
+- **Enter and Space** go by what has the focus. Enter in a field goes by the button of its form; with his own words in the field only one
+  that deletes, pays, orders or grants counts. Typed letter by letter, a line break is Enter. In a list Enter and the arrow keys go by the choices.
+- **Right before it acts IMPEX looks again** (E-1943): his own word in the message field turns "Record" into "Send", a page changes by itself,
+  another tab comes to the front. First at the thing alone (the server gives a renamed one a new number and says so only there), then at the
+  whole page. Would it now press something with a riskier name than the one judged, it does not run, and the model looks at the new page.
+- **What the page's text leaves out, the page is asked** (IMPEX's own `browser_evaluate`, half a second, only where it matters): the name of a
+  button that holds a paragraph or a heading, which the server does not print; what lies in the middle of a row, where a bin without a name
+  may be; which button Enter presses. Such a name counts from then on.
+- **"Are you sure?"** needs half the words of the button that brought it up. A double click runs only when he says "double". What is dropped on
+  a place goes by the words written there.
+- **"Yes" to a pop-up** goes by what it asks. An option of a list and a tick go by the page's name for them, not as text he did not give.
+- **Only on his own words** (`notHisOwn`): a file for a website, and then the file or folder he named; what a drop hands over; keys that
+  type, paste, delete or send. Never: secrets, IMPEX's own folder and state, a folder that holds any of them, the system's files.
+
+Measured on 12 large public pages, only looked at: of 2,873 things to press 97.4 % still run on `full` after outside text; 34 are held by a word
+in a headline or on the button (order, checkout, submit, post), 40 because they have no name.
+Known limits: names in other languages are not understood ("Löschen" is clicked, as before, E-1944); what changes in the moment between the last
+look and the press; a control that lies about its own name; a picture button without a name is refused on `full` though it may be harmless;
+an icon drawn with an empty box is not in the page's text at all, so only a click that lands on it is noticed.
+Tests: `browser-controls-e1754`, `browser-hands-out-e1754`, `user-directed`.

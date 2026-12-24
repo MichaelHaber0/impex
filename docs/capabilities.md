@@ -225,7 +225,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   requests, not nouns, and "email bob@x.com that"/"tell her"/"add the sender to my contacts" count, an address or name he
   wrote holding `email_send`'s recipients, an address after his own send word too, and delete/spend words read as
   requests as well (`src/governor-asked.ts`, E-81, E-90, E-91); a business profile's excluded domains
-  hold every outbound path.
+  hold every outbound path. What he tells IMPEX not to do is never read as asking for it, on the public line neither
+  (`src/shared/forbids.ts`, E-1745..E-1747; English only, known misreadings in the ADR).
 - ADR-0280 (`docs/decisions/0280-traceable-recipients.md`, E-256, E-131): at every autonomy level a draft, send, share or
   invitation goes only to addresses the task can trace (his words, results of tools that ran, his contacts, his own
   addresses; never the model's own text); "send me"/"cc me" bind to `IMPEX_OWNER_EMAILS` and the Gmail accounts, a name to
@@ -329,6 +330,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Scheduling, goals and long-running work
 - Scheduled tasks (one at a time; a reminder never waits for a long one, and one that finds no end stops after `IMPEX_GOAL_SESSION_MIN`, E-1489, E-412); watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task
   survives a temporary model failure (up to 5 tries, E-26 to E-34).
+- Whose words count (ADR-0377, `src/execution/handover.ts`; mocked only): what a watch saw, and a job, goal, workflow, helper or job for the
+  other machine set up after reading outside text, runs marked: only what Michael wrote himself counts as his words there.
 - Background goals (`src/goals/`). Durable goals (ADR-0104, `docs/decisions/0104-durable-goals.md`): a goal's work session is
   marked `running` in goals.json; one cut off by a crash, shutdown, watchdog or failure is carried on as a
   continuation of the same task (`HandleOptions.resume`), so the replay guard sees what it did; three deaths in a row stop the
@@ -477,6 +480,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - The public iMessage line under load (ADR-0305, simulated only): `scripts/load-imessage.ts` (`npm run load:imessage`) counts loss, duplicates,
   order, mix-ups, waiting time and memory for up to 100 simulated people, with floods, faults, slow and large files and kills;
   `src/public/imessage-inbox.ts` keeps a message until its answer is written; sending in order in `src/photon/delivery.ts` (`ordered`).
+  One text is read up to 40,000 characters, and no strange text or answer may hold up the others (E-1748, E-1749, `strange-texts.test.ts`).
 - Native email (ADR-0171, `src/public/mail/`, `docs/native-email.md`): every public account gets a permanent private address on our
   domain, a mailbox (inbox, sent, drafts, trash, spam, archive, threads, blinded search, sealed bodies, per-account quota) and
   mail tools (read, search, summarize, organize, draft, send after the user's plain approval, follow-up reminders written by code).
@@ -495,6 +499,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `account-state.ts`, `claims.ts`): each account has its own call link and desk, its own iPhone code, jobs of up to 6 steps with progress texts, up to 3
   repeating jobs at its own clock time, voice notes once or always; Word, PowerPoint, Excel and PDF files are read (`media.ts` `documentText`).
   The owner's PC, mail, contacts and admin words are not there. `IMPEX_PUBLIC_CALLS=off` switches calls off. On the server since 2026-12-22 (7f00cdb2); tests are mocked, no real phone yet.
+  Security review 2026-12-23 (ADR-0375, 0376, E-1500..E-1517): strangers' files open with small limits, the last quarter of each free day is kept
+  for people who used little, about 90 spoken sentences or voice notes a day for all users together, HEIC pictures do not open (E-1694).
 - Feedback collector (ADR-0172, `src/public/feedback.ts`, `feedback-digest.ts`, `feedback-text.ts`, `src/cli/feedback-mail.ts`): wishes people text the public
   IMPEX are found by rules (no model call per message; vague ones add one prompt sentence and the declared `submit_feedback` tool), cleaned
   (no phone, address or link), merged when similar, limited per account and overall, and mailed to the owner as a capped digest through a

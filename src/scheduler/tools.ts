@@ -7,6 +7,7 @@ import { localIso, localWhen, localZone, parseLocal, relative } from "./time.ts"
 import { currentOrigin } from "./origin.ts";
 import { nearlySame } from "../brain/initiative.ts";
 import { showsKept } from "../models/private-data.ts";
+import { marksFrom } from "../execution/handover.ts";
 
 export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule"] as const; // safe without asking
 export const SCHEDULE_GROUP = "schedule";
@@ -59,7 +60,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
           return `Already set up as [${same.id}]: ${describeTrigger(t)}. Nothing was added.`;
         }
         const from = currentOrigin();
-        const job = schedule.add({ objective, at: ctx.now(), repeat: "none", everyMs: minutes * 60_000, trigger: t, ...(from?.channel === "telegram" ? { chatId: from.chatId } : {}) });
+        const job = schedule.add({ objective, at: ctx.now(), repeat: "none", everyMs: minutes * 60_000, trigger: t, ...(from?.channel === "telegram" ? { chatId: from.chatId } : {}), ...marksFrom(ctx) });
         return `Set up [${job.id}]: ${describeTrigger(t)}, checked every ${minutes} minutes, ${t.notifyOnly ? "I tell Michael" : `I then: ${objective}`}. The first check only takes a baseline.`;
       }
       if (cron) parseCron(cron); // a bad schedule is refused now, with the reason
@@ -107,6 +108,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
         ...(every_minutes ? { everyMs: every_minutes * 60_000 } : {}),
         ...(quiet && repeating && !message ? { quiet: true } : {}),
         ...(cron ? { cron } : {}),
+        ...marksFrom(ctx),
       });
       const how = describeRepeat(job);
       const first = Date.parse(job.nextRunAt);

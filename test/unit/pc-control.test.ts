@@ -14,6 +14,7 @@ import { NotAttempted } from "../../src/tools/outcome.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-pc-control-"));
 const ctx = (signal: AbortSignal = new AbortController().signal) => ({ signal }) as never;
+const after = (tainted: boolean) => ({ signal: new AbortController().signal, tainted }) as never; // a task that has, or has not, read outside text
 const text = (o: string | { text: string }) => typeof o === "string" ? o : o.text;
 
 // ---- the switch ----------------------------------------------------------------------------------------------------
@@ -252,6 +253,27 @@ test("a PC that has not been updated gets the plain request it always did", asyn
   const out = text(await pcBridgeTool({ token: "t", fetch: pc.fetch, control: createPcControl({ dataDir: tmp() }) }).run({ task: "open notepad" }, ctx()));
   assert.match(out, /Done on the old PC\./);
   assert.deepEqual(pc.bodies["POST /v1/messages"]!.map((b) => Object.keys(b as object).sort()), [["interactive", "stream", "text", "via"], ["text"]]);
+});
+
+test("E-1690, E-1691: background work and text written after outside text say so on the PC; a PC that cannot be told gets nothing", async () => {
+  const control = createPcControl({ dataDir: tmp() });
+  const marks = (b: unknown) => { const m = b as { unattended?: boolean; outside?: boolean; said?: string }; return [m.unattended, m.outside, m.said]; };
+  let attended = true;
+  const pc = fakePc({});
+  const tool = pcBridgeTool({ token: "t", fetch: pc.fetch, control, attended: () => attended });
+  await tool.run({ task: "open notepad" }, ctx());
+  await tool.run({ task: "open notepad" }, { ...(after(true) as object), said: "read that page, then open notepad on my pc" } as never);
+  attended = false;
+  await tool.run({ task: "open notepad" }, ctx());
+  assert.deepEqual(pc.bodies["POST /v1/messages"]!.map(marks), [[undefined, undefined, undefined], [undefined, true, "read that page, then open notepad on my pc"], [true, undefined, undefined]]);
+  // An older PC would take the plain request for his own message, so it is not sent one.
+  for (const [own, tainted] of [[false, false], [true, true]] as const) {
+    attended = own;
+    const old = fakePc({ legacy: true });
+    const job = pcBridgeTool({ token: "t", fetch: old.fetch, control, attended: () => attended }).run({ task: "open notepad" }, after(tainted));
+    await assert.rejects(job, (e: Error) => e instanceof NotAttempted && /needs updating/.test(e.message));
+    assert.equal(old.bodies["POST /v1/messages"]!.length, 1);
+  }
 });
 
 test("a link that drops mid-job is an unknown outcome, never a failure that says nothing happened", async () => {

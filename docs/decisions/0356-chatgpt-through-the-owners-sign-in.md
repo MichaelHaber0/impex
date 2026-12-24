@@ -16,7 +16,8 @@ the server reaches it with `pc_do`.
   commands, connected apps, memories, browsing and pictures off. A read-only sandbox alone could still read his files.
 - Refused: private data, unattended work, an API-key sign-in (it bills), more than 10 questions a day, and while his ChatGPT
   allowance is used up. A question that looks like copied data asks him first after outside text was read.
-- A job the server sends to the PC now says when it holds private data, and the PC's task holds it too (E-1370).
+- A job the server sends to the PC now says when it holds private data, and the PC's task holds it too (E-1370). A job from the server's
+  scheduled or background work says that too, so "unattended work" is refused there as well (E-1690).
 - Never for the public line: one person's plan must not serve others.
 
 ## Checked

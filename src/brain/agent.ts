@@ -211,10 +211,17 @@ export interface TaskOptions {
   /** What that conversation held before its summaries replaced it (ADR-0017): looked up in, never sent to a model (E-1762). */
   beforeSummary?: () => ChatMessage[];
   /**
-   * An unattended run: the request it carries, in his words. Its objective is IMPEX's own text around them (a goal's notes, a
-   * trigger's evidence), so what his words allow, ask for or make known is read from these alone (E-256, E-1425).
+   * What counts as Michael's words where this task's text is not his message: the request an unattended run carries (its objective is
+   * IMPEX's own text around it: a goal's notes, a trigger's evidence), or with `outside` what he wrote himself. What is allowed is
+   * read from these alone, and so is what is asked for and which addresses he gave, unless there is a `brief` (E-256, E-1425).
    */
   traceWords?: string;
+  /** This task's text was written after outside text was read, or quotes it (ADR-0377): the task starts marked, and only `traceWords` are his. */
+  outside?: boolean;
+  /** With `outside`: what the run has to do, in the text that was handed over. It is held to this and not to all he wrote in the other conversation; it allows nothing. */
+  brief?: string;
+  /** Addresses it may open without a question from the start: those of a handed-over text were checked when it was handed over. */
+  knownUrls?: Iterable<string>;
   /** What earlier work sessions of the same goal did and read, from their tool results (ADR-0363): this run's answer may say so. */
   earlier?: EarlierWork;
   /** Whether an answer is only a progress note of work that goes on (a goal's "GOAL: continue"): not judged as the final answer (E-1423). */
@@ -354,7 +361,7 @@ const CODE_GATE_NUDGE = (why: string) =>
   "Changing code does not prove it works. Run the project's tests or typecheck now (run_checks, or the test command), read the result, " +
   "fix any failure and run them again. Report the change as working only if the last run passed; otherwise say plainly what fails.";
 
-function urlsIn(text: string): string[] {
+export function urlsIn(text: string): string[] {
   return (text.match(/https?:\/\/[^\s<>"')\]]+/g) ?? []).map((u) => u.replace(/[.,;:!?]+$/, ""));
 }
 
@@ -725,7 +732,7 @@ export function runTask(opts: TaskOptions, history: ChatMessage[], objective: st
     for (const m of before) if (m.role !== "user" || m.internal) holdPrivate(m.text);
     if (opts.privateQuote) for (const q of opts.quoted ?? []) holdPrivate(q.said);
     return runTaskInScope(opts, history, objective);
-  }, confidential || opts.unattended ? "" : objective);
+  }, confidential || opts.unattended || opts.outside ? "" : objective);
 }
 
 async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
@@ -734,13 +741,22 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const signal = opts.signal ?? NEVER;
   // His own words (E-1425): an unattended run's objective also holds text a model or a stranger wrote (a goal's notes and file
   // names, a trigger's evidence). A list in it is not his requirement, a verb or an address in it is not his permission.
-  const words = opts.unattended ? opts.traceWords ?? "" : objective;
+  const typed = opts.unattended || opts.outside ? opts.traceWords ?? "" : objective;
+  // What this run has to do. Of a job or a goal written after outside text that is its own text: his message in the other
+  // conversation may ask for more ("... and text my mother"), and that was done there (ADR-0377).
+  const words = opts.unattended ? opts.brief ?? typed : objective;
   let taintedNow = (): boolean => false;
   let guessNow = (_address: string): boolean => false;
   let guessedNumberNow = (_number: string): boolean => false;
+  let saidNow = (): string => "";
+  let urlsNow = (): ReadonlySet<string> | undefined => undefined;
   // Read when a tool runs (E-131, E-1487, E-1205: a contact saved after outside text, or with an address or number nobody
-  // confirmed, is marked so); they are set further down.
-  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, talk: opts.talk ?? opts.sessionId, get tainted() { return taintedNow(); }, isGuess: (address: string) => guessNow(address), isGuessedNumber: (number: string) => guessedNumberNow(number) };
+  // confirmed, is marked so; `said` and `knownUrls` go on with work it hands over, ADR-0377); they are set further down.
+  const toolCtx = {
+    signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, talk: opts.talk ?? opts.sessionId,
+    get tainted() { return taintedNow(); }, get said() { return saidNow(); }, get knownUrls() { return urlsNow(); },
+    isGuess: (address: string) => guessNow(address), isGuessedNumber: (number: string) => guessedNumberNow(number),
+  };
   // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
   // the model asked for it or used one of its tools, which is read back from the history.
   const active = new Set<string>();
@@ -786,7 +802,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const compactGroups = () => (groupOrder ??= [...active].reverse().map((g) => opts.tools.groups().find((x) => x.name === g)?.tools ?? []).filter((t) => t.length > 0));
   // His own words, the report he answers, or the private job or goal this runs for: the conversation keeps the mark from here on.
   const privateFromStart = taskHoldsPrivate() && !history.some((m) => m.privateData === true);
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.unattended ? { request: opts.traceWords ?? "" } : {}), ...(privateFromStart ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.unattended || opts.outside ? { request: opts.traceWords ?? "" } : {}), ...(opts.outside ? { untrusted: true } : {}), ...(privateFromStart ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const pointsAt = quotedNote(opts.quoted);
   if (pointsAt) newMessages.push({ role: "user", internal: true, text: pointsAt });
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
@@ -944,7 +960,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   // A task continued after compaction also carries the mark of its summary: what the summary condensed was read earlier
   // in this conversation, and the summary is the only trace of it left (audit E-31).
-  let tainted = opts.earlier?.outside === true || continuedTask.some((m) => m.role === "tool" && m.untrusted === true)
+  let tainted = opts.outside === true || opts.earlier?.outside === true || continuedTask.some((m) => m.role !== "assistant" && m.untrusted === true)
     || (Boolean(opts.continues) && history.some((m) => m.role === "user" && m.internal === true && m.untrusted === true));
   if (tainted) record.tainted = true;
   taintedNow = () => tainted;
@@ -955,29 +971,35 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // objective is IMPEX's own text (a goal's notes, a reminder): only the request it carries counts as his words.
   const fromWorld = (name: string | undefined) => { const t = name ? opts.tools.get(name) : undefined; return Boolean(t && !t.modelWrittenOutput); };
   // Last his message with its pictures, after the question he answers when he replied to one inline.
+  const notHis = Boolean(opts.unattended || opts.outside);
   const his = [...repliedTo(opts.quoted).slice(-1).map((text) => ({ role: "assistant", text })), { role: "user", text: objective, ...(opts.images?.length ? { images: opts.images } : {}) }];
-  const conversation = [...(opts.traceFrom ?? history), ...(opts.unattended ? [] : his)], records = withoutOwnLines(opts.system);
+  const conversation = [...(opts.traceFrom ?? history), ...(notHis ? [] : his)], records = withoutOwnLines(opts.system);
+  // A handed-over text names addresses and numbers too, read and not said by him: whether one of them may be written to is decided by his own words.
+  const handed = opts.outside ? opts.brief ?? objective : "";
   // His notes, rules and other conversations come first: an address IMPEX read there and told him here is his, not its own (E-1487).
   const traceBase = knownAddresses();
   traceBase.addResult(records);
   traceAddresses(conversation, fromWorld, traceBase);
-  if (opts.unattended) traceBase.add(words);
+  if (notHis) traceBase.add(typed);
+  if (handed) traceBase.addResult(handed);
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
   guessNow = (address) => isGuess(address, addressesNow(), opts.people);
-  const numberGuessed = (number: string, source: ResultSource, abroad = false) => isGuessedNumber(number, [...conversation, ...newMessages.slice(1)], source, [records, ...(opts.unattended ? [words] : [])], opts.people, abroad);
+  const numberGuessed = (number: string, source: ResultSource, abroad = false) => isGuessedNumber(number, [...conversation, ...newMessages.slice(1)], source, [records, ...(notHis ? [typed, handed] : [])], opts.people, abroad);
   guessedNumberNow = (number) => numberGuessed(number, fromWorld);
   // Words a document gives as somebody's own, looked up in all this conversation has read, not in what still fits a model's request (E-1756).
   let summarised: ChatMessage[] | undefined;
   const quotesNote = (input: unknown): string => unreadQuotes({
-    input, system: opts.system, tools: opts.tools, his: words,
+    input, system: opts.system, tools: opts.tools, his: typed === words ? words : `${typed}\n${words}`,
     messages: () => [...(summarised ??= opts.beforeSummary?.() ?? []), ...(opts.traceFrom ?? history), ...newMessages],
     request: [objective, ...continuedTask.flatMap((m) => (m.role === "user" ? [m.text] : []))].join("\n"),
   });
   // Safe to fetch even when tainted (and links Michael adds while it runs). A page an earlier session opened tells its site nothing new.
-  const knownUrls = new Set([...urlsIn(words), ...(opts.earlier?.read ?? [])]);
+  const knownUrls = new Set([...urlsIn(typed), ...(opts.earlier?.read ?? []), ...(opts.knownUrls ?? [])]);
   const shownLinks = new Set<string>(); // links listed from the pages this task read: for readers without cookies only (E-1469)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
-  let userText = opts.unattended ? words : [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), objective].join("\n");
+  let userText = notHis ? typed : [...continuedTask.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => m.text), objective].map(withoutSteer).join("\n");
+  saidNow = () => userText;
+  urlsNow = () => knownUrls;
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
   let steered = false; // a steered message makes even small talk a real request (it may need tools)
   const takeSteer = (): string[] => {
@@ -1085,7 +1107,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const aboutPast = asksAboutPast(words);
   let before: ReturnType<typeof earlierRequests> | undefined;
   const talk = () => before ??= earlierRequests(history, opts.tools);
-  const hisWords = [...asked, ...(needsTalk(words) ? [askedBefore(history.filter((m) => m.role === "user" && !m.internal).slice(-20).map((m) => withoutSteer(m.text)))] : [])];
+  const hisWords = [...asked, ...(needsTalk(words) ? [askedBefore(history.filter((m) => m.role === "user" && !m.internal && !m.untrusted).slice(-20).map((m) => withoutSteer(m.text)))] : [])];
   const reads = { facts: !aboutPast && asked.every(asksToKnow) };
   const claimsOne = (text: string) => CLAIMS_ACTION.test(text) || missingActionEvidence(text, [], reads) || claimsUnrelatedAction(text, [], reads);
   /** Somebody is to be told something, no tool brought it to them, now or earlier in this talk, and IMPEX says that it went out (E-1914). */
@@ -1826,9 +1848,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // A telephone number nobody gave is not kept for later (E-1205). To keep one, a sub-agent's report is source enough.
         if (tool?.keepsText && valid.ok && !held && !started && verdict.decision !== "deny") verdict = inventedNumber(tool, valid.input, (n) => numberGuessed(n, () => true, true), addressesNow().pictured) ?? verdict;
         // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
-        // needs his own yes, never in a task that read outside text. The use is counted before it runs.
-        if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing && !tainted) {
-          const standingId = opts.standing.match({ tool: call.name, input: valid.input, risk, earlier: record.steps });
+        // needs his own yes; in a task that read outside text only a repair's own edits (the gate decides). The use is counted before it runs.
+        if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing) {
+          const standingId = opts.standing.match({ tool: call.name, input: valid.input, risk, earlier: record.steps }, tainted);
           if (standingId) {
             const again = checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, shownLinks, userText, said: currentTaskOrigin()?.said ?? [], standing: true, knownAddresses: addressesNow(), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
             if (again.decision === "allow") {
@@ -2002,7 +2024,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             } else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
           }
         }
-        const untrusted = ran && tool?.untrustedOutput && valid.ok && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)));
+        const untrusted = ran && (result.outside === true || (tool?.untrustedOutput && valid.ok && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)))));
         if (untrusted) {
           tainted = true;
           record.tainted = true;

@@ -50,8 +50,8 @@ export function firstLook(text: string, kept: boolean): { text: string; whole: b
   return { text: `${text.slice(0, FIRST_CHARS)}\n[The file goes on for ${(text.length - FIRST_CHARS).toLocaleString("en-US")} more characters.${kept ? " Call read_file with find to look in all of it." : " Only its beginning was read."}]`, whole: false };
 }
 
-/** A file's name as one short line: whoever made the file chose it. */
-export const plainName = (name: string) => name.replace(/[\p{C}"“”<>\s]+/gu, " ").trim().slice(0, 60) || "file";
+/** A file's name as one short line: whoever made the file chose it. In the chat, square brackets mark what is not the person's own words (E-1511). */
+export const plainName = (name: string) => name.replace(/[\p{C}"“”<>[\]\s]+/gu, " ").trim().slice(0, 60) || "file";
 
 /** Said to the model when files are kept: without it, models answered about a lease they could no longer see. */
 export const FILES_SYSTEM = " There are files in this chat, sent by the user or made by you (named under 'Saved context'). You do not see their text now: call read_file before you say anything about what one contains, and never answer about a file from memory or by guessing. To change one you made, read it, then make the whole file again under its name.";

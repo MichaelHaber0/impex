@@ -22,6 +22,10 @@ export interface ToolContext {
   isGuess?(address: string): boolean;
   /** A phone number that stands neither in his words nor in anything the task read (E-1205). */
   isGuessedNumber?(number: string): boolean;
+  /** What Michael himself wrote in this task. Work that a tool hands on after outside text (a later run, a helper, the other machine) is held to these words, never to its own text (ADR-0377). */
+  said?: string;
+  /** Addresses this task may open without a question; a helper it starts gets the same ones. */
+  knownUrls?: ReadonlySet<string>;
 }
 
 export interface Tool<I = unknown> {
@@ -138,8 +142,11 @@ export interface Tool<I = unknown> {
   interaction?: {
     descriptive: readonly string[];
     trustedHosts?: readonly string[];
-    /** The names the UI itself gives the controls this call acts on (from the newest snapshot), checked like `descriptive`. */
-    labelsOf?(input: I): readonly string[];
+    /**
+     * The names the UI itself gives the controls this call would press (from the newest snapshot), checked like `descriptive`; `""` for one
+     * without a name. Undefined: nobody can tell what it would press, and after untrusted text it is not run on auto and full (E-1754).
+     */
+    labelsOf?(input: I): readonly string[] | undefined;
   };
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;
@@ -189,6 +196,8 @@ export interface ToolOutput {
    * the message asks for exactly this (`firstCall`), the reply is these words and no model is asked (ADR-0378).
    */
   answer?: string;
+  /** The text shows lines of a file written after outside text was read, though the call itself names no such place (E-1518): taints the task. */
+  outside?: boolean;
   /** Whether this very result shows private data, for a tool marked `privateOutput` that knows (E-1477). Left out: `resultIsPrivate`. */
   private?: boolean;
   /** The answer is only likely. A model is asked for a better one first, with this same tool; without one these words are the reply. */
@@ -210,6 +219,7 @@ export interface ToolResult {
   artifact?: ToolOutput["artifact"];
   images?: ImagePart[];
   answer?: string;
+  outside?: boolean;
   private?: boolean;
   unsure?: boolean;
 }
@@ -672,7 +682,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: out.answer, ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
+          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: out.answer, ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.outside ? { outside: true } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
         } catch (e) {
           const full = describeThrown(e);
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).

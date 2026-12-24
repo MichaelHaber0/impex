@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { noteWritten } from "../tools/builtin/trust.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { makeZip } from "../workspace/artifacts.ts";
 import type { CapabilityRegistry } from "../workspace/capabilities.ts";
@@ -164,11 +165,12 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       let previous: string[] = [];
       try { previous = (JSON.parse(ws.read(`${dir}/.site/manifest.json`).toString("utf8")) as { files?: string[] }).files ?? []; } catch { /* first build */ }
       for (const old of previous) if (!out.files.has(old) && ws.exists(`${dir}/${old}`)) ws.remove(`${dir}/${old}`);
-      for (const [rel, content] of out.files) ws.write(`${dir}/${rel}`, content);
+      const put = (rel: string, content: string | Buffer) => { ws.write(`${dir}/${rel}`, content); ws.noteWritten(`${dir}/${rel}`, ctx.tainted); };
+      for (const [rel, content] of out.files) put(rel, content);
       const kept: string[] = [];
-      for (const [rel, content] of out.starters) { if (ws.exists(`${dir}/${rel}`)) kept.push(rel); else ws.write(`${dir}/${rel}`, content); }
+      for (const [rel, content] of out.starters) { if (ws.exists(`${dir}/${rel}`)) kept.push(rel); else put(rel, content); }
       ws.write(`${dir}/.site/manifest.json`, JSON.stringify({ files: [...out.files.keys()] }));
-      ws.write(`${dir}/.site/spec.json`, JSON.stringify(spec, null, 2));
+      put(".site/spec.json", JSON.stringify(spec, null, 2));
       // What this build lost that the last one had (E-881): said now, kept in .site/dropped.json, and failed by site_check until it is back.
       const nowFeatures = featuresOf(spec);
       let before: Features | undefined;
@@ -352,13 +354,16 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       let shotBytes = 0;
       for (const f of ws.list("reports/site")) if (/-(?:mobile|desktop)-\d+\.png$/.test(f.path) && shotBytes + f.bytes < 3_000_000) { shotBytes += f.bytes; files.push([`screenshots/${path.basename(f.path)}`, ws.read(f.path)]); }
       const zip = makeZip(files);
+      const outside = files.some(([rel]) => ws.isUntrusted(`${dir}/${rel}`));
       ws.write(`dist/${name}.zip`, zip);
+      ws.noteWritten(`dist/${name}.zip`, outside);
       let staged = "";
       if (i.stage) {
         if (!o.outputsDir) throw new Error("This setup has no outputs folder to stage into.");
         const target = path.join(o.outputsDir, `${(ws.meta.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "site").slice(0, 40)}-${ws.id.slice(2, 8)}`, `${name}-site`);
         fs.rmSync(target, { recursive: true, force: true });
         for (const [rel, bytes] of files) if (!/^(?:TEST-REPORT\.md|PUBLISHING\.md|screenshots\/)/.test(rel)) { const dest = path.join(target, ...rel.split("/")); fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, bytes); }
+        noteWritten(target, outside);
         const rootWs = path.dirname(path.resolve(o.outputsDir));
         staged = ` The tested files are also in ${target}; to publish for free, the owner can approve site_publish (IMPEX's own address) or cloudflare_pages_publish with folder "${path.relative(rootWs, target).split(path.sep).join("/")}". Nothing was published.`;
       }

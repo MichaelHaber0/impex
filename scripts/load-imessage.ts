@@ -3,10 +3,11 @@
 // Every text carries a marker (u017m00003); the fake model answers with the markers it was asked about and the owners of
 // every marker it was shown, so loss, duplicates, order and one person's data reaching another are counted, not guessed.
 //
-// Run: node scripts/load-imessage.ts [scenario ...] [--users 100] [--seconds 60] [--rate 1] [--model-ms 1500] [--limit-mb 180] [--json file]
-// Scenarios: steady burst flood slowfile bigfiles voicenotes faults kill ratelimit broker soak (default: all but soak). Exit code 1 when
+// Run: node scripts/load-imessage.ts [scenario ...] [--users 100] [--seconds 60] [--rate 1] [--model-ms 1500] [--limit-mb 180 [--bare]] [--json file]
+// Scenarios: steady burst flood slowfile bigfiles badfiles voicenotes faults kill ratelimit broker soak (default: all but soak). Exit code 1 when
 // a text was lost in silence, answered twice or out of order, or reached another person. What it cannot show: Photon's and
-// the free models' real speed and limits, a real phone, the 1 GB server's disk and CPU (--limit-mb sets its memory limit).
+// the free models' real speed and limits, a real phone, the 1 GB server's disk and CPU (--limit-mb sets its memory limit; --bare leaves out
+// the settings of deploy/impex-public-memory.conf).
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -15,7 +16,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { deflateSync } from "node:zlib";
 import { isEntryPoint } from "../src/shared/entry.ts";
+import { zipStore } from "../test/unit/zip-helper.ts";
 import type { ServerConfig } from "./load-imessage-server.ts";
 
 const PROJECT = "pho_prj_loadtest", LINE = "+12025550199", ORIGIN = "https://public.example";
@@ -38,7 +41,12 @@ interface Stats { rss: number; heap: number; external: number; cpuMs: number; lo
 
 export interface World { users: number; modelMs: number; models?: number; modelRpm?: number; providers?: number; atOnce?: number; faults?: Faults; gc?: boolean; receipts?: boolean; verbose?: boolean;
   /** Megabytes the server process may use, enforced by the kernel as systemd's MemoryMax does (Linux cgroup v1, root); 0: no limit. */
-  limitMb?: number }
+  limitMb?: number;
+  /** Without the memory settings of deploy/impex-public-memory.conf, as a unit runs that does not have them. */
+  bare?: boolean }
+
+/** What the service's memory drop-in sets, so that the test measures what is installed. */
+const SERVICE_ENV: Record<string, string> = Object.fromEntries([.../^Environment=(.*)$/m.exec(readFileSync(new URL("../deploy/impex-public-memory.conf", import.meta.url), "utf8"))![1]!.matchAll(/(\w+)=(\S+)/g)].map((m) => [m[1]!, m[2]!]));
 
 function memoryDir(): string | undefined {
   try {
@@ -89,6 +97,8 @@ export class LoadWorld {
   garbled = 0;
   /** What an iPhone records for a five-minute voice note; the line turns it into 9.6 MB of sound first. */
   caf = Buffer.alloc(0);
+  /** Files a scenario made itself, by the word in their attachment id (pho_att_own_<word>). */
+  readonly files = new Map<string, { name: string; type: string; bytes: Buffer }>();
   peakRss = 0;
   samples: { at: number; rss: number; heap: number; external: number }[] = [];
 
@@ -128,7 +138,7 @@ export class LoadWorld {
   async boot() {
     const config: ServerConfig = { dir: this.dir, port: this.port, photonPort: (this.photon.address() as { port: number }).port, accountKey: this.accountKey, projectId: PROJECT, secret: `whsec_${this.key.toString("base64")}`, seats: this.o.users, modelMs: this.o.modelMs, models: this.o.models ?? 3, modelRpm: this.o.modelRpm ?? 0, providers: this.o.providers ?? 1, atOnce: this.o.atOnce ?? 0, clock: this.clock, verbose: this.o.verbose };
     const args = [...(this.o.gc ? ["--expose-gc"] : []), fileURLToPath(new URL("./load-imessage-server.ts", import.meta.url))];
-    const env = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LOAD_SERVER: JSON.stringify(config) };
+    const env = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LOAD_SERVER: JSON.stringify(config), ...(this.o.limitMb && !this.o.bare ? SERVICE_ENV : {}) };
     const group = memoryGroup(this.o.limitMb ?? 0);
     this.child = group ? spawn("/bin/sh", ["-c", `${group}exec "$0" "$@"`, process.execPath, ...args], { env, stdio: ["ignore", "inherit", "inherit", "ipc"] })
       : spawn(process.execPath, args, { env, stdio: ["ignore", "inherit", "inherit", "ipc"] });
@@ -137,6 +147,12 @@ export class LoadWorld {
     this.watch = setInterval(() => this.note(), 100).unref();
     this.child.on("exit", (code, signal) => { if (this.closing || this.killing) return; this.died.push(String(code ?? signal)); void this.boot(); /* as systemd's Restart=on-failure */ });
     this.port = await new Promise<number>((resolve) => this.child.on("message", (m: { type: string; port?: number }) => { if (m.type === "ready") resolve(m.port!); }));
+  }
+
+  /** A request from someone's call page. */
+  post(path: string, body: string | Buffer, cookie: string, n: number): Promise<Response> {
+    const base = `http://127.0.0.1:${this.port}`;
+    return fetch(base + path, { method: "POST", headers: { origin: base, "x-impex-client-ip": `203.0.113.${n % 250}`, ...(cookie ? { cookie } : {}) }, body: body as string });
   }
 
   get pid() { return this.child.pid!; }
@@ -236,6 +252,12 @@ export class LoadWorld {
       const { handle } = JSON.parse(raw.toString()) as { handle: string };
       return json(201, { id: `pho_asg_${handle.slice(1)}`, projectId: PROJECT, platform: "imessage", handle, assignedPhoneNumber: LINE });
     }
+    const own = /\/attachments\/pho_att_own_(\w+)(\/content)?$/.exec(path), made = own && this.files.get(own[1]!);
+    if (made) {
+      if (!own[2]) return json(200, { id: path.split("/").at(-1), filename: made.name, contentType: made.type, sizeBytes: made.bytes.length });
+      res.writeHead(200, { "content-type": made.type, "content-length": made.bytes.length });
+      return res.end(made.bytes);
+    }
     const file = /\/attachments\/pho_att_(\w+?)_(\d+)_(\d+)(\/content)?$/.exec(path); // pho_att_<label>_<bytes>_<delay ms>
     if (file) {
       const size = Number(file[2]);
@@ -276,8 +298,8 @@ export class LoadWorld {
   /** The speech engine behind the broker: takes a second, and says so when the recording did not arrive whole. */
   private async listen(raw: Buffer, res: ServerResponse) {
     const audio = Buffer.from((JSON.parse(raw.toString("latin1")) as { audio: string }).audio, "base64");
-    // The large notes end with a byte the test chose; a converted five-minute note is over 1 MB.
-    const whole = audio.toString("latin1", 4, 8) === "ftyp" && (audio.at(-1) === 7 || (this.caf.length > 0 && audio.length > 1_000_000)) || (audio.toString("latin1", 0, 4) === "RIFF" && audio.length > 9_000_000);
+    // ffmpeg writes the index of an M4A last; a sentence from a call ends with a byte the test chose.
+    const whole = audio.toString("latin1", 4, 8) === "ftyp" ? audio.includes("moov") : audio.toString("latin1", 0, 4) === "RIFF" && audio.at(-1) === 7;
     if (whole) this.heard++; else this.garbled++;
     await sleep(1000);
     res.writeHead(200, { "content-type": "application/json" });
@@ -359,8 +381,18 @@ async function result(name: string, w: LoadWorld, extra: Row = {}, who?: readonl
   };
 }
 
-let LIMIT = 0;
-const world = async (o: World) => { o = { limitMb: LIMIT, ...o }; const w = new LoadWorld(o); await w.open(); const s = await w.stats(); w.hookMs = []; w.cpuBefore = s.cpuMs; return w; };
+/** One page that holds `words` words, all of them where they can be seen: small as a file, a few hundred megabytes when it is read. */
+function crowdedPdf(words: number): Buffer {
+  const text = deflateSync(Buffer.from(`BT /F1 4 Tf ${Array.from({ length: words }, (_, i) => `1 0 0 1 ${10 + (i % 50) * 11} ${10 + (i % 700)} Tm (ABCDEFGH) Tj`).join(" ")} ET`));
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [5 0 R] /Count 1 >>", `<< /Length ${text.length} /Filter /FlateDecode >>\nstream\n${text.toString("latin1")}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 3 0 R /Resources << /Font << /F1 4 0 R >> >> >>"];
+  let out = "%PDF-1.4\n";
+  const at = objects.map((o, i) => { const start = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return `${String(start).padStart(10, "0")} 00000 n \n`; });
+  return Buffer.from(`${out}xref\n0 6\n0000000000 65535 f \n${at.join("")}trailer << /Size 6 /Root 1 0 R >>\nstartxref\n${out.length}\n%%EOF\n`, "latin1");
+}
+
+let LIMIT = 0, BARE = false;
+const world = async (o: World) => { o = { limitMb: LIMIT, bare: BARE, ...o }; const w = new LoadWorld(o); await w.open(); const s = await w.stats(); w.hookMs = []; w.cpuBefore = s.cpuMs; return w; };
 
 const SCENARIOS: Record<string, (c: Cli) => Promise<Row>> = {
   async steady(c) {
@@ -397,16 +429,45 @@ const SCENARIOS: Record<string, (c: Cli) => Promise<Row>> = {
       return await result("slowfile", w, { counted: `${rest.length} others` }, rest);
     } finally { await w.close(); }
   },
-  /** Everyone sends three 9 MB voice notes at once: does the memory stay under the service's 180 MB? */
+  /** Everyone sends three 9 MB voice notes at once: does the memory stay under the service's 180 MB? Needs ffmpeg. */
   async bigfiles(c) {
     const w = await world({ users: Math.min(c.users, 25), modelMs: c.modelMs, verbose: c.verbose });
     try {
-      for (const p of w.people) for (let i = 0; i < 3; i++) void w.hook(p, { type: "voice", attachmentId: `pho_att_big${i}_9000000_200` });
+      const made = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anoisesrc=d=290:a=0.3:r=48000", "-ac", "2", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "256k", "-f", "ipod", "-y", join(w.dir, "big")], { encoding: "utf8" });
+      if (made.status !== 0) throw new Error(`ffmpeg could not make the voice note: ${made.stderr || made.error}`);
+      w.files.set("big", { name: "note.m4a", type: "audio/mp4", bytes: readFileSync(join(w.dir, "big")) });
+      for (const p of w.people) for (let i = 0; i < 3; i++) void w.hook(p, { type: "voice", attachmentId: "pho_att_own_big" });
       await sleep(500);
       for (const p of w.people) w.say(p, "about these recordings");
       for (let i = 0; i < 30; i++) { await sleep(500); await w.stats(); }
       await w.settle(480_000);
       return await result("bigfiles", w, { voiceNotesHeard: w.heard, voiceNotesDamaged: w.garbled });
+    } finally { await w.close(); }
+  },
+  /**
+   * Five people each send a small file made to use up the memory when it is opened, twice over; the others text. None may end the
+   * line (E-1500, E-1501). Only meaningful with --limit-mb 180; needs pdftotext and ffmpeg in the PATH.
+   */
+  async badfiles(c) {
+    const w = await world({ users: Math.max(10, Math.min(c.users, 25)), modelMs: c.modelMs, verbose: c.verbose });
+    try {
+      const heic = join(w.dir, "picture"); // one frame of 25 megapixels under the name an iPhone picture has
+      const drawn = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=gray:size=4992x4992:rate=5", "-frames:v", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-f", "mp4", "-y", heic], { encoding: "utf8" });
+      if (drawn.status !== 0) throw new Error(`ffmpeg could not make the picture: ${drawn.stderr || drawn.error}`);
+      const picture = readFileSync(heic);
+      picture.write("heic", 8, "latin1");
+      const office = (name: string, files: Record<string, string>) => ({ name, type: "application/octet-stream", bytes: zipStore({ "[Content_Types].xml": "<Types/>", "docProps/thumbnail": randomBytes(75_000).toString("base64"), ...files }) });
+      const much = (s: string) => s.repeat(Math.floor(6_290_000 / s.length));
+      w.files.set("sheet", office("a.xlsx", { "xl/workbook.xml": much("<a>"), "xl/worksheets/sheet1.xml": '<row><c r="A1"><v>1</v></c></row>' }));
+      w.files.set("words", office("a.xlsx", { "xl/workbook.xml": "<workbook/>", "xl/sharedStrings.xml": much("<si><t>ab</t></si>"), "xl/worksheets/sheet1.xml": '<row><c r="A1" t="s"><v>340000</v></c></row>' }));
+      w.files.set("letter", office("a.docx", { "word/document.xml": much("&#65;") }));
+      w.files.set("page", { name: "a.pdf", type: "application/pdf", bytes: crowdedPdf(300_000) });
+      w.files.set("picture", { name: "a.heic", type: "image/heic", bytes: picture });
+      const [bad, calm] = [w.people.slice(0, w.files.size), w.people.slice(w.files.size)];
+      for (let round = 0; round < 2; round++) for (const [i, word] of [...w.files.keys()].entries()) void w.hook(bad[i]!, { type: "attachment", attachmentId: `pho_att_own_${word}` });
+      await chatter(w, calm, Math.min(c.seconds, 40), c.rate * 2);
+      await w.settle(90_000);
+      return await result("badfiles", w, { counted: `${calm.length} others`, lineEnded: w.died.length, toldTheSenders: bad.map((p) => p.bubbles.at(-1)!.text.slice(0, 90)) }, calm);
     } finally { await w.close(); }
   },
   /** Everyone sends one five-minute voice note as an iPhone records it: small to download, 9.6 MB of sound once it is opened. Needs ffmpeg. */
@@ -422,6 +483,29 @@ const SCENARIOS: Record<string, (c: Cli) => Promise<Row>> = {
       for (const p of w.people) w.say(p, "about this recording");
       await w.settle(240_000);
       return await result("voicenotes", w, { voiceNoteMb: Math.round(w.caf.length / 104857.6) / 10, voiceNotesHeard: w.heard, voiceNotesDamaged: w.garbled });
+    } finally { await w.close(); }
+  },
+  /** Four people on a call each send 40 of the longest sentences a call page may send, all at once; the others text (E-1513). */
+  async callers(c) {
+    const w = await world({ users: Math.max(10, Math.min(c.users, 25)), modelMs: c.modelMs, verbose: c.verbose });
+    try {
+      const sentence = Buffer.alloc(800_044, 7);
+      sentence.write("RIFF", 0, "latin1"); sentence.writeUInt32LE(800_036, 4); sentence.write("WAVEfmt ", 8, "latin1"); sentence.writeUInt32LE(16, 16); sentence.writeUInt16LE(1, 20); sentence.writeUInt16LE(1, 22);
+      sentence.writeUInt32LE(16_000, 24); sentence.writeUInt32LE(32_000, 28); sentence.writeUInt16LE(2, 32); sentence.writeUInt16LE(16, 34); sentence.write("data", 36, "latin1"); sentence.writeUInt32LE(800_000, 40);
+      const [talking, calm] = [w.people.slice(0, 4), w.people.slice(4)];
+      const answers: Record<string, number> = {};
+      const calls = Promise.all(talking.map(async (p) => {
+        void w.hook(p, { type: "text", text: "call me" });
+        const link = () => p.bubbles.map((b) => /\/call#([a-f0-9]{64})/.exec(b.text)?.[1]).find(Boolean);
+        if (!await w.until(() => Boolean(link()), 20_000)) throw new Error("No link to call.");
+        const opened = await w.post("/call/open", JSON.stringify({ key: link() }), "", p.n);
+        const cookie = (opened.headers.get("set-cookie") ?? "").split(";")[0]!;
+        await Promise.all(Array.from({ length: 40 }, async () => { const r = await w.post("/call/turn", sentence, cookie, p.n).then((x) => String(x.status), () => "cut off"); answers[r] = (answers[r] ?? 0) + 1; }));
+      }));
+      await chatter(w, calm, Math.min(c.seconds, 40), c.rate * 2);
+      await calls;
+      await w.settle(90_000);
+      return await result("callers", w, { counted: `${calm.length} others`, lineEnded: w.died.length, sentences: answers }, calm);
     } finally { await w.close(); }
   },
   async faults(c) {
@@ -464,9 +548,10 @@ const SCENARIOS: Record<string, (c: Cli) => Promise<Row>> = {
 };
 
 if (isEntryPoint(import.meta.url)) {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { users: { type: "string", default: "100" }, seconds: { type: "string", default: "60" }, rate: { type: "string", default: "1" }, "model-ms": { type: "string", default: "1500" }, json: { type: "string" }, "limit-mb": { type: "string", default: "0" }, verbose: { type: "boolean", default: false } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { users: { type: "string", default: "100" }, seconds: { type: "string", default: "60" }, rate: { type: "string", default: "1" }, "model-ms": { type: "string", default: "1500" }, json: { type: "string" }, "limit-mb": { type: "string", default: "0" }, bare: { type: "boolean", default: false }, verbose: { type: "boolean", default: false } } });
   const cli: Cli = { users: Number(values.users), seconds: Number(values.seconds), rate: Number(values.rate), modelMs: Number(values["model-ms"]), verbose: values.verbose };
   LIMIT = Number(values["limit-mb"]);
+  BARE = values.bare;
   const names = positionals.length ? positionals : Object.keys(SCENARIOS).filter((n) => n !== "soak");
   const rows: Row[] = [];
   for (const name of names) {
@@ -474,7 +559,7 @@ if (isEntryPoint(import.meta.url)) {
     if (!run) throw new Error(`Unknown scenario ${name}: ${Object.keys(SCENARIOS).join(", ")}`);
     const row = await run(cli);
     rows.push(row);
-    if (["silentlyLost", "answeredTwice", "repeatedBubbles", "outOfOrder", "crossUser", "voiceNotesDamaged"].some((k) => (row[k] ?? 0) !== 0)) process.exitCode = 1;
+    if (["silentlyLost", "answeredTwice", "repeatedBubbles", "outOfOrder", "crossUser", "voiceNotesDamaged", "lineEnded"].some((k) => (row[k] ?? 0) !== 0)) process.exitCode = 1;
     console.log(JSON.stringify(row));
   }
   if (values.json) writeFileSync(values.json, JSON.stringify({ node: process.version, ...cli, rows }, null, 2));

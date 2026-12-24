@@ -90,6 +90,8 @@ function standing(goal: Goal, there: string): string[] {
 
 /** The goal as he asked for it, with what he wrote himself when he resumed it (E-1432): all that counts as his words in a session. */
 const requestOf = (goal: Goal): string => [goal.ask ?? goal.objective, ...(goal.answers ?? [])].join("\n\n");
+/** What there is to do: the goal's own text, but for a goal IMPEX started itself, whose text quotes a log or a page (E-1425). */
+const briefOf = (goal: Goal): string => [(goal.own ? goal.ask : undefined) ?? goal.objective, ...(goal.answers ?? [])].join("\n\n");
 const hisAnswers = (goal: Goal): string[] => (goal.answers?.length ? [`What ${ownerName()} wrote when he resumed it, the latest last (his own words, part of the goal): ${goal.answers.map((a) => `"${a.replace(/\s+/g, " ")}"`).join(" ")}`] : []);
 
 export function goalPrompt(goal: Goal, there = ""): string {
@@ -224,6 +226,8 @@ const AUDIT_LIMIT_MIN = 30;
 const SECOND_LOOK_MIN = 15;
 const looks = (steps: readonly StepRecord[]) => steps.filter((x) => x.ok && !x.denied).length;
 const answersIn = (messages: readonly ChatMessage[]) => messages.flatMap((m) => (m.role === "assistant" && !m.toolCalls?.length ? [m.text] : []));
+/** What a check of the goal's work is started with: it does nothing he asked of the goal itself, and a title written after outside text is not his (ADR-0377). */
+const checkRun = (goal: Goal) => ({ unattended: GOAL_RUN, request: `Audit the acceptance checklists of ${goal.outside ? "this goal" : `"${goal.title}"`}`, ...(goal.outside ? { outside: true } : {}) });
 
 /**
  * The copies of the goal's projects its audit works in (E-1564): it runs the program and tries bad input, and what that leaves
@@ -267,7 +271,7 @@ function quotesFor(app: App, goal: Goal, projects: readonly Workspace[]): Quotes
     if (!session) return { missing: [] };
     const docs = projects.flatMap((ws) => ws.list().filter((f) => TEXT_DOC.test(f.path) && !SCRATCH.test(f.path) && f.bytes <= MAX_DOC_BYTES).map((f) => ({ file: f.path, text: ws.read(f.path).toString("utf8") })));
     const all = [...readSessionArchive(sessionArchiveDir(app.config.dataDir), session.id), ...session.messages];
-    return quotesOnRecord(docs, { request: goal.objective, his: requestOf(goal), messages: () => all, tools: app.tools });
+    return quotesOnRecord(docs, { request: goal.objective, his: [...new Set([requestOf(goal), briefOf(goal)])].join("\n"), messages: () => all, tools: app.tools });
   } catch (e) {
     app.logger.warn("goal_quotes", { goal: goal.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
     return { missing: [] };
@@ -279,7 +283,7 @@ async function secondLook(app: App, goal: Goal, files: readonly string[], copies
   try {
     const session = app.orchestrator.createSession(), items = first.map((r) => r.item);
     const r = await app.orchestrator.handle(session, secondLookPrompt(goal.title, files, copies, first, quotes), {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(SECOND_LOOK_MIN * 60_000)]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(SECOND_LOOK_MIN * 60_000)]), ...checkRun(goal), earlier: wroteBefore(app, goal), finding: verdictOf(items),
     });
     const refuted = looks(r.steps ?? []) ? standsAfter(first, verdictIn(answersIn(session.messages), items)) : first;
     app.logger.info("goal_audit_second_look", { goal: goal.id, refuted: first.length, stands: refuted.length });
@@ -314,7 +318,7 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], open: re
     // Killed after it gave its verdict and before the goal knew: that verdict counts, and nothing is asked again (E-1572).
     const known = cut && before >= 3 ? given() : undefined;
     const r = known && settlesAll(known, items.length) ? undefined : await app.orchestrator.handle(session, cut ? auditGoesOn(open, given()?.strange, quotes) : auditPrompt(goal.title, named, Object.values(copies), open, after, quotes), {
-      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items, more), ...(cut ? { resume: true } : {}),
+      signal: AbortSignal.any([signal, limit.signal]), ...checkRun(goal), earlier: wroteBefore(app, goal), finding: verdictOf(items, more), ...(cut ? { resume: true } : {}),
     });
     const looked = before + looks(r?.steps ?? []);
     const costUsd = r?.costUsd ?? 0;
@@ -472,6 +476,8 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
       signal,
       unattended: GOAL_RUN,
       request: requestOf(goal),
+      // Its addresses were looked at when it was handed over, but those a repair quotes from a page or a log were not (E-1695).
+      ...(goal.outside ? { outside: true, brief: briefOf(goal), ...(goal.own ? {} : { opens: goal.objective }) } : {}),
       mission: goal.id,
       earlier: { did: record.did.map((d) => ({ ...d, changes: true })), read: record.read, ...(record.outside ? { outside: true } : {}), ...(goal.plan ? { plan: goal.plan } : {}) },
       interim: isProgressNote,

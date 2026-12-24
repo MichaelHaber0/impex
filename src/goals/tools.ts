@@ -3,6 +3,7 @@ import type { Tool } from "../tools/registry.ts";
 import type { Goal, GoalStore } from "./store.ts";
 import { currentTaskOrigin, nearlySame } from "../brain/initiative.ts";
 import { OWN_LINE } from "../governor-recipients.ts";
+import { marksFrom } from "../execution/handover.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
 import { showsKept } from "../models/private-data.ts";
 
@@ -24,7 +25,7 @@ export function describeGoal(g: Goal, now: number = Date.now(), halted = false):
  * Adds a goal unless the same one is already open; the one place both start_goal and the cloud server's owner API
  * (a goal handed over from the PC, ADR-0100) create goals, so both keep the same rules.
  */
-export function addGoal(store: GoalStore, g: { title: string; objective: string; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): string {
+export function addGoal(store: GoalStore, g: { title: string; objective: string; ask?: string; outside?: boolean; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): string {
   // The same goal again (ADR-0086): the one already running or waiting is enough.
   const twin = store.list().find((x) => (x.status === "active" || x.status === "blocked") && (nearlySame(x.title, g.title) || nearlySame(x.objective, g.objective)));
   if (twin) {
@@ -42,7 +43,7 @@ export function addGoal(store: GoalStore, g: { title: string; objective: string;
  * running while the PC is off; it cannot use the PC's apps, files, screen or signed-in browser.
  */
 export interface CloudGoals {
-  add(g: { title: string; objective: string; maxRounds: number; maxHours?: number }): Promise<string>;
+  add(g: { title: string; objective: string; maxRounds: number; maxHours?: number; outside?: true; said?: string }): Promise<string>;
   list(): Promise<string>;
   /** Michael's "Where work runs" setting. */
   mode(): "both" | "computer" | "cloud";
@@ -73,19 +74,20 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     input: startInput,
     async run({ title, objective, max_sessions, max_hours, due, where }, ctx) {
       const maxRounds = max_sessions ?? limits.maxRounds;
+      const marks = marksFrom(ctx); // after outside text, its text is not his: what he wrote goes with it (E-1696)
       if (cloud) {
         const mode = cloud.mode();
         const place = mode === "cloud" ? "cloud" : where ?? "here";
         if (place === "cloud") {
           if (mode === "computer") throw new Error("Michael chose to run work on his computer only, so the goal is not sent to the cloud server. Start it here instead (where: here).");
           let out: string;
-          try { out = await cloud.add({ title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}) }); } catch (e) {
+          try { out = await cloud.add({ title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...marks }); } catch (e) {
             throw new Error(`The cloud server could not take the goal, so nothing was started there: ${e instanceof Error ? e.message : String(e)}`);
           }
           return `On the cloud server: ${out}`;
         }
       }
-      return addGoal(store, { title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...(due ? { dueAt: new Date(due.length === 10 ? `${due}T23:59:00` : due).toISOString() } : {}), ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}) });
+      return addGoal(store, { title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...(due ? { dueAt: new Date(due.length === 10 ? `${due}T23:59:00` : due).toISOString() } : {}), ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}), ...(marks.outside ? { outside: true, ask: marks.said } : {}) });
     },
   };
 

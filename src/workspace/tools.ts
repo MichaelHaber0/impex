@@ -178,10 +178,11 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     contained: true,
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, path: rel, content: z.string().max(1_000_000), worker }).strict(),
-    async run(i) {
+    async run(i, ctx) {
       const ws = get(i.workspace);
       if (namesFolder(i.path) && !i.content) return `Made the empty folder ${ws.makeFolder(i.path)}/ (workspace_files lists files only). Files go straight in: their folders are made as needed.`;
       const r = ws.write(i.path, i.content, by(i.worker));
+      ws.noteWritten(r.path, ctx.tainted);
       return `${r.created ? "Created" : "Replaced"} ${r.path} (${r.bytes} bytes).`;
     },
   };
@@ -193,8 +194,10 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     contained: true,
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, path: rel, find: z.string().min(1).max(100_000), replace: z.string().max(200_000), all: z.boolean().optional(), worker }).strict(),
-    async run(i) {
-      const r = get(i.workspace).edit(i.path, i.find, i.replace, { all: i.all ?? false, ...by(i.worker) });
+    async run(i, ctx) {
+      const ws = get(i.workspace);
+      const r = ws.edit(i.path, i.find, i.replace, { all: i.all ?? false, ...by(i.worker) });
+      if (ctx.tainted) ws.noteWritten(r.path, true);
       return r.replaced ? `Edited ${r.path}: ${r.replaced} replacement${r.replaced === 1 ? "" : "s"}.` : `Nothing to change in ${r.path}: the text to replace is not there, and the new text is there already.`;
     },
   };
@@ -250,6 +253,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
         ws.record("failed", `${what}: could not run`, { evidence: (e as Error).message });
         throw e;
       }
+      if (r.changed.length && (ctx.tainted || ws.untrusted().size)) ws.markUntrusted(r.changed); // the program could read what came from outside
       const stop = r.stopped ? ` Stopped: ${r.stopped === "disk" ? `the workspace went over its disk quota${r.rolledBack ? " (files put back as before the run)" : ""}` : r.stopped === "memory" ? "memory limit" : r.stopped === "timeout" ? "time limit" : r.stopped === "output" ? "too much output" : "cancelled"}.` : "";
       const verdict = i.kind === "test" ? testVerdict(r.stdout, ws.filesDir) : undefined;
       const head = `Ran ${what} in the ${r.backend} sandbox: exit ${r.exitCode ?? "none"} in ${(r.durationMs / 1000).toFixed(1)} s.${verdict?.line ?? ""}${stop}${r.changed.length ? ` Changed: ${r.changed.slice(0, 20).join(", ")}${r.changed.length > 20 ? ", …" : ""}.` : ""}`;
@@ -282,7 +286,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       slides: z.array(z.object({ title: z.string().max(300), bullets: z.array(z.string().max(600)).max(20).optional() }).strict()).min(1).max(100).optional(),
       files: z.array(rel).max(2000).optional(),
     }).strict(),
-    async run(i): Promise<ToolOutput> {
+    async run(i, ctx): Promise<ToolOutput> {
       const ws = get(i.workspace);
       const ext = extOf(i.path);
       const need = (v: unknown, what: string) => { if (v === undefined) throw new NotAttempted(`A .${ext} file is made from ${what}.`); };
@@ -309,6 +313,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       const v = validateFile(i.path, bytes);
       if (!v.ok) return { text: `Did not save ${i.path}: the made file failed its check (${v.detail}).`, failed: true };
       const w = ws.write(i.path, bytes);
+      ws.noteWritten(w.path, ctx.tainted || i.files?.some((f) => ws.isUntrusted(f)));
       return { text: `Made ${w.path} (${w.bytes} bytes). Check: ${v.detail}.` };
     },
   };
