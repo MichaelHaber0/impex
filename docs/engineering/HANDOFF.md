@@ -17,7 +17,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-24: IMPEX Dive, what ChatGPT's Skydive does, at $0 (Claude Code, branch claude/project-thread-ldmy06, PR 212; ADR-0393, E-1800..E-1830)
+## 2026-12-24: IMPEX Dive, what ChatGPT's Skydive does, at $0 (Claude Code, branch claude/project-thread-ldmy06, PR 212; ADR-0393, E-1800..E-1831)
 - New: `src/dive/` (session, rules, Google's free live model, the private way, one Windows helper that stays open), `src/desktop/electron/dive/` (bar, glass pane), `/v1/dive*` routes (the PC's own window only), guide `docs/dive.md`. No new dependency, no new setting.
 - Changed: `src/app.ts`, `src/http/server.ts`, `src/models/router.ts` (`privateAlways`), `src/governor-asked.ts` (exports), `main.cjs` and `address.cjs` of the window, a button on the page, `capabilities` tool, `window-check.ts`, `windows.yml` (job `dive`).
 - Reviewed by another Claude thread (`/mnt/project-files/qa/pr212-review/REVIEW.md`, 49 findings, all confirmed; its lists for real Windows are on the branch of PR 243) and by OpenCode (eight findings, all right). The rules were rewritten for it: one judge per click and per key right before it goes down, compared once more in the helper (E-1802..E-1809, E-1812..E-1830). What was left on purpose: ADR-0393, Known limits.

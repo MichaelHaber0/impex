@@ -552,8 +552,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     id,
     from(m) {
       if (closed) return;
+      const halt = parts.halted(); // `alarm` asks only twice a second: until then typed words would still go to the model
+      if (halt) return api.close(halt);
       switch (m.t) {
-        case "audio": if (!parts.halted()) brain?.hear(Buffer.from(m.d, "base64")); break;
+        case "audio": brain?.hear(Buffer.from(m.d, "base64")); break;
         case "mic": if (!m.on) brain?.micOff(); break;
         case "frame": void frame(m); break;
         case "screen": screen = m.screen; listed = new Map(); break;

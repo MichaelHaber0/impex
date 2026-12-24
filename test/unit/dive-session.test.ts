@@ -305,6 +305,17 @@ test("the emergency stop: nothing more is pressed or looked at, and the session 
   assert.deepEqual([none.brains.length, none.world.did, none.of("end").length], [0, ["stop", "close"], 1], "nothing is started while it is on");
 });
 
+test("words typed in the moment of the emergency stop go to no model", async (t) => {
+  let halted: string | undefined;
+  const d = start(t, { halted: () => halted });
+  await sleep(5);
+  const before = JSON.stringify(d.brains[0]!.told), looks = d.of("look").length;
+  halted = "The emergency stop is on.";
+  d.session.from({ t: "text", text: "open my bank" });
+  await sleep(20);
+  assert.deepEqual([JSON.stringify(d.brains[0]!.told), d.of("look").length, d.of("end")[0]?.why], [before, looks, halted]);
+});
+
 test("no quota for the live model: the private one goes on, and no picture is taken any more", async (t) => {
   const d = start(t);
   d.brains[0]!.ev.ended("You exceeded your quota", true);
