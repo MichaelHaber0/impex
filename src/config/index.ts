@@ -100,7 +100,7 @@ export interface Config {
    * IMPEX_PUBLIC_URL, IMPEX_SITES_URL and IMPEX_WEB_PUBLISH_URL; whether IMPEX's quick tunnel is on; the trusted proxy
    * setting as written (unset: undefined); the server's public address.
    */
-  web: { hosts: string[]; tunnel: boolean; trustProxy?: string; publicUrl?: string };
+  web: { hosts: string[]; tunnel: boolean; trustProxy?: string; publicUrl?: string; /** IMPEX_WINDOW_CHECK (ADR-0408), on unless "off": who has only the sign-in code looks and stops. */ windowCheck: boolean };
   /** "auto" (default) = chosen by remaining credit (ADR-0015); anything else is used exactly as given. */
   modelEffort: Effort;
   groq: { model: string };
@@ -459,7 +459,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     dataDir: path.resolve(dataDir),
     mcpConfigFile: path.resolve(mcpConfigFile),
     apiPort,
-    web: Object.freeze({ hosts: Object.freeze(httpHosts) as string[], tunnel: clean(env.IMPEX_TUNNEL)?.toLowerCase() === "on", ...(trustProxySetting ? { trustProxy: trustProxySetting } : {}), ...(publicUrl ? { publicUrl } : {}) }),
+    web: Object.freeze({ hosts: Object.freeze(httpHosts) as string[], tunnel: clean(env.IMPEX_TUNNEL)?.toLowerCase() === "on", ...(trustProxySetting ? { trustProxy: trustProxySetting } : {}), ...(publicUrl ? { publicUrl } : {}), 
+      // A phone that comes in through the quick tunnel shows no more than the code, and any program can write what the tunnel writes: there everything goes on as before.
+      windowCheck: clean(env.IMPEX_WINDOW_CHECK)?.toLowerCase() !== "off" && (clean(env.IMPEX_TUNNEL)?.toLowerCase() !== "on" || Boolean(publicUrl)) }),
     telegramChats: Object.freeze(telegramChats) as number[],
     autonomy,
     ownGitOwners: Object.freeze(ownGitOwners) as string[],

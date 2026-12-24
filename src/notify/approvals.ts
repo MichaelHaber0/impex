@@ -17,12 +17,14 @@ export interface PendingApproval {
 }
 
 export type Remember = "tool" | "task";
+/** Who answered: his window, his phone, or somebody who has only the sign-in code (http/who.ts). */
+export type AnsweredBy = "window" | "phone" | "address";
 
 export interface ApprovalDesk {
-  ask(session: string, req: ApprovalRequest, opts?: { signal?: AbortSignal; context?: string; onAnswer?: (approve: boolean, remember?: Remember) => void }): Promise<boolean>;
+  ask(session: string, req: ApprovalRequest, opts?: { signal?: AbortSignal; context?: string; onAnswer?: (approve: boolean, remember?: Remember, from?: AnsweredBy) => void }): Promise<boolean>;
   list(): PendingApproval[];
   /** false when the question is gone (answered or timed out). */
-  answer(id: string, approve: boolean, remember?: Remember): boolean;
+  answer(id: string, approve: boolean, remember?: Remember, from?: AnsweredBy): boolean;
   /**
    * An approver for one task. "Yes, always for this tool" and "yes to everything" are remembered for that
    * task only: they never outlive the function returned here.
@@ -34,17 +36,17 @@ const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 
 export function createApprovalDesk(opts: { timeoutMs?: number; now?: () => number; onAsk?: (p: PendingApproval) => void } = {}): ApprovalDesk {
   const now = opts.now ?? Date.now;
-  const pending = new Map<string, PendingApproval & { done(approve: boolean, remember?: Remember): void }>();
+  const pending = new Map<string, PendingApproval & { done(approve: boolean, remember?: Remember, from?: AnsweredBy): void }>();
 
   const ask: ApprovalDesk["ask"] = (session, req, o = {}) =>
     new Promise<boolean>((resolve) => {
       if (o.signal?.aborted) return resolve(false);
       const id = randomUUID();
-      const done = (approve: boolean, remember?: Remember) => {
+      const done = (approve: boolean, remember?: Remember, from?: AnsweredBy) => {
         if (!pending.delete(id)) return;
         clearTimeout(timer);
         o.signal?.removeEventListener("abort", onAbort);
-        if (approve) o.onAnswer?.(approve, remember);
+        if (approve) o.onAnswer?.(approve, remember, from);
         resolve(approve);
       };
       const onAbort = () => done(false);
@@ -67,10 +69,10 @@ export function createApprovalDesk(opts: { timeoutMs?: number; now?: () => numbe
   return {
     ask,
     list: () => [...pending.values()].map(({ done: _done, ...p }) => p),
-    answer(id, approve, remember) {
+    answer(id, approve, remember, from) {
       const p = pending.get(id);
       if (!p) return false;
-      p.done(approve, remember);
+      p.done(approve, remember, from);
       return true;
     },
     approver(session, signal, context) {

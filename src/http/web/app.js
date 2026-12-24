@@ -271,8 +271,16 @@ async function readNotification(id) {
 if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.read) readNotification(e.data.read); });
 setTimeout(() => { const m = /[#&]read=([\w]+)/.exec(location.hash); if (m) readNotification(m[1]); }, 1200);
 
+/** Every order goes this way. IMPEX and its window may have to find each other again after one of them started anew: the same request goes once more until they have (ADR-0408). */
+async function askImpex(path, options) {
+  for (let tries = 0; ; tries++) {
+    const res = await fetch(path, options);
+    if (res.status !== 409 || res.headers.get("x-impex-window") !== "unknown" || tries >= 12 || (options.signal && options.signal.aborted)) return res;
+    await new Promise((r) => setTimeout(r, 700));
+  }
+}
 async function api(path, body, opts = {}) {
-  const res = await fetch(path, {
+  const res = await askImpex(path, {
     method: opts.method || (body !== undefined ? "POST" : "GET"),
     headers: { authorization: "Bearer " + token, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -732,7 +740,7 @@ async function sendMessage(text, opts = {}) {
   let voiceReply;
   try {
     const run = async (session) => {
-      const res = await fetch("/v1/messages", {
+      const res = await askImpex("/v1/messages", {
         method: "POST",
         headers: { authorization: "Bearer " + token, "content-type": "application/json" },
         body: JSON.stringify({ text, interactive: true, stream: true, ...(session ? { session } : {}), ...(images.length ? { images } : {}), ...(opts.spoken ? { spoken: true } : {}), ultracode: S.ultracode, deepcode: S.deepcode }),
@@ -3136,7 +3144,7 @@ const SC = { chats: [], on: null, open: false };
     let reply;
     try {
       try {
-        const res = await fetch("/v1/messages", {
+        const res = await askImpex("/v1/messages", {
           method: "POST",
           headers: { authorization: "Bearer " + token, "content-type": "application/json" },
           body: JSON.stringify({ text, interactive: true, stream: true, ...(c.session ? { session: c.session } : {}) }),

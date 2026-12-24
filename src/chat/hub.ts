@@ -690,7 +690,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         const pick = desk[2]?.toLowerCase();
         const chosen = pick === "all" || (!pick && pending.length === 1) ? pending : pending.filter((_, i) => String(i + 1) === pick || _.id === pick);
         if (!chosen.length) { void send(chat, pending.length ? "Which one? Send /approvals for the list, then /approve 1." : "Nothing is waiting for you."); return; }
-        const done = chosen.filter((p) => app.approvals.answer(p.id, verb === "approve")).length;
+        const done = chosen.filter((p) => app.approvals.answer(p.id, verb === "approve", undefined, "phone")).length;
         void send(chat, `${verb === "approve" ? "Approved" : "Declined"} ${done} of ${chosen.length}.`);
         return;
       }

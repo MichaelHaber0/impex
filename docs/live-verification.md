@@ -18,6 +18,9 @@ powershell -ExecutionPolicy Bypass -File scripts\live-verify.ps1 [-Quick] [-Only
 Flags: `--url` (default `http://127.0.0.1:<IMPEX_API_PORT or 7700>`), `--limit-min` (how long one live test may take, default 25;
 the website test gets at least 30). With an address other than this computer the notification row is skipped: it reads IMPEX's own disk. Exit code 1 when any row is FAIL, 2 for a bad flag.
 
+**On the PC the three live rows are `SKIP`** once IMPEX knows its desktop window: it then takes orders only from that window and the phone, not from a script
+that shows the sign-in code (ADR-0408). To run them there: `IMPEX_WINDOW_CHECK=off` in `.env`, restart IMPEX, run, take the line out again, restart. The server is as before.
+
 ## The table
 `PASS` was observed. `FAIL` was observed to be wrong, the evidence says what and what to do. `????` (unjudged): the code cannot
 decide alone, read the evidence. `SKIP`: not run, with the reason. Only PASS counts as passing; `????` and `SKIP` never turn into PASS.
@@ -63,7 +66,7 @@ decide alone, read the evidence. `SKIP`: not run, with the reason. Only PASS cou
 - The server's iMessage line and the public/pilot lines are not reachable from the PC; this table is the PC only.
 - `scripts/live-verify.ps1` is a thin wrapper that was written without a PowerShell to run it in; `npm run live:verify` is the tested
   entry (a stub-IMPEX test runs the whole table in `npm test`).
-- What the mocked tests prove about this runner itself: `test/unit/live-verify.test.ts` (20 tests: each row's pass and fail cases, the
+- What the mocked tests prove about this runner itself: `test/unit/live-verify.test.ts` (each row's pass and fail cases, the
   2026-12-13 defects as fixtures, a stub IMPEX end to end). They do not prove the PC passes.
 
 ## When a row fails

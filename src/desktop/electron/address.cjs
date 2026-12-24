@@ -2,6 +2,7 @@
 // weeks: another port, a new sign-in code. They were read once, as the window opened; after a change it looked for IMPEX at the old
 // port for good, or opened a page that asked the owner to sign in. No Electron in here, so the tests run it as it is.
 "use strict";
+const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 
 /** Windows' editors save UTF-16 too: the same cases as in src/config/env-file.ts. */
@@ -43,7 +44,12 @@ function createSettings(file, environment = process.env) {
   };
 }
 
-function createAddress({ setting }) {
+/**
+ * `key`: what this window and IMPEX share, so IMPEX knows that a request comes from here and not from another program on this computer that
+ * has read the sign-in code (ADR-0408). It stands in no file. An IMPEX that opened this window, or started before it, gave it; an IMPEX
+ * that this window starts gets a new one. When the two do not know each other, IMPEX gives its own to the open window (main.cjs, `--key`).
+ */
+function createAddress({ setting, key: handed }) {
   const named = () => {
     const port = Number(setting("IMPEX_API_PORT"));
     return new URL(`http://127.0.0.1:${Number.isInteger(port) && port > 0 && port < 65_536 ? port : 7700}`).origin;
@@ -51,11 +57,22 @@ function createAddress({ setting }) {
   const written = () => setting("IMPEX_API_TOKEN");
   let at = named(); // where IMPEX answered last
   let code = written(); // what the page was opened with
+  const isKey = (k) => typeof k === "string" && /^[\w-]{32,}$/.test(k);
+  const newKey = () => randomBytes(32).toString("base64url");
+  let key = isKey(handed) ? handed : newKey();
+  const proof = () => ({ "x-impex-proof": `window ${key}` });
   const answers = async (base) => {
     try { return (await fetch(`${base}/health`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; }
   };
   const ask = (route, as, { ms = 10_000, ...init } = {}) =>
-    fetch(at + route, { ...init, headers: { authorization: `Bearer ${as}`, "content-type": "application/json" }, signal: AbortSignal.timeout(ms) });
+    fetch(at + route, { ...init, headers: { authorization: `Bearer ${as}`, "content-type": "application/json", ...proof() }, signal: AbortSignal.timeout(ms) });
+  /** What an answer says about the key (its header, one or several): "unknown", and IMPEX is asked for the right one. */
+  const answered = (note) => {
+    if (![note].flat().includes("unknown")) return false;
+    ask("/v1/window", written() || code, { method: "POST", body: "{}" }).catch(() => {}); // IMPEX hands it over, once in a few seconds at most (who.ts)
+    return true;
+  };
+  const noteOn = (answer) => answer.headers.get("x-impex-window");
   return {
     base: () => at,
     /** Is this one of IMPEX's own pages? "http://127.0.0.1:7700@elsewhere/" begins like one and comes from elsewhere (E-1740). */
@@ -81,9 +98,21 @@ function createAddress({ setting }) {
     },
     /** Asks IMPEX as its owner: with the code in .env, else with the one the page has (.env was changed, and IMPEX has not been started again since). */
     async ask(route, init) {
-      const answer = await ask(route, written(), init);
-      return answer.status === 401 && code !== written() ? ask(route, code, init) : answer;
+      for (let tries = 0; ; tries++) {
+        let answer = await ask(route, written(), init);
+        if (answer.status === 401 && code !== written()) answer = await ask(route, code, init);
+        if (!answered(noteOn(answer)) || answer.status !== 409 || tries >= 10) return answer;
+        await new Promise((r) => setTimeout(r, 700)); // the key is on its way
+      }
     },
+    /** What every request of IMPEX's own page shows (main.cjs adds it), and what the answer to one says about it. */
+    proof, answered,
+    /** An IMPEX has handed over its key. */
+    take(k) { if (isKey(k)) key = k; },
+    /** The key for the environment of the app that goes on after this one. */
+    given: () => ({ IMPEX_WINDOW_KEY: key }),
+    /** The key for an IMPEX that this window starts: always a new one, because any program can hand the window a key (`--key`) and stop IMPEX. */
+    fresh() { key = newKey(); return this.given(); },
   };
 }
 

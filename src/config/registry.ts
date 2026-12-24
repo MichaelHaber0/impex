@@ -177,6 +177,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_LOGIN_HASH", section: "window", where: "server", type: "text", values: "scrypt$salt$hash (base64url)", secret: true, about: "Email-and-password sign-in to the hosted window: the password's scrypt hash." },
   { name: "IMPEX_TRUST_PROXY", section: "window", where: "any", type: "choice", values: "cloudflare | xff | none", about: "Which proxy in front of this machine to believe for the sign-in lock-out's client address; unset, none (IMPEX_TUNNEL=on means cloudflare)." },
   { name: "IMPEX_HTTP_HOSTS", section: "window", where: "any", type: "list", values: "comma-separated host names, or *", about: "More names the window and API answer to (E-449, against DNS rebinding); this computer's name, IP addresses and the IMPEX_PUBLIC_URL host always work; * turns the check off." },
+  { name: "IMPEX_WINDOW_CHECK", section: "window", where: "any", type: "switch", values: ON_OFF, default: "on", about: "on: once IMPEX knows its window, a program or browser tab here that has only the sign-in code may look and stop, not give orders (ADR-0408); off, or for a phone on IMPEX_TUNNEL: the code is enough, except to spend money." },
   { name: "IMPEX_TUNNEL", section: "window", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: a Cloudflare quick tunnel gives this copy a public address for the phone when it has no fixed one (ADR-0035)." },
   { name: "IMPEX_APP_BROWSER", section: "window", where: "pc", type: "choice", values: "chrome", about: "chrome: show the window in Chrome instead of Edge." },
   { name: "IMPEX_DESKTOP_APP", section: "window", where: "pc", type: "switch", values: ON_OFF, default: "on", about: "off: open IMPEX in a browser window instead of the desktop app." },
@@ -368,10 +369,12 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_HOOK_INPUT", section: "internal", where: "internal", type: "text", values: "JSON", about: "Given to a lifecycle hook: its input, with secrets redacted." },
   { name: "IMPEX_PET_PARENT", section: "internal", where: "internal", type: "number", values: "a process id", about: "The desktop pet's parent process, so it closes with IMPEX." },
   { name: "IMPEX_PET_PIPE", section: "internal", where: "internal", type: "path", values: "a pipe path", about: "The pipe the desktop pet talks to IMPEX through." },
+  { name: "IMPEX_PET_KEY", section: "internal", where: "internal", type: "text", values: "a random key", secret: true, about: "What the desktop pet shows on that pipe, so IMPEX listens to nobody else there (ADR-0408)." },
   { name: "IMPEX_RELAUNCH", section: "internal", where: "internal", type: "text", values: "JSON", about: "The restart job the relaunch helper carries out." },
   { name: "IMPEX_SANDBOX_RSS_MB", section: "internal", where: "internal", type: "number", values: "megabytes", about: "The memory limit a sandboxed run's preload enforces." },
   { name: "IMPEX_SEAL_IN", section: "internal", where: "internal", type: "text", values: "base64", about: "The input of the Windows sealer's child process." },
   { name: "IMPEX_STARTED_BY", section: "internal", where: "internal", type: "text", values: "tool", about: "Set for the programs IMPEX's tools start: an IMPEX that finds it takes no settings and no orders (ADR-0408)." },
+  { name: "IMPEX_WINDOW_KEY", section: "internal", where: "internal", type: "text", values: "a random key", secret: true, about: "The key IMPEX and its desktop window share, handed over when one of them starts the other (ADR-0408)." },
   { name: "IMPEX_NO_WINDOW", section: "internal", where: "internal", type: "switch", values: "1", about: "1: start without opening the window; the desktop app and the self-check set it." },
 
   // ---- Development and evaluations

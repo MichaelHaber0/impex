@@ -41,6 +41,7 @@ import type { AddressInfo } from "node:net";
 import { z } from "zod";
 import { clientKey, createLoginGuard, trustedProxy, type LoginGuardOptions, type TrustedProxy } from "./login-guard.ts";
 import { allowedHosts, hostAllowed, hostName } from "./host-guard.ts";
+import { createWho, PROOF_NOTE, type Who } from "./who.ts";
 import os from "node:os";
 import type { App } from "../app.ts";
 import { statusReport } from "../cli/commands.ts";
@@ -78,6 +79,7 @@ const LOOPBACK_PEER = /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/;
 
 export interface HttpServer {
   port: number;
+  who: Who;
   close(): Promise<void>;
 }
 
@@ -242,10 +244,14 @@ export async function checkLogin(email: string, password: string, env: NodeJS.Pr
   return got.length === expected.length && crypto.timingSafeEqual(got, expected) && emailOk;
 }
 
-export async function startHttpServer(app: App, opts: { token: string; port: number; host?: string; approvalTimeoutMs?: number; wallpaper?: string; trustProxy?: TrustedProxy | "none"; loginGuard?: LoginGuardOptions }): Promise<HttpServer> {
+export async function startHttpServer(app: App, opts: { token: string; port: number; host?: string; approvalTimeoutMs?: number; wallpaper?: string; trustProxy?: TrustedProxy | "none"; loginGuard?: LoginGuardOptions; who?: Who; introduce?: () => boolean }): Promise<HttpServer> {
   // Wrong sign-in tries (B-22, review F-1): per client, a slow-down across all clients, and forwarded headers only from a named proxy.
   const trust = opts.trustProxy === "none" ? undefined : opts.trustProxy ?? trustedProxy();
   const loginGuard = createLoginGuard(opts.loginGuard);
+  const who = opts.who ?? createWho({
+    check: app.config.web.windowCheck,
+    introduce: () => { const given = opts.introduce?.() ?? false; if (given) app.logger.info("window_introduced", {}); return given; },
+  });
   const hosts = allowedHosts({ configured: app.config.web.hosts, tunnel: app.config.web.tunnel, machine: os.hostname() });
   let warnedProxy = false;
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
@@ -463,6 +469,18 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       const get = req.method === "GET";
       const post = req.method === "POST";
+      // The code is right. Is it Michael, in his window or on his phone, or only somebody on this computer who has read the code (ADR-0408)?
+      const from = who.of(req);
+      if (who.stale(req)) res.setHeader(PROOF_NOTE, "unknown");
+      const notHis = who.refusal(req, req.method ?? "", route);
+      if (notHis) {
+        app.logger.warn("not_his_window", { route, method: req.method ?? "" });
+        if (route !== "/v1/ask") return send(res, notHis.status, { error: notHis.error });
+        res.writeHead(notHis.status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+        return void res.end(notHis.error);
+      }
+      const windowSeen = () => { if (from !== "address" || !who.strict()) app.windowSeen(); }; // a program that looks is not him at the window
+      if (route === "/v1/window" && post) return who.introduce() ? send(res, 202, { ok: true }) : send(res, 409, { error: "There is no IMPEX window on this computer." });
       const artifact = get ? ARTIFACT_PATH.exec(route) : null;
       if (artifact) {
         const file = readArtifact(app.config.dataDir, artifact[1]!);
@@ -514,7 +532,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
 
       if (route === "/v1/state" && get) {
-        app.windowSeen();
+        windowSeen();
         return send(res, 200, state());
       }
       if (route === "/v1/connect/setup") {
@@ -547,7 +565,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
       }
       if (route === "/v1/inbox" && get) {
-        app.windowSeen();
+        windowSeen();
         const after = Number(url.searchParams.get("after"));
         return send(res, 200, { items: app.inbox.after(Number.isFinite(after) ? after : 0), latest: app.inbox.latestId() });
       }
@@ -727,6 +745,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { b = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof b; } catch { return send(res, 400, { error: "Not JSON." }); }
         if (typeof b.on !== "boolean") return send(res, 400, { error: "Send {\"on\": true} or {\"on\": false}." });
         if (!b.on) {
+          const no = who.order(req);
+          if (no) return send(res, no.status, { error: no.error });
           app.logger.warn("halt_lifted", { by: "http" });
           return send(res, 200, app.halt.resume("http"));
         }
@@ -927,13 +947,15 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       if (route === "/v1/approvals") {
         if (get) {
-          app.windowSeen();
+          windowSeen();
           return send(res, 200, { pending: app.approvals.list() });
         }
         if (!post) return send(res, 405, { error: "Use POST." });
         const a = await json(answer, 'Body must be JSON: {"id": "...", "approve": true|false, "remember"?: true}.');
         if (!a) return;
-        const ok = app.approvals.answer(a.id, a.approve, a.approve ? (a.all ? "task" : a.remember ? "tool" : undefined) : undefined);
+        const no = a.approve ? who.order(req) : undefined;
+        if (no) return send(res, no.status, { error: no.error });
+        const ok = app.approvals.answer(a.id, a.approve, a.approve ? (a.all ? "task" : a.remember ? "tool" : undefined) : undefined, from);
         return ok ? send(res, 200, { ok: true }) : send(res, 404, { error: "No such pending approval (already answered or timed out)." });
       }
       // "Hey Siri, IMPEX" (ADR-0065): a Shortcut on the iPhone works with the IMPEX app closed and the phone locked.
@@ -1138,7 +1160,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   };
   app.sessionRunner = runner;
   return {
-    port,
+    port, who,
     close: () =>
       new Promise((resolve) => {
         for (const ac of running.values()) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on

@@ -298,7 +298,7 @@ test("ask: reads the last reply of a streamed answer and reports an error line o
 
 // ------------------------------------------------------------------------------------------------ the whole run against a stub IMPEX
 
-interface Stub { site: "good" | "formDropped"; headers: string[]; goal?: string; managed?: Array<{ action?: string; id?: string }> }
+interface Stub { site: "good" | "formDropped"; headers: string[]; goal?: string; managed?: Array<{ action?: string; id?: string }>; window?: true }
 async function withStubImpex(stub: Stub, run: (url: string, dataDir: string) => Promise<void>): Promise<void> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "live-verify-data-"));
   const server = http.createServer((req, res) => {
@@ -309,6 +309,8 @@ async function withStubImpex(stub: Stub, run: (url: string, dataDir: string) => 
     req.on("end", () => {
       if (req.url === "/health") return send({ ok: true, providers: ["groq"] });
       if (req.headers.authorization !== "Bearer stub-token-0123456789abcdef0123") return send({ error: "Unauthorized." }, 401);
+      if (req.method === "POST" && stub.window) return send({ error: "Only IMPEX's own window and your phone give orders here." }, 403);
+      if (req.url === "/v1/steer") return send({ error: "text: Required" }, 400);
       if (req.url === "/v1/state") return send({ autonomy: "full" });
       if (req.url === "/v1/models") return send({ privateRouting: "strict", models: [{ provider: "groq", model: "m", state: "ready", keepsPrivate: true }] });
       if (req.url === "/v1/messages") {
@@ -427,6 +429,16 @@ test("run: for an address other than this computer the notification test is skip
     assert.match(out, /^SKIP +live: notification .*on the computer that runs IMPEX/m);
     assert.equal(code, 0);
     assert.deepEqual(stub.managed, []);
+  });
+});
+
+test("run: an IMPEX that takes orders only from its window is looked at, and the live tests are SKIP with the way to run them (E-2075)", async () => {
+  await withStubImpex({ site: "good", headers: [], window: true }, async (url, dataDir) => {
+    const { code, out } = await runMain(["--only", "live-site,live-notify", "--url", url], dataDir, {});
+    assert.match(out, /^PASS +api .*orders only from its window/m);
+    assert.match(out, /^SKIP +live: one-shot website .*IMPEX_WINDOW_CHECK=off/m);
+    assert.match(out, /^SKIP +live: notification .*IMPEX_WINDOW_CHECK=off/m);
+    assert.equal(code, 0);
   });
 });
 
