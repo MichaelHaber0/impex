@@ -82,7 +82,7 @@ export function pictureTool(out: TurnFiles, o: { desk: PictureDesk; web: Pick<We
       if (why) throw new NotAttempted(why);
       const [width, height] = SIZES[shape];
       const p = await o.desk.draw({ prompt, width, height }, ctx.signal);
-      return `${out.add({ name: fileNameOf((title || prompt.slice(0, 40)).replace(/\.(?:png|jpe?g)$/i, ""), p.ext), mime: p.mime, bytes: p.bytes })} A free picture service drew it and you have not seen it, so do not describe details as facts.`;
+      return `${out.add({ name: fileNameOf((title || prompt.slice(0, 40)).replace(/\.(?:png|jpe?g)$/i, ""), p.ext), mime: p.mime, bytes: p.bytes, text: `A picture drawn from these words: ${prompt}` })} A free picture service drew it and you have not seen it, so do not describe details as facts.`;
     },
   };
 }
