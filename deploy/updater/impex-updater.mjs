@@ -186,7 +186,8 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
       if (sw.half && !s.restart && !await healthy(service, 0)) return;
       await ctl("restart", s.unit);
       const bad = await healthy(service, service.healthSeconds);
-      for (const u of service.after ?? []) await ctl("restart", u);
+      // A helper gets a second try and is then reported: it must not make every run restart IMPEX again.
+      for (const u of service.after ?? []) await attempt(() => ctl("restart", u).catch(() => ctl("restart", u)));
       // Restarted on its own drop-in and still ill: another restart every three minutes would not help it.
       if (bad) problems.push(`${s.unit}: ${bad}`);
     }, true);
@@ -214,7 +215,7 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     const sw = state.switching, how = await back(sw);
     state.handled[sw.target] = { commit: sw.commit, change: sw.change, result: "failed" };
     say(sw.target, sw.commit, "failed", `the switch was not finished; ${how}`);
-    if (state.switching) return finish();
+    if (state.switching) { status.problem = `${sw.target}: ${how}`.slice(0, 300); return finish(); }
   }
 
   let live, change;

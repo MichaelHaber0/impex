@@ -150,11 +150,22 @@ test("a way back that is itself cut short is finished by the next run", posix, a
   // The second daemon-reload is the one on the way back: it fails once.
   fs.writeFileSync(w.p("systemctl"), fs.readFileSync(w.p("systemctl"), "utf8").replace("case ", `[ "$1" = daemon-reload ] && [ "$(grep -c daemon-reload "${w.p("calls")}")" = 2 ] && exit 1\ncase `));
   w.approve({ line: { commit: w.commit({ BROKEN: "" }, "bad") } });
-  assert.match((await w.go()).targets.line!.detail, /going back is NOT finished/);
+  const s = await w.go();
+  assert.match(s.targets.line!.detail, /going back is NOT finished/);
   assert.match((await w.go()).targets.line!.detail, /the old release is back and healthy/);
   assert.equal(w.running("line"), old);
   const calls = w.calls();
   await w.go();
+  assert.equal(w.calls(), calls);
+});
+
+test("a helper that does not start is reported and does not make IMPEX restart in every run", posix, async (t) => {
+  const w = await world(t);
+  fs.writeFileSync(w.p("systemctl"), fs.readFileSync(w.p("systemctl"), "utf8").replace("case ", '[ "$1 $2" = "restart relay" ] && exit 1\ncase '));
+  w.approve({ line: { commit: w.one } });
+  assert.match((await w.go()).targets.line!.detail, /NOT healthy: .*restart relay/);
+  const calls = w.calls();
+  assert.ok(!(await w.go()).problem);
   assert.equal(w.calls(), calls);
 });
 
