@@ -44,6 +44,24 @@ test("requests find their answers, problems keep their reason, events are passed
   hands.close();
 });
 
+test("the first request may take as long as Windows needs to build the helper; later ones are given up sooner", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { hands } = start((m) => (m.op === "arm" ? { ok: true } : undefined));
+  let first = "", later = "";
+  hands.front().catch((e: Error) => (first = e.message));
+  t.mock.timers.tick(44_000);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(first, "");
+  t.mock.timers.tick(1_000);
+  await new Promise((r) => setImmediate(r));
+  assert.match(first, /did not answer in time/);
+  hands.front().catch((e: Error) => (later = e.message));
+  t.mock.timers.tick(20_000);
+  await new Promise((r) => setImmediate(r));
+  assert.match(later, /did not answer in time/);
+  hands.close();
+});
+
 test("when the helper dies, everything waiting is told why, and later calls too", async () => {
   const { hands, child, events } = start(() => undefined);
   const waiting = hands.front();

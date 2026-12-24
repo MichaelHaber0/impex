@@ -98,7 +98,7 @@ export function startHands(o: HandsOptions): Hands {
   });
 
   /** The first request also waits for the helper to be compiled. */
-  const ask = (op: string, more: object = {}, ms = 20_000): Promise<Record<string, unknown>> => new Promise((resolve, reject) => {
+  const ask = (op: string, more: object = {}, ms = id === 0 ? 45_000 : 20_000): Promise<Record<string, unknown>> => new Promise((resolve, reject) => {
     if (gone !== undefined) return reject(new HandsError(gone, "gone"));
     const n = ++id;
     const timer = setTimeout(() => { waiting.delete(n); reject(new HandsError("Windows did not answer in time.", "failed")); }, ms);
@@ -111,7 +111,7 @@ export function startHands(o: HandsOptions): Hands {
   const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: Array.isArray(m.around) ? m.around.map(String) : [] });
 
   return {
-    arm: async (a) => void (await ask("arm", a, 45_000)),
+    arm: async (a) => void (await ask("arm", a)),
     stop: () => later("stop"),
     watch: (on) => later("watch", { on }),
     click: async (at, button, count) => void (await ask("click", { ...at, button, count })),
