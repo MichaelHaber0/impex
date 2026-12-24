@@ -191,6 +191,8 @@ export interface ToolOutput {
   answer?: string;
   /** Whether this very result shows private data, for a tool marked `privateOutput` that knows (E-1477). Left out: `resultIsPrivate`. */
   private?: boolean;
+  /** The answer is only likely. A model is asked for a better one first, with this same tool; without one these words are the reply. */
+  unsure?: boolean;
 }
 
 export interface ToolResult {
@@ -209,6 +211,7 @@ export interface ToolResult {
   images?: ImagePart[];
   answer?: string;
   private?: boolean;
+  unsure?: boolean;
 }
 
 export interface ToolGroup {
@@ -669,7 +672,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: out.answer } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
+          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: out.answer, ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
         } catch (e) {
           const full = describeThrown(e);
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).

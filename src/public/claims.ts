@@ -1,6 +1,8 @@
 // A small model sometimes says "your alarm is set" without having done anything. On the owner's line the verifier catches
 // that; here a fixed check of the finished reply does (ADR-0345): a claim about the iPhone or a background job needs the
 // tool that did it to have succeeded in this turn. It adds a sentence and never rewrites the reply.
+import { asksToKnow } from "../shared/asks.ts";
+import { asksForFile } from "./files.ts";
 import { asksToBeReminded, sameTimes } from "./promises.ts";
 
 const NOT = /\b(?:not|n't|never|cannot|couldn'?t|can'?t|unable|if|once|when|would|want|should|shall|could|need|before|after you|to set|earlier|already)\b|\?/i;
@@ -36,17 +38,22 @@ export const claimsDeleted = (reply: string): boolean => sentencesOf(reply).some
 const SAYS_UNSURE = new RegExp([
   "\\b(?:has|have|had|did|does|was|is|could|can)(?:n['’]?t| not)\\b[^.!?\\n]{0,30}\\b(?:confirm\\w*|answer(?:ed)?|respond(?:ed)?|replied)\\b", "\\bno (?:confirmation|answer|response|reply)\\b",
   "\\bcan(?:['’]?t| ?not) tell\\b", "\\b(?:not |un)sure\\b", "\\b(?:may|might)(?: or may not| not)? have\\b"].join("|"), "i");
+const A_WORK = /\b(?:translat\w*|stor(?:y|ies)|tales?|poems?|songs?|lyrics|jokes?|riddles?|scenes?|dialogues?)\b/i;
 
 /**
  * Sentences to add to `reply`, given the tools that succeeded in this turn. `line`: the account may have an iPhone and jobs.
  * `unsure`: actions that nobody confirmed, each with its own sentence (E-1780): the person reads it unless the reply says as much,
  * whatever else it says; "no text was sent" is as little known of them as that it was.
+ * `before.text`: his message. "Two ticks mean the message was sent" answers a question, and "The message was sent in May" is the story: there only
+ * what IMPEX says of itself or of his own things is a claim (E-1917), but "the file is attached" always is one when he asked for a file.
  */
 export function unbackedClaims(reply: string, did: ReadonlySet<string>, line = true, unsure: ReadonlyMap<string, string> = new Map(), before?: Before): string[] {
   const out = SAYS_UNSURE.test(reply) ? [] : [...unsure.values()].filter((s) => !reply.includes(s));
+  const asked = before?.text ?? "", facts = asksToKnow(asked) || A_WORK.test(asked), own = reply.replace(/["“][^"“”]*["”]/g, " ");
   for (const c of CLAIMS) {
     if (!(line || c.anywhere) || c.needs.some((n) => did.has(n) || unsure.has(n))) continue;
-    const claimed = (text: string) => sentencesOf(text).filter((s) => c.says.test(s) && !NOT.test(s)), said = claimed(reply);
+    const claimed = (text: string) => sentencesOf(text).filter((s) => c.says.test(s) && !NOT.test(s));
+    const said = claimed(own).filter((s) => !facts || (c.anywhere && asksForFile(asked)) || /\b(?:I|we|your)\b/i.test(s));
     if (!said.length) continue;
     if (c.instead && did.has(c.instead.did)) {
       if (!c.instead.told.test(reply)) out.push(c.instead.note);

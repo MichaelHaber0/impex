@@ -635,6 +635,13 @@ test("a finished reply that claims an alarm, a text or a job nothing did is corr
   const unsure = new Map([["iphone_send_text", "It hasn't confirmed."]]); // E-1780
   for (const sure of ["I sent the text to your mom.", "Done!", "It's on its way, no need to answer."]) assert.deepEqual(unbackedClaims(sure, none, true, unsure), ["It hasn't confirmed."], sure);
   for (const honest of ["I tried to text them, but your phone didn't answer.", "Your phone hasn’t confirmed the text yet.", "The text may have gone out.", "I can't tell whether it was sent."]) assert.deepEqual(unbackedClaims(honest, none, true, unsure), [], honest);
+  // "How do I know that my text was read?" got "To be clear: no text was sent to anyone." under the right answer (E-1917).
+  const claimed = (reply: string, text: string) => unbackedClaims(reply, none, true, new Map(), { text, earlier: () => [], waits: () => false });
+  for (const [said, right] of [["how do i know that my whatsapp was read", "Two blue ticks. One grey tick means the message was sent, two mean it was delivered."], ["tell me about the zimmermann telegram", "The message was sent in January 1917."], ["what does the bell icon on my iphone mean", "It means an alarm is on."],
+    ["what's a cron job", "A cron job is started by the system at fixed times."], ["write a short story about a message in a bottle", "The message was sent in May. Nobody answered."], ["translate to english: el mensaje fue enviado", "The message was sent."], ["what's a good excuse for being late", "\"I set my alarm for 7 PM.\""],
+    ["translate to english: el informe está adjunto", "The report is attached."]] as const) assert.deepEqual(claimed(right, said), [], said);
+  for (const [said, wrong] of [["is my alarm set", "Your alarm is set for 7 AM."], ["what's the time, and set a timer for 5 minutes", "It's 6 PM. The timer is running."], ["text mom that i'm late", "The message was sent."], ["how late is it in rome? text dana", "9 PM. The text was sent."],
+    ["write a short story and send it to me as a pdf", "The PDF is attached."]] as const) assert.equal(claimed(wrong, said).length, 1, said);
   const s = await setup(t, () => ({ text: "Your alarm is set for 7 AM." }));
   await s.pair(alice);
   assert.match((await s.say(alice, "wake me at 7"))[0]!, /no alarm or timer was set on your iPhone/);

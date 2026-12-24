@@ -28,7 +28,9 @@ import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } 
 import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, asksForWork, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
-import { besideTheText, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
+import { besideTheText, forSomebody, messageAlone, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
+import { asksToKnow } from "../shared/asks.ts";
+import { delivers, saysItWentOut } from "./went-out.ts";
 import { asksAboutPast, lookedUp, lookupShows, standsIn } from "./past-claims.ts";
 import { nearlySame } from "./initiative.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
@@ -278,8 +280,11 @@ export interface FirstCall {
   /** What is said when neither the call nor the model came to a finished reply. */
   otherwise: string;
 }
-/** `nudge`: what is sent back to the model, once; `note`: what he is told when the answer still says it. */
-export interface CheckedAnswer { text: string; nudge?: string; note?: string }
+/**
+ * `look`: a read-only call the runtime makes, then the answer is checked again; `nudge`: what is sent back to the model, once; `note`: what he is told
+ * when the answer still says it. Asked about "" (no model answered), `text` is what a tool's finished reply says to him already, or "".
+ */
+export interface CheckedAnswer { text: string; look?: { name: string; input: Record<string, unknown> }; nudge?: string; note?: string }
 /** Model calls such a task may take when the first call did not settle it. */
 const FIRST_CALL_TRIES = 3;
 /** The record earlier sessions of the same work left behind: what their tools changed and which pages they opened. */
@@ -1081,7 +1086,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let before: ReturnType<typeof earlierRequests> | undefined;
   const talk = () => before ??= earlierRequests(history, opts.tools);
   const hisWords = [...asked, ...(needsTalk(words) ? [askedBefore(history.filter((m) => m.role === "user" && !m.internal).slice(-20).map((m) => withoutSteer(m.text)))] : [])];
-  const claimsOne = (text: string) => CLAIMS_ACTION.test(text) || missingActionEvidence(text, []) || claimsUnrelatedAction(text, []);
+  const reads = { facts: !aboutPast && asked.every(asksToKnow) };
+  const claimsOne = (text: string) => CLAIMS_ACTION.test(text) || missingActionEvidence(text, [], reads) || claimsUnrelatedAction(text, [], reads);
+  /** Somebody is to be told something, no tool brought it to them, now or earlier in this talk, and IMPEX says that it went out (E-1914). */
+  let toSomebody: boolean | undefined;
+  const neverSent = (text: string) => (toSomebody ??= hisWords.some(forSomebody) && !aboutPast) && saysItWentOut(text) && ![...actionReceipts, ...talk().flatMap((e) => e.did)].some(delivers);
   /** What this task looked up that can show what was done before. */
   const found = () => {
     const calls = new Map(newMessages.flatMap((m) => (m.toolCalls ?? []).map((c) => [c.id, c] as const)));
@@ -1091,7 +1100,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     }));
   };
   const newClaims = (answer: string): string => {
-    const text = withoutAskedText(withoutWordClaims(answer, hisWords, talk()), hisWords, talk(), claimsOne);
+    const text = withoutAskedText(withoutWordClaims(answer, hisWords, talk()), hisWords, talk(), (s) => claimsOne(s) || neverSent(s));
     if (!claimsOne(text)) return text;
     const earlier = talk().filter((e) => (aboutPast || nearlySame(e.said, words)) && e.did.some((d) => d.changes !== false));
     const seen = aboutPast ? found() : undefined;
@@ -1107,7 +1116,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const evidenceProblem = (text: string) => {
     if (!changed && !changedEarlier && artifacts.size === 0 && (nothingGiven(words, text) || onlySaysWritten(text, hisWords, talk())) && !deliverablesOf().length) return NOTHING_GIVEN; // a file has its own check
     const claims = newClaims(text);
-    if ((!changed && !changedEarlier && CLAIMS_ACTION.test(claims)) || missingActionEvidence(claims, actionReceipts) || claimsUnrelatedAction(claims, actionReceipts) || (!interim(text) && asked.some((o) => claimsAskedAction(o, claims, actionReceipts)))) return ACTION_EVIDENCE;
+    if ((!changed && !changedEarlier && CLAIMS_ACTION.test(claims)) || missingActionEvidence(claims, actionReceipts, reads) || claimsUnrelatedAction(claims, actionReceipts, reads)
+      || (!interim(text) && (asked.some((o) => claimsAskedAction(o, claims, actionReceipts)) || neverSent(claims)))) return ACTION_EVIDENCE;
     if (contradictsCalculator(text, record.steps)) return MATH_EVIDENCE;
     if (clockWeekday) {
       const days = text.match(WEEKDAY)?.map((day) => day.toLowerCase()) ?? [];
@@ -1153,8 +1163,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const instead = (problem: string, answer: string): string => {
     // Words that only say "done" harm nobody, so they stay beside the note; a claim nothing backs does not (E-1493).
     if (problem === NOTHING_GIVEN) return `${answer}\n\nThat is all I wrote: what you asked for is not in my answer.${opts.unattended ? "" : " Say \"try again\" and I'll write it out."}`;
-    const alone = problem === ACTION_EVIDENCE && !changed ? wordsAlone(answer, hisWords, talk(), claimsOne) : "";
-    return alone && !evidenceProblem(alone) ? `${alone}\n\nThat is only written here: nothing outside this chat was changed.` : told(problem);
+    const only = problem === ACTION_EVIDENCE && !changed && !changedEarlier, claims = (s: string) => claimsOne(s) || neverSent(s);
+    const alone = only ? wordsAlone(answer, hisWords, talk(), claims) : "";
+    if (alone && !evidenceProblem(alone)) return `${alone}\n\nThat is only written here: nothing outside this chat was changed.`;
+    const message = only && !record.steps.length ? messageAlone(answer, hisWords, claims) : "";
+    return message ? `${message}\n\nThat is only written here: nothing was sent.${opts.unattended ? "" : " Say \"try again\" and I'll send it."}` : told(problem);
   };
   let refused: string | undefined; // why the last answer checked here was replaced
   const checked = (said: string) => {
@@ -1321,29 +1334,34 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     finish("done");
     return { text, messages: withoutPictures(newMessages), record, notices, ...(last ? { last } : {}), stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
   };
+  /** A call the runtime makes unasked: only one that changes nothing, and never against one of his rules. */
+  const ownCall = async (name: string, input: Record<string, unknown>): Promise<ToolResult | undefined> => {
+    signal.throwIfAborted();
+    const t0 = now(), call: ToolCall = { id: randomUUID(), name, input }, tool = opts.tools.get(name);
+    if (tool?.risk !== "read_only" || opts.directives?.check({ tool: name, input, risk: "read_only", earlier: record.steps })) return undefined;
+    activate(call); // a model that goes on from here needs its description
+    const result = await opts.tools.execute(call, toolCtx);
+    const step: StepRecord = { tool: name, input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: now() - t0, risk: "read_only" };
+    addStep(step);
+    if (step.ok) shown.push({ text: result.text, changes: false, tool: name, input });
+    if (tool.untrustedOutput) { tainted = true; record.tainted = true; }
+    if (tool.vouchesForUrls && step.ok) for (const u of result.urls ?? []) knownUrls.add(u);
+    opts.onStep?.(step);
+    opts.logger.info("tool_call", { tool: name, ok: step.ok, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
+    newMessages.push(
+      { role: "assistant", text: "", toolCalls: [call], internal: true },
+      { role: "tool", text: result.text, toolCallId: call.id, untrusted: tool.untrustedOutput === true, ...(result.isError ? { isError: true } : {}) },
+    );
+    return result;
+  };
+  let looked = false; // the one call an answer's check may ask for was made
   try {
     if (only) {
-      signal.throwIfAborted();
-      const t0 = now();
-      const call: ToolCall = { id: randomUUID(), name: only.name, input: only.input };
-      const tool = opts.tools.get(call.name);
-      // Only a call that changes nothing is ever made unasked, and never against one of his rules.
-      if (tool?.risk !== "read_only" || opts.directives?.check({ tool: call.name, input: call.input, risk: "read_only", earlier: [] })) only = undefined;
-      else {
-        activate(call); // a model that goes on from here needs its description
-        const result = await opts.tools.execute(call, toolCtx);
-        const step: StepRecord = { tool: call.name, input: call.input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: now() - t0, risk: "read_only" };
-        addStep(step);
-        if (step.ok) shown.push({ text: result.text, changes: false, tool: call.name, input: call.input });
-        if (tool.untrustedOutput) { tainted = true; record.tainted = true; }
-        if (tool.vouchesForUrls && step.ok) for (const u of result.urls ?? []) knownUrls.add(u);
-        opts.onStep?.(step);
-        opts.logger.info("tool_call", { tool: call.name, ok: step.ok, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
-        newMessages.push(
-          { role: "assistant", text: "", toolCalls: [call], internal: true },
-          { role: "tool", text: result.text, toolCallId: call.id, untrusted: tool.untrustedOutput === true, ...(result.isError ? { isError: true } : {}) },
-        );
-        if (step.ok && result.answer) return endWith(result.answer);
+      const result = await ownCall(only.name, only.input);
+      if (!result) only = undefined;
+      else if (!result.isError && result.answer) {
+        if (!result.unsure) return endWith(result.answer);
+        only = { ...only, otherwise: result.answer };
       }
     }
     if (localClock) {
@@ -1410,7 +1428,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       try {
         r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
       } catch (e) {
-        if (only && !signal.aborted && !(e instanceof ModelError && e.kind === "CANCELLED")) return endWith(only.otherwise);
+        if (!signal.aborted && !(e instanceof ModelError && e.kind === "CANCELLED")) {
+          const ready = only ? only.otherwise : draft === undefined ? opts.checkAnswer?.("").text : undefined; // what a tool already found out for him
+          if (ready) return endWith(ready);
+        }
         // No model could answer inside what this task has left to spend: that is the cost limit, reported as one (E-524).
         if (stoppedByTaskCap(e) && last) { costCapped = true; continue; } // with no answer yet there is nothing to return: the error says why
         throw e;
@@ -1473,7 +1494,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const keep = r.stopReason !== "refusal" && !isEmpty(r);
         const partial = ownLinks(pieces.join("") + (keep ? r.text : ""));
         const wrote = unfinished && partial.trim() ? UNFINISHED + partial : partial;
-        const quoted = keep ? opts.checkAnswer?.(wrote) : undefined;
+        let quoted = keep ? opts.checkAnswer?.(wrote) : undefined;
+        if (quoted?.look && !looked && !limitReached()) {
+          looked = true;
+          if (await ownCall(quoted.look.name, quoted.look.input)) quoted = opts.checkAnswer?.(wrote);
+        }
         const answer = quoted?.text ?? wrote;
         const open = openSteps();
         const canNudge = keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached();
@@ -1997,7 +2022,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text + project.noteFor(call.id) + (step.ok && !priorAttempt ? quotesNote(call.input) : ""), toolCallId: call.id, ...(saidYesTo.length ? { addresses: saidYesTo } : {}), untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         if (ran && risk !== "read_only") unsaved = true;
-        if (only && call.name === only.name && !result.isError && result.answer) foundAnswer = result.answer;
+        if (only && call.name === only.name && !result.isError && result.answer) {
+          if (result.unsure) only = { ...only, otherwise: result.answer };
+          else foundAnswer = result.answer;
+        }
       }
       checkpoint();
       if (foundAnswer !== undefined) return endWith(foundAnswer);

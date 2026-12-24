@@ -68,23 +68,23 @@ export function yesOrNo(text: string, tool = ""): "yes" | "no" | undefined {
   return only(said, YES_WORDS, (verb, thing) => !other(thing) && ACTS.some(([words, tools, not]) => words.split(" ").includes(verb) && about(tools) && !about(not))) ? "yes" : undefined;
 }
 
-/** After one of these an answer may go on; after the others the whole of it has to be a yes. */
-const PLAIN_YES = one(["y", "ye[aps]+h*", "yup", "ja", "ok(?:ay)?", "sure", "כן"]);
-/** What people say for "that is the one". */
-const THAT_ONE = one([
-  "great", "right", "exactly", "confirmed", "(?:sounds|looks|seems) (?:good|great|fine|right|correct|ok(?:ay)?)", "(?:it|that|she|he|still)(?: still)? is", "still (?:right|correct|the same(?: one)?)", "(?:that|this|the (?:same|right)) one",
-  "(?:it|that|she|he)'?s (?:it|right|correct|fine|good|ok(?:ay)?|her|him|them|hers|his|theirs|(?:still )?the (?:same |right )?one)", "(?:and )?(?:use|send|do|take) (?:it|that|this)(?: one)?(?: to (?:her|him|them))?",
-]);
+const at = (words: string) => new RegExp(`^(?:${words})(?= |$)`);
+const PLAIN = at("y|ye[aps]+h*|yup|ja|ok(?:ay)?|sure|כן");
+/** What people say for "that is the one", and what stands beside it. */
+const YES_TO_IT = at("k|fine|perfect|great|correct|right|exactly|absolutely|definitely|confirmed|of course|sure thing|why not|please do|go (?:ahead|for it)|go"
+  + "|(?:sounds|looks|seems) (?:good|great|fine|right|correct|ok(?:ay)?)|(?:it|that|she|he|still)(?: still)? is|still (?:right|correct|the same(?: one)?)|(?:that|this|the (?:same|right)) one"
+  + "|(?:it|that|she|he)'?s (?:it|right|correct|fine|good|ok(?:ay)?|her|him|them|hers|his|theirs|(?:still )?the (?:same |right )?one)|(?:and )?(?:use|send|do|take) (?:it|that|this)(?: one)?(?: to (?:her|him|them))?");
+const BESIDE = at("please|pls|thanks|thank you|thx|now|then|impex|sir|man");
 /** After a yes: whose it is ("that's her work one"); after a plain one also a request of its own ("and add her number"). */
 const WHOSE = /^(?:that|it|this|he|she|they)(?:'?s| is| are) /, MORE = /^(?:my|his|her|their|the|and|also|(?:e ?mail|mail|write|text|call|message)(?: to)? (?:her|him|them)) ?/;
 const AGAINST = /\b(?:no|nope|not|wrong|but|instead|other|another|different|never|wait|stop|old|former|previous|first|before|unless|until|if|maybe|perhaps|probably|guess|think|who|whose|what|which|where|when|how|why|look|check|find|search|chang\w*|correct|update|replace|fix|use|and .*address)\b|n't\b/;
 
-/** The whole text is a yes to "is this the one?". */
+/** The whole text is a yes. */
 function saysYes(said: string): boolean {
   let yes = false, plain = false;
   for (let rest = said; rest; ) {
     if (yes && (WHOSE.test(rest) || (plain && MORE.test(rest))) && !AGAINST.test(rest)) return true;
-    const word = PLAIN_YES.exec(rest), hit = word ?? THAT_ONE.exec(rest) ?? YES_WORDS.exec(rest), got = hit ?? ALONG_WORDS.exec(rest);
+    const word = PLAIN.exec(rest), hit = word ?? YES_TO_IT.exec(rest), got = hit ?? BESIDE.exec(rest);
     if (!got) return false;
     yes ||= hit !== null;
     plain ||= word !== null;
@@ -94,9 +94,9 @@ function saysYes(said: string): boolean {
 }
 
 /**
- * A short yes to a question that names what it is about, such as an address (E-907), for what a wrong reading does not set
- * going: "yes", "that's the one", "yes, that's her work one", "yes and add her number". "Yes? Who is that?", "go ahead and look
- * it up first" and "yes, change it" are none. An approval needs `yesOrNo`.
+ * A short yes to a question that names what it is about, such as an address (E-907): "yes", "that's the one", "yes, that's her work
+ * one", "yes and add her number". "Yes? Who is that?", "go ahead and look it up first" and "yes, change it" are none. A wrong reading
+ * sets nothing going by itself; an approval needs `yesOrNo`.
  */
 export function confirms(text: string): boolean {
   if (text.trim().length > 60 || /[?？؟]/.test(text)) return false;

@@ -593,16 +593,21 @@ export class PlatformChat {
       };
       const only = bg || images.length || fileTexts.length || !aboutLast ? undefined
         : songCall(this.songs, `${account}:${conversation}`, { text, said: saidBefore, answered: answeredBefore }, Date.now());
+      let otherwise = only?.otherwise ?? ""; // said when no better reply comes: that nothing was found, or a song that is only likely
       if (only) {
         const call: ToolCall = { id: "first", name: only.name, input: only.input };
         messages.push({ role: "assistant", text: "", toolCalls: [call] });
         const out = await lookup(call);
         usedTools = true;
-        if (!out.isError && out.answer) reply = spoken(out.answer);
+        if (!out.isError && out.answer) { if (out.unsure) otherwise = spoken(out.answer); else reply = spoken(out.answer); }
       }
       // Lines of a song a model quotes are held against the song (E-1539); one that is not in it goes back to the model once.
       const since = Date.now();
-      const checked = (answer: string) => songCheck(this.songs, `${account}:${conversation}`, { asked: text, answer, since }, Date.now());
+      const checked = (answer: string) => {
+        const c = songCheck(this.songs, `${account}:${conversation}`, { asked: text, answer, since, said: saidBefore, answered: answeredBefore }, Date.now());
+        return { ...c, text: spoken(c.text) };
+      };
+      let songLooked = Boolean(bg); // the one lookup such a check may ask for: never for a step of a job
       // So does a reminder that is only promised (E-1887): what waits in the queue decides. Their own iPhone may hold an alarm of an
       // earlier message, the text a running job ends with is no reminder, and a mail or a text to somebody else may promise anything.
       const phone = Boolean(this.phones) && !off.has("iphone_do"), own = () => this.state?.zone(account), typed = text.replace(/\[Voice note\]\s*/g, "");
@@ -624,6 +629,7 @@ export class PlatformChat {
       let held = "", heldUntil = 0; // the answer that went back, and until when a better one is waited for
       let answered = false; // a model answered in this turn: the message's one request is spent
       let failed = false; // a model was asked and gave no answer: then "all are busy" is not the reason
+      let early = false; // the last thing a model wrote came with a tool call: "Let me look that up."
       const patience = Date.now() + (o.patienceMs ?? 0);
       const rested = new Set<string>(); // excluded in this turn only for a rate limit: free again after a wait
       let spare = o.patienceMs ? 60 : 0; // rate limits met while waiting do not use up the turn's six rounds
@@ -678,7 +684,7 @@ export class PlatformChat {
             continue;
           }
         }
-        if (!choice.ok && only) break; // what is said without a song stands ready
+        if (!choice.ok && (only || (usedTools && checked("").text))) break; // what is said without a song stands ready, and what a tool found out is the answer then
         if (!choice.ok && !bg && (done() || whatIsUnsure(steps).size || files.files.length || written)) break; // something was done or may have been: that is said below, not "try again later"
         if (!choice.ok) return refuse(failed && choice.reason === "no-free-model" ? "no-answer" : choice.reason, choice.retryAt);
         // A last-resort provider (open endpoint, may train) gets only this message's own words: no saved memory, mail,
@@ -755,6 +761,7 @@ export class PlatformChat {
         if (!calls.length) {
           if (only) break;
           reply = added(written, res.text.trim());
+          early = false;
           if (goesInCircles(written + reply, text)) reply = "";
           unfinished = Boolean(reply) && res.stopReason === "max_tokens";
           if (unfinished) {
@@ -769,6 +776,13 @@ export class PlatformChat {
             }
           }
           if (reply || written) {
+            const { look } = checked(reply);
+            if (look && !songLooked) {
+              songLooked = true;
+              const call: ToolCall = { id: "check", name: look.name, input: look.input };
+              messages.push({ role: "assistant", text: "", toolCalls: [call] });
+              await lookup(call);
+            }
             const day = wrongWeekday(reply, this.now()); // E-1884
             const back = held || closing || written ? "" : [checked(reply).nudge, !plainOnly && offered.some((x) => x.name === "set_reminder") && promised(reply)?.nudge, day && fitTheDates(day)].filter(Boolean).join("\n\n");
             if (!back) break;
@@ -782,6 +796,7 @@ export class PlatformChat {
           continue;
         }
         usedTools = true;
+        early = true;
         messages.push({ role: "assistant", text: res.text, toolCalls: calls });
         if (calls.some((c) => LOOKUPS.has(c.name))) lookups++;
         let ran = 0, read = 0;
@@ -793,12 +808,13 @@ export class PlatformChat {
           ran++;
           if (look) read++;
           const out = await lookup(call);
-          if (only && call.name === only.name && !out.isError && out.answer) reply = spoken(out.answer);
+          if (only && call.name === only.name && !out.isError && out.answer) { if (out.unsure) otherwise = spoken(out.answer); else reply = spoken(out.answer); }
         }
         if (forgot.lines.length && onlyForgets(text)) break; // its own sentence is the whole answer
       }
-      if (only && !reply) reply = only.otherwise;
+      if (only && !reply) reply = otherwise;
       if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
+      if (!only && early && !written) reply = checked("").text || reply; // a song a tool found is the answer when no model is left to say it
       unfinished ||= Boolean(written) && !reply;
       reply = `${written}${reply}`.trim();
       if (!only && (reply || held)) {

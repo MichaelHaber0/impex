@@ -230,7 +230,7 @@ interface ChatState {
   abort: AbortController | undefined;
   /** The yes or no question that is open: how it is answered, which tool it is about, and the request that asked. */
   waiter: { done: (said: "yes" | "no" | "other") => void; tool: string; item?: Item | undefined; again?: boolean } | undefined;
-  /** The approval question that is waiting and when it was asked, so an inline reply to another message is not taken for its answer. */
+  /** That question as it was sent and when, so an inline reply to another message is not taken for its answer. */
   question?: { text: string; at: number } | undefined;
   running: Promise<void> | undefined;
   approvals: Promise<unknown>; // tail of this chat's approval questions

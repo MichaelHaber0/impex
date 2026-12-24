@@ -70,6 +70,22 @@ for (const [line, run] of LINES) {
     }, web(musicServices({ songs: hidden })));
   });
 
+  // Live, 2026-12-24: "oh say can you see" was told as an unreleased song of that name.
+  test(`${line}: when hardly anybody plays the song that was found, a model may name the one that is meant`, async () => {
+    const rare = { title: "Out to the Ball Game", artist: "Basement Tapes", year: 2012, words: "Take me out to the ball game\nI will wait here in the car", texts: 2, plays: 9_000 };
+    const services = musicServices({ songs: [rare, { ...SONGS[0]!, searchable: false }] });
+    const guess = (g: string) => ({ calls: [{ name: "find_song", input: { words: "take me out to the ball game", guess: g } }] });
+    const asked = "finish the lyrics take me out to the ball game", found = /^I think that's “Out to the Ball Game” by Basement Tapes\. It goes on: “I will wait here in the car”/;
+    await run([guess("The Bleachers - Take Me Out to the Ball Game"), ...says(INVENTED)], async (ask, calls) => {
+      assert.match(await ask(asked), /^That's “Take Me Out to the Ball Game” by The Bleachers\. It goes on: “Take me out with the crowd”/);
+      assert.deepEqual(calls.map((c) => c.tools), [["find_song"]], "one model call, for its idea only");
+      assert.equal(await ask("continue"), "Next: “Buy me some peanuts and Cracker Jack”");
+    }, web(services));
+    // Whatever a model writes instead, or when none answers: the song that was found is the answer.
+    await run(says(INVENTED), async (ask) => assert.match(await ask(asked), found), web(services));
+    await run([], async (ask) => assert.match(await ask(asked), found), web(services));
+  });
+
   test(`${line}: a line the music search cannot read is found by the right spelling a model gives, and checked against what was typed`, async () => {
     const typed = "biy me sone peamuts and crakcer jakc";
     await run([{ calls: [{ name: "find_song", input: { words: typed, spelled: "Buy me some peanuts and Cracker Jack" } }] }], async (ask, calls) => {
@@ -118,6 +134,132 @@ for (const [line, run] of LINES) {
       assert.equal(await ask("what does the song daisy bell mean"), meaning("I can't afford a carriage").text);
       assert.match(calls[1]!.messages.at(-1)!.text, /“they rode away on wheels of silver” was not checked against the song\. Call find_song/);
     }, web(DAISY_BELL));
+  });
+
+  // Live on the public line, 2026-12-24: "im blue da ba dee" and nothing else. A weak model named the song from memory, did not
+  // look it up, and made up the next line (E-1912).
+  const typed = "take me oout to teh ball gmae";
+  test(`${line}: a line that was only typed is looked up before a model's memory of it goes out`, async () => {
+    const services = musicServices({ songs: [...SONGS, { title: "Daisy Bell", artist: "The Bicycles", year: 1965, words: DAISY, texts: 6 }] });
+    const real = /^That's “Take Me Out to the Ball Game” by The Bleachers\. It goes on: “Take me out with the crowd”/;
+    // The right song and an invented line, quoted or not; another song altogether.
+    for (const answer of [
+      `That's "Take Me Out to the Ball Game" by The Bleachers! It goes on: "${INVENTED}"`,
+      `That's Take Me Out to the Ball Game by The Bleachers. Next line: ${INVENTED}`,
+      `Sounds like "Daisy Bell" by The Bicycles! 🎶`,
+    ]) await run(says(answer), async (ask, calls) => {
+      assert.match(await ask(typed), real, answer);
+      assert.equal(calls.length, 1, "no second model call");
+      assert.equal(await ask("continue"), "Next: “Buy me some peanuts and Cracker Jack”");
+    }, web(services));
+    // What a model says rightly stays its own answer, and "continue" goes on from there.
+    const right = `Ha, "Take Me Out to the Ball Game" by The Bleachers! It goes on: "Take me out with the crowd". Going to a game?`;
+    await run(says(right), async (ask) => {
+      assert.equal(await ask(typed), right);
+      assert.equal(await ask("continue"), "Next: “Buy me some peanuts and Cracker Jack”");
+    }, web(services));
+  });
+
+  // Live, 2026-12-24: "is this the real life" reads like a question, so nothing was looked up, and a model went on from memory.
+  const CAROL = "What child is this who, laid to rest\nOn Mary's lap is sleeping?\nWhom angels greet with anthems sweet\nWhile shepherds watch are keeping?\nThis, this is Christ the King\nWhom shepherds guard and angels sing\nHaste, haste to bring him laud\nThe babe, the son of Mary";
+  const carols = () => musicServices({ songs: [{ title: "What Child Is This", artist: "The Carolers", year: 1965, words: CAROL, texts: 6 }] });
+  const question = "what child is this who laid to rest";
+  test(`${line}: a line that sounds like a question is looked up once an answer says that it is one`, async () => {
+    for (const answer of [
+      `That's the opening line of The Carolers' "What Child Is This" 🎄 Next line: And angels dance around his bed`,
+      `"What Child Is This" by The Carolers! It goes on: "And angels dance around his bed"`,
+    ]) await run(says(answer), async (ask) => {
+      assert.match(await ask(question), /^That's “What Child Is This” by The Carolers\. It goes on: “On Mary's lap is sleeping\?”/, answer);
+      assert.equal(await ask("continue"), "Next: “Whom angels greet with anthems sweet”");
+    }, web(carols()));
+    await run(says(`That's the opening line of "What Child Is This", a carol.`, "Let me think."), async (ask) => {
+      await ask(question);
+      assert.equal(await ask("continue"), "Next: “On Mary's lap is sleeping?”");
+    }, web(carols()));
+  });
+
+  // Live, 2026-12-24: the model named the song and gave no line. "continue" then left one out: the lookup had told the model about it.
+  test(`${line}: a song goes on behind the last line they were given, not behind one that only a model saw`, async () => {
+    const said = (answer: string) => says(answer, "Hm.", "Hm.", "Hm.");
+    await run(said(`That's the opening line of "What Child Is This" by The Carolers. Did you want something from it?`), async (ask) => {
+      await ask(question);
+      assert.equal(await ask("continue"), "Next: “On Mary's lap is sleeping?”");
+      assert.equal(await ask("continue"), "Next: “Whom angels greet with anthems sweet”");
+    }, web(carols()));
+    await run(said(`"What Child Is This" by The Carolers! It goes on: "On Mary's lap is sleeping"`), async (ask) => {
+      await ask(question);
+      assert.equal(await ask("continue"), "Next: “Whom angels greet with anthems sweet”");
+    }, web(carols()));
+    // Half a line was typed: the whole of it comes next.
+    await run(said(`Ha, that's "What Child Is This", a carol by The Carolers.`), async (ask) => {
+      await ask("what child is this who laid to rest on marys lap");
+      assert.equal(await ask("continue"), "Next: “On Mary's lap is sleeping?”");
+    }, web(carols()));
+  });
+
+  test(`${line}: a question about a song or a singer is no line of one`, async () => {
+    const services = carols();
+    for (const [text, answer] of [
+      ["who wrote what child is this", `"What Child Is This" was written by William Chatterton Dix in 1865.`],
+      ["who is taylor swift", `Taylor Swift is an American singer and songwriter. Her newest song is from the album "Daisy Bell".`],
+      ["what should i sing at the wedding", `"What Child Is This" by The Carolers is lovely for a winter wedding.`],
+      ["can you tell me about the carolers", `They are a band. It's their song "What Child Is This" that made them famous.`],
+      ["what is the tallest building in the world", "That's the Burj Khalifa in Dubai, 828 metres high."],
+    ] as const) await run(says(answer), async (ask) => assert.equal(await ask(text), answer), web(services));
+    assert.deepEqual(services.asked, []);
+  });
+
+  // Live, 2026-12-24: "The next line after that one is: ..." and then a line out of the second verse.
+  test(`${line}: a real line of the song that is not the next one does not go out as the next one`, async () => {
+    const which = { calls: [{ name: "find_song", input: { words: question, want: "which" } }] };
+    await run([which, ...says(`That's "What Child Is This" by The Carolers. The next line after that one is: "Haste, haste to bring him laud."`)], async (ask) => {
+      const reply = await ask(question);
+      assert.doesNotMatch(reply, /Haste/);
+      assert.match(reply, /^That's “What Child Is This” by The Carolers\./);
+      assert.match(await ask("continue"), /“On Mary's lap is sleeping\?”/);
+    }, web(carols()));
+    const right = `That's "What Child Is This" by The Carolers. The next line is: "On Mary's lap is sleeping". And in the chorus: "Haste, haste to bring him laud".`;
+    await run([which, ...says(right)], async (ask) => assert.equal(await ask(question), right), web(carols()));
+  });
+
+  // Live, 2026-12-24: the song was found, then two models failed: "No verified free AI model is available right now."
+  test(`${line}: when no model is left after the song was found, the song is the answer`, async () => {
+    const found = { calls: [{ name: "find_song", input: { words: question, want: "next" } }] };
+    await run([found], async (ask) => assert.match(await ask(question), /^That's “What Child Is This” by The Carolers\. It goes on: “On Mary's lap is sleeping\?”/), web(carols()));
+    await run([{ text: "Let me look that up.", ...found }], async (ask) => assert.match(await ask(question), /^That's “What Child Is This”/), web(carols()));
+    // Of a card only the song is there: that is no card.
+    await run([{ calls: [{ name: "find_song", input: { words: "daisy bell", want: "lyrics" } }] }], async (ask) => {
+      assert.doesNotMatch(await ask(asked).catch((e: Error) => e.message), /It opens with/);
+    }, web(DAISY_BELL));
+  });
+
+  test(`${line}: "continue" after a song that a model only named looks the line up`, async () => {
+    const named = `That's a classic!`, services = musicServices({ songs: SONGS });
+    await run(says(`${named} I love that song.`, `Next: "${INVENTED}"`), async (ask, calls) => {
+      assert.equal(await ask(typed), `${named} I love that song.`);
+      assert.match(await ask("continue"), /It goes on: “Take me out with the crowd”/);
+      assert.equal(calls.length, 2);
+    }, web(services));
+  });
+
+  test(`${line}: what somebody writes about their day is not looked up, nor a line of a poem`, async () => {
+    const services = musicServices({ songs: SONGS });
+    for (const [text, answer] of [
+      ["today we went to the ball game and it was so nice", "That sounds lovely! Did your team win?"],
+      ["i love taylor swift so much", "That's a great thing to love! What's your favorite song of hers?"],
+      ["two roads diverged in a yellow wood", `That's the opening line of Robert Frost's poem "The Road Not Taken". The next line is "And sorry I could not travel both".`],
+    ] as const) await run(says(answer), async (ask) => assert.equal(await ask(text), answer), web(services));
+    assert.deepEqual(services.asked, [], "nothing of it left for a music service");
+  });
+
+  test(`${line}: a song no service knows: the model's answer stays, with a word about the line it could not check`, async () => {
+    const answer = `That's "Take Me Out to the Ball Game" by The Bleachers! It goes on: "${INVENTED}"`;
+    await run(says(answer, answer), async (ask, calls) => {
+      const reply = await ask(typed);
+      assert.ok(reply.startsWith(answer), reply);
+      assert.match(reply, /I could not check “Dancing all night with a glass of champagne, living the life in the pouring rain\.” against the song, so the words may not be exact\./);
+      assert.match(calls[1]!.messages.at(-1)!.text, /was not checked against the song\. Call find_song with the words they typed/);
+    }, web(musicServices({ songs: [] })));
   });
 
   test(`${line}: other messages still go to a model with its usual tools`, async () => {
