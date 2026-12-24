@@ -21,7 +21,9 @@ Where two readings are equally likely it asks one short question.
 3. **A message sent while an answer is being written** belongs to the same talk: a correction goes to the running task, a new
    question gets an answer of its own (E-1525, E-1528).
 4. **Yes and no in people's own words** (`yes-no.ts`): "yeah" is a yes. "Yes but say 5 pm" approves nothing and is passed on as
-   what it is. No answer in time is not "declined" (E-1526, E-1527).
+   what it is. No answer in time is not "declined" (E-1526, E-1527). In a mail only a signature may stand under the yes: "Ok, let me
+   think about it first", "ok?", "change it" and "text it" send nothing. "Don't" and "never mind" while a question is open answer that
+   question; only "stop" and "cancel" end the other tasks (E-1530).
 5. **Names** (`nearest`, `alike`): one clear misspelled name is taken for reading. For sending at `auto` or `full` it is asked
    once (`governor-recipients.ts`). Deleting needs the name as it stands (E-1534, E-1535).
 6. **Time zones** as people say them (`zones.ts`): "EST" is New York with its summer time. "IST" stands for several places, so
@@ -38,6 +40,22 @@ A question for approval says what would happen, to whom, with the full text, and
 (`src/shared/approval.ts`, E-1536; this replaces the "IMPEX wants to run ..." of ADR-0006, 0010 and 0181). A failure or a note is
 told in plain words, and "try again" goes on with the request that failed (E-1531 to E-1533). The terminal keeps the raw call.
 
+## What IMPEX says it did (E-1531)
+A claim in an answer ("I've fixed it") needs a step that did it. Words are the exception: a sentence, a list or a letter in this talk
+is changed by writing it again. Code decides which of the two it is, in four small files under `src/brain/`:
+- **What the request is about** (`word-work.ts`, `kept-elsewhere.ts`). Whatever is the owner's and was not written in this talk ("the
+  title of my YouTube video", "the company handbook", "my resume") is kept elsewhere, and so is anything in a named service. In doubt it
+  counts as kept elsewhere: he then gets the words and "That is only written here: nothing outside this chat was changed."
+- **A request that names no words** ("add sunscreen", "change monday to tuesday") is about the last text when the answer holds it again.
+- **Words he asked for are no claims** (`own-words.ts`). In "write a text to my boss that I sent the report" the "I sent" belongs to the
+  text. "I've sent it to your boss" beside it is a claim.
+- **"Did you ...?"** (`past-claims.ts`) is answered from this talk or from a lookup that shows the thing itself: an appointment that is
+  still in the calendar does not prove that it was cancelled.
+
+## Private words (E-1525)
+A question that is asked while a task runs gets a copy of the talk. What came from his mail, or what he called confidential, keeps its
+mark in the copy, so it reaches no provider that may train on it.
+
 ## Not done, on purpose
 - No spelling correction of the whole message: the model reads what the person wrote, in their own words.
 - No automatic second try when every free model is at its limit: it would use up the next hour as well.
@@ -46,4 +64,6 @@ told in plain words, and "try again" goes on with the request that failed (E-153
 ## Known limits
 - The word lists are English. Other languages are left to the model.
 - A slip that makes another real word ("form" for "from") is not seen by code.
+- What is kept elsewhere is judged by words. Of 1,528 random requests one was still read as an edit in the talk ("rewrite the family tree
+  so it sounds friendlier"), and "update the text of my email footer" right after a letter is taken for that letter.
 - Whether a model follows the paragraph is up to the model. Seen in nine live talks, one run each: no rate.

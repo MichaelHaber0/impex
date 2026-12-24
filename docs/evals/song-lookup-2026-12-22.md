@@ -33,9 +33,26 @@ Songs share phrases. In all 42 cases where another song passed, the right one fi
 one was not found. That is why IMPEX says "I think that's ..." unless nearly every word stands there or the line is long.
 
 ## Who gets the credit
-53 songs people know by one singer, or by none. The first version of this branch named 33 as a strict list has them, now 45. The other eight: seven
-traditional songs credited to a famous version or to another song of the same name, and "Hallelujah", which is told without a singer. The first version
-also credited 4 songs to somebody who only covered them; now none.
+53 songs people know by one singer, or by none. The first version of this branch named 33 as a strict list has them, now 46. The other seven: traditional
+songs credited to a famous version or to another song of the same name, and "Hallelujah", which is told without a singer. The first version also credited
+4 songs to somebody who only covered them; now none, as long as Apple's search answers. When it refuses, a line of "Blue (Da Ba Dee)" is still
+credited to a cover band: Deezer lists only covers for it (words right, singer wrong; with Apple 3 of 3 right).
+
+## Several songs with one name
+- 40 lines of songs whose name several songs share: every answer has the words and the singer of one song. Before, five mixed two songs or named the wrong one.
+- Pairs of words that two texts have in common, over the 2,192 texts the searches gave: versions of one song share about half and more, different songs of
+  one name at most 0.24. The line is drawn at 0.35 of the shorter text.
+- Asked for by title: 23 of 23 right in the first run; 16 of 16 plausible in the second, 2.2 to 9.2 s.
+
+## Lines a model quotes
+77 songs, no model: of 367 lines that belong to another song none was "put right" into this one; of 367 own lines with a slip 356 were put right. Reading a
+song's text takes 16 ms at the median and 41 ms at most.
+
+## When the model gets the tool
+- 422 requests from the tests and evals of this repository that never say song, lyrics or music: 54 carry the tool (at the first count, over 387, 166 before
+  this rule and 50 after it).
+- The lines of 77 songs, each sent alone: 1,840 of 2,248 get the tool. For the others the model has no lookup at hand; it is told never to
+  make lyrics up.
 
 ## Nine talks with real free models
 Keyless models only, `auto`, one run each, the owner's line, main 04699b35 beside this branch (b1f0a11). One run is no rate.
@@ -55,7 +72,36 @@ Keyless models only, `auto`, one run each, the owner's line, main 04699b35 besid
 This branch asks a stronger free model first, and those were slower in this run (the keyless ones share one address here). On the PC and the server the
 strong models have keys of their own.
 
+## The public line with real free models
+The public line's own code (182c6397) in a container, five keyless free models, 2026-12-23, one run each. One run is no rate.
+
+| Asked | Answer | Time |
+|-|-|-|
+| "finish teh lyrics take me oout to teh ballgmae" | the real next line | 5.5 s |
+| "continue", then "no" | the line after it; another song of that name | 2.8 s, 3.3 s |
+| "lyrics to somebody to love" | Queen's opening | 5.1 s |
+| a birthday card with a line from "You Are My Sunshine" | the song's own line | 31.6 s |
+| "whats teh wether in chcago tmrw" | right town; a weak model mixed up two days | 25.5 s |
+| "remnid me ... at 6", "no i said 6" | asks for the city and am or pm, twice | 8.4 s, 3.8 s |
+| "who sang danny boy first" | the web search failed and IMPEX said so | |
+| a line of "Blue (Da Ba Dee)" | wrong singer, fixed since | |
+| "tell me the words to the star spangled banner" | refused by the model, which did not use the tool: open | |
+| nine short questions of fact and arithmetic | all right | 6 to 46 s |
+
+## What IMPEX says it did (E-1531)
+Code only, no model. Requests put together at random by the reviewer's script, answers "I've changed it" with nothing done.
+
+| | Main 04699b35 | First fix (c156a0fd) | Now |
+|-|-|-|-|
+| Things kept elsewhere, told as done | 541 of 1,528 | 903 | 1 |
+| Real edits of words in the talk, refused | 736 of 1,472 | 149 | 0 |
+
+- 58 whole tasks about a text that itself says "I sent", "I paid" or "I booked": 34 were wrong on main, now none is refused. Five cost a second model call,
+  because a playbook for business letters took them (E-1910).
+- A fresh list of 280 requests, written before looking at the rules: 8 of 184 things kept elsewhere are missed (seven of them are caught by a later check),
+  1 of 96 requests about the talk is taken for something kept elsewhere.
+
 ## What it does not show
-- The server, the PC, a real iPhone, and the public line with a real model.
+- The server, the PC and a real iPhone.
 - Apple's search refuses more than about 20 questions a minute from one address; Deezer then answers alone. The runs above kept to that pace.
 - Songs in other languages, and people who remember other words instead of misspelling them.

@@ -87,6 +87,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   being written, yes and no in other words (`yes-no.ts`), time zones as people say them (`zones.ts`), closest names for a file, app, list,
   contact, connection or note that is not there, questions for approval in plain words with the reason (`approval.ts`), failures in plain words.
   English word lists. Mocked, and nine live talks with free models in a container; not deployed.
+- "I've fixed it" without a step behind it (E-1531, `src/brain/{word-work,kept-elsewhere,past-claims,own-words}.ts`): words written in this talk are changed by writing
+  them again; whatever is kept elsewhere ("the title of my YouTube video") is not, and IMPEX then says that nothing outside the chat was changed. A text he asked for that
+  itself says "I sent" is no claim. Measured on random requests, code only (`docs/evals/song-lookup-2026-12-22.md`); mocked, not deployed.
 - Forwarded chat text (ADR-0286, E-456): a message forwarded into Telegram or WhatsApp is held in `inbox/attachments/` and never read as a command, an approval answer or Michael's request; the sandbox runs only on a patched Node (24.13.0 or 25.3.0+, E-454); a plan step that sends or posts something needs a successful non-read-only tool step before the model may mark it done (E-194). Mocked tests only.
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
   sub-agent and live evals (ADR-0017).
