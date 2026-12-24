@@ -538,6 +538,14 @@ test("a finished reply that claims an alarm, a text or a job nothing did is corr
   assert.equal(unbackedClaims("I've started the research in the background.", none).length, 1);
   for (const honest of ["I can't set an alarm yet.", "Do you want me to set an alarm?", "Once the alarm is set you'll hear it.", "The text is long.", "I started with the research papers."]) assert.deepEqual(unbackedClaims(honest, none), [], honest);
   assert.deepEqual(unbackedClaims("Your alarm is set for 7 AM.", new Set(["iphone_do"])), []);
+  // A picture, a code or a calendar file that no tool made (E-1846).
+  for (const claim of ["Here's your cat picture! 🐱", "I've created the image for you.", "I made a QR code for your menu.", "Here is the calendar file for tomorrow.", "I just drew a dragon illustration.", "Here's your contact card for Joe."]) {
+    assert.deepEqual(unbackedClaims(claim, none), ["To be clear: no such file was made. Text “make it as a file” and I'll make it."], claim);
+  }
+  for (const honest of ["Here's the picture you sent: a red bike.", "Here is an image prompt you can use.", "Here are 3 logo ideas.", "I can't make a picture of real people.", "Here's your packing list.", "Here is the image description.", "I made the list shorter.", "Do you want a picture?"]) {
+    assert.deepEqual(unbackedClaims(honest, none), [], honest);
+  }
+  assert.deepEqual(unbackedClaims("Here's your cat picture!", new Set(["make_picture"])), []);
   const s = await setup(t, () => ({ text: "Your alarm is set for 7 AM." }));
   await s.pair(alice);
   assert.match((await s.say(alice, "wake me at 7"))[0]!, /no alarm or timer was set on your iPhone/);
