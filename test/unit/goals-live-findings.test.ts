@@ -164,6 +164,38 @@ test("E-1959: the day's summary says of each goal what is so, in whole words", a
   app.close();
 });
 
+// ---------------------------------------------------------------- E-1995: one project for one piece of work
+
+test("E-1995: a model that takes over in a goal and creates its project once more gets the one that is there", async () => {
+  // Live in two of five goals: "Mobile Car Wash Launch Kit" beside "Launch kit for a mobile car wash in Austin", made two minutes before by the
+  // model that had the turn then. What one had written the other did not see.
+  const k = goalKit((ws) => [
+    calls("load_tools", () => ({ group: "workspace" })), calls("workspace_open", () => ({ title: "Launch kit for a mobile car wash in Austin", objective: "Six files" })),
+    calls("workspace_write", () => ({ workspace: ws(), path: "launch-kit/prices.md", content: "Four packages.\n" })),
+    calls("workspace_open", () => ({ title: "Mobile Car Wash Launch Kit", objective: "Prepare a launch kit" })),
+    { reply: "launch-kit/prices.md lists four packages.\nGOAL: done" },
+  ], "Write launch-kit/prices.md with four packages.");
+  const g = await k.round();
+  assert.deepEqual(k.app.workspaces.list().map((w) => w.title), ["Launch kit for a mobile car wash in Austin"]);
+  assert.match(k.gemini.calls.at(-1)!.messages.filter((m) => m.role === "tool").at(-1)!.text, new RegExp(`already has a project for this[\\s\\S]*Workspace ${k.ws()}[\\s\\S]*launch-kit/prices\\.md`));
+  assert.equal(g.status, "done", g.notes);
+});
+
+test("E-1995: another piece of work, another conversation and a later day get a project of their own", async () => {
+  let at = Date.parse("2026-12-24T10:00:00Z");
+  const store = new WorkspaceStore({ root: tmp(), now: () => at });
+  const open = workspaceTools({ store, tenant: "owner", dataDir: tmp(), backends: [], outputsDir: tmp() }).find((t) => t.name === "workspace_open") as Tool<unknown>;
+  const id = async (title: string, sessionId = "chat-1") => /w-[a-z0-9]{12}/.exec(String(await open.run({ title }, { signal: new AbortController().signal, now: () => at, fetch, sessionId })))![0];
+  const first = await id("invoicing-comparison");
+  assert.equal(await id("Invoicing Comparison Project"), first, "the other pair seen live");
+  assert.notEqual(await id("Invoicing comparison", "chat-2"), first);
+  const week = await id("Week 3 report");
+  assert.notEqual(await id("Week 4 report"), week, "a number tells two titles apart");
+  assert.notEqual(await id("Invoicing comparison logo"), first);
+  at += 13 * 3_600_000;
+  assert.notEqual(await id("Invoicing comparison"), first, "a chat goes on for months; the same words the next day are new work");
+});
+
 // ---------------------------------------------------------------- E-1795: a call refused for a missing field
 
 test("E-1795: a call without a field it needs is put right by the complete one, and by nothing else", async () => {

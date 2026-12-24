@@ -4,6 +4,7 @@
 // recorded only by the tools themselves, from evidence (a passing sandboxed run, a validated file).
 import path from "node:path";
 import { z } from "zod";
+import { currentTaskOrigin } from "../brain/initiative.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { extOf, makeDocx, makeHtml, makePdf, makePptx, makeXlsx, makeZip, readZip, validateFile } from "./artifacts.ts";
@@ -26,6 +27,8 @@ export interface WorkspaceToolOptions {
   outputsDir?: string;
 }
 
+/** So long after its last use a project's title still means the same work in a chat. */
+const SAME_WORK_MS = 12 * 3_600_000;
 const id = z.string().regex(/^w-[a-z0-9]{12}$/).describe("The workspace id from workspace_open.");
 const rel = z.string().min(1).max(400).describe("A path inside the workspace, e.g. site/index.html.");
 const worker = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/).optional().describe("Your worker name when several workers share this workspace (from workspace_claim).");
@@ -108,6 +111,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       if (i.id) { const ws = mine.get(i.id); return ws !== undefined && tellsOutside(ws); }
       const hits = i.find ? mine.find(i.find) : [];
       if (hits.length === 1) return tellsOutside(mine.get(hits[0]!.id)!);
+      if (i.title && mine.titled(i.title).some((m) => tellsOutside(mine.get(m.id)!))) return true; // it may be that one that is opened
       return (i.find || i.title ? hits : mine.list()).some((m) => mine.get(m.id)?.progress()[0]?.outside);
     },
     async run(i, ctx) {
@@ -119,8 +123,17 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
         if (!i.title) return `No workspace matches "${i.find}". Create one with a title and objective if this is new work.`;
       }
       if (i.title) {
+        // A model that takes over from another one creates the project it already has, and the work is split in two (E-1995). A goal is one piece of
+        // work however long it lasts; in a chat the same words a day later are new work.
+        const since = currentTaskOrigin()?.unattended ? 0 : ctx.now() - SAME_WORK_MS;
+        const twin = ctx.sessionId ? mine.titled(i.title).find((m) => m.lastUsedAt >= since && mine.get(m.id)!.progress()[0]?.session === ctx.sessionId) : undefined;
+        if (twin) {
+          const ws = get(twin.id);
+          ws.touch();
+          return `This conversation already has a project for this, so it is open again and no second one was made (different work needs a title that says what is different).\n${summary(ws)}`;
+        }
         const ws = mine.create({ title: i.title, ...(i.objective ? { objective: i.objective } : {}) });
-        ws.record("planned", i.objective ?? i.title, { by: "model", outside: ctx.tainted });
+        ws.record("planned", i.objective ?? i.title, { by: "model", outside: ctx.tainted, session: ctx.sessionId });
         return `Created workspace ${ws.id}: "${ws.meta.title}". It is empty; write files with workspace_write.`;
       }
       const all = mine.list();

@@ -38,9 +38,11 @@ of a goal is written to him, not a protocol of checks, and IMPEX's own number of
 
 **A file repeated to a model only from its start says so** (`src/shared/only-start.ts`): cut inside a line and marked "Shortened", a good file read as damaged.
 
-**A slip that leaves no doubt is no refusal**: `null` for a field that may be left out, and a project call without a workspace when the task works
-in exactly one (`src/brain/project-in-use.ts`). The record and the answer say which. An edit that is asked for again after a restart and is there
-already succeeds and says so, and a call refused for its path or for a missing field is put right by the next one of its kind (E-1791, E-1795). An edit that puts in the text it takes out says that nothing was changed, and is no change (E-1958).
+**A slip that leaves no doubt is no refusal**: `null` for a field that may be left out, and a project call without a workspace when the task works in
+exactly one (`src/brain/project-in-use.ts`). The record and the answer say which. A model that takes over and opens the same project under a nearly
+equal title gets the one the conversation has (E-1995). An edit that is asked for again after a restart and is there already succeeds and says so, and
+a call refused for its path or for a missing field is put right by the next one of its kind (E-1791, E-1795). An edit that puts in the text it takes
+out says that nothing was changed, and is no change (E-1958).
 
 **Hours a goal stood still are not hours of work** (E-1792, E-1796): the goals file is touched once a minute while goals may be worked on, and a gap
 of more than five minutes (off, a power cut, a sleeping computer, his emergency stop) is taken off the allowance of ADR-0182 and off the day an outage
