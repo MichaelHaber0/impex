@@ -1,7 +1,7 @@
 # ADR-0393: IMPEX Dive, what ChatGPT's Skydive does, for nothing
 
 Status: proposed (2026-12-24). Builds on ADR-0014 (autonomy), ADR-0090 (standing rules), ADR-0109 (private data), ADR-0181 (the owner's PC),
-ADR-0200 (emergency stop) and ADR-0381 (the desktop window). Issues E-1800..E-1829.
+ADR-0200 (emergency stop) and ADR-0381 (the desktop window). Issues E-1800..E-1830.
 
 ## Context
 The owner, 2026-12-23: "Research Chatgpt SKYDIVE and make it for IMPEX exactly how skydive is for chatgpt for completely FREE".

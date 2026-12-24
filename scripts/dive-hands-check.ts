@@ -313,9 +313,9 @@ const steps: Array<[string, () => Promise<string | void>]> = [
 Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' HideFileExt 1
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut('${path.join(things, "Tool.lnk")}'); $s.TargetPath = 'C:\\Windows\\System32\\cmd.exe'; $s.Arguments = '/c echo'; $s.Save()
 Start-Sleep 1; Start-Process explorer.exe '${things}'
-# Beside the test window, which stands before everything.
+# So far to the right that its files stand beside the test window, which covers everything else.
 for ($i = 0; $i -lt 40 -and -not $w; $i++) { Start-Sleep -Milliseconds 250; $w = (New-Object -ComObject Shell.Application).Windows() | ? { $_.LocationURL -match '/things$' } | select -First 1 }
-if ($w) { $w.Left = 645; $w.Top = 0; $w.Width = 375; $w.Height = 700 }`);
+if ($w) { $w.Left = 300; $w.Top = 0; $w.Width = 720; $w.Height = 700 }`);
     await new Promise((r) => make.on("exit", r));
     await arm();
     let win = 0;
