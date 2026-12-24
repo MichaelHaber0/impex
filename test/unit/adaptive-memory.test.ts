@@ -307,6 +307,7 @@ test("E-211: words about something else, or somebody else's words, are never rea
     "i need to ask the gym to freeze my membership but keep it brief", "i want to ask the salon about availability but make it sound casual",
     "i need to ask my landlord some questions about the lease can you make it sound professional not aggressive",
     "Subject: Offer\nHi Dana,\nplease keep your answers short.", "long replies are split under Telegram's limit",
+    "No need to ask Bob", "don't ask why", "I'm a beginner at chess, where do I start", "I'm a beginner guitarist, which chords first", "I'm new to this city, where do people eat", "I'm not a beginner at yoga, give me a hard flow",
   ]) assert.deepEqual(readPreferences(other), [], other);
   const read = (text: string) => readPreferences(text).map((g) => `${g.dim}-${g.value}`);
   // What he dislikes is the opposite wish; what he says about his answers counts beside any other request.
@@ -314,6 +315,8 @@ test("E-211: words about something else, or somebody else's words, are never rea
   assert.deepEqual(read("I hate bullet points"), ["format-prose"]);
   assert.deepEqual(read("your answers are way too long. what's on my calendar?"), ["length-short"]);
   assert.deepEqual(read("I'm a developer, why does this query hang"), ["technical-expert"]);
+  for (const plain of ["I'm a beginner, what is a variable", "I'm a beginner with computers", "im a complete beginner at this", "I'm new to coding, go slow", "I'm new to all this"]) assert.deepEqual(read(plain), ["technical-plain"], plain);
+  for (const fewer of ["No need to ask first", "don't ask me", "you don't need to ask every time", "don't ask so many questions"]) assert.deepEqual(read(fewer), ["questions-fewer"], fewer);
   // Typed on a phone: no commas, no apostrophes, shorthand.
   assert.deepEqual(read("be brief im in a hurry"), ["length-short"]);
   assert.deepEqual(read("just use bullets kthx"), ["format-bullets"]);
