@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readPlan, type Draft, type Plan } from "../../src/shortcuts/plan.ts";
 import { readyCard } from "../../src/shortcuts/describe.ts";
 import { readStart } from "../../src/shortcuts/starts.ts";
+import { BRIEF, RECIPES } from "../../src/shortcuts/tools.ts";
 
 const HELLO = { name: "Say Hello", description: "Shows a friendly hello on the screen." };
 const plan = (steps: unknown[], more: Partial<Draft> = {}): Plan => readPlan({ ...HELLO, steps, ...more });
@@ -147,7 +148,46 @@ test("whoever the description names gets the message", () => {
   assert.equal(eta("Texts your wife when you will be home.", "Sam").steps.at(-1)!.to, "Sam");
 });
 
+test("a length of time is read the way people say it", () => {
+  const first = (step: Record<string, unknown>) => { const { do: _, save_as: __, ...rest } = plan([step, ...(step.do === "add_time" ? [{ do: "show", text: "{end}" }] : [])]).steps[0]!; return rest; };
+  for (const [amount, is, unit] of [["2 hours", "2", "hours"], ["90 min", "90", "minutes"], ["-3 days", "-3", "days"], ["an hour", "1", "hours"], ["half an hour", "30", "minutes"], ["1 hour 30 minutes", "90", "minutes"], ["1 hour and 30 minutes", "90", "minutes"], ["1h 15m", "75", "minutes"], ["an hour and a half", "90", "minutes"]] as const) {
+    assert.deepEqual(first({ do: "add_time", amount, save_as: "end" }), { amount: is, unit }, amount);
+  }
+  assert.deepEqual(first({ do: "timer", amount: "half an hour" }), { amount: "30", unit: "minutes" });
+  assert.deepEqual(first({ do: "timer", amount: "1 hour 30 minutes", unit: "minutes" }), { amount: "90", unit: "minutes" });
+  assert.deepEqual(first({ do: "wait", amount: "1 minute 30 seconds" }), { amount: "90" });
+  assert.deepEqual(first({ do: "wait", amount: "half a minute" }), { amount: "30" });
+  assert.deepEqual(plan([{ do: "reminder", title: "Turn the oven off", at: "in 1 hour and 15 minutes" }]).steps[0], { do: "add_time", amount: "75", unit: "minutes", save_as: "time" });
+  assert.deepEqual(plan([{ do: "ask", question: "How long?", type: "number", save_as: "n" }, { do: "add_time", amount: "{n} hours", save_as: "end" }, { do: "show", text: "{end}" }]).steps[1], { do: "add_time", amount: "{n}", unit: "hours", save_as: "end" });
+  // What is no length stays a question.
+  assert.match(problem([{ do: "add_time", amount: "2", save_as: "end" }, { do: "show", text: "{end}" }]), /unit is missing; it can be minutes, hours/);
+  assert.match(problem([{ do: "timer", amount: "a while" }]), /amount is "a while"/);
+});
+
+test("a playlist it plays is named, so the person can look for it", () => {
+  assert.ok(plan([{ do: "music", title: "Workout Mix" }]).limits.includes('The playlist "Workout Mix" has to be in your Apple Music library under exactly that name.'));
+  assert.ok(plan([{ do: "ask", question: "Which playlist?", save_as: "list" }, { do: "music", title: "{list}" }]).limits.includes("The playlist has to be in your Apple Music library under exactly that name."));
+});
+
 test("what a description promises is there, and how it is done is said", () => {
   assert.match(problem([{ do: "events", amount: "1", save_as: "event" }, { do: "show", text: "{event.title}" }], { name: "Next Event", description: "Shows your next event and how long until it starts." }), /how long.*time_between/);
   assert.equal(plan([{ do: "low_power" }], { name: "Low Power at 20%", description: "Turns on Low Power Mode when the battery is low." }).name, "Low Power at 20 Percent");
+});
+
+test("whatever the guides show is taken exactly as it stands there", () => {
+  for (const { what, start = "tap", steps } of RECIPES) {
+    const p = plan([...steps], { start });
+    assert.deepEqual([kinds(p).filter((k) => k !== "setup"), p.changes], [steps.map((s) => s.do), []], what); // "home" is asked for once, by the phone
+  }
+  // The starts too: with a place, an app and each kind of thing to share filled in.
+  const line = /^name: .+?start: (.+?) \.\.\. /m.exec(BRIEF.description)![1]!;
+  const shown = line.split(/, (?![^"]*"(?:,|$))/).map((s) => s.replace(/ \(default\)$/, "").replace(/^"|"$/g, ""));
+  assert.ok(shown.length >= 7, line);
+  for (const s of shown) {
+    const filled = s.replace("<place>", "the gym").replace("<name>", "Maps");
+    for (const one of filled.startsWith("share ") ? filled.slice(6).split("|").map((k) => `share ${k}`) : [filled]) {
+      const start = readStart(one);
+      assert.equal(typeof start === "string" ? start : start.when, one.startsWith("weekdays") ? "time" : one.split(" ")[0], one);
+    }
+  }
 });

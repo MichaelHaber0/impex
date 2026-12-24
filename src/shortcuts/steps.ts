@@ -618,11 +618,16 @@ export function howWritten(name: string): string {
   const fields = [...(k.needs ?? []).map((f) => field(f, false)), ...(k.may ?? []).map((f) => field(f, true))].join(", ");
   return `${name}${fields ? `(${fields})` : ""}${k.gives ? "→" : ""}`;
 }
+/** Where the bare names of the fields told small models too little, or more than they need. */
+const SHORT: Record<string, string> = {
+  choose: "question,options or value", show: "text", alert: "text", notify: "text", speak: "text", math: "value", round: "value", pick_contact: "", for_each: "value",
+  timer: "amount,unit?; nothing waits for it", search_web: "text; only opens Safari", get_data: "url of JSON,value?",
+};
 /** All of them in the fewest words, for a model with a small window. */
 export function shortCatalogue(): string {
   return Object.entries(KINDS).map(([name, k]) => {
-    const fields = [...(k.needs ?? []), ...(k.may ?? []).map((f) => `${f}?`)];
-    return fields.length ? `${name}(${fields.join(",")})` : name;
+    const fields = SHORT[name] ?? [...(k.needs ?? []), ...(k.may ?? []).map((f) => `${f}?`)].join(",");
+    return fields ? `${name}(${fields})` : name;
   }).join(" ");
 }
 /** All of them, one line per group. */

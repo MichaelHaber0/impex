@@ -249,6 +249,29 @@ export function sameValue(field: Field, allowed: readonly string[], written: str
 }
 export const sameUnit = (word: string, allowed: readonly string[]): string | undefined => sameValue("unit", allowed, word);
 
+const SECONDS: Record<string, number> = { seconds: 1, minutes: 60, hours: 3600, days: 86_400, weeks: 604_800 };
+const SPAN = /\s*(?:and\s+|,\s*)?(-?\d+(?:[.,]\d+)?|\{[^{}]+\}|half an?|an?|one)\s*([a-z]+)(\s+and a half)?/iy;
+/** "2 hours", "half an hour" and "1 hour 30 minutes" as one number and its unit. Undefined: it is no length of time. */
+export function lengthOf(said: string): { amount: string; unit: string } | undefined {
+  if (said.length > 60) return undefined;
+  const text = said.trim().replace(/^(?:in|for)\s+/i, "").replace(/\s+(?:from now|later)$/i, "");
+  const parts: { amount: string; unit: string }[] = [];
+  for (SPAN.lastIndex = 0; SPAN.lastIndex < text.length;) {
+    const [, count, word, half] = SPAN.exec(text) ?? [];
+    const unit = word && sameUnit(word, LENGTHS);
+    if (!count || !unit) return undefined;
+    const n = /^half/i.test(count) ? 0.5 : /^(?:an?|one)$/i.test(count) ? 1 : count.startsWith("{") ? undefined : Number(count.replace(",", "."));
+    parts.push({ amount: n === undefined ? count : String(n + (half ? 0.5 : 0)), unit });
+  }
+  if (parts.length === 1 && !/^\d*\.5$/.test(parts[0]!.amount)) return parts[0];
+  const all = parts.map((p) => Number(p.amount) * (SECONDS[p.unit] ?? NaN));
+  const sum = all.reduce((a, b) => a + b, 0);
+  if (!parts.length) return undefined;
+  if (Number.isNaN(sum)) return parts.length === 1 ? parts[0] : undefined;
+  const unit = sum % 60 ? "seconds" : "minutes";
+  return { amount: String(sum / SECONDS[unit]!), unit };
+}
+
 const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : Array.isArray(v) ? v.map(str).join(", ") : isLoose(v) ? str(v.value ?? v.text ?? v.name ?? v.title ?? "") : "");
 const optionName = (o: unknown): string => (isLoose(o) ? str(o.title ?? o.name ?? o.option ?? o.label ?? o.value ?? o.text ?? o.case ?? Object.keys(o)[0]) : str(o)).trim();
 export const SEARCH_GIVES_NOTHING = 'search_web only opens Safari and gives nothing back. Load a value with {"do":"get_data","url":"an address that answers JSON","value":"the part","save_as":"x"}, or the words of a page with page_text';
@@ -348,6 +371,8 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     else if (missing.length === 1 && missing[0] === "title" && step.text && kind.do !== "log") { step.title = step.text; delete step.text; } // a reminder's words, called its text
     for (const f of extra) problems.about(n, kind.do, kind.do === "search_web" ? SEARCH_GIVES_NOTHING : `it has no "${f}"; it takes ${takes.length ? takes.join(", ") : "nothing"}`);
     if (kind.do === "if") wholeCondition(step);
+    const length = k.one?.unit && step.amount ? lengthOf(step.amount) : undefined;
+    if (length) Object.assign(step, length);
     // Photos turned "to pdf": that is a step of its own.
     if (/^(?:combine|convert)_photos?$/.test(kind.do) && /\bpdf\b/i.test(step.to ?? "")) { step.do = "make_pdf"; delete step.to; }
     return step;

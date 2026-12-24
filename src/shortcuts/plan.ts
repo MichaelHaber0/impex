@@ -9,7 +9,7 @@ import { Build, SPECIAL, dataPath, detailsOf, isNumber, label, measure, nameKey,
 import { shortcutDescription, shortcutName } from "./names.ts";
 import { DAYS, clockIn, onlyOn, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
 import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, howWritten, languageCode, voice, type Field, type Kind, type Step } from "./steps.ts";
-import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, renameRefs, sameUnit, sameValue, type Line } from "./draft.ts";
+import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, renameRefs, lengthOf, sameUnit, sameValue, type Line } from "./draft.ts";
 import { RESULT, dateSums, emptyBranches, gives, howToGet, nameResults, namedDate, namedPerson, samePlace, searches, shared, timers, wording, type Fresh } from "./slips.ts";
 
 export const MAX_STEPS = 60;
@@ -77,7 +77,7 @@ export function readPlan(draft: Draft): Plan {
   if ("problem" in description) problems.add(description.problem);
   if (used.has("ai")) limits.add("It uses Apple Intelligence, so it needs an iPhone 15 Pro or newer with Apple Intelligence turned on.");
   if (lines.some((l) => l.step.do === "if" && onlyRef(l.step.value)?.detail === "condition")) limits.add("It compares the weather's name in words, which works on an iPhone set to English.");
-  if (used.has("music") && lines.some((l) => l.step.do === "music" && l.step.title)) limits.add("The playlist has to be in your Apple Music library under exactly that name.");
+  for (const { step } of lines) if (step.do === "music" && step.title) limits.add(`The playlist${refs(step.title).length ? "" : ` "${step.title}"`} has to be in your Apple Music library under exactly that name.`);
 
   const b = new Build({ variables: needVariables(lines), input: sharedSort(start.what) });
   if ("description" in description) b.add("is.workflow.actions.comment", { WFCommentActionText: description.description });
@@ -165,6 +165,8 @@ function amount(step: Step, k: Kind, wrong: (text: string) => void) {
   if (step.amount === undefined) return;
   if (["choose", "pick_photo", "pick_contact"].includes(step.do)) { step.amount = /^(?:1|one|single|false|no)$/i.test(step.amount) ? "one" : "many"; return; }
   if (step.do === "alert") { step.amount = "cancel"; return; }
+  const length = step.do === "wait" && !/^\{/.test(step.amount) ? lengthOf(step.amount) : undefined;
+  if (length) step.amount = `${length.amount} ${length.unit}`;
   const m = /^(-?\d+(?:[.,]\d+)*|\{[^{}]+\})\s*([a-z%]*)$/i.exec(step.amount.trim());
   if (!m || (!m[1]!.startsWith("{") && !isNumber(m[1]))) return wrong(`amount is "${step.amount.slice(0, 30)}"; it must be one number${k.may?.includes("unit") || k.needs?.includes("unit") ? ", with unit for the rest" : ""}, or a {name}`);
   const [, value, word] = m as unknown as [string, string, string];
@@ -182,7 +184,6 @@ function amount(step: Step, k: Kind, wrong: (text: string) => void) {
 }
 
 // ---- Times ----
-const IN = /^(?:in\s+|for\s+)?(\d+|\{[^{}]+\}|an?|half an)\s*(min(?:ute)?s?|h(?:ou)?rs?|days?|weeks?|months?|sec(?:ond)?s?)(?:\s+(?:from now|later))?$/i;
 const DAY_WORD = new RegExp(`\\b(?:today|tonight|tomorrow|(?:next |this |on )?(?:${DAYS.join("|")})|next week)\\b`, "i");
 const CLOCK_WORDS = /\b(?:at\s+)?(?:\d{1,2}(?:[:.]\d{2})?\s*[ap]\.?m\b\.?|\d{1,2}:\d{2}(?::\d{2})?|noon|midnight)|\bin the (?:morning|afternoon|evening)\b/gi;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -212,11 +213,10 @@ function times(step: Step, n: number, fresh: Fresh, wrong: (text: string) => voi
   for (const f of ["at", "until"] as const) {
     const v = step[f];
     if (!v || !["alarm", "reminder", "event", "do_not_disturb", "time_between"].includes(step.do)) continue;
-    const span = IN.exec(v);
+    const span = lengthOf(v);
     const time = step.do === "alarm" && !refs(v).length && clockIn(v) ? phoneClock(clockIn(v)!) : phoneTime(v);
     if (span) {
-      const half = /^half/i.test(span[1]!);
-      step[f] = later({ amount: half ? "30" : /^an?$/i.test(span[1]!) ? "1" : span[1]!, unit: half ? "minutes" : sameUnit(span[2]!, KINDS.add_time!.one!.unit!)!, ...(step.do === "event" && f === "until" && step.at ? { value: step.at } : {}) }, f === "until" ? "end" : "time");
+      step[f] = later({ ...span, ...(step.do === "event" && f === "until" && step.at ? { value: step.at } : {}) }, f === "until" ? "end" : "time");
     } else if (!time || (step.do === "alarm" && !refs(time).length && !/^\d{1,2}:\d{2} [AP]M$/.test(time))) wrong(`${f} is "${v.slice(0, 40)}"; write ${step.do === "alarm" ? "a time like 07:00" : "18:00, tomorrow at 9:00 or 2027-01-31 at 9:00"}, or a {name}`);
     else step[f] = time;
   }
