@@ -960,13 +960,23 @@ public static class ImpexHands
         if (words && kind.StartsWith("Chrome_WidgetWin", StringComparison.Ordinal)) { Thread.Sleep(40); hit = FromPoint(x, y); }
         if (hit == null) return null;
         if (!kind.StartsWith("Chrome_WidgetWin", StringComparison.Ordinal))
-            return kind.StartsWith("Mozilla", StringComparison.Ordinal) || Array.IndexOf(holders, hit.Current.ControlType) < 0 ? hit : Inside(hit, x, y, null) ?? Inside(AutomationElement.FromHandle(root), x, y, ControlType.MenuItem) ?? hit;
-        var over = Inside(AutomationElement.FromHandle(root), x, y, null);
+            return kind.StartsWith("Mozilla", StringComparison.Ordinal) || Array.IndexOf(holders, hit.Current.ControlType) < 0 ? hit : Inside(hit, x, y, true) ?? Entry(x, y, root) ?? hit;
+        var over = Inside(AutomationElement.FromHandle(root), x, y, false);
         return over ?? (words && hit.Current.ControlType == ControlType.Document ? TickBeside(x, y, root) : null) ?? hit;
     }
     static readonly ControlType[] holders = { ControlType.Pane, ControlType.Document, ControlType.Window, ControlType.Group, ControlType.Custom, ControlType.Menu };
-    /** The smallest thing in here that can be pressed at this place. A page in it is left out, however large it is, and only what holds the point is followed. */
-    static AutomationElement Inside(AutomationElement from, int x, int y, ControlType only)
+    /** The entry at this place of a menu that belongs to the window in front, where the menu is a window of its own. */
+    static AutomationElement Entry(int x, int y, IntPtr root)
+    {
+        IntPtr f = Outside();
+        if (f == IntPtr.Zero || f == root || ClassOf(f).StartsWith("Chrome_WidgetWin", StringComparison.Ordinal) || ClassOf(f).StartsWith("Mozilla", StringComparison.Ordinal)) return null;
+        var entries = new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem), new PropertyCondition(AutomationElement.IsOffscreenProperty, false));
+        foreach (AutomationElement e in AutomationElement.FromHandle(f).FindAll(TreeScope.Descendants, entries)) { var r = e.Current.BoundingRectangle; if (!r.IsEmpty && r.Contains(x, y)) return e; }
+        return null;
+    }
+    /** The smallest thing in here that can be pressed at this place. A page in it is left out, however large it is, and only what holds the point is followed.
+     *  `empties`: also what has no size of its own and counts as off the screen, as the panes do in which Windows 11 keeps a folder's menu. */
+    static AutomationElement Inside(AutomationElement from, int x, int y, bool empties)
     {
         var cache = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children };
         foreach (var p in new[] { AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty }) cache.Add(p);
@@ -978,9 +988,9 @@ public static class ImpexHands
             foreach (AutomationElement k in left.Pop().GetUpdatedCache(cache).CachedChildren)
             {
                 var r = k.Cached.BoundingRectangle;
-                if (k.Cached.ControlType == ControlType.Document || k.Cached.IsOffscreen || (!r.IsEmpty && !r.Contains(x, y))) continue;
+                if (k.Cached.ControlType == ControlType.Document || (k.Cached.IsOffscreen && !(empties && r.IsEmpty)) || (!r.IsEmpty && !r.Contains(x, y))) continue;
                 left.Push(k);
-                if (r.IsEmpty || (only != null ? k.Cached.ControlType != only : Array.IndexOf(pressable, k.Cached.ControlType) < 0) || (best != null && r.Width * r.Height > size)) continue;
+                if (r.IsEmpty || Array.IndexOf(pressable, k.Cached.ControlType) < 0 || (best != null && r.Width * r.Height > size)) continue;
                 best = k;
                 size = r.Width * r.Height;
             }

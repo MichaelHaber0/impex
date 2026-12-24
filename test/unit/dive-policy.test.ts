@@ -557,6 +557,7 @@ test("sending a form once more, showing the screen, and permissions that speak o
   const box = (name: string, texts: string[], title = "Basket - Example Store", words = "what does this page say?") => at({ step: { do: "click", x: 1, y: 1 }, control: { name, type: "Button", box: { texts, buttons: [name, "Cancel"] } }, front: { app: "msedge", title }, words });
   const again = "The page that you're looking for used information that you entered. Returning to that page might cause any action you took to be repeated. Do you want to continue?";
   assert.ok(waits(box("Continue", ["Confirm Form Resubmission", again])));
+  assert.ok(waits(box("Continue", ["The page you're looking for used information that you entered. Returning to that page might trigger a repetition of any action you took there. Do you want to continue?"])), "Edge's own words, 2026-12-24");
   assert.ok(waits(box("Share", ["The site will be able to see the contents of your screen", "Entire screen"], "Choose what to share with x.example")));
   assert.equal(waits(box("Share", ["Entire screen"], "Choose what to share with x.example", "share my screen in the call")), false);
   assert.ok(waits(box("Share", ["Entire screen"], "Choose what to share with x.example", "don't share my screen in the call")));

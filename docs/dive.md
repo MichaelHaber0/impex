@@ -2,7 +2,7 @@
 
 Talk to your computer and IMPEX does it with you: it sees the screen, moves the mouse, types, and draws on the screen to show you things.
 It is what Skydive is in ChatGPT, at no cost. How it works: [ADR-0393](decisions/0393-impex-dive.md).
-Not tried yet with Google's real service, a real microphone or on Michael's PC.
+Not tried yet with Google's real service, a real model for Private, a real microphone or on Michael's PC.
 
 ## Start
 1. Open the IMPEX window on your Windows PC once (it can stay by the clock).

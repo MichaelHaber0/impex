@@ -342,7 +342,7 @@ if ($w) { $w.Left = 300; $w.Top = 0; $w.Width = 720; $w.Height = 700 }`);
     if ((await hands.front()).win === win) await hands.keys([["alt", "f4"]]);
     await sleep(500);
     const all = JSON.stringify({ names, found, menu, letter, over: over?.front.title, after: (await hands.front()).title });
-    expect(Array.isArray(menu.Delete) && menu.Delete[0] === menu.Delete[1], `the menu of a file: ${all}`);
+    expect(["Delete", "Open", "Rename"].every((w) => Array.isArray(menu[w]) && (menu[w] as string[])[0] === (menu[w] as string[])[1]), `the menu of a file: ${all}`);
     expect(found.setup[0] === "Setup.exe" && found.invoice[0] === "invoice.bat" && found.both.includes("both.bat") && found.tool[0]?.toLowerCase() === "tool.lnk cmd.exe /c echo" && found.none.length === 0, all);
     return all;
   }],

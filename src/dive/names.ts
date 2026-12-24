@@ -187,7 +187,7 @@ const Q_GONE_2 = q("delete|erase|wipe|remove|uninstall|discard|overwrite|replace
 const Q_SEND = q("send|post|publish|submit|e-?mail"), Q_GRANT = /\bwants (?:to|permission)\b|\bmake changes to your (?:device|computer|pc)\b|\bunknown publisher\b/i, Q_GRANT_2 = q("allow|install|trust|run|permission|give access|grant");
 const Q_END = /\bshut down windows\b|\b(?:will|must|needs? to|has to) (?:restart|reboot|shut down|sign (?:you )?out)\b/i, Q_END_2 = q("restart|reboot|shut ?down|sign out|log (?:off|out)|turn off");
 /** The browser asks before it sends a form once more: an order, a message. */
-const Q_AGAIN = /\bform resubmission\b|\b(?:cause|repeat) any action\b|\baction (?:that )?(?:you took|was performed)\b.{0,20}\brepeated\b/i;
+const Q_AGAIN = /\bform resubmission\b|\b(?:cause|repeat|trigger|repetition of|resubmit) any action\b|\bused information that you entered\b|\baction (?:that )?(?:you took|was performed)\b.{0,20}\brepeated\b/i;
 /** What a yes to this text does. */
 export function answers(text: string): Meaning | undefined {
   const t = text.replace(/\s+/g, " ");

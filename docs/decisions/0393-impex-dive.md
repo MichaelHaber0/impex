@@ -96,12 +96,13 @@ on the screen that shows what it is doing.
   ordinary ones, and no longer counting any window as solid would block pictures far too often.
 - What another program does with a click is not known. A button named "Next" that pays is pressed, unless the model sees that it does. A button with one name for the
   eye and another for screen readers is caught when it is clicked (the two do not fit); when a key presses it, only what the model says it does can stop it.
+- Enter in a form that lies in a frame is judged with the page around it as well, so a store finder beside "Buy now" has to be sent with its own button.
 - "Checkout" and "Proceed to payment" are pressed without a question: they lead to the page on which one pays, and the button there is the user's.
 
 ## How it was checked
 Unit tests `test/unit/dive-*.test.ts` (stand-ins for Google, the helper and the models). `npm run check:window` with the real window, a real IMPEX and a
 pretend Live API on this computer, on Linux and on GitHub's Windows; there with the real mouse and keyboard. `scripts/dive-hands-check.ts`: the helper
-on GitHub's Windows against a window of its own and a second program that plays the user. Not checked: Google's real service, a real microphone, the
+on GitHub's Windows against a window of its own and a second program that plays the user. Not checked: Google's real service, the private way with a real model, a real microphone, the
 owner's PC, several screens, other scaling than 100 %.
 
 ## Rejected
