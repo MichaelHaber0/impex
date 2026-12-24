@@ -141,13 +141,6 @@ function createWindow(wake) {
   win.once("ready-to-show", () => { if (!process.argv.includes("--hidden")) win.show(); });
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
   win.on("session-end", () => { quitting = true; keeper.stop(); }); // Windows is shutting down: IMPEX is not started again on the way
-  // The app opens sign-in pages, links and its own console: IMPEX's own pages in an app window, the rest in the browser.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (atImpex(url)) return { action: "allow", overrideBrowserWindowOptions: { icon: ICON, autoHideMenuBar: true, backgroundColor: WINDOW_BACKGROUND } };
-    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
-    return { action: "deny" };
-  });
-  win.webContents.on("will-navigate", (e, url) => { if (!atImpex(url) && !url.startsWith("data:")) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); } });
   // The app's page could not be loaded (IMPEX is gone or restarting): the waiting page says so, and the keeper goes on.
   win.webContents.on("did-fail-load", (_e, code, _d, url, mainFrame) => {
     if (code === -3 || !mainFrame || !atImpex(url)) return;
@@ -298,6 +291,17 @@ function makeTray() {
   tray.on("click", () => showWindow(false));
 }
 const loginArgs = () => [SELF, `--node=${NODE}`, "--hidden"];
+
+// The app opens sign-in pages, links and its own console: IMPEX's own pages in an app window, the rest in the browser. In every window,
+// also in one that such a page opened (E-1766).
+app.on("web-contents-created", (_e, page) => {
+  page.setWindowOpenHandler(({ url }) => {
+    if (atImpex(url)) return { action: "allow", overrideBrowserWindowOptions: { icon: ICON, autoHideMenuBar: true, backgroundColor: WINDOW_BACKGROUND } };
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  page.on("will-navigate", (e, url) => { if (!atImpex(url) && !url.startsWith("data:")) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); } });
+});
 
 app.whenReady().then(() => {
   // The microphone, notifications and the clipboard for IMPEX's own pages only.
