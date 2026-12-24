@@ -17,6 +17,8 @@ test("an amount in another currency, with the rate, its day and what it is not",
   assert.deepEqual(r.asked, ["https://api.frankfurter.dev/v2/rate/USD/EUR"]);
   const gold = rates({ date: "2026-12-24", base: "XAU", quote: "USD", rate: 3611.02 });
   assert.match(await convert({ from: "gold", to: "$" }, gold.via, signal), /^1 XAU \(troy ounce of gold\) = 3,611\.02 USD \(daily rate of 2026-12-24\)/);
+  const one = rates({ date: "2026-12-24", base: "USD", quote: "ILS", rate: 3.3151 });
+  assert.match(await convert({ from: "USD", to: "ILS" }, one.via, signal), /^1 USD = 3\.3151 ILS \(daily/, "a question for the rate gets the rate, not cents: people and models reckon with it (E-1733)");
   const coin = rates({ date: "2026-12-23", base: "USD", quote: "BTC", rate: 0.0000215054 });
   assert.match(await convert({ from: "dollars", to: "bitcoin", amount: 100 }, coin.via, signal), /^100 USD = 0\.002151 BTC \(1 USD = 0\.0000215054 BTC, daily rate of 2026-12-23\)/);
 });
