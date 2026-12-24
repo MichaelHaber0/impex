@@ -1,6 +1,8 @@
 // Which requests are for words in the reply itself (write, fix, shorten, translate, list), and not for a change to something outside
 // it (E-1531); and how words are compared. Used by what checks an answer: own-words.ts, kept-elsewhere.ts, past-claims.ts. Pure code.
 
+import { DOES, HOW_TO_SAY } from "../shared/asks.ts";
+
 /** Things made of words, which a reply can hold. */
 export const WORDS = "sentences?|paragraphs?|texts?|wording|words?|phras(?:es?|ing)|grammar|spelling|typos?|punctuation|commas?|tone|style|versions?|verses?|stanzas?|lines?|chorus|lyrics?|rhymes?|poems?|haikus?|limericks?|sonnets?|raps?|songs?|stor(?:y|ies)|plots?|tales?|jokes?|riddles?|puns?|quotes?|captions?|bios?|slogans?|taglines?|titles?|headlines?|hooks?|intros?|introductions?|endings?|conclusions?"
   + "|summar(?:y|ies)|translations?|outlines?|agendas?|essays?|speech(?:es)?|toasts?|letters?|e-?mails?|messages?|repl(?:y|ies)|responses?|posts?|tweets?|descriptions?|drafts?|plans?|recipes?|menus?|itinerar(?:y|ies)|routines?|workouts?|schedules?|lists?|ideas?|examples?|explanations?|questions?|answers?|quiz(?:zes)?|riddles?|options?|names?|pros and cons|sayings?|prayers?|eulog(?:y|ies)|vows?|equations?|puzzles?|sums?|numbers?|excuses?|reviews?|comments?|greetings?|compliments?|dialogues?|monologues?|arguments?|one[- ]liners?|tongue[- ]twisters?|comebacks?|roasts?|insults?";
@@ -13,8 +15,6 @@ const TOPIC = /\b(?:(?:for|about|regarding|with|from|as) (?:(?:a|an|the|my|our|y
 const PROGRAM = /\b(workout|training|exercise|fitness|diet|study|reading|running) programs?\b/gi, SPOKEN = /\b(voicemail|phone|call|video|movie|film|play|comedy|sketch|podcast|sales|speech) scripts?\b/gi;
 /** What tells somebody something: a text, a card, a voicemail. */
 export const MESSAGES = "texts?|tweets?|messages?|sms|dms?|whatsapps?|e-?mails?|letters?|repl(?:y|ies)|responses?|answers?|notes?|posts?|captions?|cards?|voicemails?|announcements?|invitations?|excuses?|apolog(?:y|ies)|toasts?|speech(?:es)?";
-/** What IMPEX can be told to do besides writing: "... and send it", "..., then delete the folder". */
-export const DOES = "send|e-?mail|mail|text|message|dm|forward|post|publish|share|tweet|save|store|schedule|remind|book|reserve|upload|download|submit|set|remember|order|pay|buy|call|print|deliver|delete|cancel|turn|move|rename|install|put|add";
 /** "Write a text to dana that i booked the tickets", "how do i tell ron i sold the car?": what the message says is not what is changed. "... and save it to a file" is. */
 export const TELLS = new RegExp(`((?:\\b(?:${MESSAGES}|scripts?)\\b|\\b(?:tell(?!\\s+(?:me|us)\\b)|say|word|phrase)\\b|\\bwrite (?:to )?(?:(?:my|our|his|her|their|the) )?(?!(?:an?|the|this|that|it|me|down|some|one|two|three|about|for|in|on|to)\\b)[\\p{L}'’-]+)[^.!?\\n]{0,60}?)`
   + `(?:\\b(?:that|saying|says?|telling|explaining|asking|because|why|how|if|whether)\\b|[.,:;?!]?\\s\\b(?:i|we|he|she|they)\\b(?=\\s(?!(?:want|need|would|['’]d)\\b)|['’]))(?:(?!(?:\\band|\\bthen|[.,;!?]) (?:then |also |please |pls )*(?:${DOES})\\b)[\\s\\S])*`, "iu");
@@ -30,8 +30,6 @@ export const wantsNote = (said: string): boolean => said.search(NOTE) >= 0;
 
 const LANGUAGE = "(?:english|spanish|french|german|hebrew|italian|arabic|russian|portuguese|chinese|japanese|korean|hindi|dutch|polish|turkish|yiddish|latin)";
 const TURN = `(?:shorter|longer|simpler|clearer|funnier|nicer|friendlier|catchier|punchier|snappier|smoother|sadder|happier|scarier|wittier|kinder|rhym\\w+|sound|read|flow|(?:more|less|too|very|super|a bit|a little) (?:formal|casual|professional|polite|friendly|fun|funny|serious|personal|positive|confident|concise|detailed|direct|natural|human|exciting|dramatic|poetic|romantic|persuasive|specific|wordy|emotional|clear|short|long|simple)|formal|casual|professional|polite|concise|in ${LANGUAGE})`;
-/** "What should i text my boss", "how do i tell ron": he asks a question and wants words. */
-export const HOW_TO_SAY = /\b(?:what|how) (?:should|can|could|do|would|to|shall) (?:i |we )?[^.!?\n]{0,30}\b(?:say|text|write|reply|respond|answer|word|phrase|tell)\b/i;
 /** "In two words", "a one-line text", "a six word story": he may well get two words. */
 export const SHORT = /\b(?:one|two|three|four|five|six|seven|single|few|short|\d{1,2})[- ]+(?:words?|lines?|liner|letters?)\b|\bin (?:a|one) (?:word|line)\b/i;
 const ASKS = [

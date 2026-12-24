@@ -610,7 +610,7 @@ export class PlatformChat {
       reply = (reply || "I couldn't produce an answer. Try again.").slice(0, 6000);
       // A draft made in this turn is always shown to the user in full, whatever the model said about it.
       if (previews.length) reply = `${reply}\n\n${previews.join("\n\n")}`;
-      if (this.phones && !bg) for (const c of unbackedClaims(reply, did)) reply = `${reply}\n\n${c}`;
+      if (this.phones && !bg) for (const c of unbackedClaims(reply, did, `${text}\n${heard}`.trim())) reply = `${reply}\n\n${c}`;
       if (notes.length) reply = `${reply}\n\n(${notes.join(" ")})`;
       // The thanks is fixed text: said by the platform when it recorded the wish itself, or when the model passed one on and did not say so.
       const note = thanks();

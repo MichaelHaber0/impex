@@ -28,7 +28,8 @@ import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalc
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, asksForWork, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, forSomebody, messageAlone, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
-import { asksToKnow, delivers, saysItWentOut } from "./went-out.ts";
+import { asksToKnow } from "../shared/asks.ts";
+import { delivers, saysItWentOut } from "./went-out.ts";
 import { asksAboutPast, lookedUp, lookupShows, standsIn } from "./past-claims.ts";
 import { nearlySame } from "./initiative.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";

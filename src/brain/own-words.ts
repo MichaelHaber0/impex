@@ -5,8 +5,9 @@
 // the sentence may name nothing outside the reply, and the words themselves have to be there to read. And the text he asked for is
 // no claim at all: "Hi Sam, I sent the report this morning" is his message to Sam.
 import { CERTAIN, editsHere, elsewhere, SERVICE, type Exchange } from "./kept-elsewhere.ts";
-import { content, DOES, MESSAGES, one, outside, SHORT, TELLS, textGiven, wantsNote, withoutItsText, WORDS, wordsIn, wordsWork } from "./word-work.ts";
-import { asksToKnow, saysMessageWentOut, TELLS_THEM } from "./went-out.ts";
+import { asksToKnow, DOES } from "../shared/asks.ts";
+import { content, MESSAGES, one, outside, SHORT, TELLS, textGiven, wantsNote, withoutItsText, WORDS, wordsIn, wordsWork } from "./word-work.ts";
+import { saysMessageWentOut, TELLS_THEM } from "./went-out.ts";
 
 /** What writing does. The same words are claims about the world when the thing is not in this talk (CLAIMS_ACTION in agent.ts has them all). */
 export const WROTE_VERBS = "created|updated|added|fixed|changed|removed|rewritten|rewrote|shortened|corrected|improved|edited|revised|polished|rephrased|reworded|simplified|replaced|swapped|adjusted|extended|expanded|inserted|tweaked|trimmed|tightened|modified|translated|touched up|redone|reworked|refined|refreshed|altered|reformatted";

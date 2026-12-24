@@ -6,7 +6,8 @@ import { z } from "zod";
 import { testApp } from "./helpers.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { Tool } from "../../src/tools/registry.ts";
-import { asksToKnow, saysItWentOut, saysMessageWentOut, TELLS_THEM } from "../../src/brain/went-out.ts";
+import { asksToKnow } from "../../src/shared/asks.ts";
+import { saysItWentOut, saysMessageWentOut, TELLS_THEM } from "../../src/brain/went-out.ts";
 import { claimsUnrelatedAction, missingActionEvidence } from "../../src/brain/verifier.ts";
 
 const mail: Tool<{ to: string; text: string }> = { name: "email_send", description: "Send an email.", risk: "reversible", input: z.object({ to: z.string(), text: z.string() }).strict(), run: async (i) => `Sent to ${i.to}.` };

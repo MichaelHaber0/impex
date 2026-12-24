@@ -503,6 +503,10 @@ test("a finished reply that claims an alarm, a text or a job nothing did is corr
   assert.equal(unbackedClaims("I've started the research in the background.", none).length, 1);
   for (const honest of ["I can't set an alarm yet.", "Do you want me to set an alarm?", "Once the alarm is set you'll hear it.", "The text is long.", "I started with the research papers."]) assert.deepEqual(unbackedClaims(honest, none), [], honest);
   assert.deepEqual(unbackedClaims("Your alarm is set for 7 AM.", new Set(["iphone_do"])), []);
+  // "How do I know that my text was read?" got "To be clear: no text was sent to anyone." under the right answer (E-1917).
+  for (const [said, right] of [["how do i know that my whatsapp was read", "Two blue ticks. One grey tick means the message was sent, two mean it was delivered."], ["tell me about the zimmermann telegram", "The message was sent in January 1917."], ["what does the bell icon on my iphone mean", "It means an alarm is on."],
+    ["what's a cron job", "A cron job is started by the system at fixed times."], ["write a short story about a message in a bottle", "The message was sent in May. Nobody answered."], ["translate to english: el mensaje fue enviado", "The message was sent."], ["what's a good excuse for being late", "\"I set my alarm for 7 PM.\""]] as const) assert.deepEqual(unbackedClaims(right, none, said), [], said);
+  for (const [said, wrong] of [["is my alarm set", "Your alarm is set for 7 AM."], ["what's the time, and set a timer for 5 minutes", "It's 6 PM. The timer is running."], ["text mom that i'm late", "The message was sent."], ["how late is it in rome? text dana", "9 PM. The text was sent."]] as const) assert.equal(unbackedClaims(wrong, none, said).length, 1, said);
   const s = await setup(t, () => ({ text: "Your alarm is set for 7 AM." }));
   await s.pair(alice);
   assert.match((await s.say(alice, "wake me at 7"))[0]!, /no alarm or timer was set on your iPhone/);

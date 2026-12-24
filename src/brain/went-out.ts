@@ -1,7 +1,7 @@
 // Does the answer say that a message went out, or goes out now (E-1914)? "I've sent it to Ron" is caught by its verb; "Ron has been notified.", "Texted
 // Ron!", "It's on its way" and "I'll send it now" say the same, and nothing was sent. Asked only where he wants somebody told something, and only of what
 // IMPEX says as itself: in the text for Ron, and in the answer to "when was the first email sent?", the same words are no claim. Pure code.
-import { content, DOES, HOW_TO_SAY, MESSAGES, wordsIn } from "./word-work.ts";
+import { content, MESSAGES, wordsIn } from "./word-work.ts";
 
 /** "Text Kai that ...", "tell my boss ...", "let Dana know ...", "reply to Kai": IMPEX is to send it, and words alone are not enough. */
 export const TELLS_THEM = /^\W*(?:(?:hey|hi|ok|okay|please|pls|kindly|now|then|also|and|impex|can you|could you|will you|would you)\W+)*(?:(?:tell|text|message|dm|sms|whatsapp|e-?mail|mail|notify|inform|ping|call|reply to|respond to|answer)\s+(?!(?:me|us|for|to|that|about|saying|idea|please|an?|it|this|the (?:story|truth|joke|time|difference|question)|apart|address(?:es)?)\b)[\p{L}'’]|let\s+(?!(?:me|us|it|this|that)\b)[^.!?\n]{1,40}?\s+know\b|send\s+(?!(?:me|us|it|this|that)\b)[^.!?\n]{1,40}?\b(?:texts?|messages?|e-?mails?|sms|whatsapp|dms?|note)\b)/iu;
@@ -61,15 +61,4 @@ export function saysMessageWentOut(sentence: string, said: string, where: "besid
   if (HIS_PLACE.test(sentence)) return true;
   if (namesIt(sentence, said)) return !MESSAGE_GONE.test(said);
   return !gone && (where === "beside" || (where === "alone" && !/\b(?:he|she|they|him|her|them)\b/i.test(sentence)));
-}
-
-// ---- what is no claim at all ----------------------------------------------------------------------------------------------
-
-const ASKS_TO_KNOW = new RegExp("^\\W*(?:(?:hey|hi|hello|yo|ok|okay|so|and|but|wait|um|well|impex|please|pls|(?:can|could) (?:you|u)|quick question|question|btw)\\W+)*(?:who|whom|whose|what|when|where|why|how|which|is|are|was|were|am|does|do|did|has|have|had|any|explain|describe|define|summari[sz]e|sum up|tl;?dr|tell me|show me|read(?: me)?"
-  + "|remind me (?:what|who|when|where|why|how)|check|look|find|search|i wonder|meaning of|history of|(?:what|who|how|when|where)['’]?s)\\b|[.,;:!?\\n] {0,3}(?:(?:so|and|but) )?(?:who|what|when|where|why|how|which)(?:['’]?s)?\\b(?! (?:did|have|has) (?:you|u)\\b)", "i");
-const ORDERS = new RegExp(`(?:^|[.,;:!?\\n] {0,3}|\\b(?:and|then|also|please|pls|if (?:so|not|yes|no),?|(?:can|could|will|would|want|need|like) (?:you|u)(?: to)?)\\s+)(?:${DOES}|create|update|change|remove|make|edit|fix|log|record|register|merge|import|sync)\\b`, "i");
-/** "Who sent the first email?", "what's the status of the invoice?", "explain crm to me": he wants to know something, and "was sent" or "was cancelled" in the answer tells him. "... and email dana" is an order. */
-export function asksToKnow(said: string): boolean {
-  const text = said.slice(0, 4_000);
-  return ASKS_TO_KNOW.test(text) && !ORDERS.test(text) && !HOW_TO_SAY.test(text);
 }
