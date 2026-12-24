@@ -128,6 +128,7 @@ const fails = (code: string): boolean => /^[1-9]\d{0,2}$/.test(code) && Number(c
  * proves nothing (OpenCode review of PR 80).
  */
 function failureShows(cmds: readonly Part[], k: number, on: ReadonlySet<string>): boolean {
+  if (POWERSHELL && cmds.some((c, j) => j <= k && (c.lead + (j < k ? c.words : "")).includes("{") && within(cmds, j, k))) return false; // `& { npm test }` ends with 0
   let hopped = false; // passed an "&&": "set -e" no longer stops at the failure
   for (let j = k; ; ) {
     let then = cmds[j]!.then;
@@ -155,8 +156,8 @@ const REDIRECT = /\s*(?:\d|&)?>>?\s*(?:&\d|"[^"]*"|'[^']*'|[^\s"']+)/g;
 const MOVES = /^(?:cd|chdir|sl|pushd|popd|Set-Location|Push-Location|Pop-Location)(?=\s|$)/i;
 const INTO = /^(?:cd(?:\s+\/d)?|chdir|sl|pushd|Set-Location|Push-Location)\s+(?:--\s+)?("[^"]*"|'[^']*'|[^\s"'-][^\s"']*)[\s)}]*$/i;
 
-/** A test command that something else in the line runs: `if npm test`, `x=$(npm test)`, `bash -c "npm test"`. Nothing shows how it ended. */
-const RUNS_INSIDE = /(?:[(){`!]|\b(?:if|elif|while|until|then|else|do)\s)\s*(?:\w+=\S*\s+)*$/;
+/** A test command that something else in the line runs: `if npm test`, `x=$(npm test)`, `$x = npm test`, `bash -c "npm test"`. Nothing shows how it ended. */
+const RUNS_INSIDE = /(?:[(){`!]|\$[\w:.]+\s*\+?=|\b(?:if|elif|while|until|then|else|do)\s)\s*(?:\w+=\S*\s+)*$/;
 const RUNS_WORDS = /^(?:bash|sh|zsh|dash|ksh|eval|trap|xargs|find|parallel|watch|cmd|pwsh|powershell)(?:\.exe)?(?=\s)/i;
 const runsTestInside = ({ lead, raw }: Part): boolean => {
   if (TEST_COMMAND.test(lead)) return true; // X="$(npm test)" node a.js
@@ -217,7 +218,7 @@ function maySkip(cmds: readonly Part[], k: number): boolean {
  * pipeline it ran, PowerShell that of the last program. Undefined unless the line leaves no doubt that this is the one.
  */
 function ownExit(cmds: readonly Part[], k: number, exits: StepRecord["exits"], lineCode: number): number | undefined {
-  if (exits?.program !== undefined) return cmds.every((c, j) => j === k || NO_PROGRAM.test(c.words)) ? exits.program : undefined;
+  if (exits?.program !== undefined) return cmds.every((c, j) => j === k || (NO_PROGRAM.test(c.words) && !/LASTEXITCODE\s*=/i.test(c.words))) ? exits.program : undefined;
   // A line that failed though its last pipeline is said to have ended well was left before that pipeline.
   if (!exits?.pipe || lineCode !== 0) return undefined;
   let last = cmds.length - 1;
@@ -237,8 +238,8 @@ function endOf(words: string, code: number | undefined, piped: boolean): End {
   // A broken pipe, as a shell, Node and Python report it: `head` had seen enough, not a test that failed.
   return piped && (code === 141 || code === 7 || code === 120) ? "hidden" : "failed";
 }
-/** All that a Python without the test module says: no test ran. */
-const NO_MODULE = /^exit code \d+[^\n]*\n(?:stderr:\n)?\S*python[\d.]*(?:\.exe)?: No module named [\w.]+\s*$/i;
+/** All that a Python without the test module says, or npm in a project without such a script: no test ran. */
+const NO_TESTS = /^exit code \d+[^\n]*\n(?:stderr:\n)?(?:\S*python[\d.]*(?:\.exe)?: No module named [\w.]+\s*$|npm (?:error|ERR!) Missing script: |\s*> \S+ test\n> echo \\?"Error: no test specified\\?" && exit 1\n)/i;
 
 /**
  * The test commands of a step that ran a command line, and how each ended; undefined when it has none. Each is a command
@@ -253,7 +254,8 @@ function testRunOf(s: StepRecord): TestRun | undefined {
   const run: TestRun = { words: "", dir: folderKey(inputOf(s).cwd), ends: [] };
   let moved = 0;
   cmds.forEach(({ words, raw, env, depth }, k) => {
-    if (depth === 0 && !POWERSHELL) setOptions(words, on, !/^(?:&&|\|\|)$/.test(cmds[k - 1]?.then ?? ""));
+    const before = cmds[k - 1]?.then ?? "", piped = /^\|&?$/; // each part of a pipe is a shell of its own
+    if (depth === 0 && !POWERSHELL && !piped.test(before) && !piped.test(cmds[k]!.then)) setOptions(words, on, !/^(?:&&|\|\|)$/.test(before));
     if (MOVES.test(raw) && !run.words) {
       const into = INTO.exec(raw)?.[1];
       run.dir = into ? folderKey(path.resolve(run.dir, into.replace(/^(["'])(.*)\1$/, "$2"))) : `${run.dir} ${raw}`; // "cd -", "popd": a folder of its own
@@ -262,7 +264,7 @@ function testRunOf(s: StepRecord): TestRun | undefined {
     if (TEST_COMMAND.exec(words)?.index !== 0) return;
     if (!run.words && moved > depth) run.dir += ` ${shellCommand(s)}`; // moved in a subshell only
     const code = failureShows(cmds, k, on) ? (s.ok ? lineCode : lineCode || 1) : ownExit(cmds, k, s.exits, lineCode);
-    run.ends.push(NO_MODULE.test(s.output) ? "none" : code === 0 && maySkip(cmds, k) ? "hidden" : endOf(words, code, !failureShows(cmds, k, on)));
+    run.ends.push(NO_TESTS.test(s.output) ? "none" : code === 0 && maySkip(cmds, k) ? "hidden" : endOf(words, code, !failureShows(cmds, k, on)));
     run.words += `${run.words ? " && " : ""}${env}${raw.replace(REDIRECT, "").replace(/[\s)}]+$/, "").replace(SHOWN_ONLY, "").replace(/\s+/g, " ")}`;
   });
   if (cmds.some(runsTestInside)) run.ends.push("hidden");

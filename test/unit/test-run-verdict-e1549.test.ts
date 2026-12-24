@@ -4,6 +4,7 @@
 // checks passed. Now the shell itself says what each program of the line ended with.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -94,7 +95,7 @@ test("E-1643: a test run behind a pipe counts by its own exit code", () => {
     ["cd /w || exit 1; npm test | tail -3", [0, 0], true], ["npx tsc --noEmit | head -20", [2, 0], false], ["npm test && echo ok", undefined, true],
     ["cd /w || { echo no; exit 1; }; npm test | tail -3", [0, 0], true], ["cd /w || { echo no; exit 1; }; npm test", undefined, true], ["cd /w || exit; npm test", undefined, !windows], ["npm test; exit 1 | cat; exit $?", undefined, false],
     // A `set -e` that may not have run, or was taken back, stops nothing.
-    ["cd web && set -e; npm test; echo done", undefined, false], ["set -e; [ -f a ] && set +e; npm test; echo done", undefined, false], ["set -e; if ls; then set +e; fi; npm test; echo done", undefined, false], ["cd web && set -o pipefail && npm test | tail -3", [0, 0], true],
+    ["cd web && set -e; npm test; echo done", undefined, false], ["set -e; [ -f a ] && set +e; npm test; echo done", undefined, false], ["set -e; if ls; then set +e; fi; npm test; echo done", undefined, false], ["cd web && set -o pipefail && npm test | tail -3", [0, 0], true], ["sleep 0 | set -eo pipefail\nnpm test | tail -3\necho done", [0], false], ["set -e | cat; npm test; echo done", [0], false],
     // An exit with 0 before the tests: they may never have run.
     ["cd /w || exit 0; npm test", undefined, false], ["if [ ! -d web ]; then exit 0; fi; npm test", undefined, false], ["if [ ! -d web ]; then echo none; exit; fi\nnpm test", undefined, false], ["case $1 in a) exit 0;; esac; npm test", undefined, false],
     ["builtin exit 0; npm test", undefined, false], ["cd /w || { echo no; exit; }; npm test | tail -3", [0, 0], false], ["cd /w || exit 0; npm test | tail -3", [0, 0], false], ["cd /w || { npm test; }", undefined, false], ["npm test || exit 256", undefined, false],
@@ -120,7 +121,38 @@ test("E-1643: PowerShell tells the code of its last program, which is the tests'
     assert.equal(ps(command, 0), true, command);
     assert.equal(ps(command, 1), false, command);
   }
-  for (const command of ["node build.js; npm test | select -Last 5", "npm test; git status", "npm test | ForEach-Object { node x.js }", "npm test | Out-File (git rev-parse HEAD)", "npm test; pytest"]) assert.equal(ps(command, 0), false, command);
+  for (const command of ["node build.js; npm test | select -Last 5", "npm test; git status", "npm test | ForEach-Object { node x.js }", "npm test | Out-File (git rev-parse HEAD)", "npm test; pytest", "npm test; $global:LASTEXITCODE = 0",
+    // What a variable takes in shows nothing of how it ended.
+    "$out = npx eslint .; $env:CI = '1'; npx jest --ci", "[string]$out = npm test 2>&1; npx jest | select -Last 5"]) assert.equal(ps(command, 0), false, command);
+  // A block that `&` calls ends with 0 whatever ran in it: only the program's own code tells. (In bash the `&` is another thing.)
+  for (const command of windows ? ["& { npm test }", "& { Set-Location web; npm test }"] : []) {
+    assert.equal(passes(run(command, 0)), false, command);
+    assert.equal(ps(command, 1), false, command);
+    assert.equal(ps(command, 0), true, command);
+  }
+  for (const command of ["if (Test-Path web) { cd web }; npm test", "& { npm test }; npm test"]) assert.equal(passes(run(command, 1)), false, command);
+  assert.equal(passes(run("if (Test-Path web) { cd web }; npm test", 0)), true);
+});
+
+test("E-1643: the question to PowerShell changes neither what a line prints nor how it ends", (t) => {
+  let shells = 0;
+  for (const shell of ["pwsh", ...(windows ? ["powershell"] : [])]) {
+    const go = (script: string) => spawnSync(shell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, "utf16le").toString("base64")], { encoding: "utf8", timeout: 60_000, windowsHide: true, env: { ...process.env, POWERSHELL_TELEMETRY_OPTOUT: "1", POWERSHELL_UPDATECHECK: "Off", NO_COLOR: "1" } });
+    if (go("exit 0").error) continue; // not installed
+    shells++;
+    for (const [command, program] of [
+      // PowerShell holds a table back until the line ends: an `exit 1` behind it would throw it away.
+      ["node -e 'process.exit(3)'; Get-Item nope | Measure-Object -Line # npm test", 3], ["node -e 'process.exit(0)'; 'a b' | Measure-Object -Word; Get-Item nope # npm test", 0],
+      ["'a' | Measure-Object -Line; node -e 'process.exit(5)' # npm test", 5], ["& { node -e 'process.exit(4)' } # npm test", 4], ["node -e 'process.exit(0)'; echo done # npm test", 0], ["echo a; echo b # npm test", undefined],
+    ] as const) {
+      const asked = askExits(command, true), plain = go(command), said = go(asked.script), read = asked.read(said.stdout);
+      const lines = (text: string) => text.split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean);
+      assert.notEqual(asked.script, command, command);
+      assert.deepEqual([said.status, lines(read.stdout)], [plain.status, lines(plain.stdout)], `${shell}: ${command}`);
+      assert.deepEqual(read.exits, program === undefined ? undefined : { program }, `${shell}: ${command}`);
+    }
+  }
+  if (!shells) t.skip("no PowerShell here");
 });
 
 test("E-1643: what never ran any test is no check, and no failed one either", () => {

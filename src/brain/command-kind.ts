@@ -87,3 +87,45 @@ export function doings(command: string): string[] {
   }
   return out;
 }
+
+/**
+ * What a command that failed was about: the files its output was to go to, else the names it gives to a program that does one
+ * plain thing (`tar czf out.tgz dist`, `curl -o a.svg URL`). Empty for a script or a build, whose names say nothing of what it does.
+ */
+export function objectsOf(command: string): string[] {
+  const into: string[] = [], named: string[] = [];
+  let plain = true;
+  for (const { raw } of commandsOf(command)) {
+    const { words, into: to } = wordsOf(raw), name = (words[0] ?? "").toLowerCase(), rest = words.slice(1);
+    into.push(...to.filter((f) => f && !NOWHERE.test(f)));
+    if (!name || BESIDE.has(name) || checks(name, rest) || reads(name, rest) || /^(?:mkdir|md)$/.test(name)) continue;
+    if (!/^(?:tar|zip|unzip|gzip|gunzip|7z|curl|wget|cp|mv|ln|copy|move|scp|rsync|git|copy-item|move-item|compress-archive|expand-archive|invoke-webrequest|iwr)$/.test(name)) plain = false;
+    named.push(...rest.filter((w) => !/^-/.test(w)));
+  }
+  const last = (w: string) => w.replace(/[\\/]+$/, "").split(/[\\/]/).pop()!.toLowerCase();
+  return [...new Set([...(filesChangedBy(command) ?? []), ...(into.length ? into : plain ? named : [])].map(last))].filter((w) => w.length > 1);
+}
+
+/** What a program given in the line itself writes: `open("a.json", "w")`, `writeFileSync("a.json", ...)`. */
+const WRITTEN_BY_CODE = /\bopen\(\s*\\?["']([^"'\\]+)\\?["']\s*,\s*\\?["'][wax]|\bwriteFile(?:Sync)?\(\s*\\?["'`]([^"'`\\]+)|\bPath\(\s*\\?["']([^"'\\]+)\\?["']\)\.write_/g;
+/**
+ * The files that a command line changes, when that is all it does (`jq ... a.json > b && mv b a.json`, `sed -i ... a.json`): a file
+ * tool can do the same. Undefined for any other: what a script, a build or an archive was to do no change of a file makes good.
+ */
+export function filesChangedBy(command: string): string[] | undefined {
+  const files = new Set<string>();
+  for (const { raw } of commandsOf(command)) {
+    const { words, into } = wordsOf(raw), name = (words[0] ?? "").toLowerCase(), rest = words.slice(1), named = rest.filter((w) => !w.startsWith("-"));
+    for (const f of into) if (!NOWHERE.test(f) && f) files.add(f);
+    if (!name || BESIDE.has(name) || checks(name, rest) || reads(name, rest) || /^(?:mkdir|md|rm|del|remove-item|chmod)$/.test(name)) continue;
+    if (/^(?:mv|move|move-item|cp|copy|copy-item)$/.test(name) && named.length === 2) { if (/^m/.test(name)) files.delete(named[0]!); files.add(named[1]!); }
+    else if (/^(?:tee|touch|set-content|add-content|out-file)$/.test(name) && named.length) files.add(named[0]!);
+    else if (name === "sed" && rest.some((w) => /^(?:-[a-zA-Z]*i|--in-place)/.test(w))) for (const f of named.slice(rest.some((w) => /^-e/.test(w)) ? 0 : 1)) files.add(f);
+    else if (/^(?:python3?|py|node)$/.test(name) && /^-[ec]?$/.test(rest[0] ?? "-")) {
+      const written = [...command.matchAll(WRITTEN_BY_CODE)].map((m) => m[1] ?? m[2] ?? m[3]!);
+      if (!written.length) return undefined;
+      for (const f of written) files.add(f);
+    } else if (!(/^(?:sed|awk|perl)$/.test(name) && into.length)) return undefined;
+  }
+  return files.size ? [...files] : undefined;
+}

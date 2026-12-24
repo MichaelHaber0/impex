@@ -25,13 +25,14 @@ const ENDS_WELL = /(?:^|[;&(){\n]|\b(?:then|else|do|builtin|command)\s)\s*(?:exi
 
 /** Only for a line whose own exit code can hide how its test run ended; every other command runs as it was written. */
 export function askExits(command: string, powershell: boolean): Asked {
-  const hides = powershell ? /[|;\n]/ : /\|/;
+  const hides = powershell ? /[|;\n{]/ : /\|/;
   // A backtick at the end would take PowerShell's next line, which is the question, into the command.
   if (!TEST_COMMAND.test(command) || !hides.test(command) || (powershell ? /`\s*$/ : ENDS_WELL).test(command)) return { script: command, read: (stdout) => ({ stdout }) };
   const mark = String(randomInt(10 ** 11, 10 ** 12));
   const script = powershell
-    // The question must not change the answer: a last statement that failed still ends the script with code 1.
-    ? `$global:LASTEXITCODE=$null;${command}\n$__ok=$?;[Console]::Out.WriteLine();[Console]::Out.WriteLine(-join(${mark},[char]58,$LASTEXITCODE));if(-not $__ok){exit 1}`
+    // The question must not change the answer: a last statement that failed still ends the script with code 1. (An `exit 1` does
+    // so, too, but throws away a table that PowerShell has not printed yet.)
+    ? `$global:LASTEXITCODE=$null;${command}\n$__ok=$?;[Console]::Out.WriteLine();[Console]::Out.WriteLine(-join(${mark},[char]58,$LASTEXITCODE));if(-not $__ok){Write-Error x -ErrorAction Ignore}`
     // On the command's own first line, so that the shell's messages keep their line numbers. The exit code stays the command's.
     : `trap 'printf "\\n${mark}:%s\\n" "\${PIPESTATUS[*]}"' EXIT; ${command}`;
   return {

@@ -44,7 +44,7 @@ export function createFailedChanges(): FailedChanges {
       const { path: name, old_text: old, ...rest } = (step.input && typeof step.input === "object" ? step.input : {}) as Record<string, unknown>;
       // The text under whatever key the model put it: a wrong one is why such a call is refused.
       const text = Object.values(rest).filter((v) => typeof v === "string").sort((a, b) => b.length - a.length)[0];
-      if (typeof name !== "string" || !name || !text?.trim()) return;
+      if (typeof name !== "string" || !name || !text?.trim() || old === text) return; // the same old and new text asks for nothing, so nothing in the file can show that it was done
       const file = path.resolve(name), now = textOf(file), there = wordsIn(now);
       open.push({ step, file, text, ...(typeof old === "string" ? { old } : rest.append === true ? { old: "" } : {}), lacked: [...wordsIn(text)].filter((w) => !there.has(w)), had: even(now).includes(even(text)) });
     },

@@ -135,7 +135,7 @@ test("OpenCode review of PR 80: a hidden exit code, a wrapped test command and r
     assert.match(deepCodeGate([...edited, shell("npm test", "exit code 1", false), shell(command)]).why ?? "", /failed/, command);
   }
   // A failure still shows: "&&" after it, "|| exit 1", nothing after ";", a closing bracket, a pipe under pipefail.
-  for (const command of ["npm test;", "{ npm test; }", "npm test || exit 1", "npm test && echo ok", "cd web && npm test 2>&1", ...(process.platform === "win32" ? [] : ["set -o pipefail; npm test 2>&1 | tail -20"]), "npm test || exit 1; echo done"]) {
+  for (const command of ["npm test;", "npm test || exit 1", "npm test && echo ok", "cd web && npm test 2>&1", ...(process.platform === "win32" ? [] : ["set -o pipefail; npm test 2>&1 | tail -20", "{ npm test; }"]), "npm test || exit 1; echo done"]) { // in PowerShell braces alone run nothing
     assert.deepEqual(deepCodeGate([...edited, shell(command)]), { ok: true }, command);
   }
   // What runs a command unchanged in front of it does not make it another command.
@@ -171,7 +171,7 @@ test("review of PR 93: quotes, line breaks, set options and subshells decide whe
   }
   // Proof: the failure shows in the exit code.
   for (const command of [...(process.platform === "win32" ? [] : ["set -euo pipefail; npm test 2>&1 | tail -20", "set -o pipefail\nnpm test | tee log.txt", "set -e; npm test; echo done",
-    "set -e\ncd web\nnpm test\necho done", "npm test; exit $?"]), "npm test; exit $LASTEXITCODE", "{ npm test; } && echo ok", // the first five are bash's own
+    "set -e\ncd web\nnpm test\necho done", "npm test; exit $?", "{ npm test; } && echo ok"]), "npm test; exit $LASTEXITCODE", // the first six are bash's own
     "npm test -- --grep \"a;b\"", "FOO='a; b' npm test", "npm test && echo ok || exit 1"]) {
     assert.deepEqual(deepCodeGate([...edited, shell(command)]), { ok: true }, command);
   }

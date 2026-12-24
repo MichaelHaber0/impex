@@ -5,7 +5,7 @@
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenCheck, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
-import { doings, kindOf, TRIED, type CommandKind } from "./command-kind.ts";
+import { doings, filesChangedBy, kindOf, objectsOf, TRIED, type CommandKind } from "./command-kind.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 
 export interface Unsettled {
@@ -50,10 +50,19 @@ const FAMILY: Record<string, string> = {
 };
 const familyOf = (tool: string) => FAMILY[tool] ?? tool;
 
+const CHANGING = /^(?:write|edit|editor|create|append|overwrite|replace|save|patch|update|insert|delete|remove|rename|move|copy|send|reply|publish|upload|schedule|book|pay|bash|shell|terminal|exec|execute|run)$/;
+/** A call of a tool that does not exist, by a name that says it changes something (`edit_file`, `Bash`): nothing was done (E-1643). */
+function invented(s: StepRecord): boolean {
+  if (s.ok || s.risk || !/^Unknown tool: /.test(s.output)) return false;
+  const words = s.tool.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase().split(/[^a-z]+/);
+  return !/^(?:get|list|read|find|search|show|check|view|fetch)$/.test(words[0]!) && words.some((w) => CHANGING.test(w));
+}
+
 /** The command line of a step, with what was meant as one: a refused sandbox run of "find" (E-1642). */
 function commandOf(s: StepRecord): string | undefined {
   const i = inputOf(s);
-  if (COMMAND_TOOLS.has(s.tool)) return typeof i.command === "string" ? i.command : undefined;
+  if (COMMAND_TOOLS.has(s.tool) || invented(s)) return typeof i.command === "string" ? i.command : undefined;
+  if (s.tool === "git") return typeof i.args === "string" ? `git ${i.args.replace(/^\s*git\s+/, "")}` : undefined;
   if (s.tool !== "workspace_run" || !s.rejected) return undefined;
   return [i.entry, ...(Array.isArray(i.args) ? i.args : []).map((a) => `'${String(a).replaceAll("'", "")}'`)].join(" ");
 }
@@ -72,7 +81,7 @@ function worked(s: StepRecord): boolean {
   return tests === false ? false : s.ok || (tests === true && kindOfStep(s).kind === "test");
 }
 /** A step that worked and shows or did something, so that a look before it which failed was not the last word: not a mere `cd` or `echo`. */
-const shows = (s: StepRecord): boolean => worked(s) && (COMMAND_TOOLS.has(s.tool) ? kindOfStep(s).kind !== "talk" : s.risk !== undefined && s.risk !== "read_only");
+const shows = (s: StepRecord): boolean => worked(s) && (isCommand(s) ? kindOfStep(s).kind !== "talk" : s.risk !== undefined && s.risk !== "read_only");
 /** Whether a failed look leaves nothing undone: something worked after it, or it was a search that found nothing. */
 function lookIsOver(s: StepRecord, later: readonly StepRecord[]): boolean {
   if (kindOfStep(s).search && /^exit code 1\b/.test(s.output) && !/\nstderr:/.test(s.output) && s.output.length < 500) return true;
@@ -80,28 +89,43 @@ function lookIsOver(s: StepRecord, later: readonly StepRecord[]): boolean {
   // The same file read by a reading tool is that look, made another way.
   return later.some((x) => shows(x) || (x.ok && x.risk === "read_only" && pathOf(x) !== undefined && command.toLowerCase().includes(baseOf(pathOf(x)!))));
 }
+const isCommand = (s: StepRecord): boolean => COMMAND_TOOLS.has(s.tool) || s.tool === "git";
+const changesFile = (s: StepRecord): boolean => /^(?:code|file)-change$/.test(familyOf(s.tool));
+/** A script or a build, of which the command line does not say what it does. */
+const SCRIPT = /^(?:(?:node|nodejs|python3?|py|ruby|perl|php|deno|bun|tsx|ts-node|bash|sh|zsh|pwsh|powershell) (?!-)|make\b|(?:npm|pnpm|yarn|bun) (?:run|start|exec)\b|npx |\.{0,2}[\\/]\S)/i;
+/** What git leaves behind for others to find: another git command does not stand for it. */
+const LASTS = /^git (?:commit|push|merge|rebase|tag|cherry-pick|revert|am)$/;
 /**
- * Whether later commands made a failed one good: with the same tool any that did something (a build script that failed may be
- * replaced by quite another one), with the other command tool only when all that the failed line does was done again.
+ * Whether later steps made a failed command good: with the same tool any that did something (a build script that failed may be
+ * replaced by quite another one) and, where it is plain what the failed line was about, names that or runs a script; with another
+ * command tool only when all that the failed line does was done again; with a file tool when changing just that file is all that
+ * the line does.
  * A look, an `echo` and a passed `test -f` settle nothing: `ls` does not make the archive that `tar` could not. Tests that
- * pass settle a failed try of the code they test, not a push (E-1643).
+ * pass settle a failed try of the code they test, not a push; tests that failed are settled by tests that pass (E-1643).
  */
 function commandMadeGood(s: StepRecord, later: readonly StepRecord[]): boolean {
   const command = commandOf(s), mine = command === undefined ? [] : doings(command);
   const byTests = kindOfStep(s).kind === "test" || mine.every((d) => TRIED.test(d));
-  const did = later.filter((x) => worked(x) && COMMAND_TOOLS.has(x.tool) && /^(?:act|test)$/.test(kindOfStep(x).kind));
-  if (did.some((x) => x.tool === s.tool && (byTests || kindOfStep(x).kind === "act"))) return true;
+  const did = later.filter((x) => worked(x) && isCommand(x) && /^(?:act|test)$/.test(kindOfStep(x).kind));
+  if (checkPassed(s) === false) return did.some((x) => checkPassed(x) === true);
+  if (/\bnothing to commit, working tree clean\b/.test(s.output) && mine.every((d) => /^git (?:add|commit)$/.test(d))) return true; // it is committed
+  const lasts = mine.some((d) => LASTS.test(d)), about = command === undefined ? [] : objectsOf(command);
+  if (!lasts && did.some((x) => x.tool === s.tool && (byTests || kindOfStep(x).kind === "act") && (!about.length || kindOfStep(x).kind === "test" || about.some((w) => commandOf(x)!.toLowerCase().includes(w)) || doings(commandOf(x)!).some((d) => SCRIPT.test(d))))) return true;
   if (s.denied) return false; // what was not allowed is not made good by another tool: it is said
   if (command === undefined) return did.length > 0; // called with no command at all
+  const files = filesChangedBy(command);
+  if (files?.every((f) => later.some((x) => x.ok && changesFile(x) && pathOf(x) !== undefined && samePath(pathOf(x)!, f)))) return true;
   const done = new Set(did.flatMap((x) => doings(commandOf(x)!)));
   return mine.length > 0 && mine.every((d) => done.has(d));
 }
 
+/** A command that did something and names this file. */
+const actsOn = (x: StepRecord, file: string): boolean => COMMAND_TOOLS.has(x.tool) && worked(x) && kindOfStep(x).kind === "act" && commandOf(x)!.toLowerCase().includes(baseOf(file));
 /** An edit whose old and new text are the same, of a file that another step of the task did change: nothing is left to do. */
 function changesNothing(s: StepRecord, steps: readonly StepRecord[]): boolean {
   const i = inputOf(s), file = pathOf(s);
   return !s.denied && /^(?:edit_code|edit_file)$/.test(s.tool) && typeof i.old_text === "string" && i.old_text === i.new_text && file !== undefined
-    && steps.some((x) => (x.ok || x.madeGood === true) && /^(?:code|file)-change$/.test(familyOf(x.tool)) && pathOf(x) !== undefined && samePath(pathOf(x)!, file));
+    && steps.some((x) => ((x.ok || x.madeGood === true) && changesFile(x) && pathOf(x) !== undefined && samePath(pathOf(x)!, file)) || actsOn(x, file));
 }
 
 // Who or what an action acts on, as against where its result is put (a path, a file name, a title). A call refused for
@@ -175,7 +199,8 @@ const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
 export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false): Unsettled[] {
   const out = new Map<string, Unsettled>();
   steps.forEach((s, i) => {
-    if (worked(s) || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
+    const nothing = invented(s);
+    if (worked(s) || (!nothing && (!s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)))) return;
     const sig = signature(s);
     const later = steps.slice(i + 1);
     // A failed site test is settled only by a test of the same site that looked at least as closely (E-1395).
@@ -195,11 +220,13 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     const prior = out.get(sig);
     const unknown = !look && (Boolean(s.unknown) || prior?.state === "unknown");
     if (!unknown && !look) {
-      const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x.tool) === familyOf(s.tool);
-      if (COMMAND_TOOLS.has(s.tool) ? commandMadeGood(s, later) : later.some((x) => sameKind(x) && sameTarget(x, s))) return;
+      const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && (nothing || familyOf(x.tool) === familyOf(s.tool));
+      const file = pathOf(s);
+      if (nothing && later.some((x) => sameKind(x) && (x.tool === "pc_do" || (isCommand(x) ? (file ? actsOn(x, file) : /^(?:act|test)$/.test(kindOfStep(x).kind)) : sameJob(s, x))))) return;
+      if (isCommand(s) ? commandMadeGood(s, later) : !nothing && later.some((x) => sameKind(x) && sameTarget(x, s))) return;
       if (s.madeGood || changesNothing(s, steps)) return;
       // What a refused change of a file was to write may also stand in a command ("cat > file").
-      const byCommand = (x: StepRecord) => /^(?:code|file)-change$/.test(familyOf(s.tool)) && COMMAND_TOOLS.has(x.tool) && worked(x) && kindOfStep(x).kind === "act";
+      const byCommand = (x: StepRecord) => changesFile(s) && COMMAND_TOOLS.has(x.tool) && worked(x) && kindOfStep(x).kind === "act";
       if (s.rejected && !s.denied && later.some((x) => (sameKind(x) || byCommand(x)) && sameJob(s, x))) return;
     }
     // Only a clear failure can be replanned around: never an unknown outcome (it may have happened) and never a refusal

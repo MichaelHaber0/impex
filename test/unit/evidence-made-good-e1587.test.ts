@@ -177,7 +177,7 @@ test("E-1643: only a command that did something makes one that failed good", () 
     assert.equal(unsettledActions([sh(command, no)]).length, 1, command);
     // A look, an answer and mere talk do not make the archive that `tar` could not.
     assert.equal(unsettledActions([sh(command, no), sh("ls -la"), sh("test -f out.tgz"), sh("cd /tmp"), sh("echo done"), sh("cat package.json | head -3")]).length, 1, command);
-    assert.deepEqual(unsettledActions([sh(command, no), sh("node build.js")]), [], command); // another way to the same end, as before
+    assert.equal(unsettledActions([sh(command, no), sh("node build.js")]).length, command === "git push" ? 1 : 0, command); // another way to the same end, as before; not for what others are to find
     assert.equal(unsettledActions([sh(command, no), sh("node build.js", no), sh("npm test 2>&1 | tail -3", { exits: { pipe: [1, 0] } })]).length, 3, command);
   }
   // An answer about the work: `test -f report.csv` failed, so the report is not there. Only the same question answered otherwise, or work, settles it.
@@ -203,4 +203,64 @@ test("E-1643: only a command that did something makes one that failed good", () 
   assert.deepEqual(unsettledActions([step("shell", {}, { ok: false, rejected: true, risk: "consequential", output: "Invalid input for shell: command" }), pc("node build.js")]), [], "a call without a command");
   assert.deepEqual(doings("cd /w && CI=1 npm test && git push origin main | tee log.txt; ls"), ["npm test", "git push", "tee log.txt"]);
   assert.equal(unsettledActions([step("workspace_run", { workspace: "w-1", entry: "report.js" }, { ok: false, rejected: true, risk: "reversible", output: "Invalid input for workspace_run" }), sh("ls")]).length, 1);
+});
+
+test("E-1643: tests that failed are made good by tests that pass, by nothing else", () => {
+  const red: Partial<StepRecord> = { ok: false, output: "exit code 1\nFAILED (failures=1)" };
+  for (const failing of [sh("python3 -m unittest", red), sh("npm test 2>&1 | tail -20", { exits: { pipe: [1, 0] } }), sh("cd web && npx tsc --noEmit", red)]) {
+    const wrote = sh("cat > calc.py <<'EOF'\nx = 1\nEOF");
+    assert.equal(unsettledActions([wrote, failing, sh("mkdir -p tmp"), sh("node -e 'console.log(1)'"), sh("touch notes.txt")]).length, 1);
+    assert.deepEqual(unsettledActions([wrote, failing, sh("python3 -m unittest")]), []);
+  }
+  // No test ran at all: a project without a test script, a Python without the module. Then the next try stands for it, as before.
+  for (const output of ['exit code 1\nstderr:\nnpm error Missing script: "test"\nnpm error\nnpm error To see a list of scripts, run:', '\n> x@1.0.0 test\n> echo "Error: no test specified" && exit 1\n\nError: no test specified'.replace(/^/, "exit code 1\n"), "exit code 1\nstderr:\n/usr/bin/python3: No module named pytest"]) {
+    const command = output.includes("pytest") ? "python3 -m pytest" : "npm test";
+    assert.deepEqual(unsettledActions([sh(command, { ok: false, output }), sh("node build.js")]), [], output);
+  }
+});
+
+test("E-1643: a command that failed is made good by what does the same: git's own tool, a file tool, or a command about the same thing", () => {
+  const git = (args: string, s: Partial<StepRecord> = {}) => step("git", { args }, s);
+  const no: Partial<StepRecord> = { ok: false, output: "exit code 1" };
+  // Commits and pushes: only another one, by whichever tool.
+  assert.deepEqual(unsettledActions([sh("git commit -m 'add notes'", no), git("add notes.md"), git('commit -m "add notes"')]), []);
+  assert.deepEqual(unsettledActions([git("commit -m x", no), sh("git add -A && git commit -m x")]), []);
+  for (const later of [git("add notes.md"), sh("node build.js"), sh("curl -o a.svg https://x.test/a.svg")]) assert.equal(unsettledActions([sh("git commit -m x", no), later]).length, 1);
+  assert.equal(unsettledActions([git("push origin main", no), git("add notes.md"), git("commit -m x")]).length, 1);
+  assert.deepEqual(unsettledActions([git("checkout -b fix", no), git("switch fix")]), []);
+  assert.deepEqual(unsettledActions([sh("git add -A && git commit -m x", { ok: false, output: "exit code 1\nOn branch main\nnothing to commit, working tree clean" })]), []);
+  assert.equal(unsettledActions([sh("git commit -m x", { ok: false, output: "exit code 1\nOn branch main\nUntracked files:\n\tnotes.md\nnothing added to commit but untracked files present" })]).length, 1);
+  // A line that only changes a file: a file tool can do that too. A build or a deployment that names it is not that.
+  const edit = step("edit_code", { path: "/w/settings.json", old_text: "3000", new_text: "8080" });
+  for (const line of ["jq '.port=8080' setting.json > settings.tmp && mv settings.tmp settings.json", "sed -i 's/300/808/' settings.json", process.platform === "win32" ? `@'\nopen("settings.json", "w").write(x)\n'@ | python -` : `python3 - <<'EOF'\nopen("settings.json", "w").write(x)\nEOF`, "node -e 'require(\"fs\").writeFileSync(\"settings.json\", x)'"]) {
+    assert.deepEqual(unsettledActions([sh(line, no), edit, sh("grep -q 8080 settings.json")]), [], line);
+    assert.equal(unsettledActions([sh(line, no), step("edit_code", { path: "/w/other.json", old_text: "1", new_text: "2" })]).length, 1, line);
+  }
+  for (const line of ["node deploy.js settings.json", "tar czf out.tgz settings.json", "sed -i 's/a/b/' settings.json && npm publish"]) assert.equal(unsettledActions([sh(line, no), edit, sh("cat settings.json")]).length, 1, line);
+  // Where it is plain what a line was about, a later one must name that, or be a script, which may do anything.
+  for (const [line, other, same] of [["tar czf out.tgz dist", "curl -o logo.svg https://x.test/logo.svg", "zip -r out.zip dist"], ["curl -fsS https://x.test/logo.png -o logo.svg", "mkdir -p lib; mv util.js lib/", "wget -O logo.svg https://x.test/logo.svg"], ["node report.js > report.csv", "cp util.js lib/", "awk '{print $1}' data.csv > report.csv"]] as const) {
+    assert.equal(unsettledActions([sh(line, no), sh(other)]).length, 1, line);
+    for (const good of [same, "python3 make.py"]) assert.deepEqual(unsettledActions([sh(line, no), sh(good)]), [], `${line} / ${good}`);
+  }
+});
+
+test("E-1643: an edit that asks for no change, and a tool that does not exist, change nothing", async () => {
+  const plan = (status: string): [string, unknown] => ["update_plan", { steps: [{ title: "Set the port", status, ...(status === "done" ? { note: "set" } : {}) }] }];
+  const files = { "settings.json": '{ "port": 3000 }\n' };
+  const same = await run((ws) => [plan("in_progress"), ["edit_code", { path: path.join(ws, "settings.json"), old_text: "3000", new_text: "3000" }], plan("done")], files);
+  assert.equal(same.status, "incomplete", same.text);
+  const invented = await run((ws) => [plan("in_progress"), ["edit_file", { path: path.join(ws, "settings.json"), old_text: "3000", new_text: "8080" }], plan("done")], files);
+  assert.equal(invented.status, "incomplete", invented.text);
+  assert.match(invented.text, /edit_file/);
+  const then = await run((ws) => [plan("in_progress"), ["edit_file", { path: path.join(ws, "settings.json"), old_text: "3000", new_text: "8080" }], ["edit_code", { path: path.join(ws, "settings.json"), old_text: "3000", new_text: "8080" }], plan("done")], files);
+  assert.equal(then.status, "done", then.text);
+  // By the record alone: settled by a command that names the file, by the same command in a tool that exists; a look is no change.
+  const unknown = (tool: string, input: unknown): StepRecord => ({ tool, input, ok: false, rejected: true, errorClass: "invalid", output: `Unknown tool: ${tool}. Use only tools from your tool list.`, latencyMs: 0 });
+  assert.deepEqual(unsettledActions([unknown("str_replace_editor", { path: "/w/a.js", new_str: "x" }), sh("sed -i 's/a/x/' a.js")]), []);
+  assert.equal(unsettledActions([unknown("create_file", { path: "/w/a.js", content: "x" }), sh("mkdir -p tmp"), sh("cat a.js")]).length, 1);
+  assert.deepEqual(unsettledActions([unknown("Bash", { command: "npm install" }), sh("npm install")]), []);
+  assert.deepEqual(unsettledActions([unknown("Bash", { command: "ls -la" }), sh("ls -la")]), []);
+  assert.deepEqual(unsettledActions([unknown("list_files", { path: "/w" }), unknown("get_weather", {}), unknown("read_file_content", { path: "a" })]), []);
+  assert.equal(unsettledActions([unknown("send_email", { to: "a@b.test", subject: "Hi" }), step("email_draft", { to: "c@d.test", subject: "Hi" })]).length, 1);
+  assert.deepEqual(unsettledActions([unknown("send_email", { to: "a@b.test", subject: "Hi" }), step("email_draft", { to: "a@b.test", subject: "Hi" })]), []);
 });
