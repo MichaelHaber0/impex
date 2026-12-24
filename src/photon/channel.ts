@@ -28,7 +28,7 @@ import { splitCallReply, VOICE_NOTE_HINT } from "../call/words.ts";
 import { speakWhole } from "../voice/speak-long.ts";
 
 const MAX_FILE = 10 * 1024 * 1024;
-const VOICE_NOTE_PREFIX = "I sent this voice note. Its transcription is: ";
+export const VOICE_NOTE_PREFIX = "I sent this voice note. Its transcription is: ";
 const imageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 const mediaTypes: Record<string, string> = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",

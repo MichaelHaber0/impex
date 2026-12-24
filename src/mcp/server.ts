@@ -39,7 +39,8 @@ function tools(app: App): Record<string, ServedTool<unknown>> {
       input: z.object({ text: z.string().min(1).max(20_000), session: z.string().regex(/^[\w-]+$/).optional() }).strict(),
       run({ text, session: id }, signal) {
         const run = queue.catch(() => {}).then(async () => {
-          const session = id ? app.sessions.load(id) : app.orchestrator.createSession();
+          // Its own kind of id: what a program wrote is never recalled as Michael's words (ADR-0387).
+          const fresh = app.orchestrator.createSession(), session = id ? app.sessions.load(id) : { ...fresh, id: `mcp-${fresh.id}` };
           if (!session) throw new Error(`Unknown session ${id}.`);
           const r = await app.orchestrator.handle(session, text, { signal, noResume: true }); // the program that asked is told, and may ask again
           return [r.text, ...r.notices.map((n) => `! ${n}`), `[session ${session.id} | ${r.model} | $${r.costUsd.toFixed(4)}]`].filter(Boolean).join("\n");

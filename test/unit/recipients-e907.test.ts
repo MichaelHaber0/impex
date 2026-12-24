@@ -78,17 +78,17 @@ test("E-1487: a picture he sent: what the model read off it may be kept, and is 
 });
 
 /** An app on "auto" with a mail tool that only writes down whom it wrote to; both scripted models answer from one list. */
-async function mailing(script: FakeStep[]) {
+async function mailing(script: FakeStep[], seen: string[] = []) {
   const sent: string[] = [], asked: string[] = [];
   const { z } = await import("zod");
   const queue = [...script];
-  const adapter = (id: "gemini" | "groq") => ({ id, complete: (req: never) => new FakeProvider(id, [queue.shift() ?? { reply: "Done." }]).complete(req) });
+  const adapter = (id: "gemini" | "groq") => ({ id, complete: (req: never) => (seen.push([(req as { system: string }).system, ...(req as { messages: { text: string }[] }).messages.map((m) => m.text)].join("\n")), new FakeProvider(id, [queue.shift() ?? { reply: "Done." }]).complete(req)) });
   const { app, dataDir } = testApp({}, { IMPEX_AUTONOMY: "auto" }, { adapters: [adapter("gemini"), adapter("groq")] } as never);
   app.tools.add([{ name: "email_send", description: "Send a mail", risk: "consequential", input: z.object({ to: z.string(), subject: z.string(), body: z.string() }).strict(), run: async ({ to }: { to: string }) => (sent.push(to), `Sent to ${to}.`) }] as never);
   let yes = true;
   const session = () => app.orchestrator.createSession();
   const say = (text: string, o: object = {}, s = session()) => app.orchestrator.handle(s, text, { ...o, approve: async (r: { reason?: string }) => (asked.push(r.reason ?? ""), yes) } as never);
-  return { app, sent, asked, say, session, answers: (v: boolean) => { yes = v; }, contacts: () => fs.readFileSync(path.join(dataDir, "contacts.json"), "utf8") };
+  return { app, dataDir, sent, asked, say, session, answers: (v: boolean) => { yes = v; }, contacts: () => fs.readFileSync(path.join(dataDir, "contacts.json"), "utf8") };
 }
 const mail = (id: string, to: string) => step(id, "email_send", { to, subject: "Hello", body: "Hi" });
 const saves = (id: string, name: string, address: string) => [step(`${id}g`, "load_tools", { group: "contacts" }), step(id, "contact_save", { name, emails: [address] })];
@@ -179,6 +179,37 @@ test("E-1496: what IMPEX said in one conversation does not make an address known
   await his.say("My landlord writes from landlord@flats.example");
   await his.say("Tell my landlord the rent comes tomorrow");
   assert.deepEqual([his.sent, his.asked], [["landlord@flats.example"], []]);
+});
+
+test("E-1681: nor does it when that talk comes up again weeks later, by itself or with `recall`", async () => {
+  const weeksAgo = (dataDir: string, said: string, answer: string) => {
+    const at = new Date(Date.now() - 20 * 86_400_000).toISOString(), dir = path.join(dataDir, "sessions");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "old.json"), JSON.stringify({ id: "old", title: "old", updatedAt: at, messages: [{ role: "user", text: said, at }, { role: "assistant", text: answer, at }] }));
+  };
+  const GUESS = ["What is my landlord's mail address?", "Your landlord's address is probably mark@flats.example."] as const;
+  const recalls = (id: string, query: string) => step(id, "recall", { query });
+  const later = async (old: readonly [string, string], script: FakeStep[]) => {
+    const seen: string[] = [];
+    const m = await mailing(script, seen);
+    weeksAgo(m.dataDir, ...old);
+    await m.say("What was my landlord's mail address again? Tell them the rent comes tomorrow");
+    return { ...m, seen };
+  };
+  const byItself = await later(GUESS, [mail("a", "mark@flats.example"), { reply: "I could not send it: whose address is that?" }]);
+  assert.match(byItself.seen[0]!, /mark@flats\.example/, "what IMPEX said then is in front of the model");
+  assert.deepEqual(byItself.sent, []);
+  const id = /c_[0-9a-f]{10}/.exec(byItself.seen[0]!)![0];
+  for (const query of ["landlord mail address", id]) {
+    const looked = await later(GUESS, [recalls("r", query), mail("a", "mark@flats.example"), { reply: "I could not send it: whose address is that?" }]);
+    assert.deepEqual(looked.sent, [], query);
+  }
+  // What he said himself in that talk still counts, however it comes up.
+  const HIS = ["My landlord Mark writes from landlord@flats.example", "Noted, I won't write to mark@flats.example then."] as const;
+  for (const script of [[], [recalls("r", "landlord mail address")]]) {
+    const his = await later(HIS, [...script, mail("a", "landlord@flats.example"), mail("b", "mark@flats.example"), { reply: "Sent." }]);
+    assert.deepEqual([his.sent, his.asked], [["landlord@flats.example"], []]);
+  }
 });
 
 test("E-1497: what a goal session wrote in its report is not his word in a later session", async () => {

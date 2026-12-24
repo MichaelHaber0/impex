@@ -67,6 +67,9 @@ export interface TelegramApi {
   pendingUpdates?(signal?: AbortSignal): Promise<number>;
 }
 
+/** Asked of IMPEX itself when he has stopped talking: no words of his (src/memory/talk.ts leaves it out of what he said). */
+export const AFTER_VOICE_NOTES = "Michael has finished talking with you by voice notes. Write him a short summary of that voice conversation: what he asked, what you did and the results, decisions, anything still open, and every link or address that came up.";
+
 export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetch = globalThis.fetch): TelegramApi {
   const scrub = (s: string) => s.split(token).join("[REDACTED]");
   async function call<T>(method: string, body: object, signal?: AbortSignal): Promise<T> {
@@ -241,7 +244,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     for (const [chat, at] of voiceTalk) {
       if (Date.now() - at < 180_000) continue;
       voiceTalk.delete(chat);
-      hub.onMessage(chat, "Michael has finished talking with you by voice notes. Write him a short summary of that voice conversation: what he asked, what you did and the results, decisions, anything still open, and every link or address that came up.");
+      hub.onMessage(chat, AFTER_VOICE_NOTES);
     }
   }, 30_000);
   summaryTimer.unref();

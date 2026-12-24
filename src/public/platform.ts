@@ -59,6 +59,7 @@ export interface PlatformConfig {
 export function createPlatform(c: PlatformConfig) {
   const store = c.accounts.attach((db, key) => new TenantStore(db, key, c.limits));
   store.pruneFiles(c.now?.());
+  c.accounts.whenDeleted((account) => store.meanings.drop(account));
   const jobs = c.accounts.attach((db, key) => new JobQueue(db, key, { ...(c.now ? { now: c.now } : {}), ...c.jobs }));
   const control = c.accounts.attach((db) => new Control(db));
   const state = c.accounts.attach((db, key) => new AccountState(db, key));

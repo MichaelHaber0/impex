@@ -68,7 +68,7 @@ test("\"call me\" gives each person a call of their own: heard, answered aloud, 
   assert.equal(a.events.find((e) => e.type === "say")!.text, "Your dog is called Rex.");
   await until(() => s.texts(alice).some((x) => x.includes("https://example.com/rex")), "the link by text");
   assert.ok(s.asked.at(-1)!.messages.some((m) => m.text === "my dog is called Rex"), "the call knows what was typed");
-  assert.match(s.asked.at(-1)!.messages[0]!.text, /live voice call/);
+  assert.match(s.asked.at(-1)!.messages.find((m) => m.text.startsWith("Saved context"))!.text, /live voice call/);
   const speech = await a.req("/call/speak", JSON.stringify({ text: "Your dog is called Rex." }));
   assert.deepEqual([speech.status, speech.mime, speech.body], [200, "audio/mpeg", "mp3:Your dog is called Rex."]);
 

@@ -2,19 +2,22 @@ import { linkLines } from "./links.ts";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { holdPrivate, taskHoldsPrivate } from "../models/private-data.ts";
+import { heldThenNear } from "../shared/recall.ts";
 import { MEMORY_KINDS, type MemoryItem, type MemoryStore } from "./store.ts";
+import { FROM_OUTSIDE, type TalkMemory } from "./talk.ts";
 import { MEMORY_TOPICS, doubts } from "./topics.ts";
 
 export const MEMORY_TOOL_NAMES = ["remember", "forget"] as const; // reversible: granted by default
 
-export function memoryTools(store: MemoryStore, semantic?: (query: string, items: MemoryItem[], signal: AbortSignal) => Promise<MemoryItem[]>, options: { crossProject?: () => boolean } = {}): Tool<any>[] {
+export function memoryTools(store: MemoryStore, semantic?: (query: string, items: MemoryItem[], signal: AbortSignal) => Promise<MemoryItem[]>, options: { crossProject?: () => boolean; talk?: TalkMemory; privateOpen?: () => boolean } = {}): Tool<any>[] {
+  const { talk } = options;
   const rememberInput = z
     .object({
       text: z.string().trim().min(3).max(500).describe("One self-contained fact, preference or standing instruction, written in third person about Michael."),
       kind: z.enum(MEMORY_KINDS).optional().describe("Default for a new memory: fact. When replacing a memory, defaults to its existing kind."),
       replaces: z.string().optional().describe("Id of an existing memory this corrects or updates."),
       topic: z.enum(MEMORY_TOPICS).optional().describe("Read from the text if left out."),
-      expires_in_days: z.number().int().min(1).max(365).optional().describe("For something true only for a while (a trip, a deadline, a plan for this week): after this many days the note is no longer shown. Leave out for lasting facts."),
+      expires_in_days: z.number().int().min(1).max(365).optional().describe("Only for what is true for a while: for how many days it is shown."),
     })
     .strict();
 
@@ -23,7 +26,7 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     description:
       "Save something worth knowing in future sessions: a stable fact about Michael, a preference, or a standing instruction. " +
       "Do not store one-off details, secrets, passwords or API keys. To correct a memory, pass its id in `replaces`. " +
-      "Something true only for a while (a trip, a deadline) takes expires_in_days, so it is not shown as a fact after that.",
+      "Something true only for a while (a trip, a deadline) takes expires_in_days.",
     risk: "reversible",
     // A standing instruction changes every future prompt: always ask.
     riskFor: (i) => (i.kind === "instruction" || (i.replaces && store.get(i.replaces)?.kind === "instruction") ? "consequential" : "reversible"),
@@ -42,13 +45,21 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     },
   };
 
-  const recallInput = z.object({ query: z.string().min(1).describe("Words to search for.") }).strict();
+  const recallInput = z.object({ query: z.string().min(1).describe("Words, a day, or a c_... id to open whole.") }).strict();
   const recall: Tool<z.infer<typeof recallInput>> = {
     name: "recall",
-    description: "Search long-term memory for things remembered in earlier sessions.",
+    description: "Search your notes and everything said in earlier conversations.",
     risk: "read_only",
+    // An earlier answer may repeat what a page or a mail said: read again, it is outside text again (ADR-0387).
+    ...(talk ? { untrustedOutput: true, trustedResult: (text: string) => !text.includes(FROM_OUTSIDE) } : {}),
     input: recallInput,
     async run({ query }, ctx) {
+      const id = /\bc_[0-9a-f]{10}\b/.exec(query)?.[0];
+      if (id && talk) {
+        const whole = talk.open(id);
+        if (whole?.private) holdPrivate();
+        return whole?.text ?? `No earlier talk with id ${id}.`;
+      }
       let hits = store.search(query, 10);
       if (semantic && hits.length < 10) {
         const related = await semantic(query, store.current(), ctx.signal).catch(() => {
@@ -72,15 +83,20 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
       if (hits.some((m) => m.private)) holdPrivate();
       // Each hit says how sure the note is and how old: an assumption or an unconfirmed old note is not a fact (ADR-0255).
       const at = typeof ctx.now === "function" ? ctx.now() : Date.now();
-      if (!hits.length) return "No matching memories.";
+      const earlier = talk?.search(query, { most: hits.length ? 6 : 8 }) ?? [];
+      // Private words are named, not quoted, while there is something else to go by: quoting them makes this task private.
+      const open = taskHoldsPrivate() || options.privateOpen?.() || !hits.length && earlier.every((t) => t.private);
+      if (open && earlier.some((t) => t.private)) holdPrivate();
+      const said = earlier.length ? ["Earlier talk, the latest last:", ...heldThenNear(earlier.map((t) => ({ line: t.private && !open ? t.hint : t.line, near: t.near, notThen: t.notThen === true })))] : [];
+      if (!hits.length) return said.length ? said.join("\n") : talk ? "Nothing in the notes or in earlier conversations. Try other words or the day; if it is not there, say so." : "No matching memories.";
       const lines = hits.map((m) => { const d = doubts(m, at, { assumption: true }); return `[${m.id}] (${m.kind}${d ? `, ${d}` : ""}) ${m.text}`; });
       // ADR-0259: only when the owner switched it on; his own notes only.
       if (options.crossProject?.()) lines.push(...linkLines(hits, store.current(), at));
-      return lines.join("\n");
+      return [...lines, ...said].join("\n");
     },
   };
 
-  const forgetInput = z.object({ id: z.string().describe("Id of the memory to delete, e.g. m_1a2b3c4d.") }).strict();
+  const forgetInput = z.object({ id: z.string().describe("Its id: m_... (note) or c_... (earlier talk).") }).strict();
   const forget: Tool<z.infer<typeof forgetInput>> = {
     name: "forget",
     description: "Delete a memory that is wrong or that Michael asked you to forget.",
@@ -88,9 +104,16 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     riskFor: ({ id }) => store.get(id)?.kind === "instruction" ? "consequential" : "reversible",
     input: forgetInput,
     async run({ id }) {
+      if (talk && id.startsWith("c_")) {
+        const said = talk.forget(id);
+        if (said === undefined) throw new Error(`No earlier talk with id ${id}.`);
+        const notes = store.search(said, 2).map((m) => `[${m.id}] ${m.text}`);
+        return `Forgot [${id}]: it is not recalled any more. The conversation itself is still in his chats until he deletes it there.${notes.length ? ` Notes on the same, to forget too if he meant them: ${notes.join("; ")}` : ""}`;
+      }
       const item = store.get(id);
       if (!store.remove(id)) throw new Error(`No memory with id ${id}.`);
-      return `Forgot [${id}]: ${item?.text ?? ""}`;
+      const also = talk?.forgetLike(item?.text ?? "") ?? 0;
+      return `Forgot [${id}]: ${item?.text ?? ""}${also ? ` (${also} earlier message${also > 1 ? "s" : ""} that said it ${also > 1 ? "are" : "is"} not recalled any more either)` : ""}`;
     },
   };
 

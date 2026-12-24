@@ -803,6 +803,34 @@
    "gaps": "Whether a real model follows the learned style is not measured."
   },
   {
+   "id": "earlier-talk",
+   "area": "memory",
+   "name": "Earlier talk comes up by itself when it belongs to a message, on the owner's line and the public number (ADR-0387)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/recall.ts",
+    "src/memory/talk.ts",
+    "src/public/talk-index.ts"
+   ],
+   "checks": {
+    "suites": [
+     "eval:adaptive"
+    ],
+    "units": [
+     "test/unit/recall.test.ts",
+     "test/unit/talk-recall.test.ts",
+     "test/unit/talk-recall-app.test.ts",
+     "test/unit/public-recall.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1678",
+    "E-1679",
+    "E-1688"
+   ],
+   "gaps": "Seen live only on keyless free models in a container with invented people (docs/evals/recall-2026-12-23.md); not on the server, not with Groq or Gemini, not from a phone. About one thing in five that a new person said earlier does not come up by itself. Near words and topics are English."
+  },
+  {
    "id": "memory-lifecycle",
    "area": "memory",
    "name": "Memory expiry, export, inspection and deletion (ADR-0212)",

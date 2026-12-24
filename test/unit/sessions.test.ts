@@ -53,6 +53,29 @@ test("a compacted session retains its original title", () => {
   assert.equal(store.list(10)[0]?.title, "Original objective");
 });
 
+test("a list reads only the conversations that changed since the last one (E-1676)", (t) => {
+  const d = dir();
+  let clock = 1_000;
+  const store = createSessionStore(d, () => clock);
+  for (const id of ["a", "b", "c"]) { clock += 1_000; store.save({ id, messages: [{ role: "user", text: `about ${id}` }] }); }
+  assert.deepEqual(store.list(10).map((s) => s.title), ["about c", "about b", "about a"]);
+  const reads = t.mock.method(fs, "readFileSync");
+  const chatsRead = () => reads.mock.calls.splice(0).map((c) => path.basename(String(c.arguments[0]))).filter((n) => /^[a-z]\.json$/.test(n));
+  assert.equal(store.list(10).length, 3);
+  assert.equal(store.find("b")?.title, "about b");
+  assert.deepEqual(chatsRead(), [], "nothing changed: no conversation is read");
+  clock += 1_000;
+  store.save({ id: "a", messages: [{ role: "user", text: "about a" }, { role: "assistant", text: "yes" }] });
+  assert.deepEqual(store.list(10).map((s) => [s.id, s.messages]), [["a", 2], ["c", 1], ["b", 1]]);
+  assert.deepEqual(chatsRead(), ["a.json"]);
+  // Another program wrote one (the server's copy arriving on the PC), and one went away.
+  fs.writeFileSync(path.join(d, "b.json"), JSON.stringify({ id: "b", title: "about bees", updatedAt: new Date(clock + 5_000).toISOString(), messages: [{ role: "user", text: "about bees" }] }));
+  assert.equal(store.remove("c"), true);
+  assert.deepEqual(store.list(10).map((s) => s.title), ["about bees", "about a"]);
+  store.rename("a", "Ants");
+  assert.deepEqual(store.list(10).map((s) => s.title), ["about bees", "Ants"], "a new name needs no reading");
+});
+
 test("unreadable session files are skipped in the list", () => {
   const d = dir();
   const store = createSessionStore(d);

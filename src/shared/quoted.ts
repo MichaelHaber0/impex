@@ -19,10 +19,11 @@ export function quoteLines(lines: readonly string[], max = 3): string[] {
   return [...new Set(lines.map((l) => l.slice(0, MAX_CHARS)))].slice(0, max);
 }
 
+const REPLY = "[This message is an inline reply to IMPEX's earlier message: ";
 /** The line that tells the model which earlier IMPEX message a person's inline reply answers ("make it darker"). */
-export function replyContextLine(said: string): string {
-  return `[This message is an inline reply to IMPEX's earlier message: ${JSON.stringify(said)}]`;
-}
+export const replyContextLine = (said: string): string => `${REPLY}${JSON.stringify(said)}]`;
+/** What was replied to inline, out of such lines: those that go with a message, or IMPEX's note saved beside one. */
+export const repliedIn = (lines: string): string[] => lines.split("\n").flatMap((l) => (l.startsWith(REPLY) ? [saidIn(l)] : []));
 
 /** What a file kept of them, with anything that is not one left out. */
 export function quotedOf(kept: unknown): Quoted[] {

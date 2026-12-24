@@ -14,14 +14,19 @@
 import { createHmac, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { seal, subkey, unseal } from "./seal.ts";
+import { asksAboutThem, OPENS_SOMETHING } from "../shared/lasting.ts";
+import { containsCredential } from "../shared/logger.ts";
 import { doubts, topicOf } from "../shared/memory-topics.ts";
+import { notesFor } from "../shared/notes.ts";
+import { quotesMessage } from "../shared/quoted.ts";
+import { byTime, earlier, mostOf, readAsk, WHOLE_DAY, without, type Earlier, type Found } from "../shared/recall.ts";
+import { wordsOf } from "../shared/words.ts";
 import { KEPT_FILES } from "./kept-files.ts";
 import { immediate } from "./sqlite-tx.ts";
+import { KeptMeanings, TALK_SCHEMA, TalkIndex, type StoredTalk } from "./talk-index.ts";
 
 export type Layer = "fact" | "preference" | "instruction" | "rule" | "decision" | "project" | "business";
 const ALWAYS: readonly Layer[] = ["rule", "instruction", "preference"];
-/** How the first exchange of a text chat is kept: the start phrase without its one-time code, then the welcome (E-1455). */
-export const START_WORDS = "Start IMPEX";
 export type Role = "user" | "assistant";
 
 export interface Memory {
@@ -117,6 +122,8 @@ export class TenantStore {
   private readonly db: DatabaseSync;
   private readonly key: Buffer;
   private readonly indexKey: Buffer;
+  /** What the messages of those who wrote last mean, in memory only. */
+  readonly meanings = new KeptMeanings();
   readonly limits: TenantLimits;
 
   constructor(db: DatabaseSync, key: Buffer, limits: Partial<TenantLimits> = {}) {
@@ -124,7 +131,7 @@ export class TenantStore {
     this.key = subkey(key, "tenant-data");
     this.indexKey = subkey(key, "tenant-index");
     this.limits = { ...DEFAULT_LIMITS, ...limits };
-    db.exec(SCHEMA);
+    db.exec(SCHEMA + TALK_SCHEMA);
     // Added after launch: an account that ever asked for privacy (Tenant.markPrivate).
     if (!(db.prepare("PRAGMA table_info(storage)").all() as { name: string }[]).some((c) => c.name === "private")) {
       db.exec("ALTER TABLE storage ADD COLUMN private INTEGER NOT NULL DEFAULT 0");
@@ -144,7 +151,7 @@ export class TenantStore {
   /** The only way to reach an account's data; the id must come from an authenticated session. */
   tenant(account: string): Tenant {
     if (!account) throw new Error("No account.");
-    return new Tenant(this.db, this.key, createHmac("sha256", this.indexKey).update(account).digest(), account, this.limits);
+    return new Tenant(this.db, this.key, createHmac("sha256", this.indexKey).update(account).digest(), account, this.limits, this.meanings);
   }
 
   /** Documents past their time go, with the storage they used. Run at the start and once a day. */
@@ -167,7 +174,35 @@ export class TenantStore {
   }
 }
 
-interface Recall { rules: Memory[]; relevant: Memory[]; messages: { conversation: string; text: string; at: number }[] }
+interface Recall extends Pick<Earlier, "missing" | "then"> {
+  /** Rules, instructions and preferences: always. */
+  rules: Memory[];
+  /** Notes that belong to the request, the best first. */
+  relevant: Memory[];
+  /** Earlier exchanges that belong to it, oldest first. */
+  messages: Found<StoredTalk>[];
+}
+export interface RecallOptions {
+  scope?: string;
+  /** Notes at most; for a search, exchanges too. */
+  limit?: number;
+  maxRules?: number;
+  now?: number;
+  /** The person's time zone: "yesterday" is a day of theirs. */
+  zone?: string;
+  /** What they wrote just before, oldest first. */
+  before?: readonly string[];
+  /** What IMPEX wrote just before, oldest first. */
+  answers?: readonly string[];
+  /** Messages the asker has in front of them. */
+  seen?: ReadonlySet<number>;
+  /** The message that is being answered, as it is stored. */
+  mine?: number;
+  /** These are words somebody looks things up with, not a message. */
+  searching?: boolean;
+}
+/** Newest notes that are read to find those that belong to a request; older ones are found by exact words. */
+const NOTES_READ = 500;
 
 export class Tenant {
   private readonly db: DatabaseSync;
@@ -175,12 +210,16 @@ export class Tenant {
   private readonly index: Buffer;
   readonly account: string;
   private readonly limits: TenantLimits;
+  private readonly meanings: KeptMeanings;
 
-  constructor(db: DatabaseSync, key: Buffer, index: Buffer, account: string, limits: TenantLimits) {
-    this.db = db; this.key = key; this.index = index; this.account = account; this.limits = limits;
+  constructor(db: DatabaseSync, key: Buffer, index: Buffer, account: string, limits: TenantLimits, meanings: KeptMeanings) {
+    this.db = db; this.key = key; this.index = index; this.account = account; this.limits = limits; this.meanings = meanings;
   }
 
   private tx<T>(work: () => T): T { return immediate(this.db, work); }
+  private talk(mine?: number): TalkIndex {
+    return new TalkIndex({ db: this.db, account: this.account, key: this.index, open: (r) => this.readMessage(r), meanings: this.meanings, ...(mine === undefined ? {} : { mine }) });
+  }
 
   /** Inside a transaction: reserve bytes for this account, or throw. */
   private charge(bytes: number) {
@@ -261,6 +300,7 @@ export class Tenant {
   }
 
   deleteConversation(id: string): boolean {
+    this.meanings.drop(this.account);
     return this.tx(() => {
       const r = this.db.prepare(`SELECT c.bytes + COALESCE((SELECT SUM(bytes) FROM messages WHERE conversation = c.id AND account = c.account), 0)
         + COALESCE((SELECT SUM(bytes) FROM kept_files WHERE conversation = c.id AND account = c.account), 0) total
@@ -274,7 +314,8 @@ export class Tenant {
     });
   }
 
-  addMessage(conversation: string, role: Role, text: string, now = Date.now()): number {
+  /** `about`: IMPEX's message that this one is an inline reply to. */
+  addMessage(conversation: string, role: Role, text: string, now = Date.now(), about?: number): number {
     return this.tx(() => {
       if (!this.db.prepare("SELECT 1 FROM conversations WHERE id = ? AND account = ?").get(conversation, this.account)) throw new NotFound("Conversation not found.");
       const next = Number(this.db.prepare("SELECT COALESCE(MAX(id), 0) + 1 n FROM messages").get()!.n);
@@ -282,7 +323,7 @@ export class Tenant {
       this.charge(body.length);
       this.db.prepare("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?)").run(next, this.account, conversation, role, body, now, body.length);
       this.db.prepare("UPDATE conversations SET updated = ? WHERE id = ? AND account = ?").run(now, conversation, this.account);
-      if (role === "user") this.indexText(`m${next}`, text);
+      this.talk().add({ id: next, role, text, at: now }, conversation, about);
       return next;
     });
   }
@@ -292,6 +333,15 @@ export class Tenant {
     try {
       this.tx(() => { this.addMessage(conversation, "user", said, now); this.addMessage(conversation, "assistant", answer, now); });
     } catch (e) { if (!(e instanceof QuotaError || e instanceof NotFound)) throw e; } // a full store costs this note, never the answer
+  }
+
+  /** IMPEX's newest message that a quote was cut from, with what they had written before it; looked for among the last few hundred. */
+  answered(conversation: string, quote: string): { id: number; said?: string } | undefined {
+    const rows = this.db.prepare("SELECT * FROM messages WHERE conversation = ? AND account = ? AND role = 'assistant' ORDER BY id DESC LIMIT 300").all(conversation, this.account);
+    const row = rows.find((r) => quotesMessage(quote, this.readMessage(r).text));
+    if (!row) return undefined;
+    const id = Number(row.id), before = this.messages(conversation, { limit: 1, before: id })[0];
+    return { id, ...(before?.role === "user" ? { said: before.text } : {}) };
   }
 
   /** Takes back a message nobody could answer: it is asked again later, and is stored then (E-1443). */
@@ -321,7 +371,9 @@ export class Tenant {
 
   /** Deletes notes, with the older wordings they took the place of, and messages. False: there was nothing of it. */
   erase(memories: readonly string[], messages: readonly number[]): boolean {
+    if (messages.length) this.meanings.drop(this.account);
     return this.tx(() => {
+      this.talk().loosen(messages);
       const gone = [
         ...memories.flatMap((id) => this.db.prepare(`WITH RECURSIVE old(id) AS (SELECT ? UNION SELECT m.id FROM memories m JOIN old ON m.superseded_by = old.id)
           DELETE FROM memories WHERE account = ? AND id IN (SELECT id FROM old) RETURNING bytes`).all(id, this.account)),
@@ -334,6 +386,7 @@ export class Tenant {
 
   /** Deletes every message and kept document (or those of one `conversation`), and with `notes` every note; the conversations stay, empty. */
   eraseAll(notes: boolean, conversation?: string): { files: number } {
+    this.meanings.drop(this.account);
     return this.tx(() => {
       const gone = (table: "messages" | "kept_files") => (conversation === undefined ? this.db.prepare(`DELETE FROM ${table} WHERE account = ? RETURNING bytes`).all(this.account)
         : this.db.prepare(`DELETE FROM ${table} WHERE account = ? AND conversation = ? RETURNING bytes`).all(this.account, conversation));
@@ -455,33 +508,41 @@ export class Tenant {
   forget(id: string): boolean { return this.erase([id], []); }
 
   /**
-   * What to give the model for one request: the account's rules, instructions and preferences, then the memories and
-   * past user messages that share words with the request (bm25), never the whole history.
+   * What to give the model for one request (ADR-0387): the account's rules, instructions and preferences, then the notes and the
+   * earlier exchanges that belong to it, never the whole history.
    */
-  recall(query: string, o: { scope?: string; limit?: number; maxRules?: number; now?: number; /** Messages the asker has in front of them. */ seen?: ReadonlySet<number> } = {}): Recall {
-    const now = o.now ?? Date.now();
-    const live = "account = ? AND (expires IS NULL OR expires > ?) AND disabled = 0 AND confirmed = 1 AND superseded_by IS NULL";
-    const rules = this.db.prepare(`SELECT * FROM memories WHERE ${live} AND layer IN (${ALWAYS.map(() => "?").join(",")}) AND scope IN ('', ?) ORDER BY updated DESC LIMIT ?`)
+  recall(query: string, o: RecallOptions = {}): Recall {
+    const now = o.now ?? Date.now(), limit = o.limit ?? (asksAboutThem(query) ? 12 : 6), before = o.before ?? [];
+    const live = "account = ? AND (expires IS NULL OR expires > ?) AND disabled = 0 AND confirmed = 1 AND superseded_by IS NULL", always = `(${ALWAYS.map(() => "?").join(",")}) AND scope IN ('', ?)`;
+    const rules = this.db.prepare(`SELECT * FROM memories WHERE ${live} AND layer IN ${always} ORDER BY updated DESC LIMIT ?`)
       .all(this.account, now, ...ALWAYS, o.scope ?? "", o.maxRules ?? 20).map((r) => this.readMemory(r));
-    const t = terms(this.index, query);
-    if (!t.length) return { rules, relevant: [], messages: [] };
-    const hits = this.db.prepare(`SELECT r.ref FROM memory_terms m JOIN term_refs r ON r.id = m.rowid
-      WHERE memory_terms MATCH ? AND r.account = ? ORDER BY bm25(memory_terms) LIMIT 40`)
-      .all(t.join(" OR "), this.account).map((r) => String(r.ref));
-    const relevant: Memory[] = [];
-    const messages: Recall["messages"] = [];
-    const limit = o.limit ?? 6;
-    for (const ref of hits) {
-      if (ref.startsWith("k") && relevant.length < limit) {
-        const r = this.db.prepare(`SELECT * FROM memories WHERE id = ? AND ${live} AND layer NOT IN (${ALWAYS.map(() => "?").join(",")}) AND scope IN ('', ?)`)
-          .get(ref.slice(1), this.account, now, ...ALWAYS, o.scope ?? "");
-        if (r && (r.scope === "" || r.scope === o.scope)) relevant.push(this.readMemory(r));
-      } else if (ref.startsWith("m") && messages.length < 3 && !o.seen?.has(Number(ref.slice(1)))) {
-        const r = this.db.prepare("SELECT * FROM messages WHERE id = ? AND account = ?").get(Number(ref.slice(1)), this.account);
-        if (r) messages.push({ conversation: String(r.conversation), text: this.readMessage(r).text, at: Number(r.at) });
+    const newest = this.db.prepare(`SELECT * FROM memories WHERE ${live} AND layer NOT IN ${always} ORDER BY updated DESC LIMIT ?`)
+      .all(this.account, now, ...ALWAYS, o.scope ?? "", NOTES_READ).map((r) => this.readMemory(r));
+    const relevant = notesFor(query, newest, limit, { before });
+    // By exact words too: the other wording a note was saved with (alsoFound), and what is older than those read.
+    const telling = terms(this.index, (query.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => wordsOf(w).some((x) => !x.weak)).join(" "));
+    if (telling.length && relevant.length < limit) {
+      const hits = this.db.prepare("SELECT r.ref FROM memory_terms m JOIN term_refs r ON r.id = m.rowid WHERE memory_terms MATCH ? AND r.account = ? AND r.ref LIKE 'k%' ORDER BY bm25(memory_terms) LIMIT 40")
+        .all(telling.join(" OR "), this.account).map((r) => String(r.ref).slice(1));
+      const one = this.db.prepare(`SELECT * FROM memories WHERE id = ? AND ${live} AND layer NOT IN ${always}`);
+      for (const id of hits) {
+        if (relevant.length >= limit) break;
+        const r = relevant.some((m) => m.id === id) ? undefined : one.get(id, this.account, now, ...ALWAYS, o.scope ?? "");
+        if (r) relevant.push(this.readMemory(r));
       }
     }
-    return { rules, relevant, messages };
+    return { rules, relevant, ...this.earlierTalk(query, { ...o, now, limit, before }) };
+  }
+
+  private earlierTalk(query: string, o: RecallOptions & { now: number; limit: number; before: readonly string[] }): Omit<Recall, "rules" | "relevant"> {
+    const ask = readAsk(query, { now: o.now, zone: o.zone, before: o.before, ...(o.answers ? { answers: o.answers } : {}), ...(o.searching ? { searching: true } : {}) });
+    if (!ask) return { messages: [], missing: false };
+    const talk = this.talk(o.mine);
+    try { talk.catchUp(); } catch { /* the store is busy or full: found with the next message */ }
+    // A key never comes up again, and a password only when they ask for one.
+    const held = (t: StoredTalk) => { const all = [t.said, t.answer, t.lead?.question, t.lead?.said].filter(Boolean).join("\n"); return containsCredential(all) || OPENS_SOMETHING.test(all) && !OPENS_SOMETHING.test(query); };
+    const { found, ...rest } = earlier(query, ask, without(talk, held), (t) => Boolean(o.seen?.has(Number(t.id))), { now: o.now, max: !o.searching ? mostOf(ask) : byTime(ask) ? WHOLE_DAY : o.limit, ...(o.searching ? { wide: true } : {}) });
+    return { messages: found, ...rest };
   }
 
   /** Everything this account stores, readable, for the user's own export. */

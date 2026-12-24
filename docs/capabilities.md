@@ -279,6 +279,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   A phrase counts only where the words around it are about IMPEX's answers ("she told me to be more professional at work" does
   not; E-211: 271 messages by another author, 0 misread, 63 of 95 wishes understood, a ceiling of the eval).
   `npm run eval:adaptive` measures it against the old behaviour (mocked; live adherence not measured, E-212).
+- Earlier talk comes up by itself (ADR-0387, `src/shared/recall.ts`, `src/memory/talk.ts`): what Michael said and what IMPEX answered, weeks ago and
+  in any of his chats, is put right before the message it belongs to: by word forms, near words, a slip of the finger, a day ("yesterday"),
+  what IMPEX has just named ("how much was it last time"), or because it matters (an allergy for a dinner). No model call, at most four
+  lines, silent when nothing fits. `recall` searches and opens past talk with the notes, `forget` hides it for good. Answers that may repeat
+  a stranger's words are named, never quoted; private data stays in its chat. Saved notes are matched the same way. Measured in
+  `npm run eval:adaptive`, live in `docs/evals/recall-2026-12-23.md`.
 - Self-improvement (`IMPEX_SELF_IMPROVE=on`, ADR-0019): reflection after tasks proposes skills Michael accepts in the chat
   window, skills track outcomes, `create_tool`/`run_tool` self-written script tools, the seeded `improve-yourself` skill.
 
@@ -456,6 +462,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   exactly 0, owner-reviewed terms for end users in `IMPEX_PUBLIC_PROVIDERS`, atomic user + provider-account pools; no
   override), fair durable `JobQueue`, operator `/admin/*` with counts only, encrypted backups, `/app` UI,
   `scripts/load-public.ts`.
+- Earlier talk on the public number (ADR-0387, `src/public/talk-index.ts`): the same engine over each person's own sealed messages; the index holds words only
+  as keyed hashes of that account and goes with the message. A message with a credential is never brought up. Not on the server yet.
 - The public iMessage line under load (ADR-0305, simulated only): `scripts/load-imessage.ts` (`npm run load:imessage`) counts loss, duplicates,
   order, mix-ups, waiting time and memory for up to 100 simulated people, with floods, faults, slow and large files and kills;
   `src/public/imessage-inbox.ts` keeps a message until its answer is written; sending in order in `src/photon/delivery.ts` (`ordered`).

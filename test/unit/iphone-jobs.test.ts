@@ -197,12 +197,12 @@ test("a number IMPEX made up is marked and shown to him before a text goes there
   const phone = (steps: FakeStep[]) => {
     const queue = [...steps], texts: string[] = [], asked: string[] = [];
     const adapter = (id: ProviderId) => ({ id, complete: (req: AdapterRequest) => new FakeProvider(id, [queue.shift() ?? { reply: "Done." }]).complete(req) });
-    const { app } = testApp({}, { IMPEX_AUTONOMY: "full" }, { adapters: [adapter("gemini"), adapter("groq")] });
+    const { app, dataDir } = testApp({}, { IMPEX_AUTONOMY: "full" }, { adapters: [adapter("gemini"), adapter("groq")] });
     t.after(() => app.close());
     app.tools.add(iphoneTools({ link: { state: () => "works", setUp: async () => {}, run: async (job: Job) => (texts.push(job.a!), { result: "-" }) } as unknown as PhoneLink, contact: app.contactNamed, confirmed: app.contactPhoneConfirmed }));
     app.tools.add([{ name: "staff_list", description: "His staff list", risk: "read_only", input: z.object({}), run: async () => `Mark: ${MARK}` }]);
     const talk = () => { const session = app.orchestrator.createSession(); return (text: string, yes = false) => app.orchestrator.handle(session, text, { approve: async (q) => (asked.push(q.reason ?? ""), yes) }); };
-    return { app, texts, asked, talk, marked: () => app.contactNamed("Mark")!.unsurePhones };
+    return { app, dataDir, texts, asked, talk, marked: () => app.contactNamed("Mark")!.unsurePhones };
   };
   for (const before of [[], [call("contact_find", { query: MARK })]]) { // a search for it says "No contact matches ...": that is no source
     const p = phone([...before, save, send, { reply: "Not sent." }, call("contact_find", { query: "Mark" }), save, send, { reply: "Sent." }, send, { reply: "Sent again." }]);
@@ -224,6 +224,12 @@ test("a number IMPEX made up is marked and shown to him before a text goes there
   const read = phone([call("staff_list", {}), save, send, { reply: "Sent." }]);
   await read.talk()("Look Mark up in my staff list, save him and text him from my number that I am running late");
   assert.deepEqual([read.asked, read.texts, read.marked()], [[], [MARK], undefined], "his own records gave it");
+  // What IMPEX said in an old talk proves nothing when that talk is looked up again (E-1681).
+  const looked = phone([call("recall", { query: "Mark's number" }), save, send, { reply: "Not sent." }]), at = new Date(Date.now() - 20 * 86_400_000).toISOString();
+  fs.mkdirSync(path.join(looked.dataDir, "sessions"), { recursive: true });
+  fs.writeFileSync(path.join(looked.dataDir, "sessions", "old.json"), JSON.stringify({ id: "old", title: "old", updatedAt: at, messages: [{ role: "user", text: "What is Mark's number?", at }, { role: "assistant", text: `It is probably ${MARK}.`, at }] }));
+  await looked.talk()("Look Mark's number up in our old talk, save him and text him from my number that I am running late");
+  assert.deepEqual([looked.asked.length, looked.texts, looked.marked()], [1, [], [MARK]]);
 });
 
 test("alarms IMPEX thought of itself and setup from a scheduled run are refused before anything is sent", async (t) => {
