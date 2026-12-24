@@ -48,6 +48,9 @@ import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./mem
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
 import { proposeSkill, worthReflecting } from "./brain/reflect.ts";
 import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, runScript, type CustomTools, type ScriptRunner } from "./tools/custom.ts";
+import { allowedHosts } from "./http/host-guard.ts";
+import { hideOwnSecrets } from "./config/own-secrets.ts";
+import { knowOwnDoor } from "./tools/builtin/own-door.ts";
 import { ownChangeNote, guardedRunner, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import { onLateChange, releaseOwn } from "./shared/own-files.ts";
 import { DELEGATION_DESCRIPTION, DELEGATION_GROUP, delegateTool, teamTool } from "./brain/delegate.ts";
@@ -933,6 +936,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   // What no program IMPEX starts may change (ADR-0281, ADR-0408): its safety code, and what it keeps for itself in its data folder.
   const protect: ProtectedOptions = { selfRoot: ownRoot, dataDir: path.resolve(config.dataDir), linked: onServerHere };
+  const forgetDoor = knowOwnDoor({ port: config.apiPort, names: allowedHosts({ configured: config.web.hosts, tunnel: false, machine: os.hostname() }).names });
   let toldOfChange = -Infinity;
   onLateChange(protect.dataDir!, (changes) => {
     logger.warn("own_files_changed", { files: [...new Set(changes.map((c) => `${c.name} (${c.how})`))].slice(0, 20) });
@@ -1193,7 +1197,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed });
+  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect) });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
@@ -1592,7 +1596,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
-  const closers: Array<() => void> = [() => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); }];
+  const closers: Array<() => void> = [() => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);

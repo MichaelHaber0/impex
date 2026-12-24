@@ -8,9 +8,9 @@ import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { fencedPlan } from "../../shell/fence.ts";
 import { commandIsThirdParty } from "./trust.ts";
-import { childEnv } from "./pc.ts";
+import { programEnv } from "./pc.ts";
 import { CODE_GROUP } from "./code.ts";
-import { commandWritesProtected, watchProgram, type ProgramWatch, type ProtectedOptions } from "./protected.ts";
+import { commandRefusal, watchProgram, type ProgramWatch, type ProtectedOptions } from "./protected.ts";
 
 const KEEP_BYTES = 64 * 1024;
 const PS_PREAMBLE = "$ProgressPreference='SilentlyContinue';try{[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false);$OutputEncoding=[Console]::OutputEncoding}catch{};";
@@ -116,13 +116,13 @@ export function createProcessManager(o: ProcessManagerOptions = {}): ProcessMana
       if (running(owner).length >= perOwner) throw new Error(`This conversation is already running ${perOwner} background process${perOwner === 1 ? "" : "es"}: stop one first (process_list, process_stop).`);
       if (running().length >= total) throw new Error(`IMPEX is already running ${total} background processes: stop one first.`);
       const dir = path.resolve(cwd ?? ".");
-      const refusal = o.protect && commandWritesProtected(command, dir, o.protect);
+      const refusal = o.protect && commandRefusal(command, dir, o.protect);
       if (refusal) throw new Error(refusal);
       const argv = shellArgv(command, platform);
       const plan = fencedPlan(argv.file, argv.args); // on a fenced server the kernel keeps it from IMPEX's rules and keys
       const watch = o.protect && watchProgram(o.protect, { tainted, what: "This program", background: (note) => changedOwn(e, note) });
       const front = o.protect && watchProgram(o.protect, { tainted, what: "This program" });
-      const child = spawn(plan.file, plan.args, { cwd: dir, env: childEnv(), windowsHide: true, detached: !windows, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(plan.file, plan.args, { cwd: dir, env: programEnv(), windowsHide: true, detached: !windows, stdio: ["ignore", "pipe", "pipe"] });
       const id = `p${++seq}`;
       const info: ProcessInfo = { id, name: (name ?? command).replace(/\s+/g, " ").slice(0, 60), command: command.slice(0, 500), cwd: dir, owner, pid: child.pid, startedAt: new Date(now()).toISOString(), state: "running" };
       const e: Entry = { info, child, watch, front, out: "", total: 0, timer: setTimeout(() => end(e, `lifetime of ${Math.round(lifetime / 60_000)} min reached`), lifetime) };

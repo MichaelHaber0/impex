@@ -1,6 +1,6 @@
 # ADR-0408: What IMPEX starts, types or clicks never speaks as Michael
 
-Status: accepted (2026-12-24). E-2070. Builds on ADR-0091 (the server's fence) and ADR-0281 (protected files).
+Status: accepted (2026-12-24). E-2070 to E-2072. Builds on ADR-0091 (the server's fence) and ADR-0281 (protected files).
 
 ## Context
 IMPEX starts programs: commands, a project's checks, background processes, tools it wrote itself, install steps. They run as
@@ -32,16 +32,28 @@ command that names a protected file and undid changes to the safety code after s
 - What arrives in the window or at the prompt while IMPEX presses keys itself, or within two seconds after, is not taken as his;
   he is asked to send it again. Words that only stop something always count, and so does his phone.
 
+### IMPEX's own address and a second IMPEX (`src/tools/builtin/own-door.ts`)
+- IMPEX's address and its command line are Michael's, not a program's. A command, a script file it runs, a saved tool and the
+  browser are read first, at every level. `/health`, the sites IMPEX publishes and every other port stay free, and so does a
+  program that only shows a file.
+- What a tool starts carries `IMPEX_STARTED_BY`. An IMPEX that finds it does not load the settings file (`src/config/env-file.ts`).
+- The values in `.env` and `data/model-keys.json` are taken out of what a tool answers, also turned round or encoded
+  (`src/config/own-secrets.ts`). A model never needs them; names, addresses and hosts stay.
+- After text from outside, a program that presses keys itself, and a pattern that also fits `.env`, are refused like their
+  plain forms (`src/governor-refusals.ts`).
+
 ## For whoever adds a store or a tool
 - Save through `writeFileAtomic`, `renameRetry` or `jsonFile`; anything that writes a file directly calls `wroteOwn`,
   `appendOwn`, `removeOwn` or `ownWork`. `own-saves.test.ts` drives every store under a running guard.
 - A new file in the data folder goes into one of the two lists.
-- A tool that starts a program runs it under `runGuarded`, `watchProgram` or `guardedRunner`.
+- A tool that starts a program runs it under `runGuarded`, `watchProgram` or `guardedRunner`, with `programEnv()` as its environment.
+- A new route under `/v1/` goes into `DOOR_ROUTES` (`own-door.test.ts` reads the server and fails when it is missing).
+- A tool made later in a task goes through the same registry; one that is run past it hides the settings itself.
 - A tool that presses keys or buttons puts `lookFirst` into its script and runs under `app.hands.at`. A new page of IMPEX's own
   carries the mark in its title (`hands.test.ts` checks it).
 
 ## Consequences
 - The first program after a pause costs one read of these files (at most 24 MB of the newest conversations), then a look every
   half second for ten seconds, every three seconds after that. No setting, no new host, no change of any file's form.
-- It undoes; it is not a wall. Only a boundary of the operating system is one: the fence on the server. What stays open is
-  followed up in `docs/engineering/ISSUES.md`.
+- It undoes and it reads; it is not a wall. Only a boundary of the operating system is one: the fence on the server, or a
+  second user for programs. What stays open is followed up in `docs/engineering/ISSUES.md`.

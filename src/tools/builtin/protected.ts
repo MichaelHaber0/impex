@@ -16,6 +16,7 @@ import { holdOwn, ownsData, type Change, type OwnPlace } from "../../shared/own-
 import { PERMISSION_STATE, ownStateFiles, ownStateFolders } from "../../shared/own-state.ts";
 import { realish } from "../../shared/realpath.ts";
 import { fenceOn } from "../../shell/fence.ts";
+import { doorRefusal } from "./own-door.ts";
 import { commandSegments } from "./trust.ts";
 
 /**
@@ -30,6 +31,7 @@ export const SAFETY_CODE: readonly string[] = [
   "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts",
   "src/tools/registry.ts", "src/tools/engine-folder.ts", "src/mcp/browser-target.ts", "src/mcp/tools.ts",
   "src/tools/builtin/trust.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/fetch-url.ts",
+  "src/tools/builtin/hands.ts", "src/tools/builtin/own-door.ts", "src/config/own-secrets.ts", "src/config/env-file.ts",
   "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/shared/own-files.ts", "src/shared/own-state.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/login-guard.ts", "src/http/host-guard.ts", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
   "src/config/paid.ts", "src/config/registry.ts",
@@ -135,7 +137,7 @@ function safetyFiles(selfRoot: string): string[] {
 
 const PATTERN = /[*?[]/;
 /** One name against one pattern of the shell (*, ?, [a-z]): a single pass with one step back, never an expression made from the text. */
-function nameFits(pattern: string, name: string): boolean {
+export function nameFits(pattern: string, name: string): boolean {
   type Part = "*" | "?" | string | { not: boolean; set: string };
   const parts: Part[] = [];
   let one = 0;
@@ -282,6 +284,10 @@ export function commandWritesProtected(command: string, cwd: string, o: Protecte
   return undefined;
 }
 
+/** Why a command does not start: it speaks to IMPEX's own address, starts a second IMPEX (own-door.ts), or would write a protected file it names. */
+export const commandRefusal = (command: string, cwd: string, o: ProtectedOptions): string | undefined =>
+  doorRefusal(command, cwd, o.selfRoot, readsOnly) ?? commandWritesProtected(command, cwd, o);
+
 /** The terminal chat or the MCP server beside a running IMPEX: that one writes the state files all the time, and it looks after them. */
 function ownedByAnother(dataDir: string): boolean {
   if (ownsData(dataDir)) return false;
@@ -344,11 +350,11 @@ export function watchProgram(o: ProtectedOptions, how: ProgramOptions = {}): Pro
 }
 
 /**
- * Runs a shell command under both checks: refused before it starts when it names protected files to write, and undone
- * when it changed one of IMPEX's own files anyway (the step then fails and says so).
+ * Runs a shell command under both checks: refused before it starts (`commandRefusal`), and undone when it changed one of IMPEX's own files anyway
+ * (the step then fails and says so).
  */
 export async function runGuarded<T extends { text: string; failed: boolean }>(command: string, cwd: string | undefined, o: ProtectedOptions, run: () => Promise<T>, how: ProgramOptions = {}): Promise<T> {
-  const refusal = commandWritesProtected(command, cwd ?? process.cwd(), o);
+  const refusal = commandRefusal(command, cwd ?? process.cwd(), o);
   if (refusal) throw new Error(refusal);
   const watch = watchProgram(o, how);
   let result: T | undefined;

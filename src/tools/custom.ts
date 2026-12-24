@@ -9,6 +9,7 @@ import { removeOwn } from "../shared/own-files.ts";
 import path from "node:path";
 import { z } from "zod";
 import { baseEnv } from "../mcp/client.ts";
+import { codeRefusal } from "./builtin/own-door.ts";
 import { runProcess, type PcExecResult } from "./builtin/pc.ts";
 import type { Tool } from "./registry.ts";
 
@@ -49,7 +50,7 @@ const MAX_TOOLS = 40;
 
 /** The real runner: the script reads its arguments as JSON from the IMPEX_ARGS environment variable. */
 export const runScript: ScriptRunner = (language, file, argsJson, opts) => {
-  const env = { ...baseEnv(), IMPEX_ARGS: argsJson };
+  const env = { ...baseEnv(), IMPEX_ARGS: argsJson, IMPEX_STARTED_BY: "tool" };
   return language === "node"
     ? runProcess(process.execPath, [file], { ...opts, env })
     : runProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { ...opts, env });
@@ -66,7 +67,12 @@ const name = z.string().regex(/^[a-z0-9][a-z0-9_]{1,39}$/, "lowercase letters, d
 const args = z.record(z.string(), z.unknown()).describe("Arguments for the script, as a JSON object.");
 
 export function createCustomTools(opts: CustomToolsOptions): CustomTools {
-  const runner = opts.runner ?? runScript;
+  const run = opts.runner ?? runScript;
+  const runner: ScriptRunner = async (language, file, argsJson, o) => {
+    const refusal = codeRefusal(fs.readFileSync(file, "utf8"), path.dirname(path.dirname(opts.dir)), opts.cwd);
+    if (refusal) throw new Error(refusal);
+    return run(language, file, argsJson, o);
+  };
   const now = opts.now ?? Date.now;
   const platform = opts.platform ?? process.platform;
   const index = path.join(opts.dir, "index.json");

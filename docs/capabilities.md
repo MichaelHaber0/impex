@@ -202,6 +202,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   Windows by hand.
 - IMPEX's own window (ADR-0408, `src/tools/builtin/hands.ts`): its keyboard and mouse look before every press and never operate it.
   The scripts ran in PowerShell 7 against a stand-in for Windows; `hands-windows.test.ts` runs the look on GitHub's Windows.
+- IMPEX's own address (ADR-0408, `src/tools/builtin/own-door.ts`, `src/config/own-secrets.ts`): no program or browser tool of IMPEX
+  speaks to it or starts a second IMPEX, and what stands in its settings never reaches a model. It reads text; it is not a wall.
 
 ## Memory and learning
 - Long-term memory, saved sessions and deterministic lessons; skills (`save_skill`/`use_skill`, ADR-0017); 31 seed skills and 8 business playbooks, seeded only when `IMPEX_SELF_IMPROVE=on` (default off, E-413).

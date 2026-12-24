@@ -128,6 +128,9 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env, fromFiles: Readon
   return out;
 }
 
+/** The same for what a model starts (a command, a script it wrote): with a mark, so an IMPEX that such a program starts does not take it for him (ADR-0408). */
+export const programEnv = (): Record<string, string> => ({ ...childEnv(), IMPEX_STARTED_BY: "tool" });
+
 // Two things went wrong with plain -EncodedCommand (audit B-07): errors came back as CLIXML ("#< CLIXML <Objs ...
 // _x000D__x000A_"), unreadable to the model (103 of 182 failed shell steps), and output came back in the console
 // code page, so accents and the euro sign were garbled. The preamble sets UTF-8; decodeClixml turns the errors back into text.
@@ -150,12 +153,12 @@ export const powershellArgs = (script: string): string[] =>
 
 /** Run a PowerShell script without a shell or quoting: the script travels base64-encoded. */
 export const powershell: PcExec = async (script, { extra, ...opts }) => {
-  const r = await runProcess("powershell.exe", powershellArgs(script), { env: { ...childEnv(), ...extra }, ...opts });
+  const r = await runProcess("powershell.exe", powershellArgs(script), { env: { ...programEnv(), ...extra }, ...opts });
   return { ...r, stderr: decodeClixml(r.stderr) };
 };
 
 /** Run a bash script (the Linux server): a login shell, so PATH is the one a terminal there has. */
-export const bash: PcExec = (script, opts) => runProcess("bash", ["-lc", script], { env: childEnv(), ...opts });
+export const bash: PcExec = (script, opts) => runProcess("bash", ["-lc", script], { env: programEnv(), ...opts });
 
 /** The shell commands run in on this platform: PowerShell on Windows, bash anywhere else. */
 export function hostExec(platform: NodeJS.Platform = process.platform): PcExec {
