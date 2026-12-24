@@ -5,8 +5,8 @@
 import { setTimeout as pause } from "node:timers/promises";
 import type { Autonomy } from "../governor.ts";
 import { parseKeys, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
-import { HandsError, was, type Hands } from "./hands.ts";
-import { changesLine, enterSends, isLauncher, isTerminal, judge, LOOKUP_FIELD, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type RuleOf } from "./policy.ts";
+import { HandsError, was, type Hands, type Was } from "./hands.ts";
+import { changesLine, enterSends, isLauncher, isTerminal, judge, LOOKUP_FIELD, moves, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
 
 export interface Review { kind: Kind; what: string; hold: boolean; seconds: number }
 /** "words": instead of an answer they said something else, which goes before the step. */
@@ -67,7 +67,7 @@ const ANSWERS: Record<Exclude<Answer, "yes">, string> = {
 };
 const WRITTEN_IN = /^(?:Edit|ComboBox|Group|Custom|Pane|Text)$/i;
 /** What a key or a click meets. */
-interface Seen { control?: Control; front: Front; at?: Point; to?: { control: Control; front: Front } }
+interface Seen { control?: Control; front: Front; at?: Point; end?: Point; to?: { control: Control; front: Front } }
 /** "(3) Inbox" and "(4) Inbox" are one window. */
 const uncounted = (s: string) => s.replace(/\s*\(\d+\+?\)\s*|[●•*]/g, " ").replace(/\s+/g, " ").trim();
 /** Seconds went by while the user was asked: it must still be the same thing, with the same words in it and around it. */
@@ -136,7 +136,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   /** What the policy says to this, after asking Windows for whatever it needs to be sure. */
   async function judged(step: Step, seen: Seen): Promise<Decision> {
     for (const got = new Set<string>(); ;) {
-      let lacks: "box" | "files" | undefined;
+      let lacks: Lacking | undefined;
       const command = line(seen.front);
       const d = judge({
         step, ...(seen.control ? { control: seen.control } : {}), front: seen.front, ...(seen.to ? { to: seen.to } : {}), composed: composed(seen.front), ...(command !== undefined ? { command } : {}),
@@ -144,7 +144,8 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       });
       if (!lacks || !seen.control || got.has(lacks)) return d;
       got.add(lacks);
-      if (lacks === "box") seen.control = { ...seen.control, box: await w.hands.box(seen.at) };
+      if (lacks === "there") { if (seen.to && seen.end) seen.to = { ...seen.to, control: { ...seen.to.control, box: await w.hands.box(seen.end, true) } }; }
+      else if (lacks === "box") seen.control = { ...seen.control, box: await w.hands.box(seen.at) };
       else seen.control = { ...seen.control, files: seen.front.win === undefined ? [] : await w.hands.files(seen.front.win, seen.control.name) };
     }
   }
@@ -153,7 +154,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
    * Look, judge, ask the user where the policy wants it, and do it, all for the same thing. What changes on the way is looked at and judged anew.
    * `wanted`: the step, or what it is for what was seen. A string: why it was not done.
    */
-  async function safely(wanted: Step | ((seen: Seen) => Step), look: () => Promise<Seen>, go: (seen: Seen) => Promise<void>): Promise<{ seen: Seen; reviewed?: Kind } | string> {
+  async function safely(wanted: Step | ((seen: Seen) => Step), look: () => Promise<Seen>, go: (seen: Seen, was: Was) => Promise<void>): Promise<{ seen: Seen; reviewed?: Kind } | string> {
     const stepFor = typeof wanted === "function" ? wanted : () => wanted;
     for (let tries = 0; ; tries++) {
       let seen = await look();
@@ -173,7 +174,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       }
       await w.untilWritten?.();
       still();
-      try { await go(seen); } catch (e) {
+      try { await go(seen, was(seen, d.do === "allow")); } catch (e) {
         if (!(e instanceof HandsError) || e.code !== "changed") throw e;
         if (d.do === "review" || tries >= 2) return CHANGED;
         continue;
@@ -195,12 +196,12 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       aim = undefined; // found: from now on it is this place
       const { front: there, x: _x, y: _y, ...control } = found;
       const over = end ? await w.hands.at(end) : undefined;
-      return { control, front: there, at: place, ...(over ? { to: { control: over, front: over.front } } : {}) };
+      return { control, front: there, at: place, ...(over && end ? { end, to: { control: over, front: over.front } } : {}) };
     };
-    const did = await safely(step, look, async (seen) => {
+    const did = await safely(step, look, async (_seen, was) => {
       w.pointer(toShare(place, w.screen()), step);
-      if (end) await w.hands.drag(place, end, was(seen));
-      else await w.hands.click(place, step.do === "right_click" ? "right" : "left", step.do === "double_click" ? 2 : 1, was(seen));
+      if (end) await w.hands.drag(place, end, was);
+      else await w.hands.click(place, step.do === "right_click" ? "right" : "left", step.do === "double_click" ? 2 : 1, was);
     });
     if (typeof did === "string") return { why: did };
     return `${named(step, did.seen.control)}: done.${did.seen.control?.name || !step.target ? "" : " Windows does not say what is there; check the picture."}`;
@@ -214,9 +215,13 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     const not = (chord: string[], why: string) => (did.length ? `Pressed: ${keyed(did)}. Then ${chord.join("+")} was not: ${why}` : why);
     for (let i = 0; i < chords.length;) {
       let group = [chords[i]!];
-      if (!presses(group[0]!)) { let end = i + 1; while (end < chords.length && !presses(chords[end]!)) end++; group = chords.slice(i, end); }
+      if (!presses(group[0]!)) {
+        let end = i + 1;
+        // An arrow after a tab can choose something in a list: there it is looked again.
+        while (end < chords.length && !presses(chords[end]!) && (!moves(chords[end]!) || group.every(moves))) group = chords.slice(i, ++end);
+      }
       if (did.length) await sleep(120); // a page moves the focus a moment after the key
-      const ok = await safely({ ...step, keys: keyed(group) }, focus, (seen) => w.hands.keys(group, was(seen)));
+      const ok = await safely({ ...step, keys: keyed(group) }, focus, (_seen, was) => w.hands.keys(group, was));
       if (typeof ok === "string") return not(group[0]!, ok);
       did.push(...group);
       for (const c of group) wrote(ok.seen, c);
@@ -241,6 +246,12 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   async function type(step: Step, text: string): Promise<string | { why: string }> {
     let typed = 0, into = "";
     const some = (why: string) => ({ why: typed ? `The first ${typed} characters were written. Then: ${why}` : why });
+    // A click on "Reply" opens the field a moment later: until then the button has the keyboard.
+    const field = async (): Promise<Seen> => {
+      let seen = await focus();
+      for (let i = 0; i < 8 && notWritten(seen.front, seen.control); i++) { await sleep(250); still(); seen = await focus(); }
+      return seen;
+    };
     const oneGo = (seen: Seen) => enterSends(seen.front, seen.control) || takesLines(seen.front, seen.control);
     for (let rest = text; rest;) {
       const key = rest[0] === "\t" ? "tab" : rest[0] === "\n" && !oneGo(await focus()) ? "enter" : undefined;
@@ -259,12 +270,12 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       };
       let piece = "";
       try {
-        const ok = await safely((seen) => ({ ...step, text: pieceFor(seen) }), focus, async (seen) => {
+        const ok = await safely((seen) => ({ ...step, text: pieceFor(seen) }), typed ? focus : field, async (seen, was) => {
           piece = pieceFor(seen);
           const mine = windowOf(seen.front), before = w.draft.line?.in === mine ? w.draft.line.text : "";
           // Before the first letter: when it ends in the middle something stands there all the same.
           if (lined(seen)) w.draft.line = { in: mine, text: undefined }; else written(seen);
-          typed += await w.hands.type(piece, enterSends(seen.front, seen.control) ? "shift" : "enter", was(seen));
+          typed += await w.hands.type(piece, enterSends(seen.front, seen.control) ? "shift" : "enter", was);
           if (lined(seen) && before !== undefined) w.draft.line = { in: mine, text: (before + piece).slice(-2000) };
         });
         if (typeof ok === "string") return some(ok);
@@ -311,7 +322,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         const text = (step.text ?? "").replace(/\r\n?/g, "\n");
         if (!text) return { why: "Give the words in text." };
         const at = place(step); // "type this there": into the field, then
-        if (at) { const clicked = await press({ ...step, do: "click" }, at); if (typeof clicked !== "string") return clicked; }
+        if (at) { const clicked = await press({ ...step, do: "click", effect: undefined }, at); if (typeof clicked !== "string") return clicked; }
         return type({ ...step, x: undefined, y: undefined, control: undefined }, text);
       }
       case "keys": {

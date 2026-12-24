@@ -74,7 +74,7 @@ function current(words: string): string[] {
 /** Words that name nothing by themselves. */
 const SAYS_NO_THING = set("the a an my our your his her its their this that these those it them him he she they i we you me us all both every each any some one ones of from in on at to for with by as and or if so please now just right away again too also then first last next new old whole entire good permanently forever completely really finally here there up out off down thanks thank today tomorrow quickly immediately ahead yes ok okay no is are be can will would could should do does about into over");
 /** Names for whatever is meant. */
-const ANYTHING = set("file files thing things item items program programs app apps application software update updates extension tool entry stuff rest installer setup selected selection command script line terminal page popup window dialog");
+const ANYTHING = set("game games file files thing things item items program programs app apps application software update updates extension tool entry stuff rest installer setup selected selection command script line terminal page popup window dialog");
 /** Things so big that they must be named: "delete these" never means the account. */
 const BIG = /\b(accounts?|all|everything|everyone|factory|drives?|disks?|recycle bin|trash|history|workspace|organi[sz]ation|repositor(?:y|ies)|repo|databases?|profiles?|backups?|partitions?)\b/gi;
 const stem = (w: string) => w.replace(/(?:ies)$/, "y").replace(/(?:es|s|ed|ing)$/, "");
@@ -103,7 +103,7 @@ export function wished(words: string, verbs: ReadonlySet<string>, about: About):
 }
 
 /** "…but don't send it yet", "I'll press send myself", "let me read it first". */
-const THEMSELVES = /\b(?:don['’]?t|do not|never|not) (?:\w+ ){0,3}?(?:send|post|publish|submit|share|reply|press)\b|\b(?:i['’]?ll|i will|i want to|i['’]?d like to|let me|i['’]?m going to) (?:\w+ ){0,3}?(?:send|post|publish|submit|press|check|read|look|review|see|do (?:it|that))\b|\bmyself\b|\bnot yet\b|\bbefore (?:you |it |we )?(?:sends?|posts?|goes)\b|\bas a draft\b|\bdrafts? only\b/i;
+const THEMSELVES = /\b(?:wait|hold off|hold on|hold back|careful) (?:with|on|before) (?:\w+ ){0,2}(?:send|post|publish|submit|shar|press)ing\b|\b(?:don['’]?t|do not|never|not) (?:\w+ ){0,3}?(?:send|post|publish|submit|share|reply|press)\b|\b(?:i['’]?ll|i will|i want to|i['’]?d like to|let me|i['’]?m going to) (?:\w+ ){0,3}?(?:send|post|publish|submit|press|check|read|look|review|see|do (?:it|that))\b|\bmyself\b|\bnot yet\b|\bbefore (?:you |it |we )?(?:sends?|posts?|goes)\b|\bas a draft\b|\bdrafts? only\b/i;
 const POST = set("post publish share tweet repost comment reply upload"), SUBMIT = set("submit send file apply register confirm"), CALL = set("call ring phone dial");
 /** "The first post", "his last call": things, not wishes. */
 const A_THING = /\b(?:the|an?|my|your|our|his|her|its|their|this|that|first|second|third|last|latest|newest|next|previous|top|other|same|new|old|pinned|blog|missed)\s+(?:post|comment|tweet|share|reply|upload|call|file|phone|form)s?\b/gi;

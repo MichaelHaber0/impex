@@ -6,6 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { HandsError, startHands, was, type HandsEvent } from "../src/dive/hands.ts";
 
 if (process.platform !== "win32" || !process.env.CI) {
@@ -365,7 +366,74 @@ Start-Sleep 1; Start-Process explorer.exe '${things}'`);
     expect(said === "Delete account" || said === "no answer", said);
     return `${said} after ${Date.now() - t} ms`;
   }],
+  // The third look at PR 212 (E-1812 to E-1817). The test window goes away first: it stands before everything.
+  ["a real page in Edge: a sign with a tip, a field for several lines, a list, a place to drop on, a number that jumps to the password", async () => {
+    form.kill();
+    await openPage();
+    await arm();
+    const bin = await hands.at(on(42, 142)), q = await hands.at(on(170, 80)), name = await hands.at(on(120, 32)), more = await hands.at(on(180, 135));
+    const all: Record<string, unknown> = { bin, q, name, more };
+    await hands.click(on(170, 80), "left", 1);
+    all.inField = (await hands.focus()).control;
+    await hands.click(on(620, 420), "left", 1);
+    all.nowhere = (await hands.focus()).control;
+    all.asks = await hands.box();
+    await hands.click(on(170, 340), "left", 1);
+    all.inFrame = (await hands.focus()).control;
+    const zone = await hands.box(on(500, 170), true), far = await hands.box(on(700, 520), true);
+    all.zone = zone; all.far = far;
+    await hands.click(on(80, 202), "left", 1);
+    all.typed = await code(hands.type("12345678", "enter"));
+    await sleep(500);
+    all.title = (await hands.front()).title;
+    await hands.click(on(180, 135), "left", 1);
+    await sleep(700);
+    all.open = await hands.at(on(180, 175)); // for whoever reads this: what Windows says about an entry of the open list
+    await hands.keys([["esc"]]);
+    const text = JSON.stringify(all), c = (k: string) => all[k] as Awaited<ReturnType<typeof hands.at>>;
+    expect(c("bin").tip === "Delete all photos", `the tip: ${text}`);
+    expect(c("q").lines === true && c("inField").lines === true && c("name").lines !== true, `several lines: ${text}`);
+    expect(Boolean(c("more").options?.includes("Delete all photos")) && c("more").value === "More", `the list: ${text}`);
+    expect(c("nowhere").type === "Document" && c("nowhere").fixed === true && c("inFrame").fixed !== true, `where no field is: ${text}`);
+    expect((all.asks as { texts: string[] }).texts.some((x) => x.startsWith("Delete these 14 photos?")), `the question: ${text}`);
+    expect(zone.texts.some((x) => x.startsWith("Drop here")) && !far.texts.some((x) => x.startsWith("Drop here")), `where to drop: ${text}`);
+    expect(all.typed === "moved" && / nr=1234 code=0$/.test(String(all.title).replace(/ - .*$/, "").replace(/ and .*$/, "")), `the password: ${text}`);
+    return text;
+  }],
+  ["the browser's saved passwords are noticed, also when they are opened from its settings in the same window", async () => {
+    const go = async (to: string) => { await hands.keys([["ctrl", "l"]]); await sleep(300); await hands.type(to, "enter"); await hands.keys([["enter"]]); await sleep(3500); return (await hands.front()).title; };
+    const see = () => { const t = Date.now(); return hands.secret(t).then((s) => `${JSON.stringify(s)} after ${Date.now() - t} ms`, (e: unknown) => String(e)); };
+    const said = { page: await see(), settings: await go("edge://settings/profiles"), before: await see(), passwords: await go("edge://settings/autofill/passwords"), after: await see(), back: await go("edge://settings/profiles"), then: await see() };
+    expect(/^"" /.test(said.page) && /^"" /.test(said.before) && !/^"" /.test(said.after) && /^"" /.test(said.then), JSON.stringify(said));
+    return JSON.stringify(said);
+  }],
 ];
+
+// The page: everything stands at a fixed place, so its places on the screen follow from the first field's.
+let edge: ChildProcess | undefined, origin = { x: 0, y: 0 };
+const on = (x: number, y: number) => ({ x: origin.x + x, y: origin.y + y });
+async function openPage(): Promise<void> {
+  const file = path.join(folder, "page.html"), stands = (x: number, y: number, w: number, h: number) => `style="position:absolute;box-sizing:border-box;left:${x}px;top:${y}px;width:${w}px;height:${h}px"`;
+  fs.writeFileSync(file, `<!doctype html><meta charset="utf-8"><title>Dive page nr= code=0</title><body style="margin:0;height:560px">
+<input id="name" aria-label="Your name here" ${stands(20, 20, 200, 24)}><textarea id="q" aria-label="Your question" ${stands(20, 60, 300, 40)}></textarea>
+<button title="Delete all photos" ${stands(20, 120, 44, 44)}>&#128465;</button><select aria-label="More" ${stands(100, 120, 160, 30)}><option>More</option><option>Delete all photos</option></select>
+<input id="nr" maxlength="4" aria-label="Member number" ${stands(20, 190, 120, 24)}><input id="code" type="password" aria-label="Secret code" ${stands(200, 190, 120, 24)}>
+<div ${stands(400, 60, 200, 160)}>Drop here to delete for good</div><h1 ${stands(20, 240, 360, 40)}>Delete these 14 photos? Y / N</h1>
+<iframe ${stands(20, 300, 300, 80)} srcdoc="<body contenteditable style='margin:0;height:70px'></body>"></iframe>
+<script>const nr = document.querySelector("#nr"), code = document.querySelector("#code"), say = () => { document.title = "Dive page nr=" + nr.value + " code=" + code.value.length; };
+nr.addEventListener("input", () => { say(); if (nr.value.length === 4) code.focus(); }); code.addEventListener("input", say);</script>`);
+  const program = ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"].find((f) => fs.existsSync(f));
+  if (!program) throw new Error("Edge is not here");
+  edge = spawn(program, [`--user-data-dir=${path.join(folder, "edge")}`, "--no-first-run", "--no-default-browser-check", "--disable-sync", "--hide-crash-restore-bubble", "--window-position=0,0", "--window-size=1000,700", pathToFileURL(file).href], { stdio: "ignore" });
+  await arm();
+  for (const t = Date.now(); ; await sleep(500)) {
+    const front = await hands.front();
+    const first = /^Dive page/.test(front.title) ? (await hands.controls({ x: 0, y: 0, w: 4000, h: 3000 }, "your name here").catch(() => ({ items: [] }))).items[0] : undefined;
+    if (first) { origin = { x: first.x - 120, y: first.y - 32 }; break; }
+    if (Date.now() - t > 40_000) throw new Error(`the page did not open: ${JSON.stringify(front)}`);
+  }
+  await sleep(1000);
+}
 
 try {
   for (const [name, run] of steps) {
@@ -385,6 +453,7 @@ try {
   form.kill();
   user.kill();
   vault.kill();
+  edge?.kill();
 }
 await sleep(500);
 process.exit(failed ? 1 : 0);

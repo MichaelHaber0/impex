@@ -103,3 +103,16 @@ test("when Windows does not let the helper notice the user, nothing goes on", as
   assert.match((events[0] as { why: string }).why, /does not let it notice/);
   await assert.rejects(hands.click({ x: 1, y: 1 }, "left", 1), (e) => e instanceof HandsError && e.code === "gone");
 });
+
+test("what a sign, a list and a field say of themselves is passed on; a box nobody could read is no empty box", async () => {
+  let texts: unknown = ["Delete it?"];
+  const { hands, asked } = start((m) => m.op === "box" ? { ok: true, ...(texts ? { texts, buttons: [] } : {}) } : { ok: true, x: 1, y: 2, name: "›", type: "Button", tip: "Delete all photos", lines: false, options: ["A4"], choice: true });
+  const at = await hands.at({ x: 1, y: 2 });
+  assert.deepEqual([at.tip, at.lines, at.options, at.choice], ["Delete all photos", false, ["A4"], true]);
+  await hands.box({ x: 1, y: 2 }, true);
+  assert.equal(asked.at(-1)!.close, true);
+  texts = undefined;
+  await assert.rejects(hands.box(), /does not say what stands around it/);
+  const seen = { control: { name: "Pause 0:12", type: "Button" }, front: { app: "chrome", title: "Radio" } };
+  assert.deepEqual([was(seen).loose, was(seen, true).loose, was({ ...seen, control: { name: "Pause", type: "Button" } }, true).loose], [undefined, true, undefined]);
+});

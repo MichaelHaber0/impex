@@ -33,10 +33,11 @@ function start(t: TestContext, o: { autonomy?: Autonomy; settings?: z.input<type
   /** As the helper does right before a button or key goes down (Hands.cs, StillThere and StillWriting). */
   const still = (was: Was | undefined, now: Control | undefined) => {
     if (was?.win !== undefined && was.win !== world.front.win) throw new HandsError("Another window is there now.", "changed");
-    if (was?.name !== undefined && (was.name !== (now?.name ?? "") || was.type !== (now?.type ?? ""))) throw new HandsError("Something else is there now.", "changed");
+    const plain = (n: string) => (was?.loose ? n.replace(/\d+/g, "0") : n);
+    if (was?.name !== undefined && (plain(was.name) !== plain(now?.name ?? "") || was.type !== (now?.type ?? ""))) throw new HandsError("Something else is there now.", "changed");
   };
   const hands: Hands = {
-    box: async () => { await world.before?.("box"); return world.box ?? { texts: [], buttons: [] }; }, files: async () => world.files ?? [],
+    box: async (_at, close) => { await world.before?.(close ? "box there" : "box"); return world.box ?? { texts: [], buttons: [] }; }, files: async () => world.files ?? [],
     guard: () => void world.did.push("guard"),
     secret: async (since) => { await sleep(1); world.asked?.(); return world.beside && (world.besideUntil ?? Infinity) >= since ? world.beside : isPasswordWindow(world.front) ? world.front.app : ""; },
     arm: async (a) => { world.did.push(`arm ${a.speed}`); off = false; await o.arm; }, stop: () => { off = true; world.did.push("stop"); }, watch: (on) => void world.did.push(`watch ${on}`),
@@ -100,7 +101,15 @@ test("a send is shown first and goes on after a few seconds when the user asked 
 });
 /** Lets the pretend timers pass until something is so. The stand-in hands sleep in real time (an imported `sleep` is not mocked), so this waits in real time too. */
 async function tick(t: TestContext, until: () => boolean): Promise<void> {
-  for (const began = Date.now(); !until(); ) { assert.ok(Date.now() - began < 10_000, "it never came"); await sleep(1); if (!until()) t.mock.timers.tick(3); }
+  // Three times as fast as the clock on the wall: on Windows a pause of 1 ms takes 15.
+  const began = performance.now();
+  for (let last = began; !until(); ) {
+    assert.ok(last - began < 10_000, "it never came");
+    await sleep(1);
+    const now = performance.now();
+    if (!until()) t.mock.timers.tick(Math.max(3, Math.round(3 * (now - last))));
+    last = now;
+  }
 }
 
 test("nobody asked for the send: it waits for a press; no means no, by hand or by voice", async (t) => {
@@ -643,4 +652,57 @@ test("after the user took over, the bar is told not to take the keyboard", async
   d.world.before = (op) => { if (op === "type") { d.hands({ ev: "taken" }); setTimeout(() => d.hands({ ev: "idle" }), 5); throw new HandsError("The user took over.", "taken"); } };
   await d.act({ do: "type", text: "Mike" });
   assert.deepEqual(d.of("acted").at(-1), { t: "acted", taken: true });
+});
+
+// The third look at PR 212 (E-1812 to E-1816).
+test("after a tab an arrow is looked at again: it can choose something in a list that acts at once", async (t) => {
+  const d = start(t, { world: { front: shop, focus: { name: "Name", type: "Edit" } } });
+  d.world.before = () => { if (d.world.did.includes("keys tab")) d.world.focus = { name: "More", type: "ComboBox", value: "More", options: ["More", "Delete all photos"] }; };
+  assert.match(String((await d.act({ do: "keys", keys: "tab down enter" })).error), /Pressed: tab\. Then down was not: This key could press “Delete all photos” here/);
+  assert.deepEqual(presses(d), ["keys tab"]);
+});
+
+test("a click opens a field a moment later: the words wait for it, and are not written on the button", async (t) => {
+  let looks = 0;
+  const d = start(t, { world: { front: shop, under: { name: "Reply", type: "Button" }, focus: { name: "Reply", type: "Button" } } });
+  d.world.before = (op) => { if (op === "focus" && ++looks === 4) d.world.focus = { name: "Your answer", type: "Edit", lines: true }; };
+  const said = await d.act({ do: "click", x: 1, y: 1 }, { do: "type", text: "28 mm\nis fine" });
+  assert.deepEqual(presses(d), ["left1 1,1", "type 28 mm\nis fine (shift)"], JSON.stringify(said));
+  const never = start(t, { world: { front: shop, focus: { name: "Reply", type: "Button" } } });
+  assert.match(String((await never.act({ do: "type", text: "28 mm is fine" })).error), /Not a field but “Reply” has the keyboard/);
+  assert.deepEqual(presses(never), []);
+});
+
+test("a button that counts seconds is pressed; one that was asked about must be word for word the same", async (t) => {
+  const d = start(t, { world: { front: shop, under: { name: "Pause 0:12", type: "Button" } } });
+  let n = 12;
+  d.world.before = (op) => { if (op === "click") d.world.under = { name: `Pause 0:${++n}`, type: "Button" }; };
+  await d.act({ do: "click", x: 1, y: 1 });
+  assert.deepEqual(presses(d), ["left1 1,1"]);
+  const asked = start(t, { world: { front: shop, under: { name: "Delete 4 photos", type: "Button" } } });
+  asked.world.before = (op) => { if (op === "click") asked.world.under = { name: "Delete 40 photos", type: "Button" }; };
+  const acting = asked.act({ do: "click", x: 1, y: 1 });
+  while (!asked.of("review").length) await sleep(1);
+  asked.session.from({ t: "review", id: asked.of("review")[0]!.id, ok: true });
+  assert.match(String((await acting).error), /The screen changed meanwhile/);
+  assert.deepEqual(presses(asked), []);
+});
+
+test("when Windows cannot say what a Yes answers, it is not pressed", async (t) => {
+  const d = start(t, { world: { front: shop, under: { name: "Yes", type: "Button" }, focus: { name: "Discount code", type: "Edit" } } });
+  d.world.before = (op) => { if (op === "box") throw new HandsError("Windows cannot say what stands around it, so it is not known what this would do. Look again.", "failed"); };
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1 })).error), /Windows cannot say what stands around it/);
+  assert.match(String((await d.act({ do: "keys", keys: "enter" })).error), /Windows cannot say what stands around it/);
+  assert.deepEqual(presses(d), []);
+});
+
+test("where a drag ends it asks for the words right there", async (t) => {
+  const ops: string[] = [], d = start(t, { world: { front: shop, under: { name: "report.docx", type: "ListItem" }, box: { texts: ["Drop here to delete for good"], buttons: [] } } });
+  d.world.before = (op) => void ops.push(op);
+  const acting = d.act({ do: "drag", x: 1, y: 1, to_x: 900, to_y: 900, target: "report.docx" });
+  while (!d.of("review").length) await sleep(1);
+  assert.ok(ops.includes("box there"));
+  d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: false });
+  await acting;
+  assert.deepEqual(presses(d), []);
 });

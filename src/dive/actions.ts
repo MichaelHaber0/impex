@@ -12,6 +12,9 @@ const place = z.coerce.number().transform((n) => Math.min(1000, Math.max(0, n)))
 const some = <T extends z.ZodType>(t: T) => t.nullish().transform((v) => v ?? undefined);
 
 export const STEP_KINDS = ["click", "double_click", "right_click", "move", "drag", "type", "keys", "scroll", "wait", "open"] as const;
+/** What the model takes a press to do at once. */
+export const EFFECTS = ["nothing", "pays", "sends", "deletes", "allows", "runs", "ends"] as const;
+export type Effect = (typeof EFFECTS)[number];
 export const Step = z.object({
   do: z.enum(STEP_KINDS),
   x: some(place), y: some(place), to_x: some(place), to_y: some(place),
@@ -20,6 +23,8 @@ export const Step = z.object({
   keys: some(z.string().max(120)),
   amount: some(z.coerce.number().transform((n) => Math.min(30, Math.max(-30, n)))),
   target: some(z.string().transform((s) => s.slice(0, 200))),
+  // A word nobody knows says nothing: the rules for names stay.
+  effect: some(z.string().transform((s) => EFFECTS.find((e) => e === s.trim().toLowerCase()))),
 }).strip();
 export type Step = z.infer<typeof Step>;
 
@@ -93,6 +98,7 @@ const ACT: ToolSpec = {
             keys: str("keys: for example enter, ctrl+s, or several in a row: down down enter"),
             amount: num("scroll: how far down in notches (up is negative). wait: seconds"),
             target: str("What you aim at, in a few words as it stands on the screen: Send button, search field. Always give it for clicks."),
+            effect: str("For clicks and for enter or space: what this press itself does at once, as you see it in the picture. nothing: also when it opens a page, a box or a question in which one still has to agree. pays: costs money. sends: a message, post, form or file goes out. deletes: for good. allows: installs, shares, gives access. runs: a command or a downloaded program. ends: a subscription, a meeting, Windows.", EFFECTS),
           },
         },
       },

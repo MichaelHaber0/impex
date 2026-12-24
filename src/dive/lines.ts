@@ -33,11 +33,24 @@ const COMMAND = String.raw`(?:^|[\s;&|("'{\x60\\/])`;
 const DANGEROUS = new RegExp([
   `${COMMAND}(?:rm|ri|del|erase|rmdir|rd|remove-\\w+|clear-\\w+|format|format-volume|diskpart|cipher|sdelete|shred|dd|mkfs\\S*|vssadmin|wbadmin|bcdedit|robocopy|xcopy|move|mv|move-item|ren|rename-item|regsvr32|rundll32|mshta|wmic|msiexec|certutil|bitsadmin|schtasks|sc|net1?|netsh|taskkill|tskill|kill|stop-\\w+|restart-\\w+|shutdown|iwr|irm|iex|curl|wget|invoke-\\w+|start-bitstransfer|start-process|scp|sftp|ftp|ssh|ncat?|telnet|set-\\w+|new-itemproperty|new-service|register-\\w+|get-credential|cmdkey|runas|takeown|icacls|attrib|chmod|chown|sudo|doas|setx|crontab|out-file|add-content|tee)(?:\\.exe)?(?=\\s|$|;|\\))`,
   String.raw`\breg(?:edit)?(?:\.exe)?\s+(?:add|delete|import|save|export|load)\b|-e(?:nc?\w*)?\s+[A-Za-z0-9+/=]{12,}|-enc\w*\b|\bdownloadstring\b|\bfrombase64string\b|(?<![-=])>|\.env\b|\.ssh\b|\bid_rsa\b`,
+  // A program written on the line itself, and one that is started from the net or by its path.
+  String.raw`\b(?:node|deno|bun|python[\d.]*w?|py|perl|ruby|php|bash|sh)(?:\.exe)?\s+(?:-\S+\s+)*(?:-[ecpr]|--eval|--print)\b|^\s*&|\bstart\S*\s+\S*:\/\/|\bstart\S*\s.*\.(?:exe|msi|bat|cmd|ps1|scr)\b|\b(?:npm|yarn|pnpm|cargo|gem|twine)\s+publish\b`,
   String.raw`\bgit\s+(?:push\b.*(?:--force|\s-f\b|--delete|--mirror)|reset\b.*--hard|clean\b|checkout\s+(?:--|\.)|restore\b|branch\s+-D\b|stash\s+(?:drop|clear)|filter-\w+)|\bdocker\s+(?:system|volume|image|container)?\s*(?:prune|rm|rmi)\b`,
 ].join("|"), "i");
 const INSTALLING = /\b(?:winget|choco|scoop|pip3?|npm|npx|yarn|pnpm|bun|apt|apt-get|brew|cargo|gem|go|dotnet|code|uv|uvx|pipx|install-module|add-appxpackage)\b.*\b(?:install|i|add|upgrade|update|uninstall|remove|dlx|exec|--install-extension|get)\b|\b(?:npx|uvx|install-module|add-appxpackage)\b/i;
 /** Commands that only show something. */
 const SHOWS = /^\s*(?:dir|ls|cd|chdir|pwd|cls|clear|ver|whoami|hostname|ipconfig|systeminfo|tree|date|time|where|get-(?:childitem|location|date|process|service|command|help)|git\s+(?:status|log|diff|branch|show|remote -v)|npm\s+(?:ls|list|outdated|--?v\w*)|(?:node|python3?|py|java|dotnet|git|npm)\s+--?v\w*|echo\s+[^>|;&]*)(?:\s+[^>|;&]*)?$/i;
+/** Did they speak of this command? "Run git status" does not cover "npm publish". Without a name ("run it", "start the command") it is the one they see. */
+export function namesCommand(words: string, line: string): boolean {
+  const said = words.toLowerCase(), last = said.split(/\n+/).filter(Boolean);
+  if (last.some((l) => /\b(?:run|execute|enter|do|start)\s+(?:it|this|that|(?:the|this|that) (?:command|line|script))\b(?!\s+\w+ing\b)/.test(l))) return true;
+  const parts = line.toLowerCase().replace(/^\W+/, "").split(/\s+/);
+  const bare = (w = "") => w.replace(/^.*[\\/](?=.)/, "").replace(/\.\w{1,4}$/, "");
+  const second = bare(parts[1]), which = !parts[1] || parts[1].startsWith("-") || parts[1].startsWith("/") || second.length < 3 ? bare(parts[0]) : second;
+  const scripts = parts.slice(1).filter((w) => /\.(?:ps1|bat|cmd|py|m?js|ts|sh|rb|pl)$/.test(w)).map(bare);
+  return [which, ...scripts].some((w) => w.length > 1 && new RegExp(`(?:^|[^\\w])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`).test(said));
+}
+
 export type Command = "shows" | "runs" | "installs" | "dangerous";
 export function commandKind(command: string): Command {
   if (DANGEROUS.test(command)) return "dangerous";

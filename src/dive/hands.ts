@@ -24,8 +24,9 @@ export class HandsError extends Error {
 
 export interface Found extends Control { x: number; y: number; front: Front }
 /** What was looked at and judged. Right before a button or key goes down the helper compares it with what is there. */
-export interface Was { win?: number; name?: string; type?: string }
-export const was = (seen: { control?: Control | undefined; front: Front }): Was => ({ ...(seen.front.win !== undefined ? { win: seen.front.win } : {}), ...(seen.control ? { name: seen.control.name, type: seen.control.type } : {}) });
+export interface Was { win?: number; name?: string; type?: string; loose?: true }
+/** `loose`: a number in the name may have changed since, as on a button that counts seconds. */
+export const was = (seen: { control?: Control | undefined; front: Front }, loose = false): Was => ({ ...(seen.front.win !== undefined ? { win: seen.front.win } : {}), ...(seen.control ? { name: seen.control.name, type: seen.control.type, ...(loose && /\d/.test(seen.control.name) ? { loose: true as const } : {}) } : {}) });
 export interface Listed { name: string; type: string; x: number; y: number; on: boolean }
 
 /** "elsewhere": while a question stood there the user clicked or typed in another window. */
@@ -58,8 +59,9 @@ export interface Hands extends Eyes {
   at(at: { x: number; y: number }, near?: string): Promise<Found>;
   focus(): Promise<{ control?: Control; front: Front }>;
   front(): Promise<Front>;
-  /** The words and buttons around a point, or around what has the keyboard. */
-  box(at?: { x: number; y: number }): Promise<Box>;
+  /** The words and buttons around a point, or around what has the keyboard. `close`: only words right at the point. Rejects when Windows cannot
+   *  say: an empty answer means that there is nothing. */
+  box(at?: { x: number; y: number }, close?: boolean): Promise<Box>;
   /** The files that go by this name in the folder window `win`. */
   files(win: number, name: string): Promise<FileThere[]>;
   controls(screen: Rect, find?: string): Promise<{ front: Front; items: Listed[] }>;
@@ -131,7 +133,9 @@ export function startHands(o: HandsOptions): Hands {
 
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
   const front = (m: Record<string, unknown>): Front => ({ app: String(m.app ?? "").toLowerCase(), title: String(m.title ?? ""), ...(m.win ? { win: Number(m.win) } : {}), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
-  const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: strings(m.around), ...(typeof m.high === "number" ? { h: m.high } : {}), ...(typeof m.value === "string" ? { value: m.value } : {}) });
+  const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: strings(m.around), ...(typeof m.high === "number" ? { h: m.high } : {}), ...(typeof m.value === "string" ? { value: m.value } : {}),
+    ...(m.tip ? { tip: String(m.tip) } : {}), ...(typeof m.lines === "boolean" ? { lines: m.lines } : {}), ...(Array.isArray(m.options) ? { options: strings(m.options) } : {}), ...(m.choice ? { choice: true } : {}),
+    ...(m.fixed ? { fixed: true } : {}), ...(m.copied === "files" ? { copied: "files" as const } : {}) });
 
   return {
     guard: (own) => later("guard", { own, ...SECRET_WINDOWS }),
@@ -154,9 +158,10 @@ export function startHands(o: HandsOptions): Hands {
       return { ...(m.type ? { control: control(m) } : {}), front: front(m) };
     },
     front: async () => front(await ask("front")),
-    async box(at) {
-      const m = await ask("box", at ?? { focus: true });
-      return { texts: strings(m.texts), buttons: strings(m.buttons) };
+    async box(at, close) {
+      const m = await ask("box", at ? { ...at, ...(close ? { close } : {}) } : { focus: true });
+      if (!Array.isArray(m.texts) || !Array.isArray(m.buttons)) throw new HandsError("Windows does not say what stands around it.", "failed");
+      return { texts: strings(m.texts), buttons: strings(m.buttons), ...(Array.isArray(m.fields) ? { fields: strings(m.fields) } : {}) };
     },
     async files(win, name) {
       const m = await ask("files", { win, name });

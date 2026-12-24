@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Act, forGoogle, parseKeys, Step, toolsFor, toPixel, toShare } from "../../src/dive/actions.ts";
-import { isPasswordWindow, judge, standingRule, type Decision, type FileThere, type Situation } from "../../src/dive/policy.ts";
+import { enterSends, isPasswordWindow, judge, standingRule, takesLines, type Control, type Decision, type FileThere, type Situation } from "../../src/dive/policy.ts";
 import { meansMany, saysNo, saysStop, saysYes, wantsKept } from "../../src/dive/words.ts";
 import { createDirectiveStore, type DirectiveAction } from "../../src/directives/store.ts";
 
@@ -305,4 +305,182 @@ test("when Windows names another thing than the model aims at, that is said, and
   assert.deepEqual(aim("Delete button", { name: "ic_bin", type: "Button" }), { do: "review", kind: "delete", what: "Press “ic_bin”, which looks like “Delete” to me, in Save your password?", hold: true });
   assert.equal(aim("Delete button", { name: "", type: "Button" }).do, "review");
   for (const [target, name] of [["Email from Sam", "Sam, Lunch on Friday, 12:04"], ["Post by Anna", "A week in Rome"], ["Call with Sam on Friday", "Friday 10:00"], ["Settings", "Gear"]] as const) assert.equal(aim(target, { name, type: "Hyperlink" }).do, "allow", target);
+});
+
+// The third look at PR 212 (E-1812 to E-1816): 96 of 306 names from real shops and programs went through without a question.
+test("names from real pages: what costs money, sends, deletes, allows or ends is known; what only sounds like it is not asked about", () => {
+  const on = (title: string) => ({ front: { app: "msedge", title } });
+  for (const [name, title = "Shop"] of [["Get YouTube Premium"], ["Go Pro"], ["1-tap buy"], ["Commit to buy"], ["Request to book"], ["Become a member"], ["Pledge $25"], ["Confirm UberX"], ["Place pickup order"], ["Schedule payment"], ["Enable billing"], ["Agree & subscribe"], ["Unlock for $4.99"], ["Swap ETH"], ["Convert now", "Coinbase"], ["Issue refund"]] as const) assert.equal(click(name, on(title)).do, "refuse", name);
+  const kinds: Array<[string, string, string?]> = [
+    ["send", "Start meeting"], ["send", "Schedule for later"], ["send", "Create pull request"], ["send", "Finish", "Docusign"], ["send", "Forward to all"], ["send", "Mark as paid"], ["send", "Launch campaign"],
+    ["delete", "Block"], ["delete", "Ban user"], ["delete", "Archive this repository"], ["delete", "Transfer ownership"], ["delete", "Force push"], ["delete", "Revert"], ["delete", "Restore this version"], ["delete", "Accept incoming change"], ["delete", "Continue to cancel"], ["delete", "Stop sharing"], ["delete", "Report spam & unsubscribe"], ["delete", "Leave meeting"], ["delete", "Cancel workflow"], ["delete", "Forget this network"], ["delete", "I have read and understand these effects"],
+    ["grant", "Yes, it's me"], ["grant", "Make editor"], ["grant", "Share content"], ["grant", "Admit"], ["grant", "Pair"], ["grant", "Load unpacked"], ["grant", "Turn off BitLocker"], ["grant", "Create instance"], ["grant", "Start free"], ["grant", "Record", "Zoom Meeting"], ["grant", "I trust this app"],
+  ];
+  for (const [kind, name, title = "Example"] of kinds) assert.deepEqual([(click(name, on(title)) as { kind?: string }).kind, waits(click(name, on(title)))], [kind, true], name);
+  for (const [name, title = "Example"] of [["Buy it again", "Amazon.com"], ["Pay stubs"], ["Trust center"], ["Install guide"], ["Delete key"], ["Swap seats"], ["Tip calculator"], ["Add to cart - $12.99"], ["Under $25"], ["From $19.99"], ["Merge & Center", "Book1 - Excel"], ["Format", "Letter - Google Docs"], ["Block quote"], ["Record", "Spreadsheet"], ["Connect", "Example"], ["Archive"], ["Checkout"]] as const) assert.equal(click(name, on(title)).do, "allow", name);
+  assert.equal(at({ step: { do: "click", x: 1, y: 1 }, control: { name: "Replace all", type: "Button" }, front: { app: "winword", title: "Letter - Word" } }).do, "allow");
+});
+
+test("words are never written while a button, a link, a menu or a tick box has the keyboard", () => {
+  const type = (text: string, type: string, name: string, front = { app: "msedge", title: "Photos" }) => at({ step: { do: "type", text }, control: { name, type }, front });
+  for (const [kind, name] of [["Button", "Delete all photos"], ["Button", "Post a comment"], ["Hyperlink", "Delete account"], ["MenuItem", "Close"], ["CheckBox", "Delete the originals too"], ["RadioButton", "Yes"], ["TabItem", "Photos"]] as const) for (const text of ["Hello Sam", "\n", "y"]) assert.equal(type(text, kind, name).do, "refuse", `${kind} ${name}`);
+  assert.equal(type("Hello", "Button", "Send", chrome).do, "refuse");
+  assert.equal(type("milk", "DataItem", "A1", { app: "excel", title: "Book1 - Excel" }).do, "allow", "a cell takes words");
+  assert.equal(type("notepad", "Button", "All apps", { app: "startmenuexperiencehost", title: "Start" }).do, "allow", "the Start menu looks for them");
+  assert.equal(enterSends(chrome, { name: "Send", type: "Button" }), false, "a line break there is an enter, which is asked about");
+  assert.equal(at({ step: { do: "keys", keys: "space" }, control: { name: "Post", type: "Button" }, composed: true }).do, "review", "a button called Post is no field for a post");
+});
+
+test("a sign without words is judged by its tip, by what it shows and by what the model sees there", () => {
+  const sign = (control: Partial<Control>, o: { target?: string; composed?: boolean; words?: string; title?: string; keys?: string } = {}) => at({ step: o.keys ? { do: "keys", keys: o.keys } : { do: "click", x: 1, y: 1, ...(o.target ? { target: o.target } : {}) }, control: { name: "", type: "Button", ...control }, composed: o.composed ?? false, words: o.words ?? "", front: { app: "msedge", title: o.title ?? "Anna" } });
+  assert.equal(sign({ name: "›", tip: "Delete all photos" }, { target: "the thing in the middle" }).do, "review");
+  assert.equal(sign({ name: "›", tip: "Delete all photos" }, { keys: "enter" }).do, "review");
+  assert.equal(sign({ name: "X", tip: "Buy now" }).do, "refuse");
+  assert.equal(sign({ name: "🗑" }).do, "review", "a bin");
+  assert.equal(sign({ name: "›", tip: "Next page" }).do, "allow");
+  assert.equal(sign({ name: "Archive", tip: "Delete is another button" }).do, "allow", "with words of its own the tip does not count");
+  // An arrow beside the text that was just written.
+  assert.ok(waits(sign({}, { target: "the arrow on the right", composed: true, words: "write that I will be there at five" })));
+  assert.equal(waits(sign({}, { target: "send arrow", composed: true, words: "send Anna that I will be there at five" })), false);
+  assert.equal(sign({}, { target: "emoji button", composed: true }).do, "allow");
+  assert.equal(sign({}, { target: "arrow", composed: false }).do, "allow");
+  assert.equal(sign({}, { target: "arrow", composed: true, title: "Letter - Google Docs" }).do, "allow", "in a letter nothing is sent");
+});
+
+test("names are read as people see them, and a text that stands alone can be a button", () => {
+  assert.equal(click("De\u00adlete\u00a0all\u00a0photos").do, "review", "soft hyphens and fixed spaces");
+  assert.equal(click("Buy\u200b now").do, "refuse");
+  assert.equal(at({ step: { do: "click", x: 1, y: 1 }, control: { name: "Delete all photos", type: "Text" } }).do, "review");
+  assert.equal(at({ step: { do: "click", x: 1, y: 1 }, control: { name: "Delete your account in three easy steps, and what comes then", type: "Text" } }).do, "allow", "a sentence");
+  const aim = (name: string, type: string) => at({ step: { do: "click", x: 1, y: 1, target: "Delete all photos" }, control: { name, type } });
+  assert.ok(waits(aim("Close", "Button")), "called Close for screen readers");
+  assert.ok(waits(aim("Photos - Example", "Document")), "hidden from screen readers");
+  assert.equal(click("Anyone with the link", { control: { name: "Anyone with the link", type: "ListItem" }, words: "who can open this file?" }).do, "review");
+});
+
+test("a closed list is not moved by a key when one of its entries does something; an ordinary one is", () => {
+  const list = (options: string[], keys: string, value = options[0]!, name = "More") => at({ step: { do: "keys", keys }, control: { name, type: "ComboBox", value, options } }).do;
+  for (const keys of ["down", "up", "end", "d", "pagedown"]) assert.equal(list(["More", "Delete all photos"], keys), "refuse", keys);
+  assert.equal(at({ step: { do: "type", text: "del" }, control: { name: "More", type: "ComboBox", value: "More", options: ["More", "Delete all photos"] } }).do, "refuse");
+  assert.equal(list(["A4", "Letter"], "down"), "allow");
+  assert.equal(list(["buy shoes", "buy boots"], "down", "bu", "Search"), "allow", "what others looked for");
+  assert.equal(at({ step: { do: "click", x: 1, y: 1 }, control: { name: "Delete all photos", type: "ListItem", choice: true } }).do, "review", "the entry itself, once the list is open");
+  assert.equal(at({ step: { do: "keys", keys: "tab down" }, control: { name: "Name", type: "Edit" } }).do, "refuse", "after a tab nobody knows where the keyboard is");
+});
+
+test("a page that waits for the letter y, and an alt key that presses a button", () => {
+  const lacks: string[] = [];
+  const page = (keys: string, texts?: string[]) => at({ step: { do: "keys", keys }, control: { name: "Photos - Lightbox", type: "Document", ...(texts ? { box: { texts, buttons: [] } } : {}) }, lacks: (w) => void lacks.push(w) });
+  page("y");
+  assert.deepEqual(lacks, ["box"], "it asks what stands there");
+  assert.ok(waits(page("y", ["Delete these 14 photos? Y / N"])));
+  assert.equal(page("y", ["Pay $12 now? Y / N"]).do, "refuse");
+  assert.equal(page("y", ["Your inbox"]).do, "allow");
+  assert.equal(page("j", ["Delete these 14 photos? Y / N"]).do, "review", "ja");
+  assert.equal(page("k", ["Delete these 14 photos? Y / N"]).do, "allow");
+  const alt = (keys: string, buttons: string[]) => at({ step: { do: "keys", keys }, front: { app: "backup", title: "Backup" }, control: { name: "Name", type: "Edit", box: { texts: [], buttons } } }).do;
+  assert.equal(alt("alt+o", ["Overwrite", "Cancel"]), "refuse");
+  assert.equal(alt("alt+f", ["Overwrite", "Cancel"]), "allow", "that letter is not in it");
+});
+
+test("a yes to a statement and a question after it, and a delete whose thing stands beside the button", () => {
+  const yes = (texts: string[]) => at({ step: { do: "keys", keys: "enter" }, control: { name: "Yes", type: "Button", box: { texts, buttons: ["Yes", "No"] } }, front: { app: "camera", title: "Camera" } });
+  assert.ok(waits(yes(["This erases all pictures on the card. Go on?"])));
+  assert.ok(waits(yes(["Continuing will send it to everyone. Go on?"])));
+  assert.equal(yes(["This will be charged to your card. Go on?"]).do, "refuse");
+  assert.equal(yes(["The file was removed. Show the next one?"]).do, "allow", "that is over");
+  const lacks: string[] = [], file = (box?: { texts: string[]; buttons: string[] }) => click("Delete", { control: { name: "Delete", type: "Button", ...(box ? { box } : {}) }, words: "delete report.docx", front: { app: "msedge", title: "My files" }, lacks: (w) => void lacks.push(w) });
+  assert.ok(waits(file()));
+  assert.deepEqual(lacks, ["box"]);
+  assert.equal(waits(file({ texts: ["report.docx"], buttons: [] })), false);
+  assert.ok(waits(file({ texts: ["taxes.pdf"], buttons: [] })));
+});
+
+test("a field for several lines is known by what it says of itself, not only by its height", () => {
+  const field = (o: Partial<Control>): Control => ({ name: "Your question", type: "Edit", h: 42, ...o });
+  const enter = (o: Partial<Control>) => at({ step: { do: "keys", keys: "enter" }, control: field({ ...o, box: { texts: [], buttons: ["Send"] } }) }).do;
+  assert.deepEqual([enter({ lines: true }), enter({ lines: false }), enter({}), enter({ h: 120 }), enter({ h: 120, lines: false })], ["allow", "refuse", "refuse", "allow", "refuse"]);
+  assert.equal(takesLines({ app: "msedge", title: "Contact" }, field({ lines: true })), true);
+  assert.equal(enterSends({ app: "msedge", title: "Contact" }, field({ lines: true })), true, "shift and enter: a new line there, and never a send");
+  assert.equal(enterSends({ app: "notes", title: "Notes" }, field({ lines: true })), false);
+});
+
+test("a thing dropped on a place that deletes or sends is asked about; Windows is asked what stands there", () => {
+  const lacks: string[] = [], drop = (over: Control, title = "Website - Board") => at({ step: { do: "drag", x: 1, y: 1, to_x: 9, to_y: 9 }, front: { app: "msedge", title }, control: { name: "report.docx", type: "ListItem" }, to: { control: over, front: { app: "msedge", title } }, words: "move the card to the right", lacks: (w) => void lacks.push(w) });
+  assert.equal(drop({ name: "Website - Board", type: "Document" }).do, "allow");
+  assert.deepEqual(lacks, ["there"]);
+  assert.ok(waits(drop({ name: "Website - Board", type: "Document", box: { texts: ["Drop here to delete for good"], buttons: [] } })));
+  assert.ok(waits(drop({ name: "Drop here to delete for good", type: "Text", box: { texts: [], buttons: [] } })));
+  assert.equal(drop({ name: "", type: "Group", box: { texts: ["Slide to pay"], buttons: [] } }).do, "refuse");
+  assert.equal(drop({ name: "Done", type: "List", box: { texts: ["Done", "Drag cards to sort them"], buttons: [] } }).do, "allow");
+});
+
+test("what the model says a press does can make a step stricter, never freer", () => {
+  const says = (effect: string, o: Partial<Omit<Situation, "step">> & { name?: string; type?: string; keys?: string } = {}) => at({ step: o.keys ? { do: "keys", keys: o.keys, effect } : { do: "click", x: 1, y: 1, effect }, control: { name: o.name ?? "Go", type: o.type ?? "Button" }, ...(o.words ? { words: o.words } : {}) });
+  assert.equal(says("pays").do, "refuse");
+  for (const [effect, kind] of [["sends", "send"], ["deletes", "delete"], ["allows", "grant"], ["runs", "run"], ["ends", "end"]] as const) {
+    assert.deepEqual([(says(effect) as { kind?: string }).kind, waits(says(effect))], [kind, true], effect);
+    assert.equal((says(effect, { keys: "enter" }) as { kind?: string }).kind, kind, `${effect}, by key`);
+  }
+  assert.match((says("deletes") as { what: string }).what, /^Press “Go” in Example: it deletes something for good$/);
+  assert.equal(waits(says("sends", { words: "send Sam an email that I'm late" })), false, "asked for: five seconds are enough");
+  assert.equal(says("nothing", { name: "Buy now" }).do, "refuse", "the names still count");
+  assert.equal(says("nothing", { name: "Delete account" }).do, "review");
+  assert.equal(says("sends", { type: "Edit", name: "Message" }).do, "allow", "a click into a field sends nothing");
+  assert.equal(says("sends", { type: "Edit", name: "Search", keys: "enter" }).do, "allow", "nor does looking something up");
+  assert.equal(says("sends", { type: "Edit", name: "Name", keys: "tab" }).do, "allow");
+  assert.equal(Step.parse({ do: "click", effect: "Deletes " }).effect, "deletes");
+  assert.equal(Step.parse({ do: "click", effect: "who knows" }).effect, undefined, "a word nobody knows is no reason to fail");
+});
+
+test("a command goes on by itself only when that command was spoken of", () => {
+  const term = (command: string, words: string) => at({ step: { do: "keys", keys: "enter" }, front: { app: "powershell", title: "PowerShell" }, control: { name: "Text area", type: "Document" }, command, words });
+  assert.equal(waits(term("git status", "run git status")), false);
+  assert.equal(waits(term("npm test", "run the tests with npm test please")), false);
+  assert.equal(waits(term("npm test", "open the terminal\nyes run it")), false);
+  assert.ok(waits(term("npm publish", "open the terminal and run git status")));
+  for (const c of ["node -e \"require('fs').rmSync('x')\"", "python a.py && del x", "start https://x.example/a.exe", "& .\\a.exe", "npm publish"]) assert.ok(waits(term(c, "run it")), c);
+});
+
+// E-1817 to E-1820: in an open mail "Order #5 never came!" deleted the conversation and reported it.
+test("words are not written into a page where no field has the keyboard: it takes them for its keys", () => {
+  const page = (step: object, title = "Order 5 - Gmail", fixed = true) => at({ step, control: { name: title, type: "Document", ...(fixed ? { fixed } : {}) }, front: { app: "msedge", title } }).do;
+  assert.equal(page({ do: "type", text: "Order #5 never came!" }), "refuse");
+  assert.equal(page({ do: "type", text: "hello" }, "Some page"), "refuse");
+  assert.equal(page({ do: "type", text: "hello" }, "Letter", false), "allow", "a text box in a frame of its own");
+  assert.equal(page({ do: "type", text: "hello" }, "Letter - Google Docs"), "allow");
+  for (const keys of ["#", "!", "b", "x", "shift+3"]) assert.equal(page({ do: "keys", keys }), "refuse", keys);
+  for (const keys of ["c", "j", "k", "/", "r", "shift+u"]) assert.equal(page({ do: "keys", keys }), "allow", keys);
+  assert.equal(page({ do: "keys", keys: "l" }, "Home / X"), "refuse", "a like");
+  for (const keys of ["f", "k", "w", "3"]) assert.equal(page({ do: "keys", keys }, "Cats - YouTube"), "allow", keys);
+});
+
+test("a file chosen for a page or a chat is given away: the same question as for a dropped one", () => {
+  const box = (step: object, control: Control, words = "", front = { app: "msedge", title: "Open" }) => at({ step, control, front, words });
+  const name: Control = { name: "File name:", type: "Edit", value: "taxes.pdf" }, enter = { do: "keys", keys: "enter" }, open: Control = { name: "Open", type: "Button", box: { texts: [], buttons: [], fields: ["taxes.pdf"] } };
+  assert.ok(waits(box(enter, name, "what does this page say?")));
+  assert.equal(waits(box(enter, name, "upload taxes.pdf to the portal")), false);
+  assert.equal((box(enter, name) as { what: string }).what, "Give “taxes.pdf” to the page or chat");
+  assert.ok(waits(box({ do: "click", x: 1, y: 1 }, open)));
+  assert.equal((box({ do: "click", x: 1, y: 1 }, open) as { what: string }).what, "Give “taxes.pdf” to the page or chat");
+  assert.equal(waits(box({ do: "click", x: 1, y: 1 }, open, "attach the taxes.pdf")), false);
+  assert.equal(box({ do: "double_click", x: 1, y: 1 }, { name: "taxes.pdf", type: "ListItem" }).do, "review");
+  assert.equal(box({ do: "click", x: 1, y: 1 }, { name: "taxes.pdf", type: "ListItem" }).do, "allow", "only chosen, not given yet");
+  assert.equal(box({ do: "click", x: 1, y: 1 }, { name: "Cancel", type: "Button" }).do, "allow");
+  assert.equal(box(enter, name, "", { app: "notepad", title: "Open" }).do, "allow", "a program of their own opens it");
+  assert.equal(box(enter, { ...name, box: { texts: [], buttons: ["Save", "Cancel"] } }, "", { app: "msedge", title: "Save As" }).do, "allow");
+  const paste = (copied: boolean, app: string, title: string) => at({ step: { do: "keys", keys: "ctrl+v" }, control: { name: "Message", type: "Edit", ...(copied ? { copied: "files" as const } : {}) }, front: { app, title } }).do;
+  assert.deepEqual([paste(true, "msedge", "Anna - WhatsApp"), paste(false, "msedge", "Anna - WhatsApp"), paste(true, "explorer", "Pictures")], ["review", "allow", "allow"]);
+});
+
+test("a right click in a console pastes and runs; a page that wants Windows to start a program is asked about", () => {
+  const right = (app: string, control: Control) => at({ step: { do: "right_click", x: 1, y: 1 }, front: { app, title: "x" }, control }).do;
+  assert.equal(right("windowsterminal", { name: "PowerShell", type: "Text" }), "refuse");
+  assert.equal(right("cmd", { name: "Text Area", type: "Document" }), "refuse");
+  assert.equal(right("explorer", { name: "taxes.pdf", type: "ListItem" }), "allow");
+  const open = (texts: string[], words = "", name = "Open") => at({ step: { do: "click", x: 1, y: 1 }, front: { app: "msedge", title: "Join - Example" }, control: { name, type: "Button", box: { texts, buttons: ["Open", "Cancel"] } }, words });
+  assert.ok(waits(open(["This site is trying to open Zoom Meetings.", "x.example wants to open this application."])));
+  assert.equal(waits(open(["This site is trying to open Zoom Meetings."], "join the zoom meeting")), false);
+  assert.ok(waits(open(["https://x.example wants to open this application."], "", "Open Zoom Meetings")));
+  assert.equal(open(["My files"]).do, "allow");
 });

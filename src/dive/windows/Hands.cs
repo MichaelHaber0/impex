@@ -64,6 +64,11 @@ public static class ImpexHands
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] static extern int GetWindowRgn(IntPtr h, IntPtr rgn);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
+    [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int size, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretAt; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO i);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+    [DllImport("UIAutomationCore.dll", EntryPoint = "UiaGetPropertyValue", CharSet = CharSet.Unicode)] static extern int UiaGetPropertyValue(IntPtr node, int id, [MarshalAs(UnmanagedType.Struct)] out object value);
     [StructLayout(LayoutKind.Sequential)] struct LASTINPUT { public uint size, time; }
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUT i);
     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
@@ -334,45 +339,63 @@ public static class ImpexHands
     static string ClassOf(IntPtr h) { var c = new StringBuilder(128); GetClassName(h, c, 128); return c.ToString(); }
     static bool Cloaked(IntPtr h) { int on; return DwmGetWindowAttribute(h, 14, out on, 4) == 0 && on != 0; }
 
-    // A browser's little window for an extension has no title, and its page of saved passwords is only called "Settings": which page
-    // it is says the document in it. That takes some milliseconds, so it is asked once for each window and title, beside the looking.
-    class Page { public string Title; public long Since; public string Says; } // Says: null while it is asked, "" nothing with passwords
+    // A browser's little window for an extension has no title, and its page of saved passwords can be called only "Settings", like the page
+    // before it: which page it is says the document in it. It is asked beside the looking, again and again, because nothing tells when it
+    // changes, and once more for each picture.
+    class Page { public string Title; public string Says; public long First, Asked = -100000, Took; public volatile bool Busy; } // Says: null while nobody knows, "" nothing with passwords
     static readonly ConcurrentDictionary<IntPtr, Page> pages = new ConcurrentDictionary<IntPtr, Page>();
     static readonly Regex settingsPage = new Regex(@"^\W*(?:Settings|Einstellungen|Configuraci|Param|Impostazioni|Instellingen|Configura|Extensions?\b|New Tab)", RegexOptions.CultureInvariant);
-    static readonly Regex passwordAddress = new Regex(@"^(?:edge|chrome|brave|opera|vivaldi|about):(?://)?(?:settings/.*(?:password|payment|wallet)|password-manager|wallet|logins)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    /** The browsers' own pages, and the password managers' little windows by their numbers in the browsers' stores. */
+    static readonly Regex passwordAddress = new Regex(@"^(?:edge|chrome|brave|opera|vivaldi|about):(?://)?(?:settings/.*(?:password|payment|wallet)|password-manager|wallet|logins)"
+        + "|^(?:chrome-)?extension://(?:nngceckbapebfimnlniiiahkandclblb|jbkfoedolllekgbhcbcoahefnbanhhlh|aeblfdkhhhdcdjpifhhbdiojplfjncoa|dppgmdbiimibapkepcbdbmkaabgiofem|hdokiejnpimakedhajhdlcegeplioahd|bbcinlkgjjkejfdpemiealijmmooekmp|fdjamakpfbbddfjaooikfcpapjohcfmg|bfogiafebfohielmmehodmfbbebbbpei|fooolghllnmhmmndgjiamiiodkpenpbb|pnlccmojcmeohlpggmfnbbiapkmbliob|ghmbeldphafepmbegfdlkpapadhbakde|oboonakemofpalcgghocfoadofidjkkk)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     static Page PageIn(IntPtr h, string title, RECT r)
     {
         if (title.Length == 0 ? r.R - r.L < 140 || r.B - r.T < 100 : !settingsPage.IsMatch(title)) return null;
         string kind = ClassOf(h);
         if (!kind.StartsWith("Chrome_WidgetWin") && !kind.StartsWith("Mozilla")) return null;
         Page p;
-        if (pages.TryGetValue(h, out p) && p.Title == title) return p;
-        var fresh = new Page { Title = title, Since = Now() };
-        pages[h] = fresh;
+        if (!pages.TryGetValue(h, out p) || p.Title != title) { p = new Page { Title = title, First = Now() }; pages[h] = p; }
+        if (!p.Busy && Now() - p.Asked > Math.Max(p.Says == null ? 100 : 700, p.Took * 4)) AskPage(h, p);
+        return p;
+    }
+    static void AskPage(IntPtr h, Page p)
+    {
+        lock (p) { if (p.Busy) return; p.Busy = true; }
+        long began = Now();
         Task.Factory.StartNew(delegate()
         {
-            string says = "?";
+            string says = "?"; // it does not answer: then nobody can say that there are none
             try { says = Within(4000, delegate() { return Passwords(h); }) ?? "?"; } catch (Exception) { }
-            lock (secretLock) { fresh.Says = says; if (says.Length > 0) { if (secretAt < Now()) secretAt = Now(); secretName = says; } }
-            if (says == "?") { Page mine; Thread.Sleep(1500); pages.TryRemove(h, out mine); } // it is asked again
+            // A browser wakes up with the first question, and its page is there a moment later.
+            if (says == "...") says = Now() - p.First < 3000 ? null : "";
+            lock (secretLock) { p.Says = says; if (!string.IsNullOrEmpty(says)) { if (secretAt < Now()) secretAt = Now(); secretName = says; } }
+            p.Took = Now() - began; p.Asked = began; p.Busy = false;
         }, TaskCreationOptions.LongRunning);
-        return fresh;
     }
-    /** The name of the page with passwords in this window, or "". */
+    /** The name of the page with passwords in this window, "" when there is none, "..." when its page is not there yet. */
     static string Passwords(IntPtr h)
     {
-        var d = AutomationElement.FromHandle(h).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
-        if (d == null) return "";
-        string name = Clean(d.Current.Name), at = "";
-        object p;
-        if (d.TryGetCurrentPattern(ValuePattern.Pattern, out p)) at = ((ValuePattern)p).Current.Value ?? "";
-        return secretTitles.IsMatch(name) || secretApps.IsMatch(name) || passwordAddress.IsMatch(at) ? (name.Length > 0 ? name : "passwords") : "";
+        var window = AutomationElement.FromHandle(h);
+        bool blank = true;
+        foreach (AutomationElement d in window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)))
+        {
+            string name = Clean(d.Current.Name), at = "";
+            object p;
+            if (d.TryGetCurrentPattern(ValuePattern.Pattern, out p)) at = ((ValuePattern)p).Current.Value ?? "";
+            if (secretTitles.IsMatch(name) || secretApps.IsMatch(name) || passwordAddress.IsMatch(at)) return name.Length > 0 ? name : "passwords";
+            if (name.Length + at.Length > 0) blank = false;
+        }
+        if (!blank) return "";
+        // A menu, a tip, a question of the browser itself has no page, but buttons or words of its own.
+        var empty = new[] { ControlType.Pane, ControlType.Window, ControlType.Group, ControlType.Custom, ControlType.Document };
+        return window.FindFirst(TreeScope.Descendants, new NotCondition(new OrCondition(empty.Select(delegate(ControlType t) { return (Condition)new PropertyCondition(AutomationElement.ControlTypeProperty, t); }).ToArray()))) != null ? "" : "...";
     }
     /** Alt and tab, Windows and tab, and the little pictures above the taskbar show windows that are minimized or behind others. */
     static readonly Regex switcher = new Regex("^(?:XamlExplorerHostIslandWindow|MultitaskingViewFrame|TaskSwitcherWnd|TaskListThumbnailWnd|TaskSwitcherOverlayWnd)$");
     static string SecretInPreview()
     {
-        bool open = false;
+        // Windows and tab: that window is in no list of windows, but it is the one in front.
+        bool open = switcher.IsMatch(ClassOf(GetForegroundWindow()));
         string secret = null;
         for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2))
         {
@@ -425,9 +448,17 @@ public static class ImpexHands
     static Dictionary<string, object> See(double since)
     {
         if (secretApps == null) throw new HandsProblem("It was not told what to look for.", "failed");
+        long asked = Now();
         Scan();
-        for (int i = 0; i < 80 && pages.Values.Any(delegate(Page p) { return p.Says == null; }); i++) Thread.Sleep(10);
-        if (pages.Values.Any(delegate(Page p) { return p.Says == null; })) throw new HandsProblem("A window did not say yet what it shows.", "failed");
+        // The picture was taken before this question: each page says once more, from now on, what it shows.
+        while (true)
+        {
+            var open = pages.Where(delegate(KeyValuePair<IntPtr, Page> x) { return (x.Value.Says == null || x.Value.Asked < asked) && IsWindowVisible(x.Key) && !IsIconic(x.Key) && !Cloaked(x.Key); }).ToList();
+            if (open.Count == 0) break;
+            if (Now() - asked > 3500) throw new HandsProblem("A window did not say yet what it shows.", "failed");
+            foreach (var x in open) if (!x.Value.Busy && (x.Value.Asked < asked || Now() - x.Value.Asked > 100)) AskPage(x.Key, x.Value);
+            Thread.Sleep(10);
+        }
         lock (secretLock)
         {
             double from = Now() - Math.Max(0, (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds - since);
@@ -707,8 +738,52 @@ public static class ImpexHands
         if (secret) m["password"] = true;
         if (!r.IsEmpty) { m["left"] = r.Left; m["top"] = r.Top; m["w"] = (int)r.Width; m["h"] = (int)r.Height; }
         m["pressable"] = canPress;
+        More(m, c, above);
         if (written && !secret) { string v = Written(c); if (v != null) m["value"] = Cut(v, 2000); }
         return m;
+    }
+    /** What this Windows' own library for .NET has no name for: the number of the property, asked where that library asks. */
+    static object Property(AutomationElement e, int id)
+    {
+        try
+        {
+            var f = typeof(AutomationElement).GetField("_hnode", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var node = f == null ? null : f.GetValue(e) as SafeHandle;
+            object v;
+            return node == null || UiaGetPropertyValue(node.DangerousGetHandle(), id, out v) != 0 ? null : v;
+        }
+        catch (Exception) { return null; }
+    }
+    /** What a sign without words says when the mouse rests on it, whether a field takes several lines, and what can be chosen in a closed list. */
+    static void More(Dictionary<string, object> m, AutomationElement c, List<AutomationElement> above)
+    {
+        ControlType t = c.Current.ControlType;
+        if (((string)m["name"]).Count(char.IsLetterOrDigit) <= 2 && t != ControlType.Document)
+        {
+            string tip = Clean(c.Current.HelpText);
+            foreach (int id in new[] { 30159, 30094 }) if (tip.Length == 0) tip = Clean(Property(c, id) as string); // its description, in the new way and in the old
+            if (tip.Length > 0) m["tip"] = Cut(tip, 200);
+        }
+        if (t == ControlType.Document)
+        {
+            // A page, or a text box in a frame of its own: that one can be changed.
+            object p;
+            if (c.TryGetCurrentPattern(ValuePattern.Pattern, out p) && ((ValuePattern)p).Current.IsReadOnly) m["fixed"] = true;
+        }
+        if (t == ControlType.Edit)
+        {
+            string says = Property(c, 30102) as string ?? ""; // what a page says about it
+            int h = c.Current.NativeWindowHandle;
+            if (says.IndexOf("multiline=true", StringComparison.OrdinalIgnoreCase) >= 0) m["lines"] = true;
+            else if (says.IndexOf("multiline=false", StringComparison.OrdinalIgnoreCase) >= 0) m["lines"] = false;
+            else if (h != 0 && ClassOf(new IntPtr(h)).IndexOf("edit", StringComparison.OrdinalIgnoreCase) >= 0) m["lines"] = (GetWindowLong(new IntPtr(h), -16) & 4) != 0;
+        }
+        if (t == ControlType.ComboBox && c.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)) == null)
+        {
+            var list = c.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
+            if (list.Count > 0) m["options"] = list.Cast<AutomationElement>().Take(60).Select(delegate(AutomationElement x) { return Cut(Clean(x.Current.Name), 200); }).ToList();
+        }
+        if (t == ControlType.ListItem) foreach (var x in above) if (x != c && (x.Current.ControlType == ControlType.ComboBox || x.Current.ClassName == "ComboLBox")) m["choice"] = true;
     }
     /** What stands in a field; null: it does not say. A document says its address or everything in it, so it is not asked. */
     static string Written(AutomationElement c)
@@ -721,37 +796,56 @@ public static class ImpexHands
         var words = c.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
         return Clean(string.Join(" ", words.Cast<AutomationElement>().Take(40).Select(delegate(AutomationElement x) { return x.Current.Name; })));
     }
-    /** The words and the buttons around a control, the nearest ones: what a "Yes" there answers, and which button enter in a field would press. */
-    static Dictionary<string, object> Box(AutomationElement e)
+    /** The words and the buttons around a control, the nearest ones: what a "Yes" there answers, and which button enter in a field would press.
+     *  `near`: only the words at this place, whatever they belong to. Throws when nobody can say: "nothing there" would be a promise. */
+    static Dictionary<string, object> Box(AutomationElement e, POINT? near)
     {
         List<AutomationElement> above;
         bool canPress;
         AutomationElement c = Pick(e, out above, out canPress);
         int[] me = c.GetRuntimeId();
         var cache = new CacheRequest { TreeScope = TreeScope.Element };
-        foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.IsOffscreenProperty, AutomationElement.RuntimeIdProperty }) cache.Add(p);
+        foreach (var p in new[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.IsOffscreenProperty, AutomationElement.RuntimeIdProperty, AutomationElement.BoundingRectangleProperty }) cache.Add(p);
         var kinds = new[] { ControlType.Text, ControlType.Button, ControlType.SplitButton, ControlType.Hyperlink, ControlType.Edit, ControlType.ComboBox, ControlType.CheckBox, ControlType.RadioButton, c.Current.ControlType };
         var wanted = new OrCondition(kinds.Select(delegate(ControlType t) { return (Condition)new PropertyCondition(AutomationElement.ControlTypeProperty, t); }).ToArray());
-        var texts = new List<string>(); var buttons = new List<string>();
+        var texts = new List<string>(); var buttons = new List<string>(); var fields = new List<string>();
         AutomationElement up = c;
+        // A page, or a box without a name: the words in it, not those around it.
+        bool holds = Array.IndexOf(new[] { ControlType.Document, ControlType.Pane, ControlType.Window, ControlType.Group, ControlType.Custom }, c.Current.ControlType) >= 0;
         for (int i = 0; i < 12; i++)
         {
-            try { up = TreeWalker.ControlViewWalker.GetParent(up); } catch (ElementNotAvailableException) { break; }
+            if (i > 0 || !holds) up = TreeWalker.ControlViewWalker.GetParent(up);
             if (up == null || up == AutomationElement.RootElement) break;
             AutomationElementCollection found;
             using (cache.Activate()) found = up.FindAll(TreeScope.Descendants, wanted);
             var list = found.Cast<AutomationElement>().Where(delegate(AutomationElement x) { return !x.Cached.IsOffscreen; }).ToList();
             int here = list.FindIndex(delegate(AutomationElement x) { return Automation.Compare((int[])x.GetCachedPropertyValue(AutomationElement.RuntimeIdProperty), me); });
-            texts.Clear(); buttons.Clear();
+            texts.Clear(); buttons.Clear(); fields.Clear();
+            foreach (var x in list.Where(delegate(AutomationElement q) { return q.Cached.ControlType == ControlType.Edit || q.Cached.ControlType == ControlType.ComboBox; }).Take(6))
+                try { string v = x.Current.IsPassword ? null : Written(x); if (!string.IsNullOrEmpty(v)) fields.Add(Cut(v, 200)); } catch (ElementNotAvailableException) { }
             // The nearest words come before a button, the small print behind it.
             for (int k = Math.Max(here, 0) - 1; k >= 0 && texts.Count < 6; k--) if (list[k].Cached.ControlType == ControlType.Text) Put(texts, list[k], 0);
             for (int k = here + 1, n = texts.Count + 4; k < list.Count && texts.Count < n; k++) if (list[k].Cached.ControlType == ControlType.Text) Put(texts, list[k], texts.Count);
             for (int k = here + 1; k < list.Count && buttons.Count < 12; k++) if (IsButton(list[k])) Put(buttons, list[k], buttons.Count);
             for (int k = here - 1, n = buttons.Count + 6; k >= 0 && buttons.Count < n; k--) if (IsButton(list[k])) Put(buttons, list[k], buttons.Count);
             bool window = up.Current.ControlType == ControlType.Window || up.Current.ControlType == ControlType.Document;
+            if (here < 0) foreach (var x in list.Where(delegate(AutomationElement q) { return q.Cached.ControlType == ControlType.Text && q.Cached.Name.IndexOf('?') >= 0; }).Take(8)) Put(texts, x, 0);
+            if (near != null)
+            {
+                texts.Clear();
+                int far = 160; try { far = far * (int)GetDpiForWindow(GetForegroundWindow()) / 96; } catch (EntryPointNotFoundException) { }
+                foreach (var x in list)
+                {
+                    var r = x.Cached.BoundingRectangle;
+                    if (r.IsEmpty || texts.Count >= 12) continue;
+                    double dx = Math.Max(0, Math.Max(r.Left - near.Value.X, near.Value.X - r.Right)), dy = Math.Max(0, Math.Max(r.Top - near.Value.Y, near.Value.Y - r.Bottom));
+                    if (x.Cached.ControlType == ControlType.Text && dx * dx + dy * dy <= far * far) Put(texts, x, texts.Count);
+                }
+                if (!window) continue;
+            }
             if (window || (texts.Count > 0 && buttons.Count > 0)) break;
         }
-        return Map("texts", texts, "buttons", buttons);
+        return Map("texts", texts, "buttons", buttons, "fields", fields);
     }
     static bool IsButton(AutomationElement x) { ControlType t = x.Cached.ControlType; return t == ControlType.Button || t == ControlType.SplitButton; }
     static void Put(List<string> list, AutomationElement x, int at) { string n = Cut(Clean(x.Cached.Name), 300); if (n.Length > 1) list.Insert(at, n); }
@@ -765,6 +859,16 @@ public static class ImpexHands
         var said = Within(3000, delegate() { var e = AutomationElement.FocusedElement; return e == null || !(e.Current.IsPassword || Array.IndexOf(pressed, e.Current.ControlType) >= 0) ? "yes" : "no"; }, true);
         return said == "yes";
     }
+    /** The program has dealt with everything before. While it opens a box it does not answer, and what is typed meanwhile presses the buttons of
+     *  that box: so each letter waits for this. */
+    static bool Follows(IntPtr window)
+    {
+        uint pid; IntPtr r;
+        var g = new GUITHREADINFO(); g.size = Marshal.SizeOf(typeof(GUITHREADINFO));
+        IntPtr to = GetGUIThreadInfo(GetWindowThreadProcessId(window, out pid), ref g) && g.focus != IntPtr.Zero ? g.focus : window;
+        return SendMessageTimeout(to, 0, IntPtr.Zero, IntPtr.Zero, 2, 3000, out r) != IntPtr.Zero || !IsWindow(window);
+    }
+    static readonly Regex digits = new Regex(@"\d+", RegexOptions.CultureInvariant);
     /** What was judged must be what is there when the key or the button goes down. */
     static void StillThere(Dictionary<string, object> m, Func<AutomationElement> look, IntPtr window)
     {
@@ -775,7 +879,10 @@ public static class ImpexHands
         if (was.ContainsKey("win") && Convert.ToInt64(was["win"]) != (root == IntPtr.Zero ? window : root).ToInt64()) throw new HandsProblem("Another window is there now.", "changed");
         if (!was.ContainsKey("type")) return;
         var now = Within(5000, delegate() { return Read(look()); }, true) ?? Map("name", "", "type", "");
-        if ((string)now["name"] != Str(was, "name") || (string)now["type"] != Str(was, "type")) throw new HandsProblem("Something else is there now.", "changed");
+        string name = (string)now["name"], before = Str(was, "name");
+        // "Pause 0:12" is "Pause 0:13" by now. That counts as the same only where nothing had to be asked.
+        if (Bool(was, "loose")) { name = digits.Replace(name, "0"); before = digits.Replace(before, "0"); }
+        if (name != before || (string)now["type"] != Str(was, "type")) throw new HandsProblem("Something else is there now.", "changed");
     }
     static bool Small(AutomationElement e) { var r = e.Current.BoundingRectangle; return !r.IsEmpty && r.Height < 260; }
 
@@ -1001,11 +1108,19 @@ public static class ImpexHands
                 if (!outside) { Check(); LeaveOwn(); outside = true; f = GetForegroundWindow(); }
                 var a = (outside ? Within(5000, delegate() { return Read(AutomationElement.FocusedElement, true); }, true) : null) ?? new Dictionary<string, object>();
                 a.Remove("left"); a.Remove("top");
+                if (IsClipboardFormatAvailable(15)) a["copied"] = "files";
                 Describe(a, f);
                 return a;
             }
             case "at": return At(x, y, Str(m, "near"));
-            case "box": return Within(5000, delegate() { return Box(Bool(m, "focus") ? AutomationElement.FocusedElement : AutomationElement.FromPoint(new System.Windows.Point(x, y))); }, true) ?? Map("texts", new List<string>(), "buttons", new List<string>());
+            case "box":
+            {
+                Func<Dictionary<string, object>> box = delegate() { return Box(Bool(m, "focus") ? AutomationElement.FocusedElement : AutomationElement.FromPoint(new System.Windows.Point(x, y)), Bool(m, "close") ? new POINT { X = x, Y = y } : (POINT?)null); };
+                var b = Within(5000, box, true);
+                if (b == null) { Thread.Sleep(150); b = Within(5000, box, true); } // something changed while it was read
+                if (b == null) throw new HandsProblem("Windows cannot say what stands around it, so it is not known what this would do. Look again.", "failed");
+                return b;
+            }
             case "files": return Map("files", Files(new IntPtr(Convert.ToInt64(m["win"])), Str(m, "name")));
             case "controls": return List(x, y, Int(m, "w"), Int(m, "h"), Str(m, "find"));
             case "move": Glide(x, y); return null;
@@ -1050,9 +1165,13 @@ public static class ImpexHands
                 bool soft = Str(m, "newline") == "shift";
                 int done = 0, moves = focusMoves;
                 IntPtr start = GetForegroundWindow();
+                // A number, a code: a page can go on to the next field by itself, and that one can be for a password.
+                bool code = text.Length <= 24 && text.Count(char.IsDigit) * 2 >= text.Length;
                 foreach (char c in text)
                 {
                     Check();
+                    if (code && done > 0) Pause(60);
+                    if (!Follows(start)) throw new HandsProblem("The program does not answer after " + done + " characters, so the rest was not written.", done == 0 ? "failed" : "moved");
                     // A box that pops up in the middle would take the rest of the words for its buttons.
                     IntPtr f = GetForegroundWindow();
                     for (int i = 0; i < 15 && f == IntPtr.Zero; i++) { Thread.Sleep(10); f = GetForegroundWindow(); }
@@ -1076,6 +1195,7 @@ public static class ImpexHands
             case "keys":
             {
                 KeysOutside();
+                Follows(GetForegroundWindow());
                 StillThere(m, delegate() { return AutomationElement.FocusedElement; }, GetForegroundWindow());
                 foreach (object chord in (IEnumerable)m["chords"])
                 {
