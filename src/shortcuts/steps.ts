@@ -4,7 +4,7 @@
 // such evidence does not belong in this list, because a wrong setting fails silently on the phone.
 import type { Plist } from "./plist.ts";
 import { appId } from "./apps.ts";
-import { AS, label, refs, type Build } from "./build.ts";
+import { AS, isNumber, label, refs, type Build } from "./build.ts";
 
 /** What a value is; decides which details it has and how it is compared. */
 export type Sort = "text" | "number" | "date" | "list" | "event" | "reminder" | "place" | "weather" | "photo" | "file" | "link" | "contact" | "data" | "any";
@@ -88,7 +88,7 @@ export const KINDS: Record<string, Kind> = {
     make: (s, b) => {
       const from = s.options?.length ? b.list(s.options) : b.whole(s.value);
       const of = b.sourceOf(s.value);
-      b.out(s, `${A}choosefromlist`, { WFInput: from, WFChooseFromListActionPrompt: b.text(s.question), ...(s.amount === "many" ? { WFChooseFromListActionSelectMultiple: true } : {}) }, "Selected Item", s.options?.length ? "text" : of?.sort ?? "any", { many: s.amount === "many", ...(of?.day ? { day: true } : {}) });
+      b.out(s, `${A}choosefromlist`, { WFInput: from, WFChooseFromListActionPrompt: b.text(s.question), ...(s.amount === "many" ? { WFChooseFromListActionSelectMultiple: true } : {}) }, "Selected Item", s.options?.length ? "text" : of?.sort ?? "any", { many: s.amount === "many", ...(of?.day ? { day: true } : {}), ...(s.options?.length && s.options.every(isNumber) ? { digits: true } : {}) });
     },
   },
   menu: {

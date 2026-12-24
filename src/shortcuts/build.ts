@@ -10,7 +10,7 @@ export interface Action { WFWorkflowActionIdentifier: string; WFWorkflowActionPa
 /** Something the phone asks once, while the shortcut is being added. */
 export interface Question { ActionIndex: number; Category: "Parameter"; ParameterKey: string; Text: string; DefaultValue?: string }
 /** `show`: how a date reads in a text. `day`: the weather of a whole day, not of this minute. */
-export interface Source { token: Keyed; sort: Sort; many?: boolean; show?: Keyed; day?: boolean }
+export interface Source { token: Keyed; sort: Sort; many?: boolean; show?: Keyed; day?: boolean; /** Words that are nothing but a number: "2" picked from a list. */ digits?: boolean }
 type Named = { save_as?: string };
 
 const A = "is.workflow.actions.";
@@ -124,6 +124,8 @@ export class Build {
   private readonly blocks: { kind: string; group: string; id: string; sort: Sort; item?: string }[] = [];
   /** Values already brought into shape for a text (rounded, as a percentage): one map per block, so nothing made in a block is used after it. */
   private shaped: Map<string, Keyed>[] = [new Map()];
+  /** Names that hold words in one place at least: a branch or a round before may have given them, not the last step that did. */
+  private readonly wordy = new Set<string>();
   private readonly variables: ReadonlySet<string>;
   private readonly uuid: () => string;
 
@@ -142,7 +144,7 @@ export class Build {
   add(id: string, params: Keyed): number { return this.actions.push({ WFWorkflowActionIdentifier: id, WFWorkflowActionParameters: params }) - 1; }
 
   /** An action whose result later steps may use; `s.save_as` names it. */
-  out(s: Named, id: string, params: Keyed, name: string, sort: Sort, more: Pick<Source, "many" | "show" | "day"> = {}): Source {
+  out(s: Named, id: string, params: Keyed, name: string, sort: Sort, more: Pick<Source, "many" | "show" | "day" | "digits"> = {}): Source {
     const uuid = this.uuid();
     const own = s.save_as ? label(s.save_as) : undefined;
     this.add(id, { ...params, UUID: uuid, ...(own ? { CustomOutputName: own } : {}) });
@@ -154,6 +156,7 @@ export class Build {
   private save(name: string, source: Source) {
     const key = nameKey(name);
     this.forget(key);
+    this.holds(key, source);
     if (this.variables.has(key)) {
       this.add(`${A}setvariable`, { WFInput: attached(source.token), WFVariableName: label(name) });
       this.sources.set(key, { ...source, token: { Type: "Variable", VariableName: label(name) } });
@@ -166,8 +169,11 @@ export class Build {
     const input = more && !onlyRef(s.value) ? attached(this.out({}, `${A}gettext`, { WFTextActionText: this.text(s.value) }, "Text", "text").token) : this.whole(s.value);
     this.forget(nameKey(s.save_as!));
     this.add(A + (more ? "appendvariable" : "setvariable"), { WFInput: input, WFVariableName: label(s.save_as!) });
-    this.sources.set(nameKey(s.save_as!), { ...(before ?? { sort: isNumber(s.value) ? "number" : "text" }), token: { Type: "Variable", VariableName: label(s.save_as!) }, ...(more ? { many: true } : {}) });
+    const source: Source = { ...(before ?? { sort: isNumber(s.value) ? "number" : "text" }), token: { Type: "Variable", VariableName: label(s.save_as!) }, ...(more ? { many: true } : {}) };
+    this.sources.set(nameKey(s.save_as!), source);
+    this.holds(nameKey(s.save_as!), source);
   }
+  private holds(name: string, source: Source) { if (source.sort === "text" && !source.digits) this.wordy.add(name); }
 
   isRef(value: string | undefined): boolean { return !!onlyRef(value); }
   sourceOf(value: string | undefined): Source | undefined { const r = onlyRef(value); return r && !r.detail ? this.find(r.name) : undefined; }
@@ -305,11 +311,17 @@ export class Build {
     return this.out({}, `${A}math`, { WFInput: left, ...(sign === "+" ? {} : { WFMathOperation: sign }), WFMathOperand: right }, "Calculation Result", "number");
   }
 
+  /** A value to calculate with. Out of words ("15%" beside "Custom", what somebody copied) the number is taken first. */
+  private counted(ref: string): Keyed {
+    const r = onlyRef(ref)!;
+    if (r.detail || !(this.wordy.has(r.name) || ["clipboard", "input"].includes(r.name))) return this.whole(ref);
+    return attached(this.shape({ ...r, detail: "number in it" }, () => attached(this.out({}, `${A}detect.number`, { WFInput: this.whole(ref) }, "Numbers", "number").token)));
+  }
   /** A sum in words becomes one Calculate action per sign: the phone reads each number itself, so "12,50" works too. */
   math(s: Step) {
     const work = (e: Sum): string | Keyed => {
       if (typeof e === "string") return e;
-      if ("ref" in e) return this.whole(e.ref);
+      if ("ref" in e) return this.counted(e.ref);
       let [left, right] = [work(e.left), work(e.right)];
       if (typeof left === "string" && typeof right === "string") return String(solve(Number(left), e.sign, Number(right)));
       if (typeof left === "string" && (e.sign === "+" || e.sign === "×")) [left, right] = [right, left];

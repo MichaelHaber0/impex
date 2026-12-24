@@ -50,6 +50,26 @@ test("a tip in percent is counted in hundredths and money gets two decimals", ()
   assert.equal(params(p, "format.number").WFNumberFormatDecimalPlaces, 2);
 });
 
+test("a sum takes the number out of an answer in words, whichever branch gave it", () => {
+  // As a free model planned it: "15%" beside "Custom" stays words, and what a phone makes of 200 times "15%" is not written anywhere.
+  const picked = { do: "choose", question: "How much tip?", options: ["10%", "15%", "Custom"], save_as: "picked" }, typed = { do: "ask", question: "Your tip in percent?", type: "number", save_as: "tip" }, taken = { do: "set", value: "{picked}", save_as: "tip" };
+  const sum = [{ do: "math", value: "{bill} * {tip}%", save_as: "extra" }, { do: "math", value: "{bill} + {bill} * {tip}%", save_as: "total" }, { do: "show", text: "{extra} of {total}" }];
+  const bill = { do: "ask", question: "How much is the bill?", type: "number", save_as: "bill" };
+  for (const [custom, other] of [[typed, taken], [taken, typed]]) {
+    const p = plan([bill, picked, { do: "if", value: "{picked}", is: custom === typed ? "is" : "is_not", than: "Custom" }, custom, { do: "else" }, other, { do: "end" }, ...sum]);
+    const at = ids(p).indexOf("detect.number");
+    assert.equal(ids(p)[at + 1], "math", "right before the first sum");
+    assert.equal(ids(p).filter((x) => x === "detect.number").length, 1, "once for both sums");
+    assert.match(JSON.stringify(params(p, "detect.number")), /"VariableName":"Tip"/);
+    assert.match(JSON.stringify(params(p, "math")), new RegExp(String(params(p, "detect.number").UUID)));
+  }
+  for (const value of ["{clipboard}", "{input}"]) assert.ok(ids(plan([{ do: "math", value: `${value} * 1.2`, save_as: "total" }, { do: "show", text: "{total}" }], value === "{input}" ? { start: "share text" } : {})).includes("detect.number"), value);
+  // A number stays as it is: asked for as one, chosen from plain numbers, worked out before, or loaded.
+  for (const from of [typed, { do: "choose", question: "How many?", options: ["1", "2"], save_as: "tip" }, { do: "math", value: "{bill} / 3", save_as: "tip" }, { do: "get_data", url: "https://open.er-api.com/v6/latest/USD", value: "rates.EUR", save_as: "tip" }]) {
+    assert.equal(ids(plan([bill, from, ...sum])).includes("detect.number"), false, from.do);
+  }
+});
+
 test("a chance of rain is compared in percent, whichever way the phone gives it", () => {
   const p = plan([{ do: "weather", at: "today", save_as: "day" }, { do: "if", value: "{day.rain_chance}", is: "over", than: "50%" }, { do: "notify", text: "Take an umbrella, {day.rain_chance}" }, { do: "end" }]);
   // Once before the If and used again in the text: a fraction (0.4) becomes 40, a percentage stays.
