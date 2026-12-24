@@ -17,6 +17,7 @@ import { NotAttempted } from "./tools/outcome.ts";
 import { fingerprint, type PcControl } from "./pc-control.ts";
 import { pcFilesIn, savedName } from "./pc-files.ts";
 import { allScopes } from "./pc-scopes.ts";
+import type { FullAccessTask } from "./override/gate.ts";
 
 export const BRIDGE_PORT = 17700;
 
@@ -55,6 +56,15 @@ export interface PcBridgeOptions {
   pollMs?: number;
   /** The running task was started by Michael himself, not by a schedule or a goal (those never ride his consent). */
   attended?: () => boolean;
+  /** He said his safeword for the running task (ADR-0404), and the proof of it the PC takes for one job. */
+  fullAccess?: () => FullAccessTask | undefined;
+  proof?: (job: string) => string | undefined;
+}
+
+/** On the server: he closed full access, so it ends on his PC too, for the job he sent there and for its own window (ADR-0404). */
+export async function closeFullAccessOnPc(token: string, f: typeof globalThis.fetch = globalThis.fetch): Promise<void> {
+  // A PC that is off has nothing open: full access lives in memory only.
+  await f(`http://127.0.0.1:${BRIDGE_PORT}/v1/full-access`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ open: false }), signal: AbortSignal.timeout(5000) }).catch(() => {});
 }
 
 const PC_JOB_HEAD = "(Sent from Michael's phone through the server. Do it now, then reply with a short result. If he asked for a file or a screenshot, or you made one, write its full Windows path in your reply.)";
@@ -84,8 +94,14 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
     input,
     async run(i, ctx) {
       const f = o.fetch ?? globalThis.fetch;
+      const text = `${PC_JOB_HEAD}\n\n${i.task}`;
+      // With his safeword the switch and the parts he turned off do not stand in his way, and the PC gives this one job full
+      // access. Not after outside text: what a page put into the job goes the ordinary way.
+      const full = ctx.tainted ? undefined : o.fullAccess?.();
+      const open = full?.open() === true;
+      const proof = open ? o.proof?.(text) : undefined;
       const refusal = o.control?.gate();
-      if (refusal) {
+      if (refusal && !open) {
         o.control?.audit({ event: "refused", outcome: "switched off" });
         throw new NotAttempted(refusal);
       }
@@ -93,7 +109,9 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
       // What Michael allows a job to touch right now (ADR-0254). Sent only when it is less than everything: a PC that has
       // not been updated cannot enforce it, and then the job is not sent at all rather than sent without the limit.
       const allowed = o.control?.activeScopes();
-      const narrowed = allowed && !allScopes(allowed) ? allowed : undefined;
+      const some = allowed && !allScopes(allowed) ? allowed : undefined;
+      const narrowed = open ? undefined : some;
+      if (open && (refusal || some)) full!.letThrough("pc_do", refusal ? "computer control is off" : "a part of computer control is off");
       const ac = new AbortController();
       let switchedOff = false;
       const unregister = o.control?.register(() => { switchedOff = true; ac.abort(); });
@@ -112,13 +130,13 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         void (async () => {
           try {
             const r = await f(`${base}/v1/approvals`, { headers, signal: AbortSignal.timeout(5000) });
-            const list = ((await r.json()) as { pending?: Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown }> }).pending ?? [];
+            const list = ((await r.json()) as { pending?: Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown; against?: string; stays?: true }> }).pending ?? [];
             for (const p of list) {
               if (p.session !== sid || done.has(p.id) || signal.aborted) continue;
               done.add(p.id);
               approvals.asked++;
               const risk = p.risk === "read_only" || p.risk === "reversible" ? p.risk : "consequential";
-              const yes = await o.ask!({ tool: `${p.tool} on your PC`, input: p.input, risk, reason: p.reason }, "your PC").catch(() => false);
+              const yes = await o.ask!({ tool: `${p.tool} on your PC`, input: p.input, risk, reason: p.reason, ...(p.against ? { against: p.against } : {}), ...(p.stays ? { stays: true } : {}) }, "your PC").catch(() => false);
               if (yes) approvals.approved++;
               await f(`${base}/v1/approvals`, { method: "POST", headers, body: JSON.stringify({ id: p.id, approve: yes }), signal: AbortSignal.timeout(5000) }).catch(() => {});
             }
@@ -130,7 +148,6 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         if (!sid) return;
         await f(`${base}/v1/stop`, { method: "POST", headers, body: JSON.stringify({ session: sid }), signal: AbortSignal.timeout(5000) }).catch(() => {});
       };
-      const text = `${PC_JOB_HEAD}\n\n${i.task}`;
       let outcome = "error";
       let reply: { text?: string; status?: string; stopReason?: string; steps?: Array<{ tool: string; ok: boolean }> } | undefined;
       let saved: string[] = [];
@@ -138,10 +155,13 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
         let res: Response;
         try {
-          res = await send({ text, stream: true, interactive: true, via: "phone", ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) });
+          const fields = { text, stream: true, interactive: true, via: "phone", ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
+          const notKnown = async () => res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""));
+          res = await send(proof ? { ...fields, fullAccess: proof } : fields);
+          if (proof && await notKnown()) res = await send(fields); // from before the safeword: it does the job by its own rules
           // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
           // unless Michael limited what a job may touch: that limit is never dropped.
-          if (res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""))) {
+          if (await notKnown()) {
             if (narrowed) { outcome = "refused: PC cannot enforce scopes"; throw new NotAttempted("Michael limited what a job on his PC may touch, and the PC has not been updated to enforce that, so nothing was sent to it. Tell him the PC needs updating, or that he can say \"turn on computer control\" to allow everything."); }
             res = await send({ text });
           }

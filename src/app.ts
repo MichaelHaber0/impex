@@ -158,7 +158,7 @@ import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
 import { setOpenCheck } from "./shell/opened.ts";
-import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
+import { BRIDGE_PORT, closeFullAccessOnPc, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
@@ -1206,6 +1206,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(pcControl ? { control: pcControl } : {}),
       // A question the PC's own rules put to Michael goes to his phone, never answered by a model.
       ask: askMichael, saveDir: path.join(config.dataDir, "screenshots"), attended: () => !currentTaskOrigin()?.unattended,
+      fullAccess: () => currentTaskOrigin()?.fullAccess, proof: safeword.proof,
     })] : []),
     ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool({ selfRoot, dataDir: config.dataDir })] : []),
     // ask_chatgpt bills the OpenAI API per call: offered only when the paid rule allows it (E-85).
@@ -1234,6 +1235,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   safeword.onChange(switchOnSelf);
   safeword.access.onOpen(switchOnSelf); // set on his other computer
+  const pcKey = process.env.IMPEX_PC_TOKEN?.trim();
+  if (pcKey) safeword.access.onClose(() => void closeFullAccessOnPc(pcKey, overrides.fetch));
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
   tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
   tools.describeGroup(ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION);

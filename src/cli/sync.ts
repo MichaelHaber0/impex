@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
+import type { App } from "../app.ts";
 import { memoryDeletionIds } from "../memory/store.ts";
 import type { SecretVault, VaultFile } from "../secrets/vault.ts";
 import { isEntryPoint } from "../shared/entry.ts";
@@ -22,7 +23,9 @@ const FILES = [
   // The list of connections (ADR-0092): settings only, removals as tombstones. Keys travel in the vault; sign-ins
   // never travel (per computer). A copy written by older code still holds sign-ins (`auth`): then it is not synced.
   { name: "connections.json", list: "connections", key: "name", skipWhenItemHas: "auth" },
-] as const satisfies ReadonlyArray<{ name: string; list: string; key: string; skipWhenItemHas?: string }>;
+  // His safeword (ADR-0404): only its fingerprint, in a file nobody else on the computer may read. The newer one wins, a removal too.
+  { name: "safeword.json", list: "words", key: "id", onlyHis: true },
+] as const satisfies ReadonlyArray<{ name: string; list: string; key: string; skipWhenItemHas?: string; onlyHis?: true }>;
 
 export interface SyncTarget {
   host: string; // user@address
@@ -66,7 +69,7 @@ export function ssh(t: SyncTarget, command: string, input?: string): string {
   return r.stdout;
 }
 
-/** Merge the three files both ways. Returns how many items each side now has. */
+/** Merge the files both ways. Returns how many items each side now has. */
 export function syncMemory(localDir: string, t: SyncTarget): string[] {
   const report: string[] = [];
   for (const f of FILES) {
@@ -90,13 +93,21 @@ export function syncMemory(localDir: string, t: SyncTarget): string[] {
     const merged = mergeDocs(local, remote, f.list, f.key);
     const text = JSON.stringify(merged, null, 2);
     if (JSON.stringify(local) !== JSON.stringify(merged)) {
-      fs.writeFileSync(`${localFile}.tmp`, text, "utf8");
+      fs.writeFileSync(`${localFile}.tmp`, text, { encoding: "utf8", ...("onlyHis" in f ? { mode: 0o600 } : {}) });
       renameRetry(`${localFile}.tmp`, localFile);
     }
-    if (JSON.stringify(remote) !== JSON.stringify(merged)) ssh(t, `cat > '${remoteFile}.tmp' && mv '${remoteFile}.tmp' '${remoteFile}'`, text);
+    if (JSON.stringify(remote) !== JSON.stringify(merged)) ssh(t, `${"onlyHis" in f ? "umask 077 && " : ""}cat > '${remoteFile}.tmp' && mv '${remoteFile}.tmp' '${remoteFile}'`, text);
     report.push(`${f.name}: ${(merged[f.list] as unknown[]).length}`);
   }
   return report;
+}
+
+/** A rule or a safeword he sets here reaches the other computer within seconds, not 15 minutes (ADR-0090, ADR-0404). */
+export function syncSoon(a: Pick<App, "directives" | "safeword">, run: () => void, afterMs = 5_000): void {
+  let soon: NodeJS.Timeout | undefined;
+  const again = () => { clearTimeout(soon); soon = setTimeout(run, afterMs); soon.unref(); };
+  a.directives.onChange(again);
+  a.safeword.onChange(again);
 }
 
 export function syncTarget(env: NodeJS.ProcessEnv = process.env): SyncTarget | undefined {

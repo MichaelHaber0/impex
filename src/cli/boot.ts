@@ -19,7 +19,7 @@ import { autonomyNote } from "./commands.ts";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { childEnv } from "../tools/builtin/pc.ts";
-import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
+import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncSoon, syncTarget, syncVault } from "./sync.ts";
 import { startAutomations } from "../automations/index.ts";
 import { startBridge } from "../bridge.ts";
 import { SERVICE_RESTART_CODE, cleanEnv, installHelper, nextPort, relaunchNote, restartMode, startRelauncher, takeMarker, writeMarker, type UpdateMarker } from "../self/restart.ts";
@@ -455,15 +455,9 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
       };
       setTimeout(sync, 20_000).unref();
       setInterval(sync, 15 * 60_000).unref();
-      // A standing rule Michael sets or lifts here reaches the other computer within seconds, not 15 minutes (ADR-0090).
-      let soon: NodeJS.Timeout | undefined;
-      a.directives.onChange(() => {
-        if (soon) clearTimeout(soon);
-        soon = setTimeout(() => {
-          try { a.logger.info("memory_sync", { result: syncMemory(a.config.dataDir, target).join(", "), reason: "rule" }); }
-          catch (e) { a.logger.warn("memory_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
-        }, 5_000);
-        soon.unref();
+      syncSoon(a, () => {
+        try { a.logger.info("memory_sync", { result: syncMemory(a.config.dataDir, target).join(", "), reason: "rule" }); }
+        catch (e) { a.logger.warn("memory_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
       });
     }
     // Michael hears what his standing rules hold back (first time, then at most weekly) and when one runs out; nothing else.

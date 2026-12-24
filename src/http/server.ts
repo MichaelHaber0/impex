@@ -101,6 +101,8 @@ const body = z
     scopes: z.array(z.enum(SCOPES)).max(SCOPES.length).optional(),
     /** The task that sent this job had read private data (S-02): this one holds it too, so its models and tools treat it so (E-1370). */
     private: z.literal(true).optional(),
+    /** With `via`: he said his safeword on his phone (ADR-0404). A proof for this one job, checked against this PC's fingerprint. */
+    fullAccess: z.string().max(200).optional(),
   })
   .strict();
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
@@ -749,6 +751,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         app.processes?.stopAll("Michael's emergency stop");
         return send(res, 200, { ...state, ended });
       }
+      if (route === "/v1/full-access" && post) {
+        // His "close full access" on the phone (ADR-0404). It only ever closes.
+        if (!await json(z.object({ open: z.literal(false) }).strict(), 'Body must be JSON: {"open": false}.')) return;
+        app.safeword.access.close();
+        return send(res, 200, { open: false });
+      }
       if (route === "/v1/stop" && post) {
         let sid = "";
         try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
@@ -1032,8 +1040,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         streaming();
         return void res.end(`${JSON.stringify({ type: "reply", ...answer })}\n`);
       }
-      // His own request, typed or spoken: it counts from now, however long it waits its turn.
-      const fullAccess = his ? app.safeword.access.forTask() : undefined;
+      // His own request, typed or spoken: it counts from now, however long it waits its turn. A job from his phone brings a proof.
+      const job = parsed.via && parsed.fullAccess ? app.safeword.forJob(parsed.fullAccess, parsed.text) : undefined;
+      const fullAccess = his ? app.safeword.access.forTask() : job;
 
       const ac = new AbortController();
       // A phone drops the connection when it locks or switches apps (ADR-0047): the work goes on and is saved with
@@ -1105,6 +1114,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       void run.catch(() => {}).finally(() => {
         if (running.get(sessionId) === ac) running.delete(sessionId);
         app.pcScopes.set(sessionId, undefined);
+        job?.end();
       });
       try {
         const reply = await run;

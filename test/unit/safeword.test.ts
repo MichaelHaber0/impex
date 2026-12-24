@@ -461,25 +461,60 @@ test("a fingerprint that the sync brings is used at once, and a removal too", as
   assert.equal(there.s.access.until(), undefined, "removed on one computer closes it on the other");
 });
 
-test("a job for the PC carries a proof that only a holder of the same fingerprint can make, for that job and a few minutes", () => {
-  const server = withWord(), pc = setup(), stranger = withWord();
+/** The server and his PC with the same word, as the sync leaves them. */
+function pair() {
+  const server = withWord({ home: false }), pc = setup();
   fs.copyFileSync(path.join(server.dir, "safeword.json"), path.join(pc.dir, "safeword.json"));
+  return { server, pc };
+}
+
+test("a job for the PC carries a proof that only a holder of the same fingerprint can make, for that job and a few minutes", () => {
+  const { server, pc } = pair(), stranger = withWord();
   const proof = server.s.proof("tidy the desktop")!;
   assert.doesNotMatch(proof, secret);
-  assert.equal(pc.s.proves(proof, "wipe the desktop"), false, "another job");
-  assert.equal(stranger.s.proves(proof, "tidy the desktop"), false, "another fingerprint");
-  assert.equal(pc.s.proves(proof, "tidy the desktop"), true);
-  assert.equal(pc.s.proves(proof, "tidy the desktop"), false, "once only");
+  assert.equal(pc.s.forJob(proof, "wipe the desktop"), undefined, "another job");
+  assert.equal(stranger.s.forJob(proof, "tidy the desktop"), undefined, "another fingerprint");
+  assert.equal(pc.s.forJob(proof, "tidy the desktop")?.open(), true);
+  assert.equal(pc.s.forJob(proof, "tidy the desktop"), undefined, "once only");
   const late = server.s.proof("tidy the desktop")!;
   pc.pass(10 * 60_000);
-  assert.equal(pc.s.proves(late, "tidy the desktop"), false, "too late");
+  assert.equal(pc.s.forJob(late, "tidy the desktop"), undefined, "too late");
   assert.equal(setup().s.proof("x"), undefined, "no word, no proof");
   const fresh = withWord();
   const good = fresh.s.proof("tidy the desktop")!;
   const bent = good.slice(0, -1) + (good.endsWith("0") ? "1" : "0");
   const later = good.replace(/^\d+/, (n) => String(Number(n) + 60_000));
-  for (const junk of ["", "1.2", "a.b.c", bent, later, `${good}0`]) assert.equal(fresh.s.proves(junk, "tidy the desktop"), false, junk);
-  assert.equal(fresh.s.proves(good, "tidy the desktop"), true);
+  for (const junk of ["", "1.2", "a.b.c", bent, later, `${good}0`]) assert.equal(fresh.s.forJob(junk, "tidy the desktop"), undefined, junk);
+  assert.equal(fresh.s.forJob(good, "tidy the desktop")?.open(), true);
+});
+
+test("such a job has full access for itself alone, until it ends, he closes it there or the word is gone", () => {
+  const { server, pc } = pair();
+  let opened = 0;
+  pc.s.access.onOpen(() => { opened++; });
+  const job = () => pc.s.forJob(server.s.proof("tidy the desktop")!, "tidy the desktop")!;
+  const first = job();
+  assert.equal(opened, 1, "what comes with full access is there for it");
+  assert.equal(pc.s.access.until(), undefined);
+  assert.equal(pc.s.access.forTask().open(), false, "nobody else on the PC has it");
+  assert.match(pc.say("is full access open?", "window").answer!, /^Only a job you sent from your phone has full access on this PC right now\. "Close full access" ends it\.$/);
+  first.letThrough("shell", "rule 3");
+  first.end();
+  assert.equal(first.open(), false);
+  assert.match(pc.say("close full access", "window").answer!, /not open on this PC/);
+  const second = job();
+  pc.pass(3 * HOUR);
+  assert.equal(second.open(), true, "a long job keeps it");
+  assert.match(pc.say("close full access", "window").answer!, /^Full access is closed on this PC\.$/);
+  assert.equal(second.open(), false);
+  const third = pc.s.forJob(server.s.proof("tidy the desktop")!, "tidy the desktop");
+  assert.equal(third, undefined, "the two clocks are three hours apart now: no proof is good that long");
+  const x = pair();
+  const fourth = x.pc.s.forJob(x.server.s.proof("a")!, "a")!;
+  x.pc.say(WORD, "window");
+  x.pc.say("remove my safeword", "window");
+  assert.equal(fourth.open(), false);
+  assert.deepEqual(pc.audit().map((e) => [e.event, e.place, e.tool, e.rule].filter(Boolean).join(" ")), ["opened_for_job", "let_through shell rule 3", "opened_for_job", "closed window"]);
 });
 
 // ---- the record --------------------------------------------------------------------------------------------------------------------

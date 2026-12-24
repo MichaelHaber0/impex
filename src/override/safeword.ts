@@ -48,7 +48,8 @@ export interface Safeword {
   access: FullAccess;
   /** For a job on his other computer: a proof that the safeword was said here, for this job and a few minutes. */
   proof(job: string): string | undefined;
-  proves(proof: string, job: string): boolean;
+  /** For a job from his other computer: full access for that job alone, when its proof is good. Call `end` when it is over. */
+  forJob(proof: string, job: string): (FullAccessTask & { end(): void }) | undefined;
 }
 
 export interface SafewordOptions {
@@ -118,6 +119,8 @@ export function createSafeword(o: SafewordOptions): Safeword {
   const tries = new Map<Place, number[]>();
   const locked = new Map<Place, number>();
   const usedProofs = new Map<string, number>();
+  /** The jobs of his other computer that have full access here while they run. */
+  const jobs = new Set<object>();
   const closers = new Set<() => void>();
   const openers: Array<() => void> = [];
   const changed: Array<() => void> = [];
@@ -164,9 +167,12 @@ export function createSafeword(o: SafewordOptions): Safeword {
   const isOpen = () => openUntil > 0 && current()?.hash === openedWith;
   const until = () => (openUntil > now() && isOpen() ? openUntil : undefined);
   const openLine = () => `Full access is open until ${clock(openUntil)}.`;
+  /** Each computer opens and closes its own; the server passes his "close" on to the PC (bridge.ts). */
+  const here = o.home ? " on this PC" : "";
   const close = (place?: Place) => {
-    const was = openUntil > 0;
+    const was = openUntil > 0 || jobs.size > 0;
     openUntil = 0;
+    jobs.clear();
     if (!was) return false;
     audit("closed", place ? { place } : {});
     tell(closers);
@@ -259,10 +265,12 @@ export function createSafeword(o: SafewordOptions): Safeword {
     // "Set my safeword to <the one he has>": the word was taken out, and what is left names none.
     if (c.kind === "set" && said && !c.word) return `That is the safeword you have now. ${openLine()} To choose another one, say "change my safeword".`;
     switch (c.kind) {
-      case "close": return close(place) ? "Full access is closed." : "Full access is not open.";
-      case "access": return until() !== undefined ? openLine() : have ? "Full access is closed. Say your safeword to open it." : `Full access is closed. ${NONE}`;
+      case "close": return close(place) ? `Full access is closed${here}.` : `Full access is not open${here}.`;
+      case "access":
+        if (until() === undefined && jobs.size) return `Only a job you sent from your phone has full access${here} right now. "Close full access" ends it.`;
+        return until() !== undefined ? openLine() : have ? `Full access is closed${here}. Say your safeword to open it.` : `Full access is closed. ${NONE}`;
       case "ask": return until() !== undefined ? openLine() : have ? "Say your safeword, and full access is open for an hour." : NONE;
-      case "status": return have ? `Your safeword is set. ${until() !== undefined ? openLine() : "Full access is closed."}` : NONE;
+      case "status": return have ? `Your safeword is set. ${until() !== undefined ? openLine() : `Full access is closed${here}.`}` : NONE;
       case "help": return have ? HELP : NONE;
       case "show": return have ? SECRET : NONE;
       case "forgot": return have ? SECRET : NONE;
@@ -321,7 +329,18 @@ export function createSafeword(o: SafewordOptions): Safeword {
     return { text: found.text };
   };
 
+  const letThrough = (tool: string, what: string) => audit("let_through", { tool, rule: what });
   const mac = (print: Print, head: string, job: string) => createHmac("sha256", Buffer.from(print.hash, "base64")).update(`${head}.${job}`).digest();
+  const proves = (print: Print, proof: string, job: string): boolean => {
+    const m = /^((\d{13})\.([0-9a-f]{18}))\.([0-9a-f]{64})$/.exec(proof);
+    if (!m) return false;
+    const ends = Number(m[2]);
+    if (ends < now() || ends > now() + 2 * PROOF_MS || usedProofs.has(m[3]!)) return false;
+    if (!timingSafeEqual(Buffer.from(m[4]!, "hex"), mac(print, m[1]!, job))) return false;
+    for (const [used, end] of usedProofs) if (end < now()) usedProofs.delete(used);
+    usedProofs.set(m[3]!, ends);
+    return true;
+  };
 
   return {
     hear,
@@ -332,7 +351,7 @@ export function createSafeword(o: SafewordOptions): Safeword {
     access: {
       until,
       close: () => void close(),
-      forTask: () => { const born = now(); return { open: () => openUntil > born && isOpen(), letThrough: (tool, what) => audit("let_through", { tool, rule: what }) }; },
+      forTask: () => { const born = now(); return { open: () => openUntil > born && isOpen(), letThrough }; },
       onOpen: (then) => void openers.push(then),
       onClose: (then) => { closers.add(then); return () => closers.delete(then); },
     },
@@ -342,16 +361,14 @@ export function createSafeword(o: SafewordOptions): Safeword {
       const head = `${now() + PROOF_MS}.${randomBytes(9).toString("hex")}`;
       return `${head}.${mac(print, head, job).toString("hex")}`;
     },
-    proves(proof, job) {
+    forJob(proof, job) {
       const print = current();
-      const m = /^((\d{13})\.([0-9a-f]{18}))\.([0-9a-f]{64})$/.exec(proof);
-      if (!print || !m) return false;
-      const ends = Number(m[2]);
-      if (ends < now() || ends > now() + 2 * PROOF_MS || usedProofs.has(m[3]!)) return false;
-      if (!timingSafeEqual(Buffer.from(m[4]!, "hex"), mac(print, m[1]!, job))) return false;
-      for (const [used, end] of usedProofs) if (end < now()) usedProofs.delete(used);
-      usedProofs.set(m[3]!, ends);
-      return true;
+      if (!print || !proves(print, proof, job)) return undefined;
+      const mine = {};
+      jobs.add(mine);
+      audit("opened_for_job");
+      tell(openers);
+      return { open: () => jobs.has(mine) && current()?.hash === print.hash, letThrough, end: () => void jobs.delete(mine) };
     },
   };
 }
