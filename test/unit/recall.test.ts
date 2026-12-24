@@ -577,6 +577,32 @@ test("what they answered when IMPEX asked about them is known from then on", () 
   assert.match(talkLine(rank(a, list, { now: NOW, max: 3 })[0]!, { now: NOW, zone: ZONE, said: 160, answer: 80, who: "Michael" }), /You asked: "Any allergies or foods you avoid\?" Michael: "shellfish"/);
 });
 
+test("who is coming, staying or working on a certain day: what was said for that day, also over the end of a month", () => {
+  const list = talks([[9, "my wife's parents are here from the 23rd to the 2nd, they only speak Portuguese", "A full house!"], [2, "guy named Trevor paid a deposit for the 27th, 4 people", "Noted."], [5, "we're off between christmas and new years", "Enjoy."], [40, "i stay home with our twins", "Two at once!"], [30, "Lena works from 2 to 9", "Okay."]]);
+  const at = (ask: string) => recall(list, ask).sort(), lines = (...i: number[]) => i.map((x) => list[x]!.said).sort();
+  for (const ask of ["whos coming on the 27th", "who is booked on the 27th?", "who's here on the 27th"]) assert.deepEqual(at(ask), lines(0, 1, 2), ask);
+  for (const ask of ["who's staying with us over new years", "who will be visiting on january 1"]) assert.deepEqual(at(ask), lines(0, 2), ask);
+  assert.deepEqual(at("who's here on january 2"), lines(0));
+  for (const ask of ["whos coming", "who's playing tonight", "who works for nasa"]) assert.deepEqual(at(ask), [], ask);
+});
+
+test("a question about the world brings up nothing for a word in common or for being near in meaning", () => {
+  const list = talks([[36, "The judges said our rumba was stiff", "Work on it."], [2, "guy named Trevor paid a deposit for the 27th, 4 people, first timers", "Noted."], [61, "I decided Ilse dies at the end", "Bold."], [155, "boat's a 34 foot Contender, named her Second Wind", "Nice."], [20, "aunt may won the pie contest", "Go aunt May!"]]);
+  for (const ask of ["Who invented the rumba?", "who won the marlins game", "what year did tolkien die", "how many feet in a fathom", "when was the zipper invented", "how many ounces are in a cup"]) assert.deepEqual(recall(list, ask), [], ask);
+  assert.deepEqual(recall(list, "who won the pie contest"), [list[4]!.said]);
+});
+
+test("what they charge, however short they put it; who they are for a bio; and how old the twins are", () => {
+  const list = talks([[160, "I run fishing charters out of Islamorada", "Good to meet you!"], [149, "half day is 700, full day 1100, six people max", "Got it."], [140, "our twins, Maya and June, just turned 3", "Happy birthday to them!"], [120, "maya bit another kid today", "It happens."], [15, "my knee is shot from crawling around on the floor", "Kneepads!"], [12, "the drive is 2 days", "Long."]]);
+  for (const ask of ["what do i charge for a full day", "what are my rates", "write a quote for a half day trip"]) assert.ok(recall(list, ask).includes(list[1]!.said), ask);
+  for (const ask of ["write a short bio for my website", "write the about us page", "help me with my linkedin headline"]) assert.ok(recall(list, ask).includes(list[0]!.said), ask);
+  for (const ask of ["how old are my kids", "how old are the girls"]) assert.ok(recall(list, ask).includes(list[2]!.said), ask);
+  for (const ask of ["easy workout i can do at home", "a good workout we can do on the beach"]) assert.deepEqual(recall(list, ask), [list[4]!.said], ask);
+  const back = talks([[8, "back's been killing me after long days on the tower", "Stretch."], [6, "back in the office tomorrow", "Okay."]]);
+  assert.deepEqual(recall(back, "suggest a workout for tonight"), [back[0]!.said]);
+  for (const said of ["i can do ten pushups now", "so i can do the dishes later", "the bio of lincoln is long"]) assert.deepEqual(recall(list, said), [], said);
+});
+
 test("what matters also comes up when they only say what they are about to do", () => {
   const list = talks([[100, "my passport expires in January", "Renew it soon."], [80, "my left knee hurts when I run downhill", "Take care."], [60, "my mother in law Carol can't have gluten", "Noted."]]);
   for (const [said, want] of [["we're flying to Rome after new year", 0], ["just signed up for a half marathon", 1], ["thinking about a marathon in spring", 1], ["we are having people over for dinner on saturday", 2], ["im so hungry", 2]] as const) assert.deepEqual(recall(list, said), [list[want]!.said], said);

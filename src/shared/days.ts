@@ -103,7 +103,9 @@ export function daysNamed(text: string, at: number, zone: string): Days {
     // "The 24th and 25th", "Jan 3, 4 and 6": each of them is a day.
     for (let i = 0; i < 4; i++) t = t.replace(/\b(the \d{1,2}(?:st|nd|rd|th),? (?:(?:and|or|&) )?)(?=\d{1,2}(?:st|nd|rd|th)\b)/g, "$1the ").replace(new RegExp(`\\b(${MONTH} \\d{1,2}(?:st|nd|rd|th)?)(,? (?:(?:and|or|&) )?)(?=\\d{1,2}(?:st|nd|rd|th)?\\b(?! ?(?:[:/%$]|am\\b|pm\\b|\\d|people\\b|guests?\\b)))`, "g"), "$1$3$2 ");
     const each = (re: RegExp, what: (m: RegExpMatchArray) => void) => { t = t.replace(re, (...m) => { what(m as unknown as RegExpMatchArray); return " "; }); };
-    if (!over) each(HOLIDAYS, (m) => { const [mm, d] = Object.entries(FEASTS).find(([how]) => new RegExp(`^(?:${how})$`, "i").test(m[0]))![1]; add(next(mm, d)); });
+    const feast = (name: string) => { const [mm, d] = Object.entries(FEASTS).find(([how]) => new RegExp(`^(?:${how})$`, "i").test(name))![1]; return next(mm, d); };
+    if (!over) each(new RegExp(`\\b(?:between|from) (${HOLIDAYS.source}) (?:and|to|through|thru|until|till) (${HOLIDAYS.source})`, "gi"), (m) => add(feast(m[1]!), Math.max(feast(m[1]!), feast(m[2]!))));
+    if (!over) each(HOLIDAYS, (m) => add(feast(m[0])));
     each(/\bday after tomorrow\b/g, () => add(today + 2));
     each(/\b(?:tomorrow|tmrw|tmr|2morrow)\b/g, () => add(today + 1));
     if (!over) each(/\b(?:today|tonight|this (?:morning|afternoon|evening))\b/g, () => add(today));
@@ -119,7 +121,7 @@ export function daysNamed(text: string, at: number, zone: string): Days {
     });
     each(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ${MONTH}\\b`, "g"), (m) => add(next(monthOf(m[2]!), Number(m[1]))));
     each(/\b(?:on|by|until|till|from|for|due|is) (1[0-2]|0?[1-9])\/(3[01]|[12]\d|0?[1-9])\b/g, (m) => add(next(Number(m[1]) - 1, Number(m[2]))));
-    each(/\bthe (\d{1,2})(?:st|nd|rd|th)(?: ?(?:to|-|–|through|until|till) ?(?:the )?(\d{1,2})(?:st|nd|rd|th)?)?\b/g, (m) => { const d = Number(m[1]), n = d < now.getUTCDate() ? month + 1 : month; add(day(n, d), day(n, Math.max(d, Number(m[2] ?? d)))); });
+    each(/\bthe (\d{1,2})(?:st|nd|rd|th)(?: ?(?:to|-|–|through|until|till) ?(?:the )?(\d{1,2})(?:st|nd|rd|th)?)?\b/g, (m) => { const d = Number(m[1]), n = d < now.getUTCDate() ? month + 1 : month, to = Number(m[2] ?? d); add(day(n, d), day(to < d ? n + 1 : n, to)); });
     each(new RegExp(`\\b(?:(?:in|this|next|early|mid|late|by|until|during) ${MONTH}|(?!may\\b|march\\b)${MONTH})\\b`, "g"), (m) => { const n = monthOf(m[1] ?? m[2]!), y = n < month ? year + 1 : year; add(Math.max(today, day(n, 1, y)), day(n + 1, 1, y) - 1); weekly.length = every; }); // "fridays off in January" are no others
     const weeks = HABIT.test(t) && (t.match(new RegExp(`\\b${DAY_NAME}\\b`, "g"))?.length ?? 0) > 1 && !/\b(?:this|next|coming)\b/.test(t);
     each(new RegExp(RANGE, "g"), (m) => { const all = between(m[1]!, m[3]!), first = today + (all[0]! - weekday + 7) % 7; if (weeks) weekly.push(...all); else add(first, first + all.length - 1); });

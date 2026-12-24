@@ -136,7 +136,7 @@ export interface Ask {
 const LEAD_IN = /^(?:(?:hey|hi|hello|ok(?:ay)?|so|and|also|but|oh|btw|by the way|impex|please|pls|plz|quick (?:one|question)|well|now|just|actually|sorry|wait)\b[\s,!.:-]*|(?:can|could|would|will) (?:you|u) (?:please |pls |plz |just |quickly )*)+/i;
 const QUESTION = /^(?:who|whom|what|when|where|why|how|which|whose|is|are|was|were|do|does|did|am|has|have|had|should|would|could|can|will)(?:'?s|'?re|'?d|n'?t)?\b|^(?:remind|tell) me (?:what|who|when|where|which|why|how|if|about)\b|\?\s*$|[,;.!]\s+(?:so |and |but )?(?:(?:should|can|could|would|do|does|did|am|is|are|will) (?:i|we|you|u|it|that|he|she|they)|(?:what|how|why|when|where|who)(?:'?s)? (?:should|can|could|would|do|does|did|is|are|am|about|much|many|long))\b[^.!]*$/i;
 const ORDER = /^(?:find|write|draft|translate|convert|tell|give|show|make|recommend|suggest|explain|define|summari[sz]e|search|look|calculate|set|play|turn|remind|book|order|send|open|create|generate|list|help|check|add|delete|cancel|call|text|email|plan|prep(?:are)?|pack|get|buy|name|spell|proofread|rewrite|fix|describe|compare|read|save|remember|start|stop|run|pick|choose|count|think of|come up with|say|sing|teach|test|update|change|move|schedule|post|reply|answer|continue|finish|let'?s)\b/i;
-const WISH = /\b(?:any (?:good|idea|tips|recommendations?|suggestions?)|idea for|ideas|looking for|i(?:'d| would)? (?:want|need|like) (?:to|a|an|some)|(?:want|need|going) to (?:buy|book|find|get|plan|make|cook|go))\b/i;
+const WISH = /\b(?:any (?:good|idea|tips|recommendations?|suggestions?)|idea for|ideas|looking for|i(?:'d| would)? (?:want|need|like) (?:to|a|an|some)|(?:want|need|going) to (?:buy|book|find|get|plan|make|cook|go))\b|^(?:an?|some|any|something|good|easy|quick|simple|fun|cheap|healthy|light|best) [^.?!\n]{0,60}?\b(?:i|we|he|she|they) can (?:do|make|cook|eat|watch|read|play|bring|wear|try)\b/i;
 
 /** It leans on what was said or done before: "that supplier I told you about", "what did we pick", "like last time". */
 const REFERS = new RegExp([
@@ -159,6 +159,7 @@ const HOW_MUCH = /\bhow (?:much|many|often)\b.*\bdo (?:i|we)\b/i;
 /** It asks for a way to do something: only words of theirs bring up more, "how do I pay the baker". */
 const HOW_TO = /^how (?:do|can|could|should|would) (?:i|we|you)\b|^how to\b/i;
 /** It asks for something particular, as if both knew of it: "what was the complaint about", "which hive lost its bees", "how much do I send home". It may still be about the world. */
+const A_WORLD_FACT = /^who (?:won|invented|discovered|founded|wrote|painted|directed|composed|sang|sings|built|created|designed|killed|played|plays)\b|^(?:what|which) year (?:did|was|were)\b|^when (?:did|was|were) [^?]*\b(?:die|died|born|invented|founded|discovered|released|built)\W*$/i;
 const PARTICULAR = /^which (?!is\b|are\b|of\b)|\b(?:their|his|her) \p{L}|\bthe (?!\p{L}+est\b|most\b|best\b|world\b|difference\b|meaning\b|weather\b)\p{L}|\b(?:did|was|were)\b|\bdo (?:i|we)\b/iu, A_YEAR = /\b(?:1[5-9]|20)\d\d\b/;
 /** Work on words that are right there, or sums: nothing earlier belongs to it. */
 const ON_THE_SPOT = /^(?:translate|define|spell|convert|calculate|compute|pronounce|conjugate|count|what does .{1,40} mean|how do you (?:say|spell))\b/i;
@@ -168,7 +169,7 @@ const DETERMINER = /^(?:my|our|the|that|this|those|these|his|her|their)$/i;
 /** Whole in itself, so it goes on with nothing: a sum, the time or the date, who IMPEX is, what it can do or knows about them. */
 const STANDS_ALONE = new RegExp([
   "\\d\\s*(?:%|percent\\b|[-+*x×÷/]|plus\\b|minus\\b|times\\b|divided by\\b)\\s*(?:of\\s+)?\\d", "\\btime is it(?: in\\b|\\W*$)", "^what(?:'s| is|s) (?:the|today's) (?:time|date|day)\\W*$",
-  "^what (?:day|date|month|year) (?:is|was) (?:it )?(?:today|tomorrow|yesterday|now)\\b|^what (?:month|year) is (?:it|this)\\b", "\\bmeaning of life\\b", "^(?:who|what) (?:are|can|do) (?:you|u)\\b(?: (?:up to|do|doing|called|for))?\\W*$",
+  "^what (?:day|date|month|year) (?:is|was) (?:it )?(?:today|tomorrow|yesterday|now)\\b|^what (?:month|year) is (?:it|this)\\b", "\\bmeaning of life\\b", "\\bhow (?:many|much) [\\w-]+ (?:are |is )?(?:there )?(?:in|per) (?:an?|one|each)\\b", "^(?:who|what) (?:are|can|do) (?:you|u)\\b(?: (?:up to|do|doing|called|for))?\\W*$",
   "\\b(?:know|tell me|remember|learned|saved) about (?:me|myself|you|yourself)\\b",
 ].join("|"), "i");
 
@@ -195,6 +196,8 @@ const LOOKS_UP = /^(?:who(?:se|m)?|when(?! (?:should|can|could|would)\b)|where (
 
 /** What a day holds, not what it is like: "any plans for Saturday", "whats on tomorrow". */
 const PLANS = /\b(?:plans?|planned|schedule|calendar|agenda|happening|going on|coming up|free|busy|anything|everything|events?|appointments?|meetings?|what(?:'?s| is) on)\b/i;
+/** "Who's coming on the 27th", "who is off on Friday". */
+const WHO_IS_THERE = /^who(?:'?s|'?re|'?ll be| is| are| will be) (?:all |still |else )?(?:here|home|around|in|off|out|away|coming|staying|visiting|working|joining|arriving|leaving|booked|signed up)\b/i;
 const PLAN_WORDS = new Set("plan schedule calendar agenda happen event appointment meeting free busy everything thing do weekend".split(" ").map(stem));
 /** Something is to be arranged for a day: "book a table for Friday". */
 const ARRANGES = /\b(?:book|reserve|reservation|(?:re)?schedule|set up|arrange|plan|organi[sz]e|invite|meet|fit in|squeeze in|visit|appointment|available)\b/i;
@@ -268,7 +271,7 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
   const t = request(o.searching ? inTheirWords(text, o.name) : text), question = QUESTION.test(t), order = ORDER.test(t);
   const told = question || order ? [] : mattersForTold(t), past = o.searching || !told.length && REFERS.test(t) || (question || order || WISH.test(t)) && THEIR_OWN.test(t);
   if (asksAboutThem(t)) return { text: t, terms: [], past: false, mine: true, yours: false, question, order, minds: false, topics: [...TOPICS], all: true };
-  const mine = question && ABOUT_ME.test(t) && (!GENERAL.test(t) || HOW_MUCH.test(t)), particular = !mine && /^(?:who|what|when|where|which|how)/i.test(t) && !HOW_TO.test(t) && PARTICULAR.test(t) && !A_YEAR.test(t);
+  const mine = question && ABOUT_ME.test(t) && (!GENERAL.test(t) || HOW_MUCH.test(t)), particular = !mine && /^(?:who|what|when|where|which|how)/i.test(t) && !HOW_TO.test(t) && PARTICULAR.test(t) && !A_YEAR.test(t) && !A_WORLD_FACT.test(t);
   // "How much do I send home", "what time is the closing": a fact is wanted, and the small words may be all there is to say.
   const fact = question && (LOOKS_UP.test(t) || WANTS_DAY.test(t) || WANTS_NUMBER.test(t)) && !STANDS_ALONE.test(t);
   if (!past && !/\b(?:my|our)\b/i.test(t) && ON_THE_SPOT.test(t)) return undefined;
@@ -283,6 +286,8 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
       ...(name || theirs && SOMEBODY.has(w.stem) ? { who: true as const } : {}), ...(theirs?.how === 1 && !name && theirs.beside.length ? { beside: theirs.beside } : {}),
     };
   };
+  // "The rumba" of "who invented the rumba" is nobody's in particular.
+  if (!mine && !past && A_WORLD_FACT.test(t)) own.clear();
   const words = wordsOf(span ? t.replace(TIME_WORDS, " ") : t);
   // The verb of an order says what to do, not what it is about: "order more polish"; so does what is to be written: "an email to Julien".
   const verb = stem(ORDER.exec(t)?.[0] ?? ""), form = order && WRITES.test(t) && words.some((w) => !w.weak && w.stem !== verb && !FORMS.has(w.stem));
@@ -290,9 +295,10 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
   const who = mattersFor(t).filter((x) => WHO_THEY_ARE.has(x));
   // "What do I have on Friday": all that was said for that day, whatever it was.
   const rest = new Set(wordsOf(t.replace(HOLIDAYS, " ")).map((w) => w.stem)), named = (x: Term) => x.key.replace("~", "");
-  const about = terms.filter((x) => rest.has(named(x)) && !PLAN_WORDS.has(named(x)) && !CALENDAR.has(named(x)));
+  const there = WHO_IS_THERE.exec(t)?.[0], theirs = new Set(wordsOf(there ?? "").map((w) => w.stem));
+  const about = terms.filter((x) => rest.has(named(x)) && !theirs.has(named(x)) && !PLAN_WORDS.has(named(x)) && !CALENDAR.has(named(x)));
   const calendar = (): Ask["days"] => { const { spans, weekly } = daysNamed(t, o.now, o.zone ?? "UTC"); return spans.length || weekly.length ? { zone: o.zone ?? "UTC", weekly, spans: o.zone ? spans : spans.map((s) => ({ from: s.from - 1, to: s.to + 1 })) } : undefined; };
-  const days = about.every((x) => x.weak) && (o.searching || !span && (question || /^any/i.test(t) ? mine || PLANS.test(t) : order && PLANS.test(t))) ? calendar() : undefined;
+  const days = about.every((x) => x.weak) && (o.searching || !span && (question || /^any/i.test(t) ? mine || !!there || PLANS.test(t) : order && PLANS.test(t))) ? calendar() : undefined;
   const busy = !days && !past && isAbout(t) && ARRANGES.test(t) ? calendar() : undefined;
   if (days && !o.searching) terms = about;
   if ((past || mine) && !span && !who.length && terms.every((x) => x.weak)) {
@@ -310,7 +316,7 @@ export function readAsk(text: string, o: { now: number; zone: string | undefined
   if (on?.days) { const other = daysNamed(t, o.now, on.days.zone); if (other.spans.length) return { ...on, days: { ...other, zone: on.days.zone } }; } // "and on Thursday?"
   const topics = past ? who : topicsOf(text, before);
   if (!terms.some((x) => !x.weak) && !span && !topics.length && !past && !on && !days && !busy && !(fact && terms.length)) return undefined;
-  const wants = !question ? undefined : WANTS_DAY.test(t) ? A_DAY : WANTS_NUMBER.test(t) ? A_NUMBER : undefined;
+  const wants = !question || STANDS_ALONE.test(t) ? undefined : WANTS_DAY.test(t) ? A_DAY : WANTS_NUMBER.test(t) ? A_NUMBER : undefined;
   return { text: t, terms, past, mine, ...(particular ? { particular: true as const } : {}), yours: YOURS.test(t), question, order, minds: isAbout(t) && !past && !LOOKS_UP.test(t), topics, ...(wants ? { wants } : {}), ...(wants && /\bshould (?:i|we)\b/i.test(t) ? { advice: true as const } : {}), ...(span ? { span } : {}), ...(days ? { days } : {}), ...(busy ? { busy } : {}), ...(on ? { on, points } : {}) };
 }
 
