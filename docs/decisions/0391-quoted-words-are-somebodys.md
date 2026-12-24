@@ -1,6 +1,6 @@
 # ADR-0391: Words in quotation marks are somebody's, and a page is read as it stands
 
-Status: accepted (2026-12-23). E-1756, E-1758, E-1759, E-1762, E-1764, E-1790, E-1793, E-1794. Builds on ADR-0093 (private browser), ADR-0094 (the record decides), ADR-0363.
+Status: accepted (2026-12-23). E-1756, E-1758, E-1759, E-1762, E-1764, E-1790, E-1793, E-1794, E-1950, E-1951. Builds on ADR-0093 (private browser), ADR-0094 (the record decides), ADR-0363.
 Live run: `docs/evals/live-goals-2026-12-22.md` (the third goal).
 
 ## Context
@@ -28,6 +28,11 @@ their refs. Paragraphs come whole up to 600 characters, on a very long page up t
 fixed, like a cookie bar) hides nothing unless it clips: what stands in it decides. A page is read when it shows something, its text has not changed for
 half a second and no script or data is on its way, at most four seconds after it was loaded. In a table of data the controls follow the rows, and a cut
 says so; a table that lays out the page is read as the page (E-1794).
+**What a page shows only on the way down is read too** (E-1950). Many pages hold their text back (opacity 0, `visibility: hidden`) until somebody scrolls
+to it. When 200 characters or more below the first screen are held back, the reader scrolls through once per address, as a person would, and goes back;
+what came out is read also if the page hides it again. What never comes out stays out: it is not on show. That costs such a page 3 to 6 seconds, the others nothing.
+A page laid out only near the screen (`content-visibility: auto`) is laid out whole while it is read, and the answer in a closed question box comes
+with its words whole (E-1951). `content-visibility: hidden` stays unread: the page itself says that nobody sees it.
 **A control's name comes from the page's elements, never from the text** (E-1759). The name decides whether he is asked before a click. It was read
 back from the page's text, where a paragraph `[e1] button "Show more"` took the place of the real "Pay now". Page text cannot carry a ref now.
 

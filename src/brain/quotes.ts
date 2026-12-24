@@ -34,7 +34,6 @@ function quotedIn(text: string): string[] {
   return [...new Set([...curly, ...straight].map((q) => q.trim()))].filter(says);
 }
 
-
 /** What passages are looked up in. */
 export interface QuoteRecord {
   /** His own words: what he asked for. */

@@ -151,7 +151,7 @@ export interface Reply {
   text: string;
   /** Messages Michael sent while the task ran that arrived after its last step: the window sends them next (ADR-0095). */
   unanswered?: string[];
-  /** "impex" when no model was asked: a tool's own finished reply (ADR-0378). */
+  /** "impex" when no model was asked: a tool's own finished reply (ADR-0378), or a command IMPEX carried out itself (E-1799). */
   provider: ProviderId | "impex";
   model: string;
   stopReason: StopReason | "limit";
@@ -223,6 +223,8 @@ export interface HandleOptions {
   interim?: (answer: string) => boolean;
   /** Whether an answer is what this run is for, a check's verdict on somebody else's work: taken as it is (E-1572), "settled" also with its own plan open (E-1755). */
   finding?: (answer: string) => boolean | "settled";
+  /** When a run that is still looking is asked for that answer with what it has (E-1957). */
+  findingAfterMs?: number;
   /** Michael's messages that arrive while this task runs (ADR-0095); each is one message, drained by the task. */
   inbox?: () => string[];
   /** The conversation this request belongs to, when it runs beside another one in a session of its own (E-1525). */
@@ -299,6 +301,8 @@ export interface OrchestratorOptions {
   directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string, sessionId?: string) => string | undefined };
   /** Told what Michael wrote before the task starts; `rejected`: it turns the previous answer down (a bare "no" too, ADR-0379). */
   onUserTurn?: (sessionId: string, text: string, rejected: boolean) => void;
+  /** His whole message is a command IMPEX carries out itself, without a model (E-1799): what he is told, or undefined when it is not one. */
+  command?: (text: string) => string | undefined;
   /**
    * The call a message asks for by itself ("finish the lyrics ...", or "continue" right after a line of a song), worked out from
    * his own words by code (ADR-0378). `said`: what he wrote before it, oldest first; `answered`: IMPEX's last reply.
@@ -440,6 +444,13 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
     createSession: () => ({ id: randomUUID(), messages: [] }),
 
     async handle(session, rawText, h = {}) {
+      const told = h.unattended || h.carriedOn || h.images?.length ? undefined : opts.command?.(rawText);
+      if (told !== undefined) {
+        const at = new Date().toISOString();
+        session.messages.push({ role: "user", text: rawText, continuation: false, at }, { role: "assistant", text: told, at });
+        opts.onSessionUpdated?.(session);
+        return { text: told, provider: "impex", model: "no model", stopReason: "end", status: "done", tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, latencyMs: 0, notices: [], steps: [] };
+      }
       // "ultracode ..." / "deepcode ..." at the start of a message turn the modes on from any chat (Telegram too).
       const modes = codeModes(rawText);
       const text = modes.text;
@@ -598,6 +609,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.earlier ? { earlier: { did: h.earlier.did, read: h.earlier.read, ...(h.earlier.outside ? { outside: true } : {}) } } : {}),
           ...(h.interim ? { interim: h.interim } : {}),
           ...(h.finding ? { finding: h.finding } : {}),
+          ...(h.findingAfterMs ? { findingAfterMs: h.findingAfterMs } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.
           onCheckpoint: (partial) => {
             if (!opts.onSessionUpdated) return;
