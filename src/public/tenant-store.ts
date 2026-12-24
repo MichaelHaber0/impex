@@ -192,6 +192,8 @@ export interface RecallOptions {
   zone?: string;
   /** What they wrote just before, oldest first. */
   before?: readonly string[];
+  /** What IMPEX wrote just before, oldest first. */
+  answers?: readonly string[];
   /** Messages the asker has in front of them. */
   seen?: ReadonlySet<number>;
   /** The message that is being answered, as it is stored. */
@@ -533,7 +535,7 @@ export class Tenant {
   }
 
   private earlierTalk(query: string, o: RecallOptions & { now: number; limit: number; before: readonly string[] }): Omit<Recall, "rules" | "relevant"> {
-    const ask = readAsk(query, { now: o.now, zone: o.zone, before: o.before, ...(o.searching ? { searching: true } : {}) });
+    const ask = readAsk(query, { now: o.now, zone: o.zone, before: o.before, ...(o.answers ? { answers: o.answers } : {}), ...(o.searching ? { searching: true } : {}) });
     if (!ask) return { messages: [], missing: false };
     const talk = this.talk(o.mine);
     try { talk.catchUp(); } catch { /* the store is busy or full: found with the next message */ }

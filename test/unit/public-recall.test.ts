@@ -311,6 +311,21 @@ test("E-1684: what was written as an inline reply stands with the message it ans
   assert.deepEqual(r.said(r.A, "what did i want booked for friday"), ["book it for Friday at 7"]);
 });
 
+test("E-1686: a remark is found under the name of what IMPEX had just named, in no other account, and no longer once that message is deleted", () => {
+  const r = rig();
+  const sushi = r.both(r.A, "find me a good sushi place", "Umi on 5th Street: 4.6 stars, open until 11.", 9 * DAY);
+  r.both(r.A, "we hated it there, the rice was cold", "Noted, I will skip it.", 9 * DAY - MIN);
+  for (const t of [r.A, r.again(r.A)]) {
+    const [m, ...more] = r.ask(t, "book a table at Umi for friday").messages;
+    assert.deepEqual([m!.talk.said, m!.talk.lead?.named, more.length], ["we hated it there, the rice was cold", "Umi on 5th Street: 4.6 stars, open until 11.", 0]);
+  }
+  assert.deepEqual(r.said(r.B, "book a table at Umi for friday"), []);
+  r.A.erase([], [sushi + 1]);
+  assert.deepEqual(r.said(r.A, "book a table at Umi for friday"), []);
+  const [kept] = r.ask(r.A, "where was the rice cold").messages;
+  assert.deepEqual([kept!.talk.said, kept!.talk.lead?.named], ["we hated it there, the rice was cold", undefined]);
+});
+
 test("a message that no longer opens takes only itself away", () => {
   const r = rig();
   const broken = r.both(r.A, "the tent is in the garage", "Noted.", 21 * DAY);
@@ -478,6 +493,21 @@ test("E-1684: in a turn: an inline reply to an older message gets the talk about
   s.chatter();
   await s.say("what did i want booked for friday");
   assert.match(s.context(), /The user: "find me a good sushi place", then "book it for Friday at 7"/);
+});
+
+test("E-1685: in a turn: what IMPEX has just named is what the next short message is about, also as an inline reply", async (t) => {
+  const s = line(t);
+  s.past("dinner at Umi was 84 dollars, worth it", "Glad you liked it!", 20 * DAY);
+  s.past("the roofer from Stonebridge wants 12400 for the whole roof", "Noted.", 19 * DAY);
+  s.chatter();
+  s.past("find me a good place for sushi", "Umi on 5th Street: 4.6 stars.", 9 * MIN);
+  s.past("who is free this week", "Stonebridge has a free day on the 18th.", 5 * MIN);
+  await s.say("what did they ask for it last time");
+  assert.match(s.context(), /12400/);
+  assert.doesNotMatch(s.context(), /84 dollars/);
+  await s.say("have we been there", { quoted: [replyContextLine("Umi on 5th Street: 4.6 stars.")] });
+  assert.match(s.context(), /84 dollars/);
+  assert.doesNotMatch(s.context(), /12400/);
 });
 
 test("in a turn: what they ask for and is not there is looked for, not made up; what is in view is not missing", async (t) => {

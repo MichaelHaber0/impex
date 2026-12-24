@@ -44,10 +44,14 @@ function* piecesOf(word: string, words: Table["words"]): Generator<number> {
   }
 }
 
+const plain = (text: string): string => text.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+/** An ordinary word or a well known name: the table holds it whole. Not "Stonebridge" or "Umi". */
+export const isKnownWord = (word: string): boolean => (table ??= open()).words.has(plain(word));
+
 /** What a text is about, in numbers. Undefined when it holds no word the table knows. */
 export function meaningOf(text: string): Int8Array | undefined {
   const { words, scales, halves } = table ??= open(), sum = new Float32Array(SIZE);
-  for (const [word] of text.slice(0, READ).normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) {
+  for (const [word] of plain(text.slice(0, READ)).matchAll(/[\p{L}\p{N}]+/gu)) {
     if (word.length <= LONGEST) for (const row of piecesOf(word, words)) {
       const scale = scales[row]!;
       for (let k = 0, i = row * SIZE / 2; k < SIZE; k += 2, i++) { sum[k]! += ((halves[i]! >> 4) - 8) * scale; sum[k + 1]! += ((halves[i]! & 15) - 8) * scale; }

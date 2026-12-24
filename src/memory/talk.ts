@@ -325,7 +325,8 @@ export function createTalk(o: { dir: string; forgotten: string; now: () => numbe
       // As the model is sent it, not as it is saved: a request answered beside another one begins with copies (E-1525).
       const here = exchangesOf(messages, o.now()), first = pointsAt ? answeredWith(pointsAt, here)?.said : undefined;
       const before = pointsAt ? [...(first ? [first] : []), pointsAt.slice(0, 300)] : here.slice(-3).flatMap((t) => (!t.job && flat(t.said) !== flat(said) ? [t.said] : []));
-      const ask = readAsk(said, { now: o.now(), zone: o.zone(), before });
+      const answers = pointsAt ? [pointsAt] : here.slice(-3).flatMap((t) => t.answer ?? []);
+      const ask = readAsk(said, { now: o.now(), zone: o.zone(), before, answers });
       if (!ask) return "";
       const view = new Set(endOf(here, small ? IN_VIEW_SMALL : IN_VIEW).flatMap((t) => [t.id, wordsOfIt(t)])), told = flat(shown);
       const { found, missing, then } = earlier(said, ask, without(all, (t) => isGone(t.id) || t.job && !ask.past), (t) => view.has(t.id) || view.has(wordsOfIt(t)) || told !== "" && told.includes(flat(t.said).slice(0, 80)), { now: o.now(), max: mostOf(ask, small) });
@@ -351,7 +352,7 @@ export function createTalk(o: { dir: string; forgotten: string; now: () => numbe
       look(Infinity);
       const t = isGone(id) ? undefined : all.get(id);
       if (!t) return undefined;
-      const asked = t.lead?.question ? `${OWN_LINE}${t.lead.question}\n` : t.lead?.said ? `Before that he wrote: ${t.lead.said}\n` : "";
+      const asked = t.lead?.question ?? t.lead?.named ? `${OWN_LINE}${t.lead!.question ?? t.lead!.named}\n` : t.lead?.said ? `Before that he wrote: ${t.lead.said}\n` : "";
       return { outside: t.outside, private: t.private, text: `[${t.id}] (${t.latest ? "by " : ""}${whenSaid(t.at, o.now(), o.zone())})${t.outside ? ` ${FROM_OUTSIDE}` : ""}\n${asked}${t.job ? "The job he set up" : ownerName()}: ${t.said}${t.answer ? `${OWN_ANSWER}${t.answer}` : ""}` };
     },
 

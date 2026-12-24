@@ -1,7 +1,8 @@
 // Lasting things a person once said about themselves, and the requests they matter for though no word is the same: an allergy for
 // a dinner, a shoe size for sneakers, a passport for a flight, "I'm a nurse" for "where do I work" (ADR-0387). Pure code for both lines. It only decides what is shown
 // to the model next to a request; what the person says now always counts more.
-import { wordsOf, stem } from "./words.ts";
+import { isKnownWord } from "./meaning.ts";
+import { isOrdinary, wordsOf, stem } from "./words.ts";
 
 export type Topic = "name" | "age" | "work" | "family" | "likes" | "food" | "health" | "body" | "access" | "travel" | "clothes" | "screen" | "reading" | "music" | "place" | "rhythm" | "hours" | "prices";
 
@@ -223,9 +224,10 @@ const NAMED = [
   new RegExp(`(?:^|[.!;,\\n]\\s*|\\b(?:and|but|because|so)\\s+)${NAME}\\s+(?:loves|hates|likes|wants|thinks|texted|studies|lives (?:in|with|near)|turn(?:s|ed) \\d|is (?:\\d|allergic|vegan|vegetarian|pregnant|graduating|getting married)|has (?:asthma|diabetes|epilepsy|autism|adhd|allergies|(?:an?|the) (?:allergy|recital|cold|fever|crush|girlfriend|boyfriend))|(?:can|won)'?t (?:eat|have|stand|sleep)|doesn'?t (?:like|eat|want))\\b`, "giu"),
 ];
 const NOBODY = new RegExp(`^(?:${BEING}|everybody|nobody|school|team|company|bank|class|family|parents)$`, "i");
-/** Written large by everybody, so nobody's own: languages and peoples, what is on every phone, feasts. */
-const EVERYBODYS = new Set(("english spanish french german italian portuguese dutch swedish danish norwegian finnish polish czech russian ukrainian greek turkish arabic hebrew persian hindi urdu chinese mandarin japanese korean vietnamese thai american british irish scottish canadian mexican australian european asian african latin jewish muslim catholic "
-  + "google amazon netflix instagram facebook youtube tiktok twitter snapchat whatsapp uber lyft zoom gmail excel word powerpoint apple android windows mac spotify hulu disney paypal venmo ebay walmart target costco starbucks python javascript java linux internet web bible god jesus santa christmas xmas thanksgiving easter halloween hanukkah ramadan passover").split(" ").map(stem));
+/** Written large by everybody, so nobody's own: languages and peoples, feasts, and what is on every phone. */
+const PEOPLES = new Set(("english spanish french german italian portuguese dutch swedish danish norwegian finnish polish czech russian ukrainian greek turkish arabic hebrew persian hindi urdu chinese mandarin japanese korean vietnamese thai american british irish scottish canadian mexican australian european asian african latin jewish muslim catholic "
+  + "bible god jesus santa christmas xmas thanksgiving easter halloween hanukkah ramadan passover").split(" ").map(stem));
+const EVERYBODYS = new Set([...PEOPLES, ...("google amazon netflix instagram facebook youtube tiktok twitter snapchat whatsapp uber lyft zoom gmail excel word powerpoint apple android windows mac spotify hulu disney paypal venmo ebay walmart target costco starbucks python javascript java linux internet web").split(" ").map(stem)]);
 const TITLES = /\b(?:Mr|Mrs|Ms|Miss|Dr|Prof|Coach|Uncle|Aunt|Auntie|Grandma|Grandpa)\b\.?\s+(?=\p{Lu})/gu;
 const LARGE = /^\p{Lu}\p{Ll}/u;
 /** The words written large alone inside a sentence: "load to Memphis", "Ava is 11". Those of a title or a longer name are not. */
@@ -248,6 +250,24 @@ export function namesIn(said: string, question = ""): string[] {
     for (const word of alone(sentence)) if (!EVERYBODYS.has(stem(word))) keep(word);
   }
   return [...found];
+}
+
+/** What a well written text calls by a name, as the words of it: "Dr. Haddad" is "haddad", "The Blue Ridge Parkway" "blue ridge parkway". `first`: an ordinary word, and the start of a sentence may be all that made it large. */
+export interface Called { words: string[]; first?: true }
+const CALLED = /(?<![\p{L}\p{N}'’])\p{Ll}{0,2}\p{Lu}[\p{L}\p{N}'’-]*(?: (?:(?:of|the|de|la|del|di|da|van|von|&) ){0,2}(?:\p{Lu}[\p{L}\p{N}'’-]*|\d+(?![\p{L}\p{N}:.]\S)))*/gu;
+/** "Book Loro", "Visit Barton Springs": what to do with it, no part of the name. */
+const FIRST_DO = /^(?:Book|Visit|Contact|Skip|Pick|Grab|Order|Meet|Reserve|Head|Both|Also|Maybe|Consider|Email|Text|Browse|Watch|Read|Play) (?=\p{Lu})/u;
+export function calledIn(text: string): Called[] {
+  const found = new Map<string, Called>(), t = text.slice(0, 1_500).replace(/[*_`#]+/g, "").replace(TITLES, "\u0001"); // what follows a title is a name
+  for (const m of t.matchAll(CALLED)) {
+    const starts = /(?:^|[.!?:;\n"“(•–—]\s*|\n\s*(?:-|\d+[.)])\s+)$/.test(t.slice(Math.max(0, m.index - 8), m.index));
+    const words = wordsOf(starts ? m[0].replace(FIRST_DO, "") : m[0]).filter((w) => !w.weak && !w.number).map((w) => w.stem);
+    if (!words.length || words.length === 1 && (isOrdinary(words[0]!) || PEOPLES.has(words[0]!))) continue;
+    const key = words.join(" "), had = found.get(key), first = starts && words.length === 1 && !/ \p{Lu}| \d/u.test(m[0]) && isKnownWord(m[0].replace(/['’].*$/, ""));
+    if (!had) found.set(key, { words, ...(first ? { first: true as const } : {}) });
+    else if (!first) delete had.first;
+  }
+  return [...found.values()].slice(0, 30);
 }
 
 /** A limit that can do harm when it is forgotten comes before a taste. */

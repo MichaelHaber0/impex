@@ -132,6 +132,8 @@ for (const group of NEAR.split(";")) {
   if (tails) for (const h of heads!) for (const t of tails) tie(h, t);
   else for (const [i, a] of heads!.entries()) for (const b of heads!.slice(i + 1)) tie(a, b);
 }
+/** It is one of the words above, so what it means is known: "street", "blue". */
+export const isOrdinary = (s: string): boolean => nearby.has(s);
 /** Words that only look as if someone does it: a mother is not one who moths. */
 const NOT_DOERS = new Set("mother brother father sister daughter corner number flower tower shower counter master letter poster proper tender factor matter butter offer layer order paper dinner summer winter weather water river silver bother center color doctor motor border cover power super finger under never ever over other either whether together rather".split(" ").map(stem));
 

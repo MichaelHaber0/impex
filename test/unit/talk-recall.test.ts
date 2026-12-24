@@ -142,6 +142,32 @@ test("E-1684: an inline reply is about the message it answers, not about the las
   assert.doesNotMatch(booked, /roof/);
 });
 
+test("E-1685: what IMPEX has just named is what the next short message is about", () => {
+  const r = rig();
+  r.save("out", [...both("dinner at Umi was 84 dollars, worth it", "Glad you liked it!", 8 * DAY), ...both("the roofer from Stonebridge wants 12400 for the whole roof", "Noted.", 7 * DAY), ...both("took Priya to the park", "Sounds nice.", 6 * DAY)]);
+  const sushi = both("find me a good place for sushi", "Umi on 5th Street: 4.6 stars, open until 11.", 9 * MIN), roof = both("who is free this week", "Stonebridge has a free day on the 18th.", 4 * MIN);
+  const about = (ask: string, messages: ReturnType<typeof both>, o: { pointsAt?: string } = {}) => [...r.talk.block(ask, { messages, ...o }).matchAll(/84 dollars|12400|Priya/g)].map((m) => m[0]);
+  assert.deepEqual(about("how much was it last time", sushi), ["84 dollars"]);
+  assert.deepEqual(about("have we been there", [...roof, ...sushi]), ["84 dollars"]);
+  assert.deepEqual(about("have we been there", [...sushi, ...roof], { pointsAt: "Umi on 5th Street: 4.6 stars, open until 11." }), ["84 dollars"], "the message he replied to, not the last one");
+  assert.deepEqual(about("what do they want for it", [...sushi, ...roof]), ["12400"]);
+  assert.deepEqual(about("whats a good movie for tonight", sushi), []);
+  assert.deepEqual(about("how much was it last time", [...sushi, his("how much was it last time", 0)]), ["84 dollars"], "his message may stand among them already");
+});
+
+test("E-1686: a remark about what IMPEX had just named comes up under that name, with IMPEX's words in a line of their own, and without them when they may be a stranger's", () => {
+  const r = rig(), sushi = both("find me a good sushi place", "Umi on 5th Street: 4.6 stars, open until 11.", 9 * DAY), rice = both("we hated it there, the rice was cold", "Noted, I will skip it.", 9 * DAY - MIN);
+  r.save("out", [...sushi, ...rice]);
+  assert.match(r.talk.block("book a table at Umi for friday", { messages: [] }), /\n {2}You: "Umi on 5th Street: 4\.6 stars, open until 11\."\n {2}Michael: "we hated it there, the rice was cold"/);
+  const open = /\[(c_\w+)\] [^\n]*\n {2}You: "Umi/.exec(r.talk.block("book a table at Umi for friday", { messages: [] }))![1]!;
+  assert.match(r.talk.open(open)!.text, /You: Umi on 5th Street: 4\.6 stars, open until 11\.\nMichael: we hated it there/);
+  const read = rig();
+  read.save("out", [sushi[0]!, { role: "tool", text: "Umi: 4.6 stars", at: iso(9 * DAY), untrusted: true } as (typeof sushi)[number], sushi[1]!, ...rice]);
+  const block = read.talk.block("book a table at Umi for friday", { messages: [] });
+  assert.match(block, /we hated it there, the rice was cold/);
+  assert.doesNotMatch(block, /4\.6 stars/);
+});
+
 test("a fork says nothing twice, and what is in view here is not brought from the chat it came from", () => {
   const r = rig();
   r.save("a", both("the tiles for the bathroom are the grey ones", "Okay.", 2 * DAY));

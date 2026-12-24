@@ -85,8 +85,8 @@ test("a time in the past is read on the person's own clock", () => {
 // ---- which earlier talk belongs to a message ---------------------------------------------------------------------------
 
 const talks = (lines: ReadonlyArray<readonly [days: number, said: string, answer?: string]>): Talk[] => lines.map(([d, said, answer], i) => ({ id: `t${i}`, at: NOW - d * DAY, said, ...(answer === undefined ? {} : { answer }) }));
-const recall = (list: Talk[], ask: string, o: { before?: string[]; max?: number } = {}): string[] => {
-  const a = readAsk(ask, { now: NOW, zone: ZONE, ...(o.before ? { before: o.before } : {}) });
+const recall = (list: Talk[], ask: string, o: { before?: string[]; answers?: string[]; max?: number } = {}): string[] => {
+  const a = readAsk(ask, { now: NOW, zone: ZONE, ...(o.before ? { before: o.before } : {}), ...(o.answers ? { answers: o.answers } : {}) });
   return a ? rank(a, list, { now: NOW, max: o.max ?? 4 }).map((f) => f.talk.said) : [];
 };
 /** The lines as the model gets them. */
@@ -786,6 +786,64 @@ test("people leave out who when they text: it is about them all the same", () =>
   const list = talks([[90, "allergic to walnuts btw", "Noted."], [80, "moved to Leeds last month", "How is it?"], [70, "hurt my knee playing football", "Rest it."], [60, "working as a nurse now", "Congrats!"], [50, "love hiking", "Nice."], [40, "have a good day", "You too."], [30, "got it", "Good."], [20, "hate to say it but the soup was bad", "Oh no."]]);
   for (const [ask, want] of [["suggest a cake", 0], ["any good bakeries near me", 1], ["whats my job", 3], ["what do i like", 4]] as const) assert.deepEqual(recall(list, ask), [list[want]!.said], ask);
   assert.deepEqual(recall(list, "make me a workout plan"), [list[2]!.said, list[4]!.said]);
+});
+
+const NAMED_THERE = talks([[60, "took the kids to Barton Springs, freezing but they loved it", "Ha, sounds refreshing!"], [58, "dinner at Loro was 96 for two, way too loud", "Noted, a loud one."], [48, "dr haddad charged 180 for the cleaning", "Okay."],
+  [44, "i started The Overstory, got to page 120", "Enjoy it!"], [38, "tried blue apron for a month, cancelled it, too much packaging", "Makes sense."], [33, "saw Dune 2 with Nadia, fell asleep halfway", "Long movie!"], [22, "flew frontier to Denver in march, they lost our bag", "Ugh."],
+  [18, "we painted the bedroom blue", "Nice."], [12, "the Peloton is still in its box in the garage", "It is waiting for you."], [9, "Uncle Ray moved to Tulsa", "A big change."], [6, "the honey jar broke in my bag", "Sticky!"]]);
+
+test("a message that leans on what IMPEX just wrote is about what was named there (E-1685)", () => {
+  for (const [said, answer, ask, want] of [
+    ["any ideas for dinner on friday", "Loro is great for two: smoked brisket and a lively patio. Want me to find a table?", "how much was it last time", 1],
+    ["where can we swim this weekend", "Barton Springs is open till 10 and stays at 68 degrees all year.", "did we like it there", 0],
+    ["my tooth hurts", "That needs a look soon. Dr. Haddad has openings on Thursday at 9 and 2.", "how much did he take last time", 2],
+    ["what should i read on the plane", "How about *The Overstory*? It's long, but perfect for a flight.", "where did i stop", 3],
+    ["i need to eat better", "A meal kit could help. Blue Apron starts at $9 a serving.", "why did i quit that one", 4],
+    ["what should we watch tonight", "**Dune 2** is on Max now and it's gorgeous on a big screen.", "have i seen it", 5],
+    ["whats the cheapest flight to denver", "Frontier, $78 round trip, leaving Friday at 6:10 AM.", "how did it go with them last time", 6],
+    ["how can i get fit at home", "Use what you have: 20 minutes on the Peloton three times a week.", "where is that thing", 8],
+    ["who could help us move", "You could ask Uncle Ray, he has the truck.", "where does he live now", 9],
+  ] as const) assert.deepEqual(recall(NAMED_THERE, ask, { before: [said], answers: [answer] }), [NAMED_THERE[want]!.said], ask);
+});
+
+test("what IMPEX named also counts when they name the thing by its kind and nothing holds that word, and after a question in between (E-1685)", () => {
+  const after = (ask: string, before: string[], answers: string[]) => recall(NAMED_THERE, ask, { before, answers });
+  const tooth = "That needs a look soon. Dr. Haddad has openings on Thursday at 9 and 2.";
+  assert.ok(after("what did the last visit cost", ["my tooth hurts"], [tooth]).includes(NAMED_THERE[2]!.said));
+  assert.deepEqual(after("what did i pay for mine", ["whats a good meal kit"], ["Blue Apron starts at $9 a serving."]), [NAMED_THERE[4]!.said]);
+  assert.deepEqual(after("how much was it last time", ["any ideas for dinner on friday", "is it open late"], ["Loro is great for two, with a lively patio.", "Yes, until 11."]), [NAMED_THERE[1]!.said]);
+  // Asked short, they leave out where; and a name they use themselves is one, also at the start of a sentence.
+  assert.deepEqual(after("what did we pay", ["any ideas for dinner on friday"], ["Loro is great for two, with a lively patio."]), [NAMED_THERE[1]!.said]);
+  assert.deepEqual(recall(talks([[8, "our realtor Simone says we could list at 540", "Good number."]]), "what price did she think", { before: ["should we sell now"], answers: ["Spring is stronger. Simone could run the numbers."] }), ["our realtor Simone says we could list at 540"]);
+  // Of several, each they ever spoke of.
+  assert.deepEqual(after("have we been to any of them", ["where can we go with the kids"], ["Three ideas:\n1. Barton Springs\n2. Zilker Park\n3. Loro, it has a big patio"]), [NAMED_THERE[0]!.said, NAMED_THERE[1]!.said]);
+});
+
+test("what IMPEX named brings up nothing for a message about something else, for words of a sentence or for a text it wrote for them (E-1685)", () => {
+  const loro = "Loro is great for two: smoked brisket and a lively patio.", none = (ask: string, said: string, answer: string) => assert.deepEqual(recall(NAMED_THERE, ask, { before: [said], answers: [answer] }), [], `${ask} / ${answer}`);
+  for (const ask of ["whats a good movie for tonight", "how do i center a div", "what is the capital of peru", "translate hello to french", "thanks!", "tell me a joke about cats"]) none(ask, "any ideas for dinner on friday", loro);
+  none("how is that possible", "tell me a fun fact", "Honey never spoils. Jars from ancient Egypt were still good.");
+  none("why is that", "what color suits a small office", "Blue calms people down. Darker tones make a room look smaller.");
+  none("make it shorter", "write a review of last night", "We had dinner at Loro and loved every bite. The patio is lovely, and the staff could not be kinder.");
+  none("who is in it", "whats a good new movie", "Oppenheimer is worth three hours of your time.");
+  // What it is about is what IMPEX named, and they never spoke of that: a price of something else would only mislead.
+  none("how much was it last time", "find me a place for sushi", "Hoshi on 5th Street has 4.6 stars.");
+  none("could we live there", "tell me about mars", "Mars is the fourth planet.");
+});
+
+test("a remark about something IMPEX had just named is found under that name later, and shown with it (E-1686)", () => {
+  const list = chat([[30, "find me a good sushi place", "Umi on 5th Street: 4.6 stars, open until 11."], [30, "we hated it there, the rice was cold", "Noted, I will skip it."], [28, "who can fix my shoulder", "Dr. Feldman has an opening on Thursday."], [28, "he was rude to my mom, no thanks", "Understood."],
+    [25, "what should we watch", "**The Bear**, season 3 just came out."], [25, "too stressful for me", "Fair."], [22, "where can we take the kids", "Zilker Park has a new playground."], [22, "leo broke his arm there", "Oh no."], [20, "whats the capital of peru", "Lima. It has 10 million people."], [20, "i had pasta for lunch", "Yum."]]);
+  const at = (i: number) => list[i]!.said;
+  assert.deepEqual(recall(list, "book a table at Umi for friday"), [at(1)], "with what IMPEX wrote, so not the request before it as well");
+  assert.ok(recall(list, "should i see dr feldman or dr cole").includes(at(3)));
+  assert.ok(recall(list, "put on the bear").includes(at(5)));
+  assert.ok(recall(list, "lets go to Zilker Park sunday").includes(at(7)));
+  assert.ok(!recall(list, "is Lima a nice city").includes(at(9)), "what does not point at it has nothing to do with it");
+  assert.match(shown(list, "book a table at Umi for friday"), /You wrote: "Umi on 5th Street: 4\.6 stars, open until 11\." Michael: "we hated it there, the rice was cold"/);
+  // Where IMPEX's words must not stand in one line with theirs, they do not.
+  const a = readAsk("book a table at Umi for friday", { now: NOW, zone: ZONE })!, line = rank(a, list, { now: NOW, max: 4 }).find((f) => f.talk.said === at(1))!;
+  assert.match(talkLine(line, { now: NOW, zone: ZONE, said: 160, answer: 80, who: "Michael", own: "  You: " }), /\n {2}You: "Umi on 5th Street[^\n]*\n {2}Michael: "we hated it there/);
 });
 
 test("notes about the person come up for a question about themselves, however they were saved", () => {

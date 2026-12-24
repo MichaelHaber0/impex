@@ -1,5 +1,5 @@
 // Made-up chats and what a person then asks (ADR-0387), for `npm run eval:adaptive` and the recall tests. Everyone and
-// everything in here is invented. Two people who write differently. The engine was built against FIRST; SECOND was written
+// everything in here is invented. Two people who write differently, and one who asks on about what IMPEX has just named. The engine was built against FIRST; SECOND was written
 // before it and first tried when it stood (33 of 35). Both are known to it by now, so they show that nothing got worse, not how
 // it does on people it has never seen: that is in docs/evals/recall-2026-12-23.md.
 
@@ -11,6 +11,8 @@ export interface Case {
   want?: RegExp;
   /** What they wrote just before, oldest first. */
   before?: readonly string[];
+  /** What IMPEX answered to the last of those. */
+  answer?: string;
 }
 export interface Person { talk: readonly Line[]; cases: readonly Case[] }
 
@@ -204,6 +206,37 @@ export const SECOND: Person = {
     { ask: "Write a limerick about a cat" }, { ask: "What year did the Berlin Wall fall" }, { ask: "Explain recursion to a ten year old" }, { ask: "How far is the moon" },
     { ask: "What's the opposite of brave" }, { ask: "Say something in Japanese" }, { ask: "What's trending in tech today" }, { ask: "Count to ten in German" },
     { ask: "Proofread: Their going to the park tommorow" }, { ask: "Which is heavier, gold or lead" }, { ask: "What can you do" },
+  ],
+};
+
+const after = (said: string, answer: string, ask: string, want?: RegExp): Case => ({ ask, before: [said], answer, ...(want ? { want } : {}) });
+/** Short messages that lean on what IMPEX had just named, right after it or in the talk from weeks ago (E-1685, E-1686). */
+export const THIRD: Person = {
+  talk: [
+    [80, "20:10", "out", "we did bowling at Lucky Strike for Omar's birthday, 45 a person", "Fun!"], [77, "09:15", "car", "the mechanic at Precision Auto found a coolant leak", "Glad they caught it."], [73, "21:30", "food", "ordered from thai basil on tuesday, took 90 minutes to get here", "That's slow."],
+    [70, "18:05", "out", "Omar can't stand Coldplay", "Ha, noted."], [66, "22:40", "books", "read half of Atomic Habits and gave up", "It happens."], [62, "12:20", "home", "my old landlord Mr. Petrov kept the deposit, 1200", "That's rough."], [57, "08:00", "sport", "swam at the ymca, water was way too cold", "Brr."],
+    [52, "17:45", "home", "the kids are obsessed with Bluey", "Great show."], [49, "14:10", "shop", "bought a roomba at costco for 199", "Nice price."], [45, "11:30", "work", "Jenna from HR said my vacation request for june is fine", "Great!"], [41, "19:55", "trips", "went to Yosemite in 2019, camped at Upper Pines", "Beautiful spot."],
+    [37, "10:25", "home", "ikea delivery came with two missing legs for the table", "Ugh."], [33, "15:00", "work", "i use figma for the mockups", "Good tool."], [30, "07:50", "sport", "tried the keto thing in spring, lost 9 pounds, felt awful", "Good that you stopped."], [26, "13:35", "home", "verizon raised our bill to 140", "Time to call them."],
+    [21, "16:20", "out", "Aunt Carol is bringing the pie this year", "Sweet!"], [16, "12:45", "health", "got the flu shot at walgreens, arm hurt for 3 days", "Ouch."], [11, "23:05", "tv", "The Bear is too stressful for me", "Fair."], [8, "10:10", "home", "our realtor Simone says we could list at 540", "Good number."],
+    [28, "18:30", "food", "find me a good sushi place", "Umi on 5th Street: 4.6 stars, open until 11."], [28, "18:32", "food", "we hated it there, the rice was cold", "Noted, I will skip it."], [24, "09:00", "health", "who can fix my shoulder", "Dr. Feldman has an opening on Thursday."], [24, "09:03", "health", "he was rude to my mom, no thanks", "Understood."],
+    [19, "13:00", "trips", "whats the cheapest flight to denver", "Frontier has one for $78."], [19, "13:01", "trips", "never again, they lost my bag", "Ouch."],
+  ],
+  cases: [
+    after("fun idea for a group of ten", "**Lucky Strike** has lanes for groups on Saturdays 🎳", "what did we pay per person", /\b45\b/), after("the car smells sweet", "That can be coolant. Precision Auto opens at 8, want the address?", "didnt they already find something", /leak/),
+    after("order me dinner", "Thai Basil is open and has a deal tonight.", "how long did they take last time", /90 minutes/), after("make a playlist for the drive with omar", "Sure:\n1. Coldplay - Yellow\n2. Queen - Don't Stop Me Now\n3. Toto - Africa", "is there anything he hates on it", /stand Coldplay/),
+    after("a book to get more organized", "Atomic Habits is the usual pick; short chapters, very practical.", "did i finish that", /gave up/), after("who do i write to about the apartment", "You'd write to Mr. Petrov, by certified mail.", "how much does he still owe me", /1200/),
+    after("where can i swim in winter", "The YMCA on Main has an indoor pool, $12 a visit.", "how was it there", /too cold/), after("what can the kids watch", "Bluey, on Disney+. Each episode is 7 minutes.", "do they like that one", /obsessed/),
+    after("whats a good robot vacuum", "The Roomba i5 is a safe choice at $249.", "wait what did i pay for ours", /199/), after("when can i take time off", "Check with Jenna first, June fills up fast.", "what did she say", /is fine/),
+    after("national parks in october", "Yosemite is quieter then, and the light is great.", "where did we sleep", /Upper Pines/), after("cheap desk under 100", "IKEA has the Lagkapten for $60.", "ugh them again", /missing legs/),
+    after("best way to lose weight", "Lots of people start with Keto or fasting.", "how did that go for me", /felt awful/), after("cut our monthly costs", "Start with the big ones: Verizon, then the streaming services.", "how much are we at with them", /140/),
+    after("who is making dessert", "Aunt Carol offered.", "what is she bringing", /pie/), after("where can i get vaccinated", "Walgreens takes walk-ins until 8 PM.", "did it hurt last time", /arm hurt/), after("what should we watch", "The Bear, season 3 just came out.", "nah not that", /stressful/),
+    after("should we sell now", "Spring is stronger. Simone could run the numbers.", "what price did she think", /540/), after("what is a good tool for wireframes", "Figma, Sketch or Balsamiq. All have free plans.", "which one am i using", /figma/),
+    { ask: "book a table at Umi for friday", want: /rice was cold/ }, { ask: "should i see Dr. Feldman or Dr. Cole", want: /rude to my mom/ }, { ask: "is frontier any good", want: /lost my bag/ },
+    // Nothing earlier belongs to these.
+    after("tell me about mars", "Mars is the fourth planet. A day there lasts 24 hours and 37 minutes.", "could we live there"), after("who is the best striker", "Many would say Haaland or Mbappe right now.", "how old is he"), after("whats 15 percent of 80", "12.", "and of 120"),
+    after("is it going to rain", "Yes, from 3 PM on. Take an umbrella.", "how long will it last"), after("what does gg mean", "Good game. People say it at the end of a match.", "is it rude"), after("how do i boil eggs", "Put them in boiling water for 8 minutes, then into ice water.", "what if they crack"),
+    after("give me three team names", "The Night Owls, Purple Rain, Code Monkeys.", "i like the first one"), after("what is inflation", "Prices rise over time, so money buys less.", "why does that happen"), after("find me a good sushi place", "Umi on 5th Street: 4.6 stars.", "whats a good movie for tonight"),
+    after("cut our monthly costs", "Start with the big ones: Verizon, then the streaming services.", "thanks!"),
   ],
 };
 

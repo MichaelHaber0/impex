@@ -545,7 +545,7 @@ export class PlatformChat {
       // this one (E-1456, ADR-0387). A step of a longer job gets the notes only.
       const zone = this.state?.zone(account), likely = zone ? undefined : this.likelyZone(account), days = zone ?? likely, shown = history.map((m, i) => (i < history.length - 1 ? shortened(m.text, TALK_CHARS) : m.text)); // the newest one whole: it may be changed now
       const inFull = history.filter((m, i) => shown[i] === m.text && (m.role === "assistant" || history[i + 1]?.role !== "assistant" || shown[i + 1] === history[i + 1]!.text));
-      const r = t.recall(bg ? bg.said : meant, { now: this.now(), zone: days, before: quote ? [...(quotedOne?.said ? [quotedOne.said] : []), quote.slice(0, 300)] : saidBefore, seen: new Set(inFull.map((m) => m.id)), mine });
+      const r = t.recall(bg ? bg.said : meant, { now: this.now(), zone: days, before: quote ? [...(quotedOne?.said ? [quotedOne.said] : []), quote.slice(0, 300)] : saidBefore, answers: quote ? [quote] : history.filter((m) => m.role === "assistant").map((m) => m.text), seen: new Set(inFull.map((m) => m.id)), mine });
       const talked = bg ? [] : r.messages;
       const before = talked.length ? [EARLIER, ...talked.map((f) => `[earlier] ${talkLine(f, { now: this.now(), zone: days, said: 220, answer: 200, who: "The user" })}`)] : [];
       if (!bg && (r.then || r.missing)) before.push(r.then ? THEN[r.then] : talked.length ? ONLY_NEAR : NOT_FOUND);

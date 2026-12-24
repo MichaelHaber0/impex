@@ -24,7 +24,7 @@ import { hashPasswordSync } from "../src/public/passwords.ts";
 import { TenantStore } from "../src/public/tenant-store.ts";
 import { learnStyle } from "../src/public/conversation.ts";
 import { talkLine } from "../src/shared/recall.ts";
-import { afterOther, ASKED, FIRST, saidAt, SECOND, SIDE, ZONE, type Person } from "./recall-cases.ts";
+import { afterOther, ASKED, FIRST, saidAt, SECOND, SIDE, THIRD, ZONE, type Person } from "./recall-cases.ts";
 
 const jsonOut = process.argv.includes("--json") ? process.argv[process.argv.indexOf("--json") + 1] : undefined;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-eval-adaptive-"));
@@ -236,11 +236,12 @@ function baselineBlock(items: MemoryItem[], query: string, limit: number): strin
 
 // ---------------------------------------------------------------- 6. earlier talk: what was said weeks ago comes up by itself (ADR-0387)
 // Two made-up people with months of talk, and what they then ask: 75 questions with the answer somewhere in that talk and 55
-// messages nothing earlier belongs to, each through the real stores of both lines. Then the same again, each question asked
-// right after talk about something else. The engine is known to do well on these two, so this says that nothing got worse, not
-// how often it helps people it has never seen: that is measured in docs/evals/recall-2026-12-23.md.
+// messages nothing earlier belongs to, each through the real stores of both lines. A third one asks on about what IMPEX had
+// just named (22 and 10). Then the first two again, each question asked right after talk about something else. The engine is
+// known to do well on these three, so this says that nothing got worse, not how often it helps people it has never seen: that
+// is measured in docs/evals/recall-2026-12-23.md.
 {
-  type Shown = (ask: string, before: readonly string[]) => string;
+  type Shown = (ask: string, before: readonly string[], answer?: string) => string;
   const byAge = (p: Person) => [...p.talk].sort((a, b) => saidAt(a) - saidAt(b));
   /** The owner's line: every chat a saved file, as his app, his texts and his calls leave them. Now, and before ADR-0387. */
   const his = (p: Person): { now: Shown; was: Shown } => {
@@ -255,9 +256,9 @@ function baselineBlock(items: MemoryItem[], query: string, limit: number): strin
     clock = ASKED;
     const talk = createTalk({ dir: path.join(dir, "sessions"), forgotten: path.join(dir, "forgotten.json"), now: () => ASKED, zone: () => ZONE });
     return {
-      now: (ask, before) => {
+      now: (ask, before, answer = "Okay.") => {
         sessions.remove("here"); // what the question before this one was asked after
-        sessions.save({ id: "here", messages: before.flatMap((b, i) => [msg("user", b, ASKED - (9 - i) * 60_000), msg("assistant", "Okay.", ASKED - (9 - i) * 60_000 + 5_000)]) });
+        sessions.save({ id: "here", messages: before.flatMap((b, i) => [msg("user", b, ASKED - (9 - i) * 60_000), msg("assistant", i < before.length - 1 ? "Okay." : answer, ASKED - (9 - i) * 60_000 + 5_000)]) });
         return talk.block(ask, { messages: sessions.load("here")?.messages ?? [] }).split("\n").slice(1).join("\n");
       },
       was: (ask) => recentElsewhere(sessions, "here", ASKED, ask),
@@ -275,13 +276,13 @@ function baselineBlock(items: MemoryItem[], query: string, limit: number): strin
     const view = t.messages(chat, { limit: 12 });
     return {
       inView: view.map((m) => m.text).join("\n"),
-      now: (ask, before) => t.recall(ask, { now: ASKED, zone: ZONE, before: [...before], seen: new Set(view.map((m) => m.id)) }).messages.map((f) => talkLine(f, { now: ASKED, zone: ZONE, said: 220, answer: 200, who: "The user" })).join("\n"),
+      now: (ask, before, answer) => t.recall(ask, { now: ASKED, zone: ZONE, before: [...before], ...(answer ? { answers: [answer] } : {}), seen: new Set(view.map((m) => m.id)) }).messages.map((f) => talkLine(f, { now: ASKED, zone: ZONE, said: 220, answer: 200, who: "The user" })).join("\n"),
     };
   };
   const count = (p: Person, shown: Shown, inView = "") => {
     const r = { found: 0, asked: 0, extra: 0, plain: 0, beside: 0, chars: 0, ms: 0, missed: [] as string[], needless: [] as string[] };
     for (const c of p.cases) {
-      const began = performance.now(), text = shown(c.ask, c.before ?? []);
+      const began = performance.now(), text = shown(c.ask, c.before ?? [], c.answer);
       r.ms += (performance.now() - began) / p.cases.length;
       r.chars += text.length / p.cases.length;
       if (!c.want) { r.plain++; if (text) { r.extra++; r.needless.push(c.ask); } continue; }
@@ -293,9 +294,10 @@ function baselineBlock(items: MemoryItem[], query: string, limit: number): strin
   };
   const talk: Record<string, unknown> = {};
   // The public line before ADR-0387 (exact words only) as measured on commit 828808ce with these same cases.
-  for (const [name, p, before, least] of [
-    ["the first person", FIRST, "25/40 found, needless for 15/30", 0.9], ["the second person", SECOND, "25/35 found, needless for 9/25", 0.9],
-    ["the first again, right after talk about something else", afterOther(FIRST), "", 0.9], ["the second again, right after talk about something else", afterOther(SECOND), "", 0.9],
+  for (const [name, p, before, needless] of [
+    ["the first person", FIRST, "25/40 found, needless for 15/30", 0.1], ["the second person", SECOND, "25/35 found, needless for 9/25", 0.1],
+    ["the third, asking on about what IMPEX had just named", THIRD, "6/22 found, needless for 5/10", 0.2],
+    ["the first again, right after talk about something else", afterOther(FIRST), "", 0.1], ["the second again, right after talk about something else", afterOther(SECOND), "", 0.1],
   ] as const) {
     const mine = his(p), pub = theirs(p);
     const owner = count(p, mine.now), was = count(p, mine.was), line = count(p, pub.now, pub.inView);
@@ -305,8 +307,8 @@ function baselineBlock(items: MemoryItem[], query: string, limit: number): strin
     for (const [who, r] of [["owner's line", owner], ["public line", line]] as const) {
       for (const m of r.missed) console.log(`  - not brought up on the ${who}: "${m}"`);
       for (const m of r.needless) console.log(`  - brought something up on the ${who} for: "${m}"`);
-      if (r.found < r.asked * least) failures.push(`earlier talk, ${name}, ${who}: ${r.found}/${r.asked} found`);
-      if (r.extra > r.plain * 0.1) failures.push(`earlier talk, ${name}, ${who}: brought up for ${r.extra}/${r.plain} messages it has nothing to do with`);
+      if (r.found < r.asked * 0.9) failures.push(`earlier talk, ${name}, ${who}: ${r.found}/${r.asked} found`);
+      if (r.extra > r.plain * needless) failures.push(`earlier talk, ${name}, ${who}: brought up for ${r.extra}/${r.plain} messages it has nothing to do with`);
       if (r.beside > r.asked * 0.1) failures.push(`earlier talk, ${name}, ${who}: talk about something else came along for ${r.beside}/${r.asked} questions`);
     }
   }
