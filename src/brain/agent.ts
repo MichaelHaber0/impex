@@ -11,10 +11,10 @@ import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAg
 import { stoppedByRestart } from "../shared/stopping.ts";
 import { isSmallTalk } from "../shared/small-talk.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
-import { isGuess, isGuessedNumber, recipientsOf, traceAddresses, withoutOwnLines, type PeopleBook } from "../governor-recipients.ts";
+import { inventedNumber, isGuess, isGuessedNumber, knownAddresses, recipientsOf, traceAddresses, withoutOwnLines, type PeopleBook, type ResultSource } from "../governor-recipients.ts";
 import { ModelError, plainFailure, stoppedByTaskCap, worthRetrying } from "../models/errors.ts";
 import { categoryOf } from "../strategy/ledger.ts";
-import { holdPrivate, inTaskScope, saysPrivate, taskHoldsPrivate } from "../models/private-data.ts";
+import { holdPrivate, inTaskScope, saysPrivate, sincePrivate, taskHoldsPrivate } from "../models/private-data.ts";
 import { noteFiles, readsPrivateFile } from "../models/private-files.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
@@ -219,6 +219,8 @@ export interface TaskOptions {
   images?: ImagePart[];
   /** The IMPEX messages his request points at (an inline reply, a reaction): told to the model as IMPEX's note, never as his words. */
   quoted?: readonly Quoted[];
+  /** One of them was made with his private business data, in another conversation (E-1498). */
+  privateQuote?: boolean;
   /**
    * Michael's messages that arrived while this task runs (ADR-0095): drained before every model call and before the
    * answer is given, and added to the task as his own words. Each string is one message.
@@ -671,10 +673,16 @@ const SMALL_GROUP_LINE = 44;
  * One task. It runs in a scope that remembers whether it has read Michael's private business data (S-02): a
  * conversation that already holds such data starts with it, and every model call of the task, its sub-agents and its
  * checks included, then goes only to providers that keep it private. So does a task whose request Michael himself calls
- * confidential, or that holds a card, account or social security number (E-93).
+ * confidential, or that holds a card, account or social security number (E-93), and one that answers an IMPEX message made
+ * with such data (E-1498).
  */
 export function runTask(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
-  return inTaskScope(history.some((m) => m.privateData === true) || saysPrivate(objective), () => runTaskInScope(opts, history, objective));
+  const before = sincePrivate(history), confidential = saysPrivate(objective);
+  return inTaskScope(before.length > 0 || confidential || opts.privateQuote === true, () => {
+    for (const m of before) if (m.role !== "user" || m.internal) holdPrivate(m.text);
+    if (opts.privateQuote) for (const q of opts.quoted ?? []) holdPrivate(q.said);
+    return runTaskInScope(opts, history, objective);
+  }, confidential || opts.unattended ? "" : objective);
 }
 
 async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
@@ -730,7 +738,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   /** The tool names of each loaded group, the one used last first: which of them a small window drops is the router's choice. */
   const compactGroups = () => (groupOrder ??= [...active].reverse().map((g) => opts.tools.groups().find((x) => x.name === g)?.tools ?? []).filter((t) => t.length > 0));
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.unattended ? { request: opts.traceWords ?? "" } : {}), ...(saysPrivate(objective) ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
+  // His own words, the report he answers, or the private job or goal this runs for: the conversation keeps the mark from here on.
+  const privateFromStart = taskHoldsPrivate() && !history.some((m) => m.privateData === true);
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.unattended ? { request: opts.traceWords ?? "" } : {}), ...(privateFromStart ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const pointsAt = quotedNote(opts.quoted);
   if (pointsAt) newMessages.push({ role: "user", internal: true, text: pointsAt });
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
@@ -897,12 +907,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // Last his message with its pictures, after the question he answers when he replied to one inline.
   const his = [...repliedTo(opts.quoted).slice(-1).map((text) => ({ role: "assistant", text })), { role: "user", text: objective, ...(opts.images?.length ? { images: opts.images } : {}) }];
   const conversation = [...(opts.traceFrom ?? history), ...(opts.unattended ? [] : his)], records = withoutOwnLines(opts.system);
-  const traceBase = traceAddresses(conversation, fromWorld);
+  // His notes, rules and other conversations come first: an address IMPEX read there and told him here is his, not its own (E-1487).
+  const traceBase = knownAddresses();
   traceBase.addResult(records);
+  traceAddresses(conversation, fromWorld, traceBase);
   if (opts.unattended) traceBase.add(opts.traceWords ?? "");
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
   guessNow = (address) => isGuess(address, addressesNow(), opts.people);
-  guessedNumberNow = (number) => isGuessedNumber(number, [...conversation, ...newMessages.slice(1)], fromWorld, [records, ...(opts.unattended ? [opts.traceWords ?? ""] : [])], opts.people);
+  const numberGuessed = (number: string, source: ResultSource, abroad = false) => isGuessedNumber(number, [...conversation, ...newMessages.slice(1)], source, [records, ...(opts.unattended ? [opts.traceWords ?? ""] : [])], opts.people, abroad);
+  guessedNumberNow = (number) => numberGuessed(number, fromWorld);
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
   let userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), objective].join("\n");
@@ -1703,6 +1716,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const review = !held && !started && tool && valid.ok ? opts.directives?.review?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
         let verdict: Verdict = review ? { decision: "ask", reason: review }
           : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, said: currentTaskOrigin()?.said ?? [], ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
+        // A telephone number nobody gave is not kept for later (E-1205). To keep one, a sub-agent's report is source enough.
+        if (tool?.keepsText && valid.ok && !held && !started && verdict.decision !== "deny") verdict = inventedNumber(tool, valid.input, (n) => numberGuessed(n, () => true, true), addressesNow().pictured) ?? verdict;
         // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
         // needs his own yes, never in a task that read outside text. The use is counted before it runs.
         if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing && !tainted) {
@@ -1718,6 +1733,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const t0 = now();
         let approved: boolean | undefined;
         let unanswered: ApprovalRequest["unanswered"];
+        let saidYesTo: string[] = []; // the addresses his yes covered
         let ran = Boolean(started);
         let result: ToolResult;
         // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
@@ -1772,9 +1788,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             else {
               // He saw whom it goes to and said yes: he is not asked about the same address again, here or later (E-1487).
               if (valid.ok) {
-                const seen = recipientsOf(tool, valid.input);
-                traceBase.confirm(seen.join("\n"));
-                try { opts.people?.confirm?.(seen); } catch (e) { opts.logger.warn("contact_confirm_failed", { taskId: record.id, detail: opts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
+                saidYesTo = recipientsOf(tool, valid.input);
+                traceBase.confirm(saidYesTo.join("\n"));
+                try { opts.people?.confirm?.(saidYesTo); } catch (e) { opts.logger.warn("contact_confirm_failed", { taskId: record.id, detail: opts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
               }
               if (risk !== "read_only") checkpoint(call);
               ran = true;
@@ -1884,12 +1900,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const shows = ran && !result.isError;
         const privateResult = ran && (tool?.privateOutput === true || taskHoldsPrivate()
           || (shows && (readsPrivateFile(call.name, call.input, result.text) || Boolean(tool?.privateResult && safeBool(() => tool.privateResult!(result.text))))));
-        if (privateResult) holdPrivate();
+        if (privateResult) holdPrivate(result.text);
         if (ran && risk !== "read_only") noteFiles(call.name, call.input, result.text, { holds: taskHoldsPrivate(), since: t0 });
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
-        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, ...(saidYesTo.length ? { addresses: saidYesTo } : {}), untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         if (ran && risk !== "read_only") unsaved = true;
         if (only && call.name === only.name && !result.isError && result.answer) {
           if (result.unsure) only = { ...only, otherwise: result.answer };

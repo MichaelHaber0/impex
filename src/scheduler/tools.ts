@@ -6,6 +6,7 @@ import { checkTriggerUrl, describeTrigger, type Trigger } from "./triggers.ts";
 import { localIso, localWhen, localZone, parseLocal, relative } from "./time.ts";
 import { currentOrigin } from "./origin.ts";
 import { nearlySame } from "../brain/initiative.ts";
+import { showsKept } from "../models/private-data.ts";
 
 export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule"] as const; // safe without asking
 export const SCHEDULE_GROUP = "schedule";
@@ -53,7 +54,10 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
           : { kind: trigger.kind, url: trigger.url!, ...(trigger.contains && trigger.kind !== "uptime" ? { contains: trigger.contains } : {}), ...(trigger.notify_only ? { notifyOnly: true } : {}) } as Trigger;
         const minutes = every_minutes ?? (t.kind === "uptime" ? 5 : 15);
         const same = schedule.list().find((j) => j.trigger && JSON.stringify(j.trigger) === JSON.stringify(t) && nearlySame(j.objective, objective));
-        if (same) return `Already set up as [${same.id}]: ${describeTrigger(t)}. Nothing was added.`;
+        if (same) {
+          showsKept(same);
+          return `Already set up as [${same.id}]: ${describeTrigger(t)}. Nothing was added.`;
+        }
         const from = currentOrigin();
         const job = schedule.add({ objective, at: ctx.now(), repeat: "none", everyMs: minutes * 60_000, trigger: t, ...(from?.channel === "telegram" ? { chatId: from.chatId } : {}) });
         return `Set up [${job.id}]: ${describeTrigger(t)}, checked every ${minutes} minutes, ${t.notifyOnly ? "I tell Michael" : `I then: ${objective}`}. The first check only takes a baseline.`;
@@ -88,7 +92,10 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
       const twin = schedule.list().find((j) => !j.trigger && nearlySame(j.message ?? j.objective, text)
         && (repeating ? (j.cron ?? "") === (cron ?? "") && (j.everyMs ?? 0) === (every_minutes ?? 0) * 60_000 && j.repeat === repeat && (Boolean(j.cron) || Boolean(j.everyMs) || j.repeat !== "none")
           : !j.cron && !j.everyMs && j.repeat === "none" && Math.abs(Date.parse(j.nextRunAt) - when) <= 5 * 60_000));
-      if (twin) return `Already scheduled as [${twin.id}] for ${localWhen(Date.parse(twin.nextRunAt), zone)}: ${twin.message ? `"${twin.message}"` : twin.objective.slice(0, 120)}. Nothing was added.`;
+      if (twin) {
+        showsKept(twin);
+        return `Already scheduled as [${twin.id}] for ${localWhen(Date.parse(twin.nextRunAt), zone)}: ${twin.message ? `"${twin.message}"` : twin.objective.slice(0, 120)}. Nothing was added.`;
+      }
       // Asked for in Telegram: it is sent back to that chat when due (Michael, 2026-11-25). From the app: the app.
       const origin = currentOrigin();
       const chatId = origin?.channel === "telegram" ? origin.chatId : undefined;
@@ -114,6 +121,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
     input: z.object({}).strict(),
     async run() {
       const jobs = schedule.list();
+      showsKept(...jobs);
       const zone = localZone();
       return jobs.length ? jobs.map((j) => `[${j.id}] ${j.trigger ? `${describeTrigger(j.trigger)}, checked ${describeRepeat(j)}` : `next ${localWhen(Date.parse(j.nextRunAt), zone)} (${localIso(Date.parse(j.nextRunAt), zone)}; ${describeRepeat(j)}${j.quiet ? ", watch" : ""})`}: ${j.message ? `send "${j.message}"` : j.objective}`).join("\n") : "No scheduled tasks.";
     },

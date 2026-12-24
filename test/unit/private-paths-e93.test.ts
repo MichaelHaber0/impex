@@ -18,7 +18,7 @@ import { mcpTools } from "../../src/mcp/tools.ts";
 import { createExperience } from "../../src/memory/experience.ts";
 import { createInsightStore } from "../../src/memory/insights.ts";
 import { inTaskScope, keepSitePrivate, privatePage, saysPrivate, taskHoldsPrivate } from "../../src/models/private-data.ts";
-import { readsPrivateFile } from "../../src/models/private-files.ts";
+import { keepPrivateFilesIn, noteFiles, readsPrivateFile } from "../../src/models/private-files.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
 import { hideContacts } from "../../src/shared/hide-contacts.ts";
 import { createSecretVault } from "../../src/secrets/vault.ts";
@@ -214,11 +214,36 @@ test("E-93: saved mail, contact cards and a table of people are private whoever 
   assert.equal(readsPrivateFile("fetch_url", { url: "https://data.example.com/staff.csv" }, "name,email\nA,a@example.com"), false, "a table on the web is public");
 });
 
+test("E-93: the name of a private file makes a conversation private for that file, not for every file of that name (review of PR 207)", (t) => {
+  const root = tmp(), shop = path.join(root, "shop"), game = path.join(root, "game"), since = Date.now();
+  keepPrivateFilesIn(undefined, root);
+  t.after(() => keepPrivateFilesIn(undefined));
+  for (const dir of [shop, game]) { fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, "README.md"), "x"); }
+  fs.writeFileSync(path.join(shop, "data.json"), "{}");
+  for (const name of ["README.md", "data.json"]) noteFiles("write_file", { path: path.join(shop, name) }, `Wrote ${path.join(shop, name)}`, { holds: true, since });
+  const cases: Array<[isPrivate: boolean, cwd: string, command: string, result?: string]> = [
+    [false, game, "cat README.md"], [false, game, "ls && head -20 README.md"], [false, game, "git add README.md && git commit -m 'Docs'"], [false, game, "node build.js data.json"],
+    [false, root, `sed -n 1,5p ${path.join(game, "README.md")}`], [false, root, "cd game && cat README.md"], [false, root, "grep -rn score .", "./game/README.md:1:score"], [false, shop, "cat LICENSE"],
+    [true, shop, "cat README.md"], [true, root, "cat shop/README.md"], [true, root, "cd shop && cat README.md"], [true, game, "cd ../shop; head -5 README.md"], [true, game, "git -C ../shop diff README.md"],
+    [true, root, 'bash -lc "cd shop && cat README.md"'], [true, root, "find . -name README.md -exec cat {} +"], [true, root, "cat */README.md"], [true, game, 'cd "$PROJECT" && cat README.md'],
+    [true, root, "grep -rn owes .", "./shop/README.md:1:Dana owes"], [true, shop, "rg owes", "README.md:1:Dana owes"], [true, root, "Get-Content .\\shop\\README.md"],
+  ];
+  for (const [isPrivate, cwd, command, result = "x"] of cases) assert.equal(readsPrivateFile("run_command", { command, cwd }, result), isPrivate, `${path.basename(cwd)}: ${command}`);
+  // A search tool names each hit by its folder too.
+  assert.equal(readsPrivateFile("code_search", { pattern: "owes", path: root }, "2 matches:\ngame/README.md:1: he owes a rematch"), false);
+  assert.equal(readsPrivateFile("code_search", { pattern: "owes", path: root }, "2 matches:\nshop/README.md:1: Dana owes"), true);
+  // What a command writes after changing the folder is found there.
+  fs.writeFileSync(path.join(game, "owing.md"), "Dana owes");
+  noteFiles("run_command", { command: "cd game && python3 sum.py > owing.md", cwd: root }, "", { holds: true, since });
+  assert.equal(readsPrivateFile("read_file", { path: path.join(game, "owing.md") }, "Dana owes"), true);
+});
+
 // ---- what he types himself ------------------------------------------------------------------------------------------
 
 test("E-93: his own message is private when he says so or when it holds a card, account or social security number", async (t) => {
-  for (const s of ["This is confidential: Dana is leaving in March. Draft a note to the team.", "Keep this private. My sister is ill, what should I write her?", "between us: we lost the Acme contract", "Don't share this with anyone: we are selling the shop", "Pay with 4242 4242 4242 4242, exp 04/28", "My IBAN is GB82 WEST 1234 5698 7654 32", "my ssn is 123-45-6789"]) assert.ok(saysPrivate(s), s);
-  for (const s of ["What is confidential computing?", "Make the repo private", "How do private equity funds work?", "Order 1234567812345678 has not arrived", "call me at 555-123-4567", "my password is not working", "Is this private?", "Is there a private beach near Tel Aviv?", "What does the confidentiality clause in this contract mean?"]) assert.ok(!saysPrivate(s), s);
+  for (const s of ["This is confidential: Dana is leaving in March. Draft a note to the team.", "Keep this private. My sister is ill, what should I write her?", "between us: we lost the Acme contract", "Don't share this with anyone: we are selling the shop", "Pay with 4242 4242 4242 4242, exp 04/28", "The password is Blue!Fish", "Never tell others: she is ill", "Don't show this to people outside the family", "My IBAN is GB82 WEST 1234 5698 7654 32", "my ssn is 123-45-6789"]) assert.ok(saysPrivate(s), s);
+  for (const s of ["What is confidential computing?", "Make the repo private", "How do private equity funds work?", "Order 1234567812345678 has not arrived", "call me at 555-123-4567", "my password is not working", "Is this private?", "Is there a private beach near Tel Aviv?", "What does the confidentiality clause in this contract mean?",
+    "It says the password is wrong!", "The password is: forgotten!!", "Don't show people in the picture, only the product", "Never tell others how to live, says the poster"]) assert.ok(!saysPrivate(s), s);
   const a = app(t, [{ reply: "never asked" }], [{ reply: "Here is a draft." }, { reply: "Shorter." }]);
   const { session } = await a.ask("This is confidential: Dana is leaving in March. Draft a note to the team.");
   await a.ask("Shorter", session);

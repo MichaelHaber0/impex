@@ -195,6 +195,34 @@ test("E-1480 (review of PR 207): 'yes' to an earlier question never allows the n
   }
 });
 
+test("E-1480 (second look): after a restart 'yes' to a question asked before it allows nothing, and to the new one it is a yes", async (t) => {
+  const mail = (id: string, price: string) => step(id, "email_draft", { to: "bob@example.com", subject: "Our offer", body: `We can do the garden for ${price} dollars.` });
+  const c = chat(t, [mail("a", "1,900"), { reply: "Not drafted." }, mail("b", "2,900"), { reply: "Which offer do you mean?" }, { reply: "Drafted." }]);
+  const drafts: string[] = [];
+  c.app.tools.add([{ ...mailer([]), run: async (i: { body: string }) => (drafts.push(i.body), "Draft saved.") }] as never);
+  const asked: Array<{ said: string; at: number }> = [];
+  const open = () => createChatHub<number>(c.app, {
+    name: "test", signal: new AbortController().signal, mapFile: path.join(c.dataDir, "chat.json"),
+    sendOne: async (_c, text) => { c.sent.push(text); if (/Reply yes or no\.$/.test(text)) asked.push({ said: text.replace(/\s+/g, " ").slice(0, 300), at: Date.now() }); },
+  });
+  const until = async (done: () => boolean) => { for (let i = 0; i < 250 && !done(); i++) await tick(); assert.ok(done(), c.sent.join(" | ")); };
+  const before = open();
+  before.onMessage(1, "Draft our offer for the garden to bob@example.com");
+  await until(() => asked.length === 1);
+  before.onMessage(1, "no");
+  await before.idle();
+  await tick(5); // the clock moves on
+  const after = open(); // it remembers nothing of the first question
+  after.onMessage(1, "Draft bob@example.com the offer again with the right price");
+  await until(() => asked.length === 2);
+  after.onMessage(1, "yes", undefined, 4, [asked[0]!]);
+  await until(() => c.sent.includes("Which offer do you mean?"));
+  assert.deepEqual(drafts, [], "the yes was for the first offer");
+  after.onMessage(1, "yes", undefined, 5, [asked[1]!]);
+  await after.idle();
+  assert.deepEqual(drafts, ["We can do the garden for 2,900 dollars."]);
+});
+
 test("E-930: a bare 'yes' answers the message he replied to, not the last task", async (t) => {
   const c = chat(t, [
     { reply: "The report is ready. Shall I send it to the accountant?" },
@@ -239,10 +267,11 @@ test("E-930: a short reply sent inline is tied to the mission of the notificatio
 test("E-930: each bubble keeps its own quote when texts are held together, and one that goes through at once never takes another's", () => {
   const out: Array<{ text: string; meta: BatchMeta | undefined }> = [];
   const a = createAggregator({ deliver: (_c, text, _f, meta) => void out.push({ text, meta }), setTimer: () => 1, clearTimer: () => {} });
-  a.push("c", "Make it darker", undefined, "idle", { messageId: "m1", quoted: "The logo." });
-  a.push("c", "and bigger", undefined, "idle", { messageId: "m2", quoted: "The logo." });
-  a.push("c", "yes", undefined, "asking", { messageId: "m3", quoted: "May I send it? yes or no" });
-  assert.deepEqual(out.map((o) => [o.text, o.meta?.quoted]), [["Make it darker\nand bigger", ["The logo."]], ["yes", ["May I send it? yes or no"]]]);
+  const logo = { said: "The logo.", at: 5 }, question = { said: "May I send it? yes or no", at: 9 };
+  a.push("c", "Make it darker", undefined, "idle", { messageId: "m1", quoted: { ...logo } });
+  a.push("c", "and bigger", undefined, "idle", { messageId: "m2", quoted: { ...logo } });
+  a.push("c", "yes", undefined, "asking", { messageId: "m3", quoted: question });
+  assert.deepEqual(out.map((o) => [o.text, o.meta?.quoted]), [["Make it darker\nand bigger", [logo]], ["yes", [question]]]);
 });
 
 test("E-930: the window keeps a reaction beside his message too", async (t) => {
@@ -265,8 +294,11 @@ test("E-930: reading what a quote was cut from", () => {
   assert.ok(!quotesMessage("Done.", "The work is done and saved."), "a word somewhere inside is not the message");
   assert.ok(quotesMessage("Done.", "Done!"));
   assert.ok(!quotedFrom("...", "Anything"));
-  assert.equal(answersQuestion(["Send it to Bob? Reply"], "Send it to Bob?\nReply yes or no.", ["Send it to Bob?\nReply yes or no."]), "yes", "asked twice in the same words: the same thing is allowed");
-  assert.equal(answersQuestion(["Something else"], "Send it to Bob?", []), "no");
+  const open = "Send it to Bob?\nReply yes or no.", answers = (...quotes: Parameters<typeof answersQuestion>[0]) => answersQuestion(quotes, open, 9);
+  assert.equal(answers({ said: "Send it to Bob? Reply", at: 9 }), "yes", "cut short, but sent as this question was asked");
+  assert.equal(answers({ said: "Send it to Bob? Reply yes or no.", at: 5 }), "yes", "asked twice in the same words: the same thing is allowed");
+  assert.deepEqual([answers({ said: "Send it to Bob? Reply", at: 5 }), answers({ said: "Send it to Bob?" })], ["unclear", "unclear"], "an earlier message, or nobody knows when: it may have gone on differently");
+  assert.deepEqual([answers({ said: "Something else", at: 12 }), answers({ said: "Send it to Bob? Reply yes or no. Or Dana?", at: 5 }), answers({ said: open, reaction: "👍", at: 9 }), answers()], ["no", "no", "no", "no"]);
   assert.equal(quotedNote([]), undefined);
   assert.match(quotedNote([{ reaction: "❤️" }]) ?? "", /reacted ❤️ to: one of the messages in this chat/);
   assert.ok((quotedNote([{ said: "x".repeat(9000) }]) ?? "").length < 2300);

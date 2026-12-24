@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import type { Goal } from "../goals/store.ts";
 import { describeGoal, type CloudGoals } from "../goals/tools.ts";
+import { keptPrivate, showsKept } from "../models/private-data.ts";
 import { describeMachine, parseMachine, type Machine, type Place } from "./machine.ts";
 import { allowedPlaces, measured, recommendation, route, WORK_KIND_HELP, WORK_KINDS, type ExecutionMode, type Seen } from "./placement.ts";
 
@@ -87,9 +88,10 @@ export function cloudGoals(run: CloudRunner, mode: () => ExecutionMode): CloudGo
   };
   return {
     mode,
-    add: async (g) => String((await ask({ op: "add", ...g })).text ?? "Started."),
+    add: async (g) => String((await ask({ op: "add", ...g, ...keptPrivate(g.title, g.objective) })).text ?? "Started."),
     list: async () => {
       const goals = (await ask({ op: "list" })).goals ?? [];
+      showsKept(...goals);
       return goals.length ? goals.map((g) => describeGoal(g)).join("\n") : "No goals.";
     },
   };

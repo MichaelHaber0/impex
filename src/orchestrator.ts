@@ -244,15 +244,15 @@ export interface OrchestratorOptions {
   /** Lessons from past tasks rendered for the prompt, given the request at hand; empty string when there are none. */
   lessonsBlock?: (objective: string, sessionId?: string) => string;
   onTaskRecord?: (record: TaskRecord) => void;
-  /** Long-term memory rendered for the prompt; empty string when there is none. */
-  memoryBlock?: (objective: string, sessionId?: string) => string;
+  /** Long-term memory rendered for the prompt; empty string when there is none. `request`: an unattended run's request, without IMPEX's own instructions around it. */
+  memoryBlock?: (objective: string, sessionId?: string, request?: string) => string;
   /**
    * The same in the small-window form (ADR-0282): the clock, fewer notes and the standing rules, never fewer rules. Unset:
    * the small-window prompt carries `memoryBlock` as it is.
    */
   compactMemoryBlock?: (objective: string, sessionId?: string) => string;
   /** Saved skills (names and descriptions) rendered for the prompt, given the request at hand. */
-  skillsBlock?: (objective: string) => string;
+  skillsBlock?: (objective: string, sessionId: string) => string;
   /** Summarize the older part of a conversation once its history is larger than this (ADR-0017). Off when unset. */
   compactAboveChars?: number;
   /** Called with the full history just before it is replaced by a summary (e.g. to archive it). */
@@ -271,6 +271,8 @@ export interface OrchestratorOptions {
   standing?: StandingGate;
   /** His own addresses and saved contacts: whom "me" and a name bind to, and addresses a task knows (E-256, E-131). */
   people?: PeopleBook;
+  /** Whether this text was cut from an answer or alert made with his private business data (E-1498); an error counts as yes. */
+  quotesPrivate?: (said: string) => boolean;
   directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string, sessionId?: string) => string | undefined };
   /** Told what Michael wrote before the task starts; `rejected`: it turns the previous answer down (a bare "no" too, ADR-0379). */
   onUserTurn?: (sessionId: string, text: string, rejected: boolean) => void;
@@ -473,8 +475,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         opts.logger.error("user_turn_hook_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
       // Memories go after the static prompt, so the cached prefix survives until memory changes.
-      const skillsText = opts.skillsBlock?.(query) ?? "";
-      const memory = [opts.memoryBlock?.(query, session.id) ?? "", skillsText, opts.lessonsBlock?.(query, session.id) ?? ""].filter(Boolean).join("\n\n");
+      const skillsText = opts.skillsBlock?.(query, session.id) ?? "";
+      const memory = [opts.memoryBlock?.(query, session.id, h.request) ?? "", skillsText, opts.lessonsBlock?.(query, session.id) ?? ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): fewer notes, the skills and playbooks on offer, no lessons (advice, not rules).
       const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id), skillsText].filter(Boolean).join("\n\n") : memory;
       // A long conversation: replace its older part with a summary before going on. Failing to
@@ -526,6 +528,12 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         if (s.settled) { opts.logger.info("actions_settled", { sessionId: session.id, settled: s.settled, unknown: s.unknown.length }); save(); }
       }
       const turnNote = continuing ? continuingNote(objective, carried, h.resume === true) : rejected ? LAST_ANSWER_WRONG : "";
+      // A report made from his mail that he answers inline is private in this conversation too (E-1498). What stands in this one
+      // already needs no comparing: the conversation has the mark or it was made without such data.
+      const privateQuote = (h.quoted ?? []).some(({ said }) => {
+        if (!said || !opts.quotesPrivate || session.messages.some((m) => m.role === "assistant" && quotedFrom(said, m.text))) return false;
+        try { return opts.quotesPrivate(said); } catch { return true; }
+      });
       const r = await runWithOrigin(origin, () => runTask(
         {
           router: opts.router, tools: opts.tools, logger: opts.logger,
@@ -539,6 +547,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
           ...(h.images?.length ? { images: h.images } : {}),
           ...(h.quoted?.length ? { quoted: h.quoted } : {}),
+          ...(privateQuote ? { privateQuote } : {}),
           ...(carried ? { initialPlan: carried } : {}),
           ...(continuing ? { continues: true, askedFor: objective } : {}),
           ...(firstCall ? { firstCall } : {}),

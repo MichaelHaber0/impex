@@ -2,9 +2,11 @@
 // the mail, also when another conversation opens it next week. Two ways a file is known to be one, both decided by code:
 //  - a task that held private data wrote it, or a business tool read it: marked by path in `data/private-files.json`;
 //  - what it is: saved mail, contact cards and calendars, and a table whose shown rows hold an email address or phone number.
-// Reading one, or naming it in a command, makes the reading task private. Known limits: a copy a command makes under a new
-// name, a wildcard ("cat *.md"), and a document he drops in himself without saying that it is confidential.
+// Reading one, or naming it in a command, makes the reading task private; another file of the same name does not. Known limits:
+// a copy a command makes under a new name, a wildcard ("cat *.md"), and a document he drops in himself without saying that it is
+// confidential.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { jsonFile, type JsonFile } from "../shared/json-store.ts";
 
@@ -24,6 +26,12 @@ const WORKSPACE_ID = /^w-[a-z0-9]{12}$/;
 /** Inputs that are words, not a path: a search for ".ics" names no calendar of his. */
 const WORDS = /^(?:query|q|question|objective|task|goal|text|content|body|subject|message|title|prompt|note|reason|description|pattern|instructions?)$/i;
 const MAX_MARKS = 5_000;
+/** The next word of a command is a folder it goes on in. */
+const INTO = /^(?:cd|chdir|pushd|sl|(?:set|push)-location)$/i;
+const INTO_OPTION = /^(?:-C|--(?:prefix|cwd|directory|work-tree))$/;
+/** A command that goes through folders by itself. */
+const ROAMS = /(?:^|[\s;|&(])(?:find|fd|xargs|rg|git\s+grep|gci|get-childitem|rsync|robocopy)\b|\s-(?!raw\b|force\b)(?:[a-z]{0,3}r[a-z]{0,3}|recurse)(?=\s|$)|--(?:recursive|include)\b|\*\*/i;
+const MAX_FOLDERS = 16;
 
 let marks = new Set<string>();
 let file: JsonFile<string[]> | undefined;
@@ -49,30 +57,64 @@ interface Named {
   paths: Map<string, string | undefined>;
   /** The bare file names in a command. */
   words: Set<string>;
+  /** Where a command runs: the folder it starts in, and each it changes to. */
+  folders: string[];
+  /** It goes through folders by itself ("find . -name notes.md"). */
+  roams: boolean;
+  /** It changes to a folder that only the shell knows ("cd $DIR"). */
+  lost: boolean;
   workspace?: string;
 }
 
 /** The files and folders a call names: paths in its input, the words of a command, a project workspace's own files by its id. */
 function named(input: unknown): Named {
   const i = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  const n: Named = { paths: new Map(), words: new Set(), ...(typeof i.workspace === "string" && WORKSPACE_ID.test(i.workspace) ? { workspace: i.workspace } : {}) };
-  const add = (p: string) => {
+  const n: Named = { paths: new Map(), words: new Set(), folders: [], roams: false, lost: false, ...(typeof i.workspace === "string" && WORKSPACE_ID.test(i.workspace) ? { workspace: i.workspace } : {}) };
+  const add = (p: string, from: readonly string[]) => {
     if (/^[a-z][a-z0-9+.-]+:\/\//i.test(p)) return; // an address on the web is not a file of his
     if (n.workspace) n.paths.set(`${n.workspace}/${keyOf(p).replace(/^(?:\.?\/)+/, "")}`, undefined);
-    else for (const r of roots(i.cwd)) { const abs = path.resolve(r, p); n.paths.set(keyOf(abs), abs); }
+    else for (const r of from) { const abs = path.resolve(r, p); n.paths.set(keyOf(abs), abs); }
+  };
+  let into = false; // the word before was "cd"
+  const command = (text: string) => {
+    for (const m of text.matchAll(/"([^"\n]+)"|'([^'\n]+)'|[^\s"'`;|&<>()=,]+/g)) {
+      const quoted = m[1] ?? m[2], w = quoted ?? m[0];
+      if (into && !/^(?:\/d|-\w*path)$/i.test(w)) {
+        into = false;
+        if (/[$%]|^-$/.test(w) || n.folders.length >= MAX_FOLDERS) n.lost = true;
+        else n.folders = [...new Set([...n.folders, ...n.folders.map((f) => path.resolve(f, w.replace(/^~(?=$|[\\/])/, os.homedir())))])];
+      }
+      into ||= INTO.test(w) || INTO_OPTION.test(w);
+      if (w.length <= 500) { add(w, n.folders); n.words.add(nameOf(keyOf(w))); }
+      if (quoted && /\s/.test(quoted)) command(quoted); // bash -c "cat notes.md"
+    }
   };
   const walk = (v: unknown, key: string, depth: number) => {
     if (typeof v === "string") {
       if (/^(?:command|script|args?)$/.test(key)) {
-        for (const m of v.slice(0, 20_000).matchAll(/"([^"\n]+)"|'([^'\n]+)'|[^\s"'`;|&<>()=,]+/g)) {
-          const w = m[1] ?? m[2] ?? m[0];
-          if (w.length <= 500) { add(w); n.words.add(nameOf(keyOf(w))); }
-        }
-      } else if (v.length <= 500 && !v.includes("\n") && !WORDS.test(key)) add(v);
+        if (!n.folders.length) n.folders.push(...(typeof i.cwd === "string" ? [path.resolve(i.cwd)] : roots()));
+        n.roams ||= ROAMS.test(v);
+        command(v.slice(0, 20_000));
+      } else if (v.length <= 500 && !v.includes("\n") && !WORDS.test(key)) add(v, roots(i.cwd));
     } else if (v && typeof v === "object" && depth < 4) for (const [k, x] of Object.entries(v)) if (k !== "workspace") walk(x, Array.isArray(v) ? key : k, depth + 1);
   };
   walk(i, "", 0);
   return n;
+}
+
+/** What is left of this mark's path below each of these folders. */
+function below(mark: string, folders: ReadonlySet<string>): string[] {
+  const rest: string[] = [];
+  for (let at = mark.indexOf("/"); at >= 0; at = mark.indexOf("/", at + 1)) if (folders.has(mark.slice(0, at) || "/")) rest.push(mark.slice(at + 1));
+  return rest;
+}
+
+/** A search names the file of each hit, as seen from the folder it went through or with its whole path: "shop/owing.md:12: ...". */
+function hitIn(text: string, name: string): boolean {
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+    if (text[at + name.length] === ":" && /(?:^|[^\w./-])(?:\.\/)?$/.test(text.slice(Math.max(0, at - 3), at))) return true;
+  }
+  return false;
 }
 
 function save(): void {
@@ -87,12 +129,16 @@ export function readsPrivateFile(tool: string, input: unknown, result: string): 
   const keys = [...n.paths.keys()];
   if (keys.some((p) => marks.has(p) || MAIL_OR_CONTACTS.test(p)) || (keys.some((p) => TABLE.test(p)) && A_PERSON.test(result))) return true;
   if (!marks.size) return false;
-  if (n.words.size && [...marks].some((m) => n.words.has(nameOf(m)))) return true;
   if (tool === "workspace_run" && n.workspace) return [...marks].some((m) => m.startsWith(`${n.workspace}/`));
-  // A search through a folder names the file of each hit: "owing.md:12: ...".
-  const folders = (keys.length ? keys : n.workspace ? [n.workspace] : roots().map(keyOf)).map((p) => `${p}/`);
-  const text = result.toLowerCase();
-  return [...marks].some((m) => folders.some((p) => m.startsWith(p)) && text.includes(`${nameOf(m)}:`));
+  const folders = new Set([...(keys.length ? keys : n.workspace ? [n.workspace] : roots().map(keyOf)), ...n.folders.map(keyOf)]);
+  const text = result.replace(/\\/g, "/").toLowerCase();
+  const stands = (name: string) => [...n.paths].some(([key, p]) => p !== undefined && nameOf(key) === name && fs.existsSync(p));
+  return [...marks].some((m) => {
+    const rest = below(m, folders), name = nameOf(m);
+    // The name alone, where the command itself looks for the file: "find . -name notes.md", "cat */notes.md", "cd $DIR && cat notes.md".
+    if (n.words.has(name) && (n.lost || (rest.length > 0 && (n.roams || !stands(name))))) return true;
+    return rest.length > 0 && [m, ...rest].some((r) => hitIn(text, r));
+  });
 }
 
 /**
@@ -114,7 +160,7 @@ export function noteFiles(tool: string, input: unknown, result: string, o: { hol
   for (const m of said.matchAll(ABSOLUTE)) n.paths.set(keyOf(path.resolve(m[0])), path.resolve(m[0]));
   for (const m of said.matchAll(RELATIVE)) {
     if (n.workspace) n.paths.set(`${n.workspace}/${keyOf(m[0]).replace(/^(?:\.?\/)+/, "")}`, undefined);
-    for (const r of roots()) { const abs = path.resolve(r, m[0]); n.paths.set(keyOf(abs), abs); }
+    for (const r of n.folders.length ? n.folders : roots()) { const abs = path.resolve(r, m[0]); n.paths.set(keyOf(abs), abs); }
   }
   const changed = (p: string) => { try { const s = fs.statSync(p); return s.isFile() && s.mtimeMs >= o.since - 2_000; } catch { return false; } };
   let added = false;

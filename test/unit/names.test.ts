@@ -47,6 +47,13 @@ test("what he wrote instead of a name: only when the name itself is nowhere in h
   assert.equal(insteadOf(["Draft a reminder to customer 25."])("customer25"), undefined);
   assert.equal(insteadOf(["email bedbarn the prices"])("Bed Barn"), undefined);
   assert.equal(insteadOf(["Draft a reminder to customer 26."])("customer25"), "customer");
+  // Whose it is names the person: "Reply to Jane's last mail" asked "Michael wrote "janes", and this goes to jane@..." before.
+  for (const said of ["Reply to Jane's last mail that I am late", "Reply to Jane’s last mail", "Reply to Janes last mail"]) assert.equal(insteadOf([said])("Jane Roe jane"), undefined, said);
+  assert.equal(insteadOf(["Reply to Jan's last mail"])("Jane Roe jane"), "jan", "another name is still asked about");
+  assert.equal(insteadOf(["Order it at Macy's"])("Macy's"), undefined);
+  // Lucas is not Luca: a letter less is another person, unless something of theirs follows.
+  for (const [said, name, word] of [["email Lucas that i'm late", "Luca Rossi", "lucas"], ["send Carlos the report", "Carlo Bruni", "carlos"], ["Reply to Lucas last mail", "Luca Rossi", "lucas"], ["text Bobs that i'm late", "Bob Lee", "bobs"]] as const) assert.equal(insteadOf([said])(name), word, said);
+  assert.equal(insteadOf(["Invite Bobs team on Friday"])("Bob Lee"), undefined);
 });
 
 test("a contact is looked up by a near name, and says that it is only near", async () => {

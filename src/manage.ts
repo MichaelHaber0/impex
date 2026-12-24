@@ -5,6 +5,7 @@ import type { App } from "./app.ts";
 import { CATALOG } from "./connections/catalog.ts";
 import { nextCron } from "./scheduler/cron.ts";
 import { addGoal } from "./goals/tools.ts";
+import { inTaskScope } from "./models/private-data.ts";
 
 export const manage = z
   .object({
@@ -21,6 +22,7 @@ export const manage = z
     prompt: z.string().min(1).max(10000).optional(),
     cron: z.string().min(1).max(100).optional(),
     enabled: z.boolean().optional(),
+    private: z.boolean().optional(), // a goal from the PC whose task there held business data (S-02)
   })
   .strict();
 export type Manage = z.infer<typeof manage>;
@@ -59,7 +61,7 @@ export async function manageAction(app: App, m: Manage, now: () => number = Date
       if (title.length < 3 || objective.length < 10 || objective.length > 2000) return { status: 400, data: { error: "A goal needs a title of 3+ characters and an objective of 10 to 2000." } };
       const maxRounds = Math.min(m.sessions ?? app.config.goals.maxRounds, app.config.goals.maxRounds);
       const maxHours = m.hours ? Math.min(m.hours, 720) : undefined;
-      return { status: 200, data: { ok: true, text: addGoal(app.goals, { title: title.slice(0, 80), objective, maxRounds, ...(maxHours ? { maxHours } : {}) }) } };
+      return { status: 200, data: { ok: true, text: inTaskScope(m.private === true, () => addGoal(app.goals, { title: title.slice(0, 80), objective, maxRounds, ...(maxHours ? { maxHours } : {}) })) } };
     }
     if (m.kind === "goal") {
       const id = need(m.id, "id");
@@ -162,7 +164,7 @@ export async function manageAction(app: App, m: Manage, now: () => number = Date
         const enabled = m.enabled ?? current.enabled;
         const prompt = m.prompt ?? current.prompt;
         let replacement;
-        if (enabled) replacement = app.schedule.add({ objective: prompt, at: nextCron(cron, Date.now()), repeat: "none", cron });
+        if (enabled) replacement = app.schedule.add({ objective: prompt, at: nextCron(cron, Date.now()), repeat: "none", cron, ...(current.private ? { private: true } : {}) });
         try {
           const updated = app.workflows.update(id, {
             ...(m.title !== undefined ? { title: m.title } : {}), prompt, cron, enabled,

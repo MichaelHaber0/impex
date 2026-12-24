@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { keptPrivate } from "../models/private-data.ts";
 
 export const GOAL_STATUSES = ["active", "blocked", "done", "failed", "cancelled"] as const;
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
@@ -67,6 +68,8 @@ export interface Goal {
   program?: "unexercised" | "exercised";
   /** Times its "done" was refused because the program was never exercised (MAX_PROGRAM_REFUSALS, then blocked). */
   programRefusals?: number;
+  /** Its words were written while Michael's business data was held: every session and every list that shows it is private (S-02, E-1498). */
+  private?: true;
 }
 
 /** restart: IMPEX died in the session; stopped: shut down cleanly; timeout: ran too long; failed: a model or service fault. */
@@ -160,6 +163,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
         startedAt: stamp(), ...(maxHours ? { maxHours } : {}), ...(dueAt ? { dueAt } : {}),
         history: [{ at: stamp(), event: "queued" }],
         ...(parentSession ? { parentSession } : {}),
+        ...keptPrivate(title, objective),
       };
       goals.push(goal);
       persist();
@@ -172,7 +176,8 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     update(id, patch) {
       const goal = goals.find((g) => g.id === id);
       if (!goal) return undefined;
-      Object.assign(goal, patch, { updatedAt: stamp() });
+      // A session's report may repeat what it read: the goal keeps the mark with it.
+      Object.assign(goal, patch, { updatedAt: stamp() }, patch.notes || patch.needs || patch.title || patch.objective ? keptPrivate() : {});
       // A field given as undefined is cleared (e.g. running when a session ends).
       for (const [k, v] of Object.entries(patch)) if (v === undefined) delete (goal as unknown as Record<string, unknown>)[k];
       persist();
@@ -188,7 +193,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       delete goal.running;
       delete goal.faultSince;
       delete goal.paused;
-      Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp() }), ...(notes !== undefined ? { notes } : {}) });
+      Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp() }), ...(notes !== undefined ? { notes, ...keptPrivate() } : {}) });
       goal.history = [...(goal.history ?? []), { at: stamp(), event: "resumed" }].slice(-20);
       persist();
       tell(goal);

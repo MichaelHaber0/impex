@@ -11,6 +11,7 @@ import { pause } from "../shared/sleep.ts";
 import type { Job, Schedule } from "./store.ts";
 import { checkTrigger, describeTrigger } from "./triggers.ts";
 import { own, ownerName } from "../shared/owner.ts";
+import { inTaskScope } from "../models/private-data.ts";
 
 export interface RunnerOptions {
   /** `sessionId`: the job's conversation, so an interface can let Michael reply to continue it. */
@@ -155,9 +156,11 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
     ran++;
     // Whatever the channel, the result is also kept in the desktop inbox for the chat window
     // (there the heading is the title, so the text goes in without it).
+    let isPrivate = job.private === true; // the words of the job itself, and below what its run reported (S-02)
     const send = async (text: string, sessionId?: string, body = text, reminder?: true, kind?: "problem" | "resolved") => {
+      const mark = isPrivate ? { private: true as const } : {};
       try {
-        app.inbox.add({ kind: "result", title: `Scheduled: ${short(job.objective)}`, text: body, ...(sessionId ? { session: sessionId } : {}), ...(reminder ? { reminder } : {}) });
+        app.inbox.add({ kind: "result", title: `Scheduled: ${short(job.objective)}`, text: body, ...(sessionId ? { session: sessionId } : {}), ...(reminder ? { reminder } : {}), ...mark });
       } catch (e) {
         app.logger.error("inbox_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
@@ -174,7 +177,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         const covers = opts.covers ?? [];
         // Files the job made go with the text to a channel that carries files (ADR-0222).
         const files = reminder ? [] : filesIn(body);
-        const extra = { category: kind ?? (reminder ? "reminder" as const : "message" as const), ...(kind ? { priority: kind === "problem" ? "high" as const : "normal" as const } : {}), ...(files.length ? { files } : {}), ...(reminder || kind === "problem" ? {} : { deferrable: true }) };
+        const extra = { category: kind ?? (reminder ? "reminder" as const : "message" as const), ...(kind ? { priority: kind === "problem" ? "high" as const : "normal" as const } : {}), ...(files.length ? { files } : {}), ...(reminder || kind === "problem" ? {} : { deferrable: true }), ...mark };
         let sent = await app.notifier.deliver(body, { title, ...extra, skipChannels: [...covers, "email", "sms"] });
         if (!sent.delivered.some((c) => c !== "desktop") && (!sent.skipped || sent.skipped === "retry")) sent = await app.notifier.deliver(body, { title, ...extra, key: `fallback:${job.id}:${Date.now()}`, skipChannels: [...covers, ...sent.delivered, ...sent.failed.map((f) => f.channel)] });
         if (sent.failed.length && !sent.delivered.some((c) => c !== "desktop")) app.logger.warn("schedule_not_on_phone", { job: job.id, failed: sent.failed.map((f) => f.channel) });
@@ -225,7 +228,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       prompt = triggerPrompt(job, fired.what ?? "");
     }
     try {
-      const reply = await withLogContext({ job: job.id }, () => app.orchestrator.handle(session, carriedOn ? CARRY_ON : prompt, {
+      const reply = await inTaskScope(isPrivate || (job.quiet === true && job.resultPrivate === true), () => withLogContext({ job: job.id }, () => app.orchestrator.handle(session, carriedOn ? CARRY_ON : prompt, {
         signal: opts.signal,
         unattended: "a scheduled task",
         request: job.objective,
@@ -234,7 +237,8 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         maxTimeMs: app.config.goals.sessionMs,
         ...(carriedOn ? { resume: true } : {}),
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
-      }));
+      })));
+      isPrivate ||= reply.private === true;
       if (oneOffModelRun) schedule.complete(job.id); // it ran: the one-off is done
       if (job.quiet && NO_UPDATE.test(reply.text)) {
         app.logger.info("schedule_quiet", { job: job.id });
@@ -242,7 +246,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       }
       // A regular task that still answered "nothing new" sends a plain sentence, never the code word.
       if (!job.quiet && NO_UPDATE.test(reply.text)) reply.text = "Nothing new to report this time.";
-      schedule.setResult(job.id, reply.text);
+      schedule.setResult(job.id, reply.text, isPrivate);
       // It failed before and he was told: tell him it works again (ADR-0243). A quiet failure that mended itself says nothing.
       const mended = app.recovery?.ok(`job:${job.id}`);
       if (mended?.recovered) { await send(`Back to normal: ${short(job.objective)} ran fine again after ${mended.failures} failed ${mended.failures === 1 ? "try" : "tries"}.`, undefined, undefined, undefined, "resolved"); app.recovery.clear(`job:${job.id}`); }
