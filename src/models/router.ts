@@ -6,7 +6,7 @@ import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
 import { isFree } from "./catalog.ts";
-import { COUNT_SLACK, createLedger, GATEWAY_WORDS, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
+import { COUNT_SLACK, createLedger, GATEWAY_WORDS, parseRateMessage, sharedAllowance, type Call, type Ledger } from "./limits.ts";
 import { SLIM_BELOW, slimTools, tinyTools, toolsWithin } from "./providers/fit.ts";
 import type { Effort } from "../config/index.ts";
 import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId, ToolSpec } from "./types.ts";
@@ -526,7 +526,8 @@ export function createRouter(opts: RouterOptions): Router {
     const effort = isFree(entry) ? (req.effort ?? opts.effort?.()) : (opts.effort?.() ?? req.effort);
     const w = weight(entry, req);
     req.beforeAttempt?.();
-    safely("ledger", () => ledger.begin(k, w.tokens));
+    let call: Call | undefined;
+    safely("ledger", () => { call = ledger.begin(k, w.tokens); });
     // A free model's output costs nothing, so a small cap only cuts reasoning models off mid-thought. Not where the
     // allowance is a few thousand tokens a minute (Groq), which a big cap would use up by itself.
     const tpm = ledger.limitsOf(k).tpm;
@@ -566,7 +567,7 @@ export function createRouter(opts: RouterOptions): Router {
       // smaller cap, so it is asked again at once, and never asked for more from then on.
       const reply = err.kind === "TOO_LARGE" || err.kind === "RATE_LIMIT" ? parseRateMessage(err.message) : {};
       if (reply.output && reply.limit && maxTokens > reply.limit && !req.signal?.aborted) {
-        safely("ledger", () => ledger.replyTooLong(k, reply.limit!));
+        safely("ledger", () => ledger.replyTooLong(k, reply.limit!, call));
         if (ledger.replyCap(k) === reply.limit) return attempt(entry, req, attempts, limitMs);
       }
       const action = routerAction(err.kind);
@@ -580,7 +581,7 @@ export function createRouter(opts: RouterOptions): Router {
         safely("ledger", () => ledger.tooLarge(k, err.sentChars ?? w.chars, {
           floor: w.floor,
           ...(said ? { limit: Number(said[1]!.replace(/,/g, "")), requested: Number(said[2]!.replace(/,/g, "")), meter: meter === "tpd" ? "tpd" : "tpm" } : {}),
-        }));
+        }, call));
         // Fitted to what was just learned, the request may now be smaller: then it can be sent again at once. If it
         // cannot shrink any further, this model cannot take it at all (E-109), and with nothing learned it pauses, so
         // the same model is not sent the same request again at once. The router's guess of the next size can be below
@@ -600,7 +601,7 @@ export function createRouter(opts: RouterOptions): Router {
           // The ledger reads the refusal (which allowance, how big, back when) and remembers it.
           let rest: { ms: number; hard: boolean; window?: "minute" | "day" } = { ms, hard: err.retryAfterMs !== undefined };
           safely("ledger", () => {
-            rest = ledger.limited(k, { message: err.message, ...(err.retryAfterMs !== undefined ? { retryAfterMs: err.retryAfterMs } : {}), ...(err.rate ? { rate: err.rate } : {}) });
+            rest = ledger.limited(k, { ...(call ? { call } : {}), message: err.message, ...(err.retryAfterMs !== undefined ? { retryAfterMs: err.retryAfterMs } : {}), ...(err.rate ? { rate: err.rate } : {}) });
           });
           ms = rest.ms;
           modelCooldowns.set(k, { until: now() + ms, hard: rest.hard });
@@ -644,7 +645,7 @@ export function createRouter(opts: RouterOptions): Router {
           // The connection itself failed: the provider rests as a whole, longer each time in a row.
           if (err.kind === "NETWORK") {
             // The request never reached the provider: it used none of the model's allowance (E-64).
-            safely("ledger", () => ledger.unsent(k));
+            safely("ledger", () => ledger.unsent(k, call));
             ms = Math.min(300_000, ms * 2 ** s.netStrikes);
             s.netStrikes += 1;
           }
@@ -716,7 +717,7 @@ export function createRouter(opts: RouterOptions): Router {
       const latency = now() - start;
       const t = result.tokens;
       const detail = cutOff ? CUT_OFF : EMPTY_REPLY;
-      safely("ledger", () => ledger.settled(k, { tokens: t.input + t.output + t.cacheRead + t.cacheWrite, ...(result.rate ? { rate: result.rate } : {}) }));
+      safely("ledger", () => ledger.settled(k, { ...(call ? { call } : {}), tokens: t.input + t.output + t.cacheRead + t.cacheWrite, ...(result.rate ? { rate: result.rate } : {}) }));
       attempts.push({ ...base, outcome: "failed", errorKind: "BAD_OUTPUT", detail, latencyMs: latency });
       safely("log", () => logger.warn("model_attempt_failed", { provider: entry.provider, model: entry.id, kind: "BAD_OUTPUT", detail, output: t.output }));
       forRequest(req).cutOff ??= { ...result, model, provider: entry.provider, costUsd: 0, priceEstimated: false, latencyMs: latency, attempts: [] };
@@ -743,6 +744,7 @@ export function createRouter(opts: RouterOptions): Router {
     const t = result.tokens;
     safely("ledger", () =>
       ledger.settled(k, {
+        ...(call ? { call } : {}),
         // Groq does not count what it read from its cache (console.groq.com/docs/prompt-caching, read 2026-12-22).
         tokens: t.input + t.output + (entry.provider === "groq" ? 0 : t.cacheRead) + t.cacheWrite,
         promptTokens: t.input + t.cacheRead + t.cacheWrite,

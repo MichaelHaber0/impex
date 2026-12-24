@@ -182,26 +182,29 @@ export interface Rest {
   window: "minute" | "day";
 }
 
+/** An attempt as it was counted. What comes back is given with it: another to the same model may have begun since (E-923). */
+export interface Call { at: number; tokens: number }
+
 export interface Ledger {
   /**
    * ms until `key` can take a request of about `tokens` tokens: 0 now, Infinity never (bigger than its whole allowance).
    * `slack`: the share by which the request may turn out heavier than counted, which has to fit as well.
    */
   waitMs(key: string, tokens: number, slack?: number): number;
-  /** An attempt is about to be sent. */
-  begin(key: string, tokens: number): void;
+  /** An attempt is about to be sent. Below, no `call` means the one begun last. */
+  begin(key: string, tokens: number): Call;
   /** The attempt never reached the provider (no connection): it used nothing of the allowance. */
-  unsent(key: string): void;
+  unsent(key: string, call?: Call): void;
   /** The attempt was answered. */
-  settled(key: string, r: { tokens: number; promptTokens?: number; chars?: number; rate?: RateInfo }): void;
+  settled(key: string, r: { call?: Call; tokens: number; promptTokens?: number; chars?: number; rate?: RateInfo }): void;
   /** The attempt was refused for its rate limit: how long the model rests. */
-  limited(key: string, r: { retryAfterMs?: number; message?: string; rate?: RateInfo }): Rest;
+  limited(key: string, r: { call?: Call; retryAfterMs?: number; message?: string; rate?: RateInfo }): Rest;
   /**
    * The request was too big for the model (413): fit the next one smaller, but never below `floor` (the part of a
    * request that cannot shrink). What the refusal said ("Limit 8000, Requested 12304") is learned as that allowance,
    * and `requested` against `chars` as how this model counts tokens.
    */
-  tooLarge(key: string, chars: number, said?: { floor?: number; limit?: number; meter?: Meter; requested?: number }): void;
+  tooLarge(key: string, chars: number, said?: { floor?: number; limit?: number; meter?: Meter; requested?: number }, call?: Call): void;
   /**
    * How much of this model's allowance is used, 0..1, for its minute and its day, counting a request of
    * `tokens` tokens that is about to be sent. A window with no known limit is left out.
@@ -214,7 +217,7 @@ export interface Ledger {
   /** What is known of this model's allowance. */
   limitsOf(key: string): Limits;
   /** The refusal was about the length of the reply asked for (`limit` tokens a minute), not the request: kept, and nothing was used. */
-  replyTooLong(key: string, limit: number): void;
+  replyTooLong(key: string, limit: number, call?: Call): void;
   /** The most tokens of reply this model may be asked for, when it said so. */
   replyCap(key: string): number | undefined;
   /**
@@ -245,7 +248,7 @@ interface State {
   refusals: number;
   lastOkAt?: number;
   // Not saved: gone within a minute or refreshed by the next reply.
-  events: Array<{ at: number; tokens: number }>;
+  events: Call[];
   gauges: Partial<Record<Meter, { remaining: number; at: number; resetMs: number }>>;
   streak: number;
 }
@@ -377,6 +380,14 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
     return wait;
   }
 
+  /** What an attempt really used, in place of what was counted for it. */
+  function weigh(s: State, call: Call | undefined, tokens: number): void {
+    const it = call ?? s.events.at(-1);
+    if (!it) return;
+    s.day.tokens = Math.max(0, s.day.tokens + tokens - it.tokens);
+    it.tokens = tokens;
+  }
+
   function learn(s: State, rate: RateInfo | undefined): void {
     if (!rate) return;
     for (const m of METERS) {
@@ -418,33 +429,30 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
     waitMs,
     usage,
     begin(key, tokens) {
-      const s = get(key);
-      s.events.push({ at: now(), tokens });
+      const s = get(key), call = { at: now(), tokens };
+      s.events.push(call);
       s.day.requests += 1;
       s.day.tokens += tokens;
       for (const m of METERS) {
         const g = s.gauges[m];
         if (g) g.remaining = Math.max(0, g.remaining - need(m, tokens));
       }
+      return call;
     },
-    unsent(key) {
-      const s = get(key);
-      const last = s.events.pop();
-      if (!last) return;
+    unsent(key, call) {
+      const s = get(key), it = call ?? s.events.at(-1);
+      if (!it) return;
+      s.events = s.events.filter((e) => e !== it);
       s.day.requests = Math.max(0, s.day.requests - 1);
-      s.day.tokens = Math.max(0, s.day.tokens - last.tokens);
+      s.day.tokens = Math.max(0, s.day.tokens - it.tokens);
       for (const m of METERS) {
         const g = s.gauges[m];
-        if (g) g.remaining += need(m, last.tokens);
+        if (g) g.remaining += need(m, it.tokens);
       }
     },
     settled(key, r) {
       const s = get(key);
-      const last = s.events.at(-1);
-      if (last) {
-        s.day.tokens += r.tokens - last.tokens;
-        last.tokens = r.tokens;
-      }
+      weigh(s, r.call, r.tokens);
       learn(s, r.rate);
       if (r.chars && r.promptTokens && r.promptTokens >= 200) {
         const ratio = Math.min(6, Math.max(1.5, r.chars / r.promptTokens));
@@ -464,7 +472,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       const s = get(key);
       const t = now();
       const said = r.message ? parseRateMessage(r.message) : {};
-      const counted = s.events.at(-1)?.tokens ?? 0;
+      const counted = (r.call ?? s.events.at(-1))?.tokens ?? 0;
       const weighed = said.meter?.[0] === "t" ? Number(/\brequested:?\s*(\d[\d,]*)/i.exec(r.message!)?.[1]?.replace(/,/g, "") ?? 0) : 0;
       if (counted >= 200 && weighed > counted * (1 + COUNT_SLACK)) {
         // The request weighed more than was counted: the count was short, not the refill. Counted right from now on (E-923).
@@ -515,14 +523,9 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       save();
       return { ms, hard, window };
     },
-    tooLarge(key, chars, said = {}) {
+    tooLarge(key, chars, said = {}, call) {
       const s = get(key);
-      // A request refused for its size used none of the allowance.
-      const last = s.events.at(-1);
-      if (last) {
-        s.day.tokens = Math.max(0, s.day.tokens - last.tokens);
-        last.tokens = 0;
-      }
+      weigh(s, call, 0); // a request refused for its size used none of the allowance
       if (said.limit && said.limit > 0) s.limits[said.meter ?? "tpm"] = said.limit;
       if (said.requested && said.requested >= 200 && chars > 0) {
         const ratio = Math.min(6, Math.max(1.5, chars / said.requested));
@@ -532,13 +535,9 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       save();
     },
     limitsOf: (key) => ({ ...get(key).limits }),
-    replyTooLong(key, limit) {
+    replyTooLong(key, limit, call) {
       const s = get(key);
-      const last = s.events.at(-1);
-      if (last) {
-        s.day.tokens = Math.max(0, s.day.tokens - last.tokens);
-        last.tokens = 0;
-      }
+      weigh(s, call, 0);
       if (limit > 0) s.replyTpm = limit;
       save();
     },
