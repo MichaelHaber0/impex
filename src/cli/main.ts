@@ -125,7 +125,7 @@ export async function repl(
               const heard = app.safeword.hear(answer, "terminal");
               const note = heard.act?.();
               if (note) io.out(note);
-              if (!heard.said || heard.text || !app.safeword.access.until()) return resolve(/^\s*y(es)?\s*$/i.test(answer));
+              if (!heard.alone || !app.safeword.access.until()) return resolve(/^\s*y(es)?\s*$/i.test(answer));
               io.out(req.stays ? OPENED.stays : OPENED.answered);
               if (req.stays) ask(); else resolve(true);
             });

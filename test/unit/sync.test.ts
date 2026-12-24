@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { mergeDocs, syncMemory, syncSoon } from "../../src/cli/sync.ts";
+import { mergeDocs, syncMemory, syncSoon, syncWordSoon } from "../../src/cli/sync.ts";
 import { reloading } from "../../src/memory/reload.ts";
 import { createMemoryStore } from "../../src/memory/store.ts";
 import { createSafeword } from "../../src/override/safeword.ts";
@@ -51,15 +51,18 @@ function twoComputers(t: import("node:test").TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-sync-"));
   const place = (name: string) => { const d = path.join(dir, name); fs.mkdirSync(d); return d; };
   const bin = place("bin"), pc = place("pc"), server = place("server");
-  fs.writeFileSync(path.join(bin, "ssh"), '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "ssh"), `#!/bin/sh\n[ -e '${bin}/down' ] && exit 255\nfor last; do :; done\nexec sh -c "$last"\n`, { mode: 0o755 });
   const before = process.env.PATH;
   process.env.PATH = `${bin}:${before}`;
   t.after(() => { process.env.PATH = before; });
   let at = Date.parse("2026-12-24T20:00:00Z");
-  const words = (dataDir: string) => createSafeword({ dataDir, now: () => (at += 1_000), zone: () => "America/New_York", home: dataDir === pc });
+  const words = (dataDir: string) => createSafeword({ dataDir, now: () => (at += 1_000), zone: () => "America/New_York", home: dataDir === pc, other: dataDir === pc ? "server" : "pc" });
   const running = new Map([pc, server].map((d) => [d, words(d)]));
   const say = (dataDir: string, text: string) => running.get(dataDir)!.hear(text, "window").act?.() ?? "";
-  return { pc, server, say, sync: () => syncMemory(pc, { host: "x", keyFile: "x", remoteDir: server }) };
+  const target = { host: "x", keyFile: "x", remoteDir: server };
+  /** The server cannot be reached from now on, or again. */
+  const link = (up: boolean) => (up ? fs.rmSync(path.join(bin, "down")) : fs.writeFileSync(path.join(bin, "down"), ""));
+  return { pc, server, say, link, target, on: (d: string) => running.get(d)!, sync: (byHand = false) => syncMemory(pc, target, byHand ? undefined : running.get(pc)) };
 }
 
 test("a safeword set on one computer counts on the other after the sync, and so does a removal; only he can read the file", { skip: process.platform === "win32" }, (t) => {
@@ -75,13 +78,49 @@ test("a safeword set on one computer counts on the other after the sync, and so 
   assert.match(x.say(x.server, "is my safeword set?"), /no safeword yet/);
 });
 
-test("a rule or a safeword he sets reaches the other computer within seconds: one sync for a burst of changes", async (t) => {
+test("the sync by hand, with no IMPEX running, carries the safeword too, and leaves the server's file alone when nothing changed", { skip: process.platform === "win32" }, (t) => {
+  const x = twoComputers(t), file = path.join(x.server, "safeword.json");
+  x.sync(true);
+  assert.equal(fs.existsSync(file) || fs.existsSync(path.join(x.pc, "safeword.json")), false, "no word anywhere: no file is made");
+  x.say(x.pc, "set my safeword to Blue7Canoe!");
+  x.say(x.pc, "Blue7Canoe!");
+  assert.match(x.sync(true).join(), /safeword\.json: 1/);
+  assert.match(x.say(x.server, "Blue7Canoe!"), /Full access is open/);
+  x.sync(true);
+  const { ino } = fs.statSync(file);
+  x.sync(true);
+  x.sync();
+  assert.equal(fs.statSync(file).ino, ino);
+});
+
+test("what he changes about his safeword on the PC is on the server at once, and as soon as the link is back when it was down", { skip: process.platform === "win32" }, async (t) => {
+  const x = twoComputers(t);
+  t.after(syncWordSoon(x.on(x.pc), x.target, { firstWaitMs: 20 }));
+  const until = async (ready: () => boolean) => { for (let i = 0; i < 300; i++) { if (ready()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail("never happened"); };
+  const onServer = () => { x.on(x.server).check(); return x.on(x.server); };
+  x.say(x.pc, "set my safeword to Blue7Canoe!");
+  x.say(x.pc, "Blue7Canoe!");
+  await until(() => onServer().isSet());
+  assert.match(x.say(x.server, "Blue7Canoe!"), /Full access is open/);
+  x.link(false);
+  x.say(x.pc, "close full access");
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(onServer().access.until(), "the server cannot know yet");
+  x.link(true);
+  await until(() => onServer().access.until() === undefined);
+  // The server says that there is something new: the PC fetches it.
+  x.say(x.server, "Blue7Canoe! remove my safeword");
+  assert.equal(x.on(x.pc).isSet(), true);
+  assert.equal(x.on(x.pc).refresh(), true);
+  await until(() => !x.on(x.pc).isSet());
+});
+
+test("a rule he sets reaches the other computer within seconds: one sync for a burst of changes", async (t) => {
   const { app } = testApp({});
   t.after(() => app.close());
   let runs = 0;
   syncSoon(app, () => { runs++; }, 30);
-  app.safeword.hear("set my safeword to Blue7Canoe!", "window").act?.();
-  app.safeword.hear("Blue7Canoe!", "window").act?.();
+  app.directives.add({ said: "Never post anything before noon", actions: ["posting"] });
   app.directives.add({ said: "Never email anyone before noon", actions: ["email"] });
   assert.equal(runs, 0);
   await new Promise((r) => setTimeout(r, 120));

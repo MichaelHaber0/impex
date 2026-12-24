@@ -62,8 +62,7 @@ test("a safeword set while it runs brings the tools to check, restart and undo, 
   assert.deepEqual(told, [x.self]);
   for (const name of ["self_info", "self_check", "self_restart", "self_undo", "self_checkpoints", "self_restore"]) assert.ok(x.app.tools.get(name), name);
   assert.equal(x.app.self?.root, x.self);
-  say(x.app, WORD);
-  say(x.app, "change my safeword");
+  say(x.app, `${WORD} change my safeword`);
   say(x.app, "purple canoe lake");
   say(x.app, "purple canoe lake");
   assert.equal(told.length, 1, "a new word does not register them again");
@@ -176,7 +175,23 @@ test("nothing is said about the cleaning when there was nothing to clean", async
   const x = testApp({});
   setWord(x.app);
   await settle(x.app);
-  assert.deepEqual(x.app.inbox.after(0), []);
+  assert.deepEqual(x.app.inbox.after(0).map((m) => m.text.slice(0, 48)), ["Your safeword was set in the IMPEX window. If th"]);
+  x.app.close();
+});
+
+test("he hears on his other channels that his safeword was set or a reset asked for, not in the chat where he reads the answer", async () => {
+  const x = testApp({});
+  const phone: string[] = [], other: string[] = [];
+  x.app.notifier.addChannel({ name: "photon", kind: "local", priority: 1, send: async (text: string) => { phone.push(text); } });
+  x.app.notifier.addChannel({ name: "mail", kind: "local", priority: 2, send: async (text: string) => { other.push(text); } });
+  for (const text of ["set my safeword", WORD, WORD, "reset my safeword"]) x.app.safeword.hear(text, "imessage").act?.();
+  await settle(x.app);
+  assert.deepEqual(phone, []);
+  assert.match(other.join("\n"), /was set in your iMessage chat[^]*Somebody asked me in your iMessage chat to reset/);
+  x.app.safeword.hear("reset my safeword", "window").act?.();
+  await settle(x.app);
+  assert.match(phone.join("\n"), /^Your safeword was reset in the IMPEX window/);
+  assert.doesNotMatch([...phone, ...other].join("\n"), secret);
   x.app.close();
 });
 
@@ -192,19 +207,24 @@ test("five wrong tries reach him as an urgent message", async () => {
   x.app.close();
 });
 
-test("only a computer of his own can reset a forgotten word: not the server", () => {
+test("a forgotten word is given up only where he is: never by the server's window, and in the PC's window alone not before the next day", () => {
   const before = process.env.IMPEX_PUBLIC_URL;
   process.env.IMPEX_PUBLIC_URL = "https://impex.example.org";
   try {
     const x = testApp({});
     setWord(x.app);
-    assert.match(say(x.app, "reset my safeword").answer!, /only in the IMPEX window on your PC/);
+    assert.match(say(x.app, "reset my safeword").answer!, /in your iMessage chat with me and in the IMPEX window on your PC/);
     assert.ok(x.app.safeword.isSet());
     x.app.close();
   } finally { if (before === undefined) delete process.env.IMPEX_PUBLIC_URL; else process.env.IMPEX_PUBLIC_URL = before; }
-  const pc = testApp({});
+  let at = Date.now();
+  const pc = testApp({}, {}, { now: () => at });
   setWord(pc.app);
-  assert.match(say(pc.app, "reset my safeword").answer!, /gone/);
+  assert.match(say(pc.app, "reset my safeword").answer!, /again tomorrow at/);
+  assert.match(say(pc.app, "reset my safeword").answer!, /again tomorrow at/);
+  assert.ok(pc.app.safeword.isSet());
+  at += 24 * 3_600_000;
+  assert.match(say(pc.app, "reset my safeword").answer!, /is gone/);
   assert.equal(pc.app.safeword.isSet(), false);
   pc.app.close();
 });

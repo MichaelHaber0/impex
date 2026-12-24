@@ -1,8 +1,10 @@
 // The owner's safeword (ADR-0404), the part without any state: its fingerprint, finding it in what he typed, taking it out.
-// The word itself is never kept: only a salted slow hash of it, with what makes looking for it cheap (its length, how many
+// The word itself is never kept: only a salted slow fingerprint of it, with what makes looking for it cheap (its length, how many
 // spaces, whether it has a digit, and four bits of a second hash). So nothing in IMPEX can show it, whoever asks.
+// The fingerprint is the public half of a signing key whose private half is made from the word. So the file proves nothing: only who
+// has just heard the word can sign a change of it, or a job for his other computer, and both computers can check that.
 // What the phone does to typing does not matter: capitals, curly quotes, long dashes, double spaces, a full stop at the end.
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, randomBytes, scryptSync, sign, timingSafeEqual, verify, type KeyObject } from "node:crypto";
 
 export interface Print {
   salt: string;
@@ -56,18 +58,71 @@ const quick = (salt: string, folded: string) => createHash("sha256").update(`${s
 const slow = (salt: string, folded: string) => scryptSync(folded, Buffer.from(salt, "base64"), 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
 const count = (s: string, c: string) => s.split(c).length - 1;
 
+// An Ed25519 key in its two standard wrappings: a fixed head, then its 32 bytes (RFC 8410).
+const PRIVATE_HEAD = Buffer.from("302e020100300506032b657004220420", "hex"), PUBLIC_HEAD = Buffer.from("302a300506032b6570032100", "hex");
+const keyFrom = (salt: string, folded: string) => createPrivateKey({ key: Buffer.concat([PRIVATE_HEAD, slow(salt, folded)]), format: "der", type: "pkcs8" });
+const publicHalf = (key: KeyObject) => createPublicKey(key).export({ format: "der", type: "spki" }).subarray(PUBLIC_HEAD.length);
+
+/** Signs with the key that his word makes (see keyOf). */
+export const signed = (key: KeyObject, what: string): string => sign(null, Buffer.from(what), key).toString("base64url");
+/** Was this signed by whoever knew the word of this fingerprint? */
+export function signs(hash: string, what: string, signature: string): boolean {
+  try {
+    return verify(null, Buffer.from(what), createPublicKey({ key: Buffer.concat([PUBLIC_HEAD, Buffer.from(hash, "base64")]), format: "der", type: "spki" }), Buffer.from(signature, "base64url"));
+  } catch { return false; } // no fingerprint, or no signature
+}
+
 export function printOf(word: string): Print {
   const w = canonical(word);
   const salt = randomBytes(16).toString("base64");
-  return { salt, hash: slow(salt, w).toString("base64"), length: [...w].length, spaces: count(w, " "), digit: /\p{N}/u.test(w), tag: quick(salt, w)[0]! & 15 };
+  return { salt, hash: publicHalf(keyFrom(salt, w)).toString("base64"), length: [...w].length, spaces: count(w, " "), digit: /\p{N}/u.test(w), tag: quick(salt, w)[0]! & 15 };
 }
 
-const matches = (folded: string, print: Print): boolean => timingSafeEqual(slow(print.salt, folded), Buffer.from(print.hash, "base64"));
+/** The key that these letters make, when they are the word. */
+function keyIf(folded: string, print: Print): KeyObject | undefined {
+  const key = keyFrom(print.salt, folded), is = publicHalf(key), should = Buffer.from(print.hash, "base64");
+  return is.length === should.length && timingSafeEqual(is, should) ? key : undefined;
+}
 
-/** Is this text, as a whole, the word? */
-export function isWord(text: string, print: Print): boolean {
+/** The signing key of the word, when this text, as a whole, is the word. */
+export function keyOf(text: string, print: Print): KeyObject | undefined {
   const w = canonical(text);
-  return [...w].length === print.length && (quick(print.salt, w)[0]! & 15) === print.tag && matches(w, print);
+  return [...w].length === print.length && (quick(print.salt, w)[0]! & 15) === print.tag ? keyIf(w, print) : undefined;
+}
+/** Has this text, as a whole, the length, the spaces and the kind of characters of the word? */
+export function sameShape(text: string, print: Print): boolean {
+  const w = canonical(text);
+  return [...w].length === print.length && count(w, " ") === print.spaces && /\p{N}/u.test(w) === print.digit;
+}
+/** Is this text, as a whole, the word? */
+export const isWord = (text: string, print: Print): boolean => keyOf(text, print) !== undefined;
+
+/** How many letters two texts differ by: one too many, one missing, another one, or two that changed places. Counts no further than `most`. */
+function apart(a: string[], b: string[], most: number): number {
+  let before: number[] = [], last = b.map((_, j) => j + 1);
+  last.unshift(0);
+  for (let i = 1; i <= a.length; i++) {
+    const now = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const same = a[i - 1] === b[j - 1];
+      let d = Math.min(last[j]! + 1, now[j - 1]! + 1, last[j - 1]! + (same ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, before[j - 2]! + 1);
+      now.push(d);
+    }
+    if (Math.min(...now) > most) return most + 1;
+    before = last;
+    last = now;
+  }
+  return last.at(-1)!;
+}
+
+/** Is this whole message most likely the word with a slip in it? A letter or two wrong, a space forgotten, or its first or last words left out. */
+export function nearly(text: string, word: string): boolean {
+  const a = canonical(text), b = canonical(word);
+  const n = [...b].length, m = [...a].length;
+  if (!m || a === b) return false;
+  if (Math.abs(n - m) <= 2 && apart([...a], [...b], 2) <= (n < 10 ? 1 : 2)) return true;
+  return m * 2 >= n && (b.startsWith(`${a} `) || b.endsWith(` ${a}`));
 }
 
 export interface Found {
@@ -92,6 +147,7 @@ function without(text: string, ranges: Array<[number, number]>): string {
   let at = 0;
   for (let [a, b] of ranges) {
     while (a > at && /[^\s\p{L}\p{N}\p{M}>]/u.test(text[a - 1]!)) a--; // the quotes around it, the "!" at its end, the ":" after it
+    b += /^['’]\p{L}{1,2}(?![\p{L}\p{N}\p{M}])/u.exec(text.slice(b, b + 4))?.[0].length ?? 0; // "...'s", from a keyboard that corrects
     while (b < text.length && /[^\s\p{L}\p{N}\p{M}]/u.test(text[b]!)) b++;
     out += text.slice(at, a) + GAP;
     at = b;
@@ -152,7 +208,7 @@ export function createFinder(): Finder {
           if (checks >= MAX_SLOW) break;
           checks++;
           made++;
-          is = matches(candidate, print);
+          is = keyIf(candidate, print) !== undefined;
           if (known.size > 5_000) known.delete(known.keys().next().value!);
           known.set(id, is);
         }

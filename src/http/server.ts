@@ -60,7 +60,7 @@ import { nextCron } from "../scheduler/cron.ts";
 import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
 import { createCallRoutes } from "../call/routes.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
-import { BY_VOICE } from "../override/safeword.ts";
+import { BY_VOICE } from "../override/says.ts";
 import { OPENED } from "../shared/approval.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
@@ -106,6 +106,7 @@ const body = z
   })
   .strict();
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
+const fullAccessNews = z.union([z.object({ open: z.literal(false), ago: z.number().min(0).max(7 * 24 * 3_600_000).optional() }).strict(), z.object({ changed: z.literal(true) }).strict()]);
 const scheduleAdd = z.object({
   message: z.string().trim().min(1).max(1000).optional(),
   objective: z.string().trim().min(3).max(1000).optional(),
@@ -288,10 +289,10 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
    * when it is dealt with; `note`: what to tell him; `shown`: what his own message shows from now on, when the word was in it.
    */
   const hear = (text: string, session?: string): { left?: string; note?: string; shown?: string } => {
-    const heard = app.safeword.hear(text, "window");
+    const heard = app.safeword.hear(text, "window", session);
     const said = heard.act?.();
     // The word alone also answers what this conversation asks him; with more words he may want something else instead.
-    const asked = heard.said && !heard.text && session && app.safeword.access.until() ? app.approvals.opened(session) : undefined;
+    const asked = heard.alone && session && app.safeword.access.until() ? app.approvals.opened(session) : undefined;
     const note = [said, asked ? OPENED[asked] : ""].filter(Boolean).join(" ");
     return { ...(heard.act && !heard.text ? {} : { left: heard.text }), ...(note ? { note } : {}), ...(heard.secret ? { shown: heard.text || "••••••••" } : {}) };
   };
@@ -367,6 +368,10 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const receiptFile = path.join(app.config.dataDir, "photon-receipts.sqlite");
   const photon = createPhotonConnector(app.vault, photonReceipts(receiptFile), undefined, undefined, (text) => app.safeword.hear(text, "imessage"));
   const photonChannel = startPhotonChannel(app, photon, receiptFile, undefined, { welcome: true });
+  // Once his phone is connected a first safeword is chosen there, where no program on a computer can type (ADR-0404).
+  const hisPhone = () => { try { if (photon.pairedAt() !== undefined) app.safeword.line(); } catch { /* the channel says what is wrong */ } };
+  hisPhone();
+  app.vault.onUnlock(hisPhone);
   const callRoutes = createCallRoutes({ desk: app.calls, voice: app.voice, readBody, logger: app.logger });
   const server = http.createServer(async (req, res) => {
     try {
@@ -381,7 +386,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { status = photon.ingest(bytes, req.headers); }
         catch { app.logger.warn("photon_webhook_storage_failure"); status = 503; }
         res.writeHead(status, { "cache-control": "no-store" }).end();
-        if (status === 204) void photonChannel.kick();
+        if (status === 204) { hisPhone(); void photonChannel.kick(); }
         return;
       }
       // A service posting an event to a watch-only webhook (ADR-0186): the secret in the address is the credential. 404 for a wrong id or secret.
@@ -751,11 +756,16 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         app.processes?.stopAll("Michael's emergency stop");
         return send(res, 200, { ...state, ended });
       }
-      if (route === "/v1/full-access" && post) {
-        // His "close full access" on the phone (ADR-0404). It only ever closes.
-        if (!await json(z.object({ open: z.literal(false) }).strict(), 'Body must be JSON: {"open": false}.')) return;
-        app.safeword.access.close();
-        return send(res, 200, { open: false });
+      // Between his two computers (ADR-0404). It never opens anything: a number for the proof of one job, his "close full access" on the
+      // phone (`ago`: how long since, so that what he opened here afterwards stays), and that there is something new to fetch.
+      if (route === "/v1/full-access") {
+        if (get) return send(res, 200, { open: app.safeword.access.until() !== undefined, nonce: app.safeword.challenge() });
+        if (!post) return send(res, 405, { error: "Use GET or POST." });
+        const b = await json(fullAccessNews, 'Body must be JSON: {"open": false} or {"changed": true}.');
+        if (!b) return;
+        if ("changed" in b) return send(res, 200, { fetching: app.safeword.refresh() });
+        const was = app.safeword.access.close(b.ago === undefined ? undefined : now() - b.ago);
+        return send(res, 200, { open: app.safeword.access.until() !== undefined, was });
       }
       if (route === "/v1/stop" && post) {
         let sid = "";
@@ -1042,7 +1052,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       // His own request, typed or spoken: it counts from now, however long it waits its turn. A job from his phone brings a proof.
       const job = parsed.via && parsed.fullAccess ? app.safeword.forJob(parsed.fullAccess, parsed.text) : undefined;
-      const fullAccess = his ? app.safeword.access.forTask() : job;
+      const fullAccess = his ? app.safeword.access.forTask(sessionId) : job;
 
       const ac = new AbortController();
       // A phone drops the connection when it locks or switches apps (ADR-0047): the work goes on and is saved with

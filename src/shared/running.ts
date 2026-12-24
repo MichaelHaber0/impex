@@ -4,6 +4,7 @@
 // start with "already running" while nothing ran. A process that began after the number was written down is not the one.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 
 /** Clocks and roundings: a start within this many ms after the note still counts as before it. */
 const SLACK_MS = 5_000;
@@ -81,4 +82,16 @@ export function stillRunning(pid: number, since?: number, o: { startedAt?: (pid:
   if (since === undefined || !Number.isFinite(since)) return true;
   const began = (o.startedAt ?? processStartedAt)(pid);
   return began === undefined || began <= since + SLACK_MS;
+}
+
+/** Whether another IMPEX looks after this data folder right now (a terminal beside the app). Never for the one that held data/impex.lock when it was asked first. */
+export function besideAnother(dataDir: string): () => boolean {
+  const held = (): { pid: number; since: number } | undefined => {
+    try {
+      const d = JSON.parse(fs.readFileSync(path.join(dataDir, "impex.lock"), "utf8")) as { pid?: unknown; startedAt?: unknown };
+      return { pid: Number(d.pid), since: Date.parse(String(d.startedAt)) };
+    } catch { return undefined; }
+  };
+  if (held()?.pid === process.pid) return () => false;
+  return () => { const h = held(); return h !== undefined && h.pid !== process.pid && Number.isSafeInteger(h.pid) && h.pid > 0 && stillRunning(h.pid, h.since); };
 }

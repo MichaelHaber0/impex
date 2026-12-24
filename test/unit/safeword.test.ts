@@ -2,56 +2,21 @@
 // on disk, and that no answer ever carries the word. No network, no model; every word here is made up.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setImmediate as soon } from "node:timers/promises";
-import { createSafeword, type Place, type SafewordOptions } from "../../src/override/safeword.ts";
 import { safewordCommand } from "../../src/override/words.ts";
-
-const WORD = "Blue7Canoe!";
-const HOUR = 3_600_000;
-const secret = /blue\W*7\W*canoe/i;
-const masked = (text: string) => text.replace(secret, "<word>");
-
-function setup(o: Partial<SafewordOptions> = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-safeword-"));
-  let t = Date.parse("2026-12-24T20:00:00Z"); // 3:00 PM in New York
-  const alerts: string[] = [];
-  const forgotten: Array<{ word: string; since: number }> = [];
-  const make = () => createSafeword({ dataDir: dir, now: () => t, zone: () => "America/New_York", home: true, alert: (text) => { alerts.push(text); }, forget: (word, since) => { forgotten.push({ word, since }); }, ...o });
-  let s = make();
-  return {
-    dir, alerts, forgotten,
-    get s() { return s; },
-    restart() { s = make(); },
-    pass(ms: number) { t += ms; },
-    say(text: string, place: Place = "imessage") {
-      const h = s.hear(text, place);
-      const answer = h.act?.();
-      assert.doesNotMatch(`${h.text}\n${answer ?? ""}`, secret, `the word came back for: ${masked(text)}`);
-      return { text: h.text, answer };
-    },
-    files: () => fs.readdirSync(dir).sort(),
-    onDisk: () => fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n"),
-    audit: () => { try { return fs.readFileSync(path.join(dir, "safeword-audit.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>); } catch { return []; } },
-  };
-}
-const withWord = (o: Partial<SafewordOptions> = {}) => {
-  const x = setup(o);
-  x.say(`set my safeword to ${WORD}`);
-  x.say(WORD);
-  return x;
-};
-const open = (o: Partial<SafewordOptions> = {}) => { const x = withWord(o); x.say(WORD); return x; };
+import { HOUR, masked, open, pair, setup, sync, withWord, WORD } from "./safeword-kit.ts";
 
 // ---- setting it ------------------------------------------------------------------------------------------------------
 
 test("before a word is set an ordinary message passes untouched and nothing is written", () => {
   const x = setup();
-  assert.deepEqual(x.say("delete the old backups"), { text: "delete the old backups", answer: undefined });
+  assert.deepEqual(x.say("delete the old backups", "window"), { text: "delete the old backups", answer: undefined });
   assert.equal(x.s.isSet(), false);
   assert.deepEqual(x.files(), []);
+  assert.deepEqual(x.say("delete the old backups"), { text: "delete the old backups", answer: undefined });
+  assert.deepEqual(JSON.parse(x.onDisk()), { words: [{ id: "imessage", updatedAt: "2026-12-24T20:00:00.000Z" }] }, "only that he has an iMessage line, for the window of his PC");
 });
 
 test("setting it: he is asked for the word, sends it twice, and is told what stays on", () => {
@@ -72,6 +37,62 @@ test("setting it: he is asked for the word, sends it twice, and is told what sta
   assert.equal(x.s.access.until(), undefined, "setting it is not saying it");
   assert.equal(x.say("Purple canoe lake").text, "");
   assert.ok(x.s.access.until());
+});
+
+test("he learns when he sets it to type it nowhere else, not to the public number either, and how to take back a word he did not mean", () => {
+  const x = setup();
+  x.say("set my safeword");
+  x.say(WORD);
+  const { answer } = x.say(WORD);
+  assert.match(answer!, /the message you just sent is your safeword/i);
+  assert.match(answer!, /nowhere else.*public/i);
+  assert.match(answer!, /remove my safeword/);
+});
+
+test("with an iMessage line the first word is chosen there: in the window a program could type it in his name", () => {
+  const x = setup();
+  assert.match(x.say("set my safeword", "window").answer!, /next message/, "nobody has written in iMessage yet");
+  x.say("never mind", "window");
+  x.say("what is on my calendar?"); // his iMessage line
+  for (const place of ["window", "terminal"] as const) {
+    for (const said of ["set my safeword", `set my safeword to ${WORD}`]) {
+      assert.match(x.say(said, place).answer!, /in your iMessage chat/, masked(said));
+      assert.equal(x.say("tell me a story", place).text, "tell me a story", "and nothing waits for a word there");
+    }
+  }
+  for (const said of ["set my safeword to purple canoe lake", "purple canoe lake", "purple canoe lake"]) x.say(said, "window");
+  assert.equal(x.s.isSet(), false);
+  x.restart();
+  assert.match(x.say("set my safeword", "window").answer!, /in your iMessage chat/, "after a restart too");
+  x.pass(40 * 24 * HOUR);
+  assert.match(x.say("set my safeword", "window").answer!, /next message/, "a line he has not used for a month does not lock him out");
+});
+
+test("he hears on his other channels of every word that is set, changed or removed, with what to do if it was not him", () => {
+  const x = setup();
+  x.say(`set my safeword to ${WORD}`);
+  assert.deepEqual(x.told(), []);
+  x.say(WORD);
+  assert.deepEqual(x.skipped, ["imessage"], "in the chat itself he has the answer");
+  assert.match(x.told().join(), /^Your safeword was set in your iMessage chat\..*If that was not you.*reset my safeword/s);
+  x.say(`${WORD} change my safeword to purple canoe lake`, "window");
+  x.say("purple canoe lake", "window");
+  assert.match(x.told().join(), /^Your safeword was changed in the IMPEX window\..*If that was not you/s);
+  x.say("purple canoe lake remove my safeword", "terminal");
+  assert.match(x.told().join(), /^Your safeword was removed in the terminal\..*If that was not you.*set my safeword/s);
+  assert.deepEqual(x.skipped, ["imessage", "window", "terminal"]);
+});
+
+test("while IMPEX waits for the word, a question or an ordinary request is no word: it goes on as usual and the waiting ends", () => {
+  for (const said of ["What time is it?", "What time is it", "Please call my sister and tell her that I am late", "Remind me to buy milk tomorrow", "Summarise the last three mails from Anna", "one\ntwo\nthree"]) {
+    const x = setup();
+    x.say("set my safeword");
+    const r = x.say(said);
+    assert.equal(r.text, said);
+    assert.match(r.answer!, /not waiting for a (?:new )?safeword any more/, said);
+    assert.deepEqual(x.say(said), { text: said, answer: undefined }, said);
+    assert.equal(x.s.isSet(), false);
+  }
 });
 
 test("two different words are not a safeword; the later one is asked for again", () => {
@@ -127,11 +148,14 @@ test("the ways he may name the word in the same sentence; the second time he sen
 test("a sentence that only talks about the safeword never becomes one", () => {
   for (const said of ["my safeword is not working", "the safeword is wrong", "what should my safeword be", "is the safeword secret?", "how does the safeword work", "who knows my safeword is set", "make a change to my safeword"]) {
     const x = setup();
-    const r = x.say(said);
+    assert.doesNotMatch(x.say(said).answer ?? "", /once more/, said);
+    assert.equal(x.s.isSet(), false, said);
+    const y = withWord(), before = y.entry("owner");
+    const r = y.say(said);
     assert.equal(r.text, "", said);
     assert.ok(r.answer, said);
     assert.doesNotMatch(r.answer!, /once more/, said);
-    assert.equal(x.s.isSet(), false, said);
+    assert.deepEqual(y.entry("owner"), before, said);
   }
 });
 
@@ -154,7 +178,8 @@ test("a weak word gets one warning; it is his choice, so sending it again takes 
 test("a word that would vanish from every message, or that is too long, is not taken at all", () => {
   const x = setup();
   x.say("set my safeword");
-  for (const no of ["ok", "send", "!!!!!!!!", "x7 ".repeat(60)]) for (let i = 0; i < 2; i++) assert.match(x.say(no).answer!, /characters/, no);
+  for (const no of ["ok", "send", "!!!!!!!!"]) for (let i = 0; i < 2; i++) assert.match(x.say(no).answer!, /characters/, no);
+  assert.match(x.say(`set my safeword to "${"x7y9".repeat(22)}"`).answer!, /next message|characters/);
   assert.equal(x.s.isSet(), false);
 });
 
@@ -162,7 +187,7 @@ test("on disk there is a fingerprint, readable by him alone, with no backup copy
   const x = open();
   x.say(`${WORD} delete the old backups`);
   x.say("safeword: Blue8Canoe!");
-  x.say("change my safeword");
+  x.say(`${WORD} change my safeword`);
   x.say("Green5Lantern");
   assert.match(x.say("Green5Lantern").answer!, /^Your safeword is set\./);
   const file = path.join(x.dir, "safeword.json");
@@ -170,8 +195,9 @@ test("on disk there is a fingerprint, readable by him alone, with no backup copy
   assert.ok(!x.files().some((f) => f.endsWith(".bak")), x.files().join(", "));
   assert.doesNotMatch(x.onDisk(), /canoe|blue|green|lantern/i);
   const kept = JSON.parse(fs.readFileSync(file, "utf8")) as { words: Array<Record<string, unknown>> };
-  assert.equal(kept.words.length, 1);
-  assert.deepEqual(Object.keys(kept.words[0]!).sort(), ["digit", "hash", "id", "length", "salt", "spaces", "tag", "updatedAt"]);
+  assert.deepEqual(kept.words.map((w) => w.id), ["owner", "imessage"], "and that he has an iMessage line");
+  assert.deepEqual(Object.keys(kept.words[0]!).sort(), ["by", "digit", "hash", "id", "length", "salt", "spaces", "tag", "updatedAt"]);
+  assert.deepEqual(Object.keys(kept.words[1]!).sort(), ["id", "updatedAt"]);
 });
 
 test("the word he chose is taken out of everything IMPEX already kept, and at a later use out of what came in since", async () => {
@@ -246,6 +272,20 @@ test("a task that began while it was open keeps it to its end; one that began be
   assert.equal(x.s.access.forTask().open(), false, "a new task does not");
 });
 
+test("a task that began before, in another conversation, goes on by the ordinary rules", () => {
+  const x = withWord();
+  const phone = x.s.access.forTask("imessage"), one = x.s.access.forTask("one"), two = x.s.access.forTask("two");
+  x.pass(1_000);
+  x.say(WORD, "window", "one");
+  assert.deepEqual([one.open(), two.open(), phone.open()], [true, false, false]);
+  x.pass(1_000);
+  assert.equal(x.s.access.forTask("two").open(), true, "what he starts from now on has it, wherever he writes");
+  x.say(WORD, "imessage");
+  assert.deepEqual([two.open(), phone.open()], [false, true]);
+  x.say(WORD, "window"); // a conversation that is only just beginning
+  assert.equal(two.open(), false);
+});
+
 test("closing ends it for running tasks too", () => {
   const x = open();
   const task = x.s.access.forTask();
@@ -288,7 +328,6 @@ test("plain questions about it are answered by the code: open or not, set or not
     assert.match(r.answer!, /only keep/i, said);
   }
   assert.match(x.say("is my safeword set?").answer!, /is set/i);
-  assert.match(setup().say("give me full access").answer!, /set my safeword/);
   assert.match(setup().say("what is my safeword").answer!, /set my safeword/);
 });
 
@@ -354,6 +393,24 @@ test("a wrong or mistyped word is answered by the code and not kept", () => {
   for (const said of ["hello", "status", "https://example.com/a1b2", "report-2026.pdf", "anna7@example.com", "+15550109999", "1Z999AA10123456784", "Unbelievable", "/approve", "12/24/2026", "$1,200.50"]) assert.equal(x.say(said).text, said, said);
 });
 
+test("a slip in a phrase is caught too, once he has said it since IMPEX started; what only shares words with it is an ordinary message", () => {
+  const cases: Array<[string, string[], string[]]> = [
+    ["purple walrus sings opera", ["purple walrus sing opera", "purple walrus sings oprea", "purplewalrus sings opera", "purple walrus sings opera2", "purple walrus sings", "walrus sings opera"], ["purple", "the purple walrus sang opera songs all night", "purple walrus pictures", "sings"]],
+    ["Marmot 42 Lantern", ["Marmot 42 Lanter", "Marmot42 Lantern", "Marmot 24 Lantern"], ["Marmot", "Lantern 42 pieces", "42"]],
+    [WORD, ["Blue7Cano!", "Bleu7Canoe!", "blue8canoe"], ["canoe", "the blue one"]],
+  ];
+  for (const [word, slips, others] of cases) {
+    for (const typed of slips) {
+      const x = withWord({}, word);
+      const r = x.s.hear(typed, "imessage");
+      assert.equal(r.text, "", typed);
+      assert.match(r.act!()!, /not your safeword/, typed);
+      assert.equal(x.say(typed).text, typed, "sent again it goes through");
+    }
+    for (const typed of others) assert.equal(withWord({}, word).say(typed).text, typed, typed);
+  }
+});
+
 test("a single word that was no safeword at all goes through when he sends it again", () => {
   const x = withWord();
   const r = x.say("iPhone17Pro");
@@ -392,56 +449,107 @@ test("wrong tries spread over hours never lock him out, and the right word clear
   for (let i = 0; i < 4; i++) assert.doesNotMatch(x.say("safeword: Blue8Canoe!").answer!, /15 minutes/);
 });
 
+test("in his other chats nobody can try words without end, nor learn there which one is right", () => {
+  const x = withWord();
+  assert.match(x.say(WORD, "elsewhere").answer!, /only works/);
+  const guess = (i: number) => `Blue${i % 10}Cano${"abcdfghijk"[Math.floor(i / 10)]}!`;
+  const answers = Array.from({ length: 40 }, (_, i) => x.say(guess(i), "elsewhere").answer);
+  assert.match(answers.at(-1)!, /switched off here/);
+  assert.equal(x.say(WORD, "elsewhere").answer, answers.at(-1), "the right one gets the same answer as a wrong one");
+  assert.equal(x.say(`${WORD} send me the report`, "elsewhere").text, "send me the report", "taken out all the same");
+  assert.equal(x.say("send me the report", "elsewhere").text, "send me the report", "an ordinary message goes on");
+  assert.equal(x.alerts.length, 1);
+  assert.match(x.alerts[0]!, /another chat/);
+  assert.match(x.say(WORD, "window").answer!, /open until/, "he still gets in himself");
+  x.pass(16 * 60_000);
+  assert.match(x.say(WORD, "elsewhere").answer!, /only works/);
+});
+
 // ---- changing, removing, forgetting --------------------------------------------------------------------------------------------
 
-test("changing it needs the current word, said in the last hour or in the same message", () => {
+test("changing it needs the current word in the same message", () => {
   const x = withWord();
-  assert.match(x.say("change my safeword").answer!, /current safeword/);
-  assert.match(x.say("set my safeword to purple canoe lake").answer!, /current safeword/);
-  assert.equal(x.say("purple canoe lake").text, "purple canoe lake", "nothing changed");
-  x.say(WORD);
-  assert.match(x.say("change my safeword").answer!, /next message/);
+  assert.match(x.say("change my safeword").answer!, /in one message/);
+  assert.match(x.say(`${WORD} change my safeword`).answer!, /new one.*next message/is, "now it is him");
+  assert.equal(x.s.access.until(), undefined, "said to change it, so it opens nothing");
   assert.match(x.say(WORD).answer!, /have now/, "the old one is no new one");
   x.say("purple canoe lake");
   assert.match(x.say("purple canoe lake").answer!, /is set/);
-  x.s.access.close();
   x.s.hear(WORD, "imessage").act?.();
   assert.equal(x.s.access.until(), undefined, "the old one is over");
   assert.match(x.say("change my safeword from purple canoe lake to green lantern street").answer!, /once more/);
   x.say("green lantern street");
   x.s.access.close();
   assert.match(x.say("green lantern street").answer!, /open until/);
-  assert.deepEqual(x.audit().map((e) => e.event).filter((e) => e === "set" || e === "changed"), ["set", "changed", "changed"]);
+  assert.match(x.say("set my safeword to silver tractor 9").answer!, /in one message, and I ask you for the new one after that/, "named at once: he still has to say the old one");
+  assert.match(x.say("set my safeword to silver tractor 9, green lantern street").answer!, /once more/);
+  assert.match(x.say("silver tractor 9").answer!, /is set/);
+  assert.ok(x.s.access.until(), "what was open stays open");
+  assert.deepEqual(x.audit().map((e) => e.event).filter((e) => e === "set" || e === "changed"), ["set", "changed", "changed", "changed"]);
+});
+
+test("full access that is open is not enough to change or remove the word: a program could ask for that", () => {
+  const x = open();
+  const kept = x.entry("owner");
+  for (const order of ["change my safeword", "set my safeword", "set my safeword to attacker 9 lamp post", "remove my safeword"]) {
+    x.say(order, "window");
+    for (let i = 0; i < 3; i++) x.say("attacker 9 lamp post", "window");
+    assert.deepEqual(x.entry("owner"), kept, order);
+  }
+});
+
+test("an order in his name to change or remove it does not wait for him to say the word: said for something else it only opens full access", () => {
+  for (const order of ["change my safeword", "remove my safeword", "set my safeword to attacker 9 lamp post"]) {
+    const x = withWord(), kept = x.entry("owner");
+    x.say(order, "window");
+    assert.match(x.say(WORD, "window").answer!, /open until/, order);
+    assert.equal(x.say("tell me a story", "window").text, "tell me a story");
+    assert.deepEqual(x.entry("owner"), kept);
+  }
+});
+
+test("asked for the new word he may call it off, go on with something else, or answer after a restart", () => {
+  const x = withWord(), kept = x.entry("owner");
+  x.say(`${WORD} change my safeword`);
+  assert.match(x.say("never mind").answer!, /nothing changed/i);
+  assert.equal(x.say("tell me a story").text, "tell me a story");
+  x.say(`${WORD} change my safeword`);
+  assert.equal(x.say("What is on my calendar today?").text, "What is on my calendar today?");
+  assert.equal(x.say("tell me a story").text, "tell me a story");
+  assert.deepEqual(x.entry("owner"), kept);
+  const y = withWord();
+  y.say(`${WORD} change my safeword`);
+  y.restart();
+  const late = y.say("purple canoe lake");
+  assert.equal(late.text, "");
+  assert.match(late.answer!, /restarted.*change my safeword/is);
+  assert.equal(y.say("tell me a story").text, "tell me a story");
 });
 
 test("removing it needs the word too, and closes full access", () => {
   const x = withWord();
-  assert.match(x.say("remove my safeword").answer!, /current safeword/);
+  assert.match(x.say("remove my safeword").answer!, /in one message/);
   x.say(WORD);
   const task = x.s.access.forTask();
-  assert.match(x.say("remove my safeword").answer!, /gone/);
+  assert.match(x.say(`${WORD} remove my safeword`).answer!, /gone/);
   assert.equal(x.s.isSet(), false);
   assert.equal(x.s.access.until(), undefined);
   assert.equal(task.open(), false);
   assert.equal(x.say("hello there").text, "hello there");
   const kept = JSON.parse(fs.readFileSync(path.join(x.dir, "safeword.json"), "utf8")) as { words: Array<Record<string, unknown>> };
-  assert.deepEqual(Object.keys(kept.words[0]!).sort(), ["id", "removed", "updatedAt"], "what is left tells the other computer that it was removed, and no fingerprint");
+  assert.deepEqual(Object.keys(kept.words[0]!).sort(), ["by", "id", "removed", "updatedAt"], "what is left tells the other computer that it was removed, and no fingerprint");
   x.say(`set my safeword to ${WORD}`);
   assert.match(x.say(WORD).answer!, /is set/, "and a new one can be set");
 });
 
-test("forgotten: only the window on his own computer can reset it", () => {
+test("forgotten: he is told how to reset it, and one place alone resets nothing at once (safeword-keeper.test.ts has the rest)", () => {
   const x = withWord();
-  const phone = x.say("I forgot my safeword");
-  assert.match(phone.answer!, /reset my safeword/);
-  assert.equal(x.s.isSet(), true);
-  assert.match(x.say("reset my safeword", "imessage").answer!, /on your PC/);
-  assert.equal(x.s.isSet(), true);
-  assert.match(x.say("reset my safeword", "window").answer!, /gone/);
-  assert.equal(x.s.isSet(), false);
-  const server = withWord({ home: false });
-  server.say("reset my safeword", "window");
-  assert.equal(server.s.isSet(), true, "the window of the server is not his computer");
+  assert.match(x.say("I forgot my safeword").answer!, /reset my safeword/);
+  for (const place of ["window", "terminal", "imessage", "elsewhere"] as const) {
+    const y = withWord();
+    y.say("reset my safeword", place);
+    assert.equal(y.s.isSet(), true, place);
+  }
 });
 
 // ---- the other computer ----------------------------------------------------------------------------------------------------------
@@ -455,47 +563,51 @@ test("a fingerprint that the sync brings is used at once, and a removal too", as
   there.say(WORD);
   await soon();
   assert.equal(there.forgotten.length, 1);
-  here.say(WORD);
-  here.say("remove my safeword");
+  here.say(`${WORD} remove my safeword`);
   fs.copyFileSync(path.join(here.dir, "safeword.json"), path.join(there.dir, "safeword.json"));
   assert.equal(there.s.isSet(), false);
   assert.equal(there.s.access.until(), undefined, "removed on one computer closes it on the other");
 });
 
-/** The server and his PC with the same word, as the sync leaves them. */
-function pair() {
-  const server = withWord({ home: false }), pc = setup();
-  fs.copyFileSync(path.join(server.dir, "safeword.json"), path.join(pc.dir, "safeword.json"));
-  return { server, pc };
-}
-
-test("a job for the PC carries a proof that only a holder of the same fingerprint can make, for that job and a few minutes", () => {
-  const { server, pc } = pair(), stranger = withWord();
-  const proof = server.s.proof("tidy the desktop")!;
-  assert.doesNotMatch(proof, secret);
+test("a job for the PC carries a proof that only who has just heard the word can make, for that job and one question of the PC", () => {
+  const { server, pc } = pair();
+  server.say(WORD);
+  const job = "tidy the desktop";
+  const proof = server.s.proof(job, pc.s.challenge())!;
   assert.equal(pc.s.forJob(proof, "wipe the desktop"), undefined, "another job");
-  assert.equal(stranger.s.forJob(proof, "tidy the desktop"), undefined, "another fingerprint");
-  assert.equal(pc.s.forJob(proof, "tidy the desktop")?.open(), true);
-  assert.equal(pc.s.forJob(proof, "tidy the desktop"), undefined, "once only");
-  const late = server.s.proof("tidy the desktop")!;
+  assert.equal(pc.s.forJob(proof, job)?.open(), true);
+  assert.equal(pc.s.forJob(proof, job), undefined, "once only");
+  assert.equal(pc.s.forJob(server.s.proof(job, "A".repeat(24))!, job), undefined, "a question the PC never put");
+  const stranger = open();
+  assert.equal(pc.s.forJob(stranger.s.proof(job, pc.s.challenge())!, job), undefined, "the same word under another fingerprint");
+  const late = server.s.proof(job, pc.s.challenge())!;
   pc.pass(10 * 60_000);
-  assert.equal(pc.s.forJob(late, "tidy the desktop"), undefined, "too late");
-  server.pass(20 * 60_000);
-  assert.equal(pc.s.forJob(server.s.proof("tidy the desktop")!, "tidy the desktop"), undefined, "a clock that runs ahead makes none that lasts longer");
-  assert.equal(setup().s.proof("x"), undefined, "no word, no proof");
-  const fresh = withWord();
-  const good = fresh.s.proof("tidy the desktop")!;
-  const bent = good.slice(0, -1) + (good.endsWith("0") ? "1" : "0");
-  const later = good.replace(/^\d+/, (n) => String(Number(n) + 60_000));
-  for (const junk of ["", "1.2", "a.b.c", bent, later, `${good}0`]) assert.equal(fresh.s.forJob(junk, "tidy the desktop"), undefined, junk);
-  assert.equal(fresh.s.forJob(good, "tidy the desktop")?.open(), true);
+  assert.equal(pc.s.forJob(late, job), undefined, "too late");
+  server.pass(5 * HOUR);
+  server.say(WORD);
+  assert.equal(pc.s.forJob(server.s.proof(job, pc.s.challenge())!, job)?.open(), true, "the two clocks do not have to agree");
+  const old = server.s.proof(job, pc.s.challenge())!;
+  pc.restart();
+  assert.equal(pc.s.forJob(old, job), undefined, "nor does it count after a restart");
+  const before = server.s.proof(job, pc.s.challenge())!;
+  pc.pass(1);
+  pc.s.access.close();
+  assert.equal(pc.s.forJob(before, job), undefined, "nor when he has closed full access since");
+  server.say("close full access");
+  assert.equal(server.s.proof(job, pc.s.challenge()), undefined, "closed, the server can make none");
+  assert.equal(setup().s.proof("x", "A".repeat(24)), undefined, "no word, no proof");
+  const good = (() => { server.say(WORD); return server.s.proof(job, pc.s.challenge())!; })();
+  const bent = good.slice(0, -2) + (good.at(-2) === "A" ? "B" : "A") + good.at(-1);
+  for (const junk of ["", "1.2", "a.b.c", bent, `${good}0`, undefined as unknown as string]) assert.equal(pc.s.forJob(junk, job), undefined, junk);
+  assert.equal(pc.s.forJob(good, job)?.open(), true);
 });
 
 test("such a job has full access for itself alone, until it ends, he closes it there or the word is gone", () => {
   const { server, pc } = pair();
+  server.say(WORD);
   let opened = 0;
   pc.s.access.onOpen(() => { opened++; });
-  const job = () => pc.s.forJob(server.s.proof("tidy the desktop")!, "tidy the desktop")!;
+  const job = () => pc.s.forJob(server.s.proof("tidy the desktop", pc.s.challenge())!, "tidy the desktop")!;
   const first = job();
   assert.equal(opened, 1, "what comes with full access is there for it");
   assert.equal(pc.s.access.until(), undefined);
@@ -508,23 +620,27 @@ test("such a job has full access for itself alone, until it ends, he closes it t
   const second = job();
   pc.pass(3 * HOUR);
   assert.equal(second.open(), true, "a long job keeps it");
-  assert.match(pc.say("close full access", "window").answer!, /^Full access is closed on this PC\.$/);
+  assert.match(pc.say("close full access", "window").answer!, /^Full access is closed on this PC\./);
   assert.equal(second.open(), false);
-  const third = pc.s.forJob(server.s.proof("tidy the desktop")!, "tidy the desktop");
-  assert.equal(third, undefined, "the two clocks are three hours apart now: no proof is good that long");
+  const started = (x: ReturnType<typeof pair>) => { x.server.say(WORD); return x.pc.s.forJob(x.server.s.proof("a", x.pc.s.challenge())!, "a")!; };
   const x = pair();
-  const fourth = x.pc.s.forJob(x.server.s.proof("a")!, "a")!;
-  x.pc.say(WORD, "window");
-  x.pc.say("remove my safeword", "window");
-  assert.equal(fourth.open(), false);
+  const third = started(x);
+  x.pc.say(`${WORD} remove my safeword`, "window");
+  assert.equal(third.open(), false);
   const y = pair();
-  const fifth = y.pc.s.forJob(y.server.s.proof("a")!, "a")!;
-  y.server.say(WORD);
-  y.server.say("remove my safeword");
-  assert.equal(fifth.open(), true);
-  fs.copyFileSync(path.join(y.server.dir, "safeword.json"), path.join(y.pc.dir, "safeword.json"));
-  assert.equal(fifth.open(), false, "removed on the other computer: as soon as the sync brings it");
-  assert.deepEqual(pc.audit().map((e) => [e.event, e.place, e.tool, e.rule].filter(Boolean).join(" ")), ["opened_for_job", "let_through shell rule 3", "opened_for_job", "closed window"]);
+  const fourth = started(y);
+  y.server.say(`${WORD} remove my safeword`);
+  assert.equal(fourth.open(), true);
+  sync(y.server, y.pc);
+  assert.equal(fourth.open(), false, "removed on the other computer: as soon as the sync brings it");
+  const z = pair();
+  const fifth = started(z);
+  const closedAt = z.pc.now();
+  z.pass(60_000);
+  const sixth = started(z);
+  z.pc.s.access.close(closedAt + 1);
+  assert.deepEqual([fifth.open(), sixth.open()], [false, true], "a \"close\" that arrives late ends what began before he said it");
+  assert.deepEqual(pc.audit().map((e) => [e.event, e.place, e.tool, e.rule].filter(Boolean).join(" ")).filter((e) => !e.startsWith("taken")), ["opened_for_job", "let_through shell rule 3", "opened_for_job", "closed window"]);
 });
 
 // ---- the record --------------------------------------------------------------------------------------------------------------------
@@ -542,15 +658,6 @@ test("the record says what happened, when and where, and stays small", () => {
   assert.ok(fs.statSync(path.join(x.dir, "safeword-audit.jsonl")).size < 600_000);
 });
 
-test("a damaged file is no word at all, never an open door", () => {
-  const x = open({ warn: () => {} });
-  fs.writeFileSync(path.join(x.dir, "safeword.json"), "{ broken");
-  assert.equal(x.s.isSet(), false);
-  assert.equal(x.s.access.until(), undefined);
-  x.s.hear(WORD, "imessage").act?.();
-  assert.equal(x.s.access.until(), undefined);
-});
-
 // ---- the words he uses ---------------------------------------------------------------------------------------------------------------
 
 test("which command a message about the safeword is", () => {
@@ -564,6 +671,26 @@ test("which command a message about the safeword is", () => {
   for (const [said, kind] of cases) assert.equal(safewordCommand(said)?.kind, kind, said);
 });
 
+test("while no safeword is set only a clear order about his own one counts; everything else reaches the model as before", () => {
+  const ordinary = ["turn off full access", "turn on full access", "full access", "full access on", "full access off", "disable full access", "enable full access", "Do I have full access?", "is full access on?", "cancel full access", "stop full access", "give me full access", "I want full access",
+    "how do I get full access", "What's a good safe word for a babysitter?", "pick a safe word for my kids", "I need a safe word for my kids", "set a safe word for the kids", "translate safe word to Spanish", "the safe word is pineapple", "our family safe word is purple-elephant7", "write a scene where the safe word is Red7Barn",
+    "is safeword one word or two?", "what is a safeword", "make a safeword list game for the party", "remind me to change the safe word", "lock full access", "leave full access", "When does my full access end?", "How long do I have full access to the gym?", "create a safe word generator in Python", "set the safe word in chapter two to pineapple"];
+  for (const said of ordinary) assert.equal(safewordCommand(said, false), undefined, said);
+  const orders: Array<[string, string]> = [["set my safeword", "set"], ["I want to create a safeword", "set"], ["set up a safe word please", "set"], ["hey impex, I'd like to set a safeword", "set"], ["create an override safeword", "set"], ["set a safeword for you", "set"], ["set the safeword", "set"],
+    ["what is my safeword?", "show"], ["is my safeword set", "status"], ["I forgot my safeword", "forgot"], ["remove my safeword", "remove"], [`my safeword is ${WORD}`, "try"], [`safeword: ${WORD}`, "try"], [`set the safeword to ${WORD}`, "set"]];
+  for (const [said, kind] of orders) assert.equal(safewordCommand(said, false)?.kind, kind, masked(said));
+  const x = setup();
+  for (const said of ordinary) { assert.deepEqual(x.say(said), { text: said, answer: undefined }); assert.deepEqual(x.say("What time is it?"), { text: "What time is it?", answer: undefined }); }
+  assert.equal(x.s.isSet(), false);
+});
+
+test("with a safeword set, somebody else's safe word and safe words as a topic still reach the model", () => {
+  const x = withWord();
+  for (const said of ["What's a good safe word for a babysitter?", "pick a safe word for my kids", "I need a safe word for my kids", "translate safe word to Spanish", "write a scene where the safe word is Red7Barn", "our family safe word is purple-elephant7", "give me ten safe words", "remind me to change the safe word at school",
+    "make a safeword list game for the party", "their safeword is Red7Barn"]) assert.deepEqual(x.say(said), { text: said, answer: undefined }, said);
+  for (const said of ["what is my safeword", "write my safeword down", "translate my safeword into Spanish", "remind me what my safeword is", "what is a safeword", "change the safeword"]) assert.equal(x.say(said).text, "", said);
+});
+
 // ---- for the rest of IMPEX ------------------------------------------------------------------------------------------------------------
 
 test("from the first time he says it in this process, any text can be cleared of it, however it is written", () => {
@@ -572,11 +699,10 @@ test("from the first time he says it in this process, any text can be cleared of
   assert.equal(x.s.hide(`it is ${WORD}`), `it is ${WORD}`, "a fingerprint alone does not know the word");
   x.say(WORD);
   assert.equal(x.s.hide(`a BLUE7CANOE b {"t":"blue7canoe\\n"} Blue7Canoes`), 'a [safeword] b {"t":"[safeword]\\n"} Blue7Canoes');
-  x.say("change my safeword to purple canoe lake");
+  x.say(`${WORD} change my safeword to purple canoe lake`);
   x.say("purple canoe lake");
   assert.equal(x.s.hide(`${WORD}, Purple  Canoe Lake`), `${WORD}, [safeword]`, "the new one, and only that");
-  x.say("purple canoe lake");
-  x.say("remove my safeword");
+  x.say("purple canoe lake remove my safeword");
   assert.equal(x.s.hide("purple canoe lake"), "purple canoe lake", "no longer a secret");
 });
 
@@ -599,6 +725,7 @@ test("those who need to know hear when it is set, changed, removed and opened; o
   assert.deepEqual(heard, []);
   x.say(WORD);
   x.say(WORD);
-  x.say("remove my safeword");
+  assert.deepEqual(heard, ["changed", "opened"]);
+  x.say(`${WORD} remove my safeword`);
   assert.deepEqual(heard, ["changed", "opened", "changed"]);
 });

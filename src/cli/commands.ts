@@ -381,7 +381,7 @@ export async function processLine(
   if (heard.act && !heard.text) return "continue";
   try {
     const r = await app.orchestrator.handle(state.session, heard.text, {
-      fullAccess: app.safeword.access.forTask(),
+      fullAccess: app.safeword.access.forTask("terminal"),
       ...(signal ? { signal } : {}),
       ...(state.only ? { onlyProvider: state.only } : {}),
       onStep: (s) => io.out(formatStep(s)),

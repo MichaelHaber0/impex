@@ -8,7 +8,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
-import { pcBridgeTool, type PcBridgeOptions } from "../../src/bridge.ts";
+import { pcBridgeTool, tellPc, type PcBridgeOptions } from "../../src/bridge.ts";
 import { startHttpServer } from "../../src/http/server.ts";
 import { inTaskScope } from "../../src/models/private-data.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
@@ -37,8 +37,10 @@ async function computer(t: TestContext, steps: FakeStep[]) {
   t.after(async () => { gate.resolve(); await srv.close(); x.app.close(); });
   const base = `http://127.0.0.1:${srv.port}`;
   const bodies: Json[] = [];
-  /** The tunnel: what the server sends to its own port 17700 arrives here. */
+  /** The tunnel: what the server sends to its own port 17700 arrives here, while it is up. */
+  const link = { up: true };
   const tunnel = (async (url: string | URL | Request, init?: RequestInit) => {
+    if (!link.up) throw new TypeError("fetch failed");
     const u = new URL(String(url instanceof Request ? url.url : url));
     assert.equal(u.port, "17700", `no network in tests: ${u.href}`);
     if (u.pathname === "/v1/messages") bodies.push(JSON.parse(String(init!.body)));
@@ -49,7 +51,7 @@ async function computer(t: TestContext, steps: FakeStep[]) {
     return { status: res.status, data: await res.json() as Json };
   };
   const questions = async (): Promise<Json[]> => (await (await fetch(`${base}/v1/approvals`, { headers: { authorization: `Bearer ${TOKEN}` } })).json() as Json).pending;
-  return { ...x, ran, bodies, tunnel, post, questions, letGo: () => gate.resolve(), dir: x.app.config.dataDir };
+  return { ...x, ran, bodies, link, tunnel, post, questions, letGo: () => gate.resolve(), dir: x.app.config.dataDir };
 }
 
 /** His phone, with the server behind it, and the word both computers know. */
@@ -74,10 +76,10 @@ test("a job he sends with the safeword runs on the PC without a question, and on
   assert.match(got.join("\n"), /Full access is open until[^]*It is gone\./);
   assert.doesNotMatch(got.join("\n"), /Reply yes/);
   assert.equal(pc.bodies.length, 1);
-  assert.match(pc.bodies[0].fullAccess, /^\d{13}\.[0-9a-f]{18}\.[0-9a-f]{64}$/);
+  assert.match(pc.bodies[0].fullAccess, /^[\w-]{24}\.[\w-]{86}$/);
   assert.equal(pc.app.safeword.access.until(), undefined);
-  assert.equal(pc.app.safeword.access.close(), undefined);
-  assert.deepEqual(audit(pc.dir).map((e) => e.event), ["opened_for_job"], "it had ended with the job: nothing was left to close");
+  assert.equal(pc.app.safeword.access.close(), false);
+  assert.deepEqual(audit(pc.dir).map((e) => e.event), ["taken_over", "opened_for_job"], "it had ended with the job: nothing was left to close");
   await his.app.settled(); await pc.app.settled();
   for (const dir of [his.dir, pc.dir]) assert.doesNotMatch(saved(dir), secret);
   assert.doesNotMatch(JSON.stringify([pc.bodies, pc.gemini.calls, his.groq.calls]), secret);
@@ -128,15 +130,44 @@ test("\"close full access\" on the phone also ends what he opened in the window 
   await pc.post("/v1/messages", { text: WORD });
   assert.ok(pc.app.safeword.access.until());
   assert.equal(his.app.safeword.access.until(), undefined, "each computer opens its own");
-  assert.deepEqual(await his.say("close full access"), ["Full access is closed."]);
+  assert.deepEqual(await his.say("close full access"), ["Full access was not open here. I am closing it on your PC too."]);
   await until(() => pc.app.safeword.access.until() === undefined);
+});
+
+test("while his PC cannot be reached he hears that it may still be open there; it is closed as soon as the link is back", async (t) => {
+  const pc = await computer(t, []);
+  const his = await phone(t, pc, []);
+  await pc.post("/v1/messages", { text: WORD });
+  pc.link.up = false;
+  assert.match((await his.say("close full access")).join("\n"), /I am closing it on your PC too/);
+  await until(() => /Your PC does not answer, so full access may still be open there/.test(his.texts().join("\n")), () => his.texts().join(" | "));
+  assert.ok(pc.app.safeword.access.until());
+  pc.link.up = true;
+  await until(() => pc.app.safeword.access.until() === undefined);
+  await until(() => /full access is closed there now too/.test(his.texts().join("\n")), () => his.texts().join(" | "));
+});
+
+test("what he opens on the PC after he closed it on the phone stays open, however late the news arrives", async (t) => {
+  const pc = await computer(t, []);
+  await phone(t, pc, []);
+  await pc.post("/v1/messages", { text: WORD });
+  await wait(50);
+  assert.deepEqual((await pc.post("/v1/full-access", { open: false, ago: 40 })).data, { open: false, was: true });
+  await pc.post("/v1/messages", { text: WORD });
+  const late = (await pc.post("/v1/full-access", { open: false, ago: 60_000 })).data;
+  assert.deepEqual(late, { open: true, was: false });
+  assert.ok(pc.app.safeword.access.until());
 });
 
 test("the PC takes no proof that is not good, and its API can close full access but never open it", async (t) => {
   const pc = await computer(t, [call("a", "delete_file", { file: "a.txt" }), { reply: "No." }, call("b", "delete_file", { file: "b.txt" }), { reply: "No." }]);
   const his = await phone(t, pc, []);
-  const good = his.app.safeword.proof("delete b.txt")!;
-  for (const body of [{ text: "delete a.txt", via: "phone", fullAccess: his.app.safeword.proof("something else") }, { text: "delete b.txt", fullAccess: good }]) {
+  const his_ = his.app.safeword, number = () => pc.app.safeword.challenge();
+  assert.equal(his_.proof("delete a.txt", number()), undefined, "he has not said it");
+  await his.say(WORD);
+  const other = his_.proof("something else", number()), good = his_.proof("delete b.txt", number());
+  assert.ok(other && good);
+  for (const body of [{ text: "delete a.txt", via: "phone", fullAccess: other }, { text: "delete b.txt", fullAccess: good }]) {
     const res = await pc.post("/v1/messages", body);
     assert.equal(res.status, 200);
     assert.deepEqual(pc.ran, [], "not run: nobody was there to ask");
@@ -145,8 +176,19 @@ test("the PC takes no proof that is not good, and its API can close full access 
   assert.equal((await pc.post("/v1/full-access", { open: false }, "x".repeat(32))).status, 401);
   await pc.post("/v1/messages", { text: WORD });
   assert.ok(pc.app.safeword.access.until());
-  assert.deepEqual((await pc.post("/v1/full-access", { open: false })).data, { open: false });
+  assert.deepEqual((await pc.post("/v1/full-access", { open: false })).data, { open: false, was: true });
   assert.equal(pc.app.safeword.access.until(), undefined);
+});
+
+test("a proof counts once: whoever saw a job go by cannot send it again", async (t) => {
+  const again = { file: "old.txt" };
+  const pc = await computer(t, [call("a", "delete_file", again), { reply: "Deleted." }, call("b", "delete_file", again), { reply: "Not again." }]);
+  const his = await phone(t, pc, [onPc("Delete old.txt on the desktop"), "It is gone."]);
+  await his.say(`${WORD} delete old.txt on my PC`);
+  assert.deepEqual(pc.ran, ["delete_file"]);
+  const { stream: _, interactive: __, ...copy } = pc.bodies[0];
+  assert.equal((await pc.post("/v1/messages", copy)).status, 200);
+  assert.deepEqual(pc.ran, ["delete_file"]);
 });
 
 // ---- what the server sends -----------------------------------------------------------------------------------------------------------
@@ -157,14 +199,15 @@ function bridge(o: Partial<PcBridgeOptions> = {}, unknown: string[] = []) {
   const through: string[] = [];
   let open = true;
   const control = createPcControl({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "impex-safeword-pc-")) });
-  const stub = (async (_url: string, init: RequestInit) => {
+  const stub = (async (url: string, init: RequestInit) => {
+    if (url.endsWith("/v1/full-access")) return unknown.includes("fullAccess") ? Response.json({ error: "Not found." }, { status: 404 }) : Response.json({ open: false, nonce: "n1" });
     const body = JSON.parse(String(init.body)) as Json;
     bodies.push(body);
     const strange = unknown.filter((k) => k in body);
     if (strange.length) return Response.json({ error: `body: Unrecognized key(s) in object: ${strange.map((k) => `'${k}'`).join(", ")}` }, { status: 400 });
     return Response.json({ session: "s", reply: { text: "Done.", status: "done", stopReason: "end", steps: [] } });
   }) as unknown as typeof fetch;
-  const tool = pcBridgeTool({ token: "k", fetch: stub, control, fullAccess: () => ({ open: () => open, letThrough: (name, what) => { through.push(`${name}: ${what}`); } }), proof: (job) => `proof of ${job.length}`, ...o });
+  const tool = pcBridgeTool({ token: "k", fetch: stub, control, fullAccess: () => ({ open: () => open, letThrough: (name, what) => { through.push(`${name}: ${what}`); } }), proof: (job, nonce) => `${nonce}: proof of ${job.length}`, ...o });
   const run = (tainted = false) => tool.run({ task: "Tidy the desktop" }, { signal: new AbortController().signal, tainted } as never);
   return { bodies, through, control, run, shut: () => { open = false; } };
 }
@@ -172,7 +215,7 @@ function bridge(o: Partial<PcBridgeOptions> = {}, unknown: string[] = []) {
 test("with full access the switch and the parts he turned off do not stand in his way, and that is written down", async () => {
   const x = bridge();
   await x.run();
-  assert.equal(x.bodies[0].fullAccess, `proof of ${x.bodies[0].text.length}`);
+  assert.equal(x.bodies[0].fullAccess, `n1: proof of ${x.bodies[0].text.length}`);
   assert.deepEqual(x.through, [], "nothing stood against it");
   x.control.command("revoke pc shell");
   await x.run();
@@ -200,12 +243,35 @@ test("a job written after outside text goes the ordinary way", async () => {
 test("a PC from before the safeword gets the same job without it, and an older one the plain request", async () => {
   const x = bridge({}, ["fullAccess"]);
   await inTaskScope(true, () => x.run());
-  assert.equal(x.bodies.length, 2);
-  const { fullAccess, ...same } = x.bodies[0];
-  assert.ok(fullAccess);
-  assert.deepEqual(x.bodies[1], same);
-  assert.equal(same.private, true, "what it must know about private data goes along");
+  assert.equal(x.bodies.length, 1);
+  assert.equal(x.bodies[0].fullAccess, undefined);
+  assert.equal(x.bodies[0].private, true, "what it must know about private data goes along");
   const older = bridge({}, ["fullAccess", "via", "stream", "interactive"]);
   await older.run();
   assert.deepEqual(Object.keys(older.bodies.at(-1)), ["text"]);
+});
+
+test("the PC hears that there is something new about the word; an older PC, a refusal and a dead link are told apart", async () => {
+  const sent: Json[] = [], told: string[] = [];
+  let answer: () => Response = () => Response.json({ was: true });
+  const link = tellPc({ token: "k", firstWaitMs: 1, tell: (line) => told.push(line), fetch: (async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return answer(); }) as unknown as typeof fetch });
+  link.changed();
+  await until(() => sent.length === 1);
+  assert.equal(JSON.stringify(sent), '[{"changed":true}]');
+  answer = () => Response.json({ error: "Not found." }, { status: 404 });
+  link.closed();
+  await until(() => sent.length === 2);
+  await wait(20);
+  assert.equal(sent.length, 2, "nothing is ever open there: it is not tried again");
+  answer = () => Response.json({ error: "Unauthorized." }, { status: 401 });
+  link.closed();
+  await until(() => sent.length > 6);
+  assert.equal(told.length, 1);
+  answer = () => Response.json({ was: false });
+  const from = sent.length;
+  await until(() => sent.length > from);
+  await wait(20);
+  assert.equal(told.length, 1, "nothing was open: no need to tell");
+  assert.ok((sent.at(-1) as { ago: number }).ago >= 0);
+  link.stop();
 });

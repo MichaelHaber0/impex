@@ -18,6 +18,7 @@ import { fingerprint, type PcControl } from "./pc-control.ts";
 import { pcFilesIn, savedName } from "./pc-files.ts";
 import { allScopes } from "./pc-scopes.ts";
 import type { FullAccessTask } from "./override/gate.ts";
+import { PC_CLOSED, PC_SILENT } from "./override/says.ts";
 
 export const BRIDGE_PORT = 17700;
 
@@ -56,15 +57,66 @@ export interface PcBridgeOptions {
   pollMs?: number;
   /** The running task was started by Michael himself, not by a schedule or a goal (those never ride his consent). */
   attended?: () => boolean;
-  /** He said his safeword for the running task (ADR-0404), and the proof of it the PC takes for one job. */
+  /** He said his safeword for the running task (ADR-0404), and the proof of it the PC takes for one job, made with the number it gives out. */
   fullAccess?: () => FullAccessTask | undefined;
-  proof?: (job: string) => string | undefined;
+  proof?: (job: string, nonce: string) => string | undefined;
 }
 
-/** On the server: he closed full access, so it ends on his PC too, for the job he sent there and for its own window (ADR-0404). */
-export async function closeFullAccessOnPc(token: string, f: typeof globalThis.fetch = globalThis.fetch): Promise<void> {
-  // A PC that is off has nothing open: full access lives in memory only.
-  await f(`http://127.0.0.1:${BRIDGE_PORT}/v1/full-access`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ open: false }), signal: AbortSignal.timeout(5000) }).catch(() => {});
+const FULL_ACCESS = `http://127.0.0.1:${BRIDGE_PORT}/v1/full-access`;
+
+/**
+ * On the server: what his PC has to hear about his safeword (ADR-0404). He closed full access here, so it ends there too, for the job he
+ * sent and for its own window; or the server's file has something new for it. Tried until the PC answers, for a day: a sleeping PC wakes
+ * up with what was open. `tell`: he hears it when the PC does not answer, because then it is not closed there.
+ */
+export function tellPc(o: { token: string; fetch?: typeof globalThis.fetch | undefined; tell: (text: string) => void; now?: () => number; firstWaitMs?: number }): { closed(): void; changed(): void; stop(): void } {
+  const now = o.now ?? Date.now, first = o.firstWaitMs ?? 1_000;
+  let closedAt: number | undefined, news = false, busy = false, stopped = false, told = false;
+  let wake = () => {};
+  const post = async (body: object): Promise<{ was?: boolean }> => {
+    const r = await (o.fetch ?? globalThis.fetch)(FULL_ACCESS, { method: "POST", headers: { authorization: `Bearer ${o.token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(5_000) });
+    if (r.status === 404) return {}; // from before the safeword: nothing is ever open there
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json() as { was?: boolean };
+  };
+  const run = async () => {
+    if (busy) return wake();
+    busy = true;
+    const since = now();
+    for (let wait = first, failed = 0; !stopped && (closedAt !== undefined || news);) {
+      try {
+        const at = closedAt;
+        if (at !== undefined) {
+          const { was } = await post({ open: false, ago: Math.max(0, now() - at) });
+          if (closedAt === at) closedAt = undefined;
+          if (told && was) o.tell(PC_CLOSED);
+          told = false;
+        }
+        if (news) { news = false; try { await post({ changed: true }); } catch (e) { news = true; throw e; } }
+        [wait, failed] = [first, 0];
+      } catch {
+        if (now() - since > 24 * 3_600_000) { closedAt = undefined; news = false; break; }
+        if (++failed >= 3 && closedAt !== undefined && !told) { told = true; o.tell(PC_SILENT); }
+        await new Promise<void>((next) => { wake = next; setTimeout(next, wait).unref(); });
+        wait = Math.min(wait * 2, 60_000);
+      }
+    }
+    busy = false;
+  };
+  return {
+    closed: () => { closedAt = now(); void run(); },
+    changed: () => { news = true; void run(); },
+    stop: () => { stopped = true; wake(); },
+  };
+}
+
+/** The PC's number for one job. Without one (an older PC, or no link) the job goes the ordinary way. */
+async function numberFrom(f: typeof globalThis.fetch, headers: Record<string, string>): Promise<string | undefined> {
+  try {
+    const r = await f(FULL_ACCESS, { headers, signal: AbortSignal.timeout(5_000) });
+    const { nonce } = await r.json() as { nonce?: unknown };
+    return r.ok && typeof nonce === "string" ? nonce : undefined;
+  } catch { return undefined; }
 }
 
 const PC_JOB_HEAD = "(Sent from Michael's phone through the server. Do it now, then reply with a short result. If he asked for a file or a screenshot, or you made one, write its full Windows path in your reply.)";
@@ -99,7 +151,6 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
       // access. Not after outside text: what a page put into the job goes the ordinary way.
       const full = ctx.tainted ? undefined : o.fullAccess?.();
       const open = full?.open() === true;
-      const proof = open ? o.proof?.(text) : undefined;
       const refusal = o.control?.gate();
       if (refusal && !open) {
         o.control?.audit({ event: "refused", outcome: "switched off" });
@@ -118,6 +169,8 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
       const signal = AbortSignal.any([ctx.signal, ac.signal, AbortSignal.timeout(20 * 60_000)]);
       const base = `http://127.0.0.1:${BRIDGE_PORT}`;
       const headers = { authorization: `Bearer ${o.token}`, "content-type": "application/json" };
+      const nonce = open && o.proof ? await numberFrom(f, headers) : undefined;
+      const proof = nonce === undefined ? undefined : o.proof!(text, nonce);
       let sid: string | undefined;
       const seenTools: string[] = [];
       const approvals = { asked: 0, approved: 0 };
@@ -158,7 +211,6 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
           const fields = { text, stream: true, interactive: true, via: "phone", ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
           const notKnown = async () => res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""));
           res = await send(proof ? { ...fields, fullAccess: proof } : fields);
-          if (proof && await notKnown()) res = await send(fields); // from before the safeword: it does the job by its own rules
           // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
           // unless Michael limited what a job may touch: that limit is never dropped.
           if (await notKnown()) {

@@ -20,7 +20,7 @@ test("the fingerprint does not hold the word, and the same word never gives the 
 });
 
 test("said alone it leaves nothing, however the phone wrote it", () => {
-  for (const said of ["Blue7Canoe!", "blue7canoe", "BLUE7CANOE.", " Blue7Canoe! ", "“Blue7Canoe!”", "(blue7canoe)", "Blue7Canoe!!", "blue7\u200bcanoe", "Ｂlue7Canoe"]) {
+  for (const said of ["Blue7Canoe!", "blue7canoe", "BLUE7CANOE.", " Blue7Canoe! ", "“Blue7Canoe!”", "(blue7canoe)", "Blue7Canoe!!", "blue7\u200bcanoe", "Ｂlue7Canoe", "Blue7Canoe’s"]) {
     assert.deepEqual({ said: inWord(said).said, text: inWord(said).text }, { said: true, text: "" }, said);
   }
   for (const said of ["Don't rock Grandpa's boat", "don’t rock grandpa’s boat", "don't  rock\ngrandpa's   boat.", "DON’T ROCK GRANDPA’S BOAT!"]) {
@@ -42,6 +42,7 @@ test("inside a message it is taken out and the rest is the request", () => {
     ["safeword Blue7Canoe! delete the old backups", "delete the old backups"],
     ["my safeword is Blue7Canoe, delete the old backups", "delete the old backups"],
     ["Safeword: blue7canoe", ""],
+    ["blue7canoe's delete the old backups", "delete the old backups"],
     ["Blue7Canoe is my safeword", ""],
     ["The override safe word is Blue7Canoe!", ""],
     ["Blue7Canoe! 🙂 delete the old backups 🙂", "🙂 delete the old backups 🙂"],

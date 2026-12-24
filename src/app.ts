@@ -42,6 +42,7 @@ import { writeSessionArchive } from "./sessionlog/archive.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
 import { createHalt, type Halt } from "./shared/halt.ts";
+import { besideAnother } from "./shared/running.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
@@ -117,6 +118,7 @@ import { reloading } from "./memory/reload.ts";
 import { checkpoint } from "./self/checkpoint.ts";
 import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, type Runner } from "./self/tools.ts";
 import { createSafeword, type Safeword } from "./override/safeword.ts";
+import { LEVEL_FULL } from "./override/says.ts";
 import { sweepWord } from "./override/sweep.ts";
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
@@ -158,7 +160,7 @@ import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
 import { setOpenCheck } from "./shell/opened.ts";
-import { BRIDGE_PORT, closeFullAccessOnPc, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
+import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool, tellPc } from "./bridge.ts";
 import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
@@ -935,7 +937,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const safeword = createSafeword({
     dataDir: config.dataDir, now, zone: localZone, home: !onServerHere,
     warn: (detail) => logger.warn("safeword", { detail }),
-    alert: (text) => void notifier.notify(text, { title: "IMPEX: your safeword", kind: "alert", urgent: true }).catch(() => {}),
+    other: onServerHere ? (pcLinkToken ? "pc" : undefined) : linkedServer ? "server" : undefined,
+    level: () => (autonomy() === "full" ? LEVEL_FULL : undefined),
+    beside: besideAnother(config.dataDir),
+    // Not to the chat where he reads the answer anyway.
+    alert: (text, not) => void notifier.notify(text, { title: "IMPEX: your safeword", kind: "alert", urgent: true, ...(not === "imessage" ? { skipChannels: ["photon"] } : {}) }).catch(() => {}),
     forget: (word, since) => {
       const work = sweepWord({ dir: config.dataDir, word, ...(since ? { since } : {}), warn: (detail) => logger.warn("safeword_cleaning", { detail }) }).then((r) => {
         if (!r.places) return;
@@ -1235,8 +1241,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   safeword.onChange(switchOnSelf);
   safeword.access.onOpen(switchOnSelf); // set on his other computer
-  const pcKey = process.env.IMPEX_PC_TOKEN?.trim();
-  if (pcKey) safeword.access.onClose(() => void closeFullAccessOnPc(pcKey, overrides.fetch));
+  const pcNews = process.env.IMPEX_PC_TOKEN?.trim() ? tellPc({
+    token: process.env.IMPEX_PC_TOKEN.trim(), fetch: overrides.fetch,
+    tell: (text) => void notifier.notify(text, { title: "IMPEX: your safeword", kind: "alert", urgent: true }).catch(() => {}),
+  }) : undefined;
+  if (pcNews) { safeword.access.onClose(pcNews.closed); safeword.onChange(pcNews.changed); }
+  // What another program wrote into the file with the fingerprint is put back soon, whether he writes or not.
+  const wordWatch = setInterval(() => safeword.check(), 30_000);
+  wordWatch.unref();
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
   tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
   tools.describeGroup(ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION);
@@ -1599,6 +1611,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         const reply = await inner.handle(session, safeword.clean(text), h?.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h);
         return { ...reply, text: safeword.hide(reply.text) };
       } finally {
+        safeword.check(); // a command of the task may have touched its file
         inFlight--;
       }
     },
@@ -1629,7 +1642,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
-  const closers: Array<() => void> = [() => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
+  const closers: Array<() => void> = [() => clearInterval(wordWatch), () => pcNews?.stop(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);

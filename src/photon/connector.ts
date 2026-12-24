@@ -152,7 +152,7 @@ export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" |
         if (first && heard?.act) {
           const text = heard.act();
           if (answers.size > 100) answers.delete(answers.keys().next().value!);
-          answers.set(event.messageId, { text, opened: Boolean(heard.said) && !heard.text });
+          answers.set(event.messageId, { text, opened: heard.alone === true });
         }
         return 204;
       }

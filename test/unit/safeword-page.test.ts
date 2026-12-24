@@ -83,7 +83,7 @@ test("in the main chat: his message loses the word, the answer comes, and the he
   assert.deepEqual([await x.fits("#autonomy", 390), await x.fits("#autonomy", 1280)], [true, true], "until when it is open is what he needs to read");
   assert.doesNotMatch(await x.page(), secret);
   await x.type("#box", "close full access");
-  await x.until("[...document.querySelectorAll('.msg.it')].at(-1).innerText.includes('Full access is closed on this PC.')");
+  await x.until("[...document.querySelectorAll('.msg.it')].at(-1).innerText.includes('Full access is closed.')");
   assert.match(await x.see("[...document.querySelectorAll('.msg.me .bubble')].at(-1).innerText"), /^close full access/, "a command without the word stays readable");
   await x.until("!/Safeword/.test(document.querySelector('#autonomy').textContent)");
 });

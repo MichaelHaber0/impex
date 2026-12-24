@@ -205,7 +205,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     // The PC kill switch and its status, only from the owner's own chat (ADR-0181).
     ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
     // His own line: full access counts for what he asks here (ADR-0404). The connector heard the word before anything was kept.
-    fullAccess: () => app.safeword.access.forTask(),
+    fullAccess: () => app.safeword.access.forTask("imessage"),
     sendOne: async (chat: string, text) => { await delivery.sendText(chat, text); },
     sendText: (chat: string, text, answers) => sendReply(chat, text, answers),
     sendFile: (chat, file) => sendOwnerFile(chat, file),
