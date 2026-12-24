@@ -9,7 +9,7 @@
 // - ask (default): the rules above.
 // - auto: nothing asks until the task has read third-party text; from then on the rules above apply.
 // - full: nothing asks (ADR-0099). After third-party text, plain code refuses the few dangerous actions he did not ask for.
-import { refusalAfterOutsideText, RISKY_CONTROL } from "./governor-refusals.ts";
+import { namesSafewordFile, refusalAfterOutsideText, RISKY_CONTROL } from "./governor-refusals.ts";
 import { inventedRecipient, type KnownAddresses, type PeopleBook } from "./governor-recipients.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
@@ -117,6 +117,10 @@ export function checkTool(
     if (tool.riskFor && ctx.input !== undefined) risk = tool.riskFor(ctx.input);
   } catch {
     risk = "consequential";
+  }
+  // What is kept of his safeword is opened by no tool, at no level and on nobody's word (ADR-0404).
+  if (ctx.input !== undefined && namesSafewordFile(ctx.input)) {
+    return { decision: "deny", reason: `Refused: ${tool.name} was not run, because it names a file of Michael's safeword. No tool opens those files, whoever asks; the word itself is in none of them. If he asked for it, tell him that, and go on without them.` };
   }
   // E-256 (ADR-0280): an address nobody gave is not a question for Michael and no grant, consent or autonomy level covers
   // it: the call is refused and the model is told which addresses the task does know.

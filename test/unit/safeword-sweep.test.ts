@@ -110,14 +110,15 @@ test("a big log is looked through in pieces, also where the word lies across two
 });
 
 test("a file keeps its permissions, and one that cannot be read does not stop the rest", { skip: process.platform === "win32" }, async () => {
-  const { dir, read } = folder({ "a.json": "Blue7Canoe", "z.json": "Blue7Canoe" });
-  fs.chmodSync(path.join(dir, "z.json"), 0o600);
-  fs.rmSync(path.join(dir, "a.json"));
-  fs.symlinkSync(path.join(dir, "nowhere"), path.join(dir, "a.json"));
-  const r = await sweepWord({ dir, word: WORD });
-  assert.equal(r.places, 1);
+  const { dir, read } = folder({ "a.sqlite": "Blue7Canoe, and no database at all", "y.json": "Blue7Canoe", "z.json": "Blue7Canoe" });
+  fs.chmodSync(path.join(dir, "y.json"), 0o600);
+  fs.chmodSync(path.join(dir, "z.json"), 0o640);
+  const warned: string[] = [];
+  const r = await sweepWord({ dir, word: WORD, warn: (detail) => { warned.push(detail); } });
+  assert.equal(r.places, 2);
   assert.equal(read("z.json"), "[safeword]");
-  assert.equal(fs.statSync(path.join(dir, "z.json")).mode & 0o777, 0o600);
+  assert.deepEqual(["y.json", "z.json"].map((f) => fs.statSync(path.join(dir, f)).mode & 0o777), [0o600, 0o640]);
+  assert.match(warned.join(), /^a\.sqlite: /);
 });
 
 test("no folder yet is no error", async () => {

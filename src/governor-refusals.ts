@@ -34,6 +34,10 @@ const API_VERBS: ReadonlySet<string> = new Set(["send", "post", "create", "add",
 /** A contact's describing fields, and what a short description looks like: at most six words, no address, link or label. */
 const DESCRIBES = new Set(["role", "company", "tags"]);
 const SHORT = /^(?!(?:\S+\s+){6}\S)[^@:\n]{0,60}$/;
+/** The files of his safeword (ADR-0404): its fingerprint, and when and where it was said. */
+const SAFEWORD_FILE = /safeword(?:-local|-audit)?\.json/i;
+/** What a file is to say, not which file. */
+const WRITTEN_KEYS = new Set(["content", "old_text", "new_text"]);
 const COMMAND_KEYS = new Set(["command", "script", "code", "args", "cmd"]);
 const PATH_KEYS = new Set(["path", "file", "cwd", "target", "to_path", "destination"]);
 const TYPED_KEYS = new Set(["text", "value", "values"]);
@@ -50,6 +54,9 @@ function strings(v: unknown, key = "", out: Array<[string, string]> = []): Array
   else if (v && typeof v === "object") for (const [k, x] of Object.entries(v as Record<string, unknown>)) strings(x, k.toLowerCase(), out);
   return out;
 }
+
+/** The call names a file of his safeword. */
+export const namesSafewordFile = (input: unknown): boolean => strings(input).some(([key, text]) => !WRITTEN_KEYS.has(key) && SAFEWORD_FILE.test(text));
 
 /** The call reads a file of secrets, or a path or command in it names one. */
 export function touchesSecrets(tool: Pick<Tool<any>, "risk">, input: unknown, risk: Risk): boolean {

@@ -232,3 +232,31 @@ test("the public line and the programs on other people's computers know nothing 
     }
   }
 });
+
+test("a request that waits its turn has the full access that was open when he sent it", async () => {
+  let t = Date.parse("2026-12-24T20:00:00Z");
+  const call = (id: string, name: string, input: unknown) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id, name, input }] });
+  const { app, dataDir } = testApp({ gemini: [call("a", "slow", {}), { reply: "First done." }, call("b", "delete_file", { file: "old.txt" }), { reply: "Second done." }] }, {}, { now: () => t });
+  const gate = Promise.withResolvers<void>();
+  const ran: string[] = [];
+  app.tools.add([
+    { name: "slow", description: "Takes long", risk: "read_only", input: z.object({}).strict(), run: async () => { ran.push("slow"); await gate.promise; return "ok"; } } as Tool<any>,
+    { name: "delete_file", description: "Delete a file", risk: "consequential", input: z.object({ file: z.string() }).strict(), run: async () => { ran.push("delete_file"); return "ok"; } } as Tool<any>,
+  ]);
+  const type = (text: string) => app.safeword.hear(text, "imessage").act?.();
+  type(`set my safeword to ${WORD}`); type(WORD); type(WORD);
+  const sent: string[] = [];
+  const hub = createChatHub<string>(app, { name: "photon", signal: new AbortController().signal, mapFile: path.join(dataDir, "chats.json"), sendOne: async (_c, text) => { sent.push(text); }, fullAccess: () => app.safeword.access.forTask() });
+  hub.onMessage("c", "take your time with this");
+  for (let i = 0; i < 200 && !ran.length; i++) await wait(10);
+  t += 50 * 60_000;
+  hub.onMessage("c", "delete old.txt, it is the file I attached", { files: [path.join(dataDir, "old.txt")] } as never);
+  await wait(20);
+  t += 20 * 60_000; // the hour is over before its turn comes
+  assert.equal(app.safeword.access.until(), undefined);
+  gate.resolve();
+  await hub.idle();
+  assert.deepEqual(ran, ["slow", "delete_file"]);
+  assert.doesNotMatch(sent.join("\n"), /Reply yes/);
+  app.close();
+});

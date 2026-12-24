@@ -40,7 +40,7 @@ export interface Safeword {
   hear(text: string, place: Place): Heard;
   /** A text he wrote, without the word; opens nothing. */
   clean(text: string): string;
-  /** Any text at all, however long, with the word blotted out: from the first time he says it in this process. */
+  /** Any text at all, however long, with the word blotted out (from the first time he says it in this process), and its fingerprint always. */
   hide(text: string): string;
   isSet(): boolean;
   /** Called when it is set, changed or removed here: the other computer should get the new fingerprint. */
@@ -151,10 +151,18 @@ export function createSafeword(o: SafewordOptions): Safeword {
   };
 
   const entry = () => file.read().words.find((w) => w.id === "owner");
+  /** The fingerprint as last read. */
+  let seen: Print | undefined;
   const current = (): Print | undefined => {
     const w = entry();
-    if (!w || w.removed || !w.salt || !w.hash || !w.length) return undefined;
-    return { salt: w.salt, hash: w.hash, length: w.length, spaces: w.spaces ?? 0, digit: w.digit ?? false, tag: w.tag ?? 0 };
+    if (!w || w.removed || !w.salt || !w.hash || !w.length) return (seen = undefined);
+    return (seen = { salt: w.salt, hash: w.hash, length: w.length, spaces: w.spaces ?? 0, digit: w.digit ?? false, tag: w.tag ?? 0 });
+  };
+  current();
+  /** The fingerprint must not go around either: who has it can try words on it. So its whole entry goes, with what it says about the word. */
+  const withoutPrint = (text: string): string => {
+    const pieces = [seen?.salt, seen?.hash].filter((s): s is string => Boolean(s) && text.includes(s!)).map((s) => s.replace(/[+/=]/g, "\\$&"));
+    return pieces.length ? text.replace(new RegExp(`\\{[^{}]*(?:${pieces.join("|")})[^{}]*\\}|${pieces.join("|")}`, "g"), MARK) : text;
   };
   const keep = (what: Print | { removed: true }) => {
     const last = Date.parse(entry()?.updatedAt ?? "") || 0;
@@ -345,7 +353,7 @@ export function createSafeword(o: SafewordOptions): Safeword {
   return {
     hear,
     clean: (text) => { const print = current(); return print ? finder.takeOut(text, print).text : text; },
-    hide: (text) => (known ? text.replace(known, MARK) : text),
+    hide: (text) => withoutPrint(known ? text.replace(known, MARK) : text),
     isSet: () => current() !== undefined,
     onChange: (then) => void changed.push(then),
     access: {
