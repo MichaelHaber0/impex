@@ -96,17 +96,23 @@ const FREE_KEY = /^(?:(?:shift\+)?tab|escape|arrow(?:up|down|left|right)|page(?:
 /** Does he say this key? "press ctrl + enter", "press the delete key", "press e", and a digit of a number he gave, for a form with one box for each. */
 function saysKey(key: string, words: string): boolean {
   const plain = (s: string) => s.toLowerCase().replace(/\b(?:ctrl|controlormeta)\b/g, "control").replace(/\b(?:cmd|command)\b/g, "meta");
-  if (/^[\d#*]$/.test(key)) return words.includes(key);
+  if (/^\d$/.test(key)) return words.includes(key);
   const k = plain(key.replace(/[\n\r]$/, "Enter").replace(/ $/, "Space")).trim(); // how the server reads "Shift+\n" and "Shift+ "
-  if (/^[a-z0-9]+$/.test(k)) return (k.length > 1 || /\b(?:press|hit|push|tap|type|key|keys|shortcut)\b/.test(words)) && new RegExp(`(?:^|[^a-z0-9])${k}(?:[^a-z0-9]|$)`).test(words);
+  // One sign alone does something on many pages ("#" deletes a mail): it stands right behind "press", or before "key".
+  if (k.length === 1) return new RegExp(`\\b(?:press|hit|push|tap|type|use|keys?|shortcuts?)(?:[\\s,"'“”‘’]+(?:on|the|keys?|letters?|then|and|or|[^\\s,"'“”‘’]))*[\\s,"'“”‘’]+${sign(k)}(?![\\p{L}\\p{N}])|(?<![\\p{L}\\p{N}])${sign(k)}["'”’]?\\s+(?:key|shortcut)\\b`, "u").test(words);
+  if (/^[a-z0-9]+$/.test(k)) return new RegExp(`(?:^|[^a-z0-9])${k}(?:[^a-z0-9]|$)`).test(words);
   const joined = k.replace(/[^a-z0-9]+/g, "");
   return joined.length > 1 && plain(words).replace(/[^a-z0-9]+/g, "").includes(joined);
 }
-/** He wrote this text himself. A piece shorter than a word is no text of his: letter by letter, anything could be typed (E-1754). */
+/** These characters in a pattern, as they are. */
+const sign = (s: string) => s.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+/** These scripts put no blanks between words. */
+const GLUED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+/** He wrote this text himself, in whole words, or one of "boxes" and "Haber's". A piece of a word is none of his: out of the letters of a message anything could be typed (E-1754). */
 function wroteIt(text: string, words: string): boolean {
   const t = text.trim().toLowerCase();
   if (!words.includes(t)) return false;
-  return t.length > 3 || /^[\d\W_]+$/.test(t) || new RegExp(`(?:^|[^\\p{L}\\p{N}])${t.replace(/[^\p{L}\p{N}]/gu, "\\$&")}(?:[^\\p{L}\\p{N}]|$)`, "u").test(words);
+  return !/\p{L}/u.test(t) || (t.length > 1 && GLUED.test(t)) || new RegExp(`(?<![\\p{L}\\p{N}])${sign(t)}(?:['’]?s|es)?(?![\\p{L}\\p{N}])`, "u").test(words);
 }
 
 /** What a drop hands the page besides files: every name and every value in `data`, whatever it is called, but for the names of the usual kinds. */
@@ -138,10 +144,39 @@ export function notHisOwn(input: unknown, userText: string): string | undefined 
 }
 const TYPED = "it would type text he did not give into a page"; // it reaches the page's scripts even unsent
 
+/**
+ * After outside text, two things in his browser are done another way (E-1754): a double click, since nobody has judged what the first press puts in
+ * that place, and a search pattern with a repeat sign, which the browser server runs itself: one that never comes to an end stops it for good. The
+ * other way, or undefined: there is none, or he asked for it like this.
+ */
+export function anotherWay(tool: Pick<Tool<any>, "name" | "interaction">, input: unknown, userText: string, asks: boolean): string | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const { doubleClick, regex, filter } = input as { doubleClick?: unknown; regex?: unknown; filter?: unknown };
+  if (doubleClick === true && tool.interaction?.labelsOf && !asks && !/\bdouble\b/i.test(userText)) return "a double click presses twice, the second time on whatever has come in the place of the first. Click once, take browser_snapshot, then click again or press Enter.";
+  const repeats = /browser_(?:find|network_requests)$/.test(tool.name) && [regex, filter].some((p) => typeof p === "string" && /[*+?{]/.test(p) && !wroteIt(p, userText.toLowerCase()));
+  return repeats ? "a pattern with *, +, ? or {} can stop the browser for good. Search for plain words (text), or with a pattern without these signs." : undefined;
+}
+
 /** The names the page gives the controls a call would press: `""` for one without a name; undefined: nobody can tell what it would press (E-1754). */
 export function controlsOf(tool: Pick<Tool<any>, "interaction">, input: unknown): readonly string[] | undefined {
   if (!tool.interaction?.labelsOf || !input || typeof input !== "object") return [];
   try { return tool.interaction.labelsOf(input as never); } catch { return undefined; }
+}
+
+/** A question that names nothing: what it is about was pressed before it came. */
+const SURE = /\b(?:are you (?:really |absolutely |quite )?sure|really (?:want|wish|like)|(?:can ?not|can['’]t|can never) be (?:undone|reversed|recovered|restored)|irreversibl[ey]|permanently)\b/i;
+/**
+ * The word in the names of these controls that he did not use: one that sends, destroys, pays or grants. "Are you sure?" is his only when most words
+ * of what was pressed before it are (it stands behind `PRESSED`, src/mcp/browser-target.ts).
+ */
+export function unaskedWord(labels: readonly string[], words: string): string | undefined {
+  for (const label of labels) {
+    for (const [, risky] of label.matchAll(RISKY_CONTROL)) { const w = risky!.toLowerCase().replace(/\s+/g, " "); if (!said(words, w)) return w; }
+    if (!SURE.test(label)) continue;
+    const pressed = [...new Set(label.slice(label.lastIndexOf(" → ") + 3).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu))];
+    if (!label.includes(" → ") || !pressed.length || pressed.filter((w) => words.includes(w.replace(/s$/, ""))).length * 2 < pressed.length) return "are you sure";
+  }
+  return undefined;
 }
 
 /**
@@ -214,8 +249,9 @@ export function refusalAfterOutsideText(
   if (tool.interaction) {
     if (!labels) return undefined; // checkTool has the model look first
     if (labels.some((l) => !l.trim())) return "the control has no name, so nobody can tell what it would do";
-    const unasked = labels.flatMap((l) => [...l.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase())).find((w) => !said(words, w));
+    const unasked = unaskedWord(labels, words);
     if (!unasked) return undefined;
+    if (unasked === "are you sure") return 'it would say yes to "are you sure?" about something he did not ask for';
     return (input as { submit?: unknown }).submit ? `Enter there could ${unasked} something (type without submit, then click the button you mean)` : `the control would ${unasked} something`;
   }
   if (risk === "read_only") return undefined;

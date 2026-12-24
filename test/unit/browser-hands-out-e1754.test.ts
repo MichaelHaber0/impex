@@ -14,6 +14,9 @@ const NAMES = ["browser_click", "browser_type", "browser_find", "browser_press_k
 const client = { listTools: async () => NAMES.map((name) => ({ name, description: name, inputSchema: { type: "object", properties: {} } })), callTool: async (name: string) => ({ text: name === "browser_navigate" ? '### Modal state\n- ["prompt" dialog with message "Where do you live?"]: can be handled by browser_handle_dialog' : "done", isError: false }) };
 const tools = new Map((await mcpTools("browser", client as never, { command: "x", uiControl: true } as never)).map((t) => [t.name.replace("browser__", ""), t]));
 
+/** GitHub's Windows machines name their temporary folder C:\\Users\\RUNNER~1, and a short name may hide a secret (SHORT_NAME). */
+const TMP = fs.realpathSync.native(os.tmpdir());
+
 /** What auto does with the call after a page was read. */
 const onAuto = (name: string, input: Record<string, unknown>, his: string) => checkTool(tools.get(name)!, new Set(), { input, tainted: true, autonomy: "auto", userText: his, knownUrls: new Set() }).decision;
 
@@ -80,7 +83,7 @@ test("E-1754: \"send it\" means what he named before, and when he names a folder
 });
 
 test("E-1754: a folder goes as a whole only when he named that folder and nothing in it, behind its links too, is a secret", (t) => {
-  const top = fs.mkdtempSync(path.join(os.tmpdir(), "impex-folder-"));
+  const top = fs.mkdtempSync(path.join(TMP, "impex-folder-"));
   t.after(() => fs.rmSync(top, { recursive: true, force: true }));
   const put = (file: string) => { fs.mkdirSync(path.dirname(path.join(top, file)), { recursive: true }); fs.writeFileSync(path.join(top, file), "x"); };
   for (const file of [".env", "Documents/photos/a.jpg", "Documents/photos/trip/b.jpg", "Documents/bundle/readme.txt", "Documents/deep/a/b/c/id_rsa", "elsewhere/server.pem", "Documents/taxes.pdf"]) put(file);
@@ -103,14 +106,14 @@ test("E-1754: a folder goes as a whole only when he named that folder and nothin
 });
 
 test("E-1754: a file with secrets, or one of IMPEX's own state, is never handed to a website, whatever he asked to upload", (t) => {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex-upload-"));
+  const folder = fs.mkdtempSync(path.join(TMP, "impex-upload-"));
   t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
   fs.writeFileSync(path.join(folder, ".env"), "x");
   fs.symlinkSync(path.join(folder, ".env"), path.join(folder, "cv.pdf"));
   const secrets = [".env", "C:\\Users\\M\\impex-core\\.env", path.resolve(".env.local"), "data/memory.json", "./data/sessions/a.json", path.resolve("data", "browser-profile", "Default", "Preferences"), "workspace/../data/tasks.jsonl", "data/browser-profile/Default/Network/Cookies",
     "impex.mcp.json", "keys/id_rsa", "workspace/client_secret_1.json", "workspace/server.pem",
     // Windows' short name of .env; the whole folder, IMPEX's own one and the one above it; a link to a secret; the system's own files.
-    "ENV~1", "C:\\Users\\M\\IMPEX-~1\\notes.txt", "data", "data/", "./DATA", "C:\\Users\\M\\impex-core\\data", ".", "./", "..", path.resolve("."), path.resolve("..", ".."), path.join(folder, "cv.pdf"), "/etc/shadow", "/proc/self/environ"];
+    "ENV~1", "C:\\Users\\M\\IMPEX-~1\\notes.txt", "data", "data/", "./DATA", "C:\\Users\\M\\impex-core\\data", ".", "./", "..", path.resolve("."), path.resolve("..", ".."), path.join(folder, "cv.pdf"), ...(process.platform === "win32" ? [] : ["/etc/shadow", "/proc/self/environ"])];
   for (const name of ["browser_file_upload", "browser_drop"]) for (const file of secrets) {
     for (const his of ["upload my CV to the shop", `upload ${file} to the shop`]) {
       assert.match(refused(name, { target: "e13", paths: ["workspace/cv.pdf", file] }, his), /secrets/, `${name} ${file}`);
@@ -149,6 +152,11 @@ test("E-1754: text for a pop-up or a drop is typed text: only his own words", as
 test("E-1754: a piece of a word is not his text: letter by letter a page could be told anything", () => {
   for (const text of ["e", "th", "ops", "4"]) assert.match(refused("browser_type", { target: "e2", text }), /type text he did not give/, text);
   assert.equal(refused("browser_type", { target: "e2", text: "blue chair" }, "find me blue chairs"), "", "the same words, one of them shorter");
+  // Pieces that are words themselves: the page chooses among all that lie in his.
+  for (const text of ["port", "pass", "begin", "inner", "sport p"]) assert.match(refused("browser_type", { target: "e2", text }, "is there a passport page for beginners?"), /type text he did not give/, text);
+  for (const [text, his] of [["box", "find two boxes"], ["Haber", "write that it is Haber's car"], ["蓝色椅子", "搜索蓝色椅子的价格"], ["2026-12-24", "book it for 2026-12-24T10:00"], ["shop.test", "log in to https://shop.test/a as me"]] as const) {
+    assert.equal(refused("browser_type", { target: "e2", text }, his), "", text);
+  }
   for (const text of ["4", "1", "Bo", "de"]) assert.equal(refused("browser_type", { target: "e2", text }, "the code is 4411, one box for each number. Bo wrote it, choose de as the language"), "", text);
 });
 
@@ -163,14 +171,17 @@ test("E-1754: a key that types, pastes, deletes or sends is pressed only when he
   }
   // The server reads a line break as Enter and a blank as the space bar: with another key held down they press a button too.
   for (const key of ["Shift+ ", "Shift+\n", "Shift+\r", "Shift+Space", "Shift+NumpadEnter"]) assert.match(refused("browser_press_key", { key }, "when does my shift start, and in which space?"), /press a key/, JSON.stringify(key));
-  for (const [key, his] of [["Shift+\n", "press shift enter"], ["Control+Enter", "write yes and press ctrl + enter"], ["Meta+Enter", "press Cmd+Enter"], ["Delete", "press the delete key"], ["e", "press e to archive it"], ["4", "the code is 4411, there is one box for each number"], ["#", "press # in the inbox"]] as const) {
+  for (const [key, his] of [["Shift+\n", "press shift enter"], ["Control+Enter", "write yes and press ctrl + enter"], ["Meta+Enter", "press Cmd+Enter"], ["Delete", "press the delete key"], ["e", "press e to archive it"], ["4", "the code is 4411, there is one box for each number"], ["#", "press # in the inbox"],
+    ["i", "press g, then i"], ["#", "press 1 and #"], ["e", 'hit the "e" key'], ["e", "use the e shortcut"]] as const) {
     assert.equal(refused("browser_press_key", { key }, his), "", `${key}: ${his}`);
   }
+  // One sign alone does something on many pages: "#" deletes a mail. In his message it may stand for something else.
+  for (const [key, his] of [["#", "what did Bob write about order #12?"], ["#", "press play on track #1"], ["e", "press play on the e reader page"], ["*", "press on the mail with the **"]] as const) assert.match(refused("browser_press_key", { key }, his), /press a key/, his);
 });
 
 test("E-1754: looking for a word on the page is reading, in both files that connect the browser", () => {
   assert.equal(refused("browser_find", { text: "opening hours" }), "", "also where the file has not been brought up to date");
-  assert.equal(refused("browser_find", { regex: "open.*hours" }), "");
+  assert.equal(refused("browser_find", { regex: "open|hours" }), "");
   for (const file of ["impex.mcp.json", "impex.mcp.example.json"]) {
     const browser = (JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..", "..", file), "utf8")) as { servers: { browser: { readOnlyTools: string[]; uiControl?: boolean } } }).servers.browser;
     assert.ok(browser.readOnlyTools.includes("browser_find"), file);

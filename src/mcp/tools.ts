@@ -203,14 +203,15 @@ export async function mcpTools(
       jsonSchema: bounded.get(info) ?? { type: "object", properties: {} },
       run: async (args, ctx) => {
         const cwd = path.resolve(("cwd" in cfg && cfg.cwd) || ".");
-        const { args: given, kept } = placeToSave(info.name, cfg.uiControl ? fixBrowserArgs(args, snapshots.text) : args, cwd);
+        const now = cfg.uiControl ? await snapshots.today(info.name, fixBrowserArgs(args, snapshots.text), (tool, look) => client.callTool(tool, look, ctx.signal)) : args;
+        const { args: given, kept } = placeToSave(info.name, now, cwd);
         const r = await client.callTool(info.name, given, ctx.signal).catch((e: unknown) => { whereSaved(info.name, kept); throw e; });
         const saved = whereSaved(info.name, kept);
         if (cfg.uiControl) await snapshots.load(r.text ?? "", info.name, given, cwd);
         if (r.isError) throw new Error(r.text || "the MCP tool reported an error");
         // Only the picture kinds every model takes; anything else stays a note in the text.
         const images = (r.images ?? []).filter((i): i is ImagePart => ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(i.mediaType));
-        const text = (r.text ?? "") + saved;
+        const text = (r.text ?? "") + (cfg.uiControl ? snapshots.news() : "") + saved;
         return images.length ? { text, images } : text;
       },
     }));

@@ -65,10 +65,13 @@ What is still open is ISSUES E-131.
 The refusals that stand in for a question looked at the fields `path`, `file` and `text`. A page that talked a model into it got IMPEX's
 `.env` as an upload, text in a pop-up, a script of its own and `javascript:` addresses. For the tools of a browser these are refused at
 `full` once outside text was read, unless his own words ask for them:
-- typing, dropping or answering a pop-up with text he did not write. A piece of less than four letters must be a whole word of his:
-  letter by letter, anything could be typed. Typed text reaches the page's scripts even when it is never sent;
+- typing, dropping or answering a pop-up with text he did not write. It must be whole words of his ("port" is not in "passport"): from pieces
+  anything could be put together. Typed text reaches the page's scripts even when it is never sent. A key of one sign alone ("#" deletes a
+  mail on many pages) only where he speaks of pressing it;
 - a script, or a file loaded into the browser. The server runs a script through the page's own `eval`, so the page reads every word of it;
   `browser_snapshot` and `browser_find` read a page without one;
 - an address that is a script, a file or a page made of text, or that can carry data out, read as a browser reads it;
+- a search pattern (`regex` of `browser_find`, `filter` of `browser_network_requests`) with a repeat in it: the server runs it as it is, and one
+  like `(a+)+$` against a page made for it never ends. On every level; words alone, and several with `|`, still search;
 - files, keys and controls: ADR-0087, amendment of the same day.
 What is left: which harmless link of a page is opened can still tell its site a little, and a site he chose gets what he asked to give it.
