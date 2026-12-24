@@ -2,6 +2,7 @@
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
+const { fileURLToPath } = require("node:url");
 
 const DEFAULT_SHORTCUT = "Control+Shift+Space";
 const SHORTCUT = /^(?:(?:Control|Alt|Shift|Super)\+){1,3}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Tab|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right)$/;
@@ -12,6 +13,18 @@ function shortcutIn(dataDir) {
     const { settings } = JSON.parse(fs.readFileSync(path.join(dataDir, "dive.json"), "utf8"));
     return SHORTCUT.test(settings?.shortcut) ? settings.shortcut : DEFAULT_SHORTCUT;
   } catch { return DEFAULT_SHORTCUT; }
+}
+
+/**
+ * Is this the address of the file, or of something in the folder? Compared as places on the disk: a browser and Node write the same
+ * address in different ways (`~` or `%7E`, `c:` or `C:`), and Windows has folders such as `MICHAE~1`.
+ */
+function isFileIn(place, url) {
+  try {
+    if (!/^file:\/\/\//i.test(url)) return false;
+    const rest = path.relative(place, fileURLToPath(url));
+    return !/^\.\.(?:[\\/]|$)/.test(rest) && !path.isAbsolute(rest);
+  } catch { return false; }
 }
 
 const GAP = 24;
@@ -34,4 +47,4 @@ function movedTo(area, b) {
 /** Does the bar cover the place (in the same points) the hands are about to press? A little room around it counts too. */
 const covers = (b, p, room = 12) => p.x >= b.x - room && p.x <= b.x + b.width + room && p.y >= b.y - room && p.y <= b.y + b.height + room;
 
-module.exports = { DEFAULT_SHORTCUT, SHORTCUT, shortcutIn, barAt, movedTo, covers };
+module.exports = { DEFAULT_SHORTCUT, SHORTCUT, shortcutIn, isFileIn, barAt, movedTo, covers };

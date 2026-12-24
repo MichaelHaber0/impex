@@ -4,12 +4,10 @@
 "use strict";
 const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell } = require("electron");
 const path = require("node:path");
-const { pathToFileURL } = require("node:url");
 const { createLink } = require("./link.cjs");
-const { barAt, covers, movedTo, shortcutIn } = require("./places.cjs");
+const { barAt, covers, isFileIn, movedTo, shortcutIn } = require("./places.cjs");
 
-const PAGES = pathToFileURL(__dirname + path.sep).href;
-const FONT = pathToFileURL(path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2")).href;
+const FONT = path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2");
 const MIC_SETTINGS = { win32: "ms-settings:privacy-microphone", darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" };
 
 /** `address`: how to ask IMPEX; `dataDir()`: its data folder; `tell`: a notification. */
@@ -28,10 +26,10 @@ function createDive({ address, dataDir, tell }) {
   // ---------- the two windows ----------
   function partition() {
     const own = session.fromPartition("impex-dive"); // in memory only
-    const ours = (url) => String(url ?? "").startsWith(PAGES);
+    const ours = (url) => isFileIn(__dirname, url);
     own.setPermissionRequestHandler((wc, perm, ok) => ok(ours(wc.getURL()) && perm === "media"));
     own.setPermissionCheckHandler((wc, perm) => ours(wc?.getURL()) && perm === "media");
-    own.webRequest.onBeforeRequest((d, go) => go({ cancel: !(d.url.startsWith(PAGES) || d.url === FONT || /^(?:blob|data|devtools):/.test(d.url)) })); // these pages have no business on the net
+    own.webRequest.onBeforeRequest((d, go) => go({ cancel: !(ours(d.url) || isFileIn(FONT, d.url) || /^(?:blob|data|devtools):/.test(d.url)) })); // these pages have no business on the net
     return own;
   }
   let own = null;

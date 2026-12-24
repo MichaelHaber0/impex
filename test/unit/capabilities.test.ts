@@ -26,6 +26,8 @@ test("about one thing: what matches, and what is still needed", () => {
   assert.match(capabilityReport(facts(), "excel spreadsheet"), /I can: tables: CSV, Excel/);
   assert.match(capabilityReport(facts({ gmail: false }), "email"), /Not yet: Email .*Settings, Connectors, Google Account/);
   assert.match(capabilityReport(facts(), "juggling"), /build a tool for it/);
+  assert.match(capabilityReport(facts({ pcControl: true }), "skydive"), /Set up: IMPEX Dive.*Ctrl\+Shift\+Space/);
+  assert.match(capabilityReport(facts(), "skydive"), /Not yet: IMPEX Dive.*on the Windows PC.*A phone cannot do it/);
 });
 
 test("in the app the tool sees the real setup", async () => {

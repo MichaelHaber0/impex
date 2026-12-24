@@ -28,7 +28,7 @@ if (WINDOWS && !process.env.CI) {
   process.exit(2);
 }
 
-const folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex-window-check-"));
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex~window-check-"));
 const copy = path.join(folder, "app");
 const profile = path.join(folder, "profile");
 const data = path.join(copy, "data");

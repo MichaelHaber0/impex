@@ -7,13 +7,14 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { DEFAULT_SHORTCUT, SettingsChange } from "../../src/dive/store.ts";
 
 const require = createRequire(import.meta.url);
 const folder = path.resolve(import.meta.dirname, "../../src/desktop/electron/dive");
 const { createLink } = require(path.join(folder, "link.cjs")) as { createLink(o: object): { open(r: object): Promise<void>; send(e: object): void; close(): void } };
 const places = require(path.join(folder, "places.cjs")) as {
-  DEFAULT_SHORTCUT: string; SHORTCUT: RegExp; shortcutIn(dir: string): string; covers(b: object, p: object): boolean;
+  DEFAULT_SHORTCUT: string; SHORTCUT: RegExp; shortcutIn(dir: string): string; covers(b: object, p: object): boolean; isFileIn(place: string, url?: string): boolean;
   barAt(area: object, size: object, o?: object): { x: number; y: number; width: number; height: number }; movedTo(area: object, b: object): object;
 };
 
@@ -127,6 +128,14 @@ test("the bar stands whole on its screen, grows away from its edge, and stays wh
   assert.deepEqual(places.barAt({ x: 0, y: 0, width: 400, height: 100 }, { w: 520, h: 300 }), { x: 0, y: 0, width: 400, height: 100 });
   assert.equal(places.covers({ x: 100, y: 100, width: 50, height: 50 }, { x: 155, y: 120 }), true, "a little beside it is still too close");
   assert.equal(places.covers({ x: 100, y: 100, width: 50, height: 50 }, { x: 200, y: 120 }), false);
+});
+
+test("its own pages are known however their address is written, and nothing else is", () => {
+  const home = path.resolve(os.tmpdir(), "MICHAE~1", "impex core", "dive");
+  const url = pathToFileURL(path.join(home, "bar.js")).href;
+  for (const same of [url.replaceAll("~", "%7E"), url.replaceAll("%7E", "~"), `${url}?v=2`, `${url}#x`]) assert.equal(places.isFileIn(home, same), true, same);
+  assert.equal(places.isFileIn(path.join(home, "bar.js"), url), true, "one file by itself");
+  for (const other of [pathToFileURL(path.join(home, "..", "main.cjs")).href, `${pathToFileURL(home).href}-not/bar.js`, url.replace("bar.js", "..%2F..%2Fdata"), url.replace("bar.js", "../../.env"), "https://example.com/dive/bar.js", "file://server/share/bar.js", "", undefined]) assert.equal(places.isFileIn(home, other), false, String(other));
 });
 
 test("Dive's own pages load nothing from anywhere else and run no code from words", () => {

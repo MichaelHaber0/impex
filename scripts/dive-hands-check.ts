@@ -25,6 +25,8 @@ const form = powershell("form", `
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 function Say($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress)); [Console]::Out.Flush() }
+Add-Type -Namespace F -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(System.Drawing.Point p); [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);' -ReferencedAssemblies System.Drawing
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep -Milliseconds 800
 $first = New-Object Windows.Forms.Form; $first.ShowInTaskbar = $false; $first.Show(); $first.Close() # a program started hidden has its first window hidden too
 $f = New-Object Windows.Forms.Form; $f.Text = 'Hands check'; $f.StartPosition = 'Manual'; $f.Location = '120,80'; $f.Size = '520,420'; $f.TopMost = $true
 $name = New-Object Windows.Forms.TextBox; $name.AccessibleName = 'Your name'; $name.Location = '20,20'; $name.Size = '300,24'; $name.Multiline = $true; $name.Height = 60; $name.AcceptsReturn = $true
@@ -37,17 +39,19 @@ $press.Add_MouseClick({ param($s, $e) Say @{ e = 'click'; b = "$($e.Button)" } }
 $name.Add_TextChanged({ Say @{ e = 'text'; v = $name.Text } })
 $list.Add_MouseWheel({ param($s, $e) Say @{ e = 'wheel'; v = $e.Delta } })
 $f.Add_LocationChanged({ Say @{ e = 'at'; x = $f.Left; y = $f.Top } })
-$f.Add_Shown({ $f.Activate(); $r = @{}; foreach ($c in @($name, $secret, $press, $delete, $list)) { $p = $c.PointToScreen('0,0'); $k = if ($c.AccessibleName) { $c.AccessibleName } else { $c.Text }; $r[$k] = @($p.X, $p.Y, $c.Width, $c.Height) }; Say @{ e = 'up'; pid = $PID; places = $r } })
+$f.Add_Shown({ $f.Activate(); $r = @{}; foreach ($c in @($name, $secret, $press, $delete, $list)) { $p = $c.PointToScreen('0,0'); $k = if ($c.AccessibleName) { $c.AccessibleName } else { $c.Text }; $r[$k] = @($p.X, $p.Y, $c.Width, $c.Height) }; Say @{ e = 'up'; pid = $PID; places = $r; visible = [F.I]::IsWindowVisible($f.Handle); state = "$($f.WindowState) $($f.Bounds)"; top = ([F.I]::GetAncestor([F.I]::WindowFromPoint((New-Object Drawing.Point 200, 280)), 2) -eq $f.Handle) } })
 [void]$f.ShowDialog()
 `);
-// The user: a mouse and keyboard of their own.
+// The user: a mouse and keyboard of their own. "shot" keeps a picture of the screen for whoever reads a failed run.
 const user = powershell("user", `
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace U -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
 [Console]::Out.WriteLine('ready')
 while ($null -ne ($l = [Console]::In.ReadLine())) {
   $a = $l.Split(' ')
   if ($a[0] -eq 'move') { 1..6 | % { [U.I]::mouse_event(1, [int]$a[1], [int]$a[2], 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 } }
   if ($a[0] -eq 'key') { [U.I]::keybd_event([byte]$a[1], 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30; [U.I]::keybd_event([byte]$a[1], 0, 2, [UIntPtr]::Zero) }
+  if ($a[0] -eq 'shot') { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save($l.Substring(5)); $g.Dispose(); $i.Dispose() }
   [Console]::Out.WriteLine('did')
 }
 `);
@@ -71,7 +75,7 @@ const clicks = (b: string) => seen.filter((s) => s.e === "click" && s.b === b).l
 const arm = (own: number[] = [], speed: "deliberate" | "balanced" | "fast" = "balanced") => hands.arm({ own, speed });
 
 const steps: Array<[string, () => Promise<string | void>]> = [
-  ["it starts", async () => { const t = Date.now(); await arm(); const ms = Date.now() - t; await until("the window", 30_000, () => seen.some((s) => s.e === "up")); await until("the user", 30_000, () => did > 0); return `${ms} ms from the start to the first answer`; }],
+  ["it starts", async () => { const t = Date.now(); await arm(); const ms = Date.now() - t; await until("the window", 30_000, () => seen.some((s) => s.e === "up")); await until("the user", 30_000, () => did > 0); const up = seen.find((s) => s.e === "up")!; console.log(`      the window: ${JSON.stringify(up)}`); return `${ms} ms from the start to the first answer`; }],
   ["it knows what is under a point, and finds a small miss again", async () => {
     const at = await hands.at(mid("Press me"));
     expect(at.name === "Press me" && at.type === "Button" && at.front.title === "Hands check" && at.front.app === "powershell", JSON.stringify(at));
@@ -204,6 +208,7 @@ try {
     try { const said = await run(); console.log(`PASS  ${name}${said ? `: ${said}` : ""} (${Date.now() - t} ms)`); } catch (e) {
       failed++;
       console.log(`FAIL  ${name}: ${e instanceof Error ? e.message : String(e)}`);
+      if (failed === 1 && did > 0) { fs.mkdirSync("dive-pictures", { recursive: true }); await theUser(`shot ${path.resolve("dive-pictures", "hands-first-failure.png")}`).catch(() => {}); }
       const why = events.find((x) => x.ev === "gone");
       if (why) { console.log(JSON.stringify(why)); break; }
       if (name === "it starts") break;

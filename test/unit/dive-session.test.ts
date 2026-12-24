@@ -82,10 +82,9 @@ test("a send is shown first and goes on after a few seconds when the user asked 
   assert.match(String(done!.result), /"Send": done/);
   assert.ok(d.world.did.includes("watch false") && d.world.did.includes("watch true"));
 });
-/** Lets pretend timers of a few milliseconds pass until something is so. */
+/** Lets the pretend timers pass until something is so. The stand-in hands sleep in real time (an imported `sleep` is not mocked), so this waits in real time too. */
 async function tick(t: TestContext, until: () => boolean): Promise<void> {
-  for (let i = 0; i < 400 && !until(); i++) { await new Promise((r) => setImmediate(r)); if (!until()) t.mock.timers.tick(3); }
-  assert.ok(until());
+  for (const began = Date.now(); !until(); ) { assert.ok(Date.now() - began < 10_000, "it never came"); await sleep(1); if (!until()) t.mock.timers.tick(3); }
 }
 
 test("nobody asked for the send: it waits for a press; no means no, by hand or by voice", async (t) => {
