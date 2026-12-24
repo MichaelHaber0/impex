@@ -81,8 +81,9 @@ export interface DiveRouteTools {
 /** After the access key was checked. True: the request was one of these and is answered. */
 export async function diveRoutes(dive: Dive, req: http.IncomingMessage, res: http.ServerResponse, route: string, t: DiveRouteTools): Promise<boolean> {
   if (route !== "/v1/dive" && !route.startsWith("/v1/dive/")) return false;
-  // It moves the mouse of the computer IMPEX runs on: only a window on that computer may ask, not a phone or a page through a tunnel.
-  const here = LOOPBACK.test(req.socket.remoteAddress ?? "") && !req.headers["x-forwarded-for"] && !req.headers["cf-connecting-ip"] && !req.headers.forwarded;
+  // It moves the mouse of the computer IMPEX runs on: only a window on that computer may ask, not a phone, a page through a tunnel, or
+  // IMPEX on the server, whose own tunnel ends here as if it were this computer.
+  const here = LOOPBACK.test(req.socket.remoteAddress ?? "") && !req.headers["x-forwarded-for"] && !req.headers["cf-connecting-ip"] && !req.headers.forwarded && dive.store.fromWindow([req.headers["x-impex-window"]].flat()[0]);
   if (!here) return t.send(res, 403, { error: "Dive works only in the IMPEX window on the computer itself." }), true;
   if (route === "/v1/dive" && req.method === "GET") return t.send(res, 200, dive.status()), true;
   if (req.method !== "POST") return t.send(res, 405, { error: "Use POST." }), true;

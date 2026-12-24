@@ -56,6 +56,23 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
   [Console]::Out.WriteLine('did')
 }
 `);
+// A password manager's window (by its title), and one that can stand before it. It does what is written into the file "vault".
+const vault = powershell("vault", `
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace V -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint f);'
+$v = New-Object Windows.Forms.Form; $v.Text = 'Safe.kdbx - KeePassXC'; $v.StartPosition = 'Manual'; $v.Location = '700,80'; $v.Size = '300,240'
+$c = New-Object Windows.Forms.Form; $c.Text = 'In the way'; $c.StartPosition = 'Manual'; $c.Location = '680,60'; $c.Size = '340,290'
+function Up($f, $x) { [void][V.I]::ShowWindow($f.Handle, 4); [void][V.I]::SetWindowPos($f.Handle, [IntPtr]::Zero, $x, 60, 0, 0, 0x51) }
+$host_ = New-Object Windows.Forms.ApplicationContext
+$clock = New-Object Windows.Forms.Timer; $clock.Interval = 50; $clock.Add_Tick({
+  if (Test-Path '${path.join(folder, "vault")}') { $w = [IO.File]::ReadAllText('${path.join(folder, "vault")}'); Remove-Item '${path.join(folder, "vault")}'
+    if ($w -eq 'show') { Up $v 700 }; if ($w -eq 'cover') { Up $c 680 }; if ($w -eq 'half') { Up $c 860 }; if ($w -eq 'small') { [void][V.I]::ShowWindow($v.Handle, 6) }; if ($w -eq 'gone') { $v.Hide(); $c.Hide() }
+    [Console]::Out.WriteLine('done'); [Console]::Out.Flush() } }); $clock.Start()
+[Windows.Forms.Application]::Run($host_)
+`);
+let vaultDid = 0;
+vault.stdout!.setEncoding("utf8").on("data", (d: string) => { vaultDid += d.split("\n").length - 1; });
+const vaultDoes = async (what: string) => { const n = vaultDid, file = path.join(folder, "vault"); fs.writeFileSync(`${file}.new`, what); fs.renameSync(`${file}.new`, file); await until(`the vault: ${what}`, 30_000, () => vaultDid > n); await sleep(250); };
 const seen: Array<Record<string, any>> = [];
 let rest = "";
 form.stdout!.setEncoding("utf8").on("data", (d: string) => { rest += d; const lines = rest.split("\n"); rest = lines.pop()!; for (const l of lines) if (l.trim().startsWith("{")) seen.push(JSON.parse(l) as Record<string, any>); });
@@ -77,7 +94,7 @@ const clicks = (b: string) => seen.filter((s) => s.e === "click" && s.b === b).l
 const arm = (own: number[] = [], speed: "deliberate" | "balanced" | "fast" = "balanced") => hands.arm({ own, speed });
 
 const steps: Array<[string, () => Promise<string | void>]> = [
-  ["it starts", async () => { const t = Date.now(); await arm(); const ms = Date.now() - t; await until("the window", 30_000, () => seen.some((s) => s.e === "up")); await until("the user", 30_000, () => did > 0); const up = seen.find((s) => s.e === "up")!; console.log(`      the window: ${JSON.stringify(up)}`); return `${ms} ms from the start to the first answer`; }],
+  ["it starts", async () => { const t = Date.now(); hands.guard([]); await arm(); const ms = Date.now() - t; await until("the window", 30_000, () => seen.some((s) => s.e === "up")); await until("the user", 30_000, () => did > 0); const up = seen.find((s) => s.e === "up")!; console.log(`      the window: ${JSON.stringify(up)}`); return `${ms} ms from the start to the first answer`; }],
   ["it knows what is under a point, and finds a small miss again", async () => {
     const at = await hands.at(mid("Press me"));
     expect(at.name === "Press me" && at.type === "Button" && at.front.title === "Hands check" && at.front.app === "powershell", JSON.stringify(at));
@@ -203,6 +220,34 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     const opened = await code(hands.open("Nosuchprogramhere")), pressed = await code(hands.keys([["nokey"]]));
     expect(opened === "failed" && pressed === "failed", `the app: ${opened}, the key: ${pressed}`);
   }],
+  ["passwords are noticed wherever they can be seen, also a moment later, and not when they are covered or small", async () => {
+    await arm();
+    const now = () => hands.secret(Date.now()), found: Record<string, string> = {};
+    found.before = await now();
+    await vaultDoes("show");
+    found.beside = await now();
+    found.front = (await hands.front()).title;
+    await vaultDoes("cover");
+    found.covered = await now();
+    found.aMomentAgo = await hands.secret(Date.now() - 2000);
+    await vaultDoes("half");
+    found.halfCovered = await now();
+    await vaultDoes("small");
+    found.small = await now();
+    await vaultDoes("gone");
+    found.after = await now();
+    expect(JSON.stringify(found) === JSON.stringify({ before: "", beside: "powershell", front: "Hands check", covered: "", aMomentAgo: "powershell", halfCovered: "powershell", small: "", after: "" }), JSON.stringify(found));
+  }],
+  ["with computer control off it only looks, and it does not claim to know what was before it looked", async () => {
+    const said: HandsEvent[] = [], eyes = startHands({ eyesOnly: true, onEvent: (e) => said.push(e) });
+    try {
+      eyes.guard([]);
+      const first = await eyes.secret(Date.now()).catch(String), before = await code(eyes.secret(Date.now() - 60_000)), armed = await code(eyes.arm({ own: [], speed: "fast" }));
+      await sleep(1300);
+      const later = await eyes.secret(Date.now() - 1000).catch(String);
+      expect(first === "" && before === "failed" && armed === "failed" && later === "" && said.length === 0, JSON.stringify({ first, before, armed, later, said }));
+    } finally { eyes.close(); }
+  }],
   ["a program that hangs: the right answer or none, never \"nothing is there\"", async () => {
     fs.writeFileSync(path.join(folder, "hang"), "");
     await until("it hangs", 5000, () => seen.some((s) => s.e === "hangs"));
@@ -230,6 +275,7 @@ try {
   hands.close();
   form.kill();
   user.kill();
+  vault.kill();
 }
 await sleep(500);
 process.exit(failed ? 1 : 0);

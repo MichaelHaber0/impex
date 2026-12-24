@@ -69,7 +69,7 @@ export function createPrivateBrain(o: PrivateOptions): Brain {
         const res = await o.complete({
           system: o.setup.instructions, messages, tools: [...o.tools], maxTokens: 1200, sessionId: "dive", signal,
           fast: o.setup.speed === "fast", ...(o.setup.speed === "careful" ? { effort: "medium" as const } : {}),
-          privateData: true, freeOnly: true, maxRateLimitWaitMs: 25_000,
+          privateData: true, privateAlways: true, freeOnly: true, maxRateLimitWaitMs: 25_000,
         });
         if (signal.aborted) return;
         messages.push({ role: "assistant", text: res.text, native: { provider: res.provider, content: res.native }, ...(res.toolCalls?.length ? { toolCalls: res.toolCalls } : {}) });

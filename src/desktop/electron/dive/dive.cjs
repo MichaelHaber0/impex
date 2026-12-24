@@ -3,10 +3,11 @@
 // microphone and the pictures; IMPEX itself (src/dive/) thinks and moves the mouse. Nothing that is seen or heard is written down here.
 "use strict";
 const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell } = require("electron");
+const { randomBytes } = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
 const { createLink, waiting } = require("./link.cjs");
-const { barAt, covers, isFileIn, movedTo, shortcutIn } = require("./places.cjs");
+const { barAt, covers, isFileIn, movedTo, shortcutIn, writeCode } = require("./places.cjs");
 
 const FONT = path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2");
 /** Windows can leave a window out of a picture since build 19041; before that it would paint the whole pane black. */
@@ -26,6 +27,8 @@ function createDive({ address, dataDir, tell }) {
   let retry = null;
   let silentSince = 0, talkingSince = 0; // no answer from IMPEX, or a session with it
   let ready = false; // the bar's page listens
+  const code = randomBytes(32).toString("hex");
+  const askImpex = (route, init) => address.ask(route, { ...init, headers: { "x-impex-window": code } });
 
   // ---------- the two windows ----------
   function partition() {
@@ -74,7 +77,10 @@ function createDive({ address, dataDir, tell }) {
   // ---------- eyes ----------
   /** Tells the bar which screen to watch; `look`: a picture is wanted as soon as it can. */
   async function watchScreen(look) {
+    clearInterval(listTimer);
+    lists = [];
     if (!live) return toBar({ t: "watch" });
+    if (LISTS) { await listWindows(); clearInterval(listTimer); listTimer = setInterval(() => void listWindows(), 700); }
     try {
       const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
       const all = displays();
@@ -83,6 +89,21 @@ function createDive({ address, dataDir, tell }) {
       const p = pixels(shown);
       toBar({ t: "watch", source: source.id, w: p.w, h: p.h, ...(look === undefined ? {} : { look }) });
     } catch { toBar({ t: "note", text: "I can't see the screen: Windows gave no picture of it." }); }
+  }
+  // Before a picture goes to Google IMPEX makes sure that no window with passwords could be seen in it. On Windows its helper watches the
+  // screen; elsewhere it gets the titles of all windows, as they were before and after. A Wayland desktop asks the user each time a program
+  // wants that list, so there is none, and IMPEX sends no picture.
+  const LISTS = process.platform !== "win32" && !(process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland");
+  let lists = [], listTimer = null;
+  async function listWindows() {
+    let names = [];
+    try { names = (await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 } })).map((s) => s.name.slice(0, 1000)); } catch { /* none */ }
+    lists = names.length ? [...lists, names].slice(-3) : []; // the bar itself is one, so an empty list says that this computer gives none
+  }
+  async function picture(m) {
+    const to = link;
+    if (LISTS) await listWindows();
+    to?.send({ t: "frame", d: Buffer.from(m.d).toString("base64"), at: m.at, ...(m.look === undefined ? {} : { look: m.look }), ...(LISTS && lists.length > 1 ? { windows: lists.flat() } : {}) });
   }
   function goTo(display, look) {
     shown = display;
@@ -98,7 +119,7 @@ function createDive({ address, dataDir, tell }) {
     link = null;
     before?.close(); // never two sessions for one bar
     const mine = createLink({
-      ask: address.ask,
+      ask: askImpex,
       on: (m) => { if (link === mine) heard(m); },
       ended(why, said) {
         if (link !== mine) return;
@@ -128,8 +149,11 @@ function createDive({ address, dataDir, tell }) {
 
   async function begin() {
     let status;
-    try { const a = await address.ask("/v1/dive"); if (a.ok) status = await a.json(); } catch { /* not up yet */ }
+    let refused = "";
+    writeCode(dataDir(), code);
+    try { const a = await askImpex("/v1/dive"); if (a.ok) status = await a.json(); else if (a.status === 403) refused = (await a.json()).error; } catch { /* not up yet */ }
     if (!alive(bar)) return;
+    if (refused) return toBar({ t: "ended", text: refused });
     if (!status) return tryAgain(begin, "IMPEX does not answer.");
     use(status.settings);
     toBar({ t: "status", status });
@@ -197,6 +221,7 @@ function createDive({ address, dataDir, tell }) {
   function close() {
     clearTimeout(retry);
     clearTimeout(wayTimer);
+    clearInterval(listTimer);
     link?.close();
     link = null;
     live = false;
@@ -225,7 +250,7 @@ function createDive({ address, dataDir, tell }) {
       case "ready": if (!ready) { ready = true; place(); bar.show(); bar.focus(); glass.showInactive(); silentSince = 0; void begin(); } break;
       case "size": size = { w: Math.ceil(m.w), h: Math.ceil(m.h) }; place(); break;
       case "sound": link?.send({ t: "audio", d: Buffer.from(m.d).toString("base64") }); break;
-      case "picture": link?.send({ t: "frame", d: Buffer.from(m.d).toString("base64"), ...(m.look === undefined ? {} : { look: m.look }) }); break;
+      case "picture": void picture(m); break;
       case "text": typedLast = true; if (link) link.send({ t: "text", text: m.text }); break;
       case "spoken": typedLast = false; break;
       case "busy": busy = Boolean(m.on); break;
@@ -239,7 +264,7 @@ function createDive({ address, dataDir, tell }) {
   });
   async function ask(route, body) {
     try {
-      const a = await address.ask(route, { method: "POST", body: JSON.stringify(body) });
+      const a = await askImpex(route, { method: "POST", body: JSON.stringify(body) });
       const answer = await a.json();
       if (!a.ok) return toBar({ t: "note", text: answer.error ?? "That did not work." });
       use(answer.settings);

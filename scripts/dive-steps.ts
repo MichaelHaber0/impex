@@ -104,6 +104,26 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(again >= 25 && again <= 50, `${again} pieces in 4 s after off and on, not 40`);
       return `${on} pieces in 4 s, ${off} while it is off, ${again} after on, off, on`;
     }],
+    ["passwords on the screen: it stops looking and says so, and goes on once the window is gone", async () => {
+      const note = () => inside("bar", 'return document.getElementById("note").textContent;');
+      await h.ask('globalThis.vault = new electron.BrowserWindow({ x: 40, y: 40, width: 420, height: 300, title: "Vault" }); vault.showInactive(); void vault.loadURL("data:text/html,<title>All items - 1Password</title><h1>hunter2"); return 1;');
+      try {
+        await sleep(1500);
+        const pictures = talk().pictures, began = Date.now();
+        await type("what is on my screen?");
+        await h.until("the words arrive without a picture", 15, () => talk().got.some((m) => /what is on my screen.*No picture goes with this/s.test(String(m.realtimeInput?.text))));
+        await h.ask('vault.webContents.executeJavaScript("document.body.style.background = \'red\'"); return 1;'); // the screen changes: that alone sends a picture otherwise
+        await sleep(2500);
+        h.expect(talk().pictures === pictures, `${talk().pictures - pictures} pictures went out within ${Date.now() - began} ms while passwords were on the screen`);
+        const said = String(await note());
+        h.expect(/not looking while your passwords are on the screen/.test(said), `the bar says: ${said}`);
+        await shot("2-passwords");
+        await h.ask("vault.destroy(); return 1;");
+        const s = await h.until("a new picture by itself", 15, () => talk().pictures > pictures);
+        await h.until("the bar says it no longer", 5, async () => !(await inside("bar", 'const n = document.getElementById("note"); return n.hidden ? "" : n.textContent;')));
+        return `no picture in ${((Date.now() - began) / 1000 - Number(s)).toFixed(1)} s with it, a new one ${s} s after it was closed`;
+      } finally { await h.ask("if (!vault.isDestroyed()) vault.destroy(); return 1;"); }
+    }],
     ["it answers in words and draws on the screen", async () => {
       scripts.set("where is the menu?", (t) => {
         t.say({ serverContent: { outputTranscription: { text: "Up here, on the left. " } } });

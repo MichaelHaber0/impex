@@ -36,9 +36,9 @@ export const SAFETY_CODE: readonly string[] = [
 /** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks;
  *  and what a restart carries on as Michael's own request (ADR-0301), which a forged line would turn into his words (E-1184);
  *  and the code that starts the shortcuts on his iPhone (ADR-0316, E-1189);
- *  and who may look at his screen in Dive, with his wishes for it (ADR-0393). */
+ *  and who may look at his screen in Dive, with his wishes for it, and the code its window shows (ADR-0393). */
 const PERMISSION_FILES = new Set(["authorizations.json", "directives.json", "directives-held.json", "alert-mutes.json", "pc-control.json", "playbook-go-aheads.json",
-  "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json", "task-resume.json", "tasks-open.jsonl", "iphone-shortcuts.json", "dive.json"]);
+  "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json", "task-resume.json", "tasks-open.jsonl", "iphone-shortcuts.json", "dive.json", "dive.key"]);
 
 export interface ProtectedOptions {
   /** IMPEX's own folder. Without it nothing is protected (a tool built for another project). */

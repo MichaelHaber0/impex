@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -46,6 +47,13 @@ public static class ImpexHands
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out int value, int size);
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmGetWindowBounds(IntPtr h, int what, out RECT value, int size);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+    [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr into, IntPtr a, IntPtr b, int how);
+    [DllImport("gdi32.dll")] static extern int GetRgnBox(IntPtr rgn, out RECT box);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
@@ -91,6 +99,9 @@ public static class ImpexHands
     }
     static void Say(Dictionary<string, object> m) { output.Add(json.Serialize(m)); }
 
+    /** Without the hands (the user has computer control switched off) it only says whether passwords can be seen: no hooks, no input. */
+    static bool eyesOnly;
+    public static void RunEyes() { eyesOnly = true; Run(); }
     public static void Run()
     {
         PerMonitor(true);
@@ -101,7 +112,7 @@ public static class ImpexHands
         }) { IsBackground = true };
         writer.Start();
         var watcher = new Thread(Watch) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
-        watcher.Start();
+        if (!eyesOnly) watcher.Start();
         var pulse = new Thread(Pulse) { IsBackground = true };
         pulse.Start();
         var work = new BlockingCollection<Dictionary<string, object>>();
@@ -122,6 +133,8 @@ public static class ImpexHands
             // These two must not wait for a step that is running.
             string op = Str(m, "op");
             if (op == "stop") { stopped = true; continue; }
+            if (op == "see") { var asked = m; ThreadPool.QueueUserWorkItem(delegate(object o) { PerMonitor(false); Answer(asked); }); continue; }
+            if (op == "guard") { own = Pids(m); Guard(Str(m, "apps"), Str(m, "titles")); continue; }
             if (op == "watch") { watching = Bool(m, "on"); if (!watching) taken = false; continue; }
             work.Add(m);
         }
@@ -206,6 +219,82 @@ public static class ImpexHands
             }
         }
         return CallNextHookEx(IntPtr.Zero, code, w, l);
+    }
+
+    // ---------- passwords on the screen ----------
+    // A picture shows the whole screen, not only the window in front. So this looks many times a second whether a window that holds
+    // passwords can be seen anywhere, and remembers when it last could: a picture was taken a moment before anybody asks about it.
+    static Regex secretApps, secretTitles;
+    static readonly object secretLock = new object();
+    static long secretSince = -1, secretAt = -1, scannedAt = -1; // the first look, the last time one was there, the last look
+    static string secretName = "";
+
+    static void Guard(string forApps, string forTitles)
+    {
+        var how = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        secretTitles = new Regex(forTitles, how);
+        secretApps = new Regex(forApps, how);
+        new Thread(delegate() { PerMonitor(false); for (int i = 1; ; i++) { try { Scan(); } catch (Exception) { } if (i % 50 == 0) names.Clear(); Thread.Sleep(100); } }) { IsBackground = true }.Start(); // a process number is given out again
+    }
+    static void Scan()
+    {
+        lock (secretLock)
+        {
+            string found = SecretInSight();
+            long now = Now();
+            if (secretSince < 0 || now - scannedAt > 1000) secretSince = now; // the computer slept, or this did not run: nobody knows
+            scannedAt = now;
+            if (found != null) { secretAt = now; secretName = found; }
+        }
+    }
+    static bool Sees(RECT r) { return r.R - r.L > 12 && r.B - r.T > 12; }
+    /** The first window with passwords of which a part can be seen: from the front to the back, less what stands before it. */
+    static string SecretInSight()
+    {
+        IntPtr covered = CreateRectRgn(0, 0, 0, 0);
+        try
+        {
+            for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2))
+            {
+                if (!IsWindowVisible(h) || IsIconic(h)) continue;
+                int cloaked;
+                if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) continue;
+                RECT r;
+                if (DwmGetWindowBounds(h, 9, out r, 16) != 0 && !GetWindowRect(h, out r)) continue;
+                if (!Sees(r)) continue;
+                string app = NameOf(PidOf(h)), title = TitleOf(h);
+                IntPtr mine = CreateRectRgn(r.L, r.T, r.R, r.B);
+                try
+                {
+                    if (secretApps.IsMatch(app) || secretTitles.IsMatch(title))
+                    {
+                        IntPtr rest = CreateRectRgn(0, 0, 0, 0);
+                        RECT box;
+                        bool seen = CombineRgn(rest, mine, covered, 4) > 1 && GetRgnBox(rest, out box) > 1 && Sees(box);
+                        DeleteObject(rest);
+                        if (seen) return app.Length > 0 ? app : title;
+                    }
+                    // Only a window that is surely not see-through hides what is behind it: not layered, not drawn by itself, not IMPEX's glass pane.
+                    if ((GetWindowLong(h, -20) & (0x80000 | 0x20 | 0x200000)) == 0 && !IsOwn(PidOf(h))) CombineRgn(covered, covered, mine, 2);
+                }
+                finally { DeleteObject(mine); }
+            }
+            return null;
+        }
+        finally { DeleteObject(covered); }
+    }
+    /** Could passwords be seen at any time from `since` (milliseconds since 1970) until now? Only somebody who looked all that time can say. */
+    static Dictionary<string, object> See(double since)
+    {
+        if (secretApps == null) throw new HandsProblem("It was not told what to look for.", "failed");
+        Scan();
+        lock (secretLock)
+        {
+            double from = Now() - Math.Max(0, (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds - since);
+            if (secretAt >= 0 && secretAt >= from) return Map("secret", secretName);
+            if (secretSince < 0 || secretSince > from) throw new HandsProblem("It has not looked for that long.", "failed");
+            return Map("secret", "");
+        }
     }
 
     /** Remembers the window the user works in, and says when they have let go for a moment. */
@@ -583,6 +672,14 @@ public static class ImpexHands
     static int Int(Dictionary<string, object> m, string k) { object v; return m.TryGetValue(k, out v) && v != null ? (int)Math.Round(Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture)) : 0; }
     static bool Bool(Dictionary<string, object> m, string k) { object v; return m.TryGetValue(k, out v) && v is bool && (bool)v; }
 
+    static HashSet<uint> Pids(Dictionary<string, object> m)
+    {
+        var mine = new HashSet<uint>();
+        object pids;
+        if (m.TryGetValue("own", out pids) && pids is IEnumerable) foreach (object p in (IEnumerable)pids) mine.Add(Convert.ToUInt32(p));
+        return mine;
+    }
+
     static void Answer(Dictionary<string, object> m)
     {
         Dictionary<string, object> r;
@@ -596,13 +693,13 @@ public static class ImpexHands
     static Dictionary<string, object> Do(Dictionary<string, object> m)
     {
         int x = Int(m, "x"), y = Int(m, "y");
+        if (eyesOnly && Str(m, "op") != "see") throw new HandsProblem("Computer control is off: this only looks for passwords on the screen.", "failed");
+        if (Str(m, "op") == "see") return See(Convert.ToDouble(m["since"], System.Globalization.CultureInfo.InvariantCulture));
+        if (eyesOnly) throw new HandsProblem("Computer control is off.", "failed");
         switch (Str(m, "op"))
         {
             case "arm":
-                var mine = new HashSet<uint>();
-                object pids;
-                if (m.TryGetValue("own", out pids) && pids is IEnumerable) foreach (object p in (IEnumerable)pids) mine.Add(Convert.ToUInt32(p));
-                own = mine;
+                own = Pids(m);
                 speed = Str(m, "speed") == "deliberate" ? 0 : Str(m, "speed") == "fast" ? 2 : 1;
                 taken = false; stopped = false; armed = true;
                 if (apps == null) WarmUp();

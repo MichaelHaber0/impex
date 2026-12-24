@@ -16,6 +16,14 @@ function shortcutIn(dataDir) {
 }
 
 /**
+ * How IMPEX knows that it is this window, on this computer, that asks: the code is in IMPEX's data folder and goes along with each request.
+ * The access key does not say so: IMPEX on the server has it too, and its tunnel looks like this computer.
+ */
+function writeCode(dataDir, code) {
+  try { fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(path.join(dataDir, "dive.key"), code, { mode: 0o600 }); } catch { /* IMPEX refuses, and says so */ }
+}
+
+/**
  * Is this the address of the file, or of something in the folder? Compared as places on the disk: a browser and Node write the same
  * address in different ways (`~` or `%7E`, `c:` or `C:`), and Windows has folders such as `MICHAE~1`.
  */
@@ -47,4 +55,4 @@ function movedTo(area, b) {
 /** Does the bar cover the place (in the same points) the hands are about to press? A little room around it counts too. */
 const covers = (b, p, room = 12) => p.x >= b.x - room && p.x <= b.x + b.width + room && p.y >= b.y - room && p.y <= b.y + b.height + room;
 
-module.exports = { DEFAULT_SHORTCUT, SHORTCUT, shortcutIn, isFileIn, barAt, movedTo, covers };
+module.exports = { DEFAULT_SHORTCUT, SHORTCUT, shortcutIn, writeCode, isFileIn, barAt, movedTo, covers };

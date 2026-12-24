@@ -6,7 +6,8 @@ import { HandsError, type Found, type Hands } from "./hands.ts";
 import { enterSends, isLauncher, isTerminal, judge, LOOKUP_FIELD, type Control, type Front, type RuleOf } from "./policy.ts";
 
 export interface Review { what: string; hold: boolean; seconds: number }
-export type Answer = "yes" | "no" | "none";
+/** "words": instead of an answer they said something else, which goes before the step. */
+export type Answer = "yes" | "no" | "words" | "none";
 
 /** What was written and not sent yet, kept between two calls. */
 export interface Draft { composed: boolean; command: string }
@@ -42,6 +43,17 @@ export interface Outcome { lines: string[]; done: number; all: boolean; front?: 
 export const REVIEW_SECONDS = 5;
 
 const CHANGED = "The screen changed while the user was asked. Look again.";
+const STOPPED = "The user stopped you. Do nothing more until they ask for something.";
+const NEW_WORDS = "The user just said something new. Read it first, then go on or change course.";
+const ANSWERS: Record<Exclude<Answer, "yes">, string> = {
+  no: "The user said no to this. Leave it, and do not try another way.",
+  words: "The user said something while they were asked, so it was not done. Go by what they said; only if they still want exactly this, do this step again.",
+  none: "The user did not answer, so it was not done. Tell them it is ready and waiting for their yes.",
+};
+/** Seconds went by while the user was asked: the keyboard must still be in the same place. */
+const same = (a: Awaited<ReturnType<Hands["focus"]>>, b: typeof a) => a.front.app === b.front.app && a.front.title === b.front.title && a.control?.name === b.control?.name;
+/** Something says that nothing may move any more. */
+class Held extends Error {}
 
 const quoted = (s: string) => `"${s.replace(/\s+/g, " ").trim().slice(0, 60)}"`;
 const named = (step: Step, c?: Control) => (c?.name ? ` ${quoted(c.name)}` : step.target ? ` ${quoted(step.target)}` : "");
@@ -58,11 +70,8 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       if (i + 1 < steps.length) lines.push(`The other ${steps.length - i - 1 === 1 ? "step was" : `${steps.length - i - 1} steps were`} not tried.`);
       return { lines, done, all: false, ...(front ? { front } : {}) };
     };
-    const halted = w.halted();
-    if (halted) return stopHere(halted);
-    if (w.signal.aborted) return stopHere("The user stopped you. Do nothing more until they ask for something.");
-    if (i > 0 && w.newWords()) return stopHere("The user just said something new. Read it first, then go on or change course.");
     try {
+      still();
       const said = await one(step);
       if (typeof said === "string") { lines.push(`${label}${said}`); done++; } else return stopHere(said.why);
     } catch (e) {
@@ -70,11 +79,19 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         const back = await w.untilIdle();
         return stopHere(back ? "The user took the mouse or keyboard themselves and has let go again. Look at the screen: do not undo what they did, and go on only if it is still needed." : "The user took over.");
       }
-      if (e instanceof HandsError && e.code === "stopped") return stopHere("The user stopped you. Do nothing more until they ask for something.");
+      if (e instanceof HandsError && e.code === "stopped") return stopHere(w.newWords() ? NEW_WORDS : STOPPED);
       return stopHere(e instanceof Error ? e.message : String(e));
     }
   }
   return { lines, done, all: true, ...(front ? { front } : {}) };
+
+  /** Asked before every step and again right before anything moves: to find out what is there, or to ask the user, can take seconds. */
+  function still(): void {
+    const halted = w.halted();
+    if (halted) throw new Held(halted);
+    if (w.newWords()) throw new Held(NEW_WORDS);
+    if (w.signal.aborted) throw new Held(STOPPED);
+  }
 
   /** The place a step means, in real pixels. */
   function place(step: Step): Point | undefined {
@@ -94,8 +111,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     const rule = w.rule?.(d.kind, there, d.kind === "run" && w.draft.command ? w.draft.command : d.what);
     if (rule) return rule;
     const answer = await w.review({ what: d.what, hold: d.hold, seconds: REVIEW_SECONDS });
-    if (answer === "yes") return { reviewed: true };
-    return answer === "no" ? "The user said no to this. Leave it, and do not try another way." : "The user did not answer, so it was not done. Tell them it is ready and waiting for their yes.";
+    return answer === "yes" ? { reviewed: true } : ANSWERS[answer];
   }
 
   async function press(step: Step, at: Point): Promise<string | { why: string }> {
@@ -114,10 +130,13 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       w.draft.composed = false;
     }
     const to = { x: found.x, y: found.y };
-    w.pointer(toShare(to, w.screen()), step);
     if (step.do === "drag") {
       if (step.to_x === undefined || step.to_y === undefined) return { why: "drag needs to_x and to_y." };
-      await w.hands.drag(to, toPixel({ x: step.to_x, y: step.to_y }, w.screen()));
+    }
+    still();
+    w.pointer(toShare(to, w.screen()), step);
+    if (step.do === "drag") {
+      await w.hands.drag(to, toPixel({ x: step.to_x!, y: step.to_y! }, w.screen()));
     } else await w.hands.click(to, step.do === "right_click" ? "right" : "left", step.do === "double_click" ? 2 : 1);
     return `${named(step, found)}: done.${found.name || !step.target ? "" : " Windows does not say what is there; check the picture."}`;
   }
@@ -130,6 +149,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         if (!what) return { why: "Say in text which app or address to open." };
         const ok = await allowed({ ...step, text: what }, undefined, undefined);
         if (typeof ok === "string") return { why: ok };
+        still();
         const opened = await w.hands.open(what);
         w.draft.composed = false;
         front = await w.hands.front();
@@ -161,6 +181,8 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         front = focus.front;
         const ok = await allowed(step, focus.control, front);
         if (typeof ok === "string") return { why: ok };
+        if (ok.reviewed && !same(focus, await w.hands.focus())) return { why: CHANGED };
+        still();
         const typed = await w.hands.type(text, enterSends(front, focus.control) ? "shift" : "enter");
         if (isTerminal(front) || isLauncher(front)) w.draft.command = (w.draft.command + text).slice(-2000);
         if (!isTerminal(front) && !LOOKUP_FIELD.test(focus.control?.name ?? "")) w.draft.composed = true;
@@ -172,10 +194,8 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         front = focus.front;
         const ok = await allowed({ ...step, keys: chords.map((c) => c.join("+")).join(" ") }, focus.control, front);
         if (typeof ok === "string") return { why: ok };
-        if (ok.reviewed) {
-          const now = await w.hands.focus();
-          if (now.front.app !== front.app || now.front.title !== front.title || now.control?.name !== focus.control?.name) return { why: CHANGED };
-        }
+        if (ok.reviewed && !same(focus, await w.hands.focus())) return { why: CHANGED };
+        still();
         await w.hands.keys(chords);
         const enter = chords.some((c) => c.includes("enter"));
         if (enter || chords.some((c) => c.join("+") === "ctrl+c" || c.includes("esc"))) w.draft.command = "";

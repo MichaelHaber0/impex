@@ -1,5 +1,7 @@
 // What IMPEX Dive keeps between two times (ADR-0393): the settings of its window and the few things the user asked it to remember.
 // data/dive.json. Never what it saw, heard or answered. The desktop window reads the shortcut from the same file before IMPEX is up.
+import { createHash, timingSafeEqual } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { containsCredential } from "../shared/logger.ts";
@@ -48,7 +50,12 @@ export interface DiveStore {
   /** Why it was not kept, or undefined. */
   remember(note: string): string | undefined;
   forgetAll(): number;
+  /** Whether a request comes from the window on this computer: it writes a new code into the data folder at each start and sends it along.
+   *  The access key alone is not enough: IMPEX on the server has it too, and its tunnel looks like this computer (E-1805). */
+  fromWindow(code: string | undefined): boolean;
 }
+
+export const WINDOW_CODE = "dive.key";
 
 export function createDiveStore(dataDir: string, o: { now?: () => number; warn?: (detail: string) => void } = {}): DiveStore {
   const now = o.now ?? Date.now;
@@ -91,6 +98,12 @@ export function createDiveStore(dataDir: string, o: { now?: () => number; warn?:
       const kept = disk.read();
       disk.write({ ...kept, notes: [] });
       return kept.notes.length;
+    },
+    fromWindow(code) {
+      let written: string;
+      try { written = fs.readFileSync(path.join(dataDir, WINDOW_CODE), "utf8").trim(); } catch { return false; }
+      const [a, b] = [written, code ?? ""].map((s) => createHash("sha256").update(s).digest());
+      return written.length >= 32 && timingSafeEqual(a!, b!);
     },
   };
 }

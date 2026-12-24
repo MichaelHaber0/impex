@@ -5,7 +5,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { childEnv } from "../tools/builtin/pc.ts";
 import type { Rect } from "./actions.ts";
-import type { Control, Front } from "./policy.ts";
+import { SECRET_WINDOWS, type Control, type Front } from "./policy.ts";
 
 const SOURCE = path.join(import.meta.dirname, "windows", "Hands.cs");
 const REFERENCES = ["System", "System.Core", "System.Web.Extensions", "WindowsBase", "UIAutomationClient", "UIAutomationTypes"];
@@ -26,7 +26,17 @@ export interface Listed { name: string; type: string; x: number; y: number; on: 
 
 export type HandsEvent = { ev: "taken" | "idle" | "stop" } | { ev: "gone"; why: string };
 
-export interface Hands {
+/** Whether passwords can be seen on the screen. The only part that also runs with computer control off. */
+export interface Eyes {
+  /** From now on: look for windows with passwords. `own`: IMPEX's window, whose glass pane hides nothing. */
+  guard(own: number[]): void;
+  /** The app whose passwords could be seen anywhere on any screen at some time from `since` (as Date.now() counts) until now; "": none.
+   *  Rejects when nobody can say, because it was not looking all that time. */
+  secret(since: number): Promise<string>;
+  close(): void;
+}
+
+export interface Hands extends Eyes {
   /** From now on: whose windows are never touched, how fast, and which screen. Ends an earlier stop. */
   arm(o: { own: number[]; speed: "deliberate" | "balanced" | "fast" }): Promise<void>;
   /** Nothing moves any more until the next arm. Returns at once. */
@@ -45,23 +55,24 @@ export interface Hands {
   front(): Promise<Front>;
   controls(screen: Rect, find?: string): Promise<{ front: Front; items: Listed[] }>;
   open(what: string): Promise<string>;
-  close(): void;
 }
 
 export interface HandsOptions {
+  /** No hooks and no input: `guard` and `secret` only. */
+  eyesOnly?: boolean;
   onEvent(e: HandsEvent): void;
   spawn?: () => ChildProcess;
 }
 
 const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 /** Windows' own PowerShell compiles the helper from its source each time: nothing to install, no program file to trust. */
-export function handsCommand(source = SOURCE): [string, string[]] {
-  const script = `$ErrorActionPreference='Stop'; Add-Type -TypeDefinition ([IO.File]::ReadAllText(${quote(source)})) -ReferencedAssemblies ${REFERENCES.map(quote).join(",")}; [ImpexHands]::Run()`;
+export function handsCommand(source = SOURCE, eyesOnly = false): [string, string[]] {
+  const script = `$ErrorActionPreference='Stop'; Add-Type -TypeDefinition ([IO.File]::ReadAllText(${quote(source)})) -ReferencedAssemblies ${REFERENCES.map(quote).join(",")}; [ImpexHands]::${eyesOnly ? "RunEyes" : "Run"}()`;
   return ["powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]];
 }
 
 export function startHands(o: HandsOptions): Hands {
-  const [program, args] = handsCommand();
+  const [program, args] = handsCommand(SOURCE, o.eyesOnly);
   const child = (o.spawn ?? (() => spawn(program, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: childEnv() })))();
   const waiting = new Map<number, { resolve(v: Record<string, unknown>): void; reject(e: Error): void; timer: NodeJS.Timeout }>();
   let id = 0;
@@ -111,6 +122,8 @@ export function startHands(o: HandsOptions): Hands {
   const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: Array.isArray(m.around) ? m.around.map(String) : [] });
 
   return {
+    guard: (own) => later("guard", { own, ...SECRET_WINDOWS }),
+    secret: async (since) => String((await ask("see", { since: Math.round(since) })).secret || ""),
     arm: async (a) => void (await ask("arm", a)),
     stop: () => later("stop"),
     watch: (on) => later("watch", { on }),

@@ -136,17 +136,23 @@ film.muted = true;
 small.width = 96; small.height = 54;
 const pen = canvas.getContext("2d", { alpha: false }), smallPen = small.getContext("2d", { alpha: false, willReadFrequently: true });
 let watching = 0, before = null, wanted = [];
+let filmedAt, source; // when the last picture came onto the film; what is filmed
+/** A screen that stands still gives no new pictures, so the time of the last one says from when on this is what the screen shows. */
+function film_(mine) { film.requestVideoFrameCallback(() => { if (mine !== watching) return; filmedAt = Date.now(); film_(mine); }); }
 async function watchScreen(m) {
   const mine = ++watching;
   for (const t of film.srcObject?.getTracks() ?? []) t.stop();
   film.srcObject = null;
   before = null;
+  filmedAt = undefined;
+  source = m.source ? m : undefined;
   if (m.look !== undefined) wanted.push(m.look);
   if (!m.source) { wanted = []; return; }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: m.source, maxWidth: m.w, maxHeight: m.h, maxFrameRate: 5 } } });
     if (mine !== watching) { for (const t of stream.getTracks()) t.stop(); return; }
     film.srcObject = stream;
+    film_(mine);
     await film.play();
     const k = Math.min(1, 1600 / Math.max(film.videoWidth, film.videoHeight));
     canvas.width = Math.round(film.videoWidth * k);
@@ -165,15 +171,16 @@ function changed() {
   return true;
 }
 function picture(look) {
-  if (!film.srcObject || !film.videoWidth || film.readyState < 2) { if (look !== undefined && film.srcObject) wanted.push(look); return; }
+  if (!film.srcObject || !film.videoWidth || film.readyState < 2 || filmedAt === undefined) { if (look !== undefined && source) wanted.push(look); return; }
   if (look !== undefined) changed(); // what is sent now is what the next one is compared with
+  const at = filmedAt; // read first: what is drawn is this picture or a newer one
   pen.drawImage(film, 0, 0, canvas.width, canvas.height);
-  canvas.toBlob(async (b) => { if (b && open) send({ t: "picture", d: await b.arrayBuffer(), ...(look === undefined ? {} : { look }) }); }, "image/jpeg", .74);
+  canvas.toBlob(async (b) => { if (b && open) send({ t: "picture", d: await b.arrayBuffer(), at, ...(look === undefined ? {} : { look }) }); }, "image/jpeg", .74);
 }
 setInterval(() => {
   if (!open || !film.srcObject) return;
   if (wanted.length) for (const look of wanted.splice(0)) picture(look);
-  else if (film.readyState >= 2 && state !== "stopped" && changed()) picture();
+  else if (film.readyState >= 2 && filmedAt !== undefined && state !== "stopped" && changed()) picture();
 }, 1000);
 
 // ---------- the question before a step that cannot be taken back ----------
@@ -282,7 +289,7 @@ window.dive.on((m) => {
     case "voice": speak(m.d); break;
     case "hush": hush(); break;
     case "note": note(m.text); break;
-    case "look": picture(m.look); break;
+    case "look": if (m.anew && source) void watchScreen({ ...source, look: m.look }); else picture(m.look); break;
     case "watch": void watchScreen(m); break;
     case "review": review(m); break;
     case "reviewed": reviewed(); break;

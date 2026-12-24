@@ -1,32 +1,43 @@
 // IMPEX Dive over the local server (ADR-0393): the whole way from the window's requests to the live brain and back, with a pretend
 // Google on this computer. Not on Windows, so without the mouse and keyboard.
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import fs from "node:fs";
+import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { startHttpServer } from "../../src/http/server.ts";
 import { startFakeLive } from "../../scripts/fake-live.ts";
 import { FAKE_GEMINI_KEY, testApp } from "./helpers.ts";
 
-const TOKEN = "test-token-that-is-long-enough-123";
-async function start(t: TestContext, env: Record<string, string> = {}) {
-  const ta = testApp({}, env, { platform: "linux" });
+const { writeCode } = createRequire(import.meta.url)("../../src/desktop/electron/dive/places.cjs") as { writeCode(dataDir: string, code: string): void };
+const TOKEN = "test-token-that-is-long-enough-123", CODE = "c".repeat(64);
+async function start(t: TestContext, env: Record<string, string> = {}, models: Parameters<typeof testApp>[0] = {}) {
+  const ta = testApp(models, env, { platform: "linux" });
   const http = await startHttpServer(ta.app, { token: TOKEN, port: 0 });
   const srv = { url: `http://127.0.0.1:${http.port}` };
   t.after(async () => { ta.app.close(); await http.close(); });
-  const post = (route: string, body: unknown, headers: Record<string, string> = {}) => fetch(`${srv.url}${route}`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  writeCode(ta.app.config.dataDir, CODE); // as the window does
+  const post = (route: string, body: unknown, headers: Record<string, string> = {}) => fetch(`${srv.url}${route}`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "x-impex-window": CODE, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   return { ta, srv, post };
 }
 
 test("only the window on this computer may use it", async (t) => {
-  const { srv, post } = await start(t);
+  const { srv, post, ta } = await start(t);
   assert.equal((await fetch(`${srv.url}/v1/dive`)).status, 401);
   assert.equal((await post("/v1/dive/open", {}, { "x-forwarded-for": "203.0.113.9" })).status, 403);
   assert.equal((await post("/v1/dive/open", {}, { "cf-connecting-ip": "203.0.113.9" })).status, 403);
   assert.equal((await post("/v1/dive/nothing", {})).status, 404);
+  // IMPEX on the server has the access key too, and its tunnel ends here as if it were this computer (E-1805).
+  for (const code of ["", "d".repeat(64)]) assert.equal((await post("/v1/dive/open", {}, { "x-impex-window": code })).status, 403);
+  fs.rmSync(path.join(ta.app.config.dataDir, "dive.key"));
+  assert.equal((await post("/v1/dive/nothing", {})).status, 403, "no window has started here");
+  fs.writeFileSync(path.join(ta.app.config.dataDir, "dive.key"), "");
+  assert.equal((await post("/v1/dive/nothing", {}, { "x-impex-window": "" })).status, 403);
 });
 
 test("status, settings and forgetting", async (t) => {
   const { srv, post, ta } = await start(t);
-  const status = await (await fetch(`${srv.url}/v1/dive`, { headers: { authorization: `Bearer ${TOKEN}` } })).json() as Record<string, any>;
+  const status = await (await fetch(`${srv.url}/v1/dive`, { headers: { authorization: `Bearer ${TOKEN}`, "x-impex-window": CODE } })).json() as Record<string, any>;
   assert.equal(status.settings.mode, undefined);
   assert.equal(status.live, true);
   assert.equal(status.hands, false);
@@ -88,10 +99,10 @@ test("the whole way: sound and a picture in, words and a drawing out, over a rea
   const s = await open(post);
   assert.equal((await s.next("mode")).mode, "live");
   const look = await s.next("look"); // it listens now and wants to see
-  await s.send({ t: "frame", d: Buffer.from("a picture").toString("base64"), look: look.look }, { t: "audio", d: Buffer.alloc(3200).toString("base64") });
+  await s.send({ t: "frame", d: Buffer.from("a picture").toString("base64"), look: look.look, at: Date.now(), windows: ["Notes"] }, { t: "audio", d: Buffer.alloc(3200).toString("base64") });
   await s.send({ t: "text", text: "where is save?" });
   const again = await s.next("look"); // a fresh one for the question
-  await s.send({ t: "frame", d: Buffer.from("picture two").toString("base64"), look: again.look });
+  await s.send({ t: "frame", d: Buffer.from("picture two").toString("base64"), look: again.look, at: Date.now(), windows: ["Notes"] });
   assert.equal((await s.next("said")).text, "Up here.");
   const draw = await s.next("draw");
   assert.deepEqual([draw.marks[0].kind, draw.marks[0].x, draw.marks[0].text], ["circle", 100, "Save"]);
@@ -101,4 +112,19 @@ test("the whole way: sound and a picture in, words and a drawing out, over a rea
   await s.leave();
   for (let i = 0; i < 100 && ta.app.dive.session(s.id); i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(ta.app.dive.session(s.id), undefined, "leaving ends it");
+});
+
+// "Private: nothing goes to Google" is what the user is told when they choose; the general switch for private routing must not undo it (E-1806).
+test("Private stays private, also while private routing is switched off", async (t) => {
+  for (const privateRouting of ["strict", "off"] as const) {
+    const { post, ta } = await start(t, {}, { gemini: [{ reply: "hi" }], groq: [{ reply: "hi" }] });
+    ta.app.settings.set({ privateRouting });
+    ta.app.dive.store.change({ mode: "private" });
+    const s = await open(post);
+    await s.send({ t: "text", text: "my bank says I owe 4,200 dollars" });
+    assert.equal((await s.next("said")).text, "hi");
+    const got = (p: { calls: Array<{ messages: unknown }> }) => p.calls.filter((c) => JSON.stringify(c.messages).includes("4,200")).length;
+    assert.deepEqual([got(ta.gemini), got(ta.groq)], [0, 1], privateRouting);
+    await s.leave();
+  }
 });

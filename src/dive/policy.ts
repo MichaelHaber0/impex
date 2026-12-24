@@ -40,8 +40,18 @@ export interface Situation {
   autonomy: Autonomy;
 }
 
-const PASSWORD_APPS = /^(1password|bitwarden|keepass|keepassxc|lastpass|dashlane|nordpass|enpass|proton ?pass|roboform|credentialuibroker|consent|logonui)/;
-const PASSWORD_PAGES = /\b(1password|bitwarden|lastpass|dashlane|nordpass|proton pass|password manager|passwords? (?:and|&) autofill|saved passwords)\b/i;
+const PASSWORD_APPS = /^(1password|bitwarden|keepass|keeper|lastpass|dashlane|nordpass|enpass|proton ?pass|roboform|robotaskbaricon|passwordsafe|pwsafe|padloc|passbolt|buttercup|strongbox|safeincloud|sticky ?password|stpass|avastpasswords|icloudpasswords|zoho ?vault|authenticator|authy|winauth|credentialuibroker|consent|logonui)/i;
+const PASSWORD_PAGES = new RegExp([
+  String.raw`\b(?:1password|bitwarden|vaultwarden|keepass(?:xc)?|lastpass|dashlane|nordpass|enpass|proton pass|roboform|padloc|sticky password|avast passwords|authenticator|credential manager|microsoft wallet)\b`,
+  String.raw`\bpassword (?:managers?|vaults?|safe|wallet|depot|list)\b|\b(?:icloud|saved|my|your|our|all) (?:passwords|logins)\b|\b(?:passwords?|logins) (?:and|&) (?:autofill|passwords|passkeys|accounts)\b|\bautofill (?:and|&) passwords?\b|\babout:logins\b`,
+  // A note program calls each of its folders a vault.
+  String.raw`\b(?:my|your|web|personal|private|family|shared|keeper(?: web)?) vaults?\b(?!.*\bobsidian\b)|(?:^|[-–—|:·]\s*)(?:passwords?|logins|vaults?)\s*(?:$|[-–—|](?!.*\bobsidian\b))`,
+  String.raw`\brecovery (?:codes?|keys?|phrase)\b|\bbackup codes\b|\bseed phrase\b`,
+  String.raw`\b(?:passwortmanager|passwortverwaltung|passwörter|gestionnaire de mots de passe|gestor de contraseñas|contraseñas)\b`,
+  String.raw`\.(?:kdbx?|psafe3|1pux|opvault|agilekeychain|pem|ppk|key)\b|(?:^|[\s\\/"*●])\.env(?:\.\w+)?\b|\bid_(?:rsa|ed25519|ecdsa)\b|\b(?:passwords?|logins|credentials|secrets)\.(?:txt|csv|docx?|xlsx?|pdf|md|json|ya?ml|toml)\b`,
+].join("|"), "i");
+/** For the Windows helper, which looks for such windows itself (both are read the same by .NET). */
+export const SECRET_WINDOWS = { apps: PASSWORD_APPS.source, titles: PASSWORD_PAGES.source };
 /** A window whose picture is not sent anywhere and where nothing is pressed. */
 export const isPasswordWindow = (f: Front | undefined): boolean => Boolean(f && (PASSWORD_APPS.test(f.app) || PASSWORD_PAGES.test(f.title)));
 export const isOwnWindow = (f: Front | undefined): boolean => Boolean(f && (f.own || (/^(electron|impex)/.test(f.app) && /\bimpex\b/i.test(f.title))));
@@ -178,10 +188,23 @@ export const saysStop = (words: string): boolean => words.length < 60 && STOP.te
 const ASKS_TO_KEEP = /\b(?:remember|don'?t forget|keep in mind|from now on|always|never|next time|note that|save that|my name is|call me)\b/i;
 export const asksToRemember = (words: string): boolean => ASKS_TO_KEEP.test(words);
 
-/** While a question waits, "no", "don't" and "wait" said aloud count as no. Nothing said aloud counts as yes: a video could say it. */
-export const saysNo = (words: string): boolean => saysStop(words) || /^\W*(?:no|nope|don'?t|do not|wait|not (?:that|this|now|yet))\b/i.test(words);
-/** Only for what the user typed into IMPEX's own box. */
-export const saysYes = (words: string): boolean => /^\W*(?:yes|yep|yeah|ok|okay|sure|go(?: ahead)?|do it|send it|confirm|allow)\b[\w\s,!.]{0,20}$/i.test(words);
+/** Whether the whole sentence is made of these and nothing else: "ok" is a yes, "ok wait" and "yes, but not to Sam" are not. */
+const only = (list: string) => { const all = new RegExp(`^\\W*(?:(?:${list})(?![\\w'’])\\W*)+$`, "i"); return (words: string): boolean => words.length < 80 && all.test(words); };
+const POLITE = "please|now|thanks?|thank you|impex|oh|well|um+|uh+|hm+";
+const isYes = only(`yes|yep|yeah|yup|ok|okay|sure|correct|right|exactly|perfect|great|go ahead|go for it|do (?:it|that|this)|(?:send|post|delete|press|run|open|allow|install|confirm) (?:it|that|this)|send|confirm(?:ed)?|that'?s (?:right|fine|ok|okay|correct|it)|(?:looks|sounds) (?:good|right|great)|all good|of course|definitely|absolutely|${POLITE}`);
+const isNoise = only(POLITE);
+const isNo = only(`no|nope|nah|never ?mind|not? (?:that|this|now|yet|one)|don['’]?t|do not|cancel|wait|stop|(?:do|send|post|delete|press|run|open|allow|install) (?:it|that|this)|it|that|this|a (?:second|sec|moment|minute)|ok|okay|yes|yeah|actually|sorry|${POLITE}`);
+/** A cough or "um" as the writer of the words hears it. */
+export const isSound = (words: string): boolean => !/[\p{L}\p{N}]/u.test(words) || /^\W*(?:(?:um+|uh+|e?hm+|mm+)\W*)+$/i.test(words);
+/** Words that say nothing by themselves. */
+export const saysNothing = (words: string): boolean => isSound(words) || isNoise(words);
+/** While a question waits. What says neither yes nor no is something new, and holds the step back as well. */
+export const saysNo = (words: string): boolean => saysStop(words) || (/\b(?:no|nope|nah|never ?mind|not|don['’]?t|cancel|wait|stop)\b/i.test(words) && isNo(words));
+/** The words count as the user's only when typed into IMPEX's own box: a video could say them. */
+export const saysYes = (words: string): boolean => isYes(words) && !saysNothing(words) && !words.includes("?");
+
+/** Words in the middle of a job that turn it round, also when they only go on with the sentence that began it. */
+export const turnsRound = (words: string): boolean => /\b(?:no|nope|not|don['’]?t|stop|wait|hold on|hang on|never ?mind|actually|instead|rather|wrong|cancel|undo|other one|leave (?:it|that))\b/i.test(words);
 
 export type RuleOf = (kind: Kind | "any", front: Front | undefined, what?: string) => string | undefined;
 /**

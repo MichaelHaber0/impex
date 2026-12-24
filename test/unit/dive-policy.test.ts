@@ -156,3 +156,14 @@ test("a standing rule holds what Dive does as it holds IMPEX's tools: by kind, b
   assert.equal(held({ actions: ["email"], business: "saunders" }, "send", mail, "Press Send"), true);
   assert.equal(held({ actions: ["email"], business: "saunders" }, "send", { app: "outlook", title: "Lunch" }, "Press Send"), false);
 });
+
+test("windows that hold passwords are known by their program or title, and others are not taken for one", () => {
+  const known: Array<[string, string]> = [["icloudpasswords", "iCloud Passwords"], ["applicationframehost", "iCloud Passwords"], ["firefox", "Passwords — Mozilla Firefox"], ["firefox", "about:logins — Mozilla Firefox"], ["explorer", "Credential Manager"],
+    ["chrome", "Vaultwarden Web - Google Chrome"], ["msedge", "Settings - Profiles - Passwords - Microsoft Edge"], ["msedge", "Microsoft Wallet"], ["brave", "Settings - Passwords - Brave"], ["opera", "Passwords - Opera"], ["chrome", "Vault - Google Chrome"], ["chrome", "My Vault | Dashlane"],
+    ["keeperpasswordmanager", "Keeper"], ["padloc", "Padloc"], ["stpass", "Sticky Password"], ["avastpasswords", "Avast Passwords"], ["authenticator", "Authenticator"], ["notepad", "passwords.txt - Notepad"], ["excel", "Passwords.xlsx - Excel"], ["code", ".env - impex-core - Visual Studio Code"],
+    ["code", "● .env.local - site - Visual Studio Code"], ["notepad", "*C:\\Users\\me\\.env - Notepad"], ["keepassxc", "x"], ["", "Safe.kdbx - KeePassXC"], ["chrome", "Recovery codes - GitHub"], ["chrome", "Passwortmanager - Chrome"], ["credentialuibroker", "Windows Security"]];
+  assert.deepEqual(known.filter(([app, title]) => !isPasswordWindow({ app, title })), []);
+  const other: Array<[string, string]> = [["obsidian", "Ideas - My Vault - Obsidian v1.8"], ["obsidian", "Ideas - Vault - Obsidian v1.8"], ["chrome", "How to choose a good password - Blog"], ["chrome", "Forgot password? - Shop"], ["code", "environment.ts - impex - Visual Studio Code"], ["chrome", "Keyboard shortcuts - Help"],
+    ["notepad", "keys to the house.txt - Notepad"], ["explorer", "Downloads"], ["impex", "IMPEX"], ["chrome", "Vaulting for beginners - YouTube"]];
+  assert.deepEqual(other.filter(([app, title]) => isPasswordWindow({ app, title })), []);
+});

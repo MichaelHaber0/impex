@@ -123,7 +123,7 @@ import { peopleBook } from "./governor-recipients.ts";
 import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
 import { createDive, type Dive } from "./dive/dive.ts";
-import { startHands } from "./dive/hands.ts";
+import { startHands, type HandsEvent } from "./dive/hands.ts";
 import { createLiveBrain } from "./dive/live.ts";
 import { standingRule } from "./dive/policy.ts";
 import { createPrivateBrain } from "./dive/private.ts";
@@ -1720,6 +1720,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(voice.canTranscribe() ? { transcribe: (wav: Buffer, signal: AbortSignal) => voice.transcribe(wav, "audio/wav", signal) } : {}),
     }),
     hands: (onEvent) => noHands ?? startHands({ onEvent }),
+    // Computer control off is about the mouse and keyboard; whether passwords are on the screen has to be known all the same.
+    ...(platform === "win32" ? { eyes: (onEvent: (e: HandsEvent) => void) => startHands({ onEvent, eyesOnly: true }) } : {}),
   });
 
   const app: App = {
