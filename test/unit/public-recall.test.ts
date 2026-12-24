@@ -219,14 +219,12 @@ test("the meanings of a long talk are read a part at a time, the newest first, a
   for (let i = 0; i < 4 && !said(SALARY).length; i++);
   assert.deepEqual(said(SALARY), [PAYCHECK], "the oldest after a few questions");
 
-  const kept = new KeptMeanings(30), fill = (account: string, n: number, now: number) => { const k = kept.of(account, now); for (let i = 0; i < n; i++) k.meanings.put(i, `the lighthouse ${i}`); };
-  fill("a", 20, 0); fill("b", 20, 1); fill("c", 5, 2);
-  assert.deepEqual([kept.of("a", 3).meanings.size, kept.of("b", 4).meanings.size, kept.of("c", 5).meanings.size], [0, 20, 5]);
-  assert.equal(kept.of("b", 4 * 3_600_000).meanings.size, 0, "and nobody's stay for longer than an hour");
-  fill("d", 40, 4 * 3_600_000);
-  assert.equal(kept.of("d", 4 * 3_600_000).meanings.size, 40, "the one who is asking keeps theirs");
-  kept.drop("d");
-  assert.equal(kept.of("d", 4 * 3_600_000).meanings.size, 0);
+  const kept = new KeptMeanings(30), fill = (account: string, n: number) => { const k = kept.of(account); for (let i = 0; i < n; i++) k.meanings.put(i, `the lighthouse ${i}`); };
+  fill("a", 20); fill("b", 20); fill("c", 5);
+  assert.deepEqual([kept.holds("a"), kept.of("b").meanings.size, kept.of("c").meanings.size], [false, 20, 5]);
+  fill("d", 40);
+  assert.equal(kept.of("d").meanings.size, 40, "the one who is asking keeps theirs");
+  assert.deepEqual([kept.holds("b"), kept.holds("c")], [false, false]);
 });
 
 test("messages stored before this index existed, or by an older version after it, are found all the same, a part at a time", () => {
@@ -268,6 +266,19 @@ test("what is deleted leaves the index at once: a message, a chat, everything, a
   r.both(r.A, "the roofer is called Dana", "Okay.", DAY);
   r.db.prepare("DELETE FROM accounts WHERE id = ?").run(r.A.account);
   assert.deepEqual([r.rows("talk"), words()], [0, 0], "with the account");
+});
+
+test("a message that no longer opens takes only itself away", () => {
+  const r = rig();
+  const broken = r.both(r.A, "the tent is in the garage", "Noted.", 21 * DAY);
+  r.both(r.A, "my flight to Denver is on the 14th at 7:40 with United", "Have a good trip!", 20 * DAY);
+  r.both(r.A, "our plumber is called Ferris", "Got it.", 19 * DAY);
+  r.db.prepare("UPDATE messages SET body = (SELECT body FROM messages WHERE id = ?) WHERE id = ?").run(broken + 1, broken);
+  for (const t of [r.A, r.again(r.A)]) {
+    assert.deepEqual(r.said(t, "when do i fly to denver"), ["my flight to Denver is on the 14th at 7:40 with United"]);
+    assert.deepEqual(r.said(t, "whats the name of the pipe guy"), ["our plumber is called Ferris"]);
+    assert.deepEqual(r.said(t, "where is the tent"), []);
+  }
 });
 
 test("a password comes up only when they ask for one, an API key never", () => {

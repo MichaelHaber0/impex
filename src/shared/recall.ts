@@ -34,7 +34,8 @@ export interface Index<T extends Talk = Talk> {
   /** Exchanges of a stretch of time, the newest first. */
   during(span: Span, most: number): T[];
   /** The exchanges nearest to a text in meaning, the nearest first, by what `aboutOf` says each is about. */
-  like(text: string, most: number): { talk: T; near: number }[];
+  like(text: string, most: number): { id: string; near: number }[];
+  get(id: string): T | undefined;
 }
 
 const topicKey = (t: Topic) => `#${t}`;
@@ -68,14 +69,15 @@ const GOES_ON = new RegExp("^\\s*(?:(?:and|but|so|also|oh|btw|ok|yeah)[\\s,]+)*(
 /** What a message was said in reply to. `before`: the exchange before it in the same conversation. */
 export function leadOf(said: string, before: Pick<Talk, "said" | "answer" | "lead"> | undefined): Talk["lead"] {
   if (!before) return undefined;
-  const question = before.answer?.replace(/\s+/g, " ").trim().slice(-400).match(/[^.!?]+\?(?=[^.?!]{0,60}$)/)?.[0].trim();
-  const words = wordsOf(said).filter((w) => !w.weak && !w.number).length;
+  const ending = (before.answer ?? "").slice(-800).replace(/\s+/g, " ").trim().slice(-400), question = ending.slice(-61).includes("?") ? ending.match(/[^.!?]+\?(?=[^.?!]{0,60}$)/)?.[0].trim() : undefined;
+  // How a message begins shows whether it leans on the one before.
+  const start = said.slice(0, 400), words = wordsOf(start).filter((w) => !w.weak && !w.number).length;
   // "14", "make it 9500" and "actually the 16th" are about whatever was talked about before them; so is what they say when IMPEX
   // only asked back: "help me with a toast", "What do you like most about him?".
-  const leans = needsTalk(said) || !QUESTION.test(said.trim()) && (words < (question ? 2 : 1) || GOES_ON.test(said.replace(/[’`]/g, "'").replace(NO_REFERENCE, "")) || question !== undefined && onlyAsks(before.answer!) && !ORDER.test(opened(said)));
+  const leans = needsTalk(start) || !QUESTION.test(said.trim()) && (words < (question ? 2 : 1) || GOES_ON.test(start.replace(/[’`]/g, "'").replace(NO_REFERENCE, "")) || question !== undefined && onlyAsks(before.answer!) && !ORDER.test(opened(start)));
   if (!question && !leans) return undefined;
   // Where a talk of several texts began, and the last one.
-  const last = before.said.replace(/\s+/g, " ").trim(), about = before.lead?.said ? `${before.lead.said.slice(0, 160)}; ${last.slice(0, 160)}` : last.slice(0, 300);
+  const first = leans ? before.lead?.said : undefined, last = before.said.replace(/\s+/g, " ").trim(), about = first ? `${first.slice(0, 160)}; ${last.slice(0, 160)}` : last.slice(0, 300);
   return { ...(question ? { question } : {}), ...(leans ? { said: about } : {}) };
 }
 
@@ -463,7 +465,11 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
   const inSpan = (t: Talk) => !ask.span || t.at >= ask.span.from && t.at < ask.span.to;
   const alike = ask.past || ask.mine && !HOW_TO.test(ask.text), near = new Map<string, number>(), stranger = strong.some((t) => t.who && known(t) === Infinity);
   const besides = LIFE.test(ask.text) || !stranger && LOOKS_UP.test(ask.text) && strong.some((t) => t.own);
-  if (alike || pool.size) for (const x of index.like(ask.text, 40)) { near.set(x.talk.id, x.near); if (alike && x.near >= ALIKE && inSpan(x.talk)) pool.set(x.talk.id, x.talk); }
+  if (alike || pool.size) for (const { id, near: n } of index.like(ask.text, 40)) {
+    near.set(id, n);
+    const talk = alike && n >= ALIKE && !pool.has(id) && (wide || near.size <= 12) ? index.get(id) : undefined;
+    if (talk && inSpan(talk)) pool.set(id, talk);
+  }
 
   const found: Found<T>[] = [];
   if (strong.length || alike && !ask.span) for (const talk of pool.values()) {
@@ -521,7 +527,6 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
 export interface Shelf<T extends Talk = Talk> extends Index<T> {
   put(talk: T): void;
   drop(id: string): void;
-  get(id: string): T | undefined;
 }
 
 export function shelf<T extends Talk>(): Shelf<T> {
@@ -555,7 +560,7 @@ export function shelf<T extends Talk>(): Shelf<T> {
     during: (span, most) => rows.filter((t): t is T => t !== undefined && t.at >= span.from && t.at < span.to).sort((a, b) => b.at - a.at).slice(0, most),
     like(text, most) {
       for (const [i, t] of rows.entries()) if (t && !meanings.has(i)) meanings.put(i, aboutOf(t));
-      return meanings.nearest(text, most).map(({ key, near }) => ({ talk: rows[key]!, near }));
+      return meanings.nearest(text, most).map(({ key, near }) => ({ id: rows[key]!.id, near }));
     },
   };
 }
@@ -566,7 +571,8 @@ export const without = <T extends Talk>(index: Index<T>, skip: (talk: T) => bool
   count: (keys) => index.count(keys),
   holding: (keys, most) => index.holding(keys, most + 50).filter((t) => !skip(t)).slice(0, most),
   during: (span, most) => index.during(span, most + 50).filter((t) => !skip(t)).slice(0, most),
-  like: (text, most) => index.like(text, most).filter((x) => !skip(x.talk)),
+  like: (text, most) => index.like(text, most),
+  get(id) { const talk = index.get(id); return talk && !skip(talk) ? talk : undefined; },
 });
 
 /** How many earlier exchanges to show for a message at most. `small`: for a model with a small window. */
