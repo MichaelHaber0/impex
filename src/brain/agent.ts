@@ -27,6 +27,7 @@ import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEvidence } from "./evidence.ts";
 import { isWeakModel } from "../models/free-providers.ts";
+import { createPaidHelp, type PaidHelpFor } from "./paid-help.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 import type { StandingGate } from "../authz/gate.ts";
@@ -193,6 +194,8 @@ export interface TaskOptions {
   noResume?: boolean;
   /** A continued task's own request (the first message of the task): the completion check reads it too, as "continue" or a carry-on note asks for nothing (Codex, PR 41). */
   askedFor?: string;
+  /** A paid Claude model may help where the free ones were seen to fail (ADR-0402). Left out: only free models are asked. */
+  paid?: PaidHelpFor;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
 }
@@ -735,10 +738,16 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // The step budget grows when the task auto-continues (Michael prefers that to being asked).
   let stepBudget = opts.limits.maxSteps;
   let costCapped = false;
+  // Paid help has its own limit for the task (ADR-0402): what it cost must not end the free models' work.
+  const paid = opts.paid ? createPaidHelp({
+    ...opts.paid, sessionId: opts.sessionId, request: opts.askedFor ?? objective, capUsd: opts.limits.maxCostUsd, hard: opts.deep === true || opts.mode !== undefined,
+    notices, now, shorten: (m) => newestPictures(keepRecentResults(m)), ...(opts.signal ? { signal: opts.signal } : {}),
+  }) : undefined;
+  const ownCost = () => record.costUsd - (paid?.usd ?? 0);
   const limitReached = () =>
     record.modelCalls >= stepBudget ? `step limit (${stepBudget})`
     : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
-    : costCapped || record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
+    : costCapped || ownCost() >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   const continuedTask = opts.continues ? history.slice(Math.max(0, lastTaskStart(history))) : [];
   // "Done" means verified (audit P4): successful tool steps so far, and that count when each plan step first opened.
@@ -953,7 +962,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     // What is left of this task's cost limit: a paid model that could cost more than that is not asked (E-524). Once
     // nothing is left the loop's own limit check ends the task with a clear note, so no cap is passed then (a router
     // error there would hide that note). The first call of a task is never capped: a task must be able to start.
-    ...(record.modelCalls > 0 && opts.limits.maxCostUsd - record.costUsd > 0 ? { taskBudgetUsd: opts.limits.maxCostUsd - record.costUsd } : {}),
+    ...(record.modelCalls > 0 && opts.limits.maxCostUsd - ownCost() > 0 ? { taskBudgetUsd: opts.limits.maxCostUsd - ownCost() } : {}),
     ...(opts.deep ? { task: "deepcode" as const } : active.has("code") || active.has("self") ? { task: "code" as const } : {}),
     category: taskCategory,
     ...(opts.unattended || currentTaskOrigin()?.unattended ? { background: true } : {}),
@@ -1109,7 +1118,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       const chat = !steered && record.modelCalls === 0 && isSmallTalk(objective) && !endsWithOffer(history);
       let r: ModelResponse;
       try {
-        r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
+        const free = () => ask(keepRecentResults([...history, ...newMessages]), !chat);
+        r = !paid || chat ? await free() : await paid.reply({
+          steps: record.steps, ...(plan ? { plan } : {}), said: userText, coding: active.has("code") || active.has("self"), circles: checks,
+          // Not for a needless pause or question (E-80, E-1101): sending those back is free and enough.
+          ...(nudge && newMessages.at(-1) === nudge && nudge.text !== GO_AHEAD_NUDGE && nudge.text !== HESITATION_NUDGE ? { sentBack: checking } : {}),
+          system: opts.compactSystem ?? opts.system, tools: compactTools, messages: [...history, ...newMessages], earlier: history.length - continuedTask.length,
+        }, free);
       } catch (e) {
         // No model could answer inside what this task has left to spend: that is the cost limit, reported as one (E-524).
         if (stoppedByTaskCap(e) && last) { costCapped = true; continue; } // with no answer yet there is nothing to return: the error says why

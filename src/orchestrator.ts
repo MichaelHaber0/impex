@@ -14,6 +14,8 @@ import { ModelError } from "./models/errors.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import type { StandingGate } from "./authz/gate.ts";
 import type { PeopleBook } from "./governor-recipients.ts";
+import type { PaidLane } from "./models/paid/lane.ts";
+import { GOAL_RUN } from "./goals/store.ts";
 export { ModelError };
 export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
@@ -255,6 +257,8 @@ export interface OrchestratorOptions {
   /** His own addresses and saved contacts: whom "me" and a name bind to, and addresses a task knows (E-256, E-131). */
   people?: PeopleBook;
   directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string, sessionId?: string) => string | undefined };
+  /** The way to the paid Claude models (ADR-0402). Used for his own messages, and for a goal whose checks keep failing. */
+  paid?: PaidLane;
   /** Told what Michael wrote before the task starts (to notice a correction of the previous answer). */
   onUserTurn?: (sessionId: string, text: string) => void;
   now?: () => number;
@@ -477,6 +481,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
           ...(h.unattended ? { unattended: h.unattended } : {}),
+          ...(opts.paid && !h.onlyProvider && (!h.unattended || (h.unattended === GOAL_RUN && h.mission)) ? { paid: { lane: opts.paid, ...(h.unattended ? { goal: h.mission! } : {}) } } : {}),
           ...(h.inbox ? { inbox: () => steered(h.inbox!()) } : {}),
           ...(opts.directives ? { directives: opts.directives.gate } : {}),
           ...(opts.standing ? { standing: opts.standing } : {}),
