@@ -9,7 +9,7 @@ import { beginOpenTask } from "./open-tasks.ts";
 import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
-import { inventedNumber, isGuess, isGuessedNumber, recipientsOf, traceAddresses, withoutOwnLines, type PeopleBook, type ResultSource } from "../governor-recipients.ts";
+import { inventedNumber, isGuess, isGuessedNumber, knownAddresses, recipientsOf, traceAddresses, withoutOwnLines, type PeopleBook, type ResultSource } from "../governor-recipients.ts";
 import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
 import { categoryOf } from "../strategy/ledger.ts";
 import { holdPrivate, inTaskScope, saysPrivate, sincePrivate, taskHoldsPrivate } from "../models/private-data.ts";
@@ -826,12 +826,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // Last his message with its pictures, after the question he answers when he replied to one inline.
   const his = [...repliedTo(opts.quoted).slice(-1).map((text) => ({ role: "assistant", text })), { role: "user", text: objective, ...(opts.images?.length ? { images: opts.images } : {}) }];
   const conversation = [...(opts.traceFrom ?? history), ...(opts.unattended ? [] : his)], records = withoutOwnLines(opts.system);
-  const traceBase = traceAddresses(conversation, fromWorld);
+  // His notes, rules and other conversations come first: an address IMPEX read there and told him here is his, not its own (E-1487).
+  const traceBase = knownAddresses();
   traceBase.addResult(records);
+  traceAddresses(conversation, fromWorld, traceBase);
   if (opts.unattended) traceBase.add(opts.traceWords ?? "");
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
   guessNow = (address) => isGuess(address, addressesNow(), opts.people);
-  const numberGuessed = (number: string, source: ResultSource) => isGuessedNumber(number, [...conversation, ...newMessages.slice(1)], source, [records, ...(opts.unattended ? [opts.traceWords ?? ""] : [])], opts.people);
+  const numberGuessed = (number: string, source: ResultSource, abroad = false) => isGuessedNumber(number, [...conversation, ...newMessages.slice(1)], source, [records, ...(opts.unattended ? [opts.traceWords ?? ""] : [])], opts.people, abroad);
   guessedNumberNow = (number) => numberGuessed(number, fromWorld);
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
@@ -1508,7 +1510,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         let verdict: Verdict = review ? { decision: "ask", reason: review }
           : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
         // A telephone number nobody gave is not kept for later (E-1205). To keep one, a sub-agent's report is source enough.
-        if (tool?.keepsText && valid.ok && !held && !started && verdict.decision !== "deny") verdict = inventedNumber(tool, valid.input, (n) => numberGuessed(n, () => true), addressesNow().pictured) ?? verdict;
+        if (tool?.keepsText && valid.ok && !held && !started && verdict.decision !== "deny") verdict = inventedNumber(tool, valid.input, (n) => numberGuessed(n, () => true, true), addressesNow().pictured) ?? verdict;
         // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
         // needs his own yes, never in a task that read outside text. The use is counted before it runs.
         if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing && !tainted) {

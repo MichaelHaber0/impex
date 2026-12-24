@@ -180,3 +180,57 @@ test("E-907 (second look): a yes confirms what the question named only when the 
   const number = (question: string) => isGuessedNumber("+1 212 555 0101", [{ role: "user", text: "Text Jane" }, { role: "assistant", text: question }, { role: "user", text: "yes" }], () => true, []);
   assert.deepEqual(["Is +1 212 555 0101 still right for Jane?", "I have +1 212 555 0101. Is that right?", "Is it +1 212 555 0101 or +1 212 555 0199?", "I have +1 212 555 0101. Shall I look her up?"].map(number), [false, false, true, true]);
 });
+
+test("E-1205 (third look): a number he gave, or a page showed, is kept however it stands there; a made-up one beside it is not", async () => {
+  const known = (his: string, number: string, page = "", keeps = true) => !isGuessedNumber(number, [
+    { role: "user", text: his }, { role: "assistant", text: "", toolCalls: [{ id: "p", name: "page", input: {} }] }, { role: "tool", text: page, toolCallId: "p" },
+  ], () => true, [], undefined, keeps);
+  const two = "Put these on my call list:\n212 555 0101\n646 555 0102";
+  for (const [his, number, want, page] of [
+    [two, "212 555 0101", true], [two, "+1 (646) 555-0102", true], ["Dana's numbers are 212 555 0101 646 555 0102", "646 555 0102", true], ["Jane is at 212-555-0101 10am to 5pm", "212-555-0101", true],
+    ["Jane has 212-555-0101 2026-12-24", "212-555-0101", true], ["The super is at 212 555 0101 4B", "212 555 0101", true], ["Call 212 555 0101 3 times", "212 555 0101", true],
+    ["Find a plumber", "(212) 555-0101", true, "Joe's Plumbing (212) 555-0101 4.5 stars 120 reviews"], ["Find two plumbers", "(646) 555-0102", true, "Joe\n(212) 555-0101\n(646) 555-0102\n"],
+    // A country code, "00" for the plus: still the number he gave.
+    ["Dana's number is 054-123-4567", "+972 54-123-4567", true], ["My aunt: 020 7946 0958", "+44 20 7946 0958", true], ["My aunt: 0044 20 7946 0958", "+44 20 7946 0958", true], ["Ben: 0170 1234567", "+49 170 1234567", true],
+    [two, "212 555 0102", false], [two, "312 555 0101", false], [two, "212 555 0110", false], ["Jane is at 555 0101", "+1 646 555 0101", false], ["Remember Jane's number", "212 555 0199", false],
+  ] as Array<[string, string, boolean, string?]>) assert.equal(known(his, number, page), want, `${his} ${page ?? ""} -> ${number}`);
+  // Before a text goes there, a country code nobody gave is looked at.
+  assert.deepEqual([known("Dana's number is 054-123-4567", "+972 54-123-4567", "", false), known(two, "212 555 0101", "", false)], [false, true]);
+  assert.deepEqual([phonesIn("Goal: +10 000 000 views"), phonesIn("+48 512 345 678")], [[], ["+48 512 345 678"]]);
+
+  const m = await mailing();
+  m.next(step("w", "list_add", { list: "calls", items: ["212 555 0101", "646 555 0102"] }), said("Added."));
+  assert.ok((await m.say(two)).steps.every((s) => s.ok));
+});
+
+test("E-1487 (third look): an address from his notes, or from his words in another chat, stays his once IMPEX has told it to him", async () => {
+  const A = "jane@acme.example";
+  const before: Record<string, (m: Awaited<ReturnType<typeof mailing>>) => Promise<unknown>> = {
+    "a note": async (m) => { m.next(step("r", "remember", { text: `Jane's mail address is ${A}` }), said("I will remember that.")); await m.say(`Remember that Jane's mail address is ${A}`); },
+    "his words in another chat": async (m) => { m.next(said("Good to know.")); await m.say(`My new neighbour is Jane, ${A}`); },
+  };
+  for (const autonomy of ["auto", "full"]) for (const [name, given] of Object.entries(before)) {
+    const m = await mailing([], autonomy), talk = m.session();
+    await given(m);
+    m.next(said(`To: ${A}\nSubject: Hello\n\nI am late.\n\nShall I send it?`));
+    await m.say("Draft a mail to Jane that I am late", {}, talk);
+    m.next(mail("m", A), said("Sent."));
+    await m.say("Send it", {}, talk);
+    assert.deepEqual([m.sent, m.asked], [[A], []], `${autonomy}: ${name}`);
+  }
+});
+
+test("E-907 (third look): what a short answer to IMPEX's question makes his own", () => {
+  const A = "jane@acme.example", B = "jane@bcme.example", T = "+1 212 555 0101", U = "+1 646 555 0102";
+  const his = (question: string, answer: string, x: string) => {
+    const talk = [{ role: "user", text: "Write to Jane that I am late" }, { role: "assistant", text: question }, { role: "user", text: answer }];
+    return x.includes("@") ? traceAddresses(talk, () => false).said(x) : !isGuessedNumber(x, talk, () => false, []);
+  };
+  for (const [question, answer, yes, no] of [
+    [`Do you mean ${A}? Or ${B}?`, "yes", [], [A, B]], [`Do you mean ${T}? Or ${U}?`, "yes", [], [T, U]], [`Is it ${A} or ${B}?`, "yes", [], [A, B]], [`Which one is Jane's?\n1. ${A}\n2. ${B}\nIs it 1 or 2?`, "yes", [], [A, B]],
+    [`I found ${A} and ${B}. Is the first one right?`, "yes", [], [A, B]], [`I found ${A} and ${B}. Is that right?`, "yes", [A, B], []], [`I found ${A} and ${B}. Which one should I use?`, "yes", [], [A, B]],
+    [`I will write to ${A}. Is that ok?`, "yes", [A], []], [`I will write to ${A}. OK?`, "yes", [A], []], [`I will write to ${A}. Is that okay with you?`, "👍", [A], []], [`I will text ${T}. Sounds good?`, "yes", [T], []], [`Her number is ${T}. Is that correct?`, "correct", [T], []],
+    [`I could not trace ${A}. Shall I look it up?`, "yes", [], [A]], [`I could not trace ${A}, so I would look it up. Is that ok?`, "yes", [], [A]], [`I don't know ${A}. I would ask Bob for it. OK?`, "yes", [], [A]], [`I read ${A}. Is it ok to look her up?`, "yes", [], [A]],
+    [`Shall I send it to ${A}?`, "yes the gmail one", [], [A]], [`Shall I send it to ${A}?`, "yes, that's her work one", [A], []], ["Shall I send it to jane@gmail.example?", "yes the gmail one", ["jane@gmail.example"], []],
+  ] as Array<[string, string, string[], string[]]>) assert.deepEqual([yes.filter((x) => !his(question, answer, x)), no.filter((x) => his(question, answer, x))], [[], []], `${question} | ${answer}`);
+});

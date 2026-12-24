@@ -18,7 +18,7 @@
 //    one a mail supplied. Addresses that reached a contact while a task had read outside text do not count for that.
 import { addressesWritten, addressMaybeIn, addressSpelledIn, asTyped, decodedAt, isEmailAddress, mailboxAddress } from "./shared/address.ts";
 import { confirms } from "./shared/approval.ts";
-import { numbersIn, phonesIn, sameNumber } from "./shared/phone-number.ts";
+import { holdsNumber, numbersIn, phonesIn } from "./shared/phone-number.ts";
 import { IMAGE_GONE } from "./shared/pictures.ts";
 import type { ImagePart } from "./models/types.ts";
 import type { Risk } from "./tools/registry.ts";
@@ -200,15 +200,25 @@ export function knownAddresses(from?: Known): KnownAddresses {
 /** What a tool message proves, for `traceAddresses`: a result of this tool that ran, not one a model wrote. */
 export type ResultSource = (toolName: string | undefined) => boolean;
 
+/** A whole question about the sentence before it: "OK?", "Is that ok with you?", "Sounds good?" */
+const IS_THAT_OK = /^\W*(?:(?:is|are|does|do|would|will|sounds?|looks?)\b[^?@]{0,24}\b)?(?:ok(?:ay)?|fine|good|all ?right|work)(?: (?:with|for|by|to) you)?\s*\?/i;
+const NOT_SO = /\b(?:not|never|no|none|cannot|unknown|instead|without)\b|n['’]t\b/i;
 /**
- * What IMPEX asked him to confirm: the question that ends its message, with the sentence before it when the question only
- * asks whether that is right. "I could not trace x@y.z. Shall I look it up?" asks nothing about the address.
+ * What IMPEX asked him to confirm: the question that ends its message, or the sentence before it when the question only asks
+ * whether that is right. "I could not trace x@y.z. Shall I look it up?" asks nothing about the address, and a yes to "this one
+ * or that one?", "Do you mean this one? Or that one?" or "Is the first one right?" picks none.
  */
 function askedAbout(text: string): string {
-  const parts = text.trim().slice(-600).split(/(?<=[.!?])\s+|\n+/), question = parts.at(-1) ?? "";
-  if (!/\?["'”’)]*$/.test(question) || (/\bor\b/i.test(question) && (addressesInText(question).length > 1 || numbersIn(question).length > 1))) return ""; // a yes to "this or that one?" picks none
-  return !question.includes("@") && !numbersIn(question).length && /\b(?:right|correct|confirm)\b/i.test(question) ? parts.at(-2) ?? "" : question;
+  const parts = text.trim().slice(-600).split(/(?<=[.!?])\s+|\n+/), question = parts.at(-1) ?? "", before = parts.at(-2) ?? "";
+  if (!/\?["'”’)]*$/.test(question)) return "";
+  const several = (s: string) => addressesInText(s).length > 1 || numbersIn(s).length > 1;
+  if (question.includes("@") || numbersIn(question).length) return /^\W*or\b/i.test(question) || (/\bor\b/i.test(question) && several(question)) ? "" : question;
+  if (several(before) && /\b(?:first|second|third|last|former|latter|other|one of)\b/i.test(question)) return "";
+  return /\b(?:right|correct|confirm)\b/i.test(question) || (IS_THAT_OK.test(question) && !NOT_SO.test(before)) ? before : question;
 }
+/** His yes to that. "Yes, the gmail one" is none when no gmail address was asked about. */
+const saysYesTo = (answer: string, asked: string): boolean =>
+  asked !== "" && confirms(answer) && (answer.toLowerCase().match(/\b(?:gmail|outlook|hotmail|yahoo|icloud|aol|proton|gmx|msn)\b/g) ?? []).every((p) => asked.toLowerCase().includes(p));
 
 /** A question for somebody's address, and an answer that is nothing but one: "What is her email?" "Jane at acme.example". */
 const ASKS_ADDRESS = /\b(?:e-?mail|address|adresse)\b[^?]*\?["'”’)]*$/i;
@@ -249,7 +259,7 @@ export function traceAddresses(messages: ReadonlyArray<{ role: string; text: str
       if (m.internal) for (const a of m.addresses ?? []) into.carry(a);
       else {
         into.add(hisPart(m));
-        if (asked && confirms(m.text)) into.confirm(asked);
+        if (saysYesTo(m.text, asked)) into.confirm(asked);
         if (forAddress && ONLY_AN_ADDRESS.test(m.text)) into.confirm(`Email: ${m.text}`);
         if (m.text.includes(IMAGE_GONE)) into.picture();
         asked = "";
@@ -273,12 +283,13 @@ function bookOf(people: PeopleBook | undefined): Book {
  * Whether a phone number a contact is about to get is a guess (E-1205): it stands neither in his own words nor in anything
  * read before the model wrote it (`texts`: his memory and rules), so it was read off a picture or made up. One that is
  * saved but unconfirmed stays a guess however often the contact book shows it; his own words or his yes settle it. A compaction
- * summary carries on the numbers in it that were given (`givenNumbers`).
+ * summary carries on the numbers in it that were given (`givenNumbers`). `abroad`: with a country code he left out it is still
+ * his number, which is enough to keep it; before a text goes there he sees the whole number once.
  */
-export function isGuessedNumber(number: string, messages: Parameters<typeof traceAddresses>[0], fromWorld: ResultSource, texts: readonly string[], people?: PeopleBook): boolean {
+export function isGuessedNumber(number: string, messages: Parameters<typeof traceAddresses>[0], fromWorld: ResultSource, texts: readonly string[], people?: PeopleBook, abroad = false): boolean {
   const wanted = numbersIn(number)[0];
   if (!wanted) return false;
-  const holds = (text: string) => numbersIn(text).some((n) => sameNumber(n, wanted));
+  const holds = (text: string) => holdsNumber(text, wanted, abroad);
   const calledAs = new Map<string, string>();
   let given = texts.some(holds), byModel = false, asked = "";
   for (const m of messages) {
@@ -287,14 +298,14 @@ export function isGuessedNumber(number: string, messages: Parameters<typeof trac
       if (m.text.trim()) asked = askedAbout(m.text);
       for (const c of m.toolCalls ?? []) calledAs.set(c.id, c.name);
     } else if (m.role === "user" && !m.internal) {
-      if (holds(hisPart(m)) || (confirms(m.text) && holds(asked))) return false;
+      if (holds(hisPart(m)) || (saysYesTo(m.text, asked) && holds(asked))) return false;
       asked = "";
     } else if (m.role === "user") given ||= (m.addresses ?? []).some(holds);
     else if (m.role === "tool" && !m.isError && !byModel && fromWorld(calledAs.get(m.toolCallId ?? ""))) given ||= holds(withoutOwnLines(m.text));
   }
   let unsure: readonly string[] = [];
   try { unsure = people?.unsurePhones?.() ?? []; } catch { /* an unreadable contact book proves nothing */ }
-  return !given || unsure.some((n) => sameNumber(n, wanted));
+  return !given || unsure.some(holds);
 }
 
 /** The telephone numbers in a summary that the summarized messages gave: they go on with it, as traced addresses do. */
