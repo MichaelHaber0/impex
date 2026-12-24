@@ -78,23 +78,25 @@ async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
       const line = (ws = new WebSocket(at!.webSocketDebuggerUrl));
       const program = await onLine(line);
       // In the middle of its start the program does not know `require` yet, and the line that asked then never gets to know it: the next try has its own.
-      // A little later it knows `require`, but Electron's own parts are not there yet.
-      if ((await program("return typeof electron?.BrowserWindow;")) !== "function") throw new Error("Electron is not ready yet");
+      if ((await program.ready()) !== true) throw new Error("Electron is not ready yet");
       letGo = () => { line.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
       return program;
     } catch (e) { why = e; ws?.close(); await sleep(500); }
   }
   throw new Error(`the window did not start: ${why instanceof Error ? why.message : String(why)}`);
 }
-async function onLine(ws: WebSocket): Promise<(code: string) => Promise<unknown>> {
+async function onLine(ws: WebSocket): Promise<((code: string) => Promise<unknown>) & { ready(): Promise<unknown> }> {
   await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("no connection to the window's program")); });
   const waiting = new Map<number, (m: { result?: { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string } } } }) => void>();
   ws.onmessage = (e) => { const m = JSON.parse(String(e.data)) as { id?: number }; if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } };
   let id = 0;
-  return (code) => new Promise((resolve, reject) => {
+  const evaluate = (expression: string) => new Promise<unknown>((resolve, reject) => {
     waiting.set(++id, ({ result }) => (result?.exceptionDetails ? reject(new Error(result.exceptionDetails.exception?.description ?? "failed in the window")) : resolve(result?.result?.value)));
-    ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: `((electron) => { ${code} })(require("electron"))`, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
+    ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
   });
+  // Asked for before Electron has put itself in place, "electron" is npm's package of that name, and stays it for as long as the program runs. So
+  // `ready` does not ask for it: the hook has, at the right moment, once `menus` is there (E-1203).
+  return Object.assign((code: string) => evaluate(`((electron) => { ${code} })(require("electron"))`), { ready: () => evaluate('typeof require === "function" && Array.isArray(globalThis.menus)') });
 }
 
 let ask: (code: string) => Promise<unknown> = async () => undefined;
