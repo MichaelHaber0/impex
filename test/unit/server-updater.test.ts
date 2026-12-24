@@ -2,9 +2,10 @@
 // release would run), npm, and GitHub's two API answers.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +18,7 @@ const u = await import(pathToFileURL(file).href) as {
   parseLive(text: string, known: string[]): Record<string, { commit: string; hands?: string }>;
   judgeRun(runs: unknown[], w: { file: string; always: boolean }, repository: string): unknown;
   switchDropIn(text: string, pattern: string, next: string): { old: string; text: string };
+  stopWhole(ctl: (...a: string[]) => Promise<string>, service: { unit: string; front?: string[] }): Promise<void>;
   main(file: string, o: unknown): Promise<void>;
   readConfig(file: string): { targets: Record<string, unknown> };
 };
@@ -59,15 +61,19 @@ echo "$@" >> "${p("calls")}"
 case "$1" in
   restart) [ -e "${p("conf")}/$2" ] || exit 0
     n=$(cut -d' ' -f2 "${p("units")}/$2"); r=$(sed -n 's/^ExecStart=.*node \\(.*\\)\\/src.*/\\1/p' "${p("conf")}/$2"); rm -f "${p("units")}/$2.down"; echo "$r $((n+1))" > "${p("units")}/$2";;
-  stop) : > "${p("units")}/$2.down";;
-  show) echo ActiveState=active; echo MainPID=$(cut -d' ' -f2 "${p("units")}/$2");;
+  start) shift; for x; do rm -f "${p("units")}/$x.down"; done;;
+  stop) shift
+    case " $* " in *" door "*) ;; *" line "*) [ ! -e "${p("knock")}" ] || { echo "Job for line.service canceled." >&2; exit 1; };; esac
+    for x; do : > "${p("units")}/$x.down"; done;;
+  show) if [ -e "${p("units")}/$2.down" ] && [ ! -e "${p("wakes")}" ]; then echo ActiveState=inactive; else echo ActiveState=active; fi echo MainPID=$(cut -d' ' -f2 "${p("units")}/$2");;
 esac
 `, { mode: 0o755 });
   // Stands in for npm: fetches what the lock file names.
   fs.writeFileSync(p("npm"), "#!/bin/sh\nmkdir -p node_modules/zod; echo clean > node_modules/zod/x\n", { mode: 0o755 });
   const running = (unit: string) => fs.readFileSync(p("units", unit), "utf8").split(" ")[0]!;
   const server = http.createServer((req, res) => {
-    const broken = fs.existsSync(path.join(running(req.url!.slice(1)), "BROKEN")) || fs.existsSync(p("units", `${req.url!.slice(1)}.down`));
+    const broken = fs.existsSync(path.join(running(req.url!.slice(1)), "BROKEN")) || fs.existsSync(p("units", `${req.url!.slice(1)}.down`))
+      || (req.url === "/line" && fs.existsSync(p("units/door.down")));
     res.writeHead(broken ? 500 : 200).end();
   }).listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
@@ -78,7 +84,7 @@ esac
     home: p("home"), repo: p("home/repo.git"), remote: src, repository: "o/r", releases: p("opt"), npm: p("npm"), approvers: ["boss"],
     workflows: [{ file: "check.yml", always: true }, { file: "windows.yml", always: false }], minFreeMb: 1, settleSeconds: 0.05, pollMs: 20,
     systemctl: p("systemctl"), statusFile: p("status.json"),
-    targets: { line: { data: { path: p("data"), skip: ["kokoro"] }, services: [service("broker"), service("line", { dataHere: true, after: ["relay"] })] } },
+    targets: { line: { data: { path: p("data"), skip: ["kokoro"] }, services: [service("broker"), service("line", { dataHere: true, front: ["door"], after: ["relay"] })] } },
   };
   const github = { by: "boss", title: "Go live [live]", conclusion: "success", event: "pull_request", merges: new Set<string>() }, at = { now: Date.now() };
   const get = async (url: string, o: RequestInit) => {
@@ -107,7 +113,7 @@ test("an approved commit goes live: exact files, packages reused, data copied, b
   assert.equal(w.running("broker"), dir);
   assert.equal(fs.readFileSync(path.join(dir, "app.txt"), "utf8"), "one");
   assert.ok(fs.existsSync(path.join(dir, "node_modules/zod/x")));
-  assert.ok(w.calls().indexOf("restart broker") < w.calls().indexOf("stop line"));
+  assert.ok(w.calls().indexOf("restart broker") < w.calls().indexOf("stop door line"));
   assert.match(w.calls(), /restart line[\s\S]*restart relay/);
   const saved = path.join(w.dir, "home/backups", fs.readdirSync(path.join(w.dir, "home/backups"))[0]!);
   assert.equal(fs.readFileSync(path.join(saved, "data/memory.json"), "utf8"), "[1]");
@@ -117,6 +123,67 @@ test("an approved commit goes live: exact files, packages reused, data copied, b
   await w.go();
   assert.equal(w.calls(), before);
   assert.equal(JSON.parse(fs.readFileSync(path.join(w.dir, "status.json"), "utf8")).targets.line.result, "live");
+});
+
+test("a request that comes while IMPEX stops does not cancel the stop: the socket in front closes with it and opens again", posix, async (t) => {
+  const w = await world(t);
+  fs.writeFileSync(w.p("knock"), "");
+  w.approve({ line: { commit: w.one } });
+  const s = await w.go();
+  assert.equal(s.targets.line!.result, "live", s.targets.line!.detail);
+  assert.match(w.calls(), /stop door line[\s\S]*restart line\nstart door\n/);
+  assert.ok(!fs.existsSync(w.p("units/door.down")));
+});
+
+test("a copy made while something started IMPEX again is not used, and the way back opens the socket", posix, async (t) => {
+  const w = await world(t), old = w.running("line");
+  fs.writeFileSync(w.p("wakes"), "");
+  w.approve({ line: { commit: w.one } });
+  const s = await w.go();
+  assert.equal(s.targets.line!.result, "failed");
+  assert.match(s.targets.line!.detail, /line is active during the data copy; the old release is back and healthy/);
+  assert.equal(w.running("line"), old);
+  assert.ok(!fs.existsSync(w.p("units/door.down")));
+});
+
+test("the file for everybody holds version, result and time, never a reason or an error text", posix, async (t) => {
+  const w = await world(t);
+  w.approve({ line: { commit: w.commit({ BROKEN: "" }, "bad") } });
+  assert.match((await w.go()).targets.line!.detail, /answered 500/);
+  const told = JSON.parse(fs.readFileSync(w.p("status.json"), "utf8"));
+  assert.deepEqual(Object.keys(told), ["at", "trouble", "targets"]);
+  assert.deepEqual(Object.keys(told.targets.line), ["commit", "result", "at"]);
+});
+
+// Real systemd with the same three units as on the server; only on GitHub's throw-away machine, never on a computer that somebody uses.
+const runner = process.env.GITHUB_ACTIONS === "true" && process.platform === "linux" && spawnSync("sudo", ["-n", "systemctl", "--version"]).status === 0;
+test("real systemd: a request cancels a plain stop, and not the updater's", { skip: runner ? false : "needs a throw-away machine with systemd", timeout: 90_000 }, async (t) => {
+  const sys = (...a: string[]) => new Promise<string>((ok, no) => execFile("sudo", ["-n", "systemctl", ...a], (e, out, err) => e ? no(new Error(err || e.message)) : ok(out)));
+  const units: Record<string, string> = {
+    "upd-main.service": "[Service]\nExecStart=/bin/sleep 600\nExecStop=/bin/sleep 2\n",
+    "upd-in.service": "[Unit]\nBindsTo=upd-main.service\nAfter=upd-main.service upd-in.socket\nRequires=upd-in.socket\nPartOf=upd-main.service\n[Service]\nExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:1\n",
+    "upd-in.socket": "[Socket]\nListenStream=127.0.0.1:47700\n",
+  };
+  for (const [name, text] of Object.entries(units)) execFileSync("sudo", ["-n", "tee", `/run/systemd/system/${name}`], { input: text });
+  let knocking = true;
+  t.after(async () => {
+    knocking = false;
+    await sys("stop", "upd-in.socket", "upd-in.service", "upd-main.service").catch(() => {});
+    execFileSync("sudo", ["-n", "rm", "-f", ...Object.keys(units).map((n) => `/run/systemd/system/${n}`)]);
+    await sys("daemon-reload");
+  });
+  await sys("daemon-reload");
+  await sys("start", "upd-in.socket", "upd-main.service");
+  const knocks = (async () => { while (knocking) { await new Promise<void>((ok) => { const c = net.connect(47700, "127.0.0.1"); c.on("error", () => ok()); c.on("close", () => ok()); setTimeout(() => { c.destroy(); ok(); }, 50); }); await new Promise((ok) => setTimeout(ok, 20)); } })();
+  await assert.rejects(sys("stop", "upd-main.service"), /cancell?ed/);
+  await sys("start", "upd-main.service");
+  const front = { unit: "upd-main.service", front: ["upd-in.socket"] };
+  await u.stopWhole(sys, front);
+  await new Promise((ok) => setTimeout(ok, 1500));
+  assert.match(await sys("show", "upd-main.service", "-p", "ActiveState"), /=inactive/);
+  await sys("start", "upd-main.service"); await sys("start", "upd-in.socket");
+  assert.match(await sys("show", "upd-in.socket", "-p", "ActiveState"), /=active/);
+  knocking = false; await knocks;
 });
 
 test("a release that is not healthy goes back by itself and is not tried again", posix, async (t) => {

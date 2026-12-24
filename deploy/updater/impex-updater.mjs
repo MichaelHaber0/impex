@@ -125,6 +125,21 @@ function sizeOf(data) {
 }
 const freeBytes = (dir) => { const { bavail, bsize } = fs.statfsSync(dir); return bavail * bsize; };
 
+const ACTIVE = /^ActiveState=(.*)$/m;
+/**
+ * Stops a service for the data copy, together with the sockets in front of it (`front`). A socket that goes on listening starts its
+ * forwarder at the next request, that one needs the service, and systemd then cancels the stop (first release, 2026-12-24).
+ */
+export async function stopWhole(ctl, service) {
+  await ctl("stop", ...(service.front ?? []), service.unit);
+  await isStopped(ctl, service);
+}
+/** A copy of a database is whole only when nothing ran meanwhile, whoever may have started it. */
+async function isStopped(ctl, service) {
+  const is = ACTIVE.exec(await ctl("show", service.unit, "-p", "ActiveState"))?.[1];
+  if (is !== "inactive" && is !== "failed") throw new Error(`${service.unit} is ${is} during the data copy`);
+}
+
 export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) {
   const stateFile = path.join(cfg.home, "state.json");
   const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : {};
@@ -182,6 +197,8 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     await attempt(() => ctl("daemon-reload"), true);
     for (const s of sw.services) await attempt(async () => {
       const service = cfg.targets[sw.target].services.find((x) => x.unit === s.unit);
+      // Before the first look at its health: with the socket closed even a service that runs well gives no answer.
+      if (service.front) await ctl("start", ...service.front);
       // A disk so full that the end of this cannot be written down brings every run back here: what runs well is then left alone.
       if (sw.half && !s.restart && !await healthy(service, 0)) return;
       await ctl("restart", s.unit);
@@ -199,7 +216,9 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
 
   const finish = () => {
     state.told = status.targets; save();
-    if (cfg.statusFile) writeWhole(cfg.statusFile, JSON.stringify(status, null, 1));
+    // For everybody to read: no reason and no error text, which can name folders or say that IMPEX is on a call. Those are in the journal.
+    if (cfg.statusFile) writeWhole(cfg.statusFile, JSON.stringify({ at: status.at, trouble: !!status.problem,
+      targets: Object.fromEntries(Object.entries(status.targets).map(([name, { commit, result, at }]) => [name, { commit, result, at }])) }, null, 1));
     return status;
   };
 
@@ -299,14 +318,16 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
         const service = target.services.find((x) => x.unit === s.unit);
         if (service.dataHere) {
           // Stopped while it is copied: a database copied under a running program can be torn.
-          await ctl("stop", s.unit);
+          await stopWhole(ctl, service);
           fs.cpSync(target.data.path, path.join(saved, "data"), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: copied(target.data) });
+          await isStopped(ctl, service);
           // From here on the copy is whole and stays, whatever comes next.
           delete state.switching.half; save();
         }
         writeWhole(s.dropIn, s.text);
         await ctl("daemon-reload");
         await ctl("restart", s.unit);
+        if (service.front) await ctl("start", ...service.front);
         const bad = await healthy(service, service.healthSeconds);
         if (bad) throw new Error(`${s.unit}: ${bad}`);
         for (const u of service.after ?? []) await ctl("restart", u);
