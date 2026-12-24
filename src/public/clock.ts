@@ -20,6 +20,28 @@ export function clockLine(now: number, zone: string | undefined, likely?: string
   return job ? time : `${time} ${likely ? "Their time zone is not known for sure. It is a guess" : "The user's time zone is not known"}: before anything at a clock time, ask which city they are in and call set_timezone. "In 20 minutes" needs no city: do it at once.`;
 }
 
+const CLOCK = /(?:\b(at|by|around|for)|@)? ?\b(\d{1,2})(?:[:.](\d\d))?(?: ?([ap])\.?m\b)?(?![\d:%]|[.,]\d)(?! ?(?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|times?|of)\b)|\b(noon|midnight)\b/gi;
+/** The clock times a sentence names, each as the minutes of the day it can mean: "at 5" is five in the morning or in the afternoon. */
+export const clocksIn = (said: string): number[][] => [...said.matchAll(CLOCK)].filter((m) => m[5] || m[4] || m[3] || m[1] || m[0].startsWith("@")).map((m) => {
+  if (m[5]) return [m[5].toLowerCase() === "noon" ? 720 : 0];
+  const hour = Number(m[2]), minutes = Number(m[3] ?? 0), half = m[4]?.toLowerCase(), early = (hour % 12) * 60 + minutes;
+  return (half ? [early + (half === "p" ? 720 : 0)] : hour > 12 ? [hour * 60 + minutes] : [early, early + 720]).filter((x) => x < 1_440);
+}).filter((c) => c.length);
+const ANOTHER_PLACE = /\b(?:utc|gmt|[ecmp][sd]t|bst|cet|cest|ist|jst|aest)\b|\b(?!(?:my|own|the|this|that|same|every|each|next|first|any|one) )\p{L}+ time\b|\btime in\b/iu; // "10 PM London time"
+/**
+ * The moment a model wrote. Small models write the person's own clock with another zone's sign, "21:00Z" for nine in the evening
+ * in New York, and the reminder came at four in the afternoon (E-2035). Where only the clock as written is a time the person
+ * named, it is read as theirs.
+ */
+export function momentOf(iso: string, said: string, zone: string | undefined): number {
+  const at = Date.parse(iso), wall = /T(\d\d):(\d\d)/.exec(iso);
+  if (!zone || !wall || ANOTHER_PLACE.test(said)) return at;
+  const named = clocksIn(said).flat(), local = (((Math.floor(at / 60_000) + zoneOffsetMin(zone, at)) % 1_440) + 1_440) % 1_440, written = Number(wall[1]) * 60 + Number(wall[2]);
+  if (named.includes(local) || !named.includes(written)) return at;
+  const asIfUtc = Date.parse(`${iso.slice(0, 10)}T${wall[1]}:${wall[2]}:00Z`), first = asIfUtc - zoneOffsetMin(zone, asIfUtc) * 60_000;
+  return asIfUtc - zoneOffsetMin(zone, first) * 60_000;
+}
+
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 /** "30 minutes", "2 hours 15 minutes", "3 days". */
 export function span(ms: number): string {
