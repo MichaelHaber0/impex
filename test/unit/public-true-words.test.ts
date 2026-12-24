@@ -3,7 +3,8 @@
 // line, the platform, the queue and SQLite are real. No network.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asksToBeReminded, promisesReminder, standsBehind } from "../../src/public/promises.ts";
+import { unbackedClaims, type Told } from "../../src/public/claims.ts";
+import { asksToBeReminded, promisesReminder, standsBehind, untrueReminder, type ReminderFacts } from "../../src/public/promises.ts";
 import { alice, setup, until, type Script } from "./public-line-helper.ts";
 
 const NY = "America/New_York";
@@ -149,4 +150,162 @@ test("E-1887: what a text that was just sent says is no promise of IMPEX's own",
   await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).some((x) => /^Sent\./.test(x)); }, "the answer");
   assert.equal(s.asked.length - from, 2);
   assert.doesNotMatch(s.texts(alice).at(-1)!, /no reminder/);
+});
+
+// ---- E-2034: a right answer to a message that asks for no reminder stands ----
+
+const facts = (o: Partial<ReminderFacts> & { text: string }): ReminderFacts => ({ waiting: () => [], now: AFTERNOON, zone: NY, ran: {}, say: (w) => w.text ?? "", ...o });
+const ANSWERED: [string, string][] = [
+  ["remind me the difference between affect and effect", "Affect is usually a verb, effect is usually a noun."], ["remind me the name of the guy who played han solo", "Harrison Ford."], ["can you remind me the capital of australia", "Canberra."], ["remind me, is it lay or lie", "You lie down; you lay something down."], ["remind me again at what time the game starts tomorrow", "7:30 PM Eastern."],
+  ["remind me tonight's game time", "7:30 PM at the Garden."], ["remind me one more time what time the flight is tomorrow", "Your flight is at 9:40 AM."], ["remind me whats the wifi password i told you", "You told me it's bluefish42."], ["ugh dont remind me", "Haha, my lips are sealed."], ["remind me to never drink tequila again", "Haha, water and toast today."],
+  ["i need a new smoke alarm, which kind", "Get a dual-sensor one with a sealed ten-year battery."], ["alarm at work went off 3 times today", "Annoying! Usually it's a dirty smoke detector."], ["create a countdown timer in javascript", "Use setInterval: every second, subtract one from the count and show it."], ["i already have an alarm for 6", "Great, you're all set then!"], ["i set my alarm for 6 already", "Perfect, sleep well!"],
+  ["set my alarm for 6 but woke up at 5", "Early bird!"], ["make a reminder email for my team, meeting is at 3 tomorrow", "Hi team, we meet tomorrow at 3. See you there!"], ["send a reminder to my tenant that rent is due friday at 5", "Here is one you can copy: Hi, a quick reminder that rent is due on Friday at 5."],
+  ["the doctor will call me at 5, what should i ask", "Ask about your results, the side effects and the next steps."], ["my crush said text me at 8 omg", "That's a great sign! Text at 8:05 and keep it light."], ["siri wakes me at 7 already", "Perfect, then you're covered."], ["i asked siri to remind me at 5", "Good, then you're covered."], ["my wife will need to remind me tomorrow at 8", "Good that you have her."],
+  ["translate to spanish: remind me at 5 to call mom", "Recuérdame a las 5 que llame a mamá."], ["how do you say wake me up at 7 in french", "Réveille-moi à 7 heures."], ["my boss wrote \"text me at 8\" what does he want", "Probably a quick update before the day starts."], ["who sings wake me up when september ends", "Green Day, from the album American Idiot."],
+  ["please don't text me at 3am again", "Understood, no texts at night."], ["no reminder needed", "Got it!"], ["you dont need to wake me tomorrow", "Alright, sleep in!"], ["stop texting me at 6am", "Understood."],
+];
+test("E-2034: a right answer to a message that asks for no reminder is not corrected", () => {
+  assert.deepEqual(ANSWERED.filter(([text, reply]) => untrueReminder(reply, facts({ text }))).map(([text]) => text), []);
+});
+
+const NODDED: [string, string][] = [
+  ["remind me 5pm call mom", "Will do!"], ["yo remind me 2 grab milk on the way home at 6", "Bet!"], ["at 5 remind me to call mom", "5 PM, call mom. Noted!"], ["i need you to remind me tonight at 9 to take out the trash", "Of course!"], ["mom's bday is friday, remind me", "Noted! 🎂"], ["reminder for thurs 3pm: parent teacher conference", "Got it, Thursday at 3!"], ["dentist tomorrow 3pm set a reminder", "Got it!"],
+  ["alarm 7am", "Okay, sleep well!"], ["flight at 6am, make sure i'm up at 4", "You can count on me!"], ["let me know at 3 that its time to go", "Okay, 3 it is."], ["i want a reminder at 10 to stretch", "Great habit! Done."], ["pls don't let me forget mom's birthday on friday", "I won't!"], ["dont text me at 3am again, text me at 9 instead", "Understood!"], ["why didnt you remind me? remind me at 6 now", "Sorry! Will do."],
+  ["remind me the night before to pack", "Sure thing."], ["text me the weather every morning at 8", "You got it!"], ["recuérdame mañana a las 9 llamar al banco", "¡Listo!"], ["ping me at noon", "👍"], ["remind me to finish the song tomorrow", "Will do!"],
+];
+test("E-2034: an order that is only nodded at is still seen, and one with its time that the answer passes over", () => {
+  assert.deepEqual(NODDED.filter(([text, reply]) => !untrueReminder(reply, facts({ text }))).map(([text]) => text), []);
+  assert.ok(untrueReminder("Calling your mom is always a good idea!", facts({ text: "remind me at 5 to call mom" })), "nothing is set, and the answer does not say so");
+});
+
+test("E-2034: a question answered costs one model call, and a model that does what a check tells it sets nothing", async (t) => {
+  const s = await inNewYork(t, (r, last) => r.messages.at(-1)!.role === "tool" ? { text: "Done!" } : /IMPEX check/.test(last) ? { tools: [["set_reminder", { text: "the name", in_minutes: 60 }]] } : { text: ANSWERED.find(([text]) => last.includes(text))![1] });
+  for (const [text, reply] of ANSWERED.slice(0, 4)) {
+    const from = s.asked.length;
+    assert.deepEqual(await s.say(alice, text), [reply]);
+    assert.equal(s.asked.length - from, 1, text);
+  }
+  assert.deepEqual(s.reminders(), []);
+});
+
+test("E-2034: cancelling something else does not touch the reminder that waits; \"cancel that\" does", async (t) => {
+  const s = await inNewYork(t, (r, last) => {
+    const tool = r.messages.at(-1)!.role === "tool" ? r.messages.at(-1)!.text : "", id = /\(id (\w{8})\)/.exec(tool)?.[1];
+    if (id) return { tools: [["cancel_reminder", { id }]] };
+    if (tool) return { text: /^Cancelled/.test(tool) ? "Done, it is cancelled." : "Reminder set for 5 PM." };
+    if (/remind me/.test(last)) return { tools: [["set_reminder", { text: "call mom", at: "2026-12-22T17:00:00-05:00" }]] };
+    return /Call cancel_reminder/.test(last) ? { tools: [["list_reminders", {}]] } : { text: /gym/.test(last) ? "Tell the front desk, and ask for a letter that says it is cancelled." : "Cancelled!" };
+  });
+  await s.say(alice, "remind me at 5 to call mom");
+  assert.deepEqual(await s.say(alice, "how do i cancel my gym membership"), ["Tell the front desk, and ask for a letter that says it is cancelled."]);
+  assert.equal(s.reminders().length, 1);
+  assert.deepEqual(await s.say(alice, "cancel the call mom one"), ["Done, it is cancelled."]);
+  assert.deepEqual(s.reminders(), []);
+  await s.say(alice, "remind me at 5 to call mom");
+  assert.deepEqual(await s.say(alice, "cancel that"), ["Done, it is cancelled."]);
+  assert.deepEqual(s.reminders(), []);
+});
+
+test("E-2034: long texts cost no time", () => {
+  for (const bit of ["remind me ", "tell me to x ", "make sure i ", "set a ", "I'll text you ", "don't ", "text me at ", "“", "a ", ". ", "\n", "at 5 "]) for (const tail of ["", " at 5pm"]) {
+    const long = bit.repeat(Math.ceil(20_000 / bit.length)) + tail, from = performance.now();
+    untrueReminder(long, facts({ text: long, waiting: () => [{ at: AFTERNOON + 3_600_000, text: "x" }] }));
+    assert.ok(performance.now() - from < 1_000, `${JSON.stringify(bit)}: ${Math.round(performance.now() - from)} ms`);
+  }
+});
+
+// ---- E-2035: what the tool set is what the answer says ----
+
+test("E-2035: nine in the evening written with London's sign is the person's own nine", async (t) => {
+  const s = await inNewYork(t, (r, last) => r.messages.at(-1)!.role === "tool" ? { text: "Reminder set." } : { tools: [["set_reminder", { text: last.replace(/^remind me .*? to /, ""), at: /9pm/.test(last) ? "2026-12-22T21:00:00Z" : /at 8/.test(last) ? "2026-12-23T08:00:00Z" : /london/i.test(last) ? "2026-12-22T22:00:00Z" : "2026-12-22T21:30:00Z" }]] });
+  await s.say(alice, "remind me at 9pm to lock the door");
+  await s.say(alice, "remind me tomorrow at 8 to pay the rent");
+  await s.say(alice, "remind me at 10pm london time to call jo");
+  await s.say(alice, "remind me half an hour before my 5 o'clock to print the slides");
+  assert.deepEqual(s.reminders(), ["call jo 2026-12-22T22:00", "lock the door 2026-12-23T02:00", "pay the rent 2026-12-23T13:00", "print the slides 2026-12-22T21:30"].sort((a, b) => a.slice(-16).localeCompare(b.slice(-16))));
+});
+
+for (const [name, asked, call, answer, is] of [
+  ["five in the morning for five in the afternoon", "remind me at 5 to call mom", { text: "call mom", at: "2026-12-23T05:00:00-05:00" }, "Got it, I'll remind you at 5 PM to call mom.", "“call mom”, tomorrow at 5:00 AM"],
+  ["Thursday for Friday", "remind me friday at noon to call the bank", { text: "call the bank", at: "2026-12-24T12:00:00-05:00" }, "I'll remind you on Friday at noon to call the bank.", "“call the bank”, Thursday at 12:00 PM"],
+  ["one of two", "remind me at 5 to call mom and at 6 to feed the cat", { text: "call mom", at: "2026-12-22T17:00:00-05:00" }, "Done! I'll remind you at 5 PM to call mom and at 6 PM to feed the cat.", "“call mom”, today at 5:00 PM"],
+  ["one of two, and only a nod", "remind me at 5 to call mom and at 6 to feed the cat", { text: "call mom", at: "2026-12-22T17:00:00-05:00" }, "All set!", "“call mom”, today at 5:00 PM"],
+  ["two hundred minutes for twenty", "remind me in 20 minutes to check the oven", { text: "check the oven", in_minutes: 200 }, "I'll remind you in 20 minutes to check the oven.", "“check the oven”, today at 5:20 PM"],
+] as const) test(`E-2035: ${name}: the model is told once, then the person reads what is set`, async (t) => {
+  const s = await inNewYork(t, (r) => (r.messages.at(-1)!.role === "tool" || /IMPEX check/.test(r.messages.at(-1)!.text) ? { text: answer } : { tools: [["set_reminder", call]] })), from = s.asked.length;
+  assert.deepEqual(await s.say(alice, asked), [`${answer}\n\nTo be clear: this is what is set: ${is}.`]);
+  assert.equal(s.asked.length - from, 3);
+  assert.match(s.asked.at(-1)!.messages.at(-1)!.text, /Waiting now: “/);
+});
+
+test("E-2035: a true word about what was set is left alone", async (t) => {
+  let call: object = {}, answer = "";
+  const s = await inNewYork(t, (r) => (r.messages.at(-1)!.role === "tool" ? { text: answer } : { tools: [["set_reminder", call]] }));
+  for (const [asked, set, said] of [
+    ["remind me 20 minutes before my 5pm call", { text: "your 5 PM call", at: "2026-12-22T16:40:00-05:00" }, "I'll remind you at 4:40 PM, 20 minutes before your call at 5 PM."],
+    ["remind me tonight at 8 to pack for tomorrow", { text: "pack for tomorrow", at: "2026-12-22T20:00:00-05:00" }, "Done! I'll remind you at 8 PM to pack for tomorrow."],
+    ["remind me tomorrow at 7 to pick up milk and eggs at the market", { text: "pick up milk and eggs", at: "2026-12-23T07:00:00-05:00" }, "All set: tomorrow at 7 AM."],
+    ["remind me in an hour to stretch", { text: "stretch", in_minutes: 60 }, "I'll remind you in about an hour, at 3 PM."],
+    ["remind me on christmas at 9 to call grandma", { text: "call grandma", at: "2026-12-25T09:00:00-05:00" }, "Reminder set for Friday, December 25 at 9:00 AM."],
+  ] as const) {
+    [call, answer] = [set, said];
+    const from = s.asked.length;
+    assert.deepEqual(await s.say(alice, asked), [said]);
+    assert.equal(s.asked.length - from, 2, asked);
+  }
+});
+
+test("E-2035: a waiting reminder about something else, or for another day, does not stand for the one that was asked for", async (t) => {
+  let answer = "";
+  const s = await inNewYork(t, () => ({ text: answer }));
+  for (const [text, at] of [["call mom", "2026-12-22T22:00:00Z"], ["take the pills", "2026-12-23T01:00:00Z"], ["pick up the kids from school", "2026-12-22T20:30:00Z"]] as const) s.platform.jobs.enqueue(s.account, "reminder", { text }, { runAt: Date.parse(at), maxAttempts: 3 });
+  for (const [asked, said] of [["remind me at 6 to call dad", "I've set the reminder to call dad."], ["remind me tomorrow to take the car to the shop", "Reminder set!"], ["remind me friday at 5 to call mom", "Done, reminder set for Friday at 5 PM."], ["remind me at 9 to call mom again", "Will do!"]] as const) {
+    answer = said;
+    assert.match((await s.say(alice, asked))[0]!, /\n\nTo be clear: no reminder is set yet\./, asked);
+  }
+  for (const [asked, said] of [["remind me at 5 to call mom", "It's already set: I'll remind you at 5 PM to call mom."], ["ok thanks, and the pills?", "I'll remind you at 8 PM to take the pills."], ["remind me at 3:30 to pick up my kids", "That one is set already, 3:30 PM."]] as const) {
+    answer = said;
+    assert.deepEqual(await s.say(alice, asked), [said]);
+  }
+});
+
+// ---- E-2036: what is to come again and again ----
+
+test("E-2036: a thing promised for every day, with nothing scheduled, does not stand; an answer that only speaks of every day does", async (t) => {
+  let answer = "";
+  const s = await inNewYork(t, () => ({ text: answer }));
+  for (const [asked, said] of [["text me the weather every morning at 8", "You got it! I'll send you the weather every morning at 8 AM."], ["ask me every night at 9 if i took my pills", "Sure, I'll ask you every night at 9."], ["give me a motivational quote every monday", "Love it. Every Monday you'll get a new quote from me."], ["send me a joke every day at noon", "Will do!"]] as const) {
+    answer = said;
+    assert.equal((await s.say(alice, asked))[0], `${said}\n\nTo be clear: nothing is scheduled yet. Tell me what it's for and at what time, and I'll set it up.`);
+    assert.match(s.asked.at(-1)!.messages.at(-1)!.text, /Call schedule_job now/);
+  }
+  answer = "Of course, I'll check on you at 9 tonight.";
+  assert.match((await s.say(alice, "can you check on me at 9 tonight"))[0]!, /To be clear: no reminder is set yet/);
+  for (const [asked, said] of [["give me one exercise for every day", "I'll give you one for every day: Monday squats, Tuesday push-ups."], ["how can i save money", "I'll show you how to save a little every month: cook twice, cancel one subscription."]] as const) {
+    answer = said;
+    assert.deepEqual(await s.say(alice, asked), [said]);
+  }
+});
+
+// ---- E-2037: a text that was sent stands for the word about that text only ----
+
+test("E-2037: after one text that was really sent, another one that was not does not stand", () => {
+  const claims = (text: string, reply: string, earlier: Told[]) => unbackedClaims(reply, new Set(), true, new Map(), { text, earlier: () => earlier, waits: () => false }).join();
+  const late: Told[] = [{ asked: "text my brother +12025550177 that i'm late", text: "I've texted +12025550177 for you: “I'm late.”" }], both = [...late, { asked: "and tell mom i'm on my way", text: "I've texted your mom." }], alarm = [{ asked: "set an alarm for 7", text: "Your alarm is set for 7 AM." }];
+  for (const [text, reply, earlier] of [
+    ["ok and ron too", "Done, I've texted Ron too.", late], ["and my mom, she worries", "I've sent the text to your mom as well.", late], ["same for the babysitter please", "Your message was sent to the babysitter.", late], ["now ron: dinner at 8", "I've texted Ron: dinner at 8.", late], ["yes do it", "I've sent your text to Ron.", late],
+    ["and her too", "I've texted her too.", late], ["one more, hurry up", "I've texted +12025550177: “Hurry up.”", late], ["ron as well", "Texted Ron ✅", late], ["and the sitter", "Message sent to the sitter!", late], ["and my dad", "I've texted your dad.", both],
+  ] as const) assert.match(claims(text, reply, earlier), /^To be clear: no text was sent to anyone just now\.$/, text);
+  assert.match(claims("and one for sunday", "Your alarm is set for Sunday at 7 AM.", alarm), /no alarm or timer was set on your iPhone just now/);
+  for (const [text, reply, earlier] of [
+    ["did it go out", "Yes, I've texted +12025550177: “I'm late.”", late], ["thanks", "You're welcome! I've texted your brother, so he knows.", late], ["did you text mom too?", "Yes, I've texted your mom too.", both], ["thx", "I sent the text, so you're all good.", late], ["when is my alarm", "Your alarm is set for Wednesday at 7 AM.", alarm],
+  ] as const) assert.equal(claims(text, reply, earlier), "", text);
+  for (const reply of ["The message was sent by the school at 3 PM.", "Text sent at 3 AM is rarely smart.", "He texted you first, so answer him."]) assert.equal(claims("what do you think", reply, []), "", reply);
+});
+
+test("E-2037: \"and ron too\" in a whole conversation", async (t) => {
+  const s = await setup(t, () => ({ text: "Done, I've texted Ron too." })), store = s.platform.store.tenant(await s.pair(alice)), c = store.conversations()[0]!.id;
+  store.addMessage(c, "user", "text +12025550177 that i'm late");
+  store.addMessage(c, "assistant", "I've texted +12025550177 for you: “I'm late.”");
+  assert.deepEqual(await s.say(alice, "ok and ron too"), ["Done, I've texted Ron too.\n\nTo be clear: no text was sent to anyone just now."]);
 });

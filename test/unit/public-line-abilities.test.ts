@@ -718,7 +718,7 @@ test("a finished reply that claims an alarm, a text or a job nothing did is corr
 
 test("E-1887: what an earlier message did is not denied afterwards", async (t) => {
   // Seen while reading: "Your alarm is set for 7 AM." was true, and the answer to "thanks" said that no alarm was set.
-  const claims = (text: string, reply: string, earlier: string[], waits = false) => unbackedClaims(reply, new Set(), true, new Map(), { text, earlier: () => earlier, waits: () => waits });
+  const claims = (text: string, reply: string, earlier: string[], waits = false) => unbackedClaims(reply, new Set(), true, new Map(), { text, earlier: () => earlier.map((said) => ({ text: said })), waits: () => waits });
   const alarm = ["hi", "Your alarm is set for 7 AM."], sent = ["I sent the text to +12025550188."];
   for (const [text, reply, earlier] of [["thanks", "You're welcome! Your alarm is set for 7:00 AM.", alarm], ["when is my alarm", "Your alarm is set for 7 AM.", alarm], ["did you text her?", "Yes, I sent the text to +1 202 555 0188 at 3 PM.", sent], ["ok thx", "I sent the text, so you're all good.", sent]] as const)
     assert.deepEqual(claims(text, reply, [...earlier]), [], text);

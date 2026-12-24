@@ -198,7 +198,7 @@ export class WorkDesk {
   }
 
   /** Its repeating jobs: when each comes next, and what for. */
-  repeating(account: string): { at: number; text: string }[] { return this.active<RoutineBody>(account, "routine").map((r) => ({ at: r.body.next, text: r.body.what })); }
+  repeating(account: string): { id: string; at: number; text: string }[] { return this.active<RoutineBody>(account, "routine").map((r) => ({ id: r.id, at: r.body.next, text: r.body.what })); }
 
   /** A longer job of this account is running. */
   working(account: string): boolean { return this.active<JobBody>(account, "job").length > 0; }

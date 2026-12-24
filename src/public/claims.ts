@@ -4,23 +4,37 @@
 import { asksToKnow } from "../shared/asks.ts";
 import { asksToBeReminded, sameTimes } from "./promises.ts";
 
-const NOT = /\b(?:not|n't|never|cannot|couldn'?t|can'?t|unable|if|once|when|would|want|should|shall|could|need|before|after you|to set|earlier|already)\b|\?/i;
+const DENIES = /\b(?:not|never|cannot|unable|if|would|want|should|shall|could)\b|\b(?:do|does|did|have|has|had|is|are|was|were|wo|ca|would|could|should)n['’]?t\b|\?/i;
+const NOT = new RegExp(`${DENIES.source}|\\b(?:once|when|need|before|after you|to set|earlier|already)\\b`, "i");
 /** The chat before this message: an alarm of an earlier one is still set, and a text sent yesterday was sent (E-1887). */
-export interface Before { text: string; earlier: () => readonly string[]; waits: (said: string) => boolean }
+export interface Before { text: string; earlier: () => readonly Told[]; waits: (said: string) => boolean }
+/** An answer of the chat, and the message it answered. */
+export interface Told { text: string; asked?: string }
 const ABOUT_THEN = /^\W*(?:(?:so|and|ok|okay|wait|hey|hi|but)\W+)*(?:did|have|has|had|was|were|is|are|what|who|whom|why|(?:when|how) (?:did|was|were|is|are|have|has|do|does))\b/i;
 const phonesIn = (s: string): string[] => (s.match(/\+?\d[\d ().-]{5,}\d/g) ?? []).map((n) => n.replace(/\D/g, "").slice(-10));
+// One thing that was done stands for the word about that thing, not for the next one: "I've texted Ron too" after a text to a
+// brother says that a second one was sent (E-2037).
+const ONE_MORE = /\b(?:too|also|as well|both|another|one more)\b/i, WEEKDAY = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/gi;
+const TO_WHOM = /\b(?:texted|messaged|(?:sent|text|message|sms)\b[^.!?\n]{0,40}?\bto) (?:(?:your|the|my|an?) )?([\p{L}'’-]+)/giu, NO_NAME = /^(?:her|him|them|it|you|that|this|some(?:one|body)|everyone|for|back|about|and|at|again|the|with|as|already|say)$/i;
+const quotesIn = (s: string): string[] => [...s.matchAll(/“([^”\n]+)”|"([^"\n]+)"/g)].map((m) => (m[1] ?? m[2]!).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim());
+const sameText = (said: string, then: Told): boolean => {
+  const words = `${then.asked ?? ""}\n${then.text}`, quotes = quotesIn(said), before = quotesIn(then.text);
+  return phonesIn(said).every((n) => phonesIn(words).includes(n)) && (!quotes.length || !before.length || quotes.some((q) => before.includes(q)))
+    && [...said.matchAll(TO_WHOM)].every((m) => NO_NAME.test(m[1]!) || words.toLowerCase().includes(m[1]!.toLowerCase().replace(/['’]s$/, "")));
+};
+const sameAlarm = (said: string, then: Told, about: boolean): boolean => sameTimes(said, then.text) && (about || (said.match(WEEKDAY) ?? []).every((d) => then.text.toLowerCase().includes(d.toLowerCase())));
 
 /**
  * `instead`: another tool did something like it; the person is told what it is, unless the reply (`told`) says so itself.
  * `before`: an earlier message may have done it, unless this one `orders` one more; `same`: do two claims fit each other?
  */
-const CLAIMS: { says: RegExp; needs: readonly string[]; note: string; anywhere?: true; instead?: { did: string; told: RegExp; note: string }; before?: { orders: (text: string) => boolean; same: (said: string, then: string) => boolean; waits?: true } }[] = [
+const CLAIMS: { says: RegExp; needs: readonly string[]; note: string; anywhere?: true; instead?: { did: string; told: RegExp; note: string }; before?: { orders: (text: string) => boolean; same: (said: string, then: Told, about: boolean) => boolean; waits?: true } }[] = [
   { says: /\b(?:alarm|timer)\b[^.!?\n]{0,40}\b(?:is|has been|was|are)\b[^.!?\n]{0,12}\b(?:set|started|running|on)\b|\bI(?:'ve| have)? (?:just )?(?:set|started)\b[^.!?\n]{0,30}\b(?:alarm|timer)\b/i,
-    needs: ["iphone_do"], note: "To be clear: no alarm or timer was set on your iPhone.", before: { orders: asksToBeReminded, same: sameTimes, waits: true },
+    needs: ["iphone_do"], note: "To be clear: no alarm or timer was set on your iPhone.", before: { orders: asksToBeReminded, same: sameAlarm, waits: true },
     instead: { did: "set_reminder", told: /\b(?:texts?|messages?|remind\w*|in this chat)\b/i, note: "It comes as a text in this chat, not as a ringing alarm." } },
-  { says: /\bI(?:'ve| have)? (?:just )?(?:texted|sent (?:the|a|your) (?:text|message|sms))\b|\b(?:text|message) (?:was|has been|is) sent\b/i,
+  { says: /\bI(?:['’]ve| have)? (?:just |now |also )?(?:texted|messaged|sent (?:the|a|your) (?:text|message|sms))\b|\b(?:text|message) (?:was|has been|is) sent\b(?! by\b)|^(?:(?:ok|okay|done|sure|yes)\W+)*(?:(?:texted|messaged) (?!me\b)\p{L}+|(?:your |the )?(?:text|message|sms) sent(?=\W*$| to \p{L}))/iu,
     needs: ["iphone_send_text", "email_send"], note: "To be clear: no text was sent to anyone.",
-    before: { orders: (t) => /\b(?:text|txt|message|msg|sms|dm|tell|send|let|reply|respond|write|forward)\b|\+?\d[\d ().-]{5,}\d/i.test(t) && !ABOUT_THEN.test(t), same: (said, then) => phonesIn(said).every((n) => phonesIn(then).includes(n)) } },
+    before: { orders: (t) => /\b(?:text|txt|message|msg|sms|dm|tell|send|let|reply|respond|write|forward)\b|\+?\d[\d ().-]{5,}\d/i.test(t) && !ABOUT_THEN.test(t), same: sameText } },
   { says: /\b(?:job|research|report)\b[^.!?\n]{0,40}\b(?:is|has)(?: been)? (?:now )?(?:started|running|scheduled)\b|\bI(?:'ve| have)? (?:just )?(?:started|scheduled)\b(?! (?:with|by|from)\b)[^.!?\n]{0,40}\b(?:job|research|report|background)\b/i,
     needs: ["start_job", "schedule_job", "list_jobs"], note: "To be clear: no background job was started." },
   { says: /\bI(?:'ve| have)? (?:just |now |also )?(?:attached|made|created|built|prepared|generated|sent)\b[^.!?\n]{0,40}\b(?:pdfs?|spreadsheets?|docx|xlsx|word (?:document|doc|file)|excel (?:file|sheet))\b|\b(?:pdf|spreadsheet|document|file|report) (?:is|has been|was) attached\b|\bhere(?:'s| is) (?:your|the) (?:[\w-]+ ){0,3}(?:pdf|spreadsheet|word (?:document|file)|excel (?:file|sheet))\b/i,
@@ -29,10 +43,19 @@ const CLAIMS: { says: RegExp; needs: readonly string[]; note: string; anywhere?:
 
 const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/);
 /** An answer that was corrected at once proves nothing later. */
-export const CORRECTED = /^To be clear: no /m;
+export const CORRECTED = /^To be clear: (?:no|this is what is set)/m;
 const GONE = /\b(?:deleted|erased|wiped|cleared|removed|forgotten|gone)\b|^\W*(?:all )?done\b/i;
-/** After a deletion that was refused, with nothing else done: does the reply say that it was done (E-1782)? */
-export const claimsDeleted = (reply: string): boolean => sentencesOf(reply).some((s) => GONE.test(s) && !NOT.test(s) && !/\bno(?:thing)?\b/i.test(s));
+const WILL_GO = /\bI(?:['’]?ll| will|['’]m| am)\b[^.!?\n]{0,20}\b(?:forget(?:ting)?|delet(?:e|ing)|eras(?:e|ing)|wip(?:e|ing)|remov(?:e|ing)|clear(?:ing)?)\b|^\W*(?:(?:ok(?:ay)?|sure|alright|got it|yes|will do)\W+)*(?:forgetting|deleting|erasing|wiping|clearing|removing)\b/i;
+const DELETED = "(?:deleted|erased|wiped|cleared|removed|forgotten)", ALL_THEIRS = "(?:(?:all )?(?:of )?(?:your (?:\\w+ )?(?:data|info(?:rmation)?|details|history)|my (?:memory|notes)|our (?:whole |entire )?(?:chat|conversation|messages))|everything (?:I (?:know|knew|have|had)|about you|you(?:['’]ve)? told me))";
+/** That IMPEX has deleted all it has of the person. Said of nothing but "everything", it may be about a text. */
+const ALL_GONE = `\\bI(?:['’]ve| have)? (?:just |now |also |already )*${DELETED} (?:${ALL_THEIRS}\\b|what you asked me to forget)|\\b${ALL_THEIRS}[^.!?\\n]{0,20}(?:is|are|was|has been|have been) (?:now |all |completely |already )*(?:${DELETED}|gone)\\b`;
+const EVERYTHING_GONE = new RegExp(`${ALL_GONE}|\\bI(?:['’]ve| have)? (?:just |now |already )*${DELETED} everything\\W*$|^\\W*everything(?:['’]s| is| was| has been) (?:now |all |already )*(?:${DELETED}|gone)\\W*$`, "i");
+export const saysAllGone = (reply: string): boolean => sentencesOf(reply).some((s) => EVERYTHING_GONE.test(s) && !DENIES.test(s));
+/** When nothing was deleted: does the reply say that it was, or will be (E-1782)? `there`: it is known to be there still, so "already gone" is untrue as well. */
+export const claimsDeleted = (reply: string, there = false): boolean => sentencesOf(reply).some((s) => (GONE.test(s) || WILL_GO.test(s)) && !(there ? DENIES : NOT).test(s) && !/\bno(?:thing)?\b/i.test(s));
+/** A question about the deletion, for the person to answer first. One in a joke is none. */
+export const asksBack = (reply: string): boolean => sentencesOf(reply).some((s) => s.includes("?")
+  && /\b(?:sure|certain|delet\w*|forget|eras\w*|wipe|clear|remov\w*|confirm\w*|(?:want|like) me|(?:should|shall) i|(?:do|did) you mean|which)\b|segur|borr|elimin|olvid|s[ûu]r\b|effac|supprim|oubli|sicher|l[öo]sch|vergess/i.test(s));
 
 const SAYS_UNSURE = new RegExp([
   "\\b(?:has|have|had|did|does|was|is|could|can)(?:n['’]?t| not)\\b[^.!?\\n]{0,30}\\b(?:confirm\\w*|answer(?:ed)?|respond(?:ed)?|replied)\\b", "\\bno (?:confirmation|answer|response|reply)\\b",
@@ -59,8 +82,8 @@ export function unbackedClaims(reply: string, did: ReadonlySet<string>, line = t
       if (!c.instead.told.test(reply)) out.push(c.instead.note);
       continue;
     }
-    const then = before && c.before ? before.earlier().filter((e) => !CORRECTED.test(e)).flatMap(claimed) : [];
-    if (before && c.before && !c.before.orders(before.text) && said.every((s) => (c.before!.waits && before.waits(s)) || then.some((e) => c.before!.same(s, e)))) continue;
+    const then = before && c.before ? before.earlier().filter((e) => !CORRECTED.test(e.text)).flatMap((e) => claimed(e.text).map((text) => ({ ...e, text }))) : [], about = ABOUT_THEN.test(before?.text ?? "");
+    if (before && c.before && !c.before.orders(before.text) && said.every((s) => (c.before!.waits && before.waits(s)) || ((about || !ONE_MORE.test(s)) && then.some((e) => c.before!.same(s, e, about))))) continue;
     out.push(then.length ? c.note.replace(/\.$/, " just now.") : c.note);
   }
   return out;

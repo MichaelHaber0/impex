@@ -46,7 +46,7 @@ const SAME = "(?!(?:my|your|his|her|our|their|the|an?|any|all|every|some|where|w
 const NEXT_PART = new RegExp(`,\\s+${SAME}|\\s+(?=(?:and|then|so(?! far\\b)|but|because|cause|y|et|und)\\s+${SAME})`, "iu");
 /** Words that end an order and change nothing about it. */
 const POLITE = "(?:please|pls|plz|now|right (?:now|away)|rn|asap|at once|immediately|for good|once and for all|forever|completely|permanently|i mean it|i'?m serious|seriously|really|for real|fr|thanks|thank you|thx|ty|tysm|ok|okay|impex|bro|man|dude)";
-const POLITE_END = new RegExp(`(?:[ ,–—-]{1,3}(?:and )?${POLITE}(?![\\p{L}\\p{N}])){1,6}$`, "iu"), ONLY_POLITE = new RegExp(`^(?:[^\\p{L}\\p{N}]|(?:and|${POLITE})(?![\\p{L}\\p{N}]))*$`, "iu");
+const POLITE_END = new RegExp(`(?:[ ,(–—-]{1,3}(?:and )?${POLITE}(?![\\p{L}\\p{N}])){1,6}$`, "iu"), ONLY_POLITE = new RegExp(`^(?:[^\\p{L}\\p{N}]|(?:and|${POLITE})(?![\\p{L}\\p{N}]))*$`, "iu");
 /** Without the signs at its end; a question mark stays. */
 function trimmed(s: string): string {
   let end = s.length;

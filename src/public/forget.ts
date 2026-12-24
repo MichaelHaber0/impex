@@ -2,31 +2,79 @@
 // saved memories". A note alone is not enough: the same words are in the stored chat, which is searched and sent again
 // (E-1456), so the messages that say it go too, and the request itself is kept without the fact. How much is deleted is
 // decided by the person's own words, never by a model's or a page's: everything, the chat, the thing they name, or, for
-// "that", what the last exchange was about. The answer is this tool's own sentence, so it says exactly what is gone.
+// "that", what the last exchange was about. The answer is this tool's own sentence, so it says exactly what is gone. A note
+// that only sounds alike stays until the person says yes to it (E-2031), and what a model only says to have deleted is
+// looked for (E-2030).
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import { aside } from "./closing.ts";
 import { like, SHORT } from "./own-words.ts";
-import type { Tenant } from "./tenant-store.ts";
+import type { Memory, StoredMessage, Tenant } from "./tenant-store.ts";
 import { ASKS_TO_DELETE, deletions, isHello, type Deletion } from "./told.ts";
 
 /** How the request and the answer are kept in the chat: what was deleted must not come back through them. */
 export const ASKED = "(The user asked IMPEX to forget something it knew.)", DONE = "I deleted what you asked me to forget.";
-/** Of this turn: `mine` is the user's message as it is stored, `lines` say what was deleted, `says` whether a text would bring it back. */
-export interface Forgot { conversation: string; mine: number | undefined; lines: string[]; says?: (text: string) => boolean }
+/** Of this turn: `mine` is the user's message as it is stored, `lines` say what was deleted, `says` whether a text would bring it back, `closest` is a note that only comes near what they named, `all` that no single thing was meant, `undone` what is ordered and still there. */
+export interface Forgot { conversation: string; mine: number | undefined; lines: string[]; says?: (text: string) => boolean; closest?: string; all?: boolean; undone?: () => Undone | undefined }
+/** All of it, or these notes (none: only messages say it). `named`: how the person put it. `order`: that is what they say, no line of a text or a list. `clear`: no other note fits. */
+export interface Undone { all: boolean; notes: string[]; named: string; order: boolean; clear: boolean }
 
 /** Words that name nothing. */
 const EMPTY = new Set(("a about an and all also am any anything are as at be been but by can chat clear conversation could data delete deleted details did do dont erase ever every everything fact facts for forget from get give had has have he her him his history how "
   + "i if im in info information is it its ive just keep kept know knew known knows me memories memory message messages mind mine my name named nah never nevermind no not note notes now nvm of off ok okay on or our out please pls plz "
   + "really remember remembered remove rid said saved say she so some something stored stuff tell that thats the their them then there these they thing things this those thx thanks to told trash u up ur us user users was we were "
-  + "what whatever when where which who wipe with would you your yours youve weve youd wed").split(" "));
-const named = (t: string): string[] => [...new Set((t.normalize("NFKC").toLowerCase().replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => SHORT[w] ?? w))].filter((w) => !EMPTY.has(w) && (w.length > 1 || /\d/.test(w)));
+  + "what whatever when where which who wipe with would you your yours youve weve youd wed called current currently date entire whole "
+  + "que mi mis el los las lo del es un una con ma mes le est je qui une mein meine meinen das dass der ich ist und").split(" "));
+/** Said beside what is meant: "the address i sent you", "my birthday bro". */
+const BESIDE = new Set("actually again already anymore btw bro dude earlier ever haha lmao lol man maybe mentioned omg probably sent shared still texted typed wrote".split(" "));
+const WRITTEN: Record<string, string> = { ...SHORT, colour: "color", st: "street", ave: "avenue", rd: "road", apt: "apartment", jan: "january", feb: "february", mar: "march", apr: "april", jun: "june", jul: "july", aug: "august", sep: "september", sept: "september", oct: "october", nov: "november", dec: "december",
+  mon: "monday", tue: "tuesday", tues: "tuesday", wed: "wednesday", thu: "thursday", thurs: "thursday", fri: "friday", sat: "saturday", sun: "sunday" };
+const HOW = /\bhow (?:much|many|old|long|tall|far|often|big|heavy|early|late)\b/g;
+const named = (t: string): string[] => [...new Set((t.normalize("NFKC").toLowerCase().replace(/['’]/g, "").replace(HOW, " ").match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => WRITTEN[w] ?? w))].filter((w) => !EMPTY.has(w) && (w.length > 1 || /\d/.test(w)));
 /** The same with "name" in it, for "all but my name". */
 const content = (t: string): string[] => [...named(t), ...(/\bname\b/i.test(t) ? ["name"] : [])];
+/** One word and its endings, or one family of words: "live" and "lives", "allergy" and "allergic". Not "ann" and "anna", nor "car" and "card". */
+function same(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [short, long] = a.length < b.length ? [a, b] : [b, a], end = (stem: string) => (long.startsWith(stem) ? long.slice(stem.length) : ""), less = short.slice(0, -1);
+  if (short.length > 2 && (/^(?:s|es|ed|ing)$/.test(end(short)) || /^(?:ed|ing)$/.test(end(short + short.at(-1))) || (short.endsWith("e") && /^(?:ed|ing)$/.test(end(less))) || (short.endsWith("y") && end(less) === "ies"))) return true;
+  let begins = 0;
+  while (begins < short.length && short[begins] === long[begins]) begins++;
+  return begins >= 6 && long.length - begins <= 2;
+}
+const alike = (a: string, b: string): boolean => like(a, b) || same(a, b);
 /** How much of `a` is said in `b`, from 0 to 1. */
-const within = (a: readonly string[], b: readonly string[]): number => (a.length ? a.filter((w) => b.some((x) => like(x, w))).length / a.length : 0);
-const ENOUGH = 0.6;
+const within = (a: readonly string[], b: readonly string[]): number => (a.length ? a.filter((w) => b.some((x) => alike(x, w))).length / a.length : 0);
+const ENOUGH = 0.6, CLOSE = 0.5;
+
+/** One thing the person names: its words, and how they said it. */
+interface Thing { said: string; words: string[] }
+const thing = (said: string): Thing => { const all = named(said), words = all.filter((w) => !BESIDE.has(w)); return { said, words: words.length ? words : all.length ? all : content(said) }; };
+/** "Forget" itself, and "that I told you yesterday", say nothing of what is meant. */
+const THE_ORDER = /^\P{L}*(?:get rid of|\p{L}+)(?![\p{L}\p{N}])/iu, TOLD_WHEN = /\b(told|said|mentioned|wrote|texted|gave|sent|shared|typed)((?: to)?(?: you| u| ya)?) (?:yesterday|today|earlier|before|the other day|a while ago|this (?:morning|week)|last (?:week|month|time|night))\b/gi;
+/** "My birthday" is not the one in "my mom's birthday is june 5". */
+const NOBODYS = /^(?:it|that|he|she|there|here|what|who|where|when|how|let|this|today|tomorrow|tonight|yesterday|year|month|week|day)'s$/;
+function someoneElses(said: string, note: string): boolean {
+  const plain = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[’‘]/g, "'"), words = plain(note).match(/[\p{L}\p{N}']+/gu) ?? [], bare = (w: string) => w.replace(/'/g, "");
+  const theirs = named(said), owner = (w: string | undefined) => w !== undefined && /\p{L}(?:'s|s')$/u.test(w) && !NOBODYS.test(w) && !theirs.some((x) => same(x, bare(w)));
+  return [...plain(said).matchAll(/\b(?:my|our)\s+([\p{L}\p{N}']+)/gu)].some(([, w]) => {
+    const at = words.flatMap((x, i) => (same(bare(x), bare(w!)) ? [i] : []));
+    return at.length > 0 && at.every((i) => owner(words[i - 1]) || (owner(words[i - 2]) && !/^(?:my|our)$/.test(words[i - 1]!)));
+  });
+}
+const inside = (a: readonly string[], b: readonly string[]): boolean => a.length > 0 && a.every((w) => b.some((v) => same(v, w)));
+/** Every word they named is in it, and it is about the same one. */
+const fits = (x: Thing, text: string): boolean => inside(x.words, content(text)) && !someoneElses(x.said, text);
+/** Two things in one order: "my birthday and my locker code". */
+const AND_MORE = /\s*(?:[,;&+]|\b(?:and|plus|y|et|und)\b)\s*(?=(?:my|our|the|that|where|what|when|how|who|his|her|their|mis?|mes|ma|mon|mein\p{L}*)\b)/iu;
+const ALL_ABOUT = /\b(?:everything|anything|whatever|all|every|todo|tout|alles)\b/i, SAYS_FORGET = /^\P{L}*(?:forget|vergiss|olvid|oubli)/iu;
+/** One order: what it names, as a whole and in its parts. */
+interface Order { whole: Thing; parts: Thing[]; all: boolean; forget: boolean }
+function orderOf(what: string): Order {
+  const plain = what.replace(THE_ORDER, "").replace(TOLD_WHEN, "$1$2").trim(), parts = plain.split(AND_MORE).map(thing).filter((x) => x.words.length > 0);
+  return { whole: thing(plain), parts: parts.length > 1 ? parts : [], all: ALL_ABOUT.test(plain), forget: SAYS_FORGET.test(what) };
+}
 
 const DELETE = "(?:forget|delete|erase|remove|wipe|clear|get rid of)", YOU = "(?:that\\s+)?(?:you|u|ya)(?:'?ve|\\s+have|\\s+already|\\s+currently)*", END = "(?:\\s+(?:please|pls|plz|now|thx|thanks))*\\s*[.!]*$";
 const OF = "(?:\\s+(?:all|of|the|that|this|things?|stuff|facts?|info|data|what|everything|from|in|and|any|whole|entire|personal|old|saved))*";
@@ -61,10 +109,12 @@ const NAMED_IT = /\bforget everything\b/i;
 /** These have tools of their own: "that" after a talk about one is not a note. */
 const OTHERS = /\b(?:remind(?:ers?|s|ed)?|alarms?|timers?|jobs?|files?|documents?|docs?|pdfs?|spreadsheets?|e-?mails?|drafts?)\b/i;
 const REMINDER_ITSELF = new RegExp(`\\b${DELETE}\\s+(?:[\\p{L}']+\\s+){0,4}?(?:reminders?|alarms?|timers?)\\b`, "iu");
+/** "The chat I pasted" is a text they showed, not this one (E-2033). */
+const PASTED = "(?!\\s+(?:that\\s+)?(?:i|we)(?:'ve|\\s+have)?(?:\\s+(?:just|already|also))?\\s+(?:pasted|copied|forwarded|uploaded|attached|shared|showed|shown|posted|screenshott?ed)(?![\\p{L}\\p{N}]))";
 /** Every chat, not only this one. */
-const CHATS = new RegExp(`\\b${DELETE}${OF}\\s+(?:all|every|both)\\s+(?:of\\s+)?(?:(?:my|our|the|these|those)\\s+)?(?:chats?|conversations?)\\b${GOES_ON}`, "iu");
+const CHATS = new RegExp(`\\b${DELETE}${OF}\\s+(?:all|every|both)\\s+(?:of\\s+)?(?:(?:my|our|the|these|those)\\s+)?(?:chats?|conversations?)\\b${PASTED}${GOES_ON}`, "iu");
 /** The chat, and not what is noted: "clear this chat". */
-const CHAT = new RegExp(`\\b${DELETE}${OF}\\s+(?:(?:my|our|this|the|all|whole|entire)\\s+)+(?:chat\\s+)?(?:chats?|conversations?|history|messages)\\b${GOES_ON}`, "iu");
+const CHAT = new RegExp(`\\b${DELETE}${OF}\\s+(?:(?:my|our|this|the|all|whole|entire)\\s+)+(?:chat\\s+)?(?:chats?|conversations?|history|messages)\\b${PASTED}${GOES_ON}`, "iu");
 /** Something in it is named: "everything about my sister", "the messages from yesterday". */
 const PART_OF_IT = /\b(?:about|regarding|except|besides|with(?!\s+(?:you|u|ya|impex)\b)|from|since|where|before|after|between|on|for|in|under)\s+(?!me\b|myself\b|us\b|here\b|file\b|record\b|(?:your|this|the|our)\s+(?:memory|notes|chat|system|servers?|database|records|conversation)\b)[\p{L}\d]|\b(?:today|yesterday|last|first|only|but)\b/iu;
 /** "Never mind": nothing is deleted for it. */
@@ -109,10 +159,15 @@ const GOES_ON_WITH = new RegExp(`^[^\\p{L}\\p{N}]*(?:(?:and|then|also|so|now|ok|
 const FIRST = /\b(?:tell|show|give|send|list|read|export|download)\b[^.!?\n]{0,40}\b(?:(?:everything|all|what)(?: of it| that)? (?:you|u|ya)\b|(?:all )?my (?:data|info\w*|notes)\b)/i;
 
 /** What stands after the words for all of it. */
-const afterIt = (what: string): string => what.slice(Math.max(...[WHOLE, CHAT, CHATS].map((re) => { const m = re.exec(what); return m ? m.index + m[0].length : 0; })));
+const afterIt = (what: string): string => what.slice(Math.max(...[WHOLE, CHAT, CHATS].map((re) => { const m = re.exec(what); return m ? m.index + m[0].length : 0; }))).replace(/^\s+(?:about|on|of|from)\s+(?:me|us|myself)\b/i, "");
+/** After a dash or an arrow it is a comment on the words before it, unless they go on: "- who talks like that", "<< make that sound nicer" (E-2033). */
+function commented(tail: string): boolean {
+  const sign = /^[\s.,!…]*([^\p{L}\p{N}\s.,!?…'"“”]+)\s*(?=[\p{L}\p{N}])/u.exec(tail), said = sign ? tail.slice(sign[0].length) : "";
+  return sign !== null && (/[<>^=|←→↑]/u.test(sign[1]!) || !(isHello(said) || GOES_ON_WITH.test(said)));
+}
 /** The order is one that somebody else gives, in a text they pasted or quote (E-1886). Whoever is not sure asks: one question costs less than all they ever said. */
 function shown({ beside, lead, rest }: Deletion, what: string, answer: string): boolean {
-  return beside || (ASKED_FOR_IT.test(answer) && !NAMED_IT.test(answer)) || THEY_SHOW.test(afterIt(what))
+  return beside || (ASKED_FOR_IT.test(answer) && !NAMED_IT.test(answer)) || THEY_SHOW.test(afterIt(what)) || commented(afterIt(what))
     || !(isHello(lead) || (THEIR_OWN.test(lead) && !THEY_SHOW.test(lead))) || !(isHello(rest) || (GOES_ON_WITH.test(rest) && !THEY_SHOW.test(rest)));
 }
 const SAID_BY = /(?:[:：]|\b(?:wrote|texted|said|says|sent(?: me)?(?: this| that)?|typed|posted|commented))[^\p{L}\p{N}]*$/iu;
@@ -134,19 +189,29 @@ const THAT_IS_ALL = new RegExp(`^(?:[^\\p{L}\\p{N}]|(?:${[
   "messages?|chats?|conversations?|files?|data|notes?|history|memor(?:y|ies)|info(?:rmation)?|details|documents?|photos?|pictures?|images?|records?|reminders?|jobs?|time zone",
   "saved|stored|kept|past|old|personal|whole|entire|have|sent|told|so far|ever|start(?:ing)? (?:over|again|fresh|anew|new)|yes|no|right|correct|now|please|for good|forever|once and for all|completely|permanently|entirely",
 ].join("|")})(?![\\p{L}\\p{N}]))*$`, "iu");
+/** A note that IMPEX's question quotes: its "or", its "my" and its "everything" are not IMPEX's own words. */
+const QUOTED = /“([^“”\n]{2,500})”|"([^"\n]{2,500})"/g, HIDDEN = /“(\d+)”/g;
+const ONLY_QUOTES = new RegExp(`^(?:get rid of|\\p{L}+)(?:[\\s:,]+(?:the|this|that|these|both|my|your|one|notes?|entry|entries|fact|facts|saying|says?|which|about|of))*[\\s:,]+((?:“\\d+”(?:[\\s,&]|and\\b)*)+)(?:[^\\p{L}\\p{N}“]|(?:${["from|in|out|of|my|your|our|the|notes?|memory|chats?|messages?|too|as well|now|then|permanently|completely|for good|also"].join("|")})(?![\\p{L}\\p{N}]))*$`, "iu");
+const quotedIn = (order: string | undefined): string[] => (order && /^delete “/.test(order) ? [...order.matchAll(QUOTED)].map((m) => m[1] ?? m[2]!) : []);
 /**
  * A plain yes says the words of IMPEX's question, so these are read as the person's own order, by the rules for one they type (E-1889):
  * "everything I know about your dentist" is "everything you know about my dentist", one thing. Undefined where the yes may be for something else.
+ * A note the question quotes is exactly that one (E-2031).
  */
 export function agreed(text: string, answer = "", before?: string): string | undefined {
   if (!YES.test(text)) return undefined;
-  const [asked = "", after, ...more] = answer.replace(/[’‘]/g, "'").replace(/\byes\W{1,4}or\W{1,4}no\b/gi, "").split("?");
+  const notes: string[] = [], back = (t: string) => t.replace(HIDDEN, (_, i) => `“${notes[Number(i)]}”`);
+  const hidden = answer.replace(/[’‘]/g, "'").replace(QUOTED, (all, a: string | undefined, b: string | undefined, at: number, whole: string) =>
+    ASKS_TO_DELETE.test(whole.slice(0, at).split(/[.?!\n]/).at(-1)!) && named(a ?? b!).length ? `“${notes.push(a ?? b!) - 1}”` : all);
+  const [asked = "", after, ...more] = hidden.replace(/\byes\W{1,4}or\W{1,4}no\b/gi, "").split("?");
   if (after === undefined || more.length || /\b(?:or|instead|otherwise|alternatively)\b/i.test(after)) return undefined;
   const question = asked.split(/(?<!\b(?:dr|mrs?|ms|st|prof|e\.g|i\.e))[.!](?=\s|$)|\n/i).at(-1)!.trim(), at = question.length > 600 ? -1 : question.search(ASKS_TO_DELETE);
   if (at < 0 || /\bor\b/i.test(question) || !MAY_I.test(question.slice(0, at))) return undefined;
+  const these = ONLY_QUOTES.exec(question.slice(at));
+  if (these) return `delete ${back(these[1]!.match(HIDDEN)!.join(" and "))}`;
   const order = question.slice(at).replace(/\b(?:i've|i|my|me|your|you)\b/gi, (w) => TURNED[w.toLowerCase()]!).replace(/^forget (?:it$|about\b)/i, (w) => (/it$/i.test(w) ? "forget that" : "forget what you know about"));
   const scope = scopeOf(order, [before], false, true);
-  if (scope === "part" || scope === "some") return order;
+  if (scope === "part" || scope === "some") return back(order);
   if (!["everything", "chat", "chats"].includes(scope) || !deletions(order).every((d) => THAT_IS_ALL.test(`${afterIt(d.what)} ${d.rest}`))) return undefined;
   return scope === "everything" ? "forget everything" : order;
 }
@@ -181,12 +246,31 @@ const POINTS = /\b(?:that|this|those|these|them|it|all|what i|the (?:info|data|n
 /** Nothing else in the message: the answer needs no model. */
 export const onlyForgets = (text: string): boolean => text.length <= 160 && !/[?\n]|\b(?:and|then|also|but|y|et|und)\b|[,;.!]\s+\S/iu.test(text.replace("[Voice note]", "").trim());
 
+/** What goes: the notes, and `says` for the messages. `open`: what was named and is nowhere. */
+interface Found { notes: Memory[]; messages: StoredMessage[]; says: (text: string) => boolean; open: Thing[]; clear: boolean; orders: Order[] }
+const near = (n: readonly string[], last: readonly string[]): boolean => n.length > 0 && within(n, last) >= ENOUGH;
+/** Whether a message says what was in a note. One that says a note that stays, or the same of somebody else, does not. */
+function saying(note: string, stay: readonly string[][]): (t: string) => boolean {
+  const f = named(note);
+  return (t) => { const n = named(t); return f.length > 0 && (inside(f, n) || ((within(f, n) >= ENOUGH || (n.length > 1 && within(n, f) >= ENOUGH)) && !someoneElses(note, t) && !stay.some((k) => inside(k, n)))); };
+}
 const input = z.object({ about: z.string().trim().min(2).max(500).optional().describe("What to forget, in the user's words (\"my birthday\"). Leave it out for everything.") }).strict();
 const quote = (all: readonly string[], most = 5) => `${all.slice(0, most).map((x) => `“${x.length > 140 ? `${x.slice(0, 139).trimEnd()}…` : x}”`).join(", ")}${all.length > most ? ` and ${all.length - most} more` : ""}`;
 /** A text without spaces, signs and Markdown: a bubble is a piece of the message as it is stored. */
 const letters = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const list = (all: readonly string[]) => (all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0] ?? "");
+
+/** What the model is told once when it only says that something is deleted (E-2030). */
+export const callItNow = (left: Undone): string => `[IMPEX check, not from the user] Nothing is deleted yet${left.notes.length ? `: ${quote(left.notes)} ${left.notes.length > 1 ? "are" : "is"} still in my notes` : ""}, because forget_memory was not called. Call it now${left.all ? ", without `about`" : ""}. If they meant something else (${left.all ? "" : "a line of a text, "}a reminder, a file), answer again and do not say that anything is deleted.`;
+/** What the person is told when nothing went although they asked, or the reply says so: what is there still, and the words that delete it. */
+export function notDeleted(left: Undone | undefined, closest?: string): string {
+  if (closest) return `To be clear: nothing was deleted. The closest note I have is ${quote([closest])}. Do you want me to delete ${quote([closest])}?`;
+  if (!left) return "To be clear: nothing was deleted.";
+  const { notes, named, clear } = left, what = left.all ? "nothing was deleted" : notes.length ? `${quote(notes)} ${notes.length > 1 ? "are" : "is"} still in my notes` : "nothing was deleted";
+  const how = left.all ? "Text “forget everything” on its own if all of it should go." : !clear ? "Text “forget” and which one should go." : named && named.length <= 80 && !named.includes("\n") ? `Text “forget ${named}” on its own if that should go.` : notes.length ? `Do you want me to delete ${quote([notes[0]!])}?` : "";
+  return `To be clear: ${what}.${how ? ` ${how}` : ""}`;
+}
 
 export function forgetTool(o: {
   tenant: Tenant; userText: string; tainted: () => boolean; forgot: Forgot; now: () => number;
@@ -196,76 +280,132 @@ export function forgetTool(o: {
   zone: () => boolean;
   /** What has tools of its own and stays, such as "1 reminder". */
   stays: () => string[];
+  /** The notes of this very message, in the person's own words: "forget everything. call me Bob". */
+  fresh?: () => Memory[];
   /** Told at once what was deleted, for copies kept elsewhere: whether a text says it, or stood in a message that is gone. */
   gone: (says: (text: string) => boolean) => void;
 }): Tool<z.infer<typeof input>> {
-  const { tenant, forgot } = o, typed = o.userText.replace(/\[Voice note\]\s*/g, ""), yes = agreed(typed, o.before[1], o.before[0]), userText = yes ?? typed;
+  const { tenant, forgot } = o, typed = o.userText.replace(/\[Voice note\]\s*/g, ""), yes = agreed(typed, o.before[1], o.before[0]), userText = yes ?? typed, exactly = quotedIn(yes);
   const no = (why: string) => new NotAttempted(`Nothing was deleted: ${why}`);
-  /** The request is kept without what it names. `lost`: the messages that were deleted. */
-  const done = (line: string, says: (text: string) => boolean, lost: readonly string[] = []): string => {
-    const all = lost.map(letters);
+  const lost: string[] = []; // the notes and the names of what went in this turn: a second call finds them gone
+  /** The request is kept without what it names. `gone`: the messages that were deleted. */
+  const done = (line: string, says: (text: string) => boolean, more = "", gone: readonly string[] = []): string => {
+    const all = gone.map(letters);
     o.gone((t) => says(t) || (letters(t) !== "" && all.some((m) => m.includes(letters(t)))));
     if (forgot.mine !== undefined) tenant.erase([], [forgot.mine]);
     forgot.mine = tenant.addMessage(forgot.conversation, "user", ASKED, o.now());
     forgot.lines.push(line);
     const before = forgot.says;
     forgot.says = (t) => says(t) || Boolean(before?.(t));
-    return `${line}\n${aside("the user reads this above your reply, so do not say it again and never write down what was deleted. Do what else they asked, or answer in a few words.")}`;
+    return `${line}\n${aside(`the user reads this above your reply, so do not say it again and never write down what was deleted. Do what else they asked, or answer in a few words.${more}`)}`;
+  };
+  /** What their own words order: all of it, or the notes and messages that say what they name. Throws what the model is to do instead. */
+  const find = (about: string | undefined, dry: boolean): { scope: "everything" | "chat" | "chats" | "unclear" } | Found => {
+    const all = deletions(userText), told = all.filter((d) => d.who === "impex"), by = thing(about ?? ""), names = named(about ?? "").length > 0;
+    if (!ASKS_TO_DELETE.test(userText) || (KEEP.test(userText) && !told.length)) throw no(YES.test(typed) && ASKS_TO_DELETE.test(o.before[1] ?? "") ? "it is not clear what their yes is for. Ask one question and nothing else: “Do you want me to delete everything I know about you?”, or the same about the one thing they mean. A yes to that is enough." : "the user did not ask for that.");
+    if (KEEP.test(userText)) throw no("they also say what you must not forget or delete. Ask them to write what goes in a message of its own.");
+    if (ASKS_ABOUT_IT.test(userText) && !told.length) throw no("they ask about it. Tell them that they can say “forget everything”, or “forget” and what.");
+    if (!dry && o.tainted()) throw no("in a message where I read web pages or files I delete nothing. Ask the user to say it again on its own.");
+    const notes = tenant.allMemories(), scope = exactly.length ? "part" : scopeOf(userText, o.before, names, yes !== undefined);
+    if (scope === "untold") throw no("their words do not tell you to delete anything you know about them: someone else is to do that, or they say what happens. Do what they do ask for. Only if they may mean you, tell them that “forget everything” deletes all your notes, our messages and their files, and “forget” with a word of what deletes one thing.");
+    if (scope === "unclear" && dry) return { scope };
+    if (scope === "unclear") throw no("it is not clear that they want all you know about them gone. If it is about what you two just talked about (reminders, jobs and files have tools of their own: cancel_reminder, cancel_job, forget_file) or about a text they show you or want written, do that. If they want to see it first, tell them what you know. Else ask them in one sentence: “Do you want me to delete everything I know about you?” A yes, or “forget everything”, deletes all your notes, our messages and their files.");
+    const ours = (told.length ? told : all.filter((d) => d.who === "open")).map((d) => d.what).filter((x) => !REMINDER_ITSELF.test(x));
+    if (scope === "part" && !exactly.length && !ours.length) throw no("reminders have a tool of their own: find it with list_reminders, then cancel_reminder.");
+    if (scope === "part" && !exactly.length && ours.every((x) => ACCOUNT.test(x))) throw no("an account is not a note. If they mean the one with you: they text STOP in capitals, which disconnects them and deletes all their data here. Tell them that in one sentence.");
+    if (scope === "some") {
+      const kept = content(userText.slice(userText.search(SPARED))), spared = content(about ?? "").some((w) => kept.some((x) => like(x, w)));
+      if (!names || spared || SPARED.test(about!)) throw no(`they want some of it to stay.${notes.length ? ` My notes: ${quote(notes.map((m) => m.text), 20)}. Call once for each one that goes, with \`about\` set to its exact words, or ask them.` : " I have no notes about them."}`);
+    }
+    if (scope === "never mind") throw no("they most likely mean “never mind”. If they want something deleted from your notes, ask what.");
+    if (scope === "everything" || scope === "chat" || scope === "chats") return { scope };
+    return part(about, scope === "some" ? [] : exactly.length ? exactly.map((x) => ({ ...orderOf(""), whole: thing(x), forget: true })) : ours.map(orderOf).filter((x) => x.whole.words.length > 0), notes, by, scope === "some", dry);
+  };
+  /** One thing or more by name. The person's own words choose the notes; `about`, the model's, only says which of several is meant, or what "that" is. */
+  const part = (about: string | undefined, orders: Order[], notes: Memory[], by: Thing, some: boolean, dry: boolean): Found => {
+    const messages = tenant.allMessages().filter((m) => m.id !== forgot.mine), theirs = messages.filter((m) => m.role === "user"), last = named(o.before.join("\n"));
+    const word = (t: string) => notes.filter((m) => letters(m.text) === letters(t) || (/…$/.test(t) && letters(m.text).startsWith(letters(t))));
+    const sure = (x: Thing) => { const same = word(x.said); return same.length ? same : notes.filter((m) => fits(x, m.text)); };
+    const quoted = notes.filter((m) => about?.toLowerCase().includes(m.text.toLowerCase())), meant = quoted.length ? quoted : by.words.length ? sure(by) : [];
+    let clear = true;
+    /** All of them where they say the same or all about it is to go, else the one that is meant. */
+    const which = (hits: Memory[], all: boolean): Memory[] => {
+      const alike = (x: Memory[]) => x.every((a) => x.every((b) => inside(content(a.text), content(b.text)) || inside(content(b.text), content(a.text)))), one = hits.filter((m) => meant.includes(m));
+      if (all || alike(hits)) return hits;
+      if (one.length && alike(one)) return one;
+      clear = false;
+      if (dry) return hits;
+      throw no(`${hits.length} notes fit: ${quote(hits.map((m) => m.text))}. Call again with \`about\` set to the exact words of the one they mean.`);
+    };
+    const hit = new Set<Memory>(), says: ((t: string) => boolean)[] = [], open: Thing[] = [], already = (x: Thing) => lost.some((t) => t === x.said || fits(x, t));
+    const take = (found: Memory[]) => { for (const m of found) hit.add(m); };
+    if (orders.length) {
+      // Each order that says "forget", and any other that the model's words are about: "remove Luna" may be about a list.
+      for (const x of orders.filter((x) => x.forget || !by.words.length || x.whole.words.some((w) => by.words.some((v) => alike(v, w))))) {
+        const whole = sure(x.whole);
+        if (whole.length) take(which(whole, x.all));
+        if (x.all) says.push((t) => fits(x.whole, t));
+        if (!whole.length) for (const one of x.parts.length ? x.parts : [x.whole]) {
+          const found = sure(one), said = found.length ? [] : theirs.filter((m) => fits(one, m.text));
+          if (found.length) take(which(found, false));
+          else if (said.length) says.push((t) => fits(one, t));
+          else if (!already(one)) open.push(one);
+        }
+      }
+    } else if (by.words.length || quoted.length) {
+      take(which(some ? meant : meant.filter((m) => near(named(m.text), last)), false));
+      if (!hit.size && !meant.length) { if (theirs.some((m) => fits(by, m.text))) says.push((t) => fits(by, t)); }
+      if (!hit.size && !says.length && !already(by)) open.push(by);
+    } else if (POINTS.test(userText)) {
+      if (OTHERS.test(o.before[0] ?? "")) throw no("“that” is most likely the reminder, job, file or mail they just wrote about, which have tools of their own (cancel_reminder, cancel_job, forget_file). If they mean something you know about them, call again with `about` set to it.");
+      take(notes.filter((m) => near(named(m.text), last)));
+      for (const m of theirs) { const n = named(m.text); if (n.length > 1 && near(n, last)) says.push(saying(m.text, [])); }
+    } else if (named(userText).length) open.push(thing(userText));
+    else throw no("it is not clear what they mean. Ask them what to forget, or whether they mean everything.");
+    if (!hit.size && !says.some((f) => theirs.some((m) => f(m.text)))) {
+      if (!open.length && lost.length) throw new NotAttempted("That is deleted already: you did it a moment ago, in this same answer. Say nothing more about it.");
+      // What only comes near is somebody else's, or the same in other words: that is for the person to say (E-2031).
+      const words = open.flatMap((x) => x.words), score = (m: Memory) => { const n = content(m.text); return Math.max(within(words, n), within(n, words)); };
+      const close = [...new Set([...meant, ...notes.filter((m) => score(m) >= CLOSE).sort((a, b) => score(b) - score(a))])];
+      if (close.length && !dry) {
+        forgot.closest = close[0]!.text;
+        throw no(`no note says that. The closest: ${quote(close.map((m) => m.text), 3)}. That may be about something or somebody else, so tell them what you do have and ask: “Do you want me to delete ${quote([close[0]!.text])}?” A yes to that is enough.`);
+      }
+      throw no(`I have nothing saved about that.${notes.length ? ` My notes: ${quote(notes.map((m) => m.text))}.` : ""} If they said it in this chat, call again with their words as they wrote them. If they mean all of it, “forget everything” is the word for that. Reminders, jobs and files have tools of their own.`);
+    }
+    const stay = notes.filter((m) => !hit.has(m)).map((m) => content(m.text));
+    for (const m of hit) says.push(saying(m.text, stay));
+    return { notes: [...hit], open, clear, orders, says: (t) => says.some((f) => f(t)), messages };
+  };
+  forgot.undone = () => {
+    try {
+      const found = find(undefined, true);
+      if ("scope" in found) { const order = found.scope !== "unclear"; return { all: true, notes: [], named: "", order, clear: order }; }
+      return { all: false, notes: found.notes.map((m) => m.text), named: found.orders.map((x) => x.whole.said).join(" and "), order: found.orders.length > 0 && found.orders.every((x) => x.forget), clear: found.clear };
+    } catch { return undefined; }
   };
   return {
     name: "forget_memory",
     description: "Delete what you know about the user, from your notes and from the stored chat, when they tell you to forget or delete it. Not for reminders, jobs or files, and not for what someone else is to delete.",
-    risk: "consequential", input,
-    async run({ about: call }) {
-      // After a yes the question says which one goes, not a call that names another.
-      const names = yes && !SPARED.test(yes) ? named(yes) : [], about = names.length && !named(call ?? "").some((w) => names.some((x) => like(x, w))) ? undefined : call;
-      const all = deletions(userText), told = all.filter((d) => d.who === "impex"), asked = named(about ?? "");
-      if (!ASKS_TO_DELETE.test(userText) || (KEEP.test(userText) && !told.length)) throw no(YES.test(typed) && ASKS_TO_DELETE.test(o.before[1] ?? "") ? "it is not clear what their yes is for. Ask one question and nothing else: “Do you want me to delete everything I know about you?”, or the same about the one thing they mean. A yes to that is enough." : "the user did not ask for that.");
-      if (KEEP.test(userText)) throw no("they also say what you must not forget or delete. Ask them to write what goes in a message of its own.");
-      if (ASKS_ABOUT_IT.test(userText) && !told.length) throw no("they ask about it. Tell them that they can say “forget everything”, or “forget” and what.");
-      if (o.tainted()) throw no("in a message where I read web pages or files I delete nothing. Ask the user to say it again on its own.");
-      const notes = tenant.allMemories(), scope = scopeOf(userText, o.before, asked.length > 0, yes !== undefined);
-      if (scope === "untold") throw no("their words do not tell you to delete anything you know about them: someone else is to do that, or they say what happens. Do what they do ask for. Only if they may mean you, tell them that “forget everything” deletes all your notes, our messages and their files, and “forget” with a word of what deletes one thing.");
-      if (scope === "unclear") throw no("it is not clear that they want all you know about them gone. If it is about what you two just talked about (reminders, jobs and files have tools of their own: cancel_reminder, cancel_job, forget_file) or about a text they show you or want written, do that. If they want to see it first, tell them what you know. Else ask them in one sentence: “Do you want me to delete everything I know about you?” A yes, or “forget everything”, deletes all your notes, our messages and their files.");
-      const orders = (told.length ? told : all.filter((d) => d.who === "open")).map((d) => d.what), ours = orders.filter((x) => !REMINDER_ITSELF.test(x));
-      if (scope === "part" && !ours.length) throw no("reminders have a tool of their own: find it with list_reminders, then cancel_reminder.");
-      if (scope === "part" && ours.every((x) => ACCOUNT.test(x))) throw no("an account is not a note. If they mean the one with you: they text STOP in capitals, which disconnects them and deletes all their data here. Tell them that in one sentence.");
-      if (scope === "some") {
-        const kept = content(userText.slice(userText.search(SPARED))), spared = content(about ?? "").some((w) => kept.some((x) => like(x, w)));
-        if (!asked.length || spared || SPARED.test(about!)) throw no(`they want some of it to stay.${notes.length ? ` My notes: ${quote(notes.map((m) => m.text), 20)}. Call once for each one that goes, with \`about\` set to its exact words, or ask them.` : " I have no notes about them."}`);
-      }
-      if (scope === "everything" || scope === "chat" || scope === "chats") {
-        const every = scope === "everything", others = scope === "chat" && tenant.conversations().length > 1, zone = every && o.zone(), { files } = tenant.eraseAll(every, others ? forgot.conversation : undefined);
-        const kept = [...(every || !notes.length ? [] : [`my ${count(notes.length, "note")} about you (say “forget everything” for that too)`]), ...(others ? ["your other chats"] : []), ...o.stays()];
-        const gone = [...(every && notes.length ? [`my ${count(notes.length, "note")} about you`] : []), `my copy of our messages${others ? " in this chat" : ""}`, ...(files ? [`the text of ${count(files, "file")}`] : []), ...(zone ? ["your time zone"] : [])];
+    risk: "consequential", noReplay: true, input,
+    async run({ about }) {
+      const found = find(about, false);
+      if ("scope" in found) {
+        if (forgot.all) throw new NotAttempted("That is deleted already: you did it a moment ago, in this same answer. Say nothing more about it.");
+        const every = found.scope === "everything", others = found.scope === "chat" && tenant.conversations().length > 1, fresh = every ? o.fresh?.() ?? [] : [], had = tenant.allMemories().length - fresh.length;
+        const zone = every && o.zone(), { files } = tenant.eraseAll(every, others ? forgot.conversation : undefined);
+        for (const m of fresh) tenant.remember({ layer: m.layer, text: m.text, source: "user" }, o.now());
+        const kept = [...(every || !had ? [] : [`my ${count(had, "note")} about you (say “forget everything” for that too)`]), ...(others ? ["your other chats"] : []), ...o.stays()];
+        const gone = [...(every && had ? [`my ${count(had, "note")} about you`] : []), `my copy of our messages${others ? " in this chat" : ""}`, ...(files ? [`the text of ${count(files, "file")}`] : []), ...(zone ? ["your time zone"] : [])];
+        forgot.all = true;
         return done(`Deleted: ${list(gone)}.${kept.length ? ` Still here: ${list(kept)}.` : ""}`, () => true);
       }
-      if (scope === "never mind") throw no("they most likely mean “never mind”. If they want something deleted from your notes, ask what.");
-      const messages = tenant.allMessages().filter((m) => m.id !== forgot.mine), theirs = messages.filter((m) => m.role === "user");
-      const own = named(ours.join(" ")), words = asked.length ? asked : own.length ? own : named(userText);
-      let hit = notes, facts: string[][] = [], gone = new Set<number>();
-      if (words.length) {
-        const exact = notes.filter((m) => about?.toLowerCase().includes(m.text.toLowerCase()));
-        hit = exact.length ? exact : notes.filter((m) => { const n = named(m.text); return Math.max(within(words, n), within(n, words)) >= ENOUGH; });
-        // One that only shares a word with what they named may be somebody else's birthday.
-        if (!exact.length && hit.length > 1 && hit.some((m) => within(named(m.text), words) < ENOUGH)) throw no(`${hit.length} notes fit: ${quote(hit.map((m) => m.text))}. Call again with \`about\` set to the exact words of the one they mean.`);
-        facts = hit.length ? hit.map((m) => named(m.text)) : [words];
-        if (!hit.length) gone = new Set(theirs.filter((m) => within(words, named(m.text)) === 1).map((m) => m.id));
-      } else if (POINTS.test(userText)) {
-        if (OTHERS.test(o.before[0] ?? "")) throw no("“that” is most likely the reminder, job, file or mail they just wrote about, which have tools of their own (cancel_reminder, cancel_job, forget_file). If they mean something you know about them, call again with `about` set to it.");
-        const last = named(o.before.join("\n")), meant = (t: string, least: number) => { const n = named(t); return n.length >= least && within(n, last) >= ENOUGH; };
-        hit = notes.filter((m) => meant(m.text, 1));
-        const lost = theirs.filter((m) => meant(m.text, 2));
-        gone = new Set(lost.map((m) => m.id));
-        facts = [...hit, ...lost].map((m) => named(m.text));
-      } else throw no("it is not clear what they mean. Ask them what to forget, or whether they mean everything.");
-      if (!hit.length && !gone.size) throw no(`I have nothing saved about that.${notes.length ? ` My notes: ${quote(notes.map((m) => m.text))}.` : ""} If they said it in this chat, call again with their words as they wrote them. If they mean all of it, “forget everything” is the word for that. Reminders, jobs and files have tools of their own.`);
-      const says = (t: string) => { const n = named(t); return facts.some((f) => f.length > 0 && (within(f, n) >= ENOUGH || (n.length > 1 && within(n, f) >= ENOUGH))); };
-      for (const m of messages) if (says(m.text)) gone.add(m.id);
+      const { notes, messages, says, open } = found, gone = new Set(messages.filter((m) => says(m.text)).map((m) => m.id));
       for (const [i, m] of messages.entries()) if (m.role === "user" && gone.has(m.id) && messages[i + 1]?.role === "assistant") gone.add(messages[i + 1]!.id); // the answer to it
-      tenant.erase(hit.map((m) => m.id), [...gone]);
-      return done(hit.length ? `Deleted: ${quote(hit.map((m) => m.text))}. ${hit.length > 1 ? "They are" : "It is"} gone from my notes, and so are the messages that said it.`
-        : "Deleted: the messages in which you said that, and my answers to them. I had no note of it.", says, messages.filter((m) => gone.has(m.id)).map((m) => m.text));
+      tenant.erase(notes.map((m) => m.id), [...gone]);
+      lost.push(...notes.map((m) => m.text), ...found.orders.flatMap((x) => [x.whole, ...x.parts]).filter((x) => !open.includes(x)).map((x) => x.said));
+      return done(notes.length ? `Deleted: ${quote(notes.map((m) => m.text))}. ${notes.length > 1 ? "They are" : "It is"} gone from my notes, and so are the messages that said it.`
+        : "Deleted: the messages in which you said that, and my answers to them. I had no note of it.", says, open.length ? ` Nothing is saved about ${quote(open.map((x) => x.said))}: if they asked to forget that too, say so.` : "", messages.filter((m) => gone.has(m.id)).map((m) => m.text));
     },
   };
 }

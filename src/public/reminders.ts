@@ -6,7 +6,7 @@ import { z } from "zod";
 import { wordsHeAllows } from "../shared/forbids.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
-import { sayWhen } from "./clock.ts";
+import { momentOf, sayWhen } from "./clock.ts";
 import { aside } from "./closing.ts";
 import type { JobQueue } from "./jobs.ts";
 import { inUsersWords } from "./own-words.ts";
@@ -71,7 +71,7 @@ export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<
     async run({ text, at, in_minutes }) {
       if (o.tainted() && !inUsersWords(text, o.userText)) throw new Error("Not set: after reading web pages or a picture, I only set reminders in the user's own words.");
       const now = o.now();
-      const when = at ? Date.parse(at) : in_minutes ? (o.sentAt ?? now) + in_minutes * 60_000 : NaN;
+      const when = at ? momentOf(at, o.userText, o.zone?.()) : in_minutes ? (o.sentAt ?? now) + in_minutes * 60_000 : NaN;
       if (!Number.isFinite(when)) throw new Error("Give a time: `at` (ISO with offset) or `in_minutes`.");
       if (when <= now + 30_000) throw new Error("That time has already passed; pick a later time.");
       if (when > now + YEAR) throw new Error("Reminders can be at most a year ahead.");
