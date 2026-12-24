@@ -14,6 +14,7 @@ import { detectWish, feedbackTool, reply as feedbackReply, type Feedback, type S
 import { asksForFile, fileFrom, fileTools, fileWish, TurnFiles, type TurnFile } from "./files.ts";
 import { helpLine, namesHelpLine } from "./help-line.ts";
 import { makerTools } from "./makers.ts";
+import { PictureDesk, pictureTool } from "./pictures.ts";
 import type { JobQueue } from "./jobs.ts";
 import { FILES_SYSTEM, firstLook, keptFileTools, NO_FILES_NOW, PICTURE_GONE, plainName } from "./kept-files.ts";
 import { documentText, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
@@ -110,7 +111,7 @@ const NOTE_STYLE = `The user wants this answer as a voice note: your reply is re
 /** A step of a longer job: nobody is there to answer. */
 const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. Reply in plain text.";
 const FINDING_TOOLS = new Set(["calculate", "search_memory", "research", "web_search", "read_page", "get_weather"]);
-const MAKERS = ["make_file", "make_event", "make_contact", "make_qr", "make_chart", "run_program"] as const;
+const MAKERS = ["make_file", "make_event", "make_contact", "make_qr", "make_chart", "make_picture", "run_program"] as const;
 const BACKGROUND_TOOLS = new Set([...FINDING_TOOLS, "make_document", "make_spreadsheet", ...MAKERS]);
 /** How long a model may take when nobody is waiting: a report of two thousand tokens took the free ones over 40 seconds (E-1617). */
 const PATIENT_MS = 110_000;
@@ -123,12 +124,12 @@ const PLAN_OUT = 1_000;
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
-export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, run_program: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
+export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_picture: 10, run_program: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, read_file: 100, forget_file: 30, forget_memory: 20, stress_test_models: 10 } as const;
 /** A failure's words come from tools the owner's own line shares ("tell Michael plainly ..."): here the person is this user (E-1484). */
 const forThisUser = (text: string) => text.replace(/\bMichael(?: Haber)?\b/g, "the user");
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
-const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, make_chart: 40_000, run_program: 45_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
+const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, make_chart: 40_000, make_picture: 130_000, run_program: 45_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600, stress_test_models: 8_000, run_program: 6_000 };
 /** The memory of a public user's program; the owner's may use twice that (PROGRAM_LIMITS). */
 const PROGRAM_BYTES = 16 * 1024 * 1024;
@@ -173,6 +174,7 @@ export class PlatformChat {
   private readonly budget: Budget;
   private readonly fetch: typeof fetch;
   private readonly forecasts: Forecasts = new Map();
+  private readonly pictures: PictureDesk;
   private readonly jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel"> | undefined;
   private readonly now: () => number;
   private readonly mail: MailService | undefined;
@@ -205,6 +207,7 @@ export class PlatformChat {
     this.state = o.state; this.jobs = o.jobs; this.speech = o.speech; this.now = o.now ?? Date.now; this.mail = o.mail; this.feedback = o.feedback;
     this.budget = o.budget ?? new Budget();
     this.fetch = o.fetch ?? publicFetch;
+    this.pictures = new PictureDesk({ fetch: this.fetch });
   }
 
   /** One planning call for research: only the question goes out (no saved memory, no tools), through the $0 gate. */
@@ -270,6 +273,7 @@ export class PlatformChat {
       declare({ tool: make.contact, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_contact }),
       declare({ tool: make.qr, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_qr }),
       declare({ tool: make.chart, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_chart, concurrent: 2 }),
+      declare({ tool: pictureTool(files, { desk: this.pictures, web, userText }), permissions: ["net.public.read", "turn.files"], cost: "$0", perDay: ALLOWANCES.make_picture, concurrent: 3 }),
       declare({ tool: programTool({ message: () => [userText, ...files.sent.map((f) => f.text)].join("\n"), zone: () => this.state?.zone(t.account), save: make.textFile, bytes: PROGRAM_BYTES, room: () => this.memoryLimit === undefined || roomFor(this.memoryLimit) }),
         permissions: ["program.sealed", "turn.files"], cost: "$0", perDay: ALLOWANCES.run_program }),
     ];

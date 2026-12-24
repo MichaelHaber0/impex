@@ -10,7 +10,7 @@ import type { Tool } from "../tools/registry.ts";
 import type { TurnFiles } from "./files.ts";
 import { toChartPng } from "./media.ts";
 
-const INSTEAD: Record<string, string> = { docx: "make_document", doc: "make_document", pdf: "make_document", xlsx: "make_spreadsheet", xls: "make_spreadsheet", ics: "make_event", vcf: "make_contact", png: "make_qr or make_chart", jpg: "make_qr or make_chart" };
+const INSTEAD: Record<string, string> = { docx: "make_document", doc: "make_document", pdf: "make_document", xlsx: "make_spreadsheet", xls: "make_spreadsheet", ics: "make_event", vcf: "make_contact", png: "make_picture, make_qr or make_chart", jpg: "make_picture, make_qr or make_chart" };
 
 const fileInput = z.object({
   filename: z.string().trim().min(3).max(90).describe("With its ending: index.html, guests.csv, script.py."),
