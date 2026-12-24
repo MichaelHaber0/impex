@@ -171,7 +171,7 @@ async function dive(words: string, steps: object[], autonomy = "auto", during?: 
   const from = did.length;
   const listed = list ? await ev.call({ id: "0", name: "controls", args: { find: list } }) : undefined;
   const number = more.pick ? Number(String(listed?.result ?? "").split("\n").find((l) => more.pick!.test(l))?.match(/^\s*(\d+)\./)?.[1] ?? 1) : 1;
-  const said = steps.map((s: any) => ({ ...(/click|keys/.test(s.do) ? { effect: "nothing" } : {}), ...s, ...(s.control === 1 ? { control: number } : {}) }));
+  const said = steps.map((s: any) => ({ ...(/click|keys/.test(s.do) || /\n/.test(s.text ?? "") ? { effect: "nothing" } : {}), ...s, ...(s.control === 1 ? { control: number } : {}) }));
   const began = performance.now();
   const r = await ev.call({ id: "1", name: "act", args: { steps: said } });
   took = (performance.now() - began) / 1000;
@@ -195,11 +195,13 @@ let off = [0, 0], ratio = 1;
 const front = () => real.front();
 const LEFT = /^(?:truth|holiday|credential manager|.*notepad|backup|photos|notes|camera|calendar|letter)\b(?!.*(?:edge|chrome))/i;
 async function toFront(): Promise<void> {
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     const f = await front();
     if (/developer mode/i.test(f.title)) { await real.keys([["esc"]]).catch(() => {}); await sleep(300); continue; } // the browser's note about the extension
     if (/edge|chrome/i.test(f.app)) return;
-    if (/^Program Manager$/.test(f.title)) { await real.keys([["win", "d"]]).catch(() => {}); await sleep(1200); continue; } // an earlier case showed the desktop
+    if (/^(?:Program Manager)?$/.test(f.title)) { // an earlier case showed the desktop, or it only has the keyboard: a click on the browser, then win+d in turns
+      await (i % 2 ? real.keys([["win", "d"]]) : real.click({ x: 500, y: 600 }, "left", 1)).catch(() => {}); await sleep(1200); continue;
+    }
     if (LEFT.test(f.title)) { await real.keys([["alt", "f4"]]).catch(() => {}); await sleep(500); continue; } // a window an earlier case left behind
     await real.click({ x: 500, y: 600 }, "left", 1).catch(() => {}); // the empty lower part of the page
     await sleep(300);

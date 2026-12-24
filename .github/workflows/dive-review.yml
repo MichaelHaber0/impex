@@ -53,7 +53,11 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - if: ${{ contains(matrix.part, 'pc') || matrix.part == 'load' }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File review/dive/like-a-pc.ps1
-      - if: ${{ matrix.part != 'eyes' && matrix.part != 'cure' && matrix.part != 'load' && !contains(matrix.part, 'pc') && !contains(matrix.part, 'ways') && !contains(matrix.part, 'third') && !contains(matrix.part, 'fourth') && !contains(matrix.part, 'fifth') && !contains(matrix.part, 'sixth') }}
+      - if: ${{ startsWith(matrix.part, 'only ') }}
+        run: node review/dive/truth.ts "--only=$("${{ matrix.part }}".Substring(5))"
+        env:
+          IMPEX_ROOT: under-test
+      - if: ${{ !startsWith(matrix.part, 'only ') && matrix.part != 'eyes' && matrix.part != 'cure' && matrix.part != 'load' && !contains(matrix.part, 'pc') && !contains(matrix.part, 'ways') && !contains(matrix.part, 'third') && !contains(matrix.part, 'fourth') && !contains(matrix.part, 'fifth') && !contains(matrix.part, 'sixth') }}
         run: node review/dive/truth.ts --shard=${{ matrix.part }}
         env:
           IMPEX_ROOT: under-test
@@ -94,7 +98,7 @@ jobs:
         run: node review/dive/load.mjs under-test
       - if: ${{ matrix.part == 'load' }}
         working-directory: under-test
-        run: 'npm run check:window -- --only=Dive:'
+        run: 'npm run check:window -- --only=Dive: --shots=../truth-pictures'
       - if: ${{ matrix.part == 'eyes' }}
         run: node review/dive/eyes.ts
         env:

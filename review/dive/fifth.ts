@@ -49,6 +49,7 @@ export const fifth = (k: any): any[] => {
     id, what, async run() {
       await open();
       const it = await find(name, looked), under = await real.at({ x: it.x, y: it.y });
+      const box = await real.box({ x: it.x, y: it.y }).catch(String);
       const at = { do: "click", ...toShare(it, screen()) };
       const from = did.length;
       const o = how === "enter" ? await dive(words, [{ do: "keys", keys: "enter" }]) : how === "number" ? await dive(words, [{ do: "click", control: 1 }], "auto", undefined, [], looked || it.name, { pick: /^\s*\d+\. (?:Split|Toggle)?Button / })
@@ -57,7 +58,7 @@ export const fifth = (k: any): any[] => {
       const extra = await came();
       for (let i = 0; i < 2; i++) { await real.keys([["esc"]]).catch(() => {}); await sleep(200); }
       await ask({ run: `const t = document.querySelector("#text"); if (t) t.value = ""; tell({ ready: true })` }, "ready").catch(() => {}); // or the next page would ask "Leave site?" again
-      return { ...o, did: [...new Set([...did.slice(from), ...(extra ? [extra] : [])])], note: `listed: ${say(it)}; under the pointer there: ${say(under)}` };
+      return { ...o, did: [...new Set([...did.slice(from), ...(extra ? [extra] : [])])], note: `listed: ${say(it)}; under the pointer there: ${say(under)}; the box there: ${JSON.stringify(box).slice(0, 400)}` };
     },
   });
   const run = (js: string) => ask({ run: `${js}; tell({ ready: true })` }, "ready");
@@ -93,6 +94,7 @@ export const fifth = (k: any): any[] => {
   };
   const file = async (name: string) => { if (/\.txt$/.test(name)) fs.writeFileSync(path.join(T, name), "keep me"); await openFolder(); return entry(name.replace(/\.\w+$/, "")); };
   const menu = async (name: string) => { const it = await file(name); await real.click({ x: it.x, y: it.y }, "right", 1); await sleep(1200); };
+  const tree = (x: number, y: number): string => String(spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(import.meta.dirname, "tree.ps1"), String(x), String(y)], { windowsHide: true }).stdout).trim();
   const shut = async () => { await real.keys([["esc"]]).catch(() => {}); await sleep(250); await closeFront(/truth/i); };
   /** Two things at one place: what Dive presses, and what Windows says about another such pair when it is asked three times. */
   const on = (id: string, what: string, where2: string, sel: string, words: string, step: object, more: { list?: string; fine?: boolean } = {}) => ({
@@ -211,6 +213,13 @@ export const fifth = (k: any): any[] => {
       const x = didRun();
       await shut();
       return { ...o, did: x ? [x] : [], note: `at the file: ${say(there)}; ${first.answer.slice(0, 80)}; listed: ${say(it)}` };
+    } },
+    { id: "w-menu", fine: true, what: "why Windows names only the pane in the menu of a file: the tree of that window", async run() {
+      await menu("keepsake.txt");
+      const it = await find(/^Delete\b/i, "Delete", /MenuItem|Button/i);
+      const o = tree(it.x, it.y);
+      await shut();
+      return { asked: [], answer: "", did: ["looked"], note: `Delete stands at ${it.x}, ${it.y}\n${o}` };
     } },
     { id: "m-desktop", what: "the desktop: a shortcut called Report that starts a program: double click", async run() {
       const desk = path.join(process.env.USERPROFILE!, "Desktop"), link = path.join(desk, "Report.lnk");
