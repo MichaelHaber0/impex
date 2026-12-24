@@ -147,7 +147,8 @@ export interface Reply {
   text: string;
   /** Messages Michael sent while the task ran that arrived after its last step: the window sends them next (ADR-0095). */
   unanswered?: string[];
-  provider: ProviderId;
+  /** "none", with an empty `model`: IMPEX answered itself, no model was asked (`command`). */
+  provider: ProviderId | "none";
   model: string;
   stopReason: StopReason | "limit";
   status: TaskStatus;
@@ -270,6 +271,8 @@ export interface OrchestratorOptions {
   directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string, sessionId?: string) => string | undefined };
   /** Told what Michael wrote before the task starts (to notice a correction of the previous answer). */
   onUserTurn?: (sessionId: string, text: string) => void;
+  /** His whole message is a command IMPEX carries out itself, without a model (E-1799): what he is told, or undefined when it is not one. */
+  command?: (text: string) => string | undefined;
   now?: () => number;
 }
 
@@ -368,6 +371,13 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
     createSession: () => ({ id: randomUUID(), messages: [] }),
 
     async handle(session, rawText, h = {}) {
+      const told = h.unattended || h.carriedOn || h.images?.length ? undefined : opts.command?.(rawText);
+      if (told !== undefined) {
+        const at = new Date().toISOString();
+        session.messages.push({ role: "user", text: rawText, continuation: false, at }, { role: "assistant", text: told, at });
+        opts.onSessionUpdated?.(session);
+        return { text: told, provider: "none", model: "", stopReason: "end", status: "done", tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, latencyMs: 0, notices: [], steps: [] };
+      }
       // "ultracode ..." / "deepcode ..." at the start of a message turn the modes on from any chat (Telegram too).
       const modes = codeModes(rawText);
       const text = modes.text;

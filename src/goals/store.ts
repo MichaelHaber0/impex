@@ -49,7 +49,7 @@ export interface Goal {
   /** ADR-0222: when the person was last sent a "still working" text for this goal. */
   pingedAt?: string;
   maxHours?: number;
-  /** Of these, the time IMPEX was off or its computer asleep: not counted (E-1792). */
+  /** Of these, the time the goal stood still: IMPEX off, its computer asleep, all work stopped or this goal paused by him. Not counted (E-1792, E-1796). */
   offMs?: number;
   /** ADR-0182: when the current run of passing faults (an outage, free models at their limit) began; cleared by progress. */
   faultSince?: string;
@@ -113,6 +113,9 @@ export const MAX_INTERRUPTED = 3;
 /** How long a goal waits after its n-th session in a row died with IMPEX: at once after one, longer after more. */
 export const interruptedWait = (n: number): number => (n <= 1 ? 0 : Math.min(60, 5 * 2 ** (n - 2)) * 60_000);
 
+/** The time of its allowance a goal has used. */
+export const workedMs = (g: Goal, now: number): number => Math.max(0, (g.paused ? Date.parse(g.paused.at) : now) - Date.parse(g.startedAt ?? g.createdAt) - (g.offMs ?? 0));
+
 export interface GoalStore {
   add(g: { title: string; objective: string; ask?: string; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): Goal;
   list(): Goal[];
@@ -129,7 +132,7 @@ export interface GoalStore {
    * happening), or stopped after MAX_INTERRUPTED in a row. Returns the goals it changed.
    */
   recoverRunning(): Goal[];
-  /** A sign of life, about once a minute while goals are worked on. A long gap since the last one, a restart included, is time a goal did not have (E-1792). */
+  /** A sign of life, about once a minute while goals may be worked on. A long gap since the last one, a restart included, is time no goal had (E-1792). */
   beat(): void;
   /** Told when this goal is changed (event-driven: a running session stops at once when its goal is cancelled or paused). Returns the unsubscribe. */
   watch(id: string, fn: (g: Goal) => void): () => void;
@@ -228,6 +231,8 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       delete goal.needs;
       delete goal.running;
       delete goal.faultSince;
+      // Up to the last sign of life: what came after it, the next one takes off (E-1796).
+      if (wasPausedOnly) goal.offMs = (goal.offMs ?? 0) + Math.max(0, alive - Date.parse(goal.paused!.at));
       delete goal.paused;
       // A fresh allowance is one of checks too: a goal that ended because they were used up would end the same way at once, whatever
       // it repaired (E-1434). What an audit refuted (`unproven`) stays until an audit clears it; what one confirmed is looked at again.
@@ -276,11 +281,20 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       return true;
     },
     beat() {
-      const t = now(), gap = t - alive;
+      const t = now(), since = alive;
       alive = t;
       const working = goals.filter((g) => g.status === "active");
-      if (gap > OFF_MS) for (const g of working) g.offMs = (g.offMs ?? 0) + gap;
-      if (gap > OFF_MS && working.length) persist();
+      let still = false;
+      for (const g of working) {
+        // A pause is taken off when it ends; a goal younger than the last sign of life lost only its own time.
+        const gap = (g.paused ? Math.min(t, Date.parse(g.paused.at)) : t) - Math.max(since, Date.parse(g.startedAt ?? g.createdAt));
+        if (gap <= OFF_MS) continue;
+        still = true;
+        g.offMs = (g.offMs ?? 0) + gap;
+        // Nor was any model asked in it: an outage is not a day old because the computer was off for one.
+        if (g.faultSince) g.faultSince = new Date(Math.min(t, Date.parse(g.faultSince) + gap)).toISOString();
+      }
+      if (still) persist();
       if (working.length) try { fs.utimesSync(file, t / 1000, t / 1000); } catch { /* the next save sets it */ }
     },
     recoverRunning() {

@@ -31,7 +31,7 @@ import { pause } from "../shared/sleep.ts";
 import { nextPhase, type Phase } from "../missions/state.ts";
 import { classifyFailure } from "../recovery/classify.ts";
 import { carriedRequirements, type Deed, deedsIn, mergeDeeds, mergePages, oneLine, whatIsThere, workspacesOf } from "./record.ts";
-import { GOAL_RUN, MAX_INTERRUPTED, type CutReason, type Goal } from "./store.ts";
+import { GOAL_RUN, MAX_INTERRUPTED, type CutReason, type Goal, workedMs } from "./store.ts";
 
 export { GOAL_RUN };
 
@@ -138,7 +138,10 @@ export function endsInRound(messages: ChatMessage[], goal: Goal, round: number):
 
 export interface Outcome {
   state: "done" | "continue" | "blocked";
+  /** What the goal needs of him, in one line. */
   needs?: string;
+  /** The same for his message, when there is more to say than a line holds. */
+  asks?: string;
   /** The reply without the marker line. */
   report: string;
   /** It said "done" and that does not count yet: why, for the next session. */
@@ -357,6 +360,11 @@ function stopsOf(app: App, id: string, pollMs = 2_000): { signal: AbortSignal; e
 /** How much of what an audit found the next session is told, all items together. */
 const AUDIT_FOUND_CHARS = 600;
 const clipEnd = (s: string, n: number) => (s.length > n ? `...${s.slice(-n)}` : s);
+/** The start of a text, cut where a word ends. */
+const clipWords = (s: string, n: number) => (s.length > n ? `${s.slice(0, n).replace(/\s+\S*$/, "")}…` : s);
+const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+/** How many of the points its final check doubts he is told. */
+const MAX_DOUBTS = 4;
 /** The parts of a message to him, a blank line between them. */
 const said = (...parts: Array<string | undefined>) => parts.map((p) => p?.trim()).filter(Boolean).join("\n\n");
 
@@ -424,7 +432,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
   const hours = goal.maxHours ?? app.config.goals.maxHours;
   // Its work is done and only the independent audit is still to come: no work session, no allowance of work (E-1562).
   const claim = goal.claim;
-  if (!claim && now() - Date.parse(goal.startedAt ?? goal.createdAt) - (goal.offMs ?? 0) >= hours * 3_600_000) {
+  if (!claim && workedMs(goal, now()) >= hours * 3_600_000) {
     const needs = `It worked for its ${hours}-hour allowance without finishing.`;
     const made = filesOf(app, goal, goal.did ?? [], "", AS_IT_IS);
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
@@ -592,8 +600,12 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
   let unchecked = "";
   const notProven = (list: readonly Refuted[]) => {
     refusal = `\n\nNot verified: the independent audit refuted ${list.length} claim(s) and no audit has cleared them since: ${list.slice(0, 6).map((r) => `"${r.item.slice(0, 80)}"`).join("; ")}.`;
-    const what = list.slice(0, 4).map((r) => `${r.item.slice(0, 60)}${r.found ? `: ${oneLine(r.found, 160)}` : ""}`);
-    out = { ...out, state: "blocked", needs: `Work sessions finished, but ${list.length} claim(s) the independent audit refuted were ticked again without a passing audit (${what.join("; ")}). They are not proven.` };
+    // He reads this on a phone: plain words, a line for each point (E-1798).
+    const what = list.slice(0, MAX_DOUBTS).map((r) => `${clipWords(r.item, 90)}${r.found ? `: ${clipWords(r.found, 180)}` : ""}`);
+    if (list.length > what.length) what.push(`and ${list.length - what.length} more`);
+    const it = list.length === 1 ? "it" : "them";
+    const doubts = `The work is finished, but my final check doubted ${counted(list.length, "point")} of it and has not cleared ${it} since`;
+    out = { ...out, state: "blocked", needs: `${doubts}: ${what.join("; ")}`, asks: `${doubts}. Please look at ${it} yourself:\n${what.map((w) => `- ${w}`).join("\n")}` };
     app.logger.info("goal_done_unproven", { goal: goal.id, round, unproven: list.length });
   };
   const nowRecord = recordOf(app, { ...goal, ...record }, session.messages);
@@ -610,7 +622,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
       out = { ...out, state: "continue" };
     } else {
       refusal = "\n\nNot verified: the program was never run in a way that shows it works after its last change.";
-      out = { ...out, state: "blocked", needs: "Work sessions finished, but the program was never tested or run to its end after its last change (starting it or seeing its process is not a check), so it is not known to work." };
+      out = { ...out, state: "blocked", needs: "The program is written, but it was never tested or run to its end after its last change (to see it start is no test), so I do not know that it works." };
     }
     app.logger.info("goal_done_program_unexercised", { goal: goal.id, round, refusals: programRefusals });
   }
@@ -652,7 +664,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
           app.goals.update(goal.id, { ...settled, costUsd, claim: kept, auditMisses: misses, nextRunAt: at(ms), notes: clipEnd(clipEnd(out.report, MAX_NOTES - 300) + note, MAX_NOTES) });
           return;
         } else if (unproven?.length) notProven(unproven);
-        else if (audit.unnamed) out = { ...out, state: "blocked", needs: `Work sessions finished, but the independent check of the result counts ${audit.unnamed} item(s) it did not name as failed. They are not proven.` };
+        else if (audit.unnamed) out = { ...out, state: "blocked", needs: `The work is finished, but my final check counted ${counted(audit.unnamed, "fault")} and did not say which, so please look at the result yourself.` };
         else unchecked = `Not checked independently: the final check could not be made (${audit.missed}), so only the work sessions themselves checked this.`;
       } else {
         const failed = audit.refuted.map((r) => r.item);
@@ -706,7 +718,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
     // A question of its own is his to answer; a result that IMPEX's own check does not accept is his to look at (E-1571).
     const made = asksHim ? { note: "", files: [] } : madeSoFar(out.report);
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
-    const told = tell(`Goal needs you: ${goal.title}`, said(out.needs, out.report, made.note, asksHim ? "" : `Say "resume goal ${goal.id}" and I work on it again.`), session.id, made.files, { category: "problem", priority: "high" });
+    const told = tell(`Goal needs you: ${goal.title}`, said(out.asks ?? out.needs, out.report, made.note, asksHim ? "" : `Say "resume goal ${goal.id}" and I work on it again.`), session.id, made.files, { category: "problem", priority: "high" });
     app.goals.update(goal.id, { ...base, status: "blocked", needs: out.needs ?? "" });
     app.goals.note(goal.id, "waiting for you");
     await told;
@@ -770,12 +782,13 @@ export async function runGoals(app: App, opts: GoalRunOptions & { everyMs?: numb
   await recoverGoals(app);
   const cap = Math.max(1, app.config.goals.concurrency ?? 1);
   const inFlight = new Map<string, Promise<void>>();
-  app.goals.beat();
-  const beat = setInterval(() => app.goals.beat(), 60_000);
+  const halted = () => Boolean(app.halt?.refusal("background"));
+  const beat = setInterval(() => { if (!halted()) app.goals.beat(); }, 60_000);
   beat.unref?.();
   while (!opts.signal.aborted) {
     // Halted by Michael: nothing starts; due goals wait where they are and go on after the resume (ADR-0200).
-    if (!app.halt?.refusal("background")) {
+    if (!halted()) {
+      app.goals.beat(); // first: what they lost by a stop, a restart or a sleeping computer is off before one is held to its hours (E-1796)
       for (const goal of app.goals.due()) {
         if (inFlight.size >= cap) break;
         if (inFlight.has(goal.id)) continue;

@@ -1,6 +1,6 @@
 # ADR-0363: A long goal keeps its own record, and its checks read that
 
-Status: accepted (2026-12-22). E-1420 to E-1430, E-1432, E-1434 to E-1436, E-1568, E-1570, E-1571, E-1763, E-1791, E-1792, E-1795. Builds on ADR-0020 (goals), ADR-0094 (a task is judged by
+Status: accepted (2026-12-22). E-1420 to E-1430, E-1432, E-1434 to E-1436, E-1568, E-1570, E-1571, E-1763, E-1791, E-1792, E-1795, E-1796, E-1799. Builds on ADR-0020 (goals), ADR-0094 (a task is judged by
 its record), ADR-0104 (durable goals), ADR-0182 (a day or more), ADR-0183 (acceptance). Live runs: `docs/evals/live-goals-2026-12-22.md`.
 
 ## Context
@@ -20,6 +20,10 @@ of his answer give no permission, no address and no requirement.
 **A refused "done" says why** in the notes of the next session. Four in a row that change nothing end the goal as blocked, with the reason,
 instead of using up its sessions. "Resume goal" gives it every check afresh.
 
+**"Resume goal" needs no model** (E-1799, `src/goals/words.ts`): what IMPEX tells him to say (resume, pause or cancel; with the goal's id, without it when one
+goal fits, or "all goals") is carried out when it is his whole message, before a model is asked, because it is said most when every model is at its limit.
+A model that resumes a goal is told that the goal works by itself: one did the goal's work a second time in the chat, on the same files.
+
 **The gates look where goals work**: in the project workspaces its record names. A specification is a file that was there before the goal wrote
 one of that name, never the file it was asked to make or IMPEX's own README. In the folder every chat, task and goal shares, a checklist counts
 only when a step of the goal names it: somebody else's open box held every running goal back.
@@ -35,8 +39,9 @@ by its own check, out of sessions or hours, stopped by faults), as "As it is now
 in exactly one (`src/brain/project-in-use.ts`). The record and the answer say which. An edit that is asked for again after a restart and is there
 already succeeds and says so, and a call refused for its path or for a missing field is put right by the next one of its kind (E-1791, E-1795).
 
-**Hours without IMPEX are not hours of work** (E-1792): the goals file is touched once a minute while goals run, and a gap of more than five minutes
-(off, a power cut, a sleeping computer) is taken off the allowance of ADR-0182. Waiting for a free model still counts.
+**Hours a goal stood still are not hours of work** (E-1792, E-1796): the goals file is touched once a minute while goals may be worked on, and a gap
+of more than five minutes (off, a power cut, a sleeping computer, his emergency stop) is taken off the allowance of ADR-0182 and off the day an outage
+may last; the time of a pause is taken off when it ends. Waiting for a free model still counts.
 
 ## Limits
 - A goal that wrote no checklist and was given no specification ends on its own session's word plus the deterministic checks; nobody else looks.

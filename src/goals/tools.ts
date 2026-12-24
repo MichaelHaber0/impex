@@ -18,6 +18,9 @@ export function describeGoal(g: Goal, now: number = Date.now(), halted = false):
   return `[${g.id}] ${g.title} (${state}, session ${g.rounds}/${g.maxRounds}, $${g.costUsd.toFixed(2)}${extra}${g.dueAt ? `, due ${g.dueAt.slice(0, 10)}` : ""})`;
 }
 
+/** What the model that starts or resumes a goal must know: told only "Resumed goal", it went on to do the goal's work in the chat, beside the goal's own session (E-1799). */
+const ALONE = "Its own work session begins within a minute and it goes on by itself; Michael is told when it is done or needs him. Say only that to him: nothing of its work is to be done in this conversation.";
+
 /**
  * Adds a goal unless the same one is already open; the one place both start_goal and the cloud server's owner API
  * (a goal handed over from the PC, ADR-0100) create goals, so both keep the same rules.
@@ -29,7 +32,7 @@ export function addGoal(store: GoalStore, g: { title: string; objective: string;
   const open = store.list().filter((x) => x.status === "active").length;
   if (open >= 5) throw new Error("Five goals are already running. Finish or cancel one first (list_goals).");
   const goal = store.add(g);
-  return `Started goal [${goal.id}] "${goal.title}". The first work session begins within a minute; Michael is told when it is done or blocked.`;
+  return `Started goal [${goal.id}] "${goal.title}". ${ALONE}`;
 }
 
 /**
@@ -139,13 +142,12 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     async run({ id, answer }) {
       const g = store.get(id);
       if (!g) throw new Error(`No goal with id ${id}.`);
-      if (g.status === "active" && !g.paused) return `Goal [${id}] is already running.`;
+      if (g.status === "active" && !g.paused) return `Goal [${id}] is already running. ${ALONE}`;
       const wasPaused = g.status === "active";
       // `answer` is the model's account of what he said, so it is a note; the message he typed is his word (E-1432).
       const origin = currentTaskOrigin();
       store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined, origin && !origin.unattended ? origin.said[0] : undefined);
-      if (wasPaused) return `Resumed goal [${id}] "${g.title}" from where it was paused.`;
-      return `Resumed goal [${id}] "${g.title}" with ${g.maxRounds} more sessions and a fresh time allowance.`;
+      return `Resumed goal [${id}] "${g.title}" ${wasPaused ? "from where it was paused" : `with ${g.maxRounds} more sessions and a fresh time allowance`}. ${ALONE}`;
     },
   };
 
