@@ -144,7 +144,7 @@ test("E-1643: PowerShell tells the code of its last program, which is the tests'
   }
   assert.equal(passes(run("npm test || exit 1", 0)), true);
   for (const command of ["if (Test-Path web) { cd web }; npm test", "& { npm test }; npm test"]) assert.equal(passes(run(command, 1)), false, command);
-  assert.equal(passes(run("if (Test-Path web) { cd web }; npm test", 0)), true);
+  assert.equal(passes(run("if (Test-Path web) { cd web }; npm test", 0)), windows, "bash knows no such line");
 });
 
 test("E-1643: the question to PowerShell changes neither what a line prints nor how it ends", (t) => {
@@ -168,18 +168,49 @@ test("E-1643: the question to PowerShell changes neither what a line prints nor 
   if (!shells) t.skip("no PowerShell here");
 });
 
+test("E-1643: a test within a group, a loop or behind a \"!\" counts only where its end is the end of the line", { skip: windows && "bash" }, () => {
+  // Every one of these ends with 0 though the test failed, or never ran (tried in a real bash).
+  for (const [command, pipe] of [
+    // An `exit` in a pipe, in the background or in brackets ends only a shell of its own.
+    ["npm test; exit $? | cat"], ["npm test || exit 1 &"], ["npm test; exit $? &"], ["npm test || exit 1 && echo ok &"], ["{ npm test || exit 1; } | tail -3", [1, 0]], ["{ npm test; exit $?; } | tail -3"], ["{ npm test || exit 1; } &"], ["{ npm test || exit 1; } && echo ok &"],
+    ["ls | { npm test || exit 1; }; echo done", [0]], ["npm test; ( exit $? ; ); echo done"], ["(npm test || exit 1); echo done"], ["npm test; { exit $? | cat; }; echo done", [0]], ["npm test || { exit 1 & }"], ["{ npm test; exit $?; } && { ls; pwd; } & sleep 0; echo done"],
+    // One command may open two groups, and the ")" of a `case` pattern closes none.
+    ["{ { npm test; exit $?; } | tail -3; }; echo done", [0]], ["( { npm test; exit $?; } | tail -3 ); echo done"], ["{ case a in a) ls;; esac; npm test; exit $?; } | cat; echo done", [0]], ["( case a in a) ls;; esac; npm test; exit $? ); echo done"],
+    // A "!" turns the result round.
+    ["! ls | npm test", [0, 1]], ["! { ls; npm test; }"], ["! ls | { cd .; npm test; }", [0, 1]], ["( ! ls | npm test )", [0]], ["ls | { ! ( cd .; npm test ); }", [0, 0]],
+    // `set` in a group is gone behind it, and "set -e" does nothing in one whose result is asked for.
+    ["{ set -o pipefail; npm test; } | cat", [1, 0]], ["{ set -e; npm test; echo x; } | cat", [1, 0]], ["{ set -e; npm test; echo x; } || true"], ["set -e; { npm test; echo x; } || true"], ["set -e; { npm test; echo x; } && echo y"],
+    ["set -o pipefail; (set +o pipefail; npm test | tail -3)", [0]], ["set -e; f() { set +e; }; f; npm test; echo ok"], ["set -e; f() { cd .; npm test; echo z; }; f || true"], ["if false; then cd .\nset -e; fi; npm test; echo done"],
+    // It may never have run, or not have been the last round.
+    ["ls || npm test"], ["ls || { cd .; npm test; }"], ["ls || ls | npm test", [0, 0]], ["ls || (cd . && npm test)"], ["if exit 0; then ls; fi; npm test"], ["until ! exit 0; do ls; done; npm test"],
+    ["f() { cd .; npm test; }"], ["f()\n{ cd .; npm test; }"], ["function f { cd .; npm test; }"], ["set -e; if false; then echo a\nnpm test; fi"], ["set -e; if ls; then echo a; else cd .\nnpm test; fi"], ["set -e; if ls x; then if ls; then cd .; fi\nnpm test; fi"], ["set -e; if ! if ls; then ls; fi; then cd .\nnpm test; fi"], ["set -e; while false; do cd .; npm test; done"], ["set -e; until ls; do cd .; npm test; done"],
+    ["set -e; for f in $NONE; do cd .; npm test; done"], ["set -e; case x in y) cd .; npm test; echo;; esac"], ["set -e\nwhile ls; npm test; do sleep 0; break; done"], ["{ trap 'exit 0' EXIT; npm test; }"], ["if trap 'exit 0' EXIT; then ls; fi; npm test"],
+    // A value that a name gets is a command, too, and the last one here.
+    ["{ npm test; }; ( x=1 )"], ["ls | ( npm test; x=1 )", [0, 0]], ["npm test | tail -3; ( x=1 )", [1, 0]],
+    // The shell tells the codes of its own last pipeline, not those of one in brackets.
+    ["echo a | ( (set -e; npm test) | cat )", [0, 0]],
+  ] as Array<[string, number[]?]>) assert.equal(passes(run(command, 0, pipe)), false, command);
+  for (const [command, pipe] of [
+    ["{ npm test || exit 1; } && echo ok"], ["npm test || exit 1; node s.js & sleep 1"], ["{ npm test || exit 1; }; echo done | cat", [0, 0]], ["{ npm test; exit $?; }"], ["cd . && { npm test || exit 1; }; echo done"], ["ls | cat; npm test || exit 1; echo done", [0]],
+    ["if ls; then echo ok; fi; npm test"], ["for f in a b; do echo $f; done; npm test && echo ok"], ["set -e; (cd . && ls); npm test; echo done"], ["set -euo pipefail\nfor d in a b; do echo $d; done\nnpm test | tail -3\necho done", [0]],
+    ["{ { npm test; }; }"], ["( ( npm test ) )"], ["case a in a) ls;; *) (cd .; ls);; esac; npm test; exit $?"], ["for d in a b; do (cd $d; pwd); done; npm test"], ["set -e; case a in a) ls;; esac; (ls; pwd); npm test; echo done"], ["while read l; do echo $l; done < a.txt; npm test"], ["if [ -f x ]; then echo done; fi && npm test"], ["f() { ls; }; f; npm test"], ["(cd web && npm test)"], ["{ cd web && npm test; }"], ["! grep -q TODO a.js; npm test"],
+  ] as Array<[string, number[]?]>) assert.equal(passes(run(command, 0, pipe)), true, command);
+});
+
 test("E-1643: a test that the line itself gives a shell to run is not overlooked behind one that passed", () => {
   const overlooked = windows
-    ? ["'npm test' | iex; pytest -q", "iex 'npm test'; pytest -q", "Set-Content t.ps1 'npm test'; ./t.ps1; pytest -q", "@'\nnpm test\n'@ | Out-File t.ps1\n. ./t.ps1\npytest -q", "@'\nnpm test\n'@ | pwsh -NoProfile -Command -\npytest -q"]
+    ? ["'npm test' | iex; pytest -q", "iex 'npm test'; pytest -q", "Set-Content t.ps1 'npm test'; ./t.ps1; pytest -q", "@'\nnpm test\n'@ | Out-File t.ps1\n. ./t.ps1\npytest -q", "@'\nnpm test\n'@ | pwsh -NoProfile -Command -\npytest -q",
+      "$r = iex 'npm test'; pytest -q", "if ($a) { iex 'npm test' }; pytest -q"]
     : ["bash <<'X'\nnpm test\nX\npytest -q", "echo 'npm test' | bash\npytest -q", "cat <<X | sh -x\nnpm test\nX\npytest -q", "bash -s a b <<X\nnpm test\nX\npytest -q", "source <(echo 'npm test'); pytest -q", "docker compose exec app npm test; pytest -q",
-      "cat > t.sh <<'X'\nnpm test\nX\nsh t.sh; pytest -q", "echo 'npm test' > t.sh; . ./t.sh; pytest -q", "echo 'npm test' | tee -a t.sh; ./t.sh; pytest -q"];
+      "cat > t.sh <<'X'\nnpm test\nX\nsh t.sh; pytest -q", "echo 'npm test' > t.sh; . ./t.sh; pytest -q", "echo 'npm test' | tee -a t.sh; ./t.sh; pytest -q",
+      "x=$(eval \"npm test\"); pytest -q", "if bash -c 'npm test'; then ls; fi; pytest -q", "echo \"$(sh -c 'npm test')\"; pytest -q", "(CI=1 bash -c 'npm test'); pytest -q"];
   for (const command of overlooked) {
     assert.equal(passes(run(command, 0)), false, command);
     assert.match(deepCodeGate([edited, run(command, 0)]).why!, /which hides whether it passed/, command);
   }
   // As a text that is only written or shown, it runs nothing.
   const shown = windows ? ["Write-Output 'npm test'; pytest -q", "Set-Content notes.txt 'npm test'; gc notes.txt; pytest -q", "Set-Content t.ps1 'npm test'; ./other.ps1; pytest -q"]
-    : ["cat > README.md <<'X'\nRun npm test.\nX\npytest -q", "echo 'npm test' > notes.txt; cat notes.txt; pytest -q", "git commit -m 'npm test is green'; pytest -q", "cat > t.sh <<'X'\nnpm test\nX\nbash other.sh; pytest -q", "echo hi | bash; pytest -q"];
+    : ["cat > README.md <<'X'\nRun npm test.\nX\npytest -q", "echo 'npm test' > notes.txt; cat notes.txt; pytest -q", "git commit -m 'npm test is green'; pytest -q", "git commit -m 'do sh and npm test (bash npm test)'; pytest -q", "cat > t.sh <<'X'\nnpm test\nX\nbash other.sh; pytest -q", "echo hi | bash; pytest -q"];
   for (const command of shown) assert.equal(passes(run(command, 0)), true, command);
 });
 

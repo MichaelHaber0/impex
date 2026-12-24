@@ -102,7 +102,7 @@ export const commandParts = (line: string): string[] => commandsOf(line).map((p)
  * "||" or `then` may not have run: it can only turn off.
  */
 function setOptions(words: string, on: Set<string>, ran: boolean): void {
-  const m = /^((?:then|else|do)\s+)?set\s+(.*)$/s.exec(words);
+  const m = /^(.*?[\s({])?set\s+(.*)$/s.exec(words);
   if (!m) return;
   const t = m[2]!.split(/\s+/), sure = ran && !m[1];
   for (let i = 0; i < t.length; i++) {
@@ -114,6 +114,72 @@ function setOptions(words: string, on: Set<string>, ran: boolean): void {
       if (flag === "o" && t[i + 1]) change(t[++i]!);
     }
   }
+}
+
+const PIPED = /^\|&?$/;
+/** No command: what is left behind the last one, or the bracket that closes a group. */
+const isEnd = ({ lead, words }: Part): boolean => !lead.trim() && /^[)}\s]*$/.test(words);
+/** Where the pipeline of the command at `k` starts. */
+const startOf = (cmds: readonly Part[], k: number): number => { while (k > 0 && PIPED.test(cmds[k - 1]!.then)) k--; return k; };
+/** A `{ }`, `( )` or function body, from the command that opens it to the one that closes it. */
+interface Group { from: number; to: number; /** The brackets open before it. */ under: number; outer: Group | undefined }
+/** Where a command stands: the innermost group around it, its own ("( npm test )") included, the outermost that it opens, and whether in an `if`, a loop or a `case`. */
+interface Place { group: Group | undefined; opens: Group | undefined; branch: boolean }
+/** What may stand in front of a command's own first word. */
+const BEFORE_FIRST = /^(?:(?:then|else|elif|do|!)\s+|[({]\s*)+/;
+const PLACES = new WeakMap<readonly Part[], Place[]>();
+function placesOf(cmds: readonly Part[]): Place[] {
+  let places = PLACES.get(cmds);
+  if (places) return places;
+  PLACES.set(cmds, (places = []));
+  const many = (text: string, what: RegExp) => text.match(what)?.length ?? 0;
+  let group: Group | undefined, open = 0, branches = 0, cases = 0;
+  for (const [i, { lead, words }] of cmds.entries()) {
+    let first = words.replace(BEFORE_FIRST, "");
+    if (/^(?:fi|done|esac)(?![\w-])/.test(first)) branches = Math.max(0, branches - 1);
+    if (/^esac(?![\w-])/.test(first)) cases = Math.max(0, cases - 1);
+    for (let m; (m = /^(?:(if|while|until)|for|(case)|select)(?=\s)/.exec(first)); branches++) {
+      if (m[2]) cases++;
+      first = m[1] ? first.slice(m[0].length).trimStart().replace(BEFORE_FIRST, "") : "";
+    }
+    // The ")" behind the pattern of a `case` closes nothing.
+    const more = many(lead + words, /[({]/g) - many(cases ? words.replace(/^(?:.*?\sin\s+)?[^\s()]*\)/, "") : words, /[)}]/g);
+    let opens: Group | undefined;
+    for (let n = 0; n < Math.max(more, many(lead, /[({]/g)); n++) {
+      group = { from: i, to: cmds.length - 1, under: open + n, outer: group };
+      opens ??= group;
+    }
+    places.push({ group, opens, branch: branches > 0 });
+    open += more;
+    for (; group && group.under >= open; group = group.outer) group.to = i;
+  }
+  return places;
+}
+/** The groups around the command at `k`, from the inside out. */
+function groupsOf(cmds: readonly Part[], k: number): Group[] {
+  const out: Group[] = [];
+  for (let g = placesOf(cmds)[k]!.group; g; g = g.outer) out.push(g);
+  return out;
+}
+
+/**
+ * Whether the command at `k` may be left out though the line goes on, or its result does not count: in an `if`, a loop, a `case` or
+ * the body of a function, or where a "!" turns it round. (In PowerShell all of these have a "{", which hides the result anyway.)
+ */
+function isLoose(cmds: readonly Part[], k: number): boolean {
+  const groups = groupsOf(cmds, k).map((g) => g.from);
+  return (!POWERSHELL && placesOf(cmds)[k]!.branch) || [k, ...groups].some((i) => [i, startOf(cmds, i)].some((j) => /^!\s/.test(cmds[j]!.words))) ||
+    groups.some((i) => /^(?:function\s|[\w.:-]+\s*\(\s*\))/.test(cmds[i]!.words) || /\(\s*\)$/.test(cmds[i - 1]?.words ?? ""));
+}
+
+/** Whether an `exit` at `k` ends only a shell of its own, and the line goes on: in "( )", in a pipe or in the background, alone or with a group around it. */
+function inOwnShell(cmds: readonly Part[], k: number): boolean {
+  const places = placesOf(cmds);
+  return cmds[k]!.depth > 0 || [{ from: k, to: k }, ...groupsOf(cmds, k)].some(({ from, to }) => {
+    if (PIPED.test(cmds[from - 1]?.then ?? "") || PIPED.test(cmds[to]!.then)) return true;
+    while (/^(?:&&|\|\||\|&?)$/.test(cmds[to]!.then) && cmds[to + 1]) to = places[to + 1]!.opens?.to ?? to + 1;
+    return cmds[to]!.then === "&";
+  });
 }
 
 /** Windows runs a command line in PowerShell: there `set -e` is only an error message, and `$?` is true or false, so that `exit $?` ends with 0 after a failure. */
@@ -128,19 +194,19 @@ const fails = (code: string): boolean => /^[1-9]\d{0,2}$/.test(code) && Number(c
  * proves nothing (OpenCode review of PR 80).
  */
 function failureShows(cmds: readonly Part[], k: number, on: ReadonlySet<string>): boolean {
-  if (POWERSHELL && cmds.some((c, j) => j <= k && (c.lead + (j < k ? c.words : "")).includes("{") && within(cmds, j, k))) return false; // `& { npm test }` ends with 0
+  if (POWERSHELL && groupsOf(cmds, k).some(({ from }) => (cmds[from]!.lead + (from < k ? cmds[from]!.words : "")).includes("{"))) return false; // `& { npm test }` ends with 0
   let hopped = false; // passed an "&&": "set -e" no longer stops at the failure
   for (let j = k; ; ) {
     let then = cmds[j]!.then;
     // Nothing but a closing bracket after ";" or a new line: the group or the line ends there ("npm test;", "{ npm test; } && x").
-    while ((then === ";" || then === "\n") && j + 1 < cmds.length && /^[)}\s]*$/.test(cmds[j + 1]!.words)) then = cmds[++j]!.then;
+    while ((then === ";" || then === "\n") && j + 1 < cmds.length && isEnd(cmds[j + 1]!)) then = cmds[++j]!.then;
     if (then === "") return true;
     const next = cmds[j + 1]!;
     if (then === "&&") { hopped = true; j++; continue; }
     if ((then === "|" || then === "|&") && on.has("pipefail")) { j++; continue; }
-    // In a group with a pipe behind it, "set -e" ends only the group.
-    if (then === ";" || then === "\n") return (on.has("errexit") && !hopped && !cmds.some((c) => /[({]/.test(c.lead))) || HANDS_ON.test(next.raw);
-    const leavesWith = then === "||" && next.depth === 0 && /^exit\s/.test(next.words) && fails(next.words.slice(5).trim()) && !/^\|&?$/.test(next.then); // in a pipe it ends only its part
+    // In a group "set -e" may end only the group, or nothing.
+    if (then === ";" || then === "\n") return (on.has("errexit") && !hopped && !groupsOf(cmds, k).length) || (HANDS_ON.test(next.raw) && !inOwnShell(cmds, j + 1));
+    const leavesWith = then === "||" && /^exit\s/.test(next.words) && fails(next.words.slice(5).trim()) && !inOwnShell(cmds, j + 1);
     // PowerShell 7 knows no `exit` behind "||" ("the term 'exit' is not recognized"): the line goes on with that error.
     if (!POWERSHELL || !leavesWith || !next.then) return leavesWith;
     j++;
@@ -159,13 +225,18 @@ const REDIRECT = /\s*(?:\d|&)?>>?\s*(?:&\d|"[^"]*"|'[^']*'|[^\s"']+)/g;
 const MOVES = /^(?:cd|chdir|sl|pushd|popd|Set-Location|Push-Location|Pop-Location)(?=\s|$)/i;
 const INTO = /^(?:cd(?:\s+\/d)?|chdir|sl|pushd|Set-Location|Push-Location)\s+(?:--\s+)?("[^"]*"|'[^']*'|[^\s"'-][^\s"']*)[\s)}]*$/i;
 
+/** What may stand in front of a command within a part of a line, besides its beginning. */
+const IN_FRONT = String.raw`(?:[(){\`!]|\$[\w:.]+\s*\+?=|\b(?:if|elif|while|until|then|else|do)\s)\s*(?:\w+=\S*\s+)*`;
 /** A test command that something else in the line runs: `if npm test`, `x=$(npm test)`, `$x = npm test`, `bash -c "npm test"`. Nothing shows how it ended. */
-const RUNS_INSIDE = /(?:[(){`!]|\$[\w:.]+\s*\+?=|\b(?:if|elif|while|until|then|else|do)\s)\s*(?:\w+=\S*\s+)*$/;
-const RUNS_WORDS = /^(?:bash|sh|zsh|dash|ksh|eval|trap|xargs|find|parallel|watch|cmd|pwsh|powershell|source|\.|coproc|ssh|su|script|flock|setsid|stdbuf|docker|podman|wsl|poetry|uv|pipenv|pdm|hatch|conda|iex|Invoke-(?:Expression|Command)|icm|Start-(?:Process|Job)|saps|start)(?:\.exe)?(?=\s)/i;
-const runsTestInside = ({ lead, raw }: Part): boolean => {
+const RUNS_INSIDE = new RegExp(`${IN_FRONT}$`);
+const RUNNER = String.raw`(?:bash|sh|zsh|dash|ksh|eval|trap|xargs|find|parallel|watch|cmd|pwsh|powershell|source|\.|coproc|ssh|su|script|flock|setsid|stdbuf|docker|podman|wsl|poetry|uv|pipenv|pdm|hatch|conda|iex|Invoke-(?:Expression|Command)|icm|Start-(?:Process|Job)|saps|start)(?:\.exe)?(?=\s)`;
+const RUNS_WORDS = new RegExp(`(?:^|${IN_FRONT})${RUNNER}`, "i");
+/** The same in a text in quotes: `echo "$(bash -c 'npm test')"`. */
+const RUNS_IN_TEXT = new RegExp(`(?:\\$\\(|\`)\\s*${RUNNER}`, "i");
+const runsTestInside = ({ lead, words, raw }: Part): boolean => {
   if (TEST_COMMAND.test(lead)) return true; // X="$(npm test)" node a.js
-  const at = TEST_COMMAND.exec(raw)?.index ?? -1;
-  return at > 0 && (RUNS_WORDS.test(raw) || RUNS_INSIDE.test(raw.slice(0, at)));
+  const at = TEST_COMMAND.exec(raw)?.index ?? -1, front = raw.slice(0, Math.max(at, 0));
+  return at > 0 && (RUNS_WORDS.test(words.slice(0, at)) || RUNS_IN_TEXT.test(front) || RUNS_INSIDE.test(front));
 };
 
 /** A shell without a script: it runs what it is given. */
@@ -192,7 +263,7 @@ interface TestRun {
 /** What a PowerShell line may hold besides its one test run for the last program's code to be that run's: no other program. */
 const NO_PROGRAM = /^(?:(?:Select|Sort|Group|Measure|Tee|Out|Format|Set|Add|Push|Pop|Get|Test|Write)-[A-Za-z]+|select|sls|sort|group|measure|tee|echo|write|cat|type|gc|dir|ls|gci|pwd|gl|cd|chdir|sl|pushd|popd|ft|fl)(?=\s|$)[^{(]*$|^\$[\w:]+\s*=\s*["']?[\w.]*["']?$|^$/i;
 /** Where a command starts in a part of a line: at its front, behind `then` or `case a in b)`, in PowerShell's `if (...) { return }`. */
-const FRONT = String.raw`(?:^|[(){]\s*|\b(?:then|else|do|builtin|command)\s+)`;
+const FRONT = String.raw`(?:^|${IN_FRONT}|\b(?:builtin|command)\s+)`;
 const WAY_OUT = new RegExp(`${FRONT}(?:exit|logout|return)(?=[\\s)}]|$)[ \\t]*([^\\s)}]*)`, "g");
 /** What it runs may leave, or change what the names behind it mean. */
 const TAKES_OVER = new RegExp(`${FRONT}(?:eval|source|\\.)(?=\\s)|\\(\\)\\s*\\{|^function\\s`);
@@ -210,21 +281,13 @@ function leaves(cmds: readonly Part[], j: number): boolean {
   });
 }
 
-/** Where the pipeline of the command at `k` starts. */
-const startOf = (cmds: readonly Part[], k: number): number => { while (k > 0 && /^\|&?$/.test(cmds[k - 1]!.then)) k--; return k; };
-/** Whether a bracket that the command at `j` opens is still open at the one at `k`; the command at `k` itself stands in it, too. */
-function within(cmds: readonly Part[], j: number, k: number): boolean {
-  const many = (text: string, what: RegExp) => text.match(what)?.length ?? 0;
-  for (let i = j, open = 0; i < k; i++) if ((open += many(cmds[i]!.lead + cmds[i]!.words, /[({]/g) - many(cmds[i]!.words, /[)}]/g)) <= 0) return false;
-  return true;
-}
 /**
  * Whether the line can end well although the command at `k` never ran: it stands behind "||" or in a group that does, or
  * behind an "exit"; or a trap answers with an exit code of its own.
  */
 function maySkip(cmds: readonly Part[], k: number): boolean {
-  const first = startOf(cmds, k);
-  return cmds.some((c, j) => (j < first && (leaves(cmds, j) || (c.then === "||" && within(cmds, j + 1, first)))) || (/^trap\s/.test(c.words) && /\bexit\b/.test(c.raw)));
+  const first = startOf(cmds, k), inside = [first, ...groupsOf(cmds, first).map((g) => g.from)];
+  return cmds.some((c, j) => (j < first && (leaves(cmds, j) || (c.then === "||" && inside.includes(j + 1)))) || (/(?:^|\s)trap\s/.test(c.words) && /\bexit\b/.test(c.raw)));
 }
 
 /**
@@ -235,8 +298,9 @@ function ownExit(cmds: readonly Part[], k: number, exits: StepRecord["exits"], l
   if (exits?.program !== undefined) return cmds.every((c, j) => j === k || (NO_PROGRAM.test(c.words) && !/LASTEXITCODE\s*=/i.test(c.words))) ? exits.program : undefined;
   if (!exits?.pipe) return undefined;
   let last = cmds.length - 1;
-  while (last > k && /^[)}\s]*$/.test(cmds[last]!.words)) last--;
+  while (last > k && isEnd(cmds[last]!)) last--;
   const first = startOf(cmds, last), length = last - first + 1;
+  if (groupsOf(cmds, last).some((g) => g.from < first)) return undefined; // of a shell within this one nothing is told
   if (k < first || exits.pipe.length !== length || !/^[;\n]?$/.test(cmds[last]!.then)) return undefined;
   // The pipeline ran if the shell came to it: not behind "||", nor behind a way out.
   if (exits.pipe.at(-1) !== lineCode || cmds[first - 1]?.then === "||" || cmds.slice(0, first).some((c, j) => leaves(cmds, j) || (TAKES_OVER.test(c.words) && cmds[j - 1]?.then !== "||"))) return undefined;
@@ -248,7 +312,7 @@ function ownExit(cmds: readonly Part[], k: number, exits: StepRecord["exits"], l
 /** The programs of a command step whose own exit code the shell told beyond doubt. `last`: its code is the line's. */
 export function pipeExits(s: StepRecord): Array<{ words: string; raw: string; code: number; last: boolean }> {
   if (!s.exits || !COMMAND_TOOLS.has(s.tool) || s.denied) return [];
-  const cmds = commandsOf(shellCommand(s)), lineCode = Number(/^exit code (-?\d+)/.exec(s.output)?.[1] ?? 1), end = cmds.findLastIndex((c) => !/^[)}\s]*$/.test(c.words));
+  const cmds = commandsOf(shellCommand(s)), lineCode = Number(/^exit code (-?\d+)/.exec(s.output)?.[1] ?? 1), end = cmds.findLastIndex((c) => !isEnd(c));
   return cmds.flatMap(({ words, raw }, k) => {
     const code = ownExit(cmds, k, s.exits, lineCode);
     return code === undefined || !words ? [] : [{ words, raw, code, last: k === end }];
@@ -279,8 +343,8 @@ function testRunOf(s: StepRecord): TestRun | undefined {
   const run: TestRun = { words: "", dir: folderKey(inputOf(s).cwd), ends: [] };
   let moved = 0;
   cmds.forEach(({ words, raw, env, depth }, k) => {
-    const before = cmds[k - 1]?.then ?? "", piped = /^\|&?$/; // each part of a pipe is a shell of its own
-    if (depth === 0 && !POWERSHELL && !piped.test(before) && !piped.test(cmds[k]!.then)) setOptions(words, on, !/^(?:&&|\|\|)$/.test(before));
+    // Each part of a pipe is a shell of its own, and so may a group be.
+    if (!POWERSHELL) setOptions(words, on, !/^(?:&&|\|\||\|&?)$/.test(cmds[k - 1]?.then ?? "") && !PIPED.test(cmds[k]!.then) && !groupsOf(cmds, k).length && !isLoose(cmds, k));
     if (MOVES.test(raw) && !run.words) {
       const into = INTO.exec(raw)?.[1];
       run.dir = into ? folderKey(path.resolve(run.dir, into.replace(/^(["'])(.*)\1$/, "$2"))) : `${run.dir} ${raw}`; // "cd -", "popd": a folder of its own
@@ -289,7 +353,7 @@ function testRunOf(s: StepRecord): TestRun | undefined {
     if (TEST_COMMAND.exec(words)?.index !== 0) return;
     if (!run.words && moved > depth) run.dir += ` ${shellCommand(s)}`; // moved in a subshell only
     const code = failureShows(cmds, k, on) ? (s.ok ? lineCode : lineCode || 1) : ownExit(cmds, k, s.exits, lineCode);
-    run.ends.push(NO_TESTS.test(s.output) ? "none" : code === 0 && maySkip(cmds, k) ? "hidden" : endOf(words, code, !failureShows(cmds, k, on)));
+    run.ends.push(NO_TESTS.test(s.output) ? "none" : isLoose(cmds, k) || (code === 0 && maySkip(cmds, k)) ? "hidden" : endOf(words, code, !failureShows(cmds, k, on)));
     run.words += `${run.words ? " && " : ""}${env}${raw.replace(REDIRECT, "").replace(/[\s)}]+$/, "").replace(SHOWN_ONLY, "").replace(/\s+/g, " ")}`;
   });
   if (run.words && (cmds.some(runsTestInside) || runsGivenTest(shellCommand(s), cmds))) run.ends.push("hidden");
