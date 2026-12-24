@@ -695,18 +695,20 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
         confirmed = confirmedAfter(confirmed ?? [], open, audit.refuted, audit.all);
         unproven = audit.refuted.map((r) => ({ item: oneLine(r.item, 300), found: oneLine(r.found, 400) }));
         if (failed.length) {
+          let reopened = 0;
           for (const f of files) {
             const text = places.read(f);
             if (text === undefined) continue;
             const r = reopen(text, failed);
             const at = inWorkspaceOf(f, places.workspaces);
-            if (r.reopened) { try { if (at) at.ws.write(at.rel, r.text); else fs.writeFileSync(f, r.text); } catch { /* read-only: the notes still carry it */ } }
+            if (r.reopened) { try { if (at) at.ws.write(at.rel, r.text); else fs.writeFileSync(f, r.text); reopened += r.reopened; } catch { /* read-only: the notes still carry it */ } }
           }
           // With what it found: a session told only which box was opened looked again, found nothing and ticked it again (E-1566).
           const room = Math.floor(AUDIT_FOUND_CHARS / Math.min(6, failed.length));
           const what = audit.refuted.slice(0, 6).map((r) => `"${r.item.slice(0, 80)}"${r.found ? ` (it found: ${oneLine(r.found, room)})` : ""}`);
-          const boxes = failed.every((f) => ticks.includes(f)), again = boxes || files.length ? ", tick it again" : "";
-          refusal = `\n\nThe independent audit refuted ${boxes ? `${failed.length} of your ticks and they were reopened` : `${counted(failed.length, "point")} of the work${files.length ? " (a tick among them was reopened)" : ""}`}: ${what.join("; ")}${failed.length > 6 ? "; ..." : ""}. Look at each with a tool first. What is true: fix it for real, check it${again}. What is not: leave the work as it is${again && ", and tick it again"}.`;
+          // A point of the request has no box (ADR-0392): the next session is told of the ticks that really are open now.
+          const boxes = failed.every((f) => ticks.includes(f)), again = boxes || reopened ? ", tick it again" : "";
+          refusal = `\n\nThe independent audit refuted ${boxes ? `${failed.length} of your ticks and they were reopened` : `${counted(failed.length, "point")} of the work${reopened ? ` (${counted(reopened, "tick")} among them reopened)` : ""}`}: ${what.join("; ")}${failed.length > 6 ? "; ..." : ""}. Look at each with a tool first. What is true: fix it for real, check it${again}. What is not: leave the work as it is${again && ", and tick it again"}.`;
           app.logger.info("goal_done_audit_failed", { goal: goal.id, round, failed: failed.length });
           app.goals.update(goal.id, { phase: "improving" });
           out = { ...out, state: "continue" };

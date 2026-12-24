@@ -80,8 +80,8 @@ async function run(objective: string, script: (write: (file: string, text: strin
   for (let n = 0; n < rounds; n++) await runGoalRound(t.app, t.app.goals.get(id)!, { signal: new AbortController().signal, restMs: 0 });
   const goal = t.app.goals.get(id)!;
   t.app.close();
-  const checks = [...new Set(t.gemini.calls.flatMap((c) => c.messages).filter((m) => m.role === "user" && m.text.startsWith("Independent audit")).map((m) => m.text))];
-  return { goal, told, checks };
+  const prompts = [...new Set(t.gemini.calls.flatMap((c) => c.messages).filter((m) => m.role === "user").map((m) => m.text))];
+  return { goal, told, prompts, checks: prompts.filter((p) => p.startsWith("Independent audit")) };
 }
 const THREE = "Write hello.md with a greeting. Write bye.md with a farewell. Write index.md that links both files.";
 const done: FakeStep = { reply: "All the files are written and checked.\nGOAL: done" };
@@ -102,6 +102,9 @@ test("E-1954: what the checklist leaves out is part of the final check, in the r
   assert.match(r.checks[1]!, /, or in the request itself, in its own words/, "the second look is told where the claim comes from");
   assert.match(r.checks[2]!, /1\. Write index\.md that links both files \[request\] \(an earlier audit said/, "the next check has only that left");
   assert.deepEqual([r.goal.status, r.goal.audits], ["done", 2], r.goal.notes);
+  // Live, goal 4: "(a tick among them was reopened)" and "tick it again" for a point that no box stands for.
+  const next = r.prompts.find((p) => p.includes("work session 2 of at most"))!;
+  assert.match(next, /The independent audit refuted 1 point of the work: "Write index\.md that links both files" \(it found: there is no index\.md\)\. Look at each with a tool first\. What is true: fix it for real, check it\. What is not: leave the work as it is\./);
 });
 
 test("E-1954: a goal without a checklist is checked by its request, when that asks for several things and there is something to look at", async () => {
