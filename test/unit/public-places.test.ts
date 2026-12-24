@@ -1,6 +1,7 @@
 // Places, ways and money abroad on the public number (E-1851, E-1852, ADR-0400). Mocked: the map, the rate service and the models;
 // the accounts, the gate, the guards against leaks and the credit line are the real ones.
 import assert from "node:assert/strict";
+import { clockLine } from "../../src/public/clock.ts";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -138,6 +139,10 @@ test("a search for what has a tool of its own is told so, once: six searches for
   await p.say("what time does target close today"); assert.deepEqual(told(), ["find_places, directions", undefined]);
   await p.say("search the web for poems about autumn"); assert.deepEqual(told(), [undefined]);
   await p.say("is flight UA100 on time today"); assert.deepEqual(told(), [undefined, undefined], "it was used already");
+});
+
+test("the weekday is said, also when nobody knows where the user is", () => {
+  assert.match(clockLine(Date.parse("2026-12-24T20:00:00Z"), undefined), /\(UTC, a Thursday\)/); assert.match(clockLine(Date.parse("2026-12-24T20:00:00Z"), "America/New_York"), /\bThu/);
 });
 
 test("the privacy page says where the words of a place, a way, a currency and a picture go", () => {

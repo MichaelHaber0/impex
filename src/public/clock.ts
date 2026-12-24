@@ -8,7 +8,8 @@ import { validZone, type AccountState } from "./account-state.ts";
 
 /** One line for the system prompt. */
 export function clockLine(now: number, zone: string | undefined): string {
-  const utc = `Current time: ${new Date(now).toISOString()} (UTC).`;
+  // The weekday is said: small models searched the web for "what day of the week is December 24".
+  const utc = `Current time: ${new Date(now).toISOString()} (UTC, a ${new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(now)}).`;
   return zone ? `${utc} For the user it is ${localWhen(now, zone)} (${zone}, ${localIso(now, zone)}): every time they say or hear is in that zone.`
     : `${utc} The user's time zone is not known: before anything at a clock time, ask which city they are in and call set_timezone, but not for a calendar file: it keeps the time as they said it.`;
 }

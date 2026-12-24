@@ -55,6 +55,8 @@ const SHOPS: Record<string, [name: string, link: (q: string) => string]> = {
 
 const GIVE = "Give the link exactly as it stands, on a line of its own.";
 const LAST = `${GIVE} It opens filled in, but nothing is booked, ordered or paid by it: that last tap is the user's. Say so.`;
+/** Seen live: with this link in hand, models went on searching for fares nobody gives a program, until no round was left for an answer. */
+const PRICES = " Today's prices and what is free are only on that page, a search will not find them: answer now with the link.";
 const need = (field: string, what: string): never => { throw new NotAttempted(`Give \`${field}\`: ${what}. If the user did not say it, ask them.`); };
 const people = (n: number | undefined) => (n ? `, ${n} ${n === 1 ? "person" : "people"}` : "");
 /** "Fri, Jan 15"; throws for a day there is not. */
@@ -90,7 +92,7 @@ export async function linkFor(i: LinkWish, desk: LinkDesk, signal: AbortSignal):
       if (!from) need("from", "the city or airport it starts from");
       if (!goal) need("to", "the destination");
       const days = i.date ? ` on ${i.date}${i.until ? ` through ${i.until}` : ""}` : "", q = `${i.date && !i.until ? "one way " : ""}flights from ${from} to ${goal}${days}${i.people && i.people > 1 ? ` for ${i.people} adults` : ""}`;
-      return one(`Google Flights: ${from} to ${goal}${when}${people(i.people)}`, `https://www.google.com/travel/flights?${query({ q })}`, LAST);
+      return one(`Google Flights: ${from} to ${goal}${when}${people(i.people)}`, `https://www.google.com/travel/flights?${query({ q })}`, LAST + PRICES);
     }
     case "flight_status": {
       const m = FLIGHT.exec(what);
@@ -114,7 +116,7 @@ export async function linkFor(i: LinkWish, desk: LinkDesk, signal: AbortSignal):
       const town = to || what;
       if (!town) need("to", "the town");
       const q = `${to && what ? what : "hotels"} in ${town}${i.date && i.until ? ` from ${i.date} to ${i.until}` : ""}`;
-      return one(`Google Hotels: ${q}${i.date && !i.until ? ` (${named(i.date)}: the check-out is missing)` : ""}${people(i.people)}`, `https://www.google.com/travel/hotels?${query({ q })}`, `${LAST}${i.people && i.people !== 2 ? ` The page starts with 2 guests: tell them to set ${i.people}.` : ""}`);
+      return one(`Google Hotels: ${q}${i.date && !i.until ? ` (${named(i.date)}: the check-out is missing)` : ""}${people(i.people)}`, `https://www.google.com/travel/hotels?${query({ q })}`, `${LAST}${PRICES}${i.people && i.people !== 2 ? ` The page starts with 2 guests: tell them to set ${i.people}.` : ""}`);
     }
     case "table": {
       const term = what || to;

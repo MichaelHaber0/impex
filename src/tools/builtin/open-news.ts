@@ -1,7 +1,7 @@
 // The news without a search engine (E-1854, ADR-0400): "what's in the news today", "any news about Nvidia". The search engines refuse
 // the server, and the feeds of Google, Bing and most newspapers may not be used in a service for others (ADR-0368). Two sources may:
 //   Wikipedia's pages of current events: written by volunteers, a newspaper linked behind every event, free with a credit (CC BY-SA 4.0)
-//   Hacker News' open search, for a topic: which articles people in tech read, with their address (no key; 10,000 questions an hour)
+//   Hacker News' open search, for a topic: which articles people in tech read, with their address (no key)
 // Each page is asked for at most once in half an hour, for everybody together. Everybody can write there: the text is untrusted.
 import { htmlToText } from "../../shared/html.ts";
 import { readCapped } from "./fetch-url.ts";

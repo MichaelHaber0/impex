@@ -13,6 +13,7 @@ const urls = async (i: LinkWish) => (await linkFor(i, desk, signal)).urls;
 const said = async (i: LinkWish) => (await linkFor(i, desk, signal)).text;
 
 test("flights, hotels: the places and days stand in the link, and what is missing is asked for", async () => {
+  for (const kind of ["flight", "hotel"] as const) assert.match(await said({ kind, from: "Boston", to: "Miami" }), /only on that page, a search will not find them: answer now/);
   assert.deepEqual(await urls({ kind: "flight", from: "Boston", to: "Miami", date: "2027-01-15", until: "2027-01-20", people: 2 }), ["https://www.google.com/travel/flights?q=flights+from+Boston+to+Miami+on+2027-01-15+through+2027-01-20+for+2+adults"]);
   assert.deepEqual(await urls({ kind: "flight", from: "JFK", to: "Tel Aviv", date: "2027-02-03" }), ["https://www.google.com/travel/flights?q=one+way+flights+from+JFK+to+Tel+Aviv+on+2027-02-03"]);
   assert.deepEqual(await urls({ kind: "flight", from: "Boston", what: "Miami" }), ["https://www.google.com/travel/flights?q=flights+from+Boston+to+Miami"], "a small model puts the destination in either field");
