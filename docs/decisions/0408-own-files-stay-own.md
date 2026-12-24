@@ -1,6 +1,6 @@
 # ADR-0408: What IMPEX starts, types or clicks never speaks as Michael
 
-Status: accepted (2026-12-24). E-2070 to E-2072. Builds on ADR-0091 (the server's fence) and ADR-0281 (protected files).
+Status: accepted (2026-12-24). E-2070 to E-2073. Builds on ADR-0091 (the server's fence) and ADR-0281 (protected files).
 
 ## Context
 IMPEX starts programs: commands, a project's checks, background processes, tools it wrote itself, install steps. They run as
@@ -41,6 +41,14 @@ command that names a protected file and undid changes to the safety code after s
   (`src/config/own-secrets.ts`). A model never needs them; names, addresses and hosts stay.
 - After text from outside, a program that presses keys itself, and a pattern that also fits `.env`, are refused like their
   plain forms (`src/governor-refusals.ts`).
+
+### The server's fence (`src/shell/fence.ts`, `hidden.ts`)
+- It belongs to the server that runs commands (`IMPEX_SERVER_CONTROL=on`, or computer control with a public address), with or
+  without the Business OS. A Linux desktop, where he works in the same home folder, has none.
+- The folder it opens is the workspace IMPEX really works in. Since each release lies in a folder of its own (2026-12-09) it was
+  the release's, which nobody uses: on the server no command and no file tool could read or save in the workspace.
+- `.env` is guarded and its values are hidden where IMPEX read it, not only beside its code.
+- git gets no settings from the home folder there: it stops altogether when it may not open them.
 
 ## For whoever adds a store or a tool
 - Save through `writeFileAtomic`, `renameRetry` or `jsonFile`; anything that writes a file directly calls `wroteOwn`,

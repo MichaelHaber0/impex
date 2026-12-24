@@ -888,13 +888,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const opinionSource: OpinionSource | undefined = overrides.opinionSource ?? (codex.length ? new CodexAgent("gpt", { command: codex, sandbox: "read-only", textOnly: true }) : undefined);
   const serverOn = platform === "linux" && (config.pcControl || process.env.IMPEX_SERVER_CONTROL === "on");
   const hostOn = pcOn || serverOn;
-  // The Business OS beside computer control on the server (ADR-0091): every process IMPEX starts is fenced by the
-  // kernel from its rules, keys and state, and its own tools refuse those paths. A fence that cannot be proven here
-  // leaves none, and the Business OS then refuses to run beside control.
+  const onServerHere = Boolean(process.env.IMPEX_PUBLIC_URL?.trim());
+  // Computer control on the server (ADR-0091, ADR-0408): every process IMPEX starts is fenced by the kernel from its rules,
+  // keys and state, and its own tools refuse those paths. A fence that cannot be proven here leaves none, and the
+  // Business OS then refuses to run beside control. A Linux desktop, where he works in the same home folder, has none.
   const ownRoot = overrides.selfRoot ?? path.resolve(import.meta.dirname, "..");
-  const folders = { root: ownRoot, home: os.homedir(), dataDir: path.resolve(config.dataDir) };
+  const folders = { root: ownRoot, home: os.homedir(), dataDir: path.resolve(config.dataDir), workspace: path.resolve("workspace") };
   let fence = overrides.fence ?? undefined;
-  if (overrides.fence === undefined && serverOn && process.platform === "linux" && process.env.IMPEX_BUSINESS_OS === "on") {
+  if (overrides.fence === undefined && serverOn && process.platform === "linux" && (process.env.IMPEX_BUSINESS_OS === "on" || process.env.IMPEX_SERVER_CONTROL === "on" || onServerHere)) {
     const tried = linuxFence(folders);
     if ("error" in tried) logger.warn("fence_unavailable", { detail: tried.error });
     else { fence = tried; logger.info("fence_on", {}); }
@@ -903,13 +904,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // The in-process tools also check the file they actually opened, so a link swapped after the path check leads nowhere (E-11).
   setOpenCheck(fence ? (real, write) => hiddenPath(real, folders, write) : undefined);
   const guard = fence ? (name: string, input: unknown, risk: Risk): string | undefined =>
-    name === "pc_do" && currentTaskOrigin()?.unattended
+    name === "pc_do" && process.env.IMPEX_BUSINESS_OS === "on" && currentTaskOrigin()?.unattended
       ? "Michael's PC is not fenced from his business rules, so only a task he started himself may be sent there."
       : hiddenInput(input, folders, risk) : undefined;
   // Where work runs (ADR-0097): Michael's computer (computer use) or the always-on cloud server, from measured specs and
   // his setting. The setting is enforced before every tool call, whoever asks; "both" refuses nothing.
   const executionMode = (): ExecutionMode => settings.get().executionMode ?? "both";
-  const onServerHere = Boolean(process.env.IMPEX_PUBLIC_URL?.trim());
   const linkedServer = onServerHere ? undefined : syncTarget();
   let cloudRunner = overrides.cloudRunner;
   if (!cloudRunner && linkedServer) {

@@ -54,15 +54,15 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
 /** .env and hooks.json he also edits in an editor. */
 const HIS = new Set(["hooks.json"]);
 
-/** Every file of IMPEX's own state, there or not, as they are now. `linked`: this is the server his computer writes to. */
-export function ownStateFiles(selfRoot: string, dataDir: string, linked = false): OwnFile[] {
+/** Every file of IMPEX's own state, there or not, as they are now. `linked`: this is the server his computer writes to. `settings`: where his .env lies. */
+export function ownStateFiles(selfRoot: string, dataDir: string, linked = false, settings: string[] = [path.join(selfRoot, ".env")]): OwnFile[] {
   const at = (name: string): OwnFile => ({
     file: path.join(dataDir, name), name: `data/${name}`,
     ...(HIS.has(name) ? { his: true } : {}), ...(name === "halt.json" ? { accept: switchedOn } : name === "businesses/stop.json" ? { accept: stopsNoLess } : {}),
   });
   let businesses: string[] = [];
   try { businesses = fs.readdirSync(path.join(dataDir, "businesses"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `businesses/${e.name}/profile.json`); } catch { /* none */ }
-  return [{ file: path.join(selfRoot, ".env"), name: ".env", his: true }, ...[...OWN_STATE.filter((n) => !linked || !FROM_THE_PC.has(n)), ...businesses].map(at)];
+  return [...settings.map((file) => ({ file, name: ".env", his: true })), ...[...OWN_STATE.filter((n) => !linked || !FROM_THE_PC.has(n)), ...businesses].map(at)];
 }
 
 /** His conversations, the scripts IMPEX wrote itself as tools, and the copies its own changes are undone from. */

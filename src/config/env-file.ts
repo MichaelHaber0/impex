@@ -34,6 +34,8 @@ let loadedFile: string | undefined;
 export function loadedEnvFile(): string | undefined {
   return loadedFile;
 }
+/** Where his settings lie: beside IMPEX's code, and where this process read them. On the server the code of each release is a folder of its own. */
+export const settingsFiles = (selfRoot: string): string[] => [...new Set([path.join(path.resolve(selfRoot), ".env"), ...(loadedFile ? [loadedFile] : [])])];
 
 /**
  * Load variables from a .env file into `env`. Variables already set (e.g. in the shell) win.

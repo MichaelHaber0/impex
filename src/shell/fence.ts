@@ -1,12 +1,11 @@
-// The fence around processes IMPEX starts on its server (ADR-0091). With the Business OS on and IMPEX allowed to
-// run commands without asking, every shell, script, git, browser and connector process is started through fence.py,
-// where the kernel keeps it from IMPEX's state and secrets, the backups and keys in the home folder, and IMPEX's own
-// API. When a fence is set, `runProcess` and the other starters use it; there is no per-command way around it.
+// The fence around processes IMPEX starts on its server (ADR-0091, ADR-0408): every shell, script, git, browser and
+// connector process is started through fence.py, where the kernel keeps it from IMPEX's state and secrets, the backups
+// and keys in the home folder, and IMPEX's own API. When a fence is set, `runProcess` and the other starters use it; there is no per-command way around it.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { openData } from "./hidden.ts";
+import { openData, workFolder, type Folders } from "./hidden.ts";
 
 export interface FenceExtra {
   read?: string[];
@@ -47,10 +46,7 @@ export function browserNeeds(write: string[], more: Pick<FenceExtra, "ports" | "
   return { write, read: [".config", ".cache", ".local", ".pki"].map((d) => path.join(os.homedir(), d)), egress: "service", ...more };
 }
 
-export interface FenceFolders {
-  root: string;
-  home: string;
-  dataDir: string;
+export interface FenceFolders extends Folders {
   env?: NodeJS.ProcessEnv;
 }
 
@@ -91,7 +87,7 @@ function without(ranges: Array<[number, number]>, port: number | undefined): Arr
 
 export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
   const root = path.resolve(o.root);
-  const data = path.resolve(o.dataDir);
+  const data = path.resolve(o.dataDir), work = workFolder(o);
   let entries: string[] = [];
   try { entries = fs.readdirSync(root); } catch { /* nothing of IMPEX's is then readable */ }
   const code = entries
@@ -103,13 +99,13 @@ export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
   const fenceProxy = extra.egress === "service" ? undefined : env.IMPEX_FENCE_PROXY?.trim() || undefined;
   const proxyUrl = fenceProxy === "off" ? null : fenceProxy ?? env.HTTPS_PROXY;
   const proxy = portOf(proxyUrl ?? undefined);
-  const write = [path.join(root, "workspace"), ...TEMP, ...(extra.write ?? [])];
+  const write = [work, ...TEMP, ...(extra.write ?? [])];
   return {
     list: [o.home, root],
-    nolinks: [path.join(root, "workspace"), ...TEMP.filter((t) => !(extra.write ?? []).includes(t))],
+    nolinks: [work, ...TEMP.filter((t) => !(extra.write ?? []).includes(t))],
     read: [...SYSTEM, ...code, ...openData(data), ...HOME_FILES.map((f) => path.join(o.home, f)), ...(extra.read ?? [])],
-    // Never a folder that holds the home or IMPEX itself.
-    write: write.filter((w) => !`${root}${path.sep}`.startsWith(path.resolve(w) + path.sep) || path.resolve(w) === "/tmp" && !root.startsWith("/tmp/")),
+    // Never a folder that holds the home, IMPEX itself or its data: what is allowed there is allowed in everything below.
+    write: write.filter((w) => ![o.home, root, data].some((p) => `${path.resolve(p)}${path.sep}`.startsWith(path.resolve(w) + path.sep))),
     // With a fence proxy, IMPEX's own proxy port is taken out of the development ranges too (3128 sits in 3000-3999).
     ports: [...(proxy ? [[proxy, proxy] as [number, number]] : proxyUrl === null ? [] : [[80, 80], [443, 443]] as Array<[number, number]>), ...without(DEV_PORTS, fenceProxy ? portOf(env.HTTPS_PROXY) : undefined), ...(extra.ports ?? [])],
     bind: [[0, 0], ...DEV_PORTS, ...(extra.bind ?? [])],

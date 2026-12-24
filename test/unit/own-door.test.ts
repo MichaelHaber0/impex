@@ -15,7 +15,7 @@ import { codeTools } from "../../src/tools/builtin/code.ts";
 import { DOOR_ROUTES, knowOwnDoor, opensOwnDoor, ownDoorRefusal } from "../../src/tools/builtin/own-door.ts";
 import { childEnv, pcTools, programEnv } from "../../src/tools/builtin/pc.ts";
 import { createProcessManager } from "../../src/tools/builtin/processes.ts";
-import { commandRefusal } from "../../src/tools/builtin/protected.ts";
+import { commandRefusal, protectedWriteRefusal, watchProgram } from "../../src/tools/builtin/protected.ts";
 import { createCustomTools } from "../../src/tools/custom.ts";
 import { testApp } from "./helpers.ts";
 
@@ -228,6 +228,26 @@ test("what a program prints never shows the keys and passwords of his settings, 
   const plain = "Everything is full of colours.\nport 7700, commit 4c3f3c4c1b2a00367b0056111110f4969b7e1c32542e, America/New_York\n";
   assert.equal(hideOwnSecrets(plain, own), plain);
   assert.equal(hideOwnSecrets(KEY, {}), KEY, "another project: nothing to hide");
+});
+
+test("his settings file is guarded where IMPEX read it, also when the code lies in a folder of its own", () => {
+  const code = tmp("release-"), work = tmp("impex-"), env = path.join(work, ".env"), o = { selfRoot: code, dataDir: path.join(work, "data") };
+  fs.writeFileSync(env, `OWN_DOOR_TEST_TOKEN=${KEY}\n`);
+  assert.equal(protectedWriteRefusal(o, env), undefined, "any other project's file");
+  try {
+    assert.equal(loadEnvFile(env), true);
+    for (const file of [env, `${env}.backup-20261224`]) assert.match(protectedWriteRefusal(o, file) ?? "open", /settings/, file);
+    assert.match(commandRefusal("echo IMPEX_AUTONOMY=full >> .env", work, o) ?? "ran", /settings/);
+    assert.equal(protectedWriteRefusal(o, path.join(work, "workspace", "app", ".env")), undefined, "a project of his");
+    assert.equal(hideOwnSecrets(`token ${KEY}`, o), "token [REDACTED]");
+    const watch = watchProgram(o, { tainted: true });
+    fs.writeFileSync(env, "OWN_DOOR_TEST_TOKEN=changed\n");
+    assert.match(watch?.end() ?? "not seen", /\.env/);
+    assert.equal(fs.readFileSync(env, "utf8"), `OWN_DOOR_TEST_TOKEN=${KEY}\n`);
+  } finally {
+    delete process.env.OWN_DOOR_TEST_TOKEN;
+    releaseOwn(path.resolve(o.dataDir));
+  }
 });
 
 test("no tool of the app shows a model his keys: a command, a file, a background program, and an error that quotes them", async (t) => {

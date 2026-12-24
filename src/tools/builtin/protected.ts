@@ -15,6 +15,7 @@ import { knownFolders, type KnownFolders } from "../../shared/known-folders.ts";
 import { holdOwn, ownsData, type Change, type OwnPlace } from "../../shared/own-files.ts";
 import { PERMISSION_STATE, ownStateFiles, ownStateFolders } from "../../shared/own-state.ts";
 import { realish } from "../../shared/realpath.ts";
+import { settingsFiles } from "../../config/env-file.ts";
 import { fenceOn } from "../../shell/fence.ts";
 import { doorRefusal } from "./own-door.ts";
 import { commandSegments } from "./trust.ts";
@@ -78,7 +79,7 @@ export function isSafetyCode(selfRoot: string | undefined, p: string): boolean {
 /** .env (not .env.example) in IMPEX's folder, or a permission file in its data folder. */
 export function isPermissionState(o: ProtectedOptions, p: string): boolean {
   const envName = (n: string) => /^\.env(\.|$)/.test(n) && n !== ".env.example";
-  if (o.selfRoot && relatives(o.selfRoot, p).some((rel) => !rel.includes("/") && envName(rel))) return true;
+  if (o.selfRoot && settingsFiles(o.selfRoot).some((f) => relatives(path.dirname(f), p).some((rel) => !rel.includes("/") && envName(rel)))) return true;
   const dataDir = o.dataDir ?? (o.selfRoot ? path.join(o.selfRoot, "data") : undefined);
   return Boolean(dataDir) && relatives(dataDir!, p).some(isClosed);
 }
@@ -305,7 +306,7 @@ function ownPlace(o: ProtectedOptions): OwnPlace {
   const rel = (f: string) => path.relative(selfRoot, f).split(path.sep).join("/");
   return {
     id: dataDir, aside: path.join(dataDir, "set-aside"),
-    files: () => [...SAFETY_CODE.filter((e) => !e.endsWith("/")).map((e) => ({ file: path.join(selfRoot, e), name: e })), ...(fenced ? [] : ownStateFiles(selfRoot, dataDir, o.linked))],
+    files: () => [...SAFETY_CODE.filter((e) => !e.endsWith("/")).map((e) => ({ file: path.join(selfRoot, e), name: e })), ...(fenced ? [] : ownStateFiles(selfRoot, dataDir, o.linked, settingsFiles(selfRoot)))],
     folders: () => [...SAFETY_FOLDERS.map((e) => ({ dir: path.join(selfRoot, e), name: rel(path.join(selfRoot, e)), newest: Infinity, maxBytes: Infinity, foreign: "aside" as const, deep: true, reread: true })),
       ...(fenced ? [] : ownStateFolders(dataDir))],
   };

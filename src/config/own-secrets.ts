@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readStart } from "../shared/read-start.ts";
-import { parseSettings } from "./env-file.ts";
+import { parseSettings, settingsFiles } from "./env-file.ts";
 import { settingNamed } from "./registry.ts";
 
 const GONE = "[REDACTED]";
@@ -60,7 +60,7 @@ const asHex = (s: string) => s.replace(/[\s:]+/g, "").toLowerCase();
 /** `text` without the keys and passwords of the IMPEX in `selfRoot`. Another project: as it is. */
 export function hideOwnSecrets(text: string, o: { selfRoot?: string | undefined; dataDir?: string | undefined }): string {
   if (!o.selfRoot || !text) return text;
-  const secrets = [...secretsOf(path.join(o.selfRoot, ".env"), secretsIn), ...secretsOf(path.join(o.dataDir ?? path.join(o.selfRoot, "data"), "model-keys.json"), storedKeys)]
+  const secrets = [...settingsFiles(o.selfRoot).flatMap((file) => secretsOf(file, secretsIn)), ...secretsOf(path.join(o.dataDir ?? path.join(o.selfRoot, "data"), "model-keys.json"), storedKeys)]
     .sort((a, b) => b.value.length - a.value.length); // one may be a part of another
   let out = text;
   for (const s of secrets) for (const form of s.plain) if (out.includes(form)) out = out.split(form).join(form.endsWith(s.value) ? form.slice(0, -s.value.length) + GONE : GONE);
