@@ -290,7 +290,7 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     expect(box.texts.includes("Really delete it?") && box.buttons.includes("Press me") && here.buttons.includes("Delete account"), JSON.stringify([box, here]));
     return `the box says ${JSON.stringify(box)}`;
   }],
-  ["a window that comes in front while it writes gets none of the letters", async () => {
+  ["a window that comes in front while it writes gets one letter at most", async () => {
     await arm([], "deliberate");
     await hands.click(mid("Your name"), "left", 1);
     const typing = code(hands.type("y".repeat(400), "enter"));

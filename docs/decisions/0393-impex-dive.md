@@ -37,7 +37,7 @@ on the screen that shows what it is doing.
    `words.ts`). One judge is asked about every click and every single key that can press something, right before it goes down, with what Windows
    says is under the pointer or has the keyboard at that moment. The helper compares window, name and kind once more in the instant before the
    button or key goes down; when something else is there, nothing is pressed. No answer from Windows within 5 seconds is not "nothing there", and
-   neither is an error. While it writes, each letter waits until the program has dealt with the one before, so a box that pops up gets none of them.
+   neither is an error. While it writes, each letter waits until the program has dealt with the one before, and which window is in front is asked before each one. Windows cannot do both in one step: a box that pops up in that instant can get one letter, never a second.
    - Never: passwords, password managers, IMPEX's own windows, and paying. The last press is the user's.
    - Refused, and the model is told to click the button instead: a key of which nobody can say what it presses (alt with a letter in a browser, chat or
      mail; a letter in a box with buttons; enter in a field whose form pays, sends or deletes; a tab in the middle of a text; an arrow in a closed list with
