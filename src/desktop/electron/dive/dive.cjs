@@ -5,7 +5,7 @@
 const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell } = require("electron");
 const os = require("node:os");
 const path = require("node:path");
-const { createLink } = require("./link.cjs");
+const { createLink, waiting } = require("./link.cjs");
 const { barAt, covers, isFileIn, movedTo, shortcutIn } = require("./places.cjs");
 
 const FONT = path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2");
@@ -23,7 +23,8 @@ function createDive({ address, dataDir, tell }) {
   let typedLast = false; // the last wish was typed, so the text box gets the keyboard back
   let live = false;
   let shortcut = "";
-  let tries = 0, retry = null;
+  let retry = null;
+  let silentSince = 0, talkingSince = 0; // no answer from IMPEX, or a session with it
   let ready = false; // the bar's page listens
 
   // ---------- the two windows ----------
@@ -93,7 +94,9 @@ function createDive({ address, dataDir, tell }) {
   // ---------- IMPEX ----------
   function connect() {
     clearTimeout(retry);
-    const began = Date.now();
+    const before = link;
+    link = null;
+    before?.close(); // never two sessions for one bar
     const mine = createLink({
       ask: address.ask,
       on: (m) => { if (link === mine) heard(m); },
@@ -103,22 +106,31 @@ function createDive({ address, dataDir, tell }) {
         live = false;
         toBar({ t: "watch" });
         toGlass({ t: "clear" });
-        if (Date.now() - began > 30_000) tries = 0;
-        // IMPEX is starting, restarting or was updated: a few more tries, then it is the user's turn.
-        if (!said && alive(bar) && ++tries <= 20) { toBar({ t: "offline", text: tries < 4 ? "Connecting to IMPEX…" : "IMPEX is not up yet. I keep trying." }); retry = setTimeout(connect, 2000); return; }
-        toBar({ t: "ended", text: why });
+        if (talkingSince && Date.now() - talkingSince > 30_000) silentSince = 0; // one that breaks at once again and again is not up
+        talkingSince = 0;
+        if (said) toBar({ t: "ended", text: why });
+        else tryAgain(connect, why);
       },
     });
     link = mine;
     void mine.open({ screen: pixels(shown), screens: displays().length, own: [process.pid] });
   }
 
+  /** IMPEX is starting, restarting or was updated: a while of trying, then it is the user's turn. */
+  function tryAgain(what, why) {
+    if (!alive(bar)) return;
+    silentSince ||= Date.now();
+    const text = waiting(Date.now() - silentSince);
+    if (!text) return toBar({ t: "ended", text: why });
+    toBar({ t: "offline", text });
+    retry = setTimeout(what, 2000);
+  }
+
   async function begin() {
-    tries = 0;
     let status;
     try { const a = await address.ask("/v1/dive"); if (a.ok) status = await a.json(); } catch { /* not up yet */ }
     if (!alive(bar)) return;
-    if (!status) { toBar({ t: "offline", text: "Connecting to IMPEX…" }); retry = setTimeout(begin, 2000); return; }
+    if (!status) return tryAgain(begin, "IMPEX does not answer.");
     use(status.settings);
     toBar({ t: "status", status });
     if (!status.settings.mode) return; // the first time: the user chooses who looks at the screen, before anything is sent
@@ -133,7 +145,7 @@ function createDive({ address, dataDir, tell }) {
 
   function heard(m) {
     switch (m.t) {
-      case "open": tries = 0; use(m.settings); break;
+      case "open": talkingSince = Date.now(); use(m.settings); break;
       case "settings": use(m.settings); break;
       case "mode": live = m.mode === "live"; void watchScreen(); break;
       case "look": {
@@ -210,7 +222,7 @@ function createDive({ address, dataDir, tell }) {
   ipcMain.on("dive", (e, m) => {
     if (!m || typeof m !== "object" || !fromBar(e)) return;
     switch (m.t) {
-      case "ready": if (!ready) { ready = true; place(); bar.show(); bar.focus(); glass.showInactive(); void begin(); } break;
+      case "ready": if (!ready) { ready = true; place(); bar.show(); bar.focus(); glass.showInactive(); silentSince = 0; void begin(); } break;
       case "size": size = { w: Math.ceil(m.w), h: Math.ceil(m.h) }; place(); break;
       case "sound": link?.send({ t: "audio", d: Buffer.from(m.d).toString("base64") }); break;
       case "picture": link?.send({ t: "frame", d: Buffer.from(m.d).toString("base64"), ...(m.look === undefined ? {} : { look: m.look }) }); break;
@@ -220,7 +232,7 @@ function createDive({ address, dataDir, tell }) {
       case "mic": case "stop": case "review": link?.send(m); break;
       case "settings": change(m.change); break;
       case "forget": void ask("/v1/dive/forget", {}); break;
-      case "again": tries = 0; void begin(); break;
+      case "again": clearTimeout(retry); silentSince = 0; void begin(); break;
       case "mic-settings": if (MIC_SETTINGS[process.platform]) void shell.openExternal(MIC_SETTINGS[process.platform]); break;
       case "close": close(); break;
     }

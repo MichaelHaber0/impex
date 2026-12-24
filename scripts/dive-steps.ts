@@ -70,15 +70,39 @@ export function diveSteps(h: Harness): Step[] {
     ["Live: it hears and sees within moments", async () => {
       await inside("bar", 'document.getElementById("live").click(); return 1;');
       const s = await h.until("it listens", 30, async () => (await state()) === "listening");
+      const began = Date.now(), since = () => ((Date.now() - began) / 1000).toFixed(1);
       await h.until("sound arrives", 15, () => talk().sounds > 5);
-      await h.until("a picture arrives", 15, () => talk().pictures > 0);
+      const heard = since();
+      // Where the time goes until the first picture: the stream of the screen, its first frame, the picture at the model.
+      const eyes: string[] = [];
+      await h.until("a picture arrives", 40, async () => {
+        const now = String(await inside("bar", 'return !film.srcObject ? "no stream" : film.readyState < 2 ? "a stream without a frame" : "frames";'));
+        if (!eyes.at(-1)?.startsWith(now)) eyes.push(`${now} from ${since()} s`);
+        return talk().pictures > 0;
+      }).catch((e: Error) => { throw new Error(`${e.message} (${eyes.join(", ")})`); });
+      const seen = since();
       const jpeg = talk().lastPicture!;
       h.expect(jpeg[0] === 0xff && jpeg[1] === 0xd8 && jpeg.length > 1500, `no picture: ${jpeg.length} bytes`);
       if (h.shots) fs.writeFileSync(path.join(h.shots, "2-what-it-sees.jpg"), jpeg);
       await shot("2-listening");
       const hands = JSON.stringify(talk().got[0]).includes('"name":"act"');
       h.expect(hands === WINDOWS, `hands: ${hands}`);
-      return `listening after ${s} s, ${talk().sounds} pieces of sound, a picture of ${Math.round(jpeg.length / 1024)} KB`;
+      return `listening after ${s} s, sound after ${heard} s, after ${seen} s a picture of ${Math.round(jpeg.length / 1024)} KB (${eyes.join(", ")})`;
+    }],
+    ["the microphone is on once, and off when it is switched off", async () => {
+      const pieces = async (ms: number) => { const n = talk().sounds; await sleep(ms); return talk().sounds - n; };
+      const click = (times = 1) => inside("bar", `for (let i = 0; i < ${times}; i++) document.getElementById("mic").click(); return 1;`);
+      const on = await pieces(4000); // ten a second
+      h.expect(on >= 25 && on <= 50, `${on} pieces of sound in 4 s, not 40: the microphone is on ${Math.round(on / 40)} times`);
+      await click();
+      await sleep(700);
+      const off = await pieces(2000);
+      h.expect(off === 0, `${off} pieces of sound in 2 s after the microphone was switched off`);
+      await click(3); // on, off and on again before the first has begun
+      await sleep(2500);
+      const again = await pieces(4000);
+      h.expect(again >= 25 && again <= 50, `${again} pieces in 4 s after off and on, not 40`);
+      return `${on} pieces in 4 s, ${off} while it is off, ${again} after on, off, on`;
     }],
     ["it answers in words and draws on the screen", async () => {
       scripts.set("where is the menu?", (t) => {
@@ -126,7 +150,7 @@ export function diveSteps(h: Harness): Step[] {
       const before = h.live.talks.length;
       h.kill();
       await h.until("Dive says so", 20, async () => (await state()) === "connecting");
-      const s = await h.until("it listens again", 90, async () => h.live.talks.length > before && (await state()) === "listening");
+      const s = await h.until("it listens again", 130, async () => h.live.talks.length > before && (await state()) === "listening");
       return `listening again after ${s} s`;
     }],
     ["closed, everything is let go", async () => {

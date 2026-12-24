@@ -6,6 +6,13 @@
 const MAX_BATCH = 6_000_000; // characters in one request; the server takes twice that
 const MAX_SOUND = 300; // pieces of a tenth of a second that may wait: half a minute
 
+/** So long Dive goes on by itself when IMPEX does not answer. After failures in a row IMPEX's window waits up to a minute before it starts
+ *  IMPEX again, and a start may take five before it is given up (keeper.cjs). Later nobody may be at the computer any more, and a
+ *  microphone does not come on by itself then. */
+const KEEP_TRYING_MS = 10 * 60_000;
+/** What the bar says while there has been no answer for `ms`; nothing once it is the user's turn. */
+const waiting = (ms) => (ms > KEEP_TRYING_MS ? "" : ms < 8000 ? "Connecting to IMPEX…" : "IMPEX is not up yet. I keep trying.");
+
 /** `ask`: address.ask. `on`: each message of IMPEX. `ended(why, said)`: it is over; `said`: IMPEX said so itself. */
 function createLink({ ask, on, ended }) {
   const stop = new AbortController();
@@ -84,4 +91,4 @@ function createLink({ ask, on, ended }) {
   };
 }
 
-module.exports = { createLink };
+module.exports = { createLink, waiting };

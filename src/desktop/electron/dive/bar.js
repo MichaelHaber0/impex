@@ -61,22 +61,32 @@ const TAP = `class Tap extends AudioWorkletProcessor {
 }
 registerProcessor("tap", Tap);`;
 let ears = null, wantsMic = false;
+let coming = 0, starts = 0; // the start that is under way: only one at a time, and none after it was switched off
 const micIsOn = () => Boolean(ears);
 async function micOn() {
   wantsMic = true;
-  if (ears || !hears) return micLooks();
-  let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); } catch (e) {
+  if (ears || coming || !hears) return micLooks();
+  const mine = coming = ++starts;
+  let stream, audio, tap;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    if (mine === coming) {
+      audio = new AudioContext({ sampleRate: 16000 });
+      const address = URL.createObjectURL(new Blob([TAP], { type: "text/javascript" }));
+      await audio.audioWorklet.addModule(address);
+      URL.revokeObjectURL(address);
+      tap = new AudioWorkletNode(audio, "tap", { numberOfOutputs: 0 });
+    }
+  } catch (e) {
+    letGo(stream, audio);
+    if (mine !== coming) return;
+    coming = 0;
     wantsMic = false;
     micLooks();
     return e.name === "NotFoundError" ? note("There is no microphone. Type to me instead.") : note("I'm not allowed to use the microphone. Type to me, or allow it.", "Open the microphone settings", () => send({ t: "mic-settings" }));
   }
-  if (!wantsMic) { for (const t of stream.getTracks()) t.stop(); return; } // switched off again meanwhile
-  const audio = new AudioContext({ sampleRate: 16000 });
-  const address = URL.createObjectURL(new Blob([TAP], { type: "text/javascript" }));
-  await audio.audioWorklet.addModule(address);
-  URL.revokeObjectURL(address);
-  const tap = new AudioWorkletNode(audio, "tap", { numberOfOutputs: 0 });
+  if (mine !== coming) return letGo(stream, audio); // switched off meanwhile
+  coming = 0;
   tap.port.onmessage = ({ data }) => {
     if (open) send({ t: "sound", d: data.out });
     $("orb").style.setProperty("--loud", state === "listening" ? Math.min(1, data.loud * 7).toFixed(2) : "0");
@@ -87,9 +97,14 @@ async function micOn() {
   send({ t: "mic", on: true });
   micLooks();
 }
+function letGo(stream, audio) {
+  for (const t of stream?.getTracks() ?? []) t.stop();
+  void audio?.close();
+}
 function micOff() {
   wantsMic = false;
-  if (ears) { for (const t of ears.stream.getTracks()) t.stop(); void ears.audio.close(); ears = null; send({ t: "mic", on: false }); }
+  coming = 0;
+  if (ears) { letGo(ears.stream, ears.audio); ears = null; send({ t: "mic", on: false }); }
   $("orb").style.setProperty("--loud", "0");
   micLooks();
 }
@@ -273,7 +288,7 @@ window.dive.on((m) => {
     case "reviewed": reviewed(); break;
     case "settings": use(m.settings); break;
     case "focus": box.focus(); break;
-    case "offline": open = false; show("connecting"); words("note", m.text); break;
+    case "offline": open = false; hush(); reviewed(); show("connecting"); words("note", m.text); break;
     case "ended": open = false; hush(); reviewed(); micOff(); show("off"); note(m.text); break;
   }
 });

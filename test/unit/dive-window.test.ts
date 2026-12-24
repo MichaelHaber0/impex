@@ -12,7 +12,8 @@ import { DEFAULT_SHORTCUT, SettingsChange } from "../../src/dive/store.ts";
 
 const require = createRequire(import.meta.url);
 const folder = path.resolve(import.meta.dirname, "../../src/desktop/electron/dive");
-const { createLink } = require(path.join(folder, "link.cjs")) as { createLink(o: object): { open(r: object): Promise<void>; send(e: object): void; close(): void } };
+const { createLink, waiting } = require(path.join(folder, "link.cjs")) as { createLink(o: object): { open(r: object): Promise<void>; send(e: object): void; close(): void }; waiting(ms: number): string };
+const { RETRY_MS } = require(path.join(folder, "../keeper.cjs")) as { RETRY_MS: number[] };
 const places = require(path.join(folder, "places.cjs")) as {
   DEFAULT_SHORTCUT: string; SHORTCUT: RegExp; shortcutIn(dir: string): string; covers(b: object, p: object): boolean; isFileIn(place: string, url?: string): boolean;
   barAt(area: object, size: object, o?: object): { x: number; y: number; width: number; height: number }; movedTo(area: object, b: object): object;
@@ -104,6 +105,13 @@ test("refused, cut off, and closed from here", async () => {
   mine.link.close();
   mine.link.close();
   assert.deepEqual(mine.ends, [["closed", true]]);
+});
+
+// Found by the whole window check on Windows: after several ends in a row IMPEX was started again after 60 s, and Dive had given up after 40.
+test("Dive goes on trying for longer than IMPEX's window needs to bring IMPEX back, and not for ever", () => {
+  assert.match(waiting(0), /^Connecting/);
+  for (const ms of [40_000, Math.max(...RETRY_MS) + 5 * 60_000]) assert.match(waiting(ms), /I keep trying/, `${ms} ms`);
+  assert.equal(waiting(11 * 60_000), "", "a microphone does not come on by itself hours later");
 });
 
 test("the shortcut is read before IMPEX is up, and both sides know the same ones", () => {
