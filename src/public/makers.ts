@@ -6,8 +6,9 @@ import { contactFile, contactsInput, eventFile, eventsInput, fileNameOf, type Ca
 import { textFile as textFileOf } from "../shared/text-files.ts";
 import { chartSvg } from "../tools/builtin/chart.ts";
 import { qrPng } from "../tools/builtin/qr-png.ts";
+import { SLIDE_COLORS, toPptx, type SlideColor } from "../tools/builtin/slides.ts";
 import type { Tool } from "../tools/registry.ts";
-import type { TurnFiles } from "./files.ts";
+import { MIME, type TurnFiles } from "./files.ts";
 import { toChartPng } from "./media.ts";
 
 const INSTEAD: Record<string, string> = { docx: "make_document", doc: "make_document", pdf: "make_document", xlsx: "make_spreadsheet", xls: "make_spreadsheet", ics: "make_event", vcf: "make_contact", png: "make_picture, make_qr or make_chart", jpg: "make_picture, make_qr or make_chart" };
@@ -19,6 +20,15 @@ const fileInput = z.object({
 const qrInput = z.object({
   text: z.string().min(1).max(1000).describe("A link or text, at most 213 bytes. For Wi-Fi: WIFI:T:WPA;S:network name;P:password;;"),
   filename: z.string().trim().max(60).optional(),
+}).strict();
+const slidesInput = z.object({
+  filename: z.string().trim().min(1).max(80),
+  slides: z.array(z.object({
+    title: z.string().trim().min(1).max(200),
+    bullets: z.array(z.string().max(600)).max(40).optional().describe("3 to 6 short points with real content; one that starts with \"- \" stands under the one before."),
+    notes: z.string().max(3_000).optional().describe("What the speaker says; only when asked for."),
+  }).strict()).min(1).max(40).describe("The first is the title slide: the title, and at most a line below it."),
+  color: z.enum(Object.keys(SLIDE_COLORS) as [SlideColor, ...SlideColor[]]).optional(),
 }).strict();
 const chartInput = z.object({
   type: z.enum(["bar", "line", "pie"]), title: z.string().trim().min(1).max(100),
@@ -59,5 +69,13 @@ export function makerTools(out: TurnFiles, o: { tainted: () => boolean; now: () 
       return out.add({ name: fileNameOf(title, "png"), mime: "image/png", bytes });
     },
   };
-  return { file, event, contact, qr, chart, textFile };
+  const slides: Tool<z.infer<typeof slidesInput>> = {
+    name: "make_slides", description: "Make a PowerPoint presentation (.pptx) for the user. It is sent with your reply.",
+    risk: "reversible", input: slidesInput,
+    async run(i) {
+      if (i.slides.length > 2 && !i.slides.some((s) => s.bullets?.length)) throw new Error("Not made: these slides are titles without a single point. Give every slide after the first its bullets.");
+      return `${out.add({ name: fileNameOf(i.filename.replace(/\.pptx?$/i, ""), "pptx"), mime: MIME.pptx, bytes: toPptx(i.slides, i.color ? { color: i.color } : {}) })}\n${i.slides.length} slides: ${i.slides.map((s) => s.title.slice(0, 60)).join(" / ").slice(0, 600)}`;
+    },
+  };
+  return { file, event, contact, qr, chart, slides, textFile };
 }

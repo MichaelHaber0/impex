@@ -48,6 +48,7 @@ const TOPICS: { tools: readonly string[]; words: Pick<RegExp, "test"> }[] = [
   { tools: ["schedule_job", "list_jobs", "cancel_job"], words: WATCH_WORDS },
   { tools: ["make_file"],
     words: /\b(?:csv|tsv|json|xml|ya?ml|svg|html?|css|markdown|srt|subtitles?|javascript|typescript|python|java|sql|(?:source )?code|scripts?|(?:web|landing|one)[- ]?(?:page|site)r?s?|(?:text|code|web|html?) files?|(?:as|in|into|send|make|give) (?:me )?(?:a|an|one) (?:(?!word|excel|pdf)\w+ )?file|\.\w{2,5} files?)\b/i },
+  { tools: ["make_slides"], words: /\b(?:power ?points?|pptx?|slides?|slide ?(?:shows?|decks?)|presentations?|keynote|(?:pitch|slide) decks?)\b|מצגת|\bpr[eéä]sentaci[oó]n|\bpr[eéä]sentation|\bapresenta[cç]/iu },
   { tools: ["make_event"], words: /\b(?:calendars?|ics|(?:calendar |meeting |party )?invit(?:e|ation)s?|events?|appointments?|(?:class|work|practice|game|training) schedules?)\b/i },
   { tools: ["make_contact"], words: /\b(?:contact (?:cards?|files?)|v-?cards?|vcf|business cards?|(?:my|to|as a|new) contacts?|save (?:\w+ ){1,4}(?:number|contact))\b/i },
   { tools: ["make_qr"], words: /\b(?:qr|bar ?codes?|scan(?:nable)? codes?)\b/i },

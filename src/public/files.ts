@@ -12,6 +12,7 @@ export const FILE_LIMITS = { perTurn: 3, totalBytes: 5 * 1024 * 1024, markdownCh
 export const MIME = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 } as const;
 
 /** A safe file name: letters, digits, space, dot, dash, underscore; no path; the given extension. */
