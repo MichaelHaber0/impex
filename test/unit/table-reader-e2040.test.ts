@@ -132,7 +132,7 @@ test("E-2040: a file of 100 KB that unpacks to 48 MB of little pieces does not t
     })()`, /^\[39999,"no 39999","ab"\]$/],
   };
   for (const [name, [code, said]] of Object.entries(files)) {
-    const r = await readAll({ [name]: code }, "process.availableMemory = () => 300e6;", 40, ["--max-old-space-size=170"]);
+    const r = await readAll({ [name]: code }, "process.availableMemory = () => 300e6;", 40, ["--max-old-space-size=170"], 700); // a reader that builds too much ends at the 170 MB of Node's own limit; the made-up file itself comes on top
     assert.equal(r.end, "exit 0", `${name}: ${r.end} ${/FATAL[^\n]*/.exec(r.out)?.[0] ?? ""}`);
     assert.match(answers(r.out).get(name)?.said ?? "nothing", said, name);
   }
