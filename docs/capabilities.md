@@ -197,6 +197,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `.env` and the grant/stop/rule files in `data/` too; a command that names one to write is refused, one that changes safety
   code anyway is undone and fails. `write_document`, `data_table` and `transcribe_audio` save only in the workspace or the
   user's Desktop/Documents/Downloads. Only the system's temp folders count as third-party (E-326). Mocked tests only.
+- What IMPEX keeps for itself (ADR-0408, `src/shared/own-files.ts`, `own-state.ts`): every tool that starts a program runs under
+  one guard; a change to IMPEX's own files is put back, kept in `data/set-aside` and told. Real programs on Linux, not tried on
+  Windows by hand.
 
 ## Memory and learning
 - Long-term memory, saved sessions and deterministic lessons; skills (`save_skill`/`use_skill`, ADR-0017); 31 seed skills and 8 business playbooks, seeded only when `IMPEX_SELF_IMPROVE=on` (default off, E-413).

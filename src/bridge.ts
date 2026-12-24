@@ -290,7 +290,7 @@ export function serverShellTool(guard: ProtectedOptions = {}): Tool<any> {
         const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: childEnv() });
         const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
         return { text: `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`, failed: r.code !== 0 };
-      });
+      }, { tainted: ctx.tainted });
     },
   };
 }

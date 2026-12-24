@@ -47,7 +47,9 @@ import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
 import { proposeSkill, worthReflecting } from "./brain/reflect.ts";
-import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, type CustomTools, type ScriptRunner } from "./tools/custom.ts";
+import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, runScript, type CustomTools, type ScriptRunner } from "./tools/custom.ts";
+import { ownChangeNote, guardedRunner, type ProtectedOptions } from "./tools/builtin/protected.ts";
+import { onLateChange, releaseOwn } from "./shared/own-files.ts";
 import { DELEGATION_DESCRIPTION, DELEGATION_GROUP, delegateTool, teamTool } from "./brain/delegate.ts";
 import { ultracodeTool } from "./brain/ultracode.ts";
 import { healthTool } from "./automations/health.ts";
@@ -72,7 +74,7 @@ import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
-import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
+import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec, runProcess } from "./tools/builtin/pc.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
 import { LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
@@ -926,6 +928,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const t = tools.get(name);
     return placementRefusal({ name, group: t?.group, runsOnHost: t?.runsOnHost }, executionMode(), herePlace, handoff) ?? guard?.(name, input, risk);
   };
+  // What no program IMPEX starts may change (ADR-0281, ADR-0408): its safety code, and what it keeps for itself in its data folder.
+  const protect: ProtectedOptions = { selfRoot: ownRoot, dataDir: path.resolve(config.dataDir), linked: onServerHere };
+  let toldOfChange = -Infinity;
+  onLateChange(protect.dataDir!, (changes) => {
+    logger.warn("own_files_changed", { files: [...new Set(changes.map((c) => `${c.name} (${c.how})`))].slice(0, 20) });
+    const note = ownChangeNote(changes, "A program I had started");
+    if (!note || now() - toldOfChange < 10 * 60_000) return; // a program that goes on is told once
+    toldOfChange = now();
+    void notifier.notify(note, { title: "A program changed IMPEX's own files", kind: "alert" }).catch(() => {});
+  });
   const baseShell = overrides.pcExec ?? hostExec(platform);
   // On the server IMPEX's own code changes only through edit_code and self_check, never a shell edit (as server_shell).
   const hostShell: PcExec = serverOn
@@ -933,7 +945,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     : baseShell;
   // Self-written tools run code on this computer, so they need both switches (ADR-0019).
   const customTools = config.selfImprove && (config.pcControl || serverOn)
-    ? createCustomTools({ dir: path.join(config.dataDir, "tools"), cwd: path.resolve("workspace"), now, ...(overrides.scriptRunner ? { runner: overrides.scriptRunner } : {}) })
+    ? createCustomTools({ dir: path.join(config.dataDir, "tools"), cwd: path.resolve("workspace"), now, runner: guardedRunner(protect, overrides.scriptRunner ?? runScript) })
     : undefined;
   // Adapters built for a capability no tool has (ADR-0251): reviewed, sandbox-tested, registered restricted. Same two switches as self-written tools.
   const adapterStore = customTools ? createAdapterStore({ dir: path.join(config.dataDir, "adapters"), now, warn: (detail) => logger.warn("adapter_store", { detail }) }) : undefined;
@@ -964,7 +976,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let mailPrimary: GmailClient | undefined = legacyGmail;
   const mailAccounts = createMailAccounts({ vault, primary: () => mailPrimary });
   const pc = hostOn
-    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell, selfRoot: ownRoot, dataDir: config.dataDir })
+    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell, selfRoot: ownRoot, dataDir: config.dataDir, linked: onServerHere })
     : [];
   // Software engineering (ADR-0029): the code tools work on any project; with self-improvement on they may also
   // change IMPEX's own source, every changed file journalled first so it can be put back.
@@ -976,7 +988,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let restarter: Restarter | undefined;
   const code = hostOn
     ? codeTools({
-        workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, platform, exec: hostShell,
+        workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, linked: onServerHere, platform, exec: hostShell,
         ...(overrides.git ? { git: overrides.git } : {}),
         onBeforeWrite: (file) => {
           if (!journal) throw new Error("Changing IMPEX's own code is switched off. IMPEX_SELF_IMPROVE=on in .env turns it on.");
@@ -992,10 +1004,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       })
     : [];
   // Background processes (dev servers, watchers) belong to the conversation that started them (ADR-0095).
-  const processes = createProcessManager({ platform, maxLifetimeMs: Math.max(1, Number(process.env.IMPEX_PROCESS_MAX_MIN) || 120) * 60_000 });
+  const processes = createProcessManager({ platform, protect, maxLifetimeMs: Math.max(1, Number(process.env.IMPEX_PROCESS_MAX_MIN) || 120) * 60_000 });
   if (hostOn) code.push(...processTools(processes));
   const selfEdit = journal
-    ? selfTools({ root: selfRoot, journal, platform, restarter: () => restarter, ...(overrides.selfRun ? { run: overrides.selfRun } : {}), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
+    ? selfTools({ root: selfRoot, journal, platform, restarter: () => restarter, run: guardedRunner(protect, overrides.selfRun ?? ((file, args, o) => runProcess(file, args, o))), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
     : [];
   // Reversible tools that run without asking (until the task reads untrusted text). Consequential tools
   // always ask, whatever is listed here (governor).
@@ -1156,7 +1168,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(config.selfImprove ? insightTools(insights) : []),
     ...legacyGoogleTools,
     ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),
-    ...githubTools({ reposDir: path.resolve("workspace", "repos"), getToken: () => vault.state() === "unlocked" ? vault.get("github-token") : undefined }), // private reads use a read-only token held in the encrypted vault
+    ...githubTools({ protect, reposDir: path.resolve("workspace", "repos"), getToken: () => vault.state() === "unlocked" ? vault.get("github-token") : undefined }), // private reads use a read-only token held in the encrypted vault
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
     ...listTools(lists).map(restrain).map((t) => ({ ...t, group: SCHEDULE_GROUP })), // to-do and grocery lists load with the schedule group (E-419)
@@ -1167,7 +1179,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       // A question the PC's own rules put to Michael goes to his phone, never answered by a model.
       ask: askMichael, saveDir: path.join(config.dataDir, "screenshots"), attended: () => !currentTaskOrigin()?.unattended,
     })] : []),
-    ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool({ selfRoot, dataDir: config.dataDir })] : []),
+    ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool(protect)] : []),
     // ask_chatgpt bills the OpenAI API per call: offered only when the paid rule allows it (E-85).
     ...assistantTools({
       ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
@@ -1576,7 +1588,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
-  const closers: Array<() => void> = [() => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
+  const closers: Array<() => void> = [() => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); }];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);

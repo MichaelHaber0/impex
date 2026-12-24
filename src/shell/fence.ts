@@ -34,6 +34,9 @@ export function setFence(fence: Fence | undefined): void {
   active = fence;
 }
 
+/** Is every program IMPEX starts kept from its state by the kernel? */
+export const fenceOn = (): boolean => active !== undefined;
+
 /** The command as it must be started: through the fence when one is set. */
 export function fencedPlan(file: string, args: string[], extra?: FenceExtra): { file: string; args: string[] } {
   return active ? active.wrap(file, args, extra) : { file, args };

@@ -14,7 +14,7 @@ import path from "node:path";
 import { z } from "zod";
 import { realish } from "../../shared/realpath.ts";
 import { fencedPlan } from "../../shell/fence.ts";
-import type { Risk, Tool, ToolOutput } from "../registry.ts";
+import type { Risk, Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
 import { CREDENTIAL_NAME, URL_WITH_PASSWORD } from "../../shared/child-env.ts";
 import { renderScreen, screenActScript, screenReadScript } from "./screen.ts";
@@ -44,6 +44,8 @@ export interface PcOptions {
   /** IMPEX's own folder and data folder: their safety code and state are never written by these tools (ADR-0281). */
   selfRoot?: string;
   dataDir?: string;
+  /** This is the server his computer writes to over ssh (ADR-0408). */
+  linked?: boolean;
 }
 
 const MAX_CAPTURE = 200_000;
@@ -205,7 +207,10 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   const exec = opts.exec ?? hostExec(platform);
   const now = opts.now ?? Date.now;
   const where = desktop ? "the PC" : "this server";
-  const guarded = { selfRoot: opts.selfRoot, dataDir: opts.dataDir };
+  const guarded = { selfRoot: opts.selfRoot, dataDir: opts.dataDir, linked: opts.linked };
+  /** Opening something, and hands on the keyboard and the mouse, can start a program too. */
+  const starts = (ctx: ToolContext, run: () => Promise<string>): Promise<ToolOutput> =>
+    runGuarded("", undefined, guarded, async () => ({ text: await run(), failed: false }), { tainted: ctx.tainted, what: "What this started" });
 
   const commandInput = z.object({
     command: z.string().min(1).max(8000).describe(`A ${hostShell(platform)} command or script.`),
@@ -230,7 +235,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
         if (r.stdout.trim()) parts.push(r.stdout.trim());
         if (r.stderr.trim()) parts.push(`stderr:\n${r.stderr.trim()}`);
         return { text: parts.join("\n"), failed: r.code !== 0 };
-      });
+      }, { tainted: ctx.tainted });
     },
   };
 
@@ -312,7 +317,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     risk: "reversible",
     askWhenTainted: () => true, // a URL chosen after reading untrusted text can carry data out
     input: openInput,
-    async run({ target, args }, ctx) {
+    run: ({ target, args }, ctx) => starts(ctx, async () => {
       const list = args?.length ? ` -ArgumentList ${args.map(psQuote).join(",")}` : "";
       // A bare name must mean the program. Without this, an extensionless file of the same name on PATH
       // (Git for Windows ships a "notepad" script) makes Windows ask what to open it with.
@@ -321,7 +326,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
         "Where-Object { $_.Extension -match '^\\.(exe|com|bat|cmd)$' } | Select-Object -First 1; if ($c) { $t = $c.Source } };";
       await run(exec, `${resolve} Start-Process -FilePath $t${list}`, ctx.signal);
       return `Opened ${target}.`;
-    },
+    }),
   };
 
   const none = z.object({}).strict();
@@ -359,11 +364,11 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     description: "Type text or press keys in the window that has focus (use focus_window first).",
     risk: "consequential",
     input: keyInput,
-    async run({ text, keys }, ctx) {
+    run: ({ text, keys }, ctx) => starts(ctx, async () => {
       const send = text ? sendKeysLiteral(text) : keys!;
       await run(exec, `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait(${psQuote(send)})`, ctx.signal);
       return text ? `Typed ${text.length} characters.` : `Pressed ${keys}.`;
-    },
+    }),
   };
 
   // The picture the model last looked at is smaller than the screen: this maps its pixels back (ADR-0023).
@@ -381,14 +386,14 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     risk: "consequential",
     riskFor: (i): Risk => (i.action === "move" ? "reversible" : "consequential"),
     input: mouseInput,
-    async run({ x, y, action, space }, ctx) {
+    run: ({ x, y, action, space }, ctx) => starts(ctx, async () => {
       if (space === "image" && !shot) throw new Error('No screenshot picture has been shown in this session; take a screenshot first or use space "screen".');
       const px = space === "image" && shot ? Math.round(shot.left + x * shot.scale) : x;
       const py = space === "image" && shot ? Math.round(shot.top + y * shot.scale) : y;
       const clicks = { move: "", click: press(2, 4), double_click: press(2, 4) + press(2, 4), right_click: press(8, 16) }[action];
       await run(exec, `${DPI_AWARE}${MOUSE_TYPE}[void][Impex.M]::SetCursorPos(${px},${py});${clicks}`, ctx.signal);
       return `${action} at (${px}, ${py}).`;
-    },
+    }),
   };
 
   const MAX_VIEW = 1280; // widest picture sent to the model; larger screens are scaled down
@@ -466,9 +471,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     riskFor: (i): Risk => (i.action === "focus" ? "reversible" : "consequential"),
     untrustedOutput: true,
     input: actInput,
-    async run(i, ctx) {
-      return run(exec, screenActScript({ action: i.action, name: i.name, ...(i.window ? { window: i.window } : {}), ...(i.kind ? { kind: i.kind } : {}), ...(i.nth ? { nth: i.nth } : {}), ...(i.text !== undefined ? { text: i.text } : {}) }), ctx.signal, 45_000);
-    },
+    run: (i, ctx) => starts(ctx, () => run(exec, screenActScript({ action: i.action, name: i.name, ...(i.window ? { window: i.window } : {}), ...(i.kind ? { kind: i.kind } : {}), ...(i.nth ? { nth: i.nth } : {}), ...(i.text !== undefined ? { text: i.text } : {}) }), ctx.signal, 45_000)),
   };
 
   const speakInput = z.object({ text: z.string().min(1).max(1500).describe("What to say, in plain words.") }).strict();
