@@ -156,7 +156,7 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
     const said = await gate.whose(key);
     if (!said.ok) return uncheckable(said.why);
     if (said.organization.toLowerCase() !== organization.toLowerCase()) {
-      return `This key belongs to another organization (${said.organization}) than the one you named (${organization}), so I don't use it. Choose the right organization at the top left of the Claude Console, then copy its key and its Organization ID.`;
+      return `This key belongs to another organization (${said.organization}) than the one you named (${organization}), so I don't use it. Choose the right organization in the Claude Console, then copy its Organization ID and a key you make there.`;
     }
     if (!said.models.sonnet && !said.models.opus) return `This key can use neither ${HELPERS.map(([, h]) => h.name).join(" nor ")}.`;
     return said;
