@@ -3,6 +3,7 @@
 import { z } from "zod";
 import fs from "node:fs";
 import type { Tool } from "../registry.ts";
+import { readCapped } from "./fetch-url.ts";
 import { psQuote, type PcExec } from "./pc.ts";
 
 // ---- Spotify: the Windows media keys reach the Spotify app (and any player); search opens Spotify's own results.
@@ -78,7 +79,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
         ? `https://www.googleapis.com/drive/v3/files/${i.id}/export?mimeType=${encodeURIComponent(exportAs[meta.mimeType]!)}`
         : /^text\/|json|xml|csv/.test(meta.mimeType) ? `https://www.googleapis.com/drive/v3/files/${i.id}?alt=media` : undefined;
       if (!url) return `${meta.name} is a ${meta.mimeType} file; it cannot be read as text here.`;
-      const text = await (await api(url, ctx.signal)).text();
+      const { text } = await readCapped(await api(url, ctx.signal));
       return `${meta.name}\n${text.length > 18_000 ? `${text.slice(0, 18_000)}\n[truncated]` : text}`;
     },
   };

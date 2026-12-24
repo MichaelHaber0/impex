@@ -120,7 +120,9 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
      * anywhere; the packages it needs are found as from the program folder (E-1743).
      */
     async refusesSettings(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
-      const copy = pathToFileURL(good + path.sep).href, here = pathToFileURL(path.join(src, "index.ts")).href;
+      let copy: string; // as Node names the modules in it: a data folder that is a link counts by where it leads (E-1769)
+      try { copy = pathToFileURL(fs.realpathSync(good) + path.sep).href; } catch { return false; }
+      const here = pathToFileURL(path.join(src, "index.ts")).href;
       const packages = registerHooks({
         resolve: (name, context, next) => next(name, context.parentURL?.startsWith(copy) && !/^(?:[./]|node:|file:)/.test(name) ? { ...context, parentURL: here } : context),
       });

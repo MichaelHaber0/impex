@@ -9,6 +9,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { z } from "zod";
 import { createChatHub } from "../../../src/chat/hub.ts";
 import { runGoalRound } from "../../../src/goals/worker.ts";
@@ -500,6 +502,15 @@ const manyAccounts: NativeCase = {
 
 // ====================================================================== idle performance (directive section 24)
 
+/**
+ * A full collection now. Left to itself V8 collects what the cases before this one left behind about 8 s after its last
+ * collection, and once more some 700 ms later: two bursts of 110 ms inside the idle window on the Windows runner (E-1203).
+ */
+function collectGarbage(): void {
+  v8.setFlagsFromString("--expose-gc");
+  (vm.runInNewContext("gc") as () => void)();
+}
+
 const idle: NativeCase = {
   id: "performance.idle-app-and-server-use-almost-no-cpu",
   category: "performance", level: "intermediate",
@@ -513,10 +524,8 @@ const idle: NativeCase = {
       const hub = channel<number>(r, "idle");
       try {
         await ask(r.app, "warm up"); // lazy initialisation happens on the first request, not while idle
-        // What the first request leaves to do is start-up work, not idling (E-1203: two bursts in the first second on a Windows
-        // runner, then nothing). Something that polls hard never gets quiet and is measured all the same.
-        for (let quiet = 0, i = 0; quiet < 4 && i < 24; i++) { const was = process.cpuUsage(); await sleep(250); const u = process.cpuUsage(was); quiet = (u.user + u.system) / 1000 <= 16 ? quiet + 1 : 0; }
-        global.gc?.();
+        collectGarbage();
+        await sleep(300); // the end of that collection and of the first request
         const c0 = process.cpuUsage(), m0 = process.memoryUsage().rss, t0 = performance.now();
         // Kept for a failure only (E-1203): work spread over the slices is polling, one busy slice is a burst.
         const slices: number[] = [];

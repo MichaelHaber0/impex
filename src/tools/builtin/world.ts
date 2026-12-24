@@ -3,9 +3,10 @@
 // They form the on-demand group "world", so they cost nothing in the prompt until a request needs them.
 import { z } from "zod";
 import { cutElements, htmlToText } from "../../shared/html.ts";
+import { firstElement } from "../../shared/xml.ts";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { mayCarryOut } from "./exfil.ts";
-import { fetchPublicFollowing, isBlockedHost } from "./fetch-url.ts";
+import { fetchPublicFollowing, isBlockedHost, readCapped } from "./fetch-url.ts";
 
 export const WORLD_GROUP = "world";
 export const WORLD_DESCRIPTION = "wikipedia, news headlines, RSS feeds, currency exchange rates, image generation";
@@ -28,13 +29,13 @@ export interface FeedItem {
 }
 
 const decode = (s: string) => htmlToText(s.replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/, "$1")).replace(/\s+/g, " ").trim();
-const tag = (block: string, name: string) => new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "i").exec(block)?.[1]?.trim() ?? "";
+const tag = (block: string, name: string) => firstElement(block, name)?.trim() ?? "";
 
 /** The entries of an RSS 2.0 or Atom document. Tolerant: a feed is rarely perfectly formed. */
 export function parseFeed(xml: string, limit: number): FeedItem[] {
   const blocks = cutElements(xml, ["item", "entry"]).removed;
   return blocks.slice(0, limit).map((b) => {
-    const href = /<link[^>]*\shref=["']([^"']+)["']/i.exec(b)?.[1];
+    const href = /<link[^<>]*\shref=["']([^"']+)["']/i.exec(b)?.[1];
     const link = (href ?? decode(tag(b, "link"))).trim();
     return {
       title: decode(tag(b, "title")).slice(0, 200),
@@ -116,8 +117,7 @@ export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-e
       // The address is the model's to choose: every hop and every connection is checked (E-430), not only the first name.
       const { res: feed } = await fetchPublicFollowing(target, { fetch: ctx.fetch, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(TIMEOUT_MS)]), headers: { ...UA, accept: "application/rss+xml, application/atom+xml, application/xml, text/xml" } });
       if (!feed.ok) throw new Error(`HTTP ${feed.status} from ${target.hostname}`);
-      const xml = (await feed.text()).slice(0, 2_000_000);
-      const items = parseFeed(xml, max_items);
+      const items = parseFeed((await readCapped(feed)).text, max_items);
       if (items.length === 0) return { text: "That address did not return a feed with entries (it may be an ordinary web page: use fetch_url)." };
       return { text: renderItems(items).text }; // links inside a feed are page content, not vouched for
     },

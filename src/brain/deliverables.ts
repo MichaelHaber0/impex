@@ -172,7 +172,7 @@ function madeBy(d: Deliverable, steps: readonly StepRecord[]): number[] {
 /** Defects of a page's own source that a quick read finds; each one is cheap to fix. */
 export function htmlFindings(html: string): string[] {
   const out: string[] = [];
-  if (!/<body[\s>]/i.test(html) || html.replace(/<[^>]*>/g, "").trim().length < 40) out.push("the page is nearly empty");
+  if (!/<body[\s>]/i.test(html) || html.replace(/<[^<>]*>/g, "").trim().length < 40) out.push("the page is nearly empty");
   if (!/<title[\s>]/i.test(html)) out.push("no <title>");
   if (!/<meta\b[^>]{0,300}name\s*=\s*["']viewport["']/i.test(html)) out.push("no viewport meta tag (it will not fit a phone)");
   if ((html.match(/<img\b[^>]{0,500}>/gi) ?? []).filter((t) => !/\balt\s*=/i.test(t)).length) out.push("images without alt text");

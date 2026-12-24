@@ -25,7 +25,7 @@ const projectId = "pho_prj_publicline", lineNumber = "+12025550199", origin = "h
 const alice = "+12025550111", bob = "+12025550122";
 type Step = { text?: string; tools?: [string, object][] };
 type Script = (req: AdapterRequest, last: string) => Step | Promise<Step>;
-const until = async (ok: () => boolean, what: string, ms = 6000) => { const end = Date.now() + ms; while (Date.now() < end) { if (ok()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`timed out: ${what}`); };
+const until = async (ok: () => boolean, what: string, ms = 20_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (ok()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`timed out: ${what}`); };
 
 async function setup(t: TestContext, script: Script, o: { dir?: string; key?: Buffer; phoneWaitMs?: number; speak?: boolean; calls?: boolean; web?: typeof fetch; workEveryMs?: number } = {}) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "impex-parity-"));

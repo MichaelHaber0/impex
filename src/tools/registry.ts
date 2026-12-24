@@ -131,8 +131,11 @@ export interface Tool<I = unknown> {
   interaction?: {
     descriptive: readonly string[];
     trustedHosts?: readonly string[];
-    /** The names the UI itself gives the controls this call acts on (from the newest snapshot), checked like `descriptive`. */
-    labelsOf?(input: I): readonly string[];
+    /**
+     * The names the UI itself gives the controls this call would press (from the newest snapshot), checked like `descriptive`; `""` for one
+     * without a name. Undefined: nobody can tell what it would press, and after untrusted text it is not run on auto and full (E-1754).
+     */
+    labelsOf?(input: I): readonly string[] | undefined;
   };
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;
