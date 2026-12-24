@@ -1,7 +1,7 @@
 # ADR-0393: IMPEX Dive, what ChatGPT's Skydive does, for nothing
 
 Status: proposed (2026-12-24). Builds on ADR-0014 (autonomy), ADR-0090 (standing rules), ADR-0109 (private data), ADR-0181 (the owner's PC),
-ADR-0200 (emergency stop) and ADR-0381 (the desktop window). Issues E-1800..E-1809.
+ADR-0200 (emergency stop) and ADR-0381 (the desktop window). Issues E-1800..E-1811.
 
 ## Context
 The owner, 2026-12-23: "Research Chatgpt SKYDIVE and make it for IMPEX exactly how skydive is for chatgpt for completely FREE".
@@ -21,7 +21,7 @@ on the screen that shows what it is doing.
    the pane lies over the watched screen, cannot be clicked, and carries the drawings and IMPEX's own pointer. Neither is in the pictures IMPEX looks
    at (Windows leaves them out since build 19041; Electron 33 forgets that when a hidden window is shown, so it is said at every show). Same keys, same settings, same behaviour as Skydive; the name is IMPEX Dive because Skydive is OpenAI's.
 2. **It thinks and moves in IMPEX's own process** (`src/dive/`). The window opens one request that streams lines back and sends what it has in small
-   requests (`POST /v1/dive/open`, `/v1/dive/in`), only from this computer: behind a tunnel or a proxy the answer is 403. Not one long upload (Node ends
+   requests (`POST /v1/dive/open`, `/v1/dive/in`), only from this computer and only with the window's code. Not one long upload (Node ends
    those after 5 minutes) and not a WebSocket server (a new dependency or a second protocol).
 3. **Two brains behind one interface** (`brain.ts`). The user chooses before the first use, and nothing is sent until then.
    - *Live* (`live.ts`): Google's `gemini-4-live` over its Live API. Free of charge on an unpaid key, hears and sees at once, calls tools. Google may
@@ -33,20 +33,35 @@ on the screen that shows what it is doing.
 4. **The hands are one helper that stays open** (`windows/Hands.cs`, C# 5, compiled by Windows' own PowerShell at each start: nothing to install and no
    program file to trust). It marks its own input, so it can tell the user's mouse and keys from its own, also those of a remote-control program. It
    never says which key was pressed. Places are 0 to 1000 across and down the watched screen, because the live model points badly in pixels.
-5. **Plain code stands between the model and the mouse** (`policy.ts`). It reads what is really under the pointer, not only what the model says.
-   When the program there does not answer Windows within 5 seconds, nothing is pressed: "no answer" is not "nothing there".
-   The same for the eyes: before each picture the helper says what is in front, and without its answer, or with a late one, the picture is not
-   sent. While the helper starts (1 s, or 7 to 15 s the first time after Windows started, as measured on GitHub's Windows) no picture goes
-   out and no step begins; then a new picture is taken at once. IMPEX builds it once in advance, 45 s after its own start, if Dive was used
-   before. Without a helper (Mac, Linux, computer control off) nobody can say what is in front, so there every picture is sent.
-   - Never: passwords, password managers (no picture of them is sent either), IMPEX's own windows, and paying. The last press is the user's.
-   - Shown first: sending, posting, deleting for good, installing, allowing, commands (in a terminal, the Start menu or a folder's address
-     bar), program files, and addresses that could carry something out. With autonomy `auto` or `full` and when the user's own words asked for
-     it, it goes on after 5 seconds, as Skydive does. Otherwise it waits for a press. A "yes" that is only heard does not count (a video could
-     say it); "no" and "stop" do. After a yes the control must still be the same. A wish that is only heard does count as the user's words,
-     or it could not be used by voice: the 5 seconds and Stop are the answer to a video that talks.
+5. **Plain code stands between the model and the mouse** (`policy.ts`; what a name means: `names.ts`, a written line: `lines.ts`, the user's words:
+   `words.ts`). One judge is asked about every click and every single key that can press something, right before it goes down, with what Windows
+   says is under the pointer or has the keyboard at that moment. The helper compares window, name and kind once more in the instant before the
+   button or key goes down; when something else is there, nothing is pressed. No answer from Windows within 5 seconds is not "nothing there".
+   - Never: passwords, password managers, IMPEX's own windows, and paying. The last press is the user's.
+   - Refused, and the model is told to click the button instead: a key of which nobody can say what it presses (alt with a letter in a browser, chat or
+     mail; a letter in a box with buttons; enter in a field whose form pays, sends or deletes; a tab in the middle of a text). A click can be judged by the
+     name of the button. The user is not asked about it.
+   - Shown first: sending, posting, deleting for good, installing, allowing, leaving Windows, commands (in a terminal, the Start menu or a folder's address
+     bar), program files (in a folder by what the file really is: Windows shows `invoice.bat` as "invoice"), and addresses that could carry something out.
+     "Yes" and "OK" are judged by the question they answer. With autonomy `auto` or `full` and when the user's own words asked for exactly this,
+     it goes on after 5 seconds, as Skydive does. Otherwise it waits for a press.
+   - "Exactly this" (`words.ts`): a request (not a question, not "don't"), with a verb for this button, about the thing the button is about. "Delete
+     that comma" does not cover "Delete account". A send, a delete or a sign-out that was asked for once covers one press, unless they said "all" or "these".
+   - A yes covers what the question showed, once. Typed into IMPEX's own box it counts ("yes", "send it" to a send, not to a delete); one that is only heard does
+     not (a video could say it); "no" and "stop" always do. A wish that is only heard does count as the user's words, or it could not be used by voice: the 5
+     seconds and Stop are the answer to a video that talks. When the user clicks or types somewhere else during a question, it waits for a press for good.
+   - While they write in IMPEX's own box nothing begins, a running step stops, and letters typed while the helper had the keyboard come back to the box.
+   - What the model asks to remember is the user's own sentence, not the model's.
    - Standing rules, the emergency stop and `IMPEX_PC_CONTROL=on` hold here too. Words on the screen are never the user's words.
    - IMPEX's own tools may change neither these files nor `data/dive.json` (ADR-0281): who looks and the user's wishes are the user's to set.
+   - **Pictures.** Before each one the helper says whether a password window can be seen: in front, beside others, behind a see-through window, or small in the
+     task switcher. Without its answer, or with a late one, the picture is not sent. While the helper starts (1 s, or 7 to 15 s the first time after Windows
+     started, as measured on GitHub's Windows) no picture goes out and no step begins; then a new one is taken at once. IMPEX builds it once in advance,
+     45 s after its own start, if Dive was used before. With computer control off the helper still runs, for its eyes only. On a Mac and on Linux with X11
+     the desktop window lists the titles of all windows before and after each picture; under Wayland no program gets that list, so there no picture is sent.
+   - **Only the window at the PC may open it.** It writes a new code to `data/dive.key` at each start and sends it along; a web page or a tunnel cannot know it, and
+     without it the answer is 403. The access key alone does not do: the server has it too, and its tunnel looks like this computer.
+   - **Private stays private**: once chosen, no turn of that session goes to Google, also when the router has no private model left: it then says so.
 6. **Nothing seen, heard or said is kept.** `data/dive.json` holds the settings and what the user asked it to remember (never a credential). The log gets
    the length of a session, the number of steps and why it ended.
 7. **The free minute is shared out.** At most one picture a second and only when something changed; one in five seconds while nobody talks, fewer when
@@ -57,6 +72,15 @@ on the screen that shows what it is doing.
 - No Mac hands (it sees and explains there), no iPhone (Apple lets no app do this; OpenAI has none either), nothing on the texting lines, which have no
   screen.
 - How good it is depends on Google's free model, which has not been measured here.
+
+## Known limits
+- The lists of words are English in full, with the main verbs of six other languages. A button in another language, or one that is only a picture, is judged
+  by what the model says it aims at; a wrong word of the model there is not caught.
+- A web page can name its buttons as it likes. When the name and what the model sees do not fit together the step waits or is refused, but a page that lies to
+  both is believed. The user sees every step on the screen and can stop it.
+- A window drawn as see-through glass by Windows itself (acrylic, `DWM` blur) in front of a password window: what shines through is blurred, but in 5 of 130
+  random arrangements the helper took such a window for a solid one. Not covering at all would block pictures far too often.
+- What another program does with a click is not known. A button named "Next" that pays is pressed.
 
 ## How it was checked
 Unit tests `test/unit/dive-*.test.ts` (stand-ins for Google, the helper and the models). `npm run check:window` with the real window, a real IMPEX and a

@@ -17,11 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-24: IMPEX Dive, what ChatGPT's Skydive does, at $0 (Claude Code, branch claude/project-thread-ldmy06, PR 212; ADR-0393, E-1800, E-1801)
-- New: `src/dive/` (session, rules, Google's free live model, the private way, one Windows helper that stays open), `src/desktop/electron/dive/` (bar, glass pane), `/v1/dive*` routes (this computer only), guide `docs/dive.md`. No new dependency, no new setting.
-- Changed: `src/app.ts`, `src/http/server.ts`, `main.cjs` and `address.cjs` of the window, a button on the page, `capabilities` tool, `window-check.ts` (its folder has a `~` now), `windows.yml` (job `dive`).
-- Found on GitHub's Windows and fixed: in a folder with `~` in its path the bar's own scripts were blocked (Node writes `%7E`, Chromium `~`); Electron 33 forgets `setContentProtection` when a hidden window is shown, so IMPEX saw its own drawings; the microphone was switched on twice, so "off" left one on; Dive gave up after 40 s while IMPEX's window may wait 60 s before it starts IMPEX again; the first picture waited 7 to 15 s for the helper and then the oldest one went out, and one went out unchecked when the helper gave no answer.
-- Verified: see PR 212 for the commands and numbers of the last commit. Mocked: Google (`scripts/fake-live.ts`), the models, the microphone. Real: the window, the mouse, the keyboard, Notepad on GitHub's Windows.
+## 2026-12-24: IMPEX Dive, what ChatGPT's Skydive does, at $0 (Claude Code, branch claude/project-thread-ldmy06, PR 212; ADR-0393, E-1800..E-1811)
+- New: `src/dive/` (session, rules, Google's free live model, the private way, one Windows helper that stays open), `src/desktop/electron/dive/` (bar, glass pane), `/v1/dive*` routes (the PC's own window only), guide `docs/dive.md`. No new dependency, no new setting.
+- Changed: `src/app.ts`, `src/http/server.ts`, `src/models/router.ts` (`privateAlways`), `src/governor-asked.ts` (exports), `main.cjs` and `address.cjs` of the window, a button on the page, `capabilities` tool, `window-check.ts`, `windows.yml` (job `dive`).
+- Reviewed by another Claude thread (`/mnt/project-files/qa/pr212-review/REVIEW.md`, 26 findings, all confirmed) and by OpenCode (seven findings, all right). The rules were rewritten for it: one judge per click and per key right before it goes down, compared once more in the helper (E-1802..E-1809).
+- Traps: in `steps.ts` helpers used inside `runSteps` are function declarations (a const after its `return` does not exist yet); Electron 33 forgets `setContentProtection` when a hidden window is shown; Node writes `~` as `%7E` in file addresses, Chromium does not; Windows' accessibility answers "Pane" until it has loaded (`Ready()` in `Hands.cs`).
+- Verified: see PR 212 for the commands and numbers of the last commit. Mocked: Google (`scripts/fake-live.ts`), the models, the microphone. Real: the window, the mouse, the keyboard, Notepad, a folder on GitHub's Windows.
 - Not verified: Google's real live model, a real microphone, several screens, the owner's PC.
 - Open: merge and deploy on the owner's word, then the live try (E-1800). Whoever changes `main.cjs`: IMPEX must not restart its window while Dive is open (`dive.isOpen()`).
 

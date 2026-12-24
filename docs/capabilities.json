@@ -1543,6 +1543,8 @@
     "src/dive/dive.ts",
     "src/dive/session.ts",
     "src/dive/policy.ts",
+    "src/dive/names.ts",
+    "src/dive/words.ts",
     "src/dive/live.ts",
     "src/dive/private.ts",
     "src/dive/windows/Hands.cs",
@@ -1564,7 +1566,9 @@
    },
    "issues": [
     "E-1800",
-    "E-1801"
+    "E-1801",
+    "E-1810",
+    "E-1811"
    ],
    "gaps": "Seen with the real window, the real mouse and keyboard and a pretend Google Live API on GitHub's Windows and in a Linux container. Never with Google's real live model, a real microphone, several screens, other scaling than 100 %, or on the owner's PC. Hands on Windows only; no iPhone, nothing on the texting lines."
   }

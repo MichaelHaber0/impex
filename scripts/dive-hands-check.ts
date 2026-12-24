@@ -350,6 +350,7 @@ Start-Sleep 1; Start-Process explorer.exe '${things}'`);
     const said: HandsEvent[] = [], eyes = startHands({ eyesOnly: true, onEvent: (e) => said.push(e) });
     try {
       eyes.guard([]);
+      await eyes.secret(Date.now()).catch(() => {}); // it is not up yet, so it did not look at that moment
       const first = await eyes.secret(Date.now()).catch(String), before = await code(eyes.secret(Date.now() - 60_000)), armed = await code(eyes.arm({ own: [], speed: "fast" }));
       await sleep(1300);
       const later = await eyes.secret(Date.now() - 1000).catch(String);
