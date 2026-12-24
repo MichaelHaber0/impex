@@ -217,7 +217,7 @@ export function buildTodaySummary(data: TodayData, now: number = Date.now()): st
   return `Today, ${day}\n\n${sections.join("\n\n")}`;
 }
 
-interface Item { /** When it was received. */ at?: number; text: string; attachments?: Attachments; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number; /** Its entry in the queue file. */ entry?: string; /** Work a restart cut off, carried on in the conversation it was in. */ resume?: Claim; session?: string; /** Said on a live call; `added` holds what he said next, for the running task to take in. */ call?: { added: string[] } }
+interface Item { /** When it was received. */ at?: number; text: string; attachments?: Attachments; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number; /** Its entry in the queue file. */ entry?: string; /** Work a restart cut off, carried on in the conversation it was in. */ resume?: Claim; session?: string; /** Said on a live call; `added` holds what he said next, for the running task to take in. */ call?: { added: string[] }; /** Counts from when he sent it, however long it waits its turn. */ fullAccess?: FullAccessTask }
 interface QueueEntry<K> { id: string; chat: K; text: string; files?: string[]; messageId?: number; state: "queued" | "running"; at: string; /** The conversation it runs in and when it began, once it does. */ session?: string; began?: string }
 /** A message that waited longer than this across a restart is reported, not run: it may no longer be wanted. */
 const QUEUE_MAX_AGE_MS = 12 * 3_600_000;
@@ -508,7 +508,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         // The follow-up note is out of band: code that reads his words (rules, authorizations) never sees it as his text.
         ...(instructions || followNote ? { systemHint: [instructions, followNote].filter(Boolean).join("\n\n") } : {}),
         ...(item.call ? { spoken: true, inbox: () => item.call!.added.splice(0) } : {}),
-        ...(opts.fullAccess && !item.call ? { fullAccess: opts.fullAccess() } : {}),
+        ...(item.fullAccess ? { fullAccess: item.fullAccess } : {}),
         approve: (req) => askApproval(chat, req, taskSignal),
         ...(attachments?.images?.length ? { images: attachments.images } : {}),
       }).then((reply) => ({ reply }));
@@ -781,6 +781,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const state = stateOf(chat);
       const { text, attachments, messageId } = item;
       item.at ??= Date.now();
+      if (opts.fullAccess && !item.call) item.fullAccess ??= opts.fullAccess();
       if (!item.resume) opts.sessionLog?.inbound(rec(chat), { text, ...(attachments?.files?.length ? { files: attachments.files.length } : {}), outcome: text.trim().startsWith("/") ? "command" : "task" });
       if (!item.entry) keep(chat, item);
       state.inbox.push(item);
@@ -788,7 +789,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       // Commands and attachments keep the queue; so does everything once MAX_SIDE side tasks are running.
       if (state.running && !text.trim().startsWith("/") && !attachments && state.side.size < MAX_SIDE && !opts.signal.aborted) {
         state.inbox.pop();
-        const side: Item = { text, side: true, ...(item.at ? { at: item.at } : {}), ...(messageId !== undefined ? { messageId } : {}), ...(item.entry ? { entry: item.entry } : {}), ...(item.resume ? { resume: item.resume, session: item.session! } : {}), ...(item.call ? { call: item.call } : {}) };
+        const side: Item = { text, side: true, ...(item.at ? { at: item.at } : {}), ...(messageId !== undefined ? { messageId } : {}), ...(item.entry ? { entry: item.entry } : {}), ...(item.resume ? { resume: item.resume, session: item.session! } : {}), ...(item.call ? { call: item.call } : {}), ...(item.fullAccess ? { fullAccess: item.fullAccess } : {}) };
         void process(chat, side).catch((e) => logErr("task_failed", e));
         return;
       }

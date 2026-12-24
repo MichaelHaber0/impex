@@ -3,6 +3,9 @@ import type { ApprovalRequest } from "../orchestrator.ts";
 
 const YES = /^\s*(y|yes|yep|ok|approve|כן)\s*[.!]*\s*$/i;
 
+/** What he is told about the question that waits when he opens full access (ADR-0404). */
+export const OPENED = { answered: "I took it as your yes.", stays: "My question above still needs your own yes or no." } as const;
+
 /** Only a clear yes approves; anything else (including silence) declines. */
 export function isYes(text: string): boolean {
   return YES.test(text);

@@ -26,6 +26,7 @@ import { RESTARTING } from "../shared/stopping.ts";
 import { createVoiceMode } from "../call/voice-mode.ts";
 import { splitCallReply, VOICE_NOTE_HINT } from "../call/words.ts";
 import { speakWhole } from "../voice/speak-long.ts";
+import { OPENED } from "../shared/approval.ts";
 
 const MAX_FILE = 10 * 1024 * 1024;
 const VOICE_NOTE_PREFIX = "I sent this voice note. Its transcription is: ";
@@ -370,7 +371,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           // The word alone also answers the question that waits here, unless it is one that always needs his own yes.
           const asked = answer?.opened && app.safeword.access.until() ? hub.opened(chat) : undefined;
           const line = !answer ? "I restarted just then, so full access is closed. Say it again if you still need it."
-            : [answer.text, asked === "answered" ? "I took it as your yes." : asked === "stays" ? "My question above still needs your own yes or no." : ""].filter(Boolean).join(" ");
+            : [answer.text, asked ? OPENED[asked] : ""].filter(Boolean).join(" ");
           await hub.send(chat, line).catch(() => {});
           if (work.content.type === "text" && !work.content.text) { ackPhotonWork(receiptFile, [rowId]); continue; }
         }

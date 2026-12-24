@@ -13,7 +13,8 @@ export interface Prompts {
   answer(id: string, text: string): boolean;
 }
 
-export function createPrompts(onNew?: (p: Prompt) => void): Prompts {
+/** `read`: what is taken in of an answer he typed (his safeword goes out first, ADR-0404). */
+export function createPrompts(onNew?: (p: Prompt) => void, read: (text: string) => string = (text) => text): Prompts {
   const pending = new Map<string, { p: Prompt; resolve: (t: string | undefined) => void }>();
   return {
     ask(q, signal, timeoutMs = 15 * 60_000) {
@@ -31,7 +32,7 @@ export function createPrompts(onNew?: (p: Prompt) => void): Prompts {
     answer(id, text) {
       const x = pending.get(id);
       if (!x) return false;
-      x.resolve(text);
+      x.resolve(read(text));
       return true;
     },
   };

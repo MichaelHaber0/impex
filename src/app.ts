@@ -789,7 +789,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const quietTimer = setInterval(() => void notifier.flushHeld().catch(() => {}), 60_000);
   quietTimer.unref();
   // A task waiting on Michael also reaches his phone, so he knows to open IMPEX.
-  const prompts = createPrompts((p) => void notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you" }).catch(() => {}));
+  const prompts = createPrompts((p) => void notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you" }).catch(() => {}), (text) => safeword.clean(text));
   // Per-use paid services stay off unless Michael named them, whatever the budget (ADR-0094, E-85, E-89; src/config/paid.ts):
   // channels are wired only when allowed, and the tool registry refuses any paid tool call the same rule holds back.
   const paidAllowed = (service: PaidService) => allowPaid(config, service);

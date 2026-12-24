@@ -91,6 +91,9 @@ const ONLY = "Your safeword only works in your own iMessage chat with me, in the
 const CURRENT_FIRST = 'You already have a safeword. To change or remove it, say your current safeword first, or put it in the same message. If you have forgotten it, open the IMPEX window on your PC and write "reset my safeword".';
 const NOT_IT = "That's not your safeword, and I kept nothing of it.";
 
+/** Speech is overheard and played back, so it never opens anything: the word is only taken out of it. */
+export const BY_VOICE = "I took your safeword out of what you said. It only counts when you type it.";
+
 /** One word alone, with the safeword's length and kind of characters: most likely a slip of the thumb. */
 function slip(text: string, print: Print): string | undefined {
   const w = text.trim().replace(/^["'“‘(]+|["'”’).!?,]+$/gu, "");
@@ -312,9 +315,9 @@ export function createSafeword(o: SafewordOptions): Safeword {
         },
       };
     }
-    if (command) return { text: "", act: () => answer(command, place, false) };
+    if (command) return { text: "", ...("word" in command && command.word ? { secret: true } : {}), act: () => answer(command, place, false) };
     const single = print && slip(found.text, print);
-    if (single && !(again?.place === place && again.until > now() && again.mark === markOf(single))) return { text: "", act: () => wrong(place, single) };
+    if (single && !(again?.place === place && again.until > now() && again.mark === markOf(single))) return { text: "", secret: true, act: () => wrong(place, single) };
     return { text: found.text };
   };
 

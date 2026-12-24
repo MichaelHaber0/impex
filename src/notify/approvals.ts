@@ -11,6 +11,10 @@ export interface PendingApproval {
   risk: string;
   reason: string;
   input: unknown;
+  /** What speaks against it (`ApprovalRequest.against`). */
+  against?: string;
+  /** Full access does not answer it: money, or a stored secret (ADR-0404). */
+  stays?: true;
   /** What the question belongs to when it is not the conversation on screen, e.g. a goal's title. */
   context?: string;
   createdAt: string;
@@ -23,6 +27,8 @@ export interface ApprovalDesk {
   list(): PendingApproval[];
   /** false when the question is gone (answered or timed out). */
   answer(id: string, approve: boolean, remember?: Remember): boolean;
+  /** He opened full access (ADR-0404): that answers what this conversation asks him, except what always needs his own yes. */
+  opened(session: string): "answered" | "stays" | undefined;
   /**
    * An approver for one task. "Yes, always for this tool" and "yes to everything" are remembered for that
    * task only: they never outlive the function returned here.
@@ -53,6 +59,7 @@ export function createApprovalDesk(opts: { timeoutMs?: number; now?: () => numbe
       o.signal?.addEventListener("abort", onAbort, { once: true });
       const entry: PendingApproval = {
         id, session, tool: req.tool, risk: req.risk, reason: req.reason, input: req.input,
+        ...(req.against ? { against: req.against } : {}), ...(req.stays ? { stays: true } : {}),
         ...(o.context ? { context: o.context } : {}),
         createdAt: new Date(now()).toISOString(),
       };
@@ -72,6 +79,11 @@ export function createApprovalDesk(opts: { timeoutMs?: number; now?: () => numbe
       if (!p) return false;
       p.done(approve, remember);
       return true;
+    },
+    opened(session) {
+      const asked = [...pending.values()].filter((p) => p.session === session);
+      for (const p of asked) if (!p.stays) p.done(true);
+      return asked.some((p) => p.stays) ? "stays" : asked.length ? "answered" : undefined;
     },
     approver(session, signal, context) {
       const always = new Set<string>();

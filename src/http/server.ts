@@ -60,6 +60,8 @@ import { nextCron } from "../scheduler/cron.ts";
 import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
 import { createCallRoutes } from "../call/routes.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
+import { BY_VOICE } from "../override/safeword.ts";
+import { OPENED } from "../shared/approval.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
 import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
@@ -279,6 +281,27 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     };
   };
 
+  /**
+   * What he typed in the window, heard for his safeword (ADR-0404) before anything keeps it. `left`: what is still to do, undefined
+   * when it is dealt with; `note`: what to tell him; `shown`: what his own message shows from now on, when the word was in it.
+   */
+  const hear = (text: string, session?: string): { left?: string; note?: string; shown?: string } => {
+    const heard = app.safeword.hear(text, "window");
+    const said = heard.act?.();
+    // The word alone also answers what this conversation asks him; with more words he may want something else instead.
+    const asked = heard.said && !heard.text && session && app.safeword.access.until() ? app.approvals.opened(session) : undefined;
+    const note = [said, asked ? OPENED[asked] : ""].filter(Boolean).join(" ");
+    return { ...(heard.act && !heard.text ? {} : { left: heard.text }), ...(note ? { note } : {}), ...(heard.secret ? { shown: heard.text || "••••••••" } : {}) };
+  };
+  /** Speech, and what another computer hands over: the word is only taken out. */
+  const strip = (text: string): { left?: string; note?: string; shown?: string } => {
+    const left = app.safeword.clean(text);
+    return left === text ? { left } : { ...(left ? { left } : {}), note: BY_VOICE, shown: left || "••••••••" };
+  };
+  /** The same for the other boxes of the window that are kept: a title, a reminder, a reason. */
+  const unsaid = <T,>(v: T): T => (typeof v === "string" ? app.safeword.clean(v) : Array.isArray(v) ? v.map(unsaid)
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unsaid(x)])) : v) as T;
+
   function state(): unknown {
     const plan = app.modelPlan();
     const health = app.router.providerStatus();
@@ -292,6 +315,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       current: next ? { provider: next.provider, name: next.providerName, model: next.model } : null,
       autonomy: app.autonomy(),
       autonomyFromEnv: app.config.autonomy,
+      /** Until when his safeword keeps full access open (ms), or null (ADR-0404). */
+      fullAccess: app.safeword.access.until() ?? null,
       budget: { spentUsd: spent, dailyUsd: app.config.dailyBudgetUsd, left: plan.budgetLeft },
       voice: { transcribe: app.voice.canTranscribe(), speech: app.voice.speechEngine() ?? null, problem: app.voice.speechProblem() ?? null, chunk: MAX_SPEAK_CHARS },
       vision: app.router.canSee(),
@@ -585,7 +610,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const m: unknown = cancel ? await json(scheduleCancel, "Send {id}.", 8_000) : await json(scheduleAdd, "Send {message or objective, and in_seconds, at, cron, repeat or every_minutes}.", 8_000);
         if (!m) return;
         try {
-          const text = await app.schedules.tool(cancel ? "cancel_schedule" : "schedule_task", m, { signal: AbortSignal.timeout(60_000), now, fetch: globalThis.fetch });
+          const text = await app.schedules.tool(cancel ? "cancel_schedule" : "schedule_task", unsaid(m), { signal: AbortSignal.timeout(60_000), now, fetch: globalThis.fetch });
           return send(res, 200, { ok: true, text });
         } catch (e) {
           return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
@@ -625,7 +650,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           const forked = app.sessions.fork(id, app.orchestrator.createSession().id);
           return forked ? send(res, 200, { ok: true, session: forked.id, title: forked.title }) : send(res, 500, { error: "Could not fork it." });
         }
-        const ok = action === "rename" ? app.sessions.rename(id, String(b.title ?? ""))
+        const ok = action === "rename" ? app.sessions.rename(id, app.safeword.clean(String(b.title ?? "")))
           : action === "delete" ? app.sessions.remove(id)
           : app.sessions.archive(id, action === "archive");
         if (ok && action === "delete") app.processes?.stopOwner(id, "its conversation was deleted"); // nothing left running for a conversation that is gone
@@ -717,7 +742,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           app.logger.warn("halt_lifted", { by: "http" });
           return send(res, 200, app.halt.resume("http"));
         }
-        const state = app.halt.halt(typeof b.reason === "string" ? b.reason : "", "http");
+        const state = app.halt.halt(typeof b.reason === "string" ? app.safeword.clean(b.reason) : "", "http");
         app.logger.warn("halt_on", { by: "http", reason: app.logger.redact(state.reason ?? "") });
         let ended = 0;
         for (const ac of running.values()) { ac.abort(); ended++; }
@@ -741,12 +766,15 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { b = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")) as typeof b; } catch { /* empty */ }
         const sid = String(b.session ?? ""), text = String(b.text ?? "").trim().slice(0, 20_000);
         if (!sid || !text) return send(res, 400, { error: "session and text are needed." });
-        if (!steerable.has(sid)) return send(res, 200, { steered: false }); // nothing running that would read it: the window sends it as a message
+        const { left, ...rest } = hear(text, sid);
+        const told = { ...rest, ...(left !== text ? { text: left ?? "" } : {}) };
+        if (left === undefined) return send(res, 200, { steered: true, ...told });
+        if (!steerable.has(sid)) return send(res, 200, { steered: false, ...told }); // nothing running that would read it: the window sends it as a message
         const list = steering.get(sid) ?? [];
         if (list.length >= 20) return send(res, 429, { error: "Too many messages are waiting for this task." });
-        list.push(text);
+        list.push(left);
         steering.set(sid, list);
-        return send(res, 200, { steered: true });
+        return send(res, 200, { steered: true, ...told });
       }
       if (route.startsWith("/v1/sessions/") && get) {
         const s = app.sessions.load(route.slice("/v1/sessions/".length));
@@ -779,7 +807,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           return send(res, 400, { error: "Body must be a JSON object of settings." });
         }
         try {
-          const settings = app.settings.set(patch);
+          const settings = app.settings.set(unsaid(patch));
           if ("autonomy" in patch) app.logger.warn("autonomy_changed", { level: app.autonomy() });
           if ("privateRouting" in patch) app.logger.warn("private_routing_changed", { mode: settings.privateRouting ?? "strict" });
           return send(res, 200, { settings, autonomy: app.autonomy() });
@@ -872,7 +900,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           return send(res, 413, { error: "That recording is too long." });
         }
         try {
-          return send(res, 200, { text: await app.voice.transcribe(audio, req.headers["content-type"] ?? "audio/webm") });
+          const { left = "", note } = strip(await app.voice.transcribe(audio, req.headers["content-type"] ?? "audio/webm"));
+          return send(res, 200, { text: left, ...(note ? { note } : {}) });
         } catch (e) {
           return send(res, e instanceof VoiceError ? e.status : 502, { error: e instanceof Error ? e.message : String(e) });
         }
@@ -926,6 +955,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
         text = text.trim().slice(0, 20_000);
         if (!text) return say(400, "I didn't catch that. Say IMPEX, then what you need.");
+        const { left, note = "" } = strip(text);
+        if (left === undefined) return say(200, note);
+        text = left;
         const waitS = Math.min(55, Math.max(0.1, Number(url.searchParams.get("wait")) || 25));
         // Follow-ups within half an hour continue the same conversation, like talking to someone.
         const prior = url.searchParams.get("new") ? undefined : siri && now() - siri.at < 30 * 60_000 ? app.sessions.load(siri.id) : undefined;
@@ -949,7 +981,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), waitS * 1000)));
         try {
           const first = await Promise.race([run, late]);
-          if (first !== "late") return say(200, spokenText(first.text));
+          if (first !== "late") return say(200, spokenText(`${note} ${first.text}`));
         } catch (e) {
           const why = e instanceof ModelError ? app.logger.redact(e.message) : "something went wrong inside IMPEX";
           if (!(e instanceof ModelError)) app.logger.error("siri_error", { detail: e instanceof Error ? e.message : String(e) });
@@ -961,7 +993,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           (r) => app.notifier.notify(r.text, { title: finishTitle(r.status), session: sessionId, urgent: true }),
           (e) => app.notifier.notify(`What you asked by Siri ("${text.slice(0, 80)}") did not finish: ${e instanceof Error ? app.logger.redact(e.message) : String(e)}`, { title: "IMPEX: failed", kind: "alert", session: sessionId }),
         );
-        return say(200, "I'm working on it. I'll send you a notification when it's done.");
+        return say(200, `${note} I'm working on it. I'll send you a notification when it's done.`.trim());
       }
       if (route !== "/v1/messages") return send(res, 404, { error: "Not found." });
       if (!post) return send(res, 405, { error: "Use POST." });
@@ -984,6 +1016,24 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       const fresh = parsed.session ? undefined : app.orchestrator.createSession();
       if (parsed.session && !app.sessions.load(parsed.session)) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
       const sessionId = parsed.session ?? fresh!.id;
+      const his = !parsed.relayed && !parsed.via;
+      const { left, note, shown } = his && !parsed.spoken ? hear(parsed.text, parsed.session) : strip(parsed.text);
+      const text = left || (parsed.images?.length ? "What is in this picture?" : "(empty)");
+      // First of all, before the page keeps anything of what he typed.
+      const told = shown === undefined ? undefined : { type: "heard", text: shown, ...(note ? { note } : {}) };
+      const streaming = () => {
+        res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" });
+        if (told) res.write(`${JSON.stringify(told)}\n`);
+      };
+      if (left === undefined && note && !parsed.images?.length) {
+        // Dealt with here: no conversation is made for it and no model sees it.
+        const answer = { session: parsed.session ?? null, reply: { text: note, notices: [], steps: [] } };
+        if (!parsed.stream) return send(res, 200, answer);
+        streaming();
+        return void res.end(`${JSON.stringify({ type: "reply", ...answer })}\n`);
+      }
+      // His own request, typed or spoken: it counts from now, however long it waits its turn.
+      const fullAccess = his ? app.safeword.access.forTask() : undefined;
 
       const ac = new AbortController();
       // A phone drops the connection when it locks or switches apps (ADR-0047): the work goes on and is saved with
@@ -995,7 +1045,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       let ping: NodeJS.Timeout | undefined;
       const emit = (event: object) => void (parsed.stream && !res.writableEnded && res.write(`${JSON.stringify(event)}\n`));
       if (parsed.stream) {
-        res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" });
+        streaming();
         emit({ type: "session", session: sessionId });
         ping = setInterval(() => emit({ type: "ping" }), 15_000);
       }
@@ -1007,12 +1057,13 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         reactions.delete(sessionId);
         steerable.add(sessionId);
         app.pcScopes.set(sessionId, parsed.scopes);
-        return inTaskScope(parsed.private === true, () => app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
+        return inTaskScope(parsed.private === true, () => app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${text}` : text, {
           signal: ac.signal,
+          ...(fullAccess ? { fullAccess } : {}),
           // A job the phone sent to this PC has scopes that live only here, and the server is told its outcome is unknown.
           // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
           ...(parsed.scopes || parsed.via === "phone" || !parsed.stream ? { noResume: true } : {}),
-          ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
+          ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: text } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
           ...(parsed.spoken ? { spoken: true } : {}),
@@ -1036,7 +1087,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         // message of its own; one that came after the task's last step goes back to the window to send next.
         (reply) => {
           const late = endSteering(sessionId);
-          return late.length ? { ...reply, unanswered: late } : reply;
+          return { ...reply, ...(late.length ? { unanswered: late } : {}), ...(note ? { notices: [note, ...reply.notices] } : {}) };
         },
         (e: unknown) => {
           const late = endSteering(sessionId);
