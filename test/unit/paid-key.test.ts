@@ -185,7 +185,9 @@ test("paid key: whatever counts as a key is also taken out of every text, whatev
   const tail = (n: number) => "Ab1_".repeat(120).slice(0, n);
   const forms = [`sk-ant-api03-${tail(95)}`, `sk-ant-api03-${tail(40)}`, `sk-ant-api03-${tail(39)}`, `sk-ant-api03-${tail(25)}`, `sk-ant-api04${tail(95)}`, `sk-ant-api-${tail(95)}`, `sk-ant-api-prod-${tail(95)}`, `sk-ant-api03-${tail(400)}`, `sk-ant-api03-${tail(480)}`];
   for (const key of forms) assert.ok(!isClaudeKey(key) || !hideClaudeKeys(`my key is ${key} ok`).includes(key), key);
-  assert.deepEqual(forms.slice(0, 2).map(isClaudeKey), [true, true]);
+  assert.deepEqual(forms.slice(0, 4).map(isClaudeKey), [true, true, false, false]);
+  assert.deepEqual([`${KEY} x`, `x${KEY}`, `sk-ant-api03-${"a".repeat(600)}`].map(isClaudeKey), [false, false, false]);
+  assert.equal(hideClaudeKeys(`${KEY} and ${KEY2}`), "[REDACTED] and [REDACTED]");
 });
 
 // ---------- the key lies there locked ----------
@@ -239,7 +241,7 @@ test("paid key: Windows is asked only when the key is entered, first used, or ha
   assert.equal(asked(() => { later.get(); later.ready(); both(); }), 0, "a restart, an exchange with nothing new");
   pc.tick(1000);
   assert.equal(asked(() => { later.stop("owner"); assert.equal(both(), true); }), 0, "switched off on the PC");
-  assert.equal(server.keys.account(), undefined);
+  assert.deepEqual([server.keys.account(), server.keys.ready()], [undefined, false]);
   server.tick(5000);
   assert.equal(asked(() => { server.keys.enter(entry); both(); }), 0, "switched on again on the server");
   assert.deepEqual(asked(() => assert.deepEqual([later.account(), later.account()], [{ key: KEY, organization: ORG }, { key: KEY, organization: ORG }])), 1, "the first use opens it, the next one does not");
@@ -307,9 +309,46 @@ test("paid key: off holds everywhere, also where the key can be neither opened n
   pc.keys.stop("owner");
   win.broken = true;
   const off = pc.again().export();
-  assert.equal(JSON.parse(off).on, false);
+  assert.deepEqual([JSON.parse(off).on, JSON.parse(off).key], [false, undefined]);
   assert.equal(on.keys.merge(off), true);
   assert.equal(on.keys.account(), undefined);
+});
+
+test("paid key: another key entered on the PC replaces the one the server has", () => {
+  const pc = store({ lock: accountLock(windowsLike("haber")), link: LINK });
+  const server = store();
+  pc.keys.enter(entry);
+  server.keys.merge(pc.keys.export());
+  pc.tick(1000);
+  pc.keys.enter({ ...entry, key: KEY2 });
+  assert.equal(server.keys.merge(pc.keys.export(server.keys.export())), true);
+  assert.equal(server.keys.key(), KEY2);
+  assert.notEqual(LINK.close(KEY), LINK.close(KEY), "the same key never looks the same twice");
+});
+
+test("paid key: a computer that cannot open its key takes no older change for it, and no key it cannot open", () => {
+  const old = store({ lock: linkLock("a new password") }); // this one it could open
+  old.keys.enter(entry);
+  const s = store();
+  s.tick(1000);
+  s.keys.enter({ ...entry, key: KEY2 });
+  const later = s.again({ lock: linkLock("a new password") });
+  assert.equal(later.account(), "locked");
+  const before = s.text();
+  assert.equal(later.merge(old.keys.export()), false);
+  assert.equal(later.merge(before), false, "the other computer's copy does not open here either");
+  assert.equal(s.text(), before);
+  s.keys.stop("owner");
+  assert.equal(later.key(), undefined);
+  const off = s.text();
+  assert.equal(later.merge(off), false);
+  assert.equal(s.text(), off);
+  const far = store({ lock: linkLock("somebody's") });
+  far.tick(5000);
+  far.keys.enter(entry);
+  far.keys.stop("owner");
+  assert.equal(s.keys.merge(far.keys.export()), true);
+  assert.equal(s.keys.get()!.key, undefined, "his off counts; a text nobody here can open is not kept");
 });
 
 test("paid key: Windows itself locks and opens it", { skip: process.platform !== "win32" }, () => {
