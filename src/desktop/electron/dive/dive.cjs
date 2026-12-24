@@ -3,11 +3,14 @@
 // microphone and the pictures; IMPEX itself (src/dive/) thinks and moves the mouse. Nothing that is seen or heard is written down here.
 "use strict";
 const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell } = require("electron");
+const os = require("node:os");
 const path = require("node:path");
 const { createLink } = require("./link.cjs");
 const { barAt, covers, isFileIn, movedTo, shortcutIn } = require("./places.cjs");
 
 const FONT = path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2");
+/** Windows can leave a window out of a picture since build 19041; before that it would paint the whole pane black. */
+const LEAVES_OUT = process.platform !== "win32" || Number(os.release().split(".")[2]) >= 19041;
 const MIC_SETTINGS = { win32: "ms-settings:privacy-microphone", darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" };
 
 /** `address`: how to ask IMPEX; `dataDir()`: its data folder; `tell`: a notification. */
@@ -41,7 +44,10 @@ function createDive({ address, dataDir, tell }) {
       webPreferences: { session: own, preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, backgroundThrottling: false, spellcheck: false },
     });
     w.setAlwaysOnTop(true, "screen-saver");
-    w.setContentProtection(true); // what IMPEX draws is not in the pictures it looks at
+    // What IMPEX draws is not in the pictures it looks at. Electron 33 loses this when a hidden window is shown, so it is said each time.
+    const unseen = () => { if (LEAVES_OUT) w.setContentProtection(true); };
+    unseen();
+    w.on("show", unseen);
     w.removeMenu();
     void w.loadFile(path.join(__dirname, page));
     return w;

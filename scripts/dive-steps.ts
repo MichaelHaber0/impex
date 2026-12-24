@@ -93,12 +93,19 @@ export function diveSteps(h: Harness): Step[] {
       await shot("3-drawing");
       h.expect(answered(1), "the model was not told");
       if (!WINDOWS) return "words in the bar, an arrow, a circle, a box and a note on the pane"; // Linux cannot keep a window out of the picture
-      const pictures = talk().pictures;
-      await type("anything");
-      await h.until("a newer picture", 10, () => talk().pictures > pictures);
-      if (h.shots) fs.writeFileSync(path.join(h.shots, "3-what-it-sees.jpg"), talk().lastPicture!);
-      const [green, dark, total] = await h.ask(`const p = electron.nativeImage.createFromBuffer(Buffer.from(${JSON.stringify(talk().lastPicture!.toString("base64"))}, "base64")).toBitmap(); let g = 0, d = 0; for (let i = 0; i < p.length; i += 4) { if (p[i + 1] > 180 && p[i] < 130 && p[i + 2] < 100) g++; if (p[i] + p[i + 1] + p[i + 2] < 12) d++; } return [g, d, p.length / 4];`) as [number, number, number];
-      h.expect(green < 60, `its own green box is in the picture it looks at (${green} dots)`);
+      const look = async (words: string, file: string) => {
+        const pictures = talk().pictures;
+        await type(words);
+        await h.until("a newer picture", 10, () => talk().pictures > pictures);
+        if (h.shots) fs.writeFileSync(path.join(h.shots, file), talk().lastPicture!);
+        return await h.ask(`const p = electron.nativeImage.createFromBuffer(Buffer.from(${JSON.stringify(talk().lastPicture!.toString("base64"))}, "base64")).toBitmap(); let g = 0, d = 0; for (let i = 0; i < p.length; i += 4) { if (p[i + 1] > 180 && p[i] < 130 && p[i + 2] < 100) g++; if (p[i] + p[i + 1] + p[i + 2] < 12) d++; } return [g, d, p.length / 4];`) as [number, number, number];
+      };
+      const [green, dark, total] = await look("anything", "3-what-it-sees.jpg");
+      if (green >= 60) {
+        await h.ask(`for (const w of [${page("bar")}, ${page("glass")}]) w.setContentProtection(true); return 1;`);
+        await sleep(1200);
+        throw new Error(`its own green box is in the picture it looks at (${green} dots; protected once more: ${(await look("anything else", "3-what-it-sees-again.jpg"))[0]})`);
+      }
       h.expect(dark < total * 0.9, `the picture is black (${dark} of ${total} dots)`);
       return "words in the bar, the drawings on the pane, and neither in the picture it looks at";
     }],

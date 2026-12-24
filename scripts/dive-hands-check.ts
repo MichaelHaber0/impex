@@ -25,9 +25,8 @@ const form = powershell("form", `
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 function Say($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress)); [Console]::Out.Flush() }
-Add-Type -Namespace F -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(System.Drawing.Point p); [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);' -ReferencedAssemblies System.Drawing
+Add-Type -Namespace F -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(System.Drawing.Point p); [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);' -ReferencedAssemblies System.Drawing
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep -Milliseconds 800
-$first = New-Object Windows.Forms.Form; $first.ShowInTaskbar = $false; $first.Show(); $first.Close() # a program started hidden has its first window hidden too
 $f = New-Object Windows.Forms.Form; $f.Text = 'Hands check'; $f.StartPosition = 'Manual'; $f.Location = '120,80'; $f.Size = '520,420'; $f.TopMost = $true
 $name = New-Object Windows.Forms.TextBox; $name.AccessibleName = 'Your name'; $name.Location = '20,20'; $name.Size = '300,24'; $name.Multiline = $true; $name.Height = 60; $name.AcceptsReturn = $true
 $secret = New-Object Windows.Forms.TextBox; $secret.AccessibleName = 'Password'; $secret.UseSystemPasswordChar = $true; $secret.Location = '20,100'; $secret.Size = '300,24'
@@ -39,7 +38,8 @@ $press.Add_MouseClick({ param($s, $e) Say @{ e = 'click'; b = "$($e.Button)" } }
 $name.Add_TextChanged({ Say @{ e = 'text'; v = $name.Text } })
 $list.Add_MouseWheel({ param($s, $e) Say @{ e = 'wheel'; v = $e.Delta } })
 $f.Add_LocationChanged({ Say @{ e = 'at'; x = $f.Left; y = $f.Top } })
-$f.Add_Shown({ $f.Activate(); $r = @{}; foreach ($c in @($name, $secret, $press, $delete, $list)) { $p = $c.PointToScreen('0,0'); $k = if ($c.AccessibleName) { $c.AccessibleName } else { $c.Text }; $r[$k] = @($p.X, $p.Y, $c.Width, $c.Height) }; Say @{ e = 'up'; pid = $PID; places = $r; visible = [F.I]::IsWindowVisible($f.Handle); state = "$($f.WindowState) $($f.Bounds)"; top = ([F.I]::GetAncestor([F.I]::WindowFromPoint((New-Object Drawing.Point 200, 280)), 2) -eq $f.Handle) } })
+$f.Add_Shown({ [void][F.I]::ShowWindow($f.Handle, 1); [void][F.I]::ShowWindow($f.Handle, 5); [void][F.I]::SetForegroundWindow($f.Handle); $f.Activate(); # a program started hidden has its window hidden too
+  $r = @{}; foreach ($c in @($name, $secret, $press, $delete, $list)) { $p = $c.PointToScreen('0,0'); $k = if ($c.AccessibleName) { $c.AccessibleName } else { $c.Text }; $r[$k] = @($p.X, $p.Y, $c.Width, $c.Height) }; Say @{ e = 'up'; pid = $PID; places = $r; visible = [F.I]::IsWindowVisible($f.Handle); state = "$($f.WindowState) $($f.Bounds)"; top = ([F.I]::GetAncestor([F.I]::WindowFromPoint((New-Object Drawing.Point 200, 280)), 2) -eq $f.Handle) } })
 [void]$f.ShowDialog()
 `);
 // The user: a mouse and keyboard of their own. "shot" keeps a picture of the screen for whoever reads a failed run.
