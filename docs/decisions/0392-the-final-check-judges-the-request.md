@@ -27,6 +27,9 @@ and a goal sent back for "email it to Anna" might send it twice. Such an order i
 ## Consequences
 One final check more for a goal of several parts without a checklist (20 to 60 calls of free models), and some more items for the others: the live
 requests give 6 lines + 7 pieces, 10 + 6, and 2 pieces for a checklist that had copied the request.
+A longer list is a longer check, and a small model always finds one more thing to look at: live, one had the answer to all sixteen items, looked on,
+and was cut off after 30 minutes without a verdict. Five minutes before its time is up a check is now asked for its verdict with what it has, without
+tools, and one that goes on after a cut is told to give it at once when its results answer every item (E-1957).
 
 ## Limits
 - A piece with several parts gets one verdict; a lazy check may pass it on the first part. The checklist's own lines are finer.

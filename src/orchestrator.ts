@@ -201,6 +201,8 @@ export interface HandleOptions {
   interim?: (answer: string) => boolean;
   /** Whether an answer is what this run is for, a check's verdict on somebody else's work: taken as it is (E-1572), "settled" also with its own plan open (E-1755). */
   finding?: (answer: string) => boolean | "settled";
+  /** When a run that is still looking is asked for that answer with what it has (E-1957). */
+  findingAfterMs?: number;
   /** Michael's messages that arrive while this task runs (ADR-0095); each is one message, drained by the task. */
   inbox?: () => string[];
   /**
@@ -511,6 +513,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.earlier ? { earlier: { did: h.earlier.did, read: h.earlier.read, ...(h.earlier.outside ? { outside: true } : {}) } } : {}),
           ...(h.interim ? { interim: h.interim } : {}),
           ...(h.finding ? { finding: h.finding } : {}),
+          ...(h.findingAfterMs ? { findingAfterMs: h.findingAfterMs } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.
           onCheckpoint: (partial) => {
             if (!opts.onSessionUpdated) return;

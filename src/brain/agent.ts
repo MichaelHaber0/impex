@@ -184,6 +184,8 @@ export interface TaskOptions {
    * leaves nothing open ("settled"): asked once more for its plan, a small model gave a worse verdict (E-1755).
    */
   finding?: (answer: string) => boolean | "settled";
+  /** So long after it began, waits for a model included, such a run is asked for that answer with what it has, without tools (E-1957). */
+  findingAfterMs?: number;
   /**
    * The task so far, as it would be appended to the session (audit P7): after every tool turn, and before every action that
    * must not run twice, with that action recorded as attempted and its outcome unknown. A restart then finds in the
@@ -786,6 +788,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const limitReached = () =>
     record.modelCalls >= stepBudget ? `step limit (${stepBudget})`
     : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
+    : opts.findingAfterMs && now() - started >= opts.findingAfterMs ? `time limit (${Math.round(opts.findingAfterMs / 1000)}s)`
     : costCapped || record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   const continuedTask = opts.continues ? history.slice(Math.max(0, lastTaskStart(history))) : [];

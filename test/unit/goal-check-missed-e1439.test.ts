@@ -13,6 +13,7 @@ import { auditGoesOn, auditPrompt, auditVerdict, secondLookPrompt } from "../../
 import { MAX_AUDIT_MISSES, recoverGoals, runGoalRound } from "../../src/goals/worker.ts";
 import { missionState } from "../../src/missions/state.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
+import type { ToolCall } from "../../src/models/types.ts";
 import { testApp } from "./helpers.ts";
 
 const min = 60_000;
@@ -37,11 +38,11 @@ function drive(t: Kit, id: () => string) {
   return { ...t, goal, round, told, stop, asked };
 }
 /** A goal whose checklist is ticked, at its last session: what the script says comes after "GOAL: done" is its check. */
-function atItsEnd(gemini: FakeStep[] | ((t: () => Kit, id: () => string) => FakeStep[]), patch: Partial<Goal> = {}, groq = limits) {
+function atItsEnd(gemini: FakeStep[] | ((t: () => Kit, id: () => string) => FakeStep[]), patch: Partial<Goal> = {}, groq = limits, extra: Parameters<typeof testApp>[2] = {}) {
   const doc = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-check-")), "acceptance.md");
   fs.writeFileSync(doc, "## Acceptance\n- [x] Pause menu\n");
   let [t, id] = [undefined as unknown as Kit, ""];
-  t = testApp({ gemini: typeof gemini === "function" ? gemini(() => t, () => id) : gemini, groq });
+  t = testApp({ gemini: typeof gemini === "function" ? gemini(() => t, () => id) : gemini, groq }, {}, extra);
   id = t.app.goals.add({ title: "The game", objective: "Build a small game", maxRounds: 9 }).id;
   t.app.goals.update(id, { docs: [doc], ...patch });
   return { ...drive(t, () => id), doc, id };
@@ -203,6 +204,39 @@ test("E-1563: a check that ends without a verdict has cleared nothing; it goes o
   assert.match(k.asked(6), /Independent audit of "The game"[\s\S]*AUDIT: <failed> failed of <checked>/);
   assert.deepEqual([g.status, g.audits, g.auditMisses ?? 0], ["active", 1, 0], g.notes);
   assert.equal(fs.readFileSync(k.doc, "utf8"), "## Acceptance\n- [ ] Pause menu\n");
+});
+
+test("E-1957: a check that always finds one more thing to look at is asked for its verdict before its time is up", async () => {
+  // Live, the fourth goal: a check knew the answer to all sixteen items, looked on, and was cut off after 30 minutes without a verdict.
+  let shift = 0;
+  /** Looks at something new as long as it has tools, `minutes` each time; `verdict` is what it says without them. */
+  const looking = (t: () => Kit, minutes: number, verdict: (secondLook: boolean) => string): FakeStep => {
+    const request = () => t().gemini.calls.at(-1)!, tools = () => Boolean(request().tools?.length);
+    let calls: ToolCall[] | undefined;
+    return {
+      get reply() { return tools() ? "" : verdict(request().messages.some((m) => m.role === "user" && m.text.includes("second look"))); },
+      get stopReason() { return tools() ? "tool_use" : "end"; },
+      get toolCalls() {
+        if (!tools()) return undefined;
+        if (!calls) { shift += minutes * min; calls = [{ id: `c-${shift}`, name: "calculate", input: { expression: `${shift}+1` } }]; }
+        return calls;
+      },
+    } as FakeStep;
+  };
+  const endless = (verdict: (secondLook: boolean) => string) => atItsEnd((t) => [look(), done, ...Array.from({ length: 12 }, () => looking(t, 7, verdict))], {}, limits, { now: () => Date.now() + shift });
+  const k = endless(() => "HOLDS: 1. Pause menu - P opens it\nAUDIT: 0 failed of 1");
+  let g = await k.round();
+  assert.deepEqual([g.status, g.audits, g.auditMisses ?? 0], ["done", 1, 0], g.notes);
+  const check = k.gemini.calls.slice(2);
+  assert.equal(check.length, 5, "four looks of seven minutes, then the verdict");
+  assert.match(check.at(-1)!.messages.at(-1)!.text, /give your verdict now/);
+  assert.match(auditGoesOn([{ item: "Pause menu", found: "" }]), /When the results above answer them all, give your verdict at once/, "one that was cut off all the same");
+
+  // The second look at what it refutes has less time, and is asked too: what it clears is cleared.
+  const cleared = endless((second) => (second ? "HOLDS: 1. Pause menu - main.js opens it on P\nAUDIT: 0 failed of 1" : "FAIL: 1. Pause menu - no key opens it\nAUDIT: 1 failed of 1"));
+  g = await cleared.round();
+  assert.deepEqual([g.status, g.audits], ["done", 1], g.notes);
+  assert.equal(cleared.gemini.calls.length, 2 + 5 + 3, "two looks of seven minutes, then its verdict");
 });
 
 test("E-1563: a check that settled only some of the items goes on with the rest", async () => {

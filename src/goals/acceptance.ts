@@ -309,7 +309,7 @@ const sameItem = (a: string, b: string): boolean => {
  */
 export function auditGoesOn(open: readonly Refuted[], strange: readonly string[] = [], quotes: QuotesLooked = NO_QUOTES, asked: Asked = NOT_ASKED): string {
   return [
-    "This audit was cut off before its verdict (IMPEX stopped, no model was available, or your last answer did not settle every item) and goes on now. Everything above already happened and still counts: no work was done on the goal since. These are the items it has to settle; go on with those you have not settled yet:",
+    "This audit was cut off before its verdict (IMPEX stopped, no model was available, or your last answer did not settle every item) and goes on now. Everything above already happened and still counts: no work was done on the goal since. These are the items it has to settle. When the results above answer them all, give your verdict at once; otherwise go on with those you have not settled yet:",
     ...listed(open, () => "", 200, asked.pieces),
     ...aboutRequest(open, asked, true),
     ...(strange.length ? [`Your last verdict named what is not on this list and does not count: ${strange.slice(0, 5).map((s) => `"${s.slice(0, 120)}"`).join("; ")}.`] : []),

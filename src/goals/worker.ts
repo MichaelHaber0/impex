@@ -235,6 +235,11 @@ export interface GoalRunOptions {
 type Audit = { costUsd?: number } & ({ refuted: Refuted[]; all: boolean } | { missed: string; tooLittle?: true; goesOn?: true; retryAfterMs?: number; unnamed?: number });
 const AUDIT_LIMIT_MIN = 30;
 const SECOND_LOOK_MIN = 15;
+/**
+ * So long before its time is up a check that is still looking is asked for its verdict: a small model finds one more thing to look at
+ * again and again. Live, one that knew the answer to all sixteen items after 20 minutes was cut off after 30 without a word (E-1957).
+ */
+const verdictAfter = (limitMin: number) => (limitMin - 5) * 60_000;
 const looks = (steps: readonly StepRecord[]) => steps.filter((x) => x.ok && !x.denied).length;
 const answersIn = (messages: readonly ChatMessage[]) => messages.flatMap((m) => (m.role === "assistant" && !m.toolCalls?.length ? [m.text] : []));
 
@@ -292,7 +297,7 @@ async function secondLook(app: App, goal: Goal, files: readonly string[], copies
   try {
     const session = app.orchestrator.createSession(), items = first.map((r) => r.item);
     const r = await app.orchestrator.handle(session, secondLookPrompt(goal.title, files, copies, first, quotes, asked), {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(SECOND_LOOK_MIN * 60_000)]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(SECOND_LOOK_MIN * 60_000)]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items), findingAfterMs: verdictAfter(SECOND_LOOK_MIN),
     });
     const refuted = looks(r.steps ?? []) ? standsAfter(first, verdictIn(answersIn(session.messages), items)) : first;
     app.logger.info("goal_audit_second_look", { goal: goal.id, refuted: first.length, stands: refuted.length });
@@ -328,7 +333,7 @@ async function runAudit(app: App, goal: Goal, files: readonly string[], open: re
     // Killed after it gave its verdict and before the goal knew: that verdict counts, and nothing is asked again (E-1572).
     const known = cut && before >= 3 ? given() : undefined;
     const r = known && settlesAll(known, items.length) ? undefined : await app.orchestrator.handle(session, cut ? auditGoesOn(open, given()?.strange, quotes, asked) : auditPrompt(goal.title, named, Object.values(copies), open, after, quotes, asked), {
-      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items, more), ...(cut ? { resume: true } : {}),
+      signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, earlier: wroteBefore(app, goal), request: `Audit the acceptance checklists of "${goal.title}"`, finding: verdictOf(items, more), findingAfterMs: verdictAfter(AUDIT_LIMIT_MIN), ...(cut ? { resume: true } : {}),
     });
     const looked = before + looks(r?.steps ?? []);
     const costUsd = r?.costUsd ?? 0;
