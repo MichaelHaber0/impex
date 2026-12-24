@@ -23,6 +23,11 @@ const shown = (value: Plist): string => {
   return string.replace(/\ufffc/g, () => names.shift()!);
 };
 
+test("steps inside an if are taken out of it under the names models give them", () => {
+  const steps = plan([{ do: "weather", at: "tomorrow", save_as: "day" }, { do: "if", value: "{day.high}", is: "under", than: "60°F", then_steps: [{ do: "save_as", save_as: "tip", value: "Wear a jacket" }], else_steps: [{ do: "save_as", save_as: "tip", value: "No jacket needed" }], end: {} }, { do: "show", text: "{day.condition}. {tip}" }], { description: "Shows tomorrow's weather and if you need a jacket." }).steps;
+  assert.deepEqual(steps.map((s) => s.do), ["weather", "if", "set", "else", "set", "end", "show"]);
+});
+
 test("the volume \"up\" and the light \"down\" are a number", () => {
   assert.deepEqual(plan([{ do: "volume", amount: "up" }, { do: "brightness", amount: "down" }], { description: "Turns the volume up and the brightness down." }).steps.map((s) => s.amount), ["80", "20"]);
 });

@@ -14,6 +14,7 @@ import { isShortcutFile, shortcutIn, signed, workflow } from "./file.ts";
 import { readPlan, type Draft } from "./plan.ts";
 import { readPlist } from "./plist.ts";
 import { explain, sharedShortcut } from "./read.ts";
+import { runsByItself } from "./asked.ts";
 import { STARTS } from "./starts.ts";
 import { FIELDS, catalogue, shortCatalogue, type Step } from "./steps.ts";
 
@@ -136,7 +137,13 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
   /** What was made lately, by its plan and the conversation. */
   const done = new Map<string, { at: number; out: ToolOutput }>();
   /** Told once: what the wish names may also be meant otherwise. */
-  let missed = false;
+  const missed = new Set<string>();
+  const unmet = (wish: string, plan: { start: { when: string }; steps: readonly Step[] }): string => {
+    const once = (key: string, says: string) => (missed.has(key) ? [] : (missed.add(key), [says]));
+    return [...(plan.start.when === "tap" && runsByItself(wish) ? once("start", 'The user wants it to run by itself at the moment they named: write it as start, like "every day at 07:00", "leave work", "alarm stopped" or "charger"') : []),
+      ...(/\beta\b|\b(?:arrival|travel) time\b/i.test(wish) && !plan.steps.some((s) => ["travel_time", "directions"].includes(s.do))
+        ? once("eta", 'The user also wants the time until they are there: add {"do":"travel_time","to":"home","save_as":"time"} before it is used and write {time} in the text') : [])].join(". ");
+  };
   /** Addresses asked before outside text was read: asking them again tells nobody anything new. */
   const asked = new Set<string>();
   const carriesOut = (steps: { url?: string }[], known: ReadonlySet<string>) => addresses(steps).find(({ written, bare }) => !asked.has(written) && !known.has(written) && mayCarryOut(bare, known))?.written;
@@ -159,10 +166,8 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
       const draft = draftOf(input);
       const plan = readPlan(draft);
       const wordsAsked = line.words ? line.words() : WORDS_ONLY.test(String(draft.give ?? ""));
-      if (!missed && /\beta\b|\b(?:arrival|travel) time\b/i.test(line.wish?.() ?? "") && !plan.steps.some((s) => ["travel_time", "directions"].includes(s.do))) {
-        missed = true;
-        throw new NotAttempted('Nothing was made yet. The user also wants the time until they are there: add {"do":"travel_time","to":"home","save_as":"time"} before it is used, write {time} in the text, and call this again with the whole plan.');
-      }
+      const lacks = unmet(line.wish?.() ?? "", plan);
+      if (lacks) throw new NotAttempted(`Nothing was made yet. ${lacks}, and call this again with the whole plan.`);
       // Small models call it once more with the same plan, sometimes until the turn is over.
       const same = JSON.stringify([ctx.sessionId ?? "", wordsAsked, plan.name, plan.description, plan.start, plan.steps]);
       for (const [k, { at }] of done) if (ctx.now() - at > SAME_MS || done.size > 50) done.delete(k);

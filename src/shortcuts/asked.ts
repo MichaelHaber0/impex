@@ -18,7 +18,7 @@ const AUTOMATION = new RegExp(`${PHONE}.{0,80}\\bautomations?\\b|\\bautomations?
 const BY_ITSELF = new RegExp(`\\b(?:make|have|get|set(?: up)?|want|let) ${PHONE} (?!.{0,60}\\b(?:alarm|timer|ring|wake)).{0,100}\\b(?:when(?:ever)?|every (?:day|morning|evening|night|time|hour|week\\w*)|each (?:day|morning|evening|night|time)|as soon as|automatically|by itself|on its own)\\b`, "i");
 
 /** What starts or does it is something only a phone has: "an automation for when I get home", "when I get home …, make that automation". */
-const PHONE_ONLY = "\\b(?:i (?:get (?:home|to|in(?:to)?|out|back|off|up|there)|leave|arrive|come (?:home|back)|reach|plug|unplug|connect|wake|say|tap)|battery|charger|charging|car ?play|low power|sunset|sunrise|nfc|airplane mode|(?:car|my) blue ?tooth|blue ?tooth connects|(?:turn|switch)(?:s|es)? (?:on|off) (?:my |the )?(?:wi-?fi|blue ?tooth))\\b";
+const PHONE_ONLY = "\\b(?:i (?:get (?:home|to|in(?:to)?|out|back|off|up|there)|leave|arrive|come (?:home|back)|reach|plug|unplug|connect|wake|say|tap|(?:stop|dismiss|turn off) (?:my |the )?alarm)|battery|charger|charging|car ?play|low power|sunset|sunrise|nfc|airplane mode|(?:car|my) blue ?tooth|blue ?tooth connects|(?:turn|switch)(?:s|es)? (?:on|off) (?:my |the )?(?:wi-?fi|blue ?tooth))\\b";
 /** What such a one does is the phone's: it texts his boss, plays a list, turns something on. A customer is no friend of the phone. */
 const PHONE_DOES = new RegExp(`\\bautomations?\\b (?:that|which|to) (?:will |can )?(?:(?:texts?|calls?|messages?|facetimes?|rings?) (?:(?:my|our) (?:\\w+ )?(?:${RELATIVE})|mom|mum|dad|grandma|grandpa)\\b(?! (?:orders?|invoices?|tickets?))|plays? (?:my|a|an|the|some) (?:[\\w'’-]+ ){0,3}(?:playlist|music|song|podcast|radio)\\b|(?:turns?|switch(?:es)?|puts?|sets?) (?:on |off )?(?:(?:my|the) )?(?:phone |i ?phone )?(?:do not disturb|dnd|dark mode|silent mode|focus|low power|airplane mode|wi-?fi|blue ?tooth|flashlight|alarm|brightness|volume)\\b)`, "i");
 const OF_A_PHONE = new RegExp(`\\bautomations?\\b.{0,80}${PHONE_ONLY}|${PHONE_ONLY}.{0,200}\\b(?:that|this|it|an?) (?:[\\w'’-]+ )?automations?\\b`, "i");
@@ -33,6 +33,9 @@ const PHONE_ACT = `(?:(?:text|call|message|facetime|ring) (?:(?:my|our) (?:\\w+ 
 const THEN_DO = [new RegExp(`^\\W*${POLITE}${MOMENT}${BESIDES}[\\s,]+${POLITE}${PHONE_ACT}`, "i"), new RegExp(`^\\W*${POLITE}${PHONE_ACT}${BESIDES}${MOMENT}`, "i")];
 /** Said of a thing that happens at such a moment: "log my mood when I get home, make it automatic". */
 const BY_IT_ALONE = /\bmake (?:it|that|this) (?:run |happen )?automatic(?:ally)?\b|\bautomate (?:it|that|this)\b/i, AT_A_MOMENT = new RegExp(MOMENT, "i");
+const DAILY = /\b(?:every|each) (?:(?:single|week|other) ?)?(?:day|morning|noon|afternoon|evening|night|hour|weekday|week|month|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|\bdaily\b|\bon (?:weekdays|weekends)\b/i;
+/** The wish names a moment or a time at which it is to run without them. "When I tap it" and "when I say good morning" are neither. */
+export const runsByItself = (wish: string): boolean => DAILY.test(wish) || BY_IT_ALONE.test(wish) || AT_A_MOMENT.test(wish.replace(/\bwhen(?:ever)? i (?:say|tap)\b/gi, ""));
 const A_COMPUTER = /\b(?:pc|computer|laptop|desktop|server|monitor|vpn)\b/i;
 const atAMoment = (text: string): boolean => !A_COMPUTER.test(text) && (THEN_DO.some((r) => r.test(text)) || (BY_IT_ALONE.test(text) && AT_A_MOMENT.test(text)));
 

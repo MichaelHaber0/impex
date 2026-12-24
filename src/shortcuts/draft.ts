@@ -53,7 +53,7 @@ const STEPS = table(`
   translate_text translation: translate
   adjust_date date_add add_to_date: add_time
   get_time_between_dates days_between days_until days_left countdown time_until: time_between
-  set_variable set_value assign let: set
+  set_variable set_value assign let save_as store_as: set
   add_to_variable append append_to_list add_to_list: add_to
   current_location get_location get_current_location: location
   get_travel_time eta: travel_time
@@ -402,8 +402,9 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
       return steps;
     };
     if (kind.do === "menu") return menu(fields, n);
-    const inside = ["if", "repeat", "for_each"].includes(kind.do) ? nested("then", "steps", "body", "do", "actions", "true") : undefined;
-    const other = kind.do === "if" ? nested("else", "otherwise", "false") : undefined;
+    if (["if", "menu", "repeat", "for_each"].includes(kind.do)) delete fields.end; // "end": {} closes it a second time
+    const inside = ["if", "repeat", "for_each"].includes(kind.do) ? nested("then", "then_steps", "than_steps", "steps", "body", "do", "actions", "true", "if_true") : undefined;
+    const other = kind.do === "if" ? nested("else", "else_steps", "otherwise", "false", "if_false") : undefined;
     const step = ownFields(kind, fields, n);
     for (const [f, v] of Object.entries(more) as [Exclude<Field, "options">, string][]) step[f] ??= v; // "make_collage" says "grid" in its name
     push(step, n);
