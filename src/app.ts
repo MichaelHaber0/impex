@@ -863,8 +863,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const privateWords = createPrivateWords(() => [
     ...sessions.list(60).flatMap(({ id }) => {
       const said = sincePrivate(sessions.load(id)?.messages ?? []);
-      return said.flatMap((m) => (m.role !== "assistant" ? [] : [...(m.text ? [m.text] : []),
-        ...(m.toolCalls ?? []).flatMap((c) => (tools.get(c.name)?.risk === "read_only" ? [] : [`IMPEX wants to run ${c.name}: ${JSON.stringify(c.input).slice(0, 4000)}`]))]));
+      const asked = (tool: string, input: unknown): string[] => {
+        const risk = tools.get(tool)?.risk ?? "consequential";
+        return risk === "read_only" ? [] : [approvalQuestion({ tool, input, risk, reason: "" }).slice(0, 4000)];
+      };
+      return said.flatMap((m) => (m.role !== "assistant" ? [] : [...(m.text ? [m.text] : []), ...(m.toolCalls ?? []).flatMap((c) => asked(c.name, c.input))]));
     }),
     ...inbox.after(0, 200).flatMap((i) => (i.private ? [`${i.title ?? ""}\n${i.text}`] : [])),
   ], () => [
