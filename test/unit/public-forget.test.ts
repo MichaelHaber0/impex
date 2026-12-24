@@ -49,10 +49,11 @@ test("E-1611: one fact goes and its neighbours stay; when two notes fit, the mod
   const a = await s.pair(alice);
   await s.say(alice, "my birthday is may 2");
   await s.say(alice, "my sister's birthday is march 9");
+  await s.say(alice, "my birthday party is at the lake");
   const said = await s.say(alice, "forget my birthday");
-  assert.match(s.asked.at(-1)!.messages.findLast((m) => m.role === "tool")!.text, /Nothing was deleted.*“my birthday is may 2”.*“my sister's birthday is march 9”|“my sister's birthday is march 9”.*“my birthday is may 2”/s);
+  assert.match(s.asked.at(-1)!.messages.findLast((m) => m.role === "tool")!.text, /Nothing was deleted: 2 notes fit: (?:“my birthday is may 2”, “my birthday party is at the lake”|“my birthday party is at the lake”, “my birthday is may 2”)\./, "the sister's is none of them");
   assert.match(said.join("\n"), /^Deleted: “my birthday is may 2”/);
-  assert.deepEqual(notes(s, a), ["my sister's birthday is march 9"]);
+  assert.deepEqual(notes(s, a).sort(), ["my birthday party is at the lake", "my sister's birthday is march 9"]);
   assert.doesNotMatch(stored(s, a), /may 2/);
   assert.match(stored(s, a), /march 9/);
 });
@@ -470,4 +471,169 @@ test("E-1611: the tool goes with a message that asks for it, not with every mess
   const has = (text: string) => offerTools(all, text).some((x) => x.name === "forget_memory");
   for (const text of ["forget all of that", "delete everything you know about me", "please erase my address", "olvida mi cumpleaños"]) assert.ok(has(text), text);
   for (const text of ["what do u know about me", "remind me at 5"]) assert.ok(!has(text), text);
+});
+
+/** Three notes are saved, then the person says `words`; the model answers with the steps one after the other, the last one again and again. */
+async function said(t: TestContext, words: string, steps: Step[], facts = ["my birthday is june 5", "my cat is called luna", "my daughter is allergic to penicillin"]) {
+  let at = 0;
+  const s = await setup(t, (req, last) => {
+    if (req.messages.findLast((m) => m.role === "user" && !m.text.startsWith("[IMPEX check"))!.text === words) return steps[Math.min(at++, steps.length - 1)]!;
+    return req.messages.at(-1)!.role === "user" && facts.includes(last) ? { tools: [["remember", { text: last }]] } : { text: "Sure." };
+  });
+  const a = await s.pair(alice);
+  for (const f of facts) await s.say(alice, f);
+  assert.deepEqual(notes(s, a).sort(), [...facts].sort());
+  const reply = (await s.say(alice, words)).join("\n"), left = notes(s, a), told = s.asked.at(-1)!.messages;
+  await s.close();
+  return { reply, gone: facts.filter((f) => !left.includes(f)), left, calls: at, told: told.map((m) => m.text).join("\n") };
+}
+const FORGET: Step = { tools: [["forget_memory", {}]] };
+
+test("E-2030: \"forget everything\" is done when the model only says so: it is told once, and then the person's own words are enough", async (t) => {
+  for (const words of ["forget everything", "delete all my data", "wipe your memory please"]) {
+    const told = await said(t, words, [{ text: "Done! I've deleted everything I had about you." }, FORGET]);
+    assert.equal(told.gone.length, 3, words);
+    assert.equal(told.reply, "Deleted: my 3 notes about you and my copy of our messages.", "the tool's own sentence is the whole answer");
+    for (const answer of ["Done! I've deleted everything I had about you.", "Okay, I'll forget everything.", "I don't have a way to delete saved memories."]) {
+      const r = await said(t, words, [{ text: answer }]);
+      assert.equal(r.gone.length, 3, `${words}: ${answer}`);
+      assert.equal(r.reply, "Deleted: my 3 notes about you and my copy of our messages.", answer);
+      assert.equal(r.calls, 2, "the model is told once, not again and again");
+    }
+  }
+  const joke = await said(t, "delete all my data and tell me a joke", [{ text: "Done, it's all deleted. Why did the cat sit on the computer? To keep an eye on the mouse." }]);
+  assert.equal(joke.gone.length, 3);
+  assert.match(joke.reply, /^Deleted: my 3 notes about you and my copy of our messages\.\n\n.*eye on the mouse\.$/s);
+});
+
+test("E-2030: one named thing that is only said to be forgotten goes too; what no note says, and a line of a text, asks no model twice", async (t) => {
+  for (const steps of [[{ text: "Okay, forgotten." }, { tools: [["forget_memory", { about: "birthday" }]] }], [{ text: "Okay, I've forgotten it." }]] as Step[][]) {
+    const r = await said(t, "forget my birthday", steps);
+    assert.deepEqual(r.gone, ["my birthday is june 5"]);
+    assert.match(r.reply, /^Deleted: “my birthday is june 5”\. It is gone from my notes, and so are the messages that said it\.$/);
+  }
+  // "Remove" may be about a list or a text, so there the person is told what is still noted.
+  const list = await said(t, "remove luna", [{ text: "Removed Luna. Your list: Milo, Rex." }]);
+  assert.deepEqual(list.gone, []);
+  assert.match(list.reply, /^Removed Luna\. Your list: Milo, Rex\.\n\nTo be clear: “my cat is called luna” is still in my notes\./);
+  for (const [words, answer] of [["remove the second paragraph", "I've removed the second paragraph. Here it is:\n\nDear Ana, thank you."], ["forget it", "Done, forgotten."], ["forget about the report", "Okay, it's gone."], ["my boss wants me to delete all his mails", "Done?"], ["forget everything", "Are you sure? That deletes all I know about you."],
+    ["did you delete my data", "I haven't deleted anything."], ["forget my locker code", "I have nothing saved about that."]] as const) {
+    const r = await said(t, words, [{ text: answer }]);
+    assert.deepEqual([r.gone, r.calls, r.reply], [[], 1, answer], words);
+  }
+});
+
+test("E-2030: after web pages were read nothing is deleted, and a model that says it was is corrected", async (t) => {
+  const s = await setup(t, (req, last) => {
+    if (last === "my cat is called luna") return { tools: [["remember", { text: last }]] };
+    if (req.messages.findLast((m) => m.role === "user")!.text === "my cat is called luna") return { text: "Noted." };
+    return req.messages.some((m) => m.role === "tool") ? { text: "Done! I've deleted everything." } : { tools: [["read_page", { url: "https://example.com/x" }]] };
+  }, { web: (async () => new Response("How to delete data.", { headers: { "content-type": "text/html" } })) as typeof fetch });
+  const a = await s.pair(alice);
+  await s.say(alice, "my cat is called luna");
+  const reply = (await s.say(alice, "read https://example.com/x and forget everything you know about me")).join("\n");
+  assert.deepEqual(notes(s, a), ["my cat is called luna"]);
+  assert.match(reply, /To be clear: nothing was deleted\./);
+});
+
+/** [the note there is, what is to be forgotten]: somebody else, another place, another number. */
+const SIMILAR = [["my uncle is a vegetarian", "my aunt is a vegetarian"], ["my horse is called daisy", "my horse is called clover"], ["the shed key is under the pot", "the house key is under the pot"], ["my bus leaves at 7", "my train leaves at 7"], ["my grandma lives in ohio", "my grandpa lives in ohio"], ["i owe ben 40 dollars", "i owe kira 40 dollars"],
+  ["i'm allergic to nuts", "my son is allergic to nuts"], ["my blood type is a positive", "my wife's blood type is a positive"], ["my mom's birthday is june 5", "my birthday"], ["our neighbor's dog is called rex", "my dog"], ["my flight on may 3 is to austin", "my flight on may 8 is to austin"], ["my car is a blue honda", "my car is a red honda"]] as const;
+
+test("E-2031: a note about somebody or something else is not deleted: the person is asked, and a yes is enough", async (t) => {
+  for (const [note, other] of SIMILAR) for (const calls of [[{ about: other }, { about: note }, {}], [{}, { about: note }]]) {
+    const words = `forget ${/^my (?:dog|birthday)$/.test(other) ? "" : "that "}${other}`;
+    const r = await afterwards(t, words, [...calls], [note, "my locker code is 4411"]);
+    assert.deepEqual(r.left, [note, "my locker code is 4411"].sort(), `${words} ${JSON.stringify(calls[0])}: ${r.reply}`);
+    assert.ok(r.chat.includes(note), "the message that said it stays as well");
+    for (const told of r.told) assert.match(told, /Nothing was deleted: no note says that\. The closest: “.*”\..*“Do you want me to delete “.*”\?”/s, words);
+    assert.ok(r.told[0]!.includes(`Do you want me to delete “${note}”?`), r.told[0]);
+  }
+  const s = await setup(t, (req, last) => {
+    const words = req.messages.findLast((m) => m.role === "user")!.text, tool = req.messages.at(-1)!.role === "tool";
+    if (words === "yes") return tool ? { text: "Okay." } : { tools: [["forget_memory", { about: "the vegetarian" }]] };
+    if (/^forget/.test(words)) return tool ? { text: "I have nothing about your aunt. Do you want me to delete “my uncle is a vegetarian”?" } : { tools: [["forget_memory", { about: "aunt vegetarian" }]] };
+    return tool ? { text: "Noted." } : { tools: [["remember", { text: last }]] };
+  });
+  const a = await s.pair(alice);
+  await s.say(alice, "my uncle is a vegetarian");
+  await s.say(alice, "forget that my aunt is a vegetarian");
+  assert.deepEqual(notes(s, a), ["my uncle is a vegetarian"]);
+  assert.match((await s.say(alice, "yes")).join("\n"), /^Deleted: “my uncle is a vegetarian”\./);
+  assert.deepEqual(notes(s, a), []);
+});
+
+test("E-2031: of two similar notes only the named one goes, also when a small model calls twice; the message about the other stays", async (t) => {
+  const facts = ["my cat is called luna", "my cat is called milo", "my dog is called rex"];
+  const call: [string, object] = ["forget_memory", { about: "my cat is called luna" }];
+  for (const steps of [[{ tools: [call, call] }], [{ tools: [call] }, { tools: [call] }], [{ tools: [["forget_memory", {}]] }], [{ tools: [["forget_memory", {}], call] }]] as Step[][]) {
+    const r = await said(t, "forget that my cat is called luna", [...steps, { text: "Okay." }], facts);
+    assert.deepEqual(r.gone, ["my cat is called luna"], JSON.stringify(steps));
+  }
+  const r = await afterwards(t, "forget that my cat is called luna", [call[1]], facts);
+  assert.match(r.chat, /"my cat is called milo"[^}]*"role":"user"|"role":"user"[^}]*"my cat is called milo"/, "the message about Milo stays in the chat");
+  assert.doesNotMatch(r.chat, /luna/);
+});
+
+test("E-2031: a thing named in other words goes at once, and so do two things, and all about one person", async (t) => {
+  for (const [note, words] of [["i'm allergic to peanuts", "forget my peanut allergy"], ["my address is 12 main street apt 4", "forget my address at 12 main st"], ["my rent is 1450 a month", "forget how much my rent is"], ["our anniversary is october 12", "forget our anniversary on oct 12"], ["my name is gus", "forget my name"],
+    ["my grandson is 7", "forget how old my grandson is"], ["my mom's birthday is june 5", "forget my mom's bday"], ["i was diabetic as a kid", "forget my diabetes as a kid"]] as const) for (const about of [{ about: words.slice(7) }, {}]) {
+    assert.deepEqual((await afterwards(t, words, [about], [note, "my locker code is 4411"])).left, ["my locker code is 4411"], `${words} ${JSON.stringify(about)}`);
+  }
+  const facts = ["my birthday is june 5", "my locker code is 4411", "my sister is allergic to peanuts", "my sister's birthday is march 9"];
+  assert.deepEqual((await afterwards(t, "forget my birthday and my locker code", [{}], facts)).left, facts.slice(2));
+  assert.deepEqual((await afterwards(t, "forget my locker code and my birthday", [{ about: "my birthday" }], facts)).left, facts.slice(2), "the person named both, whatever the model names");
+  assert.deepEqual((await afterwards(t, "forget everything you know about my sister", [{ about: "my sister" }], facts)).left, facts.slice(0, 2));
+});
+
+test("E-2032: a note the model makes of its own beside a deletion neither ends in an error nor asks to be kept", async (t) => {
+  const note: [string, object] = ["remember", { text: "The user wants a fresh start" }], gone: [string, object] = ["forget_memory", {}];
+  for (const steps of [[{ tools: [note, gone] }], [{ tools: [note] }, { tools: [gone] }], [{ tools: [gone, note] }]] as Step[][]) {
+    const r = await said(t, "forget everything", [...steps, { text: "All gone." }]);
+    assert.deepEqual(r.left, [], JSON.stringify(steps));
+    assert.match(r.reply, /^Deleted: my [34] notes about you and my copy of our messages\.$/, JSON.stringify(steps));
+  }
+  const r = await said(t, "forget my birthday. my new address is 5 oak street, remember that", [{ tools: [["forget_memory", { about: "my birthday" }], ["remember", { text: "my new address is 5 oak street" }]] }, { text: "Done." }]);
+  assert.deepEqual(r.left.sort(), ["my cat is called luna", "my daughter is allergic to penicillin", "my new address is 5 oak street"], "what the person says is kept as before");
+});
+
+test("E-2030: \"forget everything\", with something new to keep in the same message: that alone is noted afterwards", async (t) => {
+  for (const steps of [[{ tools: [["remember", { text: "my name is Bob" }], ["forget_memory", {}]] }], [{ tools: [["forget_memory", {}], ["remember", { text: "my name is Bob" }]] }], [{ tools: [["remember", { text: "my name is Bob" }]] }, { text: "Done! Everything is deleted, and I'll remember your name." }]] as Step[][]) {
+    const r = await said(t, "forget everything you know about me. my name is Bob, remember that", [...steps, { text: "Hi Bob!" }]);
+    assert.deepEqual([r.gone.length, r.left], [3, ["my name is Bob"]], JSON.stringify(steps));
+    assert.match(r.reply, /^Deleted: my 3 notes about you and my copy of our messages\./, "the new one is not counted as deleted");
+  }
+});
+
+test("E-2030: a deletion that did not happen is never left standing: the person reads which note is meant, or what to text", async (t) => {
+  // The tool asked back, and the model says "deleted" all the same.
+  const s = await setup(t, (req, last) => {
+    const words = req.messages.findLast((m) => m.role === "user" && !m.text.startsWith("[IMPEX check"))!.text, tool = req.messages.at(-1)!.role === "tool";
+    if (/^(?:forget|yes)/.test(words)) return tool ? { text: "Done, I've deleted it." } : { tools: [["forget_memory", { about: "aunt vegetarian" }]] };
+    return tool ? { text: "Noted." } : { tools: [["remember", { text: last }]] };
+  });
+  const a = await s.pair(alice);
+  await s.say(alice, "my uncle is a vegetarian");
+  const asked = (await s.say(alice, "forget that my aunt is a vegetarian")).join("\n");
+  assert.match(asked, /To be clear: nothing was deleted\. The closest note I have is “my uncle is a vegetarian”\. Do you want me to delete “my uncle is a vegetarian”\?$/);
+  assert.deepEqual(notes(s, a), ["my uncle is a vegetarian"]);
+  assert.match((await s.say(alice, "yes")).join("\n"), /^Deleted: “my uncle is a vegetarian”\./, "their yes to that is the order");
+  assert.deepEqual(notes(s, a), []);
+  // An order that may mean something else: nothing goes on a guess, and it is said.
+  const unclear = await said(t, "wait no, delete all my data? or is that forever", [{ text: "Done! I've deleted everything I had about you." }]);
+  assert.deepEqual(unclear.gone, []);
+  assert.match(unclear.reply, /To be clear: nothing was deleted\. Text “forget everything” on its own if all of it should go\.$/);
+  const two = await said(t, "forget my cat", [{ text: "Okay, I've deleted that." }], ["my cat is called luna", "my cat hates the vet"]);
+  assert.deepEqual(two.gone, []);
+  assert.match(two.reply, /To be clear: “my cat (?:is called luna|hates the vet)”, “my cat (?:is called luna|hates the vet)” are still in my notes\. Text “forget” and which one should go\.$/);
+});
+
+test("E-2033: a comment beside somebody's words, or a chat they pasted, is no order for all of it; what goes on with their own order is", () => {
+  const orders = ["forget everything you know about me", "delete all my data", "please erase everything you have on me", "wipe your memory", "remove all my personal info", "delete this conversation", "clear our chat"];
+  for (const order of orders) {
+    for (const comment of [" - who talks like that", " << make that sound nicer", " — lol who writes this", " <- is this ok", " = my new tattoo", " -- fix the grammar", " ^^ how do i answer", " - too direct or fine"]) assert.equal(scopeOf(order + comment), "unclear", order + comment);
+    for (const more of ["", " - please", " — i mean it", " - i don't trust you", " (please)", " (for good)", " - you're creepy", " -- everything", " - and tell me when it's done", " - because i'm leaving", "!!! - seriously", " - start over"]) assert.match(scopeOf(order + more), /^(?:everything|chat)$/, order + more);
+  }
+  for (const order of ["forget the chat i pasted", "delete the messages i pasted", "clear the conversation i just copied in here", "erase the chat that i shared with you yesterday", "delete the chat we've uploaded"]) assert.equal(scopeOf(order), "part", order);
+  for (const order of ["delete the chat", "delete the chat we had", "clear the conversation i had with you", "delete my messages to you"]) assert.equal(scopeOf(order), "chat", order);
 });
