@@ -5,7 +5,7 @@
 import { RELATIVE, SPECIAL, dataPath, detailKey, isClock, nameKey, onlyRef, refs, sortOfDetail, type Ref } from "./build.ts";
 import { SEARCH_GIVES_NOTHING, lengthOf, refsOf, renameRefs, sameValue, stepFor, type Line, type Problems } from "./draft.ts";
 import { isEnglish } from "./names.ts";
-import { DAYS, everyIn, everySaid, onlyIn, partOfDay, runsByItself, timesIn, type Start } from "./starts.ts";
+import { DAYS, everyIn, everySaid, onlyIn, partOfDay, runsByItself, timesIn, timesPromised, type Start } from "./starts.ts";
 import { FIELDS, KINDS, type Field, type Sort, type Step } from "./steps.ts";
 import { phoneTime } from "./times.ts";
 
@@ -324,6 +324,15 @@ export function sameHours(start: Start, lines: Line[], description: string, chan
     changes.add(`it starts ${everySaid(gap)} during the day, as the description says`);
     return;
   }
+  if (start.when === "time") {
+    const times = timesPromised(description, start.times ?? (start.time ? [start.time] : []), lines.flatMap(({ step }) => Object.values(step).flat()).join("\n"));
+    if (!times) return;
+    delete start.time;
+    delete start.times;
+    Object.assign(start, times.length > 1 ? { times } : { time: times[0] });
+    changes.add("it starts at the times its description names");
+    return;
+  }
   if (!runsByItself(start) || HAS_ITS_HOUR.has(start.when)) return;
   const looks = (detail: RegExp) => lines.some((l) => l.step.do === "if" && refsOf(l.step).some((r) => ["now", "today"].includes(r.name) && detail.test(r.detail ?? "")));
   // "At night" is always the hour it runs at; "in the morning" can also be what it speaks of.
@@ -510,8 +519,16 @@ const fileKey = (title: string | undefined) => nameKey((title ?? "").replace(/\.
 
 // ---- Passwords ----
 /** Apple Intelligence makes up what looks random, on a few new iPhones; the phone's own chance is random on every one. */
-export function passwords(lines: Line[], changes: Set<string>) {
+export function passwords(lines: Line[], about: string, changes: Set<string>) {
   for (const { step } of lines) {
+    // {"do":"random","value":"16","save_as":"password"} is a number from 1 to 16. A code of digits stays a number.
+    if (step.do === "random" && /\bpass(?:word|code|phrase)\b/i.test((step.save_as ?? "").replace(/_/g, " ")) && !/\b(?:digits?|pins?|numbers?|numeric)\b/i.test(about)) {
+      const long = Number(/(\d+)\s*$/.exec(step.value ?? "")?.[1]);
+      delete step.value;
+      Object.assign(step, { do: "password", ...(long >= 6 && long <= 64 ? { amount: String(long) } : {}) });
+      changes.add("a password is letters, digits and signs drawn at random, not one number");
+      continue;
+    }
     if (step.do !== "ai" || refs(step.text).length || !/\bpass(?:word|code)s?\b/i.test(step.text ?? "") || !/\b(?:random|strong|secure|generate|create|make|new)\b/i.test(step.text!)) continue;
     const size = /(\d{1,2})[\s-]*(?:characters?|chars?|letters?|digits?|signs?|symbols?|long)\b/i.exec(step.text!)?.[1];
     delete step.text;

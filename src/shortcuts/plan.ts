@@ -55,7 +55,7 @@ export function readPlan(draft: Draft): Plan {
   phoneLists(lines, changes, problems);
   lines = searches(lines, changes, problems);
   feeds(lines, changes);
-  passwords(lines, changes);
+  passwords(lines, about, changes);
   wording(lines, problems);
 
   /** A name nothing has yet: "end", then "end 2". */

@@ -152,7 +152,7 @@ const OTHER_FIELD = table(`
   file folder: title value
   playlist song album: title
   input source expression formula variable photo image picture data left first attachment attachments media video audio: value text options url
-  value: text amount url to than app question until options
+  value: text amount url to than app question until options title
   options choices cases values menu items: options value text url
   list: options value to text
   list_name reminder_list calendar_list: to title value
@@ -215,8 +215,8 @@ const SAME = Object.fromEntries(Object.entries({
     exists has_any_value not_empty is_not_empty is_set any has_a_value isnt_empty: has_value
     is_empty no_value has_no_value does_not_have_any_value blank missing null is_blank none: empty`,
   on: `
-    true yes enable enabled activate start 1 turn_on resume: on play
-    false no disable disabled deactivate 0 turn_off stop: off pause
+    true yes enable enabled activate start 1 turn_on turned_on switch_on switched_on resume: on play
+    false no disable disabled deactivate 0 turn_off turned_off switch_off switched_off stop: off pause
     on: play
     off: pause
     switch flip opposite play_pause invert: toggle`,
@@ -394,6 +394,8 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     for (const [f, v] of later) {
       if (kind.do === "password" && /^(?:symbols?|signs?|numbers?|digits|letters|upper_?case|lower_?case|special\w*|include\w*|use\w*)$/.test(f) && !/^\d+$/.test(str(v))) continue; // it has them all
       if (kind.do === "news" && /^(?:lang|language|country|locale|region|format)$/.test(f)) continue; // the phone's own
+      const turned = k.one?.on && free("on") ? sameValue("on", k.one.on, str(v)) : undefined;
+      if (turned) { step.on = turned; continue; } // "value": "turn on"
       if (LENGTHS.includes(f) && free("amount")) { put("amount", v); if (free("unit")) step.unit = f; continue; }
       if (/multiple|many/.test(f) && free("amount")) { if (v === true || v === "true") step.amount = "many"; continue; }
       if (kind.do === "random" && /^(?:min|max|minimum|maximum|from|to|low|high)/.test(f)) { const [a = "1", b = "10"] = (step.value ?? "").split("-"); step.value = /^(?:max|to|high)/.test(f) ? `${a}-${str(v)}` : `${str(v)}-${b}`; continue; }

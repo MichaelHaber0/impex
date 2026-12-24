@@ -2,6 +2,7 @@
 // signed files, and signing needs a Mac or a service that has one. The service is a stranger, so no private detail is sent to
 // it (plan.ts), and what comes back is opened and compared with what was sent: a file with anything else in it never leaves.
 import { randomUUID } from "node:crypto";
+import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { unLzfse } from "./lzfse.ts";
 import { lookFor } from "./names.ts";
@@ -47,27 +48,43 @@ export function changedBy(sent: Keyed, back: Plist): string | undefined {
   return extra ? `it holds ${extra}, which was not sent` : undefined;
 }
 
-export interface SignOptions { signer?: string; fetch: (url: URL, init: { method: string; headers: Record<string, string>; body: Uint8Array; signal: AbortSignal }) => Promise<Response>; signal?: AbortSignal; tries?: readonly number[] }
-/** Milliseconds for each try. It answers in 3 to 9 seconds, but four of twenty requests hung for good when several came at once (2026-12-24). */
-const TRIES = [12_000, 20_000];
+export interface SignOptions { signer?: string; fetch: (url: URL, init: { method: string; headers: Record<string, string>; body: Uint8Array; signal: AbortSignal }) => Promise<Response>; signal?: AbortSignal; again?: readonly number[]; limitMs?: number }
+/**
+ * When one more request goes out, and when all of them are given up (milliseconds). Alone it answers in 3 to 6 seconds, with six
+ * at once in up to 17, and now and then it hangs (2026-12-24): a slow request keeps its place in the line.
+ */
+const AGAIN = [12_000, 26_000], LIMIT_MS = 45_000;
 /** Signs a shortcut and checks the file. Throws in words when there is no file to hand on. */
 export async function signed(sent: Keyed, name: string, o: SignOptions): Promise<Buffer> {
   const address = new URL(o.signer ?? SIGNER);
   if (address.protocol !== "https:" || address.username) throw new Error("The address of the signing service must begin with https:// and hold no password.");
   if (!address.searchParams.has("response")) address.searchParams.set("response", "download");
-  const once = async (ms: number): Promise<Buffer> => {
-    const limit = AbortSignal.timeout(ms);
-    try {
-      // The name reaches the phone as our own file name; the service only sees "Shortcut".
-      const res = await o.fetch(address, { method: "POST", headers: { "content-type": "application/octet-stream", "x-filename": "Shortcut.shortcut", accept: "application/octet-stream" }, body: writePlist(sent), signal: o.signal ? AbortSignal.any([limit, o.signal]) : limit });
-      if (res.ok) return await capped(res, MAX_FILE, TOO_MUCH);
-      await res.body?.cancel().catch(() => {});
-      throw new Error(res.status === 429 ? "The signing service has had enough requests for now (429)." : `The signing service answered with an error (${res.status}).`);
-    } catch (err) { throw limit.aborted ? new Error("The signing service did not answer in time.") : err; }
+  const limit = AbortSignal.timeout(o.limitMs ?? LIMIT_MS), over = new AbortController();
+  const signal = AbortSignal.any([limit, over.signal, ...(o.signal ? [o.signal] : [])]);
+  let said: Error | undefined; // what the service answered instead of a file
+  const once = async (): Promise<Buffer> => {
+    // The name reaches the phone as our own file name; the service only sees "Shortcut".
+    const res = await o.fetch(address, { method: "POST", headers: { "content-type": "application/octet-stream", "x-filename": "Shortcut.shortcut", accept: "application/octet-stream" }, body: writePlist(sent), signal });
+    if (res.ok) return await capped(res, MAX_FILE, TOO_MUCH).catch((err: Error) => { if (err.message === TOO_MUCH) over.abort((said = err)); throw err; });
+    await res.body?.cancel().catch(() => {});
+    said = new Error(res.status === 429 ? "The signing service has had enough requests for now (429)." : `The signing service answered with an error (${res.status}).`);
+    if (res.status < 500) over.abort(said); // it means it: asking again changes nothing
+    throw said;
   };
-  // Signing twice does no harm, so a service that stumbles or hangs is asked once more.
-  const [first, second] = o.tries ?? TRIES;
-  const file = await once(first!).catch((err: Error) => { if (o.signal?.aborted || /\((?:4\d\d)\)/.test(err.message) || err.message === TOO_MUCH) throw err; return once(second!); });
+  // Signing twice does no harm: the next request goes out when the one before it failed, or has not answered for a while.
+  const tries: Promise<Buffer>[] = [];
+  for (const ms of [0, ...(o.again ?? AGAIN)]) {
+    const before = tries.at(-1);
+    tries.push((async () => {
+      if (before) await Promise.race([pause(ms, undefined, { signal }), new Promise<void>((go) => { before.catch(() => go()); })]);
+      signal.throwIfAborted();
+      return await once();
+    })());
+  }
+  const file = await Promise.any(tries).catch((err: AggregateError) => {
+    o.signal?.throwIfAborted();
+    throw said ?? (limit.aborted ? new Error("The signing service did not answer in time.") : err.errors[0]);
+  }).finally(() => over.abort());
   const problem = changedBy(sent, readPlist(shortcutIn(file)));
   if (problem) throw new Error(`The signed file for "${name}" is not the shortcut that was sent: ${problem}. It was thrown away.`);
   return file;

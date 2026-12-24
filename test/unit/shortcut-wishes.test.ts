@@ -358,3 +358,59 @@ test("the reply speaks of your wife, and of Mom", () => {
   const asks = (to: string) => plan([{ do: "message", text: "On my way", to }]).asks[0];
   assert.deepEqual(["Wife", "Boss", "my wife", "husband", "Mom", "Grandma", "Sam", "the babysitter"].map(asks), ["your wife", "your boss", "your wife", "your husband", "Mom", "Grandma", "Sam", "the babysitter"].map((who) => `pick ${who} for the message "On my way"`));
 });
+
+test("on and off are understood wherever they were written", () => {
+  // A free model wrote {"type":"do_not_disturb","value":"turn on"} and was sent back twice.
+  for (const field of ["value", "state", "text", "mode", "to", "type", "action", "set", "turn", "status", "enabled", "title"]) for (const [word, on] of [["on", "on"], ["turn on", "on"], ["Turned On", "on"], ["enable", "on"], [true, "on"], ["off", "off"], ["switch off", "off"], ["disabled", "off"], [false, "off"]] as const) {
+    const p = plan([{ do: "do_not_disturb", [field]: word }, { do: "flashlight", [field]: word }]);
+    assert.deepEqual(p.steps, [{ do: "do_not_disturb", on }, { do: "flashlight", on }], `${field}: ${word}`);
+  }
+  assert.deepEqual(plan([{ do: "do_not_disturb", value: "on", until: "9:00 AM" }]).steps[0], { do: "do_not_disturb", on: "on", until: "9:00 AM" });
+  assert.deepEqual(plan([{ do: "do_not_disturb", value: "9:00 AM" }]).steps[0], { do: "do_not_disturb", until: "9:00 AM" }, "a time is still a time");
+  assert.deepEqual(plan([{ do: "music", value: "pause" }]).steps[0], { do: "music", on: "pause" });
+  assert.deepEqual(plan([{ do: "music", value: "Gym" }]).steps[0], { do: "music", title: "Gym" });
+});
+
+test("a random number called a password is a password", () => {
+  // As a free model planned it: {"do":"random","value":"16","save_as":"password"}, a number from 1 to 16.
+  for (const [value, amount] of [["12", "12"], ["8-20", "20"], ["100000-999999", "16"], ["letters, numbers and symbols", "16"]] as const) {
+    const p = plan([{ do: "random", value, save_as: "password" }, { do: "copy", value: "{password}" }], { name: "Random Password", description: "Makes a random password and copies it." });
+    assert.deepEqual(p.steps[0], { do: "password", amount, save_as: "password" }, value);
+    assert.match(p.changes.join(), /password/);
+  }
+  // A code of digits is a number.
+  for (const [save_as, description] of [["pin", "Makes a random 4 digit PIN and copies it."], ["passcode", "Makes a random 4-digit passcode and copies it."]]) assert.equal(plan([{ do: "random", value: "1000-9999", save_as }, { do: "copy", value: `{${save_as}}` }], { name: "Random Code", description: description! }).steps[0]!.do, "random");
+});
+
+test("a time that is asked for, tomorrow's weather and a dim screen", () => {
+  const sleep = plan([{ do: "ask", question: "What time do you want to wake up?", save_as: "wake" }, { do: "time_between", at: "now", until: "{wake}", unit: "hours", save_as: "left" }, { do: "show", text: "{left} hours of sleep" }], { name: "Sleep Length", description: "Tells you how many hours of sleep you get." });
+  assert.equal(sleep.steps[0]!.type, "time");
+  for (const [description, at] of [["Tells you each evening what the weather is tomorrow.", "tomorrow"], ["Tells you what the weather is like.", undefined]] as const) {
+    assert.equal(plan([{ do: "weather", save_as: "sky" }, { do: "show", text: "{sky.condition}" }], { name: "Weather Check", description }).steps[0]!.at, at, description);
+  }
+  assert.equal(params(plan([{ do: "brightness", value: "low" }]), "setbrightness").WFBrightness, 0.2);
+});
+
+test("it starts at the times its description names", () => {
+  const water = (start: string, description: string, steps: unknown[] = [{ do: "notify", text: "Drink some water." }]) => plan(steps, { name: "Water Reminder", description, start });
+  // The description is what the person reads: "from 8 AM to 10 PM" beside a start "from 08:00 to 21:00" would leave out the last one.
+  const day = ["08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00"];
+  const p = water("every 2 hours from 08:00 to 21:00", "Reminds you every 2 hours from 8 AM to 10 PM to drink water.");
+  assert.deepEqual(p.start.times, [...day, "22:00"]);
+  assert.match(p.changes.join(), /the times its description names/);
+  assert.deepEqual(water("every 2 hours from 08:00 to 20:00", "Reminds you every 2 hours during the day to drink water.").start.times, day, "no hours named, nothing to change");
+  assert.deepEqual(water("every 2 hours from 9:00 to 17:00", "Reminds you every 2 hours to drink water.").start.times, ["09:00", "11:00", "13:00", "15:00", "17:00"]);
+  // One time, copied from an example.
+  assert.equal(water("every day at 07:00", "Reminds you at 9:30 PM to drink water.").start.time, "21:30");
+  assert.deepEqual(water("every day at 07:00", "Reminds you at 9 AM and 9 PM to drink water.").start.times, ["09:00", "21:00"]);
+  assert.deepEqual(water("weekdays at 07:00", "Reminds you on weekdays at 8 AM to drink water.").start, { when: "time", time: "08:00", days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"] });
+  // A time that something else has: an alarm set in the evening, a day that ends at six.
+  assert.equal(water("every day at 22:00", "Sets your alarm at 7 AM every evening.", [{ do: "alarm", at: "7:00", title: "Wake up" }]).start.time, "22:00");
+  assert.equal(water("every day at 08:00", "Shows how long until 6 PM each morning.", [{ do: "time_between", at: "now", until: "6:00 PM", unit: "hours", save_as: "left" }, { do: "notify", text: "{left} hours" }]).start.time, "08:00");
+  assert.equal(water("every day at 07:00", "Reminds you every morning to drink water.").start.time, "07:00");
+  // Half past ten at night, written without its half of the day.
+  assert.equal(water("every day at 22:30", "Reminds you at 10:30 to lock the door.").start.time, "22:30");
+  assert.equal(water("every day at 07:00", "Reminds you every night at 10:30 to lock the door.").start.time, "22:30");
+  assert.equal(water("every day at 07:00", "Reminds you every night at 1:30 to feed the baby.").start.time, "01:30");
+  assert.equal(water("every day at 07:00", "Reminds you at 6:15 to feed the cat.").start.time, "06:15");
+});

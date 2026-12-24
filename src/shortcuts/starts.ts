@@ -228,6 +228,20 @@ export const partOfDay = (text: string): Start["between"] => PARTS_OF_DAY.find((
 const A_CLOCK = `(?:noon|midnight|\\d{1,2}(?:[:.]\\d{2})?\\s*[ap]\\.?m\\b\\.?|\\d{1,2}:\\d{2})`;
 const SPAN = new RegExp(`\\s*,?\\s*\\(?\\b(?:only\\s+)?(?:(?:between|from)\\s+(${A_CLOCK})\\s*(?:and|to|until|till|-|–)\\s*(${A_CLOCK})|(after|from|before|until)\\s+(${A_CLOCK}))\\)?`, "i");
 const SOME_DAYS = new RegExp(`\\s*,?\\s*\\b(?:only\\s+)?(?:on|every|each)\\s+(?:week ?days?|weekends?|work ?days?|(?:${DAYS.map((d) => `${d.slice(0, 3)}(?:${d.slice(3)})?s?`).join("|")})\\b(?:\\s*(?:,|and|&|to|through|-|–)?\\s*(?:${DAYS.map((d) => `${d.slice(0, 3)}(?:${d.slice(3)})?s?`).join("|")})\\b)*)`, "i");
+const AT_TIMES = new RegExp(`\\bat\\s+(?:(?:about|around|exactly)\\s+)?${A_CLOCK}(?:\\s*(?:,\\s*(?:and\\s+)?|and\\s+|&\\s*)(?:at\\s+)?${A_CLOCK})*`, "gi");
+const HOURS = new RegExp(`(${A_CLOCK})\\s*(?:and|to|until|till|-|–)\\s*(${A_CLOCK})`, "i");
+/** The times of day a description promises, where they are not those it starts at: "every 2 hours from 8 AM to 10 PM", "at 9 AM and 9 PM". A time that a step has is what the step is about. */
+export function timesPromised(description: string, starts: readonly string[], steps: string): string[] | undefined {
+  const gap = everyIn(description);
+  const [, from, until] = HOURS.exec(description) ?? [];
+  const taken = clocksIn(steps);
+  // "Every night at 10:30", and 10:30 beside a start at 22:30.
+  const late = (t: string) => { const after = pad(minuteOf(t) + 12 * 60); return minuteOf(t) < 12 * 60 && (starts.includes(after) || (minuteOf(t) >= 5 * 60 && /\b(?:evening|afternoon|night)/i.test(description))) ? after : t; };
+  const inHalf = (words: string) => (/[ap]\.?m\b|noon|midnight/i.test(words) ? timesIn(words) : timesIn(words).map(late).sort());
+  const said = gap ? [from && until ? timesIn(`every ${gap} minutes from ${clockIn(from)} to ${clockIn(until)}`) : []] : (description.match(AT_TIMES) ?? []).map(inHalf).filter((times) => !times.some((t) => taken.includes(t)));
+  const times = said.find((all) => all.some((t) => starts.includes(t))) ?? said[0];
+  return times?.length && times.length <= MOST_TIMES && times.join() !== starts.join() ? times : undefined;
+}
 /** The hours and days a start holds for, and what is left of the text without them: "charger at night", "leave work on weekdays". */
 export function onlyIn(text: string): Pick<Start, "days" | "between"> & { rest: string } {
   const m = SPAN.exec(text);

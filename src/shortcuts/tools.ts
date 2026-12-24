@@ -187,7 +187,7 @@ export function shortcutTools(line: ShortcutLine): Tool<any>[] {
           file = await signed(workflow(plan, { zone: zone ?? "UTC", now }), plan.name, { signer, signal: ctx.signal, fetch: (url, init) => (isRealFetch(web(ctx)) ? fetchPublic(url, init.signal, init) : web(ctx)(url, init as RequestInit)) });
         } catch (err) {
           ctx.signal.throwIfAborted();
-          noFile = "There is no file this time: the free service that signs shortcuts is not working right now.";
+          noFile = "There is no file this time: the free service that signs shortcuts is not answering right now. Ask again in a few minutes to get the file.";
           detail = ` No file: ${(err as Error).message} The words below build the same shortcut.`;
         }
       }

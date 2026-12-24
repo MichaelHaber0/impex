@@ -145,20 +145,33 @@ test("a signer that is busy, broken or lying gives an error in words, never a fi
   await assert.rejects(signed(SENT, "X", answer("", 503)), /error \(503\)/);
   await assert.rejects(signed(SENT, "X", answer("<html>sorry</html>")), /not a shortcut file/);
   await assert.rejects(signed(SENT, "X", answer(new Uint8Array(6_000_000))), /far more than a shortcut/);
-  await assert.rejects(signed(SENT, "X", { fetch: async (_u, init) => { init.signal.throwIfAborted(); return await new Promise<Response>((_ok, no) => init.signal.addEventListener("abort", () => no(init.signal.reason))); }, tries: [10, 10] }), /did not answer in time/);
+  await assert.rejects(signed(SENT, "X", { fetch: async (_u, init) => { init.signal.throwIfAborted(); return await new Promise<Response>((_ok, no) => init.signal.addEventListener("abort", () => no(init.signal.reason))); }, again: [5], limitMs: 20 }), /did not answer in time/);
   await assert.rejects(signed(SENT, "X", { ...answer(""), signer: "http://sign.example/api" }), /must begin with https/);
 });
 
-test("a request that hangs is sent once more: four of twenty hung when several were signed at once", async () => {
+test("a slow request is sent again and keeps its place: six at once take up to 17 seconds, and now and then one hangs", async () => {
   const never = (signal: AbortSignal) => new Promise<never>((_ok, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }));
   const signer = pretendSigner();
   // The answer never begins, or it stops in the middle of the file.
   const middle = (signal: AbortSignal) => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(10)); void never(signal).catch((err: unknown) => c.error(err)); } }));
   for (const first of [never, middle]) {
     let sent = 0;
-    const file = await signed(SENT, "X", { tries: [15, 5_000], fetch: async (url, init) => (++sent === 1 ? first(init.signal) : signer.fetch(url, init)) });
+    const file = await signed(SENT, "X", { again: [15], limitMs: 5_000, fetch: async (url, init) => (++sent === 1 ? first(init.signal) : signer.fetch(url, init)) });
     assert.deepEqual([sent, isShortcutFile(file)], [2, true]);
   }
+  // The first one answers after all: it counts, and the other one is ended.
+  const asked: AbortSignal[] = [];
+  const slow = await signed(SENT, "X", { again: [10, 5_000], limitMs: 10_000, fetch: async (url, init) => { asked.push(init.signal); if (asked.length > 1) return never(init.signal); await new Promise((r) => setTimeout(r, 50)); return signer.fetch(url, init); } });
+  assert.deepEqual([isShortcutFile(slow), asked.length, asked[1]!.aborted], [true, 2, true]);
+  // An error needs no waiting: the next one goes out at once, as long as there is one.
+  const began = Date.now();
+  let errors = 0;
+  await assert.rejects(signed(SENT, "X", { again: [60_000, 60_000], limitMs: 90_000, fetch: async () => { errors++; return new Response("", { status: 503 }); } }), /error \(503\)/);
+  assert.deepEqual([errors, Date.now() - began < 5_000], [3, true]);
+  // "Enough for now" is an answer, not a stumble.
+  errors = 0;
+  await assert.rejects(signed(SENT, "X", { again: [1, 1], fetch: async () => { errors++; return new Response("", { status: 429 }); } }), /enough requests/);
+  assert.equal(errors, 1);
   // Whoever ends the task ends it: no second request.
   let sent = 0;
   const stop = new AbortController();

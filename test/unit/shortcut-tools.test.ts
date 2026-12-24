@@ -80,7 +80,7 @@ test("when no file can be made the person gets the words, and the reason is said
 
   const down = line({ sign: () => new Response("busy", { status: 503 }) });
   const later = await down.make(BILL);
-  assert.deepEqual([later.isError, down.given.length, down.asked.length], [false, 0, 2]); // tried twice
+  assert.deepEqual([later.isError, down.given.length, down.asked.length], [false, 0, 3]); // tried three times
   assert.match(later.text, /503/);
   assert.match(later.text, /Describe a Shortcut/);
 
@@ -267,7 +267,7 @@ test("the person reads why there is no file, where that is not what they asked f
   const second = async (l: ReturnType<typeof line>, input: object = BILL) => (await l.make(input)).card!.text.split("\n")[1]!;
   const off = "Private mode is on, so nothing went to the service that signs files.";
   assert.equal(await second(line({ line: { signer: () => ({ off }) } })), off);
-  assert.match(await second(line({ sign: () => new Response("busy", { status: 503 }) })), /^There is no file this time: [^0-9{}]+$/, "without what only a programmer reads");
+  assert.match(await second(line({ sign: () => new Response("busy", { status: 503 }) })), /^There is no file this time: [^0-9{}]+ Ask again in a few minutes to get the file\.$/, "without what only a programmer reads");
   assert.match(await second(line(), { ...BILL, steps: [...BILL.steps, { do: "other", text: "Add the result to my Splitwise group" }] }), /only be made on the phone/);
   for (const card of [await second(line(), { ...BILL, give: "words" }), await second(line({ line: { signer: () => ({ off }) } }), { ...BILL, give: "words" }), await second(line({ line: { signer: () => undefined } }))]) assert.match(card, /^Open Shortcuts/);
 });
