@@ -54,6 +54,7 @@ function savingServer(t: TestContext) {
       callTool: async (_name: string, a: { filename?: string }) => {
         const name = a.filename ?? `.playwright-mcp/page-2026-12-24T00-17-35-55${n}Z.png`;
         const file = path.resolve(root, name);
+        await new Promise((done) => setTimeout(done, 2)); // the browser takes its time to draw it
         fs.mkdirSync(path.dirname(file), { recursive: true });
         if (saves) fs.writeFileSync(file, `file ${++n}`);
         return { text: `### Result\n- [Page](${name})`, isError: false };
@@ -111,6 +112,15 @@ test("E-1940: a picture without a name is for looking at, and the answer says th
   }
   assert.equal(fs.existsSync(s.at("workspace")), false);
   assert.doesNotMatch(await s.save("browser_pdf_save", { filename: "invoice.pdf" }, false), /Saved as/);
+  assert.deepEqual(s.kept(), [], "and no empty file is left");
+});
+
+test("E-1940: two pictures taken at the same moment under one name stay two (pictures are read-only calls, and those run side by side)", async (t) => {
+  const s = savingServer(t);
+  const said = await Promise.all(["browser_take_screenshot", "browser_take_screenshot", "browser_pdf_save", "browser_pdf_save"].map((tool) => s.save(tool, { filename: "chart" })));
+  assert.deepEqual(s.kept(), ["chart-2.pdf", "chart-2.png", "chart.pdf", "chart.png"]);
+  assert.equal(new Set(said.map((x) => x.split("\n").at(-1))).size, 4, said.join("\n"));
+  assert.equal(new Set(s.kept().map((f) => fs.readFileSync(s.at("workspace", "downloads", f), "utf8"))).size, 4);
 });
 
 test("E-1940: a place outside IMPEX's folder is refused, as the browser server does: saved elsewhere under that name, it would be told as done", async () => {
