@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["1/2", "2/2"]
+        part: ["1/2", "2/2", "eyes"]
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
@@ -40,7 +40,14 @@ jobs:
         working-directory: under-test
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      - run: node review/dive/truth.ts --shard=${{ matrix.part }}
+      - if: ${{ matrix.part != 'eyes' }}
+        run: node review/dive/truth.ts --shard=${{ matrix.part }}
+        env:
+          IMPEX_ROOT: under-test
+      - if: ${{ matrix.part == 'eyes' }}
+        run: node under-test/node_modules/electron/install.js
+      - if: ${{ matrix.part == 'eyes' }}
+        run: node review/dive/eyes.ts
         env:
           IMPEX_ROOT: under-test
       - uses: actions/upload-artifact@v4
