@@ -157,3 +157,8 @@ test("E-2061: a map or a video in a frame becomes a link that opens on its own, 
   assert.deepEqual(missing.problems, [{ at: "pages.0.sections.1.body", message: "is empty: write what it should say." }]);
   assert.match(missing.notes.join("\n"), /pages\.0\.sections\.1: "<!-- the owner's story goes here -->" holds no words/);
 });
+
+test("live 2026-12-24: a name that ends in a full stop gets no second one in the footer", () => {
+  const r = readSpec({ name: "Elm Bakery Co.", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Fresh bread", text: "Baked at five." }] }] }, "");
+  assert.match(String(renderSite(r.spec!, { now: new Date(0) } as never).files.get("index.html")), /1970 Elm Bakery Co\. All rights reserved\./);
+});

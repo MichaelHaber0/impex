@@ -275,7 +275,7 @@ ${contact ? `<div><h2>Contact</h2><ul>${contact}</ul></div>` : ""}
 ${links ? `<nav aria-label="More"><h2>More</h2><ul>${links}</ul></nav>` : ""}
 </div>
 ${sampleNote}
-<p class="fine">${esc(spec.footer?.text ?? `\u00a9 ${now.getUTCFullYear()} ${spec.name}. All rights reserved.`)}${credits ? ` <a href="credits.html">Picture credits</a>` : ""}</p>
+<p class="fine">${esc(spec.footer?.text ?? `\u00a9 ${now.getUTCFullYear()} ${spec.name.replace(/\.$/, "")}. All rights reserved.`)}${credits ? ` <a href="credits.html">Picture credits</a>` : ""}</p>
 </div>
 </footer>`;
 }
