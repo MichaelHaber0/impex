@@ -3,37 +3,74 @@
   "repo": "/var/lib/impex-updater/repo.git",
   "remote": "https://github.com/michaelhaber0/impex.git",
   "repository": "michaelhaber0/impex",
-  "approvers": ["MichaelHaber0"],
-  "checks": ["check"],
+  "approvers": [
+    "MichaelHaber0"
+  ],
   "statusFile": "/var/lib/impex-updater/public/updater.json",
+  "releases": "/opt/impex-releases",
+  "workflows": [
+    {
+      "file": "check.yml",
+      "always": true
+    },
+    {
+      "file": "windows.yml",
+      "always": false
+    }
+  ],
   "targets": {
     "updater": {
       "self": true,
       "files": [
-        { "from": "deploy/updater/impex-updater.mjs", "to": "/usr/local/lib/impex-updater/impex-updater.mjs" },
-        { "from": "deploy/updater/server.json", "to": "/usr/local/lib/impex-updater/server.json" }
+        {
+          "from": "deploy/updater/impex-updater.mjs",
+          "to": "/usr/local/lib/impex-updater/impex-updater.mjs"
+        },
+        {
+          "from": "deploy/updater/server.json",
+          "to": "/usr/local/lib/impex-updater/server.json"
+        }
       ]
     },
     "owner": {
       "data": {
         "path": "/home/ubuntu/impex/data",
-        "skip": ["log.jsonl", "usage.jsonl", "kokoro", "piper", "browser-profile", "tmp"],
-        "keep": ["/home/ubuntu/impex/.env"]
+        "skip": [
+          "log.jsonl",
+          "usage.jsonl",
+          "kokoro",
+          "piper",
+          "browser-profile",
+          "tmp"
+        ],
+        "keep": [
+          "/home/ubuntu/impex/.env"
+        ]
       },
       "services": [
         {
           "unit": "impex",
           "dropIn": "/etc/systemd/system/impex.service.d/98-photon-release.conf",
-          "prefix": "/home/ubuntu/impex-release-main-",
-          "suffix": "/owner",
-          "owner": "ubuntu:ubuntu",
           "dataHere": true,
-          "after": ["impex-egress-relay"],
+          "after": [
+            "impex-egress-relay"
+          ],
           "healthSeconds": 240,
           "health": [
-            { "name": "health", "url": "http://127.0.0.1:7700/health", "status": 200 },
-            { "name": "unsigned iMessage webhook", "url": "http://127.0.0.1:7700/photon/webhook", "method": "POST", "body": "{}", "status": 400 }
-          ]
+            {
+              "name": "health",
+              "url": "http://127.0.0.1:7700/health",
+              "status": 200
+            },
+            {
+              "name": "unsigned iMessage webhook",
+              "url": "http://127.0.0.1:7700/photon/webhook",
+              "method": "POST",
+              "body": "{}",
+              "status": 400
+            }
+          ],
+          "release": "/home/ubuntu/impex-release-main-[A-Za-z0-9._-]+/owner|/opt/impex-releases/owner-[0-9a-f]+"
         }
       ]
     }

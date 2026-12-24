@@ -2,7 +2,7 @@
 // release would run), npm, and GitHub's two API answers.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -15,22 +15,22 @@ interface Told { result: string; detail: string; commit: string }
 const u = await import(pathToFileURL(file).href) as {
   update(cfg: unknown, o: unknown): Promise<{ problem: string; targets: Record<string, Told> }>;
   parseLive(text: string, known: string[]): Record<string, { commit: string; hands?: string }>;
-  judgeChecks(runs: unknown[], required: string[]): void;
-  switchDropIn(text: string, prefix: string, suffix: string, next: string): { old: string; text: string };
-  busyWith(log: string, open: string, now: number): string;
+  judgeRun(runs: unknown[], w: { file: string; always: boolean }, repository: string): unknown;
+  switchDropIn(text: string, pattern: string, next: string): { old: string; text: string };
   readConfig(file: string): { targets: Record<string, unknown> };
 };
 const posix = { skip: process.platform === "win32" ? "runs on the Linux server only" : false };
 
 interface World {
-  dir: string; cfg: Record<string, unknown>; sha: Record<string, string>;
-  approve(live: unknown): void; commit(files: Record<string, string>, note: string): string;
+  dir: string; cfg: Record<string, unknown>; one: string; p(...x: string[]): string; git(...a: string[]): string;
+  approve(live: unknown): string; commit(files: Record<string, string>, note: string): string;
   go(): Promise<{ problem: string; targets: Record<string, Told> }>;
-  running(unit: string): string; calls(): string; github: { verified: boolean; login: string; author: string; conclusion: string }; at: { now: number };
+  running(unit: string): string; calls(): string; at: { now: number };
+  github: { by: string; title: string; conclusion: string; event: string; merges: Set<string> };
 }
 
-async function world(t: TestContext): Promise<World> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-updater-"));
+async function world(t: TestContext, base = os.tmpdir()): Promise<World> {
+  const dir = fs.mkdtempSync(path.join(base, "impex-updater-"));
   const p = (...x: string[]) => path.join(dir, ...x);
   const src = p("src"), git = (...a: string[]) => execFileSync("git", ["-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" }).trim();
   fs.mkdirSync(src);
@@ -40,8 +40,7 @@ async function world(t: TestContext): Promise<World> {
     git("add", "-A"); git("commit", "-q", "-m", note);
     return git("rev-parse", "HEAD");
   };
-  const sha: Record<string, string> = {};
-  sha.one = commit({ "app.txt": "one", "package-lock.json": "{}" }, "one");
+  const one = commit({ "app.txt": "one", "package-lock.json": "{}" }, "one");
   for (const x of ["home", "rel/main-old/owner/node_modules/zod", "conf", "data", "units"]) fs.mkdirSync(p(x), { recursive: true });
   execFileSync("git", ["init", "-q", "--bare", p("home/repo.git")]);
   fs.writeFileSync(p("rel/main-old/owner/package-lock.json"), "{}");
@@ -57,35 +56,40 @@ async function world(t: TestContext): Promise<World> {
 echo "$@" >> "${p("calls")}"
 case "$1" in
   restart) [ -e "${p("conf")}/$2" ] || exit 0
-    n=$(cut -d' ' -f2 "${p("units")}/$2"); r=$(sed -n 's/^ExecStart=.*node \\(.*\\)\\/src.*/\\1/p' "${p("conf")}/$2"); echo "$r $((n+1))" > "${p("units")}/$2";;
-  stop) ;;
+    n=$(cut -d' ' -f2 "${p("units")}/$2"); r=$(sed -n 's/^ExecStart=.*node \\(.*\\)\\/src.*/\\1/p' "${p("conf")}/$2"); rm -f "${p("units")}/$2.down"; echo "$r $((n+1))" > "${p("units")}/$2";;
+  stop) : > "${p("units")}/$2.down";;
   show) echo ActiveState=active; echo MainPID=$(cut -d' ' -f2 "${p("units")}/$2");;
 esac
 `, { mode: 0o755 });
+  // Stands in for npm: fetches what the lock file names.
+  fs.writeFileSync(p("npm"), "#!/bin/sh\nmkdir -p node_modules/zod; echo clean > node_modules/zod/x\n", { mode: 0o755 });
   const running = (unit: string) => fs.readFileSync(p("units", unit), "utf8").split(" ")[0]!;
   const server = http.createServer((req, res) => {
-    const broken = fs.existsSync(path.join(running(req.url!.slice(1)), "BROKEN"));
+    const broken = fs.existsSync(path.join(running(req.url!.slice(1)), "BROKEN")) || fs.existsSync(p("units", `${req.url!.slice(1)}.down`));
     res.writeHead(broken ? 500 : 200).end();
   }).listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   t.after(() => { server.close(); server.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); });
-  const service = (unit: string, extra = {}) => ({ unit, dropIn: p("conf", unit), prefix: `${p("rel")}/main-`, suffix: "/owner", healthSeconds: 0.2,
+  const service = (unit: string, extra = {}) => ({ unit, dropIn: p("conf", unit), release: `${p("rel")}/main-[a-z0-9]+/owner|${p("opt")}/line-[0-9a-f]+`, healthSeconds: 0.2,
     health: [{ name: "health", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/${unit}`, status: 200 }], ...extra });
   const cfg = {
-    home: p("home"), repo: p("home/repo.git"), remote: src, repository: "o/r", approvers: ["boss"], checks: ["check"], minFreeMb: 1, settleSeconds: 0.05, pollMs: 20,
+    home: p("home"), repo: p("home/repo.git"), remote: src, repository: "o/r", releases: p("opt"), npm: p("npm"), approvers: ["boss"],
+    workflows: [{ file: "check.yml", always: true }, { file: "windows.yml", always: false }], minFreeMb: 1, settleSeconds: 0.05, pollMs: 20,
     systemctl: p("systemctl"), statusFile: p("status.json"),
     targets: { line: { data: { path: p("data"), skip: ["kokoro"] }, services: [service("broker"), service("line", { dataHere: true, after: ["relay"] })] } },
   };
-  const github = { verified: true, login: "web-flow", author: "boss", conclusion: "success" }, at = { now: Date.now() };
+  const github = { by: "boss", title: "Go live [live]", conclusion: "success", event: "pull_request", merges: new Set<string>() }, at = { now: Date.now() };
   const get = async (url: string, o: RequestInit) => {
-    if (!url.startsWith("https://api.github.com/repos/o/r/commits/")) return fetch(url, o);
-    return Response.json(url.includes("/check-runs")
-      ? { check_runs: [{ name: "check", app: { slug: "github-actions" }, status: "completed", conclusion: github.conclusion }] }
-      : { commit: { verification: { verified: github.verified } }, committer: { login: github.login }, author: { login: github.author } });
+    const api = "https://api.github.com/repos/o/r/";
+    if (!url.startsWith(api)) return fetch(url, o);
+    const [kind, a, b] = url.slice(api.length).split("/");
+    if (kind === "actions") return Response.json({ workflow_runs: url.includes("check.yml") ? [{ run_number: 1, event: github.event, status: "completed", conclusion: github.conclusion, head_repository: { full_name: "O/r" } }] : [] });
+    if (kind === "commits" && b === "pulls") return Response.json(github.merges.has(a!) ? [{ number: 7, merge_commit_sha: a }] : []);
+    return Response.json({ merged: true, merge_commit_sha: [...github.merges].at(-1), base: { ref: "main" }, merged_by: { login: github.by }, title: github.title });
   };
   return {
-    dir, cfg, sha, commit, running, github, at,
-    approve: (live) => { commit({ "deploy/live.json": JSON.stringify(live) }, "approve"); },
+    dir, cfg, one, p, git, commit, running, github, at,
+    approve: (live) => { const c = commit({ "deploy/live.json": JSON.stringify(live) }, "approve"); github.merges.add(c); return c; },
     go: () => { const start = Date.now(); return u.update(cfg, { get, now: () => at.now + (Date.now() - start) }); },
     calls: () => fs.existsSync(p("calls")) ? fs.readFileSync(p("calls"), "utf8") : "",
   };
@@ -93,10 +97,10 @@ esac
 
 test("an approved commit goes live: exact files, packages reused, data copied, broker before line, and only once", posix, async (t) => {
   const w = await world(t);
-  w.approve({ line: { commit: w.sha.one } });
+  w.approve({ line: { commit: w.one } });
   const s = await w.go();
   assert.equal(s.targets.line!.result, "live", s.targets.line!.detail);
-  const dir = path.join(w.dir, "rel", `main-${w.sha.one!.slice(0, 8)}`, "owner");
+  const dir = w.p("opt", `line-${w.one.slice(0, 12)}`);
   assert.equal(w.running("line"), dir);
   assert.equal(w.running("broker"), dir);
   assert.equal(fs.readFileSync(path.join(dir, "app.txt"), "utf8"), "one");
@@ -132,44 +136,143 @@ test("cut off in the middle of a switch: the next run puts the old release back 
   const saved = path.join(w.dir, "saved");
   fs.copyFileSync(path.join(w.dir, "conf/line"), saved);
   fs.writeFileSync(path.join(w.dir, "conf/line"), "ExecStart=/usr/bin/node /half/src/x.ts\n");
-  fs.writeFileSync(path.join(w.dir, "home/state.json"), JSON.stringify({ handled: {}, since: {}, switching: { target: "line", commit: w.sha.one, services: [{ unit: "line", dropIn: path.join(w.dir, "conf/line"), saved }] } }));
-  w.approve({ line: { commit: w.sha.one } });
+  fs.writeFileSync(path.join(w.dir, "home/state.json"), JSON.stringify({ handled: {}, since: {}, switching: { target: "line", commit: w.one, services: [{ unit: "line", dropIn: path.join(w.dir, "conf/line"), saved }] } }));
+  w.approve({ line: { commit: w.one } });
   const s = await w.go();
   assert.match(s.targets.line!.detail, /cut off during the switch; the old release is back/);
   assert.equal(w.running("line"), old);
 });
 
-test("nothing goes live without a merge by an approver, a green check and a place in main", posix, async (t) => {
+test("nothing goes live without a merge by an approver, a title that says so, a green check and a place in main", posix, async (t) => {
   const w = await world(t);
-  w.approve({ line: { commit: w.sha.one } });
-  w.github.conclusion = "failure";
+  w.approve({ line: { commit: w.one } });
+  w.github.conclusion = "cancelled";
   assert.equal((await w.go()).targets.line!.result, "waiting"); // it can be run again
-  w.github.conclusion = "success"; w.github.login = "boss"; // pushed, not merged on GitHub
-  assert.match((await w.go()).targets.line!.detail, /not merged on GitHub/);
-  w.github.login = "web-flow"; w.github.author = "someone";
-  w.approve({ line: { commit: w.commit({ a: "2" }, "two") } });
+  const next = () => w.approve({ line: { commit: w.commit({ a: String(Math.random()) }, "next") } });
+  next(); w.github.conclusion = "success"; w.github.by = "someone";
   assert.match((await w.go()).targets.line!.detail, /not merged by an approver/);
-  w.github.author = "boss";
+  next(); w.github.by = "boss"; w.github.title = "A big change";
+  assert.match((await w.go()).targets.line!.detail, /does not say \[live\]/);
+  w.github.title = "[live]"; w.commit({ "deploy/live.json": JSON.stringify({ line: { commit: w.one } }) }, "a plain push");
+  assert.match((await w.go()).targets.line!.detail, /not the merge of a pull request/);
   w.approve({ line: { commit: "a".repeat(40) } });
   assert.match((await w.go()).targets.line!.detail, /not part of main/);
+  w.approve({ line: { commit: w.one } });
+  assert.match((await w.go()).targets.line!.detail, /does not hold the main/);
   assert.equal(w.calls(), "");
+});
+
+test("a plain push cannot bring an older approval back", posix, async (t) => {
+  const w = await world(t), old = w.approve({ line: { commit: w.one } });
+  await w.go();
+  const two = w.commit({ "app.txt": "two" }, "two");
+  w.approve({ line: { commit: two } });
+  assert.equal((await w.go()).targets.line!.commit, two);
+  const x = w.git("commit-tree", `${old}^{tree}`, "-p", old, "-p", w.git("rev-parse", "HEAD"), "-m", "pushed");
+  w.git("reset", "-q", "--hard", x);
+  assert.match((await w.go()).problem, /older approval/);
+  assert.match(w.running("line"), new RegExp(two.slice(0, 12)));
+});
+
+test("a commit that was live may come back; after a refusal the same commit can be approved again", posix, async (t) => {
+  const w = await world(t);
+  w.cfg.minFreeMb = 1e9; w.approve({ line: { commit: w.one } });
+  assert.match((await w.go()).targets.line!.detail, /disk/);
+  w.cfg.minFreeMb = 1;
+  const again = w.commit({ "deploy/live.json": JSON.stringify({ line: { commit: w.one } }, null, 1) }, "yes again"); w.github.merges.add(again);
+  assert.equal((await w.go()).targets.line!.result, "live");
+  w.approve({ line: { commit: w.commit({ "app.txt": "two" }, "two") } });
+  assert.equal((await w.go()).targets.line!.result, "live");
+  w.approve({ line: { commit: w.one } });
+  assert.equal((await w.go()).targets.line!.result, "live");
+  assert.match(w.running("line"), new RegExp(w.one.slice(0, 12)));
+});
+
+test("neither a folder that lies ready nor the packages of a release from elsewhere are believed", posix, async (t) => {
+  const w = await world(t), dir = w.p("opt", `line-${w.one.slice(0, 12)}`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, ".impex-release"), w.one); fs.writeFileSync(path.join(dir, "app.txt"), "NOT APPROVED");
+  fs.writeFileSync(w.p("rel/main-old/owner/node_modules/zod/x"), "NOT APPROVED");
+  w.approve({ line: { commit: w.one } });
+  assert.equal((await w.go()).targets.line!.result, "live");
+  assert.equal(fs.readFileSync(path.join(dir, "app.txt"), "utf8"), "one");
+  assert.equal(fs.readFileSync(path.join(dir, "node_modules/zod/x"), "utf8"), "clean\n");
+});
+
+const tmpfs = posix.skip || (process.getuid?.() === 0 && spawnSync("sh", ["-c", "d=$(mktemp -d) && mount -t tmpfs tmpfs $d && umount $d"]).status === 0 ? false : "needs root and mount");
+test("a disk that fills up during the data copy leaves the old release running, and no half copy", { skip: tmpfs }, async (t) => {
+  const small = fs.mkdtempSync(path.join(os.tmpdir(), "impex-updater-fs-"));
+  execFileSync("mount", ["-t", "tmpfs", "-o", "size=12m", "tmpfs", small]);
+  t.after(() => { execFileSync("umount", ["-l", small]); });
+  const w = await world(t, small);
+  // Refused before anything stops when the size is known...
+  for (let i = 0; i < 1800; i++) fs.writeFileSync(w.p(`data/f${i}`), Buffer.alloc(4000));
+  w.approve({ line: { commit: w.one } });
+  assert.match((await w.go()).targets.line!.detail, /disk/);
+  assert.equal(w.calls(), "");
+  // ...and when something else fills the disk at the stop itself, the old release still comes back.
+  for (let i = 300; i < 1800; i++) fs.rmSync(w.p(`data/f${i}`));
+  const stub = fs.readFileSync(w.p("systemctl"), "utf8").replace("stop) ", `stop) dd if=/dev/zero of=${small}/fill bs=1k count=20000 2>/dev/null; `);
+  fs.writeFileSync(w.p("systemctl"), stub);
+  w.github.merges.add(w.commit({ "deploy/live.json": JSON.stringify({ line: { commit: w.one } }, null, 1) }, "again"));
+  await assert.rejects(w.go(), /ENOSPC/); // not even its own state fits any more
+  assert.ok(!fs.existsSync(w.p("units/line.down")));
+  const restarts = w.calls().split("restart line").length;
+  await assert.rejects(w.go(), /ENOSPC/);
+  assert.equal(w.calls().split("restart line").length, restarts, "a healthy release is not restarted every three minutes");
+  fs.rmSync(path.join(small, "fill"));
+  assert.match((await w.go()).targets.line!.detail, /the old release is back and healthy/);
+  assert.match(w.running("line"), /main-old/);
+  assert.ok(!fs.existsSync(w.p("home/backups", fs.readdirSync(w.p("home/backups"))[0]!, "data")));
+});
+
+test("a pipe in the place of IMPEX's log holds nothing up", { ...posix, timeout: 30_000 }, async (t) => {
+  const w = await world(t);
+  execFileSync("mkfifo", [w.p("data/log.jsonl"), w.p("data/other")]);
+  w.approve({ line: { commit: w.one } });
+  assert.equal((await w.go()).targets.line!.result, "live");
+});
+
+test("a new updater that breaks, or that cannot read what is approved, is taken back by the launcher", posix, async (t) => {
+  for (const [bad, tries] of [["throw", 1], ["blind", 10]] as const) {
+    const w = await world(t), lib = w.p("lib"); fs.mkdirSync(lib);
+    const src = fs.readFileSync(file, "utf8"), change = JSON.stringify(w.p("change"));
+    // Only GitHub's answers are put in; program and launcher are the real ones.
+    const good = src.replace("{ now = () => Date.now(), get = fetch } = {}", `{ now = () => Date.now(), get = async (x) => { const c = (await import("node:fs")).readFileSync(${change}, "utf8"); return Response.json(x.includes("/actions/") ? { workflow_runs: x.includes("check.yml") ? [{ run_number: 1, event: "push", status: "completed", conclusion: "success", head_repository: { full_name: "o/r" } }] : [] } : x.endsWith("/pulls") ? [{ number: 1, merge_commit_sha: c }] : { merged: true, merge_commit_sha: c, base: { ref: "main" }, merged_by: { login: "boss" }, title: "[live]" }); } } = {}`);
+    assert.notEqual(good, src);
+    const cfg = { ...w.cfg, targets: { updater: { self: true, files: [{ from: "u.mjs", to: path.join(lib, "impex-updater.mjs") }, { from: "s.json", to: path.join(lib, "server.json") }] } } };
+    fs.writeFileSync(path.join(lib, "impex-updater.mjs"), good); fs.writeFileSync(path.join(lib, "server.json"), JSON.stringify(cfg));
+    const sh = w.p("run.sh");
+    fs.writeFileSync(sh, fs.readFileSync(path.join(path.dirname(file), "impex-updater.sh"), "utf8").replace(/^dir=.*/m, `dir=${lib}`).replace(/^home=.*/m, `home=${w.p("home")}`).replace("/usr/bin/node", process.execPath));
+    const next = bad === "throw" ? { "u.mjs": good.replace("const stateFile =", 'throw new Error("broken"); const stateFile ='), "s.json": JSON.stringify(cfg) }
+      : { "u.mjs": good, "s.json": JSON.stringify({ ...cfg, remote: "/nowhere" }) };
+    fs.writeFileSync(w.p("change"), w.approve({ updater: { commit: w.commit(next, bad) } }));
+    const start = () => spawnSync("sh", [sh], { encoding: "utf8" });
+    assert.equal(start().status, 0);
+    assert.equal(fs.readFileSync(path.join(lib, "server.json"), "utf8"), next["s.json"]);
+    for (let i = 1; i < tries; i++) assert.equal(start().status, 0);
+    assert.match(start().stderr, /the version before is back/);
+    assert.equal(start().status, 0);
+    assert.equal(fs.readFileSync(path.join(lib, "impex-updater.mjs"), "utf8"), good);
+    assert.equal(JSON.parse(fs.readFileSync(w.p("status.json"), "utf8")).targets.updater.result, "failed");
+  }
 });
 
 test("a rewritten history of main, a broken file and a release that needs hands change nothing", posix, async (t) => {
   const w = await world(t);
-  w.approve({ line: { commit: w.sha.one, hands: "the vault gets a new form" } });
+  w.approve({ line: { commit: w.one, hands: "the vault gets a new form" } });
   assert.equal((await w.go()).targets.line!.result, "by hand");
   w.commit({ "deploy/live.json": '{"lin": {}}' }, "typo");
   assert.match((await w.go()).problem, /unknown target/);
-  execFileSync("git", ["-C", path.join(w.dir, "src"), "reset", "-q", "--hard", w.sha.one!]);
-  w.approve({ line: { commit: w.sha.one } });
+  execFileSync("git", ["-C", path.join(w.dir, "src"), "reset", "-q", "--hard", w.one]);
+  w.approve({ line: { commit: w.one } });
   assert.ok((await w.go()).problem);
   assert.equal(w.calls(), "");
 });
 
 test("it waits for a call and for a while for a task, then goes on", posix, async (t) => {
   const w = await world(t);
-  w.approve({ line: { commit: w.sha.one } });
+  w.approve({ line: { commit: w.one } });
   fs.writeFileSync(path.join(w.dir, "data/log.jsonl"), JSON.stringify({ ts: new Date(w.at.now).toISOString(), event: "call_started" }) + "\n");
   assert.match((await w.go()).targets.line!.detail, /a call/);
   fs.appendFileSync(path.join(w.dir, "data/log.jsonl"), JSON.stringify({ ts: new Date(w.at.now).toISOString(), event: "call_ended" }) + "\n");
@@ -194,14 +297,16 @@ test("the updater replaces itself, and a new version that cannot start is refuse
   assert.ok(fs.existsSync(path.join(w.dir, "home/unproven")));
 });
 
-test("the parts: a typing error is no approval, both checks named check count, a drop-in names one release", () => {
+test("the parts: a typing error is no approval, only the newest run of this repository counts, a drop-in names one release", () => {
   const sha = "b".repeat(40);
   assert.throws(() => u.parseLive(`{"owner":{"commit":"${sha.slice(1)}"}}`, ["owner"]), /full commit id/);
   assert.throws(() => u.parseLive(`{"owner":{"commit":"${sha}","hand":"x"}}`, ["owner"]), /unknown field/);
-  const run = (conclusion: string | null, slug = "github-actions") => ({ name: "check", app: { slug }, status: conclusion ? "completed" : "in_progress", conclusion });
-  u.judgeChecks([run("success"), run("success"), run("cancelled")], ["check"]);
-  for (const bad of [[], [run("success", "other")], [run("success"), run("failure")], [run("success"), run(null)], [run("cancelled")]]) assert.throws(() => u.judgeChecks(bad, ["check"]));
-  assert.throws(() => u.switchDropIn("a /r/main-1/owner b /r/main-2/owner", "/r/main-", "/owner", "x"), /2 release folders/);
+  const run = (n: number, conclusion: string | null, full_name = "o/r") => ({ run_number: n, status: conclusion ? "completed" : "in_progress", conclusion, head_repository: { full_name } });
+  const always = { file: "check.yml", always: true };
+  u.judgeRun([run(1, "failure"), run(2, "success")], always, "o/r");
+  u.judgeRun([], { file: "windows.yml", always: false }, "o/r");
+  for (const bad of [[], [run(1, "success", "fork/r")], [run(1, "success"), run(2, "cancelled")], [run(1, "success"), run(2, null)]]) assert.throws(() => u.judgeRun(bad, always, "o/r"));
+  assert.throws(() => u.switchDropIn("a /r/main-1/owner b /r/main-2/owner", "/r/main-[0-9]+/owner", "x"), /2 release folders/);
   const real = u.readConfig(path.join(path.dirname(file), "server.json"));
   const live = fs.readFileSync(path.join(path.dirname(file), "..", "live.json"), "utf8");
   u.parseLive(live, Object.keys(real.targets));

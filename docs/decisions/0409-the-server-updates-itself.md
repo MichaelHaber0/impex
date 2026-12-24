@@ -12,29 +12,34 @@ internet over HTTPS only. With the PC off, an approved security repair waited fo
    fetches `main` of the public repository. No key lies on GitHub, no port is opened, no program stays in memory.
 2. **`deploy/live.json` on `main` says what runs**: `{ "owner": { "commit": "<40 signs>" } }`. The updater acts only when a target names
    another commit than the last one it dealt with, so a deploy made by hand is never undone.
-3. **What counts as approval**: the change of that file came to `main` through a merge on GitHub (GitHub's own signature) by the owner's
-   account. A plain `git push` does not count. The named commit must be part of `main` and every run of the check named `check` (Linux, and Windows
-   where it ran) must be green. A rewritten history of `main` stops everything. A green check alone deploys nothing.
-4. **One change at a time**: wait for a call to end (2 h at most) or a task (30 min; it goes on by itself afterwards, ADR-0301); new
-   release folder; copy of the data while the service is stopped; change of the release path in the drop-in; health; two more minutes of
-   watching. Anything wrong: the old drop-in comes back by itself, and that commit is not tried again. A power cut in between ends the same way.
-   Data is never put back: older code reads it, and people's messages since then would be lost.
-5. **`"hands": "<why>"`** in a target says that this release is no plain switch. The updater then does nothing but report it.
-6. **The updater can replace itself** (target `updater`) under the same rules. The new one must read its configuration first; if its first run
-   fails, `impex-updater.sh` puts the old pair back. So a change of the updater needs no PC either.
-7. **What it did is readable from outside**: `updater.json` on the owner's host: commit, result, reason, time. No setting, no message.
+3. **What counts as approval**: the change of that file is the merge of a pull request into `main` by the owner's account, and the title of that pull request
+   says `[live]`, so no deploy hides in other work. A plain push does not count, nor does an older approval that a push puts back in front.
+   The named commit must be part of `main`, hold the `main` it was merged into (or have been live before), and the newest run of `check.yml`, and of
+   `windows.yml` where it ran, must be green. A rewritten history of `main` stops everything. A green check alone deploys nothing.
+4. **One change at a time**: wait for a call to end (2 h at most) or a task (30 min; it goes on by itself afterwards, ADR-0301); measure the data
+   and the free disk; new release folder; copy of the data while the service is stopped; change of the release path in the drop-in; health; two
+   more minutes of watching. Anything wrong: the old drop-in comes back by itself, and that commit is not tried again. A power cut in between
+   ends the same way. Data is never put back: older code reads it, and people's messages since then would be lost.
+5. **Releases lie in `/opt/impex-releases`, owned by root.** What a folder holds is known from the updater's own state, never from a mark in
+   it; packages are shared only between releases built there, the first one fetches them against the hashes in the lock file.
+   IMPEX can write its data folder only; what the updater reads there may be anything and holds nothing up.
+6. **`"hands": "<why>"`** in a target says that this release is no plain switch. The updater then does nothing but report it.
+7. **The updater can replace itself** (target `updater`) under the same rules. The new one is on trial until one of its own runs has read what is
+   approved; if it breaks, or cannot do that in ten runs, `impex-updater.sh` puts the old pair back.
+8. **What it did is written to `updater.json`**: commit, result, reason, time. No setting, no message.
 
 ## How to deploy
-Use one pull request and one yes. When the release commit is reviewed and its check is green, add a commit on top that names it in `deploy/live.json`,
-and ask the owner "merge, and let it go live on your server?". The merge is the deploy. To go back, name the older commit the same way.
-A first look at the result comes three to ten minutes after the merge.
+One pull request and one yes. When the release commit is reviewed and green, add a commit on top that names it in `deploy/live.json`, put `[live]` in
+the title, and ask the owner "merge, and let it go live on your server?". The merge is the deploy; expect the result after five to
+fifteen minutes. To go back, name the older commit the same way.
 
 ## Rejected
 - GitHub Actions with an SSH key: whoever gets at one secret of a public repository has the server, and the SSH port must stay open to the world.
 - Remote Control on the server itself: it needs several hundred MB, and the server has 956 MB in all.
 
 ## Limits
-- Whoever can merge as the owner on GitHub controls the server. This was so before, only slower. A token that can write to
-  this repository must never be given to IMPEX.
+- **GitHub cannot tell the owner's yes from a thread's merge.** Claude's threads act with the owner's account and `main` has no branch
+  protection. The only real yes is the owner's answer in the project; a merge with `[live]` without it breaks the rule, and the updater would not notice.
+- Whoever can merge as the owner on GitHub controls the server. A token that can write to this repository must never be given to IMPEX.
 - Changes of `.env`, Caddy and systemd units are not covered; such a release says `hands`.
 - npm runs without packages' own scripts, so a package that needs one says `hands` too.

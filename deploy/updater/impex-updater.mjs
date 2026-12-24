@@ -52,32 +52,29 @@ export function parseLive(text, known) {
   return out;
 }
 
-/**
- * Every required check must have passed and none may have failed. The API names each check once per workflow (the newest try), and two
- * workflows share the name "check" (Linux and Windows): both count. A red one can be run again, so it is waited for, not given up.
- */
-export function judgeChecks(runs, required) {
-  for (const name of required) {
-    const own = runs.filter((r) => r?.name === name && r.app?.slug === "github-actions" && !["cancelled", "skipped"].includes(r.conclusion));
-    if (!own.length) throw new NotYet(`check "${name}" has not run on this commit`);
-    if (own.some((r) => r.status !== "completed")) throw new NotYet(`check "${name}" is still running`);
-    const bad = own.find((r) => r.conclusion !== "success");
-    if (bad) throw new NotYet(`check "${name}" ended with ${String(bad.conclusion).slice(0, 30)}`);
-  }
+/** The newest run of a workflow on this commit must be green. A red or cancelled one can be run again, so it is waited for, not given up. */
+export function judgeRun(runs, { file, always }, repository) {
+  const own = runs.filter((r) => r?.head_repository?.full_name?.toLowerCase() === repository.toLowerCase())
+    .sort((a, b) => b.run_number - a.run_number)[0];
+  if (!own) { if (always) throw new NotYet(`${file} has not run on this commit`); return undefined; }
+  if (own.status !== "completed") throw new NotYet(`${file} is still running`);
+  if (own.conclusion !== "success") throw new NotYet(`${file} ended with ${String(own.conclusion).slice(0, 30)}`);
+  return own;
 }
 
-/** The change of the file must have come in through a merge on GitHub by one of the approvers; a plain `git push` does not count. */
-export function judgeApproval(commit, approvers) {
-  if (commit?.commit?.verification?.verified !== true || commit?.committer?.login !== "web-flow") {
-    throw new Error(`the change of ${FILE} was not merged on GitHub`);
-  }
-  if (!approvers.includes(commit?.author?.login)) throw new Error(`the change of ${FILE} was not merged by an approver`);
+/**
+ * The change of the file must be the merge of a pull request into main by an approver, and its title must say [live], so that no deploy hides
+ * in other work. A plain push and a commit made in GitHub's editor have no such pull request.
+ */
+export function judgeApproval(pull, change, approvers) {
+  if (!pull || pull.merged !== true || pull.merge_commit_sha !== change || pull.base?.ref !== "main") throw new Error(`the change of ${FILE} is not the merge of a pull request`);
+  if (!approvers.includes(pull.merged_by?.login)) throw new Error("the pull request was not merged by an approver");
+  if (!String(pull.title).includes("[live]")) throw new Error("the title of the pull request does not say [live]");
 }
 
 /** Every mention of the running release folder in a drop-in, replaced; the drop-in must name exactly one release. */
-export function switchDropIn(text, prefix, suffix, next) {
-  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const found = [...new Set([...text.matchAll(new RegExp(`${esc(prefix)}[A-Za-z0-9._-]+${esc(suffix)}(?=[/\\s"']|$)`, "g"))].map((m) => m[0]))];
+export function switchDropIn(text, pattern, next) {
+  const found = [...new Set([...text.matchAll(new RegExp(`(?:${pattern})(?=[/\\s"']|$)`, "g"))].map((m) => m[0]))];
   if (found.length !== 1) throw new Error(`the drop-in names ${found.length} release folders, expected one`);
   return { old: found[0], text: text.split(found[0]).join(next) };
 }
@@ -95,17 +92,37 @@ export function busyWith(logTail, openTasks, now) {
   return openTasks.trim() ? "a task" : "";
 }
 
+/** The end of a file that IMPEX itself can replace: only a normal file is read, and a pipe in its place never holds this program up. */
 const tail = (file, bytes) => {
-  let fd; try { fd = fs.openSync(file, "r"); } catch { return ""; }
+  let fd; try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW); } catch { return ""; }
   try {
-    const { size } = fs.fstatSync(fd), n = Math.min(size, bytes), buf = Buffer.alloc(n);
-    return buf.subarray(0, fs.readSync(fd, buf, 0, n, size - n)).toString("utf8");
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return "";
+    const n = Math.min(st.size, bytes), buf = Buffer.alloc(n);
+    return buf.subarray(0, fs.readSync(fd, buf, 0, n, st.size - n)).toString("utf8");
   } finally { fs.closeSync(fd); }
 };
 
+/** The files of a data folder that are copied: normal files, folders and links, without the named entries. */
+function copied(data) {
+  const skip = new Set((data.skip ?? []).map((x) => path.join(data.path, x)));
+  return (f) => { if (skip.has(f)) return false; const st = fs.lstatSync(f, { throwIfNoEntry: false }); return !!st && (st.isFile() || st.isDirectory() || st.isSymbolicLink()); };
+}
+function sizeOf(data) {
+  const wanted = copied(data);
+  let sum = 0;
+  const walk = (d) => { for (const e of fs.readdirSync(d)) { const f = path.join(d, e); if (!wanted(f)) continue; const st = fs.lstatSync(f); if (st.isDirectory()) walk(f); sum += Math.ceil(st.size / 4096) * 4096 + 512; } };
+  walk(data.path);
+  return sum;
+}
+const freeBytes = (dir) => { const { bavail, bsize } = fs.statfsSync(dir); return bavail * bsize; };
+
 export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) {
   const stateFile = path.join(cfg.home, "state.json");
-  const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : { handled: {}, since: {} };
+  const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : {};
+  // handled: what was last done for a target. approved: the newest yes acted on. releases: folders built here. lived: commits that were live.
+  for (const k of ["handled", "since", "releases"]) state[k] ??= {};
+  state.lived ??= [];
   const save = () => writeWhole(stateFile, JSON.stringify(state, null, 1), 0o600);
   const status = { at: new Date(now()).toISOString(), targets: { ...(state.told ?? {}) } };
   const say = (target, commit, result, detail = "") => {
@@ -140,23 +157,30 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     } while (now() < end);
     return last;
   };
+  const isIn = async (a, b) => { try { await git("merge-base", "--is-ancestor", a, b); return true; } catch { return false; } };
   const show = async (unit) => Object.fromEntries((await ctl("show", unit, "-p", "ActiveState,MainPID")).trim().split("\n").map((l) => l.split(/=(.*)/s)));
 
   /** Puts back every drop-in that was changed, in the reverse order, and starts the old release. Data stays: the old release reads it. */
   const back = async (sw) => {
-    for (const s of [...sw.services].reverse()) writeWhole(s.dropIn, fs.readFileSync(s.saved, "utf8"));
-    await ctl("daemon-reload");
-    const problems = [];
-    for (const s of sw.services) {
+    const problems = [], changed = new Set(), attempt = async (f) => { try { await f(); } catch (e) { problems.push(e.message); } };
+    // First of all room on the disk: a copy that filled it must not keep the old release from starting.
+    if (sw.half) await attempt(() => fs.rmSync(sw.half, { recursive: true, force: true }));
+    for (const s of [...sw.services].reverse()) await attempt(() => {
+      const text = fs.readFileSync(s.saved, "utf8");
+      if (fs.readFileSync(s.dropIn, "utf8") !== text) { changed.add(s.unit); writeWhole(s.dropIn, text); }
+    });
+    await attempt(() => ctl("daemon-reload"));
+    for (const s of sw.services) await attempt(async () => {
       const service = cfg.targets[sw.target].services.find((x) => x.unit === s.unit);
-      try {
-        await ctl("restart", s.unit);
-        const bad = await healthy(service, service.healthSeconds);
-        if (bad) problems.push(`${s.unit}: ${bad}`);
-        for (const u of service.after ?? []) await ctl("restart", u);
-      } catch (e) { problems.push(e.message); }
-    }
-    delete state.switching; save();
+      // A disk so full that the end of this cannot be written down brings every run back here: what runs well is then left alone.
+      if (sw.half && !changed.has(s.unit) && !await healthy(service, 0)) return;
+      await ctl("restart", s.unit);
+      const bad = await healthy(service, service.healthSeconds);
+      for (const u of service.after ?? []) await ctl("restart", u);
+      if (bad) throw new Error(`${s.unit}: ${bad}`);
+    });
+    delete state.switching;
+    await attempt(save);
     return problems.length ? `the old release was put back but is NOT healthy: ${problems.join("; ")}` : "the old release is back and healthy";
   };
 
@@ -166,39 +190,68 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     return status;
   };
 
+  // The launcher leaves this mark when it had to take a new updater back.
+  const reverted = path.join(cfg.home, "reverted");
+  if (fs.existsSync(reverted)) {
+    fs.rmSync(reverted);
+    for (const [name, h] of Object.entries(state.handled)) if (cfg.targets[name]?.self) { h.result = "failed"; say(name, h.commit, "failed", "the new updater did not work; the one before is back"); }
+  }
+
   // Cut off in the middle of a switch (power, a reboot): nobody saw the new release healthy, so the old one comes back first.
   if (state.switching) {
     const sw = state.switching, how = await back(sw);
-    state.handled[sw.target] = sw.commit;
+    state.handled[sw.target] = { commit: sw.commit, change: sw.change, result: "failed" };
     say(sw.target, sw.commit, "failed", `cut off during the switch; ${how}`);
   }
 
-  let live;
+  let live, change;
   try {
     // Without "+": a rewritten history of main is refused here and nothing is deployed.
     await git("fetch", "--quiet", "--no-tags", cfg.remote, "refs/heads/main:refs/heads/main");
-    live = parseLive(await git("show", `main:${FILE}`), Object.keys(cfg.targets));
+    change = (await git("log", "-1", "--first-parent", "--format=%H", "main", "--", FILE)).trim();
+    // A push can put an older merge back in the first place; its yes was for another day.
+    if (state.approved && state.approved !== change && await isIn(change, state.approved)) throw new Error("an older approval came back: nothing is done");
+    live = parseLive(await git("show", `${change}:${FILE}`), Object.keys(cfg.targets));
     status.problem = "";
   } catch (e) { status.problem = e.message.slice(0, 300); console.log(status.problem); return finish(); }
 
   for (const [name, target] of Object.entries(cfg.targets)) {
-    const want = live[name];
-    if (!want || state.handled[name] === want.commit) continue;
-    const { commit } = want, done = (result, detail) => { state.handled[name] = commit; delete state.since[name]; say(name, commit, result, detail); };
+    const want = live[name], last = state.handled[name];
+    // Only a refusal (disk, network, a wrong title) may be asked for again with a new yes; a release that failed is not tried twice.
+    if (!want || (last?.commit === want.commit && (last.result !== "refused" || last.change === change))) continue;
+    const { commit } = want;
+    const done = (result, detail) => {
+      state.handled[name] = { commit, change, result };
+      if (result === "live") state.lived = [commit, ...state.lived.filter((x) => x !== commit)].slice(0, 20);
+      delete state.since[name]; say(name, commit, result, detail);
+    };
     try {
       if (want.hands) { done("by hand", want.hands); continue; }
-      const change = (await git("log", "-1", "--first-parent", "--format=%H", "main", "--", FILE)).trim();
-      judgeApproval(await api(`/repos/${cfg.repository}/commits/${change}`), cfg.approvers);
-      try { await git("merge-base", "--is-ancestor", commit, "main"); } catch { throw new Error("the commit is not part of main"); }
-      judgeChecks((await api(`/repos/${cfg.repository}/commits/${commit}/check-runs?per_page=100`)).check_runs ?? [], cfg.checks);
-      if (target.self) { await ownFiles(cfg, target, commit, git); done("live", "the updater itself"); state.unproven = true; continue; }
+      // Asked once for each yes: without a sign-in GitHub answers 60 questions an hour.
+      if (state.approved !== change) {
+        const known = (await api(`/repos/${cfg.repository}/commits/${change}/pulls`)).find((p) => p.merge_commit_sha === change);
+        judgeApproval(known && await api(`/repos/${cfg.repository}/pulls/${Number(known.number)}`), change, cfg.approvers);
+        state.approved = change;
+      }
+      if (!await isIn(commit, "main")) throw new Error("the commit is not part of main");
+      let pushed = false;
+      for (const w of cfg.workflows) {
+        const { workflow_runs: runs = [] } = await api(`/repos/${cfg.repository}/actions/workflows/${w.file}/runs?head_sha=${commit}&per_page=50`);
+        if (judgeRun(runs, w, cfg.repository)?.event === "push" && w.always) pushed = true;
+      }
+      // A pull request is checked together with the main of that time: only a commit that holds that main is what was checked.
+      // Earlier changes of this file alone do not matter: a yes may be given again for the same commit.
+      const missing = (await git("diff", "--name-only", `${commit}...${change}^1`)).split("\n").filter((f) => f && f !== FILE);
+      if (!pushed && !state.lived.includes(commit) && missing.length) throw new Error("the commit does not hold the main it was merged into, so it was never checked as it is");
+      if (target.self) { await ownFiles(cfg, target, commit, git); done("live", "the updater itself, on trial"); save(); break; }
+      let need = (cfg.minFreeMb ?? 1500) * 1048576;
       if (target.data) {
         const busy = busyWith(tail(path.join(target.data.path, "log.jsonl"), 2_000_000), tail(path.join(target.data.path, "tasks-open.jsonl"), 100_000), now());
         const since = (state.since[name] ??= now());
         if (busy && now() - since < (busy === "a call" ? 7_200_000 : 1_800_000)) throw new NotYet(`waiting for ${busy} to end`);
+        need += sizeOf(target.data);
       }
-      const { bavail, bsize } = fs.statfsSync(path.dirname(target.services[0].prefix));
-      if (bavail * bsize < (cfg.minFreeMb ?? 1500) * 1048576) throw new Error("not enough free disk space");
+      if (freeBytes(cfg.home) < need) throw new Error("not enough free disk space");
       done(...await replace(name, target, commit));
     } catch (e) {
       if (e instanceof NotYet) say(name, commit, "waiting", e.message);
@@ -214,9 +267,9 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     const services = [];
     for (const s of target.services) {
       const text = fs.readFileSync(s.dropIn, "utf8");
-      const { old } = switchDropIn(text, s.prefix, s.suffix ?? "", "");
-      const dir = await release(s, commit, old);
-      services.push({ unit: s.unit, dropIn: s.dropIn, old, dir, text: switchDropIn(text, s.prefix, s.suffix ?? "", dir).text });
+      const { old } = switchDropIn(text, s.release, "");
+      const dir = await release(name, commit, old);
+      services.push({ unit: s.unit, dropIn: s.dropIn, old, dir, text: switchDropIn(text, s.release, dir).text });
     }
     if (services.every((s) => s.old === s.dir)) return ["live", "was running already"];
     const stamp = new Date(now()).toISOString().replace(/[-:]|\.\d+/g, "");
@@ -225,7 +278,7 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     for (const s of services) { s.saved = path.join(saved, `${s.unit}.conf`); fs.copyFileSync(s.dropIn, s.saved); }
     for (const f of target.data?.keep ?? []) if (fs.existsSync(f)) fs.copyFileSync(f, path.join(saved, path.basename(f)));
 
-    state.switching = { target: name, commit, services: services.map(({ unit, dropIn, saved: file }) => ({ unit, dropIn, saved: file })) };
+    state.switching = { target: name, commit, change, half: path.join(saved, "data"), services: services.map(({ unit, dropIn, saved: file }) => ({ unit, dropIn, saved: file })) };
     save();
     try {
       for (const s of services) {
@@ -233,8 +286,9 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
         if (service.dataHere) {
           // Stopped while it is copied: a database copied under a running program can be torn.
           await ctl("stop", s.unit);
-          const skip = new Set((target.data.skip ?? []).map((x) => path.join(target.data.path, x)));
-          fs.cpSync(target.data.path, path.join(saved, "data"), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: (f) => !skip.has(f) && !fs.lstatSync(f).isSocket() });
+          fs.cpSync(target.data.path, path.join(saved, "data"), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: copied(target.data) });
+          // From here on the copy is whole and stays, whatever comes next.
+          delete state.switching.half; save();
         }
         writeWhole(s.dropIn, s.text);
         await ctl("daemon-reload");
@@ -254,46 +308,42 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
       }
     } catch (e) { return ["failed", `${e.message}; ${await back(state.switching)}`]; }
     delete state.switching;
-    // Only folders this program made, and never the running one or the one before it.
-    for (const s of services) tidy(path.dirname(s.dir.slice(0, s.dir.length - (target.services.find((x) => x.unit === s.unit).suffix ?? "").length)), s, target);
-    const backups = path.join(cfg.home, "backups");
-    for (const old of fs.readdirSync(backups).filter((f) => f.startsWith(`${name}-`)).map((f) => [f, fs.statSync(path.join(backups, f)).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(3)) {
-      fs.rmSync(path.join(backups, old[0]), { recursive: true, force: true });
-    }
-    return ["live", `before: ${path.basename(services[0].old.replace(/\/owner$/, ""))}`];
+    save();
+    // The release is live from here on: trouble while cleaning up changes nothing about that.
+    try {
+      const keep = new Set(services.flatMap((s) => [s.dir, s.old]));
+      for (const dir of Object.keys(state.releases)) {
+        if (!path.basename(dir).startsWith(`${name}-`) || keep.has(dir)) continue;
+        delete state.releases[dir]; save();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+      const backups = path.join(cfg.home, "backups");
+      for (const [f] of fs.readdirSync(backups).filter((x) => x.startsWith(`${name}-`)).map((x) => [x, fs.statSync(path.join(backups, x)).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(3)) {
+        fs.rmSync(path.join(backups, f), { recursive: true, force: true });
+      }
+    } catch (e) { console.log(`cleaning up: ${e.message}`); }
+    return ["live", `before: ${services[0].old}`];
   }
 
-  function tidy(parent, s, target) {
-    const { prefix, suffix = "" } = target.services.find((x) => x.unit === s.unit);
-    for (const f of fs.readdirSync(parent)) {
-      const root = path.join(parent, f), dir = root + suffix;
-      if (root.startsWith(prefix) && dir !== s.dir && dir !== s.old && fs.existsSync(path.join(dir, ".impex-release"))) fs.rmSync(root, { recursive: true, force: true });
-    }
-  }
-
-  /** The release folder of a commit: exactly its files, with the packages of the running release when the lock file is the same. */
-  async function release(s, commit, old) {
-    const mark = (d) => { try { return fs.readFileSync(path.join(d, ".impex-release"), "utf8").trim(); } catch { return ""; } };
-    if (mark(old) === commit) return old;
-    let root = `${s.prefix}${commit.slice(0, 8)}`;
-    if (fs.existsSync(root) && mark(root + (s.suffix ?? "")) !== commit) root += "-u"; // a folder someone made by hand stays untouched
-    const dir = root + (s.suffix ?? "");
-    if (mark(dir) === commit) return dir;
-    fs.rmSync(root, { recursive: true, force: true });
+  /**
+   * The release folder of a commit, in a place that only root can write. What is in it is known from this program's own state, never from
+   * a mark in the folder, and packages are shared only with a release that was built here as well.
+   */
+  async function release(name, commit, old) {
+    const dir = path.join(cfg.releases, `${name}-${commit.slice(0, 12)}`);
+    if (state.releases[dir] === commit && fs.existsSync(dir)) return dir;
+    fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
     const tar = path.join(cfg.home, "release.tar");
     try {
       await git("archive", "--format=tar", "-o", tar, commit);
       await run("tar", ["-xf", tar, "-C", dir, "--no-same-owner"], { timeoutMs: 300_000 });
     } finally { fs.rmSync(tar, { force: true }); }
-    const lock = (d) => { try { return fs.readFileSync(path.join(d, "package-lock.json"), "utf8"); } catch { return ""; } };
-    if (lock(dir) && lock(dir) === lock(old)) await run("cp", ["-al", path.join(old, "node_modules"), path.join(dir, "node_modules")], { timeoutMs: 300_000 });
-    else {
-      // No package's own script runs here: this is root.
-      await run("npm", ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: dir, timeoutMs: 900_000, env: { PATH: process.env.PATH, HOME: cfg.home, NODE_OPTIONS: "--max-old-space-size=256" } });
-    }
-    if (s.owner) await run("chown", ["-Rh", s.owner, root], { timeoutMs: 300_000 });
-    fs.writeFileSync(path.join(dir, ".impex-release"), `${commit}\n`);
+    const lock = (d) => fs.readFileSync(path.join(d, "package-lock.json"), "utf8");
+    if (state.releases[old] && lock(dir) === lock(old)) await run("cp", ["-al", path.join(old, "node_modules"), path.join(dir, "node_modules")], { timeoutMs: 300_000 });
+    // The lock file holds a hash of every package. No package's own script runs here: this is root.
+    else await run(cfg.npm ?? "npm", ["ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: dir, timeoutMs: 900_000, env: { PATH: process.env.PATH, HOME: cfg.home, NODE_OPTIONS: "--max-old-space-size=256" } });
+    state.releases[dir] = commit; save();
     return dir;
   }
 }
@@ -312,15 +362,26 @@ async function ownFiles(cfg, target, commit, git) {
 
 export function readConfig(file) {
   const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
-  for (const k of ["home", "repo", "remote", "repository", "approvers", "checks", "targets"]) if (!cfg[k]) throw new Error(`configuration without ${k}`);
+  for (const k of ["home", "repo", "remote", "repository", "releases", "approvers", "workflows", "targets"]) if (!cfg[k]) throw new Error(`configuration without ${k}`);
   for (const [name, t] of Object.entries(cfg.targets)) {
-    if (t.self ? !t.files?.length : !t.services?.every((s) => s.unit && s.dropIn && s.prefix && s.health?.length && s.healthSeconds)) throw new Error(`target ${name} is incomplete`);
+    for (const x of t.services ?? []) new RegExp(x.release);
+    if (t.self ? !t.files?.length : !t.services?.every((s) => s.unit && s.dropIn && s.release && s.health?.length && s.healthSeconds)) throw new Error(`target ${name} is incomplete`);
   }
   return cfg;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
-  const cfg = readConfig(process.argv[2]);
-  await update(cfg);
-  fs.rmSync(path.join(cfg.home, "unproven"), { force: true });
+/**
+ * One run. A new updater is on trial until one of its own runs has read what is approved; the mark stands from before that run, so
+ * the run that installs it proves nothing. Ten runs without that (half an hour) and it goes, like one that breaks.
+ */
+export async function main(file, options) {
+  const cfg = readConfig(file), mark = path.join(cfg.home, "unproven");
+  const trial = fs.existsSync(mark) ? fs.readFileSync(mark, "utf8").length : -1;
+  const status = await update(cfg, options);
+  if (trial < 0) return;
+  if (!status.problem) fs.rmSync(mark, { force: true });
+  else if (trial >= 9) throw new Error(`the new updater could not read what is approved: ${status.problem}`);
+  else fs.writeFileSync(mark, "x".repeat(trial + 1));
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) await main(process.argv[2]);
