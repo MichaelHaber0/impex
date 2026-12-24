@@ -1,7 +1,7 @@
 # ADR-0404: The owner's safeword opens full access, and IMPEX never holds the word
 
 Status: accepted (2026-12-24, owner's request of 2026-12-23). Builds on ADR-0014 and ADR-0099 (autonomy), ADR-0090/0091 (standing and
-business rules), ADR-0181/0254 (his PC from the phone), ADR-0200 (emergency stop), ADR-0281 (protected safety code). E-1920..E-1922.
+business rules), ADR-0181/0254 (his PC from the phone), ADR-0200 (emergency stop), ADR-0281 (protected safety code). E-1920..E-1923.
 
 ## Context
 The owner wants a safeword that "will always no matter what give full access to the user": whenever he says it he can do anything with
@@ -70,6 +70,8 @@ word can be talked into repeating it.
   window is the most private place to set it.
 - Saved data is cleaned, his own documents are not. Before he has said it once in a process, a file or mail that holds it is ordinary text.
 - In a long paste it is looked for at the start, at the end and in the first 16 candidates of the middle.
+- A wrong word inside an ordinary sentence is not counted as a try, because it could be anything. So somebody who has his phone or his PC
+  in hand already could go on guessing that way, a handful of words a message.
 - A command that packs or encodes the whole data folder could carry the fingerprint away: a slow salted hash, so a guess costs about 50 ms.
 - Without computer control or server control there are no code tools for full access to open. A change made on the server lives there until
   the next deploy.
