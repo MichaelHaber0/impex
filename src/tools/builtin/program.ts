@@ -19,7 +19,7 @@ const MB = 1024 * 1024;
 const BOX = fs.realpathSync(fileURLToPath(new URL("./program-box.ts", import.meta.url)));
 /** `waiting`: this many programs at most, with the one that runs. */
 export const PROGRAM_LIMITS = { ms: 5_000, bytes: 32 * MB, out: 4_000, files: 3, fileChars: 300_000, code: 30_000, waiting: 5 };
-export interface ProgramOptions { message?: string; zone?: string; ms?: number; /** The memory the program may use. */ bytes?: number; out?: number; signal?: AbortSignal; engine?: string }
+export interface ProgramOptions { message?: string; zone?: string; ms?: number; /** The memory the program may use. */ bytes?: number; out?: number; /** Of all the files it saves together. */ fileChars?: number; signal?: AbortSignal; engine?: string }
 
 /** True when a server that may use `limit` bytes in all has room for the box (at most 56 MB with 16 MB for the program; measured 2026-12-24). */
 export function roomFor(limit: number): boolean {
@@ -52,12 +52,12 @@ export function boxProcess(box: string, engine: string): { args: string[]; env: 
 }
 
 function once(code: string, o: ProgramOptions): Promise<BoxResult> {
-  const ms = o.ms ?? PROGRAM_LIMITS.ms, out = o.out ?? PROGRAM_LIMITS.out, bytes = o.bytes ?? PROGRAM_LIMITS.bytes;
+  const ms = o.ms ?? PROGRAM_LIMITS.ms, out = o.out ?? PROGRAM_LIMITS.out, bytes = o.bytes ?? PROGRAM_LIMITS.bytes, fileChars = o.fileChars ?? PROGRAM_LIMITS.fileChars;
   const stopped = new Error("The program was stopped."), full = `It needed more memory than there is (${bytes / MB} MB).`;
   if (o.signal?.aborted) return Promise.reject(stopped);
   let engine: string;
   try { engine = path.dirname(createRequire(import.meta.url).resolve(`${o.engine ?? "quickjs-wasi"}/quickjs.wasm`)); } catch { return Promise.reject(new Error("The engine for programs is not installed on this computer (npm ci in IMPEX's folder puts it there).")); }
-  const job: BoxJob = { code, message: o.message ?? "", ms, bytes, out, files: PROGRAM_LIMITS.files, fileChars: PROGRAM_LIMITS.fileChars,
+  const job: BoxJob = { code, message: o.message ?? "", ms, bytes, out, files: PROGRAM_LIMITS.files, fileChars,
     west: o.zone ? -zoneOffsetMin(o.zone, Date.now()) : 0, seed: Array.from({ length: 4 }, () => randomInt(2 ** 32) | 0), random: randomBytes(4096).toString("hex") };
   return new Promise((resolve, reject) => {
     const { args, env } = boxProcess(BOX, engine);
@@ -83,7 +83,7 @@ function once(code: string, o: ProgramOptions): Promise<BoxResult> {
     child.on("close", (_code, signal) => {
       let r: (Partial<BoxResult> & { failed?: string }) | undefined;
       try { r = JSON.parse(Buffer.concat(parts).toString("utf8")) as typeof r; } catch { /* it broke down before it could answer */ }
-      if (r && r.failed === undefined) return done(() => resolve(checked(r, out)));
+      if (r && r.failed === undefined) return done(() => resolve(checked(r, out, fileChars)));
       ended(signal === "SIGKILL" || signal === "SIGABRT" || /out of memory|allocat|grow/i.test(r?.failed ?? "") ? full : /call stack/i.test(r?.failed ?? "") ? "What it made is nested too deeply to be shown." : "The box broke down under it.");
     });
     child.stdin.end(JSON.stringify(job));
@@ -91,10 +91,10 @@ function once(code: string, o: ProgramOptions): Promise<BoxResult> {
 }
 
 /** What the box says about itself is only believed as far as it has the right shape and size. */
-function checked(r: Partial<BoxResult>, out: number): BoxResult {
+function checked(r: Partial<BoxResult>, out: number, fileChars: number): BoxResult {
   const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
   const value = text(r.value, out), error = text(r.error, 800);
-  const files = (Array.isArray(r.files) ? r.files : []).slice(0, PROGRAM_LIMITS.files).flatMap((f) => { const name = text(f?.name, 90), body = text(f?.text, PROGRAM_LIMITS.fileChars); return name && body !== undefined ? [{ name, text: body }] : []; });
+  const files = (Array.isArray(r.files) ? r.files : []).slice(0, PROGRAM_LIMITS.files).flatMap((f) => { const name = text(f?.name, 90), body = text(f?.text, fileChars); return name && body !== undefined ? [{ name, text: body }] : []; });
   return { out: text(r.out, out) ?? "", cut: r.cut === true, ...(value !== undefined ? { value } : {}), ...(error !== undefined ? { error } : {}), files };
 }
 
@@ -103,11 +103,11 @@ const input = z.object({ code: z.string().min(1).max(PROGRAM_LIMITS.code).descri
 /** What the user is told about a file that was handed over, and on Michael's line the file as his artifact. */
 type Saved = string | { text: string; artifact: { name: string; path: string } };
 
-export function programTool(o: { message?: () => string; zone?: () => string | undefined; /** False: this computer has no room for a run now. */ room?: () => boolean; /** Hands a file over and says so. */ save?: (name: string, text: string, tainted: boolean) => Saved; bytes?: number; out?: number; group?: string }): Tool<z.infer<typeof input>> {
+export function programTool(o: { message?: () => string; zone?: () => string | undefined; /** False: this computer has no room for a run now. */ room?: () => boolean; /** Hands a file over and says so; a drawing comes with its picture. */ save?: (name: string, text: string, tainted: boolean) => Saved | Promise<Saved | Saved[]>; bytes?: number; out?: number; group?: string }): Tool<z.infer<typeof input>> {
   return {
     name: "run_program",
     description: "Write and run a small program at once, for whatever needs exact work: a puzzle, a simulation, statistics, random picks and passwords, sorting, counting letters or words, dates, converting or checking data. "
-      + `print(...) shows a result${o.message ? ", `message` holds the user's own message" : ""}${o.save ? ", saveFile(name, text) gives the user a file" : ""}. It has ${PROGRAM_LIMITS.ms / 1000} seconds and no network, files or modules.`,
+      + `print(...) shows a result${o.message ? ", `message` holds the user's own message" : ""}${o.save ? ", saveFile(name, text) gives the user a file (an .svg comes with its picture)" : ""}. It has ${PROGRAM_LIMITS.ms / 1000} seconds and no network, files or modules.`,
     // Nothing leaves the box but what it shows and the files it hands over.
     risk: "reversible", riskFor: ({ code }) => (code.includes("saveFile") ? "reversible" : "read_only"), contained: true, repeatSafe: true, timeoutMs: 60_000, ...(o.group ? { group: o.group } : {}), input,
     async run({ code }, ctx): Promise<string | ToolOutput> {
@@ -116,7 +116,8 @@ export function programTool(o: { message?: () => string; zone?: () => string | u
       const printed = [...(r.out ? [`Printed:\n${r.out}`] : []), ...(r.value !== undefined ? [`Result: ${r.value}`] : []), ...(r.cut ? ["(More than fits was printed; the rest is cut. Print less, or use saveFile.)"] : [])];
       // Its words may say anything ("timed out"): a program that stopped did nothing, whatever they are.
       if (r.error !== undefined) throw new NotAttempted([`The program stopped: ${r.error}`, ...printed].join("\n"));
-      const saved = o.save ? r.files.map((f) => o.save!(f.name, f.text, ctx.tainted === true)) : [];
+      const saved: Saved[] = [];
+      if (o.save) for (const f of r.files) saved.push(...[await o.save(f.name, f.text, ctx.tainted === true)].flat());
       // The files first: the record of a task keeps only the beginning of an answer.
       const text = [...saved.map((s) => (typeof s === "string" ? s : s.text)), ...printed].join("\n") || "The program ran and showed nothing. Print what the user should know.";
       const artifacts = saved.flatMap((s) => (typeof s === "string" ? [] : [s.artifact]));

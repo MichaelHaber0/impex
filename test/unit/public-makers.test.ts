@@ -2,6 +2,7 @@
 // charts. Mocked: the models are scripts and there is no network; the accounts, the gate and the tools are the real ones, and
 // the chart is drawn by the ffmpeg of this computer.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -165,4 +166,48 @@ test("a meeting \"tomorrow at 3pm\" goes into a file as it was said: nobody has 
   assert.match(made().event.description, /time as the user said it, so no city or time zone is needed/);
   const ics = String(eventFile({ events: [{ title: "Meeting", start: "2026-12-25T15:00" }] }, Date.parse("2026-12-24T10:00:00Z")).bytes);
   assert.match(ics, /DTSTART:20261225T150000\r\n/);
+});
+
+// ---- drawings, moving pictures and sounds (E-1857)
+
+const draws = spawnSync("ffmpeg", ["-hide_banner", "-decoders"], { encoding: "utf8" }).stdout?.includes("librsvg") ?? false;
+const needs = { skip: draws ? false : "ffmpeg with SVG is not installed" };
+
+test("a drawing goes out with its picture: a chat shows no SVG", needs, async () => {
+  const m = made();
+  const said = await m.file.run({ filename: "logo.svg", content: `<svg viewBox="0 0 40 20"><rect width="40" height="20" fill="navy"/><text x="4" y="14" fill="white">Dana's</text></svg>` }, ctx);
+  assert.deepEqual(m.files.map((f) => [f.name, f.mime]), [["logo.svg", "image/svg+xml"], ["logo.png", "image/png"]]);
+  assert.deepEqual([m.files[1]!.bytes.readUInt32BE(16), m.files[1]!.bytes.readUInt32BE(20)], [1024, 512]);
+  assert.match(String(said), /^Made logo\.svg .*\nMade logo\.png /);
+  await assert.rejects(async () => made().file.run({ filename: "a.svg", content: `<svg><g><rect width="5" height="5"/></svg>` }, ctx), /<g> is not closed/, "one that shows nothing is written again");
+  const page = made(); // for a browser: it may hold more than a picture can
+  await page.file.run({ filename: "clock.svg", content: `<svg><circle r="5"/><script>tick()</script></svg>` }, ctx);
+  assert.deepEqual(page.files.map((f) => f.name), ["clock.svg"]);
+});
+
+test("a kind of file that another tool makes is refused with that tool's name", async () => {
+  const m = made();
+  for (const [name, tool] of [["a.gif", /make_animation/], ["a.mp4", /make_animation/], ["a.mp3", /make_sound/], ["a.wav", /make_sound/], ["a.pptx", /make_slides/]] as const) await assert.rejects(async () => m.file.run({ filename: name, content: "x" }, ctx), tool, name);
+});
+
+test("on the public number: a GIF and a sound are offered, made and sent", needs, async (t) => {
+  const p = platform(t, (_, n) => n === 1 ? { tools: [["make_animation", { filename: "ball.gif", seconds: 1, width: 100, height: 100, code: "function frame(t) { return `<circle cx=\"50\" cy=\"${t * 100}\" r=\"9\" fill=\"red\"/>`; }" }]] }
+    : n === 3 ? { tools: [["make_sound", { filename: "tune.mp3", tracks: ["C4 E4 G4:2"] }]] } : { text: "Here it is." });
+  const gif = await p.say("make a gif of a bouncing ball");
+  assert.ok(names(p.asked[0]).includes("make_animation"));
+  assert.match(p.asked[1]!.messages.at(-1)!.text, /^Made ball\.gif .*\n1 seconds, 20 pictures of 100 x 100\./);
+  assert.deepEqual(gif.files?.map((f) => [f.name, f.mime]), [["ball.gif", "image/gif"]]);
+  const tune = await p.say("make me a short ringtone");
+  assert.ok(names(p.asked[2]).includes("make_sound"));
+  assert.deepEqual(tune.files?.map((f) => [f.name, f.mime]), [["tune.mp3", "audio/mpeg"]]);
+});
+
+test("moving pictures and sounds are shown to a message that asks for one, and not for talk", () => {
+  const all = ["web_search", "make_animation", "make_sound", "make_file", "run_program"].map((name) => ({ name, description: "", inputSchema: {} }) as unknown as ToolSpec);
+  const offered = (text: string) => offerTools(all, text).map((s) => s.name);
+  for (const text of ["make a gif of a bouncing ball", "can u make an animated heart", "create a short video of a rocket taking off", "animate my name", "make me a cartoon of a cat", "an mp4 of snow falling please", "turn this into a gif", "i want a video that says happy birthday mia"]) assert.ok(offered(text).includes("make_animation"), text);
+  for (const text of ["make an mp3 of rain sounds", "create a ringtone for me", "make me a beat", "white noise for my baby", "i need a beep sound at 440 hz", "compose a little melody", "make a jingle for my bakery", "give me 5 minutes of ocean sounds", "a metronome at 120 bpm", "make some lofi music"]) assert.ok(offered(text).includes("make_sound"), text);
+  for (const text of ["that sounds good", "sounds like a plan", "video call mom at 5", "why won't my video play", "what should i watch tonight", "i beat him at chess", "how tall is mount everest", "the music last night was great", "who sings this song", "my phone makes no noise"]) assert.deepEqual(offered(text).filter((n) => /animation|sound/.test(n)), [], text);
+  for (const text of ["make a wordsearch for kids about animals i can print", "make me a crossword about space", "bingo cards for 10 people"]) assert.ok(offered(text).includes("run_program"), text);
+  for (const text of ["make me a timer page that i can open", "build me a little game", "make an app to track my water", "code a calculator", "make a quiz page about space for my class"]) assert.ok(offered(text).includes("make_file"), text);
 });

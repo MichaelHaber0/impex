@@ -92,16 +92,16 @@ const LINE_CALL_STYLE = `This is a live voice call the user opened from this cha
 const NOTE_STYLE = `The user wants this answer as a voice note: your reply is read out and sent as one, so write exactly the words to be spoken, in plain sentences, at most 150 words. ${TEXT_PART} Never say you cannot send audio.`;
 /** A step of a longer job: nobody is there to answer. */
 const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. Reply in plain text.";
-const MAKERS = ["make_file", "make_slides", "make_event", "make_contact", "make_qr", "make_chart", "make_picture", "run_program"] as const;
+const MAKERS = ["make_file", "make_slides", "make_event", "make_contact", "make_qr", "make_chart", "make_animation", "make_sound", "make_picture", "run_program"] as const;
 /** The map is not among them: its rules allow what a person asks for now, not questions that come back by themselves. */
 const BACKGROUND_TOOLS = new Set<string>(["calculate", "search_memory", "research", "web_search", "read_page", "news", "exchange_rate", "make_document", "make_spreadsheet", ...MAKERS]);
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
-export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_slides: 15, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_picture: 10, run_program: 40, find_places: 30, directions: 20, exchange_rate: 40, news: 30, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
+export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_slides: 15, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_animation: 10, make_sound: 10, make_picture: 10, run_program: 40, find_places: 30, directions: 20, exchange_rate: 40, news: 30, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, stress_test_models: 10 } as const;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
-const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, make_chart: 40_000, make_picture: 130_000, run_program: 45_000, find_places: 50_000, directions: 50_000, exchange_rate: 15_000, news: 30_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
+const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, make_chart: 40_000, make_animation: 100_000, make_sound: 60_000, make_picture: 130_000, run_program: 45_000, find_places: 50_000, directions: 50_000, exchange_rate: 15_000, news: 30_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000, stress_test_models: 8_000, run_program: 6_000, news: 7_000 };
 /** The memory of a public user's program; the owner's may use twice that (PROGRAM_LIMITS). */
 const PROGRAM_BYTES = 16 * 1024 * 1024;
@@ -217,7 +217,8 @@ export class PlatformChat {
       },
     };
     const w = webTools(web, this.fetch);
-    const f = fileTools(files), make = makerTools(files, { tainted: () => web.tainted, now: this.now }), places = placeTools({ desk: this.map, web });
+    const box = { bytes: PROGRAM_BYTES, room: () => this.memoryLimit === undefined || roomFor(this.memoryLimit) };
+    const f = fileTools(files), make = makerTools(files, { tainted: () => web.tainted, now: this.now, box }), places = placeTools({ desk: this.map, web });
     const abilities: Ability<any>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
       declare({ tool: calculate, permissions: [], cost: "$0" }),
       declare({ tool: worldClock({ now: this.now, zone: () => this.state?.zone(t.account) }), permissions: ["tenant.settings"], cost: "$0" }),
@@ -238,8 +239,10 @@ export class PlatformChat {
       declare({ tool: make.contact, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_contact }),
       declare({ tool: make.qr, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_qr }),
       declare({ tool: make.chart, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_chart, concurrent: 2 }),
+      declare({ tool: make.animation, permissions: ["program.sealed", "turn.files"], cost: "$0", perDay: ALLOWANCES.make_animation }),
+      declare({ tool: make.sound, permissions: ["program.sealed", "turn.files"], cost: "$0", perDay: ALLOWANCES.make_sound }),
       declare({ tool: pictureTool(files, { desk: this.pictures, web, userText }), permissions: ["net.public.read", "turn.files"], cost: "$0", perDay: ALLOWANCES.make_picture, concurrent: 3 }),
-      declare({ tool: programTool({ message: () => [userText, ...files.sent.map((f) => f.text)].join("\n"), zone: () => this.state?.zone(t.account), save: make.textFile, bytes: PROGRAM_BYTES, room: () => this.memoryLimit === undefined || roomFor(this.memoryLimit) }),
+      declare({ tool: programTool({ message: () => [userText, ...files.sent.map((f) => f.text)].join("\n"), zone: () => this.state?.zone(t.account), save: make.textFile, ...box }),
         permissions: ["program.sealed", "turn.files"], cost: "$0", perDay: ALLOWANCES.run_program }),
     ];
     if (this.jobs) {

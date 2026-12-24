@@ -71,7 +71,7 @@ import { createInternalBrowser, preferRemote, useInternalBrowser, type InternalB
 import { preferLocalInstall } from "./mcp/local-install.ts";
 import { mcpTools } from "./mcp/tools.ts";
 import { createArtifactTool } from "./tools/builtin/artifacts.ts";
-import { CARDS_DESCRIPTION, CARDS_GROUP, ownerMakers, PROGRAM_DESCRIPTION, PROGRAM_GROUP } from "./tools/builtin/makers.ts";
+import { CARDS_DESCRIPTION, CARDS_GROUP, MOVING_DESCRIPTION, MOVING_GROUP, ownerMakers, PROGRAM_DESCRIPTION, PROGRAM_GROUP } from "./tools/builtin/makers.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
@@ -1206,6 +1206,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(DELEGATION_GROUP, DELEGATION_DESCRIPTION);
   tools.describeGroup(DATA_GROUP, DATA_DESCRIPTION);
   tools.describeGroup(PROGRAM_GROUP, PROGRAM_DESCRIPTION);
+  tools.describeGroup(MOVING_GROUP, MOVING_DESCRIPTION);
   tools.describeGroup(CARDS_GROUP, CARDS_DESCRIPTION);
   tools.describeGroup(CONTACTS_GROUP, CONTACTS_DESCRIPTION);
   tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);

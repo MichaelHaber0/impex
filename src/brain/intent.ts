@@ -4,6 +4,7 @@
 import type { ToolGroup } from "../tools/registry.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { MONEY_WORDS } from "../shared/money-words.ts";
+import { MOVING_OR_SOUND } from "../shared/moving-words.ts";
 import { NEWS_WORDS } from "../shared/news-words.ts";
 import { PICTURE_WORDS } from "../shared/picture-words.ts";
 import { PLACE_WORDS } from "../shared/place-words.ts";
@@ -24,6 +25,7 @@ const HINTS: Record<string, RegExp> = {
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?|owes?|owed|owing|overdue|unpaid|receivables?|expenses?|transactions?|bank statements?|kpis?|content calendar|posting plan)\b/i,
   // Exact work for a small program, and calendar or contact files for his phone (ADR-0400).
   program: PROGRAM_WORDS,
+  moving: MOVING_OR_SOUND,
   cards: /\b(?:ics|v-?cards?|vcf|(?:contact|business) cards?|contact files?|invit(?:e|ation)s?|calendar (?:files?|events?|invites?|entr(?:y|ies))|(?:add|put|save|send|make|create|export|turn|block)\b[^.?!\n]{0,80}\b(?:calendars?|events?|appointments?|contacts?))\b/i,
   // The website and app builder (ADR-0245): building, previewing and testing a site in a real browser.
   // Read-only business analyses over files in a workspace (ADR-0270): pricing, stock, orders, supplier quotes, reconciliation, competitor prices.
@@ -71,6 +73,7 @@ const CODING_TASK = /\b(npm (?:run )?test|node --test|pytest|unit tests?|test su
 /** For a coding request, the words a group needs to be wanted at all (the group's general words are too common in code). */
 const OWN_WORDS: Record<string, RegExp> = {
   program: /\b(sudokus?|simulat\w+|dice|(?:random|strong) (?:\w+ )?(?:passwords?|numbers?|names?|winners?)|secret santa|raffles?)\b/i,
+  moving: /\b(gifs?|mp3|mp4|ring ?tones?)\b/i,
   bizops: /\b(pricing|margins?|inventory|stock ?levels?|reorder\w*|suppliers?|competitors?|reconcil\w*)\b/i,
   maintenance: /\b(uptime|keep (it|my \w+|the \w+) (running|working|healthy|up)|monitor (my |the )?(site|app|api|website|product)s?|(site|app|website|product) maintenance)\b/i,
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|datasets?|data ?set|pivot|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|bank statements?|dedupe|de-?duplicate)\b/i,
@@ -106,7 +109,7 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   // coding evaluation (2026-12-09) that was half of every model call (about 33K of 70K characters) and the free models'
   // allowances ran out within one task (E-324). Such a group still loads when its own, specific words are there.
   if (CODING_TASK.test(t)) {
-    const narrow = wanted.includes("code") ? Object.keys(OWN_WORDS) : ["program"];
+    const narrow = wanted.includes("code") ? Object.keys(OWN_WORDS) : ["program", "moving"];
     for (let i = wanted.length - 1; i >= 0; i--) {
       if (narrow.includes(wanted[i]!) && !OWN_WORDS[wanted[i]!]!.test(t)) wanted.splice(i, 1);
     }

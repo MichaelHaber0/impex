@@ -10,6 +10,7 @@ import { MONEY_WORDS } from "../shared/money-words.ts";
 import { NEWS_WORDS } from "../shared/news-words.ts";
 import { PICTURE_WORDS } from "../shared/picture-words.ts";
 import { PLACE_WORDS } from "../shared/place-words.ts";
+import { MOVING_WORDS, SOUND_WORDS } from "../shared/moving-words.ts";
 import { PROGRAM_WORDS } from "../shared/program-words.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
@@ -47,8 +48,10 @@ const TOPICS: { tools: readonly string[]; words: Pick<RegExp, "test"> }[] = [
     words: /\b(?:every (?:single )?(?:day|morning|evening|night|week\w*|hour|mon|tues?|wednes|thurs?|fri|satur|sun)\w*|daily|weekly|each (?:day|morning|week|evening)|recurring|repeat(?:ing|edly)?|on a schedule|scheduled?|jobs?|in the background|what'?s running|cancel)\b/i },
   { tools: ["schedule_job", "list_jobs", "cancel_job"], words: WATCH_WORDS },
   { tools: ["make_file"],
-    words: /\b(?:csv|tsv|json|xml|ya?ml|svg|html?|css|markdown|srt|subtitles?|javascript|typescript|python|java|sql|(?:source )?code|scripts?|(?:web|landing|one)[- ]?(?:page|site)r?s?|(?:text|code|web|html?) files?|(?:as|in|into|send|make|give) (?:me )?(?:a|an|one) (?:(?!word|excel|pdf)\w+ )?file|\.\w{2,5} files?)\b/i },
+    words: /\b(?:csv|tsv|json|xml|ya?ml|svg|html?|css|markdown|srt|subtitles?|javascript|typescript|python|java|sql|(?:source )?code|scripts?|(?:web|landing|one)[- ]?(?:page|site)r?s?|(?:text|code|web|html?) files?|(?:as|in|into|send|make|give) (?:me )?(?:a|an|one) (?:(?!word|excel|pdf)\w+ )?file|\.\w{2,5} files?|(?:make|build|create|code|design|program|write)(?: me| us)? (?:(?!word|excel|pdf)[\w'’-]+ ){0,4}(?:pages?|apps?|games?|calculators?|quiz(?:zes)?|countdowns?|stopwatch))\b/i },
   { tools: ["make_slides"], words: /\b(?:power ?points?|pptx?|slides?|slide ?(?:shows?|decks?)|presentations?|keynote|(?:pitch|slide) decks?)\b|מצגת|\bpr[eéä]sentaci[oó]n|\bpr[eéä]sentation|\bapresenta[cç]/iu },
+  { tools: ["make_animation"], words: MOVING_WORDS },
+  { tools: ["make_sound"], words: SOUND_WORDS },
   { tools: ["make_event"], words: /\b(?:calendars?|ics|(?:calendar |meeting |party )?invit(?:e|ation)s?|events?|appointments?|(?:class|work|practice|game|training) schedules?)\b/i },
   { tools: ["make_contact"], words: /\b(?:contact (?:cards?|files?)|v-?cards?|vcf|business cards?|(?:my|to|as a|new) contacts?|save (?:\w+ ){1,4}(?:number|contact))\b/i },
   { tools: ["make_qr"], words: /\b(?:qr|bar ?codes?|scan(?:nable)? codes?)\b/i },

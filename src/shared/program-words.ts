@@ -4,7 +4,7 @@
 // that says "I can't" goes back with the tool shown.
 export const PROGRAM_WORDS = new RegExp(String.raw`\b(?:`
   // puzzles, chance, games
-  + String.raw`sudokus?|puzzles?|simulat\w+|monte carlo|dice|coin (?:flips?|toss\w*)|(?:flip|toss) (?:a|the|some|\d+) (?:\w+ )?coins?|raffles?|secret santa|anagrams?|scrabble|wordle|n[- ]queens|mazes?|round[- ]robin|tournaments?|(?:playoff|knockout|elimination) brackets?|brackets? (?:for|with|of)|shuffl\w+|`
+  + String.raw`sudokus?|puzzles?|simulat\w+|monte carlo|dice|coin (?:flips?|toss\w*)|(?:flip|toss) (?:a|the|some|\d+) (?:\w+ )?coins?|raffles?|secret santa|anagrams?|scrabble|wordle|n[- ]queens|mazes?|word ?search(?:es)?|crosswords?|bingo|round[- ]robin|tournaments?|(?:playoff|knockout|elimination) brackets?|brackets? (?:for|with|of)|shuffl\w+|`
   + String.raw`randomly|randomi[sz]\w+|at random|random (?:\w+ )?(?:numbers?|names?|pass\w+|pins?|codes?|winners?|picks?|order|samples?|strings?|teams?|groups?|pairs?|colou?rs?|dates?|integers?|walks?|words?|letters?|cards?|seeds?|person|people|item)|(?:pick|draw|choose|generate) (?:a |an |one |\d+ )?(?:\w+ )?(?:names?|winners?|numbers?)|(?:split|divide) [^.?!\n]{1,60} into (?:\w+ )?(?:teams|groups|pairs)|`
   + String.raw`(?:generate|make|create|give|need|suggest|strong|secure|new) (?:\w+ ){0,3}pass(?:word|code|phrase)s?|`
   // numbers
