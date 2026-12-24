@@ -28,7 +28,7 @@ const DAY = 86_400_000;
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 
 interface JobBody { goal: string; said: string; steps: string[]; done: string[]; urls: string[]; files: number; quiet?: boolean; routine?: string; told?: number; waits?: boolean }
-interface RoutineBody { what: string; said: string; time: string; repeat: "daily" | "weekdays" | "weekly"; weekday?: number; say: boolean; next: number }
+interface RoutineBody { what: string; said: string; urls?: string[]; time: string; repeat: "daily" | "weekdays" | "weekly"; weekday?: number; say: boolean; next: number }
 type Status = "active" | "done" | "failed" | "cancelled";
 interface Row<B> { id: string; account: string; kind: "job" | "routine"; status: Status; job: string; created: number; body: B }
 
@@ -139,7 +139,7 @@ export class WorkDesk {
 
   // ---- What the account asks for ----
 
-  start(account: string, j: { goal: string; said: string; steps: string[]; routine?: string }): string {
+  start(account: string, j: { goal: string; said: string; steps: string[]; urls?: readonly string[]; routine?: string }): string {
     return immediate(this.db, () => {
       const mine = this.active<JobBody>(account, "job"), same = j.routine ? undefined : mine.find((r) => !r.body.routine && sameJob(r.body, j));
       if (same) throw new NotAttempted(`Not started again: “${brief(same.body.goal)}” is already running (step ${Math.min(same.body.done.length + 1, same.body.steps.length)} of ${same.body.steps.length}). Its result comes as a text.`);
@@ -147,7 +147,7 @@ export class WorkDesk {
         throw new NotAttempted(`Not started: ${WORK_LIMITS.active} longer jobs are already running, the most at once. The user can wait for one or cancel one.`);
       }
       const id = randomUUID();
-      const body: JobBody = { goal: j.goal, said: j.said.slice(0, 4_000), steps: j.steps.slice(0, WORK_LIMITS.steps), done: [], urls: [], files: 0, ...(j.routine ? { quiet: true, routine: j.routine } : {}) };
+      const body: JobBody = { goal: j.goal, said: j.said.slice(0, 4_000), steps: j.steps.slice(0, WORK_LIMITS.steps), done: [], urls: [...(j.urls ?? [])], files: 0, ...(j.routine ? { quiet: true, routine: j.routine } : {}) };
       this.insert({ id, account, kind: "job", status: "active", job: this.queueStep(account, id, 0), created: this.now(), body });
       return id;
     });
@@ -296,7 +296,7 @@ export class WorkDesk {
     const b = row.body;
     if (this.now() - due <= LATE_MS) {
       if (b.say) { if (await this.o.deliver(account, b.what, { origin: `routine:${row.id}:${due}` })) this.keep(account, b.what); }
-      else try { this.start(account, { goal: b.what, said: b.said, steps: [b.what], routine: row.id }); } catch (e) { if (!(e instanceof NotAttempted)) throw e; } // the last run is still going
+      else try { this.start(account, { goal: b.what, said: b.said, steps: [b.what], urls: b.urls, routine: row.id }); } catch (e) { if (!(e instanceof NotAttempted)) throw e; } // the last run is still going
     }
     const next = nextRun(b, this.o.state.zone(account) ?? "UTC", Math.max(this.now(), due));
     immediate(this.db, () => { if (this.o.jobs.complete(job)) this.save({ ...row, job: this.queueRoutine(account, row.id, next), body: { ...b, next } }); });
@@ -366,7 +366,8 @@ const scheduleInput = z.object({
 }).strict();
 const cancelInput = z.object({ id: z.string().min(4).max(40) }).strict();
 
-export function workTools(o: { account: string; desk: WorkDesk; userText: string; tainted: () => boolean; zone: () => string | undefined }) {
+/** `links`: the addresses in a text that this chat may open: the job may too, although its own words do not name them (E-1789). */
+export function workTools(o: { account: string; desk: WorkDesk; userText: string; tainted: () => boolean; zone: () => string | undefined; links: (text: string) => string[] }) {
   // A page or a file must not start work that runs later with nobody watching.
   const own = () => { if (o.tainted()) throw new NotAttempted("Not started: I only start jobs in a message where I have not read web pages, mail or files yet. Ask the user to say it again."); };
   const start: Tool<z.infer<typeof startInput>> = {
@@ -375,7 +376,7 @@ export function workTools(o: { account: string; desk: WorkDesk; userText: string
     risk: "reversible", noReplay: true, input: startInput,
     async run({ goal, steps }) {
       own();
-      const id = o.desk.start(o.account, { goal, said: o.userText, steps });
+      const id = o.desk.start(o.account, { goal, said: o.userText, steps, urls: o.links([goal, ...steps].join("\n")) });
       return `Started: “${brief(goal)}”. Progress and the result will come as texts in this chat; "status" shows how far it is and "stop" ends it.\n${aside(`id ${id.slice(0, 8)}, ${steps.length} steps. Say that it is running and do not do the work now.`)}`;
     },
   };
@@ -388,7 +389,7 @@ export function workTools(o: { account: string; desk: WorkDesk; userText: string
       const zone = o.zone();
       if (!zone) throw new NotAttempted("Not scheduled: the user's time zone is not known. Ask which city they are in, call set_timezone, then schedule it.");
       if (repeat === "weekly" && !weekday) throw new NotAttempted("Not scheduled: say which weekday.");
-      const r = { what, said: o.userText, time, repeat, ...(weekday ? { weekday: WEEKDAYS.indexOf(weekday) } : {}), say: say === true };
+      const r = { what, said: o.userText, urls: o.links(what), time, repeat, ...(weekday ? { weekday: WEEKDAYS.indexOf(weekday) } : {}), say: say === true };
       const { id, next } = o.desk.schedule(o.account, r, zone);
       return `Scheduled: “${brief(what)}”, ${repeatWords(r)}, first ${sayWhen(next, o.desk.now(), zone)}.\n${aside(`id ${id.slice(0, 8)}, for cancel_job. The times are in ${zone}.`)}`;
     },

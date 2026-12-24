@@ -9,13 +9,22 @@ import { z } from "zod";
 import { runTask, type TaskOptions } from "../../src/brain/agent.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
+import { GroqProvider } from "../../src/models/providers/groq.ts";
+import { OpenAiCompatProvider } from "../../src/models/providers/openai-compat.ts";
 import { createRegistry } from "../../src/models/registry.ts";
 import { createRouter } from "../../src/models/router.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
+import { createMemoryStore } from "../../src/memory/store.ts";
+import { memoryTools } from "../../src/memory/tools.ts";
 import { createArtifactTool, readArtifact } from "../../src/tools/builtin/artifacts.ts";
+import { dataTools } from "../../src/tools/builtin/data.ts";
+import { worldTools } from "../../src/tools/builtin/world.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
 import { wrongWeekday } from "../../src/brain/verifier.ts";
+import { NodePermissionBackend } from "../../src/workspace/sandbox.ts";
+import { WorkspaceStore } from "../../src/workspace/store.ts";
+import { workspaceTools } from "../../src/workspace/tools.ts";
 
 /** One job in the real loop with a scripted model. */
 async function job(request: string, toolsOf: (dir: string) => Tool<any>[], replies: FakeStep[]) {
@@ -116,6 +125,17 @@ test("E-1602: a file made again under its name is one file in the answer, the la
   }
 });
 
+test("E-1775: two files of one name that the answer names apart are two files, each at its own address", async () => {
+  let folder = "";
+  const of = (who: string) => fs.readdirSync(path.join(folder, "chat-artifacts")).find((id) => readArtifact(folder, id)!.bytes.includes(who))!;
+  const invoice = (id: string, who: string) => uses(id, "create_artifact", { name: "invoice.md", format: "md", content: `Invoice for ${who}` });
+  const { r } = await job("Make an invoice for Alice and one for Bob.", (dir) => [createArtifactTool(folder = dir)], [
+    invoice("a", "Alice"), invoice("b", "Bob"),
+    { get reply() { return `Alice: [invoice.md](/v1/artifacts/${of("Alice")})\nBob: [invoice.md](https://v1/artifacts/${of("Bob")})`; } },
+  ]);
+  assert.equal(r.text, `Alice: [invoice.md](/v1/artifacts/${of("Alice")})\nBob: [invoice.md](/v1/artifacts/${of("Bob")})`);
+});
+
 // ---------------------------------------------------------------- E-1603: "Friday, December 23, 2026" is a Wednesday
 
 const NOW = Date.UTC(2026, 11, 23, 12);
@@ -154,6 +174,16 @@ test("E-1603: a right weekday, a range, a pair of days and a date of a year the 
   ]) assert.equal(wrongWeekday(text, NOW), undefined, text);
 });
 
+test("E-1777: an old date is left alone: it may be counted in the calendar of its own time", () => {
+  for (const text of [
+    "The Battle of Hastings was fought on Saturday, 14 October 1066.", "The Great Fire of London began on Sunday, September 2, 1666.", "Columbus sighted land on Friday, October 12, 1492.",
+    "The October Revolution began on Wednesday, 25 October 1917.", "The battle was fought on Saturday, 14 October. The year was 1066.", "Caesar was killed on Wednesday, March 15, 44 BC.",
+  ]) assert.equal(wrongWeekday(text, NOW), undefined, text);
+  // Where every country counts the same way, and where a number is a price, it is checked as before.
+  assert.equal(wrongWeekday("President Kennedy was shot on Thursday, November 22, 1963.", NOW)?.is, "Friday");
+  assert.equal(wrongWeekday("The rent of $1200 is due on Friday, December 24.", NOW)?.is, "Thursday");
+});
+
 test("E-1603: an answer with a wrong weekday goes back once with the right one, and what stays wrong is said", async () => {
   const wrong = "Your six classes start on Friday, December 23, 2026 at 6 pm.";
   const right = "Your six classes start on Friday, December 11, 2026 at 6 pm.";
@@ -170,4 +200,114 @@ test("E-1603: an answer with a wrong weekday goes back once with the right one, 
   assert.equal(still.r.text, `${wrong}\n\n(December 23, 2026 is a Wednesday, not a Friday.)`);
   assert.equal(still.r.messages.at(-1)!.text, still.r.text);
   assert.equal(still.calls.length, 2);
+});
+
+// ---------------------------------------------------------------- E-1607: the mail was sent word for word, and the task was "incomplete"
+
+test("E-1607: a dictated mail that went out is a done task though the look into the calendar was given up", async () => {
+  const calendar: Tool<any> = { name: "google_calendar_events", description: "Events.", risk: "read_only", input: z.object({}).strict(), run: async () => { throw new Error("The calendar is not connected."); } };
+  const mail: Tool<any> = { name: "email_send", description: "Send a mail.", risk: "consequential", noReplay: true, input: z.object({ to: z.string(), subject: z.string(), body: z.string() }).strict(), run: async (i: { to: string }) => `Sent to ${i.to}.` };
+  const plan = (look: string, send: string) => ({ steps: [
+    { title: "Find the meeting details (which meeting, current schedule)", status: look, note: "the calendar cannot be read" },
+    { title: "Send the email to bob@example.test", status: send, note: "email_send says it is sent" },
+  ] });
+  const { r } = await job("Email bob@example.test that our meeting moves to Thursday at 3pm.", () => [calendar, mail], [
+    uses("a", "update_plan", plan("in_progress", "pending")),
+    uses("b", "google_calendar_events", {}),
+    uses("c", "email_send", { to: "bob@example.test", subject: "Our meeting", body: "Our meeting moves to Thursday at 3pm." }),
+    uses("d", "update_plan", plan("skipped", "done")),
+    { reply: "Sent to bob@example.test: the meeting moves to Thursday at 3pm. I could not read the calendar." },
+  ]);
+  assert.deepEqual([r.record.status, r.record.incomplete], ["done", undefined]);
+  assert.deepEqual(r.notices, []);
+});
+
+// ---------------------------------------------------------------- E-1735: a cleaned and saved table was "not done" because of three helper calls that never ran
+
+test("E-1735: a cleaned table is a done task though a look and a delivery by the wrong tool were refused on the way", async () => {
+  let folder = "", project = "";
+  const toolsOf = (dir: string) => {
+    folder = dir;
+    fs.writeFileSync(path.join(dir, "products.csv"), "SKU,Product\nA-100,Bath towel\n,\nA-101,Hand towel\nA-100,Bath towel\n");
+    const opening = workspaceTools({ store: new WorkspaceStore({ root: path.join(dir, "projects") }), tenant: "owner", dataDir: dir, backends: [new NodePermissionBackend({ pollMs: 100 })], outputsDir: dir })
+      .map((t) => (t.name !== "workspace_open" ? t : { ...t, run: async (i: any, c: any) => { const said = await t.run(i, c); project = /w-[a-z0-9]{12}/.exec(typeof said === "string" ? said : said.text)![0]; return said; } }));
+    return [...opening, ...dataTools({ workspace: dir })];
+  };
+  const inProject = (id: string, name: string, input: object): FakeStep => ({ reply: "", stopReason: "tool_use", get toolCalls() { return [{ id, name, input: { workspace: project, ...input } }]; } });
+  // The calls of the live run of 2026-12-23, in their order.
+  const { r } = await job("Clean up products.csv: remove the empty rows and the duplicate SKUs, and save the result as products-clean.xlsx.", toolsOf, [
+    uses("a", "workspace_open", { title: "products.csv cleanup", objective: "Remove empty rows and duplicate SKUs." }),
+    uses("b", "data_table", { file: "products.csv", show: 5 }),
+    uses("c", "workspace_run", { workspace: "/srv/impex/workspace", kind: "node", entry: "cat products.csv" }),
+    inProject("d", "workspace_run", { kind: "node", entry: "cat products.csv" }),
+    uses("e", "data_table", { file: "products.csv", save_as: "products-clean.xlsx", steps: [{ op: "clean" }, { op: "dedupe", by: ["SKU"] }] }),
+    inProject("f", "workspace_deliver", { path: "products-clean.xlsx" }),
+    { reply: "Cleaned: two products are left. The file is products-clean.xlsx." },
+  ]);
+  assert.ok(fs.existsSync(path.join(folder, "products-clean.xlsx")));
+  assert.deepEqual(r.record.steps.filter((s) => !s.ok).map((s) => s.tool), ["workspace_run", "workspace_run", "workspace_deliver"]);
+  assert.deepEqual([r.record.status, r.record.incomplete, r.text], ["done", undefined, "Cleaned: two products are left. The file is products-clean.xlsx."]);
+});
+
+// ---------------------------------------------------------------- E-1608: "remember that my accountant is ..." was kept as a phone book entry that did not say who she is
+
+test("E-1608: what he asks IMPEX to remember goes into its memory, not only into the contacts or nowhere", async () => {
+  const ASKED = "Remember that my accountant is Dana Fox and her phone number is 555-0142.";
+  let kept: string[] = [];
+  const toolsOf = (dir: string) => {
+    const store = createMemoryStore(path.join(dir, "memory.json"));
+    const contact: Tool<any> = { name: "contact_save", description: "Save a contact.", risk: "reversible", input: z.object({ name: z.string(), phones: z.array(z.string()) }).strict(), run: async (i: { name: string }) => `Added: ${i.name}` };
+    const remember = memoryTools(store).find((t) => t.name === "remember")!;
+    return [contact, { ...remember, run: async (i: any, c: any) => { const said = await remember.run(i, c); kept = store.list().map((m) => m.text); return said; } }];
+  };
+  const contact = uses("a", "contact_save", { name: "Dana Fox", phones: ["555-0142"] });
+  const note = uses("b", "remember", { text: "Michael's accountant is Dana Fox, phone 555-0142." });
+  const sentBack = (r: Awaited<ReturnType<typeof job>>["r"]) => r.messages.filter((m) => m.role === "user" && m.internal).map((m) => m.text);
+  // Live 2026-12-23: a contact without the word "accountant", and before that a plain "Got it" from smaller models.
+  for (const first of [[contact, { reply: "Saved Dana Fox to your contacts." }], [{ reply: "Got it!" }]]) {
+    kept = [];
+    const { r } = await job(ASKED, toolsOf, [...first, note, { reply: "Dana Fox, your accountant: 555-0142. I will remember that." }]);
+    assert.deepEqual(kept, ["Michael's accountant is Dana Fox, phone 555-0142."]);
+    assert.equal(sentBack(r).length, 1);
+    assert.match(sentBack(r)[0]!, /automatic check, not a message from Michael[\s\S]*`remember`/);
+    assert.doesNotMatch(sentBack(r)[0]!, /Dana|Got it/); // never the model's own words in a turn that speaks for IMPEX
+    assert.deepEqual([r.record.status, r.text], ["done", "Dana Fox, your accountant: 555-0142. I will remember that."]);
+  }
+  assert.equal(sentBack((await job("My accountant is Dana Fox, please remember that.", toolsOf, [{ reply: "Got it!" }, note, { reply: "Kept." }])).r).length, 1);
+  // Once only, and not at all when it was kept, when he means something else, or when it must not be kept.
+  const stubborn = await job(ASKED, toolsOf, [contact, { reply: "Saved Dana Fox to your contacts." }, { reply: "OK" }]);
+  assert.deepEqual([stubborn.r.text, stubborn.calls.length], ["Saved Dana Fox to your contacts.", 3]);
+  const quiet = async (request: string, replies: FakeStep[], tools = toolsOf) => assert.deepEqual(sentBack((await job(request, tools, replies)).r), [], request);
+  await quiet(ASKED, [note, { reply: "Noted." }]);
+  await quiet(ASKED, [{ reply: "This setup has no memory." }], () => []);
+  await quiet("Do you remember that my accountant is Dana Fox?", [{ reply: "Yes, Dana Fox." }]);
+  await quiet("Remember that trip to Rome?", [{ reply: "You went in May." }]);
+  await quiet("Remember to call the dentist tomorrow.", [{ reply: "What time?" }]);
+  await quiet("Remember that my wifi password is hunter2-blue.", [{ reply: "I do not keep passwords." }]);
+});
+
+// ---------------------------------------------------------------- E-1733: 250 dollars were 235 euros by a rate cut to two digits
+
+test("E-1733: a currency rate asked for without an amount is given in full, not rounded to cents first", async () => {
+  const rates: Record<string, number> = { EUR: 0.93545, USD: 0.00641 };
+  const fetchFn = (async (url: string) => new Response(JSON.stringify({ date: "2026-12-22", rates }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
+  const tools = createToolRegistry(worldTools());
+  const rate = async (input: unknown) => (await tools.execute({ id: "1", name: "exchange_rate", input }, { signal: new AbortController().signal, now: Date.now, fetch: fetchFn })).text;
+  // It said "1 USD = 0.94 EUR (1 USD = 0.93545 EUR, ...)", and the model reckoned with 0.94: 235 instead of 233.86.
+  assert.equal(await rate({ from: "USD", to: "EUR" }), "1 USD = 0.93545 EUR (ECB reference rate of 2026-12-22)");
+  assert.equal(await rate({ from: "JPY", to: "USD", amount: 1 }), "1 JPY = 0.00641 USD (ECB reference rate of 2026-12-22)");
+  assert.equal(await rate({ from: "USD", to: "EUR", amount: 250 }), "250 USD = 233.86 EUR (1 USD = 0.93545 EUR, ECB reference rate of 2026-12-22)");
+});
+
+// ---------------------------------------------------------------- E-1734: a tool called by its name and a control word of the model behind it
+
+test("E-1734: a tool name that ends in the model's own control words is the tool's name", async () => {
+  // gpt-oss-20b on OVHcloud, 2026-12-23: the call was refused as an unknown tool, and the name stood in the conversation from then on.
+  const call = { id: "c1", type: "function", function: { name: "list_skills<|channel|>commentary", arguments: "{\"group\":\"learning\"}" } };
+  const answer = (async () => new Response(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "", tool_calls: [call] }, finish_reason: "tool_calls" }] }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+  const model = { provider: "ovh" as const, id: "gpt-oss-20b", maxOutputTokens: 1000, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "free tier" };
+  const request = { model, system: "sys", messages: [{ role: "user" as const, text: "make slides" }], maxTokens: 100, signal: new AbortController().signal };
+  for (const provider of [new OpenAiCompatProvider({ baseUrl: "https://free.test/v1", fetch: answer }), new GroqProvider({ apiKey: "gsk_test", timeoutMs: 5000, fetch: answer })]) {
+    assert.deepEqual((await provider.complete(request)).toolCalls, [{ id: "c1", name: "list_skills", input: { group: "learning" } }]);
+  }
 });

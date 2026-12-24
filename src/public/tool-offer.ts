@@ -4,6 +4,7 @@
 // model is cut, to what the message is about. A tool the model was not offered cannot be called (the registry's own
 // run is untouched, but the model never sees its name).
 import type { ToolSpec } from "../models/types.ts";
+import { ASKS_TO_DELETE } from "./told.ts";
 
 /** The most tools one request carries. The smallest limit measured on the free models (E-355). */
 export const MAX_OFFERED_TOOLS = 16;
@@ -37,7 +38,7 @@ const TOPICS: { tools: readonly string[]; words: RegExp }[] = [
     words: /\b(?:research|reports?|compar\w+|analy[sz]\w+|investigat\w+|competitors?|suppliers?|options|plan|proposal|in the background|long(?:er)? job|step by step|(?:every|all|each) of|deep dive|find (?:me )?(?:\d+|several|all|the best)|jobs?)\b/i },
   { tools: ["schedule_job", "list_jobs", "cancel_job"],
     words: /\b(?:every (?:single )?(?:day|morning|evening|night|week\w*|hour|mon|tues?|wednes|thurs?|fri|satur|sun)\w*|daily|weekly|each (?:day|morning|week|evening)|recurring|repeat(?:ing|edly)?|on a schedule|scheduled?|jobs?|in the background|what'?s running|cancel)\b/i },
-  { tools: ["forget_file", "forget_memory"], words: /\b(?:delete|forget|remove|erase|clear|trash|get rid|borra\w*|elimina\w*|olvida\w*|supprime\w*|oublie\w*|l[öo]sch\w*|vergiss)\b/i },
+  { tools: ["forget_file", "forget_memory"], words: ASKS_TO_DELETE },
   { tools: ["get_weather"],
     words: /\b(?:weather|forecasts?|rain(?:s|ing|y|coat)?|snow(?:s|ing|y|fall)?|storms?|stormy|thunder\w*|hurricanes?|tornado(?:es)?|blizzards?|umbrella|jacket|coat|sunny|cloudy|windy|humid\w*|temperatures?|degrees|(?:hot|cold|warm|cool|chilly|freezing|icy|nice|wet|dry) (?:out|outside|today|tonight|tomorrow|there|this)|how (?:hot|cold|warm)|clima|pron[oó]stico|llov\w+|llover|lluvia|llueve|nieve|nevar|qu[eé] tiempo|m[eé]t[eé]o|pluie|pleuvoir|pleut|neige|quel temps|wetter|regnet|regnen|regen|schnee|schneit)\b/i },
   { tools: ["set_timezone"], words: /\b(?:time ?zones?|i(?:'m| am| live| moved| just moved)(?: now)? (?:in|to)|my (?:local )?time)\b/i },
@@ -64,7 +65,7 @@ export function offerTools(all: readonly ToolSpec[], text: string, recent: reado
   let list = all.filter((s) => !topical.has(s.name) || on.has(s.name));
   if (list.length <= max) return list;
   const isMail = (s: ToolSpec) => s.name.startsWith("email_");
-  const mail = aboutMail(text, recent);
+  const mail = all.some(isMail) && aboutMail(text, recent); // without mail there is nothing to make room for (E-1629)
   list = list.filter((s) => mail ? isMail(s) || WITH_MAIL.includes(s.name) : !isMail(s) || MAIL_GLANCE.includes(s.name));
   if (!mail) for (const name of FIRST_OUT) { if (list.length <= max) break; list = list.filter((s) => s.name !== name); }
   return list.slice(0, max);

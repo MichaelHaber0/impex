@@ -12,6 +12,7 @@ import { createPublicCalls } from "./calls.ts";
 import { readBody } from "./http.ts";
 import { createPhones } from "./iphone.ts";
 import { lineAbilities, lineHelp } from "./line-abilities.ts";
+import { subkey } from "./seal.ts";
 import { WorkDesk } from "./work.ts";
 
 export interface IMessageLineOptions {
@@ -35,7 +36,7 @@ export interface IMessageLineOptions {
   now?: () => number;
   log?: (event: string, data?: Record<string, unknown>) => void;
   /** Overrides for the conversation layer (tests: quiet windows, inbound caps). */
-  layer?: Pick<Parameters<typeof createPublicIMessage>[0], "inboundLimits" | "contactCard" | "quietMs"> & { phoneWaitMs?: number; workEveryMs?: number; encodeVoice?: (sound: Buffer) => Promise<Buffer | undefined> };
+  layer?: Pick<Parameters<typeof createPublicIMessage>[0], "inboundLimits" | "contactCard" | "quietMs" | "progressMs"> & { phoneWaitMs?: number; workEveryMs?: number; encodeVoice?: (sound: Buffer) => Promise<Buffer | undefined> };
 }
 
 /**
@@ -74,7 +75,11 @@ export function createIMessageLine(o: IMessageLineOptions) {
   const work = o.accounts.attach((db, key) => new WorkDesk({
     db, key, jobs: platform.jobs, state: platform.state, ...clock, log,
     step: (account, s) => platform.chat.turn(account, "", s.prompt, { signal: s.signal, background: { said: s.said, earlier: s.earlier, urls: s.urls, files: s.files } }),
-    deliver: async (account, text, d) => await imessageOs?.deliver(account, text, d) ?? false,
+    deliver: async (account, text, d) => {
+      const there = await imessageOs?.deliver(account, text, d) ?? false, c = there && d.files?.length ? imessage.conversation(account) : undefined;
+      if (c) platform.chat.keepMade(account, c, d.files!);
+      return there;
+    },
     remember: (account, text) => { const c = imessage.conversation(account); if (c) platform.store.tenant(account).addMessage(c, "assistant", text); },
     // This process normally sits near the level that holds other background work back (E-1303); one step at a time is let through up to the last one.
     allowed: () => { const s = platform.control.settings(); return !s.backgroundOff && !s.maintenance && !s.inferenceOff && platform.api.level() !== "reject"; },
@@ -101,7 +106,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
     },
   });
   imessageOs = createPublicIMessage({
-    projectId: o.projectId, apiKey: o.apiKey, webhookSecrets: [o.webhookSecret], dbFile: o.dbFile,
+    projectId: o.projectId, apiKey: o.apiKey, webhookSecrets: [o.webhookSecret], dbFile: o.dbFile, key: o.accounts.attach((_db, key) => subkey(key, "imessage-line")),
     contactCard,
     accountFor: (s) => imessage.accountFor(s),
     // Photos, files and voice notes are byte-checked by the layer and handed to the turn (ADR-0170); files it returns are sent.
@@ -114,7 +119,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
         // A text nobody can answer now is kept and asked again (E-1443); on a call the person hears it at once instead.
         ...(input?.spoken ? {} : { keep: true }), ...(input?.waited ? { waited: input.waited } : {}) }));
     },
-    ready: (account, since) => platform.chat.notBefore(account, since),
+    ready: (account, since, vision) => platform.chat.notBefore(account, since, vision),
     intercept: async (account, text, _signal, on) => {
       const x = await abilities.intercept(account, text, on), conversation = x.reply && imessage.conversation(account);
       if (conversation) platform.store.tenant(account).addExchange(conversation, text, x.reply!.replace(/https:\/\/\S+\/call#\S+/g, "[a link that opens the call]"), o.now?.());
@@ -122,13 +127,15 @@ export function createIMessageLine(o: IMessageLineOptions) {
     },
     working: (account) => work.working(account),
     take: (account, text) => phones.take(account, text),
-    ...(o.layer?.quietMs ? { quietMs: o.layer.quietMs } : {}), ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),
+    ...(o.layer?.quietMs ? { quietMs: o.layer.quietMs } : {}), ...(o.layer?.progressMs ? { progressMs: o.layer.progressMs } : {}), ...(o.layer?.inboundLimits ? { inboundLimits: o.layer.inboundLimits } : {}),
     request: loggingPhotonFetch((line) => log(line), o.request), ...(o.now ? { now: o.now } : {}), log,
   });
   // Due reminders go to the account's own iMessage chat; a deleted account's line rows go with it (E-452).
   const layer = imessageOs;
   platform.hooks.deliver = (account, text) => layer.deliver(account, text);
   platform.hooks.accountDeleted = forget;
+  platform.chat.forgotten = (account, says) => layer.forgot(account, says);
+  platform.chat.likelyZone = (account) => imessage.likelyZone(account);
   return {
     imessage, imessageOs: layer, work, ...(calls ? { calls } : {}), ...(callRoutes ? { callRoutes } : {}),
     /** Before the web server closes: an open call page would keep it from ever closing, and what a caller has not heard is texted. */

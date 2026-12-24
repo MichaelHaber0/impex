@@ -194,6 +194,16 @@ function network(hosts: Record<string, Answer>) {
 const on = (net: { fetch: typeof globalThis.fetch }, now: () => number = Date.now) => ({ signal: new AbortController().signal, now, fetch: net.fetch });
 const asOutput = (r: string | ToolOutput): ToolOutput => (typeof r === "string" ? { text: r } : r);
 
+test("E-1738: with every engine refusing, the front page of the site that surely has the answer may be read; a guessed page still not", async () => {
+  // Seen live on 2026-12-23: "What is the newest stable version of Python?" was given up, because only an address Michael gave or a result showed was allowed.
+  await assert.rejects(webSearch.run({ query: "newest stable python version" }, on(network({}))), (e: Error) => {
+    assert.match(e.message, /Do not guess page addresses and do not search again for now\./, "a dozen guessed pages answered 404 (E-1012)");
+    assert.match(e.message, /know for certain which official site[^.]*home page[^.]*nothing after the domain[^.]*follow a link/);
+    assert.match(e.message, /Otherwise tell Michael plainly that web search is not working from this computer and name what you could not look up\.$/);
+    return true;
+  });
+});
+
 test("E-1460: a page about one word of the question is no answer, and is not handed on as one", async () => {
   const net = network({ "www.bing.com": new Response(bingPage(ABOUT_ONE_WORD)) });
   await assert.rejects(webSearch.run({ query: HEAT_PUMP }, on(net)), /answered about something else[\s\S]*Do not guess page addresses[\s\S]*tell Michael/);
@@ -251,14 +261,23 @@ test("E-1460: a task that holds private data never sends its questions to the ag
   assert.ok(!(await (async () => { const plain = network({ "www.bing.com": new Response(bingPage(ABOUT_IT)) }); await webSearch.run({ query: HEAT_PUMP }, on(plain)); return plain.hosts(); })()).includes(AGENT_HOST), "nor does the search every other part of IMPEX uses");
 });
 
+/** Whether this question reaches the agent search, on a network where nothing else answers. */
+const goesTo = async (query: string) => {
+  const net = network({ [AGENT_HOST]: () => new Response(agentAnswer(AGENT_RESULTS)) });
+  await createWebSearch({ agentSearch: true }).run({ query }, on(net)).catch(() => undefined); // where nothing else answers, search is down
+  return net.hosts().includes(AGENT_HOST);
+};
+
 test("E-1460: a question with somebody's address or number in it stays away from the agent search; years and amounts do not", async () => {
-  const goesTo = async (query: string) => {
-    const net = network({ [AGENT_HOST]: () => new Response(agentAnswer(AGENT_RESULTS)) });
-    await createWebSearch({ agentSearch: true }).run({ query }, on(net)).catch(() => undefined); // where nothing else answers, search is down
-    return net.hosts().includes(AGENT_HOST);
-  };
   for (const q of ["who is jane.doe@example.com", "whose number is +1 (415) 555-0100", "call 020 7946 0958 back", "is 4111 1111 1111 1111 a valid card"]) assert.equal(await goesTo(q), false, q);
   for (const q of ["best laptops 2025 2026", "inflation 2023 2024 2025 2026", "news 2026-12-22", "flat for 1 200 000 euro", "raspberry pi 5 8gb @ 80 dollars", "RFC 9110 section 15.5.2"]) assert.equal(await goesTo(q), true, q);
+});
+
+test("E-1776: so does a shorter number of somebody's, whatever stands between its digits; dates, years, prices and round numbers do not", async () => {
+  for (const q of ["is 078-05-1120 a valid social security number", "which bank has routing number 021000021", "Chase account 483920175 wire transfer format", "who called me from 555-0134 in Teaneck", "quien llama desde 612 345 678", "who is 03-9012345 Tel Aviv",
+    "sort code 20-00-00 account 55779911", "passport 531234567 renewal status", "wem gehört 0711/1234567", "who called from 555–0134", "whose number is 555.0134", "is ５５５０１３４ a real number", "he paid $50, call 201 555 0134", "call 201 555 0134 about the 300 euros"]) assert.equal(await goesTo(q), false, q);
+  for (const q of ["US civil war 1861-1865 causes", "world cup winners 2014 2018 2022 2026", "events on 12/23/2026 in New York", "Feiertage 24.12.2026 bis 26.12.2026", "weather 2026-12-24", "house for $1,250,000 or 1.250.000 € in Berlin", "how to invest 1000000 dollars",
+    "how many seconds are 1 000 000", "population of a city with 1500000 people", "Raspberry Pi 5 8GB price", "zip code 07666 weather", "python 3.13.1 release notes"]) assert.equal(await goesTo(q), true, q);
 });
 
 test("E-1460: when the agent search refuses or breaks, the next source is asked", async () => {
@@ -301,6 +320,35 @@ test("E-1460: a source that has just refused rests, and is asked again later", a
 
 const WIKI = "en.wikipedia.org";
 const wikiAnswer = (rows: [string, string][]) => Response.json({ query: { search: rows.map(([title, snippet]) => ({ title, snippet })) } });
+
+test("E-1604: \"too many requests\" rests the agent search for as long as it says, or a minute; a closed door rests it for ten", async () => {
+  searchTiming.restMs = 600_000;
+  try {
+    let clock = Date.now() + 10_000_000; // after every rest of the test above
+    for (const [status, headers, stillRests, askedAgain] of [
+      [429, {}, 55_000, 61_000],
+      [429, { "retry-after": "20" }, 15_000, 21_000],
+      [429, { "retry-after": "86400" }, 590_000, 601_000], // never longer than any other refusal
+      [403, {}, 590_000, 601_000],
+    ] as const) {
+      let refusals = 1;
+      const net = network({ [AGENT_HOST]: () => (refusals-- > 0 ? new Response("no", { status, headers }) : new Response(agentAnswer(AGENT_RESULTS))), "www.bing.com": () => new Response(bingPage(ABOUT_IT)) });
+      const tool = createWebSearch({ agentSearch: true });
+      const asked = () => net.hosts().filter((h) => h === AGENT_HOST).length;
+      const refusedAt = clock;
+      await tool.run({ query: HEAT_PUMP }, on(net, () => clock));
+      clock = refusedAt + stillRests;
+      await tool.run({ query: HEAT_PUMP }, on(net, () => clock));
+      assert.equal(asked(), 1, `${status} ${JSON.stringify(headers)}: asked again too early`);
+      clock = refusedAt + askedAgain;
+      await tool.run({ query: HEAT_PUMP }, on(net, () => clock));
+      assert.equal(asked(), 2, `${status} ${JSON.stringify(headers)}: not asked again`);
+      clock += 1_000_000;
+    }
+  } finally {
+    searchTiming.restMs = 0;
+  }
+});
 
 test("E-1460: with no search engine left, Wikipedia's articles are given as what they are, and only those that fit", async () => {
   const net = network({ "www.bing.com": new Response(bingPage(ABOUT_ONE_WORD)), [WIKI]: wikiAnswer([["Heat pump", 'A <span class="searchmatch">heat</span> <span class="searchmatch">pump</span> uses a refrigeration cycle to warm a home.'], ["Val Kilmer", "He acted in <span>Heat</span>."]]) });

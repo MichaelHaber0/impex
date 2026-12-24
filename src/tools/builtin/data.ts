@@ -4,6 +4,7 @@
 // No new dependency, and the same on the PC and the server.
 import fs from "node:fs";
 import path from "node:path";
+import { GIVE_ITS_PATH } from "../../shared/reply-files.ts";
 import { readChecked, writeChecked } from "../../shell/opened.ts";
 import zlib from "node:zlib";
 import { z } from "zod";
@@ -518,7 +519,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
         if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
         saveTable(t, out);
         noteWritten(out, outside);
-        lines.push(`Saved ${t.rows.length} rows to ${out}.`);
+        lines.push(`Saved ${t.rows.length} rows to ${out}. ${GIVE_ITS_PATH}`);
       }
       if (i.chart) {
         const out = saveTarget(i.chart.save_as);
@@ -528,7 +529,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
         fs.mkdirSync(path.dirname(out), { recursive: true });
         writeChecked(out, /\.html?$/i.test(out) ? chartPage(svg, i.chart.title ?? `${i.chart.y} by ${i.chart.x}`) : svg);
         noteWritten(out, outside);
-        lines.push(`Drew a ${i.chart.type} chart of "${i.chart.y}" by "${i.chart.x}": ${out}`);
+        lines.push(`Drew a ${i.chart.type} chart of "${i.chart.y}" by "${i.chart.x}": ${out}. ${GIVE_ITS_PATH}`);
       }
       lines.push("", "Columns:", profile(t), "", preview(t, i.show ?? 10));
       return lines.join("\n");

@@ -21,7 +21,7 @@ test("unsupported and unknown operations fail closed with a plain reason", () =>
     assert.equal(photonCan(id), false, id);
     assert.throws(() => assertPhotonCapability(id), /iMessage cannot/);
   }
-  for (const id of ["text.send", "text.receive", "attachment.send", "voice.send", "typing.send", "text.long", "send.first", "reply.inline", "read.receive"]) {
+  for (const id of ["text.send", "text.receive", "attachment.send", "voice.send", "typing.send", "text.long", "send.first", "reply.inline", "read.receive", "delivery.status"]) {
     assert.equal(photonCan(id), true, id);
   }
 });
@@ -72,5 +72,6 @@ test("the model brief names what works and what does not", () => {
   assert.match(brief, /^This chat is iMessage/);
   assert.match(brief, /Tapbacks are only on Photon Stable/);
   assert.match(brief, /never sends SMS/);
+  assert.match(brief, /Without a confirmation nobody knows whether a text arrived/, "so it never claims a text was delivered, or lost (E-1305)");
   assert.ok(brief.length < 3000, "brief stays small: it goes with every iMessage task");
 });

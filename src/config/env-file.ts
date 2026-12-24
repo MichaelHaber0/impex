@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, parseEnv } from "node:util";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { keepOwnersTime } from "../shared/local-time.ts";
 
 /** How a .env file was saved, so a rewrite keeps it that way (Windows editors and PowerShell save UTF-16). */
 export type EnvEncoding = "utf8" | "utf8-bom" | "utf16le" | "utf16le-bom" | "utf16be-bom";
@@ -19,6 +20,12 @@ function decode(buf: Buffer): string {
   return decodeWith(buf).text;
 }
 
+/**
+ * What a .env text says. Node reads a name with nothing but a blank after it together with the next line: "A= " above "B=1" gave A the
+ * value "B=1", and that next setting was lost without a word (E-1765). It also keeps "export" in the name of an empty one.
+ */
+export const parseSettings = (text: string) => parseEnv(text.replace(/^[ \t]*(?:export[ \t]+)?([A-Za-z_][\w.-]*)[ \t]*=[ \t]*$/gm, "$1="));
+
 /** Names this process took from .env or the key store, not from its real environment: a restarted IMPEX reads those files afresh (ADR-0029). */
 export const LOADED_FROM_FILES = new Set<string>();
 
@@ -31,23 +38,26 @@ export function loadedEnvFile(): string | undefined {
 
 /**
  * Load variables from a .env file into `env`. Variables already set (e.g. in the shell) win.
- * Returns false when the file does not exist.
+ * Returns false when the file does not exist. The first thing every IMPEX program does, so it also sets the program's clock.
  */
 export function loadEnvFile(file: string, env: Record<string, string | undefined> = process.env): boolean {
-  if (!fs.existsSync(file)) return false;
-  const parsed = parseEnv(decode(fs.readFileSync(file)));
-  if (env === process.env) loadedFile = path.resolve(file);
-  for (const [key, value] of Object.entries(parsed)) {
-    if (env[key] === undefined && value !== undefined) {
-      env[key] = value;
-      if (env === process.env) LOADED_FROM_FILES.add(key);
+  const found = fs.existsSync(file);
+  if (found) {
+    const parsed = parseSettings(decode(fs.readFileSync(file)));
+    if (env === process.env) loadedFile = path.resolve(file);
+    for (const [key, value] of Object.entries(parsed)) {
+      if (env[key] === undefined && value !== undefined) {
+        env[key] = value;
+        if (env === process.env) LOADED_FROM_FILES.add(key);
+      }
     }
   }
-  return true;
+  if (env === process.env) keepOwnersTime(); // IMPEX_TIMEZONE can stand in that file
+  return found;
 }
 
 // Rewriting .env (S-06). The file holds keys, so every rewrite is checked before it is written: the settings it gives
-// must be exactly what the change intends, judged by the same parser the loader uses (`parseEnv`), or nothing is
+// must be exactly what the change intends, judged by the same parser the loader uses (`parseSettings`), or nothing is
 // written. Writes go to a temporary file beside it, then replace it in one step, in the encoding it was saved in.
 
 /** Read a .env file and how it was saved; undefined when there is none. */
@@ -126,7 +136,7 @@ export function envAssignments(text: string): EnvAssignment[] {
         if (lines[j]!.includes(q)) { end = j; break; }
       }
     }
-    out.push({ name, value: parseEnv(lines.slice(i, end + 1).join(""))[name] ?? "", start: i, end });
+    out.push({ name, value: parseSettings(lines.slice(i, end + 1).join(""))[name] ?? "", start: i, end });
     i = end;
   }
   return out;
@@ -184,7 +194,7 @@ export function withoutDuplicates(text: string): DedupeResult {
   const all = envAssignments(text);
   const drop = all.filter((a, i) => fixable.has(a.name) && all.slice(i + 1).some((b) => b.name === a.name));
   const next = without(text, drop);
-  if (!isDeepStrictEqual(parseEnv(next), parseEnv(text))) throw new Error("Removing the repeated lines would change a setting, so .env was left as it is.");
+  if (!isDeepStrictEqual(parseSettings(next), parseSettings(text))) throw new Error("Removing the repeated lines would change a setting, so .env was left as it is.");
   return { text: next, fixed: [...fixable], left: dups.filter((d) => d.emptyWins).map((d) => d.name) };
 }
 
@@ -214,8 +224,8 @@ export function withSetting(text: string, name: string, value: string): string {
   } else {
     next = `${text}${text && !text.endsWith("\n") ? eol : ""}${line}${eol}`;
   }
-  const before = parseEnv(text);
-  const after = parseEnv(next);
+  const before = parseSettings(text);
+  const after = parseSettings(next);
   if (after[name] !== value || !isDeepStrictEqual({ ...after, [name]: undefined }, { ...before, [name]: undefined })) {
     throw new Error(`Writing ${name} would not read back as intended, so .env was left as it is.`);
   }

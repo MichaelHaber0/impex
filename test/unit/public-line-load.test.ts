@@ -13,6 +13,7 @@ import { createPhotonOutbox } from "../../src/photon/outbox.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { createPublicIMessage, type PublicIMessageOptions } from "../../src/public/imessage-os.ts";
 import { createPlatform } from "../../src/public/platform.ts";
+import { photonMessage } from "./photon-kit.ts";
 
 const projectId = "pho_prj_public", line = "+12025550199";
 const alice = "+12025550111", bob = "+12025550122";
@@ -24,8 +25,10 @@ async function until(what: string, ok: () => boolean, ms = 6000) {
 interface Sent { to: string; text: string; replyTo?: string; at: number }
 type Setup = Partial<Pick<PublicIMessageOptions, "turn" | "inboundLimits" | "maxTurns" | "now">> & {
   dir?: string;
-  /** Answers one send instead of the stub (an error status), or undefined to let it through. */
-  send?: (text: string, n: number) => Response | undefined;
+  /** Answers one send (its Idempotency-Key is `key`) instead of the stub (an error status), or undefined to let it through. */
+  send?: (text: string, n: number, key: string) => Response | undefined;
+  /** What Photon says about a message it is asked about; absent: still "dispatched". */
+  state?: () => Record<string, unknown>;
   /** The bytes of an attachment; its size as Photon names it is in the id: pho_att_x_<bytes>. */
   content?: (id: string) => Promise<Response>;
 };
@@ -59,15 +62,17 @@ function open(t: TestContext, o: Setup = {}) {
     if (path.endsWith("/messages")) {
       const body = await req.json() as { spaceId: string; content: { type: string; text?: string }; parentMessageId?: string };
       if (body.content.type !== "text") return Response.json({ id: "pho_msg_x", status: "dispatched" }, { status: 202 });
-      const instead = o.send?.(body.content.text!, ++sends);
+      const instead = o.send?.(body.content.text!, ++sends, req.headers.get("idempotency-key") ?? "");
       if (instead) return instead;
       sent.push({ to: body.spaceId.slice(-4), text: body.content.text!, at: Date.now(), ...(body.parentMessageId ? { replyTo: body.parentMessageId } : {}) });
       return Response.json({ id: `pho_msg_out${sent.length}`, status: "dispatched" }, { status: 202 });
     }
+    const asked = req.method === "GET" ? /\/messages\/(\w+)$/.exec(path)?.[1] : undefined;
+    if (asked) return Response.json(photonMessage(asked, o.state?.() ?? {}));
     return Response.json({ id: "pho_msg_x", status: "dispatched" }, { status: 202 });
   }) as typeof fetch;
   const pub = createPublicIMessage({
-    projectId, webhookSecrets: [`whsec_${secret.toString("base64")}`], apiKey: "test-key", dbFile: join(dir, "imessage-os.sqlite"),
+    projectId, webhookSecrets: [`whsec_${secret.toString("base64")}`], apiKey: "test-key", dbFile: join(dir, "imessage-os.sqlite"), key: secret,
     accountFor: ({ phone }) => phone.startsWith("+1202555") ? "acct_" + phone.slice(-4) : undefined,
     turn: async (_a, text) => ({ reply: `re: ${text}` }), acceptsAttachments: true, request,
     ...(o.turn ? { turn: o.turn } : {}), ...(o.inboundLimits ? { inboundLimits: o.inboundLimits } : {}), ...(o.maxTurns ? { maxTurns: o.maxTurns } : {}), ...(o.now ? { now: o.now } : {}),
@@ -343,4 +348,34 @@ test("E-1160: without patience (the web app) a full provider still answers at on
   setTimeout(() => stop.abort(), 100);
   assert.equal((await s.platform.chat.turn(b.id, b.conversation, "hello", { patienceMs: 60_000, signal: stop.signal })).limited, "cancelled");
   assert.ok(Date.now() - began < 1500, "neither waited for the models");
+});
+
+// ---- E-1305: what became of a text Photon took ----
+
+test("E-1305: the line writes down why Photon could not confirm a text, and still takes a confirmation that comes later", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let clock = Date.now();
+  let state: Record<string, unknown> = { status: "accepted", acceptance: { code: "delivery_confirmation_timed_out", message: "No confirmation came in time." } };
+  const s = open(t, { now: () => clock, state: () => state });
+  s.say(alice, "one.");
+  await s.settle();
+  assert.deepEqual(s.pub.outbox.counts(), { dispatched: 1 });
+  t.mock.timers.tick(30_000);
+  await until("Photon's answer", () => s.pub.outbox.counts().accepted === 1);
+  assert.equal(s.pub.outbox.unconfirmed()[0]!.failure, "delivery_confirmation_timed_out");
+  state = { status: "delivered" };
+  clock += 60 * 60_000;
+  t.mock.timers.tick(30_000);
+  await until("the late confirmation", () => s.pub.outbox.counts().delivered === 1);
+});
+
+test("E-1305: when Photon does not know whether it sent an answer, the same request is made again, not given up", async (t) => {
+  const keys: string[] = [];
+  const failure = { type: "https://docs.photon.codes/problems/message-submission-unknown", title: "Submission unknown", status: 504, code: "MESSAGE_SUBMISSION_UNKNOWN", detail: "x" };
+  const s = open(t, { send: (_text, n, key) => { keys.push(key); return Response.json(photonMessage("pho_msg_first", n === 1 ? { status: "failed", failure } : {}), { status: 202 }); } });
+  s.say(alice, "one.");
+  await until("a second try", () => keys.length === 2);
+  await s.settle();
+  assert.deepEqual(s.pub.outbox.counts(), { dispatched: 1 });
+  assert.equal(keys[0], keys[1], "the same key: Photon gives the first message back and sends nothing twice");
 });

@@ -12,7 +12,7 @@ import type { createPhotonConnector } from "./connector.ts";
 import { readArtifact } from "../tools/builtin/artifacts.ts";
 import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork } from "./receipts.ts";
 import { assertPhotonSendBody, photonCapabilityBrief, photonRequestAllowed } from "./capabilities.ts";
-import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "./outbox.ts";
+import { createPhotonOutbox, photonResult, type OutboundContent, type SubmitResult } from "./outbox.ts";
 import { createPhotonDelivery } from "./delivery.ts";
 import { createAggregator, replyContextLine } from "./aggregate.ts";
 import { inspectAttachment } from "./attachments.ts";
@@ -121,10 +121,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     const { replyTo, ...sent } = content;
     const body = { spaceId, senderId, content: sent, ...(replyTo ? { parentMessageId: replyTo } : {}) };
     try { assertPhotonSendBody(body); } catch (e) { throw Object.assign(e as Error, { refused: true }); }
-    const response = await api.sendMessage({ path: { id }, headers: { idempotencyKey }, body });
-    const failure = (response as { failure?: { code?: unknown } }).failure;
-    return { status: String(response.status), ...(typeof response.id === "string" ? { id: response.id } : {}),
-      ...(typeof failure?.code === "string" ? { failureCode: failure.code } : {}) };
+    return photonResult(await api.sendMessage({ path: { id }, headers: { idempotencyKey }, body }));
   }
 
   async function uploadBytes(chat: string, bytes: Buffer, filename: string, contentType: string): Promise<string> {
@@ -144,10 +141,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     uploadText: (chat, name, text) => uploadBytes(chat, Buffer.from(text, "utf8"), name, "text/plain"),
     async lookup(chat, messageId) {
       const { api, id } = route(chat);
-      const message = await api.getMessage({ path: { id, messageId } });
-      if (!message) return { status: "unknown" };
-      const failure = (message as { failure?: { code?: unknown } }).failure;
-      return { status: String(message.status), ...(typeof failure?.code === "string" ? { failureCode: failure.code } : {}) };
+      return photonResult(await api.getMessage({ path: { id, messageId } }));
     },
     warn: (event, data) => app.logger.warn(event, data ?? {}),
   });
@@ -447,9 +441,14 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       void (async () => {
         try {
           await delivery.retryPending(60_000); await delivery.confirmRecent();
-          const lost = await delivery.noticeUndelivered(async (text) => { await app.notifier.notify(text, { title: "iMessage delivery" }); });
+          const told = await delivery.noticeUndelivered(({ title, text, failed, elsewhere }) => app.notifier.notify(text, {
+            title, category: failed ? "problem" : "delivery", deferrable: !failed, ...(elsewhere ? { skipChannels: ["photon"] } : {}),
+          }), app.notifier.channels().some((name) => name !== "photon"));
           const owner = connector.currentChat();
-          if (lost && owner) app.sessionLog?.note({ channel: "photon", chat: owner, level: "owner" }, { t: "undelivered", count: lost, detail: "Photon accepted a reply and never delivered it" });
+          for (const outcome of ["failed", "unconfirmed"] as const) {
+            if (told[outcome] && owner) app.sessionLog?.note({ channel: "photon", chat: owner, level: "owner" }, { t: "undelivered", count: told[outcome], outcome,
+              detail: outcome === "failed" ? "Photon could not deliver a text" : "Photon never confirmed that a text arrived" });
+          }
         }
         catch { app.logger.warn("photon_retry_unavailable"); }
         finally { retrying = false; }

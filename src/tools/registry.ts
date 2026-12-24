@@ -97,7 +97,7 @@ export interface Tool<I = unknown> {
    * task's model requests go only to providers whose terms rule out training and human review (S-02).
    */
   privateOutput?: boolean;
-  /** Narrows `privateOutput` by input: false when the result of this call shows nothing the call did not say itself (E-1463). */
+  /** Narrows `privateOutput` by input: false when the result of this call shows no more than the call said itself, his own sending address and a message id (E-1463). */
   privateFor?(input: I): boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */
   trustedResult?(text: string): boolean;
@@ -123,6 +123,8 @@ export interface Tool<I = unknown> {
   };
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;
+  /** This tool reads a page and names in `links` what IMPEX listed from its markup. Without it `links` counts for nothing (E-1469). */
+  listsLinks?: boolean;
   /**
    * The output is written by a model (a sub-agent's report, another assistant's answer), not read from a mailbox, page or
    * record: an email address in it proves nothing, so it never makes a recipient known to the task (E-256, ADR-0280).

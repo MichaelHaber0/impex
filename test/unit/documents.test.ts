@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { documentTools, parseMarkdown, runs, toDocx, toHtml } from "../../src/tools/builtin/docs.ts";
 import { unzip } from "../../src/tools/builtin/data.ts";
+import { filesIn } from "../../src/shared/reply-files.ts";
 
 const MD = `# Saunders Wholesale: Price List
 
@@ -96,6 +97,18 @@ test("write_document reads the file back and says so, so that nobody looks for a
   const lost = await write("lost.html");
   assert.match(lost, /Read back from the file: not all of your text is in it, for example "Prices for bulk orders as of November 2026/);
   assert.doesNotMatch(lost, /needs no opening/);
+});
+
+test("write_document says how its file reaches Michael, so that nobody looks for a tool that delivers it (E-1605)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-docs-"));
+  const [tool] = documentTools({ workspace: dir, printPdf: async () => Buffer.from("%PDF-1.7 fake") });
+  const ctx = { signal: new AbortController().signal } as never;
+  for (const name of ["prices.docx", "prices.html", "prices.pdf"]) {
+    const said = String(await tool!.run({ path: name, content: MD }, ctx));
+    assert.match(said, /Give this path in your answer and Michael has the file; no tool has to deliver it\.$/, name);
+    // What it promises holds: a path that is read in the answer is a file the chat, a goal and a scheduled job send along.
+    assert.deepEqual(filesIn(`Done, it is in ${path.join(dir, name)}.`), [path.join(dir, name)]);
+  }
 });
 
 test("transcribe_audio: recordings written down with the voice speech-to-text, saved if asked (ADR-0075)", async () => {

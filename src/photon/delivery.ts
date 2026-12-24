@@ -3,7 +3,8 @@
 // accepted are looked up by `confirmRecent` to learn whether they were delivered. Nothing here re-runs a task.
 import { randomUUID } from "node:crypto";
 import { renderReply } from "./render.ts";
-import type { DeliveryState, OutboundContent, PhotonOutbox, SubmitResult } from "./outbox.ts";
+import { stateFor, type DeliveryState, type OutboundContent, type OutboxRow, type PhotonOutbox, type SubmitResult } from "./outbox.ts";
+import { localZone } from "../shared/local-time.ts";
 
 export interface PhotonDeliveryDeps {
   outbox: PhotonOutbox;
@@ -28,8 +29,37 @@ const RETRY_MS = [1_000, 3_000, 8_000, 15_000, 30_000, 60_000, 120_000, 300_000]
 /** A wait this short is sat out by the sender itself; a longer one is left to the next `retryPending`. */
 const WAIT_HERE_MS = 10_000;
 
-/** The first words of a delivery notice: such a part is never reported itself (a notice that is stuck must not make another notice). */
-export const UNDELIVERED_NOTICE = "iMessage delivery problem:";
+/** How every delivery notice begins (its title, which the channel sends before the text). Such a part is never reported itself: a stuck notice makes no other notice. */
+const NOTICE = "iMessage delivery:";
+/** `failed`: at least one text is known not to have arrived. `elsewhere`: the line may not work, so not by a text on it. */
+export interface DeliveryNotice { title: string; text: string; failed: boolean; elsewhere: boolean }
+type Unsure = OutboxRow & { preview: string };
+const HOUR = 60 * 60_000, DAY = 24 * HOUR;
+/** This many texts are named in one notice; the rest is a number. */
+const NAMED = 5;
+
+/** The words of a notice. Without a confirmation nobody knows whether a text arrived, so that is what it says. `deadSince`: nothing arrived since then. */
+function notice(rows: readonly Unsure[], deadSince: number | undefined, now: number): Omit<DeliveryNotice, "elsewhere"> {
+  const time = (at: number, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: localZone(), ...o }).format(at);
+  const day = (at: number) => time(at, { dateStyle: "short" });
+  const when = (at: number) => time(at, { hour: "numeric", minute: "2-digit", ...(day(at) === day(now) ? {} : { weekday: "short" }) });
+  const list = (some: readonly Unsure[]) => [
+    ...some.slice(0, NAMED).map((r) => `- ${when(r.createdAt)}: "${r.preview.length > 100 ? r.preview.slice(0, 99) + "…" : r.preview}"${r.state === "failed" && r.failure ? ` (${r.failure.replaceAll("_", " ")})` : ""}`),
+    ...(some.length > NAMED ? [`and ${some.length - NAMED} more`] : []),
+  ].join("\n");
+  const texts = (some: readonly Unsure[]) => some.length === 1 ? "1 text" : `${some.length} texts`;
+  const these = (some: readonly Unsure[]) => some.length === 1 ? "this text" : "these texts";
+  const failed = rows.filter((r) => r.state === "failed"), open = rows.filter((r) => r.state !== "failed");
+  return {
+    title: `${NOTICE} ${[...(failed.length ? [`${texts(failed)} failed`] : []), ...(open.length ? [`${texts(open)} not confirmed`] : [])].join(", ")}`,
+    text: [
+      ...(failed.length ? [`T${these(failed).slice(1)} did not reach you:\n${list(failed)}`] : []),
+      ...(open.length ? [`${deadSince === undefined ? "" : `iMessage may be down: nothing I texted since ${when(deadSince)} was confirmed as delivered. `}I don't know if ${these(open)} reached you:\n${list(open)}`] : []),
+      `Ask me again for anything that is missing.${open.length ? ` Don't want these notices? Say "no iMessage delivery notices".` : ""}`,
+    ].join("\n"),
+    failed: failed.length > 0,
+  };
+}
 
 export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
   const { outbox } = deps;
@@ -86,14 +116,42 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
     return states;
   }
 
+  // When each open part was last asked about. In memory: after a restart every open part is asked about once.
+  const asked = new Map<string, number>();
+  let silent = false;
+  /** Asks Photon what became of these parts and writes down what is new. Returns how many had news. */
+  async function ask(rows: readonly OutboxRow[]): Promise<number> {
+    let news = 0;
+    for (const row of deps.lookup ? rows : []) {
+      asked.set(row.key, outbox.now());
+      try {
+        const result = await deps.lookup!(row.chat, row.providerId!);
+        const state = stateFor(result), failure = result.failureCode ?? result.acceptanceCode;
+        silent = false;
+        if ((state === "unknown" || state === row.state) && (!failure || failure === row.failure)) continue;
+        outbox.mark(row.key, state, failure ? { failure } : {}); // "unknown" never undoes "dispatched": only its reason is kept
+        news++;
+      } catch (error) {
+        const status = (error as { status?: unknown } | null)?.status;
+        if (status === 404) continue; // Photon no longer has this one
+        // Photon does not answer, and waiting for that takes 20 seconds a question: the rest is asked in the next round.
+        if (!silent) deps.warn("photon_lookup_failed", typeof status === "number" ? { status } : {});
+        silent = true;
+        break;
+      }
+    }
+    return news;
+  }
+
   return {
     /**
      * Sends one whole reply. Each call is its own origin: the ledger's own retries reuse the stored key, so a reply is
      * never sent twice; a reply the hub sends again is a new reply. Throws only when Photon refused a part.
      * `queued` runs in the same transaction that writes the parts (ordered lines with their own connection): what the
-     * reply answers is then done exactly when the reply is safely written, whatever is killed when.
+     * reply answers is then done exactly when the reply is safely written, whatever is killed when. `unnoted`: no note of
+     * what it says is kept (it names what the person had deleted).
      */
-    async sendText(chat: string, text: string, opts: { origin?: string; replyTo?: string; exact?: boolean; queued?: () => void } = {}): Promise<DeliveryState[]> {
+    async sendText(chat: string, text: string, opts: { origin?: string; replyTo?: string; exact?: boolean; unnoted?: boolean; queued?: () => void } = {}): Promise<DeliveryState[]> {
       const origin = opts.origin ?? "reply:" + randomUUID();
       // `exact`: lines a shortcut on the phone reads (ADR-0316); nothing in them is Markdown.
       let rendered: ReturnType<typeof renderReply> = opts.exact ? { messages: [text] } : renderReply(text);
@@ -114,7 +172,7 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
       // Every part is written before the first is sent, so /stop (cancelQueued) reaches the parts not yet sent.
       const keys = outbox.together(() => {
         opts.queued?.();
-        return contents.map((content, i) => outbox.enqueue(chat, origin, i, content).key);
+        return contents.map((content, i) => outbox.enqueue(chat, origin, i, content, opts.unnoted ? false : undefined).key);
       });
       if (deps.ordered) return flushFor(chat, keys);
       const states: DeliveryState[] = [];
@@ -145,51 +203,42 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
     },
 
     /**
-     * E-356: tells the owner, once, about replies Photon took (202 "dispatched") that still have not reached the phone
-     * after `afterMs`, or that it later reported failed. The notice goes through `notify` (the owner's other channels,
-     * the dashboard), never as a resend: the reply is not sent again, and a notice about a notice is never made.
-     * Returns how many parts were reported.
+     * Tells the owner about texts that may not have reached the phone (E-356, E-1305): each text once, and never by sending it
+     * again. One that failed is told at once. One that was never confirmed is told after an hour, once a later text did arrive (until
+     * then the phone may just be off), and such a notice comes at most once a day; with other channels (`elsewhere`) also when none of
+     * at least two replies has arrived for six hours. The notice asks for those channels unless a later text did arrive on the line,
+     * because one more text might get stuck as well. Returns how many texts were told.
      */
-    async noticeUndelivered(notify: (text: string) => Promise<void>, afterMs = 10 * 60_000): Promise<number> {
-      const rows = outbox.undelivered(afterMs).filter((r) => !r.preview.startsWith(UNDELIVERED_NOTICE));
-      for (const row of outbox.undelivered(afterMs).filter((r) => r.preview.startsWith(UNDELIVERED_NOTICE))) outbox.markTold(row.key);
-      const fresh: typeof rows = [];
-      for (const row of rows) {
-        // One last look: Photon may have delivered it since the last confirm.
-        if (deps.lookup && (row.state === "dispatched" || row.state === "accepted")) {
-          try {
-            const result = await deps.lookup(row.chat, row.providerId!);
-            if (result.status === "delivered" || result.status === "failed") outbox.mark(row.key, result.status, result.failureCode ? { failure: result.failureCode } : {});
-            if (result.status === "delivered") { outbox.markTold(row.key); continue; }
-          } catch { /* still unconfirmed: report it */ }
-        }
-        fresh.push(row);
-      }
-      if (!fresh.length) return 0;
-      const first = fresh[0]!.preview.slice(0, 60);
-      const lines = fresh.length === 1 ? `one reply ("${first}") was handed to Photon but never reached the phone`
-        : `${fresh.length} replies (the first: "${first}") were handed to Photon but never reached the phone`;
-      try { await notify(`${UNDELIVERED_NOTICE} ${lines}. IMPEX did not resend it; ask again if you still need it.`); }
-      catch { deps.warn("photon_undelivered_notice_failed"); return 0; } // not marked: tried again on the next tick
-      for (const row of fresh) outbox.markTold(row.key);
-      deps.warn("photon_undelivered", { parts: fresh.length });
-      return fresh.length;
+    async noticeUndelivered(tell: (notice: DeliveryNotice) => Promise<unknown>, elsewhere = false): Promise<{ failed: number; unconfirmed: number }> {
+      const now = outbox.now(), none = { failed: 0, unconfirmed: 0 };
+      const rows = outbox.undelivered(HOUR, 3 * DAY).filter((r) => !r.preview.startsWith(NOTICE));
+      if (!rows.length) return none;
+      const { told, arrived } = outbox.marks();
+      const since = rows.filter((r) => r.createdAt > arrived);
+      const dead = elsewhere && new Set(since.map((r) => r.origin)).size > 1 && now - since[0]!.createdAt >= 6 * HOUR ? since[0]!.createdAt : undefined;
+      const due = rows.filter((r) => r.state === "failed" || dead !== undefined || r.createdAt < arrived);
+      const failed = due.filter((r) => r.state === "failed").length;
+      if (!due.length || now - told < (failed ? HOUR : DAY)) return none;
+      // One last look. With news the next round decides again, on what is known then.
+      if (await ask(due.filter((r) => r.state === "dispatched" || r.state === "accepted"))) return none;
+      try { await tell({ ...notice(due, dead, now), elsewhere: elsewhere && due.some((r) => r.createdAt > arrived) }); }
+      catch { deps.warn("photon_undelivered_notice_failed"); return none; } // not marked: tried again in the next round
+      for (const row of due) outbox.markTold(row.key);
+      deps.warn("photon_undelivered", { parts: due.length, failed });
+      return { failed, unconfirmed: due.length - failed };
     },
 
-    /** Asks Photon about recently accepted parts once; records delivered or failed when Photon reports it. */
-    async confirmRecent(limit?: number): Promise<number> {
-      if (!deps.lookup) return 0;
-      let changed = 0;
-      for (const row of outbox.unconfirmed(undefined, limit)) {
-        try {
-          const result = await deps.lookup(row.chat, row.providerId!);
-          if (result.status === "delivered" || result.status === "failed") {
-            outbox.mark(row.key, result.status, result.failureCode ? { failure: result.failureCode } : {});
-            changed++;
-          }
-        } catch { /* Looking up is optional; the part keeps its last known state. */ }
-      }
-      return changed;
+    /**
+     * Asks Photon about the parts it took and has not confirmed, until it gives its last word (E-1305): every 30 seconds at
+     * first, then ever more rarely (a part is due again after a third of the time since Photon's last news about it), which
+     * is about 30 questions in the 30 days the ledger keeps it. `limit`: at most this many now, the newest first; the rest in
+     * the next rounds.
+     */
+    async confirmRecent(limit = 60): Promise<number> {
+      const rows = outbox.unconfirmed(), at = outbox.now();
+      const open = new Set(rows.map((r) => r.key));
+      for (const key of asked.keys()) if (!open.has(key)) asked.delete(key);
+      return ask(rows.filter((r) => at - (asked.get(r.key) ?? -Infinity) >= (at - r.updatedAt) / 3).slice(0, limit));
     },
   };
 }

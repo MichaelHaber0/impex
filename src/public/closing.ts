@@ -3,6 +3,7 @@
 // reminder had been set. So reading the web ends early enough to act on what was found, and when the rounds are used up
 // a model is asked once more for words alone, with what the tools gave written out as plain text (a model that takes no
 // tools can read it too). If none is left for that, the person reads what was really done, from the tools' own results.
+import { isDeepStrictEqual } from "node:util";
 import type { ToolCall } from "../models/types.ts";
 import type { FileKind } from "./files.ts";
 
@@ -23,8 +24,8 @@ export const NO_MORE_LOOKUPS = "There are no more look-ups for this message. Do 
 export const AT_ONCE = 5, LOOKUPS_AT_ONCE = 3, CALLS_KEPT = 8;
 export const NOT_YET = "Not done yet: too many at once. Call it again if it is still needed.";
 
-/** One tool call of the turn and what it gave. */
-export interface Step { call: ToolCall; text: string; failed: boolean }
+/** One tool call of the turn and what it gave. `unknown`: the answer to an action was lost, so it may have happened (E-1780). */
+export interface Step { call: ToolCall; text: string; failed: boolean; unknown?: boolean }
 
 /** Tools that change something for the person. The first line of their result is a sentence they can read as it is. */
 const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send", "forget_file", "forget_memory"]);
@@ -54,15 +55,44 @@ export function closingRequest(said: string, steps: readonly Step[], clip: (text
   return [
     `The user's message: ${JSON.stringify(said.slice(0, 2_000))}`,
     "What you did for it so far (your own record, not the user's words):",
-    ...steps.map((s, i) => `${i + 1}. ${s.call.name} ${JSON.stringify(s.call.input ?? {}).slice(0, 300)}${s.failed ? " (failed)" : ""}\n${clip(s.text, room[i]!)}`),
+    ...steps.map((s, i) => `${i + 1}. ${s.call.name} ${JSON.stringify(s.call.input ?? {}).slice(0, 300)}${s.unknown ? " (not confirmed: say neither that it was done nor that it failed)" : s.failed ? " (failed)" : ""}\n${clip(s.text, room[i]!)}`),
     file ? `The user wants a ${NAMED[file]}, and IMPEX makes the ${NAMED[file]} from your reply and sends it. So reply with ${file === "xlsx" ? "a sentence or two and then the whole table as one Markdown table (| … |) with all its rows" : "the whole finished document itself, in Markdown: # title, ## sections, | tables |"}, and write nothing about files, tools or another step. Web facts with their link; say plainly in it what you could not find out.`
       : "Now write your reply to the user. You have no more tool calls for this message, so do not announce another step. Say what was done and what you found, web facts with their link, and say plainly what you could not find out.",
   ].join("\n\n");
 }
 
-/** What the turn really changed, a line each; empty when it changed nothing. */
-export function whatWasDone(steps: readonly Step[]): string {
-  return [...new Set(steps.filter((s) => !s.failed && CHANGES.has(s.call.name)).map((s) => s.text.split("\n")[0]!.trim()))].filter(Boolean).join("\n");
+/** Done twice, these leave the same as done once: a message may be asked again after them. */
+const REPEATABLE: ReadonlySet<string> = new Set(["remember", "set_timezone"]);
+/**
+ * What the turn really changed, a line each; empty when it changed nothing. `missing`: the file or the long text that was
+ * asked for is not there. Then a saved note is not what the person waits for, and only what must not happen twice counts (E-1786).
+ */
+export function whatWasDone(steps: readonly Step[], missing = false): string {
+  const done = steps.filter((s) => !s.failed && CHANGES.has(s.call.name));
+  if (missing && done.every((s) => REPEATABLE.has(s.call.name))) return "";
+  return [...new Set(done.map((s) => s.text.split("\n")[0]!.trim()))].filter(Boolean).join("\n");
+}
+
+const PLANNED: Record<string, string> = { alarm: "alarm", timer: "timer", reminder: "reminder", event: "calendar event", note: "note" };
+/** Actions whose answer can get lost, as the person reads them: what was tried, and that only they can see whether it happened (E-1780). */
+const TRIED: Record<string, (input: Record<string, unknown>) => string> = {
+  iphone_send_text: (i) => `I asked your iPhone to text ${String(i.to)}, but it hasn't confirmed, so I can't tell whether that went out. Look in Messages before you send it again.`,
+  iphone_do: (i) => `I sent ${PLANNED[String(i.action)] ? `the ${PLANNED[String(i.action)]}` : "that"} to your iPhone, but it hasn't confirmed, so I can't tell whether it worked. Have a look before you ask again.`,
+  iphone_setup: (i) => i.test ? "I sent your iPhone a test, but it hasn't answered. Open the IMPEX shortcut in the Shortcuts app, turn off Confirm Before Run and run it once, then text me “test my iPhone”."
+    : "I couldn't make sure that all steps for your iPhone arrived. If some are missing, text me “connect my iPhone”.",
+  email_send: () => "I tried to send your email, but the mail service hasn't confirmed it, so I can't tell whether it went out. Ask me in a few minutes whether it was sent before you send it again.",
+};
+/** The turn's actions that may have happened, by tool, each with the sentence for the person. A message with one is never asked again by itself. */
+export function whatIsUnsure(steps: readonly Step[]): Map<string, string> {
+  return new Map(steps.filter((s) => s.unknown && CHANGES.has(s.call.name)).map((s) => [s.call.name,
+    TRIED[s.call.name]?.((s.call.input ?? {}) as Record<string, unknown>) ?? "I started on that, but it wasn't confirmed, so I can't tell whether it was done. Ask me to check before you send it again."]));
+}
+
+/** For a tool whose repeat would do it twice: why this call is not made. It worked already, or its answer was lost, also when a model now puts it in other words. */
+export function notTwice(call: ToolCall, steps: readonly Step[]): Step | undefined {
+  if (steps.some((s) => s.unknown && s.call.name === call.name)) return { call, failed: true, text: "Not run again: the earlier call for this message was never confirmed, so it may have happened already. Tell the user what you tried and that it is not confirmed." };
+  const same = steps.find((s) => !s.failed && s.call.name === call.name && isDeepStrictEqual(s.call.input, call.input));
+  return same && { call, failed: false, text: `Already done for this message, so not done again. ${same.text}` };
 }
 
 const WANTS_REPEATS = /\b(?:times|repeat\w*|over and over|lyrics?|songs?|sing|chorus)\b|\d\s*x\b/i;
@@ -107,8 +137,19 @@ export function shortened(text: string, max: number): string {
   return `${text.slice(0, max - sources.length - 1).replace(/\s+\S{0,40}$/, "")}…${sources}`;
 }
 
-/** What the chat says of a text that is in a file as a whole: its beginning, without the tables. */
-export const inShort = (text: string) => shortened(text.replace(/^\|.*\|[ \t]*\n?/gm, "").replace(/\n{3,}/g, "\n\n"), 900);
+/** What the chat says of a text that is in a file as a whole: its beginning, without the tables and without a heading that had nothing but one. */
+export const inShort = (text: string) => shortened(text
+  .replace(/^(#{1,6}) [^\n]*\n\s*(?:\|[^\n]*(?:\n\s*|$(?![\s\S])))+(?=(#{1,6}) |(?![\s\S]))/gm, (all, own: string, next: string | undefined) => next && next.length > own.length ? all : "")
+  .replace(/^\|.*\|[ \t]*\n?/gm, "").replace(/\n{3,}/g, "\n\n"), 900);
+
+const LONG_TEXT = /\b(?:write|draft|compose|create|make|do|prepare|generate|need|want|give me)\b[^.?!\n]{0,80}?\b(?:essay|story|speech|article|blog ?post|report|paper|chapter|script|screenplay|proposal|(?:business|lesson|marketing) plan|case study|study guide|handbook|guide|manual)\b/i;
+const HOW_LONG = /\b(\d{1,3}(?:[,.]\d{3})+|\d{1,5})[ -]?(words?|pages?|paragraphs?)\b/gi, LONG_FROM: Record<string, number> = { word: 500, page: 2, paragraph: 5 };
+const ABOUT_ONE = /\b(?:remind\w*|how (?:do|does|can|could|should|to)|who|what(?:['’]s| is| are| was| makes)|which|when|where|why|did|already|under|at most|no more than|less than|max(?:imum)?)\b/i;
+/** Is a text longer than a chat answer to be written? A free model needs more than the usual time for one, also at the first try (E-1628). */
+export function wantsLongText(words: string): boolean {
+  return words.split(/(?<=[.?!])\s+|\n+/).some((part) => !ABOUT_ONE.test(part) && (LONG_TEXT.test(part)
+    || (/\b(?:write|draft|compose|give me|make|need|want)\b/i.test(part) && [...part.matchAll(HOW_LONG)].some((m) => Number(m[1]!.replace(/[,.]/g, "")) >= LONG_FROM[m[2]!.toLowerCase().replace(/s$/, "")]!))));
+}
 
 const DENIES = /(?<=^|\n|[.!?][ \t])(?:[^.!?\n]*\bI(?:['’]m| am)?\b[^.!?\n]{0,40}(?:\bcan['’]?t|\bcannot|\bunable\b|\bnot able\b|\bdon['’]?t have|\bdo not have)\b[^.!?\n]*\b(?:pdfs?|files?|documents?|docx|word|spreadsheets?|excel|attach\w*)\b[^.!?\n]*?)(?:[,;:]? but\b[^.!?\n]*)?[.!?:]+[ \t]*/gi;
 /** The same for a text whose file IMPEX makes itself: that it cannot make one is not true, and a greeting is no part of it (E-1626). */

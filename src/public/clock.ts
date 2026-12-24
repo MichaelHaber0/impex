@@ -7,11 +7,12 @@ import type { Tool } from "../tools/registry.ts";
 import { validZone, type AccountState } from "./account-state.ts";
 import { aside } from "./closing.ts";
 
-/** One line for the system prompt. */
-export function clockLine(now: number, zone: string | undefined): string {
+/** One line for the system prompt. `likely`: the zone their phone number suggests, for the day it is until they said where they are (E-1883). */
+export function clockLine(now: number, zone: string | undefined, likely?: string): string {
   const utc = `Current time: ${new Date(now).toISOString()} (UTC).`;
   return zone ? `${utc} For the user it is ${localWhen(now, zone)} (${zone}, ${localIso(now, zone)}): every time they say or hear is in that zone.`
-    : `${utc} The user's time zone is not known: before anything at a clock time, ask which city they are in and call set_timezone. "In 20 minutes" needs no city: do it at once.`;
+    : `${utc} The user's time zone is not known${likely ? `. By their phone number it is probably ${localWhen(now, likely)} for them: take "today", "tonight" and "tomorrow" from that, not from UTC. It is a guess` : ""}: `
+      + `before anything at a clock time, ask which city they are in and call set_timezone. "In 20 minutes" needs no city: do it at once.`;
 }
 
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;

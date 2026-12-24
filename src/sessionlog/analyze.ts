@@ -148,7 +148,9 @@ export function analyzeConversation(c: ClosedConversation): Review {
         add({ rule: "send_failed", severity: "P1", key: "reply", title: "A reply could not be sent to the chat", detail: "The chat interface refused or lost a reply; the person may never have seen it.", evidence: e.detail ? clip(e.detail) : "", acceptance: "The reply reaches the chat or is retried and reported; test that failed before" });
         break;
       case "undelivered":
-        add({ rule: "undelivered", severity: "P1", key: "reply", title: "The line accepted a reply and never delivered it", detail: "A reply was accepted by the messaging service but never reached the phone.", evidence: e.detail ? clip(e.detail) : "", acceptance: "The person is told or the reply is re-sent once; test that failed before" });
+        // Most missing confirmations say nothing about the text itself (E-1305): only one known to have failed is a lost reply.
+        if (e.outcome === "unconfirmed") add({ rule: "undelivered", severity: "P3", key: "unconfirmed", title: "A text was never confirmed as delivered", detail: `The messaging service took ${e.count ?? 1} text(s) and never said whether they arrived.`, evidence: e.detail ? clip(e.detail) : "", acceptance: "imessage_status names the service's reason and the person was told once" });
+        else add({ rule: "undelivered", severity: "P1", key: "reply", title: "The line accepted a reply and never delivered it", detail: "A reply was accepted by the messaging service but never reached the phone.", evidence: e.detail ? clip(e.detail) : "", acceptance: "The person is told or the reply is re-sent once; test that failed before" });
         break;
       case "approval":
         if (e.outcome === "timeout") add({ rule: "approval_unanswered", severity: "P2", key: e.tool ?? "any", title: "A question to the owner went unanswered", detail: `IMPEX asked before using ${e.tool ?? "a tool"} and no answer came, so the work stopped.`, acceptance: "Work that needs a yes is queued on the approvals desk instead of blocking the chat" });

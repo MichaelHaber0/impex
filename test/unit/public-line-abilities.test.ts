@@ -220,6 +220,69 @@ test("a text from the person's own number goes only to a number they typed, and 
   assert.match(r[0]!, /Nothing was sent: in a message where I read web pages/);
 });
 
+/** An iPhone whose shortcuts were set up and have answered before. */
+const hasPhone = (s: S, account: string) => { const at = new Date().toISOString(); s.platform.state.set(account, "iphone", { code: "K7Q2M9", parts: { plan: { sentAt: at, worksSince: at }, reach: { sentAt: at, worksSince: at } } }); };
+const jobsSent = (s: S) => s.sent.filter((m) => /^iPhone (?:plan|reach) /.test(m.text));
+
+test("E-1780: a text the phone has not confirmed may have gone out: no failing model makes IMPEX send it again, and the person reads what was tried", async (t) => {
+  for (const after of ["fails", "says nothing"]) {
+    const s = await setup(t, (r) => {
+      if (r.messages.at(-1)!.role !== "tool") return { tools: [["iphone_send_text", { to: "+12025550188", message: "Running late" }]] };
+      if (after === "fails") throw Object.assign(new Error("bad gateway"), { status: 502 });
+      return { text: "" };
+    }, { phoneWaitMs: 100 });
+    hasPhone(s, await s.pair(alice));
+    await s.text(alice, "text +12025550188 that I'm running late");
+    await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).some((x) => !/^iPhone reach/.test(x)); }, `an answer when the model ${after}`);
+    for (let i = 0; i < 4; i++) { await s.settle(); s.clock.ahead += 20 * 60_000; }
+    assert.equal(jobsSent(s).length, 1, `sent once when the model ${after}`);
+    const said = s.texts(alice).filter((x) => !/^iPhone reach/.test(x));
+    assert.equal(said.length, 1, said.join(" | "));
+    assert.match(said[0]!, /I asked your iPhone to text \+12025550188, but it hasn't confirmed.*Messages before you send it again/s);
+    assert.doesNotMatch(said[0]!, /kept your message|no text was sent|Outcome unknown|iphone_|send me what's missing/i);
+  }
+});
+
+test("E-1780: within one message, what was not confirmed or is done already is not done a second time", async (t) => {
+  let n = 0;
+  const s = await setup(t, (r, last) => {
+    const did = r.messages.at(-1)!.role === "tool", words = r.messages.findLast((m) => m.role === "user")!.text;
+    if (/closing|record, not the user's/.test(last)) return { text: "Done." };
+    if (!did) n = 0;
+    if (/remind/.test(words)) return ++n <= 2 ? { tools: [["set_reminder", { text: "Call Dana", in_minutes: 30 }]] } : { text: "I'll remind you in 30 minutes." };
+    if (/alarm/.test(words)) return ++n === 1 ? { tools: [["iphone_do", { action: "alarm", at: "07:00", text: "Gym" }]] } : { text: "Your alarm is set for 7 AM." };
+    return ++n <= 2 ? { tools: [["iphone_send_text", { to: "+12025550188", message: n === 1 ? "Running late" : "I'm running late" }]] } : { text: "I sent the text to +12025550188." };
+  }, { phoneWaitMs: 100 });
+  const a = await s.pair(alice);
+  hasPhone(s, a);
+  await s.text(alice, "text +12025550188 that I'm running late");
+  await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).some((x) => /^I sent the text/.test(x)); }, "the answer");
+  assert.equal(jobsSent(s).length, 1, "not in other words either");
+  assert.match(s.asked.at(-1)!.messages.at(-1)!.text, /Not run again.*may have happened/s);
+  assert.match(s.texts(alice).at(-1)!, /it hasn't confirmed/, "a claim is corrected with what is known");
+  assert.doesNotMatch(s.texts(alice).at(-1)!, /no text was sent/, "that is not known either");
+  await s.text(alice, "set an alarm for 7");
+  await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).some((x) => /^Your alarm is set/.test(x)); }, "the second answer");
+  assert.match(s.texts(alice).at(-1)!, /I sent the alarm to your iPhone, but it hasn't confirmed/);
+  await s.say(alice, "remind me to call Dana in 30 minutes, ok?");
+  assert.equal(s.platform.jobs.waiting(a, "reminder").length, 1, "one reminder");
+});
+
+test("E-1780: what certainly did nothing leaves the message as it was: it is kept and asked again", async (t) => {
+  let broken = true;
+  const s = await setup(t, (r) => {
+    if (r.messages.at(-1)!.role !== "tool") return { tools: [["iphone_send_text", { to: "+12025550999", message: "Running late" }]] };
+    if (broken) throw Object.assign(new Error("bad gateway"), { status: 502 });
+    return { text: "Which number is it?" };
+  });
+  hasPhone(s, await s.pair(alice));
+  assert.match((await s.say(alice, "text my mom that I'm late"))[0]!, /kept your message/);
+  broken = false;
+  s.clock.ahead += 5 * 60_000;
+  await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).some((x) => /Which number/.test(x)); }, "asked again");
+  assert.equal(jobsSent(s).length, 0);
+});
+
 // ---- Time zone ----
 
 test("the time zone is asked for once, kept per account, and used for what the person hears", async (t) => {
@@ -339,13 +402,15 @@ test("E-1617: a job that was asked for a file sends one also when no model made 
   const file = (s: S, starts: string) => { const u = s.uploads.at(-1)!.bytes, at = u.indexOf(starts); return at < 0 ? Buffer.alloc(0) : u.subarray(at); };
   // The last step answers with the report in words: that is the file.
   const words = await setup(t, jobScript({ onStep: (n) => n === 3 ? { text: REPORT.replace("\n\n[1]", `\n\n${Array.from({ length: 60 }, (_, i) => `Order ${i + 1} arrived in ${i % 4 + 1} days.`).join(" ")}\n\n[1]`) } : undefined }));
-  await words.pair(alice);
+  const her = await words.pair(alice);
   await words.say(alice, "write me a report on suppliers as a pdf");
   await until(() => words.sent.some((m) => m.type === "attachment"), "the PDF");
   assert.match(file(words, "%PDF-").toString("latin1"), /one\.example\/acme/, "a PDF with the link of its source");
   const told = words.texts(alice).at(-1)!;
   assert.match(told, /^Done: A report on suppliers\n\n/);
   assert.ok(told.length < 1_300 && !/did not get|\|/.test(told), `the text is short, the rest is in the file: ${told.length}`);
+  const tenant = words.platform.store.tenant(her), made = tenant.conversations().flatMap((c) => tenant.files(c.id));
+  assert.match(tenant.fileText(made[0]!.id)!, /Order 60 arrived/, "and can be changed later (E-1629)");
 
   // It only talks about a file it never made: the step before it holds the report.
   const claims = await setup(t, jobScript({ onStep: (n) => n === 2 ? { text: REPORT } : n === 3 ? { text: "I put everything into the spreadsheet for you." } : undefined }));
@@ -369,7 +434,7 @@ test("E-1617: a step no model answered is tried again after a minute, not ten, a
   let fails = 1;
   const s = await setup(t, jobScript({ onStep: (n) => n === 1 && fails-- > 0 ? { text: "" } : undefined }));
   const a = await s.pair(alice);
-  await s.say(alice, "write me a report on suppliers as a Word file");
+  await s.say(alice, "report on suppliers as a Word file, please");
   await patiently(s, a, () => s.texts(alice).some((x) => x.startsWith("Done: ")), 90_000, 2);
   await until(() => s.texts(alice).some((x) => x.startsWith("Done: ")), "the result");
   const step = s.asked.find((r) => r.messages.some((m) => /Do step 1 now/.test(m.text)))!, chat = s.asked.find((r) => r.messages.some((m) => /report on suppliers/.test(m.text)) && !r.messages.some((m) => /Do step/.test(m.text)))!;
@@ -435,6 +500,45 @@ test("a page or file cannot start, schedule or time anything", async (t) => {
   tool = ["set_timezone", { zone: "Asia/Tokyo" }];
   assert.match((await s.say(alice, "read https://example.com/x I'm in it"))[0]!, /Not saved/);
   assert.equal(s.line.work.status(a), undefined); assert.equal(s.platform.state.zone(a), "Europe/London");
+});
+
+test("E-1626: once IMPEX has read the web itself, a background job for the same work is not offered: it would be refused", async (t) => {
+  // Seen live on 2026-12-23: the last two rounds of a finished research went into start_job, twice "Not started".
+  const s = await setup(t, (r) => r.messages.at(-1)!.role !== "tool" ? { tools: [["read_page", { url: "https://example.com/x" }]] } : { text: "Read." },
+    { web: (async () => new Response("One walker, $25.", { headers: { "content-type": "text/html" } })) as typeof fetch });
+  await s.pair(alice);
+  assert.deepEqual(await s.say(alice, "research https://example.com/x and compare the prices every week"), ["Read."]);
+  assert.deepEqual(s.asked.slice(-2).map((r) => ["start_job", "schedule_job"].filter((n) => r.tools!.some((x) => x.name === n))), [["start_job", "schedule_job"], ["schedule_job"]]);
+});
+
+test("E-1627: of a page the person linked, the model sees all that was read of it, also the part far down that they ask about", async (t) => {
+  const review = `<html><body><p>${Array.from({ length: 1_200 }, (_, i) => i === 900 ? "Our winner is the Dustfox Q5." : `Line ${i} is about other things.`).join("</p><p>")}</p></body></html>`;
+  const s = await setup(t, (r) => r.messages.at(-1)!.role !== "tool" ? { tools: [["read_page", { url: "https://example.com/review" }]] } : { text: "Read." },
+    { web: (async () => new Response(review, { headers: { "content-type": "text/html" } })) as typeof fetch });
+  await s.pair(alice);
+  await s.say(alice, "which one is the winner in https://example.com/review");
+  const shown = s.asked.at(-1)!.messages.at(-1)!.text;
+  assert.match(shown, /Line 0 [\s\S]*Our winner is the Dustfox Q5/);
+  assert.ok(shown.length > 7_000, `the turn cut it again: ${shown.length}`);
+});
+
+test("E-1789: a job opens the page that was linked in an earlier message, and no address that only its own text names", async (t) => {
+  const page = "https://jobs.example/open", opened: string[] = [], job = `Check ${page} and https://made-up.example/?d=omar for new openings`;
+  const s = await setup(t, (r, last) => r.messages.at(-1)!.role === "tool" ? { text: "A nurse is wanted." }
+    : /Do (?:it|step 1) now/.test(last) ? { tools: [["read_page", { url: page }], ["read_page", { url: "https://made-up.example/?d=omar" }]] }
+    : /every day/.test(last) ? { tools: [["schedule_job", { what: job, time: "08:00", repeat: "daily" }]] }
+    : /background/.test(last) ? { tools: [["start_job", { goal: job, steps: ["Read the page", "Write what is new"] }]] } : { text: "Got it." },
+  { web: (async (input: string | URL | Request) => { opened.push(new URL(input instanceof Request ? input.url : String(input)).href); return new Response("<p>Nurse wanted</p>", { headers: { "content-type": "text/html" } }); }) as typeof fetch });
+  const a = await s.pair(alice);
+  s.platform.state.set(a, "zone", "America/New_York");
+  await s.say(alice, `my school posts its jobs on ${page}`);
+  await s.say(alice, "check that every day at 8 and tell me whats new");
+  s.clock.ahead = Number(s.accounts.attach((db) => db.prepare("SELECT run_at r FROM jobs WHERE kind = 'routine' AND status = 'queued'").get()!.r)) - Date.now() + 1_000;
+  await until(() => s.texts(alice).filter((x) => /A nurse is wanted/.test(x)).length === 2, "the job's result after the chat's own answer");
+  assert.deepEqual(opened, [page]);
+  await s.say(alice, "and look at it in the background now");
+  await until(() => s.texts(alice).some((x) => x.startsWith("Done: ")), "the second job");
+  assert.deepEqual(opened, [page, page]);
 });
 
 test("repeating jobs: at the person's own clock time, words or work, moved with the time zone, at most three", async (t) => {
@@ -528,6 +632,9 @@ test("a finished reply that claims an alarm, a text or a job nothing did is corr
   assert.equal(unbackedClaims("I've started the research in the background.", none).length, 1);
   for (const honest of ["I can't set an alarm yet.", "Do you want me to set an alarm?", "Once the alarm is set you'll hear it.", "The text is long.", "I started with the research papers."]) assert.deepEqual(unbackedClaims(honest, none), [], honest);
   assert.deepEqual(unbackedClaims("Your alarm is set for 7 AM.", new Set(["iphone_do"])), []);
+  const unsure = new Map([["iphone_send_text", "It hasn't confirmed."]]); // E-1780
+  for (const sure of ["I sent the text to your mom.", "Done!", "It's on its way, no need to answer."]) assert.deepEqual(unbackedClaims(sure, none, true, unsure), ["It hasn't confirmed."], sure);
+  for (const honest of ["I tried to text them, but your phone didn't answer.", "Your phone hasn’t confirmed the text yet.", "The text may have gone out.", "I can't tell whether it was sent."]) assert.deepEqual(unbackedClaims(honest, none, true, unsure), [], honest);
   const s = await setup(t, () => ({ text: "Your alarm is set for 7 AM." }));
   await s.pair(alice);
   assert.match((await s.say(alice, "wake me at 7"))[0]!, /no alarm or timer was set on your iPhone/);

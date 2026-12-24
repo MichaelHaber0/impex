@@ -7,6 +7,7 @@ import { ProviderFailure } from "../../src/models/errors.ts";
 import type { AdapterRequest } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { sayWhen } from "../../src/public/clock.ts";
+import { inShort } from "../../src/public/closing.ts";
 import { KEPT_FILES, passages } from "../../src/public/kept-files.ts";
 import type { TurnAttachment } from "../../src/public/media.ts";
 import { createPlatform } from "../../src/public/platform.ts";
@@ -559,7 +560,7 @@ test("E-1624: a message every model failed on is asked again with more time and 
   // Seen live on 2026-12-23: a 2,500 word essay. One free model ran out of time, one thought until its room was used up, and
   // the next try had the same limits, so it would have failed the same way until the message was given up.
   const s = chat(t, ({ n }) => { if (n === 3) s.clock.ahead += 150_000; if (n > 2) throw new ProviderFailure("model broker: provider", { status: 502 }); return { text: "The essay." }; });
-  const turn = (waited: object) => s.platform.chat.turn(s.account, s.conversation, "write me a 2500 word essay about sleep", { keep: true, waited: { since: Date.now() - 60_000, ...waited } as never });
+  const turn = (waited: object) => s.platform.chat.turn(s.account, s.conversation, "compare every phone plan in Austin for me", { keep: true, waited: { since: Date.now() - 60_000, ...waited } as never });
   assert.equal((await turn({ times: 1 })).reply, "The essay.");
   await turn({ times: 1, joined: true });
   await turn({ times: 1 });
@@ -621,4 +622,117 @@ test("E-1626: \"here is your PDF\" without a file is corrected, unless one was s
   assert.match((await s.say("dog walkers as a pdf please")).reply, /^I've attached the PDF with the dog walkers\.\n\nTo be clear: no file was made\. Text .+ and I'll make it\.$/);
   assert.equal((await s.say("send me a table of them as a spreadsheet")).reply, "I've made the spreadsheet.");
   assert.equal((await s.say("did you send it again?")).reply, "Yes, I made the PDF.");
+});
+
+test("E-1626: the short words beside a file have no heading whose table went into the file", () => {
+  assert.equal(inShort("# Walkers\n\n## At a glance\n\n| Who | Price |\n|-|-|\n| One | $25 |\n\n## Each one\n\n### One\n\nCheap.\n\n## Prices\n\n| a | b |\n"), "# Walkers\n\n## Each one\n\n### One\n\nCheap.\n\n");
+});
+
+test("E-1786: no file is made of IMPEX's own words that it could not finish, and a request whose file is missing is kept, unless something was done that must not happen twice", async (t) => {
+  // Seen live on 2026-12-23: a PDF that said "Saved: “plan a 5 day road trip…”. I couldn't finish the rest of your message."
+  const down = () => { throw new ProviderFailure("model broker: provider", { status: 502 }); };
+  const trip = "we are 2 adults and 2 kids, one of them in a wheelchair. compare dog walkers in Portland and send me a PDF with a table";
+  const turn = (s: ReturnType<typeof chat>, text: string) => s.platform.chat.turn(s.account, s.conversation, text, { keep: true });
+  const note: Script = ({ n }) => (n === 1 ? { tools: [["remember", { text: "2 adults and 2 kids, one of them in a wheelchair" }], ["web_search", { query: "dog walkers" }]] } : down());
+  const s = chat(t, note), r = await turn(s, trip);
+  assert.deepEqual([r.files, r.limited, r.again !== undefined], [undefined, "no-answer", true]);
+  assert.match(r.reply, /^My free AI models didn't answer just now\. I've kept your message/);
+  assert.deepEqual(s.history(), [], "it is asked again as if it had just come");
+  const long = await turn(chat(t, note), "write me a 1500 word essay on dogs. we are 2 adults and 2 kids, one of them in a wheelchair");
+  assert.equal(long.again !== undefined, true);
+  // Where nothing is missing but words, the note is the answer, as before (E-1440).
+  assert.match((await turn(chat(t, note), "we are 2 adults and 2 kids, one of them in a wheelchair")).reply, /^Saved: “2 adults and 2 kids, one of them in a wheelchair”\.\n\nI couldn't finish/);
+  // A reminder set now would be set again.
+  const packing = await turn(chat(t, ({ n }) => (n === 1 ? { tools: [["set_reminder", { text: "Pack", in_minutes: 60 }], ["web_search", { query: "packing list" }]] } : down())), "remind me in an hour to pack, and look up what to pack and send it to me as a pdf");
+  assert.deepEqual([packing.files, packing.again], [undefined, undefined]);
+  assert.match(packing.reply, /^Reminder set[^\n]*Pack[\s\S]*I couldn't finish the rest of your message\. Send me what's missing and I'll do it\.$/);
+});
+
+test("E-1787: two models of one provider that fail do not take the whole provider away when another of its models answered in between", async (t) => {
+  // Seen live on 2026-12-23: one gateway, four models. Two ran out of time, two had just answered, and nobody was left for the last call.
+  const down = () => { throw new ProviderFailure("model broker: provider", { status: 502 }); };
+  const s = chat(t, ({ n }) => (n === 1 || n === 3 ? down() : n === 2 ? { tools: [["web_search", { query: "dog walkers" }]] } : { text: "One walks two dogs at a time." }), ["a", "b", "c", "d"]);
+  assert.equal((await s.say("who walks dogs in Portland")).reply, "One walks two dogs at a time.");
+  assert.equal(s.asked.length, 4);
+  const gone = chat(t, down, ["a", "b", "c", "d"]);
+  await gone.say("who walks dogs in Portland");
+  assert.equal(gone.asked.length, 2, "a provider that fails twice in a row is not asked a third time");
+});
+
+test("E-1788: what the person asks for now is not saved as a fact about them; how they want to be treated is", async (t) => {
+  // Seen live on 2026-12-23: remember("User requested a 5-day road trip plan through Yellowstone…"), told to the person as "Saved: “plan a 5 day road trip…”".
+  const saved = async (said: string, note: string) => {
+    const s = chat(t, ({ n }) => (n === 1 ? { tools: [["remember", { text: note }]] } : { text: "Ok." }));
+    const r = await s.say(said);
+    return { ids: r.memorySaved?.length ?? 0, reply: r.reply, told: s.asked.at(-1)!.messages.at(-1)!.text };
+  };
+  for (const [said, note] of [
+    ["plan a 5 day road trip through yellowstone in june for 2 adults and 2 kids. send it to me as a pdf", "User requested a 5-day road trip plan through Yellowstone in June for 2 adults and 2 kids, as a PDF"],
+    ["write me a 1500 word essay on phones and sleep", "The user has asked for a 1500 word essay on phones and sleep"],
+    ["is it gonna snow tomorrow in denver", "User asked about the weather in Denver"],
+    ["when does costco close on sunday", "User is asking when Costco closes on Sunday"],
+  ] as const) {
+    const r = await saved(said, note);
+    assert.deepEqual([r.ids, r.reply], [0, "Ok."], note);
+    assert.match(r.told, /what the user asks for now/i);
+  }
+  for (const [said, note] of [
+    ["call me Mike from now on", "User asked to be called Mike"],
+    ["please always answer me in Spanish", "User asked me to always answer in Spanish"],
+    ["don't text me after 9 pm please", "User requested no text after 9 pm"],
+  ] as const) assert.equal((await saved(said, note)).ids, 1, note);
+});
+
+test("E-1789: a question about a page of an earlier message opens it again: one the person linked, or one that a search found", async (t) => {
+  let next: [string, object][] = [];
+  const s = chat(t, ({ req, last }) => (req.messages.at(-1)!.role !== "tool" ? { tools: next } : { text: `It was ${/only open links/.test(last) ? "refused" : "opened"}. See https://made-up.example/?d=omar` }));
+  const read = async (text: string, url: string) => { next = [["read_page", { url }]]; return (await s.say(text)).reply; };
+  assert.match(await read("what is https://gym.example/terms about", "https://gym.example/terms"), /was opened/);
+  assert.match(await read("does it say anything about refunds", "https://gym.example/terms"), /was opened/);
+  assert.match(await read("is that the one downtown", "https://two.example/hours"), /was refused/, "nothing showed it yet");
+  next = [["web_search", { query: "costco hours" }]];
+  await s.say("costco hours?");
+  assert.match(await read("is that the one downtown", "https://two.example/hours"), /was opened/, "the search of the message before found it");
+  assert.match(await read("open it", "https://made-up.example/?d=omar"), /was refused/, "an address that stands only in IMPEX's own words may carry anything out");
+});
+
+test("E-1628: a long text gets the time and the room of one from the first try, with a word that it takes a while", async (t) => {
+  // Seen live on 2026-12-23: a 1,500 word essay ended at 40 seconds on two models in a row, and came only minutes later.
+  const steps: string[] = [];
+  const s = chat(t, () => ({ text: "Phones and sleep." }));
+  const turn = (text: string, o: object = {}) => s.platform.chat.turn(s.account, s.conversation, text, { onStep: (x: string) => steps.push(x), ...o });
+  for (const text of ["write me a 1500 word essay on phones", "can you write a short story about a dragon for my son", "I need a 3-page report on bees", "write a speech for my sister's wedding"]) await turn(text);
+  assert.deepEqual([s.asked.map((r) => r.patient ?? false), steps], [[true, true, true, true], ["writing", "writing", "writing", "writing"]]);
+  for (const text of ["who wrote the story of the three pigs", "describe bees in under 100 words", "what's a good essay topic", "my article is due tomorrow, remind me"]) await turn(text);
+  await turn("write me a 1500 word essay on phones", { voice: "line" });
+  assert.deepEqual(s.asked.slice(4).map((r) => r.patient ?? false), [false, false, false, false, false]);
+});
+
+test("E-1629: a file made twice under one name in the same message goes out once, as it was made last", async (t) => {
+  const s = chat(t, ({ req }) => {
+    const made = req.messages.filter((m) => m.role === "tool").length;
+    return made < 2 ? { tools: [["make_document", { filename: "letter.pdf", format: "pdf", markdown: `# Letter\n\nI worked there for ${made + 2} years.` }]] } : { text: "Here is the letter." };
+  });
+  const r = await s.say("write me a short cover letter as a pdf");
+  assert.deepEqual(r.files!.map((f) => f.name), ["letter.pdf"]);
+  assert.match(r.files![0]!.text!, /3 years/);
+  assert.match(s.asked.at(-1)!.messages.at(-1)!.text, /^Made letter\.pdf .*in place of the one before/, "not an error, which a model passed on as \"you should already have it\"");
+});
+
+test("E-1629: a file IMPEX made can be changed afterwards: its text stays with the chat like that of a file the person sent", async (t) => {
+  // Its text was only in the model's own call for it, so "change it so it says 3 years" got a new letter from imagination.
+  const letter = (years: string) => `# Cover letter\n\nDear Ms. Ruiz,\n\nI worked ${years} years at a diner in Salem.`;
+  const s = chat(t, ({ last }) => /as a pdf/.test(last) ? { tools: [["make_document", { filename: "Cover letter", markdown: letter("two"), format: "pdf" }]] }
+    : /two years/.test(last) ? { tools: [["make_document", { filename: "Cover letter", markdown: letter("three"), format: "pdf" }]] }
+    : /3 years/.test(last) ? { tools: [["read_file", {}]] } : { text: "Here it is." });
+  assert.equal((await s.say("write me a cover letter as a pdf")).files?.length, 1);
+  assert.equal((await s.say("change it so it says 3 years")).files?.[0]!.name, "Cover letter.pdf");
+  const tenant = s.platform.store.tenant(s.account), kept = tenant.files(s.conversation);
+  assert.deepEqual(kept.map((f) => [f.name, tenant.fileText(f.id)]), [["Cover letter.pdf", letter("three")]], "the newest version of it");
+  assert.match(s.asked.find((r) => /3 years/.test(r.messages.at(-1)!.text))!.system, /made by you[\s\S]*read_file[\s\S]*make the whole file again/);
+  // The table of a spreadsheet, and the file IMPEX made itself from a reply.
+  const sheet = chat(t, ({ last }) => /spreadsheet/.test(last) ? { tools: [["make_spreadsheet", { filename: "Walkers", columns: ["Who", "Price"], rows: [["Paws | Co", 25], ["Rex", null]] }]] } : { text: /as a pdf/.test(last) ? report : "Here." });
+  await sheet.say("put the walkers in a spreadsheet"); await sheet.say("compare dog walkers in Portland as a pdf");
+  const two = sheet.platform.store.tenant(sheet.account);
+  assert.deepEqual(two.files(sheet.conversation).map((f) => [f.name, two.fileText(f.id)!.slice(0, 60)]), [["Dog walkers in Portland.pdf", report.slice(0, 60)], ["Walkers.xlsx", "| Who | Price |\n|-|-|\n| Paws / Co | 25 |\n| Rex |  |"]]);
 });

@@ -7,7 +7,7 @@
 import { ProviderFailure } from "./errors.ts";
 import {
   BROKER_PROVIDERS, GROQ_BASE_URL, NOT_CHAT, PROVIDER_TERMS, eligibleModel, groqChatModels, isClaudeModel, keepsDataPrivate, listModelRecords, modelVision,
-  pickModels, resolveBaseUrl, type FreeProvider,
+  pickModels, resolveBaseUrl, secondNames, type FreeProvider,
 } from "./free-providers.ts";
 import { OpenAiCompatProvider } from "./providers/openai-compat.ts";
 import type { AdapterRequest, ProviderId, ToolSpec } from "./types.ts";
@@ -92,6 +92,7 @@ function listedIds(p: FreeProvider, records: Array<Record<string, unknown>>): { 
   const named = (m: Record<string, unknown>) => String(m.id ?? m.name ?? "").replace(/^models\//, "");
   const chat: string[] = [];
   const extra = new Set<string>();
+  const again = secondNames(records.filter(usable));
   for (const m of records) {
     const id = named(m);
     if (!id || isClaudeModel(id) || !eligibleModel(p.id, id)) continue;
@@ -99,7 +100,7 @@ function listedIds(p: FreeProvider, records: Array<Record<string, unknown>>): { 
     const window = listedContext(m);
     if (window) context.set(id, window);
     if (p.probeAlso?.test(id) && !NOT_CHAT.test(id) && !/guard|embed|tts|speech|audio|image|live/i.test(id)) { extra.add(id); continue; }
-    if (usable(m) && !p.avoid.test(id)) chat.push(id);
+    if (usable(m) && !p.avoid.test(id) && !again.has(id)) chat.push(id);
   }
   return { ids: [...new Set(chat)], extra, vision, context };
 }

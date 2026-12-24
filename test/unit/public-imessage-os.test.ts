@@ -56,7 +56,7 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
   };
   const turns: { account: string; text: string; attachments?: { kind: string; mime: string; size: number }[]; quoted?: string[] }[] = [];
   const pub = createPublicIMessage({
-    projectId, webhookSecrets: [`whsec_${key.toString("base64")}`], apiKey: "test-key", dbFile: path.join(dir, "imessage-os.sqlite"),
+    projectId, webhookSecrets: [`whsec_${key.toString("base64")}`], apiKey: "test-key", dbFile: path.join(dir, "imessage-os.sqlite"), key,
     accountFor: ({ phone, text, linePhone }) => accept(phone, text, linePhone),
     turn: (account, text, signal, input) => {
       turns.push({ account, text, ...(input?.attachments.length ? { attachments: input.attachments.map((a) => ({ kind: a.kind, mime: a.mime, size: a.bytes.length })) } : {}), ...(input?.quoted ? { quoted: input.quoted } : {}) });

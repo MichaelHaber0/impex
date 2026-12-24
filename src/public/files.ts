@@ -7,7 +7,8 @@ import { writeXlsx, type Table } from "../tools/builtin/data.ts";
 import { pdfHolds, toPdf } from "../tools/builtin/pdf.ts";
 import type { Tool } from "../tools/registry.ts";
 
-export interface TurnFile { name: string; mime: string; bytes: Buffer }
+/** `text`: what it was made from. It stays with the chat, so that the file can be changed later (E-1629). */
+export interface TurnFile { name: string; mime: string; bytes: Buffer; text?: string }
 export const FILE_LIMITS = { perTurn: 3, totalBytes: 5 * 1024 * 1024, markdownChars: 60_000, rows: 5_000, columns: 40 };
 
 export const MIME = {
@@ -26,12 +27,13 @@ export class TurnFiles {
   readonly files: TurnFile[] = [];
   private bytes = 0;
   add(f: TurnFile): string {
-    if (this.files.length >= FILE_LIMITS.perTurn) throw new Error(`At most ${FILE_LIMITS.perTurn} files per message.`);
-    if (this.bytes + f.bytes.length > FILE_LIMITS.totalBytes) throw new Error("These files are too large to send in one message.");
-    if (this.files.some((x) => x.name === f.name)) throw new Error(`A file named ${f.name} was already made in this message; pick another name.`);
-    this.files.push(f);
-    this.bytes += f.bytes.length;
-    return `Made ${f.name} (${Math.max(1, Math.round(f.bytes.length / 1024))} KB). It goes to the user with your reply; do not paste its content again.`;
+    // Made again under its name, with something changed: the newer one goes (E-1629).
+    const at = this.files.findIndex((x) => x.name === f.name), before = this.files[at]?.bytes.length ?? 0;
+    if (at < 0 && this.files.length >= FILE_LIMITS.perTurn) throw new Error(`At most ${FILE_LIMITS.perTurn} files per message.`);
+    if (this.bytes - before + f.bytes.length > FILE_LIMITS.totalBytes) throw new Error("These files are too large to send in one message.");
+    if (at < 0) this.files.push(f); else this.files[at] = f;
+    this.bytes += f.bytes.length - before;
+    return `Made ${f.name} (${Math.max(1, Math.round(f.bytes.length / 1024))} KB)${at < 0 ? "" : " in place of the one before"}. It goes to the user with your reply; do not paste its content again.`;
   }
 }
 
@@ -61,9 +63,13 @@ export function asksForFile(words: string): FileKind | undefined {
 function documentOf(markdown: string, pdf: boolean, filename: string, title?: string): TurnFile {
   const ext = pdf && pdfHolds(markdown) ? "pdf" : "docx", name = safeName(filename, ext), blocks = parseMarkdown(markdown);
   const heading = blocks.find((b) => b.kind === "heading") as { text?: string } | undefined, called = (title ?? heading?.text ?? name.replace(/\.\w+$/, "")).slice(0, 200);
-  return { name, mime: MIME[ext], bytes: ext === "pdf" ? toPdf(blocks, called) : toDocx(blocks, called) };
+  return { name, mime: MIME[ext], bytes: ext === "pdf" ? toPdf(blocks, called) : toDocx(blocks, called), text: markdown };
 }
-const sheetOf = (table: Table, filename: string): TurnFile => { const name = safeName(filename, "xlsx"); return { name, mime: MIME.xlsx, bytes: writeXlsx(table, name.replace(/\.xlsx$/, "").slice(0, 31)) }; };
+const rowOf = (cells: readonly unknown[]) => `| ${cells.map((c) => String(c ?? "").replaceAll("|", "/").replace(/\s+/g, " ")).join(" | ")} |`;
+function sheetOf(table: Table, filename: string): TurnFile {
+  const name = safeName(filename, "xlsx");
+  return { name, mime: MIME.xlsx, bytes: writeXlsx(table, name.replace(/\.xlsx$/, "").slice(0, 31)), text: [rowOf(table.columns), `|${"-|".repeat(table.columns.length)}`, ...table.rows.map(rowOf)].join("\n") };
+}
 
 /** A finished text as the file that was asked for, made without a model (E-1617). A text without a table is no spreadsheet: undefined. */
 export function fileFrom(markdown: string, kind: FileKind, called: string): TurnFile | undefined {

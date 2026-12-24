@@ -25,10 +25,10 @@ const SAYS: Record<Refusal, { why: string; kept: string; again: string }> = {
   "pool-limit": { why: "My free AI capacity for today is used up.", kept: "will answer it after that", again: "then" },
 };
 
-/** Two or three plain sentences. `kept`: the message is answered later by itself; otherwise the person is told to try again. */
-export function limitText(reason: Refusal, o: { now: number; retryAt?: number | undefined; zone?: string | undefined; kept?: boolean }): string {
+/** Two or three plain sentences. `kept`: the message is answered later by itself; otherwise the person is told to try again. `vision`: there is a picture to look at, which fewer models can. */
+export function limitText(reason: Refusal, o: { now: number; retryAt?: number | undefined; zone?: string | undefined; kept?: boolean; vision?: boolean }): string {
   const s = SAYS[reason], daily = reason === "user-limit" || reason === "pool-limit";
-  const why = daily && o.retryAt !== undefined ? `${s.why} It resets ${sayWhen(o.retryAt, o.now, o.zone)}.` : s.why;
+  const why = daily && o.retryAt !== undefined ? `${s.why} It resets ${sayWhen(o.retryAt, o.now, o.zone)}.` : o.vision && reason === "no-free-model" ? "The free AI models that can see pictures are busy right now." : s.why;
   return o.kept ? `${why} I've kept your message and ${s.kept}.` : `${why} Please try again ${s.again}.`;
 }
 

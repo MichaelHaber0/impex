@@ -13,7 +13,7 @@ import path from "node:path";
 import type { Limits } from "./controller.ts";
 import { makeMessage } from "./protocol.ts";
 import type { Store } from "./store.ts";
-import { pidAlive } from "./store.ts";
+import { stillRunning } from "../shared/running.ts";
 
 export interface LoopInfo {
   /** Set while controller.run is in progress; cleared when it returns. */
@@ -61,7 +61,7 @@ export interface Assessment {
 const MIN = 60_000;
 
 /** What the controller's own files say, judged at `now`. Pure apart from reading the store and one liveness probe. */
-export function assess(store: Store, now: Date, limits: Limits, opts: WatchdogOptions = DEFAULT_WATCHDOG, alive: (pid: number) => boolean = pidAlive): Assessment {
+export function assess(store: Store, now: Date, limits: Limits, opts: WatchdogOptions = DEFAULT_WATCHDOG, alive: (pid: number, since?: number) => boolean = stillRunning): Assessment {
   const t = now.getTime();
   const control = store.control();
   if (control.mode !== "run" && control.by !== "controller") {
@@ -72,6 +72,8 @@ export function assess(store: Store, now: Date, limits: Limits, opts: WatchdogOp
   const base = { pid: lock.pid };
   const beat = t - Date.parse(lock.heartbeat);
   if (beat > opts.heartbeatMin * MIN) {
+    // A program that began after the last beat got the dead controller's number: it is never stopped (E-1551).
+    if (!alive(lock.pid, Date.parse(lock.heartbeat))) return { verdict: "not_running", action: "start", reasons: [`process ${lock.pid} is another program by now`] };
     return { verdict: "stalled", action: "restart", ...base, reasons: [`process ${lock.pid} has not beaten for ${Math.round(beat / MIN)} min (limit ${opts.heartbeatMin})`] };
   }
   const state = store.loadState(now);

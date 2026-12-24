@@ -17,7 +17,7 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
       kind: z.enum(MEMORY_KINDS).optional().describe("Default for a new memory: fact. When replacing a memory, defaults to its existing kind."),
       replaces: z.string().optional().describe("Id of an existing memory this corrects or updates."),
       topic: z.enum(MEMORY_TOPICS).optional().describe("Read from the text if left out."),
-      expires_in_days: z.number().int().min(1).max(365).optional().describe("For something true only for a while (a trip, a deadline, a plan for this week): after this many days the note is no longer shown. Leave out for lasting facts."),
+      expires_in_days: z.number().int().min(1).max(365).optional().describe("Only for what is true for a while: for how many days it is shown."),
     })
     .strict();
 

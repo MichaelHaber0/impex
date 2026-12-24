@@ -2,7 +2,7 @@
 // stored chat that would bring it back, and nothing else is. Mocked: scripted models and stub Photon; the store is real.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Accounts } from "../../src/public/accounts.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { onlyForgets, scopeOf } from "../../src/public/forget.ts";
@@ -113,17 +113,229 @@ test("E-1611: what was never noted is deleted from the chat; the request itself 
 });
 
 test("E-1611: how much is deleted is read from the person's words: everything only when they say so", () => {
-  const want: Record<ReturnType<typeof scopeOf>, string[]> = {
+  const want: Partial<Record<ReturnType<typeof scopeOf>, string[]>> = {
     everything: ["forget everything", "Forget everything please.", "delete everything u know about me", "erase all you have on me", "pls delete all my data", "forget everything about me", "wipe your memory", "remove everything from your memory", "delete all the stuff you saved about me",
       "forget what you know about me", "delete whatever you've saved", "can you delete all my personal info?", "olvida todo lo que sabes de mí", "oublie tout", "lösche alles was du über mich weißt", "delete all of my information"],
     chat: ["clear this chat", "delete our conversation", "wipe the whole conversation", "delete all my messages", "clear the history"],
     "never mind": ["forget it", "nah forget it", "forget it, i'll do it myself", "forget about the report", "ok forget about it"],
-    part: ["forget all of that", "delete that", "forget my birthday", "forget that i live in denver", "forget everything i told you about my sister", "forget everything except my name", "delete the messages from yesterday", "delete it and send me the data",
+    some: ["forget everything except my name"],
+    part: ["forget all of that", "delete that", "forget my birthday", "forget that i live in denver", "forget everything i told you about my sister", "delete the messages from yesterday", "delete it and send me the data",
       "forget all of that, can you remember my dog's name is rex instead", "delete that reminder and text me the info", "forget what i told you", "delete my notes about the meeting", "delete the last message", "delete all my reminders", "forget the thing you saved yesterday", "clear my schedule for tomorrow"],
   };
   for (const [scope, all] of Object.entries(want)) for (const text of all) assert.equal(scopeOf(text), scope, text);
+  // E-1782: "all" without a word of what, so the talk before it decides.
+  const reminders = ["what are my reminders", "Your reminders: call mom, pay rent."];
+  for (const text of ["delete all", "clear everything", "ok delete everything", "remove all of them. delete all", "delete it all", "wipe everything", "borra todo", "efface tout", "lösche alles"]) {
+    for (const before of [[], reminders]) assert.equal(scopeOf(text, before), "unclear", text);
+    for (const before of [["what do u know about me", "You live in Denver."], ["what's saved on me?", "Your birthday."], ["delete all", "All of what? “forget everything” deletes all I know."]]) assert.equal(scopeOf(text, before), "everything", text);
+  }
+  for (const text of ["forget everything", "delete everything you know about me"]) assert.equal(scopeOf(text, reminders), "everything", text);
+  for (const text of ["delete all my chats", "clear all our conversations"]) assert.equal(scopeOf(text), "chats", text);
+  for (const text of ["clear all you have on my shopping list", "delete my info in the pdf"]) assert.equal(scopeOf(text), "part", text);
   for (const text of ["forget all of that", "forget my birthday"]) assert.ok(onlyForgets(text), text);
   for (const text of ["forget my birthday and remind me at 5", "forget that. what's 2+2"]) assert.ok(!onlyForgets(text), text);
+});
+
+test("E-1782: \"delete all\" after a list of reminders is about the reminders: it deletes nothing of what IMPEX knows, and IMPEX asks", async (t) => {
+  for (const words of ["delete all", "clear everything", "remove all of them. delete all", "ok delete everything", "delete all of them", "forget those", "delete my reminders"]) {
+    let failed = "";
+    const s = await setup(t, (req, last) => {
+      const said = req.messages.findLast((m) => m.role === "user")!.text;
+      if (req.messages.at(-1)!.role === "tool") { failed = last; return { text: said === words ? "All deleted!" : "Okay." }; }
+      if (said === words) return { tools: [["forget_memory", /those|them$/.test(words) ? {} : { about: "the reminders" }]] };
+      return /^my /.test(last) ? { tools: [["remember", { text: last }]] } : { text: "Your reminders: take pills, call mom, pay rent." };
+    });
+    const a = await s.pair(alice), tenant = s.platform.store.tenant(a);
+    await s.say(alice, "my daughter is allergic to penicillin");
+    await s.say(alice, "what are my reminders");
+    const before = tenant.allMessages().length, said = (await s.say(alice, words)).join("\n");
+    assert.deepEqual(notes(s, a), ["my daughter is allergic to penicillin"], words);
+    assert.equal(tenant.allMessages().length, before + 2, `${words}: the chat stays`);
+    assert.match(failed, /Nothing was deleted.*(?:forget everything|cancel_reminder)/s, words);
+    assert.match(said, /To be clear: nothing was deleted\./, `${words}: a claim that it was is corrected`);
+    await s.close();
+  }
+});
+
+test("E-1782: the same words delete everything when that is what was talked about", async (t) => {
+  for (const [asked, answer] of [["what do u know about me", "Your daughter is allergic to penicillin."], ["delete all", "Do you mean the reminders, or everything I know about you? Text “forget everything” for all of it."]] as const) {
+    const s = await setup(t, (req, last) => {
+      if (req.messages.at(-1)!.role === "tool") return { text: "Okay." };
+      return /^my /.test(last) ? { tools: [["remember", { text: last }]] } : last === asked ? { text: answer } : { tools: [["forget_memory", {}]] };
+    });
+    const a = await s.pair(alice);
+    await s.say(alice, "my daughter is allergic to penicillin");
+    await s.say(alice, asked);
+    assert.match((await s.say(alice, "delete everything")).join("\n"), /^Deleted: my 1 note about you/, asked);
+    assert.deepEqual(notes(s, a), []);
+    await s.close();
+  }
+});
+
+test("E-1782: \"clear this chat\" clears this chat; the person's other chats and their files stay, unless they say all chats", async (t) => {
+  const s = await setup(t, (req, last) => req.messages.at(-1)!.role === "tool" ? { text: "Done." } : /clear|delete/.test(last) ? { tools: [["forget_memory", {}]] } : { text: "ok" });
+  const a = await s.pair(alice), tenant = s.platform.store.tenant(a), now = Date.now();
+  const lease = tenant.createConversation("Lease", now), jokes = tenant.createConversation("Jokes", now);
+  tenant.keepFile(lease.id, "lease.pdf", "The rent is 1,450 dollars.", now);
+  tenant.keepFile(jokes.id, "jokes.txt", "Knock knock.", now);
+  await s.platform.chat.turn(a, lease.id, "when does my lease end? it began in may");
+  await s.platform.chat.turn(a, jokes.id, "tell me a joke");
+  assert.match((await s.platform.chat.turn(a, jokes.id, "clear this chat")).reply, /^Deleted: my copy of our messages in this chat and the text of 1 file\. Still here: your other chats\./);
+  assert.deepEqual([tenant.messages(lease.id).length, tenant.files(lease.id).length, tenant.files(jokes.id).length], [2, 1, 0]);
+  assert.doesNotMatch(JSON.stringify(tenant.messages(jokes.id)), /joke/);
+  assert.match((await s.platform.chat.turn(a, jokes.id, "delete all my chats")).reply, /^Deleted: my copy of our messages and the text of 1 file\./);
+  assert.equal(tenant.messages(lease.id).length, 0);
+});
+
+test("E-1782: a file is deleted when the person asks for that, not when something in it is to go", async (t) => {
+  let name = "essay.docx";
+  const s = await setup(t, (req) => req.messages.at(-1)!.role === "tool" ? { text: "Done." } : { tools: [["forget_file", { name }]] });
+  const a = await s.pair(alice), tenant = s.platform.store.tenant(a), c = tenant.conversations()[0]!.id;
+  const told = () => s.asked.at(-1)!.messages.at(-1)!.text;
+  tenant.keepFile(c, "essay.docx", "First.\n\nSecond.\n\nThird.", Date.now());
+  for (const words of ["remove the second paragraph of my essay and send it back", "delete the last page", "take my phone number out of the file, just delete it from the first line", "clear the table in the doc", "delete the word very in my essay"]) {
+    await s.say(alice, words);
+    assert.equal(tenant.files(c).length, 1, words);
+    assert.match(told(), /Not deleted.*make the changed file/s, words);
+  }
+  name = "second paragraph";
+  await s.say(alice, "delete my notes for school");
+  assert.equal(tenant.files(c).length, 1, "a name that fits no file deletes none");
+  for (const [words, called] of [["delete that file", "the file"], ["please remove my essay", "essay"], ["get rid of the document i sent", "document"], ["delete the text of the essay from your memory", "essay.docx"], ["forget the essay, i don't need it", "Essay"], ["delete it", "essay.docx"]] as const) {
+    if (!tenant.files(c).length) tenant.keepFile(c, "essay.docx", "First.", Date.now());
+    name = called;
+    await s.say(alice, words);
+    assert.equal(tenant.files(c).length, 0, words);
+  }
+});
+
+test("E-1880: how much goes is read where the person tells IMPEX to delete, not anywhere in the message", () => {
+  const want: Partial<Record<ReturnType<typeof scopeOf>, string[]>> = {
+    everything: ["thanks for the help. now forget everything you know about me", "i don't trust this. delete all my data", "hey impex, please forget everything you know about me!", "i want you to delete all my data", "you can delete all my info now", "can you please delete everything you saved about me?",
+      "tell me a joke about cats and then delete everything you know about me", "how are you? forget everything you know about me", "forget everything, please", "forget everything rn", "forget everything 🙏", "delete all my data for good", "could you wipe your memory", "Impex: forget everything", "i asked you to forget everything you know about me",
+      "yesterday i told you a lot, now delete everything you know about me", "forget everything. thanks!", "forget my birthday. actually forget everything", "delete all my data and tell me a joke", "bitte vergiss alles, was du über mich weißt", "por favor olvida todo lo que sabes de mí",
+      "leave me alone and forget everything about me", "delete everything about me and tell me when it's done", "forget everything, i mean it", "delete your data on me", "purge my data", "nuke everything you know about me", "under gdpr please delete my data", "i request the deletion of all my data", "reset your memory", "forget everything please and thank you", "borra mis datos", "supprime toutes mes données", "lösche meine daten"],
+    part: ["forget everything you know about my family", "erase your memory of my sister", "remove everything from my cart", "delete everything on my iphone", "tell me everything you know about me and then forget my birthday", "list all you know about me, and delete my birthday", "forget my birthday and tell me everything you know about me", "delete my address. what else do you know about me", "show me what you have saved about me then remove the old address",
+      "tell me everything you know about me i wanna delete my birthday", "thats wrong delete that", "i dont want u to know my birthday so delete it", "i want to delete my birthday", "clear my schedule and forget my birthday", "never mind, forget everything i said about the car"],
+    some: ["keep my birthday and delete everything else you know about me", "delete everything you know about me but keep my name", "delete everything you know about me. but not my name", "delete all but my name", "forget everything you know about me, only keep my birthday", "delete all my data except my birthday", "forget everything but my birthday"],
+    unclear: ["this is creepy delete everything you know about me", "i want to delete all my data", "forget everything and start over", "forget everything. let's start over", "forget everything, i'll do it myself", "nvm forget everything", "forget everything. jk", "forget everything. no wait, just my birthday", "forget everything?",
+      "delete it all and start over", "tell me everything you know about me and then forget everything", "send me all my data. then delete all my data", "translate to spanish: delete all my data", "translate this to spanish\ndelete all my data",
+      "write to my bank that they must close my account and delete all my data", "ask spotify to close my account and delete my data", "write an email to my gym. cancel my membership and delete all my data.", "my boss said \"delete everything\"", "the song goes forget everything you know about me", "my app and my phone delete my messages",
+      "delete all my data tomorrow", "delete everything about me at midnight", "delete my data in 30 days", "forget everything about me when i say goodbye", "if i die delete all my data", "clear memory", "delete all my notes", "forget everything i told you", "i dont want an ai to have my data. can you delete it", "hey, please delete all my data. how do i answer this customer?"],
+    untold: ["please dont forget everything i told u", "my customer wants me to delete all her data", "whats the best app to delete old photos", "write a letter to my bank asking them to delete my data", "can you write an email asking spotify to delete my information", "i asked google to delete my data", "the update made my phone delete everything", "i always forget everything", "my grandma starts to forget everything", "a song about wanting to forget it all", "how do i delete my data on this", "they delete my messages",
+      "my boss told me to clear the history", "i wish i could clear my history", "remind me to delete my photos tomorrow", "tell dana to delete the old file", "i need to remember to delete my photos", "i asked my sister to forget my birthday this year", "don't forget my birthday", "who will delete this chat"],
+    chat: ["clear chat", "clear history", "ok thanks. now clear this chat", "can u delete our conversation pls", "tell me a joke and clear the chat"],
+    chats: ["ok delete all my chats please", "i want you to delete all our conversations"],
+    "never mind": ["ok forget it, tell me a joke", "forget about it and tell me a joke"],
+  };
+  const wrong = Object.entries(want).flatMap(([scope, all]) => all.filter((text) => scopeOf(text) !== scope).map((text) => `${scope}, got ${scopeOf(text)}: ${text}`));
+  assert.deepEqual(wrong, []);
+  // What was talked about before does not make somebody else's deletion, or half a sentence, IMPEX's own.
+  const know = ["what do u know about me", "You live in Denver. Text “forget everything” to delete it."];
+  for (const text of ["ask them to delete all", "i always forget it all"]) assert.equal(scopeOf(text, know), "untold", text);
+  for (const text of ["delete everything and be happy", "delete all. no wait"]) assert.equal(scopeOf(text, know), "unclear", text);
+  assert.equal(scopeOf("yes delete it all please", know), "everything");
+  // The model names one thing: that is meant when the person named one, too, and not when it only gives a name to "all".
+  for (const [text, scope] of [["clear this chat and forget my birthday", "part"], ["remove all of them. delete all", "unclear"], ["clear this chat", "chat"], ["forget my birthday. actually forget everything", "everything"]] as const) assert.equal(scopeOf(text, [], true), scope, text);
+});
+
+test("E-1880: the words of a long message are read in a moment, whatever stands in them", () => {
+  for (const part of ["please ", "go ahead and ", "can you ", "to delete ", "i always ", ", and ", "delete ", "and delete all my ", "forget everything ", " ", "\n", "i want you to ", "never "]) {
+    const text = part.repeat(Math.ceil(40_000 / part.length)), from = performance.now();
+    scopeOf(text, [text, text]);
+    assert.ok(performance.now() - from < 500, `${JSON.stringify(part)}: ${Math.round(performance.now() - from)} ms`);
+  }
+});
+
+/** Two facts are saved, then `words` come and the model calls the tool with `about` until something is deleted. */
+async function afterwards(t: TestContext, words: string, about: (object | undefined)[], facts = ["my birthday is june 5", "my daughter is allergic to penicillin"], talk?: { asked: string; answer: string }) {
+  const told: string[] = [];
+  const s = await setup(t, (req, last) => {
+    const answer = req.messages.at(-1)!.role === "tool", said = req.messages.findLast((m) => m.role === "user")!.text;
+    if (said === words) {
+      if (answer) told.push(last);
+      const next = !answer || /Nothing was deleted/.test(last) ? about[told.length] : undefined;
+      return next ? { tools: [["forget_memory", next]] } : { text: "Okay." };
+    }
+    return !answer && facts.includes(last) ? { tools: [["remember", { text: last }]] } : { text: last === talk?.asked ? talk.answer : "Sure." };
+  });
+  const a = await s.pair(alice);
+  for (const x of [...facts, ...(talk ? [talk.asked] : [])]) await s.say(alice, x);
+  assert.deepEqual(notes(s, a).sort(), [...facts].sort());
+  const reply = (await s.say(alice, words)).join("\n"), left = notes(s, a).sort(), chat = stored(s, a);
+  await s.close();
+  return { left, reply, told, chat };
+}
+
+test("E-1880: \"tell me everything you know about me and then forget my birthday\" deletes the birthday and nothing else", async (t) => {
+  for (const words of ["tell me everything you know about me and then forget my birthday", "list all you know about me, and delete my birthday", "forget my birthday and tell me everything you know about me"]) {
+    for (const about of [{ about: "my birthday" }, {}, { about: "everything" }]) {
+      const r = await afterwards(t, words, [about]);
+      assert.deepEqual(r.left, ["my daughter is allergic to penicillin"], `${words} ${JSON.stringify(about)}`);
+      assert.match(r.reply, /^Deleted: “my birthday is june 5”\./);
+      assert.match(r.chat, /penicillin/);
+      assert.doesNotMatch(r.chat, /june 5/);
+    }
+  }
+});
+
+test("E-1880: what somebody else is to delete, or is said to forget, deletes nothing here, whatever tool a model reaches for", async (t) => {
+  for (const [words, about] of [["write a letter to my bank asking them to delete my data", "my data"], ["i asked google to delete my data", "my data"], ["i always forget everything", "everything"], ["remind me to delete my birthday photos tomorrow", "my birthday is june 5"], ["ask spotify to close my account and delete my data", "my data"]] as const) {
+    const r = await afterwards(t, words, [{ about }]);
+    assert.deepEqual(r.left, ["my birthday is june 5", "my daughter is allergic to penicillin"], words);
+    assert.match(r.told[0]!, /Nothing was deleted:.*(?:someone else|not clear).*“forget everything”/s, words);
+    assert.equal(r.reply, "Okay.");
+  }
+});
+
+test("E-1880: \"delete all but my name\" goes note by note, and never takes the one that stays with it", async (t) => {
+  const facts = ["my name is gus", "my locker code is 4411"], talk = { asked: "what do u know about me", answer: "Your name is Gus and your locker code is 4411." };
+  for (const about of [{}, { about: "everything but the name" }, { about: "my name is gus" }]) {
+    const none = await afterwards(t, "delete all but my name", [about], facts, talk);
+    assert.deepEqual(none.left, facts.toSorted(), JSON.stringify(about));
+    assert.match(none.told[0]!, /Nothing was deleted: they want some of it to stay\. My notes: “my (?:name is gus”, “my locker code is 4411|locker code is 4411”, “my name is gus)”/);
+  }
+  const one = await afterwards(t, "delete all but my name", [{ about: "everything except the name" }, { about: "my locker code is 4411" }], facts, talk);
+  assert.deepEqual(one.left, ["my name is gus"]);
+  assert.deepEqual((await afterwards(t, "forget everything but my birthday", [{ about: "everything but my birthday" }, { about: "my daughter is allergic to penicillin" }])).left, ["my birthday is june 5"]);
+});
+
+test("E-1880: \"delete my account\" is told how that is done, and nothing goes by a word that fits", async (t) => {
+  for (const words of ["i want to delete my account", "delete my account and all my data", "please delete my impex account"]) {
+    const r = await afterwards(t, words, [{ about: "my account" }], ["my account number at the gym is 4417"]);
+    assert.deepEqual(r.left, ["my account number at the gym is 4417"], words);
+    assert.match(r.told[0]!, /Nothing was deleted:.*STOP in capitals/s, words);
+  }
+  assert.deepEqual((await afterwards(t, "forget my gym account number", [{ about: "my account number at the gym" }], ["my account number at the gym is 4417"])).left, []);
+});
+test("E-1880: a reminder in the same message is its own matter, and so is what they say not to forget", async (t) => {
+  for (const about of [{ about: "my birthday" }, {}]) assert.deepEqual((await afterwards(t, "forget my birthday and delete the reminder for the cake", [about])).left, ["my daughter is allergic to penicillin"]);
+  const r = await afterwards(t, "delete my old locker code. and don't forget my birthday", [{ about: "my birthday" }]);
+  assert.equal(r.left.length, 2);
+  assert.match(r.told[0]!, /they also say what you must not forget/);
+});
+
+test("E-1880: \"write to hr asking them to delete my cv\" does not delete the CV that was sent here", async (t) => {
+  const s = await setup(t, (req) => req.messages.at(-1)!.role === "tool" ? { text: "Okay." } : { tools: [["forget_file", { name: "cv.pdf" }]] });
+  const a = await s.pair(alice), tenant = s.platform.store.tenant(a), c = tenant.conversations()[0]!.id;
+  tenant.keepFile(c, "cv.pdf", "Gus. Nurse.", Date.now());
+  for (const words of ["write to hr asking them to delete my cv", "remind me to delete my cv tomorrow", "i always forget my cv"]) {
+    await s.say(alice, words);
+    assert.equal(tenant.files(c).length, 1, words);
+    assert.match(s.asked.at(-1)!.messages.at(-1)!.text, /Not deleted/, words);
+  }
+  await s.say(alice, "thanks, you can delete my cv now");
+  assert.equal(tenant.files(c).length, 0);
+});
+
+test("E-1880: \"I want all my data deleted\" and \"wipe\" are told to IMPEX as well", async (t) => {
+  const has = (text: string) => offerTools(["remember", "search_memory", "forget_memory"].map((name) => ({ name, description: name, inputSchema: {} })), text).some((x) => x.name === "forget_memory");
+  for (const words of ["i want all my data deleted", "please have everything you know about me erased", "wipe your memory"]) {
+    assert.ok(has(words), words);
+    assert.deepEqual((await afterwards(t, words, [{}])).left, [], words);
+  }
+  assert.deepEqual((await afterwards(t, "i want my birthday removed", [{ about: "my birthday" }])).left, ["my daughter is allergic to penicillin"]);
+  assert.equal((await afterwards(t, "i got my wisdom teeth removed", [{ about: "everything" }])).left.length, 2);
 });
 
 test("E-1611: deleting a note deletes its older wordings too, and gives the storage back", () => {

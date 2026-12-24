@@ -1,7 +1,7 @@
 // Web search and page reading for public accounts (ADR-0170). Both reuse the owner's tools (keyless search, the SSRF-
 // checked fetch that goes through the server's egress proxy) but under stricter public rules:
-// - read_page opens only URLs the user typed in this message or a search returned in this turn (never a link that a
-//   page's text suggests), so a page cannot steer IMPEX to an attacker's URL carrying the user's data;
+// - read_page opens only addresses the user typed or a search returned in this chat, and a page's own links as IMPEX listed
+//   them (never one that a page's text or a model suggests), so a page cannot steer IMPEX to a URL carrying the user's data;
 // - once web text is in the conversation, a search query may not carry words from the user's saved memory that the
 //   user did not type in this message (the other way out);
 // - all web text reaches the model wrapped in a per-turn random marker and labelled as untrusted data.
@@ -10,7 +10,8 @@ import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../tools/registry.ts";
 import { fetchPublic, fetchUrl, LINKS_HEAD } from "../tools/builtin/fetch-url.ts";
 import { createWebSearch } from "../tools/builtin/web-search.ts";
-import { linesWith, pageParts } from "./kept-files.ts";
+import { fold, holds, wordsIn } from "../shared/passages.ts";
+import { pageParts } from "./kept-files.ts";
 
 /** A standard fetch for the search tool, through fetchPublic (private addresses refused; the egress proxy when set). */
 export const publicFetch: typeof fetch = async (input, init) => {
@@ -38,8 +39,16 @@ const FOOTNOTE = /\[(?:\d{1,3}|[a-z]|note \d{1,3}|citation needed)\]/gi;
 
 /** The state of one turn's web use, shared by its tools. */
 export class WebTurn {
-  /** URLs the user typed or a search returned: the only ones read_page opens. */
+  /** URLs the user typed or a search returned: read_page opens them, and the user's own phone may. */
   readonly vouched = new Set<string>();
+  /**
+   * Links that stood on a page read here, as they stood there: for read_page only (E-1472). They were there before the model
+   * wrote anything, so no address carries what it knows; which of them are listed is never chosen by words from the user's
+   * notes, and those that do something when opened are not among them (shared/acting-links.ts).
+   */
+  readonly listed = new Set<string>();
+  /** How many of them were opened: which one it is, is still a choice that a page can ask for and learn a little from (E-1881). */
+  followed = 0;
   /** Words of the user's saved memory and of earlier messages that are not in this message. */
   private readonly privateWords: Set<string>;
   private readonly userWords: Set<string>;
@@ -49,15 +58,17 @@ export class WebTurn {
   search = "";
   private readonly asked: string;
   get lookingFor(): string { return `${this.search} ${this.asked}`; }
-  /** Pages the user linked in this message. */
+  /** Pages the user linked, in this message or in the last ones of the chat. */
   readonly own: ReadonlySet<string>;
   private readonly marker = randomBytes(9).toString("hex");
 
-  constructor(userText: string, privateContext: string) {
+  /** `linked`: the person's last messages; `shown`: what the turns before found and listed. A question about it comes next (E-1789). */
+  constructor(userText: string, privateContext: string, chat: { linked?: readonly string[]; shown?: Pick<WebTurn, "vouched" | "listed"> } = {}) {
     this.userWords = contentWords(userText);
     this.privateWords = new Set([...contentWords(privateContext)].filter((w) => !this.userWords.has(w)));
-    this.own = new Set(urlsIn(userText));
-    for (const u of this.own) this.vouched.add(u);
+    this.own = new Set([...(chat.linked ?? []), userText].flatMap(urlsIn));
+    for (const u of [...[...(chat.shown?.vouched ?? [])].slice(-40), ...this.own]) this.vouched.add(u);
+    for (const u of [...(chat.shown?.listed ?? [])].slice(-40)) this.listed.add(u);
     this.asked = userText.replace(URL_IN_TEXT, " ").slice(0, 500);
   }
 
@@ -134,35 +145,53 @@ const searchInput = z.object({
 /** Never the agent search: its terms let it learn from what it is asked, and a public user's words are not for that. */
 const engines = createWebSearch({ encyclopedia: true });
 const readInput = z.object({
-  url: z.string().min(1).max(500).describe("A URL from a web_search result or that the user wrote."),
+  url: z.string().min(1).max(500).describe("A URL from a web_search result, a link listed under a page, or one the user wrote."),
   find: z.string().trim().max(200).optional().describe("For a long page: words for the part you need."),
 }).strict();
 /** How much of a page is looked through, and what is shown of it: more of one the user linked, whose beginning matters most. */
 const PAGE_CHARS = 60_000, FOUND = { chars: 5_000, share: 0.4 }, OWN = { chars: 9_000, share: 0.65 };
+/** Links listed under a page, and the room they may take of it. A site's own page often has the answer one page further. */
+const LINKS = { found: 3, own: 8, chars: 900, followed: 2 };
+const site = (host: string) => host.replace(/^www\./, "");
+
+/** Of a page's links ("- Menu: https://…") those that fit what is looked for, the best first; of a page the user linked (`host`) also others of its site. */
+function linksToShow(lines: readonly string[], find: string, host?: string): { line: string; url: string }[] {
+  const has = wordsIn(find).map(holds), rated = lines.map((line) => {
+    const url = line.slice(line.lastIndexOf(": http") + 2), folded = fold(line), hits = has.filter((h) => h(folded)).length;
+    return { line, url, hits: hits > 1 || hits * 2 >= wordsIn(line.slice(0, -url.length)).length ? hits : 0 }; // "Menu" fits, "Buy vacuum bags at the shop" does not
+  });
+  const ofSite = (url: string) => host !== undefined && `.${site(URL.parse(url)?.hostname ?? "")}`.endsWith(`.${site(host)}`);
+  let room = LINKS.chars;
+  return rated.filter((l) => l.hits || ofSite(l.url)).sort((a, b) => b.hits - a.hits).slice(0, host === undefined ? LINKS.found : LINKS.own).filter((l) => (room -= l.line.length + 1) >= 0);
+}
 
 export function webTools(turn: WebTurn, fetchImpl: typeof fetch = publicFetch) {
   const ctxFor = (ctx: ToolContext): ToolContext => ({ ...ctx, fetch: fetchImpl });
   /**
-   * A vouched page's text, not yet wrapped (the caller wraps it): the whole, or of a long page its beginning and the parts that
-   * fit what is looked for. Its links could not be opened from here; they took the room of the pages after it (E-1627).
+   * A page's text, not yet wrapped (the caller wraps it): the whole, or of a long page its beginning and the parts that fit
+   * what is looked for, and the links that lead on. All of them took the room of the pages after it (E-1627).
    */
   async function pageText(url: string, ctx: ToolContext, o: { chars?: number; share?: number; find?: string } = {}): Promise<{ href: string; text: string; long?: number; failed: boolean; source?: ToolOutput["source"] }> {
     let href: string;
     try { href = new URL(url).href; } catch { throw new Error("Not a valid URL."); }
-    if (!turn.vouched.has(href)) throw new Error("I can only open links from a web_search result or that the user wrote. Search first.");
+    if (!turn.vouched.has(href) && !turn.listed.has(href)) throw new Error("I can only open links from a web_search result or that the user wrote, and those listed under a page. Search first.");
+    if (!turn.vouched.has(href) && ++turn.followed > LINKS.followed) throw new Error("Two links of pages were followed for this message, no more are. Answer with what you have; if the answer is likely on another page, say on which link and offer to look there next.");
+    const hushed = Boolean(o.find && turn.leaks(o.find)); // asked before this page taints the turn
     const out = await fetchUrl.run({ url: href, maxChars: PAGE_CHARS }, ctxFor(ctx));
     const r = typeof out === "string" ? { text: out } : out;
     turn.tainted = true;
     // Wikipedia's own "[2]" would be read as this turn's second source (E-1613).
     const text = WIKI.test(new URL(href).hostname) ? r.text.replace(FOOTNOTE, "") : r.text;
     if (r.failed || !r.source) return { href, text: text.slice(0, 5_000), failed: Boolean(r.failed) };
-    const find = o.find || turn.lookingFor, { chars, share } = { ...(turn.own.has(href) ? OWN : FOUND), ...o };
+    const own = turn.own.has(href), find = o.find || turn.lookingFor, { chars, share } = { ...(own ? OWN : FOUND), ...o };
     const end = text.lastIndexOf("\n\nSource URL: "), page = text.slice(0, end), after = text.slice(end).split(`\n${LINKS_HEAD}\n`)[1] ?? "";
     const day = r.source.publishedAt ? `(Published ${r.source.publishedAt.slice(0, 10)}, the page says.)` : ""; // when the server last changed the file says nothing
-    const links = linesWith(after.split("\n").filter(Boolean), find).slice(0, 3);
+    const links = hushed ? [] : linksToShow(after.split("\n").filter(Boolean), find, own ? new URL(r.source.url).hostname : undefined);
+    for (const l of links) turn.listed.add(l.url);
+    const more = links.length ? `Links on it, which read_page opens:\n${links.map((l) => l.line).join("\n")}` : "", room = chars - more.length;
     return {
-      href, text: [pageParts(page, find, chars, share), day, links.length && `Links on it: ${links.join(" ")}`].filter(Boolean).join("\n"),
-      ...(page.length > chars ? { long: page.length } : {}), failed: false, source: r.source,
+      href, text: [pageParts(page, find, room, share), day, more].filter(Boolean).join("\n"),
+      ...(page.length > room ? { long: page.length } : {}), failed: false, source: r.source,
     };
   }
   /** A search whose results read_page may open; research uses it too. What comes back is not yet wrapped. */
@@ -188,7 +217,7 @@ export function webTools(turn: WebTurn, fetchImpl: typeof fetch = publicFetch) {
   };
   const read: Tool<z.infer<typeof readInput>> = {
     name: "read_page",
-    description: "Read a web page's text. Only pages from this conversation's web_search results or links the user wrote.",
+    description: "Read a web page's text. Only pages from this conversation's web_search results, links the user wrote, and links listed under a page.",
     risk: "read_only", untrustedOutput: true, input: readInput,
     async run({ url, find }, ctx): Promise<ToolOutput> {
       const r = await pageText(url, ctx, find ? { find } : {}), note = r.long ? `\n(Shown: its beginning and the parts that seemed to fit, of ${r.long.toLocaleString("en-US")} characters. For another part call read_page again with find.)` : "";

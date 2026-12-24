@@ -7,8 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseEnv } from "node:util";
-import { loadEnvFile, readEnvText } from "../config/env-file.ts";
+import { loadEnvFile, parseSettings, readEnvText } from "../config/env-file.ts";
 import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { FREE_PROVIDERS, freeProvider, listModels, pickModel, pickModels } from "../models/free-providers.ts";
@@ -38,7 +37,7 @@ const SWITCHES = /^(GROQ_API_KEY|TELEGRAM_BOT_TOKEN|IMPEX_TELEGRAM_CHAT_IDS|GMAI
 
 /** Names of settings that have a real value in .env but sit on a commented-out line (and are not set elsewhere). */
 export function commentedOut(envText: string): string[] {
-  const live = parseEnv(envText.replace(/^﻿/, ""));
+  const live = parseSettings(envText.replace(/^﻿/, ""));
   const found: string[] = [];
   for (const line of envText.split(/\r?\n/)) {
     const m = /^\s*#\s*([A-Z][A-Z0-9_]*)\s*=\s*(\S+)/.exec(line);
@@ -118,7 +117,7 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
   for (const p of config.freeProviders) {
     const info = freeProvider(p.id)!;
     await run(p.id, info.name, async () => {
-      const ids = await listModels(p.baseUrl, p.apiKey, fetchFn, info.usable);
+      const ids = await listModels(p.baseUrl, p.apiKey, fetchFn, info.usable, p.model);
       const models = p.model ? [p.model] : pickModels(info, ids);
       if (p.model && !ids.map((id) => id.replace(/^models\//, "")).includes(p.model)) return { level: "warn", title: `${info.name} answers, but it does not list the model set for it (${p.model})`, detail: `It offers: ${ids.slice(0, 10).join(", ")}` };
       const how = info.keyless && !p.apiKey ? " (no key needed; used when the others are at their limit)" : "";
@@ -184,6 +183,13 @@ export function fixesAsked(argv: readonly string[]): ChoreId[] | undefined {
   const unknown = named.filter((n) => !(CHORE_IDS as readonly string[]).includes(n));
   if (unknown.length) throw new Error(`Unknown fix: ${unknown.join(", ")}. Known: ${CHORE_IDS.join(", ")}.`);
   return named as ChoreId[];
+}
+
+/** The chores to do now, credentials before a move. Asked for everything, what somebody chose on this computer stays as it is. */
+export function fixesToDo(argv: readonly string[], chores: readonly Chore[]): ChoreId[] {
+  const asked = fixesAsked(argv) ?? [];
+  const everything = argv.includes("--fix");
+  return CHORE_IDS.filter((id) => asked.includes(id) && chores.some((c) => c.id === id && c.action && !(everything && c.chosen)));
 }
 
 /** What can be told without the network. */
@@ -311,7 +317,7 @@ if (isEntryPoint(import.meta.url)) {
     let changed = false;
     if (fixes) {
       console.log(`\nFixes (${apply ? "applying" : "a dry run: add --apply to make these changes"})`);
-      const todo = CHORE_IDS.filter((id) => fixes.includes(id) && chores.some((c) => c.id === id && c.action)); // credentials before a move
+      const todo = fixesToDo(process.argv, chores);
       if (!todo.length) console.log(`${MARK.ok}Nothing to fix.`);
       for (const id of todo) {
         const r = await fixChore(id, { ...ctx, apply, redact });

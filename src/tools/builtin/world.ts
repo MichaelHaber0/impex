@@ -147,7 +147,10 @@ export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-e
       const data = (await (await get(ctx, `https://api.frankfurter.dev/v1/latest?base=${f}&symbols=${t}`, "application/json")).json()) as { date?: string; rates?: Record<string, number> };
       const rate = data.rates?.[t];
       if (typeof rate !== "number") throw new Error(`No rate for ${f} to ${t} (the European Central Bank publishes about 30 currencies).`);
-      return `${amount} ${f} = ${(amount * rate).toFixed(2)} ${t} (1 ${f} = ${rate} ${t}, ECB reference rate of ${data.date ?? "the latest working day"})`;
+      const source = `ECB reference rate of ${data.date ?? "the latest working day"}`;
+      // One unit is a question for the rate: rounded to cents first ("1 USD = 0.94 EUR"), it was the figure the model reckoned with (E-1733).
+      if (amount === 1) return `1 ${f} = ${rate} ${t} (${source})`;
+      return `${amount} ${f} = ${(amount * rate).toFixed(2)} ${t} (1 ${f} = ${rate} ${t}, ${source})`;
     },
   };
 

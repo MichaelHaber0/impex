@@ -590,8 +590,9 @@ test("replies go to the sender with threading headers; a failed or unclear send 
   assert.equal(d.subject, "Re: Question");
   assert.equal(mary.box.get(d.id)!.body.inReplyTo, "orig1@example.com");
   now += 1000;
-  await t.say(mary, "yes send it", [{ calls: [call("email_send", {})] }, { text: "It was sent!" }]);
+  const unclear = await t.say(mary, "yes send it", [{ calls: [call("email_send", {})] }, { text: "It was sent!" }]);
   assert.match(t.toolResults().at(-1)!.text, /NOT CONFIRMED/);
+  assert.match(unclear.reply, /the mail service hasn't confirmed it/, "whatever the model says of it (E-1780)");
   assert.equal(stub.sent[0]!.inReplyTo, "orig1@example.com");
   assert.equal(mary.box.get(d.id)!.folder, "drafts");
   now += 1000;

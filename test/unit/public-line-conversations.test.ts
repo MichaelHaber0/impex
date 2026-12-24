@@ -60,6 +60,51 @@ test("E-1443: a message no model can answer now is kept, the person is told once
   assert.equal(s.texts(alice).length, 2, "answered once");
 });
 
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const free = { price: { input: 0, output: 0 }, tier: "efficient" as const, context: 128_000, tools: true };
+
+test("E-1781: a photo waits for a model that sees pictures for as long as it takes, is not downloaded again meanwhile, and texts are answered in between", async (t) => {
+  const s = await setup(t, (req) => ({ text: req.messages.some((m) => m.images?.length) ? "A red pixel." : "Hi!" }), { candidates: [{ provider: "groq", model: "m", ...free }, { provider: "cloudflare", model: "eyes", ...free, vision: true }] });
+  await s.pair(alice);
+  s.files.set("pho_att_1", { name: "photo.png", type: "image/png", bytes: PIXEL });
+  s.platform.gate.coolDown("cloudflare", "eyes", Date.now() + s.clock.ahead + 130 * 60_000); // its daily part is used up; the text model is free all the time
+  await s.send(alice, { type: "attachment", attachmentId: "pho_att_1" });
+  await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).length > 0; }, "a word about it");
+  assert.deepEqual(s.texts(alice), ["The free AI models that can see pictures are busy right now. I've kept your message and will answer as soon as one is free."]);
+  await later(s, 16);
+  assert.deepEqual(await s.say(alice, "hey"), ["Hi!"], "a text needs no eyes and does not wait behind the photo");
+  for (let i = 0; i < 6; i++) await later(s, 16);
+  assert.deepEqual([s.texts(alice).length, s.downloads.length], [2, 1], "looked at without fetching the photo again");
+  await later(s, 16); await later(s, 16);
+  await until(() => s.texts(alice).length > 2, "the answer");
+  assert.equal(s.texts(alice).at(-1), "A red pixel.");
+  await later(s, 60);
+  assert.deepEqual([s.texts(alice).length, s.downloads.length, s.line.imessageOs.stats().kept], [3, 2, 0]);
+});
+
+test("E-1781: a document on which the models failed four times is still a document that can be read", async (t) => {
+  let failing = 4;
+  const s = await setup(t, (req) => ({ text: failing-- > 0 ? "" : /1,450/.test(req.messages.at(-1)!.text) ? "The rent is 1,450 dollars." : "no file" }));
+  await s.pair(alice);
+  s.files.set("pho_att_2", { name: "lease.txt", type: "text/plain", bytes: Buffer.from("The rent is 1,450 dollars.") });
+  await s.send(alice, { type: "attachment", attachmentId: "pho_att_2" });
+  await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).length > 0; }, "a word about it");
+  for (let i = 0; i < 5; i++) await later(s, 16);
+  assert.match(s.texts(alice)[0]!, /I've kept your message/);
+  assert.deepEqual(s.texts(alice).slice(1), ["The rent is 1,450 dollars."]);
+});
+
+test("E-1628: \"I'm writing it now\" is said once, not again at every later try of a message that was kept", async (t) => {
+  const s = await setup(t, async () => { await new Promise((r) => setTimeout(r, 60)); throw Object.assign(new Error("down"), { status: 500 }); }, { progressMs: 20 });
+  await s.pair(alice);
+  await s.text(alice, "write me an essay of 1500 words about the history of tea");
+  for (const i of [1, 2]) {
+    await until(() => { void s.line.imessageOs.kick(); const { kept, running } = s.line.imessageOs.stats(); return s.asked.length >= i && kept > 0 && !running; }, `try ${i}`);
+    s.clock.ahead += 61 * 60_000;
+  }
+  assert.deepEqual(s.texts(alice).map((x) => x.slice(0, 18)), ["I'm writing it now", "My free AI models "]);
+});
+
 test("E-1443: a kept message is answered by the next run after a restart", async (t) => {
   const s = await setup(t, () => ({ text: "Lima." }));
   await s.pair(alice);

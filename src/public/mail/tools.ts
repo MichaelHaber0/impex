@@ -245,7 +245,7 @@ export function mailTools(o: MailToolsOptions) {
       }
       const r = await o.service.send(o.account, draft.id);
       if (r.ok) return `Sent to ${r.to.join(", ")}. The provider (${r.provider}) accepted it with message id ${r.id.slice(0, 40)}. This confirms the provider took the message, not that the recipient read it.`;
-      if (r.state === "unknown") throw new Error(`NOT CONFIRMED: ${r.reason} Do not tell the user it was sent, and do not try again.`);
+      if (r.state === "unknown") throw new Error(`NOT CONFIRMED, outcome unknown: ${r.reason} Do not tell the user it was sent, and do not try again.`); // these words make it an action that may have happened (E-1780)
       throw new Error(`Not sent: ${r.reason}`);
     },
   };

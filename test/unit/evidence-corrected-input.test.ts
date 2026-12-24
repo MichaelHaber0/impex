@@ -79,6 +79,69 @@ test("E-96: what a refused call did not do is still reported", () => {
   assert.equal(unsettledActions([badMove, step({ tool: "calendar_move", risk: "consequential", input: { id: "ev-1", when: "2026-12-10T10:00" } })]).length, 0);
 });
 
+test("E-1605: a refused delivery of a file that lies in no workspace leaves nothing undone", () => {
+  // live 2026-12-23: both files were finished; their path in the answer hands them over
+  const deliver = (input: Record<string, unknown>) => rejected({ tool: "workspace_deliver", input, output: "Tool workspace_deliver failed: No file there in this workspace." });
+  const table = step({ tool: "data_table", input: { file: "products.csv", save_as: "products-clean.xlsx" }, output: "Saved 4 rows to products-clean.xlsx" });
+  const letter = step({ tool: "write_document", input: { path: "heat-pumps.md", title: "Heat pumps", content: "# Heat pumps" }, output: "Wrote heat-pumps.docx" });
+  assert.deepEqual(unsettledActions([table, deliver({ workspace: "w-t0zgcin6dpmn", path: "products-clean.xlsx" })]), []);
+  assert.deepEqual(unsettledActions([letter, deliver({ path: "/home/m/workspace/heat-pumps.docx" })]), []);
+  // Still open: a file nothing made, the table that was only read, a file that waits in a workspace, one whose making failed.
+  assert.equal(unsettledActions([table, deliver({ workspace: "w-t0zgcin6dpmn", path: "report.pdf" })]).length, 1);
+  assert.equal(unsettledActions([table, deliver({ workspace: "w-t0zgcin6dpmn", path: "products.csv" })]).length, 1);
+  assert.equal(unsettledActions([step({ tool: "workspace_make", input: { workspace: "w-t0zgcin6dpmn", path: "deck.pptx" }, output: "Made deck.pptx" }), deliver({ path: "deck.pptx" })]).length, 1);
+  assert.equal(unsettledActions([{ ...table, ok: false, output: "Tool data_table failed: disk full" }, deliver({ workspace: "w-t0zgcin6dpmn", path: "products-clean.xlsx" })]).length, 2);
+  // ... and a delivery that began and found the file broken.
+  const broken = step({ tool: "workspace_deliver", ok: false, errorClass: "permanent", input: { workspace: "w-t0zgcin6dpmn", path: "products-clean.xlsx" }, output: "Not delivered: products-clean.xlsx failed its check" });
+  assert.equal(unsettledActions([table, broken]).length, 1);
+});
+
+test("E-1605, E-1606: a delivery of a file that is not there and a sandbox run of no program are refused before anything happened", async () => {
+  const tools = workspaceTools({ store: new WorkspaceStore({ root: tmp() }), tenant: "owner", dataDir: tmp(), backends: [new NodePermissionBackend({ pollMs: 100 })], outputsDir: tmp() });
+  const reg = createToolRegistry(tools);
+  const opened = await reg.execute({ id: "o", name: "workspace_open", input: { title: "Products", objective: "Clean the product list" } }, ctx());
+  const workspace = /w-[a-z0-9]{12}/.exec(opened.text)![0];
+  const call = (name: string, input: Record<string, unknown>) => reg.execute({ id: name, name, input: { workspace, ...input } }, ctx());
+  for (const [name, input, words] of [
+    ["workspace_deliver", { path: "products-clean.xlsx" }, /No file products-clean\.xlsx/],
+    ["workspace_run", { kind: "node", entry: "cat products.csv" }, /runs JavaScript or TypeScript/],
+    ["workspace_run", { kind: "node" }, /which file to run/],
+    ["workspace_run", { kind: "node", entry: "missing.js" }, /No file missing\.js/],
+    ["workspace_run", { kind: "test" }, /No test files/],
+    ["workspace_run", { kind: "test", files: ["notes.txt"] }, /No runnable test file/],
+  ] as const) {
+    const r = await call(name, input);
+    assert.match(r.text, words);
+    assert.deepEqual([r.isError, r.errorClass, r.rejected], [true, "invalid", true], r.text);
+  }
+});
+
+test("E-1606: a run the sandbox refused before it started is no failed check of the program that then ran", async () => {
+  // Live 2026-12-23, "write a program that prints the first 20 primes, run it": the first run named no file, the next two printed the sum.
+  const write = step({ tool: "workspace_write", input: { workspace: "w-s0cy7n01zxnv", path: "primes.js", content: "console.log(639)" }, output: "Created primes.js (17 bytes)." });
+  const nameless = rejected({ tool: "workspace_run", input: { kind: "node", workspace: "w-s0cy7n01zxnv" }, output: "Tool workspace_run failed: Say which file to run." });
+  const run = (ok: boolean) => step({ tool: "workspace_run", input: { kind: "node", entry: "primes.js", workspace: "w-s0cy7n01zxnv" }, ok, output: `Ran node primes.js in the sandbox: exit ${ok ? 0 : 1} in 0.1 s.` });
+  assert.deepEqual(taskEvidence([write, nameless, run(true)]), { ok: true, unsettled: [] });
+  // It proves nothing by itself, and a run that did start still counts.
+  assert.match(taskEvidence([write, nameless]).unverifiedCode ?? "", /no test or typecheck ran/);
+  assert.match(taskEvidence([write, nameless, run(false)]).unverifiedCode ?? "", /last code change failed/);
+});
+
+test("E-1735: a sandbox run that was refused because its program was a reading command was only a look", () => {
+  // Live 2026-12-23, "clean up products.csv": data_table read, cleaned and saved the table, and the job still read "not done".
+  const run = (entry: string, s: Partial<StepRecord> = {}) => rejected({ tool: "workspace_run", input: { workspace: "w-t0zgcin6dpmn", kind: "node", entry }, output: "Tool workspace_run failed: This sandbox runs JavaScript or TypeScript files (.js, .mjs, .cjs, .ts, .mts, .cts).", ...s });
+  const cleaned = step({ tool: "data_table", input: { file: "products.csv", steps: [{ op: "dedupe", by: ["SKU"] }], save_as: "products-clean.xlsx" }, output: "Saved products-clean.xlsx" });
+  const delivery = rejected({ tool: "workspace_deliver", input: { workspace: "w-t0zgcin6dpmn", path: "products-clean.xlsx" }, output: "Tool workspace_deliver failed: No file products-clean.xlsx in this workspace." });
+  assert.deepEqual(taskEvidence([run("cat products.csv"), cleaned, delivery]), { ok: true, unsettled: [] });
+  for (const entry of ["head -5 products.csv", "ls -la", "type products.csv", "wc -l products.csv"]) assert.deepEqual(unsettledActions([run(entry), cleaned]), [], entry);
+  // What was to make or change something is still said, and so is a run that started or was not allowed.
+  for (const entry of ["clean.py", "cat products.csv > clean.csv", "cat products.csv | tee clean.csv", "cat a.csv; rm a.csv", "cat a.csv && rm a.csv", "cat $(rm a.csv)", "cat `rm a.csv`", "cat a.csv\nrm a.csv", "npm run build", "catalog build"]) {
+    assert.equal(unsettledActions([run(entry), cleaned]).length, 1, entry);
+  }
+  assert.equal(unsettledActions([run("cat products.csv", { rejected: false }), cleaned]).length, 1);
+  assert.equal(unsettledActions([run("cat products.csv", { denied: true }), cleaned]).length, 1);
+});
+
 test("E-96: a schema failure and a tool's NotAttempted are classed invalid and marked rejected; other errors are not", async () => {
   const tool: Tool<{ path: string; mode?: string | undefined }> = {
     name: "maker", description: "x", risk: "reversible", input: z.object({ path: z.string(), mode: z.string().optional() }).strict(),

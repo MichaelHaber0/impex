@@ -10,7 +10,7 @@ import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
 import { OllamaProvider } from "./models/providers/ollama.ts";
-import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, PROVIDER_TERMS, eligibleModel, resolveBaseUrl, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
+import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, PROVIDER_TERMS, eligibleModel, resolveBaseUrl, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, secondNames, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { classifyError } from "./models/errors.ts";
 import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
@@ -148,7 +148,7 @@ import { createInbox, type Inbox } from "./notify/inbox.ts";
 import { createCourier, hhmmCron, weeklyCron } from "./notify/courier.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
 import { createQuiet, type Quiet } from "./notify/quiet.ts";
-import { localZone } from "./scheduler/time.ts";
+import { localIso, localZone } from "./scheduler/time.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
 import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
@@ -465,12 +465,13 @@ function openInBrowser(url: string): void {
   child.unref();
 }
 
-/** "Right now it is Wednesday, November 18, 2026, 3:52 PM (America/New_York)." in IMPEX's own time zone. */
+/** "Right now it is Wednesday, November 18, 2026, 3:52 PM (America/New_York)." in Michael's time zone, also on the UTC server (E-1737). */
 export function clockLine(t: number): string {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = localZone();
   const when = new Date(t).toLocaleString("en-US", { timeZone: zone, weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
   // The coming week spelled out, so a weekday is looked up, never counted (2026-11-18: "Tuesday" became a Wednesday).
-  const week = Array.from({ length: 8 }, (_, d) => new Date(t + d * 86_400_000).toLocaleDateString("en-CA", { timeZone: zone }) + " " + new Date(t + d * 86_400_000).toLocaleDateString("en-US", { timeZone: zone, weekday: "short" })).join(", ");
+  const today = Date.parse(`${localIso(t, zone).slice(0, 10)}T00:00:00Z`);
+  const week = Array.from({ length: 8 }, (_, d) => new Date(today + d * 86_400_000)).map((day) => `${day.toISOString().slice(0, 10)} ${day.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short" })}`).join(", ");
   return `Right now it is ${when} (${zone}). Next days: ${week}. Use these for "today", "tomorrow", weekdays and any date; never guess or count a date.`;
 }
 
@@ -650,8 +651,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       // Not so for Kilo and OpenRouter: there only what today's list itself shows as free, concrete and not a trial
       // endpoint counts, so a model the scout verified on an earlier day leaves when its price or terms change (E-43).
       const offered = AGGREGATORS.has(p.id) ? listed : onList;
-      const scouted = p.model ? undefined : scoutSays(p.id)?.filter((model) => offered.has(model));
-      const best = p.model ? (listed.has(p.model) ? [p.model] : []) : scouted ?? pickModels(meta, ids.filter((model) => !isClaudeModel(model)));
+      // A model the list holds under two names is taken once, under its own (E-1731).
+      const again = secondNames(listed.values());
+      const scouted = p.model ? undefined : scoutSays(p.id)?.filter((model) => offered.has(model) && !again.has(model));
+      const best = p.model ? (listed.has(p.model) ? [p.model] : []) : scouted ?? pickModels(meta, ids.filter((model) => !isClaudeModel(model) && !again.has(model)));
       if (p.id === "ollama") installedOllama = new Set(ids);
       if (p.id === "openrouter") openRouterVision = new Map(best.map((model) => [model, modelVision(model, listed.get(model) ?? records.find((m) => m.id === model))]));
       // A gateway whose list was read and offers nothing eligible is left with no model: its fallback is not on that
@@ -1179,7 +1182,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(OBSERVE_GROUP, OBSERVE_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
   tools.describeGroup(DASHBOARD_GROUP, DASHBOARD_DESCRIPTION);
-  tools.describeGroup(RESEARCH_GROUP, "research with checked sources");
+  tools.describeGroup(RESEARCH_GROUP, "reports from several checked sources, not for one quick fact");
   tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs: reports, customers, spending, lead and campaign review, setup, stop");
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([healthTool({ config })]);
@@ -1556,6 +1559,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
   const closers: Array<() => void> = [() => talk.close(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => processes.stopAll()];
+  let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
@@ -1786,8 +1790,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     restart: (note) => restarter?.(note),
     busy: () => inFlight > 0,
     ...(sessionLog ? { sessionLog } : {}),
-    onClose: (fn) => void closers.push(fn),
-    close: () => closers.splice(0).forEach((c) => c()),
+    onClose: (fn) => { if (closed) fn(); else closers.push(fn); }, // what starts after the end is closed at once (E-1557)
+    close: () => { closed = true; closers.splice(0).forEach((c) => c()); },
   };
   // What IMPEX can do and what it needs from Michael, from its real setup (ADR-0074).
   tools.add([capabilitiesTool(() => ({
@@ -1850,8 +1854,8 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
         if (inner !== local) {
           try { await app.browser.ensure(); cfg = inner; } catch (e) { app.logger.warn("browser_failed", { detail: e instanceof Error ? e.message : String(e) }); }
         }
-        const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000) });
-        app.onClose(() => client.close());
+        // Closed with IMPEX from the moment it runs: one that had not answered yet kept a start that had failed alive (E-1557).
+        const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000), started: (c) => app.onClose(() => c.close()) });
         const listed = await mcpTools(name, client, cfg, (tool, why) => app.logger.warn("mcp_tool_skipped", { server: name, tool, reason: why }));
         // A local server is a program on this machine: "where work runs" governs its tools (ADR-0097).
         const tools = "command" in cfg ? listed.map((t) => ({ ...t, runsOnHost: true })) : listed;

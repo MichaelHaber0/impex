@@ -161,7 +161,7 @@ export function isCheckStep(s: StepRecord): boolean {
  * audit kinds are left out: they also fail on problems that were there before the change.
  */
 function checkRun(s: StepRecord): CheckRun | undefined {
-  if (s.denied || s.approved === false) return undefined;
+  if (s.denied || s.approved === false || s.rejected) return undefined; // `rejected`: refused for its input before it started (E-1606)
   const i = inputOf(s);
   if (s.tool === "run_checks") {
     const kind = String(i.kind ?? "test");

@@ -62,17 +62,20 @@ function wrap(text: string, size: number, width: number, bold = false): Placed[]
   let x = 0;
   const put = (p: (typeof pieces)[number], part: string) => { lines.at(-1)!.push({ text: part, font: p.font, x, ...(p.link ? { link: p.link } : {}) }); x += textWidth(part, p.font, size); };
   const next = () => { lines.push([]); x = 0; };
+  const fits = (w: number) => w <= width + 0.01; // a column is made as wide as its longest text, and a sum differs in its last digit by what is added first
   for (let i = 0; i < pieces.length;) {
     let j = i + 1;
     while (j < pieces.length && !pieces[j]!.space) j++; // "**bold**," is one word in two styles
     const word = pieces.slice(i, j), gap = x > 0 && word[0]!.space ? size * 0.278 : 0;
     i = j;
-    if (word[0]!.line || (x > 0 && x + gap + word.reduce((n, p) => n + textWidth(p.text, p.font, size), 0) > width)) next(); else x += gap;
+    if (word[0]!.line || (x > 0 && !fits(x + gap + word.reduce((n, p) => n + textWidth(p.text, p.font, size), 0)))) next(); else x += gap;
     for (const p of word) {
       let rest = p.text;
-      while (rest.length > 1 && x + textWidth(rest, p.font, size) > width) {
-        let n = rest.length - 1;
-        while (n > 1 && x + textWidth(rest.slice(0, n), p.font, size) > width) n--;
+      while (rest.length > 1) {
+        let n = 0; // the letters that still fit, counted from the left: the time grows with the word's length, not with its cube (E-1785)
+        for (let w = x; n < rest.length && fits(w += textWidth(rest[n]!, p.font, size)); n++);
+        if (n === rest.length) break;
+        n = Math.max(1, n);
         put(p, rest.slice(0, n));
         rest = rest.slice(n);
         next();
@@ -102,8 +105,9 @@ export function toPdf(blocks: readonly Block[], title: string): Buffer {
   const text = (t: string, o: { size?: number; bold?: boolean; before?: number; left?: number; mark?: string; keep?: number } = {}) => {
     const size = o.size ?? 11, h = size * LEAD, left = o.left ?? 0;
     if (y < TOP) y -= o.before ?? 0;
-    room(h + (o.keep ?? 0));
-    wrap(t, size, WIDTH - left, o.bold).forEach((line, i) => {
+    const lines = wrap(t, size, WIDTH - left, o.bold);
+    room(o.keep === undefined ? h : Math.min(TOP - BOTTOM, lines.length * h + o.keep));
+    lines.forEach((line, i) => {
       room(h);
       y -= h;
       if (!i && o.mark) draw([{ text: encode(o.mark), font: "F1", x: 0 }], left - 18, size);
@@ -111,31 +115,56 @@ export function toPdf(blocks: readonly Block[], title: string): Buffer {
     });
   };
   const rule = (gray: number) => pages.at(-1)!.ops.push(`${gray} G 0.75 w ${LEFT} ${n2(y)} m ${LEFT + WIDTH} ${n2(y)} l S`);
-  const table = (rows: string[][]) => {
-    const size = 10, h = size * LEAD, pad = 5, cols = Math.max(1, ...rows.map((r) => r.length));
-    const wanted = Array.from({ length: cols }, (_, c) => 2 * pad + Math.max(12, ...rows.map((r, i) => wrap(r[c] ?? "", size, Infinity, i === 0)[0]!.reduce((_, p) => p.x + textWidth(p.text, p.font, size), 0))));
-    // Narrow columns get what they need; the wide ones share the rest by how much stands in them.
-    const fair = WIDTH / cols, sum = (w: number[]) => w.reduce((a, b) => a + b, 0), wide = sum(wanted.filter((w) => w > fair)), rest = WIDTH - sum(wanted.filter((w) => w <= fair));
-    const width = sum(wanted) <= WIDTH ? wanted : wanted.map((w) => (w <= fair ? w : (rest * w) / wide));
+  const pad = 5, sum = (w: readonly number[]) => w.reduce((a, b) => a + b, 0);
+  /** How wide each column of a table is, and the size of its text. A word is cut only where even small letters leave no room for it. */
+  const columns = (rows: string[][]): { size: number; width: number[] } => {
+    const needs = Array.from({ length: Math.max(1, ...rows.map((r) => r.length)) }, (_, c) => {
+      let line = 12, word = 0; // the longest of each, in letters of 10 points
+      rows.forEach((r, i) => {
+        for (const l of wrap(r[c] ?? "", 10, Infinity, i === 0)) {
+          let from = 0, to = 0;
+          for (const p of l) { if (p.x > to + 0.01) from = p.x; to = p.x + textWidth(p.text, p.font, 10); word = Math.max(word, to - from); }
+          line = Math.max(line, to);
+        }
+      });
+      return { line, word: Math.min(word, 110) }; // a web address may be cut
+    });
+    const least = (size: number) => needs.map((n) => (n.word * size) / 10 + 2 * pad), size = [10, 9, 8].find((s) => sum(least(s)) <= WIDTH) ?? 8;
+    const most = needs.map((n) => (n.line * size) / 10 + 2 * pad), fair = WIDTH / needs.length, small = least(size);
+    if (sum(most) <= WIDTH) return { size, width: most };
+    // Narrow columns get what they need, as long as there is room; the others share the rest by how much stands in them.
+    const eased = most.map((m, c) => (m <= fair ? m : small[c]!)), low = sum(eased) <= WIDTH ? eased : small;
+    let none = 0, all = 1;
+    for (let i = 0; i < 40; i++) { const share = (none + all) / 2; if (sum(most.map((m, c) => Math.max(low[c]!, m * share))) > WIDTH) all = share; else none = share; }
+    const width = most.map((m, c) => Math.max(low[c]!, m * none)), over = Math.max(1, sum(width) / WIDTH);
+    return { size, width: width.map((w) => w / over) };
+  };
+  const lay = (rows: string[][]) => {
+    const { size, width } = columns(rows), high = size * LEAD;
+    const laid = rows.map((r, i) => { const cells = width.map((w, c) => wrap(r[c] ?? "", size, Math.max(8, w - 2 * pad), i === 0)); const lines = Math.max(...cells.map((c) => c.length)); return { cells, lines, tall: lines * high + 6 }; });
+    const [head, first] = laid, both = (head?.tall ?? 0) + (first?.tall ?? 0);
+    return { size, high, left: width.map((_, c) => sum(width.slice(0, c)) + pad), wide: sum(width), rows: laid, start: both < TOP - BOTTOM ? both : head?.tall ?? 0 }; // the header is not left alone at the end of a page
+  };
+  const table = ({ size, high, ...t }: ReturnType<typeof lay>) => {
     if (y < TOP) y -= 6;
-    rows.forEach((r, i) => {
-      const cells = width.map((w, c) => wrap(r[c] ?? "", size, Math.max(8, w - 2 * pad), i === 0)), lines = Math.max(...cells.map((c) => c.length)), high = lines * h + 6;
-      if (high < TOP - BOTTOM) {
-        room(high);
-        if (!i) pages.at(-1)!.ops.push(`0.94 g ${LEFT} ${n2(y - high)} ${n2(sum(width))} ${n2(high)} re f`);
+    t.rows.forEach(({ cells, lines, tall }, i) => {
+      if (tall < TOP - BOTTOM) {
+        room(i ? tall : t.start);
+        if (!i) pages.at(-1)!.ops.push(`0.94 g ${LEFT} ${n2(y - tall)} ${n2(t.wide)} ${n2(tall)} re f`);
       }
-      for (let k = 0; k < lines; k++) { room(h); y -= h; cells.forEach((c, n) => { if (c[k]) draw(c[k]!, sum(width.slice(0, n)) + pad, size); }); }
+      for (let k = 0; k < lines; k++) { room(high); y -= high; cells.forEach((c, n) => { if (c[k]) draw(c[k]!, t.left[n]!, size); }); }
       y -= 6;
       rule(0.85);
     });
   };
 
   page();
-  for (const b of blocks) {
-    if (b.kind === "heading") { const size = b.level === 1 ? 20 : b.level === 2 ? 14 : 12; text(b.text, { size, bold: true, before: b.level === 1 ? 16 : 12, keep: 32 }); }
+  const tables = new Map(blocks.flatMap((b): [Block, ReturnType<typeof lay>][] => (b.kind === "table" ? [[b, lay(b.rows)]] : [])));
+  for (const [i, b] of blocks.entries()) {
+    if (b.kind === "heading") text(b.text, { size: b.level === 1 ? 20 : b.level === 2 ? 14 : 12, bold: true, before: b.level === 1 ? 16 : 12, keep: Math.max(32, 6 + (tables.get(blocks[i + 1]!)?.start ?? 0)) });
     else if (b.kind === "para") text(b.text, { before: 7 });
     else if (b.kind === "list") b.items.forEach((it, i) => text(it, { left: 20, before: i ? 2 : 6, mark: b.ordered ? `${(b.start ?? 1) + i}.` : "•" }));
-    else if (b.kind === "table") table(b.rows);
+    else if (b.kind === "table") table(tables.get(b)!);
     else { room(16); y -= 12; rule(0.8); }
   }
   if (pages.length > 1) pages.forEach((p, i) => { const s = `${i + 1} / ${pages.length}`; p.ops.push(`0.45 g BT /F1 9 Tf ${n2(LEFT + (WIDTH - textWidth(s, "F1", 9)) / 2)} 44 Td ${string(s)} Tj ET`); });

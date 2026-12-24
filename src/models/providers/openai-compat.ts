@@ -4,7 +4,7 @@
 import { parseRetryAfter, ProviderFailure } from "../errors.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId, StopReason, ToolCall } from "../types.ts";
 import { fitToBudget } from "./fit.ts";
-import { parseToolArgs, toolArguments } from "./tool-args.ts";
+import { parseToolArgs, toolArguments, toolCallName } from "./tool-args.ts";
 import { GATEWAY_WORDS, parseRateHeaders } from "../limits.ts";
 
 export interface OpenAiCompatOptions {
@@ -320,7 +320,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((p) => p.text ?? "").join("") : "";
     const toolCalls: ToolCall[] = (choice?.message?.tool_calls ?? [])
       .filter((c) => c.function?.name)
-      .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: c.function!.name!, input: parseToolArgs(c.function!.arguments), ...(c.extra_content ? { extra: c.extra_content } : {}) }));
+      .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: toolCallName(c.function!.name!), input: parseToolArgs(c.function!.arguments), ...(c.extra_content ? { extra: c.extra_content } : {}) }));
     const finish = String(choice?.finish_reason ?? "stop");
     // Gemini ends a turn with "function_call_filter: MALFORMED_FUNCTION_CALL" and nothing else when it wrote a tool call
     // it could not finish. That is a failed call, not an empty answer: the next model gets the request (audit B-20).
