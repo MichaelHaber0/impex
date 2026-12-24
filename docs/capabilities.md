@@ -187,7 +187,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - The owner's safeword (ADR-0404, `src/override/`): set, said, changed and closed in his own iMessage chat, the window or the
   terminal; heard by code before anything is kept, only a salted slow fingerprint on disk (`data/safeword.json`, synced to the
   PC). For an hour his requests run without a question; what his own rules, a doubt after outside text or an unknown address
-  would refuse becomes one question; IMPEX may change its own code, each file kept first; jobs from the phone carry a proof to
+  would refuse becomes one question; IMPEX may change its own code, each file kept first and its guard only on his yes; jobs from the phone carry a signed proof to
   the PC. Money and the code of its limits, stored secrets, permission files, the emergency stop and the self-check stay. Not on
   the public number, not by voice, mail, Telegram or WhatsApp. Mocked tests, the window in a real headless Chrome
   (`test/unit/safeword*.test.ts`, E-1920).

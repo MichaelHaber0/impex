@@ -637,7 +637,9 @@
     "src/override/word.ts",
     "src/override/words.ts",
     "src/override/gate.ts",
-    "src/override/sweep.ts"
+    "src/override/sweep.ts",
+    "src/override/keeper.ts",
+    "src/self/approved.ts"
    ],
    "checks": {
     "units": [
@@ -654,7 +656,9 @@
      "test/unit/safeword-terminal.test.ts",
      "test/unit/safeword-window.test.ts",
      "test/unit/safeword-word.test.ts",
-     "test/unit/safeword.test.ts"
+     "test/unit/safeword.test.ts",
+     "test/unit/safeword-keeper.test.ts",
+     "test/unit/self-approved.test.ts"
     ]
    },
    "issues": [
