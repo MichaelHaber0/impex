@@ -7,7 +7,7 @@
 import { denied, refusalStands } from "./denial.ts";
 
 /** Asking what IMPEX has, looking into its own notes, planning or passing the wish on is no try at the thing itself. */
-const NO_TRY = /^(?:capabilities|self_status|system_health|load_tools|update_plan|search_skills|use_skill|remember|recall\w*|forget\w*|search_memory|get_datetime|set_timezone|submit_feedback|list_jobs|list_reminders|notify_michael|ask_michael)$/;
+const NO_TRY = /^(?:capabilities|self_status|system_health|load_tools|update_plan|search_skills|use_skill|remember|recall\w*|search_memory|get_datetime|set_timezone|submit_feedback|list_jobs|list_reminders|notify_michael|ask_michael)$/;
 export const triedAny = (tools: Iterable<string>): boolean => [...tools].some((t) => !NO_TRY.test(t));
 
 /** The sentence with which `answer` says no although it need not; undefined: it says no such thing, or rightly (harm, somebody's rights). */
