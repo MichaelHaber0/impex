@@ -276,12 +276,12 @@ export const limitOf = (text: string): string => wordsOf(text.replace(/\ballerg(
 
 /**
  * A note about the person the way they would say it: "The user's sister is Noa" is "my sister is Noa". What names nobody is
- * about them too ("Shoe size is 10"). `name`: how the notes call the person besides that. For matching only; what is shown is
+ * about them too ("Shoe size is 10"). `names`: how the notes call the person besides that. For matching only; what is shown is
  * the note as it was saved.
  */
-export function inTheirVoice(note: string, name?: string): string {
-  const who = name ? `(?:the user|user|${name})` : "(?:the user|user)";
-  const own = note.replace(VERB_FIRST, (verb) => `I ${verb.toLowerCase()}`).replace(new RegExp(`\\b${who}['’]s\\b`, "gi"), "my").replace(new RegExp(`\\b${who}\\b`, "gi"), "I").replace(/\bI has\b/g, "I have").replace(/\bI is\b/g, "I am")
+export function inTheirVoice(note: string, names?: readonly string[]): string {
+  const who = `(?:${calledBy(names).join("|")})`;
+  const own = note.replace(VERB_FIRST, (verb) => `I ${verb.toLowerCase()}`).replace(new RegExp(`${START}${who}['’]s${END}`, "giu"), "my").replace(new RegExp(`${START}${who}${END}`, "giu"), "I").replace(/\bI has\b/g, "I have").replace(/\bI is\b/g, "I am")
     .replace(/\bI (?!was\b|does\b|always\b)(\w+[^s\W])s\b/g, (_, verb: string) => `I ${verb.replace(/ie$/, "y").replace(/(?<=[cs]h|o)e$/, "")}`);
   return OWN.test(own) ? own : `my ${own}`;
 }
@@ -291,8 +291,13 @@ const VERB_FIRST = /^(?:is|was|has|works|lives|likes|loves|hates|prefers|enjoys|
 /** Words that stand beside what opens something, a password or a card number: it is brought up only where it is safe or asked for. */
 export const OPENS_SOMETHING = /\b(?:pass(?:word|code|phrase)s?|pwd|pin(?: ?code| number)?|cvv|cvc|(?:card|account|routing|passport|licen[cs]e|social security) (?:number|no)|ssn|iban)\b/i;
 
+/** The person as "the user" or by one of these names, the longest first; as patterns. */
+const calledBy = (names: readonly string[] = []): string[] => ["(?:the )?user", ...[...names].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))];
+/** `\b` knows only English letters. */
+const START = "(?<![\\p{L}\\p{N}_])", END = "(?![\\p{L}\\p{N}_])";
+
 /** A search the model writes, in the person's own words: "user's name" is "my name", "about the user" is "about me". */
-export function inTheirWords(query: string, name?: string): string {
-  const who = name ? `(?:(?:the )?user|${name})` : "(?:the )?user";
-  return query.replace(new RegExp(`\\b${who}(?:['’]?s)?(?=\\s+\\p{L})`, "giu"), "my").replace(new RegExp(`\\b${who}\\b`, "gi"), "me");
+export function inTheirWords(query: string, names?: readonly string[]): string {
+  // One after the other: in "about Dana Ruiz" the first name alone would be read as whose Ruiz it is.
+  return calledBy(names).reduce((q, who) => q.replace(new RegExp(`${START}${who}(?:['’]?s)?(?=\\s+\\p{L})`, "giu"), "my").replace(new RegExp(`${START}${who}${END}`, "giu"), "me"), query);
 }

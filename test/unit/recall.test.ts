@@ -43,7 +43,7 @@ test("the small words of other languages say nothing either; as a name they do",
 test("a note is read the way the person would say it", () => {
   for (const [note, own] of [["The user's sister is called Noa", "my sister is called Noa"], ["User is allergic to peanuts", "I am allergic to peanuts"], ["Shoe size is 10.5", "my Shoe size is 10.5"], ["I hate cilantro", "I hate cilantro"], ["Michael lives in Boston", "my Michael lives in Boston"]] as const)
     assert.equal(inTheirVoice(note), own);
-  for (const [note, own] of [["Michael lives in Boston", "I live in Boston"], ["Michael has asthma", "I have asthma"], ["Michael's sister is called Noa", "my sister is called Noa"]] as const) assert.equal(inTheirVoice(note, "Michael"), own);
+  for (const [note, own] of [["Michael lives in Boston", "I live in Boston"], ["Michael has asthma", "I have asthma"], ["Michael's sister is called Noa", "my sister is called Noa"]] as const) assert.equal(inTheirVoice(note, ["Michael"]), own);
 });
 
 test("words that mean nearly the same are near, a different child is not", () => {

@@ -296,12 +296,12 @@ export function topicsOf(text: string, before: readonly string[] = []): Topic[] 
 
 /**
  * What a message asks for, or undefined when nothing earlier can belong to it. `zone`: theirs, when it is known. `before`: what
- * they wrote just before, oldest first. `searching`: these are words somebody looks earlier talk up with, not a message; `name`:
+ * they wrote just before, oldest first. `searching`: these are words somebody looks earlier talk up with, not a message; `names`:
  * how a search calls the person besides "the user".
  */
-export function readAsk(text: string, o: { now: number; zone: string | undefined; before?: readonly string[]; searching?: boolean; name?: string }): Ask | undefined {
+export function readAsk(text: string, o: { now: number; zone: string | undefined; before?: readonly string[]; searching?: boolean; names?: readonly string[] }): Ask | undefined {
   if (!text.trim() || !o.searching && (isBanter(text) || isSmallTalk(text) || THANKS.test(text.trim()) || HOW_ARE_YOU.test(text.trim()))) return undefined;
-  const t = request(o.searching ? inTheirWords(text, o.name) : text), question = QUESTION.test(t), order = ORDER.test(t);
+  const t = request(o.searching ? inTheirWords(text, o.names) : text), question = QUESTION.test(t), order = ORDER.test(t);
   const told = question || order ? [] : mattersForTold(t), past = o.searching || !told.length && REFERS.test(t) || (question || order || WISH.test(t)) && THEIR_OWN.test(t);
   if (asksAboutThem(t)) return { text: t, terms: [], past: false, mine: true, yours: false, question, order, minds: false, topics: [...TOPICS], all: true };
   const mine = question && ABOUT_ME.test(t) && (!GENERAL.test(t) || HOW_MUCH.test(t)), particular = !mine && (FRAGMENT.test(t) || /^(?:who|what|when|where|which|how)/i.test(t) && !HOW_TO.test(t) && PARTICULAR.test(t) && !A_YEAR.test(t) && !A_WORLD_FACT.test(t));
@@ -767,10 +767,14 @@ function shownOf({ talk: { said, lead }, by }: Pick<Found, "talk" | "by">): stri
   return [lead?.question, lead?.said].find((text) => text && (has.length < 2 || wordsOf(text).some((w) => by.has(keyOf(w)) && !has.includes(keyOf(w)))));
 }
 
-/** One exchange as a line for the model: the day, the person's words and, when it is what was asked for, the answer. */
-export function talkLine(f: Found, o: { now: number; zone: string | undefined; said: number; answer: number; who: string }): string {
+/**
+ * One exchange as a line for the model: the day, the person's words and, when it is what was asked for, the answer. `own`: how a
+ * line of IMPEX's own words begins, where those must not stand in one line with the person's.
+ */
+export function talkLine(f: Found, o: { now: number; zone: string | undefined; said: number; answer: number; who: string; own?: string }): string {
   const { said, answer, lead } = f.talk, day = `(${f.talk.latest ? "by " : ""}${whenSaid(f.talk.at, o.now, o.zone)})`;
-  if (!said) return `${day} You wrote: "${part(answer ?? "", f.by, o.answer + 80)}"`;
-  const shown = shownOf(f), first = !shown ? `${o.who}: ` : shown === lead!.question ? `You asked: "${part(shown, f.by, o.answer)}" ${o.who}: ` : `${o.who}: "${part(shown, f.by, o.said)}", then `;
-  return `${day} ${first}"${part(said, f.by, o.said)}"${f.answer && answer ? ` You: "${part(answer, f.by, o.answer)}"` : ""}`;
+  const yours = (how: string, text: string, most: number) => `${o.own ? `\n${o.own}` : ` ${how}: `}"${part(text, f.by, most)}"`;
+  if (!said) return `${day}${yours("You wrote", answer ?? "", o.answer + 80)}`;
+  const shown = shownOf(f), first = !shown ? ` ${o.who}: ` : shown === lead!.question ? `${yours("You asked", shown, o.answer)}${o.own ? "\n " : ""} ${o.who}: ` : ` ${o.who}: "${part(shown, f.by, o.said)}", then `;
+  return `${day}${first}"${part(said, f.by, o.said)}"${f.answer && answer ? yours("You", answer, o.answer) : ""}`;
 }

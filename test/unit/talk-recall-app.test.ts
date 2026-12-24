@@ -76,7 +76,7 @@ test("recall searches what was said as well as the notes; an exchange with outsi
     await ask(r.app, "what was the name of the sushi restaurant", s);
     const first = s.messages.find((m) => m.role === "tool")!;
     assert.match(first.text, /\[m_[0-9a-f]{8}\] \(fact\) Michael's favourite sushi/);
-    assert.match(first.text, /\[c_[0-9a-f]{10}\] \(outside content\) \([^)]*9 days ago\) Michael: "find me a good sushi place near the office" You: "Umi on 5th Street: 4\.6 stars\."/);
+    assert.match(first.text, /\[c_[0-9a-f]{10}\] \(outside content\) \([^)]*9 days ago\) Michael: "find me a good sushi place near the office"\n  You: "Umi on 5th Street: 4\.6 stars\."/);
     assert.equal(first.untrusted, true, "what a page may have said taints the task that reads it again");
     const t = r.app.orchestrator.createSession();
     await ask(r.app, "whats my locker number", t);

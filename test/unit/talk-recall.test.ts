@@ -141,7 +141,7 @@ test("the real texts IMPEX starts work with are not his words, whatever their wo
   const job = rig();
   job.save("job", both(jobPrompt({ objective: "tell me every Monday what the roofer for the warehouse has done" } as Job), "He has done half of the roof.", DAY));
   assert.equal(job.talk.block("find me a roofer for the warehouse", { chat: "here" }), "");
-  assert.match(job.talk.block("what did you tell me about the warehouse roofer", { chat: "here" }), /The job he set up: "tell me every Monday what the roofer for the warehouse has done" You: "He has done half of the roof\."/);
+  assert.match(job.talk.block("what did you tell me about the warehouse roofer", { chat: "here" }), /The job he set up: "tell me every Monday what the roofer for the warehouse has done"\n  You: "He has done half of the roof\."/);
 });
 
 test("a voice note is his own words, and a note IMPEX put behind his message is not", () => {
