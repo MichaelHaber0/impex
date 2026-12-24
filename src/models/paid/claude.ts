@@ -11,11 +11,11 @@ import { createKeyStore, isClaudeKey, isOrganizationId } from "./key.ts";
 import { createLane, type LaneClosed, type LaneProblem, type PaidLane } from "./lane.ts";
 import { createSpend } from "./spend.ts";
 
-/** The files in a machine's data folder. `*.peer.*`: what the PC left there for the server, which cannot fetch it. */
-export const CLAUDE_FILES = { spend: "claude-spend.jsonl", key: "paid-claude.json", spendInbox: "claude-spend.peer.jsonl", keyInbox: "paid-claude.peer.json" } as const;
+/** The files in a machine's data folder. `mark`: the highest the count ever was. `*.peer.*`: what the PC left there for the server, which cannot fetch it. */
+export const CLAUDE_FILES = { spend: "claude-spend.jsonl", mark: "claude-spend.json", key: "paid-claude.json", spendInbox: "claude-spend.peer.jsonl", keyInbox: "paid-claude.peer.json" } as const;
 
 export interface ClaudeStatus {
-  /** "waiting": the other machine's count was not read yet. "resting": on, but not used just now (`note`). "blocked": the count cannot be read. */
+  /** "waiting": the two machines have not compared their counts since this one started. "resting": on, but not used just now (`note`). "blocked": the count cannot be read. */
   state: "none" | "off" | "on" | "waiting" | "resting" | "blocked";
   /** In plain words, why it is not used. */
   note?: string;
@@ -51,7 +51,7 @@ export interface PaidClaudeOptions {
   dataDir: string;
   /** "pc": this machine reaches a server and does the exchange. "server": the other one, or the only one. */
   role: SpendRole;
-  /** There is another machine whose count belongs to the total. */
+  /** There is another machine whose count belongs to the total, and a way to it is set up here. */
   linked: boolean;
   /** A folder outside the data folder that keeps a second copy of the count. */
   copyDir?: string;
@@ -93,9 +93,16 @@ const REST: Record<Exclude<LaneClosed, "off" | "task" | "declined">, string> = {
   lifetime: "What may ever be spent on this computer is used up.",
   count: "The count of what was spent could not be read a moment ago.",
   day: "Today's limit on this computer is used up. It goes on tomorrow.",
-  peer: "What your other computer has spent was not known a moment ago.",
+  peer: "What was spent here has to reach your other computer first. That happens by itself while IMPEX runs on both.",
   busy: "Claude is busy or could not be reached a moment ago.",
   model: "The key cannot use either model right now. I ask again tomorrow.",
+};
+
+/** What it waits for after a start, when two machines share one count. */
+const WAIT = {
+  pc: "After every start I first compare with your server what was spent. That takes a minute while the server can be reached.",
+  server: "After every start I first have to hear from IMPEX on your PC what was spent. That comes within a quarter of an hour while your PC is on.",
+  nowhere: "This computer shares one count with your other one, but no link to it is set up here. Nothing is spent until the two have compared again.",
 };
 
 const failure = (error: string): ClaudeAnswer => ({ ok: false, error });
@@ -111,7 +118,7 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
   const inboxes = o.role === "server";
   const keys = createKeyStore({ file: file(CLAUDE_FILES.key), ...(inboxes ? { inbox: file(CLAUDE_FILES.keyInbox) } : {}), ...(o.now ? { now: o.now } : {}) });
   const spend = createSpend({
-    file: file(CLAUDE_FILES.spend), role: o.role, needsPeer: () => o.linked, ...(inboxes ? { inbox: file(CLAUDE_FILES.spendInbox) } : {}),
+    file: file(CLAUDE_FILES.spend), mark: file(CLAUDE_FILES.mark), role: o.role, needsPeer: () => o.linked, ...(inboxes ? { inbox: file(CLAUDE_FILES.spendInbox) } : {}),
     ...(o.copyDir ? { copy: path.join(o.copyDir, CLAUDE_FILES.spend) } : {}), ...(o.now ? { now: o.now } : {}),
   });
   const listeners: Array<() => void> = [];
@@ -128,7 +135,7 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
   });
   const lane = createLane({
     account: keys.account, gate, usage: o.usage, logger: o.logger, ...(o.now ? { now: o.now } : {}),
-    onProblem: (p) => { if (keys.tellNow(p)) o.tell(PROBLEM[p](microToUsd(spend.caps.share[o.role]))); },
+    onProblem: (p) => { if (keys.tellNow(p)) o.tell(PROBLEM[p](microToUsd(spend.state().share))); },
   });
 
   /** Whose key is this? The answer only when it is the organization he named and the key can be used. */
@@ -153,14 +160,14 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
     const [state, note]: [ClaudeStatus["state"], string?] = !has ? ["none"]
       : !r!.on ? ["off", r!.off && r!.off !== "owner" ? `Switched off by itself: ${OFF[r!.off]}.` : "You switched it off."]
         : !s!.ok ? ["blocked", s!.problem]
-          : s!.waiting ? ["waiting", o.role === "pc" ? "I first have to reach your server once, so that both know what was spent." : "I first have to hear from IMPEX on your PC once, so that both know what was spent."]
+          : s!.waiting ? ["waiting", WAIT[o.linked ? o.role : "nowhere"]]
             : why ? ["resting", REST[why as keyof typeof REST] ?? ""] : ["on"];
     return {
       state, ...(note ? { note } : {}), ...(r?.organization ? { organization: r.organization } : {}),
       models: HELPERS.map(([h, m]) => ({ id: m.id, name: m.name, usable: r?.models?.[h] ?? false, usd: dollars(s?.byModel[m.id]) })),
       counted: s?.ok ?? true,
       spent: {
-        totalUsd: dollars(s?.total), limitUsd: dollars(caps.total), hereUsd: dollars(s?.mine), hereLimitUsd: dollars(caps.share[o.role]), otherUsd: dollars(s?.other),
+        totalUsd: dollars(s?.total), limitUsd: dollars(caps.total), hereUsd: dollars(s?.mine), hereLimitUsd: dollars(s?.share ?? (o.linked ? caps.share[o.role] : caps.alone)), otherUsd: dollars(s?.other),
         todayUsd: dollars(s?.today), dayLimitUsd: dollars(caps.day), taskLimitUsd: o.taskUsd, openUsd: dollars(s?.open), calls: s?.calls ?? 0,
       },
     };
@@ -233,7 +240,7 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
     meet(there) {
       spend.merge(there.spend);
       keys.merge(there.key);
-      try { spend.met(); } catch { /* there is no count here yet: it begins with the key */ }
+      try { spend.met(there.spend); } catch { /* there is no count here yet: it begins with the key */ }
       return { spend: spend.export(there.spend), key: keys.export(there.key) };
     },
 

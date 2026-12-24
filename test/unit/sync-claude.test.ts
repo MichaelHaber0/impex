@@ -68,13 +68,22 @@ test("claude exchange: a file appears on the server only once all of it is there
 
 test("claude exchange: the key does not go over before the count that belongs to it", async () => {
   const over: string[] = [];
-  const claude = { meet: () => ({ spend: "the count", key: "the key" }) };
+  const claude = { meet: () => ({ spend: "the count\nand a sign\n", key: "the key" }) };
   const link = (fails: boolean): ClaudeTransport => ({ read: async () => ({ spend: "", key: "" }), write: async (name) => { if (fails) throw new Error("Connection reset"); over.push(name); } });
   assert.deepEqual(await exchangeClaude(claude, link(false)), ["claude-spend.peer.jsonl", "paid-claude.peer.json"]);
   assert.deepEqual(over.splice(0), ["claude-spend.peer.jsonl", "paid-claude.peer.json"]);
   let tried = 0;
   await assert.rejects(exchangeClaude(claude, { ...link(true), write: async (name) => { tried++; if (name === "claude-spend.peer.jsonl") throw new Error("Connection reset"); over.push(name); } }), /reset/);
   assert.deepEqual([tried, over], [1, []]);
+});
+
+test("claude exchange: the sign that the PC was there goes over every time, and is no news", async () => {
+  const over: string[] = [];
+  const link: ClaudeTransport = { read: async () => ({ spend: "", key: "" }), write: async (name) => void over.push(name) };
+  assert.deepEqual(await exchangeClaude({ meet: () => ({ spend: '{"t":"here"}\n', key: "" }) }, link), []);
+  assert.deepEqual(over.splice(0), ["claude-spend.peer.jsonl"]);
+  assert.deepEqual(await exchangeClaude({ meet: () => ({ spend: "", key: "" }) }, link), []);
+  assert.deepEqual(over, [], "without a count there is nothing to say");
 });
 
 test("claude exchange: an answer that was cut off is not taken for an empty one", async () => {
@@ -132,7 +141,7 @@ function running(t: { after(fn: () => unknown): void }, o: { target?: SyncTarget
 }
 
 test("claude exchange: the PC does it soon after the start and again and again, and says in the log only what it left", async (t) => {
-  const r = running(t, { target: target("/x"), give: { spend: "{}", key: "" } });
+  const r = running(t, { target: target("/x"), give: { spend: "{}\n{}\n", key: "" } });
   assert.equal(r.met.length, 0, "not in the way of starting");
   await until("the second exchange", () => r.met.length >= 2);
   assert.equal(r.left[0], "claude-spend.peer.jsonl");

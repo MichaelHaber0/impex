@@ -207,7 +207,7 @@ test("paid lane: a used-up task, day or lifetime share says no without sending, 
   assert.deepEqual([today.lane.closed("sonnet", "t2"), today.problems], ["day", []]);
   today.wait(day);
   assert.equal(today.lane.closed("sonnet", "t2"), undefined);
-  const all = kit({ text: "ok" }, { caps: { share: { pc: 1000, server: 1000 } } });
+  const all = kit({ text: "ok" }, { caps: { alone: 1000 } });
   assert.equal(await all.ask(), undefined);
   assert.deepEqual([all.lane.closed("sonnet", "t2"), all.problems], ["lifetime", ["lifetime"]]);
   all.wait(day - 1);

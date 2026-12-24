@@ -212,10 +212,10 @@ test("app: which computer it is decides its share; with another one linked it wa
     const { state, spent } = k.app.claude.status();
     return [state, spent.hereLimitUsd, fs.readdirSync(k.copies)];
   };
-  assert.deepEqual(await see({}), ["on", 40, ["claude-spend.jsonl"]], "a computer on its own");
+  assert.deepEqual(await see({}), ["on", 10, ["claude-spend.jsonl"]], "a computer on its own");
   assert.deepEqual(await see({ IMPEX_SYNC_HOST: "ubuntu@192.0.2.1", IMPEX_SYNC_KEY: "no-such-key-file" }), ["waiting", 49, ["claude-spend.jsonl"]], "his PC, with a server");
   assert.deepEqual(await see({ IMPEX_PUBLIC_URL: "https://impex.example", IMPEX_PC_TOKEN: "made-up-token-0123456789" }), ["waiting", 40, []], "the server, with his PC; it can write in its data folder only");
-  assert.deepEqual(await see({ IMPEX_PUBLIC_URL: "https://impex.example" }), ["on", 40, []], "a server on its own");
+  assert.deepEqual(await see({ IMPEX_PUBLIC_URL: "https://impex.example" }), ["on", 10, []], "a server on its own");
 });
 
 test("app: what one task may cost is his own limit for a task, for each of the two models", async () => {

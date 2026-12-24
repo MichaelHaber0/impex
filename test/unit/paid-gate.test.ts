@@ -428,7 +428,7 @@ test("paid gate: no count, a used-up limit or a request too large: nothing leave
   const none = kit({ text: "ok" }, { begin: false });
   await fails(none.complete());
   assert.deepEqual([none.call.refused, none.wire.paid.length], ["unreadable", 0]);
-  const full = kit({ text: "ok" }, { caps: { share: { pc: $(0.1), server: $(0.1) } } });
+  const full = kit({ text: "ok" }, { caps: { alone: $(0.1) } });
   await fails(full.complete());
   assert.deepEqual([full.call.refused, full.wire.paid.length], ["lifetime", 0]);
   const large = kit();

@@ -250,12 +250,12 @@ test("paid claude: when the lifetime limit of this computer is used up he hears 
   await m.claude.enter(KEY, ORG);
   for (let day = 0; day < 60; day++, m.clock.t += DAY) for (let i = 0; i < 20; i++) await m.ask({ task: `d${day}-${i}` });
   assert.equal(m.told.length, 1);
-  assert.match(m.told[0]!, /Opus 5\.6 and Sonnet 5\.6 may ever cost on this computer \(\$49\.00\) is used up.*never comes to \$100.*free models/);
+  assert.match(m.told[0]!, /Opus 5\.6 and Sonnet 5\.6 may ever cost on this computer \(\$10\.00\) is used up.*never comes to \$100.*free models/);
   await m.ask({ task: "one more" });
   const s = m.claude.status();
   assert.equal(s.state, "resting");
   assert.match(s.note!, /this computer/);
-  assert.ok(s.spent.totalUsd > 45 && s.spent.totalUsd <= 49, `$${s.spent.totalUsd}`);
+  assert.ok(s.spent.totalUsd > 9 && s.spent.totalUsd <= 10, `$${s.spent.totalUsd}`);
 });
 
 test("paid claude: once he bought credit and presses the switch, it is used at once, not hours later", async () => {
@@ -354,14 +354,60 @@ test("paid claude: entered on the PC it works on both machines, once they have m
   assert.ok(await k.pc.ask());
   assert.ok(await k.server.ask({ task: "s1" }));
   await k.sync();
+  assert.ok(!k.server.text("claude-spend.peer.jsonl").includes("sk-ant"));
   const [a, b] = [k.pc.claude.status().spent, k.server.claude.status().spent];
   assert.equal(a.totalUsd, b.totalUsd);
   assert.equal(a.calls, 2);
   assert.deepEqual([a.hereUsd, a.otherUsd], [b.otherUsd, b.hereUsd]);
   assert.deepEqual([a.hereLimitUsd, b.hereLimitUsd], [49, 40]);
   const again: string[] = [];
-  await k.sync(again);
-  assert.deepEqual(again, [], "nothing new, nothing sent");
+  assert.deepEqual(await k.sync(again), [], "nothing new");
+  assert.deepEqual(again, ["claude-spend.peer.jsonl"], "only the sign that the PC was there and what it knows");
+  assert.equal(k.server.text("claude-spend.peer.jsonl").trim().split("\n").length, 1);
+});
+
+test("paid claude: after every start both compare first, and each says what it waits for", async () => {
+  const k = pair();
+  await k.pc.claude.enter(KEY, ORG);
+  await k.sync();
+  assert.ok(await k.server.ask());
+  await k.sync();
+  const [pc, server] = [k.pc.again(), k.server.again()];
+  assert.deepEqual([pc.status().state, server.status().state], ["waiting", "waiting"]);
+  assert.match(pc.status().note!, /start.*server/i);
+  assert.match(server.status().note!, /start.*PC/i);
+  await exchangeClaude(pc, link(k.server));
+  assert.deepEqual([pc.status().state, server.status().state], ["on", "on"]);
+  // The link to the server is gone from the PC's settings: it would take itself for the only machine, with a share of its own.
+  const lone = k.pc.again({ role: "server", linked: false });
+  assert.equal(lone.status().state, "waiting");
+  assert.match(lone.status().note!, /no link/);
+  assert.match(lone.line()!, /waiting for the other computer/);
+});
+
+test("paid claude: while the PC is off the server goes on for a few dollars, then rests until the PC knows of them", async () => {
+  const k = pair();
+  await k.pc.claude.enter(KEY, ORG);
+  await k.sync();
+  let made = 0;
+  const day = async () => { for (let i = 0; i < 30; i++) { if (await k.server.ask({ task: `s${k.clock.t}-${i}` })) made++; k.clock.t += 5 * 60_000; } k.clock.t += DAY; };
+  for (let d = 0; d < 5; d++) await day();
+  assert.ok(made * 0.102 > 2 && made * 0.102 <= 3, `${made} calls`);
+  assert.equal(await k.server.ask({ task: "one more" }), undefined);
+  assert.equal(k.server.claude.status().state, "resting");
+  assert.match(k.server.claude.status().note!, /other computer/);
+  k.clock.t += 10 * 60_000;
+  await k.sync();
+  assert.ok(await k.server.ask({ task: "and on" }));
+});
+
+test("paid claude: what a clean-up cuts out of the count goes on counting", async () => {
+  const m = machine();
+  await m.claude.enter(KEY, ORG);
+  for (let i = 0; i < 5; i++) assert.ok(await m.ask({ task: `t${i}` }));
+  const before = m.claude.status().spent.totalUsd;
+  fs.writeFileSync(path.join(m.dir, "claude-spend.jsonl"), `${m.text("claude-spend.jsonl").split("\n").slice(0, 3).join("\n")}\n`);
+  assert.equal(m.again().status().spent.totalUsd, before);
 });
 
 test("paid claude: entered on the server it reaches the PC, and the server waits for the PC's count too", async () => {
@@ -459,8 +505,8 @@ test("paid claude: with two machines linked for days, all limits hold for them t
     for (let i = 0; i < 20; i++) {
       if (await k.pc.ask({ task: `p${day}-${i}` })) made++;
       if (await k.server.ask({ task: `s${day}-${i}` })) made++;
+      if (i % 5 === 0) await k.sync();
     }
-    if (day % 3 === 0) await k.sync();
     k.clock.t += DAY;
   }
   await k.sync();

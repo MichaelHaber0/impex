@@ -1,7 +1,8 @@
 // The PC and the server use one key and one count for the paid Claude models (ADR-0401). The PC does the exchange, over
 // the SSH link of the memory sync (`sync.ts`): it reads the server's two files, takes them in, and leaves there what the
 // server lacks, in files of their own, which the server takes in by itself. So neither machine ever writes into a file
-// the other one is using. The count goes first: a key never arrives before what was already spent with it.
+// the other one is using. The count goes first: a key never arrives before what was already spent with it. With the count
+// goes a sign every time, also when nothing is new: how much of the server's own spending the PC knows of (`spend.ts`).
 import { execFile } from "node:child_process";
 import { CLAUDE_FILES, type PaidClaude } from "../models/paid/claude.ts";
 import type { Logger } from "../shared/logger.ts";
@@ -13,14 +14,14 @@ export interface ClaudeTransport {
   write(name: string, text: string): Promise<void>;
 }
 
-/** One exchange. Returns the files that were left on the server. */
+/** One exchange. Returns the files with news in them that were left on the server; the sign alone, one line, is none. */
 export async function exchangeClaude(claude: Pick<PaidClaude, "meet">, t: ClaudeTransport): Promise<string[]> {
   const give = claude.meet(await t.read());
   const left: string[] = [];
   for (const [name, text] of [[CLAUDE_FILES.spendInbox, give.spend], [CLAUDE_FILES.keyInbox, give.key]] as const) {
     if (!text) continue;
     await t.write(name, text);
-    left.push(name);
+    if (name !== CLAUDE_FILES.spendInbox || text.trim().includes("\n")) left.push(name);
   }
   return left;
 }

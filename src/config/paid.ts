@@ -75,14 +75,19 @@ export type SpendRole = "pc" | "server";
 
 /**
  * The limits, in millionths of a dollar. Each machine has a share of its own, so the total holds even while the PC and the
- * server cannot reach each other; two machines that both took the bigger share would still stay under $100. What is left
- * to $100 is room for what no program can count (another program using the key, a change of prices on the day itself).
+ * server cannot reach each other. What is left to $100 is room for the rare cases: a machine that forgets what only it
+ * knew, or a second copy of one, costs at most `unseen` each time; a new computer that was never joined with the others has
+ * `alone`; and a little no program can count (another program using the key, a change of prices on the day itself).
  */
 export const CLAUDE_CAPS = {
   share: { pc: usdToMicro(49), server: usdToMicro(40) } as Readonly<Record<SpendRole, number>>,
+  /** What a machine may ever spend that was never joined with another one. */
+  alone: usdToMicro(10),
   total: usdToMicro(89),
   /** What one machine may spend in a day. */
   day: usdToMicro(2),
   /** The most a single call may cost at worst; a request that could cost more is not sent. */
   call: usdToMicro(1.6),
+  /** The most a machine of a pair may have spent, at worst, that the other one does not know of. */
+  unseen: usdToMicro(3),
 } as const;
