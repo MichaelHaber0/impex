@@ -9,7 +9,7 @@
 // - ask (default): the rules above.
 // - auto: nothing asks until the task has read third-party text; from then on the rules above apply.
 // - full: nothing asks (ADR-0099). After third-party text, plain code refuses the few dangerous actions he did not ask for.
-import { controlsOf, notHisOwn, offered, refusalAfterOutsideText, RISKY_CONTROL } from "./governor-refusals.ts";
+import { anotherWay, controlsOf, notHisOwn, offered, refusalAfterOutsideText, RISKY_CONTROL, unaskedWord } from "./governor-refusals.ts";
 import { inventedRecipient, type KnownAddresses, type PeopleBook } from "./governor-recipients.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
@@ -96,7 +96,7 @@ export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unkn
   };
   if (ui && notHisOwn(input, userText)) return false;
   // A UI control is judged by the name the page gives it too: a bare ref, or "account" that resolves to "Delete account". One without a name asks.
-  const labelsOk = labels !== undefined && labels.every((label) => label.trim() !== "" && [...label.matchAll(RISKY_CONTROL)].every((m) => new RegExp(`\\b${m[1]!.toLowerCase().replace(/\s+/g, " ")}\\b`).test(words)));
+  const labelsOk = labels !== undefined && labels.every((label) => label.trim() !== "") && !unaskedWord(labels, words);
   return walk(input, "") && labelsOk && (Boolean(ui) || carried);
 }
 
@@ -154,6 +154,8 @@ export function checkTool(
   // E-1754: a click on something nobody can name is no question he could answer. The model can look first, and then it is judged by its name.
   const unseen = ctx.tainted && (ctx.autonomy === "auto" || full) && ctx.input !== undefined && controlsOf(tool, ctx.input) === undefined;
   const look: Verdict = { decision: "deny", reason: `Not run: this task read outside text, and the newest page seen does not say what ${tool.name} would press. Take browser_snapshot, then use the ref it shows for the control (like e12), not a selector or a place on the screen, and in a list the words it shows for the choice. This is not a question to Michael.` };
+  const other = ctx.tainted ? anotherWay(tool, ctx.input, ctx.userText ?? "", ctx.autonomy !== "auto" && !full) : undefined;
+  if (other) return { decision: "deny", reason: `Not run: this task read outside text, and ${other} This is not a question to Michael.` };
   // Full access: never a question. What his own words ask for runs; after outside text a few things are refused.
   if (full && ctx.tainted) {
     const knownUrls = ctx.knownUrls ?? new Set<string>();
