@@ -387,7 +387,7 @@ export function forgetTool(o: {
       const found = find(undefined, true);
       if ("scope" in found) { const order = found.scope !== "unclear"; return { all: true, notes: [], named: "", order, sure: order, clear: order }; }
       // Only IMPEX itself can be told: "help me forget my ex", "can amazon forget my card" and a line to translate are no order.
-      const sure = exactly.length > 0, order = sure || (found.orders.length > 0 && deletions(userText).some((d) => d.who === "impex") && found.orders.every((x) => OF_THEIRS.test(x.whole.said)));
+      const sure = exactly.length > 0, order = sure || (found.orders.length > 0 && deletions(userText).some((d) => d.who === "impex") && found.orders.every((x) => x.forget && OF_THEIRS.test(x.whole.said)));
       return { all: false, notes: found.notes.map((m) => m.text), named: found.orders.map((x) => x.whole.said).join(" and "), order, sure, clear: found.clear };
     } catch { return undefined; }
   };
