@@ -313,6 +313,41 @@ test("paid spend: a count that arrives from the other machine is begun by it", (
   assert.equal(server.state().total, $(0.6), "a newer copy is taken in by itself");
 });
 
+test("paid spend: a server set up anew does not spend before its PC has brought it the old count", () => {
+  const pc = fresh();
+  const old = fresh({ role: "server" });
+  pc.spend.begin();
+  old.spend.begin();
+  for (let i = 0; i < 4; i++) old.spend.reserve(ask({ task: `s${i}` })).settle($(0.45));
+  pc.spend.merge(fs.readFileSync(old.file, "utf8")); // what the PC reads there
+  const anew = fresh({ role: "server", needsPeer: () => true });
+  anew.spend.begin(); // he entered the key again on the new server
+  assert.throws(() => anew.spend.reserve(ask()), refused("peer"));
+  anew.spend.merge(pc.spend.export(fs.readFileSync(anew.file, "utf8")));
+  assert.equal(anew.spend.state().waiting, false, "the PC's list says that they have met");
+  assert.equal(anew.spend.state().mine, $(1.8));
+});
+
+test("paid spend: only what the other machine lacks is handed over", () => {
+  const pc = fresh();
+  const server = fresh({ role: "server", needsPeer: () => true });
+  const there = () => { try { return fs.readFileSync(server.file, "utf8"); } catch { return ""; } };
+  assert.equal(pc.spend.export(there()), "", "no count here: nothing to hand over");
+  pc.spend.begin();
+  pc.spend.reserve(ask()).settle($(0.2));
+  server.spend.merge(pc.spend.export(there()));
+  assert.equal(server.spend.state().total, $(0.2));
+  server.spend.reserve(ask({ task: "s1" })).settle($(0.1));
+  assert.equal(pc.spend.export(there()), "", "it has all of it");
+  pc.spend.reserve(ask({ task: "t2" })).settle($(0.3));
+  const more = pc.spend.export(there());
+  assert.equal(more.trim().split("\n").length, 2, "one call and its cost, not the whole list again");
+  server.spend.merge(more);
+  assert.equal(server.spend.state().total, $(0.6));
+  fs.writeFileSync(server.file, "nothing of it can be read");
+  assert.equal(pc.spend.export(there()), pc.spend.export(), "a damaged list there gets all of it");
+});
+
 test("paid spend: a copy outside the data folder brings back a lost or emptied count, and one put back from an old backup", () => {
   for (const harm of ["gone", "emptied", "damaged", "old backup"] as const) {
     const d = dir();

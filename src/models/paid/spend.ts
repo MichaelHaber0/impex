@@ -71,14 +71,15 @@ export interface SpendState {
 }
 
 export interface Spend {
+  readonly caps: SpendCaps;
   /** The key was entered on this machine: start the count, unless there is one already (here or in the copy). */
   begin(): void;
   /** Count a call before it is made. Throws `SpendRefused` when it may not be made. */
   reserve(r: SpendRequest): Reservation;
   state(): SpendState;
   taskSpent(task: string, model: string): number;
-  /** This machine's whole list, for the other one ("" when there is none). */
-  export(): string;
+  /** This machine's list for the other one, without what that one has already (`theirs`: its list); "" when it lacks nothing. */
+  export(theirs?: string): string;
   /** Take in the other machine's list. True when it held anything new. */
   merge(text: string): boolean;
   /** The other machine was reached and its list, if it has one, was taken in. */
@@ -264,6 +265,8 @@ export function createSpend(o: SpendOptions): Spend {
   };
 
   return {
+    caps,
+
     begin() {
       try { load(); return; } catch { /* no usable list yet */ }
       if (fs.existsSync(o.file)) return; // damaged, and no copy to put in its place: what was spent is not known
@@ -313,8 +316,14 @@ export function createSpend(o: SpendOptions): Spend {
       try { return sum(load().p, (c) => c.task === task && c.model === model); } catch { return 0; }
     },
 
-    export() {
-      try { return load().text; } catch { return ""; }
+    export(theirs = "") {
+      let p: Parsed;
+      try { p = load().p; } catch { return ""; }
+      const far = parse(theirs, caps.call);
+      const lines = p.lines.filter((l) => !far.begun || !far.keys.has(l.key)).map((l) => l.text);
+      const there: SpendRole = o.role === "pc" ? "server" : "pc"; // whoever takes this list in has met this machine
+      if (!p.met.has(there) && !(far.begun && far.met.has(there))) lines.push(JSON.stringify({ t: "met", id: there, at: at() }));
+      return lines.length ? `${lines.join("\n")}\n` : "";
     },
 
     merge(text) {

@@ -39,6 +39,11 @@ export interface PaidLane {
   ask(r: PaidRequest): Promise<ModelResponse | undefined>;
 }
 
+export interface Lane extends PaidLane {
+  /** He changed something (bought credit, entered a key): what rests is asked again now. */
+  wake(): void;
+}
+
 export interface LaneOptions {
   account: () => PaidAccount | undefined;
   gate: Gate;
@@ -92,7 +97,7 @@ export function wireMessages(messages: readonly ChatMessage[]): ChatMessage[] | 
   return out.length && out.at(-1)!.role !== "assistant" ? out : undefined;
 }
 
-export function createLane(o: LaneOptions): PaidLane {
+export function createLane(o: LaneOptions): Lane {
   const now = o.now ?? Date.now;
   /** Until when a model, or both ("*"), are left alone, and why. */
   const rest = new Map<ClaudeHelper | "*", { until: number; why: LaneClosed }>();
@@ -142,6 +147,7 @@ export function createLane(o: LaneOptions): PaidLane {
 
   return {
     closed,
+    wake() { rest.clear(); told.clear(); },
 
     async ask(r) {
       const messages = closed(r.helper, r.task) ? undefined : wireMessages(r.messages);

@@ -188,3 +188,15 @@ test("paid lane: what one task may spend comes from the caller, in dollars", asy
   await k.ask({ task: "t2", capUsd: 0.02 });
   assert.equal(k.wire.paid.length, 4, "not even one usual call fits into $0.02");
 });
+
+test("paid lane: after he changed something, what rested is asked again, but not what a task's request was refused for", async () => {
+  const k = kit([{ error: { status: 400, type: "invalid_request_error", message: "Your credit balance is too low to access the Claude API." } }, { stop: "refusal" }, { text: "ok" }]);
+  await k.ask();
+  assert.equal(k.lane.closed("sonnet", "t1"), "credit");
+  k.lane.wake();
+  assert.equal(k.lane.closed("sonnet", "t1"), undefined);
+  await k.ask();
+  assert.equal(k.lane.closed("sonnet", "t1"), "declined");
+  k.lane.wake();
+  assert.equal(k.lane.closed("sonnet", "t1"), "declined");
+});
