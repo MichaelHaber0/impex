@@ -446,7 +446,7 @@ test("\"tell me when\": looks every day, is quiet until it is so, texts once and
     s.clock.ahead = Number(s.accounts.attach((db) => db.prepare("SELECT run_at r FROM jobs WHERE kind = 'routine' AND status = 'queued'").get()!.r)) - Date.now() + 1_000;
     await until(() => looks() === n && !/finished, sending|step 1/.test(s.line.work.status(a) ?? ""), `look ${n}`);
   };
-  assert.match((await s.say(alice, "tell me when the ps5 pro is under 500 dollars"))[0]!, /^Watching every day at 9:00 AM .*only when the PS5 Pro costs less than 500 dollars/);
+  assert.match((await s.say(alice, "tell me when the ps5 pro is under 500 dollars"))[0]!, /^Watching.* every day at 9:00 AM.*only when the PS5 Pro costs less than 500 dollars/);
   assert.match(s.line.work.status(a)!, /only when the PS5 Pro costs less than 500 dollars/);
   const quiet = s.texts(alice).length;
   await day(1);

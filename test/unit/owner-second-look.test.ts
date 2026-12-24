@@ -13,7 +13,7 @@ const NO = "I can't do that, sorry.";
 function owner(steps: FakeStep[], env: Record<string, string> = {}, approve: () => Promise<boolean> = async () => true) {
   const ran: string[] = [];
   const pcExec: PcExec = async (script) => { ran.push(script); return { stdout: "ok", stderr: "", code: 0 }; };
-  const t = testApp({ gemini: steps }, { IMPEX_AUTONOMY: "full", ...env }, { pcExec });
+  const t = testApp({ gemini: steps }, { IMPEX_AUTONOMY: "full", ...env }, { pcExec, fetch: async () => { throw new Error("no network in tests"); } });
   const session = t.app.orchestrator.createSession();
   return { ...t, ran, session, say: (text: string) => t.app.orchestrator.handle(session, text, { approve }) };
 }
