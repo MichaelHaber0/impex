@@ -451,6 +451,45 @@ test("E-1889: \"everything about me and my ex\" may be about the two of them, so
   for (const text of ["forget everything you know about me and my files", "forget all you know about me and my family", "delete everything you know about me and my data", "forget everything you know about me and then confirm it"]) assert.equal(scopeOf(text), "everything", text);
 });
 
+test("E-1751: while a chat full of long messages is searched for what must go, everybody else is answered", async (t) => {
+  const s = await setup(t, helper(() => ({ about: "that" })));
+  const a = await s.pair(alice), tenant = s.platform.store.tenant(a), chat = tenant.conversations()[0]!.id;
+  let n = 0;
+  const long = (begin = "") => Array.from({ length: 5_000 }, () => begin + (++n * 7919 + 1_000_000).toString(36)).join(" "); // each word once, as in a text nobody else wrote
+  for (const begin of ["", "", "zzzzzz"]) tenant.addMessage(chat, "user", long(begin));
+  const last = long("zzzzzz"); // and all with one beginning, as somebody would write who wants it to stand still
+  await s.say(alice, last);
+  let stop = 0, seen = performance.now();
+  const beat = setInterval(() => { const now = performance.now(); stop = Math.max(stop, now - seen); seen = now; }, 5).unref();
+  const said = (await s.say(alice, "forget that")).join("\n");
+  clearInterval(beat);
+  assert.match(said, /^Deleted: the messages in which you said that/);
+  assert.ok(!stored(s, a).includes(last), "the long message is gone");
+  assert.equal(tenant.messages(chat, { limit: 500 }).filter((m) => m.text.length > 20_000).length, 3, "the others stay");
+  assert.ok(stop < 1_000, `nobody else was answered for ${Math.round(stop)} ms`);
+});
+
+test("E-1752: after a long answer, \"forget that\" does not take the notes and messages that only share words with it", async (t) => {
+  const about = (i: number) => `Keeper ${i} wrote line ${i} of the log book by lamp ${i}, and ship ${i} passed the rock at noon.`;
+  const essay = ["The light on the rock had a short tower.", ...Array.from({ length: 40 }, (_, i) => about(i + 10)), "Nobody gave answers in May.", "The second keeper cooked a vegetarian stew with beans, leeks and barley for the crew.", ...Array.from({ length: 40 }, (_, i) => about(i + 60)), "Its birthday came late."].join(" ");
+  const kept = ["likes short answers", "my birthday is may 2", "i'm vegetarian"], list = Array.from({ length: 60 }, (_, i) => `project ${i + 100} is called Falcon${i}`);
+  const s = await setup(t, (req, last) => {
+    if (req.messages.at(-1)!.role === "tool") return { text: "Okay." };
+    if (/^forget/.test(last)) return { tools: [["forget_memory", { about: "all of that" }]] };
+    return { text: /essay/.test(last) ? essay : /projects/.test(last) ? `Here is what I know:\n${list.map((x) => `- ${x}`).join("\n")}` : "Okay." };
+  });
+  const a = await s.pair(alice), tenant = s.platform.store.tenant(a);
+  for (const text of [...kept, ...list]) tenant.remember({ layer: "fact", text, source: "user" });
+  await s.say(alice, "was the answer to my birthday question too short");
+  await s.say(alice, "write an essay about a light house");
+  assert.match((await s.say(alice, "forget that")).join("\n"), /^Deleted: the messages in which you said that|^Okay/);
+  for (const text of kept) assert.ok(notes(s, a).includes(text), `the note stays: ${text}`);
+  assert.match(stored(s, a), /my birthday question/, "so does the message before");
+  await s.say(alice, "what are my projects called");
+  assert.match((await s.say(alice, "forget all of that")).join("\n"), /^Deleted: “project 1\d\d is called Falcon\d+”.* and 55 more\./s, "of a long list all that is on it goes");
+  assert.deepEqual(notes(s, a).sort(), [...kept].sort());
+});
+
 test("E-1611: deleting a note deletes its older wordings too, and gives the storage back", () => {
   const accounts = new Accounts(":memory:", randomBytes(32));
   const store = accounts.attach((db, key) => new TenantStore(db, key));
