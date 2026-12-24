@@ -7,10 +7,10 @@ import { containsCredential, redactRecord } from "../shared/logger.ts";
 import { phoneClock } from "../iphone/jobs.ts";
 import { Build, SPECIAL, dataPath, detailsOf, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, yearlyDay, type Action, type Question, type Ref } from "./build.ts";
 import { shortcutDescription, shortcutName } from "./names.ts";
-import { DAYS, clockIn, onlyOn, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
+import { DAYS, clockIn, onlyWhen, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
 import { COMPARE, FIELDS, KINDS, LANGUAGE_NAMES, howWritten, languageCode, voice, type Field, type Kind, type Step } from "./steps.ts";
-import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, renameRefs, lengthOf, sameUnit, sameValue, type Line } from "./draft.ts";
-import { RESULT, askedDates, dateSums, emptyBranches, gives, howToGet, keptByName, lengths, nameResults, namedDate, namedPerson, nextEvents, notHere, phoneLists, randomOnes, remindNow, sameDays, samePlace, searches, shared, stopIfNothing, timers, travelTimes, wayBack, wording, type Fresh } from "./slips.ts";
+import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, startInSteps, renameRefs, lengthOf, sameUnit, sameValue, type Line } from "./draft.ts";
+import { RESULT, askedDates, dateSums, emptyBranches, gives, howToGet, keptByName, lengths, nameResults, namedDate, namedPerson, nextEvents, notHere, phoneLists, randomOnes, remindNow, sameDays, sameHours, samePlace, searches, shared, stopIfNothing, timers, travelTimes, waits, wayBack, wording, type Fresh } from "./slips.ts";
 
 export const MAX_STEPS = 60;
 export interface Draft { name?: unknown; description?: unknown; start?: unknown; steps?: unknown }
@@ -36,15 +36,18 @@ export function readPlan(draft: Draft): Plan {
   const problems = new Problems();
   const changes = new Set<string>();
   const limits = new Set<string>();
-  const read = readStart(draft.start);
+  const { steps, start: written } = startInSteps(typeof draft.steps === "string" ? parsed(draft.steps) : draft.steps);
+  const said = readStart(draft.start), first = written === undefined ? undefined : readStart(written);
+  const read = typeof first === "object" && (typeof said === "string" || !draft.start) ? first : said;
   if (typeof read === "string") problems.add(read);
   const start: Start = typeof read === "string" ? { when: "tap" } : read;
-  let lines = readSteps(typeof draft.steps === "string" ? parsed(draft.steps) : draft.steps, problems);
+  let lines = readSteps(steps, problems);
   if (!lines.length && !problems.list.length) problems.add(`steps is empty. Example: ${EXAMPLE}`);
   const says = typeof draft.description === "string" ? draft.description : "";
   const place = samePlace(start, says, typeof draft.name === "string" ? draft.name : "");
   if (place) problems.add(place);
   sameDays(start, says, changes);
+  sameHours(start, lines, says, changes);
   const about = `${typeof draft.name === "string" ? draft.name : ""}\n${says}`;
   phoneLists(lines, changes, problems);
   lines = searches(lines, changes, problems);
@@ -75,6 +78,7 @@ export function readPlan(draft: Draft): Plan {
   for (const { step } of lines) if (step.do === "speak" && !step.to) { const from = lines.find((l) => l.step.do === "translate" && nameKey(l.step.save_as ?? "") === onlyRef(step.text)?.name); if (from) step.to = from.step.to!; } // a translation is read by a voice that speaks it
   if (runsByItself(start)) byItself(lines, changes, limits);
   lines = stopIfNothing(closeBlocks(lines, problems));
+  waits(lines, problems);
   emptyBranches(lines, problems);
   showResult(lines, runsByItself(start), fresh, changes);
   entries(lines, fresh);
@@ -93,7 +97,7 @@ export function readPlan(draft: Draft): Plan {
 
   const b = new Build({ variables: needVariables(lines), input: sharedSort(start.what) });
   if ("description" in description) b.add("is.workflow.actions.comment", { WFCommentActionText: description.description });
-  for (const step of start.when === "time" ? onlyOn(start.days) : []) KINDS[step.do]!.make(step, b);
+  for (const step of runsByItself(start) ? onlyWhen(start) : []) KINDS[step.do]!.make(step, b);
   for (const line of lines) {
     if (!line.bad) for (const p of meaning(line.step, b)) problems.at(line, p);
     if (line.bad || line.step.do === "other") { keepGoing(line.step, b); continue; }

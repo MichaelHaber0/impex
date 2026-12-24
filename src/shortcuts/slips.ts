@@ -5,7 +5,7 @@
 import { detailKey, nameKey, onlyRef, refs, sortOfDetail, SPECIAL, type Ref } from "./build.ts";
 import { SEARCH_GIVES_NOTHING, lengthOf, refsOf, renameRefs, stepFor, type Line, type Problems } from "./draft.ts";
 import { isEnglish } from "./names.ts";
-import { DAYS, type Start } from "./starts.ts";
+import { DAYS, everyIn, everySaid, onlyIn, partOfDay, runsByItself, timesIn, type Start } from "./starts.ts";
 import { FIELDS, KINDS, type Field, type Sort, type Step } from "./steps.ts";
 
 /** A name nothing has yet: "end", then "end 2". */
@@ -228,6 +228,51 @@ export function sameDays(start: Start, description: string, changes: Set<string>
     start.days = DAYS.slice(0, 5);
     changes.add("it starts from Monday to Friday, as the description says");
   }
+}
+
+/** Starts that say themselves what time of day it is. */
+const HAS_ITS_HOUR = new Set(["time", "sunrise", "sunset", "alarm_stopped", "bedtime"]);
+const LATER = new Set(["reminder", "alarm", "event", "add_time"]);
+/**
+ * "Reminds you every 2 hours" with one start a day, and "dims the screen when you charge at night" that did it at noon as well:
+ * how often and at which hours it runs is what the description says, unless a step looks at the clock itself.
+ */
+export function sameHours(start: Start, lines: Line[], description: string, changes: Set<string>) {
+  const gap = everyIn(description);
+  if (gap && (start.when === "time" ? !start.times : start.when === "tap" && !lines.some((l) => LATER.has(l.step.do)))) {
+    const times = timesIn(`every ${gap} minutes${start.time ? ` starting at ${start.time}` : ""}`);
+    if (times.length < 2 || times.length > 25) return;
+    delete start.time;
+    Object.assign(start, { when: "time", times });
+    changes.add(`it starts ${everySaid(gap)} during the day, as the description says`);
+    return;
+  }
+  if (!runsByItself(start) || HAS_ITS_HOUR.has(start.when)) return;
+  const looks = (detail: RegExp) => lines.some((l) => l.step.do === "if" && refsOf(l.step).some((r) => ["now", "today"].includes(r.name) && detail.test(r.detail ?? "")));
+  // "At night" is always the hour it runs at; "in the morning" can also be what it speaks of.
+  const { days } = onlyIn(description), clause = /\b(?:when(?:ever)?|if|once|as soon as|every time|each time)\b[^.;]*/i.exec(description)?.[0] ?? "";
+  const between = partOfDay(clause) ?? (/night/i.test(description) ? partOfDay(description.replace(/\b(?:in|during|every|each) (?:the )?(?:morning|evening|afternoon)s?\b/gi, "")) : undefined);
+  if (days && !start.days && !looks(/weekday/)) { start.days = days; changes.add("it runs only on the days the description names"); }
+  if (between && !start.between && !looks(/^(?:hour|hhmm|minute|time)$/)) { start.between = between; changes.add(`it runs only from ${between[0]} to ${between[1]}, as the description says`); }
+}
+
+const MINUTES_IT_WAITS = 10;
+/** Six waits of two hours: a shortcut is no clock, the phone ends it in the first one. */
+export function waits(lines: Line[], problems: Problems) {
+  const rounds = [1];
+  let all = 0;
+  let longest: Line | undefined;
+  for (const line of lines) {
+    const { step } = line;
+    if (step.do === "end") rounds.pop();
+    else if (["if", "menu", "for_each", "repeat"].includes(step.do)) rounds.push(rounds.at(-1)! * (step.do === "repeat" && Number(step.amount) > 1 ? Number(step.amount) : 1));
+    if (step.do !== "wait" || !(Number(step.amount) > 0)) continue;
+    all += Number(step.amount) * rounds.at(-1)!;
+    if (!longest || Number(step.amount) > Number(longest.step.amount)) longest = line;
+  }
+  if (!longest || all <= MINUTES_IT_WAITS * 60) return;
+  const gap = Math.round(Number(longest.step.amount) / 60);
+  problems.at(longest, `iPhone stops a shortcut that waits longer than a few minutes. ${gap >= 15 ? `For something ${everySaid(gap)} leave wait out and write start: "${everySaid(gap)} from 09:00 to 21:00"; for` : "For"} one moment later use a timer, a reminder or an alarm`);
 }
 
 const RIGHT_NOW = /^\{?(?:right )?(?:now|away)\}?$|^(?:immediately|instantly|at once)$/i;

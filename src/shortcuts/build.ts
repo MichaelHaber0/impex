@@ -89,7 +89,7 @@ const PARTS: Partial<Record<Sort, Record<string, Part>>> = {
 const DATE_PARTS: Record<string, { show: Keyed; pattern?: string; sort: Sort }> = {
   time: { show: AS.time, sort: "text" }, date: { show: AS.day, sort: "text" }, short_date: { show: shown("Short", "None"), sort: "text" }, weekday: { show: pattern("EEEE"), pattern: "EEEE", sort: "text" },
   hour: { show: pattern("H"), pattern: "H", sort: "number" }, minute: { show: pattern("m"), pattern: "m", sort: "number" }, day: { show: pattern("d"), pattern: "d", sort: "number" },
-  month: { show: pattern("MMMM"), pattern: "MMMM", sort: "text" }, year: { show: pattern("yyyy"), pattern: "yyyy", sort: "number" },
+  hhmm: { show: pattern("HHmm"), pattern: "HHmm", sort: "number" }, month: { show: pattern("MMMM"), pattern: "MMMM", sort: "text" }, year: { show: pattern("yyyy"), pattern: "yyyy", sort: "number" },
   month_number: { show: pattern("M"), pattern: "M", sort: "number" }, iso_date: { show: pattern("yyyy-MM-dd"), pattern: "yyyy-MM-dd", sort: "text" },
 };
 const OTHER_WORDS: Record<string, string> = {

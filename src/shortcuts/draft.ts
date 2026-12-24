@@ -19,7 +19,7 @@ export class Problems {
 
 type Loose = Record<string, unknown>;
 const isLoose = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v);
-export const wordKey = (s: string): string => s.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "");
+export const wordKey = (s: string): string => s.trim().replace(/(\p{Ll})(\p{Lu})|(\p{Lu})(?=\p{Lu}\p{Ll})/gu, (m, a?: string, b?: string) => (a ? `${a}_${b}` : `${m}_`)).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "");
 /** Lines of "words: meanings": each word on the left can mean what stands on the right, the likeliest first. */
 const table = (text: string) => new Map(text.trim().split("\n").flatMap((line) => {
   const [left, right] = line.trim().split(/:\s+/) as [string, string];
@@ -280,6 +280,18 @@ const optionName = (o: unknown): string => (isLoose(o) ? str(o.title ?? o.name ?
 export const SEARCH_GIVES_NOTHING = 'search_web only opens Safari and gives nothing back. Load a value with {"do":"get_data","url":"an address that answers JSON","value":"the part","save_as":"x"}, or the words of a page with page_text';
 export const EXAMPLE = '{"do":"ask","question":"How much is the bill?","type":"number","save_as":"bill"}';
 
+const HOLDS_FIELDS = ["params", "parameters", "args", "arguments", "fields", "data", "settings", "config", "inputs", "properties", "attributes"];
+/** The first step says how it starts: {"type":"trigger","data":{"kind":"timeOfDay","times":["09:00","11:00"]}}. */
+export function startInSteps(steps: unknown): { steps: unknown; start?: unknown } {
+  const [first, ...rest] = Array.isArray(steps) ? (steps as unknown[]) : [];
+  if (!isLoose(first)) return { steps };
+  const word = ["do", "action", "step", "type"].find((k) => typeof first[k] === "string" && /^(?:trigger|automation|start|when)$/i.test((first[k] as string).trim()));
+  if (!word) return { steps };
+  const { [word]: _, ...fields } = first;
+  const inner = HOLDS_FIELDS.find((k) => isLoose(fields[k]));
+  return { steps: rest, start: inner ? fields[inner] : fields };
+}
+
 /** Every step in a row, under its own name, with its fields under theirs. */
 export function readSteps(raw: unknown, problems: Problems): Line[] {
   const out: Line[] = [];
@@ -316,7 +328,7 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     }
     const kind = stepFor(fields[word] as string)!;
     delete fields[word];
-    for (const k of ["params", "parameters", "args", "arguments", "fields"]) if (isLoose(fields[k])) { fields = { ...fields, ...(fields[k] as Loose) }; delete fields[k]; }
+    for (const k of HOLDS_FIELDS) if (isLoose(fields[k])) { fields = { ...fields, ...(fields[k] as Loose) }; delete fields[k]; }
     /** Steps written inside this one, under any of these names. */
     const nested = (...names: string[]) => {
       const at = names.find((k) => Array.isArray(fields[k]) && ((fields[k] as unknown[]).some(isLoose) || !(fields[k] as unknown[]).length));
