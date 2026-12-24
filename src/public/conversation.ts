@@ -211,7 +211,7 @@ export class PlatformChat {
     const f = fileTools(files), make = makerTools(files, { tainted: () => web.tainted, now: this.now });
     const abilities: Ability<any>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
       declare({ tool: calculate, permissions: [], cost: "$0" }),
-      declare({ tool: worldClock({ now: this.now, zone: () => this.state?.zone(t.account) }), permissions: [], cost: "$0" }),
+      declare({ tool: worldClock({ now: this.now, zone: () => this.state?.zone(t.account) }), permissions: ["tenant.settings"], cost: "$0" }),
       declare({ tool: rememberTool, permissions: ["tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.remember }),
       declare({ tool: recallTool, permissions: ["tenant.memory.read"], cost: "$0", perDay: ALLOWANCES.search_memory }),
       declare({ tool: researchTool(web, plan, this.fetch), permissions: ["net.public.read", "model.gate"], cost: "$0", perDay: ALLOWANCES.research, concurrent: 2 }),
