@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-24: first live numbers on unconfirmed texts, and no notice for each of them (Claude Code, branch claude/project-thread-2zo8ew, draft PR; ADR-0383, E-1305, E-1638)
+- Live (server ledger, read only, two minutes after the update to e4a530c): 217 parts since 2026-12-10, 180 confirmed, 37 not, none failed. 25 with Photon's reason `delivery_confirmation_timed_out`, 12 without one.
+- Changed: `noticeUndelivered` in `src/photon/delivery.ts`: a text Photon passed on makes no notice when a later one arrived. Failed texts, texts Photon never took or lost track of, and a line that may be down are told as before.
+- Verified: see the PR. Mocked: Photon is a stand-in; the ledger, channel and notifier are the real ones.
+- Not verified: whether an unconfirmed text is on the owner's phone (asked). If not, this change is wrong and must not be merged.
+- Open: E-1305 (the owner's look), E-1637. Next free: E-1639.
+
 ## 2026-12-24: the server fetches approved releases itself (Claude Code, branch claude/project-thread-9ssa11, draft PR; ADR-0409, E-2090)
 - Why: the owner wants merging and deploying to work with his PC off.
 - Changed: new `deploy/updater/` (program, launcher, timer, configuration), `deploy/live.json` (names the commit that shall run). No application code.

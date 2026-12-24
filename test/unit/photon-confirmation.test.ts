@@ -53,6 +53,8 @@ function sender(t: TestContext, o: { elsewhere?: boolean } = {}) {
   return { outbox, delivery, photon, warnings, notices, pass, send, off };
 }
 const DELIVERED = { status: "delivered" };
+/** What Photon says about a text when it does not know itself whether it went out. */
+const LOST = { status: "failed", failureCode: "message_submission_unknown" };
 
 // ---- Photon is asked until it gives its last word ----
 
@@ -112,7 +114,7 @@ test("a text whose delivery nobody can confirm is not asked about again, and it 
 
 test("a text Photon itself lost track of is not called failed: its reason is kept and he is told that it is not confirmed", async (t) => {
   const s = sender(t);
-  await s.send("Your report is ready.", { status: "failed", failureCode: "message_submission_unknown" });
+  await s.send("Your report is ready.", LOST);
   await s.pass(MIN);
   await s.send("Another update.", DELIVERED);
   await s.pass(2 * HOUR);
@@ -149,9 +151,22 @@ test("while Photon does not answer, one question a round is enough, it is logged
 
 const ASK_AGAIN = "Ask me again for anything that is missing.", SWITCH_OFF = ` Don't want these notices? Say "no iMessage delivery notices".`;
 
-test("a text that was never confirmed is told once, an hour later, as not confirmed and not as lost", async (t) => {
+test("a text Photon passed on is no reason for a notice when a later one arrived: one in six is never confirmed on a line that works", async (t) => {
+  for (const says of [{ status: "dispatched" }, { status: "accepted", acceptanceCode: "delivery_confirmation_timed_out" }]) {
+    const s = sender(t, { elsewhere: true });
+    await s.send("Your report is ready.", says);
+    await s.pass(30 * MIN);
+    await s.send("Another update.", DELIVERED);
+    await s.pass(4 * DAY);
+    assert.deepEqual(s.notices, [], says.status);
+    assert.deepEqual(s.outbox.counts(), { delivered: 1, [says.status]: 1 }, "but it is not called delivered");
+    assert.equal(s.photon.sent, 2, "and it is not sent again");
+  }
+});
+
+test("a text Photon lost track of is told once, an hour later, as not confirmed and not as lost", async (t) => {
   const s = sender(t);
-  await s.send("Your report is ready.");
+  await s.send("Your report is ready.", LOST);
   await s.pass(30 * MIN);
   await s.send("Another update.", DELIVERED);
   await s.pass(29 * MIN);
@@ -177,14 +192,14 @@ test("a phone that is off makes no notice: nothing was confirmed since, and ever
 
 test("at most one notice a day, and it names every text since the last one", async (t) => {
   const s = sender(t);
-  await s.send("first");
+  await s.send("first", LOST);
   await s.pass(30 * MIN);
   await s.send("ok", DELIVERED);
   await s.pass(90 * MIN); // told at 9:00
   assert.equal(s.notices.length, 1);
-  await s.send("second");
+  await s.send("second", LOST);
   await s.pass(30 * MIN);
-  await s.send("third");
+  await s.send("third", LOST);
   await s.pass(30 * MIN);
   await s.send("ok", DELIVERED);
   await s.pass(21 * HOUR);
@@ -198,7 +213,7 @@ test("at most one notice a day, and it names every text since the last one", asy
 
 test("a text Photon could not deliver is told at once with the reason, also on a day that had a notice", async (t) => {
   const s = sender(t);
-  await s.send("first");
+  await s.send("first", LOST);
   await s.pass(30 * MIN);
   await s.send("ok", DELIVERED);
   await s.pass(2 * HOUR);
@@ -242,13 +257,14 @@ test("a text that failed is told on another channel as long as nothing has arriv
   assert.deepEqual(s.notices.slice(1).map((n) => [n.title, n.elsewhere]), [["iMessage delivery: 1 text failed", false]], "the line works again");
 });
 
-test("a dead line is said to be down only since the last text that did arrive", async (t) => {
+test("a dead line is said to be down only since the last text that did arrive, and names what Photon passed on only since then", async (t) => {
   const s = sender(t, { elsewhere: true });
-  await s.send("first");
+  await s.send("first", LOST);
   await s.pass(30 * MIN);
   await s.send("ok", DELIVERED);
   await s.pass(90 * MIN); // told at 9:00: the next notice comes a day later at the earliest
-  await s.send("second");
+  await s.send("second", LOST);
+  await s.send("passed on");
   await s.pass(30 * MIN);
   await s.send("ok", DELIVERED);
   await s.pass(30 * MIN);
@@ -258,14 +274,15 @@ test("a dead line is said to be down only since the last text that did arrive", 
   await s.pass(DAY);
   assert.equal(s.notices.length, 2);
   assert.equal(s.notices[1]!.title, "iMessage delivery: 3 texts not confirmed");
-  assert.match(s.notices[1]!.text, /^iMessage may be down: nothing I texted since Mon 11:00 AM was confirmed as delivered\. I don't know if these texts reached you:\n- Mon 10:00 AM: "second"\n/);
+  assert.match(s.notices[1]!.text, /^iMessage may be down: nothing I texted since Mon 11:00 AM was confirmed as delivered\. I don't know if these texts reached you:\n- Mon 10:00 AM: "second"\n- Mon 11:00 AM: "third"\n- Mon 12:00 PM: "fourth"\nAsk me/);
 });
 
-test("without another channel a dead line stays quiet, and the texts are told on the line once it works again", async (t) => {
+test("without another channel a dead line stays quiet; once it works again, the texts are told that may never have gone out", async (t) => {
   const s = sender(t);
-  await s.send("one");
+  await s.send("one", LOST);
   await s.pass(HOUR);
-  await s.send("two");
+  await s.send("passed on");
+  await s.send("two", LOST);
   await s.pass(30 * HOUR);
   assert.equal(s.notices.length, 0);
   await s.send("back again", DELIVERED);
@@ -313,7 +330,7 @@ test("a text that was not out when IMPEX went off for a day is not sent late, an
 
 test("one last look comes before a notice: a text confirmed a moment ago is not told", async (t) => {
   const s = sender(t);
-  await s.send("Your report is ready.");
+  await s.send("Your report is ready.", LOST);
   await s.send("Another update.", DELIVERED);
   await s.pass(59 * MIN);
   s.photon.says.m1 = DELIVERED;
@@ -322,6 +339,9 @@ test("one last look comes before a notice: a text confirmed a moment ago is not 
 });
 
 // ---- The same through the owner's real channel ----
+
+/** `LOST` as Photon's API writes it. */
+const LOST_API = { status: "failed", failure: { type: "x", title: "x", status: 500, code: "MESSAGE_SUBMISSION_UNKNOWN", detail: "x" } };
 
 /** The owner's paired line with its real channel; `pass` lets that much time go by and the 30-second work run. */
 async function line(t: TestContext) {
@@ -343,7 +363,8 @@ async function line(t: TestContext) {
 test("a notice about a stuck text that gets stuck itself makes no further text", async (t) => {
   const s = await line(t);
   const arrives = async (text: string) => { await s.tell(text); s.states[`pho_msg_out${s.sent.length}`] = DELIVERED; };
-  await s.tell("Your report is ready."); // never confirmed, and neither is the notice about it
+  await s.tell("Your report is ready.");
+  for (const id of ["pho_msg_out2", "pho_msg_out4"]) s.states[id] = LOST_API; // this text, and the notice about it
   await s.pass(HOUR);
   await arrives("Another update.");
   await s.pass(HOUR);
@@ -386,6 +407,7 @@ test("he can switch off notices about unconfirmed texts with the words the notic
   const changed = await s.app.tools.execute({ id: "t1", name: "notification_preferences", input: { category: "delivery", mode: "off" } }, { signal: new AbortController().signal, now: Date.now, fetch });
   assert.match(changed.text, /Saved \(delivery: off\)/);
   await s.tell("one");
+  s.states.pho_msg_out2 = LOST_API;
   await s.pass(HOUR);
   await s.tell("two");
   s.states.pho_msg_out3 = DELIVERED;

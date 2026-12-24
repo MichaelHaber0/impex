@@ -1009,7 +1009,7 @@
     "E-1305",
     "E-1637"
    ],
-   "gaps": "Live in daily use on the owner's and the public line; read marks and a reminder were seen on a phone on 2026-12-23. Between 2026-12-10 and 12-23 Photon never confirmed 21 of 139 texts on the owner's line; whether they arrived is unknown, and what IMPEX does about it (ADR-0383) is mocked only."
+   "gaps": "Live in daily use on the owner's and the public line; read marks and a reminder were seen on a phone on 2026-12-23. Between 2026-12-10 and 12-24 Photon never confirmed 37 of 217 texts on the owner's line (none failed); whether they arrived is unknown. The look-ups and Photon's reasons (ADR-0383) are live there since 2026-12-24, the notices are mocked only."
   },
   {
    "id": "iphone-shortcuts",

@@ -37,6 +37,11 @@ type Unsure = OutboxRow & { preview: string };
 const HOUR = 60 * 60_000, DAY = 24 * HOUR;
 /** This many texts are named in one notice; the rest is a number. */
 const NAMED = 5;
+/**
+ * Photon passed it on and got no confirmation. One in six texts ends like this on a line that works (37 of 217, E-1638), so alone it is
+ * no sign that a text is missing. Not so when Photon never took it, or does not know itself whether it went out.
+ */
+const passedOn = (r: OutboxRow) => r.providerId !== undefined && r.failure !== "message_submission_unknown";
 
 /** The words of a notice. Without a confirmation nobody knows whether a text arrived, so that is what it says. `deadSince`: nothing arrived since then. */
 function notice(rows: readonly Unsure[], deadSince: number | undefined, now: number): Omit<DeliveryNotice, "elsewhere"> {
@@ -202,11 +207,11 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
     },
 
     /**
-     * Tells the owner about texts that may not have reached the phone (E-356, E-1305): each text once, and never by sending it
-     * again. One that failed is told at once. One that was never confirmed is told after an hour, once a later text did arrive (until
-     * then the phone may just be off), and such a notice comes at most once a day; with other channels (`elsewhere`) also when none of
-     * at least two replies has arrived for six hours. The notice asks for those channels unless a later text did arrive on the line,
-     * because one more text might get stuck as well. Returns how many texts were told.
+     * Tells the owner about texts that may not have reached the phone (E-356, E-1305, E-1638): each text once, and never by sending it
+     * again. One that failed is told at once. One that may never have gone out is told after an hour, once a later text did arrive (until
+     * then the phone may just be off), and such a notice comes at most once a day. One that Photon passed on is told only when the line
+     * looks dead: with other channels (`elsewhere`), when none of at least two replies has arrived for six hours. The notice asks for
+     * those channels unless a later text did arrive on the line, because one more text might get stuck as well. Returns how many texts were told.
      */
     async noticeUndelivered(tell: (notice: DeliveryNotice) => Promise<unknown>, elsewhere = false): Promise<{ failed: number; unconfirmed: number }> {
       const now = outbox.now(), none = { failed: 0, unconfirmed: 0 };
@@ -215,7 +220,7 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
       const { told, arrived } = outbox.marks();
       const since = rows.filter((r) => r.createdAt > arrived);
       const dead = elsewhere && new Set(since.map((r) => r.origin)).size > 1 && now - since[0]!.createdAt >= 6 * HOUR ? since[0]!.createdAt : undefined;
-      const due = rows.filter((r) => r.state === "failed" || dead !== undefined || r.createdAt < arrived);
+      const due = rows.filter((r) => r.state === "failed" || (dead !== undefined && r.createdAt > arrived) || (r.createdAt < arrived && !passedOn(r)));
       const failed = due.filter((r) => r.state === "failed").length;
       if (!due.length || now - told < (failed ? HOUR : DAY)) return none;
       // One last look. With news the next round decides again, on what is known then.
