@@ -235,8 +235,8 @@ export function exampleEndpoint(address: string): boolean {
 export const hasForm = (s: Section): boolean => s.type === "contact" && s.form !== false;
 /** Where the forms in a page's or view's own markup send to. */
 export const markupTargets = (spec: Spec): Array<{ file: string; to: string }> => (spec.kind === "app" ? spec.views.flatMap((v) => formTargets(v.html).map((to) => ({ file: "index.html", to }))) : spec.pages.flatMap((p) => p.sections.flatMap((s) => (s.type === "html" ? formTargets(s.html).map((to) => ({ file: pageFile(p.slug), to })) : []))));
-/** An address that reaches nobody: none, or a made-up one (E-1413). */
-export const reachesNobody = (to: string): boolean => to === "" || (/^mailto:/i.test(to) ? nobodysEmail(mailOf(to)) : /^https?:/i.test(to) && exampleEndpoint(to));
+/** An address that reaches nobody: none, a made-up one (E-1413), or one on the site itself that is no page of it (E-1979). */
+export const reachesNobody = (to: string): boolean => to === "" || (/^mailto:/i.test(to) ? nobodysEmail(mailOf(to)) : /^https?:/i.test(to) ? exampleEndpoint(to) : !/^(?:[a-z][a-z\d+.-]*:|\/\/|#)|\.html?(?:[?#]|$)/i.test(to));
 export const mailOf = (to: string): string => /^mailto:([^?]*)/i.exec(to)?.[1] ?? "";
 /** A form with no address, or only an example one: built and marked as an example, it reaches nobody. */
 export const unconnected = (spec: Spec, s: Section): boolean => hasForm(s) && !spec.contact?.formEndpoint && (!spec.contact?.email || spec.contact.source === "sample");
@@ -315,7 +315,10 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
   }
   // Unfinished text, outside sections marked as sample. What a form asks and hints is a question to the visitor.
   for (const [at, s] of strings(spec, "")) {
-    if (at.includes(".fields[") || [...sampleAt].some((p) => at.startsWith(p))) continue;
+    if (at.includes(".fields[")) continue;
+    // The "..." of an example that was sent back as it stands (E-1976) says nothing, in an example section neither.
+    if (/^[\s[\](){}<>"'*_-]*(?:\.{2,}|\u2026|\.\s\.\s\.)[\s.\u2026[\](){}<>"'*_-]*$/.test(s.slice(0, 40)) && s.length <= 40) { add(at, `Only dots ("${s.trim()}"). Write the text that belongs there, or leave the part out.`); continue; }
+    if ([...sampleAt].some((p) => at.startsWith(p))) continue;
     const found = unfinished(s, owner)[0];
     if (found) add(at, `${found.what} ("${found.words}"). ${!at.includes(".sections[") ? "Write what belongs there." : found.kind ? "Use the owner's real facts, or mark the section sample: true." : "Write the real text; where only the owner knows it, mark the section sample: true."}`);
   }

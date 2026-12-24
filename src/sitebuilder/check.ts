@@ -506,10 +506,10 @@ export function notReady(r: { verification?: string | undefined; complete?: bool
  * What a passed check leaves to do; "" when it did not pass whole. The owner's part is something to say, not to do: told to "replace
  * each sample section with the owner's real information", a free model wrote an invented founding year over the notices (live 2026-12-24).
  */
-export function afterPass(r: { ok: boolean; verification?: string | undefined; complete?: boolean | undefined; findings?: Array<Pick<Finding, "id">> | undefined }): string {
+export function afterPass(r: { ok: boolean; verification?: string | undefined; complete?: boolean | undefined; findings?: Array<Pick<Finding, "id"> & { severity?: string }> | undefined }): string {
   if (!r.ok || r.verification !== "browser" || !r.complete) return "";
-  const owner = (r.findings ?? []).some((f) => f.id === "sample-content" || f.id === "facts-unconfirmed");
-  return `${owner ? "Only the owner can settle that: leave the notices where they are, make nothing up, and say in your answer what they have to send. " : ""}Next, once the site has everything the request asks for: site_package, workspace_deliver, then your answer.`;
+  const theirs = /^(?:sample-content|facts-unconfirmed)$/, owner = (r.findings ?? []).some((f) => theirs.test(f.id)), small = (r.findings ?? []).some((f) => f.severity === "minor" && !theirs.test(f.id));
+  return `${small ? "The minor remarks below fail nothing and need no work. " : ""}${owner ? "Only the owner can settle what is not real yet: leave the notices where they are, make nothing up, and say in your answer what they have to send. " : ""}Next, once the site has everything the request asks for: site_package, workspace_deliver, then your answer.`;
 }
 
 export function reportMarkdown(r: SiteReport): string {

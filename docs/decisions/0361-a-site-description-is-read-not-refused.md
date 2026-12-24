@@ -1,6 +1,6 @@
 # ADR-0361: A site description is read as it was meant, kept, and corrected place by place
 
-Status: accepted (2026-12-23). E-1403 to E-1406, E-1413, E-1414, E-1416, E-1418. Replaces the rule of E-1296 that nothing is dropped
+Status: accepted (2026-12-23; "By hand" 2026-12-24). E-1403 to E-1406, E-1413, E-1414, E-1416, E-1418, E-1970 to E-1980. Replaces the rule of E-1296 that nothing is dropped
 or guessed.
 
 ## Context
@@ -10,8 +10,9 @@ two minutes), often with other parts changed on the way. Small models also resen
 
 ## Decision
 - **Read.** `readSpec` (`sitebuilder/spec-read.ts`) puts what has one clear meaning into the schema's form: other field names, lists
-  given as objects, hours, prices with sizes, a look in words, text given as JSON. What the builder cannot use is left out and
-  **named** in the answer, in a refusal too. A picture is completed from its file; one that is not there is left out.
+  given as objects, hours, prices with sizes, a look in words, a section that is one picture, text given as JSON. What the builder
+  cannot use is left out and **named** in the answer, in a refusal too. A picture is completed from its file; one that is not there
+  is left out.
 - **Markup** is tidied the way a browser would read it (`markup.ts`): parts of a whole document, closing tags too many or too few and
   a cut-off end stay inside their section; markup that is right is not touched. Scripts, `on…` attributes and script addresses are
   refused. An address that ends up in a header or a robots file is one plain https address or left out.
@@ -20,8 +21,14 @@ two minutes), often with other parts changed on the way. Small models also resen
 - **Kept.** A refused description is kept per conversation and site (memory only), a built one in `.site/spec.json`. `site_build` with
   `fix` changes only the places it names (`[{ "at": "pages.1.sections.0.title", "value": "…" }]`; no value removes, `+` adds). All of
   it or nothing: a place that does not exist is answered with what is there. Parts of a description without pages are merged into
-  the site at hand. A description never changes a site of another name (E-1286, E-1418), and a page somebody rewrote by hand is
-  copied to `.site/edited/` before it is generated anew.
+  the site at hand. A description never changes a site of another name (E-1286, E-1418), and a page a script rewrote is copied to
+  `.site/edited/` before it is generated anew.
+- **By hand** nothing is changed in a page `site_build` wrote (`sitebuilder/hand-edits.ts`, wired around `workspace_edit` and
+  `workspace_write` in `app.ts`). The next build would undo it, and a model took the notes that say what is not real off that way
+  (E-1978). The answer holds the finished `site_build` call when the words stand at exactly one place of the description, else the
+  places or the general way; nothing is guessed. The head of a page and other generated files have no place in a description: they are
+  edited, with the word that the next build undoes it. Each build counts the notes of every page; a page with fewer of them fails
+  `site_check`, whatever changed it, and `site_build` with nothing but the folder writes the pages anew.
 - **Facts.** `facts.ts` compares names, prices, people, figures, years, ratings, licence numbers, hours, contact details and the
   addresses of forms with the owner's words (this task, the conversation, IMPEX's notes; only compared, never written to the site).
   What is not there is listed for the owner. `source: "owner"` from a model is no proof, and his own words win over what the model
@@ -33,6 +40,8 @@ two minutes), often with other parts changed on the way. Small models also resen
   the model's answer, decide what is said at the end and whether a check still holds after a change (ADR-0094).
 
 ## Limits
+- A style in `assets/custom.css` can still hide a note from the eye; the check reads the page's source and goes on naming the sample
+  content to the owner.
 - What the owner said in an earlier conversation counts only as far as IMPEX noted it. A fact in other words can be listed although
   the owner gave it: a line to confirm, never a refusal.
 - A made-up form address at a real service cannot be told from a real one by looking: the check says that nobody has seen a message

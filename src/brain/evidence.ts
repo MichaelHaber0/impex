@@ -80,6 +80,18 @@ const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
   s.tool === "run_checks" || s.tool === "self_check" || (s.tool === "workspace_run" && steps.slice(0, i).some((x) => x.ok && CHANGES_CODE.has(x.tool) && changesSource(x)));
 
 /**
+ * A page the site builder wrote was to be changed by hand, and nothing was changed (E-1978). That is no work left undone once the site
+ * was built again, which is how its pages change; nor where this task built the site and it stands as it passed its full test.
+ */
+function byHandSettled(steps: readonly StepRecord[], i: number): boolean {
+  const s = steps[i]!, ws = inputOf(s).workspace;
+  if (!/^workspace_(?:edit|write)$/.test(s.tool) || s.denied || s.unknown || typeof ws !== "string" || !/^\S+ was not changed: site_build writes this /.test(s.output)) return false;
+  const file = `${ws}/${norm(String(inputOf(s).path ?? "")).replace(/^(?:\.\/)?w-[a-z0-9]{12}\//, "")}`, its = (x: StepRecord): boolean => file.startsWith(`${siteKey(x)}/`);
+  const built = steps.findLastIndex((x) => x.tool === "site_build" && x.ok && its(x)), proved = steps.findLastIndex((x) => siteProved(x) && its(x));
+  return built > i || (built >= 0 && proved >= 0 && !steps.slice(proved + 1).some((x) => changesSite(x, ws, siteDirOf(steps[proved]!))));
+}
+
+/**
  * Actions (anything not read-only) that did not succeed and were not settled later in the task. Settled: the very
  * same call succeeded later, or (for a clear failure, not an unknown outcome) a later action of the same kind succeeded on
  * the same target, the model having corrected its input. A call refused for its input before it acted (`rejected`) is
@@ -107,6 +119,7 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     // nothing is left undone by it (E-1294).
     if (s.tool === "site_build" && !s.denied && !s.unknown && /nothing was written/i.test(s.output.split("\n")[0]!)
       && steps.some((x) => x.tool === "site_build" && x.ok && siteDirOf(x) === siteDirOf(s)) && later.some((x) => siteProved(x) && siteDirOf(x) === siteDirOf(s))) return;
+    if (byHandSettled(steps, i)) return;
     const prior = out.get(sig);
     const unknown = Boolean(s.unknown) || prior?.state === "unknown";
     if (!unknown) {

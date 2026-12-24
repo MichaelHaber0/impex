@@ -2,7 +2,6 @@
 // by words ("build me a website"), so the always-sent tool list stays small. All of it happens inside a project workspace
 // (files under files/, reports under reports/site/); nothing leaves the computer: the preview listens on 127.0.0.1 only,
 // the test browser can reach nothing else, and packaging makes a ZIP, it does not publish. Publishing is the owner's.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -14,11 +13,13 @@ import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore 
 import { ownerFacts, type OwnerWords } from "./facts.ts";
 import { afterPass, checkSite, fromElsewhere, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
 import { CREDITS_FILE, creditsOf, handWrittenCredits, readyFor, sealProblems, siteImageTool, sniffImage, takeAlong } from "./images.ts";
-import { scanSite } from "./check-static.ts";
+import { scanSite, siteDigest } from "./check-static.ts";
 import { lineOf, perFinding } from "./findings.ts";
+import { changedSince, lastBuild, manifestOf, notesTakenOff } from "./hand-edits.ts";
 import { applyFixes, readFixes } from "./fix.ts";
 import { flowSchema, givenFlow, namedFlow, sameName } from "./flows.ts";
 import { formsAskedFor } from "./asked-forms.ts";
+import { moodFromWords } from "./design.ts";
 import { describePlan, planSite, spaced } from "./kinds.ts";
 import { renderSite } from "./render.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "./runner.ts";
@@ -135,9 +136,10 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     throw new Error(`No site was built in ${dir === "site" ? "" : `${dir}/ in `}this conversation yet${others.length ? `. Say which one with workspace: ${others.join(", ")}.` : ": run site_build first."}`);
   };
   // Pictures are often fetched before the first build: the workspace they went into is where that build goes (E-1405).
-  const PICTURES_FIRST = "Site: not built yet", pictured = new Map<string, string>();
+  const PICTURES_FIRST = "Site: not built yet", pictured = new Map<string, string>(), lookedFor = new Set<string>();
   const forPictures = (wid: string | undefined, dir: string, sessionId: string | undefined): Workspace => {
     const here = `${sessionId ?? ""}\n${dir}`, first = !lastBuilt.has(here), waiting = pictured.get(here);
+    lookedFor.add(here); if (lookedFor.size > 200) lookedFor.delete(lookedFor.values().next().value as string);
     const ws = wid || !first ? siteAt(wid, dir, sessionId) : (waiting && mine.get(waiting)) || mine.create({ title: PICTURES_FIRST, objective: "Pictures for a website that is about to be built" });
     if (first) { pictured.delete(here); pictured.set(here, ws.id); if (pictured.size > 200) pictured.delete(pictured.keys().next().value as string); }
     return ws;
@@ -165,6 +167,12 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     const next = kept ? [`What you sent is kept: do not send it again. Call site_build with the corrections only, no spec: ${call}. site_plan lists the fields of every section type.`]
       : sent.fixed ? [`Nothing was changed, by none of these corrections. Send them again with the wrong one put right: ${call}.`] : [];
     return { text: [text, ...differently(read), ...next].join("\n"), failed: true };
+  };
+  /** Links to pages nobody described: a model that sends one page at a time is told how to send the others (E-1976). */
+  const missingPages = (problems: ReadonlyArray<{ message: string }>): string => {
+    const files = [...new Set(problems.flatMap((p) => /^The link "[./]*([a-z0-9][a-z0-9-]{0,60})(?:\.html)?\/?(?:#[^"]*)?" goes to no page of this site/i.exec(p.message)?.[1] ?? []))].slice(0, 8);
+    const page = (slug: string) => ({ at: "pages.+", value: { slug, title: slug.charAt(0).toUpperCase() + slug.slice(1).replace(/-/g, " "), sections: [{ type: "text", body: "..." }] } });
+    return files.length ? `\nThe site has no ${files.map((f) => `${f}.html`).join(", ")} yet. Describe ${files.length === 1 ? "that page" : "those pages"}, for example fix: ${spaced(files.map(page))} (the sections are yours to write), or let the links go to a page there is.` : "";
   };
   /** The site at hand, when a description carries its name. */
   const sameSite = (here: string, value: unknown): string | undefined => { const last = lastBuilt.get(here); return last && last.name === (value as { name?: unknown } | undefined)?.name ? last.id : undefined; };
@@ -196,18 +204,20 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     // Small models fill in every field they are shown: an empty one says nothing.
     const blank = (v: unknown): boolean => v === undefined || v === null || (typeof v === "string" ? /^(?:\[\s*\]|\{\s*\}|null)?$/.test(v.trim()) : typeof v === "object" && !Object.keys(v).length);
     let given = blank(i.spec) ? undefined : i.spec, workspace = i.workspace;
+    const notes: string[] = [];
     // Some models send the spec as a JSON string (six rejected builds in a row when run live, E-885).
     if (typeof given === "string") {
-      const read = parseLooseJson(given.trim());
+      const read = parseLooseJson(given.trim(), { ends: true });
       if (!read.ok) return `The spec is not valid, nothing was written:\n- (spec): it was sent as text and that text is not valid JSON (${read.why}). Send the spec as JSON object fields, not as a string.`;
       given = read.value;
+      if (read.added) notes.push(`The text ended ${read.added} bracket${read.added === 1 ? "" : "s"} too early; ${read.added === 1 ? "it was" : "they were"} added. If a page or a section is missing, add it with "fix".`);
     }
     const fixes = blank(i.fix) ? undefined : readFixes(i.fix);
     if (typeof fixes === "string") return fixes;
     if (given === undefined && i.fix !== undefined && !fixes) return String(readFixes([]));
     // A description without any page can only mean the rest of the one at hand: its contact, its design, its tagline.
     const some = typeof given === "object" && given !== null && !Array.isArray(given) ? given as Record<string, unknown> : undefined;
-    const partly = some !== undefined && !holdsPages(some), notes: string[] = [];
+    const partly = some !== undefined && !holdsPages(some);
     let base: unknown = partly ? undefined : given, from: Draft | undefined;
     if (base === undefined) {
       const at = workspace ?? lastBuilt.get(here)?.id, built = at !== undefined && mine.get(at)?.exists(`${dir}/.site/spec.json`) === true, nothingElse = !fixes && !some;
@@ -229,7 +239,14 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         if (!fixes && some?.name !== undefined && some.name !== site.name) return { given, workspace, notes };
         base = site;
         workspace = ws.id;
-      } else if (!partly) return "Nothing was sent: send spec (the whole description), or fix to change the site built last.";
+      } else if (!partly) {
+        // Pages somebody changed since are written anew from the description, which is what the answers about them say (E-1978).
+        const ws = built ? siteAt(at, dir, sessionId) : undefined, other = ws ? changedSince(ws, dir) : [];
+        if (!ws || !other.length) return "Nothing was sent: send spec (the whole description), or fix to change the site built last.";
+        try { base = JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")); } catch { return `There is no description of a site in ${dir}/ of workspace ${ws.id}: send spec, the whole one.`; }
+        workspace = ws.id;
+        notes.push(`Nothing new was sent: the site was written anew from its description as it stands (${other.slice(0, 8).join(", ")} had been changed or taken away since).`);
+      }
       if (partly && base !== undefined) {
         const { pages: _p, views: _v, sections: _s, name, ...rest } = some, parts = Object.entries(rest).map(([at, value]) => ({ at, value }));
         const more = applyFixes(base, [...(name !== undefined && from ? [{ at: "name", value: name }] : []), ...parts]);
@@ -275,6 +292,12 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         return refuse(here, sent, read, `The spec is not valid, nothing was written:\n${lines.join("\n")}${shown.length ? `\n${FIELDS_HEAD}\n${shown.join("\n")}` : ""}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, "schema", read.problems);
       }
       const spec: Spec = read.spec;
+      // No look named: the one that suits the request, kept with the description, so that later builds do not change it (E-1977).
+      if (!spec.design?.mood) {
+        const mood = moodFromWords([theirs?.said, spec.name, spec.tagline, spec.description].filter(Boolean).join("\n")), kept = read.value as { design?: object };
+        spec.design = { ...spec.design, mood };
+        kept.design = { ...kept.design, mood };
+      }
       const built = workspace ? undefined : lastBuilt.get(here);
       const prior = built && mine.get(built.id)?.meta.status === "active" ? built : undefined;
       if (prior && prior.name !== spec.name) {
@@ -288,7 +311,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const ready = from && readyFor(from, dir);
       let credits = [...creditsOf(ws, dir), ...(ready ? [...ready.values()].filter((c) => c !== undefined) : [])];
       const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`) || ready?.has(rel) === true, stock: new Set(credits.map((c) => c.file)), ...(theirs ? { said: `${theirs.said}\n${theirs.noted ?? ""}` } : {}) });
-      if (problems.length) return refuse(here, sent, read, `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}`, "rules", problems);
+      if (problems.length) return refuse(here, sent, read, `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}${missingPages(problems)}`, "rules", problems);
       // A workspace goes by the name of its site: under the old one another site of that name would be built over it (E-1418).
       let wasNamed: unknown;
       try { wasNamed = (JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")) as { name?: unknown }).name; } catch { /* the first build */ }
@@ -319,17 +342,16 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const facts = theirs ? ownerFacts(spec, known ? { ...theirs, said: `${theirs.said}\n${spec.name}` } : theirs) : { example: false, named: false, unsaid: [] };
       const out = renderSite(spec, { now: now(), credits, example: facts.example });
       // Files written before and no longer generated (a page dropped from the spec) are removed.
-      let previous: string[] = [], sums: Record<string, string> = {};
-      try { const m = JSON.parse(ws.read(`${dir}/.site/manifest.json`).toString("utf8")) as { files?: string[]; sums?: Record<string, string> }; previous = m.files ?? []; sums = m.sums ?? {}; } catch { /* first build */ }
+      const { files: previous } = lastBuild(ws, dir);
       // A generated file somebody has changed since is kept aside before it is written anew (E-1418): a model that had rewritten
       // its pages by hand lost all of it to one small correction, without a word.
       const byHand: string[] = [];
-      for (const rel of previous) if (sums[rel] !== undefined && ws.exists(`${dir}/${rel}`)) { const now = ws.read(`${dir}/${rel}`); if (sum(now) !== sums[rel] && out.files.get(rel) !== now.toString("utf8")) { ws.write(`${dir}/.site/edited/${rel}`, now); byHand.push(rel); } }
+      for (const rel of changedSince(ws, dir)) if (ws.exists(`${dir}/${rel}`)) { const now = ws.read(`${dir}/${rel}`); if (out.files.get(rel) !== now.toString("utf8")) { ws.write(`${dir}/.site/edited/${rel}`, now); byHand.push(rel); } }
       for (const old of previous) if (!out.files.has(old) && ws.exists(`${dir}/${old}`)) ws.remove(`${dir}/${old}`);
       for (const [rel, content] of out.files) ws.write(`${dir}/${rel}`, content);
       const kept: string[] = [];
       for (const [rel, content] of out.starters) { if (ws.exists(`${dir}/${rel}`)) kept.push(rel); else ws.write(`${dir}/${rel}`, content); }
-      ws.write(`${dir}/.site/manifest.json`, JSON.stringify({ files: [...out.files.keys()], sums: Object.fromEntries([...out.files].map(([rel, content]) => [rel, sum(content)])) }));
+      ws.write(`${dir}/.site/manifest.json`, JSON.stringify(manifestOf(out.files)));
       ws.write(`${dir}/.site/spec.json`, JSON.stringify(read.value, null, 2));
       if (theirs) ws.write(`${dir}/${FACTS_FILE}`, JSON.stringify({ ...(facts.named ? { named: spec.name } : {}), unsaid: facts.unsaid }));
       // What this build lost that the last one had (E-881): said now, kept in .site/dropped.json, and failed by site_check until it is back.
@@ -352,6 +374,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       // that works as it stands (E-1416).
       const forms = spec.kind === "site" ? spec.pages.flatMap((p, pi) => p.sections.flatMap((x, si) => (hasForm(x) || (x.type === "html" && /<form\b/i.test(x.html)) ? [{ file: pageFile(p.slug), at: `pages.${pi}.sections.${si}`, next: `pages.${pi}.sections.${p.sections.length}`, words: JSON.stringify(x), own: x.type === "html" || (x.type === "contact" && x.fields !== undefined) }] : []))) : [];
       const own = forms.filter((f) => f.own), asked = theirs && forms.length ? formsAskedFor(theirs.said) : [], owed = own.length < asked.length ? asked.find((a) => !own.some((f) => a.fits(f.words))) : undefined, usual = forms.find((f) => !f.own);
+      // A site of words alone looks unfinished, and a model that is not told so seldom thinks of a picture (E-1974).
+      const bare = spec.kind === "site" && !credits.length && !lookedFor.has(here) && !/"images?":|<(?:img|picture|video)\b/i.test(JSON.stringify(spec.pages)) && !/\b(?:no|without|skip|don.?t (?:want|need|use|add))\s+(?:(?:any|the|stock|more)\s+){0,2}(?:pictures?|images?|photos?|photograph\w*)\b/i.test(theirs?.said ?? "");
       const weakest = out.tokens.pairs.filter((p) => p.ratio < p.min);
       ws.record("completed", `Built ${out.pages.length} page(s) of "${spec.name}" into ${dir}/`, { evidence: `${out.files.size} generated files, design mood ${out.tokens.mood}, ${out.tokens.pairs.length} colour pairs checked${weakest.length ? `, ${weakest.length} below AA` : ", all AA"}`, by: "tool" });
       const lines = [
@@ -370,6 +394,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ...(owed ? [usual ? `The form on ${usual.file} asks for name, email and message only. For the "${owed.name}" they asked for, give it its own questions, for example fix: ${spaced([{ at: `${usual.at}.fields`, value: owed.section.fields }])}` : `The "${owed.name}" form they asked for is not there yet. Add it, for example fix: ${spaced([{ at: own[0]!.next, value: owed.section }])}`] : []),
         ...differently(read),
         ...out.notes,
+        ...(bare ? ["No page has a picture yet: call site_image with two or three plain words for what the top of the home page should show; its answer says how to put it in. If none fits, go on without."] : []),
         spec.kind === "app" ? `Write the app's logic in ${dir}/assets/main.js (App.store keeps data in the browser, App.toast, App.on) and its views in the spec; then site_check with flows that use it.` : `Next: site_preview to look at it, then site_check; fix what it reports (site_build with fix alone: only the places that change; or ${dir}/assets/custom.css) and check again until no blocker or major finding is left.`,
       ];
       // Warnings can stand below what the task's record keeps of an answer: they are what the owner must be told (E-1413, E-1414).
@@ -449,7 +474,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const spa = scanSite(root).files.has("assets/app.js");
         // The report and its screenshots live in the workspace and count toward its quota (E-741): the last run's files are
         // removed first, screenshots are saved only while room is left for the report, and every write goes through ws.write.
-        const place = `${ws.id}/${dir}`, files = digestOf(root), digest = measurable(files, root, i.kind);
+        const place = `${ws.id}/${dir}`, files = siteDigest(root), digest = measurable(files, root, i.kind);
         const had = measured.get(place);
         const whole = !i.pages && !i.viewports && !i.staticOnly;
         // The flows of earlier checks this call says nothing about (E-1399): a whole check runs them again, a partial one leaves them alone.
@@ -470,12 +495,14 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         if (altered.length) known.push({ id: "picture-credit-altered", severity: "major", category: "content", message: `The picture credits do not match what site_image saved: ${altered.slice(0, 4).join("; ")}. A changed licence or author could hide a credit the licence requires.`, fix: `${byHand.length ? `Not saved by site_image: ${byHand.slice(0, 6).join(", ")}. Editing credits.json cannot fix that. Run site_build again with a spec that leaves these pictures out (it then removes them), or that uses a picture site_image saves now.` : ""}${altered.length > byHand.length ? `${byHand.length ? " For the others: put" : "Put"} assets/img/credits.json back as site_image wrote it, or fetch the picture again with site_image.` : ""}` });
         try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[] }; if (d.lost?.length) known = [...known, { id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: "Put it back with site_build, or, only if the owner asked for it to go, build again with removed: the reason." }]; } catch { /* nothing dropped */ }
         try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose (the builder was told the owner asked: "${String(d.said ?? "").slice(0, 120)}"): ${d.removed.join("; ")}. Not verified with the owner.`, fix: "Confirm with the owner that this was wanted." }]; } catch { /* nothing removed */ }
+        const silent = notesTakenOff(ws, dir);
+        if (silent.length) known = [...known, { id: "notice-removed", severity: "major", category: "content", message: `Since the build these pages no longer say what is not real on them: ${silent.slice(0, 8).join("; ")}. A visitor would take it for real.`, fix: `Call site_build with dir "${dir}" and nothing else: it writes them as they were. Such a note goes only when the owner has given the real information; until then say in your answer what they have to send.` }];
         const unsaid = factsOf(ws, dir).unsaid;
         if (unsaid.length) known = [...known, { id: "facts-unconfirmed", severity: "info", category: "content", message: `Not in the owner's words: ${unsaid.slice(0, 12).join("; ")}.`, fix: "Name them in your answer for the owner to confirm; do not put other invented ones in their place." }];
         const said = o.ownerWords?.()?.said;
         const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(files !== undefined ? { digest: files } : {}), ...(said ? { said } : {}), ...(known.length ? { known } : {}), ...(keep ? { measured: keep } : {}), ...(flows ? { flows } : {}), ...(whole && earlier.length ? { earlier } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
         // Kept only if nothing changed while it was measured; a partial check of the same files leaves the older one alone.
-        if (r.measured && digest !== undefined && measurable(digestOf(root), root, i.kind) === digest) measured.set(place, { digest, part: r.measured });
+        if (r.measured && digest !== undefined && measurable(siteDigest(root), root, i.kind) === digest) measured.set(place, { digest, part: r.measured });
         else if (had && had.digest !== digest) measured.delete(place);
         if (r.stopped) {
           ws.record("attempted", `Site check of ${dir}/ (stopped)`, { evidence: "the task was stopped during the check; the browser was closed", by: "tool" });
@@ -539,7 +566,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (scanned.truncated) throw new Error(`The site folder has more than ${scanned.files.size} files, more than the check reads: remove what the site does not use and check again.`);
       const siteFiles = [...scanned.files.keys()].map((rel) => ({ path: `${dir}/${rel}` }));
       const newer = () => Math.max(0, ...siteFiles.map((f) => mtimeOf(ws, f.path))) > mtimeOf(ws, "reports/site/site-report.json") + 1000;
-      if (report.digest !== undefined ? digestOf(abs(ws, dir)) !== report.digest : newer()) throw new Error("The site changed after its last check: run site_check again.");
+      if (report.digest !== undefined ? siteDigest(abs(ws, dir)) !== report.digest : newer()) throw new Error("The site changed after its last check: run site_check again.");
       const name = i.name ?? (path.basename(dir) || "site");
       const files: Array<[string, Buffer]> = siteFiles.map((f) => [f.path.slice(dir.length + 1), ws.read(f.path)]);
       let spec: Spec | undefined;
@@ -568,19 +595,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   return [plan, build, preview, check, pack, siteImageTool({ at: forPictures, taken: (file, ws) => ws.meta.title === PICTURES_FIRST && mine.list().some((m) => m.id !== ws.meta.id && /^Site: /.test(m.title) && mine.get(m.id)?.exists(file) === true), group: SITE_GROUP, now, ...(o.requestWords ? { said: o.requestWords } : {}), ...(o.pause ? { pause: o.pause } : {}) })];
 }
 
-/** One digest of everything a check opens and a package holds: every file's name and content. None when the site has more files than are read. */
-function digestOf(root: string): string | undefined {
-  const site = scanSite(root);
-  if (site.truncated) return undefined;
-  const h = createHash("sha256");
-  try { for (const rel of site.files.keys()) h.update(`${rel}\0`).update(createHash("sha256").update(fs.readFileSync(path.join(root, ...rel.split("/")))).digest()); } catch { return undefined; }
-  return h.digest("hex");
-}
-
 /** The same for the pages a check measured: it also says which files it left out, and looks for what this kind of site needs. */
 const measurable = (files: string | undefined, root: string, kind: string | undefined): string | undefined => (files === undefined || scanSite(root).skipped.length ? undefined : `${kind ?? ""}:${files}`);
-
-const sum = (content: string | Buffer): string => createHash("sha256").update(content).digest("hex").slice(0, 16);
 
 /** The modification time of a workspace file, in ms. */
 function mtimeOf(ws: Workspace, rel: string): number {

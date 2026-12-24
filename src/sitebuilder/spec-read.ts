@@ -123,7 +123,9 @@ const slugify = (t: string): string => t.normalize("NFKD").replace(/[\u0300-\u03
 
 // ------------------------------------------------------------------ the parts
 
+/** A button in the builder's form. One given as a word ("Shop") says its label only: `aimed` finds the page it means. */
 function button(x: unknown): unknown {
+  if (says(x)) return { label: x.trim() };
   if (!isObj(x)) return x;
   const o = { ...x };
   take(o, "label", "text title name caption", says);
@@ -143,12 +145,14 @@ function buttons(o: Obj): unknown[] {
     const pair = /^(.*(?:cta|button|btn|action))(?:text|label|title)$/.exec(flat(k))?.[1];
     if (pair !== undefined && says(o[k])) {
       const link = Object.keys(o).find((x) => says(o[x]) && ["url", "href", "link", "to", "target"].some((e) => flat(x) === pair + e));
-      if (link !== undefined) { out.push({ label: o[k], href: o[link] }); delete o[k]; delete o[link]; }
+      out.push(link !== undefined ? { label: o[k], href: o[link] } : { label: o[k] });
+      delete o[k];
+      if (link !== undefined) delete o[link];
       continue;
     }
     if (o[k] === undefined || !BUTTONS.test(flat(k))) continue;
     const got = Array.isArray(o[k]) ? o[k] as unknown[] : [o[k]];
-    if (got.length && !got.every(isObj)) continue;
+    if (got.length && !got.every((b) => isObj(b) || says(b))) continue;
     out.push(...got.map(button));
     delete o[k];
   }
@@ -231,6 +235,8 @@ function item(type: string, x: unknown): unknown {
   }
   if (!isObj(x)) return x;
   const o = { ...x };
+  // { name: "House blend", sections: ["Whole bean", "Espresso grind"] }: what it can be had as, not a part of the page.
+  if (o.options === undefined && Array.isArray(o.sections) && o.sections.length && o.sections.every(says)) { o.options = o.sections; delete o.sections; }
   switch (type) {
     case "features": case "steps": case "list": {
       const name = type === "list" ? "name" : "title";
@@ -262,7 +268,7 @@ function item(type: string, x: unknown): unknown {
         else o.badge = says(o.badge) ? `${o.badge}. ${v as string}` : v;
       }
       if (says(o.badge) && /popular/i.test(o.badge)) { o.featured = true; delete o.badge; }
-      take(o, "cta", "button action link", isObj); if (o.cta !== undefined) o.cta = button(o.cta);
+      take(o, "cta", "button action link", (v) => isObj(v) || says(v)); if (o.cta !== undefined) o.cta = button(o.cta);
       money(o); mark(o, "featured");
       // A plan has no text of its own: what it says about itself is the first thing it offers.
       gather(o, "text", `${ITEM_TEXTS} badge`, " ");
@@ -281,9 +287,9 @@ function item(type: string, x: unknown): unknown {
 
 const TYPES: Record<string, string> = Object.fromEntries(Object.entries({
   hero: "hero masthead jumbotron splash herobanner heroheader heroimage cover", features: "features benefits highlights values reasons whyus cards featuregrid featurelist services", steps: "steps process howitworks timeline",
-  stats: "stats statistics numbers metrics figures", pricing: "pricing plans pricingtable", testimonials: "testimonials testimonial reviews quotes quote", faq: "faq faqs questions qa", gallery: "gallery images photos",
+  stats: "stats stat statistics numbers metrics figures", pricing: "pricing plans pricingtable", testimonials: "testimonials testimonial reviews quotes quote", faq: "faq faqs questions qa", gallery: "gallery images photos",
   cta: "cta calltoaction ctabanner ctaband", contact: "contact contactform contactus form inquiry enquiry inquiryform enquiryform", text: "text richtext paragraph content about story prose markdown copy article",
-  team: "team people staff members", list: "list products productlist productgrid menu catalog catalogue pricelist", info: "info details information hours openinghours location", html: "html custom markup",
+  team: "team people staff members", list: "list products product productlist productgrid menu catalog catalogue pricelist", info: "info details information hours openinghours location", html: "html custom markup",
 }).flatMap(([type, names]) => list(names).map((n) => [n, type])));
 /** "about-section" and "Contact Block" are the types they name. */
 const typeOf = (word: string): string | undefined => TYPES[flat(word)] ?? TYPES[flat(word).replace(/(?:section|block|area)$/, "")];
@@ -427,7 +433,7 @@ function section(x: unknown, at: string, found: Found, first = false): unknown {
   if (type === "html") { take(o, "html", "markup code content body", says); if (says(o.html)) o.html = tidied(o.html, at, found); }
   if (type === "text") for (const k of Object.keys(o)) if (/^(?:bullets|points|items|list)$/.test(flat(k)) && Array.isArray(o[k]) && (o[k] as unknown[]).every(says)) { o.body = [o.body, (o[k] as string[]).map((l) => `- ${l.trim()}`).join("\n")].filter(says).join("\n\n"); delete o[k]; }
   // The main button of a call to action stays the main one, wherever it was written; a text with a body keeps the line above it.
-  const lead = type === "cta" && isObj(o.action) ? [button(o.action)] : [], above = type === "text" && says(o.body) && says(o.intro) ? o.intro : undefined;
+  const lead = type === "cta" && (isObj(o.action) || says(o.action)) ? [button(o.action)] : [], above = type === "text" && says(o.body) && says(o.intro) ? o.intro : undefined;
   if (lead.length) delete o.action;
   if (above !== undefined) delete o.intro;
   const own = [...lead, ...buttons(o)];
@@ -446,7 +452,7 @@ function section(x: unknown, at: string, found: Found, first = false): unknown {
   if (main) {
     // { "House Blend": { price: 18 } } and { "Do you ship?": "Yes." } are lists by name.
     const map = o[main];
-    if (type !== "info" && type !== "gallery" && isObj(map)) o[main] = Object.entries(map).map(([name, v]) => (isObj(v) ? { name, ...v } : type === "stats" ? { label: name, value: v } : type === "pricing" ? { name, price: v } : type === "testimonials" ? { name, quote: v } : { name, text: v }));
+    if (type !== "info" && type !== "gallery" && isObj(map)) o[main] = keyOf(map, ["name", "title", "heading", "q", "question", "quote", "label"], says) !== undefined ? [map] : Object.entries(map).map(([name, v]) => (isObj(v) ? { name, ...v } : type === "stats" ? { label: name, value: v } : type === "pricing" ? { name, price: v } : type === "testimonials" ? { name, quote: v } : { name, text: v }));
     if (!Array.isArray(o[main])) {
       const lists = Object.keys(o).filter((k) => k !== "actions" && Array.isArray(o[k]) && (o[k] as unknown[]).length > 0);
       const from = lists.length === 1 ? lists[0] : lists.find((k) => /^(?:items|entries|list|cards|rows)$/.test(flat(k)) || TYPES[flat(k)] === type);
@@ -518,6 +524,64 @@ function apart(x: unknown): unknown[] {
   });
 }
 
+/** What makes a section one entry of its list and not the list: a price, a question, who said it. */
+const COSTS = /^(?:price|cost|amount)$/;
+const ENTRY: Record<string, RegExp> = { list: COSTS, pricing: COSTS, faq: /^(?:q|question)$/, testimonials: /^(?:quote|author|reviewer)$/, stats: /^(?:value|number|figure)$/, team: /^(?:role|position|jobtitle)$/ };
+interface Entry { type: string; it: Obj; head: Obj; whole: boolean }
+/** The one entry a section is made of: the section itself ("pricelist" with a title, a price and a description), or the only one of a list that says nothing beside it. */
+function entry(x: unknown): Entry | undefined {
+  if (!isObj(x)) return undefined;
+  const { ...o } = x;
+  take(o, "type", "kind sectiontype component", says);
+  if (!says(o.type)) return undefined;
+  const lists = Object.keys(o).filter((k) => rows(o[k]) && !BUTTONS.test(flat(k)) && !SIZES.test(flat(k)));
+  const type = typeOf(o.type) ?? (priced(o) && !lists.length ? "list" : undefined), mark = type === undefined ? undefined : ENTRY[type];
+  if (type === undefined || !mark) return undefined;
+  delete o.type;
+  const head: Obj = {};
+  for (const k of Object.keys(o)) {
+    const button = BUTTONS.test(flat(k)) && (isObj(o[k]) || Array.isArray(o[k]));
+    if (!button && !/^(?:id|sample|layout)$/.test(flat(k))) continue;
+    if (button && type === "pricing" && !lists.length && isObj(o[k])) continue; // a plan has a button of its own
+    head[k] = o[k];
+    delete o[k];
+  }
+  const sized = (v: unknown): boolean => (rows(v) ? v.every((r) => priced(r) && keyOf(r, ["name", "title"], says) === undefined) : isObj(v) && Object.values(v).length > 0 && Object.values(v).every((p) => typeof p === "number" || (says(p) && /\d/.test(p))));
+  if (!lists.length) return Object.keys(o).some((k) => (mark.test(flat(k)) && (says(o[k]) || typeof o[k] === "number")) || (mark === COSTS && SIZES.test(flat(k)) && sized(o[k]))) ? { type, it: o, head, whole: true } : undefined;
+  const { [lists[0]!]: only, ...rest } = o;
+  if (lists.length > 1 || (only as Obj[]).length !== 1) return undefined;
+  take(rest, "title", "heading headline header sectiontitle name", says);
+  const { title, ...more } = rest, it = (only as Obj[])[0]!, called = keyOf(it, ["name", "title", "heading", "question", "q", ...list(THINGS)], says);
+  if (Object.values(more).some((v) => v !== undefined)) return undefined;
+  if (!says(title)) return { type, it, head, whole: false };
+  if (called !== undefined) return flat(title) === flat(it[called] as string) ? { type, it, head, whole: false } : undefined;
+  // { title: "House blend", items: [{ price, text }] }: the title is the name of the one thing in it. With a word of its own in it, it is not.
+  const unnamed = /^(?:list|pricing)$/.test(type) && Object.keys(it).every((k) => ENTRY[type]!.test(flat(k)) || SIZES.test(flat(k)) || list(`${ITEM_TEXTS} ${PICTURES} image currency features`).includes(flat(k)));
+  return unnamed ? { type, it: { name: title, ...it }, head, whole: true } : undefined;
+}
+/** Three products written as three sections are one list of three (E-1972): their prices were left out, and the page had three titles for three lines. */
+function entries(sections: unknown[], at: string, changed: string[]): unknown[] {
+  const out: unknown[] = [];
+  let run: { of: Entry[]; from: unknown[] } = { of: [], from: [] };
+  const close = (): void => {
+    const [first] = run.of, n = run.of.length;
+    if (first && (n > 1 || first.whole)) {
+      if (n > 1) changed.push(`${at}.sections.${out.length}: ${n} sections with one entry each are one ${first.type} section, so the places after it move up by ${n - 1}.`);
+      out.push({ ...first.head, type: first.type, [LISTS[first.type]!]: run.of.map((e) => e.it) });
+    } else out.push(...run.from);
+    run = { of: [], from: [] };
+  };
+  for (const s of sections) {
+    const e = entry(s), before = run.of[0];
+    // One with an address or a button of its own stays a section.
+    const alike = e !== undefined && before !== undefined && before.type === e.type && [e, before].every((x) => Object.keys(x.head).every((k) => flat(k) === "sample")) && yes(e.head.sample) === yes(before.head.sample);
+    if (run.from.length && !alike) close();
+    if (e) { run.of.push(e); run.from.push(s); } else out.push(s);
+  }
+  if (run.from.length) close();
+  return out;
+}
+
 /** Markup as the part of a page it is, without the builder's own marks and without inline styles, which the security policy ignores. */
 function tidied(html: string, at: string, found: Found): string {
   const t = tidyMarkup(html);
@@ -556,6 +620,7 @@ function pictures(pages: Obj[], look: (src: string) => Held | undefined, found: 
 
 const HOME = /^(?:|index|home|homepage|main|start)$/;
 const slugOf = (s: string): string => slugify(s.replace(/^https?:\/\/[^/]*/i, "").replace(/[?#].*$/, "").replace(/\.html?$/i, "").replace(/\/index$/i, ""));
+const titled = (slug: string): string => slug.charAt(0).toUpperCase() + slug.slice(1).replace(/-/g, " ");
 /** A page's title without the site's name, which the browser title and the header show already. */
 function pageTitle(title: string, site: string, home: boolean): string {
   const same = (t: string) => flat(t) === flat(site);
@@ -579,14 +644,27 @@ function page(x: unknown, at: string, found: Found, sample: boolean): unknown {
   if (o.sections === undefined) { gather(o, "body", "text content intro", "\n\n"); if (says(o.body)) { o.sections = [{ type: "text", body: o.body }]; delete o.body; } }
   if (Array.isArray(o.sections)) {
     const out: unknown[] = [];
-    for (const s of o.sections as unknown[]) {
+    for (const s of entries(o.sections as unknown[], at, found.changed)) {
       const place = `${at}.sections.${out.length}`, parts = apart(s);
       if (parts.length > 1) found.changed.push(`${place}: ${parts.length} lists in one ${String((s as Obj).type)} section, so each is a section of its own and the places after it move down by ${parts.length - 1}.`);
       for (const p of parts) { const r = section(p, `${at}.sections.${out.length}`, found, out.length === 0); out.push(marked && isObj(r) && r.sample === undefined ? { ...r, sample: true } : r); }
     }
-    o.sections = out;
+    o.sections = titlesAlone(out, at, found);
   }
   return o;
+}
+/** A text section that has a title and nothing else is the title of the section after it, where that has none (E-1972). */
+function titlesAlone(sections: unknown[], at: string, found: Found): unknown[] {
+  const bare = (s: unknown): boolean => isObj(s) && s.type === "text" && says(s.title) && Object.keys(s).every((k) => /^(?:type|title|id|sample)$/.test(k));
+  if (sections.every(bare)) return sections;
+  const out: unknown[] = [];
+  sections.forEach((s, i) => {
+    if (!isObj(s) || !bare(s)) { out.push(s); return; }
+    const next = sections[i + 1], place = `${at}.sections.${out.length}`;
+    if (isObj(next) && !bare(next) && next.title === undefined && next.type !== "hero" && says(next.type)) { sections[i + 1] = { ...next, title: s.title }; found.changed.push(`${place}: "${short(String(s.title))}" stood alone and is the title of the section after it, so the places after it move up by 1.`); }
+    else found.left.push(`${place} "${short(String(s.title))}" (a text section with a title and no body)`);
+  });
+  return out;
 }
 
 /** A name as people compare it, in any script: "/Über-uns.html" and "Über uns" are the same page. */
@@ -615,7 +693,7 @@ function slugs(pages: Obj[], name: string, changed: string[]): Map<string, Obj> 
       if (!slug && spoken(String(p.slug ?? p.title ?? ""))) { slug = `page-${i + 1}`; changed.push(`pages.${i}: "${short(String(p.title ?? p.slug))}" is the file ${slug}.html, as a file name takes only plain Latin letters, digits and dashes. Give the page a slug for another one.`); }
       if (slug) { p.slug = slug; taken.add(slug); }
     }
-    if (!says(p.title) && typeof p.slug === "string") p.title = p.slug === "" ? "Home" : p.slug.charAt(0).toUpperCase() + p.slug.slice(1).replace(/-/g, " ");
+    if (!says(p.title) && typeof p.slug === "string") p.title = p.slug === "" ? "Home" : titled(p.slug);
   });
   for (const p of pages) call(p.title, p);
   return names;
@@ -644,17 +722,47 @@ function links(v: unknown, pages: Obj[], names: Map<string, Obj>, here?: Obj): v
   }
 }
 
+const NO_AIM = "(a button takes { label, href }; no page has that name)";
+/** A button that says no address goes to the page it names ("Shop now", "Wholesale enquiries"). One that names none leads nowhere: it is left out and said. */
+function aimed(o: Obj, pages: Obj[], names: Map<string, Obj>, left: string[]): void {
+  const goes = (b: unknown, at: string): boolean => {
+    if (!isObj(b) || !says(b.label) || b.href !== undefined) return true;
+    const said = spoken(b.label.replace(/^\W+/, "")), hits = names.has(said) ? [names.get(said)!] : [...new Set([...names].filter(([n]) => n.length > 2 && ` ${said} `.includes(` ${n} `)).map(([, p]) => p))];
+    const to = hits.length === 1 ? hits[0] : undefined;
+    if (!to || typeof to.slug !== "string") { left.push(`${at} "${short(b.label)}" ${NO_AIM}`); return false; }
+    b.href = pageFile(to.slug);
+    if (/^\W*[\w-]+\.html?$|^\//i.test(b.label) && says(to.title)) b.label = to.title; // "shop.html" is no word for a visitor
+    return true;
+  };
+  pages.forEach((p, pi) => (Array.isArray(p.sections) ? p.sections : []).forEach((s: unknown, si: number) => {
+    if (!isObj(s)) return;
+    const at = `pages.${pi}.sections.${si}`;
+    if (s.action !== undefined && !goes(s.action, `${at}.action`)) delete s.action;
+    if (Array.isArray(s.actions)) { s.actions = s.actions.filter((b) => goes(b, `${at}.actions`)); if (!(s.actions as unknown[]).length) delete s.actions; }
+    if (Array.isArray(s.plans)) s.plans.forEach((pl, i) => { if (isObj(pl) && pl.cta !== undefined && !goes(pl.cta, `${at}.plans.${i}.cta`)) delete pl.cta; });
+  }));
+  const f = o.footer;
+  if (isObj(f) && Array.isArray(f.links)) { f.links = f.links.filter((b) => goes(b, "footer.links")); if (!(f.links as unknown[]).length) delete f.links; }
+  if (o.headerAction !== undefined && !goes(o.headerAction, "headerAction")) delete o.headerAction;
+}
+
 /** "not playful", "no dark mode", "without serifs": the word behind it is not wanted. */
 const NOT = /\b(?:no|not|non|never|without|avoid|nothing|isn.?t|don.?t|less)\b[\s\w-]{0,12}$/i;
 /** The first of `options` a text asks for, passing over what it does not want. */
 const pick = (v: unknown, options: Array<[string, RegExp]>, unwanted = false): string | undefined => {
-  const t = isObj(v) ? Object.values(v).filter(says).join(", ") : typeof v === "string" || typeof v === "number" ? String(v) : "";
+  const t = isObj(v) || Array.isArray(v) ? Object.values(v).filter(says).join(", ") : typeof v === "string" || typeof v === "number" ? String(v) : "";
   let best: string | undefined, at = Infinity;
   for (const [value, re] of options) { const m = [...t.matchAll(new RegExp(re, "gi"))].find((x) => NOT.test(t.slice(Math.max(0, x.index - 24), x.index)) === unwanted); if (m && m.index < at) { best = value; at = m.index; } }
   return best;
 };
 const words = (...w: string[]): Array<[string, RegExp]> => w.map((x) => [x, new RegExp(`\\b${x}`, "i")]);
 const HEX = /#[0-9a-f]{6}\b|#[0-9a-f]{3}\b/i;
+/** Colours by their names, "Deep espresso brown with warm cream" (E-1977). The palette makes every text pair readable from any of them. */
+const COLOURS: Array<[string, RegExp]> = Object.entries({
+  "#4b3621": "espresso|dark brown|chocolate", "#6f4e37": "brown|coffee|mocha", "#8b5e3c": "copper|bronze|caramel|tan|wood(?:en)?", "#b5532d": "terracotta|terra cotta|rust|brick|clay", "#7b1e3a": "burgundy|bordeaux|wine|maroon", "#c62828": "red|crimson|scarlet",
+  "#d9480f": "orange", "#b7791f": "gold(?:en)?|amber|honey|mustard|yellow", "#6b7a2a": "olive|moss", "#1f5d3a": "forest|dark green|bottle green|emerald|pine", "#2e7d4f": "green|leaf", "#6b8f71": "sage|mint", "#0f766e": "teal|turquoise|petrol|aqua",
+  "#1e3a5f": "navy|midnight|dark blue", "#2563a8": "blue|azure|ocean", "#5b3a8c": "purple|violet|plum|indigo|aubergine", "#8b6fb0": "lavender|lilac", "#c2417c": "pink|magenta|fuchsia|rose", "#8a6d4b": "beige|cream|sand|taupe", "#2b2f33": "black|charcoal|anthracite|slate|gr[ae]y",
+}).map(([hex, names]) => [hex, new RegExp(`\\b(?:${names})\\b`, "i")]);
 const SCHEMES = words("light", "dark");
 /** Light, dark, or both; "no dark mode" is light. */
 function scheme(v: unknown): string | undefined {
@@ -662,6 +770,7 @@ function scheme(v: unknown): string | undefined {
   const wanted = SCHEMES.filter((o) => pick(v, [o])).map(([value]) => value), not = pick(v, SCHEMES, true);
   return wanted.length > 1 ? "auto" : wanted[0] ?? (not ? (not === "dark" ? "light" : "dark") : undefined);
 }
+const brandOf = (v: unknown): string | undefined => (says(v) ? HEX.exec(v)?.[0] ?? (/^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(v.trim()) ? v.trim() : pick(v, COLOURS)) : undefined);
 function design(x: unknown, left: string[]): Obj | undefined {
   if (says(x)) { // a design in words is read for all it says
     const all = design({ mood: x, brand: x, scheme: x, ...(/\b(?:sans|serifs?|mono(?:space)?|rounded (?:font|type|letter))/i.test(x) ? { fonts: x } : {}), ...(/\b(?:corner|edge)s?\b/i.test(x) ? { radius: x } : {}) }, []);
@@ -669,13 +778,14 @@ function design(x: unknown, left: string[]): Obj | undefined {
     return all;
   }
   const o: Obj = isObj(x) ? { ...x } : {};
-  take(o, "mood", "style tone vibe feel", says); take(o, "brand", "brandcolor brandcolour primary primarycolor primarycolour color colour accent accentcolor", says);
+  const saying = (v: unknown): boolean => says(v) || (Array.isArray(v) && v.length > 0 && v.every(says));
+  take(o, "mood", "style tone vibe feel", saying); take(o, "brand", "brandcolor brandcolour primary primarycolor primarycolour color colour accent accentcolor", saying);
   if (o.brand === undefined) { const k = keyOf(o, ["colors", "colours", "palette"], isObj); if (k) { const c = o[k] as Obj; take(c, "brand", "primary main accent", says); if (says(c.brand)) { o.brand = c.brand; delete o[k]; } } }
   take(o, "scheme", "theme colorscheme colourscheme mode", says); take(o, "fonts", "font typography typeface fontfamily"); take(o, "radius", "corners borderradius cornerradius rounding");
   const size = /^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$/.exec(String(o.radius ?? ""))?.[1];
   const read: Record<string, string | undefined> = {
     mood: pick(o.mood, words("calm", "bold", "playful", "elegant", "technical", "warm", "minimal")),
-    brand: typeof o.brand === "string" ? HEX.exec(o.brand)?.[0] ?? (/^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(o.brand.trim()) ? o.brand.trim() : undefined) : undefined,
+    brand: brandOf(Array.isArray(o.brand) ? o.brand.filter(says).join(", ") : o.brand),
     scheme: scheme(o.scheme),
     fonts: pick(o.fonts, [["sans", /\bsans/i], ["serif", /(?<!sans[- ])\bserif/i], ["rounded", /\brounded/i], ["mono", /\bmono/i]]),
     radius: size !== undefined ? (Number(size) <= 2 ? "sharp" : Number(size) <= 14 ? "soft" : "round") : pick(o.radius, [["sharp", /\bsharp|\bsquare|\bnone/i], ["soft", /\bsoft|\bsmall|\bmedium|\bsubtle/i], ["round", /\bround|\blarge|\bpill/i]]),
@@ -738,12 +848,14 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   if (isObj(o.contact)) { const c = { ...o.contact }; contact(c, found.left); o.contact = c; found.contact = c; }
   if (says(o.footer)) o.footer = { text: o.footer };
   else if (isObj(o.footer)) { const f = { ...o.footer }; gather(f, "text", "copyright description note tagline", " "); if (Array.isArray(f.links)) f.links = f.links.map((l) => { const b = button(l); if (isObj(b)) delete b.style; return b; }); o.footer = f; }
-  take(o, "headerAction", "headercta headerbutton navcta navaction", isObj);
+  take(o, "headerAction", "headeractions headercta headerbutton navcta navaction", (v) => isObj(v) || says(v) || Array.isArray(v));
+  if (Array.isArray(o.headerAction)) o.headerAction = o.headerAction.find((b) => isObj(b) || says(b)); // the header holds one
   if (o.headerAction !== undefined) o.headerAction = button(o.headerAction);
+  if (o.headerAction !== undefined && !isObj(o.headerAction)) { found.left.push(`headerAction ${short(JSON.stringify(o.headerAction), 40)} (it takes { label, href })`); delete o.headerAction; }
   sampled(o);
   const sample = yes(o.sample) ?? false;
   delete o.sample;
-  if (o.kind === "app") { if (Array.isArray(o.views)) o.views = o.views.map((v, i) => { if (!isObj(v)) return v; const w = { ...v }; take(w, "title", "name heading label", says); take(w, "html", "markup content body", says); take(w, "slug", "id path name", says); const s = slugOf(String(w.slug ?? w.title ?? "")); if (s) w.slug = s; if (says(w.html)) w.html = tidied(w.html, `views.${i}`, found); return w; }); return o; }
+  if (o.kind === "app") { if (Array.isArray(o.views)) o.views = o.views.map((v, i) => { if (!isObj(v)) return v; const w = { ...v }; take(w, "title", "name heading label", says); take(w, "html", "markup content body", says); take(w, "slug", "id path name", says); w.slug = slugOf(String(w.slug ?? "")) || slugOf(String(w.title ?? "")) || (i ? `view-${i + 1}` : "home"); if (!says(w.title)) w.title = titled(String(w.slug)); if (says(w.html)) w.html = tidied(w.html, `views.${i}`, found); return w; }); return o; }
   if (isObj(o.pages)) o.pages = Object.entries(o.pages).map(([slug, p]) => (isObj(p) ? { slug, ...p } : p));
   if (o.pages === undefined && Array.isArray(o.sections)) { o.pages = [{ slug: "", title: "Home", sections: o.sections }]; delete o.sections; }
   if (!Array.isArray(o.pages)) return o;
@@ -751,6 +863,7 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   const pages = (o.pages as unknown[]).filter(isObj);
   if (look) pictures(pages, (src) => look(src, String(o.name ?? "")), found);
   const names = slugs(pages, String(o.name ?? ""), found.changed);
+  aimed(o, pages, names, found.left);
   for (const p of pages) links(p, pages, names, p);
   links([o.headerAction, o.footer], pages, names);
   if (Object.keys(found.contact).length) { contact(found.contact, found.left); o.contact = found.contact; }

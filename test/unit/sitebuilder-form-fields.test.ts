@@ -205,6 +205,30 @@ test("E-1413: the file check names a made-up address in a form, and says of a re
   assert.match(found("https://formspree.io/f/mqkvyzzo"), /^info [^\n]*formspree\.io[^\n]*nobody has seen one arrive/);
 });
 
+test("E-1979: a form that sends to an address on the site itself reaches nobody: a static site has no program there", async () => {
+  const k = kit(), out = await k.call("site_build", { spec: wholesale(owner) });
+  const file = path.join(k.root(out.text), "wholesale.html"), html = fs.readFileSync(file, "utf8");
+  const found = (action: string, method = "post", more = "") => {
+    fs.writeFileSync(file, html.replace(/method="post" action="mailto:[^"]*"/, `method="${method}" action="${action}"${more}`));
+    const f = new Findings();
+    checkStatic(scanSite(k.root(out.text)), f, {});
+    return f.list.filter((x) => x.id.startsWith("form-")).map((x) => `${x.severity} ${x.message}`).join("\n");
+  };
+  for (const action of ["/api/wholesale", "api/wholesale?x=1", "send.php", "./contact", "/submit#top"]) assert.match(found(action), /^major [^\n]*nothing sent there reaches anybody/, action);
+  assert.match(found("index.html"), /^major [^\n]*nothing sent there reaches anybody/, "a page takes no message");
+  assert.equal(found("index.html", "get"), "", "a page may read what a form puts into its address");
+  assert.equal(found("/wholesale?from=home", "get"), "", "a page by its short address");
+  assert.equal(found("/thanks", "post", " data-netlify=\"true\""), "", "a host that takes forms says so in the markup");
+  // The same address in markup of the site's own: the build says it, so that it reaches the owner.
+  const own = await k.call("site_build", { spec: wholesale(owner, { title: "Prices", form: false }), dir: "own" });
+  assert.ok(!own.failed, own.text);
+  const spec = wholesale(owner);
+  spec.pages[1]!.sections = [{ type: "html", title: "Ask", html: '<form method="post" action="/api/wholesale"><label for="q">Cafe</label><input id="q" name="cafe"><button>Send</button></form>' } as never];
+  const loose = await k.call("site_build", { spec, dir: "loose" });
+  assert.match(loose.text, /^Form not connected: wholesale\.html/m, loose.text);
+  assert.doesNotMatch(loose.text, /Not from the owner:[^\n]*\/api\/wholesale/);
+});
+
 test("E-1413: a form service from the description passes the browser check; one the site's own _headers file blocks fails with the way out", { skip: chrome ? false : "no browser here", timeout: 120_000 }, async () => {
   const k = kit(), out = await k.call("site_build", { spec: wholesale({ formEndpoint: "https://formspree.io/f/mqkvyzzo" }) });
   const only = { pages: ["wholesale.html"], viewports: ["desktop"] };

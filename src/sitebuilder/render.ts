@@ -29,8 +29,11 @@ function inline(escaped: string): string {
 }
 export const rich = (s: string): string => inline(esc(s));
 
-/** A body of paragraphs, bullets, numbered items and "## " sub-headings. */
-export function markdownLite(body: string): string {
+/** The heading of a part of a section: one level below the section's title, or in its place where there is none (E-1970). It looks the same. */
+const small = (under: boolean, inner: string, attrs = ""): string => (under ? `<h3${attrs}>${inner}</h3>` : `<h2 class="h3"${attrs}>${inner}</h2>`);
+
+/** A body of paragraphs, bullets, numbered items and "## " sub-headings (`under` a title or not). */
+export function markdownLite(body: string, under = true): string {
   const out: string[] = [];
   for (const block of body.split(/\n{2,}/)) {
     const lines = block.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
@@ -38,7 +41,7 @@ export function markdownLite(body: string): string {
     let i = 0;
     while (i < lines.length) {
       const l = lines[i]!;
-      if (/^##\s+/.test(l)) { out.push(`<h3>${rich(l.replace(/^##\s+/, ""))}</h3>`); i++; continue; }
+      if (/^##\s+/.test(l)) { out.push(small(under, rich(l.replace(/^##\s+/, "")))); i++; continue; }
       if (/^[-*]\s+/.test(l)) {
         const items: string[] = [];
         while (i < lines.length && /^[-*]\s+/.test(lines[i]!)) items.push(`<li>${rich(lines[i++]!.replace(/^[-*]\s+/, ""))}</li>`);
@@ -66,6 +69,13 @@ const img = (i: Image, o: { eager?: boolean; cls?: string } = {}): string =>
 const btn = (a: { label: string; href: string; style?: string | undefined }, i = 0): string =>
   `<a class="btn${(a.style ?? (i === 0 ? "primary" : "secondary")) === "secondary" ? " btn-secondary" : a.style === "accent" ? " btn-accent" : ""}" href="${href(a.href)}">${esc(a.label)}</a>`;
 
+/** What a page says at its top when nobody wrote a headline. "Home" is a word for the menu: a home page says what the site is (E-1971). */
+function headline(spec: SiteSpec, page: Page): string {
+  if (page.slug !== "" || /\S\s+\S/.test(page.title.trim())) return page.title;
+  const first = page.sections[0];
+  return spec.tagline && first?.type === "hero" && first.text !== spec.tagline ? spec.tagline : spec.name;
+}
+
 interface Ctx { spec: SiteSpec; page: Page; tokens: Tokens; alt: { n: number }; sample: string[]; pageIndex: number }
 
 function head(s: Section, id: string): string {
@@ -81,7 +91,7 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
     const sample = s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : "";
     return `<section class="${o.plain ? "" : "section"}${alt && !o.plain ? " section-alt" : ""}${o.cls ? ` ${o.cls}` : ""}" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap">${sample}\n${inner}${"actions" in s ? btns(s.actions) : ""}\n</div>\n</section>`;
   };
-  const h = () => head(s, id);
+  const h = () => head(s, id), sub = (inner: string) => small(s.title !== undefined, inner);
   switch (s.type) {
     case "hero": {
       c.alt.n--;
@@ -89,16 +99,16 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
       const split = (s.layout ?? "split") === "split";
       const media = split ? `<div class="hero-media">${image ? img(image, { eager: true }) : `<img src="assets/hero.svg" alt="" width="600" height="420" fetchpriority="high">`}</div>` : "";
       const actions = btns(s.actions);
-      return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}"${s.sample ? " data-impex-sample" : ""} aria-labelledby="${id}-title">\n<div class="wrap">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? c.page.title)}</h1>${s.text ? `<p class="lead">${rich(s.text)}</p>` : ""}${actions}</div>${media}</div></div>\n</section>`;
+      return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}"${s.sample ? " data-impex-sample" : ""} aria-labelledby="${id}-title">\n<div class="wrap">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? headline(c.spec, c.page))}</h1>${s.text ? `<p class="lead">${rich(s.text)}</p>` : ""}${actions}</div>${media}</div></div>\n</section>`;
     }
     case "features":
-      return wrap(`${h()}<div class="grid">${s.items.map((it) => `<article class="card">${it.icon ? `<div class="icon" aria-hidden="true">${esc(it.icon)}</div>` : ""}<h3>${esc(it.title)}</h3>${it.text ? `<p>${rich(it.text)}</p>` : ""}</article>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.items.map((it) => `<article class="card">${it.icon ? `<div class="icon" aria-hidden="true">${esc(it.icon)}</div>` : ""}${sub(esc(it.title))}${it.text ? `<p>${rich(it.text)}</p>` : ""}</article>`).join("")}</div>`);
     case "steps":
-      return wrap(`${h()}<ol class="steps">${s.items.map((it) => `<li><h3>${esc(it.title)}</h3>${it.text ? `<p>${rich(it.text)}</p>` : ""}</li>`).join("")}</ol>`);
+      return wrap(`${h()}<ol class="steps">${s.items.map((it) => `<li>${sub(esc(it.title))}${it.text ? `<p>${rich(it.text)}</p>` : ""}</li>`).join("")}</ol>`);
     case "stats":
       return wrap(`${h()}<dl class="stats">${s.items.map((it) => `<div class="stat"><dt>${esc(it.label)}</dt><dd>${esc(it.value)}</dd></div>`).join("")}</dl>`);
     case "pricing":
-      return wrap(`${h()}<div class="grid">${s.plans.map((p) => `<article class="card plan${p.featured ? " plan-featured" : ""}">${p.featured ? `<span class="badge">Most popular</span>` : ""}<h3>${esc(p.name)}</h3>${p.price || p.period ? `<p class="price">${[...(p.price ? [esc(p.price)] : []), ...(p.period ? [`<small>${esc(p.period)}</small>`] : [])].join(" ")}</p>` : ""}${p.features?.length ? `<ul>${p.features.map((f) => `<li>${rich(f)}</li>`).join("")}</ul>` : ""}${p.cta ? btn({ ...p.cta, style: p.cta.style ?? (p.featured ? "primary" : "secondary") }) : ""}</article>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.plans.map((p) => `<article class="card plan${p.featured ? " plan-featured" : ""}">${p.featured ? `<span class="badge">Most popular</span>` : ""}${sub(esc(p.name))}${p.price || p.period ? `<p class="price">${[...(p.price ? [esc(p.price)] : []), ...(p.period ? [`<small>${esc(p.period)}</small>`] : [])].join(" ")}</p>` : ""}${p.features?.length ? `<ul>${p.features.map((f) => `<li>${rich(f)}</li>`).join("")}</ul>` : ""}${p.cta ? btn({ ...p.cta, style: p.cta.style ?? (p.featured ? "primary" : "secondary") }) : ""}</article>`).join("")}</div>`);
     case "testimonials":
       return wrap(`${h()}<div class="grid">${s.items.map((t) => `<figure class="card quote"><blockquote><p>${rich(t.quote)}</p></blockquote>${t.name || t.role ? `<figcaption>${[t.name, t.role].flatMap((x) => (x ? [esc(x)] : [])).join(", ")}</figcaption>` : ""}</figure>`).join("")}</div>`);
     case "faq":
@@ -110,11 +120,11 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
       return `<section class="section" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? `<p>${rich(s.text)}</p>` : ""}${btns([s.action, ...(s.actions ?? [])])}</div></div>\n</section>`;
     case "contact": return wrap(`${h()}${contactBlock(s, c, id)}`);
     case "text": {
-      const words = `${h()}<div class="prose">${markdownLite(s.body)}</div>`;
+      const words = `${h()}<div class="prose">${markdownLite(s.body, s.title !== undefined)}</div>`;
       return wrap(s.image ? `<div class="beside"><div>${words}</div>${img(s.image)}</div>` : words);
     }
     case "team":
-      return wrap(`${h()}<div class="grid">${s.items.map((p) => `<article class="card person">${p.image ? img(p.image) : ""}<h3>${esc(p.name)}</h3>${p.role ? `<p class="muted">${esc(p.role)}</p>` : ""}${p.bio ? `<p>${rich(p.bio)}</p>` : ""}</article>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.items.map((p) => `<article class="card person">${p.image ? img(p.image) : ""}${sub(esc(p.name))}${p.role ? `<p class="muted">${esc(p.role)}</p>` : ""}${p.bio ? `<p>${rich(p.bio)}</p>` : ""}</article>`).join("")}</div>`);
     case "list":
       return wrap(`${h()}<ul class="items">${s.items.map((it) => `<li><span class="name">${esc(it.name)}</span>${it.price ? `<span class="price">${esc(it.price)}</span>` : ""}${it.text ? `<p class="desc">${rich(it.text)}</p>` : ""}${it.image ? img(it.image) : ""}</li>`).join("")}</ul>`);
     case "info":
@@ -168,7 +178,7 @@ function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: stri
   const nobody = unconnected(c.spec, s), post = k.formEndpoint ? `method="post" action="${esc(k.formEndpoint)}"` : `method="post" action="${nobody ? NOBODY : `mailto:${esc(k.email!)}`}" enctype="text/plain"`;
   const fields = s.fields ?? PLAIN_FORM, names = fieldNames(fields), usual = ["name", "email", "message"];
   const form = `<form class="form" data-impex-form="contact" ${post} aria-labelledby="${id}-form-title">
-<h3 id="${id}-form-title">${esc(s.formTitle ?? "Send a message")}</h3>
+${small(s.title !== undefined, esc(s.formTitle ?? "Send a message"), ` id="${id}-form-title"`)}
 ${fields.map((f, i) => formField(f, names[i]!, `${id}-${s.fields ? `field-${i + 1}` : usual[i]}`)).join("\n")}
 <div><button class="btn" type="submit">${esc(s.submitLabel ?? "Send message")}</button></div>
 ${s.formNote ? `<p class="hint">${rich(s.formNote)}</p>` : ""}${nobody ? `<p class="hint"><strong>This form is not connected yet:</strong> nothing sent here reaches anybody.</p>` : k.formEndpoint ? "" : `<p class="hint">This opens your email program with the message ready to send.</p>`}
@@ -410,7 +420,7 @@ export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[]; /** 
       return renderSection(s, i, ctx);
     });
     const needsH1 = first?.type !== "hero";
-    const pageHead = needsH1 ? `<section class="section page-head" aria-label="Page title"><div class="wrap"><h1>${esc(page.title)}</h1>${page.description ? `<p class="lead">${rich(page.description)}</p>` : ""}</div></section>` : "";
+    const pageHead = needsH1 ? `<section class="section page-head" aria-label="Page title"><div class="wrap"><h1>${esc(headline(spec, page))}</h1>${page.description ? `<p class="lead">${rich(page.description)}</p>` : ""}</div></section>` : "";
     const ld: unknown[] = [];
     const hasLocal = Boolean(!isSample && (spec.contact?.address || spec.contact?.phone));
     if (page.slug === "") {

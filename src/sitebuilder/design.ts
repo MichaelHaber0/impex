@@ -185,7 +185,7 @@ body{margin:0;font:400 1.0625rem/1.65 var(--font-body);color:var(--text);backgro
 main{flex:1}
 img,svg,video,canvas{max-width:100%;height:auto;display:block}
 h1,h2,h3,h4{font-family:var(--font-heading);font-weight:var(--weight-heading);line-height:1.15;margin:0 0 var(--s4);letter-spacing:-.01em;text-wrap:balance}
-h1{font-size:var(--t-2xl)}h2{font-size:var(--t-xl)}h3{font-size:var(--t-md)}h4{font-size:var(--t-base)}
+h1{font-size:var(--t-2xl)}h2{font-size:var(--t-xl)}h3,.h3{font-size:var(--t-md)}h4{font-size:var(--t-base)}
 p,ul,ol,dl,figure,blockquote{margin:0 0 var(--s4)}
 p{text-wrap:pretty}
 a{color:var(--brand-text);text-underline-offset:.2em}
@@ -233,7 +233,7 @@ a:hover{text-decoration-thickness:2px}
 .center{text-align:center}
 .grid{display:grid;gap:var(--s5);grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--s5);box-shadow:0 1px 2px rgb(0 0 0/.04)}
-.card h3{margin-bottom:var(--s2)}
+.card h3,.card .h3{margin-bottom:var(--s2)}
 .card p:last-child{margin-bottom:0}
 .icon{width:2.75rem;height:2.75rem;border-radius:calc(var(--radius) * .8);background:var(--surface-2);color:var(--brand-text);display:grid;place-items:center;font-size:1.4rem;margin-bottom:var(--s4)}
 /* hero */

@@ -26,12 +26,21 @@ async function build(sections: unknown[], more: Record<string, unknown> = {}, sa
 }
 const body = (text: string) => [{ type: "text", title: "About us", body: text }];
 
-const UNWRITTEN = ["Text goes here", "Your text here", "Add your description here", "Insert description here.", "Company name here", "[Insert testimonial]", "Welcome to [Your business name].", "{{business_name}} bakes bread.", "{company name} bakes bread.", "Write to <your email>", "Lorem ipsum", "Placeholder text", "This is a placeholder for the story.", "Description of service one", "Service 1", "Write a short paragraph about your business.", "Sample text", "Your Company Name is the best.", "TODO: write the story", "We bake.\n\nYour story here."];
+const UNWRITTEN = ["...", "\u2026", "[...]", "Text goes here", "Your text here", "Add your description here", "Insert description here.", "Company name here", "[Insert testimonial]", "Welcome to [Your business name].", "{{business_name}} bakes bread.", "{company name} bakes bread.", "Write to <your email>", "Lorem ipsum", "Placeholder text", "This is a placeholder for the story.", "Description of service one", "Service 1", "Write a short paragraph about your business.", "Sample text", "Your Company Name is the best.", "TODO: write the story", "We bake.\n\nYour story here."];
 const UNKNOWN = ["Coming soon", "Coming soon!", "This page is coming soon.", "TBD", "Price: TBD", "To be announced", "Opening date: to be confirmed", "[phone number]", "Find us in [city].", "[City, State]", "Call us at (XXX) XXX-XXXX", "Under construction", "More details to follow", "Name Surname, chef", "$XX per person", "Opening hours: XX:XX - XX:XX", "Over XX years at the oven", "Herr Max Mustermann, Musterstraße 1"];
 const HARMLESS = [
+  "Wait for it... then pour.", "And so on\u2026", "-",
   "New spring menu coming soon to the terrace.", "We hold your place at the table; no placeholder dishes.", "The [B] line stops at the door.", "Our client [name withheld] was happy.", "John Smith & Sons built the oven.", "We translate into Latin: dolor sit amet is a known line.",
   "Your business address here in Riverside, from 40 a month.", "Bring your company logo here and we print it.", "Bring your company logo here.", "We print your company name on every cup.", "Your Business Name on Every Cup", "[Your table](#about) is ready.", "Rome under Louis XX was never real.", "TBC Bank pays for the music.", "A TODO list for the kitchen hangs by the door.", "The road was under construction for a year.", "Course One", "Tell us about your business.", "Write your name here and we call you.", "Our sample book lies on the counter.", "Step 1",
 ];
+
+// The answer to a link without a page shows how to add that page, with "..." for its text (E-1976): sent back as it stands, it was built.
+test("E-1976: dots are no text, in a section marked as an example neither; as the hint in a field they stay", async () => {
+  const out = await build([{ type: "text", title: "About us", body: "...", sample: true }]);
+  assert.ok(out.failed, out.text);
+  assert.match(out.text, /pages\[0\]\.sections\[0\]\.body: [^\n]*dots/);
+  assert.ok(!(await build([{ type: "contact", title: "Write to us", form: { fields: [{ label: "Your order", placeholder: "..." }] }, sample: true }])).failed);
+});
 
 test("E-1414: text nobody wrote is not built, and its place is named", async () => {
   for (const words of UNWRITTEN) {

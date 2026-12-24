@@ -66,10 +66,13 @@ test("E-1414, live 2026-12-24: what only the owner can give is no repair: the ch
   assert.doesNotMatch(check.text, /Replace each sample/);
   const whole = { ok: true, verification: "browser", complete: true } as const;
   const told = afterPass({ ...whole, findings: [{ id: "sample-content" }] });
-  assert.match(told, /Only the owner can settle that[^\n]*answer/);
+  assert.match(told, /Only the owner can settle what is not real yet[^\n]*answer/);
   assert.match(told, /site_package, workspace_deliver/);
-  assert.match(afterPass({ ...whole, findings: [{ id: "facts-unconfirmed" }] }), /Only the owner can settle that/);
+  assert.match(afterPass({ ...whole, findings: [{ id: "facts-unconfirmed" }] }), /Only the owner can settle what is not real yet/);
   assert.doesNotMatch(afterPass({ ...whole, findings: [] }), /Only the owner/);
+  // A remark that fails nothing was read as an order: after a pass one model read every page and edited for twelve minutes (live run 3).
+  assert.match(afterPass({ ...whole, findings: [{ id: "img-heavy", severity: "minor" }] }), /^The minor remarks below fail nothing and need no work\. Next, /);
+  assert.doesNotMatch(afterPass({ ...whole, findings: [{ id: "sample-content", severity: "minor" }, { id: "x", severity: "info" }] }), /minor remarks/);
   assert.match(afterPass({ ...whole, findings: [] }), /site_package/);
   for (const not of [{ ...whole, ok: false }, { ...whole, complete: false }, { ...whole, verification: "static" }]) assert.doesNotMatch(afterPass({ ...not, findings: [] }), /site_package/, "nothing is packaged on a failed, partial or files-only check");
 });
@@ -149,4 +152,18 @@ test("in the real app the owner's words are the whole conversation, not only the
   assert.equal(await run([ASK]), true);
   assert.equal(await run(["Build me a website for my roastery Northfield Coffee", "Good.", "Green, please. Build the website now."]), false, "named three messages ago");
   assert.equal(await run(["Build me a website for my roastery"], "Michael's roastery is called Northfield Coffee."), false);
+});
+
+test("E-1977, live 2026-12-24: a description that names no look gets the one that fits what was asked for, and keeps it", async () => {
+  // The plan had said "warm"; after three refusals the model left the design out, and the coffee site came out in cool blue.
+  let said = "Build me a complete website for a small coffee roaster: a shop page and an about page.";
+  const store = new WorkspaceStore({ root: tmp() }), tool = siteTools({ store, tenant: "owner", ownerWords: () => ({ said }) }).find((t) => t.name === "site_build") as Tool<unknown>;
+  const build = async (input: Record<string, unknown>): Promise<string> => { const out = await tool.run(tool.input.parse(input), { signal: new AbortController().signal, now: Date.now, fetch: (() => { throw new Error("no network"); }) as never, sessionId: "s1" }); return typeof out === "string" ? out : out.text; };
+  const site = (name: string, design?: object) => ({ name, ...(design ? { design } : {}), pages: [{ slug: "", title: "Home", sections: [{ type: "text", body: "Roasted on Mondays, sold the same week." }] }] });
+  assert.match(await build({ spec: site("Harbour Lantern", { scheme: "light" }) }), /Design: warm, light /);
+  said = "continue";
+  assert.match(await build({ fix: [{ at: "tagline", value: "Roasted on Mondays" }] }), /Design: warm, light /, "a later build does not change the look");
+  assert.match(await build({ dir: "two", spec: site("Harbour Lantern Two", { mood: "bold" }) }), /Design: bold/);
+  said = "Build a website for our dental clinic";
+  assert.match(await build({ dir: "three", spec: site("Alder Dental") }), /Design: calm/);
 });

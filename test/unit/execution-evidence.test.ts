@@ -458,3 +458,19 @@ test("E-1294: a site whose script was edited and then passed the full browser ch
   assert.equal(unsettledActions([build, refused]).length, 1, "not checked after it: still said");
   assert.equal(unsettledActions([build, { ...refused, output: "The build failed halfway" }, check()]).length, 1, "only a refusal that wrote nothing");
 });
+
+test("E-1978: a page that was not to be changed by hand is no work left undone once the site was built again, or stands as it was tested", () => {
+  const W = "w-aaaaaaaaaaaa", pass = "Result: PASS (0 blocker, 0 major, 1 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768";
+  const build = (dir = "site", workspace = W) => step({ tool: "site_build", input: { workspace, dir, fix: [] }, risk: "reversible" });
+  const check = () => step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: pass, risk: "read_only" });
+  const by = (tool = "workspace_edit", path = "site/index.html") => step({ tool, input: { workspace: W, path, find: "a", replace: "b" }, ok: false, output: `${path} was not changed: site_build writes this page, and its next build writes it anew.`, risk: "reversible" });
+  assert.deepEqual(unsettledActions([by(), build()]), [], "the change was made where it belongs");
+  assert.deepEqual(unsettledActions([build(), check(), by(), by("workspace_write", "site/about.html")]), [], "the tested site is still the one that was tested");
+  // The owner asked for one change of a site built earlier, and nothing was built: it is said, whatever the answer claims.
+  assert.equal(unsettledActions([by()]).length, 1);
+  assert.equal(unsettledActions([by(), check()]).length, 1);
+  assert.equal(unsettledActions([by(), build("other")]).length, 1, "another folder");
+  assert.equal(unsettledActions([by(), build("site", "w-bbbbbbbbbbbb")]).length, 1, "another workspace");
+  assert.equal(unsettledActions([build(), check(), step({ tool: "workspace_edit", input: { workspace: W, path: "site/assets/custom.css" }, risk: "reversible" }), by()]).length, 1, "changed since its test");
+  assert.equal(unsettledActions([build(), check(), { ...by(), output: "The text to replace was not found in site/assets/main.js." }]).length, 1, "only this refusal");
+});

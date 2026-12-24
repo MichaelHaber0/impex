@@ -360,6 +360,14 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   does not define are a major finding, and the spec may be sent as a JSON string. A flow that names a control wrongly is told the names
   the page has, an untested form comes with a flow to copy, and other flows on unchanged files rerun without measuring the pages again (E-1299, E-1390).
   A form counts as tested only when the browser really sent it (E-1394), and only a full check after the last change lets a reply call the site verified (E-1395).
+  On free models (ADR-0360, ADR-0361, E-1298, E-1392, E-1399..E-1419, E-1970..E-1980): a description is read as it was meant and what is
+  not used is named; small corrections go in as `fix: [{ at, value }]`, all or nothing, and never change a site of another name; a
+  generated page is not changed by hand, the answer to such an edit is the correction. The check fills in and sends a form of the usual
+  kind by itself, answers message boxes, and fails a missing cart, search box or asked-for form, a form that sends to nobody and a page
+  that lost its "sample content" notes. A flow that failed cannot be left out. Facts the owner never gave are listed for the owner (years,
+  prices, people, ratings, reviews, addresses), made-up contact details are shown as samples. After outside text `site_image` runs unasked
+  with plain picture words only. The record of builds and checks, also of a task that is continued or restarted, decides what is said at
+  the end. Live runs: `docs/evals/live-site-2026-12-24.md`.
 - Business analyses (ADR-0270, `src/bizops/`, group `bizops`, loaded by words like "reconcile the bank statement" or "reorder"):
   `bizops_competitors` (price and headline changes between two visits), `bizops_pricing`, `bizops_inventory`, `bizops_orders`,
   `bizops_suppliers`, `bizops_reconcile`: deterministic, integer cents, read a CSV or JSON in a workspace and write a report there; they

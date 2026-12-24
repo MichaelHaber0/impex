@@ -129,9 +129,9 @@ test("an object changes the fields it names; one put at a text or a list never w
   assert.match(k.words("index.html"), /^Dinner by the fire Every night over oak\. Reserve/);
   assert.match(out.text, /pages\.0\.sections\.0 keeps what you did not name: text, actions/);
   ok(await k.build({ fix: [{ at: "pages.0.sections.0", value: { type: "text", title: "Now a text", body: "Another kind of section." } }] }));
-  assert.match(k.words("index.html"), /^Home Now a text Another kind of section\. Our oven/, "another type is another section");
+  assert.match(k.words("index.html"), /^Casa Lumbre Now a text Another kind of section\. Our oven/, "another type is another section");
   out = ok(await k.build({ fix: [{ at: "pages.0.sections", value: { type: "faq", title: "Questions", items: [{ q: "Parking?", a: "Behind the house." }] } }] }));
-  assert.match(k.words("index.html"), /^Home Now a text.*Our oven.*Questions Parking\? Behind the house\./, "a section put at the list is added at its end");
+  assert.match(k.words("index.html"), /^Casa Lumbre Now a text.*Our oven.*Questions Parking\? Behind the house\./, "a section put at the list is added at its end");
   out = no(await k.build({ fix: [{ at: "pages.0.sections.2", value: "Where can I park?" }] }));
   assert.match(out.text, /pages\.0\.sections\.2 is a faq section[^\n]*pages\.0\.sections\.2\.title/);
   out = no(await k.build({ fix: [{ at: "pages", value: "" }] }));

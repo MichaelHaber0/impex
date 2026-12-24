@@ -50,7 +50,7 @@ test("the description a real run was refused for in 50 places is built, with eve
 
 test("what a description says and the builder cannot use is named in the answer, not dropped in silence", async () => {
   const { text } = await kit().build(otherNames());
-  assert.match(text, /design\.brand[^\n]*Roast brown and cream/);
+  assert.doesNotMatch(text, /design\.brand/, "a colour given in words is used (E-1977)");
   assert.match(text, /pages\.1\.sections\.1\.items[^\n]*points[^\n]*sku/);
   const read = text.slice(text.indexOf("Read differently"));
   assert.doesNotMatch(read, /radius|formEndpoint|contact\.phone|sample: false|pages\.\d\.sample/, "empty fields and marks that say nothing are not worth a line");
@@ -271,6 +271,124 @@ test("markup that carries the builder's own marks or inline styles is cleaned, a
   assert.match(out.text, /style[^\n]*assets\/custom\.css/);
 });
 
+test("E-1972, live 2026-12-24: a header button given as one word goes to the page of that name, or is left out; the site is not refused over it", async () => {
+  const site = (headerAction: unknown) => kit().build({ name: "Harbour Lantern Coffee", headerAction, pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee, roasted on Mondays" }] }, { slug: "shop", title: "Our shop", sections: [{ type: "text", body: "Three coffees, roasted on Mondays." }] }, { slug: "wholesale", title: "Wholesale", sections: [{ type: "text", body: "For cafes." }] }] });
+  const button = (page: string) => /<li><a class="btn" href="([^"]*)">([^<]*)<\/a><\/li>/.exec(page)?.slice(1);
+  for (const [said, href, label] of [["Shop", "shop.html", "Shop"], ["Wholesale enquiries", "wholesale.html", "Wholesale enquiries"], ["shop.html", "shop.html", "Our shop"], ["/wholesale", "wholesale.html", "Wholesale"], [{ label: "Shop" }, "shop.html", "Shop"], [["Shop", "Wholesale"], "shop.html", "Shop"]] as const) {
+    const out = await site(said);
+    assert.ok(!out.failed, `${JSON.stringify(said)}: ${out.text}`);
+    assert.deepEqual(button(out.page("index.html")), [href, label], JSON.stringify(said));
+  }
+  for (const said of ["Book now", { label: "Book now" }, 5, "Shop or wholesale"]) {
+    const out = await site(said);
+    assert.ok(!out.failed, `${JSON.stringify(said)}: ${out.text}`);
+    assert.equal(button(out.page("index.html")), undefined, JSON.stringify(said));
+    assert.match(out.text, /Not used: headerAction[^\n]*\{ label, href \}/, JSON.stringify(said));
+  }
+});
+
+test("E-1972: buttons of a section given as words go to the pages they name, and one that names none is left out and said", async () => {
+  const shop = { slug: "shop", title: "Shop", sections: [{ type: "text", body: "Three coffees, roasted on Mondays." }] };
+  const site = (section: unknown) => kit().build({ name: "Harbour Lantern Coffee", pages: [{ slug: "", title: "Home", sections: [section] }, shop] });
+  for (const given of [{ actions: ["Shop now", "Read our story"] }, { cta: "Shop now", buttons: [{ text: "Read our story" }] }, { buttonText: "Shop now", action: "Read our story" }]) {
+    const out = await site({ type: "hero", title: "Coffee, roasted on Mondays", ...given });
+    assert.ok(!out.failed, `${JSON.stringify(given)}: ${out.text}`);
+    assert.deepEqual([...out.page("index.html").matchAll(/<a class="btn[^"]*" href="([^"]*)">([^<]*)</g)].map((m) => [m[1], m[2]]), [["shop.html", "Shop now"]], JSON.stringify(given));
+    assert.match(out.text, /Not used: pages\.0\.sections\.0[^\n]*"Read our story"[^\n]*\{ label, href \}/, JSON.stringify(given));
+  }
+  const cta = await site({ type: "cta", title: "Taste it", action: "Shop" });
+  assert.ok(!cta.failed, cta.text);
+  assert.match(cta.page("index.html"), /<a class="btn[^"]*" href="shop\.html">Shop</);
+});
+
+test("E-1972, live 2026-12-24: products written as a section each are one list with their prices", async () => {
+  // Three "pricelist" sections with a title, a price and a description: the prices were left out, and the model sent the whole site again.
+  const shop = (sections: unknown[]) => kit().build({ name: "Harbour Lantern Coffee", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee, roasted on Mondays" }] }, { slug: "shop", title: "Shop", sections: [{ type: "text", title: "Our coffees", text: "Roasted fresh." }, ...sections, { type: "text", text: "Ships within 3 days." }] }] });
+  const alone = [["Single origin", "£14.50", "Light and floral."], ["House blend", "£13.20", "Chocolate and nuts."], ["Dark roast", "£15.80", "Full-bodied."]];
+  const names = (html: string) => [...html.matchAll(/<(?:span class="name"|h[23][^>]*)>([^<]*)<\/(?:span|h[23])>/g)].map((m) => m[1]);
+  const first = await shop(alone.map(([title, price, description]) => ({ type: "pricelist", title, price, description, sections: ["Whole bean", "Espresso grind"] })));
+  assert.ok(!first.failed, first.text);
+  const html = /<main[^]*<\/main>/.exec(first.page("shop.html"))![0];
+  assert.equal(html.match(/<ul class="items">/g)?.length, 1);
+  for (const [name, price, text] of alone) assert.match(html, new RegExp(`<span class="name">${name}</span><span class="price">${price}</span><p class="desc">${text} Options: Whole bean, Espresso grind\\.`));
+  assert.doesNotMatch(first.text, /Not used/);
+  assert.match(first.text, /pages\.1\.sections\.1: 3 sections with one entry each are one list[^\n]*move up by 2/);
+  // The same with an item inside, under the name the section has already.
+  const second = await shop(alone.map(([title, price, text]) => ({ type: "pricing", title, items: [{ name: title, text, price }] })));
+  assert.ok(!second.failed, second.text);
+  const plans = /<main[^]*<\/main>/.exec(second.page("shop.html"))![0];
+  assert.deepEqual(names(plans).filter((n) => alone.some(([a]) => a === n)), alone.map(([a]) => a), "each name once");
+  assert.equal(plans.match(/<div class="grid">/g)?.length, 1);
+  // Lists with a name of their own, an intro or an address stay apart.
+  const apart = [{ type: "pricing", title: "By the bag", plans: [{ name: "House blend", price: "£13" }] }, { type: "pricing", title: "By the month", plans: [{ name: "Two bags", price: "£24" }] }];
+  assert.equal(/<main[^]*<\/main>/.exec((await shop(apart)).page("shop.html"))![0].match(/<div class="grid">/g)?.length, 2);
+  assert.equal(/<main[^]*<\/main>/.exec((await shop(apart.map((x, i) => ({ ...x, title: x.plans[0]!.name, id: `p${i}` })))).page("shop.html"))![0].match(/<div class="grid">/g)?.length, 2);
+  // One product alone keeps its price, and its button stays with it.
+  const alone1 = await shop([{ type: "product", name: "House blend", cost: "£13.20", desc: "Chocolate and nuts.", button: { text: "Ask for a bag", link: "/" } }]);
+  assert.ok(!alone1.failed, alone1.text);
+  assert.match(alone1.page("shop.html"), /<span class="name">House blend<\/span><span class="price">£13\.20<\/span><p class="desc">Chocolate and nuts\.<\/p>[^]*<a class="btn[^"]*" href="index\.html">Ask for a bag<\/a>/);
+  // A product in two sizes is one product; three plans with a button each are one row of plans.
+  const sized = await shop([{ type: "product", title: "House blend", description: "Chocolate and nuts.", sizes: [{ size: "250 g", price: "£9" }, { size: "1 kg", price: "£30" }] }, { type: "product", title: "Dark roast", price: "£15.80" }]);
+  assert.ok(!sized.failed, sized.text);
+  assert.match(sized.page("shop.html"), /<ul class="items"><li><span class="name">House blend<\/span><span class="price">250 g £9, 1 kg £30<\/span>[^]*<span class="name">Dark roast<\/span>/);
+  const plans3 = await shop(alone.map(([title, price]) => ({ type: "pricing", title, price, cta: { text: "Order", link: "/" } })));
+  assert.ok(!plans3.failed, plans3.text);
+  assert.equal(plans3.page("shop.html").match(/<div class="grid">/g)?.length, 1);
+  assert.equal(plans3.page("shop.html").match(/<a class="btn[^"]*" href="index\.html">Order<\/a>/g)?.length, 3);
+  // The same for what other people said and for questions.
+  const words = await shop([{ type: "testimonial", quote: "Tastes like a bakery.", author: "Ivo", sample: true }, { type: "quote", text: "Never sour.", author: "Mina", sample: true }, { type: "faq", question: "Do you ship?", answer: "Within 3 days." }]);
+  assert.ok(!words.failed, words.text);
+  const said = words.page("shop.html");
+  assert.match(said, /Tastes like a bakery\.[^]*Ivo[^]*Never sour\.[^]*Mina/);
+  assert.match(said, /<summary>Do you ship\?<\/summary>[^]*Within 3 days\./);
+});
+
+test("E-1972: one entry where a list belongs is a list of one, not a list by its field names", () => {
+  const read = (section: Record<string, unknown>) => { const r = readSpec({ name: "X", pages: [{ slug: "", title: "Home", sections: [section] }] }); assert.deepEqual(r.problems, []); return (r.value as { pages: Array<{ sections: Array<Record<string, unknown>> }> }).pages[0]!.sections[0]!; };
+  assert.deepEqual(read({ type: "list", title: "Coffee", items: { name: "House blend", text: "Nutty.", price: "£9" } }).items, [{ name: "House blend", text: "Nutty.", price: "£9" }]);
+  assert.deepEqual(read({ type: "faq", items: { question: "Do you ship?", answer: "Yes." } }).items, [{ q: "Do you ship?", a: "Yes." }]);
+  assert.deepEqual(read({ type: "stats", items: { value: 12, label: "farms" } }).items, [{ value: "12", label: "farms" }]);
+  // By name they stay what they were.
+  assert.deepEqual(read({ type: "list", items: { "House blend": { price: "£9" }, "Dark roast": { price: "£8" } } }).items, [{ name: "House blend", price: "£9" }, { name: "Dark roast", price: "£8" }]);
+  assert.deepEqual(read({ type: "stats", items: { farms: 12, roasts: 3 } }).items, [{ value: "12", label: "farms" }, { value: "3", label: "roasts" }]);
+});
+
+test("E-1972, live 2026-12-24: a text section with a title and no text is the title of what follows, or is left out and named", async () => {
+  const site = (sections: unknown[]) => kit().build({ name: "Harbour Lantern Coffee", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee, roasted on Mondays" }, ...sections] }] });
+  const above = await site([{ type: "text", title: "Wholesale for cafes" }, { type: "contact", form: { fields: [{ label: "Cafe" }, { label: "Email", type: "email" }] } }]);
+  assert.ok(!above.failed, above.text);
+  assert.match(above.page("index.html"), /<h2[^>]*>Wholesale for cafes<\/h2>[^]*<label[^>]*>Cafe<\/label>/);
+  assert.match(above.text, /pages\.0\.sections\.1[^\n]*"Wholesale for cafes"[^\n]*title of the section after it[^\n]*move up by 1/);
+  const alone = await site([{ type: "text", title: "Our story" }, { type: "list", title: "Coffees", items: [{ name: "House blend" }] }]);
+  assert.ok(!alone.failed, alone.text);
+  assert.doesNotMatch(alone.page("index.html"), /Our story/);
+  assert.match(alone.text, /Not used: pages\.0\.sections\.1 "Our story" \(a text section with a title and no body\)/);
+  // The only thing on its page stays what it is: a page without a word is refused.
+  const only = await kit().build({ name: "Harbour Lantern Coffee", pages: [{ slug: "", title: "Home", sections: [{ type: "text", title: "Our story" }] }] });
+  assert.ok(only.failed);
+  assert.match(only.text, /pages\.0\.sections\.0\.body/);
+});
+
+test("E-1977, live 2026-12-24: a colour named in words, and fonts sent as a list, are the look that was asked for", async () => {
+  // The model wrote "Deep espresso brown with warm cream" and ["Georgia", "serif"]; both were left out, and the coffee site came out blue and grey.
+  const site = (design: unknown) => kit().build({ name: "Harbour Lantern Coffee", design, pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee, roasted on Mondays" }] }] });
+  const hue = (css: string): string => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(/--brand:(#[0-9a-f]{6})/.exec(css)![1]!.slice(i, i + 2), 16)) as [number, number, number]; const max = Math.max(r, g, b), min = Math.min(r, g, b); if (max - min < 24) return "grey"; const h = max === r ? ((g - b) / (max - min)) * 60 : max === g ? 120 + ((b - r) / (max - min)) * 60 : 240 + ((r - g) / (max - min)) * 60; return h < 0 ? hueName(h + 360) : hueName(h); };
+  const hueName = (h: number): string => (h < 15 || h >= 335 ? "red" : h < 45 ? "brown" : h < 70 ? "yellow" : h < 165 ? "green" : h < 200 ? "teal" : h < 255 ? "blue" : h < 290 ? "purple" : "pink");
+  for (const [brand, want] of [["Deep espresso brown with warm cream", "brown"], ["forest green", "green"], ["a dark navy", "blue"], ["not blue, rather burgundy", "red"], ["teal and sand", "teal"]] as const) {
+    const out = await site({ brand });
+    assert.ok(!out.failed, out.text);
+    assert.equal(hue(out.page("assets/styles.css")), want, brand);
+    assert.doesNotMatch(out.text, /Not used/, brand);
+  }
+  const listed = await site({ mood: ["warm", "handmade"], fonts: ["Georgia", "serif"], brand: ["#6f4e37", "#f5efe6"], radius: "10px" });
+  assert.ok(!listed.failed, listed.text);
+  assert.match(listed.page("assets/styles.css"), /--font-body:[^;]*serif/);
+  assert.equal(hue(listed.page("assets/styles.css")), "brown");
+  assert.doesNotMatch(listed.text, /Not used/);
+  const none = await site({ brand: "something fresh" });
+  assert.match(none.text, /Not used: design\.brand "something fresh"/);
+});
+
 test("a description in the builder's own words comes back exactly as it was, with nothing to report", () => {
   for (const [name, spec] of ALL) {
     const given = structuredClone(spec()), out = readSpec(given);
@@ -290,4 +408,10 @@ test("reading twice changes nothing more, and no input makes the reader throw", 
     JSON.parse('{"name":"X","__proto__":{"polluted":1},"pages":[{"__proto__":{"polluted":1},"slug":"","title":"Home","sections":[{"type":"text","body":"Hi","constructor":{"a":1}}]}]}')];
   for (const v of odd) assert.doesNotThrow(() => readSpec(v), JSON.stringify(v));
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
+});
+
+test("E-1972: a view of an app without a name of its own takes one from its title, as the home page of a site needs none", () => {
+  const r = readSpec({ kind: "app", name: "Pantry List", views: [{ slug: "", title: "My list", html: "<h1>Pantry</h1>" }, { slug: "/", html: "<h1>Add</h1>" }, { slug: "settings", html: "<h1>Settings</h1>" }] });
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual((r.spec as { views: Array<{ slug: string; title: string }> }).views.map((v) => [v.slug, v.title]), [["my-list", "My list"], ["view-2", "View 2"], ["settings", "Settings"]]);
 });

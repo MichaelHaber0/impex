@@ -19,10 +19,14 @@ reason: a page can tell a model to "search a picture of <a customer's name and n
 - His own request (`requestWords`) is what he wrote himself (`shared/bare-words.ts` `ownWords`): never IMPEX's offer he said yes
   to, its notes, what set off a trigger, the message he replied to, or the text and subject of a mail he forwarded, answered or
   pasted. In an unattended run it is the task he set up. A mail address, a link, a code or a password in it gives no word.
+- A search that finds nothing is made again with fewer of the same words, the words for the look first ("coffee roasting drum roaster
+  beans", then "coffee roasting drum", then "coffee roasting"): no new word leaves. Of the pictures found, one named after what was
+  asked for goes first, and the answer tells the picture's own name and description, so that its alt text can be made true.
 
 ## Limits
 - Choosing and ordering harmless words can still carry something: about 84 bits a search at the very most, and a name made only of
   listed words ("Rose Baker") passes. `web_search`, which runs unasked, carries far more; this is not a new way out of the kind the
   question was there for.
+- Nobody looks at the picture: when no name fits, the best match of the search is taken, and the answer says what it is called.
 - The list is English. A phrase with another everyday word is refused with the reason and an example; the model rewords it.
 - Only `site_image` uses the hook. A tool that reaches more than one fixed, harmless service must not.

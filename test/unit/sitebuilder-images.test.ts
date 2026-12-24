@@ -513,6 +513,27 @@ test("live 2026-12-24: of the pictures found, one whose name says what was asked
   assert.equal(await saved(page(1, "Ferndale, CA 1998"), page(2, "Coffee beans", 500)), "Ferndale, CA 1998", "a picture too small for a page is still the last choice");
 });
 
+test("E-1974, live 2026-12-24: a build without any picture says how to get one, until one was looked for, and not when none is wanted", async () => {
+  // Two of the first three real builds had none: the model never thought of it.
+  const HINT = /No page has a picture yet: call site_image/;
+  const plain = (name: string, extra: object[] = []) => ({ name, pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee, roasted on Mondays" }, ...extra] }] });
+  const k = kit();
+  assert.match((await k.call("site_build", { spec: plain("Harbour Lantern Coffee") })).text, HINT);
+  const nothing = stub({ [API]: json('{"batchcomplete":true}') });
+  const looked = await k.call("site_image", { query: "coffee beans", alt: "Coffee beans" }, nothing.fetch).then((o) => o.text, (e: Error) => e.message);
+  assert.match(looked, /picture/i);
+  assert.doesNotMatch((await k.call("site_build", { fix: [{ at: "tagline", value: "Roasted on Mondays" }] })).text, HINT, "it was looked for");
+  const shown = await kit().call("site_build", { spec: plain("Harbour Lantern Coffee", [{ type: "html", html: '<img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E" alt="A cup" width="40" height="40">' }]) });
+  assert.doesNotMatch(shown.text, HINT, "it shows one");
+  const app = await kit().call("site_build", { spec: { name: "Tally", kind: "app", views: [{ slug: "home", title: "Home", html: "<p>Count things.</p>" }] } });
+  assert.doesNotMatch(app.text, HINT, "an app needs none");
+  for (const [said, wanted] of [["Build a site for my coffee stall, no pictures please", false], ["Build a site for my coffee stall without any photos", false], ["Build a site for my coffee stall", true]] as const) {
+    const store = new WorkspaceStore({ root: tmp() }), tool = siteTools({ store, tenant: "owner", now: () => NOW, ownerWords: () => ({ said }) }).find((t) => t.name === "site_build") as Tool<unknown>;
+    const out = await tool.run(tool.input.parse({ spec: plain("Harbour Lantern Coffee") }), { signal: new AbortController().signal, now: Date.now, fetch: (() => { throw new Error("no network"); }) as never });
+    assert.equal(HINT.test(typeof out === "string" ? out : out.text), wanted, said);
+  }
+});
+
 test("live 2026-12-24: the answer says what the picture is called and what its page says, so the alt text can be made true", async () => {
   // Asked for "a bag of roasted coffee beans on a wooden counter", the site showed an old general store under exactly that alt text.
   const k = kit(), { wid } = await siteWs(k), answer = JSON.parse(SEARCH) as { query: { pages: Array<{ title: string; imageinfo: Array<{ extmetadata: Record<string, { value: string }> }> }> } };

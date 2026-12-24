@@ -1,6 +1,7 @@
 // The checks that need no browser (ADR-0246): structure, accessibility, links, files, content and security hygiene read
 // straight from the site folder. They run everywhere, including the server with no Chrome. What only a browser can see
 // (layout at a width, rendered contrast, console errors, a clicked flow) is in check-browser.ts and flows.ts.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { byTag, closest, describe, linesOf, parseHtml, textOf, type Doc, type El } from "./html.ts";
@@ -51,9 +52,20 @@ export function scanSite(root: string, o: { maxFiles?: number } = {}): SiteFiles
   return { root, files, pages, truncated, skipped };
 }
 
+/** One digest of everything a check opens and a package holds: every file's name and content. None when the site has more files than are read. */
+export function siteDigest(root: string): string | undefined {
+  const site = scanSite(root);
+  if (site.truncated) return undefined;
+  const h = createHash("sha256");
+  try { for (const rel of site.files.keys()) h.update(`${rel}\0`).update(createHash("sha256").update(fs.readFileSync(path.join(root, ...rel.split("/")))).digest()); } catch { return undefined; }
+  return h.digest("hex");
+}
+
 const isExternal = (u: string) => /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(u);
 
 /** Resolve a link found on `page` to a root-relative file path, or undefined for a link we do not follow. */
+const MESSAGE_WAY = "Use the address the owner set up at a form service, or the owner's email (contact.email). With neither, leave both out: site_build then makes a form that says it is not connected yet.";
+
 export function resolveLocal(page: string, link: string): { file: string; hash: string } | undefined {
   if (!link || isExternal(link)) return undefined;
   const [p, hash = ""] = link.split("#");
@@ -211,6 +223,8 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       const bad = ["href", "src", "action", "formaction", "xlink:href", "poster", "data"].find((k) => el.attrs[k] !== undefined && scriptUrl(el.attrs[k]!));
       if (bad) here({ id: "link-javascript", severity: "major", category: "security", message: `A javascript: address in ${el.tag} ${bad} (blocked by a strict content security policy).`, where: describe(el), fix: "Use a real address, or code in a script file." });
     }
+    /** The file an address on the site opens, also by its short form ("/about"). */
+    const onSite = (file: string): string | undefined => [file, `${file}.html`, path.posix.join(file, "index.html")].find((f) => site.files.has(f));
     // --- links
     const seenLinks = new Set<string>();
     for (const a of byTag(doc, "a")) {
@@ -227,7 +241,7 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       const r = resolveLocal(page, h);
       if (!r || seenLinks.has(h)) continue;
       seenLinks.add(h);
-      const target = site.files.has(r.file) ? r.file : site.files.has(`${r.file}.html`) ? `${r.file}.html` : site.files.has(path.posix.join(r.file, "index.html")) ? path.posix.join(r.file, "index.html") : undefined;
+      const target = onSite(r.file);
       if (!target) { here({ id: "link-broken", severity: "blocker", category: "functional", message: `The link ${h} goes to a page that does not exist.`, where, fix: "Create that page or correct the link." }); continue; }
       if (r.hash && isApp && r.hash.startsWith("/")) {
         const view = r.hash.slice(1).split("?")[0];
@@ -261,7 +275,11 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       const mail = /^mailto:([^?]*)/i.exec(action ?? "")?.[1], posts = /^https?:/i.test(action ?? "");
       let marked = false;
       for (let e: El | null = f; e; e = e.parent) if (e.attrs["data-impex-sample"] !== undefined) marked = true;
-      if (!marked && (mail !== undefined ? nobodysEmail(mail) : posts && exampleEndpoint(action!))) here({ id: "form-made-up-address", severity: "major", category: "functional", message: `A form sends to ${action!.slice(0, 120)}, which looks made up: nothing sent there reaches anybody.`, where: describe(f), fix: "Use the address the owner set up at a form service, or the owner's email (contact.email). With neither, leave both out: site_build then makes a form that says it is not connected yet." });
+      // An address on the site itself (E-1979): there is no program behind it, and a page takes nothing that is posted to it. A model
+      // wrote /api/wholesale into its form. Only a host that takes forms by itself (Netlify) says so in the markup.
+      const on = !isApp && action && action !== "#" && !/^[a-z][a-z\d+.-]*:/i.test(action) && f.attrs["data-netlify"] === undefined && f.attrs.netlify === undefined ? resolveLocal(page, action) : undefined;
+      if (on && (f.attrs.method?.toLowerCase() === "post" || !onSite(on.file))) here({ id: "form-made-up-address", severity: "major", category: "functional", message: `A form sends to ${action!.slice(0, 120)}, an address on this site itself, where no program takes a message: nothing sent there reaches anybody.`, where: describe(f), fix: MESSAGE_WAY });
+      if (!marked && (mail !== undefined ? nobodysEmail(mail) : posts && exampleEndpoint(action!))) here({ id: "form-made-up-address", severity: "major", category: "functional", message: `A form sends to ${action!.slice(0, 120)}, which looks made up: nothing sent there reaches anybody.`, where: describe(f), fix: MESSAGE_WAY });
       else if (posts) here({ id: "form-delivery-unknown", severity: "info", category: "functional", message: `A form sends to ${action!.slice(0, 120)}. This check stops the message before it leaves this computer, so nobody has seen one arrive.`, where: describe(f), fix: "Once the site is published, send one real message and look where it arrives." });
       if (!doc.all.some((e) => closest(e, "form") === f && ((e.tag === "button" && (e.attrs.type ?? "submit") === "submit") || (e.tag === "input" && /^(?:submit|image)$/i.test(e.attrs.type ?? ""))))) here({ id: "form-submit", severity: "minor", category: "functional", message: "A form has no submit button.", where: describe(f), fix: 'Add <button type="submit">.' });
     }
