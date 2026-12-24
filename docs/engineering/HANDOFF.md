@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-24: the owner's safeword (Claude Code, branch claude/project-thread-lepn7v, draft PR; ADR-0404, E-1920..E-1922)
+- Why: the owner asked for a word that always gives him full access, IMPEX's own code included, and that IMPEX cannot give out.
+- Changed: new `src/override/` (`word`, `words`, `safeword`, `gate`, `sweep`); its hooks in `src/governor*.ts`, `src/orchestrator.ts`, `src/brain/agent.ts`, `src/directives/store.ts`, `src/business-os/policy.ts`, `src/app.ts`, `src/bridge.ts`, `src/chat/hub.ts`, the four chat channels, `src/http/server.ts` and its page, `src/tools/builtin/{code,pc,protected}.ts`, `src/models/router.ts`, `src/shared/logger.ts`, `src/self/journal.ts`, `src/cli/{main,commands,sync,boot}.ts`. Without a safeword set nothing behaves differently.
+- For anyone who touches this: code hears the word before anything keeps the message. A new way in for texts calls `safeword.hear` (what he types himself) or `safeword.clean` (all else) first; a new place that saves or sends text goes through `safeword.hide`. Only a refusal with a `why` can become a question. Never write his word or its fingerprint anywhere; tests use a made-up one. `src/public/` must not import `src/override/`.
+- Verified: typecheck clean; 3,861 tests, 3,854 pass, 0 fail, 7 skipped (324 files in one run that the container's shutdown cut off, the other 62 in a second one); all seven evals pass; 50 safety lines broken one by one in a copy, 49 noticed (the last is caught again in the orchestrator). All mocked, the window in a real headless Chrome.
+- Not verified: anything live, no real phone, PC or server (E-1920).
+- Open: merge and deploy on the owner's word; then he sets a new word himself, the first one stands in a chat. E-1921, E-1922 (the desktop pet never gets an answer, on main). Next free: E-1923, ADR 0405.
+
 ## 2026-12-23: texts Photon never confirms as delivered (Claude Code, branch claude/project-thread-2zo8ew, draft PR; ADR-0383, E-1305, E-1630..E-1637)
 - Why: the owner kept being told that replies "never reached the phone". The server's ledger (read only: states, times, codes): 21 of 139 parts since 2026-12-10 never confirmed, none failed, no pattern. By Photon's documentation that does not say whether they arrived.
 - Changed: `src/photon/{outbox,delivery,channel,line-view,capabilities}.ts`, `src/public/imessage-os.ts` (look-ups until Photon's last word, its reason kept, capital failure codes, honest notices, nothing sent again), `src/notify/{courier,tools}.ts` (kind `delivery`), `src/sessionlog/analyze.ts`.
@@ -579,9 +587,3 @@ Format:
 - Not built: competitor monitoring, pricing, inventory, orders, supplier research, reconciliation (E-817). Not measured: whether lessons change behaviour; the research engine on the real web (do after a deploy: research one real question and read `research_report`).
 - Independent fresh-subagent review: no P1; P2s fixed with tests (E-818, E-819). Left open on purpose (P3): sentence-initial capitalised words can create false links; a model-rewritten note keeps its old confirmation date; expired public notes are never purged; `research_claim` output counts as untrusted because it echoes page quotes.
 - The block E-790..E-819 and ADRs 0255..0259 are used up.
-
-## 2026-12-14: contact facts need a source (Claude Code, branch claude/project-thread-t0uwg2, ADR-0274, E-897)
-- Why: the live site test on the PC built a site with an invented phone, address and hours and `site_check` called it publish-ready.
-- Changed: `src/sitebuilder/spec.ts` (`contact.source`/`sourceUrl`, `inventedPhone`, refusal text), `render.ts` (sample footer notice, schema.org without sample facts, sample list), `tools.ts` (prompt and spec help), fixtures + new `test/unit/sitebuilder-contact-facts.test.ts`.
-- Verified (mocked, no browser model): `npm run check`; the new tests failed before. NOT verified: a live free-model run with the new rule (do one after the deploy).
-- Still open from the live test: the Wikimedia `thumb.wikimedia.org` picture host is refused by the site tool; free models misformat the site input (9 rejections). Next free: E-899, ADR 0275.

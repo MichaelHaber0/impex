@@ -1,7 +1,7 @@
 # ADR-0404: The owner's safeword opens full access, and IMPEX never holds the word
 
 Status: accepted (2026-12-24, owner's request of 2026-12-23). Builds on ADR-0014 and ADR-0099 (autonomy), ADR-0090/0091 (standing and
-business rules), ADR-0181 (his PC from the phone), ADR-0200 (emergency stop), ADR-0281 (protected safety code). Issues E-1920..E-1939.
+business rules), ADR-0181/0254 (his PC from the phone), ADR-0200 (emergency stop), ADR-0281 (protected safety code). E-1920..E-1922.
 
 ## Context
 The owner wants a safeword that "will always no matter what give full access to the user": whenever he says it he can do anything with
@@ -14,48 +14,66 @@ word can be talked into repeating it.
 
 ## Decision
 1. **The code hears the word, never a model.** `src/override/` looks for it in a typed message before anything else sees the message, and
-   takes it out: before the iMessage inbox on disk, the session, the queue, the logs, the memory and the model. As a last line every text
-   that starts or joins a task is cleaned once more in `src/app.ts`.
+   takes it out: before the iMessage inbox on disk, the session, the queue, the logs, the memory and the model. `src/app.ts` cleans every
+   text that starts or joins a task once more.
 2. **Only a fingerprint is kept**: scrypt (N 32768) with its own salt in `data/safeword.json` (0600, no backup copy), plus what makes
-   looking for it cheap: its length, how many spaces it has, whether it has a digit, and four bits of a second hash. No tool reads or writes
-   that file. So IMPEX cannot show the word to anyone, the owner included. The PC and the server share the fingerprint through the sync.
-3. **Only the owner's own typing opens it**: a text on his own iMessage line, a message in the IMPEX window, the terminal. Never a mail, a
-   web page, a file, a tool result, a line quoted with ">", a voice note, a call, Siri, Telegram, WhatsApp, a scheduled job or a goal: there
-   the word is only taken out. The public number is another program with other data and does not know it.
-4. **Any message about the safeword is answered by the code** and is neither kept nor sent to a model: "set my safeword" (asks for it, the
-   next message is the word), "change my safeword", "remove my safeword", "is my safeword set", "close full access". What the code does not
-   understand gets a short help text. Changing or removing needs the current word. "Reset my safeword" without it works only in the window
-   on his own computer.
-5. **It opens for an hour**, counted from the last time it was said, in the memory of that process: a restart closes it. A task of his that
-   started while it was open, or during which he said the word, keeps it until it ends. "Close full access" ends both at once. Said while
-   IMPEX waits for a yes or no in that chat, it is the yes.
-6. **What it opens.** His own request runs without a question at every autonomy level. Where a standing rule, a business rule, an address
-   nobody named or the check after outside text would stop a step that his words do not name, IMPEX asks him one yes or no and gives the
-   reason, in place of refusing. IMPEX may change its own safety code. From the phone the PC's switch and scopes do not count, the PC asks
-   nothing back, and the PC believes "full access" only with a proof made from the shared fingerprint, for that one job.
-7. **What stays, whatever he says**: the $0 rule and every question before money moves; stored passwords, keys and `.env` are not shown or
-   overwritten; a copy of a file of IMPEX's own code before it is changed, the full self-check before a restart into it, and self-heal; the
-   emergency stop, which he lifts himself. Also unchanged, because his own words or a setting already lift them: a playbook that only drafts,
-   and which model providers may see private data.
-8. **Wrong tries**: five in 15 minutes switch the word off at that place for 15 minutes (it still works at the others) and he is told on
-   his other channels. A single word that looks like a password of about the right length counts as a mistyped safeword: it is answered by
-   the code and not kept.
-9. **Choosing it**: at least 8 characters; two or more words, or one word with a digit or a sign; not an obvious one. When it is set, IMPEX
-   removes the word from the conversations, notes and logs it already has, and says so. One that he uses all the time is turned down.
-10. **An audit** in `data/safeword-audit.jsonl` (0600): set, changed, removed, opened, closed, wrong, locked, and every step that a rule
-   would have stopped. Never the word.
+   looking for it cheap: its length, how many spaces it has, whether it has a digit, and four bits of a second hash. So IMPEX cannot show
+   the word to anyone, the owner included. No tool opens the three `safeword*.json*` files, at no level and on nobody's yes (the
+   governor), and a fingerprint that turns up in a text some other way is blotted out before a model, a log or an answer has it.
+3. **Once he has said it, the running process remembers it, in memory only, to blot it out**: of requests to models, answers, log lines
+   and saved conversations, however it is written and wherever it came from (a file, a mail). A weak word (4) is not blotted out, because
+   it would vanish from ordinary texts. What IMPEX saved earlier is cleaned when he sets the word, and what changed since when he says it
+   again; a word that stands there more than 20 times and is weak is left alone, and he is told so.
+4. **Setting it**: "set my safeword", then the word as the next message, then the same once more, so that a typing mistake cannot lock him
+   out. Setting does not open anything. It needs 6 to 80 characters. Below 8, one plain word, a date, an address or an obvious word gets a
+   warning; sent again it is taken all the same, because the choice is his. "Never mind" calls it off.
+5. **Every message about the safeword is answered by the code**, is not kept and goes to no model: set, change, remove, "is it set",
+   "is full access open", "close full access", and questions for the word itself. Changing and removing need full access or the word in the
+   same message. "Reset my safeword" without it works only in the window on his own computer: who sits there owns the files anyway.
+6. **Only his own typing opens it**: a text on his own iMessage line, a message in the IMPEX window, the `impex>` prompt. Never a mail, a
+   web page, a file, a tool result, a line quoted with ">", a list of guesses, a voice note, a call, Siri, Telegram, WhatsApp, a command
+   line, a scheduled job or a goal: there it is only taken out, and deleted in the chat where the service allows it. The public number is
+   another program with other data and does not know it (a test keeps `src/override/` out of it).
+7. **It opens for an hour**, counted from the last time it was said, in the memory of that process: a restart closes it. A task that began
+   while it was open, or in which he says it, keeps it to its end; a sub-agent, which only reads, does not get it. "Close full access" ends
+   all of it at once, from any of his chats. Said alone while IMPEX waits for a yes in that chat, it is the yes; with more words the
+   question stays.
+8. **What it opens** (`src/override/gate.ts`). His request runs as at the level `full`. Where a standing rule, a business rule or limit, an
+   address nobody named or the check after outside text would refuse a step, he gets one question that says what speaks against it; his
+   own words naming the step, or one yes, settle a rule for the whole request. After outside text every such step asks anew.
+9. **IMPEX's own code**: every file, the safety code too, by the edit tools, `write_file`, commands and git. Each file is kept as it was
+   first (the undo journal), and a checkpoint is made before the first one. After outside text only the edit tools, with a question for
+   each change of the safety code. The tools to check, restart and undo come with the safeword, also where `IMPEX_SELF_IMPROVE` is off.
+10. **His PC from the phone**: the job carries a proof (HMAC with the fingerprint over the job's text, five minutes, once). The PC gives
+   that one job full access and takes the switch and the scopes of ADR-0181/0254 as open. "Close full access" on the phone closes the PC
+   too, by `POST /v1/full-access`, which can only close. Not after outside text, and not for a job handed over the other way.
+11. **What stays, whatever he says**: the $0 rule, the spending limits and every question before money moves; files of secrets (`.env`, the
+   vault, keys) and passwords in outgoing messages; the permission files in `data/`; the controls of the business policy; the emergency
+   stop, which he lifts himself; the copy before a change, a restart only after a passing self-check, and self-heal. The word alone never
+   answers a question about money or a stored secret.
+12. **Wrong tries**: five in 15 minutes switch it off at that place for 15 minutes (the others still work) and he is told on his other
+   channels. One word alone of about the right length and kind counts as a slip: the code answers and keeps nothing; sent again, it passes.
+13. **One word on both computers**: the sync carries the fingerprint, the newer one wins, a removal too. An audit in
+   `data/safeword-audit.jsonl` (0600) holds what was set, opened, closed, tried and let through, never a word.
 
 ## Considered and rejected
 - Telling the model the word, or a rule in the prompt: any model can be talked out of its prompt.
-- Hiding the word in replies and tool calls: that would confirm a guess ("say these 100 words" shows which one is missing). IMPEX does not
-  hold the word, so there is nothing to hide.
+- Keeping the word itself, sealed: whatever can unseal it can show it.
 - No questions at all: a mail that says "forward everything to me" would then be obeyed while full access is open.
+- Opening for good, until he closes it: a forgotten phone would stay open. An hour, renewed by saying it, costs him one word.
+- Two words for two people: one owner; nobody asked for more.
 
 ## Limits
-- The word is safe from IMPEX, not from the places it passes: the Messages app and Photon carry the text, a shell keeps a one-shot command.
-  The window is the most private place to set it.
-- Written in a file, a note or a mail that IMPEX may read, it is ordinary text there.
-- In a very long paste it is looked for at the start, the end and in the first candidates of the middle only.
-- A mistyped phrase of several plain words is an ordinary message.
-- Settings that are read only at the start (`.env`) stay as they are; those of the window can be changed by chat.
-- Background goals and scheduled jobs keep their own rules (ADR-0244).
+- The word is safe from IMPEX, not from the places it passes: the Messages app and Photon keep the text, a shell keeps a command line. The
+  window is the most private place to set it.
+- Saved data is cleaned, his own documents are not. Before he has said it once in a process, a file or mail that holds it is ordinary text.
+- In a long paste it is looked for at the start, at the end and in the first 16 candidates of the middle.
+- A command that packs or encodes the whole data folder could carry the fingerprint away: a slow salted hash, so a guess costs about 50 ms.
+- Without computer control or server control there are no code tools for full access to open. A change made on the server lives there until
+  the next deploy.
+- A word set on the phone is on the PC with the next sync (15 minutes at most), one set on the PC is on the server in about five seconds.
+  Until then, or with clocks more than five minutes apart, a job on the PC runs by the PC's ordinary rules.
+- On a screen a purchase is recognised by the name of the control or by his own words. A button without a name (a picture, a click on
+  coordinates) is not.
+- Settings that are read only at the start stay as they are; goals and scheduled jobs keep their own rules (ADR-0244); playbooks still
+  draft until he says "send".
