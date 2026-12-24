@@ -231,6 +231,48 @@ test("E-1965: 200,000 '<' in a text from outside are read in a moment", () => {
   assert.equal(plainText("<b>Bold</b> and 2 < 3, <i>so</i> it goes"), "Bold and 2 < 3, so it goes");
 });
 
+test("E-1966: a search pattern that never comes to an end is turned down, and IMPEX goes on", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-endless-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const long = `${"a".repeat(120)}.ts`;
+  fs.writeFileSync(path.join(dir, long), `const x = "${"a".repeat(40)}!";\n`);
+  fs.writeFileSync(path.join(dir, "b.ts"), "let one = 1;\nlet two = 2;\nlet three = 3;\n");
+  const r = await underCap(`
+    const { codeTools } = await import(src + "tools/builtin/code.ts");
+    const { findFilesIn } = await import(src + "tools/builtin/pc.ts");
+    const signal = new AbortController().signal;
+    const search = codeTools({ workspace: "/tmp", exec: async () => ({ stdout: "", stderr: "", code: 0 }) }).find((x) => x.name === "code_search");
+    const ask = async (what, input) => console.log(what, (await search.run({ path: ${JSON.stringify(dir)}, ...input }, { signal, now: Date.now, fetch }).catch((e) => e.name + ": " + e.message)).replace(/\\n/g, " / "));
+    await ask("A", { pattern: "(a+)+$" });
+    await ask("B", { pattern: "(\\\\w+\\\\s*)*;;" });
+    await ask("C", { pattern: "x", glob: "*a*a*a*a*a*a*a*a*a*a*b" });
+    await ask("D", { pattern: "let \\\\w+ =", glob: "*.ts" });
+    await ask("E", { pattern: "let \\\\w+ =", max_results: 2, files_only: true });
+    console.log("F", await findFilesIn(${JSON.stringify(dir)}, { name: "*a*a*a*a*a*a*a*a*a*a*b", max: 5, signal, now: Date.now }));`, 15);
+  assert.equal(r.end, "exit 0", r.out);
+  assert.match(r.out, /^A NotAttempted: This pattern, here in a+\.ts, would not come to an end/m);
+  assert.match(r.out, /^B NotAttempted: This pattern, here in a+\.ts, would not come to an end/m);
+  assert.match(r.out, /^C NotAttempted: This glob \(.*b\) would not come to an end/m);
+  assert.match(r.out, /^D 3 matches in 1 file under .*b\.ts:1: let one = 1; \/ b\.ts:2: let two = 2; \/ b\.ts:3: let three = 3;$/m);
+  assert.match(r.out, /^E 2\+ matches in 1 file under .*b\.ts \(2\) \/ \[More matches exist/m);
+  assert.match(r.out, /^F Nothing found in /m);
+});
+
+test("E-1966: a file name with * is matched as before, without trying every way to divide it", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-names-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const names: string[] = [];
+  for (let n = 0; n < 120; n++) names.push([..."abcdefg"].slice(0, 1 + (n % 7)).map((_, k) => "ab."[(n * 7 + k * (n % 11)) % 3]).join("") + "z");
+  for (const n of names) fs.writeFileSync(path.join(dir, n), "");
+  const there = [...new Set(names)];
+  const patterns = ["*", "**", "a*", "*z", "*a*", "a*z", "*ab*b*z", "a*a*a*z", "*.*", "b*.z", "*A*Z", "ab*ab*z", "z*z", "*a*b*a*b*", "a.b*"];
+  for (const p of patterns) {
+    const re = new RegExp(`^${p.toLowerCase().split("*").map((x) => x.replaceAll(".", "\\.")).join(".*")}$`);
+    const found = await findFilesIn(dir, { name: p, max: 1_000, signal, now: Date.now });
+    assert.deepEqual(there.filter((n) => new RegExp(`[/\\\\]${n.replaceAll(".", "\\.")}(?: |$)`, "m").test(found)).sort(), there.filter((n) => re.test(n)).sort(), p);
+  }
+});
+
 test("E-1767: a search of the whole computer leaves out what the system only pretends to have as files", { skip: only }, async (t) => {
   // The root shows only /proc and /sys here, so that the test does not walk through a whole disk.
   const real = fs.readdirSync;

@@ -16,7 +16,8 @@ import type { Risk, Tool } from "../registry.ts";
 import { realish } from "../../shared/realpath.ts";
 import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { readStart } from "../../shared/read-start.ts";
-import { inTurns } from "../../shared/turns.ts";
+import { inTurns, within } from "../../shared/turns.ts";
+import { NotAttempted } from "../outcome.ts";
 import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
 import { childEnv, hostExec, hostShell, isInside, isSensitivePath, PRETEND_FILES, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
@@ -131,6 +132,9 @@ async function walkInTurns(root: string, opts: WalkOptions, turn: () => Promise<
   const steps = walkSteps(root, opts);
   for (;;) { const s = steps.next(); if (s.done) return s.value; await turn(); }
 }
+/** How long a pattern may take for one file, or a glob for one folder (E-1966). */
+const LOOK_MS = 1_000;
+const endless = (what: string) => new NotAttempted(`This ${what} would not come to an end: it repeats something that already repeats, or has many repeats in a row. Write it simpler, or look for plain words.`);
 /** One step is one folder. */
 function* walkSteps(root: string, opts: WalkOptions): Generator<undefined, Walked> {
   const base = path.resolve(root);
@@ -149,6 +153,8 @@ function* walkSteps(root: string, opts: WalkOptions): Generator<undefined, Walke
       continue;
     }
     entries.sort((a, b) => (a.name < b.name ? 1 : -1)); // popped in reverse: alphabetical
+    const wanted = matcher && within(LOOK_MS, () => new Set(entries.filter((e) => matcher.test(wholePath ? slash(path.relative(base, path.join(dir, e.name))) : e.name))));
+    if (matcher && !wanted) throw endless(`glob (${opts.glob})`);
     for (const e of entries) {
       const abs = path.join(dir, e.name);
       if (e.isDirectory()) {
@@ -157,8 +163,8 @@ function* walkSteps(root: string, opts: WalkOptions): Generator<undefined, Walke
         stack.push(abs);
       } else if (e.isFile()) {
         if (BINARY.test(e.name) || isSensitivePath(abs)) continue;
+        if (wanted && !wanted.has(e)) continue;
         const rel = slash(path.relative(base, abs));
-        if (matcher && !matcher.test(wholePath ? rel : e.name)) continue;
         if (files.length >= MAX_FILES) {
           capped = true;
           return { files, capped };
@@ -416,32 +422,34 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       }
       const max = i.max_results ?? 40;
       const ctx = i.context ?? 0;
+      const repeats = /[*+?{]/.test(re.source); // without a repeat a pattern cannot run away
       const out: string[] = [];
       const hitFiles: string[] = [];
       let hits = 0;
       let more = false;
-      outer: for (const f of files) {
+      for (const f of files) {
         await turn();
         const text = readText(f.abs);
         if (text === undefined) continue;
         const lines = text.split(/\r?\n/);
-        let inFile = 0;
-        for (let n = 0; n < lines.length; n++) {
-          const line = lines[n]!;
-          if (line.length > 2_000 || !re.test(line)) continue;
-          if (hits >= max) {
-            more = true;
-            break outer;
-          }
-          hits++;
-          inFile++;
-          if (i.files_only) continue;
+        const look = () => {
+          const at: number[] = [];
+          for (let n = 0; n < lines.length && at.length <= max - hits; n++) if (lines[n]!.length <= 2_000 && re.test(lines[n]!)) at.push(n);
+          return at;
+        };
+        const at = repeats ? within(LOOK_MS, look) : look();
+        if (!at) throw endless(`pattern, here in ${f.rel},`);
+        more = at.length > max - hits;
+        if (more) at.pop();
+        hits += at.length;
+        if (at.length) hitFiles.push(`${f.rel} (${at.length})`);
+        if (!i.files_only) for (const n of at) {
           for (let k = Math.max(0, n - ctx); k < n; k++) out.push(`${f.rel}-${k + 1}- ${lines[k]!.trimEnd().slice(0, 220)}`);
-          out.push(`${f.rel}:${n + 1}: ${line.trim().slice(0, 220)}`);
+          out.push(`${f.rel}:${n + 1}: ${lines[n]!.trim().slice(0, 220)}`);
           for (let k = n + 1; k <= Math.min(lines.length - 1, n + ctx); k++) out.push(`${f.rel}-${k + 1}- ${lines[k]!.trimEnd().slice(0, 220)}`);
           if (ctx) out.push("--");
         }
-        if (inFile) hitFiles.push(`${f.rel} (${inFile})`);
+        if (more) break;
       }
       if (hits === 0) return `No match for ${JSON.stringify(i.pattern)} in ${root} (${files.length} files searched${i.glob ? `, glob ${i.glob}` : ""}). Try a shorter pattern, ignore_case, or another folder.`;
       const head = `${hits}${more ? "+" : ""} match${hits === 1 ? "" : "es"} in ${hitFiles.length} file${hitFiles.length === 1 ? "" : "s"} under ${root}:`;
