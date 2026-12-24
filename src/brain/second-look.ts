@@ -3,6 +3,7 @@
 import type { ToolSpec } from "../models/types.ts";
 import { contentWords } from "../shared/denial.ts";
 import { doubtfulNo, secondLookNote, triedAny } from "../shared/second-look.ts";
+import { aboutSong, saysSong } from "../shared/song-words.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
 import type { StepRecord } from "./agent.ts";
 
@@ -29,7 +30,8 @@ export function lookAgain(o: { answer: string; said: string; steps: readonly Ste
   if (no === undefined) return undefined;
   // After a try only what the no itself names counts: "package" in his question is a parcel, not the package lookup.
   const about = `${o.said.slice(-1_500)}\n${no}`, wanted = new Set(o.wanted(tried ? no : about)), all = o.tools.groups();
-  const left = all.filter((g) => wanted.has(g.name) && !g.tools.some((t) => called.has(t)));
+  // What reads a bare line as one of a song (intent.ts) reads widely, for his own words only.
+  const left = all.filter((g) => wanted.has(g.name) && !g.tools.some((t) => called.has(t)) && (g.name !== "songs" || aboutSong(o.said) || saysSong(no)));
   if (tried && !left.length) return undefined;
   const programs = left.length ? undefined : PROGRAMS.find((name) => all.some((g) => g.name === name));
   const words = contentWords(about);

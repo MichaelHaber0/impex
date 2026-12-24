@@ -8,7 +8,7 @@ import type { ToolSpec } from "../models/types.ts";
 import { ASKS_TO_DELETE } from "./told.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { PROGRAM_WORDS } from "../shared/program-words.ts";
-import { aboutSong } from "../shared/song-words.ts";
+import { aboutSong, saysSong } from "../shared/song-words.ts";
 import { says } from "../shared/typos.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
@@ -101,7 +101,8 @@ const WIDE: readonly [string, string][] = [
 export function offerAgain(all: readonly ToolSpec[], text: string, no: string, recent: readonly string[], o: { called: ReadonlySet<string>; tried: boolean; zoneKnown: boolean }, max = MAX_OFFERED_TOOLS): { tools: ToolSpec[]; fit: string[]; wide: string[] } {
   const about = `${text}\n${no}`, here = new Set(all.map((s) => s.name));
   const topical = TOPICS.flatMap((t) => t.tools), on = onTopic(about, recent, o.zoneKnown), named = o.tried ? onTopic(no, [], true) : on;
-  const fit = topical.filter((n) => here.has(n) && named.has(n) && !o.called.has(n));
+  // aboutSong reads widely, for a person's words only: "the web search does not answer" is no line of a song.
+  const fit = topical.filter((n) => here.has(n) && named.has(n) && !o.called.has(n) && (n !== "find_song" || aboutSong(text) || saysSong(no)));
   const wide = WIDE.map(([names, what]) => ({ names: names.split(" and "), what })).filter((w) => w.names.every((n) => here.has(n)));
   const first = [...new Set([...on, ...wide.flatMap((w) => w.names), ...offerTools(all, about, recent, max, o.zoneKnown).map((s) => s.name)])].filter((n) => here.has(n)).slice(0, max);
   return { tools: all.filter((s) => first.includes(s.name)), fit, wide: wide.filter((w) => !w.names.some((n) => fit.includes(n))).map((w) => `${w.names.join(" and ")} (${w.what})`) };
