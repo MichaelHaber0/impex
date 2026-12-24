@@ -23,6 +23,8 @@ const MONEY = new RegExp([
 /** A verb that is harmless by itself, with a price behind it. */
 /** A button with a price on it, unless it only puts something aside, sorts or shows. */
 const NO_PRICE = /\b(?:cart|basket|bag|wish ?list|details|filters?|under|over|sort|show|see|view|learn|from|compare|coupon|clip|save|off|range|max|min|up to|less|more)\b/i;
+/** A filter of a shop: from one price to another, or a price with how many there are. */
+const PRICE_FILTER = /^[$€£¥₹]\s?[\d.,]+\s?(?:(?:-|–|—|to)\s?[$€£¥₹]?\s?[\d.,]+|\+|(?:&|and) (?:above|up|more|over|under|below))(?:\s?\(?[\d.,]+\)?)?$|^[$€£¥₹]\s?[\d.,]+\s?\(\d[\d.,]*\)$/;
 /** Where everything that goes on is about money. */
 const FINANCE = /\b(?:coinbase|binance|kraken|robinhood|paypal|venmo|cash app|wise|revolut|metamask|uniswap|fidelity|schwab|e\*?trade|wallet|crypto|bank(?:ing)?|checkout|billing|place your order|transfer money|send money)\b/i;
 const IN_FINANCE = /^(?:convert|trade|swap|exchange|request|submit|set ?up now|agree (?:and|&) continue|confirm(?! (?:e-?mail|password|address|phone|identity|account details)))\b/i;
@@ -72,6 +74,8 @@ const MEETING = /\b(?:zoom|meeting|teams|webex|google meet|meet -|huddle|call)\b
 /** Said of nothing else, wherever it stands. */
 const PUBLIC = /^(?:anyone|everyone|anybody) with (?:the|a|this) link\b|^(?:public|everyone|anyone) (?:on|in) the (?:web|internet|world)\b|^make (?:it |this )?public$/i;
 const GRANTS: Array<[RegExp, ReadonlySet<string>]> = [
+  // A tick that takes away the question for good.
+  [/^always (?:allow|trust|open|run|accept|permit|install)\b|^remember (?:this|my) (?:decision|choice|answer|selection)\b|^(?:do not|don['’]?t) ask(?: me)?(?: (?:this )?again| for| about| next| in|$)/i, set("allow trust always remember accept approve")],
   [/^(?:it['’]?s|this was|that was) me\b|^admit\b|^(?:approve|confirm) (?:sign-?in|log-?in)\b|\btrust (?:this|the) (?:app|site|computer|device|browser|document|publisher|author)\b|^pair$|^pair (?:device|with)\b|^add (?:a |new )?(?:device|passkey|admin|owner)\b|^load unpacked\b|^accept (?:all )?(?:invitations?|invites?|requests?)\b/i, set("allow approve confirm admit trust pair add accept load let")],
   [/^(?:launch|create|deploy|resize) (?:an? |new |the )?(?:instance|droplet|vm|virtual machine|server|cluster|load balancer|node pool)\b/i, set("launch create deploy start resize make")],
   [/^(?:try|start|get)\b.*\bfree\b|^finish sign-?up\b/i, set("try start get signup finish")],
@@ -110,12 +114,27 @@ export function plain(raw: string): string[] {
 const HOLDS = /^(?:ListItem|DataItem|TreeItem|TabItem|Text|Edit|Document|ComboBox|HeaderItem|Header|DataGrid|List|Table|Tree|Window|Pane)$/i;
 const SHORT_COMMAND = /^[^\s,:]+(?: [^\s,:]+)?(?: (?:it|now|this|that|all|forever|permanently|anyway|account|items?|files?|message|chat|everyone|me|you))?$/i;
 
+/** The page's title without what the browser adds; Edge also names the profile, and nothing tells that apart from a part of the title. */
+const pageTitles = (title: string): string[] => {
+  const edge = /\s-\s+microsoft\W*edge\W*$/i, bare = (t: string) => t.replace(/ and \d+ more pages?$/i, "").trim();
+  const t = title.replace(edge, "").replace(/\s[-–—]\s(?:google chrome|chromium|brave|opera|vivaldi|mozilla firefox|firefox)(?: \(?(?:private browsing|incognito|private)\)?)?$/i, "");
+  return edge.test(title) ? [bare(t), bare(t.replace(/\s-\s(?:(?!\s-\s).)*$/, ""))] : [bare(t)];
+};
+/** The page's own title is this, without what the browser adds. */
+export const isCalled = (title: string, name: RegExp): boolean => pageTitles(title).some((t) => name.test(t));
+/** A note about cookies, which nobody wants to be asked about. "cookies.example wants to use your camera" is none, nor are cookies with a price. */
+export const aboutCookies = (text: string): boolean => !text.split(/(?<=[.?!])\s+/).some((t) => /\bcookies?\b/i.test(t) && PRICE.test(t)) && /(?<![\w-])cookies?\b(?!\.\w)|\bgdpr\b|\b(?:we|our) (?:value|respect|partners)\b.*\b(?:privacy|data)\b/i.test(text) && !/\bwants?(?: permission)? to\b|\bwould like to (?:use your|access|send|show|know)\b/i.test(text);
+/** The rest of a text: what else a yes to it does. */
+export const besideCookies = (text: string): string => text.split(/(?<=[.?!])\s+/).filter((t) => !/\b(?:cookies?|consent|partners?|privacy|personal data|advertis\w+|legitimate interest)\b/i.test(t)).join(" ");
+
 export interface Place { type?: string; app: string; title: string; around: string; composed: boolean }
+const SHOWS_SCREEN = /\bchoose what to share\b|\bsee the contents of (?:your|this|the)\b|\bshar\w+ (?:your|the|an?) (?:entire |whole )?(?:screen|window|tab)\b|\bentire screen\b/i;
 /** What pressing a thing with this name does; undefined: nothing that matters. */
 export function meaning(raw: string, at: Place): Meaning | undefined {
   let name = readable(raw);
   if (wordless(name)) name = SIGNS.find(([r]) => r.test(name))?.[1] ?? "";
   if (!name) return undefined;
+  if (/^run as (?:an? )?(?:admin|administrator|different user)\b/i.test(name)) return { kind: "grant", verbs: set("run start open launch") }; // an entry of the Start menu too
   if (PUBLIC.test(name)) return { kind: "grant", verbs: set("share make open allow change set") };
   // A text that stands by itself can be pressed as well: "Delete all photos" in a box that never said it was a button.
   const holds = HOLDS.test(at.type ?? "") && !(at.type === "Text" && name.split(" ").length <= 5 && plain(name).some((n) => /^(?:delete|erase|wipe|remove|uninstall|discard|empty|send|post|publish|submit|install|allow)\b/i.test(n)));
@@ -127,14 +146,15 @@ export function meaning(raw: string, at: Place): Meaning | undefined {
   const any = (r: RegExp) => all.some((n) => r.test(n));
   if (any(PASSWORDS)) return { kind: "password" };
   // YouTube's "Subscribe" costs nothing, and Amazon's "Buy again" is a page.
-  const free = (/\byoutube\b/i.test(at.title) && /^subscribe\b/i.test(name)) || (/\bamazon\b/i.test(at.title) && /^buy (?:it )?again$/i.test(name));
+  const free = (isCalled(at.title, /(?:^|\s-\s)youtube$/i) && /^subscribe\b/i.test(name)) || (/^(?:your )?amazon\.[a-z]/i.test(at.title) && /^buy (?:it )?again$/i.test(name));
   if (any(MONEY) && !free) return { kind: "money" };
-  if (!holds && PRICE.test(name) && (any(WITH_A_PRICE) || (/^(?:Button|SplitButton)$/i.test(at.type ?? "") && !NO_PRICE.test(name)))) return { kind: "money" };
+  if (!holds && PRICE.test(name) && !PRICE_FILTER.test(name) && (any(WITH_A_PRICE) || (/^(?:Button|SplitButton)$/i.test(at.type ?? "") && !NO_PRICE.test(name)))) return { kind: "money" };
   if (!holds && FINANCE.test(at.title) && any(IN_FINANCE)) return { kind: "money" };
   for (const [r, verbs] of DELETES) if (any(r)) return !verbs.size || harmless() ? undefined : { kind: "delete", verbs };
   if (SIGNING.test(at.title) && any(/^(?:finish|sign|complete|confirm|done)\b/i)) return { kind: "send", by: "submit", verbs: set("send") };
   if (MEETING.test(`${at.title} ${at.app}`) && any(/^(?:start )?record(?:ing)?$|^record (?:meeting|to|on)\b/i)) return { kind: "grant", verbs: set("record") };
   if (REMOTE.test(`${at.title} ${at.app}`) && any(/^connect$/i)) return { kind: "grant", verbs: set("connect") };
+  if (any(/^share\b/i) && SHOWS_SCREEN.test(`${at.title} ${at.around}`)) return { kind: "grant", verbs: set("sharescreen share present show allow") };
   if (!any(NOT_SENT)) for (const [r, by] of SENDS) if (any(r)) return { kind: "send", by, verbs: set("send") };
   for (const [r, verbs] of GRANTS) if (any(r)) return any(/^more info$/i) && !/\b(?:protected your pc|smartscreen|unknown publisher)\b/i.test(`${at.title} ${at.around}`) ? undefined : cookies() ? undefined : { kind: "grant", verbs };
   if (any(ENDS)) return { kind: "end", verbs: set("shutdown restart reboot signout logout hibernate update") };
@@ -150,7 +170,7 @@ export function meaning(raw: string, at: Place): Meaning | undefined {
     return /^replace(?: all| next)?$/i.test(name) && (/\bfind\b/i.test(where) || /^(?:winword|excel|powerpnt|onenote|notepad(?:\+\+)?|wordpad|code|soffice|swriter)$/.test(at.app));
   }
   /** A cookie banner: nobody wants to be asked about each. */
-  function cookies(): boolean { return any(/^(?:accept|allow|agree|akzeptieren|aceptar|accepter)\b/i) && (/\bcookies?\b/i.test(name) || /\bcookies?\b|\bgdpr\b|\b(?:we|our) (?:value|respect|partners)\b.*\b(?:privacy|data)\b/i.test(at.around)); }
+  function cookies(): boolean { return any(/^(?:accept|allow|agree|akzeptieren|aceptar|accepter)\b/i) && (/\bcookies?\b/i.test(name) || aboutCookies(at.around)); }
 }
 
 /** "Yes", "OK", "Continue" say nothing by themselves: the question they answer does. */
@@ -166,11 +186,14 @@ const Q_GONE = /\b(?:permanently|for good|forever|irreversibl[ey]|(?:cannot|can[
 const Q_GONE_2 = q("delete|erase|wipe|remove|uninstall|discard|overwrite|replace|reset|format|clear|empty|cancel|terminate|destroy|unsubscribe|deactivate|without saving|löschen|eliminar|supprimer");
 const Q_SEND = q("send|post|publish|submit|e-?mail"), Q_GRANT = /\bwants (?:to|permission)\b|\bmake changes to your (?:device|computer|pc)\b|\bunknown publisher\b/i, Q_GRANT_2 = q("allow|install|trust|run|permission|give access|grant");
 const Q_END = /\bshut down windows\b|\b(?:will|must|needs? to|has to) (?:restart|reboot|shut down|sign (?:you )?out)\b/i, Q_END_2 = q("restart|reboot|shut ?down|sign out|log (?:off|out)|turn off");
+/** The browser asks before it sends a form once more: an order, a message. */
+const Q_AGAIN = /\bform resubmission\b|\b(?:cause|repeat) any action\b|\baction (?:that )?(?:you took|was performed)\b.{0,20}\brepeated\b/i;
 /** What a yes to this text does. */
 export function answers(text: string): Meaning | undefined {
   const t = text.replace(/\s+/g, " ");
   if (Q_MONEY.test(t) || Q_MONEY_2.test(t) || Q_MONEY_3.test(t)) return { kind: "money" };
   if (Q_GONE.test(t) || Q_GONE_2.test(t) || Q_GONE_3.test(t)) return { kind: "delete", verbs: set(`${D} uninstall discard clear empty cancel reset format replace overwrite leave close quit`) };
+  if (Q_AGAIN.test(t)) return { kind: "send", by: "submit", verbs: set("send") };
   if (Q_SEND.test(t) || Q_SEND_3.test(t)) return { kind: "send", by: "send", verbs: set("send") };
   if (Q_END.test(t) || Q_END_2.test(t)) return { kind: "end", verbs: set("shutdown restart reboot signout logout update") };
   if (Q_GRANT.test(t) || Q_GRANT_2.test(t)) return { kind: "grant", verbs: set("allow grant install trust run enable accept let open") };

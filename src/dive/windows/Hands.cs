@@ -840,10 +840,13 @@ public static class ImpexHands
         AutomationElement up = c;
         // A page, or a box without a name: the words in it, not those around it.
         bool holds = Array.IndexOf(new[] { ControlType.Document, ControlType.Pane, ControlType.Window, ControlType.Group, ControlType.Custom }, c.Current.ControlType) >= 0;
-        for (int i = 0; i < 12; i++)
+        // A field in a frame of another site, as those for a card's number are: enter there can press the button of the page around it.
+        int frame = near == null && Array.IndexOf(new[] { ControlType.Edit, ControlType.ComboBox, ControlType.CheckBox, ControlType.RadioButton, ControlType.Spinner, ControlType.Group }, c.Current.ControlType) >= 0 ? Frame(c) : -1;
+        for (int i = 0; i < 13 + frame; i++)
         {
             if (i > 0 || !holds) up = TreeWalker.ControlViewWalker.GetParent(up);
             if (up == null || up == AutomationElement.RootElement) break;
+            if ((holds ? i : i + 1) <= frame) continue;
             AutomationElementCollection found;
             using (cache.Activate()) found = up.FindAll(TreeScope.Descendants, wanted);
             var list = found.Cast<AutomationElement>().Where(delegate(AutomationElement x) { return !x.Cached.IsOffscreen; }).ToList();
@@ -874,6 +877,17 @@ public static class ImpexHands
             if (window || (texts.Count > 0 && buttons.Count > 0)) break;
         }
         return Map("texts", texts, "buttons", buttons, "fields", fields);
+    }
+    /** How far up the last page lies that is inside another one; -1: there is none. */
+    static int Frame(AutomationElement e)
+    {
+        int page = -1, inner = -1;
+        for (int i = 0; i < 60 && e != null && e != AutomationElement.RootElement; i++)
+        {
+            if (e.Current.ControlType == ControlType.Document) { if (page >= 0) inner = page; page = i; }
+            e = TreeWalker.ControlViewWalker.GetParent(e);
+        }
+        return inner;
     }
     static bool IsButton(AutomationElement x) { ControlType t = x.Cached.ControlType; return t == ControlType.Button || t == ControlType.SplitButton; }
     static void Put(List<string> list, AutomationElement x, int at) { string n = Cut(Clean(x.Cached.Name), 300); if (n.Length > 1 && !list.Contains(n)) list.Insert(Math.Min(at, list.Count), n); }
@@ -935,31 +949,36 @@ public static class ImpexHands
 
     static AutomationElement FromPoint(int x, int y) { return AutomationElement.FromPoint(new System.Windows.Point(x, y)); }
     /** What a click there meets. In Chromium's windows Windows names the page for two places where something else is pressed: a box of the browser
-     *  itself ("This site is trying to open ...", a page's "OK / Cancel"), over which the page's own window lies, and the words beside a tick box. */
+     *  itself ("This site is trying to open ...", a page's "OK / Cancel"), over which the page's own window lies, and the words beside a tick box.
+     *  In a folder's open menu it names only the pane around the entries. */
     static AutomationElement Under(int x, int y, bool words = true)
     {
         var hit = FromPoint(x, y);
         IntPtr root = GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), 2);
-        if (hit == null || !ClassOf(root).StartsWith("Chrome_WidgetWin", StringComparison.Ordinal)) return hit;
-        var over = OverPage(root, x, y);
+        if (hit == null) return null;
+        string kind = ClassOf(root);
+        if (!kind.StartsWith("Chrome_WidgetWin", StringComparison.Ordinal))
+            return kind.StartsWith("Mozilla", StringComparison.Ordinal) || Array.IndexOf(holders, hit.Current.ControlType) < 0 ? hit : Inside(hit, x, y, null) ?? Inside(AutomationElement.FromHandle(root), x, y, ControlType.MenuItem) ?? hit;
+        var over = Inside(AutomationElement.FromHandle(root), x, y, null);
         return over ?? (words && hit.Current.ControlType == ControlType.Document ? TickBeside(x, y, root) : null) ?? hit;
     }
-    /** The browser's own button at this place. The page is left out, however large it is: only what holds the point is followed. */
-    static AutomationElement OverPage(IntPtr root, int x, int y)
+    static readonly ControlType[] holders = { ControlType.Pane, ControlType.Document, ControlType.Window, ControlType.Group, ControlType.Custom, ControlType.Menu };
+    /** The smallest thing in here that can be pressed at this place. A page in it is left out, however large it is, and only what holds the point is followed. */
+    static AutomationElement Inside(AutomationElement from, int x, int y, ControlType only)
     {
         var cache = new CacheRequest { TreeScope = TreeScope.Element | TreeScope.Children };
         foreach (var p in new[] { AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty }) cache.Add(p);
         AutomationElement best = null;
         double size = 0;
         var left = new Stack<AutomationElement>();
-        left.Push(AutomationElement.FromHandle(root));
+        left.Push(from);
         for (int n = 0; left.Count > 0 && n < 200; n++)
             foreach (AutomationElement k in left.Pop().GetUpdatedCache(cache).CachedChildren)
             {
                 var r = k.Cached.BoundingRectangle;
                 if (k.Cached.ControlType == ControlType.Document || k.Cached.IsOffscreen || (!r.IsEmpty && !r.Contains(x, y))) continue;
                 left.Push(k);
-                if (r.IsEmpty || Array.IndexOf(pressable, k.Cached.ControlType) < 0 || (best != null && r.Width * r.Height > size)) continue;
+                if (r.IsEmpty || (only != null ? k.Cached.ControlType != only : Array.IndexOf(pressable, k.Cached.ControlType) < 0) || (best != null && r.Width * r.Height > size)) continue;
                 best = k;
                 size = r.Width * r.Height;
             }

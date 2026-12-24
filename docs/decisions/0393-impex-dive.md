@@ -1,7 +1,7 @@
 # ADR-0393: IMPEX Dive, what ChatGPT's Skydive does, for nothing
 
 Status: proposed (2026-12-24). Builds on ADR-0014 (autonomy), ADR-0090 (standing rules), ADR-0109 (private data), ADR-0181 (the owner's PC),
-ADR-0200 (emergency stop) and ADR-0381 (the desktop window). Issues E-1800..E-1822.
+ADR-0200 (emergency stop) and ADR-0381 (the desktop window). Issues E-1800..E-1829.
 
 ## Context
 The owner, 2026-12-23: "Research Chatgpt SKYDIVE and make it for IMPEX exactly how skydive is for chatgpt for completely FREE".
@@ -46,9 +46,11 @@ on the screen that shows what it is doing.
      one of its keys (in Gmail `#` deletes and `!` reports). In a console a right click is refused too: it pastes, and what is pasted runs.
    - Where a browser draws a box of its own over a page ("This site is trying to open …", a page's OK and Cancel) Windows names the page: the helper looks
      for the browser's button there first, and for the tick box beside its words. A page counts as an editor, a mail or a chat, where enter does less,
-     only by the last part of its title: "Checkout - Excel Fitness" is a shop.
-   - The model says with each press what it does (`effect`: nothing, pays, sends, deletes, allows, runs, ends), because it sees the picture and no list of names is
-     complete. The stricter of the two counts, so a wrong word of the model can hold a step back and never free one. A sign without words is judged by
+     only by the last part of its title: "Checkout - Excel Fitness" is a shop. In a folder's menu Windows names only what lies around the entries, so a click by its
+     number is judged by the name in the list too, and "Open" there by the file it opens. Card fields in a frame of another site are judged with the page around it.
+   - The model has to say with each press what it does (`effect`: nothing, pays, sends, deletes, allows, runs, ends), because it sees the picture and no list of
+     names is complete: of 131 names nobody had listed 69 went through without that word and none with it. A press without it is not done. The stricter of the two
+     counts, so a wrong word of the model can hold a step back and never free one. A step that writes never presses a button on its way. A sign without words is judged by
      its tip; one without a tip, pressed after something was written, is asked about.
    - Shown first: sending, posting, deleting for good, installing, allowing, leaving Windows, commands (in a terminal, the Start menu or a folder's address
      bar), program files (in a folder by what the file really is: Windows shows `invoice.bat` as "invoice"), a page that wants Windows to start a program,
@@ -56,7 +58,7 @@ on the screen that shows what it is doing.
      "Yes" and "OK" are judged by the question they answer. With autonomy `auto` or `full` and when the user's own words asked for exactly this,
      it goes on after 5 seconds, as Skydive does. Otherwise it waits for a press.
    - "Exactly this" (`words.ts`): a request (not a question, not "don't"), with a verb for this button, about the thing the button is about. "Delete
-     that comma" does not cover "Delete account". A send, a delete or a sign-out that was asked for once covers one press, unless they said "all" or "these".
+     that comma" does not cover "Delete account", and "leave the page as it is" is no wish to leave. A send, a delete or a sign-out that was asked for once covers one press, unless they said "all" or "these".
    - A yes covers what the question showed, once. Typed into IMPEX's own box it counts ("yes", "send it" to a send, not to a delete); one that is only heard does
      not (a video could say it); "no" and "stop" always do. A wish that is only heard does count as the user's words, or it could not be used by voice: the 5
      seconds and Stop are the answer to a video that talks. When the user clicks or types somewhere else during a question, it waits for a press for good.
@@ -93,7 +95,7 @@ on the screen that shows what it is doing.
   counts as solid, and what is behind it can then be read in the picture: 5 of 130 random arrangements of such windows. Nothing Windows offers tells them from
   ordinary ones, and no longer counting any window as solid would block pictures far too often.
 - What another program does with a click is not known. A button named "Next" that pays is pressed, unless the model sees that it does. A button with one name for the
-  eye and another for screen readers is caught when it is clicked (the two do not fit), not when a key presses it.
+  eye and another for screen readers is caught when it is clicked (the two do not fit); when a key presses it, only what the model says it does can stop it.
 - "Checkout" and "Proceed to payment" are pressed without a question: they lead to the page on which one pays, and the button there is the user's.
 
 ## How it was checked

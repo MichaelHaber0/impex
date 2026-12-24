@@ -16,7 +16,7 @@ import type { Autonomy } from "../../src/governor.ts";
 import type { z } from "zod";
 
 interface World {
-  front: Front; under: Control; focus?: Control; box?: Box; options?: string[]; files?: FileThere[]; did: string[]; before?: (op: string) => void | Promise<void>;
+  front: Front; under: Control; focus?: Control; box?: Box; options?: string[]; files?: FileThere[]; items?: Array<{ name: string; type: string }>; did: string[]; before?: (op: string) => void | Promise<void>;
   /** The helper is asked whether passwords could be seen. */
   asked?: (() => void) | undefined;
   /** A window with passwords that can be seen beside or behind the one in front, and until when it could. */
@@ -45,7 +45,7 @@ function start(t: TestContext, o: { autonomy?: Autonomy; settings?: z.input<type
     move: async (p) => { await op("move"); world.did.push(`move ${p.x},${p.y}`); }, drag: async () => { await op("drag"); world.did.push("drag"); }, scroll: async (_p, n) => { await op("scroll"); world.did.push(`scroll ${n}`); },
     type: async (text, nl, was) => { await op("type"); still(was, world.focus); world.did.push(`type ${text} (${nl})`); return text.length; }, keys: async (c, was) => { await op("keys"); still(was, world.focus); world.did.push(`keys ${c.map((k) => k.join("+")).join(" ")}`); },
     at: async (p) => { await world.before?.("at"); return { ...world.under, ...p, front: world.front }; }, focus: async () => { await world.before?.("focus"); return { ...(world.focus ? { control: world.focus } : {}), front: world.front }; },
-    front: async () => world.front, controls: async () => ({ front: world.front, items: [{ name: "Save", type: "Button", x: 500, y: 250, on: true }, { name: "Old", type: "Button", x: 10, y: 10, on: false }] }),
+    front: async () => world.front, controls: async () => ({ front: world.front, items: world.items?.map((i) => ({ ...i, x: 500, y: 250, on: true })) ?? [{ name: "Save", type: "Button", x: 500, y: 250, on: true }, { name: "Old", type: "Button", x: 10, y: 10, on: false }] }),
     open: async (w) => { await op("open"); world.did.push(`open ${w}`); return w; }, close: () => void world.did.push("close"),
   };
   const brains: Array<{ kind: "live" | "private"; ev: BrainEvents; setup: BrainSetup; told: string[]; seen: number; closed: boolean }> = [];
@@ -66,7 +66,8 @@ function start(t: TestContext, o: { autonomy?: Autonomy; settings?: z.input<type
     if (m.t === "look" && o.answerLooks !== false) setImmediate(() => session.from({ t: "frame", d: "AAAA", look: m.look, at: (o.parts?.now ?? Date.now)() }));
   }, () => ended++);
   t.after(() => session.close("test over"));
-  const act = (...steps: object[]) => brains.at(-1)!.ev.call({ id: "1", name: "act", args: { steps } });
+  /** As a model that says what each step does; `effect: undefined` leaves it out. */
+  const act = (...steps: object[]) => brains.at(-1)!.ev.call({ id: "1", name: "act", args: { steps: steps.map((s) => ({ effect: "nothing", ...s })) } });
   const of = <T extends ToWindow["t"]>(kind: T) => out.filter((m): m is Extract<ToWindow, { t: T }> => m.t === kind);
   return { session, world, brains, out, of, act, store, logs, hands: (e: HandsEvent) => handsEvent(e), ended: () => ended };
 }
@@ -711,4 +712,42 @@ test("where a drag ends it asks for the words right there", async (t) => {
   d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: false });
   await acting;
   assert.deepEqual(presses(d), []);
+});
+
+// E-1823: the menu of a file. Windows named only the pane around its entries, and "Open" does not say what it opens.
+test("in a folder's menu a number counts with the name it was listed by, and Open with the file it was opened for", async (t) => {
+  const d = start(t, { world: { front: { app: "explorer", title: "truth - File Explorer", win: 9 }, under: { name: "invoice", type: "ListItem" }, files: [{ path: "C:\\truth\\invoice.bat" }], items: [{ name: "Delete", type: "MenuItem" }, { name: "Copy", type: "MenuItem" }] } });
+  d.session.from({ t: "text", text: "what is this file?" });
+  assert.match(String((await d.act({ do: "right_click", x: 500, y: 500 })).result), /right click "invoice": done/);
+  await d.brains[0]!.ev.call({ id: "2", name: "controls", args: {} });
+  d.world.under = { name: "PopupHost", type: "Pane" };
+  assert.match(String((await d.act({ do: "click", control: 2 })).result), /done/);
+  const asked = async (step: object): Promise<string> => {
+    const n = d.of("review").length, running = d.act(step);
+    for (let i = 0; i < 400 && d.of("review").length === n; i++) await sleep(5);
+    const r = d.of("review")[n];
+    if (r) d.session.from({ t: "review", id: r.id, ok: false });
+    await running;
+    return r?.what ?? "not asked";
+  };
+  assert.equal(await asked({ do: "click", control: 1 }), "Press “Delete” in truth - File Explorer");
+  d.world.under = { name: "Open", type: "MenuItem" };
+  assert.equal(await asked({ do: "click", x: 500, y: 500 }), "Start the program invoice.bat in truth - File Explorer");
+  d.world.files = [{ path: "C:\\truth\\invoice.txt" }];
+  assert.match(String((await d.act({ do: "click", x: 500, y: 500 })).result), /"Open": done/);
+  assert.equal(d.world.did.filter((x) => x.startsWith("left")).length, 2, "Copy and the harmless Open");
+});
+
+// E-1826: the reviewer's page called its pay button "Continue"; without a word of the model it was pressed.
+test("a press of which the model does not say what it does is not done, and typing never presses a button", async (t) => {
+  const d = start(t, { world: { front: shop, under: { name: "Continue", type: "Button" }, focus: { name: "ZIP code", type: "Edit", h: 24, value: "" } } });
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1, effect: undefined })).error), /NOT done\. Say in effect what this press itself does \(nothing, pays, sends,/);
+  assert.match(String((await d.act({ do: "keys", keys: "enter", effect: undefined })).error), /Say in effect/);
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1, effect: "pays" })).error), /costs money/);
+  assert.match(String((await d.act({ do: "type", x: 1, y: 1, text: "12345", effect: undefined })).error), /There is "Continue", which is pressed and not written in/);
+  assert.deepEqual(presses(d), []);
+  assert.ok((await d.act({ do: "click", x: 1, y: 1 })).result);
+  d.world.under = { name: "ZIP code", type: "Edit" };
+  assert.match(String((await d.act({ do: "type", x: 1, y: 1, text: "12345", effect: undefined })).result), /type into "ZIP code": done \(5 characters\)/);
+  assert.deepEqual(presses(d).map((p) => p.split(" ")[0]), ["left1", "left1", "type"]);
 });

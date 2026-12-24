@@ -4,9 +4,9 @@
 // right before it goes down: a tab, a slow page or a box that pops up can put something else there.
 import { setTimeout as pause } from "node:timers/promises";
 import type { Autonomy } from "../governor.ts";
-import { parseKeys, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
+import { EFFECTS, parseKeys, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
 import { HandsError, was, type Hands, type Was } from "./hands.ts";
-import { changesLine, enterSends, isLauncher, isTerminal, judge, LOOKUP_FIELD, moves, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
+import { BUTTON, changesLine, enterSends, isLauncher, isTerminal, judge, LOOKUP_FIELD, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
 
 export interface Review { kind: Kind; what: string; hold: boolean; seconds: number }
 /** "words": instead of an answer they said something else, which goes before the step. */
@@ -18,6 +18,8 @@ export interface Draft {
   wrote: Map<string, number>;
   /** The line in a terminal or the Start menu; `text` undefined: it was changed by keys, so nobody knows what stands there. */
   line?: { in: string; text: string | undefined };
+  /** In a folder: the file that was clicked last, whose menu can be open now. */
+  item?: { win: number; control: Control };
 }
 export const newDraft = (): Draft => ({ wrote: new Map() });
 const DRAFT_MS = 15 * 60_000;
@@ -26,7 +28,7 @@ export interface StepWorld {
   hands: Hands;
   screen(): Rect;
   /** The controls listed last, by their number, in real pixels. */
-  listed: ReadonlyMap<number, Point & { name: string }>;
+  listed: ReadonlyMap<number, Point & { name: string; type: string }>;
   /** What the user said lately and what of it still counts for a step of this kind. */
   words(kind: Kind): string;
   /** A wish of theirs was done by a step of this kind. */
@@ -65,9 +67,10 @@ const ANSWERS: Record<Exclude<Answer, "yes">, string> = {
   words: "The user said something while they were asked, so it was not done. Go by what they said; only if they still want exactly this, do this step again.",
   none: "The user did not answer, so it was not done. Tell them it is ready and waiting for their yes.",
 };
+const SAY = `Say in effect what this press itself does (${EFFECTS.join(", ")}), as you see it in the picture, and do it again.`;
 const WRITTEN_IN = /^(?:Edit|ComboBox|Group|Custom|Pane|Text)$/i;
 /** What a key or a click meets. */
-interface Seen { control?: Control; front: Front; at?: Point; end?: Point; to?: { control: Control; front: Front } }
+interface Seen { control?: Control; front: Front; at?: Point; end?: Point; to?: { control: Control; front: Front }; listed?: { name: string; type: string }; item?: Control }
 /** "(3) Inbox" and "(4) Inbox" are one window. */
 const uncounted = (s: string) => s.replace(/\s*\(\d+\+?\)\s*|[●•*]/g, " ").replace(/\s+/g, " ").trim();
 /** Seconds went by while the user was asked: it must still be the same thing, with the same words in it and around it. */
@@ -139,12 +142,13 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       let lacks: Lacking | undefined;
       const command = line(seen.front);
       const d = judge({
-        step, ...(seen.control ? { control: seen.control } : {}), front: seen.front, ...(seen.to ? { to: seen.to } : {}), composed: composed(seen.front), ...(command !== undefined ? { command } : {}),
+        step, ...(seen.control ? { control: seen.control } : {}), front: seen.front, ...(seen.to ? { to: seen.to } : {}), ...(seen.listed ? { listed: seen.listed } : {}), ...(seen.item ? { item: seen.item } : {}), composed: composed(seen.front), ...(command !== undefined ? { command } : {}),
         words: (kind) => w.words(kind), autonomy: w.autonomy(), lacks: (what) => { lacks ??= what; },
       });
       if (!lacks || !seen.control || got.has(lacks)) return d;
       got.add(lacks);
       if (lacks === "there") { if (seen.to && seen.end) seen.to = { ...seen.to, control: { ...seen.to.control, box: await w.hands.box(seen.end, true) } }; }
+      else if (lacks === "item") { const item = w.draft.item; if (item) seen.item = { ...item.control, files: await w.hands.files(item.win, item.control.name) }; }
       else if (lacks === "options") { const options = await w.hands.options(); if (options) seen.control = { ...seen.control, options }; }
       else if (lacks === "box") seen.control = { ...seen.control, box: await w.hands.box(seen.at) };
       else seen.control = { ...seen.control, files: seen.front.win === undefined ? [] : await w.hands.files(seen.front.win, seen.control.name) };
@@ -162,6 +166,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       front = seen.front;
       const d = await judged(stepFor(seen), seen);
       if (d.do === "refuse") return d.why;
+      if (d.do === "allow" && mustSay(stepFor(seen), seen.front, seen.control)) return SAY;
       if (d.do === "review") {
         const rule = w.rule?.(d.kind, seen.front, d.kind === "run" ? line(seen.front) ?? d.what : d.what);
         if (rule) return rule;
@@ -186,18 +191,21 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     }
   }
 
-  async function press(step: Step, at: Point): Promise<string | { why: string }> {
+  /** `toWrite`: only to put the cursor there, for words that come next. */
+  async function press(step: Step, at: Point, toWrite = false): Promise<string | { why: string }> {
     if (step.do === "drag" && (step.to_x === undefined || step.to_y === undefined)) return { why: "drag needs to_x and to_y." };
     const end = step.do === "drag" ? toPixel({ x: step.to_x!, y: step.to_y! }, w.screen()) : undefined;
-    let place = at, aim = step.control === undefined ? step.target : undefined;
+    const listed = step.control === undefined ? undefined : w.listed.get(step.control);
+    let place = at, aim = listed ? undefined : step.target;
     const look = async (): Promise<Seen> => {
       let found = await w.hands.at(place, aim);
       if (found.front.own) { await w.makeWay(toShare(place, w.screen())); found = await w.hands.at(place, aim); }
+      if (toWrite && BUTTON.test(found.type)) throw new Error(`There is ${quoted(found.name || found.type)}, which is pressed and not written in. Look at the screen again and click the field.`);
       place = { x: found.x, y: found.y };
       aim = undefined; // found: from now on it is this place
       const { front: there, x: _x, y: _y, ...control } = found;
       const over = end ? await w.hands.at(end) : undefined;
-      return { control, front: there, at: place, ...(over && end ? { end, to: { control: over, front: over.front } } : {}) };
+      return { control, front: there, at: place, ...(listed ? { listed: { name: listed.name, type: listed.type } } : {}), ...(over && end ? { end, to: { control: over, front: over.front } } : {}) };
     };
     const did = await safely(step, look, async (_seen, was) => {
       w.pointer(toShare(place, w.screen()), step);
@@ -205,6 +213,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       else await w.hands.click(place, step.do === "right_click" ? "right" : "left", step.do === "double_click" ? 2 : 1, was);
     });
     if (typeof did === "string") return { why: did };
+    chosen(did.seen);
     return `${named(step, did.seen.control)}: done.${did.seen.control?.name || !step.target ? "" : " Windows does not say what is there; check the picture."}`;
   }
 
@@ -225,10 +234,16 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       const ok = await safely({ ...step, keys: keyed(group) }, focus, (_seen, was) => w.hands.keys(group, was));
       if (typeof ok === "string") return not(group[0]!, ok);
       did.push(...group);
-      for (const c of group) wrote(ok.seen, c);
+      for (const c of group) { wrote(ok.seen, c); chosen(ok.seen, c); }
       i += group.length;
     }
     return undefined;
+  }
+  /** Which file in a folder a menu belongs to that opens now. */
+  function chosen(seen: Seen, chord?: string[]): void {
+    const c = seen.control;
+    if (seen.front.app !== "explorer" || !c || [c.type, seen.listed?.type ?? ""].some((t) => /^(?:MenuItem|Menu|Button)$/i.test(t))) return;
+    w.draft.item = seen.front.win !== undefined && /^(?:ListItem|DataItem|TreeItem)$/i.test(c.type) && !(chord && (moves(chord) || writes(chord))) ? { win: seen.front.win, control: c } : undefined;
   }
   function lined(seen: Seen): boolean { return isTerminal(seen.front, seen.control) || isLauncher(seen.front, seen.control); }
   /** Something stands here now that the user did not send yet. */
@@ -323,7 +338,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         const text = (step.text ?? "").replace(/\r\n?/g, "\n");
         if (!text) return { why: "Give the words in text." };
         const at = place(step); // "type this there": into the field, then
-        if (at) { const clicked = await press({ ...step, do: "click", effect: undefined }, at); if (typeof clicked !== "string") return clicked; }
+        if (at) { const clicked = await press({ ...step, do: "click", effect: "nothing" }, at, true); if (typeof clicked !== "string") return clicked; }
         return type({ ...step, x: undefined, y: undefined, control: undefined }, text);
       }
       case "keys": {

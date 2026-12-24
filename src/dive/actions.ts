@@ -23,7 +23,7 @@ export const Step = z.object({
   keys: some(z.string().max(120)),
   amount: some(z.coerce.number().transform((n) => Math.min(30, Math.max(-30, n)))),
   target: some(z.string().transform((s) => s.slice(0, 200))),
-  // A word nobody knows says nothing: the rules for names stay.
+  // A word nobody knows says nothing: a press without it is asked for again (policy.ts, mustSay).
   effect: some(z.string().transform((s) => EFFECTS.find((e) => e === s.trim().toLowerCase()))),
 }).strip();
 export type Step = z.infer<typeof Step>;
@@ -90,7 +90,7 @@ const ACT: ToolSpec = {
     type: "object", required: ["steps"], properties: {
       steps: {
         type: "array", description: "Done in this order; a step that fails ends the list.", items: {
-          type: "object", required: ["do"], properties: {
+          type: "object", required: ["do", "effect"], properties: {
             do: str("click, double_click, right_click, move and scroll need a place. drag goes from x,y to to_x,to_y. type writes text where the cursor is: click the field first. keys presses keys. open starts an app by its name or opens an https address.", STEP_KINDS),
             x: num(X), y: num(Y), to_x: num("drag: where to, across"), to_y: num("drag: where to, down"),
             control: num("instead of x and y: a number from the last list of controls"),
@@ -98,7 +98,7 @@ const ACT: ToolSpec = {
             keys: str("keys: for example enter, ctrl+s, or several in a row: down down enter"),
             amount: num("scroll: how far down in notches (up is negative). wait: seconds"),
             target: str("What you aim at, in a few words as it stands on the screen: Send button, search field. Always give it for clicks."),
-            effect: str("For clicks and for enter or space: what this press itself does at once, as you see it in the picture. nothing: also when it opens a page, a box or a question in which one still has to agree. pays: costs money. sends: a message, post, form or file goes out. deletes: for good. allows: installs, shares, gives access. runs: a command or a downloaded program. ends: a subscription, a meeting, Windows.", EFFECTS),
+            effect: str("What this step itself does at once, as you see it in the picture; a click, enter or space without it is not done. nothing: also for moving, writing and looking, and when it opens a page, a box or a question in which one still has to agree. pays: costs money. sends: a message, post, form or file goes out. deletes: for good. allows: installs, shares, gives access. runs: a command or a downloaded program. ends: a subscription, a meeting, Windows.", EFFECTS),
           },
         },
       },

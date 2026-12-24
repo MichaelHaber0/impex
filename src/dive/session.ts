@@ -114,7 +114,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let fresh = false; // new words since the running steps began
   let thinking = false;
   const draft = newDraft();
-  let listed = new Map<number, Point & { name: string }>();
+  let listed = new Map<number, Point & { name: string; type: string }>();
   /** The user's own words of the last minutes; `used`: a wish in them was done already by a step of this kind. */
   interface Said { at: number; text: string; used?: Set<Kind> }
   const said: Said[] = [];
@@ -470,7 +470,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!hands || handsGone) return { error: "The controls cannot be read here." };
     const { front, items } = await hands.controls(screen, find);
     if (isPasswordWindow(front)) return { error: "This window holds passwords. The user has to do this part." };
-    listed = new Map(items.slice(0, LISTED).map((c, i) => [i + 1, { x: c.x, y: c.y, name: c.name }]));
+    listed = new Map(items.slice(0, LISTED).map((c, i) => [i + 1, { x: c.x, y: c.y, name: c.name, type: c.type }]));
     if (!items.length) return { result: `${front.title.slice(0, 120) || front.app}: no controls${find ? ` with "${find}"` : ""} that Windows can name.` };
     const lines = items.slice(0, LISTED).map((c, i) => { const p = toShare(c, screen); return `${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})${c.on ? "" : " off"}`; });
     return { result: `Window: ${front.title.slice(0, 120)}\n${lines.join("\n")}${items.length > LISTED ? `\nand ${items.length - LISTED} more: use find` : ""}` };

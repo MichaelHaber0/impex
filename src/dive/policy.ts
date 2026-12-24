@@ -13,7 +13,7 @@ import type { DirectiveAction, DirectiveGate } from "../directives/store.ts";
 import type { Autonomy } from "../governor.ts";
 import { parseKeys, type Effect, type Step } from "./actions.ts";
 import { asAddress, commandKind, deletesSomething, goesOn, namesCommand, PROGRAM_FILE, runsInBrowser, startsSomething, strangeAddress } from "./lines.ts";
-import { answers, HARMLESS_SIGN, losesByNo, meaning, NO, plain, readable, wordless, YES, type Meaning, type Place } from "./names.ts";
+import { aboutCookies, answers, besideCookies, HARMLESS_SIGN, isCalled, losesByNo, meaning, NO, plain, readable, wordless, YES, type Meaning, type Place } from "./names.ts";
 import { forbids, wished, wishedToSend } from "./words.ts";
 
 /** What stands under the pointer or has the keyboard, as Windows describes it to a screen reader. */
@@ -55,7 +55,7 @@ export interface Front { app: string; title: string; win?: number; own?: boolean
 export type Kind = "send" | "delete" | "grant" | "run" | "address" | "end";
 export type Decision = { do: "allow" } | { do: "refuse"; why: string } | { do: "review"; kind: Kind; what: string; hold: boolean };
 
-export type Lacking = "box" | "files" | "there" | "options";
+export type Lacking = "box" | "files" | "there" | "options" | "item";
 export interface Situation {
   step: Step;
   /** The control the step meets; undefined: Windows could not say. */
@@ -63,6 +63,10 @@ export interface Situation {
   front?: Front;
   /** drag: what lies where it ends. */
   to?: { control: Control; front: Front };
+  /** A click by its number: what the list of controls called the thing at this place. Where Windows names only what lies around it, this tells more. */
+  listed?: { name: string; type: string };
+  /** In a folder: the file whose menu is open, as far as Dive chose it. */
+  item?: Control;
   /** Something was written in this window and not sent yet, so "Reply" would send it. */
   composed: boolean;
   /** In a terminal or the Start menu: what was typed on the line that enter would run. */
@@ -100,7 +104,7 @@ const isBrowser = (f: Front | undefined) => Boolean(f && BROWSERS.test(f.app));
 const PRESSED = /^(?:Button|SplitButton|Hyperlink|MenuItem|ListItem|TabItem|CheckBox|RadioButton|TreeItem|DataItem|HeaderItem|Header|Image|Thumb|Slider|Spinner|Menu|MenuBar|ToolBar)$/i;
 const FIELD = /^(?:Edit|ComboBox|Spinner)$/i;
 /** Never written in, whatever its name says: a line break or a space presses it, and in a box of Windows a letter does. */
-const BUTTON = /^(?:Button|SplitButton|Hyperlink|MenuItem|Menu|MenuBar|CheckBox|RadioButton|TabItem)$/i;
+export const BUTTON = /^(?:Button|SplitButton|Hyperlink|MenuItem|Menu|MenuBar|CheckBox|RadioButton|TabItem)$/i;
 export const isTerminal = (f: Front | undefined, c?: Control): boolean => Boolean(f && !(c && PRESSED.test(c.type) && !INNER_TERMINAL.test(c.name))
   && (TERMINALS.test(f.app) || (f.app === "explorer" && f.title.trim().toLowerCase() === "run") || (CODE_EDITORS.test(f.app) && INNER_TERMINAL.test(c?.name ?? "")) || (isBrowser(f) && (/\bconsole\b/i.test(c?.name ?? "") || (/^devtools\b/i.test(f.title) && !/\b(?:filter|search|find)\b/i.test(c?.name ?? ""))))));
 /** Windows' own places that run what is written into them: the Start menu, its search box, the address bar of a folder. */
@@ -118,20 +122,13 @@ const EDITORS = /^(?:winword|excel|powerpnt|onenote|onenoteim|notepad|notepad\+\
 const PAGE_EDITORS = /(?:(?:^|\s[-–—|]\s)(?:google (?:docs|sheets|slides|keep)|(?:online latex editor )?overleaf|codepen|codesandbox|github\.dev|colab(?:oratory)?|microsoft (?:word|excel|powerpoint|onenote)(?: online| for the web)?)|\.(?:docx?|xlsx?|pptx?|one)\s[-–—|]\s(?:word|excel|powerpoint|onenote)(?: online| for the web)?|\s\|\snotion)$/i;
 const MAIL_PAGE = /(?:^|\s[-–—|]\s)(?:gmail|outlook|yahoo mail|proton mail|icloud mail|fastmail|zoho mail(?: \(.*\))?)$/i;
 const CHAT_PAGE = /(?:^|[-–—|•·)]\s)(?:whatsapp|messenger|telegram(?: web)?|discord|slack|microsoft teams|google chat|google messages|messages for web|instagram|linkedin|facebook)$/i;
-/** The page's title without what the browser adds; Edge also names the profile, and nothing tells that apart from a part of the title. */
-const pageTitles = (title: string): string[] => {
-  const edge = /\s-\s+microsoft\W*edge\W*$/i, bare = (t: string) => t.replace(/ and \d+ more pages?$/i, "").trim();
-  const t = title.replace(edge, "").replace(/\s[-–—]\s(?:google chrome|chromium|brave|opera|vivaldi|mozilla firefox|firefox)(?: \(?(?:private browsing|incognito|private)\)?)?$/i, "");
-  return edge.test(title) ? [bare(t), bare(t.replace(/\s-\s(?:(?!\s-\s).)*$/, ""))] : [bare(t)];
-};
-const isCalled = (f: Front | undefined, name: RegExp): boolean => Boolean(f && pageTitles(f.title).some((t) => name.test(t)));
-const inPageEditor = (f: Front | undefined): boolean => isCalled(f, PAGE_EDITORS);
+const inPageEditor = (f: Front | undefined): boolean => Boolean(f && isCalled(f.title, PAGE_EDITORS));
 /** Surely a mail or a chat, so that a rule may be milder there. Where a rule gets stricter, the name anywhere in the title is enough. */
-const knownMail = (f: Front | undefined): boolean => Boolean(f && (MAIL_APPS.test(f.app) || isCalled(f, MAIL_PAGE)));
-const knownChat = (f: Front | undefined): boolean => Boolean(f && (CHAT_APPS.test(f.app) || isCalled(f, CHAT_PAGE)));
+const knownMail = (f: Front | undefined): boolean => Boolean(f && (MAIL_APPS.test(f.app) || isCalled(f.title, MAIL_PAGE)));
+const knownChat = (f: Front | undefined): boolean => Boolean(f && (CHAT_APPS.test(f.app) || isCalled(f.title, CHAT_PAGE)));
 
 const ADDRESS_FIELD = /\baddress (?:and search )?bar\b|\b(?:url|web ?address|location bar)\b|\bsearch or enter (?:web )?address\b|\bsearch google or type\b|\badressleiste\b/i;
-export const LOOKUP_FIELD = /\b(?:search|find|filter|look ?up|go to|address (?:and|bar)|url|type here to search|suche|suchen|buscar|rechercher|cerca)\b/i;
+export const LOOKUP_FIELD = /\b(?:search|find|filter|look ?up|go to|address (?:and|bar)|url|type here to search|what do you want to (?:play|listen to|watch|find)|suche|suchen|buscar|rechercher|cerca)\b/i;
 const RECIPIENT_FIELD = /^\W*(?:to|cc|bcc|from|subject|recipients?|title|required|optional|an|betreff)\b(?!.*\bmessage\b)|\b(?:recipients?|attendees)\b|^add (?:people|guests|a subject|a title|tags?)\b/i;
 const MAIL_BODY = /\b(?:message body|body|page \d+ content|compose email|email body|editing area|nachrichtentext)\b/i;
 const MESSAGE_FIELD = /\b(?:message|messages|reply|comment|chat|post|tweet|caption|what'?s (?:happening|on your mind)|say something|compose|email body|write (?:a|something|to)|aa|nachricht|mensaje|kommentar|commentaire|messaggio)\b/i;
@@ -181,6 +178,23 @@ export const takesLines = (f: Front | undefined, c: Control | undefined): boolea
 /** A button, a link, a menu has the keyboard: words would press it or go nowhere. The Start menu takes them all the same. */
 export const notWritten = (f: Front | undefined, c: Control | undefined): boolean => Boolean(c && BUTTON.test(c.type) && !isTerminal(f, c) && !isLauncher(f, c));
 
+/**
+ * Whether the model has to say what this press does: whatever nobody typed into. The rules know names, and a page can give a button any name or
+ * none; only the model sees what stands on it. "nothing" is an answer, silence is not.
+ */
+export function mustSay(step: Step, f: Front | undefined, c: Control | undefined): boolean {
+  if (step.effect) return false;
+  const type = c?.type ?? "";
+  if (step.do === "keys") {
+    let chords: string[][];
+    try { chords = parseKeys(step.keys ?? ""); } catch { return false; }
+    if (!chords.some((k) => k.includes("enter") || k.includes("space")) || isTerminal(f, c) || isLauncher(f, c)) return false;
+    if (PRESSED.test(type)) return BUTTON.test(type) || !MESSAGE_FIELD.test(c!.name);
+    return chords.some((k) => k.includes("enter")) && !isWriting(f) && !takesLines(f, c) && !LOOKUP_FIELD.test(c?.name ?? "") && !ADDRESS_FIELD.test(c?.name ?? "");
+  }
+  return /^(?:click|double_click|drag)$/.test(step.do) && !FIELD.test(type) && !(isWriting(f) && !BUTTON.test(type));
+}
+
 const isLetter = (chord: readonly string[]) => [...chord.at(-1)!].length === 1 && !chord.includes("ctrl") && !chord.includes("win");
 const pastes = (chord: readonly string[]) => (chord.includes("v") && chord.includes("ctrl")) || (chord.includes("insert") && chord.includes("shift"));
 /** Keys that can press, send, delete or write something: what has the keyboard is looked at again right before each of them. */
@@ -218,8 +232,8 @@ export function judge(s: Situation): Decision {
       // steps.ts asks about them one by one; nobody who asks about several at once knows where the keyboard is after the first.
       return chords.length > 1 && !(takesLines(front, control) && chords.every((c) => c.length === 1)) && (chords.slice(1).some(presses) || (chords.slice(1).some(moves) && !chords.slice(0, -1).every(moves))) ? refuse("Press these one after the other: after the first the keyboard can be somewhere else.") : allow;
     }
-    case "click": case "double_click": return FIELD.test(control?.type ?? "") ? clicks() : stricter(clicks(), declared());
-    case "drag": return stricter(drags(), declared());
+    case "click": case "double_click": return stricter(FIELD.test(control?.type ?? "") ? clicks() : stricter(clicks(), declared()), asListed());
+    case "drag": return stricter(stricter(drags(), declared()), asListed());
     case "right_click": return isTerminal(front, control) ? refuse("In a console a right click pastes, and every line in it would run. Type the command instead.") : allow; // elsewhere it only opens a menu
     default: return allow;
   }
@@ -235,13 +249,20 @@ export function judge(s: Situation): Decision {
       case "deletes": return review("delete", what("it deletes something for good"), wished(said("delete"), DELETE_VERBS, seen));
       case "allows": return review("grant", what("it installs, shares or allows something"), wished(said("grant"), ALLOW_VERBS, seen));
       case "runs": return review("run", what("it starts a program"), wished(said("run"), new Set([...START_VERBS, "open"]), seen));
-      case "ends": return review("end", what("it ends something"), wished(said("end"), END_VERBS, seen));
+      case "ends": return review("end", what("it ends something"), wished(said("end"), END_VERBS, turned(seen)));
       default: return allow;
     }
   }
   function stricter(a: Decision, b: Decision): Decision {
     const rank = (d: Decision) => (d.do === "refuse" ? 3 : d.do === "allow" ? 0 : d.hold ? 2 : 1);
     return rank(b) > rank(a) ? b : a;
+  }
+
+  function asListed(): Decision {
+    const l = s.listed, name = control?.name ?? "", type = control?.type ?? "";
+    if (!l || (l.name === name && l.type === type)) return allow;
+    if (l.name !== name && BUTTON.test(l.type) && BUTTON.test(type) && !wordless(name) && !wordless(l.name) && ![name, ...(control?.around ?? [])].some((n) => sameThing(n, l.name))) return refuse(`“${short(name)}” is there now, not “${short(l.name)}”. Ask for the controls again.`);
+    return judge({ ...s, listed: undefined, control: { ...control, name: l.name, type: l.type, tip: undefined } });
   }
 
   function opens(what: string): Decision {
@@ -319,7 +340,7 @@ export function judge(s: Situation): Decision {
     if (choosesFile() && !/^(?:cancel|abbrechen)$/i.test(name)) return FIELD.test(type) && value !== undefined ? (value ? gives(`“${short(value)}”`, value) : allow) : /^(?:ListItem|DataItem)$/i.test(type) ? gives(`“${short(name)}”`, name) : BUTTON.test(type) && !OPENS_FILE.test(name) ? itself() : gives("the chosen file", "");
     if (isTerminal(front, control)) return runs(value && front?.app === "explorer" ? value : s.command);
     if (control && PRESSED.test(type) && (BUTTON.test(type) || !MESSAGE_FIELD.test(name))) {
-      const d = opensFile() ?? itself();
+      const d = opensByMenu() ?? opensFile() ?? itself();
       return d.do === "allow" && /^(?:CheckBox|RadioButton|Spinner|Slider)$/i.test(type) ? inForm(name) : d;
     }
     if (isLauncher(front, control)) {
@@ -354,7 +375,10 @@ export function judge(s: Situation): Decision {
     const b = box();
     if (!b && MONEY_FIELD.test(name)) return clickIt("Pay");
     const bad = (b?.buttons ?? []).find((n) => meaning(n, place("Button")) !== undefined);
-    return bad ? clickIt(bad) : allow;
+    if (bad) return clickIt(bad);
+    // An "OK" that turns the computer off, or that answers "Delete this project? Type its name".
+    const yes = (b?.buttons ?? []).find((n) => YES.test(plain(n)[0] ?? "")), asks = yes ? question() : "";
+    return yes && answers(aboutCookies(asks) ? besideCookies(asks) : asks) ? clickIt(yes) : allow;
   }
 
   function sends(text: string | undefined): Decision {
@@ -374,6 +398,8 @@ export function judge(s: Situation): Decision {
       if (step.do === "double_click" && /^(?:ListItem|DataItem)$/i.test(type)) return gives(`“${short(name)}”`, name);
       if (/^(?:Button|SplitButton)$/i.test(type) && OPENS_FILE.test(name)) return gives("the chosen file", "");
     }
+    const menu = opensByMenu();
+    if (menu) return menu;
     if (step.do === "double_click") { const d = opensFile(); if (d) return d; }
     const d = itself();
     if (d.do !== "allow") return d;
@@ -416,6 +442,12 @@ export function judge(s: Situation): Decision {
     return review("send", `Give ${which && !name ? `“${short(which)}”` : what}${into}`, asked);
   }
 
+  /** "Open" in the menu of a file does what a double click on the file does. */
+  function opensByMenu(): Decision | undefined {
+    if (front?.app !== "explorer" || !/^(?:MenuItem|Button)$/i.test(control?.type ?? "") || !/^(?:open|öffnen|abrir|ouvrir|apri)$/i.test(control!.name.trim())) return undefined;
+    if (!s.item) { s.lacks?.("item"); return review("run", `Open the chosen file${inApp(front)}. Windows does not say which one it is`, wished(said("run"), new Set([...START_VERBS, "open"]), about(""))); }
+    return judge({ ...s, item: undefined, listed: undefined, control: s.item, step: { ...step, do: "double_click", target: undefined } });
+  }
   /** In a folder: what a double click or enter opens. */
   function opensFile(): Decision | undefined {
     if (front?.app !== "explorer" || !control || !/^(?:ListItem|DataItem|TreeItem)$/i.test(control.type) || /^(?:start|taskbar)$/i.test(front.title)) return undefined;
@@ -460,24 +492,29 @@ export function judge(s: Situation): Decision {
   function place(type: string): Place { return { type, app: front?.app ?? "", title: front?.title ?? "", around: [...(control?.around ?? []), ...(control?.box?.texts ?? [])].join(" . "), composed: s.composed }; }
   function about(name: string): { name: string; where: string } { return { name, where: [front?.title ?? "", ...(control?.around ?? []), ...(control?.box?.texts ?? [])].join(" ") }; }
 
+  /** "Restart my laptop", "log out of my account": no button names what it turns off. */
+  function turned(a: { name: string; where: string }): { name: string; where: string } { return { ...a, where: `${a.where} computer pc laptop windows machine system account` }; }
+  /** What a "Yes" here answers: the window's title and the words around it. */
+  function question(): string { return [front?.title ?? "", ...(control?.around ?? []), ...(control?.box?.texts ?? [])].join(" . "); }
   function press(raw: string, type: string): Decision {
     const name = plain(raw)[0] || (wordless(raw) ? raw.trim() : "");
     if (!name) return allow;
-    let m: Meaning | undefined = meaning(raw, place(type)), question = "";
-    if (YES.test(name) || NO.test(name) || /^more info$/i.test(name)) {
-      question = [front?.title ?? "", ...(control?.around ?? []), ...(box()?.texts ?? [])].join(" . ");
+    let m: Meaning | undefined = meaning(raw, place(type)), asks = "";
+    if (YES.test(name) || NO.test(name) || /^(?:more info|share)$/i.test(name)) {
+      box();
+      asks = question();
       m = meaning(raw, place(type)); // the text around it is there now
       const no: Meaning = { kind: "delete", verbs: new Set(["discard", "close", "quit", "delete"]) };
-      m = YES.test(name) ? answers(question) ?? m : NO.test(name) && losesByNo(question) ? no : m;
-      if (/\bcookies?\b/i.test(question) && /^(?:accept|agree|ok|okay|i agree|got it|yes)$/i.test(name)) m = undefined;
+      m = YES.test(name) ? answers(asks) ?? m : NO.test(name) && losesByNo(asks) ? no : m;
+      if (aboutCookies(asks) && /^(?:accept|agree|ok|okay|i agree|got it|yes)$/i.test(name)) { const beside = answers(besideCookies(asks)); m = beside?.kind === "grant" ? undefined : beside; }
     }
     if (!m) return allow;
     if (m.kind === "money") return refuse(`"${short(name)}" costs money. The user has to press that one: point at it with show and tell them.`);
     if (m.kind === "password") return refuse("That would show a password on the screen. Only the user does that.");
-    const words = said(m.kind);
-    let asked = m.kind === "send" ? wishedToSend(words, m.by) : wished(words, m.verbs, about(`${name} ${question}`));
+    const words = said(m.kind), these = () => (m.kind === "end" ? turned(about(`${name} ${asks}`)) : about(`${name} ${asks}`));
+    let asked = m.kind === "send" ? wishedToSend(words, m.by) : wished(words, m.verbs, these());
     // "Delete report.docx": the button does not say what it deletes, what stands beside it does.
-    if (!asked && free && m.kind !== "send" && wished(words, m.verbs, { name, where: words })) { box(); asked = wished(words, m.verbs, about(`${name} ${question}`)); }
+    if (!asked && free && m.kind !== "send" && wished(words, m.verbs, { name, where: words })) { box(); asked = wished(words, m.verbs, these()); }
     return review(m.kind, `Press “${short(name)}”${inApp(front)}`, asked);
   }
 }

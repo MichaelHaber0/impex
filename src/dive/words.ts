@@ -60,9 +60,18 @@ const ONE_VERB: Array<[RegExp, string]> = [
   [/\bthrow (?:away|out)\b/gi, "delete"], [/\b(?:throw|put|move) (.{1,60}?) (?:away|out|(?:in|into|to) the (?:bin|trash|garbage))\b/gi, "delete $1"],
   [/\b(?:turn|switch) (it |that |this |them )?on\b/gi, "enable $1"], [/\b(?:turn|switch) (it |that |this |them )?off\b/gi, "disable $1"], [/\bset ?up\b/gi, "setup"],
   [/\b(?:shut|power) (?:(?:it|this|that|my|the|windows|pc|computer|laptop) ){0,2}down\b|\bdisable\s+(?:my|the|this) (?:pc|computer|laptop)\b/gi, "shutdown"],
-  [/\b(?:log|sign) (?:me |us )?(?:out|off)\b/gi, "signout"], [/\b(?:hand|turn) (it |that |this |the \w+ |my \w+ )?in\b/gi, "submit $1"],
+  [/\b(?:log|sign) (?:me |us )?(?:out|off)\b(?! (?:the|an?|this|that|these|those) (?!accounts?|sessions?|web ?site|site|app|page|user|computer|pc|browser))(?: (?:of|from)\b)?/gi, "signout"], [/\b(?:hand|turn) (it |that |this |the \w+ |my \w+ )?in\b/gi, "submit $1"],
   [/\b(?:share|show|present) (?:my|the|this|our) screen\b/gi, "sharescreen"], [/\b(?:start|make|place) (?:an? |the )?(?:video |voice |phone )?call (?:to|with)\b/gi, "call"],
 ];
+/** Said with the verb of a button, and no wish for one: "allow me to see it", "leave it as it is", "clear the selection", "call it Report", "send me that here". */
+const NOT_MEANT = [
+  /\b(?:allow|let) (?:me|us|yourself) (?:to )?(?:see|know|read|look|think|check|watch|hear|have|finish|explain|show|tell|ask|try|say|understand)\b/gi,
+  /\bleave (?:[^.,;!?]{1,60}? )?(?:as (?:it|they|that) (?:is|are|was|were)|as is|alone|open|there|unchanged|untouched|like (?:that|this))\b/gi,
+  /\bclear (?:the |my |this |that )?(?:\w+ ){0,2}selection\b/gi, /\bcall (?:it|this|that)(?= (?!now\b|off\b|back\b|again\b|in\b|please\b)["'\p{L}\p{N}])/giu,
+  /\bsend me\b(?! (?:an? |the |that |this |another )?(?:\w+ )?(?:e-?mails?|mail|texts?|sms|message|copy|note|reminder|invitation|invite|link|file|pdf)\b)(?!.{0,60}\b(?:by|via|per|to my|on (?:whatsapp|telegram|signal|slack))\b)/gi,
+];
+/** The line with one word for each verb, and without what only sounds like a wish. */
+const read = (raw: string): string => ONE_VERB.reduce((s, [from, to]) => s.replace(from, to), NOT_MEANT.reduce((s, r) => s.replace(r, "one"), raw));
 /** A sentence that begins like this is a new job: what was wished before it is over. */
 const NEW_JOB = /^(?:(?:ok(?:ay)?|now|and|then|next|please|hey|impex|so|also|well|great|good|thanks?|can you|could you|would you|will you|i want you to|i need you to)\W+)*(?:open|read|show|find|search|look|go|play|close|tell me|what|who|when|where|how|why|which|is|are|was|did|does|check|book|write|create|switch|scroll|explain|translate|make an?)\b/i;
 /** The wish they are at: their last words, back to where the job began. */
@@ -89,15 +98,18 @@ function fits(object: readonly string[], line: string, about: About): boolean {
   if (many > 1 && !/\b(?:all|both|these|those|them|every|each|everything|\d+|two|three|four|five|six|seven|eight|nine|ten)\b|\b\w{3,}s\b/i.test(line)) return false;
   const things = object.filter((w) => w.length > 1 && !SAYS_NO_THING.has(w) && /^[\p{L}\p{N}'@.-]+$/u.test(w));
   if (!things.length) return true; // "delete it", "send that"
-  if (things.some((w) => ANYTHING.has(w))) return true;
+  if (things.every((w) => ANYTHING.has(w))) return true; // "the selected files"; in "the table file" the table must be there
   const there = new Set((seen.match(/[\p{L}\p{N}]+/gu) ?? []).flatMap((w) => [w, stem(w)]));
   return things.some((w) => there.has(w) || there.has(stem(w)));
 }
 
+const SCREEN = set("sharescreen");
 /** Did they ask for one of `verbs`, and for this? */
 export function wished(words: string, verbs: ReadonlySet<string>, about: About): boolean {
   return current(words).some((raw) => {
-    const line = ONE_VERB.reduce((s, [from, to]) => s.replace(from, to), raw);
+    const line = read(raw);
+    // "share my screen in the call": the thing is in the verb, and what follows is where.
+    if (verbs.has("sharescreen") && askedObjects(line, SCREEN, ACTION_NOUN_NEXT).length) return true;
     return askedObjects(line, verbs, ACTION_NOUN_NEXT).some((object) => fits(object, line, about));
   });
 }
@@ -109,7 +121,7 @@ const POST = set("post publish share tweet repost comment reply upload"), SUBMIT
 const A_THING = /\b(?:the|an?|my|your|our|his|her|its|their|this|that|first|second|third|last|latest|newest|next|previous|top|other|same|new|old|pinned|blog|missed)\s+(?:post|comment|tweet|share|reply|upload|call|file|phone|form)s?\b/gi;
 /** Did they ask for a message to go out? `by`: the button when it is one of another kind than Send. */
 export function wishedToSend(words: string, by: "send" | "post" | "submit" | "call" = "send"): boolean {
-  const lines = current(words).map((raw) => ONE_VERB.reduce((s, [from, to]) => s.replace(from, to), raw));
+  const lines = current(words).map(read);
   if (lines.some((l) => THEMSELVES.test(l))) return false;
   if (by === "send") return lines.some((l) => askedToSend(l) || addressedSend(l).length > 0);
   const verbs = by === "post" ? POST : by === "submit" ? SUBMIT : CALL;

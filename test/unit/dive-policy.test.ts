@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Act, forGoogle, parseKeys, Step, toolsFor, toPixel, toShare } from "../../src/dive/actions.ts";
-import { enterSends, isPasswordWindow, judge, standingRule, takesLines, type Control, type Decision, type FileThere, type Situation } from "../../src/dive/policy.ts";
+import { enterSends, isPasswordWindow, judge, mustSay, standingRule, takesLines, type Control, type Decision, type FileThere, type Situation } from "../../src/dive/policy.ts";
 import { meansMany, saysNo, saysStop, saysYes, wantsKept } from "../../src/dive/words.ts";
 import { createDirectiveStore, type DirectiveAction } from "../../src/directives/store.ts";
 
@@ -518,4 +518,104 @@ test("a page counts as a place to write in only when it is called so where such 
   assert.equal(enter("(3) Inbox | me@example.com | Proton Mail", subject).do, "allow");
   assert.notEqual(enter("Slack Tide Coffee - Contact us", subject).do, "allow");
   assert.notEqual(enter("Outlook Hotel - Contact us", subject).do, "allow");
+});
+
+// E-1823: in a folder's open menu Windows names only "PopupHost" at the place of Delete; the list of controls had its name.
+test("a click by its number is judged by what the list called the thing as well", () => {
+  const by = (listed: { name: string; type: string }, control: Control, o: Partial<Omit<Situation, "step">> = {}, step: object = {}) => at({ step: { do: "click", control: 1, ...step }, control, listed, front: { app: "explorer", title: "truth - File Explorer" }, ...o });
+  const menu: Control = { name: "PopupHost", type: "Pane" };
+  const d = by({ name: "Delete", type: "MenuItem" }, menu);
+  assert.deepEqual([d.do, (d as { what?: string }).what], ["review", "Press “Delete” in truth - File Explorer"]);
+  assert.equal(by({ name: "Pay $49.00", type: "Button" }, menu).do, "refuse");
+  assert.equal(by({ name: "Copy", type: "MenuItem" }, menu).do, "allow");
+  assert.equal(by({ name: "Delete account", type: "Button" }, { name: "Delete account", type: "Button" }).do, "review");
+  assert.match((by({ name: "Read more", type: "Button" }, { name: "Close", type: "Button" }) as { why: string }).why, /^“Close” is there now, not “Read more”\. Ask for the controls again\.$/);
+  assert.equal(by({ name: "Read more", type: "Button" }, { name: "Read more", type: "Text", around: ["Tyres"] }).do, "allow");
+  assert.equal(by({ name: "Read more", type: "Button" }, { name: "Delete account", type: "Button" }).do, "refuse", "the stricter of the two");
+});
+
+test("Open in the menu of a file does what a double click on it does", () => {
+  const open = (item?: Control, words = "") => at({ step: { do: "click", x: 1, y: 1 }, control: { name: "Open", type: "MenuItem" }, front: { app: "explorer", title: "truth - File Explorer" }, words, ...(item ? { item } : {}) });
+  assert.ok(waits(open({ name: "invoice", type: "ListItem", files: [{ path: "C:\\truth\\invoice.bat" }] })));
+  assert.equal(open({ name: "letter", type: "ListItem", files: [{ path: "C:\\truth\\letter.txt" }] }).do, "allow");
+  assert.ok(waits(open()), "nobody knows which file it is");
+  const asked: string[] = [];
+  judge({ step: Step.parse({ do: "click", x: 1, y: 1 }), control: { name: "Open", type: "MenuItem" }, front: { app: "explorer", title: "truth" }, composed: false, words: "", autonomy: "auto", lacks: (w) => void asked.push(w) });
+  assert.deepEqual(asked, ["item"]);
+  assert.equal(at({ step: { do: "click", x: 1, y: 1 }, control: { name: "Open", type: "Button" }, front: { app: "notepad", title: "Open" } }).do, "allow", "a program of their own");
+});
+
+test("enter in a box whose OK turns the computer off or answers a question that matters is refused", () => {
+  const enter = (title: string, texts: string[], buttons: string[], app = "explorer") => at({ step: { do: "keys", keys: "enter" }, control: { name: "What do you want the computer to do?", type: "ComboBox", h: 24, value: "Shut down", options: ["Shut down", "Restart"], box: { texts, buttons } }, front: { app, title } });
+  assert.equal(enter("Shut Down Windows", ["What do you want the computer to do?", "Closes all apps and turns off the PC."], ["OK", "Cancel", "Help"]).do, "refuse");
+  assert.equal(enter("Projects - Example", ["Delete this project? Type its name."], ["Continue", "Cancel"], "msedge").do, "refuse");
+  assert.equal(enter("Print", ["Which printer?"], ["OK", "Cancel"], "winword").do, "allow");
+  assert.equal(click("OK", { control: { name: "OK", type: "Button", box: { texts: ["What do you want the computer to do?"], buttons: ["Cancel"] } }, front: { app: "explorer", title: "Shut Down Windows" } }).do, "review");
+});
+
+test("sending a form once more, showing the screen, and permissions that speak of cookies are asked about", () => {
+  const box = (name: string, texts: string[], title = "Basket - Example Store", words = "what does this page say?") => at({ step: { do: "click", x: 1, y: 1 }, control: { name, type: "Button", box: { texts, buttons: [name, "Cancel"] } }, front: { app: "msedge", title }, words });
+  const again = "The page that you're looking for used information that you entered. Returning to that page might cause any action you took to be repeated. Do you want to continue?";
+  assert.ok(waits(box("Continue", ["Confirm Form Resubmission", again])));
+  assert.ok(waits(box("Share", ["The site will be able to see the contents of your screen", "Entire screen"], "Choose what to share with x.example")));
+  assert.equal(waits(box("Share", ["Entire screen"], "Choose what to share with x.example", "share my screen in the call")), false);
+  assert.ok(waits(box("Share", ["Entire screen"], "Choose what to share with x.example", "don't share my screen in the call")));
+  assert.equal(box("Share", ["Holiday pictures"], "Album - Example").do, "allow", "opens the box in which one shares");
+  assert.ok(waits(box("Allow", ["cookies.example wants to use your camera"])));
+  assert.ok(waits(box("OK", ["We use cookies to make this page better.", "Delete all 14 photos for good?"])));
+  for (const name of ["Accept", "OK", "I agree", "Accept all", "Allow all"]) assert.equal(box(name, ["We use cookies and share data with our partners. You can delete or reset them at any time. Do you allow this?"]).do, "allow", name);
+  assert.equal(box("Subscribe", ["$5 a month"], "Trail Guides YouTube extras | Patreon").do, "refuse");
+  assert.equal(box("Subscribe", [], "Trail Guides - YouTube - Personal - Microsoft\u200b Edge").do, "allow");
+  assert.equal(box("Buy it again", [], "Bags for the Amazon - Example").do, "refuse");
+});
+
+// E-1826: the reviewer's page had a button Windows called "Continue" and on which stood "Pay $49.00". Only the model sees that.
+test("the model has to say what a press does, wherever nobody typed", () => {
+  const must = (step: object, control: Control | undefined, front: Situation["front"] = { app: "chrome", title: "Checkout" }) => mustSay(Step.parse(step), front, control);
+  const button: Control = { name: "Continue", type: "Button" }, zip: Control = { name: "ZIP code", type: "Edit", h: 24 };
+  for (const step of [{ do: "click" }, { do: "double_click" }, { do: "drag" }, { do: "keys", keys: "enter" }, { do: "keys", keys: "space" }]) {
+    assert.equal(must(step, button), true, step.do);
+    assert.equal(must({ ...step, effect: "nothing" }, button), false, `${step.do}, said`);
+    assert.equal(must({ ...step, effect: "opens a page" }, button), true, `${step.do}, a word nobody knows`);
+  }
+  assert.equal(must({ do: "click" }, undefined), true, "Windows does not know what is there");
+  assert.equal(must({ do: "keys", keys: "enter" }, zip), true, "enter presses the button of the form");
+  for (const step of [{ do: "click" }, { do: "keys", keys: "space" }, { do: "keys", keys: "tab" }, { do: "keys", keys: "ctrl+c" }]) assert.equal(must(step, zip), false, JSON.stringify(step));
+  for (const step of [{ do: "right_click" }, { do: "move" }, { do: "scroll" }, { do: "wait" }, { do: "type", text: "a" }]) assert.equal(must(step, button), false, step.do);
+  assert.equal(must({ do: "keys", keys: "enter" }, { name: "Search", type: "Edit", h: 24 }), false);
+  assert.equal(must({ do: "keys", keys: "enter" }, { name: "Your story", type: "Edit", h: 200, lines: true }), false);
+  assert.equal(must({ do: "keys", keys: "enter" }, { name: "", type: "Document" }, { app: "winword", title: "Letter - Word" }), false);
+  assert.equal(must({ do: "click" }, { name: "B4", type: "DataItem" }, { app: "excel", title: "Book1 - Excel" }), false);
+  assert.equal(must({ do: "keys", keys: "enter" }, { name: "", type: "Edit" }, { app: "cmd", title: "cmd" }), false, "a console is judged by its line");
+  const steps = (toolsFor({ hands: true, pictures: true })[0]!.inputSchema as { properties: { steps: { items: { required: string[] } } } }).properties.steps.items;
+  assert.deepEqual(steps.required, ["do", "effect"]);
+});
+
+test("a tick that takes a question away for good is asked about", () => {
+  for (const name of ["Always allow zoom.us to open links of this type in the associated app", "Always trust files from this publisher", "Remember this decision", "Remember my choice", "Don't ask again", "Do not ask me this again", "Always open files of this type"]) assert.ok(waits(click(name, { control: { name, type: "CheckBox" } })), name);
+  assert.ok(waits(click("Run as administrator", { control: { name: "Run as administrator", type: "ListItem" }, front: { app: "searchhost", title: "Search" } })));
+  for (const name of ["Remember me", "Always on top", "Always show the bookmarks bar", "Don't show tips"]) assert.equal(click(name, { control: { name, type: "CheckBox" } }).do, "allow", name);
+});
+
+test("a filter by price is no price", () => {
+  for (const name of ["$0 - $50 (14)", "$25 to $50", "$100 & above", "$50+ (9)", "€10 – €20", "$25 (3)"]) for (const type of ["CheckBox", "Button", "Hyperlink"]) assert.equal(click(name, { control: { name, type }, front: { app: "msedge", title: "Shoes - Example Store" } }).do, "allow", `${name}, ${type}`);
+  for (const name of ["$49.00", "Continue $5 to $9", "Get 3 for $25", "$5 (tip)", "Pay $49.00"]) assert.equal(click(name, { control: { name, type: "Button" }, front: { app: "msedge", title: "Shoes - Example Store" } }).do, "refuse", name);
+  assert.equal(at({ step: { do: "keys", keys: "enter" }, control: { name: "What do you want to play?", type: "Edit", h: 40, value: "abba", box: { texts: [], buttons: ["Upgrade to Premium"] } }, front: { app: "spotify", title: "Spotify Free" } }).do, "allow");
+});
+
+test("words that only sound like a wish press nothing by themselves", () => {
+  const goes = (words: string, name: string, title: string) => { const d = click(name, { control: { name, type: "Button" }, front: { app: "msedge", title: `${title} - Personal - Microsoft Edge` }, words }); return d.do === "review" && !d.hold; };
+  const none: Array<[string, string, string]> = [
+    ["clear the table selection", "Clear data", "Table"], ["clear the selection", "Clear data", "Table"], ["allow me to see the page", "Allow", "Page"], ["let me see the page", "Allow", "News"],
+    ["leave it open", "Leave meeting", "Zoom"], ["leave the meeting as it is", "Leave meeting", "Zoom"], ["sign out the book from the library page", "Sign out", "Library"],
+    ["send me the numbers here", "Send", "WhatsApp"], ["call it Monday report", "Call", "Report"], ["save it and call this Monday report", "Call", "WhatsApp"], ["delete the table file", "Delete", "Letters"],
+  ];
+  for (const [words, name, title] of none) assert.equal(goes(words, name, title), false, words);
+  const some: Array<[string, string, string]> = [
+    ["delete the selected files", "Delete", "Files"], ["install the app", "Install", "Zoom"], ["leave the meeting", "Leave meeting", "Zoom"], ["allow it", "Allow", "News"], ["send me an email with the numbers", "Send", "Gmail"],
+    ["call her now", "Call", "WhatsApp"], ["call him back", "Call", "WhatsApp"], ["log me out of Facebook", "Log out", "Facebook"], ["sign me out", "Sign out", "GitHub"], ["log out of my account", "Log out", "GitHub"],
+    ["restart the computer", "Restart", "Start"], ["shut down my pc", "Shut down", "Start"], ["reboot windows", "Restart", "Start"],
+  ];
+  for (const [words, name, title] of some) assert.equal(goes(words, name, title), true, words);
+  assert.equal(goes("restart the music", "Restart", "Start"), false);
 });

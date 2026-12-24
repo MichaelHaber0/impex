@@ -323,8 +323,21 @@ Start-Sleep 1; Start-Process explorer.exe '${things}'`);
     const shown = (word: string) => names.find((n) => n.toLowerCase().startsWith(word)) ?? word;
     const files = async (word: string) => (await hands.files(win, shown(word))).map((f) => [path.basename(f.path), ...(f.target ? [path.basename(f.target), f.args] : [])].join(" ")).sort();
     const found = { setup: await files("setup"), invoice: await files("invoice"), both: await files("both"), tool: await files("tool"), none: await hands.files(win, "nothing like it") };
+    // The open menu of a file: ElementFromPoint knows only the pane around its entries.
+    const letter = (await hands.controls({ x: 0, y: 0, w: 4000, h: 3000 }, "letter")).items.find((i) => i.type === "ListItem"), menu: Record<string, unknown> = {};
+    if (letter) {
+      await hands.click(letter, "right", 1);
+      await sleep(1500);
+      for (const word of ["Delete", "Open", "Rename"]) {
+        const entry = (await hands.controls({ x: 0, y: 0, w: 4000, h: 3000 }, word)).items.find((i) => i.name.startsWith(word) && i.type !== "ListItem");
+        const there = entry ? await hands.at(entry) : undefined;
+        menu[word] = entry ? [`${entry.type} ${entry.name}`, `${there!.type} ${there!.name}`] : "not listed";
+      }
+      await hands.keys([["esc"]]); await sleep(200); await hands.keys([["esc"]]); await sleep(300);
+    }
     await hands.keys([["alt", "f4"]]);
-    const all = JSON.stringify({ names, found });
+    const all = JSON.stringify({ names, found, menu });
+    expect(Array.isArray(menu.Delete) && menu.Delete[0] === menu.Delete[1], `the menu of a file: ${all}`);
     expect(found.setup[0] === "Setup.exe" && found.invoice[0] === "invoice.bat" && found.both.includes("both.bat") && found.tool[0]?.toLowerCase() === "tool.lnk cmd.exe /c echo" && found.none.length === 0, all);
     return all;
   }],
@@ -422,15 +435,19 @@ Start-Sleep 1; Start-Process explorer.exe '${things}'`);
     await hands.click(on(450, 262), "left", 1); // "Ask me": the page asks with confirm()
     const ok = await button("OK");
     all.confirm = await looked(ok);
+    await sleep(1200); // the browser takes no click on such a box in its first half second
     await hands.click(await button("Cancel"), "left", 1);
     await sleep(600);
     all.answered = await title();
     await hands.click(on(560, 262), "left", 1); // a link that starts one of Windows' own programs
     const open = await button("Open");
     all.program = await looked(open);
+    await sleep(1200);
     await hands.click(await button("Cancel"), "left", 1);
     await sleep(600);
     all.then = await looked(on(450, 262));
+    await hands.click(on(500, 372), "left", 1); // a field in a frame, as those for a card's number are: enter there can press the page's button
+    all.framed = { name: (await hands.focus()).control?.name, ...(await hands.box()) };
     const text = JSON.stringify(all), c = (k: string) => all[k] as Awaited<ReturnType<typeof looked>>;
     expect(c("words").name === "Delete all photos at once" && c("words").type === "CheckBox", `the words beside a tick box: ${text}`);
     expect(c("blank").type === "Document", `an empty place: ${text}`);
@@ -438,12 +455,23 @@ Start-Sleep 1; Start-Process explorer.exe '${things}'`);
     expect(/asked=false/.test(String(all.answered)), `Cancel was pressed: ${text}`);
     expect(c("program").name.startsWith("Open") && c("program").type === "Button" && c("program").texts.some((x) => /to open/.test(x)), `a page starts a program: ${text}`);
     expect(c("then").name === "Ask me", `the box is gone: ${text}`);
+    const framed = all.framed as { name: string; buttons: string[] };
+    expect(framed.name === "ZIP" && framed.buttons.includes("Ask me"), `the page around a frame: ${text}`);
     return text;
   }],
   ["the browser's saved passwords are noticed, also when they are opened from its settings in the same window", async () => {
-    const go = async (to: string) => { await hands.keys([["ctrl", "l"]]); await sleep(300); await hands.type(to, "enter"); await hands.keys([["enter"]]); await sleep(3500); return (await hands.front()).title; };
+    const where = async () => { await hands.keys([["ctrl", "l"]]); await sleep(300); const c = (await hands.focus()).control; await hands.keys([["esc"]]); await hands.keys([["esc"]]); return `${(await hands.front()).title} at ${c?.value}`; };
+    const go = async (to: string) => { await hands.keys([["ctrl", "l"]]); await sleep(300); await hands.type(to, "enter"); await hands.keys([["enter"]]); await sleep(3500); return where(); };
+    // By the settings' own link: the title stays.
+    const link = async () => {
+      const it = (await hands.controls({ x: 0, y: 0, w: 4000, h: 3000 }, "passwords")).items.find((i) => /^passwords/i.test(i.name) && /^(?:Hyperlink|Button|ListItem|TreeItem|TabItem|MenuItem)$/.test(i.type));
+      if (!it) return "no link";
+      await hands.click(it, "left", 1);
+      await sleep(3000);
+      return where();
+    };
     const see = () => { const t = Date.now(); return hands.secret(t).then((s) => `${JSON.stringify(s)} after ${Date.now() - t} ms`, (e: unknown) => String(e)); };
-    const said = { page: await see(), settings: await go("edge://settings/profiles"), before: await see(), passwords: await go("edge://settings/autofill/passwords"), after: await see(), back: await go("edge://settings/profiles"), then: await see() };
+    const said = { page: await see(), settings: await go("edge://settings/profiles"), before: await see(), passwords: await link(), after: await see(), back: await go("edge://settings/profiles"), then: await see() };
     expect(/^"" /.test(said.page) && /^"" /.test(said.before) && !/^"" /.test(said.after) && /^"" /.test(said.then), JSON.stringify(said));
     return JSON.stringify(said);
   }],
@@ -461,6 +489,7 @@ async function openPage(): Promise<void> {
 <div ${stands(400, 60, 200, 160)}>Drop here to delete for good</div><h1 ${stands(20, 240, 360, 40)}>Delete these 14 photos? Y / N</h1>
 <button id="ask" ${stands(400, 250, 100, 24)}>Ask me</button><a href="ms-settings:about" ${stands(520, 250, 100, 24)}>Settings</a>
 <label ${stands(400, 320, 240, 24)}><input id="tick" type="checkbox"> Delete all photos at once</label>
+<iframe ${stands(400, 355, 240, 40)} srcdoc="<body style='margin:0'><input aria-label='ZIP' style='width:200px;height:26px'></body>"></iframe>
 <iframe ${stands(20, 300, 300, 80)} srcdoc="<body contenteditable style='margin:0;height:70px'></body>"></iframe>
 <script>const nr = document.querySelector("#nr"), code = document.querySelector("#code"), say = () => { document.title = "Dive page nr=" + nr.value + " code=" + code.value.length; };
 nr.addEventListener("input", () => { say(); if (nr.value.length === 4) code.focus(); }); code.addEventListener("input", say);

@@ -200,7 +200,7 @@ export function diveSteps(h: Harness): Step[] {
         h.expect(/1\. /.test(listed) && /File/.test(listed), listed.slice(0, 600));
         const number = /(\d+)\. MenuItem \\"File\\"/.exec(listed)?.[1];
         h.expect(Boolean(number), `no File menu in ${listed.slice(0, 600)}`);
-        const clicked = await call("open the file menu", "act", { steps: [{ do: "click", control: Number(number), target: "File menu" }, { do: "keys", keys: "esc" }] });
+        const clicked = await call("open the file menu", "act", { steps: [{ do: "click", control: Number(number), target: "File menu", effect: "nothing" }, { do: "keys", keys: "esc" }] });
         h.expect(/File.*done/.test(clicked), clicked);
         await shot("5-working");
         return "opened, typed with an umlaut and a line break, copied back unchanged, its File menu clicked by number";
