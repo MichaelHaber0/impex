@@ -45,7 +45,7 @@ function tools(f: ReturnType<typeof fixture>, exec: PcExec) {
 
 test("E-441: the protected list covers the governor, trust, fence, secrets, logger, the permission store and the check itself", () => {
   const self = "/srv/impex";
-  for (const rel of ["src/governor.ts", "src/governor-refusals.ts", "src/governor-asked.ts", "src/tools/builtin/trust.ts", "src/shell/fence.ts", "src/shell/fence.py",
+  for (const rel of ["src/governor.ts", "src/governor-refusals.ts", "src/governor-asked.ts", "src/governor-uploads.ts", "src/shared/forbids.ts", "src/tools/builtin/trust.ts", "src/shell/fence.ts", "src/shell/fence.py",
     "src/secrets/vault.ts", "src/secrets/seal.ts", "src/shared/logger.ts", "src/authz/store.ts", "src/directives/owner.ts", "src/tools/builtin/protected.ts",
     "src/tools/builtin/code.ts", "src/tools/registry.ts", "src/config/paid.ts", "src/business-os/policy.ts", "SRC/Governor.ts"]) {
     assert.equal(isSafetyCode(self, path.join(self, rel)), true, rel);

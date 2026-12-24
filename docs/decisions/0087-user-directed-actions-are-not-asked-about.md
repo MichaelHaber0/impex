@@ -71,10 +71,17 @@ Tried with the real browser server (`@playwright/mcp` 0.0.86) on honest pages th
 - **"Yes" to a pop-up** goes by what it asks. An option of a list and a tick go by the page's name for them, not as text he did not give.
 - **Only on his own words** (`notHisOwn`): a file for a website, and then the file or folder he named; what a drop hands over; keys that
   type, paste, delete or send. Never: secrets, IMPEX's own folder and state, a folder that holds any of them, the system's files.
+- **He seldom says "upload"** (E-1945, `src/governor-uploads.ts`). These ask for one too: a file he names in anything he wants done with it
+  ("compress beach.jpg on tinypng.com") but read, kept or made; and a file he calls by its kind as what a job takes along ("post the beach
+  photo", "apply with my resume"), then only one with an ending of that kind. Of 155 ordinary requests 150 are understood (17 of 49 before),
+  and 2 of 146 messages that ask for nothing are taken for one.
+- **Where the file lies.** Out of AppData and out of what starts with a dot goes only what he names himself, files of sign-ins never. His own
+  folders called `data`, IMPEX's screenshots and what it made for him may go. Windows' short names are judged by what they stand for.
 
 Measured on 12 large public pages, only looked at: of 2,873 things to press 97.4 % still run on `full` after outside text; 34 are held by a word
 in a headline or on the button (order, checkout, submit, post), 40 because they have no name.
-Known limits: names in other languages are not understood ("Löschen" is clicked, as before, E-1944); what changes in the moment between the last
+Known limits: behind "upload my photo" any file may go that holds no secret, and a bare "yes" or another language asks for no upload;
+names in other languages are not understood ("Löschen" is clicked, as before, E-1944); what changes in the moment between the last
 look and the press; a control that lies about its own name; a picture button without a name is refused on `full` though it may be harmless;
 an icon drawn with an empty box is not in the page's text at all, so only a click that lands on it is noticed.
 Tests: `browser-controls-e1754`, `browser-hands-out-e1754`, `user-directed`.

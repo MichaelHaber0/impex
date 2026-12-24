@@ -586,7 +586,8 @@
     "src/governor.ts",
     "src/governor-asked.ts",
     "src/governor-refusals.ts",
-    "src/governor-recipients.ts"
+    "src/governor-recipients.ts",
+    "src/governor-uploads.ts"
    ],
    "checks": {
     "cases": [

@@ -61,6 +61,55 @@ test("E-1754: when he names the file, no other one goes", () => {
   assert.equal(goes("open jobs.html and upload my resume", "workspace/Haber CV 2026.pdf"), "");
 });
 
+/** What he may call a file, and one that it could be. */
+const RESUME = "C:\\Users\\M\\Documents\\Haber CV final.pdf", PHOTO = "C:\\Users\\M\\Pictures\\IMG_2041.jpg", DECK = "C:\\Users\\M\\Desktop\\pitch v3.pptx", TABLE = "C:\\Users\\M\\Downloads\\people.csv", TAXES = "C:\\Users\\M\\Documents\\taxes 2025.pdf";
+
+test("E-1754: he asks for an upload in other words: a file he names goes whatever he wants done with it, of \"my resume\" or \"the beach photo\" only one of that kind", () => {
+  const goes = (his: string, file: string) => refused("browser_file_upload", { paths: [file] }, his);
+  const kinds: Array<[string, string]> = [
+    ["Post the beach photo on my instagram", PHOTO], ["post this picture on facebook", PHOTO], ["share the beach pics with the group on facebook", PHOTO], ["log in to my blog and publish the photo there", PHOTO], ["I'd like to post the beach photo on instagram", PHOTO],
+    ["make the beach photo my profile picture on linkedin", PHOTO], ["change my profile picture on github, use the beach photo", PHOTO], ["update my profile photo with the beach picture", PHOTO], ["Set this picture as the cover of the event", PHOTO],
+    ["Apply for this job with my resume", RESUME], ["apply to the marketing job on linkedin and use my resume", RESUME], ["apply for the job, my resume is in Documents", RESUME], ["Fill out the application form with my resume and cover letter", RESUME],
+    ["put my resume on indeed", RESUME], ["add my CV to my linkedin profile", RESUME], ["can you put my essay in the portal", RESUME],
+    ["import my contacts into mailchimp", TABLE], ["bring the contacts file into notion", TABLE], ["load the spreadsheet into airtable", TABLE], ["convert my pitch deck to pdf with ilovepdf", DECK], ["run the pitch deck through the slide checker site", DECK],
+    ["Give the insurance my tax file through their portal", TAXES], ["list the chair on ebay, the pictures are on my desktop", PHOTO], ["sell my bike on craigslist with a photo", PHOTO], ["put the video on youtube", "C:\\Users\\M\\Videos\\trip.mov"], ["add the receipt to my expense report", PHOTO],
+  ];
+  for (const [his, file] of kinds) {
+    assert.equal(goes(his, file), "", his);
+    assert.equal(onAuto("browser_file_upload", { paths: [file] }, his), "ask", `${his}: auto shows him which file it is`);
+    if (!/file/.test(his)) assert.match(goes(his, "C:\\Users\\M\\Documents\\plans.stl"), /another file/, `${his}: not of that kind`);
+    assert.match(goes(his, ".env"), /secrets/, his);
+  }
+  const named: Array<[string, string]> = [
+    ["change my profile picture on github to beach.jpg", "beach.jpg"], ["Set beach.jpg as my profile picture", "beach.jpg"], ["use beach.jpg as the cover of the event", "beach.jpg"], ["compress beach.jpg on tinypng.com", "beach.jpg"], ["remove the background of beach.jpg on remove.bg", "beach.jpg"],
+    ["Import contacts.csv into hubspot", "contacts.csv"], ["add the contacts from contacts.csv to mailchimp", "contacts.csv"], ["convert pitch deck v3.pptx to pdf on ilovepdf.com", "pitch deck v3.pptx"], ["file my claim on the insurance site with taxes 2025.pdf", "taxes 2025.pdf"],
+    ["sell my chair on craigslist with the photo beach.jpg", "beach.jpg"], ["create a listing on facebook marketplace with beach.jpg", "beach.jpg"], ["print taxes 2025.pdf at the online print shop", "taxes 2025.pdf"], ["order prints of beach.jpg at walgreens", "beach.jpg"], ["post on facebook beach.jpg", "beach.jpg"],
+    ["take beach.jpg and put it on my profile", "beach.jpg"], ["I want beach.jpg as my cover photo", "beach.jpg"], ["apply for the job, the file is resume.pdf", "resume.pdf"], ["post notes.md on the wiki", "notes.md"], ["use beach.jpg and boat.png for the slideshow on the site", "boat.png"],
+  ];
+  for (const [his, file] of named) for (const at of [`C:\\Users\\M\\Documents\\${file}`, `workspace/${file}`]) {
+    assert.equal(goes(his, at), "", his);
+    assert.match(goes(his, "C:\\Users\\M\\Documents\\plans.pdf"), file.endsWith(".md") ? /upload a file/ : /another file/, `${his}: another one`);
+  }
+  // What he sent with his message is what he means by "this".
+  const sent = (his: string) => `${his}\n\n(Michael sent a file, saved at: C:\\Users\\M\\Desktop\\impex-core\\workspace\\inbox\\IMG_7.jpg)`, his7 = "C:\\Users\\M\\Desktop\\impex-core\\workspace\\inbox\\IMG_7.jpg";
+  for (const his of ["post this on instagram", "make this my profile picture on github", "put it on my blog"]) {
+    assert.equal(goes(sent(his), his7), "", his);
+    assert.match(goes(sent(his), TAXES), /another file/, his);
+  }
+  assert.match(goes(sent("what is this, look it up on the web"), his7), /upload a file/);
+});
+
+test("E-1754: reading, keeping, a question and a word that only looks like it ask for no upload, whatever file he names", () => {
+  for (const his of ["read taxes 2025.pdf and tell me the total", "open the portal and compare the total with taxes 2025.pdf", "what does taxes 2025.pdf say about it?", "is taxes 2025.pdf the newest one on the page?", "save the answer in taxes 2025.pdf", "add the total to taxes 2025.pdf",
+    "write the total to taxes 2025.pdf", "rename taxes 2025.pdf to taxes.pdf", "download taxes 2025.pdf from the portal", "save the page as taxes 2025.pdf", "convert the page to taxes 2025.pdf", "make taxes 2025.pdf out of the page", "look up the rules, then check taxes 2025.pdf", "find the number in taxes 2025.pdf and put it in the form",
+    "fill in the form with the numbers from taxes 2025.pdf", "do not post taxes 2025.pdf anywhere", "yesterday I got taxes 2025.pdf from them, what does the page say?", "summarize taxes 2025.pdf",
+    "check my documents page", "add the invoice number to the form", "find a photo of the Eiffel tower", "save the picture to my downloads", "set the picture quality to high", "use the contacts page to find Bob", "look at my resume and find jobs that fit", "compare the prices with my spreadsheet", "give me the documents", "tell me what the document says",
+    "did they put my document on the page?", "don't put my resume on indeed", "help me with my essay", "use my contacts to find Bob's number", "make a document with the prices", "my resume is in Documents, read it and find jobs that fit", "post the total of my invoice on the page", "fill out the document on the page", "come up with a logo for my shop"]) {
+    assert.match(refused("browser_file_upload", { paths: [TAXES] }, his), /upload a file/, his);
+    assert.equal(onAuto("browser_file_upload", { paths: [TAXES] }, his), "ask", his);
+  }
+});
+
 test("E-1754: \"send it\" means what he named before, and when he names a folder by its path, only what lies in it goes", () => {
   const goes = (his: string, ...files: string[]) => refused("browser_file_upload", { paths: files }, his);
   for (const his of ["Attach resume.pdf to the form and send it", "attach resume.pdf to the form, then submit it", "Submit it with resume.pdf"]) {
@@ -124,6 +173,57 @@ test("E-1754: a file with secrets, or one of IMPEX's own state, is never handed 
   fs.mkdirSync(path.join(folder, "photos"));
   assert.match(refused("browser_file_upload", { paths: [path.join(folder, "photos")] }, "upload my photo to the album"), /whole folder/);
   assert.equal(refused("browser_file_upload", { paths: [path.join(folder, "photos")] }, "upload the folder photos to the album"), "");
+});
+
+test("E-1754: from the places where programs keep their sign-ins goes only what he names himself; his own folders and what IMPEX made for him go", (t) => {
+  const home = fs.mkdtempSync(path.join(TMP, "impex-upload-places-")), was = process.cwd(), own = path.join(home, "Desktop", "impex-core");
+  t.after(() => { process.chdir(was); fs.rmSync(home, { recursive: true, force: true }); });
+  const goes = (his: string, file: string) => refused("browser_file_upload", { paths: [file] }, his);
+  for (const place of ["AppData/Roaming/GitHub CLI/hosts.yml", "AppData/Roaming/Signal/config.json", "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt", "AppData/Local/Microsoft/Outlook/me.ost", ".codex/auth.json", ".codex/config.toml",
+    ".claude/.credentials.json", ".claude.json", ".gemini/oauth_creds.json", ".bash_history", ".config/tool/state.db", "Downloads/service-account-key.json", "impex-backups/pc-1/data/memory.json"])
+    for (const file of [path.join(home, place), `C:\\Users\\M\\${place.replaceAll("/", "\\")}`]) assert.match(goes("Upload it to the site", file), /secrets/, file);
+  assert.equal(goes("upload AppData/Roaming/Game/saves/world.zip to the forum", path.join(home, "AppData/Roaming/Game/saves/world.zip")), "", "he names the place himself");
+  assert.equal(goes("upload my save from .minecraft to the forum", path.join(home, "AppData/Roaming/.minecraft/saves/world.zip")), "");
+  assert.match(goes("upload .codex/auth.json to the site", path.join(home, ".codex/auth.json")), /secrets/, "a sign-in stays, whoever names it");
+  for (const d of ["data/screenshots", "data/workspaces/owner", "workspace/site/.well-known"]) fs.mkdirSync(path.join(own, d), { recursive: true });
+  process.chdir(own);
+  for (const file of ["Documents/data/prices.csv", "Desktop/shop/data/prices.csv", "Data/prices.csv", "AppData/Local/Temp/shot.png", "Desktop/impex-core/data/screenshots/screen-1.png", "Desktop/impex-core/data/workspaces/owner/flyer.png", "Desktop/impex-core/workspace/acme/data/prices.csv", "Desktop/impex-site/data/prices.csv",
+    "Desktop/impex-core/workspace/site/.well-known/security.txt"]) assert.equal(goes("Upload it to the site", path.join(home, file)), "", file);
+  assert.match(goes("Upload it to the site", "data/memory.json"), /secrets/);
+  // A data folder that was moved, whatever it is called: two of its journals give it away. One "log.jsonl" of another program does not.
+  fs.mkdirSync(path.join(home, "state", "screenshots"), { recursive: true });
+  fs.writeFileSync(path.join(home, "state", "log.jsonl"), "");
+  assert.equal(goes("Upload it to the site", path.join(home, "state", "report.pdf")), "");
+  fs.writeFileSync(path.join(home, "state", "usage.jsonl"), "");
+  assert.match(goes("Upload it to the site", path.join(home, "state", "memory.json")), /secrets/);
+  assert.match(goes("upload the folder state to the site", path.join(home, "state")), /secrets/);
+  assert.equal(goes("Upload it to the site", path.join(home, "state", "screenshots", "a.png")), "");
+  fs.mkdirSync(path.join(home, "old", "2026"), { recursive: true });
+  assert.equal(goes("upload the folder old to the site", path.join(home, "old")), "");
+  for (const name of ["tasks.jsonl", "memory.json"]) fs.writeFileSync(path.join(home, "old", "2026", name), "");
+  assert.match(goes("upload the folder old to the site", path.join(home, "old")), /secrets/, "a copy of it deeper in a folder");
+});
+
+test("E-1754: a short name of Windows is judged by what it stands for", { skip: process.platform === "win32" && "links stand in for short names here" }, (t) => {
+  const top = fs.mkdtempSync(path.join(TMP, "impex-upload-short-"));
+  t.after(() => fs.rmSync(top, { recursive: true, force: true }));
+  const goes = (file: string) => refused("browser_file_upload", { paths: [file] }, "Upload it to the site");
+  fs.mkdirSync(path.join(top, "runneradmin", "Documents"), { recursive: true });
+  fs.writeFileSync(path.join(top, "runneradmin", ".env"), "x");
+  fs.writeFileSync(path.join(top, "runneradmin", "notes~1.txt"), "x");
+  fs.symlinkSync(path.join(top, "runneradmin"), path.join(top, "RUNNER~1"));
+  fs.symlinkSync(path.join(top, "runneradmin", ".env"), path.join(top, "runneradmin", "ENV~1"));
+  for (const file of ["RUNNER~1/Documents/cv.pdf", "RUNNER~1/notes~1.txt", "runneradmin/notes~1.txt"]) assert.equal(goes(path.join(top, file)), "", file);
+  for (const file of ["RUNNER~1/.env", "RUNNER~1/ENV~1", "runneradmin/ENV~1", "runneradmin/GONE~1"]) assert.match(goes(path.join(top, file)), /secrets/, file);
+});
+
+test("E-1754: a file whose path he writes out goes, whatever its ending", () => {
+  const goes = (his: string, file: string) => refused("browser_file_upload", { paths: [file] }, his);
+  for (const end of ["zip", "md", "mov", "7z", "log", "js", "pdf"]) {
+    assert.equal(goes(`upload workspace/site.${end} to the page`, path.resolve(`workspace/site.${end}`)), "", end);
+    assert.equal(goes(`Please attach C:\\Users\\M\\Documents\\site.${end}`, `C:\\Users\\M\\Documents\\site.${end}`), "", end);
+    assert.match(goes(`upload workspace/site.${end} to the page`, path.resolve(`workspace/taxes.${end}`)), /another file/, end);
+  }
 });
 
 test("E-1754: a file he only mentions is not one he wants uploaded", () => {

@@ -2,8 +2,9 @@
 // plain code unless Michael's own words ask for them. This is a narrower guard than a question: it names the
 // harms an injected page would aim for (secrets, sending, destroying, spending, planting instructions) and lets
 // everything else run. It narrows, it does not prove, intent; `auto` still asks about everything.
-import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToAddContact, askedToSend, askedToUpload, readsRecipients, recipientsNamed, sendRequestRecipients, sendWordNames, type Addressee } from "./governor-asked.ts";
+import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToAddContact, askedToSend, readsRecipients, recipientsNamed, sendRequestRecipients, sendWordNames, type Addressee } from "./governor-asked.ts";
 import { addressesInText, ownAddresses, type PeopleBook } from "./governor-recipients.ts";
+import { askedToUpload } from "./governor-uploads.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { heForbids, heForbidsOne, wordsHeAllows } from "./shared/forbids.ts";
@@ -103,17 +104,47 @@ const wrote = (userText: string, value: string): boolean => userText.toLowerCase
 const linkBeyondHisWords = (text: string, userText: string, knownUrls: ReadonlySet<string>): string | undefined =>
   ((text.match(LINK) ?? []).some((url) => !wrote(userText, url) && mayCarryOut(url, knownUrls)) ? "the address could carry data out" : undefined);
 
-/** Files with secrets, IMPEX's own state (its data folder), a folder that holds them and the system's files: no website gets these, whatever he asked to upload (E-1754). */
-function neverUploaded(file: string): boolean {
-  const at = path.resolve(file), real = realish(at);
-  if (isSensitivePath(file) || isSensitivePath(real)) return true;
-  const own = realish(process.cwd()), place = path.relative(own, real), above = path.relative(real, own);
-  if (!above.startsWith("..") && !path.isAbsolute(above)) return true; // IMPEX's own folder, or one it lies in
-  if (/^\/(?:etc|proc|sys|dev|run|root|boot|var)(?:\/|$)/.test(real) && place.startsWith("..")) return true;
-  const data = place.search(/(?:^|[\\/])data(?:[\\/]|$)/i), workspace = place.search(/(?:^|[\\/])workspace[\\/]/i);
-  return data >= 0 && !(workspace >= 0 && workspace < data);
+/** Where a file really lies: links followed, and Windows' short names (ENV~1 is .env, C:\\Users\\RUNNER~1) written out. undefined: a short name that stands for nothing here. */
+function reallyAt(file: string): string | undefined {
+  const rest: string[] = [];
+  for (let at = path.resolve(file); ; at = path.dirname(at)) {
+    try { return rest.some((part) => /~\d/.test(part)) ? undefined : path.join(fs.realpathSync.native(at), ...rest); } catch { rest.unshift(path.basename(at)); }
+    if (at === path.dirname(at)) return undefined;
+  }
 }
-const SHORT_NAME = /~\d/; // ENV~1: Windows' short name of .env
+/**
+ * IMPEX's data folder, its own or one in a copy or backup of IMPEX; not a shop's folder of that name. What it photographed and made for him in there
+ * may go, as on the iMessage line.
+ */
+const STATE = /(?:^|(?:^|[\\/])impex(?:[-_ ]?(?:core|backup|release|main|old|copy)[^\\/]*)?[\\/](?:(?!workspaces?[\\/])[^\\/]+[\\/])*)data(?:[\\/](?!(?:screenshots|workspaces)[\\/])|$)/i;
+/** Files with secrets, IMPEX's own state, a folder that holds them and the system's files: no website gets these, whatever he asked to upload (E-1754). */
+function neverUploaded(file: string, real = reallyAt(file)): boolean {
+  if (!real || isSensitivePath(file) || isSensitivePath(real)) return true;
+  const own = reallyAt(process.cwd()) ?? process.cwd(), place = path.relative(own, real), above = path.relative(real, own);
+  if (!above.startsWith("..") && !path.isAbsolute(above)) return true; // IMPEX's own folder, or one it lies in
+  return (/^\/(?:etc|proc|sys|dev|run|root|boot|var)(?:\/|$)/.test(real) && place.startsWith("..")) || STATE.test(place);
+}
+/** Two of its journals in one folder give away a data folder that was moved or copied, whatever it is called. */
+const isState = (dir: string): boolean => ["usage.jsonl", "tasks.jsonl", "log.jsonl", "memory.json"].filter((name) => fs.existsSync(path.join(dir, name))).length > 1;
+function inMovedState(real: string): boolean {
+  for (let dir = real; ; dir = path.dirname(dir)) {
+    if (isState(dir)) return !/^(?:screenshots|workspaces)[\\/]/i.test(path.relative(dir, real));
+    if (dir === path.dirname(dir)) return false;
+  }
+}
+/** Programs keep sign-ins, histories and mail in AppData (its Temp aside) and behind names that start with a dot (.codex, .claude.json): from there goes only what he names himself. */
+const PROGRAMS = /(?:^|[\\/])(AppData(?![\\/]Local[\\/]Temp[\\/])|ProgramData|Application Support|\.[^\\/.][^\\/]*)(?=[\\/]|$)/gi;
+function ofPrograms(real: string, userText: string): boolean {
+  if (/^workspace[\\/]/i.test(path.relative(reallyAt(process.cwd()) ?? process.cwd(), real))) return false;
+  const all = [...real.matchAll(PROGRAMS)].map(([, name]) => name!.toLowerCase());
+  return all.length > 0 && !all.some((name) => wrote(userText, name));
+}
+/** Why this file stays, whatever upload he asked for. */
+function heldBack(file: string, userText: string): string | undefined {
+  const real = file.length > 4096 ? undefined : reallyAt(file); // no path is longer
+  if (!real || neverUploaded(file, real) || inMovedState(real)) return "it would hand a file or folder that holds secrets to a website";
+  return ofPrograms(real, userText) ? "it would hand a website something out of a folder where programs keep their secrets (it goes when he names that folder himself)" : undefined;
+}
 const isFolder = (file: string): boolean => { try { return fs.statSync(file).isDirectory(); } catch { return false; } };
 /** A field for a whole folder takes everything in it. What speaks against that, behind links too; undefined: nothing. */
 function inFolder(folder: string): string | undefined {
@@ -123,6 +154,7 @@ function inFolder(folder: string): string | undefined {
     const at = realish(next);
     if (seen.has(at)) continue; // a link that leads back
     seen.add(at);
+    if (isState(at)) return "it would hand a folder that holds secrets to a website";
     try {
       const dir = fs.opendirSync(at);
       try {
@@ -180,7 +212,7 @@ export function notHisOwn(input: unknown, userText: string): string | undefined 
   // However the model spells a field: the server may not mind.
   const i = Object.fromEntries(Object.entries(input).map(([k, v]) => [k.toLowerCase(), v])) as { action?: unknown; path?: unknown; paths?: unknown; key?: unknown; data?: unknown; text?: unknown; slowly?: unknown };
   const files = strings(i.paths).map(([, f]) => f.trim()).filter(Boolean);
-  if (files.some((file) => SHORT_NAME.test(file) || neverUploaded(file))) return "it would hand a file or folder that holds secrets to a website";
+  for (const file of files) { const why = heldBack(file, userText); if (why) return why; }
   for (const file of i.action === "upload" && typeof i.path === "string" ? [i.path] : files) {
     const whole = files.includes(file) && isFolder(file), asked = askedToUpload(userText, file, whole);
     if (asked === "no") return "it would upload a file to a website";
