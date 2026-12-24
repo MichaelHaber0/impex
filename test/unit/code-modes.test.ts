@@ -140,8 +140,11 @@ test("OpenCode review of PR 80: a hidden exit code, a wrapped test command and r
   }
   // What runs a command unchanged in front of it does not make it another command.
   for (const command of ["timeout 300 npm test", "timeout --foreground 5m npm test", "time npm test", "time -p npx tsc --noEmit", "exec npm test", "sudo -E npm test", "(npm test)", "(cd web && npm test)", "nice -n 10 npx tsc --noEmit", "CI=1 timeout 300 npm test", "nohup npm test"]) {
-    assert.deepEqual(deepCodeGate([...edited, shell(command)]), { ok: true }, command);
+    // In PowerShell brackets make a value that ends with 0 (E-1994), so there the shell is asked for the program's own code.
+    const asked = process.platform === "win32" && command.startsWith("(") ? { exits: { program: 0 } } : {};
+    assert.deepEqual(deepCodeGate([...edited, { ...shell(command), ...asked }]), { ok: true }, command);
   }
+  if (process.platform === "win32") assert.equal(deepCodeGate([...edited, shell("(npm test)")]).ok, false);
   for (const command of ["time grep -rn tsc package.json", "timeout 5 cat pytest.ini", "(echo npm test)"]) assert.equal(deepCodeGate([...edited, shell(command)]).ok, false, command);
   // Runs limited to some tests alone are not proof: a filter that matches nothing passes with 0 tests.
   const lone = deepCodeGate([...edited, step("self_check", "PASSED so far: typecheck and 0 tests (only the files matching \"zzz\").", { tests: "zzz" })]);
