@@ -506,3 +506,20 @@ test("E-1871: a note about another file, or a word in the text of a letter, does
   assert.equal(nowDone([cover], [done("cover letter for Alice", wrote("alice-cover-letter.docx")), done("flyer for Alice", wrote("alice-cover-letter.docx"))]), "2");
   assert.equal(nowDone([cover], [done("Draft Alice's offer", wrote("alice-cover-letter.docx")), done("Make the cover letter", wrote("alice-cover-letter.docx"))]), "1");
 });
+
+// ---------------------------------------------------------------- E-1872: "Report the sum", done, without a note (refused in three live runs, a model call each)
+
+test("E-1872: a done step whose result is the answer itself needs no note, one that reaches somebody or makes a file still does", () => {
+  const sent = (title: string, seen?: PlanEvidence) => applyPlanUpdate(undefined, { steps: [step("Run the program", "done", "exit 0, Sum: 639"), { title, status: "done" }] }, seen);
+  const ran = { text: "Ran node prime-sum.js: exit 0. Sum: 639", changes: true };
+  for (const title of ["Report result and sum", "Report the sum (and prime list)", "Report forecast", "3. Summarize the findings", "Report the result to Michael", "Answer the question", "Tell Michael the sum"]) {
+    const r = sent(title, record(["Run the program", title], [ran], 0));
+    assert.ok(r.ok, `${title}: ${r.ok ? "" : r.error}`);
+    assert.equal(r.plan.steps[1]!.note, "no note given; the answer is this step's result", title);
+  }
+  for (const title of ["Reply to Dana", "Tell Bob the price", "Report the leak to the landlord", "Answer Dana's email", "Write the report"]) {
+    const r = sent(title, record(["Run the program", title], [ran], 0));
+    assert.match(r.ok ? "accepted" : r.error, /steps\.1\.note: a done step needs a note/, title);
+  }
+  assert.ok(!sent("Report the sum").ok, "nothing has looked at the record: the model says what shows it");
+});

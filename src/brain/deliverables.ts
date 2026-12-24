@@ -20,6 +20,8 @@ export interface Deliverable {
   requiresFile: boolean;
   /** What finished means for this kind: acceptance criteria. */
   finished: string;
+  /** How many files he asks for, where he says that each thing is to be its own. */
+  count?: number;
 }
 
 export interface DeliverableStatus {
@@ -77,7 +79,7 @@ const FORMAT_EXTS: Array<[RegExp, string[]]> = [
 // file" is a document. Demanding the spreadsheet as well called every such finished job unfinished.
 const FORMAT = "(?:word|docx|pdfs?|excel|xlsx|csv|powerpoint|pptx)";
 const FORMATS = `(${FORMAT}(?:\\s*(?:,|/|&|\\+|and|or)\\s*(?:an?\\s+)?${FORMAT})*)\\b`;
-const ONE = "(?:(?:an?|one|its|their|own|separate|single|real|proper|editable|finished|microsoft|ms)\\s+)*";
+const ONE = "(?:(?:an?|one|its|their|own|separate|single|new|nice|clean|simple|short|printable|real|proper|editable|finished|microsoft|ms)\\s+)*";
 const IT = "(?:it|them|this|that|both|all|each|everything)";
 const SAVE_IT_AS = `(?:save|export|store|convert|turn|print|give|send|deliver|put|make|need|want)\\s+(?:me\\s+)?${IT}\\b[^.!?;\\n]{0,40}?\\b(?:as|in|into|to)\\s+${ONE}${FORMATS}`;
 /** Said right before the thing ("a PDF price list"), of it ("each as its own Word file", "(PDF)", "and export it to PDF"), or "in Word" unless that is what it is about. */
@@ -105,9 +107,60 @@ function kindsNamed(kind: DeliverableKind, text: string): DeliverableKind[] {
   return KIND_OF_FORMAT.filter(([is]) => is.test(said)).map(([, k]) => k);
 }
 
+// A format he names for anything he wants made or saved asks for that file (E-1873): "a packing list as a PDF", "put the results in an Excel
+// file". Only behind an order to make or save it: what Dana sent as a PDF, how one saves a page as a PDF and a script that writes a CSV are none.
+const STORE = "(?:save|export|store|put|turn|collect|gather|compile|organi[sz]e|record)";
+const LEAD = "^\\W*(?:(?:hi|hey|hello|ok(?:ay)?|impex|please|also|then|now|next|finally|just|(?:can|could|would|will) you|i (?:want|need) you to|i['’]d like you to|help me(?: to)?)\\W+)*";
+const ORDER = new RegExp(`${LEAD}(?:(?:${MAKE}|${STORE}|translate|summari[sz]e|rewrite|type up|plan|list|compare|calculate)\\b|(?:i\\s+)?${NEED}\\s+(?:(?:me|us)\\s+)?(?:an?|some)\\s)`, "i");
+const WORK = new RegExp(`${LEAD}(?:research|analy[sz]e|review|extract|compute|find out|figure out|look up)\\b`, "i");
+const STORES = new RegExp(`${LEAD}${STORE}\\b`, "i");
+/** An order about something else than what stands before the format: a file that came, a message or a program that is to do it. */
+const NO_ORDER = new RegExp("\\b(?:how|why|whether|if|when|not|never|is|are|was|were|be|has|have|had|got|get|gets|send|sends|sent|sending|gave|came|received|attached|uploaded|downloaded|shared|emailed|forwarded|asking|saying|" +
+  "script|function|program|code|app|application|tool|bot|macro|formula|query|web ?site|plug-?in|extension|api|button|an? (?:\\w+ )?(?:task|reminder|event|to-?do(?!\\s+list)|alarm|appointment|note|e-?mail|message|sms|tweet|reply))\\b|n['’]t\\b" +
+  `|\\b(?:to|that|which|who|can)\\s+(?:${MAKE}|${STORE}|convert|print)s?\\b`, "i");
+/** "Give it to me", "send me the results", "I want it": what the order before it made. */
+const HANDS_IT = /\b(?:give|send|e-?mail|mail|text|deliver|share|hand|get|want|need|like)\b.{0,40}\b(?:it|them|everything|the (?:whole thing|results?|findings|list|summary|table|comparison|overview|plan|translation|answer|notes|numbers))(?:\s+(?:to|over|back)\b[^,]{0,40})?\s*$/i;
+const NO = /\b(?:no|not|never|nothing)\b|n['’]t\b/i;
+const FILLER = /^\W*(?:(?:each|both|all|maybe|preferably|ideally|please|if possible|one)\W*)*$/i;
+const NO_FILE = "(?!\\s+(?:text|data|strings?|rows?|lines?|blocks?|formulas?|functions?|macros?|expressions?|quer(?:y|ies)|shortcuts?|readers?|viewers?|editors?|converters?|apps?|programs?|experts?|users?|add-?ins?|plug-?ins?)\\b)";
+const AS_A = new RegExp(`\\bas\\s+${ONE}${FORMATS}${NO_FILE}`, "i");
+const INTO_A = new RegExp(`\\b(?:in|into|to)\\s+${ONE}${FORMATS}${NO_FILE}`, "i");
+/** Behind another order "in Excel" may also say where the numbers are ("in an Excel file I sent"), or what is taught ("working in Excel"). */
+const MADE_THERE = new RegExp(`(?<!ing)\\s+in(?:to)?\\s+${ONE}${FORMATS}${NO_FILE}(?!(?:\\s+\\w+){0,2}?\\s+(?:i|he|she|we|they|you)\\b(?!\\s+can))`, "i");
+/** Words he dictates: they ask somebody else. */
+const DICTATED = /\b(?:message|e-?mail|text|sms|dm|note|reply|post|tweet)\b[^:\n]{0,80}:.*$/is;
+const QUOTED = /"[^"\n]{0,2000}"|“[^”]{0,2000}”/g;
+const CLAUSES = new RegExp(`[,;:()]|\\s[-–—]\\s|\\b(?:and|then|plus|but)\\b(?!\\s+(?:an?\\s+)?${FORMAT}\\b)`, "i");
+/** The formats named for what he wants made or saved, as he wrote them, and how many files he asks for ("a letter for Bob and a menu for Eva, each as its own PDF"). */
+function formatsWanted(text: string): Array<{ said: string; count?: number }> {
+  const out: Array<{ said: string; count?: number }> = [];
+  let worked = false; // something was to be made or worked out, so "it" has a meaning
+  for (const sentence of text.replace(QUOTED, " ").replace(DICTATED, " ").split(new RegExp(SENTENCE_END, "gi"))) {
+    let ordered = false;
+    for (const clause of sentence.split(CLAUSES)) {
+      const orders = ORDER.test(clause);
+      const as = AS_A.exec(clause), at = as ?? (STORES.test(clause) ? INTO_A : MADE_THERE).exec(clause);
+      const before = at ? clause.slice(0, at.index) : "";
+      if (at && (FILLER.test(before) ? ordered : HANDS_IT.test(before) && !orders ? worked && !NO.test(before) : (orders || (ordered && /^\W*(?:also\s+)?(?:an?|the|my|one|some|two|three|\d+)\s/i.test(before))) && !NO_ORDER.test(before) && (as !== null || !TOPIC.test(before)))) {
+        const each = as && /\b(?:each|both)(?:\s+one)?\s*$/i.test(before) ? sentence.slice(0, sentence.indexOf(clause)).match(THINGS)?.length : undefined;
+        out.push({ said: at[1]!, ...(each !== undefined && each > 1 ? { count: each } : {}) });
+      }
+      ordered ||= orders;
+      worked ||= orders || WORK.test(clause);
+    }
+  }
+  return out;
+}
+/** The things of a list, each with its own "a": "a report for Acme, an agenda and a letter for Bob". */
+const THINGS = new RegExp(`(?:\\b${MAKE}(?:\\s+(?:me|us))?|,|\\b(?:and|plus)\\b|&)\\s+(?:an?|one|another)\\s+(?=\\p{L})`, "giu");
+
+/** A file he says he does not want (E-1874): "I don't need a spreadsheet", "not as a PDF", "a Word file instead of a PDF". Only where the "not" is about having or making it. */
+const NOT_WANTED = new RegExp(`(?:\\b(?:do not|does not|not|never|no need|without|instead of|rather than)|n['’]t)\\s+(?:(?:to|for|really|even|also|actually|have to|need to|want to|want you to|need you to)\\s+)*` +
+  `(?:(?:need|want|like|make|making|create|creating|write|writing|build|prepare|generate|produce|draft|design|give|send|use|using|put|save|turn|export|convert)\\b(?:\\s+(?!and\\b|but\\b)[\\w'’-]+){0,4}?|as|in|an?|the|any|it)\\s+(?:${KINDS.map((k) => k.noun).join("|")}|${FORMAT})\\b|\\bno\\s+${FORMAT}\\b`, "gi");
+
 /** What the objective asks to be made. Empty for a question, a lookup, an action on something that exists, or a simple chat. */
 export function requestedDeliverables(objective: string): Deliverable[] {
-  const text = objective.slice(0, 4000);
+  const text = objective.slice(0, 4000).replace(NOT_WANTED, " ");
   if (QUESTION_LEAD.test(text) && !/\b(?:please|can you|could you)\b/i.test(text.slice(0, 40))) return [];
   const out: Deliverable[] = [];
   for (const k of KINDS) {
@@ -133,6 +186,12 @@ export function requestedDeliverables(objective: string): Deliverable[] {
     for (const k of KINDS) if (named.includes(k.kind) && !out.some((x) => x.kind === k.kind)) {
       out.push({ kind: k.kind, label: k.label, exts: FORMAT_EXTS.filter(([re]) => re.test(text)).flatMap(([, e]) => e).filter((e) => k.exts.includes(e)), requiresFile: true, finished: k.finished });
     }
+  }
+  for (const { said, count } of formatsWanted(text)) for (const [is, kind] of KIND_OF_FORMAT) {
+    if (!is.test(said) || (/\bor\b/i.test(said) && KIND_OF_FORMAT.filter(([x]) => x.test(said)).length > 1)) continue; // "as a PDF or an Excel file": he leaves it open
+    const k = KINDS.find((x) => x.kind === kind)!, there = out.find((d) => d.kind === kind);
+    if (!there) out.push({ kind, label: k.label, exts: FORMAT_EXTS.filter(([re]) => re.test(said)).flatMap(([, e]) => e).filter((e) => k.exts.includes(e)), requiresFile: true, finished: k.finished, ...(count ? { count } : {}) });
+    else if (count) there.count = count;
   }
   return out;
 }
@@ -168,7 +227,7 @@ export function makerGroups(objective: string, loaded: readonly string[], groups
 export function acceptanceNote(objective: string): string | undefined {
   const wanted = requestedDeliverables(objective).filter((d) => d.requiresFile);
   if (!wanted.length) return undefined;
-  return "[IMPEX task tracker] " + wanted.map((d) => `This asks for ${d.label}. Finished means: ${d.finished}.`).join(" ") +
+  return "[IMPEX task tracker] " + wanted.map((d) => `This asks for ${d.count ? `${d.count} files, each ${d.label}` : d.label}. Finished means: ${d.finished}.`).join(" ") +
     " Make the real file or code with the tools (a description is not a deliverable); IMPEX checks the record, not your account of it. Do not ask permission for these steps; ask only for a fact you cannot get.";
 }
 
@@ -353,7 +412,10 @@ export function deliverableStatus(objective: string, steps: readonly StepRecord[
     }
     const last = made[made.length - 1]!;
     const files = [...new Set(made.flatMap((idx) => filesMadeBy(steps[idx]!).filter((p) => d.exts.includes(extOf(p)))))];
-    const label = files.length ? files.map((f) => (f.split(/[\\/]/).pop() ?? "").replace(/[^\w.-]/g, "").slice(0, 40)).filter(Boolean).slice(0, 3).join(", ") || d.label : d.label;
+    const label = [...new Set(files.map((f) => (f.split(/[\\/]/).pop() ?? "").replace(/[^\w.-]/g, "").slice(0, 40)))].filter(Boolean).slice(0, 3).join(", ") || d.label;
+    // Each thing its own file: as many as he asked for, the same one written twice counts once.
+    const each = new Set(made.flatMap((idx) => filesMadeBy(steps[idx]!).filter((p) => d.exts.includes(extOf(p))).slice(-1).map(norm))).size;
+    if (d.count && each < d.count) status.problems.push(`${each} of ${d.count} files were made: ${label}`);
     // A placeholder is not a finished deliverable.
     const fill = /\btemplates?\b/i.test(objective) ? undefined : made.map((idx) => placeholderIn(contentOf(steps[idx]!), d.kind === "app")).find(Boolean);
     if (fill) status.problems.push(`${label} still has placeholder text (${fill})`);

@@ -80,7 +80,8 @@ test("E-28: steps are matched to the successes since they opened (later-opened s
   const prev: Plan = { steps: [{ title: "A", status: "pending" }, { title: "B", status: "pending" }] };
   // A opened at 0, B opened after the first success: two successes in all, but only one after B opened.
   assert.deepEqual(unbackedDone(steps, prev, { okSteps: 2, openedAt: new Map([["a", 0], ["b", 1]]) }), []);
-  assert.deepEqual(unbackedDone(steps, prev, { okSteps: 1, openedAt: new Map([["a", 0], ["b", 1]]) }), [1, 2]);
+  // One success, from before B opened: it is A's, and only B has nothing behind it (E-1871; both were named before, the update is refused either way).
+  assert.deepEqual(unbackedDone(steps, prev, { okSteps: 1, openedAt: new Map([["a", 0], ["b", 1]]) }), [2]);
   // One step marked done at a time stays valid as before.
   const one = [{ title: "A", status: "done" as const, note: "a" }, { title: "B", status: "pending" as const }];
   assert.deepEqual(unbackedDone(one, prev, { okSteps: 1, openedAt: new Map([["a", 0], ["b", 0]]) }), []);

@@ -88,6 +88,8 @@ const STATUS_WORDS: ReadonlyArray<[RegExp, PlanStepStatus]> = [
 ];
 /** The note of a done step sent without one: `unbackedDone` has checked the claim against the task's own record. */
 const RECORD_NOTE = "no note given; IMPEX's record shows a tool step that succeeded for it";
+/** The same for a step that only the answer can show ("Report the sum"): refused for its missing note, it cost a call each time (E-1872). */
+const ANSWER_NOTE = "no note given; the answer is this step's result";
 const PLAN_EXAMPLE = 'A plan looks like this: {"steps":[{"title":"Find the file","status":"done","note":"products.csv, 8 rows"},{"title":"Clean it","status":"in_progress"}]}';
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const cut = (v: unknown, max: number): unknown => (typeof v === "string" && v.trim().length > max ? `${v.trim().slice(0, max - 1)}…` : v);
@@ -188,7 +190,7 @@ function planForm(sent: unknown, previous: Plan | undefined, judged: boolean): u
     const status = statusOf(s.status ?? old?.status ?? "pending");
     const given = typeof s.note === "string" ? s.note.trim() : s.note;
     const note = given || (old && old.status === status ? old.note : undefined)
-      || (judged && status === "done" && typeof title === "string" && !ANSWER_STEP.test(title) ? RECORD_NOTE : undefined);
+      || (judged && status === "done" && typeof title === "string" ? (!ANSWER_STEP.test(title) ? RECORD_NOTE : onlyAnswers(title) ? ANSWER_NOTE : undefined) : undefined);
     return [{
       ...(title === undefined ? {} : { title }), status,
       ...(s.check === undefined ? {} : { check: cut(s.check, 200) }), ...(note === undefined ? {} : { note: cut(note, 300) }),
@@ -398,6 +400,12 @@ function repeats(note: string, result: string): boolean {
   const words = plain(note).split(" ");
   const said = (from: number, n: number) => from + n <= words.length && result.includes(` ${words.slice(from, from + n).join(" ")} `);
   return words.some((_, i) => said(i, 6) || (words.slice(i, i + 4).some((w) => /\d/.test(w)) && said(i, 4)));
+}
+
+/** Whether the answer to him is all a step is for: nobody else is told, and no file is made. */
+function onlyAnswers(title: string): boolean {
+  const rest = title.replace(/\b(?:(?:tell|to|for)\s+)?(?:michael|him|me|the\s+(?:user|owner))\b(?!['’]s)/gi, " ");
+  return ANSWER_STEP.test(title) && !MAKING_STEP.test(title) && !RECIPIENT.test(rest) && !/\b(?:tell|answer|reply|respond)\s+(?!(?:(?:the|his|user['’]s)\s+)*(?:questions?|request)\b)\S/i.test(rest);
 }
 
 /** A step that makes something: another one of the same plan makes something else, unless it names this file. */

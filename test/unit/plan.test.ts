@@ -205,8 +205,8 @@ test("E-1462: a done step without a note stands when the record backs it, and on
   for (const s of [step("Clean it", "skipped"), step("Clean it", "failed")]) {
     assert.equal(applyPlanUpdate(open.plan, { steps: [step("Read the file", "done"), s] }, { okSteps: 5, openedAt }).ok, false, "only the model knows why it left a step out");
   }
-  const answer = applyPlanUpdate(undefined, { steps: [step("Summarize for Michael", "done")] }, { okSteps: 5, openedAt: new Map() });
-  assert.equal(answer.ok, false, "a step the record cannot judge still needs the model's own note");
+  const told = applyPlanUpdate(undefined, { steps: [step("Reply to Dana", "done")] }, { okSteps: 5, openedAt: new Map() });
+  assert.equal(told.ok, false, "a step the record cannot judge still needs the model's own note (an answer to Michael is its own evidence: E-1872)");
 });
 
 test("E-1462: a finished step sent again without its note keeps it", () => {
