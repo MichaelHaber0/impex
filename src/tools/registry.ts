@@ -61,6 +61,8 @@ export interface Tool<I = unknown> {
    * goal he did not ask for. Undefined: the usual rules decide.
    */
   mustAsk?(input: I): string | undefined;
+  /** With full access open (ADR-0404) his request is the yes `mustAsk` wants, while the task has read no outside text. */
+  fullAccessIsYes?: boolean;
   /**
    * Michael's recorded, revocable written consent covers this whole tool for a task he started himself (ADR-0181: his PC
    * from his phone): it runs without a question while the task has read no outside text, at every autonomy level. After

@@ -43,6 +43,7 @@ export function dashboardTools(app: App): Tool<any>[] {
     risk: "reversible", group: DASHBOARD_GROUP, input: changeInput,
     riskFor: (i) => (Object.keys(i.changes).some((k) => SENSITIVE_SETTINGS.includes(k)) ? "consequential" : "reversible"),
     mustAsk: (i) => (Object.keys(i.changes).some((k) => SENSITIVE_SETTINGS.includes(k)) ? "This changes what IMPEX may do on its own." : undefined),
+    fullAccessIsYes: true,
     askWhenTainted: () => true,
     async run({ changes }) {
       const settings = app.settings.set(changes);

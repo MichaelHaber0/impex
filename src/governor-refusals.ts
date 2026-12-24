@@ -51,6 +51,12 @@ function strings(v: unknown, key = "", out: Array<[string, string]> = []): Array
   return out;
 }
 
+/** The call reads a file of secrets, or a path or command in it names one. */
+export function touchesSecrets(tool: Pick<Tool<any>, "risk">, input: unknown, risk: Risk): boolean {
+  if (tool.risk === "read_only" && risk === "consequential") return true;
+  return strings(input).some(([key, text]) => (COMMAND_KEYS.has(key) || PATH_KEYS.has(key)) && SECRET_TEXT.test(text));
+}
+
 /** Why this call is refused at full access after outside text, or undefined: it runs. */
 export function refusalAfterOutsideText(
   tool: Pick<Tool<any>, "name" | "risk" | "interaction">,

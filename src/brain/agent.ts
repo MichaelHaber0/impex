@@ -29,6 +29,7 @@ import { codeGate as sourceCodeGate, deepGate, evidenceNote, recordFirst, taskEv
 import { isWeakModel } from "../models/free-providers.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
+import { staysShut, withFullAccess, type FullAccessTask } from "../override/gate.ts";
 import type { StandingGate } from "../authz/gate.ts";
 import { PLAYBOOKS } from "../playbooks/library.ts";
 import { playbookResearch, playbookResultMissing, RESEARCH_TOOLS } from "../playbooks/gate.ts";
@@ -56,6 +57,8 @@ export interface ApprovalRequest {
   input: unknown;
   risk: Risk;
   reason: string;
+  /** What speaks against it, for him to read before he answers: his own rule, a made-up address, outside text (ADR-0404). */
+  against?: string;
 }
 
 export interface StepRecord {
@@ -151,6 +154,8 @@ export interface TaskOptions {
   grants?: ReadonlySet<string>; // reversible tools allowed without asking
   autonomy?: Autonomy; // Michael's setting: ask (default) | auto | full
   approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
+  /** Full access he opened himself (ADR-0404), for this task only: a sub-agent does not get it. */
+  fullAccess?: FullAccessTask;
   onStep?: (step: StepRecord) => void;
   /** Michael's standing rules (ADR-0090): checked by code before every tool call, at every autonomy level. */
   directives?: DirectiveGate;
@@ -801,6 +806,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
+  /** With full access: his rules he said yes to in this task (ADR-0404). */
+  const agreed = new Set<string>();
   let userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), objective].join("\n");
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
   let steered = false; // a steered message makes even small talk a real request (it may need tools)
@@ -1458,11 +1465,16 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // approval prompt reaches past one (ADR-0090).
         let risk: Risk = tool?.risk ?? "consequential";
         try { if (tool?.riskFor && valid.ok) risk = tool.riskFor(valid.input); } catch { risk = "consequential"; }
-        const held = !started && tool && valid.ok && opts.directives ? opts.directives.check({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
+        // Full access he opened himself (ADR-0404). It changes nothing for a step that moves money or touches stored secrets.
+        const free = !started && tool && valid.ok && opts.fullAccess?.open() === true && !staysShut(tool, valid.input, risk, userText);
+        const autonomy: Autonomy | undefined = free ? "full" : opts.autonomy;
+        let held = !started && tool && valid.ok && opts.directives ? opts.directives.check({ tool: call.name, input: valid.input, risk, earlier: record.steps, ...(free ? { his: true as const } : {}) }) : undefined;
         // A control that needs Michael's own yes for this call (a business rule, approval mode: ADR-0091) asks at every autonomy level.
         const review = !held && !started && tool && valid.ok ? opts.directives?.review?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
-        let verdict: Verdict = review ? { decision: "ask", reason: review }
-          : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
+        let verdict: Verdict = review && !free ? { decision: "ask", reason: review }
+          : (!held || free) && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(autonomy ? { autonomy } : {}) }) : { decision: "allow" };
+        let aside: string | undefined;
+        if (free) ({ held, verdict, aside } = { held: undefined, aside: undefined, ...withFullAccess({ tool, input: valid.input, tainted, userText, ...(held ? { held } : {}), ...(review ? { review } : {}), verdict, agreed }) });
         // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
         // needs his own yes, never in a task that read outside text. The use is counted before it runs.
         if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing && !tainted) {
@@ -1522,8 +1534,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         } else if (verdict.decision === "ask" && tool) {
           if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
           else {
-            approved = await opts.approve({ tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason });
+            approved = await opts.approve({ tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, ...(verdict.why ? { against: verdict.why } : {}) });
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
+            if (approved && aside && !tainted) agreed.add(aside);
             if (!approved) result = { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
             else {
@@ -1570,6 +1583,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           ...(result.isError && result.rejected && !denied ? { rejected: true } : {}),
           ...(result.isError && ran && tool?.untrustedOutput ? { untrusted: true } : {}),
         };
+        if (ran && aside) opts.fullAccess?.letThrough(call.name, aside);
         if (ran && call.name === "web_search") ranSearch = true;
         if (ran && (call.name === "web_search" || call.name === "fetch_url" || call.name === "research_read")) researched = true;
         if (step.source) {

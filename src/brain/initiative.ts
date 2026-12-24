@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { renameRetry } from "../shared/fs-retry.ts";
 import { z } from "zod";
+import type { FullAccessTask } from "../override/gate.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export type InitiativeKind = "schedule" | "goal" | "list";
@@ -35,6 +36,8 @@ export interface TaskOrigin {
   /** The mission (goal id) or scheduled task (job id) this run works for: what a standing authorization is matched to (ADR-0244). */
   mission?: string;
   job?: string;
+  /** He said his safeword (ADR-0404): set by the code that heard it, for a task he started himself. */
+  fullAccess?: FullAccessTask;
 }
 
 const store = new AsyncLocalStorage<TaskOrigin>();

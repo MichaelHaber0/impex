@@ -9,5 +9,6 @@ export function isYes(text: string): boolean {
 }
 
 export function approvalQuestion(req: ApprovalRequest): string {
-  return `IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}):\n${JSON.stringify(req.input)}\nReply yes or no.`;
+  return `IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}):\n${JSON.stringify(req.input)}\n` +
+    (req.against ? `Before I do this: ${req.against}\nReply yes to do it anyway, or no.` : "Reply yes or no.");
 }
