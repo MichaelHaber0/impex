@@ -365,7 +365,7 @@ test("a restart goes on with the step it was at and repeats no finished step and
   await first.close(true);
   hang = false;
   const second = await setup(t, script, { dir: first.dir, key: first.key });
-  second.clock.ahead = 70_000; // the dead run's lease is over
+  second.clock.ahead += 70_000; // the dead run's lease is over
   await until(() => second.texts(alice).some((x) => x.startsWith("Done: ")), "the result", 6000);
   assert.ok(!second.asked.some((r) => r.messages.some((m) => /Do step 1 now/.test(m.text))), "step 1 was not done again");
   assert.equal(second.texts(alice).filter((x) => x.startsWith("Done: ")).length, 1);

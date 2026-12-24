@@ -13,11 +13,12 @@ test("E-1883: a phone number says which clock is likely", () => {
     ["+12125550100", "America/New_York"], ["+13125550100", "America/Chicago"], ["+13035550100", "America/Denver"], ["+16025550100", "America/Phoenix"], ["+14155550100", "America/Los_Angeles"], ["+13105550100", "America/Los_Angeles"], ["+12085550100", "America/Denver"], ["+18085550100", "Pacific/Honolulu"], ["+19075550100", "America/Anchorage"],
     ["+14165550100", "America/New_York"], ["+16045550100", "America/Vancouver"], ["+14035550100", "America/Edmonton"], ["+17875550100", "America/Puerto_Rico"], ["+18765550100", "America/Jamaica"],
     ["+19995550100", "America/New_York"], // an area code newer than the list
-    ["+442079460000", "Europe/London"], ["+4930123456", "Europe/Paris"], ["+33123456789", "Europe/Paris"], ["+972541234567", "Asia/Jerusalem"], ["+919812345678", "Asia/Calcutta"], ["+819012345678", "Asia/Tokyo"], ["+61412345678", "Australia/Sydney"], ["+6421123456", "Pacific/Auckland"],
-    ["+5215512345678", "America/Mexico_City"], ["+5511912345678", "America/Sao_Paulo"], ["+79161234567", "Europe/Moscow"], ["+77011234567", "Asia/Karachi"], ["+2348012345678", "Africa/Lagos"], ["+8613812345678", "Asia/Shanghai"],
-    ["+999123456", undefined], ["", undefined],
+    // Only how the number starts: a whole number from there could be somebody's.
+    ["+44", "Europe/London"], ["+49", "Europe/Paris"], ["+33", "Europe/Paris"], ["+972", "Asia/Jerusalem"], ["+91", "Asia/Calcutta"], ["+81", "Asia/Tokyo"], ["+61", "Australia/Sydney"], ["+64", "Pacific/Auckland"],
+    ["+52", "America/Mexico_City"], ["+55", "America/Sao_Paulo"], ["+79", "Europe/Moscow"], ["+77", "Asia/Karachi"], ["+234", "Africa/Lagos"], ["+86", "Asia/Shanghai"],
+    ["+999", undefined], ["", undefined],
   ];
-  for (const [phone, zone] of cases) assert.equal(zoneOfPhone(phone), zone, phone);
+  for (const [start, zone] of cases) assert.equal(zoneOfPhone(start && start.padEnd(12, "0")), zone, start);
 });
 
 test("E-1883: every zone in the list exists", async () => {
@@ -46,7 +47,7 @@ test("E-1883: \"today\" is the person's day on the line, by their phone number, 
 test("E-1883: a kept message is not answered in the middle of the night they probably have", async (t) => {
   const s = await setup(t, () => ({ text: "ok" })), hour = 3_600_000;
   s.clock.ahead = Date.parse("2026-12-24T08:00:00Z") - Date.now(); // 3 AM in Washington, broad day in Berlin
-  const account = await s.pair(alice), now = Date.now() + s.clock.ahead;
+  const account = await s.pair(alice), now = s.now();
   const when = s.platform.chat.notBefore(account, now - 3 * hour);
   assert.ok(when && Math.abs(when - (now + 5 * hour)) < 60_000, String(when && new Date(when).toISOString()));
   s.platform.state.set(account, "zone", "Europe/Berlin");

@@ -122,15 +122,15 @@ export function formatNumber(n: number): string {
 }
 
 const input = z
-  .object({ expression: z.string().min(1).max(500).describe('Arithmetic, e.g. "(1200 * 1.17) / 12", "15% * 80", "sqrt(2) ^ 3", "round(7 / 3)", or with dates "2027-01-12 - 2026-12-24", "2026-12-24 + 45".') })
+  .object({ expression: z.string().min(1).max(500).describe("E.g. (1200 * 1.17) / 12, 15% * 80, round(7 / 3), 2027-01-12 - 2026-12-24, 2026-12-24 + 45") })
   .strict();
 
 export const calculate: Tool<z.infer<typeof input>> = {
   name: "calculate",
   description:
-    "Evaluate an arithmetic expression exactly. Use it for any calculation instead of doing the math yourself. " +
-    "Supports + - * / ^, parentheses, percentages (15%), pi, e, and sqrt, abs, round, floor, ceil, ln, log, exp, sin, cos, tan, min, max, mod, pow. " +
-    "Dates as YYYY-MM-DD: one minus another is the days between them, a date plus days is a date with its weekday.",
+    "Exact arithmetic: use it for any calculation, never do the math yourself. " +
+    "+ - * / ^, parentheses, percentages (15%), pi, e, sqrt, abs, round, floor, ceil, ln, log, exp, sin, cos, tan, min, max, mod, pow. " +
+    "Dates as YYYY-MM-DD: date - date is the days between, date + days the day with its weekday.",
   risk: "read_only",
   input,
   async run({ expression }) {
