@@ -1,0 +1,218 @@
+// The Windows helper of IMPEX Dive on a real Windows (ADR-0393): the real mouse and keyboard against a small window of its own, and
+// a second program that plays the user (its input is not marked as IMPEX's). In CI only: it moves the mouse.
+//
+//   node scripts/dive-hands-check.ts
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { HandsError, startHands, type HandsEvent } from "../src/dive/hands.ts";
+
+if (process.platform !== "win32" || !process.env.CI) {
+  console.error("This moves the real mouse and keyboard of a Windows computer: it runs in CI only.");
+  process.exit(2);
+}
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex-hands-"));
+const powershell = (name: string, script: string): ChildProcess => {
+  const file = path.join(folder, `${name}.ps1`);
+  fs.writeFileSync(file, `\ufeff${script}`);
+  return spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+};
+
+// The window: everything it notices is one line on its output.
+const form = powershell("form", `
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+function Say($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress)); [Console]::Out.Flush() }
+$f = New-Object Windows.Forms.Form; $f.Text = 'Hands check'; $f.StartPosition = 'Manual'; $f.Location = '120,80'; $f.Size = '520,420'; $f.TopMost = $true
+$name = New-Object Windows.Forms.TextBox; $name.AccessibleName = 'Your name'; $name.Location = '20,20'; $name.Size = '300,24'; $name.Multiline = $true; $name.Height = 60; $name.AcceptsReturn = $true
+$secret = New-Object Windows.Forms.TextBox; $secret.AccessibleName = 'Password'; $secret.UseSystemPasswordChar = $true; $secret.Location = '20,100'; $secret.Size = '300,24'
+$press = New-Object Windows.Forms.Button; $press.Text = 'Press me'; $press.Location = '20,150'; $press.Size = '110,36'
+$delete = New-Object Windows.Forms.Button; $delete.Text = 'Delete account'; $delete.Location = '160,150'; $delete.Size = '140,36'
+$list = New-Object Windows.Forms.ListBox; $list.AccessibleName = 'Numbers'; $list.Location = '20,210'; $list.Size = '200,120'; 1..200 | % { [void]$list.Items.Add("Line $_") }
+$f.Controls.AddRange(@($name, $secret, $press, $delete, $list))
+$press.Add_MouseClick({ param($s, $e) Say @{ e = 'click'; b = "$($e.Button)" } })
+$name.Add_TextChanged({ Say @{ e = 'text'; v = $name.Text } })
+$list.Add_MouseWheel({ param($s, $e) Say @{ e = 'wheel'; v = $e.Delta } })
+$f.Add_LocationChanged({ Say @{ e = 'at'; x = $f.Left; y = $f.Top } })
+$f.Add_Shown({ $f.Activate(); $r = @{}; foreach ($c in @($name, $secret, $press, $delete, $list)) { $p = $c.PointToScreen('0,0'); $k = if ($c.AccessibleName) { $c.AccessibleName } else { $c.Text }; $r[$k] = @($p.X, $p.Y, $c.Width, $c.Height) }; Say @{ e = 'up'; pid = $PID; places = $r } })
+[void]$f.ShowDialog()
+`);
+// The user: a mouse and keyboard of their own.
+const user = powershell("user", `
+Add-Type -Namespace U -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
+[Console]::Out.WriteLine('ready')
+while ($null -ne ($l = [Console]::In.ReadLine())) {
+  $a = $l.Split(' ')
+  if ($a[0] -eq 'move') { 1..6 | % { [U.I]::mouse_event(1, [int]$a[1], [int]$a[2], 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 } }
+  if ($a[0] -eq 'key') { [U.I]::keybd_event([byte]$a[1], 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30; [U.I]::keybd_event([byte]$a[1], 0, 2, [UIntPtr]::Zero) }
+  [Console]::Out.WriteLine('did')
+}
+`);
+const seen: Array<Record<string, any>> = [];
+let rest = "";
+form.stdout!.setEncoding("utf8").on("data", (d: string) => { rest += d; const lines = rest.split("\n"); rest = lines.pop()!; for (const l of lines) if (l.trim().startsWith("{")) seen.push(JSON.parse(l) as Record<string, any>); });
+let did = 0;
+user.stdout!.setEncoding("utf8").on("data", (d: string) => { did += d.split("\n").filter((l) => l.trim()).length; });
+const until = async (what: string, ms: number, ok: () => boolean) => { const t = Date.now(); while (!ok()) { if (Date.now() - t > ms) throw new Error(`not within ${ms} ms: ${what}`); await sleep(20); } return Date.now() - t; };
+const theUser = async (what: string) => { const n = did; user.stdin!.write(`${what}\n`); await until(`the user did "${what}"`, 5000, () => did > n); };
+const expect = (ok: boolean, what: string) => { if (!ok) throw new Error(what); };
+const code = (p: Promise<unknown>) => p.then(() => "done", (e: unknown) => (e instanceof HandsError ? e.code : String(e)));
+
+const events: HandsEvent[] = [];
+const count = (ev: string) => events.filter((e) => e.ev === ev).length;
+let failed = 0;
+let hands = startHands({ onEvent: (e) => events.push(e) });
+const mid = (name: string) => { const [x, y, w, h] = seen.find((s) => s.e === "up")!.places[name] as number[]; return { x: Math.round(x! + w! / 2), y: Math.round(y! + h! / 2) }; };
+const text = () => String(seen.findLast((s) => s.e === "text")?.v ?? "").replaceAll("\r\n", "\n");
+const clicks = (b: string) => seen.filter((s) => s.e === "click" && s.b === b).length;
+const arm = (own: number[] = [], speed: "deliberate" | "balanced" | "fast" = "balanced") => hands.arm({ own, speed });
+
+const steps: Array<[string, () => Promise<string | void>]> = [
+  ["it starts", async () => { const t = Date.now(); await arm(); const ms = Date.now() - t; await until("the window", 30_000, () => seen.some((s) => s.e === "up")); await until("the user", 30_000, () => did > 0); return `${ms} ms from the start to the first answer`; }],
+  ["it knows what is under a point, and finds a small miss again", async () => {
+    const at = await hands.at(mid("Press me"));
+    expect(at.name === "Press me" && at.type === "Button" && at.front.title === "Hands check" && at.front.app === "powershell", JSON.stringify(at));
+    const p = mid("Press me"), beside = await hands.at({ x: p.x, y: p.y + 28 }, "Press me button");
+    expect(beside.name === "Press me" && Math.abs(beside.y - p.y) < 12, `beside it: ${JSON.stringify(beside)}`);
+    const secret = await hands.at(mid("Password"));
+    expect(secret.password === true, `the password field: ${JSON.stringify(secret)}`);
+  }],
+  ["click, right click, double click", async () => {
+    const t = Date.now();
+    await hands.click(mid("Press me"), "left", 1);
+    const ms = Date.now() - t;
+    await until("the click", 3000, () => clicks("Left") === 1);
+    await hands.click(mid("Press me"), "right", 1);
+    await until("the right click", 3000, () => clicks("Right") === 1);
+    await hands.click(mid("Press me"), "left", 2);
+    await until("the double click", 3000, () => clicks("Left") >= 2);
+    return `the first took ${ms} ms`;
+  }],
+  ["writing, with letters no keyboard has and a new line, and deleting it again", async () => {
+    await hands.click(mid("Your name"), "left", 1);
+    const focus = await hands.focus();
+    expect(focus.control?.name === "Your name" && !focus.control.password, JSON.stringify(focus));
+    const words = "Grüße, wörld! 123 @#€ \"x\" 日本 🙂\nline 2";
+    expect((await hands.type(words, "enter")) === words.length, "the count");
+    await until("the words", 5000, () => text() === words).catch(() => { throw new Error(`it says ${JSON.stringify(text())}`); });
+    await hands.keys([["ctrl", "a"], ["delete"]]);
+    await until("nothing", 5000, () => text() === "");
+    await hands.click(mid("Password"), "left", 1);
+    expect((await hands.focus()).control?.password === true, "the password field is not known as one once it has the keyboard");
+  }],
+  ["the list of controls", async () => {
+    const t = Date.now();
+    await hands.click(mid("Your name"), "left", 1);
+    const { front, items } = await hands.controls({ x: 0, y: 0, w: 4000, h: 3000 });
+    const names = items.map((i) => i.name);
+    expect(front.title === "Hands check" && ["Press me", "Delete account", "Your name", "Password", "Line 1"].every((n) => names.includes(n)), JSON.stringify(names.slice(0, 40)));
+    expect(!names.includes("Line 150"), "it lists what is scrolled away");
+    const found = (await hands.controls({ x: 0, y: 0, w: 4000, h: 3000 }, "delete")).items;
+    expect(found.length === 1 && found[0]!.name === "Delete account", JSON.stringify(found));
+    return `${items.length} in ${Date.now() - t} ms with the click before`;
+  }],
+  ["scrolling and dragging", async () => {
+    await hands.scroll(mid("Numbers"), 3);
+    await until("three notches", 3000, () => seen.filter((s) => s.e === "wheel" && s.v === -120).length === 3);
+    const p = mid("Your name"), title = { x: p.x, y: p.y - 66 };
+    await hands.drag(title, { x: title.x + 90, y: title.y + 60 });
+    await until("the window moved", 3000, () => { const a = seen.findLast((s) => s.e === "at"); return Boolean(a) && Math.abs(a!.x - 210) <= 3 && Math.abs(a!.y - 140) <= 3; }).catch(() => { throw new Error(`it is at ${JSON.stringify(seen.findLast((s) => s.e === "at"))}`); });
+    await hands.drag({ x: title.x + 90, y: title.y + 60 }, title);
+    await sleep(300);
+  }],
+  ["the user takes the mouse: it lets go at once, and says when they are done", async () => {
+    await arm([], "deliberate");
+    await hands.click(mid("Your name"), "left", 1);
+    const typing = code(hands.type("a".repeat(300), "enter"));
+    await until("some letters", 5000, () => text().length > 5);
+    const t = Date.now();
+    await theUser("move 30 10");
+    expect((await typing) === "taken", `it ended as ${await typing}`);
+    const ms = Date.now() - t, n = text().length;
+    await sleep(400);
+    expect(text().length <= n + 1 && n < 300, `it wrote on: ${n} then ${text().length}`);
+    expect(count("taken") === 1, `taken was said ${count("taken")} times`);
+    const quiet = await until("idle", 5000, () => count("idle") === 1);
+    await hands.click(mid("Press me"), "left", 1);
+    return `stopped within ${ms} ms, idle ${quiet} ms later`;
+  }],
+  ["the user types: the same; a nudge of the desk is nothing", async () => {
+    await arm();
+    await theUser("move 1 0");
+    expect((await code(hands.move({ x: 300, y: 300 }))) === "done", "a nudge counted as taking over");
+    const before = count("taken");
+    await theUser("key 65");
+    await until("taken", 2000, () => count("taken") === before + 1);
+    expect((await code(hands.click(mid("Press me"), "left", 1))) === "taken", "it clicked while the user typed");
+    await until("idle", 5000, () => count("idle") === 2);
+  }],
+  ["while a question waits, the user's mouse is not taking over", async () => {
+    const before = count("taken");
+    hands.watch(false);
+    await theUser("move 20 20");
+    await sleep(300);
+    expect(count("taken") === before, "it counted");
+    hands.watch(true);
+    expect((await code(hands.click(mid("Press me"), "left", 1))) === "done", "it could not go on");
+  }],
+  ["Esc twice stops everything until it is asked again; its own Esc does not", async () => {
+    await hands.keys([["esc"], ["esc"]]);
+    await sleep(200);
+    expect(count("stop") === 0, "its own Esc stopped it");
+    await theUser("key 27");
+    await theUser("key 27");
+    await until("stop", 2000, () => count("stop") === 1);
+    expect((await code(hands.click(mid("Press me"), "left", 1))) === "stopped", "it clicked after the stop");
+    await arm();
+    expect((await code(hands.click(mid("Press me"), "left", 1))) === "done", "it did not wake");
+    hands.stop();
+    expect((await code(hands.type("x", "enter"))) === "stopped", "Stop did not stop it");
+  }],
+  ["IMPEX's own window is never pressed or written in, and the one behind it is found", async () => {
+    const pid = seen.find((s) => s.e === "up")!.pid as number;
+    await arm();
+    await hands.open("Notepad");
+    const note = await hands.front();
+    expect(note.app === "notepad", JSON.stringify(note));
+    await hands.click(mid("Press me"), "left", 1); // the test window stays on top and has the keyboard now
+    hands.close();
+    await sleep(1200);
+    hands = startHands({ onEvent: (e) => events.push(e) }); // a fresh one, which never saw Notepad in front
+    await arm([pid]);
+    expect((await hands.at(mid("Press me"))).front.own === true, "it does not know its own window");
+    expect((await code(hands.click(mid("Press me"), "left", 1))) === "own", "it pressed its own window");
+    expect((await hands.front()).app === "notepad", `behind it: ${JSON.stringify(await hands.front())}`);
+    const n = text();
+    expect((await code(hands.type("to notepad", "enter"))) === "done", "it could not write in the window behind");
+    expect(text() === n, "it wrote into its own window");
+    expect((await hands.front()).app === "notepad", "the window behind did not come forward");
+    await hands.keys([["ctrl", "a"], ["delete"]]);
+    await hands.keys([["alt", "f4"]]);
+  }],
+  ["an app that is not there, a key that is not there", async () => {
+    expect((await code(hands.open("Nosuchprogramhere"))) === "failed", "it opened something");
+    expect((await code(hands.keys([["nokey"]]))) === "failed", "it pressed something");
+  }],
+];
+
+try {
+  for (const [name, run] of steps) {
+    const t = Date.now();
+    try { const said = await run(); console.log(`PASS  ${name}${said ? `: ${said}` : ""} (${Date.now() - t} ms)`); } catch (e) {
+      failed++;
+      console.log(`FAIL  ${name}: ${e instanceof Error ? e.message : String(e)}`);
+      const why = events.find((x) => x.ev === "gone");
+      if (why) { console.log(JSON.stringify(why)); break; }
+      if (name === "it starts") break;
+      await sleep(2000);
+    }
+  }
+} finally {
+  hands.close();
+  form.kill();
+  user.kill();
+}
+await sleep(500);
+process.exit(failed ? 1 : 0);

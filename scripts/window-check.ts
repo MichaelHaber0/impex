@@ -3,7 +3,7 @@
 // open, quit. The unit tests cover the parts; only this sees them together, and in .github/workflows/windows.yml on Windows, the
 // system the owner uses.
 //
-//   npm run check:window [-- --electron=<the Electron program> --only="<words of one step>"]        on Linux: xvfb-run -a npm run check:window
+//   npm run check:window [-- --electron=<the Electron program> --only="<words of one step>" --shots=<folder for pictures of Dive>]        on Linux: xvfb-run -a npm run check:window
 //
 // It works on a copy of this checkout in a temporary folder with its own port, token, data and window profile, and asks no
 // model. On Windows it runs on a throwaway machine only (CI): it starts and kills programs and shows notifications.
@@ -15,6 +15,8 @@ import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { answerLive, diveSteps } from "./dive-steps.ts";
+import { startFakeLive } from "./fake-live.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const WINDOWS = process.platform === "win32";
@@ -51,12 +53,13 @@ const freePort = () => new Promise<number>((resolve, reject) => {
   s.listen(0, "127.0.0.1", () => { const { port } = s.address() as net.AddressInfo; s.close(() => resolve(port)); });
 });
 
+const live = await startFakeLive(answerLive); // for IMPEX Dive: a pretend Google on this computer
 let port = await freePort();
 const inspect = await freePort();
 const base = () => `http://127.0.0.1:${port}`;
 // As a person may leave it: a line that is no setting, and quotes in a last line without a line end. The first hid the port from the
 // window, the second ended it on the spot (E-1744).
-const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `my own note\n${token && `IMPEX_API_TOKEN=${token}\n`}IMPEX_API_PORT=${port}\nIMPEX_KEYLESS=on\nIMPEX_SELF_IMPROVE=on\nIMPEX_PC_CONTROL=on\n${extra}IMPEX_DISCOVER="off"`);
+const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `my own note\n${token && `IMPEX_API_TOKEN=${token}\n`}IMPEX_API_PORT=${port}\nIMPEX_KEYLESS=on\nIMPEX_SELF_IMPROVE=on\nIMPEX_PC_CONTROL=on\nGEMINI_API_KEY=pretend-key-for-the-check\nIMPEX_GEMINI_BASE_URL=${live.url}/v1beta/openai\n${extra}IMPEX_DISCOVER="off"`);
 const electron = argument("electron") ?? (createRequire(import.meta.url)("electron") as string);
 
 let theWindow: ChildProcess | undefined;
@@ -64,7 +67,7 @@ const hook = path.join(folder, "hook.cjs"); // loaded before the window's own pr
 function openWindow(first: boolean): ChildProcess {
   const { ELECTRON_RUN_AS_NODE: _run, IMPEX_DATA_DIR: _data, ...env } = process.env;
   if (first) fs.writeFileSync(hook, 'const { Menu } = require("electron"); const build = Menu.buildFromTemplate; globalThis.menus = []; Menu.buildFromTemplate = (t) => { const m = build(t); menus.push(m); return m; };\n');
-  const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`, "-r", hook] : []), `--user-data-dir=${profile}`, ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
+  const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`, "-r", hook] : []), `--user-data-dir=${profile}`, "--use-fake-device-for-media-stream", ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
   return spawn(electron, [...flags, path.join(copy, "src", "desktop", "electron"), `--node=${process.execPath}`], { env, stdio: "ignore" });
 }
 
@@ -248,6 +251,7 @@ const steps: Array<[string, () => Promise<string>]> = [
     expect(!(await on()), "a second click did not switch it off");
     return "on with a click, off with another";
   }] as [string, () => Promise<string>]] : []),
+  ...diveSteps({ ask: (code) => ask(code), until, expect, tray, kill, data, live, shots: argument("shots") }).map(([name, run]) => [`Dive: ${name}`, run] as [string, () => Promise<string>]),
   ["\"Quit the app\" in the tray", async () => {
     await ask(`setTimeout(() => menus.flatMap((m) => m.items).find((i) => i.label.startsWith("Quit the app")).click(), 500);`);
     letGo();
@@ -261,7 +265,7 @@ const steps: Array<[string, () => Promise<string>]> = [
   }],
 ];
 
-const only = argument("only"); // the first step opens the window, so it always runs
+const only = argument("only"); // the first step opens the window, so it always runs; "Dive:" stands for all of Dive's
 let failed = false;
 try {
   copyCheckout();
@@ -284,6 +288,7 @@ try {
   const pid = impex();
   if (pid && running(pid)) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
   await sleep(1000);
+  await live.close();
   if (!WINDOWS) fs.rmSync(folder, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

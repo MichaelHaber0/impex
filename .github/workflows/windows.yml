@@ -30,6 +30,9 @@ on:
       - "src/cli/boot.ts"
       - "src/cli/last-words.ts"
       - "scripts/window-check.ts"
+      # IMPEX Dive (ADR-0393): its hands are Windows' own mouse and keyboard.
+      - "src/dive/**"
+      - "scripts/dive-*.ts"
       - "test/unit/start-and-end.test.ts"
       - "src/config/env-file.ts"
       - "src/shared/json-store.ts"
@@ -91,5 +94,15 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: node --import ./test/temp-sandbox.ts --test test/unit/start-and-end.test.ts
-      - run: npm run check:window
+      # The mouse, the keyboard and the controls of a real Windows, with a second program that plays the user.
+      - run: node scripts/dive-hands-check.ts
         if: ${{ !cancelled() }}
+      - run: npm run check:window -- --shots=dive-pictures
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: dive-pictures
+          path: dive-pictures
+          if-no-files-found: ignore
+          retention-days: 7

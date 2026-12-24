@@ -41,7 +41,7 @@ export type ToWindow =
   /** Which brain answers. Pictures are only taken for the live one. */
   | { t: "mode"; mode: "live" | "private" }
   | { t: "state"; state: State }
-  | { t: "heard"; text: string; done: boolean }
+  | { t: "heard"; text: string; done: boolean; typed?: true }
   | { t: "said"; text: string; done: boolean }
   | { t: "voice"; d: string }
   | { t: "hush" }
@@ -184,7 +184,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
 
   function typed(text: string): void {
-    say({ t: "heard", text, done: true });
+    say({ t: "heard", text, done: true, typed: true });
     utterance = "";
     sentence = undefined;
     if (saysStop(text)) return stop();

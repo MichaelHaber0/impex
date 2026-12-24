@@ -36,6 +36,8 @@ test("status, settings and forgetting", async (t) => {
   ta.app.dive.store.remember("likes blue");
   const changed = await (await post("/v1/dive/settings", { mode: "private", mouseSpeed: "fast" })).json() as Record<string, any>;
   assert.deepEqual([changed.settings.mode, changed.settings.mouseSpeed, changed.notes], ["private", "fast", ["likes blue"]]);
+  const more = await (await post("/v1/dive/settings", { textColor: "white" })).json() as Record<string, any>;
+  assert.deepEqual([more.settings.mode, more.settings.mouseSpeed, more.settings.textColor], ["private", "fast", "white"], "one change leaves the others alone");
   assert.equal((await post("/v1/dive/settings", { shortcut: "x" })).status, 400);
   assert.deepEqual((await (await post("/v1/dive/forget", {})).json() as Record<string, any>).notes, []);
 });

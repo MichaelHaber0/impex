@@ -9,21 +9,34 @@ import { COLORS } from "./actions.ts";
 export const DEFAULT_SHORTCUT = "Control+Shift+Space";
 const SHORTCUT = /^(?:(?:Control|Alt|Shift|Super)\+){1,3}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Tab|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right)$/;
 
+const FIELDS = {
+  shortcut: z.string().regex(SHORTCUT, "Use Ctrl, Alt, Shift or Windows with one other key."),
+  instructions: z.string().max(2000),
+  mouseSpeed: z.enum(["deliberate", "balanced", "fast"]),
+  modelSpeed: z.enum(["fast", "careful"]),
+  keepFocus: z.enum(["automatic", "on", "off"]),
+  textColor: z.enum(COLORS),
+  speak: z.boolean(),
+  mic: z.boolean(),
+  memory: z.boolean(),
+};
+/** "live": Google's free live model sees and hears. "private": no Google; words, typed or spoken, and the names of controls. */
+const Mode = z.enum(["live", "private"]);
 export const DiveSettings = z.object({
-  /** "live": Google's free live model sees and hears. "private": no Google; words, typed or spoken, and the names of controls. Not chosen yet: the window asks first. */
-  mode: z.enum(["live", "private"]).optional().catch(undefined),
-  shortcut: z.string().regex(SHORTCUT, "Use Ctrl, Alt, Shift or Windows with one other key.").default(DEFAULT_SHORTCUT),
-  instructions: z.string().max(2000).default(""),
-  mouseSpeed: z.enum(["deliberate", "balanced", "fast"]).default("balanced"),
-  modelSpeed: z.enum(["fast", "careful"]).default("fast"),
-  keepFocus: z.enum(["automatic", "on", "off"]).default("automatic"),
-  textColor: z.enum(COLORS).default("yellow"),
-  speak: z.boolean().default(false),
-  mic: z.boolean().default(true),
-  memory: z.boolean().default(true),
+  mode: Mode.optional(), // not chosen yet: the window asks first
+  shortcut: FIELDS.shortcut.default(DEFAULT_SHORTCUT),
+  instructions: FIELDS.instructions.default(""),
+  mouseSpeed: FIELDS.mouseSpeed.default("balanced"),
+  modelSpeed: FIELDS.modelSpeed.default("fast"),
+  keepFocus: FIELDS.keepFocus.default("automatic"),
+  textColor: FIELDS.textColor.default("yellow"),
+  speak: FIELDS.speak.default(false),
+  mic: FIELDS.mic.default(true),
+  memory: FIELDS.memory.default(true),
 }).strip();
 export type DiveSettings = z.infer<typeof DiveSettings>;
-export const SettingsChange = DiveSettings.partial().extend({ mode: z.enum(["live", "private"]).optional() });
+/** Without the defaults: what is not named stays as it is. */
+export const SettingsChange = z.object({ mode: Mode, ...FIELDS }).partial().strip();
 
 const MAX_NOTES = 40;
 interface Kept { settings: DiveSettings; notes: Array<{ text: string; at: string }> }
@@ -60,8 +73,7 @@ export function createDiveStore(dataDir: string, o: { now?: () => number; warn?:
     settings: () => disk.read().settings,
     change(part) {
       const kept = disk.read();
-      const given = Object.fromEntries(Object.entries(SettingsChange.parse(part)).filter(([k]) => k in part)); // not the defaults of what was not named
-      const settings = DiveSettings.parse({ ...kept.settings, ...given });
+      const settings = DiveSettings.parse({ ...kept.settings, ...SettingsChange.parse(part) });
       disk.write({ ...kept, settings });
       return settings;
     },

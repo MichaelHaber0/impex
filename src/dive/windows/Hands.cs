@@ -42,6 +42,10 @@ public static class ImpexHands
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetTopWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out int value, int size);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
@@ -257,6 +261,22 @@ public static class ImpexHands
         if (IsOwn(pid)) m["own"] = true;
         if (pid != 0 && !selfElevated && Elevated(pid)) m["elevated"] = true;
     }
+    /** The window the user works in: the one in front, or the nearest one behind IMPEX's own. */
+    static IntPtr Outside()
+    {
+        IntPtr f = GetForegroundWindow();
+        if (f != IntPtr.Zero && !IsOwn(PidOf(f))) return f;
+        if (lastOutside != IntPtr.Zero && IsWindow(lastOutside) && IsWindowVisible(lastOutside) && !IsOwn(PidOf(lastOutside))) return lastOutside;
+        for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2))
+        {
+            if (!IsWindowVisible(h) || IsIconic(h) || IsOwn(PidOf(h)) || TitleOf(h).Length == 0) continue;
+            if ((GetWindowLong(h, -20) & (0x80 | 0x08000000)) != 0) continue; // a tool window, or one that never takes the keyboard
+            int cloaked;
+            if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) continue; // on another desktop, or asleep
+            return h;
+        }
+        return IntPtr.Zero;
+    }
     static bool Bring(IntPtr h)
     {
         if (h == IntPtr.Zero || !IsWindow(h) || !IsWindowVisible(h)) return false;
@@ -348,7 +368,7 @@ public static class ImpexHands
         IntPtr f = GetForegroundWindow();
         if (f == IntPtr.Zero || IsOwn(PidOf(f)))
         {
-            if (!Bring(lastOutside)) throw new HandsProblem("No other window is in front. Click into one first.", "own");
+            if (!Bring(Outside())) throw new HandsProblem("No other window is in front. Click into one first.", "own");
         }
         uint pid = PidOf(GetForegroundWindow());
         if (IsOwn(pid)) throw new HandsProblem("IMPEX's own window is in front.", "own");
@@ -465,8 +485,7 @@ public static class ImpexHands
 
     static Dictionary<string, object> List(int sx, int sy, int sw, int sh, string find)
     {
-        IntPtr f = GetForegroundWindow();
-        if (f == IntPtr.Zero || IsOwn(PidOf(f))) f = lastOutside;
+        IntPtr f = Outside();
         var items = Within(9000, delegate()
         {
             var cache = new CacheRequest { TreeScope = TreeScope.Element };
@@ -585,17 +604,15 @@ public static class ImpexHands
                 return null;
             case "front":
             {
-                IntPtr f = GetForegroundWindow();
-                if (f == IntPtr.Zero || IsOwn(PidOf(f))) f = lastOutside;
                 var a = new Dictionary<string, object>();
-                Describe(a, f);
+                Describe(a, Outside());
                 return a;
             }
             case "focus":
             {
                 IntPtr f = GetForegroundWindow();
                 bool outside = f != IntPtr.Zero && !IsOwn(PidOf(f));
-                if (!outside) { Check(); outside = Bring(lastOutside); f = GetForegroundWindow(); }
+                if (!outside) { Check(); outside = Bring(Outside()); f = GetForegroundWindow(); }
                 var a = (outside ? Within(1200, delegate() { return Read(AutomationElement.FocusedElement); }) : null) ?? new Dictionary<string, object>();
                 a.Remove("left"); a.Remove("top");
                 Describe(a, f);

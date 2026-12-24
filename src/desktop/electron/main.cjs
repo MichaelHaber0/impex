@@ -16,6 +16,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createAddress, createSettings } = require("./address.cjs");
 const { createKeeper, createOutput, helperAtWork, nodeProgram } = require("./keeper.cjs");
+const { createDive } = require("./dive/dive.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const WEB = path.join(ROOT, "src", "http", "web");
@@ -47,7 +48,7 @@ let said = { state: "starting" }; // what the keeper said last
 let waitingFor = ""; // what the waiting page says
 
 // Opened again (the icon, the pet, the wake word): bring the window forward with the newest version of the app.
-app.on("second-instance", (_e, argv) => openAgain(argv.includes("--wake")));
+app.on("second-instance", (_e, argv) => (argv.includes("--dive") ? dive.open() : openAgain(argv.includes("--wake"))));
 function openAgain(wake) {
   showWindow(wake);
   if (!wake && win && !win.isDestroyed() && atImpex(win.webContents.getURL())) win.webContents.reloadIgnoringCache();
@@ -68,8 +69,10 @@ function startImpex() {
   }
 }
 
-/** IMPEX is restarting itself. The data folder is read from .env each time: it can move while this app runs. */
-const restarting = () => helperAtWork(path.join(path.resolve(ROOT, setting("IMPEX_DATA_DIR") || "data"), "relaunch-last.log"));
+/** Read from .env each time: it can move while this app runs. */
+const dataDir = () => path.resolve(ROOT, setting("IMPEX_DATA_DIR") || "data");
+/** IMPEX is restarting itself. */
+const restarting = () => helperAtWork(path.join(dataDir(), "relaunch-last.log"));
 
 const TEXT = {
   starting: "Starting…",
@@ -114,6 +117,10 @@ function notify(title, body) {
   notice.show();
 }
 const tellOwner = (why) => notify("IMPEX does not answer", `${why.split("\n")[0] || "It stops or does not start."} IMPEX keeps trying by itself.`);
+
+// IMPEX Dive (ADR-0393): talks with the user about their screen and works on it, from anywhere, with its own keys.
+const dive = createDive({ address, dataDir, tell: notify });
+const DIVE_LINK = "impex://dive"; // the button in the app's page
 
 const keeper = createKeeper({ healthy: address.healthy, start: startImpex, restarting, why: output.lastWords, runs: output.runs, show: showState, tell: tellOwner });
 
@@ -179,10 +186,10 @@ const quiet = () => !win || win.isDestroyed() || !win.isVisible() || !win.isFocu
 
 function applyWaiting() {
   if (quitting) return;
-  if (relaunchWaiting && quiet()) {
+  if (relaunchWaiting && quiet() && !dive.isOpen()) {
     const visible = win && !win.isDestroyed() && win.isVisible();
     quitting = true;
-    app.relaunch({ args: process.argv.slice(1).filter((a) => a !== "--hidden").concat(visible ? [] : ["--hidden"]) });
+    app.relaunch({ args: process.argv.slice(1).filter((a) => a !== "--hidden" && a !== "--dive").concat(visible ? [] : ["--hidden"]) });
     app.exit(0);
     return;
   }
@@ -281,6 +288,7 @@ function makeTray() {
   tray.setToolTip("IMPEX");
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open IMPEX", click: () => showWindow(false) },
+    { label: "Open Dive", click: () => dive.open() },
     { label: "Check for updates", click: () => checkForUpdates(true) },
     { label: "Restart IMPEX", click: () => void restartByHand().then((why) => { if (why) notify("IMPEX did not restart", why); }) },
     { type: "separator" },
@@ -296,6 +304,7 @@ const loginArgs = () => [SELF, `--node=${NODE}`, "--hidden"];
 // also in one that such a page opened (E-1766).
 app.on("web-contents-created", (_e, page) => {
   page.setWindowOpenHandler(({ url }) => {
+    if (url === DIVE_LINK && atImpex(page.getURL())) { dive.toggle(); return { action: "deny" }; }
     if (atImpex(url)) return { action: "allow", overrideBrowserWindowOptions: { icon: ICON, autoHideMenuBar: true, backgroundColor: WINDOW_BACKGROUND } };
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
@@ -309,6 +318,10 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => atImpex(origin) && ["media", "notifications", "clipboard-sanitized-write", "clipboard-read"].includes(perm));
   makeTray();
   createWindow(process.argv.includes("--wake"));
+  dive.start();
+  if (process.argv.includes("--dive")) dive.open();
+  // A right click on IMPEX in the taskbar.
+  if (process.platform === "win32") app.setUserTasks([{ program: process.execPath, arguments: `"${SELF}" --node="${NODE}" --dive`, iconPath: path.join(SELF, "shortcut.ico"), iconIndex: 0, title: "Open Dive", description: "Talk to IMPEX about your screen" }]);
   watch(WEB, () => { reloadWaiting = true; applyWaiting(); publishPhoneInBackground(); });
   watch(SELF, () => { relaunchWaiting = true; applyWaiting(); });
   // IMPEX no longer restarts itself on every new commit: with several people and sessions committing in this checkout it

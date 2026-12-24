@@ -1,0 +1,37 @@
+// Where the Dive bar goes and which keys open it (ADR-0393). No Electron in here, so the tests run it as it is.
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+
+const DEFAULT_SHORTCUT = "Control+Shift+Space";
+const SHORTCUT = /^(?:(?:Control|Alt|Shift|Super)\+){1,3}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Tab|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right)$/;
+
+/** The shortcut is needed before IMPEX is up, so it is read from its file. */
+function shortcutIn(dataDir) {
+  try {
+    const { settings } = JSON.parse(fs.readFileSync(path.join(dataDir, "dive.json"), "utf8"));
+    return SHORTCUT.test(settings?.shortcut) ? settings.shortcut : DEFAULT_SHORTCUT;
+  } catch { return DEFAULT_SHORTCUT; }
+}
+
+const GAP = 24;
+/** The bar stands at the bottom in the middle, or at the top, or where the user dragged it; always whole on the screen. */
+function barAt(area, size, { top = false, moved } = {}) {
+  const inside = (v, from, room, own) => Math.round(Math.min(from + Math.max(0, room - own), Math.max(from, v)));
+  const w = Math.min(size.w, area.width), h = Math.min(size.h, area.height);
+  const x = moved ? area.x + moved.cx * area.width - w / 2 : area.x + (area.width - w) / 2;
+  // It grows upwards from the bottom and downwards from the top, so the text box stays under the user's hand.
+  const y = moved ? (moved.fromTop ? area.y + moved.gap : area.y + area.height - moved.gap - h) : top ? area.y + GAP : area.y + area.height - GAP - h;
+  return { x: inside(x, area.x, area.width, w), y: inside(y, area.y, area.height, h), width: w, height: h };
+}
+
+/** Where the user left the bar, as shares of the screen, so it fits another screen or size. */
+function movedTo(area, b) {
+  const fromTop = b.y + b.height / 2 < area.y + area.height / 2;
+  return { cx: (b.x + b.width / 2 - area.x) / area.width, fromTop, gap: Math.max(0, fromTop ? b.y - area.y : area.y + area.height - (b.y + b.height)) };
+}
+
+/** Does the bar cover the place (in the same points) the hands are about to press? A little room around it counts too. */
+const covers = (b, p, room = 12) => p.x >= b.x - room && p.x <= b.x + b.width + room && p.y >= b.y - room && p.y <= b.y + b.height + room;
+
+module.exports = { DEFAULT_SHORTCUT, SHORTCUT, shortcutIn, barAt, movedTo, covers };
