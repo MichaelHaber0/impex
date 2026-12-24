@@ -17,7 +17,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-24: first live numbers on unconfirmed texts, and no notice for each of them (Claude Code, branch claude/project-thread-2zo8ew, draft PR; ADR-0383, E-1305, E-1638)
+## 2026-12-24: first live numbers on unconfirmed texts, and no notice for each of them (Claude Code, branch claude/project-thread-2zo8ew, draft PR 273; ADR-0383, E-1305, E-1638)
 - Live (server ledger, read only, two minutes after the update to e4a530c): 217 parts since 2026-12-10, 180 confirmed, 37 not, none failed. 25 with Photon's reason `delivery_confirmation_timed_out`, 12 without one.
 - Changed: `noticeUndelivered` in `src/photon/delivery.ts`: a text Photon passed on makes no notice when a later one arrived. Failed texts, texts Photon never took or lost track of, and a line that may be down are told as before.
 - Verified: see the PR. Mocked: Photon is a stand-in; the ledger, channel and notifier are the real ones.
