@@ -5,17 +5,17 @@ there to answer a question, no notification channel, no mail account. A real IMP
 and its own data folder), real models, the real web, real headless Chrome, the real project sandbox. **Not** the owner's PC, not his keys, not
 Windows. The goals were started over the HTTP API and then left alone, except where it says "by hand". Cost: $0.
 
-| | 1. A course on roasting coffee | 2. A small expense program | 3. Six invoicing tools compared |
-|-|-|-|-|
-| Asked for | ten linked Markdown files, each with fixed parts | three modules, tests for each, a README whose every example is true | a note for each tool with its page's exact words, a CSV, a report, a list of sources; only the companies' own sites |
-| Code | main 5889026, without any of this work | this branch, newer after each clean restart | this branch, newer after each clean restart; from 23:51 with the follow-up (E-1796 to E-1798) |
-| From, to (UTC) | 22:48:06 to 23:01:59 | 23:03:16 to 13:47:18, of which about 3 h 50 min running | 04:27:00 to 00:11:37, of which about 4 h running |
-| Work sessions, final checks | 2, none | 7, 4 | 10 (one after "resume goal"), 4 |
-| Answered model calls | 57 | 838, and 145 in a part taken back (see below) | 803 |
-| Tokens in, out | 367,105, 23,315 | 9,091,659, 272,184 | 12,929,611, 334,891 |
-| Failed calls | 56 | 454 | 443 |
-| Ended as | **finished** | **finished** | "needs you" at 23:46:33, wrongly (see below); **finished** after I had told it "resume goal", as its message says |
-| Looked at afterwards | a script of mine: all ten files complete, every link works | its own 49 tests pass; 28 of 29 checks of mine pass | 43 of 43 checks of mine pass (every file, column and address; each figure of the table stands in its tool's note); of the 106 passages the notes quote, 102 stand in what IMPEX had read |
+| | 1. A course on roasting coffee | 2. A small expense program | 3. Six invoicing tools compared | 4. The course again |
+|-|-|-|-|-|
+| Asked for | ten linked Markdown files, each with fixed parts | three modules, tests for each, a README whose every example is true | a note for each tool with its page's exact words, a CSV, a report, a list of sources; only the companies' own sites | the same as goal 1, in a folder of its own |
+| Code | main 5889026, without any of this work | this branch, newer after each clean restart | this branch, newer after each clean restart; from 23:51 with the follow-up (E-1796 to E-1798) | this branch with the follow-up (to E-1954), from 05:35 with E-1957 |
+| From, to (UTC) | 22:48:06 to 23:01:59 | 23:03:16 to 13:47:18, of which about 3 h 50 min running | 04:27:00 to 00:11:37, of which about 4 h running | 00:19:20 to 10:05:45 (24 December), of which 1 h 46 min running |
+| Work sessions, final checks | 2, none | 7, 4 | 10 (one after "resume goal"), 4 | 2, 2 |
+| Answered model calls | 57 | 838, and 145 in a part taken back (see below) | 803 | 277 |
+| Tokens in, out | 367,105, 23,315 | 9,091,659, 272,184 | 12,929,611, 334,891 | 3,452,067, 83,166 |
+| Failed calls | 56 | 454 | 443 | 298 |
+| Ended as | **finished** | **finished** | "needs you" at 23:46:33, wrongly (see below); **finished** after I had told it "resume goal", as its message says | **finished**, without a word from anybody |
+| Looked at afterwards | a script of mine: all ten files complete, every link works | its own 49 tests pass; 28 of 29 checks of mine pass | 43 of 43 checks of mine pass (every file, column and address; each figure of the table stands in its tool's note); of the 106 passages the notes quote, 102 stand in what IMPEX had read | the script of goal 1: all ten files complete, every link works, all 26 words of its glossary stand in the lessons; the archive he gets holds these ten files, equal to the project's, and nothing else |
 
 "Running" leaves out what the container was switched off for. The four passages of goal 3 found nowhere are two of three words ("Get started free",
 "free invoice limit") and two with a full stop added or a sentence left out. The program of goal 2 has one fault my checks found: `help` for a command that does
@@ -61,6 +61,20 @@ Clean stops by hand to put newer code under it: 23:29, 23:57, 00:05, 04:00, 04:2
 
 Clean stops by hand to put newer code under it: 09:25, 14:06, 14:44, 19:15, 23:51. Each took two to three seconds.
 
+## What happened to goal 4 on the way
+| UTC | What | What IMPEX did |
+|-|-|-|
+| 00:30:45 | every free model at its limit | slept five minutes, woke by itself, was refused once more and slept again. The container was cut off in that second sleep, at 00:37 |
+| 04:44:23 | started again | went on with the work; the four hours without power are not counted |
+| 04:59:08 | "done", with all ten files | the final check judged the ten lines of its checklist and six pieces of the request (E-1954) |
+| 05:29:06 | that check had every answer after 20 minutes, looked on and was cut off without a word (E-1957) | began the round again and circled. Stopped by hand 05:35:50, started again with that fixed: told to give its verdict when its results answer every item, it gave it after three minutes |
+| 05:39:12 | 14 of 16 hold | the second look cleared one of the two and kept the other: 19 of the 26 words of the glossary stood in the lessons as they are (21 when "agitate" counts for "agitation"), and the request wants 20 "that the lessons really use". True, and no line of its own checklist asked for it: only the piece of the request did |
+| 05:49 | cut off again, in the session that repairs | started again 09:42:21 and went on the same second |
+| 09:52 | the seven words stand in the lessons, in sentences that say something | took its check script out of the folder, as it is told to since E-1955 |
+| 10:05:44 | the second final check looked at that one point: it holds | finished: a report for a person and one archive with the ten files, dated right (E-1955, E-1956) |
+
+Clean stops by hand to put newer code under it: 04:50, 05:35. It went on by itself a second after each start.
+
 ## What stopped them
 Every one of these was IMPEX's own fault, not only a weak model's; each has a row in `docs/engineering/ISSUES.md` and a test that failed before the fix.
 
@@ -79,20 +93,22 @@ Every one of these was IMPEX's own fault, not only a weak model's; each has a ro
 | Safety, found on the way | three ways out of the project sandbox, caution lost between sessions, a page that renames its own "Pay now" | E-1437, E-1701, E-1759, E-1760 |
 
 ## Live or not
-- **Live** (real free models, real web, real processes): the three goals above; the kills, stops and cuts in them; the waits at a model limit within a
-  request; the final checks and the second looks, the last one with a word for "holds" (E-1797); the hand-over of goal 2 and the report of goal 3 (E-1757).
+- **Live** (real free models, real web, real processes): the four goals above; the kills, stops and cuts in them; the waits at a model limit within a
+  request; the final checks and the second looks, since the last one of goal 3 with a word for "holds" (E-1797), in goal 4 with the pieces of the request
+  (E-1954); a check that goes on after a cut and gives its verdict at once (E-1957); the hand-over of goals 2 and 4 and the reports of goals 3 and 4 (E-1757).
 - **Real pages, no model** (2026-12-23 and 24): how much of a page's text IMPEX's private browser gives, on 22 public pages. Before E-1950 and E-1951, then
   after: figma.com 38% of its sentences, 100%; vercel.com 17%, 64%; the demo page of a scroll library 33%, 54%; framer.com 79%, 87%; the others alike.
 - **Real but without a live model**: the sandbox and its doors (real Node processes and real listeners), the browser tests (real headless Chrome with pages
   of our own), the kills in `test/unit` (real SIGKILL of child processes), the look-up of quotes played back over the saved conversation of goal 3.
 - **Scripted models only** (`FakeProvider`, stub `fetch`): every other test the rows name, among them "resume goal" without a model (E-1799) and all files after a
-  resume (E-1952), which were found in goal 3 and fixed after it.
-- Goals 2 and 3 ran with a local copy of the plan fix that belongs to PR 204 (E-1462, here E-1421 and E-1428).
+  resume (E-1952), which were found in goal 3 and fixed after it, and the call for a verdict five minutes before a check's time is up (E-1957).
+- Goals 2 to 4 ran with a local copy of the plan fix that belongs to PR 204 (E-1462, here E-1421 and E-1428).
 
 ## What this does not show
 - Anything about the owner's PC, Windows, his own keys, his phone: `npm run live:verify` there after the deploy.
-- A goal that sleeps through "every model at its limit" and wakes by itself, live (tested with scripted models only).
-- A rate. Three goals, one run each; free models differ from hour to hour.
+- A goal that sleeps through "every model at its limit", wakes by itself **and goes on with its work**, live (tested with scripted models only). Goal 4 woke by
+  itself, but the models were still at their limit, and then the container was cut off.
+- A rate. Four goals, one run each; free models differ from hour to hour.
 - A page's text beyond what the reader sends: 14,000 characters, long pages with lines cut at 160 (the cut shows); text in pictures and tooltips.
 - That goal 1 was right by an independent check: it had written no checklist, so nobody looked but the session that did the work. And goal 3's four
   final checks never looked at its report, for which its checklist had no line. Both are E-1954, fixed after these goals (ADR-0392).

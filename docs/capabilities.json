@@ -851,8 +851,8 @@
    "issues": [
     "E-820"
    ],
-   "gaps": "Not run on the owner's PC, Windows or his keys: `npm run live:verify -- --only live-goal --limit-min 120` there after a deploy. A goal that sleeps through a limit of every model and wakes by itself was seen with scripted models only. One run each, not a rate.",
-   "liveEvidence": "2026-12-22 and 23, cloud container, free models without a key: three goals, across SIGKILL, clean restarts, power cuts and model limits (docs/evals/live-goals-2026-12-22.md)."
+   "gaps": "Not run on the owner's PC, Windows or his keys: `npm run live:verify -- --only live-goal --limit-min 120` there after a deploy. A goal that sleeps through a limit of every model, wakes and goes on was seen with scripted models only: live it woke, and the limit was still there. One run each, not a rate.",
+   "liveEvidence": "2026-12-22 to 24, cloud container, free models without a key: four goals, across SIGKILL, clean restarts, power cuts and model limits (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "interrupted-task-resume",
@@ -897,8 +897,8 @@
      "test/unit/goal-asked-adr0392.test.ts"
     ]
    },
-   "gaps": "A free model checks as well as it can: of one check's last four faults three were not there. It judges the checklist and what of the request no line of it covers (ADR-0392, scripted models only so far); a goal of one or two sentences without a checklist has no independent check. The program gate (E-374) does not see source written by a shell command (E-951).",
-   "liveEvidence": "2026-12-23, cloud container, free models without a key: eight final checks and their second looks in two live goals (docs/evals/live-goals-2026-12-22.md)."
+   "gaps": "A free model checks as well as it can: of one check's last four faults three were not there. It judges the checklist and what of the request no line of it covers (ADR-0392, seen live in one goal); a goal of one or two sentences without a checklist has no independent check. The program gate (E-374) does not see source written by a shell command (E-951).",
+   "liveEvidence": "2026-12-23 and 24, cloud container, free models without a key: ten final checks and their second looks in three live goals (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "mission-object",
