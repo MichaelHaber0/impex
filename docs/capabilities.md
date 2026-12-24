@@ -280,10 +280,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   not; E-211: 271 messages by another author, 0 misread, 63 of 95 wishes understood, a ceiling of the eval).
   `npm run eval:adaptive` measures it against the old behaviour (mocked; live adherence not measured, E-212).
 - Earlier talk comes up by itself (ADR-0387, `src/shared/recall.ts`, `src/memory/talk.ts`): what Michael said and what IMPEX answered, weeks ago and
-  in any of his chats, stands in the prompt when it belongs to what he writes now: by word forms, near words, a slip of the finger, a day
-  ("yesterday"), or because it matters (an allergy for a dinner). No model call, at most four lines, silent when nothing fits. `recall` searches and
-  opens past talk with the notes, `forget` hides it for good. Answers that may repeat a stranger's words are named in the prompt, never quoted;
-  private data stays in its chat. Saved notes are matched the same way. Measured in `npm run eval:adaptive`, live in `docs/evals/recall-2026-12-23.md`.
+  in any of his chats, is put right before the message it belongs to: by word forms, near words, a slip of the finger, a day ("yesterday"),
+  what IMPEX has just named ("how much was it last time"), or because it matters (an allergy for a dinner). No model call, at most four
+  lines, silent when nothing fits. `recall` searches and opens past talk with the notes, `forget` hides it for good. Answers that may repeat
+  a stranger's words are named, never quoted; private data stays in its chat. Saved notes are matched the same way. Measured in
+  `npm run eval:adaptive`, live in `docs/evals/recall-2026-12-23.md`.
 - Self-improvement (`IMPEX_SELF_IMPROVE=on`, ADR-0019): reflection after tasks proposes skills Michael accepts in the chat
   window, skills track outcomes, `create_tool`/`run_tool` self-written script tools, the seeded `improve-yourself` skill.
 

@@ -17,6 +17,19 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-24: what was said earlier comes up by itself, on both lines (Claude Code, branch claude/project-thread-vmxtw2, draft PR; ADR-0387, E-1670..E-1689)
+- Why: the owner asked for "better active recall in chat". On his line old talk was in no prompt and `recall` read notes only; the public number went by exact words.
+- Changed: one engine (`src/shared/{recall,words,days,lasting,meaning,notes}.ts`, table `meaning.br`, 1.6 MB, MIT); owner's line `src/memory/talk.ts`, `memory/tools.ts`, `orchestrator.ts`
+  (`earlierTalk`), `agent.ts` (`earlier`: right before his message, never saved), `app.ts`; public line `src/public/talk-index.ts`, `tenant-store.ts`, `conversation.ts`. `forget` now also covers his other
+  chats and `recall_past` (E-1687). An address or number that only IMPEX had written in old talk is not a known one (E-1681).
+- Holds PR 205 at 81fa782c, so 204, and 202, 206, 207, 208 as they were then.
+- Verified: mocked: every row has a test that was red before; three made-up people in `eval:adaptive`; the full run is in the PR. Live with keyless free models and invented people, both lines, with and
+  without the change: `docs/evals/recall-2026-12-23.md`.
+- Not verified: the server, the PC, a phone, Groq and Gemini.
+- Deploy: install `deploy/impex-public-memory.conf` (PR 203) on the public line FIRST: under 180 MB the kernel ends it otherwise. The line makes the tables `talk`, `talk_terms`, `talk_replies` at the first start and reads old messages in 200 at a time; about 10 MB more memory under
+  load (142 to 149 MB). Way back rehearsed: the older version ignores the tables, and its deletes still clear them.
+- Open: E-1688 (`recall_past` keeps a second index, after PR 207), E-1678, E-1679.
+
 ## 2026-12-23: everyday jobs on free models, measured, fixed, measured again (Claude Code, branch claude/project-thread-5vph5f, PR 204; ADR-0369..0371, E-1460..E-1479, E-1590..E-1609, E-1730..E-1739, E-1770..E-1779, E-1870..E-1876)
 - Measured: `npm run eval:everyday:live` in a cloud container without any key, three times the same 20 jobs, of which 18 can be tested there: 14 passed on main 5889026, 11 on 31fa29b9, 13 on d5567291. Then 14 questions written before they were run: 11 on 43d7fdd2 (12 really done); six more, four of them about a part of a long page: 6 on 2013b458; four with every search engine refusing: 4 on 164afae5. Reports: `docs/evals/everyday-*2026-12-2*.md`. **No better rate is shown**: the free models' speed that hour moves a run by about three jobs. What is shown is why jobs failed, and that those causes are gone.
 - Changed, search and pages: `web-search.ts`, `world.ts`, `public/web.ts`, `html.ts`, `fetch-url.ts` (`find`), `shared/passages.ts`, `research/`. Plans and "done": `plan.ts`, `completion.ts`, `evidence.ts`, `code-modes.ts`, `verifier.ts`, `agent.ts`. Models: `router.ts`, `openai-compat.ts` (answers in pieces, Kilo only), `free-providers.ts`, `scout.ts`, `probe.ts`, `tool-args.ts`. Private data: `private-routes.ts`, `registry.ts`, `contacts.ts`, `email/tools.ts`. Files and tables: `data.ts`, `docs.ts`, `artifacts.ts`, `chat/hub.ts`, `playbooks/gate.ts`, `deliverables.ts`. Dates, weather, sums: `datetime.ts`, `weather.ts`, `shared/units.ts`, `calculate.ts`. **The clock (E-1737)**: `config/env-file.ts` puts every IMPEX program on the owner's time.
@@ -397,11 +410,6 @@ Format:
 - Verified: `npm run check` (numbers in the PR). New tests: recorder privacy and lifecycle, 12 analyzer rules, hub end to end, findings store, public hook, controller pickup and acceptance. All mocked.
 - Not verified: a real chat, a real Photon delivery, a real controller cycle; the rules' false-positive rate on real conversations (E-382).
 - Follow-up (owner: merge and deploy): `app.sessionLog` was never returned from `createApp`, so no real chat was recorded; fixed with a test that failed before. Server findings go to the PC over the bridge (`ship.ts`, `POST /v1/session-findings`), the controller finds the folder by a pointer file. Open: pilot wiring of `publicLineHook`, a live bridge run. Not deployed.
-
-## 2026-12-06: Public landing page (Codex, branch codex/public-landing-page, PR #84)
-- Changed: Light paper-and-pencil landing page introducing IMPEX as free, with the IMPEX mascot and “Hand it over” enrollment link.
-- Verified: Chromium at 1440 and 390 pixels, signup navigation and mocked verification email. `npm run check` passed with 1,922 passes, 0 failures, 9 skips and five offline evaluations.
-- Open: Draft review and deployment. Live enrollment was not tested.
 
 ## 2026-12-09 (night): free voice calls, web call page + free Cloudflare voice (Claude Code, branch claude/project-thread-wy0ty6, draft PR)
 - Why: owner asked to call IMPEX from the public number with a good free voice. A real phone call to the shared iMessage number is not possible at $0 (ADR-0176 has the table, E-332).

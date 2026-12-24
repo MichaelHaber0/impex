@@ -825,9 +825,10 @@
    },
    "issues": [
     "E-1678",
-    "E-1679"
+    "E-1679",
+    "E-1688"
    ],
-   "gaps": "Seen live only on keyless free models in a container with invented people (docs/evals/recall-2026-12-23.md); not on the server, not with Groq or Gemini, not from a phone. Near words and topics are English."
+   "gaps": "Seen live only on keyless free models in a container with invented people (docs/evals/recall-2026-12-23.md); not on the server, not with Groq or Gemini, not from a phone. About one thing in five that a new person said earlier does not come up by itself. Near words and topics are English."
   },
   {
    "id": "memory-lifecycle",

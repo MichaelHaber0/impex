@@ -1,6 +1,6 @@
 // How near two texts are in meaning (ADR-0387): "who's taking the pictures" and "our photographer is Jonah" share no word. A
 // table of 27,558 English words and word pieces with 128 small numbers for each; a text is the sum of its words. No model runs
-// and nothing leaves the machine: some 20 microseconds a message, about 4 MB of memory from the first use on. It says what two
+// and nothing leaves the machine: some 20 microseconds a message, some 14 MB while it is opened, about 4 MB from then on. It says what two
 // texts are about, not that they agree, so it only ranks earlier talk; it is never used for who gets something, for an amount
 // or for what is deleted.
 //
