@@ -1713,17 +1713,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       }
       const timeout = AbortSignal.timeout(60_000);
       const started = now();
-      ledger.begin(key, 400);
+      const begun = ledger.begin(key, 400);
       try {
         const r = await registry.get(provider as ProviderId).complete({
           model: { provider: provider as ProviderId, id: model, maxOutputTokens: req.maxTokens, priceUsdPerMTok: FREE_PRICE, pricesCheckedOn: "free tier" },
           system: req.system, messages: req.messages, maxTokens: req.maxTokens, signal: timeout, tools: req.tools, effort: "low",
         });
-        ledger.settled(key, { tokens: r.tokens.input + r.tokens.output, promptTokens: r.tokens.input, ...(r.rate ? { rate: r.rate } : {}) });
+        ledger.settled(key, { call: begun, tokens: r.tokens.input + r.tokens.output, promptTokens: r.tokens.input, ...(r.rate ? { rate: r.rate } : {}) });
         return { ok: true, text: r.text, ms: now() - started, native: r.native, ...(r.toolCalls ? { toolCalls: r.toolCalls } : {}), ...(r.rate ? { rate: r.rate } : {}) };
       } catch (e) {
         const me = classifyError(e, provider as ProviderId, { timeout });
-        if (me.kind === "RATE_LIMIT") ledger.limited(key, { message: me.message, ...(me.retryAfterMs !== undefined ? { retryAfterMs: me.retryAfterMs } : {}), ...(me.rate ? { rate: me.rate } : {}) });
+        if (me.kind === "RATE_LIMIT") ledger.limited(key, { call: begun, message: me.message, ...(me.retryAfterMs !== undefined ? { retryAfterMs: me.retryAfterMs } : {}), ...(me.rate ? { rate: me.rate } : {}) });
         return { ok: false, kind: me.kind, message: me.message, ms: now() - started, ...(me.status !== undefined ? { status: me.status } : {}), ...(me.rate ? { rate: me.rate } : {}) };
       }
     };

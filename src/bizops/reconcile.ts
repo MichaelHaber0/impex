@@ -96,6 +96,7 @@ function load(t: Table, side: "bank" | "ledger", skipped: Skipped[], given: stri
   const text = side === "bank" ? "description" : "memo", ref = side === "bank" ? "id" : "ref";
   const payeeOf = (cells: Record<string, string>) => (side === "ledger" ? (cells.payee ?? "").trim() : "");
   const out: Line[] = [];
+  const unknown = new Set<string>();
   for (const { line, cells } of t.rows) {
     const d = parseDate(cells.date);
     if (d.kind !== "ok") { skipped.push({ file: t.name, line, reason: `date: ${d.kind === "empty" ? "missing" : d.reason}` }); continue; }
@@ -103,18 +104,22 @@ function load(t: Table, side: "bank" | "ledger", skipped: Skipped[], given: stri
     if (a.kind !== "ok") { skipped.push({ file: t.name, line, reason: `amount: ${a.kind === "empty" ? "missing" : a.reason}` }); continue; }
     if (a.value === 0) { skipped.push({ file: t.name, line, reason: "amount is zero" }); continue; }
     const named = foreign ? { kind: "empty" as const } : currencyOf(cells.currency);
-    if (named.kind === "bad") { skipped.push({ file: t.name, line, reason: `currency: ${named.reason}` }); continue; }
-    const currency = named.kind === "ok" ? named.value : [cells.amount, cells.debit, cells.credit].map(currencyInAmount).find(Boolean) ?? given;
+    const inAmount = [cells.amount, cells.debit, cells.credit].map(currencyInAmount).find(Boolean);
+    // What IMPEX does not know as a currency ("USDT") is still one: the line counts, and is compared with lines that say the same.
+    const asWritten = named.kind === "bad" && !inAmount ? cells.currency!.trim().replace(/\s+/g, " ").toUpperCase().slice(0, 30) : undefined;
+    if (asWritten) unknown.add(asWritten);
+    const currency = named.kind === "ok" ? named.value : inAmount ?? asWritten ?? given;
     const payee = payeeOf(cells);
     const body = (cells[text] ?? "").trim() || payee; // an accounting export often leaves the memo blank and names the payee
     out.push({ side, line, date: d.value, amount: a.value, text: body, ref: (cells[ref] ?? "").trim(), tokens: tokensOf(payee && payee !== body ? `${body} ${payee}` : body), ...(currency ? { currency } : {}) });
   }
+  if (unknown.size) notes.push(`${t.name}: its currency column says ${[...unknown].slice(0, 5).map((u) => `"${u}"`).join(", ")}${unknown.size > 5 ? ` and ${unknown.size - 5} more` : ""}, not a currency code such as USD. Those lines were only compared with lines that say the same or name no currency.`);
   return out;
 }
 
 /** The sums of each currency; a pair counts under the code either of its lines names, so each currency's sums add up. */
 function sumsOf(bank: Line[], ledger: Line[], matches: Match[]): CurrencySums[] {
-  const code = (a: string | undefined, b: string | undefined) => (a && a.length === 3 ? a : b && b.length === 3 ? b : a ?? b);
+  const code = (a: string | undefined, b: string | undefined) => [a, b].find((x) => x && /^[A-Z]{3}$/.test(x)) ?? a ?? b;
   const of = new Map<Line, string | undefined>([...bank, ...ledger].map((x) => [x, x.currency]));
   for (const m of matches) { const c = code(m.bank.currency, m.ledger.currency); of.set(m.bank, c); of.set(m.ledger, c); }
   const by = new Map<string | undefined, CurrencySums>();

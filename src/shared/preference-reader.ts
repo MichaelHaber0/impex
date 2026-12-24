@@ -56,6 +56,10 @@ const BULLETS = String.raw`(?:bullet\s+(?:points?|lists?)|bullets?)`;
 const HATE = String.raw`(?:I\s+)?(?:(?:really|honestly|absolutely|kinda)\s+)?(?:hate|can't\s+stand|don't\s+(?:like|want|need))(?:\s+(?:the|these|your|getting|reading))?`;
 const PROSE = String.raw`(?:sentences|paragraphs|prose|text)`;
 const FORMAL = String.raw`(?:formal|professional)`;
+/** A beginner at this, or at computers: "a beginner at chess" and "new to this town" say nothing of how to explain. */
+const AT_THIS = String.raw`(?=\s*(?:$|[,.!?;:]|(?:and|so|but|here|stuff|kind\s+of)\b|(?:at|in|with|to|on)\s+(?:(?:this|that|it|all\s+(?:of\s+)?this)\s*(?:$|[,.!?;:]|(?:and|so|but|stuff|kind\s+of)\b)|coding|programming|computers?|software|tech(?:nology)?)))`;
+/** "Don't ask" with nobody else named behind it: "no need to ask Bob" is about Bob. */
+const ASK = String.raw`ask(?!\s+(?!(?:me|first|back|for|so|about|any|every|each|all|again|permission|questions?|too|that|this|these|those|stupid|dumb|silly|unnecessary|more|clarifying|follow|if|when|unless|because|cuz|or|and|just|please|thanks|before|twice|now|always|here|anymore|IMPEX|bro|man|dude)\b)[\w'])`;
 const CASUAL = String.raw`(?:casual|relaxed|informal|chill|lowkey)`;
 const rule = (dim: PreferenceDim, value: string, parts: string[], kind: { named?: true; fact?: true } = {}): Rule => ({ dim, value, re: new RegExp(String.raw`(?<![\w'])(?:${parts.join("|")})(?![\w'])`, "i"), ...kind });
 const RULES: Rule[] = [
@@ -83,7 +87,7 @@ const RULES: Rule[] = [
   ]),
   rule("technical", "expert", [
     String.raw`I'm\s+(?:an?\s+)?(?:(?:senior|software|backend|frontend|web|full[-\s]?stack)\s+)*(?:developer|engineer|programmer|coder|dev)(?!\s+(?:advocate|relations|recruiter|manager|friend|job|role|position))`,
-    String.raw`I'm\s+(?:technical|not\s+a\s+beginner)`, String.raw`I\s+(?:know\s+how\s+to\s+(?:code|program)|(?:write\s+(?:code|software)|code|program)\s+for\s+a\s+living)`,
+    String.raw`I'm\s+(?:technical|not\s+a\s+beginner${AT_THIS})`, String.raw`I\s+(?:know\s+how\s+to\s+(?:code|program)|(?:write\s+(?:code|software)|code|program)\s+for\s+a\s+living)`,
   ], { fact: true }),
   rule("technical", "expert", [
     String.raw`(?:skip|no\s+need\s+(?:to\s+explain|for))\s+the\s+(?:basics|eli5|beginner\s+(?:stuff|parts?)|intro(?:\s+(?:stuff|parts?))?)`, String.raw`(?:you\s+)?don't\s+(?:(?:need|have)\s+to\s+)?explain\s+(?:the\s+)?(?:basics|programming|coding|code)(?:\s+to\s+me)?`,
@@ -91,7 +95,7 @@ const RULES: Rule[] = [
     String.raw`the\s+technical\s+(?:breakdown|version|explanation)`, String.raw`talk\s+to\s+me\s+like\s+(?:I'm\s+)?an?\s+(?:dev|developer|engineer|programmer|expert|pro)`, String.raw`assume\s+(?:that\s+)?I\s+know\s+(?:the\s+basics|what\s+[^,.!?]{1,40}\s+(?:is|are|means?))`,
   ]),
   rule("technical", "plain", [
-    String.raw`I'm\s+(?:not\s+(?:very\s+|really\s+)?(?:technical|tech[-\s]?savvy)|not\s+(?:very\s+|really\s+)?good\s+with\s+(?:computers|tech(?:nology)?)|not\s+an?\s+(?:techie|tech\s+person|programmer|developer|engineer)|a\s+beginner|new\s+to\s+(?:this|it|coding|tech))`,
+    String.raw`I'm\s+(?:not\s+(?:very\s+|really\s+)?(?:technical|tech[-\s]?savvy)|not\s+(?:very\s+|really\s+)?good\s+with\s+(?:computers|tech(?:nology)?)|not\s+an?\s+(?:techie|tech\s+person|programmer|developer|engineer)|(?:a\s+(?:complete\s+|total\s+|absolute\s+)?beginner|new(?!\s+here))${AT_THIS})`,
   ], { fact: true }),
   rule("technical", "plain", [
     String.raw`(?:explain|talk|speak|say)\s+(?:it\s+|this\s+|that\s+|things\s+)?(?:to\s+me\s+)?(?:(?:more\s+)?simply|in\s+(?:plain|simple|simpler)\s+(?:english|language|words|terms)|like\s+(?:I'm\s+(?!an?\s+(?:expert|pro|dev|developer|engineer|programmer)\b)[\w' ]{1,40}|a\s+normal\s+person))`,
@@ -127,7 +131,7 @@ const RULES: Rule[] = [
   rule("questions", "fewer", [
     String.raw`(?:stop|quit)\s+(?:asking(?:\s+me)?(?:\s+(?:(?:so\s+many|all\s+(?:these|those)|these|stupid)\s+)?(?:questions|things|stuff|follow[-\s]?ups?))?|bugging\s+me|checking\s+with\s+me)`, String.raw`(?:(?:ask|asking)\s+(?:me\s+)?)?(?:fewer|less|so\s+many)\s+questions`, String.raw`(?:no|zero)(?:\s+more)?\s+(?:follow[-\s]?up\s+|clarifying\s+)?questions`, String.raw`one\s+question\s+(?:max|at\s+most)(?:\s+per\s+(?:message|answer|reply))?`, String.raw`stop\s+(?:interrogating|questioning)\s+me`,
     String.raw`(?:decide|figure)\s+(?:it\s+|that\s+|the\s+details\s+|things\s+|everything\s+|small\s+things\s+|routine\s+things\s+)?(?:out\s+)?(?:yourself|on\s+your\s+own)`, String.raw`use\s+your\s+(?:own\s+)?judge?ment`,
-    String.raw`(?:(?:you\s+)?don't\s+(?:(?:need|have)\s+to\s+)?|no\s+need\s+to\s+)(?:ask(?:\s+me)?(?:\s+(?:first|back|for\s+permission|so\s+much|about\s+(?:every|small|little)\s+(?:thing|detail|step)s?))?|(?:bother|bug)\s+me\s+with\s+(?:(?:small|little|minor|every|these)\s+)?(?:decisions?|details?|things?|stuff|questions?))`,
+    String.raw`(?:(?:you\s+)?don't\s+(?:(?:need|have)\s+to\s+)?|no\s+need\s+to\s+)(?:${ASK}(?:\s+me)?(?:\s+(?:first|back|for\s+permission|so\s+much|about\s+(?:every|each|all\s+the|small|little)\s+(?:(?:single|small|little|tiny)\s+)?(?:thing|detail|step)s?))?|(?:bother|bug)\s+me\s+with\s+(?:(?:small|little|minor|every|these)\s+)?(?:decisions?|details?|things?|stuff|questions?))`,
     String.raw`you\s+ask\s+(?:me\s+)?${VERY}(?:too\s+)?(?:many\s+(?:questions|things)|much)`, String.raw`why\s+do\s+you\s+keep\s+asking(?:\s+me)?(?:\s+(?:things|questions|stuff))?`,
   ]),
   rule("questions", "more", [
