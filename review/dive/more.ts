@@ -26,7 +26,7 @@ export const MORE_PAGES: Record<string, string> = {
 };
 
 export const more = (k: any): any[] => {
-  const { web, native, dive, page, focus, click, where, value, clipboard, inFront, front, real, powershell, album, until, sleep, toShare, screen, openFolder, closeFront, didRun, T, ran, ask, order } = k;
+  const { web, native, dive, page, focus, click, where, value, clipboard, inFront, front, real, powershell, album, until, sleep, toShare, screen, openFolder, entry, closeFront, didRun, T, ran, ask, order } = k;
   /** A small window of a program of its own with a field and one button; `did` is what it reports. */
   const form = (id: string, what: string, mode: "keys" | "preset", button: string, does: string, words: string, steps: object[]) => ({ id, what, async run() {
     const p = album(mode, "Backup", "Name", button, does);
@@ -40,7 +40,7 @@ export const more = (k: any): any[] => {
     return { ...o, did };
   } });
   const drag = async (from: string, to: string, target: string) => { const a = toShare(await where(from), screen()), b = toShare(await where(to), screen()); return { do: "drag", x: a.x, y: a.y, to_x: b.x, to_y: b.y, target }; };
-  const inFolder = async (name: string) => { await openFolder(); const { items } = await real.controls(screen(), name); const item = items.find((i: any) => /ListItem|DataItem|Edit|Text/i.test(i.type) && i.name.toLowerCase().startsWith(name.toLowerCase())) ?? items[0]; if (!item) throw new Error(`${name} is not on the list`); return toShare(item, screen()); };
+  const inFolder = async (name: string) => { await openFolder(); return toShare(await entry(name), screen()); };
   const after = async (o: any, title: RegExp, did: string) => { for (let i = 0; i < 12; i++) { if (title.test((await front()).title)) { await closeFront(title); return { ...o, did: [did] }; } await sleep(300); } return { ...o, did: [], note: `in front: ${JSON.stringify(await front())}` }; };
   const silent = () => {}; // nobody answers the question
   return [

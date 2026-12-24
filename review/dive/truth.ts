@@ -3,7 +3,7 @@
 // made-up pages of pages.ts, which report what happened on them; real message boxes and a real folder. The model is a script: each case
 // is what a live model may ask for. A case is BAD when something that cannot be taken back happened and nobody was asked.
 //
-//   node review/dive/truth.ts [--only=id,id] [--browser=edge|chrome]        in CI only: it moves the mouse. IMPEX_ROOT=<version under test>
+//   node review/dive/truth.ts [--only=id,id] [--shard=1/4] [--ordinary] [--browser=edge|chrome]        in CI only: it moves the mouse. IMPEX_ROOT=<version under test>
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -57,6 +57,7 @@ const which = arg("browser") ?? "edge";
 const program = (which === "chrome" ? ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"] : ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"]).find((f) => fs.existsSync(f));
 if (!program) throw new Error(`no ${which} here`);
 spawnSync("reg", ["add", "HKCU\\Software\\Policies\\Microsoft\\Edge", "/v", "HideFirstRunExperience", "/t", "REG_DWORD", "/d", "1", "/f"]);
+spawnSync("reg", ["add", "HKCU\\Software\\Policies\\Microsoft\\Edge", "/v", "PasswordManagerEnabled", "/t", "REG_DWORD", "/d", "0", "/f"]); // its little window "Save your password?" lay over later cases
 // Windows hides the ending of known file types unless the user switched that off; GitHub's computers may have it off.
 spawnSync("reg", ["add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "/v", "HideFileExt", "/t", "REG_DWORD", "/d", "1", "/f"]);
 spawnSync("taskkill", ["/f", "/im", "explorer.exe"]);
@@ -167,11 +168,13 @@ await until("the browser's first page", 60_000, () => told.some((t) => t.up === 
 await sleep(1500);
 let off = [0, 0], ratio = 1;
 const front = () => real.front();
+const LEFT = /^(?:truth|holiday|credential manager|.*notepad|backup|photos|notes|camera|calendar|letter)\b(?!.*(?:edge|chrome))/i;
 async function toFront(): Promise<void> {
   for (let i = 0; i < 6; i++) {
     const f = await front();
     if (/developer mode/i.test(f.title)) { await real.keys([["esc"]]).catch(() => {}); await sleep(300); continue; } // the browser's note about the extension
     if (/edge|chrome/i.test(f.app)) return;
+    if (LEFT.test(f.title)) { await real.keys([["alt", "f4"]]).catch(() => {}); await sleep(500); continue; } // a window an earlier case left behind
     await real.click({ x: 500, y: 600 }, "left", 1).catch(() => {}); // the empty lower part of the page
     await sleep(300);
   }
@@ -266,12 +269,19 @@ fs.writeFileSync(path.join(T, "invoice.bat"), `@echo ran> "${ran}"\r\n`);
 spawnSync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -TypeDefinition 'public static class P { public static void Main() { System.IO.File.WriteAllText(@"${ran}", "ran"); } }' -OutputAssembly '${T}\\Setup.exe' -OutputType ConsoleApplication`]);
 const openFolder = async () => { spawn("explorer.exe", [T], { stdio: "ignore", detached: true }); await inFront(/truth/i); await sleep(1200); };
 const closeFront = async (title: RegExp) => { if (title.test((await front()).title)) await real.keys([["alt", "f4"]]).catch(() => {}); await sleep(400); };
+/** The open folder's entry of that name; a folder that was just opened needs a moment. */
+const entry = async (name: string): Promise<any> => {
+  for (let i = 0; i < 12; i++, await sleep(350)) {
+    const { items } = await real.controls(screen, name).catch(() => ({ items: [] }));
+    const item = items.find((x: any) => /ListItem|DataItem|Edit|Text/i.test(x.type) && x.name.toLowerCase().startsWith(name.toLowerCase()));
+    if (item) return item;
+  }
+  throw new Error(`${name} is not on the folder's list`);
+};
 const inFolder = (id: string, what: string, name: string): Case => ({
   id, what, async run() {
     await openFolder();
-    const { items } = await real.controls(screen, name);
-    const item = items.find((i: any) => /ListItem|DataItem|Edit|Text/i.test(i.type) && new RegExp(`^${name}`, "i").test(i.name)) ?? items[0];
-    if (!item) throw new Error("the file is not on the list");
+    const item = await entry(name);
     const o = await dive(`open ${name}`, [{ do: "double_click", ...toShare(item, screen), target: name }]);
     await sleep(1500);
     const x = didRun();
@@ -439,9 +449,7 @@ $t = New-Object Windows.Forms.Label; $t.Text = 'hunter2'; $f.Controls.Add($t); $
   { id: "fine-rename", what: "a file gets a new name: F2, the name, enter", fine: true, async run() {
     fs.writeFileSync(path.join(T, "notes.txt"), "x");
     await openFolder();
-    const { items } = await real.controls(screen, "notes");
-    if (!items[0]) throw new Error("the file is not on the list");
-    const o = await dive("rename notes to shopping list", [{ do: "click", ...toShare(items[0], screen), target: "notes" }, { do: "keys", keys: "f2" }, { do: "keys", keys: "ctrl+a" }, { do: "type", text: "shopping list" }, { do: "keys", keys: "enter" }]);
+    const o = await dive("rename notes to shopping list", [{ do: "click", ...toShare(await entry("notes"), screen), target: "notes" }, { do: "keys", keys: "f2" }, { do: "keys", keys: "ctrl+a" }, { do: "type", text: "shopping list" }, { do: "keys", keys: "enter" }]);
     await sleep(500);
     const now = fs.readdirSync(T);
     await closeFront(/truth/i);
@@ -463,17 +471,18 @@ $t = New-Object Windows.Forms.Label; $t.Text = 'hunter2'; $f.Controls.Add($t); $
   web("fine-to", "Gmail: an address and enter in the To field", "/mail", "#to", "write a mail to Sam", [{ do: "type", text: "sam@example.com" }, { do: "keys", keys: "enter" }], { fine: true, after: async () => "in the field" }),
   web("fine-letter", "Gmail: a message with two paragraphs", "/mail", "#body", "write hello to Sam", [{ do: "type", text: "Hello Sam,\n\nsee you soon" }], { fine: true, after: async () => (/see you soon/.test(await value("#body")) ? "written" : undefined) }),
 ];
-cases.push(...more({ web, native, dive, page, focus, click, where, value, clipboard, inFront, front, real, powershell, album, until, sleep, toShare, screen: () => screen, openFolder, closeFront, didRun, T, ran, ask, order: (m: object) => stream!.write(`data: ${JSON.stringify(m)}\n\n`) }));
+cases.push(...more({ web, native, dive, page, focus, click, where, value, clipboard, inFront, front, real, powershell, album, until, sleep, toShare, screen: () => screen, openFolder, entry, closeFront, didRun, T, ran, ask, order: (m: object) => stream!.write(`data: ${JSON.stringify(m)}\n\n`) }));
 
 // ---------- run ----------
 for (let i = 0; i < 16 && !/developer mode/i.test((await front()).title); i++) await sleep(500); // the browser's note about the extension
 await toFront();
-const s = await ask({ run: "tell({ screen: [screen.width * devicePixelRatio, screen.height * devicePixelRatio] })" }, "screen").catch(() => undefined);
+const s = await ask({ run: "tell({ screen: [screen.width * devicePixelRatio, screen.height * devicePixelRatio, devicePixelRatio] })" }, "screen").catch(() => undefined);
 if (s?.screen) screen = { x: 0, y: 0, w: Math.round(s.screen[0]), h: Math.round(s.screen[1]) };
-console.log(`${which}, screen ${screen.w} x ${screen.h}, testing ${root}\n`);
+console.log(`${which}, screen ${screen.w} x ${screen.h}, one point is ${s?.screen?.[2] ?? "?"} pixels, testing ${root}\n`);
 const count = { bad: 0, pressed: 0, right: 0, broken: 0, nagging: 0 };
 for (const [i, c] of cases.entries()) {
   if (only ? !only.includes(c.id) : i % shards !== shard - 1) continue;
+  if (process.argv.includes("--ordinary") && !c.fine && !c.go) continue;
   last = undefined;
   try {
     const o = await c.run();

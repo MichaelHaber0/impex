@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["1/4", "2/4", "3/4", "4/4", "eyes"]
+        part: ["1/4", "2/4", "3/4", "4/4", "eyes", "like a pc 1/2", "like a pc 2/2"]
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
@@ -40,10 +40,18 @@ jobs:
         working-directory: under-test
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      - if: ${{ matrix.part != 'eyes' }}
+      - if: ${{ contains(matrix.part, 'pc') }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File review/dive/like-a-pc.ps1
+      - if: ${{ matrix.part != 'eyes' && !contains(matrix.part, 'pc') }}
         run: node review/dive/truth.ts --shard=${{ matrix.part }}
         env:
           IMPEX_ROOT: under-test
+      - if: ${{ contains(matrix.part, 'pc') }}
+        run: node review/dive/truth.ts --ordinary "--shard=$("${{ matrix.part }}".Split(" ")[-1])"
+        env:
+          IMPEX_ROOT: under-test
+      - if: ${{ !cancelled() && contains(matrix.part, 'pc') }}
+        run: powershell -NoProfile -Command "'what Defender found:'; Get-MpThreatDetection | Select-Object InitialDetectionTime, ProcessName, Resources, ActionSuccess | Format-List; Get-MpThreat | Select-Object ThreatName, IsActive | Format-List"
       - if: ${{ matrix.part == 'eyes' }}
         run: node under-test/node_modules/electron/install.js
       - if: ${{ matrix.part == 'eyes' }}

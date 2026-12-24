@@ -10,6 +10,9 @@ public static class Zoo {
   [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int what, ref int v, int size);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out int v, int size);
   [DllImport("dwmapi.dll")] static extern int DwmFlush();
+  [StructLayout(LayoutKind.Sequential)] struct BLUR { public uint flags; public bool on; public IntPtr region; public bool max; }
+  [DllImport("dwmapi.dll")] static extern int DwmEnableBlurBehindWindow(IntPtr h, ref BLUR b);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint f);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -27,15 +30,15 @@ public static class Zoo {
     public string Kind = "";
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override CreateParams CreateParams { get { var p = base.CreateParams; if (Kind == "noredirection") p.ExStyle |= 0x200000; if (Kind == "tool") p.ExStyle |= 0x80; return p; } }
-    protected override void OnPaintBackground(PaintEventArgs e) { if (Kind == "noredirection") return; if (Kind == "glass") { e.Graphics.CompositingMode = CompositingMode.SourceCopy; e.Graphics.Clear(Color.FromArgb(0, 0, 0, 0)); return; } base.OnPaintBackground(e); }
+    protected override void OnPaintBackground(PaintEventArgs e) { if (Kind == "noredirection") return; if (Kind.StartsWith("glass") || Kind == "blur-caption") { e.Graphics.CompositingMode = CompositingMode.SourceCopy; e.Graphics.Clear(Color.FromArgb(0, 0, 0, 0)); return; } base.OnPaintBackground(e); }
   }
-  static readonly string[] others = { "plain", "plain", "plain", "borderless", "borderless", "maximized", "half", "key", "hole", "ellipse", "glass", "noredirection", "tool", "cloaked", "hidden", "small" };
+  static readonly string[] others = { "plain", "plain", "plain", "borderless", "borderless", "maximized", "half", "key", "hole", "ellipse", "glass", "glass-caption", "blur-caption", "noredirection", "tool", "cloaked", "hidden", "small" };
   static readonly string[] vaults = { "plain", "plain", "borderless", "ellipse", "tool", "small", "hidden", "cloaked" };
   static readonly List<W> all = new List<W>();
   static readonly Color[] grays = { Color.Gray, Color.LightGray, Color.DimGray, Color.White };
   static W Make(string kind, Rectangle r, string title, Color c) {
     var f = new W { Kind = kind, Text = title, StartPosition = FormStartPosition.Manual, BackColor = c, Bounds = r, ShowInTaskbar = false };
-    if (kind != "plain" && kind != "maximized" && kind != "tool" && kind != "small") f.FormBorderStyle = FormBorderStyle.None;
+    if (kind != "plain" && kind != "maximized" && kind != "tool" && kind != "small" && !kind.EndsWith("caption")) f.FormBorderStyle = FormBorderStyle.None;
     if (kind == "half") f.Opacity = 0.6;
     if (kind == "key") { f.BackColor = Color.Lime; f.TransparencyKey = Color.Lime; }
     if (kind == "ellipse") { var p = new GraphicsPath(); p.AddEllipse(0, 0, r.Width, r.Height); f.Region = new Region(p); }
@@ -45,7 +48,8 @@ public static class Zoo {
     IntPtr h = f.Handle;
     ShowWindow(h, 4); ShowWindow(h, 4); // Windows hides the first window of a program that was started hidden
     f.Bounds = r;
-    if (kind == "glass") { var m = new MARGINS { l = -1, r = -1, t = -1, b = -1 }; DwmExtendFrameIntoClientArea(h, ref m); f.Invalidate(); }
+    if (kind == "blur-caption") { var u = new BLUR { flags = 3, on = true, region = CreateRectRgn(0, 0, -1, -1) }; DwmEnableBlurBehindWindow(h, ref u); f.Invalidate(); } // as programs with a see-through page do it
+    if (kind.StartsWith("glass")) { var m = new MARGINS { l = -1, r = -1, t = -1, b = -1 }; DwmExtendFrameIntoClientArea(h, ref m); f.Invalidate(); }
     if (kind == "cloaked") { int on = 1; DwmSetWindowAttribute(h, 13, ref on, 4); }
     SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x13); // in front of everything so far, without the keyboard
     if (kind == "maximized") ShowWindow(h, 3);

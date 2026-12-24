@@ -2,7 +2,7 @@
 // Random arrangements of windows of many kinds (zoo.ps1) around one called "Bitwarden" that is painted magenta. What a picture of the screen
 // really shows is the truth; the helper of the version under test (Guard, See in src/dive/windows/Hands.cs) must never say less.
 //
-//   node review/dive/eyes.ts [--rounds=110] [--seed=201]        in CI only. IMPEX_ROOT=<version under test>
+//   node review/dive/eyes.ts [--rounds=130] [--seed=401]        in CI only. IMPEX_ROOT=<version under test>
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -68,7 +68,7 @@ for (const [what, line] of [["minimized, and all windows are shown side by side 
 await ask("gone");
 
 // ---------- random arrangements ----------
-const rounds = Number(arg("rounds", "110")), first = Number(arg("seed", "201"));
+const rounds = Number(arg("rounds", "130")), first = Number(arg("seed", "401"));
 const through = new Map<string, number>();
 let shown = 0, hidden = 0, careful = 0, leaks = 0;
 for (let i = first; i < first + rounds; i++) {
