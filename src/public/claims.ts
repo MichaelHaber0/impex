@@ -1,7 +1,7 @@
 // A small model sometimes says "your alarm is set" without having done anything. On the owner's line the verifier catches
 // that; here a fixed check of the finished reply does (ADR-0345): a claim about the iPhone or a background job needs the
 // tool that did it to have succeeded in this turn. It adds a sentence and never rewrites the reply.
-import { asksToKnow } from "../shared/asks.ts";
+import { asksAboutTheWorld, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
 import { asksToBeReminded, sameTimes } from "./promises.ts";
 
 const DENIES = /\b(?:not|never|cannot|unable|if|would|want|should|shall|could)\b|\b(?:do|does|did|have|has|had|is|are|was|were|wo|ca|would|could|should)n['’]?t\b|\?/i;
@@ -91,9 +91,11 @@ const A_WORK = /\b(?:translat\w*|stor(?:y|ies)|tales?|poems?|songs?|lyrics|jokes
 export function unbackedClaims(reply: string, did: ReadonlySet<string>, line = true, unsure: ReadonlyMap<string, string> = new Map(), before?: Before): string[] {
   const out = SAYS_UNSURE.test(reply) ? [] : [...unsure.values()].filter((s) => !reply.includes(s));
   // A sign stands for each quoted line while claims are looked for: the line is none, but it says which text is meant (E-2037).
-  const quotes: string[] = [], own = reply.replace(/["“][^"“”]*["”]/g, (q) => ` ${String.fromCharCode(0xe000 + quotes.push(q) - 1)} `);
+  const quotes: string[] = [], plain = reply.replace(/["“][^"“”]*["”]/g, (q) => ` ${String.fromCharCode(0xe000 + quotes.push(q) - 1)} `);
+  // What they told IMPEX themselves in this message, and what an answer only supposes, says nothing of what was done here.
+  const own = before?.text && ordersNothing(before.text) ? withoutTheirNews(plain, before.text) : plain;
   const whole = (s: string) => s.replace(/[\ue000-\uf8ff]/g, (sign) => quotes[sign.charCodeAt(0) - 0xe000] ?? sign);
-  const facts = Boolean(before) && (asksToKnow(before!.text) || A_WORK.test(before!.text));
+  const facts = Boolean(before) && (asksAboutTheWorld(before!.text) || A_WORK.test(before!.text));
   for (const c of CLAIMS) {
     if (!(line || c.anywhere) || c.needs.some((n) => did.has(n) || unsure.has(n))) continue;
     const claimed = (text: string) => sentencesOf(text).filter((s) => c.says.test(s) && !NOT.test(s));

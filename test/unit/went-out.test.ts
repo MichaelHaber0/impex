@@ -6,7 +6,7 @@ import { z } from "zod";
 import { testApp } from "./helpers.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { Tool } from "../../src/tools/registry.ts";
-import { asksToKnow } from "../../src/shared/asks.ts";
+import { asksAboutTheWorld, asksToKnow, withoutTheirNews } from "../../src/shared/asks.ts";
 import { saysItWentOut, saysMessageWentOut, TELLS_THEM } from "../../src/brain/went-out.ts";
 import { claimsUnrelatedAction, missingActionEvidence } from "../../src/brain/verifier.ts";
 
@@ -92,11 +92,64 @@ test("a joke and an example may say \"I sent\" (E-1917)", async () => {
 });
 
 test("which words ask to know something, and which order it", () => {
-  for (const said of ["who sent the first email?", "hey, what's the status of the invoice", "explain crm to me", "can you tell me when the meeting was moved", "check if ron replied to my email", "summarize my emails", "i got a weird text, what does it mean", "any new emails?"]) assert.equal(asksToKnow(said), true, said);
-  for (const said of ["create the invoice", "what's the weather, and email dana that i'm late", "is dana free? if so book a table", "how do i tell ron that i sold the car", "what should i text my boss", "dentist on friday at 3", "add dana to the crm", "when dana writes, forward it to me"]) assert.equal(asksToKnow(said), false, said);
+  for (const said of ["who sent the first email?", "hey, what's the status of the invoice", "explain crm to me", "can you tell me when the meeting was moved", "check if ron replied to my email", "summarize my emails", "i got a weird text, what does it mean", "any new emails?",
+    "my flight was cancelled, did the refund go through", "the email to ron was sent, right?", "i sent the mail, did ron answer"]) assert.equal(asksToKnow(said), true, said);
+  for (const said of ["create the invoice", "what's the weather, and email dana that i'm late", "is dana free? if so book a table", "how do i tell ron that i sold the car", "what should i text my boss", "dentist on friday at 3", "add dana to the crm", "when dana writes, forward it to me",
+    "does ron know about it? tell him if not", "who is coming? invite them all", "my flight was cancelled, can you book a new one?", "the meeting got moved to 4, can i get a reminder at 3:30", "write to ron that the deal was updated, right?", "is the site down? restart it", "dentist on friday at 3, is that ok",
+    `what does this say: ${"word ".repeat(3_000)}. and email it to dana`]) assert.equal(asksToKnow(said), false, said.slice(0, 80));
   for (const said of ["text ron that i booked the tickets", "please let my boss know i'm late", "reply to kai for me: ok", "can you message ron that i'm here?"]) assert.match(said, TELLS_THEM);
   for (const said of ["tell me a joke", "let me know when it rains", "text for kai: i uploaded the slides", "send me a text", "tell a story"]) assert.doesNotMatch(said, TELLS_THEM);
   // What he ordered is still no fact because a sentence says so.
   assert.deepEqual([claimsUnrelatedAction("The invoice was created.", []), claimsUnrelatedAction("The invoice was created.", [], { facts: true }), claimsUnrelatedAction("I created the invoice.", [], { facts: true })], [true, false, true]);
   assert.deepEqual([missingActionEvidence("The email was sent.", []), missingActionEvidence("The email was sent.", [], { facts: true }), missingActionEvidence("I sent the email.", [], { facts: true }), missingActionEvidence("The first email was sent in 1971.", [])], [true, false, true, false]);
+});
+
+test("asked whether something of his was done, and nothing shows it: \"yes, it was sent\" does not stand (E-1917)", async () => {
+  const none = "I have no record of that: nothing in this conversation shows that it was done.";
+  for (const [said, answer] of [
+    ["has everyone been told about the party", "Yes, the message was sent to all twelve guests."], ["has the invoice been sent yet", "Yes, the email was sent this morning."], ["when do the kids get picked up", "At 3. The message was sent to the nanny."], ["when is the exterminator coming", "The appointment was booked for Thursday morning."],
+    ["how did the follow up with the roofer go", "The email was sent and he will come on Friday."], ["what's the status of the acme invoice", "The invoice was created on Monday and it is still open."], ["my flight was cancelled, did the refund go through", "Yes, the refund was recorded yesterday."], ["does priya know the dinner is at 8", "Yes, the message was sent this afternoon."],
+    ["was my appointment cancelled", "Yes, the appointment was cancelled on Monday."], ["the email to ron was sent, right?", "Yes, the email was sent to Ron."], ["can you check if the appointment was cancelled", "Yes, the appointment was cancelled."], ["are you sure that the email was sent", "Yes, the email was sent."],
+  ] as const) {
+    const { app, gemini } = testApp({ gemini: Array.from({ length: 4 }, () => ({ reply: answer })) }, {}, { extraTools: [mail, search, note] });
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), said, { approve: async () => true });
+    app.close();
+    assert.deepEqual([r.text, r.status], [none, "incomplete"], said);
+    // He only asks: the model is never told to send or book it now.
+    const sentBack = gemini.calls.flatMap((q) => q.messages).filter((m) => m.role === "user" && m.text.startsWith("[IMPEX verifier"));
+    assert.ok(sentBack.length > 0 && sentBack.every((m) => m.text.includes("His message only asks: do not do it now.")), said);
+  }
+});
+
+test("what he told himself in the same message, and what an answer only supposes, is no claim (E-1917)", async () => {
+  for (const [said, answer] of [
+    ["my dentist appointment was cancelled, can i still get a refund", "Since the appointment was cancelled, most offices give the money back within a week. Call them and ask."], ["i sent the email to the wrong person, how bad is that", "The email was sent, so you cannot call it back, but you can write a short second one."],
+    ["the event was cancelled and i have 40 cakes, any ideas", "The event was cancelled, so sell the cakes to the office next door, or freeze half of them."], ["is it rude that the message was sent at midnight?", "Not really: the message was sent at midnight, but nobody has to read it then."],
+    ["the landlord says the email was sent last week but i got nothing", "Ask him to forward it: if the email was sent, he has it under Sent."], ["they cancelled my appointment last night. what are my rights", "Because the appointment was cancelled by the office, they owe you a new date."],
+    ["can i unsend an email on my phone", "Yes, for 30 seconds after the email was sent. After that it is gone."], ["why does my calendar show some events twice", "Most likely the event was added by two accounts. Turn one of them off in the settings."], ["how long do i have to dispute a payment on my card", "Usually 60 days after the payment was recorded on the statement."],
+    ["i got a text that my package was returned, is that a scam", "Most likely. The message was sent to thousands of numbers. Do not open the link."], ["did queen elizabeth ever send an email", "Yes, her first email was sent in 1976 from an army base."],
+  ] as const) {
+    const r = await ask(said, answer);
+    assert.deepEqual([r.text, r.status], [answer, "done"], said);
+  }
+  // What he told is one thing, what he asks another; and an order is not done because he spoke of it.
+  for (const [said, answer] of [
+    ["my appointment was cancelled, did the email to dana go out", "Yes, the email was sent to Dana."], ["the email was sent to the wrong ron, send it to ron@example.com", "Done. The email was sent to the right Ron."], ["dentist on friday at 3, is that ok", "Yes. The appointment was added to your calendar."],
+  ] as const) assert.equal((await ask(said, answer)).status, "incomplete", said);
+});
+
+test("which question is about the world, and which about his own things (E-1917)", () => {
+  for (const said of ["who sent the first email?", "was the 2020 eurovision cancelled", "why do my emails go to spam", "how do i know that my text was read", "what does cc mean in an email", "who missed the malta meeting in 1945", "what is the longest meeting ever", "i got a text that says my account is locked, is that a scam"]) assert.equal(asksAboutTheWorld(said), true, said);
+  for (const said of ["has everyone been told about the party", "when is the exterminator coming", "whats the plan for saturday", "was rosa told", "did marcus pay", "is the band booked", "how many rsvps do we have", "whats the latest email from dana about", "is there a meeting with kai", "how's the fundraiser going"]) assert.equal(asksAboutTheWorld(said), false, said);
+});
+
+test("what he told and what is only supposed goes, what IMPEX says it did stays; and hostile text costs no time", () => {
+  for (const [answer, said, left] of [
+    ["The appointment was cancelled. The email was sent to Dana.", "my appointment was cancelled, did the email to dana go out", "The email was sent to Dana."], ["Once the email was sent, it cannot be changed.", "can i change an email", " , it cannot be changed."], ["After I sent it, Ron called.", "did ron call", "After I sent it, Ron called."],
+    ["The message was sent, let it rest.", "i texted my ex, what now", ""], ["Yes, the email was sent.", "the email was sent, right?", "Yes, the email was sent."], ["Yes, the invoice was created.", "i sent the email, did the invoice get created", "Yes, the invoice was created."],
+    ["After lunch the email was sent to everyone.", "has everyone been told", "After lunch the email was sent to everyone."], ["If they ask: the email was sent.", "has everyone been told", " : the email was sent."],
+  ] as const) assert.equal(withoutTheirNews(answer, said), left, said);
+  const t = Date.now();
+  for (const bad of ["if ".repeat(20_000), "the ".repeat(20_000), " ".repeat(60_000), "was ".repeat(20_000) + "sent", "is a ".repeat(15_000), ",".repeat(60_000), "how is ".repeat(10_000), "and that when ".repeat(5_000)]) for (const [a, b] of [[bad, "was it sent"], ["The email was sent.", bad], [bad, bad]] as const) { withoutTheirNews(a, b); asksToKnow(b); asksAboutTheWorld(b); }
+  assert.ok(Date.now() - t < 3_000, `${Date.now() - t} ms`);
 });

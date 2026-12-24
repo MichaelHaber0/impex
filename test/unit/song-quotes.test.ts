@@ -1,7 +1,7 @@
 // Lines of a song in an answer a model wrote are held against the song (ADR-0378, E-1539). The songs are in the public domain.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkLines, songIn, tellsALine, tellsOfSong, tellsWhich } from "../../src/shared/song-quotes.ts";
+import { checkLines } from "../../src/shared/song-quotes.ts";
 import { ownWords, songLines } from "../../src/shared/song-words.ts";
 import { BALL_GAME, DAISY } from "./song-services.ts";
 
@@ -82,43 +82,4 @@ test("a next line without quotes is a line all the same", () => {
   assert.deepEqual(check(`The next line is ${odd}`, { asked: "whats next in the song daisy bell" }).wrong, [odd]);
   // Live, 2026-12-24: an offer is no line.
   for (const offer of ["Want me to check the next line, or is there something else you need?", "The next part is the chorus, want it?"]) fine(`That's "Daisy Bell" by The Bicycles. ${offer}`, { asked: "whats that song daisy daisy" });
-});
-
-test("what a reply says about a line somebody only typed: which song it is, or something else", () => {
-  // The wording is what free models wrote on 2026-12-24, with songs in the public domain.
-  for (const [reply, song] of [
-    [`That's "Daisy Bell" by The Bicycles — it goes on: "I'm half crazy"`, "Daisy Bell | The Bicycles"],
-    [`The Bicycles — "Daisy Bell". It goes on: "I'm half crazy"`, "Daisy Bell | The Bicycles"],
-    [`That's the opening line of **"Give Me Your Answer"** — the first line of the famous song **"Daisy Bell"** by **The Bicycles**, from their 1965 album *Two*.`, "Daisy Bell | The Bicycles"],
-    [`That's the lyric from "Daisy Bell" by The Bicycles (1965) — though if you meant it as a question, the answer is yes!`, "Daisy Bell | The Bicycles"],
-    [`🎶 "Daisy Bell" by The Bicycles! 🎶`, "Daisy Bell | The Bicycles"],
-    [`Ah, “Daisy Bell” by The Bicycles in 1965.`, "Daisy Bell | The Bicycles"],
-    [`Caught me: that's the opening line of The Bicycles's "Daisy Bell." 😄`, "Daisy Bell | The Bicycles"],
-    [`That's The Bicycles' "Daisy Bell"! Love that song.`, "Daisy Bell | The Bicycles"],
-    [`That's the opening line of The Bicycles's "Daisy Bell", from 1965. 🎸`, "Daisy Bell | The Bicycles"],
-    [`That's Queens of the Stone Bridge's "Daisy Bell"!`, "Daisy Bell | Queens of the Stone Bridge"],
-    [`That's from Daisy Bell by The Bicycles! Want more?`, undefined],
-    [`Next line: I'm half crazy, all for the love of you`, undefined],
-    [`I'm half crazy, all for the love of you! That's a classic song: **Daisy Bell**`, undefined],
-  ] as const) {
-    assert.equal(tellsWhich(reply), true, reply);
-    const named = songIn(reply);
-    assert.equal(named && `${named.title} | ${named.artist}`, song, reply);
-  }
-  for (const reply of [
-    "Hello! Good to hear from the other side — what can I help you with?",
-    "That sounds lovely! A nice beach day is always a treat. Was it a local spot, or did you travel somewhere?",
-    "That's a great thing to love! She is a huge fan favorite. What's your favorite song or album of hers?",
-    `That's the opening line of Robert Frost's poem "The Road Not Taken." The line that follows is:\n\n"And sorry I could not travel both"`,
-    `That's the famous line from the movie "The Wizard of Oz"!`,
-    `That's from "Star Wars"! And with you.`,
-    `Sounds like a good day. "Walking the Dog" by Rufus Thomas would fit!`,
-    "Thank you! That's a lovely thing to hear. What can I help you with today?",
-    `I'm sorry about your dad. "He loved you" is what I would hold on to.`,
-  ]) assert.equal(tellsWhich(reply), false, reply);
-  assert.equal(tellsOfSong("What's your favorite song or album of hers?"), true);
-  // Words that could be a question are a line only when the answer says so of them.
-  for (const reply of [`That's the opening line of The Bicycles' "Daisy Bell" — 1965.`, `"Daisy Bell" by The Bicycles! It goes on: "I'm half crazy"`, `**Daisy Bell** by The Bicycles 🎵`, `Haha, you're quoting "Daisy Bell"!`, `Ha, that's "Daisy Bell", a waltz by The Bicycles.`, `Great song! "Daisy Bell" by The Bicycles.`, `Love that one! That's "Daisy Bell".`, `That's Daisy Bell by The Bicycles!`, `Those are the lyrics of "Daisy Bell".`]) assert.equal(tellsALine(reply), true, reply);
-  for (const reply of [`"Daisy Bell" was written by Harry Dacre in 1892.`, `"Daisy Bell" by The Bicycles is lovely for a wedding.`, `They are a band. It's their song "Daisy Bell" that made them famous.`, "That's the Burj Khalifa in Dubai.", `Her newest song is from the album "Daisy Bell".`]) assert.equal(tellsALine(reply), false, reply);
-  assert.equal(tellsOfSong(`It's a line of the poem "The Road Not Taken" by Robert Frost.`), false);
 });

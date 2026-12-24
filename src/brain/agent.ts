@@ -26,11 +26,11 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
-import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
+import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, asksForWork, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, forSomebody, messageAlone, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
-import { asksToKnow } from "../shared/asks.ts";
+import { asksAboutTheWorld, asksInGeneral, asksToKnow, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
 import { delivers, saysItWentOut } from "./went-out.ts";
 import { asksAboutPast, lookedUp, lookupShows, standsIn } from "./past-claims.ts";
 import { nearlySame } from "./initiative.ts";
@@ -1111,8 +1111,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let before: ReturnType<typeof earlierRequests> | undefined;
   const talk = () => before ??= earlierRequests(history, opts.tools);
   const hisWords = [...asked, ...(needsTalk(words) ? [askedBefore(history.filter((m) => m.role === "user" && !m.internal && !m.untrusted).slice(-20).map((m) => withoutSteer(m.text)))] : [])];
-  const reads = { facts: !aboutPast && asked.every(asksToKnow) };
-  const claimsOne = (text: string) => CLAIMS_ACTION.test(text) || missingActionEvidence(text, [], reads) || claimsUnrelatedAction(text, [], reads);
+  const onlyAsks = asked.every(asksToKnow), theirNews = asked.every(ordersNothing);
+  /** "Who sent the first email?" reads facts. "Has the invoice been sent yet?" asks about his own things: then something looked up, or his own words earlier in this talk, must show it. */
+  const ofTheWorld = onlyAsks && asked.every(asksAboutTheWorld), inGeneral = asked.every(asksInGeneral);
+  let saidBefore: string | undefined;
+  const reads = (text: string): Reads => ({
+    get facts() { return ofTheWorld || (onlyAsks && !aboutPast && (found() !== undefined || standsIn(text, words, saidBefore ??= history.filter((m) => m.role === "user" && !m.internal && !m.untrusted).slice(-20).map((m) => withoutSteer(m.text)).join("\n")))); },
+    get unseen() { return ofTheWorld && !inGeneral && !newMessages.some((m) => m.role === "tool" && !m.isError); },
+  });
+  const claimsOne = (text: string) => CLAIMS_ACTION.test(text) || missingActionEvidence(text, [], reads(text)) || claimsUnrelatedAction(text, [], reads(text));
   /** Somebody is to be told something, no tool brought it to them, now or earlier in this talk, and IMPEX says that it went out (E-1914). */
   let toSomebody: boolean | undefined;
   const neverSent = (text: string) => (toSomebody ??= hisWords.some(forSomebody) && !aboutPast) && saysItWentOut(text) && ![...actionReceipts, ...talk().flatMap((e) => e.did)].some(delivers);
@@ -1125,7 +1132,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     }));
   };
   const newClaims = (answer: string): string => {
-    const text = withoutAskedText(withoutWordClaims(answer, hisWords, talk()), hisWords, talk(), (s) => claimsOne(s) || neverSent(s));
+    const own = withoutAskedText(withoutWordClaims(answer, hisWords, talk()), hisWords, talk(), (s) => claimsOne(s) || neverSent(s));
+    const text = theirNews ? withoutTheirNews(own, words) : own;
     if (!claimsOne(text)) return text;
     const earlier = talk().filter((e) => (aboutPast || nearlySame(e.said, words)) && e.did.some((d) => d.changes !== false));
     const seen = aboutPast ? found() : undefined;
@@ -1141,8 +1149,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const evidenceProblem = (text: string) => {
     if (!changed && !changedEarlier && artifacts.size === 0 && (nothingGiven(words, text) || onlySaysWritten(text, hisWords, talk())) && !deliverablesOf().length) return NOTHING_GIVEN; // a file has its own check
     const claims = newClaims(text);
-    if ((!changed && !changedEarlier && CLAIMS_ACTION.test(claims)) || missingActionEvidence(claims, actionReceipts, reads) || claimsUnrelatedAction(claims, actionReceipts, reads)
-      || (!interim(text) && (asked.some((o) => claimsAskedAction(o, claims, actionReceipts)) || neverSent(claims)))) return ACTION_EVIDENCE;
+    if ((!changed && !changedEarlier && CLAIMS_ACTION.test(claims)) || missingActionEvidence(claims, actionReceipts, reads(claims)) || claimsUnrelatedAction(claims, actionReceipts, reads(claims))
+      || (!interim(text) && ((!reads(claims).facts && asked.some((o) => claimsAskedAction(o, claims, actionReceipts))) || neverSent(claims)))) return ACTION_EVIDENCE;
     if (contradictsCalculator(text, record.steps)) return MATH_EVIDENCE;
     if (clockWeekday) {
       const days = text.match(WEEKDAY)?.map((day) => day.toLowerCase()) ?? [];
@@ -1167,12 +1175,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return clean.cites && evidenceProblem(clean.text) === undefined ? clean.text : text;
   };
   /** What he reads instead of an answer that nothing backs: what that means for him, in plain words. The reason itself is in the notices. */
-  const told = (problem: string): string => {
+  const told = (problem: string, answer: string): string => {
     if (problem === ACTION_EVIDENCE) {
       const account = recordAccount(record.steps), did = account.filter((line) => line.endsWith(": done"));
       const seen = aboutPast ? found() : undefined;
       if (seen && !account.length) return standsIn("", words, seen.text, seen.about) ? "I looked it up, but what I found does not match what I was about to say, so I can't confirm it." : "I looked it up, and nothing I found shows that it was done.";
-      return aboutPast && !account.length ? "I have no record of that: nothing in this conversation shows that it was done."
+      // "Has everyone been told?", "Yes, the message was sent": he ordered nothing, so there is nothing to do now either.
+      const asksOnly = onlyAsks && !CLAIMS_ACTION.test(answer) && !missingActionEvidence(answer, [], { facts: true }) && !claimsUnrelatedAction(answer, [], { facts: true });
+      return (aboutPast || asksOnly) && !account.length ? "I have no record of that: nothing in this conversation shows that it was done."
         : did.length ? `I can't confirm everything I was about to say. What was done:\n${did.join("\n")}`
         : `That is not done: nothing was sent, saved or changed for this.${opts.unattended || account.length ? "" : " Say \"try again\" and I'll do it."}`;
     }
@@ -1192,7 +1202,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const alone = only ? wordsAlone(answer, hisWords, talk(), claims) : "";
     if (alone && !evidenceProblem(alone)) return `${alone}\n\nThat is only written here: nothing outside this chat was changed.`;
     const message = only && !record.steps.length ? messageAlone(answer, hisWords, claims) : "";
-    return message ? `${message}\n\nThat is only written here: nothing was sent.${opts.unattended ? "" : " Say \"try again\" and I'll send it."}` : told(problem);
+    return message ? `${message}\n\nThat is only written here: nothing was sent.${opts.unattended ? "" : " Say \"try again\" and I'll send it."}` : told(problem, answer);
   };
   let refused: string | undefined; // why the last answer checked here was replaced
   const checked = (said: string) => {
@@ -1537,7 +1547,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const wrongDay = wrongWeekday(answer, now()); // E-1603
         const planNudge = open.length && plan ? (canNudgePlan ? nudgeText(open, plan) : undefined) : undefined;
         const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined
-          : candidateProblem === ACTION_EVIDENCE && !changed ? (aboutPast || (asksMore(objective) && !asksForWork(userText)) ? CLAIM_ASKED_NUDGE : CLAIM_NUDGE)
+          : candidateProblem === ACTION_EVIDENCE && !changed ? (aboutPast || onlyAsks || (asksMore(objective) && !asksForWork(userText)) ? CLAIM_ASKED_NUDGE : CLAIM_NUDGE)
           : candidateProblem === NOTHING_GIVEN ? GIVE_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
           : quoted?.nudge ? quoted.nudge

@@ -681,7 +681,7 @@ export class PlatformChat {
       // Of one thing the answer says how the model read the words: only a claim, a nod or an excuse took them for that order.
       const standing = (left: Undone, answer: string) => (left.order ? claimsDeleted(answer, true) || (left.sure ? !asksBack(answer) : tookTheOrder(answer)) : left.all ? saysAllGone(answer) : saysIDeleted(answer));
       const unheard = (answer: string) => { const left = undone(); return left && (left.order || left.all) && standing(left, answer) ? left : undefined; };
-      let held = "", heldUntil = 0; // the answer that went back, and until when a better one is waited for
+      let held = "", heldUntil = 0, least = 0; // the answer that went back, until when a better one is waited for, and how long that has to be
       let answered = false; // a model answered in this turn: the message's one request is spent
       let failed = false; // a model was asked and gave no answer: then "all are busy" is not the reason
       const patience = Date.now() + (o.patienceMs ?? 0);
@@ -830,9 +830,11 @@ export class PlatformChat {
             }
             const day = wrongWeekday(reply, this.now()); // E-1884
             const can = (name: string) => !plainOnly && offered.some((x) => x.name === name), left = held || closing || written || !can("forget_memory") ? undefined : unheard(reply);
-            const back = held || closing || written ? "" : [checked(reply).nudge, can("set_reminder") && promised(reply)?.nudge, left && callItNow(left), day && fitTheDates(day)].filter(Boolean).join("\n\n");
-            if (!back) break;
+            const c = held || closing || written ? undefined : checked(reply);
+            const back = !c ? "" : [c.nudge, can("set_reminder") && promised(reply)?.nudge, left && callItNow(left), day && fitTheDates(day)].filter(Boolean).join("\n\n");
+            if (!c || !back) break;
             held = reply;
+            least = c.unfit ? 1 : reply.length / 3; // shorter than that it is only an excuse
             heldUntil = Date.now() + 30_000;
             messages.push({ role: "assistant", text: reply }, { role: "user", text: back });
             continue;
@@ -867,7 +869,7 @@ export class PlatformChat {
       if (sung) reply = sung;
       if (!only && (reply || held)) {
         // No answer came to that, or only an excuse: the first one stands, unless what it promised is still not so.
-        const last = checked(reply && (reply.length >= held.length / 3 || promised(held)) ? reply : held), day = wrongWeekday(last.text, this.now());
+        const last = checked(reply && (reply.length >= least || promised(held)) ? reply : held), day = wrongWeekday(last.text, this.now());
         reply = last.text;
         if (last.note) notes.push(last.note);
         if (day?.yearNamed) notes.push(calendarSays(day));
