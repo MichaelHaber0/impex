@@ -375,8 +375,13 @@ export async function processLine(
   const input = parseInput(line);
   if (input.type === "empty") return "continue";
   if (input.type === "command") return runCommand(app, state, input, io);
+  const heard = app.safeword.hear(input.text, "terminal"); // his safeword counts here (ADR-0404)
+  const note = heard.act?.();
+  if (note) io.out(note);
+  if (heard.act && !heard.text) return "continue";
   try {
-    const r = await app.orchestrator.handle(state.session, input.text, {
+    const r = await app.orchestrator.handle(state.session, heard.text, {
+      fullAccess: app.safeword.access.forTask(),
       ...(signal ? { signal } : {}),
       ...(state.only ? { onlyProvider: state.only } : {}),
       onStep: (s) => io.out(formatStep(s)),

@@ -3,6 +3,7 @@ import { connectMcp, createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { explainLines } from "../setup/friendly.ts";
 import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
+import { OPENED } from "../shared/approval.ts";
 import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 
 export interface MainDeps extends CliIO {
@@ -51,11 +52,15 @@ async function oneShot(app: App, text: string, io: CliIO): Promise<number> {
     runCommand(app, state, input, io);
     return COMMANDS.has(input.name) ? 0 : 1;
   }
+  // A command line stays in the history file of the shell, so his safeword opens nothing here (ADR-0404).
+  const words = app.safeword.clean(text);
+  if (words !== text) io.err("! Your safeword only counts at the impex> prompt. This one now stands in the history of your shell: take it out there.");
+  if (!words) return 1;
   const ac = new AbortController();
   const onSigint = () => ac.abort();
   process.once("SIGINT", onSigint);
   try {
-    const r = await app.orchestrator.handle(state.session, text, { signal: ac.signal, onStep: (s) => io.err(formatStep(s)), onPlan: planPrinter(io.err), onWait: (p, ms) => io.err(formatWait(p, ms)) });
+    const r = await app.orchestrator.handle(state.session, words, { signal: ac.signal, onStep: (s) => io.err(formatStep(s)), onPlan: planPrinter(io.err), onWait: (p, ms) => io.err(formatWait(p, ms)) });
     // stdout carries only the answer, so one-shot output can be piped; the rest goes to stderr.
     if (r.text) io.out(r.text);
     for (const n of r.notices) io.err(`! ${n}`);
@@ -110,10 +115,22 @@ export async function repl(
       const approve = (req: ApprovalRequest) =>
         new Promise<boolean>((resolve) => {
           if (closed || ac.signal.aborted) return resolve(false);
-          io.out(`  ? IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}): ${JSON.stringify(req.input)}`);
           ac.signal.addEventListener("abort", () => resolve(false), { once: true });
           rl.once("close", () => resolve(false)); // Ctrl+D / end of input = no
-          rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => resolve(/^\s*y(es)?\s*$/i.test(answer)));
+          const ask = () => {
+            io.out(`  ? IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}): ${JSON.stringify(req.input)}`);
+            if (req.against) io.out(`    Before I do this: ${req.against}`);
+            rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => {
+              // His safeword is the yes to it (ADR-0404), unless it is a question that always needs his own.
+              const heard = app.safeword.hear(answer, "terminal");
+              const note = heard.act?.();
+              if (note) io.out(note);
+              if (!heard.said || heard.text || !app.safeword.access.until()) return resolve(/^\s*y(es)?\s*$/i.test(answer));
+              io.out(req.stays ? OPENED.stays : OPENED.answered);
+              if (req.stays) ask(); else resolve(true);
+            });
+          };
+          ask();
         });
       const next = await processLine(app, state, line, io, ac.signal, approve);
       inFlight = null;
