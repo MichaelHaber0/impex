@@ -25,8 +25,8 @@ export interface WireReply {
   notClaude?: boolean;
   /** The stream breaks before anything came, or after its first event, or says "error" in the middle. */
   cut?: "at once" | "after the start" | "error event";
-  /** Leaves out what the count needs. */
-  without?: "usage" | "end";
+  /** Leaves out what the count needs. "output": the reply ends, and nothing says how long it was. */
+  without?: "usage" | "output" | "end";
   /** What `fetch` throws. */
   throws?: unknown;
   /** Run while the request is out, before the reply. */
@@ -54,7 +54,7 @@ export function sse(model: string, r: WireReply): string {
   if (r.cut === "error event") return start + event("error", { error: { type: "overloaded_error", message: "Overloaded" } });
   const stop = r.stop ?? (r.toolCalls?.length ? "tool_use" : "end_turn");
   return start + event("ping", {}) + blocks.join("")
-    + event("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, ...(r.without === "usage" ? {} : { usage: { output_tokens: usage.output_tokens } }) })
+    + event("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, ...(r.without === "usage" || r.without === "output" ? {} : { usage: { output_tokens: usage.output_tokens } }) })
     + (r.without === "end" ? "" : event("message_stop", {}));
 }
 

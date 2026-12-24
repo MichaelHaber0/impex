@@ -123,20 +123,19 @@ function shapeOf(address: string, init: RequestInit): Shape | undefined {
 /** Up to the next whole millionth, without what floating-point arithmetic adds by itself (12000 x 1.1 = 13200.000000000002). */
 const up = (micro: number) => Math.ceil(micro - 1e-6);
 const amount = (v: unknown): number | undefined => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
-/** What a `usage` object comes to, in millionths of a dollar (a price in dollars per million tokens is millionths per token); undefined when it does not say. */
-function costOf(usage: Obj | undefined, p: Price, output?: number): number | undefined {
+/** What a prompt (from a `usage` object) and a reply of `out` tokens come to, in millionths of a dollar (a price in dollars per million tokens is millionths per token); undefined when it does not say. */
+function costOf(usage: Obj | undefined, p: Price, out: number): number | undefined {
   if (!usage) return undefined;
   const input = amount(usage.input_tokens);
-  const out = output ?? amount(usage.output_tokens);
   const written = amount(usage.cache_creation_input_tokens ?? 0);
   const read = amount(usage.cache_read_input_tokens ?? 0);
   const hour = isObj(usage.cache_creation) ? amount(usage.cache_creation.ephemeral_1h_input_tokens ?? 0) : 0;
-  if (input === undefined || out === undefined || written === undefined || read === undefined || hour === undefined) return undefined;
+  if (input === undefined || written === undefined || read === undefined || hour === undefined) return undefined;
   const micro = input * p.input + Math.max(0, written - hour) * p.cacheWrite + hour * 2 * p.input + read * p.cacheRead + out * p.output;
   return micro * (usage.inference_geo === "global" ? 1 : US_FACTOR);
 }
 
-/** What the streamed reply said it used: at its start (the prompt), and whether it came to its end. */
+/** What the streamed reply said it used: the prompt at its start, its own length at its end; and whether it came to its end. */
 function readStream(text: string): { usage: Obj | undefined; ended: boolean } {
   let usage: Obj | undefined;
   let ended = false;
@@ -145,7 +144,7 @@ function readStream(text: string): { usage: Obj | undefined; ended: boolean } {
     let e: unknown;
     try { e = JSON.parse(line.slice(5)); } catch { continue; }
     if (!isObj(e)) continue;
-    if (e.type === "message_start" && isObj(e.message) && isObj(e.message.usage)) usage = { ...e.message.usage };
+    if (e.type === "message_start" && isObj(e.message) && isObj(e.message.usage)) usage = { ...e.message.usage, output_tokens: undefined }; // so far only its first word
     else if (e.type === "message_delta" && isObj(e.usage)) usage = { ...usage, ...Object.fromEntries(Object.entries(e.usage).filter(([, v]) => v !== null)) };
     else if (e.type === "message_stop") ended = true;
   }
@@ -267,8 +266,8 @@ export function createGate(o: GateOptions): Gate {
 
     const { usage, ended } = readStream(text);
     const done = ended && !broke;
-    // A reply that broke off: its prompt is known from its first event, and it could still have run to its full length.
-    const said = costOf(usage, p, done ? undefined : shape.maxTokens);
+    // A reply that broke off, or never said how long it was: its prompt is known from its first event, and it could have run to its full length.
+    const said = costOf(usage, p, (done ? amount(usage?.output_tokens) : undefined) ?? shape.maxTokens);
     if (said !== undefined) {
       call.cost = up(said * factor);
       r.settle(call.cost);

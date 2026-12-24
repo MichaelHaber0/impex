@@ -247,6 +247,13 @@ test("paid gate: a reply that breaks off counts its known prompt and the longest
   }
 });
 
+test("paid gate: a whole reply that never says how long it was is counted at its full length, not at the one token it began with", async () => {
+  const k = kit({ text: "all of it", without: "output", usage: { input_tokens: 700, output_tokens: 90 } });
+  await k.complete().catch(() => undefined); // the SDK cannot read such a reply either
+  assert.equal(k.spend.state().total, Math.ceil(700 * 2 + 16_000 * 10));
+  assert.deepEqual(k.alarms, []);
+});
+
 test("paid gate: a request Claude refused with an error costs nothing", async () => {
   for (const [status, type] of [[400, "invalid_request_error"], [402, "billing_error"], [403, "permission_error"], [404, "not_found_error"], [413, "request_too_large"], [429, "rate_limit_error"], [500, "api_error"], [529, "overloaded_error"]] as const) {
     const k = kit({ error: { status, type } });
