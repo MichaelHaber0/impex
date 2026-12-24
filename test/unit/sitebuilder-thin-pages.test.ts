@@ -73,7 +73,7 @@ test("E-1981: a page is judged by its own part: three names or one sentence fail
 test("E-1981: the build names the pages that say too little and the places that hold a name alone, before a check has to fail them", async () => {
   const k = kit(), out = await k.call("site_build", { spec: site() }), line = /^Too little on [^\n]*/m.exec(out)?.[0] ?? "";
   assert.match(line, /shop\.html \(pages\.1: "Single origin coffee", "Blends", "Subscriptions" are names alone; each entry of pages\.1\.sections\.0\.items takes a text and a price\)/);
-  assert.match(line, /about\.html \(pages\.2\)/);
+  assert.match(line, /about\.html \(pages\.2: its text is pages\.2\.sections\.0\.body; pages\.2\.sections\.\+ adds a section\)/);
   assert.match(line, /site_check fails/);
   assert.doesNotMatch(line, /wholesale\.html|visit\.html|index\.html/);
   assert.doesNotMatch(await k.call("site_build", { spec: site(FULL) }), /Too little on/);

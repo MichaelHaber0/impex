@@ -52,7 +52,7 @@ export function onThePages(spec: Spec): string {
   return [...kept, ...(kept.length < pages.length ? [`And ${several(pages.length - kept.length, "more page")}.`] : [])].join(" ");
 }
 
-/** What to add on pages that say too little: the lists on them whose entries are names alone, each with its place. */
+/** What to add on pages that say too little, with its place: the lists whose entries are names alone, else the page's text. */
 export function tooLittle(spec: Spec, files: ReadonlySet<string>): string[] {
   if (spec.kind === "app") return [];
   return spec.pages.flatMap((p, n) => {
@@ -62,6 +62,7 @@ export function tooLittle(spec: Spec, files: ReadonlySet<string>): string[] {
       if (!list?.length || !list.every(alone)) return [];
       return [`${list.slice(0, 4).map((e) => `"${cut(e.name)}"`).join(", ")}${list.length > 4 ? ` and ${list.length - 4} more` : ""} are names alone; each entry of pages.${n}.sections.${k}.${s.type === "pricing" ? "plans" : "items"} takes a text${s.type === "list" || s.type === "pricing" ? " and a price" : ""}`];
     });
-    return [`${pageFile(p.slug)} (pages.${n}${bare.length ? `: ${bare.join("; ")}` : ""})`];
+    const at = p.sections.findIndex((s) => s.type === "text"), more = [...(at >= 0 ? [`its text is pages.${n}.sections.${at}.body`] : []), `pages.${n}.sections.+ adds a section`];
+    return [`${pageFile(p.slug)} (pages.${n}: ${(bare.length ? bare : more).join("; ")})`];
   });
 }
