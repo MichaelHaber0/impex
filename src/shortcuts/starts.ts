@@ -159,7 +159,7 @@ const OTHER_NAMES: Record<string, When> = {
 };
 /** A start said as a sentence: "when I get to the gym". What comes after is the place, the app or the sender. */
 const SAID: [RegExp, When][] = [
-  [/\bsunrise\b/i, "sunrise"], [/\bsunset\b/i, "sunset"], [/\b(?:stop|stops|turn off|dismiss)\w* (?:my |the )?alarm\b|\balarm (?:is |goes )?(?:stopped|off)\b|\bwake up\b/i, "alarm_stopped"], [/\bbed ?time\b|\bgo to (?:bed|sleep)\b/i, "bedtime"],
+  [/\bsunrise\b/i, "sunrise"], [/\bsunset\b/i, "sunset"], [/\b(?:stop|stops|turn off|dismiss)\w* (?:my |the )?alarm\b|\balarm (?:is |goes )?(?:stopped|dismissed|off)\b|\bwake up\b/i, "alarm_stopped"], [/\bbed ?time\b|\bgo to (?:bed|sleep)\b/i, "bedtime"],
   [/\b(?:unplug|disconnect)\w*\b.*\b(?:charger|power|iphone|phone)\b/i, "unplugged"], [/\b(?:fully charged|charge[sd]? (?:up )?to \d|battery\b.*\b(?:full|\d{1,3})\b)/i, "battery"], [/\b(?:plug|charg)\w*\b/i, "charger"],
   [/\b(?:car|car ?play)\b.*\bdisconnect|\bget(?:s|ting)? out of (?:the |my |your )?car\b/i, "carplay_disconnects"], [/\bcar ?play\b|\bget(?:s|ting)? in(?:to)? (?:the |my |your )?car\b/i, "carplay"], [/\blow power\b/i, "low_power"], [/\bairplane mode\b/i, "airplane"], [/\bscreenshot\b/i, "screenshot"],
   [/wi-?fi\b/i, "wifi"], [/\b(?:arriv\w+ (?:at|in|to|home)|get(?:ting)? (?:to|home)|reach|come home)\b ?(.*)/i, "arrive"], [/\bleav(?:e|es|ing) (.+)/i, "leave"],
@@ -249,7 +249,7 @@ export function timesPromised(description: string, starts: readonly string[], st
 /** The hours and days a start holds for, and what is left of the text without them: "charger at night", "leave work on weekdays". */
 export function onlyIn(text: string): Pick<Start, "days" | "between"> & { rest: string } {
   const m = SPAN.exec(text);
-  const [from, until] = !m ? [] : m[1] ? [clockIn(m[1]), clockIn(m[2])] : /after|from/i.test(m[3]!) ? [clockIn(m[4]), "00:00"] : ["00:00", clockIn(m[4])];
+  const [from, until] = !m ? [] : m[1] ? [clockIn(m[1]), clockIn(m[2])] : /after|from/i.test(m[3]!) ? [clockIn(m[4]), (clockIn(m[4]) ?? "") >= "20:00" ? "05:00" : "00:00"] : ["00:00", clockIn(m[4])];
   const part = m ? undefined : partOfDay(text);
   const between = from && until && from !== until ? ([from, until] as [string, string]) : part;
   const said = SOME_DAYS.exec(text)?.[0], days = said && daysIn(said);

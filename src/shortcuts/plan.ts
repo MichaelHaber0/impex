@@ -8,6 +8,7 @@ import { phoneClock } from "../iphone/jobs.ts";
 import { Build, SPECIAL, dataPath, detailsOf, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, type Action, type Question, type Ref } from "./build.ts";
 import { LANGUAGE_NAMES, languageCode, languageSaid, voice } from "./languages.ts";
 import { shortcutDescription, shortcutName } from "./names.ts";
+import { afterTimer, dayHeat, degrees, drawn, forToday, freeNames, isDrawn, keepsOut, lineByLine, oneStart, siteSearch, switchesSaid, toPerson, typed, unseenWords, whichList } from "./meant.ts";
 import { clockIn, onlyWhen, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
 import { COMPARE, FIELDS, KINDS, howWritten, newsAbout, type Field, type Kind, type Step } from "./steps.ts";
 import { phoneTime } from "./times.ts";
@@ -39,13 +40,13 @@ export function readPlan(draft: Draft): Plan {
   const changes = new Set<string>();
   const limits = new Set<string>();
   const { steps, start: written } = startInSteps(typeof draft.steps === "string" ? parsed(draft.steps) : draft.steps);
-  const said = readStart(draft.start), first = written === undefined ? undefined : readStart(written);
+  const says = toPerson(typeof draft.description === "string" ? draft.description : "");
+  const said = readStart(oneStart(draft.start, says)), first = written === undefined ? undefined : readStart(oneStart(written, says));
   const read = typeof first === "object" && (typeof said === "string" || !draft.start) ? first : said;
   if (typeof read === "string") problems.add(read);
   const start: Start = typeof read === "string" ? { when: "tap" } : read;
   let lines = readSteps(steps, problems);
   if (!lines.length && !problems.list.length) problems.add(`steps is empty. Example: ${EXAMPLE}`);
-  const says = typeof draft.description === "string" ? draft.description : "";
   const place = samePlace(start, says, typeof draft.name === "string" ? draft.name : "");
   if (place) problems.add(place);
   sameDays(start, says, changes);
@@ -65,13 +66,20 @@ export function readPlan(draft: Draft): Plan {
   /** A name nothing has yet: "end", then "end 2". */
   const names = new Set(lines.map((l) => nameKey(l.step.save_as ?? "")));
   const fresh: Fresh = (base) => { let name = base; for (let i = 2; names.has(nameKey(name)); i++) name = `${base} ${i}`; names.add(nameKey(name)); return name; };
+  freeNames(lines, fresh);
   nameResults(lines, names);
   passOn(lines, names, fresh, problems);
+  lines = unseenWords(lines);
   oneValue(lines);
   lines = songs(lines, says);
   lines = keptByName(lines, about, fresh, changes);
   lines = randomOnes(lines, fresh, changes, problems);
+  drawn(lines, about);
+  lines = typed(lines, start, says, fresh, changes);
   lines = shared(lines, start, says, changes, problems);
+  siteSearch(lines, about);
+  lines = whichList(lines, says, fresh);
+  forToday(lines, about, runsByItself(start), changes);
   lines = samePerson(lines, says, changes);
   namedPerson(lines, says);
   recipients(lines, changes, problems);
@@ -79,6 +87,9 @@ export function readPlan(draft: Draft): Plan {
   lines = namedDate(lines, says, changes);
   notHere(lines);
   lines = rainToday(lines, says, fresh, changes);
+  lines = dayHeat(lines, fresh);
+  degrees(lines, about);
+  lines = lineByLine(lines, fresh, changes);
   askedDates(lines);
   lines = remindNow(lines, runsByItself(start), says, changes);
   mapApp(lines, about);
@@ -88,6 +99,7 @@ export function readPlan(draft: Draft): Plan {
   travelTimes(lines);
   clockUnits(lines);
   lengths(lines, says, problems);
+  lines = afterTimer(lines, says, fresh, changes, problems);
   lines = timers(lines, fresh, changes, problems);
   lines = lines.flatMap((l) => values(l, fresh, problems));
   percents(lines, changes);
@@ -99,14 +111,17 @@ export function readPlan(draft: Draft): Plan {
   showResult(lines, runsByItself(start), fresh, changes);
   entries(lines, fresh);
   if (!lines.some((l) => l.step.do === "other")) results(lines, problems);
+  keepsOut(lines, start, says, problems);
   const answers = hidePrivate(lines, fresh, problems);
   if (lines.length > MAX_STEPS) problems.add(`${lines.length} steps are too many: at most ${MAX_STEPS}. One shortcut does one job`);
 
-  const used = new Set(lines.map((l) => l.step.do));
+  const used = new Set([...lines.map((l) => l.step.do), ...(isDrawn(lines) ? ["random pick"] : [])]);
   const name = shortcutName(draft.name, draft.description);
   if ("problem" in name) problems.add(name.problem);
-  const description = shortcutDescription(draft.description, "name" in name ? name.name : "", used, start);
+  const description = shortcutDescription(says, "name" in name ? name.name : "", used, start);
   if ("problem" in description) problems.add(description.problem);
+  const missing = switchesSaid(says, used);
+  if (missing) problems.add(missing);
   for (const know of toKnow(lines.map((l) => l.step))) limits.add(know);
 
   const b = new Build({ variables: needVariables(lines), input: sharedSort(start.what) });
@@ -184,6 +199,7 @@ function values(line: Line, fresh: Fresh, problems: Problems): Line[] {
   if (step.do === "menu" && step.options && (new Set(step.options.map(nameKey)).size !== step.options.length || step.options.some((o) => refs(o).length))) wrong("each option is a different plain word or two; for options that come from a value use choose");
   if (step.do === "translate" && step.to) { if (languageCode(step.to)) step.to = languageSaid(step.to)!; else wrong(`Apple translates into ${LANGUAGE_NAMES.join(", ")}. For another language use ai with "Translate this into ${step.to.slice(0, 20)}: {text}"`); }
   if (step.do === "speak" && step.to) { if (voice(step.to)) step.to = languageSaid(step.to)!; else delete step.to; }
+  if (["reminder", "event"].includes(step.do) && step.text === step.title) delete step.text; // the same words are no note
   if (step.do === "password") step.amount ??= "16";
   if (step.do === "news") { step.url ??= newsAbout(step.text); delete step.text; }
   if (step.url && !refs(step.url).length && !/^[a-z][a-z0-9+.-]*:/i.test(step.url)) step.url = `https://${step.url}`;
@@ -428,6 +444,8 @@ function hidePrivate(lines: Line[], fresh: Fresh, problems: Problems): Map<strin
   };
   for (const line of lines) {
     const { step, n } = line;
+    // What the person would type themselves is said in the reply and is not in the file.
+    if (step.do === "setup" && step.value && (refs(step.value).length || privateIn(step.value) || isSecret(step.value))) { if (!refs(step.value).length && !isSecret(step.value)) answers.set(step.question!, step.value); delete step.value; }
     if (FIELDS.some((f) => (f === "options" ? step.options ?? [] : [step[f] ?? ""]).some(isSecret))) {
       problems.at(line, `a key, password or card number must not stand in a shortcut. Put {"do":"setup","question":"What is your key?","save_as":"key"} first and use {key}`);
       continue;

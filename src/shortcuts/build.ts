@@ -106,14 +106,22 @@ const OTHER_WORDS: Record<string, string> = {
   due_date: "due", address: "street", town: "city", zip_code: "zip", uv_index: "uv", wind_speed: "wind", day_of_week: "weekday", day_name: "weekday",
 };
 const SONG_WORDS: Record<string, string> = { song: "title", track: "title", song_name: "title", track_name: "title", artist_name: "artist", singer: "artist", band: "artist", by: "artist", album_name: "album", album_title: "album" };
+const EVENT_WORDS: Record<string, string> = { date: "start_date", day: "start_date", when: "start_date", time: "start", begin: "start", finish: "end", description: "notes", note: "notes", address: "place" };
+const REMINDER_WORDS: Record<string, string> = { start: "due", date: "due", time: "due", due_time: "due", when: "due", deadline: "due", text: "title", body: "notes", description: "notes", note: "notes" };
+/** "temperatureMax", "min_temp" and "precipitationProbability", as weather services on the web call them. */
+const WEATHER_WORDS: [RegExp, string][] = [
+  [/^(?:max(?:imum)?|high(?:est)?)(?:_temp(?:erature)?)?$|^temp(?:erature)?_(?:max(?:imum)?|high(?:est)?)$/, "high"], [/^(?:min(?:imum)?|low(?:est)?)(?:_temp(?:erature)?)?$|^temp(?:erature)?_(?:min(?:imum)?|low(?:est)?)$/, "low"],
+  [/^(?:apparent|feels?(?:_like)?|perceived)(?:_temp(?:erature)?)?$/, "feels_like"], [/^(?:precip(?:itation)?|rain|pop)(?:_(?:probability|percent(?:age)?|chances?))?$/, "rain_chance"], [/^(?:weather_)?(?:summary|status|state|text|weather)$/, "condition"],
+];
 const NEWS_WORDS: Record<string, string> = { headline: "title", url: "link", guid: "link", description: "summary", body: "summary", content: "summary", text: "summary", creator: "author", source: "author", published: "date", pubdate: "date", pub_date: "date", published_at: "date", published_date: "date", time: "date" };
+const OWN_WORDS: Partial<Record<Sort, Record<string, string>>> = { article: NEWS_WORDS, song: SONG_WORDS, heard: SONG_WORDS, event: EVENT_WORDS, reminder: REMINDER_WORDS };
 /** The details a sort of value has, for the message that corrects a wrong one. */
 export const detailsOf = (sort: Sort): string[] => Object.keys(sort === "date" ? DATE_PARTS : PARTS[sort] ?? {});
 /** The detail as this list knows it; undefined when the value has no such detail. */
 export function detailKey(sort: Sort, detail: string): string | undefined {
   const all = detailsOf(sort);
-  const k = nameKey(detail).replace(/ /g, "_");
-  return [k, sort === "article" ? NEWS_WORDS[k] : sort === "song" || sort === "heard" ? SONG_WORDS[k] : undefined, OTHER_WORDS[k]].find((x) => x && all.includes(x)) ?? Object.entries(PARTS[sort] ?? {}).find(([, part]) => nameKey(part.name).replace(/ /g, "_") === k)?.[0];
+  const k = nameKey(detail.replace(/(\p{Ll})(?=\p{Lu})/gu, "$1_")).replace(/ /g, "_");
+  return [k, sort === "weather" ? WEATHER_WORDS.find(([w]) => w.test(k))?.[1] : OWN_WORDS[sort]?.[k], OTHER_WORDS[k]].find((x) => x && all.includes(x)) ?? Object.entries(PARTS[sort] ?? {}).find(([, part]) => nameKey(part.name).replace(/ /g, "_") === k)?.[0];
 }
 /** What `{x.detail}` is. A key of fetched data can be anything. */
 export function sortOfDetail(sort: Sort, detail: string): Sort | "measure" {
@@ -256,7 +264,8 @@ export class Build {
     return { token: this.point(r) };
   }
   private shape(r: Ref, make: () => Keyed): Keyed {
-    const key = `${r.name}.${r.detail ?? ""}`;
+    const sort = this.find(r.name)?.sort;
+    const key = `${r.name}.${(sort && r.detail && detailKey(sort, r.detail)) || (r.detail ?? "")}`; // "maxTemp" and "high" are one
     const made = this.shaped.at(-1)!.get(key) ?? make();
     this.shaped.at(-1)!.set(key, made);
     return tokenOf(made);

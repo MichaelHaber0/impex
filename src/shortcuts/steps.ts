@@ -708,12 +708,12 @@ export const KINDS: Record<string, Kind> = {
     make: () => { throw new Error("no file can hold this step"); },
   },
   setup: {
-    group: "Flow", needs: ["question", "save_as"], may: ["type"], one: { type: ["text", "number"] }, hint: { question: "asked once when the shortcut is added: home address, own number, a key" }, gives: "text",
-    say: (s, w) => `Add a ${s.type === "number" ? "number" : "text"} that I fill in myself with my answer to ${w.q(s.question)}${w.keep(s)}`,
+    group: "Flow", needs: ["question", "save_as"], may: ["type", "value"], one: { type: ["text", "number"] }, hint: { question: "asked once when the shortcut is added: home address, own number, a key", value: "first answer" }, gives: "text",
+    say: (s, w) => `Add a ${s.type === "number" ? "number" : "text"}${s.value ? ` with ${w.q(s.value)} in it` : ""} that I fill in myself with my answer to ${w.q(s.question)}${w.keep(s)}`,
     make: (s, b) => {
       const number = s.type === "number";
-      b.out(s, number ? `${A}number` : `${A}gettext`, number ? { WFNumberActionNumber: "0" } : { WFTextActionText: "" }, number ? "Number" : "Text", number ? "number" : "text");
-      b.askOnce(b.lastIndex, number ? "WFNumberActionNumber" : "WFTextActionText", s.question!, `answer "${s.question}"`);
+      b.out(s, number ? `${A}number` : `${A}gettext`, number ? { WFNumberActionNumber: s.value ?? "0" } : { WFTextActionText: s.value ?? "" }, number ? "Number" : "Text", number ? "number" : "text");
+      b.askOnce(b.lastIndex, number ? "WFNumberActionNumber" : "WFTextActionText", s.question!, `answer "${s.question}"`, s.value);
     },
   },
 };

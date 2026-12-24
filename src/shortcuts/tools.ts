@@ -109,7 +109,7 @@ const SCHEMA = {
   properties: {
     name: { ...text, description: "What they say to Siri: 2 to 4 words that say what it does, like Split the Bill" },
     description: { ...text, description: "One sentence: what the person gets, up to 140 characters" },
-    start: { ...text, description: `tap (default), "share link|text|photo|file", "every day at 22:30", "weekdays at 07:00", "every 2 hours from 08:00 to 20:00", ${Object.entries(STARTS as Record<string, { what?: string }>).slice(3).map(([k, s]) => (s.what ? `"${k} <${s.what}>"` : k)).join(", ")}` },
+    start: { ...text, description: `tap (default), "share link", "share text", "share photo", "share file", "every day at 22:30", "weekdays at 07:00", "every 2 hours from 08:00 to 20:00", ${Object.entries(STARTS as Record<string, { what?: string }>).slice(3).map(([k, s]) => (s.what ? `"${k} <${s.what}>"` : k)).join(", ")}` },
     steps: { type: "array", items: { type: "object", properties: { do: { ...text, description: "a step from the list" }, ...Object.fromEntries(FIELDS.map((f) => [f, f === "options" ? { type: "array", items: text } : text])) }, required: ["do"] } },
     give: { ...text, description: "file (default), or words: only the text for Describe a Shortcut" }, // no enum: Groq refuses the whole call for a value outside it
   },
@@ -121,7 +121,7 @@ const [ASK_BILL, ASK_TIP] = EXAMPLE.steps;
 const SMALL_EXAMPLE = { name: "Add a Tip", description: "Works out the tip and the total.", steps: [ASK_BILL, ASK_TIP, { do: "math", value: "{bill} + {bill} * {tip}%", save_as: "total" }, { do: "show", text: "Total: ${total}" }] };
 export const BRIEF = {
   description: `Make an iPhone shortcut or automation. Decide the details yourself and call it at once.
-name: 2 to 4 words for Siri. description: one sentence, what they get. start: tap (default), "every day at 22:30", "weekdays at 07:00", "every 2 hours from 08:00 to 20:00", "arrive|leave <place>", "app <name>", "battery 20%", "share text|link|photo|file", charger, sunset ... give: "words" only for text to paste into Describe a Shortcut.
+name: 2 to 4 words for Siri. description: one sentence, what they get. start: tap (default), "every day at 22:30", "weekdays at 07:00", "every 2 hours from 08:00 to 20:00", "arrive <place>", "leave <place>", "app <name>", "battery 20%", "share text", "share link", "share photo", charger, sunset ... give: "words" only for text to paste into Describe a Shortcut.
 Only the steps the wish needs, in order. save_as names a result, used as {bill}, {weather.temperature} or {event.title}. Always there: {now.time}, {today}, {clipboard}, {input} (what was shared). People and places by name, no number or address. if, menu, repeat and for_each close with end.
 Steps ("?" may be left out): ${shortCatalogue()}
 is: is|is_not|contains|over|under|at_least|at_most|has_value|empty.

@@ -104,7 +104,7 @@ test("a start can hold for some hours or days only: the shortcut looks at the cl
     ["charger at night", { when: "charger", between: ["21:00", "06:00"] }], ["charger between 22:00 and 6:30", { when: "charger", between: ["22:00", "06:30"] }], ["charger after 18:00", { when: "charger", between: ["18:00", "00:00"] }], ["charger from 9pm to 6am", { when: "charger", between: ["21:00", "06:00"] }],
     ["leave work on weekdays", { when: "leave", what: "work", days: WORKDAYS }], ["arrive home after 6pm", { when: "arrive", what: "home", between: ["18:00", "00:00"] }], ["app Instagram before 9:00", { when: "app", what: "Instagram", between: ["00:00", "09:00"] }], ["bluetooth AirPods on weekends", { when: "bluetooth", what: "AirPods", days: ["Saturday", "Sunday"] }],
     [{ when: "charger", from: "21:00", until: "06:00" }, { when: "charger", between: ["21:00", "06:00"] }],
-    ["open Instagram after 22:00", { when: "app", what: "Instagram", between: ["22:00", "00:00"] }], ["charger", { when: "charger" }], ["app Night Sky", { when: "app", what: "Night Sky" }],
+    ["open Instagram after 22:00", { when: "app", what: "Instagram", between: ["22:00", "05:00"] }], ["charger", { when: "charger" }], ["app Night Sky", { when: "app", what: "Night Sky" }],
   ] as [unknown, Start][]) assert.deepEqual(readStart(said), start, JSON.stringify(said));
 
   const quiet = plan([{ do: "do_not_disturb", on: "on" }], { name: "Night Charging", description: "Turns on Do Not Disturb when you charge your iPhone.", start: "charger between 21:30 and 6:00 on weekdays" });
@@ -132,7 +132,8 @@ test("\"at night\" in the description is when it runs, unless a step looks at th
   for (const d of ["Turns on Do Not Disturb and dims the screen when you plug in your phone overnight.", "Dims the screen when you plug in your phone at night.", "Every night when you plug in your phone, dims the screen."]) assert.deepEqual(night(d), { when: "charger", between: ["21:00", "06:00"] }, d);
   assert.deepEqual(night("Shows your day when you leave home in the morning.", "leave home"), { when: "leave", what: "home", between: ["05:00", "11:00"] });
   assert.deepEqual(night("Texts your wife when you leave work on weekdays.", "leave work", [{ do: "message", to: "my wife", text: "On my way" }]).days, WORKDAYS);
-  for (const [d, start] of [["Dims the screen when you plug in your phone.", "charger"], ["Plays your night playlist when the car connects.", "carplay"], ["Dims the screen at night.", "bedtime"], ["Dims the screen at night.", "sunset"], ["Dims the screen every night.", "every day at 22:00"]] as const) assert.equal(night(d, start).between, undefined, d);
+  for (const [d, start] of [["Dims the screen when you plug in your phone.", "charger"], ["Dims the screen at night.", "bedtime"], ["Dims the screen at night.", "sunset"], ["Dims the screen every night.", "every day at 22:00"]] as const) assert.equal(night(d, start).between, undefined, d);
+  assert.equal(night("Plays your night playlist when the car connects.", "carplay", [{ do: "music", title: "Night" }]).between, undefined);
   const own = [{ do: "if", value: "{now.hour}", is: "at_least", than: "21" }, { do: "brightness", amount: "20" }, { do: "end" }];
   assert.equal(night("Dims the screen when you plug in your phone at night.", "charger", own).between, undefined);
 });

@@ -30,11 +30,11 @@ const table = (text: string) => new Map(text.trim().split("\n").flatMap((line) =
 // ---- Other words for a step ----
 /** "music on=next": the word says one of the step's fields too. */
 const STEPS = table(`
-  ask_for_input input prompt question ask_user ask_for_text ask_for_number get_input: ask
+  ask_for_input input prompt question ask_question ask_user ask_for_text ask_for_number get_input: ask
   choose_from_list select pick select_from_list pick_one: choose
   choose_from_menu show_menu: menu
   option menu_item menu_option: case
-  show_result display show_text result output print show_message: show
+  show_result display show_text display_text display_message result output print show_message: show
   show_alert popup show_popup confirm: alert
   notification show_notification send_notification push_notification: notify
   say speak_text read_aloud read_out tts text_to_speech: speak
@@ -50,9 +50,9 @@ const STEPS = table(`
   combine_text join_text combine: join
   get_item get_item_from_list first_item item_from_list: pick_item
   get_links extract find_in_text get_urls: find
-  translate_text: translate
+  translate_text translation: translate
   adjust_date date_add add_to_date: add_time
-  get_time_between_dates days_between days_until countdown time_until: time_between
+  get_time_between_dates days_between days_until days_left countdown time_until: time_between
   set_variable set_value assign let: set
   add_to_variable append append_to_list add_to_list: add_to
   current_location get_location get_current_location: location
@@ -65,7 +65,7 @@ const STEPS = table(`
   start_timer set_timer: timer
   add_reminder create_reminder new_reminder remind: reminder
   add_event create_event calendar_event add_calendar_event new_event: event
-  get_events upcoming_events calendar_events get_calendar_events get_upcoming_events: events
+  get_events calendar upcoming_events calendar_events get_calendar_events get_upcoming_events: events
   get_reminders upcoming_reminders get_upcoming_reminders find_reminders reminder_list get_reminder_list: reminders
   complete_reminders mark_reminder_complete mark_reminder_as_complete mark_reminder_completed mark_reminder_as_completed mark_reminder_done mark_as_completed mark_as_complete mark_complete mark_completed mark_as_done mark_done check_off tick_off cross_off finish_reminder set_reminder_completed complete: complete_reminder
   create_note add_note make_note new_note: note
@@ -112,6 +112,7 @@ const STEPS = table(`
   shazam recognize_music recognise_song recognise_music identify_song identify_music detect_song detect_music listen_for_song listen_for_music music_recognition: recognize_song
   go_home_screen go_to_home_screen return_to_home_screen show_home_screen homescreen close_app exit_app quit_app leave_app: home_screen
   battery_level get_battery_level get_battery: battery
+  vibration haptic haptic_feedback buzz: vibrate
   sound beep: play_sound
   lock_screen: lock
   delay pause sleep: wait
@@ -152,13 +153,19 @@ const STEPS = table(`
   exit stop_shortcut quit: stop
   import_question ask_once: setup
   custom unknown: other`);
+/** "fetch_weather", "check_battery_level", "calculate_time_between": the verb and what is said beside the thing add nothing. */
+const VERB = /^(?:calculate|compute|determine|get|fetch|find|retrieve|load|read|check|show|display|set|make|create|run|start|begin|use|add|perform|trigger|do|execute|call)_(?:(?:the|an?|my|your|current|device|iphone|phone|display|screen)_)*/;
+const BESIDE = /_(?:step|action|date|time|value|now|today|data|conditions?|results?|device|phone|iphone|info|information|details|function|command|task)$/;
 const TURNS = /^(?:turn|switch|set)_(on|off)_(?:the_)?(.+)$|^(enable|disable|toggle)_(?:the_)?(.+)$|^(?:turn|switch)_(?:the_)?(.+)_(on|off)$/;
 
 /** The step a word means, with what the word says beside it: "turn_on_flashlight", "next_song", "take_selfie". */
 export function stepFor(word: string): Step | undefined {
   const k = wordKey(word);
   const known = (x: string) => (Object.hasOwn(KINDS, x) ? [x] : STEPS.get(x));
-  const own = known(k);
+  // As it is, then without what stands beside it, then without its verb too.
+  const forms = [k];
+  while (BESIDE.test(forms.at(-1)!)) forms.push(forms.at(-1)!.replace(BESIDE, ""));
+  const own = [...forms, ...forms.map((f) => f.replace(VERB, ""))].map(known).find(Boolean);
   if (own) return { do: own[0]!, ...Object.fromEntries(own.slice(1).map((w) => w.split("="))) };
   const m = TURNS.exec(k);
   const thing = m && known((m[2] ?? m[4] ?? m[5])!)?.[0];
@@ -334,6 +341,8 @@ const optionName = (o: unknown): string => (isLoose(o) ? str(o.title ?? o.name ?
 export const SEARCH_GIVES_NOTHING = 'search_web only opens Safari and gives nothing back. Load a value with {"do":"get_data","url":"an address that answers JSON","value":"the part","save_as":"x"}, or the words of a page with page_text';
 export const EXAMPLE = '{"do":"ask","question":"How much is the bill?","type":"number","save_as":"bill"}';
 
+/** Where a step's own word can stand. */
+const WORDS_FOR_IT = ["do", "action", "step", "kind", "type", "name", "command"];
 const HOLDS_FIELDS = ["params", "parameters", "args", "arguments", "fields", "data", "settings", "config", "inputs", "properties", "attributes"];
 /** The first step says how it starts: {"type":"trigger","data":{"kind":"timeOfDay","times":["09:00","11:00"]}}. */
 export function startInSteps(steps: unknown): { steps: unknown; start?: unknown } {
@@ -373,7 +382,7 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
       const first = KINDS[stepFor(only)!.do]!.needs?.[0];
       fields = { do: only, ...(isLoose(inner) ? inner : first && inner !== null ? { [first]: inner } : {}) };
     }
-    const word = ["do", "action", "step", "kind", "type", "name", "command"].find((k) => typeof fields[k] === "string" && stepFor(fields[k] as string));
+    const word = WORDS_FOR_IT.find((k) => typeof fields[k] === "string" && stepFor(fields[k] as string));
     if (!word) {
       const said = str(fields.do ?? fields.action ?? fields.step ?? fields.type);
       const near = suggest(wordKey(said), Object.keys(KINDS));
@@ -383,6 +392,7 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     const { do: name, on, ...more } = stepFor(fields[word] as string)!;
     const kind = { do: name, ...(on ? { on } : {}) };
     delete fields[word];
+    for (const k of WORDS_FOR_IT) if (typeof fields[k] === "string" && /^(?:actions?|steps?|blocks?|commands?|functions?)$/i.test((fields[k] as string).trim())) delete fields[k]; // {"type":"action","name":"Set Do Not Disturb"}
     for (const k of HOLDS_FIELDS) if (isLoose(fields[k])) { fields = { ...fields, ...(fields[k] as Loose) }; delete fields[k]; }
     /** Steps written inside this one, under any of these names. */
     const nested = (...names: string[]) => {
@@ -413,13 +423,14 @@ export function readSteps(raw: unknown, problems: Problems): Line[] {
     if (cases.length) push({ do: "end" }, n);
   };
   const ownFields = (kind: { do: string; on?: string }, raw: Loose, n: number): Step => {
+    if (kind.do === "forecast" || kind.do === "weather") kind = { do: weatherOf(kind.do, raw) };
     if (kind.do === "save_file" || kind.do === "save_value") kind = { do: appends(raw) ? "log" : kind.do };
     const k = KINDS[kind.do]!;
     const takes = [...(k.needs ?? []), ...(k.may ?? []), ...(k.gives ? ["save_as" as const] : [])];
     const step: Step = { do: kind.do, ...(kind.on ? { on: kind.on } : {}) };
     const put = (f: Field, v: unknown) => {
       if (f === "options") step.options = (Array.isArray(v) ? v.map(optionName) : str(v).split(/\s*[,|\n]\s*/)).filter(Boolean);
-      else step[f] = str(v).trim();
+      else step[f] = (["random", "pick_item"].includes(kind.do) && Array.isArray(v) ? v.map(str).join("\n") : str(v)).trim(); // whole texts to pick from keep their commas
     };
     const given = Object.entries(raw).filter(([, v]) => v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && !v.length)).map(([name, v]) => [wordKey(name), v] as const);
     // Its own names first, so another word never takes a place that was written out.
@@ -486,6 +497,19 @@ function countFromZero(all: Line[]) {
   const names = new Set<string>();
   paths((name, path) => { if (HAS_ZERO.test(path)) names.add(name); return path; });
   if (names.size) paths((name, path) => (names.has(name) ? inBrackets(path) : path));
+}
+
+const A_DAY = /^(?:(today|tonight)|(tomorrow)|(?:right )?now|current(?:ly)?)$/i;
+/** {"do":"forecast","to":"tomorrow"}: a day is no town, and one day of the forecast is the weather step's. */
+function weatherOf(kind: string, raw: Loose): string {
+  const f = ["at", "to", "day", "date", "when", "time", "for", "period", "location", "place", "city", "type", "value"].find((k) => typeof raw[k] === "string" && A_DAY.test((raw[k] as string).trim()));
+  if (!f || (kind === "weather" && f === "at")) return kind;
+  const [, today, tomorrow] = A_DAY.exec((raw[f] as string).trim())!;
+  delete raw[f];
+  if (/hour/i.test(str(raw.type))) return kind;
+  if (kind === "forecast") delete raw.type;
+  raw.at ??= tomorrow ? "tomorrow" : today ? "today" : "now";
+  return "weather";
 }
 
 /** {"do":"save_file","title":"Expenses.txt","mode":"append"}: a file that grows. Says so and takes that field out. */

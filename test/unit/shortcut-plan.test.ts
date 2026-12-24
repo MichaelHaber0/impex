@@ -176,7 +176,7 @@ test("a value that is worked out and never used is a mistake, but a last one is 
 
 test("a wrong detail is answered with the ones there are", () => {
   assert.match(problem([{ do: "weather", save_as: "sky" }, { do: "show", text: "{sky.pollen}" }]), /\{sky\} has no "pollen"; it has temperature, feels_like/);
-  assert.match(problem([{ do: "weather", save_as: "sky" }, { do: "if", value: "{sky.temperature}", is: "over", than: "25" }, { do: "vibrate" }, { do: "end" }]), /needs its unit/);
+  assert.match(problem([{ do: "weather", save_as: "sky" }, { do: "if", value: "{sky.wind}", is: "over", than: "25" }, { do: "vibrate" }, { do: "end" }]), /needs its unit/); // a temperature says by its size which one it is
   assert.match(problem([{ do: "if", value: "{now}", is: "over", than: "18:00" }, { do: "vibrate" }, { do: "end" }]), /\{now\.hour\}/);
 });
 

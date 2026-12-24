@@ -135,7 +135,7 @@ test("nothing waits for a timer: Do Not Disturb ends by itself, and the timer sa
   const p = plan([{ do: "do_not_disturb", on: true }, { do: "timer", amount: "25", unit: "minutes" }, { do: "do_not_disturb", on: false }], { name: "Focus Timer", description: "Turns on Do Not Disturb and starts a 25 minute timer." });
   assert.deepEqual(p.steps, [{ do: "add_time", amount: "25", unit: "minutes", save_as: "end" }, { do: "do_not_disturb", on: "on", until: "{end}" }, { do: "timer", amount: "25", unit: "minutes" }]);
   assert.match(p.changes.join(), /do not wait for the timer/);
-  assert.match(problem([{ do: "timer", amount: "5" }, { do: "speak", text: "Time's up!" }]), /timer.*rings by itself/);
+  assert.deepEqual(kinds(plan([{ do: "timer", amount: "5" }, { do: "speak", text: "Time's up!" }])), ["timer"], "the timer says that itself, at the right moment");
   assert.match(problem([{ do: "dark_mode", on: "on" }, { do: "timer", amount: "5" }, { do: "dark_mode", on: "off" }]), /wait/);
   assert.deepEqual(kinds(plan([{ do: "timer", amount: "5" }, { do: "notify", text: "Timer started" }])), ["timer", "notify"]);
 });

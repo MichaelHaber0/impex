@@ -41,7 +41,7 @@ const isAbout = (s: Step, name: string) => ANY_NAME.test(name) || !!CALLED[s.do]
 const isOwn = (s: Step, name: string) => [s.do, RESULT[s.do]].some((x) => x && [x, `${x}s`, `${x} result`].includes(name.replace(/ /g, "_")));
 /** The step that gives what a name says, when only the phone can know it: the weather, the way home. */
 const stepNamed = (name: string): string | undefined => { const kind = /^(?:my )?steps?(?: today| count)?$/.test(name) ? "health_today" : stepFor(name)?.do; return kind && !OPEN.has(kind) && gives({ do: kind }) ? kind : undefined; };
-const sortOf = (kind: string): Sort => { const g = KINDS[kind]!.gives ?? "text"; return typeof g === "string" ? g : g.each; };
+export const sortOf = (kind: string): Sort => { const g = KINDS[kind]!.gives ?? "text"; return typeof g === "string" ? g : g.each; };
 
 /** {"do":"weather"} and later {weather.high}: the result has no name, but everybody sees whose it is. */
 export function nameResults(lines: Line[], names: Set<string>) {
@@ -118,11 +118,11 @@ const TAKES: [what: "photo" | "file" | "link", uses: (s: Step) => boolean][] = [
   ["file", (s) => ["pdf_text", "save_file", "rename"].includes(s.do) && isInput(s.value)],
   ["link", (s) => isInput(s.url) || refs(s.url).some((r) => r.name === "input") || (s.do === "qr_code" && isInput(s.text))],
 ];
-const uses = (lines: Line[], name: string) => lines.some((l) => refsOf(l.step).some((r) => r.name === name));
+export const uses = (lines: Line[], name: string): boolean => lines.some((l) => refsOf(l.step).some((r) => r.name === name));
 const NAMED: [RegExp, "photo" | "file" | "link" | "text"][] = [[/\b(?:photos?|pictures?|images?|screenshots?)\b/i, "photo"], [/\b(?:files?|pdfs?|documents?)\b/i, "file"], [/\b(?:links?|urls?|(?:web ?)?pages?|web ?sites?|articles?|videos?)\b/i, "link"], [/\b(?:text|words?|sentences?|paragraphs?)\b/i, "text"]];
 
 /** The person shares something with it. "Shares your ETA" is what the shortcut does. */
-const YOU_SHARE = /\b(?:you|i|we) (?:\w+ )?share\b|\bshared\b|\bshare (?:an?|the|any|some|it|this|to it|with it)\b|\bshare (?:sheet|button|menu)\b|compart|geteilt|\bteil(?:st|en)\b|partag|condivi/i;
+export const YOU_SHARE = /\b(?:you|i|we) (?:\w+ )?share\b|\bshared\b|\bshare (?:an?|the|any|some|it|this|to it|with it)\b|\bshare (?:sheet|button|menu)\b|compart|geteilt|\bteil(?:st|en)\b|partag|condivi/i;
 const YOU_PICK = /\b(?:you|i|we) (?:\w+ )?(?:pick|choose|select)\b|\b(?:pick|choose|select)(?:s|ed)?\b.{0,20}\b(?:photos?|pictures?|images?|files?|pdfs?)\b/i;
 /** The kind of thing a question asks for: "Paste the link". "What is the title of the text?" asks for no text. */
 function askedFor(step: Step): string | undefined {
@@ -166,7 +166,8 @@ const ONLY_ONE = /^(?:1|one|single|false|no)$/i;
 // ---- Dates in a sum ----
 const MINUS = /^\s*(\{[^{}]+\})\s*[-−–]\s*(\{[^{}]+\})\s*$/;
 const UNIT_WORD = /\b(second|minute|hour|day|week|month|year)s?\b/i;
-const source = (lines: Line[], i: number, name: string) => lines.slice(0, i).findLast((l) => nameKey(l.step.save_as ?? "") === name)?.step;
+/** The step before `i` that made this value last. */
+export const source = (lines: Line[], i: number, name: string): Step | undefined => lines.slice(0, i).findLast((l) => nameKey(l.step.save_as ?? "") === name)?.step;
 /** A date, or its day or time as words: nothing to calculate with. Its hour is a number. */
 function isDate(lines: Line[], i: number, r: Ref): boolean {
   const from = source(lines, i, r.name);
@@ -386,12 +387,17 @@ export function remindNow(lines: Line[], automatic: boolean, description: string
 // ---- One of several ----
 const END = "(-?\\d+(?:[.,]\\d+)?|\\{[^{}]+\\})";
 const RANGE = new RegExp(`^(?:a )?(?:random )?(?:number )?(?:between |from )?${END}\\s*(?:-|–|\\.{2,}|to|and|through|until|,)\\s*${END}$`, "i");
-/** "Pizza, Tacos or Pasta" and "heads or tails" as what there is to pick from; undefined when it is one thing. */
+/** "Pizza, Tacos or Pasta" and "heads or tails" as what there is to pick from; undefined when it is one thing. Lines are whole texts, with the commas they have. */
 function choicesIn(text: string | undefined): string[] | undefined {
+  const lines = (text ?? "").split("\n").map((p) => p.trim()).filter(Boolean);
+  if (lines.length > 1) return lines.length <= 60 ? lines : undefined;
   const parts = (text ?? "").split(/\s*[,;|\n]\s*(?:(?:and|or)\s+)?|\s+or\s+|\s*\/\s*/i);
   const all = (parts.length > 1 ? parts.flatMap((p, i) => (i === parts.length - 1 ? p.split(/\s+and\s+/i) : [p])) : parts).map((p) => p.trim()).filter(Boolean);
   return all.length > 1 && all.length <= 60 ? all : undefined;
 }
+/** "Good morning, Mom! Have a great day." is one message that has a comma, not "Good morning" and the rest. */
+const isOneText = (text: string, parts: string[] | undefined): boolean => !text.includes("\n") && !!parts && (parts.some((p) => /[.!?]\s+\S/.test(p)) || (parts.length === 2 && /[.!?]$/.test(text.trim())));
+const WHOLE_TEXTS = 'that is one text with a comma in it, and each part of it would be picked alone. Put {"do":"list","options":["the first text","the second text"],"save_as":"texts"} before it and pick from {texts}';
 const isMany = (s: Step) => typeof KINDS[s.do]!.gives === "object" || ["add_to", "get_data", "ai", "find"].includes(s.do);
 /** "A random one of {meals}": the phone was told to pick a number from {meals} to 10. A number has two ends; words are picked from. */
 export function randomOnes(lines: Line[], fresh: Fresh, changes: Set<string>, problems: Problems): Line[] {
@@ -402,9 +408,11 @@ export function randomOnes(lines: Line[], fresh: Fresh, changes: Set<string>, pr
     const from = one && !one.detail ? source(lines, i, one.name) : undefined;
     /** The list it is taken from, as a step of its own. */
     const pickFrom = (before: Step): Line[] => {
-      Object.assign(step, { do: "pick_item", value: `{${before.save_as}}`, at: step.do === "random" ? "random" : step.at ?? "first" });
+      Object.assign(step, { do: "pick_item", value: `{${before.save_as}}`, ...(step.do === "random" ? { at: "random" } : {}) });
       return [{ step: before, n: line.n }, line];
     };
+    const said = from?.do === "text" || from?.do === "set" ? from.text ?? from.value ?? "" : one ? "" : value;
+    if (isOneText(said, choicesIn(said))) { problems.at(line, WHOLE_TEXTS); return [line]; }
     if (step.do === "pick_item") { const all = one ? undefined : choicesIn(value); return all ? pickFrom({ do: "list", options: all, save_as: fresh("list") }) : [line]; }
     const [, low, high] = RANGE.exec(value) ?? [];
     if (low && high) { step.value = `${low} to ${high}`; return [line]; }
@@ -624,6 +632,7 @@ const TO_KNOW: Record<string, (s: Step) => string | undefined> = {
   music: (s) => s.title && `The playlist${refs(s.title).length ? "" : ` "${s.title}"`} has to be in your Apple Music library under exactly that name.`,
   directions: (s) => (s.app && s.app !== "apple_maps" ? `It opens the ${MAP_APPS[s.app] ?? "map"} app, so that has to be on your iPhone.` : undefined),
   save_photo: (s) => s.to && `The album "${s.to}" has to be in Photos already, under exactly that name.`,
+  reminder: (s) => (s.to && !refs(s.to).length ? `The list "${s.to}" has to be in Reminders already, under exactly that name.` : undefined),
   current_song: () => "It sees what plays in Apple's Music app, not in Spotify or another app.",
   silent_mode: () => "A shortcut can switch Silent Mode only on an iPhone with an Action button (15 Pro or newer).",
 };
@@ -731,7 +740,7 @@ export function stopIfNothing(lines: Line[]): Line[] {
 
 // ---- Steps that do not wait or give nothing back ----
 const LOADS = new Set(["get_data", "page_text", "ai"]);
-const TELLS = new Set(["show", "alert", "notify", "speak"]);
+export const TELLS = new Set(["show", "alert", "notify", "speak"]);
 const SAYS_SO = new Set([...TELLS, "vibrate", "play_sound"]);
 const OPENS = new Set(["if", "menu", "repeat", "for_each"]);
 /** A search in Safari is the end of a shortcut: its result comes back to nobody. */
@@ -745,10 +754,9 @@ export function searches(lines: Line[], changes: Set<string>, problems: Problems
   });
 }
 
-const SWITCHES = new Set(["do_not_disturb", "dark_mode", "low_power", "airplane", "wifi", "bluetooth", "mobile_data", "orientation_lock", "silent_mode", "night_shift", "hotspot", "flashlight", "music"]);
-const OVER = /\btime(?:['’]s| is)\s+(?:up|over)\b|\btimer\s+(?:is\s+)?(?:done|over|up|finished|ended|complete)\b|\b(?:is|are)\s+(?:over|up|done|finished|complete)\b/i;
+export const SWITCHES = new Set(["do_not_disturb", "dark_mode", "low_power", "airplane", "wifi", "bluetooth", "mobile_data", "orientation_lock", "silent_mode", "night_shift", "hotspot", "flashlight", "music"]);
 const isOff = (s: Step) => /^(?:off|false|no|pause|stop)$/i.test(s.on ?? "");
-/** The timer runs in the Clock app and the shortcut goes on at once, so what stands after it comes too early. */
+/** The timer runs in the Clock app and the shortcut goes on at once, so what is turned off after it was never on. */
 export function timers(lines: Line[], fresh: Fresh, changes: Set<string>, problems: Problems): Line[] {
   const at = lines.findIndex((l) => l.step.do === "timer");
   if (at < 0) return lines;
@@ -756,7 +764,6 @@ export function timers(lines: Line[], fresh: Fresh, changes: Set<string>, proble
   let out = lines;
   const wait = `the shortcut does not wait for the timer, so this comes at once`;
   for (const l of lines.slice(at + 1)) {
-    if (TELLS.has(l.step.do) && OVER.test(l.step.text ?? "")) { problems.at(l, `${wait}. The timer rings by itself when it is over: leave this step out`); continue; }
     if (!SWITCHES.has(l.step.do) || !isOff(l.step)) continue;
     const on = lines.slice(0, lines.indexOf(l)).findLast((x) => x.step.do === l.step.do && !isOff(x.step));
     if (!on) continue;
