@@ -14,6 +14,12 @@ export function sameNumber(a: string, b: string): boolean {
 /** Everything in this text that is long enough to be a phone number. */
 export const numbersIn = (text: string): string[] => text.match(/\+?\d[\d\s().-]{5,}\d/g) ?? [];
 
+/**
+ * What is written as a telephone number: with a "+", in groups of three, three and four, or bare after a word like "call".
+ * Dates, amounts and order numbers are not (E-1205).
+ */
+export const phonesIn = (text: string): string[] => [...text.matchAll(/(?<![\w+])(?:\+\d[\d\s().-]{6,18}\d|(?:1[\s.-]?)?(?:\(\d{3}\)\s?|\d{3}[\s.-])\d{3}[\s.-]\d{4})(?![\w-])|\b(?:phone|tel|telephone|mobile|cell|call|text|sms|whatsapp|number)\b[^\d\n]{0,25}(?<![\w-])(1?\d{10})(?![\w-])/gi)].map((m) => m[1] ?? m[0]);
+
 /** The phone number `to` is, when one of these texts holds it; undefined when it is no number or nobody wrote it. */
 export function writtenNumber(to: string, said: readonly string[]): string | undefined {
   const plain = to.trim();

@@ -2,6 +2,7 @@
 // a conversation's messages for a short, bounded quiet window and hands them over as one (ADR-0145). It never holds a
 // stop, a command, an approval answer or anything sent while a task is running: those go through at once.
 import type { Attachments } from "../chat/hub.ts";
+import type { Quoted } from "../shared/quoted.ts";
 
 /** Plain stop instructions that mean "/stop" when they are the whole message. Longer sentences are ordinary requests. */
 const STOP = /^(?:stop|stop it|stop that|stop now|cancel|cancel that|cancel it|abort|halt|never ?mind|nvm|forget it|don'?t do (?:it|that))[.!]*$/i;
@@ -20,7 +21,7 @@ export type ChatMode = "idle" | "busy" | "asking";
  * Where the handed-over text came from: the provider ids of its messages, whether any was a voice note, and the earlier
  * IMPEX messages they were inline replies to (context for the model, never part of the text: E-930).
  */
-export interface BatchMeta { messageIds: string[]; voice: boolean; quoted?: string[] }
+export interface BatchMeta { messageIds: string[]; voice: boolean; quoted?: Quoted[] }
 
 export interface AggregatorOptions {
   deliver: (chat: string, text: string, attachments?: Attachments, meta?: BatchMeta) => void;
@@ -35,7 +36,7 @@ export interface AggregatorOptions {
   now?: () => number;
 }
 
-interface Pending { texts: string[]; files: string[]; images: NonNullable<Attachments["images"]>; first: number; timer: unknown; ids: string[]; voice: boolean; quoted: string[] }
+interface Pending { texts: string[]; files: string[]; images: NonNullable<Attachments["images"]>; first: number; timer: unknown; ids: string[]; voice: boolean; quoted: Quoted[] }
 
 const finished = (text: string) => /[.!?)]\s*$/.test(text.trim()) || text.trim().length >= 160;
 
@@ -48,7 +49,7 @@ export function createAggregator(opts: AggregatorOptions) {
   const now = opts.now ?? Date.now;
   const pending = new Map<string, Pending>();
 
-  const quotes = (list: string[]) => (list.length ? { quoted: [...new Set(list)] } : {});
+  const quotes = (list: Quoted[]) => (list.length ? { quoted: list.filter((q, i) => list.findIndex((x) => x.said === q.said && x.at === q.at) === i) } : {});
 
   function flush(chat: string): void {
     const p = pending.get(chat);
@@ -65,7 +66,7 @@ export function createAggregator(opts: AggregatorOptions) {
      * One incoming message. `immediate` is set by the channel when a task or an approval question is open in this
      * chat: then the message is a correction, an answer or a side request and goes through without waiting.
      */
-    push(chat: string, text: string, attachments?: Attachments, mode: ChatMode | boolean = "idle", from: { messageId?: string; voice?: boolean; quoted?: string } = {}): void {
+    push(chat: string, text: string, attachments?: Attachments, mode: ChatMode | boolean = "idle", from: { messageId?: string; voice?: boolean; quoted?: Quoted } = {}): void {
       const meta: BatchMeta = { messageIds: from.messageId ? [from.messageId] : [], voice: Boolean(from.voice), ...quotes(from.quoted ? [from.quoted] : []) };
       const state: ChatMode = mode === true ? "busy" : mode === false ? "idle" : mode;
       const immediate = state !== "idle";

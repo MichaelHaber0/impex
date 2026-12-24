@@ -9,7 +9,7 @@ import { beginOpenTask } from "./open-tasks.ts";
 import { afterRestartNote, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
-import { isGuess, isGuessedNumber, recipientsOf, traceAddresses, withoutOwnLines, type PeopleBook } from "../governor-recipients.ts";
+import { inventedNumber, isGuess, isGuessedNumber, recipientsOf, traceAddresses, withoutOwnLines, type PeopleBook, type ResultSource } from "../governor-recipients.ts";
 import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
 import { categoryOf } from "../strategy/ledger.ts";
 import { holdPrivate, inTaskScope, saysPrivate, taskHoldsPrivate } from "../models/private-data.ts";
@@ -821,7 +821,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   if (opts.unattended) traceBase.add(opts.traceWords ?? "");
   const addressesNow = () => traceAddresses(newMessages.slice(1), fromWorld, traceBase.fork());
   guessNow = (address) => isGuess(address, addressesNow(), opts.people);
-  guessedNumberNow = (number) => isGuessedNumber(number, [...conversation, ...newMessages.slice(1)], fromWorld, [records, ...(opts.unattended ? [opts.traceWords ?? ""] : [])], opts.people);
+  const numberGuessed = (number: string, source: ResultSource) => isGuessedNumber(number, [...conversation, ...newMessages.slice(1)], source, [records, ...(opts.unattended ? [opts.traceWords ?? ""] : [])], opts.people);
+  guessedNumberNow = (number) => numberGuessed(number, fromWorld);
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
   let userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), objective].join("\n");
@@ -1496,6 +1497,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const review = !held && !started && tool && valid.ok ? opts.directives?.review?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
         let verdict: Verdict = review ? { decision: "ask", reason: review }
           : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
+        // A telephone number nobody gave is not kept for later (E-1205). To keep one, a sub-agent's report is source enough.
+        if (tool?.keepsText && valid.ok && !held && !started && verdict.decision !== "deny") verdict = inventedNumber(tool, valid.input, (n) => numberGuessed(n, () => true), addressesNow().pictured) ?? verdict;
         // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
         // needs his own yes, never in a task that read outside text. The use is counted before it runs.
         if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing && !tainted) {
@@ -1510,6 +1513,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         const t0 = now();
         let approved: boolean | undefined;
+        let saidYesTo: string[] = []; // the addresses his yes covered
         let ran = Boolean(started);
         let result: ToolResult;
         // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
@@ -1562,9 +1566,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             else {
               // He saw whom it goes to and said yes: he is not asked about the same address again, here or later (E-1487).
               if (valid.ok) {
-                const seen = recipientsOf(tool, valid.input);
-                traceBase.confirm(seen.join("\n"));
-                try { opts.people?.confirm?.(seen); } catch (e) { opts.logger.warn("contact_confirm_failed", { taskId: record.id, detail: opts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
+                saidYesTo = recipientsOf(tool, valid.input);
+                traceBase.confirm(saidYesTo.join("\n"));
+                try { opts.people?.confirm?.(saidYesTo); } catch (e) { opts.logger.warn("contact_confirm_failed", { taskId: record.id, detail: opts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
               }
               if (risk !== "read_only") checkpoint(call);
               ran = true;
@@ -1678,7 +1682,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
-        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, ...(saidYesTo.length ? { addresses: saidYesTo } : {}), untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         if (ran && risk !== "read_only") unsaved = true;
       }
       checkpoint();

@@ -261,8 +261,8 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     taskInstructions: TELEGRAM_INSTRUCTIONS,
     ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
     sendOne: async (chat, text) => {
-      const id = await sendText(chat, text);
-      if (typeof id === "number") remember(chat, id, text);
+      const at = Date.now(), id = await sendText(chat, text);
+      if (typeof id === "number") remember(chat, id, text, at);
     },
     ...(opts.api.setReaction ? { react: (chat: number, messageId: number, emoji: string) => opts.api.setReaction!(chat, messageId, emoji) } : {}),
     ...(opts.api.sendFile ? { sendFile: (chat: number, file: string, caption?: string) => opts.api.sendFile!(chat, file, caption) } : {}),
@@ -281,17 +281,17 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     return opts.api.sendMessage(chat, text);
   }
   // What IMPEX recently said, so a reaction to it can be told to IMPEX with the words it reacts to.
-  const recentSent = new Map<string, string>();
-  function remember(chat: number, id: number, text: string): void {
-    recentSent.set(`${chat}:${id}`, text.replace(/\s+/g, " ").slice(0, 160));
+  const recentSent = new Map<string, { said: string; at: number }>();
+  function remember(chat: number, id: number, text: string, at: number): void {
+    recentSent.set(`${chat}:${id}`, { said: text.replace(/\s+/g, " ").slice(0, 160), at });
     if (recentSent.size > 200) recentSent.delete(recentSent.keys().next().value!);
   }
   /** The IMPEX message this one is a reply to: one it remembers sending, or (after a restart) one from the bot in this private chat. */
   function pointsAt(m: NonNullable<TgUpdate["message"]>): Quoted[] | undefined {
     const to = m.reply_to_message;
     const known = to && recentSent.get(`${m.chat.id}:${to.message_id}`);
-    const said = known !== undefined || (to?.from?.is_bot && m.chat.id === m.from?.id) ? (to?.text ?? to?.caption ?? known) : undefined;
-    return said ? [{ said }] : undefined;
+    const said = known !== undefined || (to?.from?.is_bot && m.chat.id === m.from?.id) ? (to?.text ?? to?.caption ?? known?.said) : undefined;
+    return said ? [{ said, ...(known ? { at: known.at } : {}) }] : undefined;
   }
   void opts.api.setCommands?.().catch((e) => logErr("telegram_commands_failed", e));
   const inbox = opts.inboxDir ?? path.join(path.resolve("workspace"), "inbox");
@@ -598,7 +598,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       const before = new Set((r.old_reaction ?? []).map((x) => x.emoji));
       const added = (r.new_reaction ?? []).filter((x) => x.type === "emoji" && x.emoji && !before.has(x.emoji)).map((x) => x.emoji!);
       if (!added.length) return;
-      const said = recentSent.get(`${r.chat.id}:${r.message_id}`);
+      const said = recentSent.get(`${r.chat.id}:${r.message_id}`)?.said;
       app.logger.info("telegram_reaction", { chat: r.chat.id, emoji: added.join("") });
       hub.noteReaction(r.chat.id, added.join(""), said);
       return;

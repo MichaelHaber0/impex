@@ -306,7 +306,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         held.delete(chat);
         const said = text.replaceAll(VOICE_NOTE_PREFIX, ""); // his own words only
         // What he replied to inline goes beside his words, never in front of them (E-930).
-        const quoted = text.startsWith("/") ? undefined : meta?.quoted?.map((q) => ({ said: q }));
+        const quoted = text.startsWith("/") ? undefined : meta?.quoted;
         if (text === "/stop") outbox.cancelQueued(chat); // reply parts not yet handed to Photon are dropped too
         if (connector.currentChat() === chat && !stop.signal.aborted) {
           if (text.trim() || attachments) {
@@ -425,9 +425,9 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         }
         held.set(chat, [...(held.get(chat) ?? []), rowId]);
         // An inline reply to one of IMPEX's own messages: the model is told which one (the sent note kept in the ledger).
-        const said = work.parentMessageId ? outbox.previewOf(chat, work.parentMessageId) : undefined;
+        const quoted = work.parentMessageId ? outbox.quoteOf(chat, work.parentMessageId) : undefined;
         aggregator.push(chat, text, attachments, hub.asking(chat) ? "asking" : hub.busy(chat) ? "busy" : "idle",
-          { messageId: work.messageId, voice: work.content.type === "voice", ...(said ? { quoted: said } : {}) });
+          { messageId: work.messageId, voice: work.content.type === "voice", ...(quoted ? { quoted } : {}) });
       }
     } catch { app.logger.warn("photon_inbox_unavailable"); }
     finally { draining = false; }

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import type { Goal, GoalStore } from "./store.ts";
 import { nearlySame } from "../brain/initiative.ts";
+import { OWN_LINE } from "../governor-recipients.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
 
 export const GOALS_GROUP = "goals";
@@ -92,7 +93,8 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     input: none,
     async run() {
       const goals = store.list();
-      const here = goals.length ? goals.map((g) => `${describeGoal(g)}${g.notes ? `\n   ${g.notes.replace(/\s+/g, " ").slice(0, 300)}` : ""}`).join("\n") : "No goals.";
+      // What it needs and its notes are IMPEX's own words, each on a line that says so (E-1496).
+      const here = goals.length ? goals.map(({ needs, ...g }) => [describeGoal(g), ...[needs, g.notes].flatMap((t) => (t ? [`${OWN_LINE}${t.replace(/\s+/g, " ").slice(0, 300)}`] : []))].join("\n")).join("\n") : "No goals.";
       if (!cloud) return here;
       let there: string;
       try { there = await cloud.list(); } catch (e) { there = `(could not be read: ${e instanceof Error ? e.message : String(e)})`; }

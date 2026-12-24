@@ -147,6 +147,7 @@ export function skillTools(store: SkillStore): Tool<any>[] {
       "Save a reusable procedure after a multi-step task went well and is likely to come up again, or when Michael says how he wants a kind of task done. " +
       "Saving under an existing name replaces it. Michael is asked first.",
     risk: "reversible", // not granted: a skill steers future tasks, so Michael sees it before it is kept
+    keepsText: true,
     input: saveInput,
     async run({ name: n, description, steps }) {
       // A skill steers later tasks: it gets the refusals a note gets (ADR-0213). Nothing is saved when it fails them.
