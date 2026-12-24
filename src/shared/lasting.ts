@@ -3,7 +3,7 @@
 // to the model next to a request; what the person says now always counts more.
 import { wordsOf, stem } from "./words.ts";
 
-export type Topic = "name" | "age" | "work" | "family" | "likes" | "food" | "health" | "body" | "travel" | "clothes" | "screen" | "reading" | "music" | "place" | "rhythm" | "hours" | "prices";
+export type Topic = "name" | "age" | "work" | "family" | "likes" | "food" | "health" | "body" | "access" | "travel" | "clothes" | "screen" | "reading" | "music" | "place" | "rhythm" | "hours" | "prices";
 
 interface Matter {
   /** Words of a request it matters for. */
@@ -51,7 +51,7 @@ const MATTERS: Record<Topic, Matter> = {
     // A party and an evening out are about food and drink as well.
     asked: /\b(?:throw|plan|host|hav(?:e|ing)|organi[sz]e|birthday|dinner|holiday|christmas|office|pool|graduation|engagement|retirement) (?:an?|the|my|our|his|her)? ?(?:[\w-]+ ){0,2}part(?:y|ies)\b|\b(?:suggest|recommend|find|pick|know|any|which|what|good|nice|cool|best) (?:(?:me|us|an?|the|some|good|nice|cool|new|local) )*(?:bars?|pubs?|brewery|winery)\b|\bhappy hour\b|\bnight out\b|\bpick[- ]me[- ]up\b|\b(?:ok(?:ay)?|safe|good|bad|healthy|allowed) for (?:me|us)\b/i,
     things: "food taste flavor cheese fish seafood shrimp shellfish meat beef pork chicken lamb egg mushroom olive onion garlic tomato cilantro coriander spinach broccoli kale tofu nut peanut almond spicy vegetable fruit chocolate coffee tea wine beer pasta rice pizza sushi burger salad soup curry bread cake pineapple banana avocado coconut mayo mustard pickle bacon oyster sugar salt caffeine alcohol carb dairy sandwich milk butter yogurt cereal juice soda noodle steak turkey bean cupcake cookie pie snack treat",
-    fact: /\b(?:allerg(?:y|ic|ies)|intoleran\w+|vegetarian|vegan|pescatarian|kosher|halal|gluten|lactose|dairy[- ]free|c(?:o)?eliac|diabet\w+|blood (?:pressure|sugar)|hypertension|pregnan\w+|ivf|breastfeeding|low[- ](?:sodium|salt|carb|fat|sugar)|keto|(?:on|started) a diet|cholesterol|sober|alcoholic|(?:quit|stopped|gave up) (?:drinking|alcohol|booze)|(?:don'?t|do not|doesn'?t|can'?t|cannot|won'?t|refuses to|never|stopped) (?:eat|eating|drink|drinking)|(?:can'?t|cannot|can not|shouldn'?t|not allowed to) have (?:any |much |too much )?(?:dairy|gluten|(?:pea)?nuts?|eggs?|milk|cheese|sugar|salt|shellfish|fish|soy|wheat|alcohol|caffeine|meat|pork|beef|chocolate|spicy))\b/i,
+    fact: /\b(?:allerg(?:y|ic|ies)|intoleran\w+|vegetarian|vegan|pescatarian|kosher|halal|gluten|lactose|dairy[- ]free|c(?:o)?eliac|diabet\w+|blood (?:pressure|sugar)|hypertension|pregnan\w+|ivf|breastfeeding|low[- ](?:sodium|salt|carb|fat|sugar)|keto|(?:on|started) a diet|cholesterol|sober|alcoholic|(?:quit|stopped|gave up) (?:drinking|alcohol|booze)|(?:don'?t|do not|doesn'?t|can'?t|cannot|won'?t|refuses to|never|stopped) (?:eat|eating|drink|drinking)|i fast|fasting|ramadan|(?:can'?t|cannot|can not|shouldn'?t|not allowed to) have (?:anything with |any |much |too much )?(?:grapefruit|dairy|gluten|(?:pea)?nuts?|eggs?|milk|cheese|sugar|salt|shellfish|fish|soy|wheat|alcohol|caffeine|meat|pork|beef|chocolate|spicy))\b/i,
   },
   health: {
     asks: "medicine medication pill drug dose supplement vitamin melatonin painkiller ibuprofen aspirin advil tylenol aleve naproxen acetaminophen paracetamol antibiotic prescription headache migraine fever flu cough nausea emergency",
@@ -64,6 +64,12 @@ const MATTERS: Record<Topic, Matter> = {
     asked: /\btraining\b|\btrain for\b|\b(?:suggest|recommend|find|buy|need|order|get|best|good|comfortable|comfy)\b[^.?!]{0,30}\b(?:shoes?|sneakers?|boots?|insoles?|mattress|chair)\b|\b(?:home|house|bathroom|stairs)\b[^.?!]{0,20}\bsafe(?:r|ty)?\b/i,
     // His own body, not his mother's hip.
     fact: new RegExp(`(?<!\\b(?:he|she|his|her|their|${KIN})\\b[^.!?]{0,40})\\b${PART} (?:pain|aches?|trouble|issues?|problems?|injury)\\b(?=[^.!?]{0,60}\\b(?:me|my|i)\\b)|\\bmy (?:\\w+ )?${PART}\\b[^.!?]{0,30}\\b${HURT}\\b|\\bi\\b[^.!?]{0,20}\\b${HURT} (?:my |a )(?:\\w+ )?${PART}\\b|\\bi(?:'?ve got| have| got)?(?: an?)? (?:bad|sore|injured|torn|sprained|broken|weak) ${PART}\\b|\\bi(?:'?m| am|'?ve| have| was)\\b[^.!?]{0,25}\\b(?:asthma|pregnant|heart condition|training for)\\b|\\bi (?:just )?(?:fell|slipped|tripped) (?:in|on|down|off|over|again)\\b|${CANNOT}`, "i"),
+  },
+  // A place somebody in a wheelchair cannot enter is no suggestion.
+  access: {
+    things: "restaurant brunch hotel airbnb venue museum theater cinema cafe bar pub gym pool beach park tour campground trip travel vacation holiday itinerary getaway",
+    asked: /\b(?:somewhere|places?|spots?) (?:to|for|near|around|with|in)\b|\bwhere (?:can|should|could) (?:i|we) (?:go|eat|stay|meet)\b|\bnear (?:me|us)\b/i,
+    fact: /\b(?:in|use|uses|using|on|have|has|need|needs) (?:an? )?(?:electric |manual )?(?:wheelchair|walker|crutches|mobility scooter|guide dog|service dog)\b|\bwheelchair (?:user|bound|access\w*)\b|\bstep[- ]free\b|\b(?:i'?m|i am|is) (?:legally |partially )?(?:blind|deaf|hard of hearing|paraplegic|quadriplegic|paraly[sz]ed)\b|\b(?:can'?t|cannot) (?:do|climb|manage|use) (?:the )?stairs\b/i,
   },
   travel: {
     asks: "trip travel flight fly vacation holiday hotel airline abroad cruise itinerary getaway airbnb",
@@ -220,7 +226,7 @@ export function namesIn(said: string, question = ""): string[] {
 
 /** A limit that can do harm when it is forgotten comes before a taste. */
 export const mustKnow = (said: string): boolean => sentencesOf(said).map(withWho).some((s) => MUST_KNOW.some((t) => MATTERS[t].fact!.test(s)));
-export const MUST_KNOW = ["health", "food", "body"] as const satisfies readonly Topic[];
+export const MUST_KNOW = ["health", "food", "body", "access"] as const satisfies readonly Topic[];
 
 /**
  * A note about the person the way they would say it: "The user's sister is Noa" is "my sister is Noa". What names nobody is

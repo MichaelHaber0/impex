@@ -164,7 +164,7 @@ const PARTICULAR = /^which (?!is\b|are\b|of\b)|\b(?:their|his|her) \p{L}|\bthe (
 /** Work on words that are right there, or sums: nothing earlier belongs to it. */
 const ON_THE_SPOT = /^(?:translate|define|spell|convert|calculate|compute|pronounce|conjugate|count|what does .{1,40} mean|how do you (?:say|spell))\b/i;
 const GIVEN_TEXT = /^(?:summari[sz]e|translate|rewrite|rephrase|paraphrase|proofread|correct|shorten|improve|edit|fix|check|explain|read|what does|make this|turn this)\b/i;
-const THANKS = /^(?:thanks?|thank you|thx|ty)\b[^.?!\n]{0,25}[.!]*$/i;
+const THANKS = /^(?:(?:thanks?|thank you|thx|ty|amen)\b[^.?!\n]{0,25}|god bless(?: (?:you|u|us))?)[.!]*$/i;
 const DETERMINER = /^(?:my|our|the|that|this|those|these|his|her|their)$/i;
 /** Whole in itself, so it goes on with nothing: a sum, the time or the date, who IMPEX is, what it can do or knows about them. */
 const STANDS_ALONE = new RegExp([
@@ -254,8 +254,8 @@ export function topicsOf(text: string, before: readonly string[] = []): Topic[] 
   const t = request(text);
   if (asksAboutThem(t)) return [...TOPICS];
   const own = isAbout(t) ? mattersFor(t) : mattersForTold(t);
-  // What they cannot eat matters for a dish as well: "suggest a cake", not "how much sugar is in a banana".
-  if (!own.includes("food") && (ORDER.test(t) || WISH.test(t) || /\b(?:should|can|could) (?:i|we)\b|\b(?:bring|serve)\b/i.test(t)) && speaksOf(t, "food")) own.push("food");
+  // What they cannot eat matters for a dish as well, and where they cannot enter for a hotel: "suggest a cake", not "how much sugar is in a banana".
+  if (ORDER.test(t) || WISH.test(t) || /\b(?:should|can|could) (?:i|we)\b|\b(?:bring|serve)\b/i.test(t)) for (const x of ["food", "access"] as const) if (!own.includes(x) && speaksOf(t, x)) own.push(x);
   if (LOOKS_UP.test(t)) return own.filter((x) => WHO_THEY_ARE.has(x));
   const last = before.slice(-2).flatMap((said) => topicsOf(said)), on = last.length > 0 && readsOnFrom(text, before);
   return [...new Set([...own, ...last.filter((topic) => on || speaksOf(t, topic))])];
@@ -438,8 +438,8 @@ function matters<T extends Talk>(ask: Ask, index: Index<T>, most: number): Found
   return picked.map(found0);
 }
 
-/** How near in meaning an exchange has to be to come up for a question about their own things, for one about something particular, beside a word in common for any other or without a telling one, and how many come up by that alone (measured, ADR-0387). */
-const ALIKE_AT_ALL = 0.2, ALIKE = 0.25, ALIKE_MAYBE = 0.3, ALIKE_TOO = 0.35, ALIKE_MOST = 4;
+/** How near in meaning an exchange has to be to come up for a question about their own things, for one about something particular, beside a word in common for any other or without a telling one, for whatever question there is (two texts in French or Polish come up to 0.59 near by their language alone), and how many come up by that alone (measured, ADR-0387). */
+const ALIKE_AT_ALL = 0.2, ALIKE = 0.25, ALIKE_MAYBE = 0.3, ALIKE_TOO = 0.35, ALIKE_SURE = 0.6, ALIKE_MOST = 4;
 /** A fact is wanted, not advice. */
 const A_FACT = /^(?:who|whom|whose|what|when|where|which|how (?:much|many|long|far|old|big|often|high|tall))(?:'?s|'?re|'?d)?\b(?!.*\b(?:should|can|could|would) (?:i|we)\b)|^(?:remind|tell) me (?:what|who|when|where|which|how)\b/i;
 /** The exchanges that share its words, its day or its meaning, the best first. */
@@ -485,15 +485,16 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
   const near = new Map<string, number>(), stranger = strong.some((t) => t.who && known(t) === Infinity), surely = ask.past || ask.mine && !HOW_TO.test(ask.text), of = ask.order && ask.terms.some((t) => t.own === 2);
   const alike = surely || of || (ask.particular || ask.question && !strong.length) && !stranger, looksUp = surely && A_FACT.test(ask.text), least = looksUp && !(ask.past && strong.length) || of ? ALIKE_AT_ALL : surely ? ALIKE : strong.length ? ALIKE_MAYBE : ALIKE_TOO;
   const besides = LIFE.test(ask.text) || !stranger && LOOKS_UP.test(ask.text) && strong.some((t) => t.own);
-  if (alike || pool.size) for (const { id, near: n } of index.like(ask.text, 40)) {
+  const sure = A_WORLD_FACT.test(ask.text) && !ask.mine ? Infinity : ALIKE_SURE;
+  for (const { id, near: n } of index.like(ask.text, 40)) {
     near.set(id, n);
-    const talk = alike && n >= least && !pool.has(id) && (wide || near.size <= 12) ? index.get(id) : undefined;
+    const talk = (alike && n >= least || n >= sure) && !pool.has(id) && (wide || near.size <= 12) ? index.get(id) : undefined;
     if (talk && inSpan(talk)) pool.set(id, talk);
   }
 
   const found: Found<T>[] = [];
   let held = 0;
-  if (strong.length || alike && !ask.span) for (const talk of pool.values()) {
+  if (strong.length || !ask.span) for (const talk of pool.values()) {
     const asked = !tells(talk), answer = talk.answer ?? "", means = near.get(talk.id) ?? 0;
     if (asked && (NO_IDEA.test(answer.slice(0, 200)) || !ask.past && onlyAsks(answer))) continue;
     const mine = match(talk.said, ask.terms, worth), yours = answer ? match(answer, ask.terms, worth) : undefined, question = talk.lead?.question ? match(talk.lead.question, ask.terms, worth) : undefined, lead = talk.lead?.said ? match(talk.lead.said, ask.terms, worth) : undefined;
@@ -510,8 +511,8 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
       if (t.own && m >= 0.5) own = true;
     }
     const cover = whole ? Math.min(1, got / used) : 0, holds = ask.wants?.test(asked ? answer : talk.said) ?? false;
-    const fits = wide ? cover >= 0.1 : ask.past ? hits >= 1 && cover + Math.max(0, means) >= (exact ? 0.2 : 0.4) : ask.mine || own || holds ? hits >= 1 && got >= used * 0.3 : hits >= 2 && got >= whole * 0.55 || got >= whole * 0.75;
-    if (!fits && !((alike && means >= least || besides && hits > 0 && means >= ALIKE_TOO) && inSpan(talk) && (ask.past || !asked))) continue;
+    const fits = ask.particular === true && hits >= 1 && means >= ALIKE_MAYBE || (wide ? cover >= 0.1 : ask.past ? hits >= 1 && cover + Math.max(0, means) >= (exact ? 0.2 : 0.4) : ask.mine || own || holds ? hits >= 1 && got >= used * 0.3 : hits >= 2 && got >= whole * 0.55 || got >= whole * 0.75);
+    if (!fits && !((alike && means >= least || means >= sure || besides && hits > 0 && means >= ALIKE_TOO) && inSpan(talk) && (ask.past || !asked))) continue;
     const kind = asked && !ask.past ? 0.55 : 1, fresh = 1 + 0.2 * 2 ** (-(now - talk.at) / (30 * DAY));
     const words = cover + (light ? 0.5 * extra / light : 0), by = kind * fresh * (inSpan(talk) ? 1 : 0.4) * (holds ? 1.3 : 1), score = (words + Math.max(0, means)) * by;
     if (!wide && fits && !alike && words * by < 0.3) continue;
