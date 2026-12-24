@@ -76,6 +76,13 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: node scripts/check-pc-app.ts
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: dist/pc-app-pictures/
+          if-no-files-found: ignore
+          retention-days: 3
       - run: node scripts/build-pc-app.ts --version=1.0.${{ github.run_number }}
       - id: sign
         if: env.SIGNS == 'true'

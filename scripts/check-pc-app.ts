@@ -134,6 +134,12 @@ async function isUp(version: string): Promise<void> {
 }
 const end = async () => { is((await run(exe, ["--end", "--quiet"])) === 0, "--end"); is(processes().length === 0, "everything ended"); };
 const open = async () => is((await run(exe, ["--hidden"])) === 0, "the icon's program ended well");
+/** What is on the screen, for a person to look at: the workflow keeps `dist/pc-app-pictures`. */
+const pictures = path.join(ROOT, "dist", "pc-app-pictures");
+function picture(name: string): void {
+  fs.mkdirSync(pictures, { recursive: true });
+  execFileSync("powershell", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $p=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($p).CopyFromScreen(0,0,0,0,$p.Size); $p.Save('${path.join(pictures, `${name}.png`)}')`]);
+}
 const mine = path.join(app, "data", "mine.json");
 const work = path.join(app, "workspace", "work.txt");
 const kept = () => fs.readFileSync(mine, "utf8") === "my notes" && fs.readFileSync(work, "utf8") === "my work";
@@ -152,6 +158,14 @@ try {
   const setup = path.join(temp, "IMPEX-Setup.exe");
   fs.copyFileSync(path.join(feedDir, "IMPEX-Setup.exe"), setup);
 
+  await check("shows what it is before it installs anything", async () => {
+    const first = spawn(setup, [], { stdio: "ignore" });
+    await sleep(3000);
+    picture("1-setup");
+    is(first.exitCode === null && !fs.existsSync(home), "it waits for a yes");
+    first.kill();
+  });
+
   await check("installs and opens", async () => {
     is((await run(setup, ["--quiet", "--name", "Anna <b>O'Neil</b>"])) === 0, `setup ended well: ${fs.existsSync(path.join(home, "launcher.log")) ? fs.readFileSync(path.join(home, "launcher.log"), "utf8") : "no log"}`);
     await isUp("1.0.1");
@@ -160,6 +174,9 @@ try {
     is(/IMPEX_OWNER_NAME="Anna b O'Neil b"/.test(env) && /IMPEX_API_TOKEN=\S{20,}/.test(env), "settings of its own");
     const page = await get("/app.js");
     is(page.includes("Good morning, Anna b O") && !page.includes("Michael") && !(await get("/siri")).includes("duckdns"), "it greets the person who installed it, and names no server of the owner");
+    is((await run(exe, [])) === 0, "the icon brings the window forward");
+    await sleep(6000);
+    picture("2-window");
   });
 
   fs.mkdirSync(path.dirname(work), { recursive: true });
@@ -176,7 +193,10 @@ try {
     is(running().version === "1.0.1", "an IMPEX that runs is left alone");
     await end();
     asked.length = 0;
-    await open();
+    const opening = open();
+    await sleep(2500);
+    picture("3-update");
+    await opening;
     await isUp("1.0.2");
     is(fs.existsSync(added) && kept(), "new code, the person's own files as they were");
     is(!asked.some((a) => a.includes("engine")), `the engine was not fetched again: ${asked.join(" ")}`);
