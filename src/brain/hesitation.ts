@@ -107,6 +107,25 @@ export function hesitates(question: string, o: { said: string; pending: boolean;
 }
 
 /**
+ * E-1919: the model asks what he meant ("What do you mean by “balgame”?"). A pop-up holds his chat up until he sees it, and people
+ * mistype and half-quote things all the time: the model works the likely meaning out and says what it took it for. Only for messages
+ * that ask for no work (the caller's check): who gets a message, or what is deleted, is never worked out by a guess (ADR-0379).
+ */
+const WHAT_HE_MEANT = new RegExp([
+  String.raw`\b(?:what|which one|who) (?:do|did|does|are|were) (?:you|that|this|it)(?: \w+)? (?:mean|meant|refer(?:ring)?|talking about|trying to say)\b`,
+  String.raw`\b(?:do|did) you mean\b|\b(?:clarify|rephrase|elaborate)\b|\bnot sure (?:what|which|if) (?:you|that|this|it)\b|\b(?:is|was) (?:this|that|it) (?:a )?(?:typo|song|quote|lyric|line from)\b`,
+  String.raw`\bwhat (?:would|do) you (?:like|want) me to do with\b|\bwhat (?:is|are|does) ["“'‘][^"”\n]{1,120}["”'’](?: (?:mean|refer)|\?|$)`,
+].join("|"), "i");
+export function asksWhatHeMeant(question: string): boolean {
+  const q = question.slice(0, 2000);
+  return WHAT_HE_MEANT.test(q) && !onlyHis(q);
+}
+
+export const MEANING_SENT_BACK =
+  "Not asked: a pop-up holds his chat up, and people mistype and half-quote things. Work out what Michael most likely means from his words and this conversation, " +
+  "answer that, and say in a few words what you took it for. Look it up with a tool where one can tell. Only when two meanings are equally likely, ask which one in your reply itself.";
+
+/**
  * E-1101: the answer stops half way and waits for Michael to say "continue": "Say continue and I'll do step 2", "I'm pausing
  * here", "I'll do the rest in my next message", "ready for the next step whenever you are". He never asked for a pause:
  * IMPEX's own limits end a task, not the model's wish for a go-ahead. Wording only; whether anything is left to do is the

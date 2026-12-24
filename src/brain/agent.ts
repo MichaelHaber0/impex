@@ -27,7 +27,7 @@ import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvi
 import { decideCompletion, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
-import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, asksForWork, hesitates, waitsForGoAhead } from "./hesitation.ts";
+import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, MEANING_SENT_BACK, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, forSomebody, messageAlone, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
 import { asksAboutTheWorld, asksInGeneral, asksToKnow, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
@@ -49,7 +49,7 @@ import type { DirectiveGate } from "../directives/store.ts";
 import type { StandingGate } from "../authz/gate.ts";
 import { quotedNote, repliedTo, type Quoted } from "../shared/quoted.ts";
 import { IMAGE_GONE } from "../shared/pictures.ts";
-import { PLAYBOOKS } from "../playbooks/library.ts";
+import { means, PLAYBOOKS } from "../playbooks/library.ts";
 import { DEFAULT_RESEARCH_BUDGET, enoughRead, playbookResearch, playbookResultMissing, RESEARCH_TOOLS, holdsEverySend } from "../playbooks/gate.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
@@ -484,7 +484,7 @@ export function effortFor(objective: string, o: { fast?: boolean; code?: boolean
   if (o.fast || isSmallTalk(objective)) return "low";
   // A business playbook (ADR-0101) is many tool steps with exact figures: seen live on free models (2026-12-03), a
   // 1.7B "lightning" model given it skipped steps and made up its own numbers, so it goes to the stronger models first.
-  if (o.code || objective.length > 400 || PLAYBOOKS.some((p) => p.when.test(objective)) || /\b(plan|research|compare|analy[sz]e|figure out|strategy|debug|fix|build|write (a|an|the)|design|why|decide|best way|step by step)\b/i.test(objective)) return "high";
+  if (o.code || objective.length > 400 || PLAYBOOKS.some((p) => means(p, objective)) || /\b(plan|research|compare|analy[sz]e|figure out|strategy|debug|fix|build|write (a|an|the)|design|why|decide|best way|step by step)\b/i.test(objective)) return "high";
   // E-99 (ADR-0285): a job that sends, schedules or notifies goes to the stronger free models first. Live 2026-12-05, a 1.7B
   // model saved a draft instead of sending, made and cancelled a stray schedule, and notified twice unasked.
   if (ACTS.test(objective)) return "high";
@@ -1933,6 +1933,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           popupSentBack = true;
           result = { text: POPUP_SENT_BACK, isError: true };
           opts.logger.info("hesitation_sent_back", { taskId: record.id, tool: call.name });
+        } else if (!popupSentBack && tool?.asksMichael && asksWhatHeMeant(askedOf(tool, valid.input)) && !asksForWork(userText)) {
+          // E-1919: "What do you mean by balgame?" The likely meaning is the model's to work out.
+          popupSentBack = true;
+          result = { text: MEANING_SENT_BACK, isError: true };
+          opts.logger.info("meaning_sent_back", { taskId: record.id, tool: call.name });
         } else if (held) {
           result = { text: held.text, isError: true };
           opts.logger.info("directive_held", { taskId: record.id, tool: call.name, rule: held.directive?.n ?? held.rule });

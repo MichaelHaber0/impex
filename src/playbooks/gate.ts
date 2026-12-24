@@ -7,7 +7,7 @@ import type { TaskOrigin } from "../brain/initiative.ts";
 import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
 import { requested, toReachSomeone } from "../governor-asked.ts";
 import { ADDRESSED, ADVERBS, BOUNDARY, forbidden, heForbidsOne, SELF, SEND_VERBS, STARTS, tokens, wordsHeAllows } from "../shared/forbids.ts";
-import { PLAYBOOKS, type Playbook } from "./library.ts";
+import { means, PLAYBOOKS, type Playbook } from "./library.ts";
 import type { GoAheadStore } from "./standing.ts";
 
 /** His words that ask for each kind of action. "Draft" without "send" asks for drafts; "don't send" asks for nothing. */
@@ -65,7 +65,7 @@ export function holdsEverySend(words: string): boolean {
 
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */
 export function playbookFor(words: string): Playbook | undefined {
-  return PLAYBOOKS.find((p) => p.when.test(words));
+  return PLAYBOOKS.find((p) => means(p, words));
 }
 
 /** The playbook in force for a call: the newest one this task loaded with use_skill, else the one his words name. */
