@@ -502,6 +502,15 @@ const manyAccounts: NativeCase = {
 
 // ====================================================================== idle performance (directive section 24)
 
+/**
+ * A full collection now. Left to itself V8 collects what the cases before this one left behind about 8 s after its last
+ * collection, and once more some 700 ms later: two bursts of 110 ms inside the idle window on the Windows runner (E-1203).
+ */
+function collectGarbage(): void {
+  v8.setFlagsFromString("--expose-gc");
+  (vm.runInNewContext("gc") as () => void)();
+}
+
 const idle: NativeCase = {
   id: "performance.idle-app-and-server-use-almost-no-cpu",
   category: "performance", level: "intermediate",
@@ -515,11 +524,8 @@ const idle: NativeCase = {
       const hub = channel<number>(r, "idle");
       try {
         await ask(r.app, "warm up"); // lazy initialisation happens on the first request, not while idle
-        await sleep(300);
-        // E-1203: about 8 s after a busy time V8 cleans up once by itself and gives the memory back, some 250 ms of work that fell into these four
-        // seconds now and then. A full clean-up now puts that off for another 8 s.
-        v8.setFlagsFromString("--expose-gc");
-        (vm.runInNewContext("gc") as () => void)();
+        collectGarbage();
+        await sleep(300); // the end of that collection and of the first request
         const c0 = process.cpuUsage(), m0 = process.memoryUsage().rss, t0 = performance.now();
         // Kept for a failure only (E-1203): work spread over the slices is polling, one busy slice is a burst.
         const slices: number[] = [];

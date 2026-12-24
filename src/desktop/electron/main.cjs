@@ -15,6 +15,7 @@ const { spawn, execFile, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createAddress, createSettings } = require("./address.cjs");
+const { watchFolder } = require("./changes.cjs");
 const { createKeeper, createOutput, helperAtWork, nodeProgram } = require("./keeper.cjs");
 const { createDive } = require("./dive/dive.cjs");
 
@@ -196,16 +197,7 @@ function applyWaiting() {
   if (reloadWaiting && quiet() && win && !win.isDestroyed()) { reloadWaiting = false; win.webContents.reloadIgnoringCache(); }
 }
 
-function watch(dir, onChange) {
-  let t = null;
-  try {
-    fs.watch(dir, { recursive: true }, (_ev, file) => {
-      if (!file || /(^|[\\/])\.|~$|\.tmp$/.test(String(file))) return;
-      clearTimeout(t);
-      t = setTimeout(onChange, 1500); // a save is often several writes
-    });
-  } catch { /* no watching: "Check for updates" still works */ }
-}
+function watch(dir, onChange) { try { watchFolder(dir, onChange); } catch { /* no watching: "Check for updates" still works */ } }
 
 function autoRestartOn() { return /^(on|1|true|yes)$/i.test(setting("IMPEX_AUTO_RESTART")); }
 

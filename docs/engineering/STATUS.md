@@ -2,8 +2,8 @@
 
 Where IMPEX stands for the three coding agents. Facts only; "verified" means a command someone ran, quoted with its result.
 Keep it to one screen: history goes to `HANDOFF.md`, bugs to `ISSUES.md`, work to `TASKS.md`, decisions to `DECISIONS.md`.
-Last updated 2026-12-22 against `main` 04699b3 by the deploy thread (checks, what runs where, open pull requests, live results; the benchmark
-is still the one of 2026-12-13). Update it whenever one of these facts changes.
+Last updated 2026-12-24 against `main` 1c32542 by the deploy thread (checks, what runs where; the open pull requests are of 2026-12-22, the
+benchmark is still the one of 2026-12-13). Update it whenever one of these facts changes.
 
 ## Team
 | Agent | Role | Where it runs | Branch |
@@ -19,8 +19,9 @@ two independent verifiers. It replaced the earlier split where Codex was tester 
 Neither verifier changes application code without the owner's written exception (none granted so far; see `DECISIONS.md`).
 Not covered by anyone: live-provider checks and anything needing real keys or accounts (owner only).
 
-## Build and checks (GitHub Actions on 845b188, 2026-12-22; `main` 04699b3 has the same files)
-- `npm run check`: 3,595 tests. Linux 3,588 pass, 0 fail, 7 skipped (8 min of tests); Windows 3,574 pass, 0 fail, 21 skipped (16 min).
+## Build and checks (GitHub Actions on `main` 1c32542, 2026-12-23)
+- `npm run check`: 3,705 tests. Linux 3,697 pass, 0 fail, 8 skipped (10 min with the evals); Windows 3,681 pass, 0 fail, 24 skipped (15 min).
+  The real window with a real IMPEX on Windows (`npm run check:window`, job `window`): 11 of 11 steps.
   Typecheck clean; the seven evals pass (reliability 50/50, questions 81/81, planning 25/25).
 - Skipped on Linux: what needs a real Windows (`.cmd` shim, account sealer, PowerShell). Skipped on Windows: mostly tests that need symbolic links (E-11, E-403, E-432, E-437, E-441).
 - CI: `check.yml` (Linux) on every pull request and push to `main`; `windows.yml` on pushes to `main` and on pull requests that touch
@@ -37,24 +38,23 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   "Verified capabilities vs not" below and in `docs/evals/`.
 - `docs/capabilities.json`: 75 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
 
-## What runs where (2026-12-22, from the deploy reports; `HANDOFF.md`, "deploys #10 to #15")
+## What runs where (2026-12-24, from the deploy reports; `HANDOFF.md`)
 | Where | Runs `main` | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 04699b3 | 2026-12-22 23:23 | `git reset --hard 58890260` in that folder, start again |
+| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 1c32542 | 2026-12-24 00:10 | quit the window, `git reset --hard 04699b35` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261224T000807Z` in the PC's backups folder |
 | Server, owner's agent (`impex.service`) | 04699b3 | 2026-12-22 23:09 | `rollback.sh` in the server's backup folder `pre-main-04699b35-20261222T230928Z` |
 | Server, public iMessage line and its broker | 5889026 | 2026-12-22 13:34 | `rollback.sh` in `pre-public-line-58890260-20261222T130735Z` |
 | Server, public website (`impex-public.service`) and its broker | 0cbd3cd | 2026-12-13 | public AI is off there |
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
-  `git merge-base --is-ancestor <commit> 04699b3`. Deployed is not live-verified: see "Verified capabilities vs not".
+  `git merge-base --is-ancestor <commit> <what runs there>`. Deployed is not live-verified: see "Verified capabilities vs not".
 - Server (956 MB of RAM): each release is a new folder, chosen by the systemd drop-in `impex.service.d/98-photon-release.conf`. `~/impex` holds
   only the shared `.env` and `data/`; copying code there changes nothing that runs. IMPEX is capped at 600 MB plus 256 MB of swap
   (`deploy/impex-memory.conf`). No Chrome, so `site_check` reads files only (E-735). One change at a time: a second one can run it out of memory.
 - `IMPEX_HTTP_HOSTS` on the server must name both public hosts, or the iMessage webhook is refused with 421 and the line goes silent.
 - Calls: the server says it has no voice of its own (Piper takes about five times as long as the speech lasts there), so the phone speaks.
 - PC: neither IMPEX nor Ollama starts with Windows (both switched off in Task Manager, IMPEX since 2026-12-03; E-1555). Start them with the Desktop
-  shortcut, not from a remote session's shell. The window there starts IMPEX once and does not bring it back; that, and starts that were
-  refused without a word, are fixed in the draft pull request of ADR-0381, not deployed.
+  shortcut, not from a remote session's shell. The window brings IMPEX back when it ends (ADR-0381; tried there twice on 2026-12-24).
 - `IMPEX_SELF_IMPROVE` is on on both machines (code default off). On the PC IMPEX edits its own live checkout (02:00, or when asked); an open
   change set (`data/self-backups/current`) stops a fast-forward. Save its `git diff` to the backups folder, undo the set the way `self_undo`
   does, then update.
