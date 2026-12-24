@@ -70,17 +70,26 @@ function openWindow(first: boolean): ChildProcess {
 
 /** The window's own program, asked over its debugging port. `code` sees `electron`. */
 async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
-  let url = "";
-  for (let i = 0; i < 120 && !url; i++) {
-    try { url = ((await (await fetch(`http://127.0.0.1:${inspect}/json/list`)).json()) as Array<{ webSocketDebuggerUrl: string }>)[0]?.webSocketDebuggerUrl ?? ""; } catch { await sleep(500); }
+  let why: unknown;
+  for (let i = 0; i < 120; i++) {
+    let ws: WebSocket | undefined;
+    try {
+      const [at] = (await (await fetch(`http://127.0.0.1:${inspect}/json/list`)).json()) as Array<{ webSocketDebuggerUrl: string }>;
+      const line = (ws = new WebSocket(at!.webSocketDebuggerUrl));
+      const program = await onLine(line);
+      // In the middle of its start the program does not know `require` yet, and the line that asked then never gets to know it: the next try has its own.
+      await program("return 1;");
+      letGo = () => { line.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
+      return program;
+    } catch (e) { why = e; ws?.close(); await sleep(500); }
   }
-  if (!url) throw new Error("the window did not start");
-  const ws = new WebSocket(url);
+  throw new Error(`the window did not start: ${why instanceof Error ? why.message : String(why)}`);
+}
+async function onLine(ws: WebSocket): Promise<(code: string) => Promise<unknown>> {
   await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("no connection to the window's program")); });
   const waiting = new Map<number, (m: { result?: { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string } } } }) => void>();
   ws.onmessage = (e) => { const m = JSON.parse(String(e.data)) as { id?: number }; if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } };
   let id = 0;
-  letGo = () => { ws.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
   return (code) => new Promise((resolve, reject) => {
     waiting.set(++id, ({ result }) => (result?.exceptionDetails ? reject(new Error(result.exceptionDetails.exception?.description ?? "failed in the window")) : resolve(result?.result?.value)));
     ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: `((electron) => { ${code} })(require("electron"))`, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
