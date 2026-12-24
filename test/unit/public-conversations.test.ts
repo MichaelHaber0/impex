@@ -383,7 +383,7 @@ test("E-1449: a fact is kept in the person's own words when the model writes it 
   assert.deepEqual(mine(), three);
   for (const [question, fact] of [["any birthday soon?", "march 9"], ["my sister", "march 9"], ["the combination?", "14-32-7"], ["peanuts ok?", "allergic"]] as const) {
     await s.say(question);
-    assert.ok(s.asked.at(-1)!.messages[0]!.text.includes(fact), `${question} -> ${fact}`);
+    assert.ok(s.asked.at(-1)!.messages.some((m) => m.text.startsWith("Saved context") && m.text.includes(fact)), `${question} -> ${fact}`);
   }
   await s.say(both);
   assert.deepEqual(mine(), three, "said again, kept once");

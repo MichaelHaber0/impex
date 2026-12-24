@@ -61,10 +61,10 @@ test("E-1682: earlier talk that comes up says Dana too, and what they told about
   saved("today", 0.01, "the plumber comes at noon");
   const s = ta.app.orchestrator.createSession();
   for (const text of ["when do i fly to denver", "look up my flight"]) await ta.app.orchestrator.handle(s, text);
-  const { system } = ta.gemini.calls[0]!;
-  assert.match(system, /Dana Ruiz: "my flight to Denver with my brother Michael is on the 14th at 7:40"/);
+  const { system, messages } = ta.gemini.calls[0]!, beside = messages.map((m) => m.text).join("\n");
+  assert.match(beside, /Dana Ruiz: "my flight to Denver with my brother Michael is on the 14th at 7:40"/);
   assert.match(system, /Dana Ruiz: the plumber comes at noon/);
-  assert.doesNotMatch(system.replaceAll("brother Michael", ""), /\bMichael\b/);
+  assert.doesNotMatch(`${system}\n${beside}`.replaceAll("brother Michael", ""), /\bMichael\b/);
   const looked = s.messages.find((m) => m.role === "tool")!.text;
   assert.match(looked, /Dana Ruiz: "my flight to Denver/);
   assert.doesNotMatch(looked.replaceAll("brother Michael", ""), /\bMichael\b/);
