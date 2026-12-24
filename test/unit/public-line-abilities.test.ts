@@ -529,6 +529,7 @@ test("help, status and chat backgrounds cost no model call; ordinary words do no
   const help = (await s.say(alice, "HELP"))[0]!;
   for (const named of [/"Draw a /, /web page/, /calendar event/, /contact card/, /QR code/, /chart/, /small program/, /"Tell me when /, /"Pharmacy open late near /, /drive to /, /dollars in euros/]) assert.match(help, named);
   assert.ok(help.split("\n").length <= 15, help);
+  for (const part of [/PowerPoint/, /GIF/, /news/i, /track my package/i, /Uber/]) assert.match(help, part);
   assert.match((await s.say(alice, "/background silver"))[0]!, /^Done/); assert.match((await s.say(alice, "/background nonsense"))[0]!, /Chat backgrounds/);
   assert.equal(s.asked.length, 0);
   assert.deepEqual(await s.say(alice, "call me Al"), ["chat: call me Al"]);
