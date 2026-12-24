@@ -69,7 +69,7 @@ test("an arrival time they asked for may not be left out; it is said once", asyn
 
 test("a moment they named may not turn into a tap; it is said once", async () => {
   const plan = { name: "Today's Calendar", description: "Shows what is in your calendar today.", start: "tap", steps: [{ do: "events", at: "today", save_as: "events" }, { do: "show", text: "{events}" }] };
-  for (const wish of ["shortcut that shows me todays calendar when i stop my alarm in the morning", "make a shortcut that shows my calendar every morning at 7", "show my calendar as soon as I get to work, make it automatic"]) {
+  for (const wish of ["shortcut that shows me todays calendar when i stop my alarm in the morning", "shortcut that shows todays calendar when i go to bed", "make a shortcut that shows my calendar every morning at 7", "show my calendar as soon as I get to work, make it automatic"]) {
     const l = line({ line: { wish: () => wish } }), first = await l.make(plan);
     assert.ok(first.isError, wish);
     assert.match(first.text, /by itself[\s\S]*start/);

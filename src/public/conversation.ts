@@ -725,6 +725,7 @@ export class PlatformChat {
           }
           if (reply && toolsOn && !askedBack && !plainOnly && mayDecide(cut, text) && !steps.some((x) => x.call.name === "make_shortcut")) {
             askedBack = reply;
+            sentBack.set(`${choice.candidate.provider}/${choice.candidate.model}`, PLANS_BACK); // another one is told, if there is one
             messages.push({ role: "assistant", text: reply }, { role: "user", text: DECIDE });
             reply = "";
             round--;

@@ -23,6 +23,17 @@ const shown = (value: Plist): string => {
   return string.replace(/\ufffc/g, () => names.shift()!);
 };
 
+test("your boss's address is asked once, while it is added, and not at every run", () => {
+  const steps = plan([{ do: "ask", question: "Who is your boss? (name or email)", type: "text", save_as: "boss" }, { do: "email", to: "{boss}", title: "Sick today", text: "I am sick today." }], { description: "Sends an email to your boss saying you're sick today." }).steps;
+  assert.deepEqual(steps.map((s) => [s.do, s.to]), [["setup", undefined], ["email", "{email address}"]]);
+  assert.deepEqual(plan([{ do: "ask", question: "Which email address?", type: "text", save_as: "who" }, { do: "email", to: "{who}", title: "Hi", text: "Hello" }], { description: "Sends a short hello by email." }).steps.map((s) => s.do), ["ask", "email"]);
+});
+
+test("a translation asked of an AI model is Apple's own step, which every iPhone has", () => {
+  const steps = plan([{ do: "dictate", save_as: "said" }, { do: "ai", text: "Translate to Spanish: {said}", save_as: "es" }, { do: "speak", text: "{es}" }], { description: "Translates what you say into Spanish and says it aloud." }).steps;
+  assert.deepEqual(steps.map((s) => [s.do, s.to]), [["dictate", undefined], ["translate", "Spanish"], ["speak", "Spanish"]]);
+});
+
 test("steps inside an if are taken out of it under the names models give them", () => {
   const steps = plan([{ do: "weather", at: "tomorrow", save_as: "day" }, { do: "if", value: "{day.high}", is: "under", than: "60°F", then_steps: [{ do: "save_as", save_as: "tip", value: "Wear a jacket" }], else_steps: [{ do: "save_as", save_as: "tip", value: "No jacket needed" }], end: {} }, { do: "show", text: "{day.condition}. {tip}" }], { description: "Shows tomorrow's weather and if you need a jacket." }).steps;
   assert.deepEqual(steps.map((s) => s.do), ["weather", "if", "set", "else", "set", "end", "show"]);

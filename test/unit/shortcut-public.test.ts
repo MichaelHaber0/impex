@@ -375,6 +375,15 @@ test("the strongest free model plans, and one whose plan came back twice lets an
   assert.equal(asked[0], "small", "an ordinary message goes where it always went");
 });
 
+test("when one model asks back, another one is told to go on, if there is one", async (t) => {
+  const asked: string[] = [];
+  const s = await line(t, (r) => { asked.push(r.model.id); return r.model.id === "big" ? { text: "What's your dad's name?" } : afterTool(r) ? { text: "Here." } : { tools: [["make_shortcut", BILL]] }; }, { candidates: [free("small", "efficient"), free("big", "strong")] });
+  await s.pair(alice);
+  await s.say(alice, "make me a shortcut that splits the bill");
+  assert.deepEqual(asked, ["big", "small", "small"]);
+  assert.equal(s.made().length, 1);
+});
+
 test("a model that is alone goes on after two plans that came back", async (t) => {
   let n = 0;
   const s = await line(t, (r) => (afterTool(r) && !r.messages.at(-1)!.isError ? { text: "Here." } : { tools: [["make_shortcut", n++ < 3 ? { ...BILL, description: "" } : BILL]] }));

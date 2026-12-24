@@ -13,7 +13,7 @@ import { clockIn, onlyWhen, readStart, runsByItself, sharedSort, type Start } fr
 import { COMPARE, FIELDS, KINDS, howWritten, newsAbout, type Field, type Kind, type Step } from "./steps.ts";
 import { phoneTime } from "./times.ts";
 import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, startInSteps, renameRefs, lengthOf, sameUnit, sameValue, type Line } from "./draft.ts";
-import { RESULT, albums, askedDates, batteryWay, cameras, clockUnits, collages, dateSums, emptyBranches, feeds, gives, howToGet, keptByName, lengths, mapApp, nameResults, namedDate, namedPerson, nextEvents, notHere, notOther, oneValue, ownScreenshot, passwords, phoneLists, rainToday, randomOnes, remindNow, sameDays, sameHours, samePerson, samePlace, searches, shared, songs, stopIfNothing, timers, toKnow, travelTimes, waits, wayBack, wording, type Fresh } from "./slips.ts";
+import { RESULT, albums, appleTranslates, askedDates, batteryWay, cameras, clockUnits, collages, dateSums, emptyBranches, feeds, gives, howToGet, keptByName, lengths, mapApp, nameResults, namedDate, namedPerson, nextEvents, notHere, notOther, oneValue, ownScreenshot, passwords, phoneLists, rainToday, randomOnes, remindNow, sameDays, sameHours, samePerson, sameAddress, samePlace, searches, shared, songs, stopIfNothing, timers, toKnow, travelTimes, waits, wayBack, wording, type Fresh } from "./slips.ts";
 
 export const MAX_STEPS = 60;
 export interface Draft { name?: unknown; description?: unknown; start?: unknown; steps?: unknown }
@@ -80,7 +80,8 @@ export function readPlan(draft: Draft): Plan {
   siteSearch(lines, about);
   lines = whichList(lines, says, fresh);
   forToday(lines, about, runsByItself(start), changes);
-  lines = samePerson(lines, says, changes);
+  lines = sameAddress(samePerson(lines, says, changes), changes);
+  appleTranslates(lines, (to) => languageCode(to) !== undefined);
   namedPerson(lines, says);
   recipients(lines, changes, problems);
   dateSums(lines, changes, problems);

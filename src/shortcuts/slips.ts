@@ -799,6 +799,29 @@ export function namedPerson(lines: Line[], description: string) {
 /** Nobody has two of them; a friend or a colleague may be another one each time. */
 const ONE_PERSON = /^(?:(?:my|your) )?(wife|husband|partner|spouse|fianc[ée]e?|girlfriend|boyfriend|mom|mum|mother|dad|father|parents|son|daughter|brother|sister|grandma|grandmother|grandpa|grandfather|boss|manager|roommate|landlord|babysitter)(?: contact| s contact)?$/i;
 const ANYBODY = /\b(?:pick|choose|select)\b|\b(?:friends?|colleagues?|team|kids|children|neighbou?rs?)$/i;
+/** "Who is your boss? (name or email)" at every run, for one mail to that person: the phone asks for them once, while it is added. */
+export function sameAddress(lines: Line[], changes: Set<string>): Line[] {
+  return lines.filter(({ step }) => {
+    const who = step.do === "ask" ? /\b(?:my|your)\s+([\p{L}-]+)/iu.exec(step.question ?? "")?.[1]?.toLowerCase() : undefined, name = nameKey(step.save_as ?? "");
+    if (!who || !name || !ONE_PERSON.test(who)) return true;
+    const used = lines.map((l) => l.step).filter((s) => refsOf(s).some((r) => r.name === name));
+    if (!used.length || !used.every((s) => REACHES[s.do] && onlyRef(s.to)?.name === name && refsOf(s).filter((r) => r.name === name).length === 1)) return true;
+    for (const s of used) s.to = who;
+    changes.add(`${who} is picked once, while the shortcut is added, and not every time`);
+    return false;
+  });
+}
+
+const TRANSLATES = /^\W*(?:please )?translate (?:(?:this|the following|it|that|the text)(?: text)? )?(?:in)?to ([\p{L}]+(?: \([\p{L} ]+\))?)\s*[:,.]?\s*(\{[^{}]+\})\W*$/iu, TRANSLATES_IT = /^\W*(?:please )?translate (\{[^{}]+\}) (?:in)?to ([\p{L}]+)\W*$/iu;
+/** Only new iPhones have Apple Intelligence; translating is a step every one has. */
+export function appleTranslates(lines: Line[], speaks: (language: string) => boolean) {
+  for (const { step } of lines) {
+    if (step.do !== "ai" || !step.text) continue;
+    const a = TRANSLATES.exec(step.text), b = a ? undefined : TRANSLATES_IT.exec(step.text), to = a?.[1] ?? b?.[2], text = a?.[2] ?? b?.[1];
+    if (to && text && speaks(to)) Object.assign(step, { do: "translate", text, to });
+  }
+}
+
 /** "Sends it to your mom", and it lets them pick her from the contacts each time: she is picked while the shortcut is added. */
 export function samePerson(lines: Line[], description: string, changes: Set<string>): Line[] {
   return lines.filter(({ step }) => {
