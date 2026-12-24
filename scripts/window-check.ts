@@ -1,5 +1,5 @@
 // The real desktop window (Electron) with a real IMPEX behind it, step by step (ADR-0381): its old process number given to
-// another program, killed, a wrong setting, its port taken, another port and sign-in code, hanging, and what the tray does: restart,
+// another program, killed, a wrong setting, its port taken, another port and sign-in code, hanging, updated, and what the tray does: restart,
 // open, quit. The unit tests cover the parts; only this sees them together, and in .github/workflows/windows.yml on Windows, the
 // system the owner uses.
 //
@@ -128,8 +128,12 @@ async function until(what: string, seconds: number, ok: () => Promise<boolean> |
 const back = (seconds: number, not?: number) => until("IMPEX is back", seconds, async () => (await healthy()) && impex() !== not && (await screen()) === "app");
 function expect(ok: boolean, what: string): void { if (!ok) throw new Error(what); }
 
+const LAST_WEEK = new Date(Math.floor(Date.now() / 1000) * 1000 - 7 * 86_400_000);
+const READ = ["src/desktop/electron/icon.ico", "src/http/web/app.css"].map((f) => path.join(copy, f)); // of the window's folder and of its page's
+
 const steps: Array<[string, () => Promise<string>]> = [
   ["its old process number belongs to another program now", async () => {
+    for (const f of READ) fs.utimesSync(f, LAST_WEEK, LAST_WEEK);
     const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
     fs.mkdirSync(data, { recursive: true });
     fs.writeFileSync(path.join(data, "impex.lock"), JSON.stringify({ pid: other.pid, startedAt: new Date(Date.now() - 30_000).toISOString() }));
@@ -248,10 +252,26 @@ const steps: Array<[string, () => Promise<string>]> = [
     expect(!(await on()), "a second click did not switch it off");
     return "on with a click, off with another";
   }] as [string, () => Promise<string>]] : []),
+  ["its files are only read, then its own program is updated", async () => {
+    const page = (code: string) => ask(`return electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(${JSON.stringify(code)});`);
+    await page("window.stays = true");
+    for (const f of READ) fs.utimesSync(f, new Date(), LAST_WEEK); // all that Windows notes down when a file is read, and reports as a change (E-1960)
+    await sleep(6000);
+    expect(theWindow!.exitCode === null, "it restarted because its files had been read");
+    expect((await page("window.stays === true")) === true, "its page was loaded again because the files had been read");
+    const pid = impex();
+    fs.appendFileSync(path.join(copy, "src", "desktop", "electron", "keeper.cjs"), "// an update\n");
+    letGo();
+    const s = await until("the window ended to start again", 30, () => theWindow!.exitCode !== null);
+    ask = await mainProcess();
+    await until("the app is on the screen", 60, async () => (await screen()) === "app");
+    expect(impex() === pid, "IMPEX was started again as well");
+    return `nothing happened; after the update it restarted within ${s} s, IMPEX ran on`;
+  }],
   ["\"Quit the app\" in the tray", async () => {
     await ask(`setTimeout(() => menus.flatMap((m) => m.items).find((i) => i.label.startsWith("Quit the app")).click(), 500);`);
     letGo();
-    await until("the window's program is over", 30, () => theWindow!.exitCode !== null);
+    await until("the window's program is over", 30, async () => { try { await fetch(`http://127.0.0.1:${inspect}/json/list`); return false; } catch { return true; } });
     await sleep(5000);
     expect(await healthy(), "IMPEX ended with its window");
     const pid = kill();
