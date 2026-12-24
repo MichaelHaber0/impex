@@ -141,7 +141,7 @@ test("in the app: without a connected search the failure tells the way to one, w
   const down = await call();
   assert.equal(down.isError, true);
   assert.match(down.text, /tell Michael plainly that web search is not working.*offer Michael once to connect Exa.*connect_service \{"name":"exa"\}/s);
-  assert.deepEqual(asked, ["duckduckgo.com GET", "mcp.parallel.ai POST", "bing.com GET", "en.wikipedia.org GET"], "a refused search is not made three times over (it was 9 requests)");
+  assert.deepEqual(asked, ["duckduckgo.com GET", "mcp.parallel.ai POST", "bing.com GET", "mwmbl.org GET", "en.wikipedia.org GET"], "a refused search is not made three times over (it was 9 requests)"); // Mwmbl: the small free engine asked beside Wikipedia (E-1622)
   setOwnerName("Dana"); // an install for somebody else (E-301): IMPEX's own words in a failure say that name too
   const forDana = await call();
   assert.match(forDana.text, /tell Dana plainly/);
