@@ -14,7 +14,9 @@ import { detectWish, feedbackTool, reply as feedbackReply, type Feedback, type S
 import { asksForFile, fileFrom, fileTools, fileWish, TurnFiles, type TurnFile } from "./files.ts";
 import { helpLine, namesHelpLine } from "./help-line.ts";
 import { makerTools } from "./makers.ts";
+import { MapDesk } from "../tools/builtin/open-map.ts";
 import { PictureDesk, pictureTool } from "./pictures.ts";
+import { placeTools, rateTool } from "./places.ts";
 import type { JobQueue } from "./jobs.ts";
 import { FILES_SYSTEM, firstLook, keptFileTools, NO_FILES_NOW, PICTURE_GONE, plainName } from "./kept-files.ts";
 import { documentText, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
@@ -110,8 +112,9 @@ const LINE_CALL_STYLE = `This is a live voice call the user opened from this cha
 const NOTE_STYLE = `The user wants this answer as a voice note: your reply is read out and sent as one, so write exactly the words to be spoken, in plain sentences, at most 150 words. ${TEXT_PART} Never say you cannot send audio.`;
 /** A step of a longer job: nobody is there to answer. */
 const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. Reply in plain text.";
-const FINDING_TOOLS = new Set(["calculate", "search_memory", "research", "web_search", "read_page", "get_weather"]);
+const FINDING_TOOLS = new Set(["calculate", "search_memory", "research", "web_search", "read_page", "get_weather", "exchange_rate"]);
 const MAKERS = ["make_file", "make_event", "make_contact", "make_qr", "make_chart", "make_picture", "run_program"] as const;
+/** The map is not among them: its rules allow what a person asks for now, not questions that come back by themselves. */
 const BACKGROUND_TOOLS = new Set([...FINDING_TOOLS, "make_document", "make_spreadsheet", ...MAKERS]);
 /** How long a model may take when nobody is waiting: a report of two thousand tokens took the free ones over 40 seconds (E-1617). */
 const PATIENT_MS = 110_000;
@@ -124,12 +127,12 @@ const PLAN_OUT = 1_000;
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
-export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_picture: 10, run_program: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
+export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_picture: 10, run_program: 40, find_places: 30, directions: 20, exchange_rate: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, read_file: 100, forget_file: 30, forget_memory: 20, stress_test_models: 10 } as const;
 /** A failure's words come from tools the owner's own line shares ("tell Michael plainly ..."): here the person is this user (E-1484). */
 const forThisUser = (text: string) => text.replace(/\bMichael(?: Haber)?\b/g, "the user");
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
-const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, make_chart: 40_000, make_picture: 130_000, run_program: 45_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
+const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, make_chart: 40_000, make_picture: 130_000, run_program: 45_000, find_places: 50_000, directions: 50_000, exchange_rate: 15_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600, stress_test_models: 8_000, run_program: 6_000 };
 /** The memory of a public user's program; the owner's may use twice that (PROGRAM_LIMITS). */
 const PROGRAM_BYTES = 16 * 1024 * 1024;
@@ -175,6 +178,7 @@ export class PlatformChat {
   private readonly fetch: typeof fetch;
   private readonly forecasts: Forecasts = new Map();
   private readonly pictures: PictureDesk;
+  private readonly map: MapDesk;
   private readonly jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel"> | undefined;
   private readonly now: () => number;
   private readonly mail: MailService | undefined;
@@ -208,6 +212,7 @@ export class PlatformChat {
     this.budget = o.budget ?? new Budget();
     this.fetch = o.fetch ?? publicFetch;
     this.pictures = new PictureDesk({ fetch: this.fetch });
+    this.map = new MapDesk({ fetch: this.fetch, site: () => this.site });
   }
 
   /** One planning call for research: only the question goes out (no saved memory, no tools), through the $0 gate. */
@@ -256,7 +261,7 @@ export class PlatformChat {
       },
     };
     const w = webTools(web, this.fetch);
-    const f = fileTools(files, (x) => web.linked(x, "document")), make = makerTools(files, { tainted: () => web.tainted, now: this.now, linked: (x) => web.linked(x, "document") });
+    const f = fileTools(files, (x) => web.linked(x, "document")), make = makerTools(files, { tainted: () => web.tainted, now: this.now, linked: (x) => web.linked(x, "document") }), places = placeTools({ desk: this.map, web });
     const abilities: Ability<any>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
       declare({ tool: calculate, permissions: [], cost: "$0" }),
       declare({ tool: worldClock({ now: this.now, zone: () => this.state?.zone(t.account) }), permissions: ["tenant.settings"], cost: "$0" }),
@@ -267,6 +272,9 @@ export class PlatformChat {
       declare({ tool: w.read, permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.read_page, concurrent: 4 }),
       declare({ tool: weatherTool({ kept: this.forecasts, now: clock, site: this.site }), permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.get_weather, concurrent: 4 }),
       declare({ tool: songTool(this.songs, { conversation: () => `${t.account}:${conversation}`, outside: (words) => { web.tainted = true; return web.wrap("a music library", words); } }), permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.find_song, concurrent: 3 }),
+      declare({ tool: places.find, permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.find_places, concurrent: 3 }),
+      declare({ tool: places.way, permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.directions, concurrent: 3 }),
+      declare({ tool: rateTool, permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.exchange_rate, concurrent: 4 }),
       declare({ tool: f.document, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_document }),
       declare({ tool: f.spreadsheet, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_spreadsheet }),
       declare({ tool: make.file, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_file }),
@@ -862,6 +870,7 @@ export class PlatformChat {
         reply = `${inShort(whole)}\n\nThe whole of it is in ${made.name}.`;
       }
       reply = web.linked(shortened(reply, REPLY_CHARS), o.voice ? "speech" : "chat");
+      if (reply && !o.voice) reply = web.credited(reply);
       if (unfinished && reply && !o.voice && !bg) reply = `${reply}\n\n${THE_REST}`;
       // What was deleted is said in the tool's own words, and the stored chat keeps only that it happened (E-1611).
       const told = forgets && forgot.says!(reply) ? whatWasDone(steps.filter((x) => x.call.name !== "forget_memory")) : reply;

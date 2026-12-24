@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { htmlToText } from "../../shared/html.ts";
+import { findPlaces, MapDesk, wayBetween } from "./open-map.ts";
 import { qrPng } from "./qr-png.ts";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 
@@ -23,41 +24,32 @@ async function getJson<T>(ctx: ToolContext, url: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-interface Place { name: string; lat: number; lon: number }
-
-/** The best OpenStreetMap match for a place name or address. */
-export async function geocode(ctx: ToolContext, query: string, limit = 1): Promise<Place[]> {
-  const rows = await getJson<Array<{ display_name: string; lat: string; lon: string }>>(ctx, `https://nominatim.openstreetmap.org/search?format=json&limit=${limit}&q=${encodeURIComponent(query)}`);
-  return rows.map((r) => ({ name: r.display_name, lat: Number(r.lat), lon: Number(r.lon) }));
+/** One of a place's own words and where it is, by the map's desk: every question to the map waits in its one line. */
+async function geocode(desk: MapDesk, ctx: ToolContext, query: string): Promise<{ name: string; lat: number; lon: number } | undefined> {
+  const rows = await desk.search({ q: query, limit: "1" }, ctx.signal, ctx.fetch) as { display_name: string; lat: string; lon: string }[];
+  return rows[0] && { name: rows[0].display_name, lat: Number(rows[0].lat), lon: Number(rows[0].lon) };
 }
 
-const km = (m: number) => `${(m / 1000).toFixed(1)} km (${(m / 1609.344).toFixed(1)} miles)`;
-export function duration(seconds: number): string {
-  const min = Math.round(seconds / 60);
-  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
-}
-
-export function lookupTools(workspace: string): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const placeInput = z.object({ query: z.string().min(2).max(200).describe("A place name or address."), max_results: z.number().int().min(1).max(5).optional() }).strict();
+export function lookupTools(workspace: string, desk = new MapDesk({ fetch: (...a) => fetch(...a) })): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const placeInput = z.object({
+    query: z.string().min(2).max(200).describe("A kind (pharmacy, sushi, dentist), a name (IKEA, Empire State Building) or an address."),
+    near: z.string().min(2).max(200).optional().describe("Around where, with the town: an address, a station, a neighbourhood, a town. Leave out for one place known by its name."),
+  }).strict();
   const findPlace: Tool<z.infer<typeof placeInput>> = {
     name: "find_place",
-    description: "Find a place or address on OpenStreetMap: its full address, coordinates and a map link.",
+    description: "Places on OpenStreetMap: address, distance, opening hours, phone, website and a map link. For what is near somewhere, where something is, its number or its hours.",
     risk: "read_only",
     untrustedOutput: true,
     vouchesForUrls: true,
+    timeoutMs: 60_000,
     input: placeInput,
-    async run({ query, max_results = 3 }, ctx): Promise<ToolOutput> {
-      const places = await geocode(ctx, query, max_results);
-      if (!places.length) return { text: `OpenStreetMap found no place called "${query}". Try adding the city or country.` };
-      const urls = places.map((p) => `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=16/${p.lat}/${p.lon}`);
-      return { text: places.map((p, i) => `${i + 1}. ${p.name}\n   ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} · ${urls[i]}`).join("\n"), urls };
-    },
+    async run({ query, near }, ctx): Promise<ToolOutput> { return findPlaces(desk, { what: query, near }, ctx.signal, ctx.fetch); },
   };
 
   const routeInput = z.object({
     from: z.string().min(2).max(200).describe("Start: a place name or address."),
     to: z.string().min(2).max(200).describe("Destination: a place name or address."),
-    mode: z.enum(["driving", "walking", "cycling"]).optional().describe("Default driving."),
+    mode: z.enum(["driving", "walking", "cycling", "transit"]).optional().describe("Default driving. transit gives the link alone."),
   }).strict();
   const directions: Tool<z.infer<typeof routeInput>> = {
     name: "directions",
@@ -65,31 +57,10 @@ export function lookupTools(workspace: string): Tool<any>[] { // eslint-disable-
     risk: "read_only",
     untrustedOutput: true, // prints names from OpenStreetMap or a stock listing that others can write (E-175, E-1030)
     vouchesForUrls: true,
+    timeoutMs: 60_000,
     input: routeInput,
     async run({ from, to, mode = "driving" }, ctx): Promise<ToolOutput> {
-      const [a] = await geocode(ctx, from);
-      const [b] = await geocode(ctx, to);
-      if (!a) return { text: `I could not find "${from}" on the map.` };
-      if (!b) return { text: `I could not find "${to}" on the map.` };
-      const profile = { driving: "routed-car", walking: "routed-foot", cycling: "routed-bike" }[mode];
-      const coords = `${a.lon},${a.lat};${b.lon},${b.lat}`;
-      type Osrm = { code?: string; routes?: Array<{ distance: number; duration: number }> };
-      let route: { distance: number; duration: number } | undefined;
-      try {
-        // The OSRM demo server has driving only; the openstreetmap.de mirror has all three profiles.
-        const url = mode === "driving" ? `https://router.project-osrm.org/route/v1/driving/${coords}?overview=false` : `https://routing.openstreetmap.de/${profile}/route/v1/driving/${coords}?overview=false`;
-        route = (await getJson<Osrm>(ctx, url)).routes?.[0];
-      } catch {
-        route = undefined;
-      }
-      const travel = { driving: "driving", walking: "walking", cycling: "bicycling" }[mode];
-      const maps = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from)}&destination=${encodeURIComponent(to)}&travelmode=${travel}`;
-      const head = `From: ${a.name}\nTo: ${b.name}`;
-      if (!route) {
-        const straight = haversine(a, b);
-        return { text: `${head}\nNo ${mode} route was available from the routing service; straight-line distance is ${km(straight)}.\nDirections: ${maps}`, urls: [maps] };
-      }
-      return { text: `${head}\n${mode[0]!.toUpperCase()}${mode.slice(1)}: ${km(route.distance)}, about ${duration(route.duration)} without traffic.\nDirections: ${maps}`, urls: [maps] };
+      return wayBetween(desk, { from, to, by: ({ driving: "car", walking: "foot", cycling: "bike", transit: "transit" } as const)[mode] }, ctx.signal, ctx.fetch);
     },
   };
 
@@ -327,7 +298,7 @@ export function lookupTools(workspace: string): Tool<any>[] { // eslint-disable-
     untrustedOutput: true, // prints names from OpenStreetMap or a stock listing that others can write (E-175, E-1030)
     input: aqInput,
     async run({ place }, ctx) {
-      const [p] = await geocode(ctx, place);
+      const p = await geocode(desk, ctx, place);
       if (!p) return `I could not find "${place}" on the map.`;
       const aq = await getJson<{ current?: Record<string, number> }>(ctx, `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${p.lat}&longitude=${p.lon}&current=us_aqi,pm2_5,ozone,grass_pollen,birch_pollen&timezone=auto`);
       const sun = await getJson<{ daily?: { sunrise?: string[]; sunset?: string[] } }>(ctx, `https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}&daily=sunrise,sunset&forecast_days=1&timezone=auto`).catch(() => undefined);
@@ -348,11 +319,4 @@ export function lookupTools(workspace: string): Tool<any>[] { // eslint-disable-
   };
 
   return [findPlace, directions, translate, defineWord, holidays, papers, books, qrCode, domainInfo, marketPrice, packageInfo, wayback, airQuality].map((t) => ({ ...t, group: LOOKUP_GROUP }));
-}
-
-/** Straight-line distance in meters between two points. */
-export function haversine(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
-  const r = (d: number) => (d * Math.PI) / 180;
-  const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lon - a.lon) / 2) ** 2;
-  return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
 }
