@@ -97,23 +97,29 @@ internal sealed class Updates
     internal void Fetch(Release r, Action<int> progress, Func<bool> stop)
     {
         Remove(Next);
-        Directory.CreateDirectory(Next);
-        Part[] wanted = Wanted(r);
-        long total = Math.Max(1, wanted.Sum(p => p.size)), done = 0;
-        foreach (Part p in wanted)
+        bool all = false;
+        try
         {
-            string zip = Path.Combine(Home, "package.zip");
-            try
+            Directory.CreateDirectory(Next);
+            Part[] wanted = Wanted(r);
+            long total = Math.Max(1, wanted.Sum(p => p.size)), done = 0;
+            foreach (Part p in wanted)
             {
-                Download(p, zip, n => progress((int)(100 * Math.Min(total, done + n) / total)), stop);
-                done += p.size;
-                string to = Path.Combine(Next, p.name);
-                ZipFile.ExtractToDirectory(zip, to);
-                string[] got = Directory.GetFileSystemEntries(to).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToArray();
-                if (!got.SequenceEqual(p.entries.OrderBy(x => x, StringComparer.Ordinal))) throw new Exception("The package " + p.name + " does not hold what it should.");
+                string zip = Path.Combine(Home, "package.zip");
+                try
+                {
+                    Download(p, zip, n => progress((int)(100 * Math.Min(total, done + n) / total)), stop);
+                    done += p.size;
+                    string to = Path.Combine(Next, p.name);
+                    ZipFile.ExtractToDirectory(zip, to);
+                    string[] got = Directory.GetFileSystemEntries(to).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                    if (!got.SequenceEqual(p.entries.OrderBy(x => x, StringComparer.Ordinal))) throw new Exception("The package " + p.name + " does not hold what it should.");
+                }
+                finally { File.Delete(zip); }
             }
-            finally { File.Delete(zip); }
+            all = true;
         }
+        finally { if (!all) Drop(Next); }
     }
 
     private Part[] Wanted(Release r)
@@ -220,7 +226,12 @@ internal sealed class Updates
     /** What is left over is only space: it goes now or next time. */
     private void Tidy()
     {
-        foreach (string d in new[] { Next, Old, Saved }) { try { Remove(d); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        foreach (string d in new[] { Next, Old, Saved }) Drop(d);
+    }
+
+    private static void Drop(string folder)
+    {
+        try { Remove(folder); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
     // ---- the person's records, as they were before a new version touched them ----
