@@ -102,6 +102,7 @@ test("his words load the two groups, and everyday talk does not", () => {
   for (const text of ["solve this sudoku: 53..7....", "simulate 10000 rolls of 2 dice", "give me 10 random passwords", "how many r's are in strawberry", "sort this list alphabetically", "pick a random winner: Ana, Bo, Cy", "what is the 100th prime number"]) assert.ok(wants(text, "program"), text);
   for (const text of ["send me an ics file", "make a calendar invite for friday 3pm", "add the dentist tomorrow at 3 to my calendar", "make a contact card for Sam Lee", "save Dana's number 212 555 0182 as a contact", "put these games on my calendar"]) assert.ok(wants(text, "cards"), text);
   for (const text of ["hey how are you", "what's the weather in miami", "who won the game last night", "write a happy birthday text for my mom", "what is on my calendar today", "remind me to call mom at 5", "who is my contact at Saunders"]) assert.deepEqual(["program", "cards"].filter((g) => wants(text, g)), [], text);
+  for (const text of ["track the price of the ps5 pro for me", "text me when apple goes under 200", "ping me once tickets are out"]) assert.ok(wants(text, "schedule"), text);
   // A request about a code project is work for the coding tools: "random" or "script" in it is what the code is about.
   for (const text of ["fix the failing tests in src/random.ts", "refactor the shuffle function in deck.js and run the tests"]) assert.ok(!wants(text, "program"), text);
 });

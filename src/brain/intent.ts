@@ -4,6 +4,7 @@
 import type { ToolGroup } from "../tools/registry.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { PROGRAM_WORDS } from "../shared/program-words.ts";
+import { WATCH_WORDS } from "../shared/watch-words.ts";
 
 const HINTS: Record<string, RegExp> = {
   research: /\b(research|fact[- ]?check|cross[- ]?check|verify (?:the |whether |that )?\w*|(?:primary|reliable|credible|original|good) sources?|cite|citations?|credib\w*|contradict\w*|evidence|due diligence|market (?:research|analysis)|competitor (?:research|analysis)|literature review|how reliable)\b/i,
@@ -91,6 +92,7 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
     .map((g) => g.name);
   // "Stress test every ai u got": his models, whatever he calls them (E-1840).
   if (names.has("models") && !wanted.includes("models") && aboutModelTest(t)) wanted.push("models");
+  if (names.has("schedule") && !wanted.includes("schedule") && WATCH_WORDS.test(t)) wanted.push("schedule");
   // A request that is plainly about code mentions invoices, totals, packages and folders as the thing it builds, and
   // everyday words must not load the data, lookup, goals, machines and browser tools on top of the coding ones: on the
   // coding evaluation (2026-12-09) that was half of every model call (about 33K of 70K characters) and the free models'

@@ -138,6 +138,14 @@ test("run_program is shown for what needs exact work, and not for talk", () => {
   for (const text of ["hey how are you", "what's the weather in miami", "write a happy birthday text for my mom", "who won the game last night", "remind me to call mom at 5", "translate good morning to french"]) assert.ok(!offered(text), text);
 });
 
+test("watching for something is offered the repeating job, in the words people use", () => {
+  const all = ["web_search", "schedule_job", "list_jobs", "cancel_job"].map((name) => ({ name, description: "", inputSchema: {} }) as unknown as ToolSpec);
+  const offered = (text: string) => offerTools(all, text).some((s) => s.name === "schedule_job");
+  for (const text of ["track the price of the ps5 pro for me", "tell me when the ps5 pro drops under 500", "keep an eye on bitcoin", "let me know when it's back in stock", "text me if apple stock goes under 200", "notify me as soon as tickets for hamilton go on sale", "watch the price of flights to rome", "monitor this page for changes", "ping me once the new iphone is out",
+    "can you keep checking if the dmv has an opening", "alert me when it's going to rain", "keep track of the lakers scores for me", "price alert for airpods under 150"]) assert.ok(offered(text), text);
+  for (const text of ["track my package 1Z999AA10123456784", "tell me if this sounds right: we was there", "what should i watch tonight", "tell me when the civil war started", "let me know what you think", "i watched the game", "how do i keep track of time", "text me the recipe", "is it going to rain tomorrow", "who sings watch me", "apple watch bands under 20 dollars"]) assert.ok(!offered(text), text);
+});
+
 test("each maker is shown only to a message about it, in the words people use", () => {
   const all = ["web_search", "make_document", "make_file", "make_event", "make_contact", "make_qr", "make_chart"].map((name) => ({ name, description: "", inputSchema: {} }) as unknown as ToolSpec);
   const offered = (text: string) => offerTools(all, text).map((s) => s.name).filter((n) => /^make_(?!document)/.test(n));

@@ -435,6 +435,41 @@ test("repeating jobs: at the person's own clock time, words or work, moved with 
   assert.match((await s.say(alice, "every monday at 11 do another"))[0]!, /are the most/);
 });
 
+test("\"tell me when\": looks every day, is quiet until it is so, texts once and ends; when it cannot find out for three days it says so", async (t) => {
+  let found = "NO. It costs 699 dollars.";
+  const s = await setup(t, (r, last) => r.messages.at(-1)!.role === "tool" ? { text: last } : /Do it now/.test(last) ? { text: found }
+    : { tools: [["schedule_job", { what: "Look up the price of the PS5 Pro", time: "09:00", repeat: "daily", only_if: "the PS5 Pro costs less than 500 dollars" }]] });
+  const a = await s.pair(alice);
+  s.platform.state.set(a, "zone", "America/New_York");
+  const looks = () => s.asked.filter((r) => /Do it now/.test(r.messages.at(-1)!.text)).length;
+  const day = async (n: number) => {
+    s.clock.ahead = Number(s.accounts.attach((db) => db.prepare("SELECT run_at r FROM jobs WHERE kind = 'routine' AND status = 'queued'").get()!.r)) - Date.now() + 1_000;
+    await until(() => looks() === n && !/finished, sending|step 1/.test(s.line.work.status(a) ?? ""), `look ${n}`);
+  };
+  assert.match((await s.say(alice, "tell me when the ps5 pro is under 500 dollars"))[0]!, /^Watching every day at 9:00 AM .*only when the PS5 Pro costs less than 500 dollars/);
+  assert.match(s.line.work.status(a)!, /only when the PS5 Pro costs less than 500 dollars/);
+  const quiet = s.texts(alice).length;
+  await day(1);
+  const order = s.asked.at(-1)!.messages.at(-1)!.text;
+  assert.match(order, /the PS5 Pro costs less than 500 dollars/);
+  assert.match(order, /begin your reply with YES/);
+  found = "UNKNOWN";
+  await day(2);
+  found = "The PS5 Pro costs 699 dollars, which is not under 500.";
+  await day(3);
+  assert.equal(s.texts(alice).length, quiet, "nothing to say, nothing said");
+  await day(4);
+  await until(() => s.texts(alice).length === quiet + 1, "said that it cannot find out");
+  assert.match(s.texts(alice).at(-1)!, /could not find out three times in a row/);
+  await day(5);
+  found = "YES\nThe PS5 Pro is 489 dollars today: https://example.com/ps5";
+  await day(6);
+  await until(() => s.texts(alice).some((x) => /^The PS5 Pro is 489 dollars/.test(x)), "the news");
+  assert.equal(s.texts(alice).length, quiet + 2);
+  assert.match(s.texts(alice).at(-1)!, /stopped watching/);
+  assert.equal(s.line.work.status(a), undefined, "it told what it was for and is over");
+});
+
 test("nextRun keeps the clock time over a daylight saving change and skips the weekend", () => {
   const at = (iso: string) => Date.parse(iso), z = "America/New_York";
   assert.equal(nextRun({ time: "08:00", repeat: "daily" }, z, at("2027-03-13T13:00:00Z")), at("2027-03-14T12:00:00Z")); // EST to EDT that night
