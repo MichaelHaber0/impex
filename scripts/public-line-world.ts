@@ -22,6 +22,7 @@ import { createIMessageLine } from "../src/public/imessage-line.ts";
 import type { Candidate, ProviderPolicy } from "../src/public/model-gate.ts";
 import { createPlatform } from "../src/public/platform.ts";
 import { publicServer } from "../src/public/server.ts";
+import { publicFetch } from "../src/public/web.ts";
 
 const PROJECT = "pho_prj_talk", LINE = "+12025550199", ORIGIN = "https://public.example";
 
@@ -42,6 +43,8 @@ export interface WorldOptions {
   perPerson?: { requests: number; tokens: number };
   /** What the whole line may use a day at one provider. */
   pool?: { requestsPerDay: number; tokensPerDay: number };
+  /** Made-up web pages by their address, such as one person's appointment; every other address is the real web. */
+  pages?: Readonly<Record<string, string>>;
   onEvent?: (line: string) => void;
 }
 
@@ -101,9 +104,15 @@ export async function openWorld(o: WorldOptions) {
     } catch (e) { entry.error = `${String((e as { status?: unknown }).status ?? "")} ${e instanceof Error ? e.message : String(e)}`.trim(); throw e; } finally { entry.ms = Date.now() - at; }
   };
 
-  const wishes: string[] = [];
+  const wishes: string[] = [], opened: string[] = [], { pages } = o;
+  const webFetch: typeof fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input)).href, ours = Object.keys(pages ?? {}).some((p) => new URL(p).origin === new URL(url).origin);
+    if (!ours) return publicFetch(input, init);
+    opened.push(url);
+    return new Response(pages![url] ?? "<p>Done. Thank you.</p>", { headers: { "content-type": "text/html" } });
+  };
   const platform = createPlatform({
-    accounts, dataDir: dir, memoryLimit: 1e12, now, policies, candidates,
+    accounts, dataDir: dir, memoryLimit: 1e12, now, policies, candidates, webFetch,
     providers: () => ({ complete }), speech: brokerSpeech({ provider: "groq", fetch: overBroker }), log,
     feedback: { mailer: { deliver: async (d) => { wishes.push(...d.items.map((i) => i.text)); return true; } } },
   });
@@ -169,7 +178,9 @@ export async function openWorld(o: WorldOptions) {
   };
 
   return {
-    dir, port, platform, line, accounts, calls, events, wishes, people, files, rules, now, person, hook,
+    dir, port, platform, line, accounts, calls, events, wishes,
+    /** Addresses of the made-up sites that were asked for, in order. */
+    opened, people, files, rules, now, person, hook,
     /** The website's Start button, then the phrase it shows, texted from the phone. */
     async signUp(name: string): Promise<string> {
       const p = person(name);

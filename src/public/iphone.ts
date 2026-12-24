@@ -2,7 +2,8 @@
 // of its own: its own code, its own shortcuts, its own waiting jobs, and jobs are texted to that account's chat only. A text
 // to someone else goes only to a number the user typed, never after web pages or files were read in the same message.
 import { z } from "zod";
-import { createPhoneLink, jobFor, PART_ABOUT, PARTS, phoneInput, writtenNumber, type Job, type Part, type PhoneDo, type PhoneLink } from "../iphone/jobs.ts";
+import { createPhoneLink, jobFor, PART_ABOUT, PARTS, phoneInput, type Job, type Part, type PhoneDo, type PhoneLink } from "../iphone/jobs.ts";
+import { writtenNumber } from "../shared/phone-number.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { AccountState } from "./account-state.ts";

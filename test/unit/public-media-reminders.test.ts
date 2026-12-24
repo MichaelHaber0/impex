@@ -7,7 +7,10 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { test } from "node:test";
+import { crc32, createDeflate } from "node:zlib";
 import type { AdapterRequest, AdapterResult, ToolCall } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import type { Candidate, ProviderPolicy } from "../../src/public/model-gate.ts";
@@ -211,12 +214,32 @@ test("iPhone voice notes are converted one at a time, small, and none is turned 
   assert.equal(asked.length, before + 2);
 });
 
+/**
+ * A white PNG of `side` x `side`, packed a hundred rows at a time. ffmpeg took 1.9 GB to make the 16000 x 16000 one, which
+ * froze the 956 MB server where IMPEX ran these tests at night (E-1491).
+ */
+async function whitePng(side: number): Promise<Buffer> {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]), size = Buffer.alloc(4), sum = Buffer.alloc(4);
+    size.writeUInt32BE(data.length);
+    sum.writeUInt32BE(crc32(body) >>> 0);
+    return Buffer.concat([size, body, sum]);
+  };
+  const head = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0]); // 8 bits a pixel, grey
+  head.writeUInt32BE(side, 0);
+  head.writeUInt32BE(side, 4);
+  const row = Buffer.alloc(1 + side, 0xff);
+  row[0] = 0;
+  const rows = Buffer.concat(Array.from({ length: 100 }, () => row));
+  const pixels = await buffer(Readable.from((function* () { for (let y = 0; y < side; y += 100) yield rows; })()).pipe(createDeflate()));
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", pixels), chunk("IEND", Buffer.alloc(0))]);
+}
+
 test("ffmpeg converts an ordinary picture but refuses a decompression bomb quickly (review of PR 103)", async (t) => {
   if (spawnSync("ffmpeg", ["-version"]).status !== 0) { t.skip("ffmpeg not installed"); return; }
-  const make = (size: string) => spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", `color=c=white:s=${size}`, "-frames:v", "1", "-f", "image2", "-c:v", "png", "pipe:1"], { maxBuffer: 50_000_000 }).stdout;
-  const small = await toJpeg(make("640x480"));
+  const small = await toJpeg(await whitePng(600));
   assert.ok(small && small[0] === 0xff && small[1] === 0xd8, "a JPEG came out");
-  const bomb = make("16000x16000"); // under 1 MB compressed, 256 megapixels decoded
+  const bomb = await whitePng(16_000); // under 1 MB compressed, 256 megapixels decoded
   assert.ok(bomb.length < 4 * 1024 * 1024);
   const started = Date.now();
   assert.equal(await toJpeg(bomb), undefined);

@@ -203,7 +203,8 @@ export function webTools(turn: WebTurn, fetchImpl: typeof fetch = publicFetch) {
     const r = typeof out === "string" ? { text: out } : out;
     for (const u of r.urls ?? []) { try { turn.vouched.add(new URL(u).href); } catch { /* skip */ } }
     turn.tainted = true;
-    return { text: r.text, urls: r.urls ?? [], failed: Boolean(r.failed) };
+    // When it was looked up is London's time, and every evening in America another day than the one the prompt names (E-1884).
+    return { text: r.text.replace(/^Search retrieved at \S+(?: \(requested past \w+\))?\. /m, ""), urls: r.urls ?? [], failed: Boolean(r.failed) };
   }
   const search: Tool<z.infer<typeof searchInput>> = {
     name: "web_search",

@@ -359,6 +359,32 @@ export function sendWordNames(text: string, o: Reading = {}): Addressee[] | unde
   return unique(out);
 }
 
+/** First words of a plan step that take whom it goes to right after them ("Email Bob the report"), and those that take it after "to". */
+const STEP_TO_WHOM = new Set(["email", "mail", "text", "txt", "dm", "message", "whatsapp", "send", "tell", "ask", "inform", "notify", "contact", "invite", "let"]);
+const STEP_THEN_TO = new Set([...STEP_TO_WHOM, "forward", "share", "write", "reply", "respond"]);
+
+/**
+ * Does this step of a plan go to somebody else (E-983): "Email Bob the report", "Send the summary to the client", "Reply to
+ * Dana's mail"? The model writes the title, so a name counts only when it is written as one ("Bob"; not "Email validation" nor
+ * "Contact Form Handler"). `self` are the names Michael goes by: a step that goes to him, to "the user" or to "them" is the answer.
+ * A draft goes to nobody, and "Write the reply to the landlord" makes a text: only "Write to Dana" goes to somebody.
+ */
+export function stepGoesToSomeone(title: string, self: readonly string[]): boolean {
+  if (/\bdraft/i.test(title)) return false;
+  const ws = tokens(title.replace(/['’]s\b/g, " ,").replace(/\b(?:him|her|them|the owner)\b/gi, "me"));
+  const at = ws.findIndex((w) => !BOUNDARY.test(w) && !/^\d+$/.test(w) && !STARTS.has(w));
+  const verb = ws[at] ?? "";
+  if (!STEP_THEN_TO.has(verb) || (verb === "write" && ws[at + (ws[at + 1] === "back" ? 2 : 1)] !== "to")) return false;
+  const words = title.match(/[A-Za-z']+/g) ?? [];
+  const cased = words.length <= 2 || words.some((w) => /^[a-z]/.test(w)); // a title with every word in capitals says nothing about names
+  const isName = (n: string) => cased && !self.includes(n) && new RegExp(`\\b${n[0]!.toUpperCase()}${n.slice(1)}\\b`).test(title);
+  const goes = (who: readonly Addressee[]) => who.some((a) => (a.kind === "name" ? isName(a.value) : a.kind !== "self"));
+  const first = STEP_TO_WHOM.has(verb) ? recipients(ws, at + 1) : { who: [], end: at };
+  if (verb === "let") return ws[first.end] === "know" && goes(first.who);
+  const to = ws.findIndex((w, i) => i > at && (w === "to" || (verb === "share" && w === "with")));
+  return goes(first.who) || (to > 0 && goes(recipients(ws, to + 1).who));
+}
+
 const sendWordAsked = (ws: string[], i: number, nounNext: ReadonlySet<string> = NOUN_NEXT): boolean => {
   const w = ws[i]!;
   return !nounNext.has(ws[i + 1] ?? "") && !(ABOUT_THE_ANSWER.has(w) && ANSWER_HOW.has(ws[i + 1] ?? "")) && requested(ws, i);
@@ -399,6 +425,75 @@ export function addressedSend(text: string, reading: Reading = {}): Addressee[] 
     out.push(...recipients(ws, at).who);
   });
   return unique(out);
+}
+
+/** Verbs that hand a thing over: whoever stands after "to" gets it. After the second group only a person, a name or an address does ("take it to the next level"). */
+const HANDS = new Set(["give", "hand", "deliver", "fax", "ship", "courier"]);
+const CARRIES = new Set(["get", "bring", "take", "pass", "drop", "return"]);
+const HAS = new Set(["has", "have", "get", "gets", "receive", "receives"]);
+/** What somebody is to have, when it is the thing he asks for: "it", "a copy", "the letter"; not "a row" and not "an operation". */
+const THE_THING = new Set(["it", "them", "this", "one", "copy", "copies", "file", "document", "letter", "pdf", "link", "message"]);
+const DEFINITE = new Set(["the", "my", "our", "this", "that"]);
+const EACH = new Set(["each", "every", "all", "both", "any"]);
+const CLAUSE_WORDS = new Set(["and", "then", "but", "or", "so", "that", "saying", "about", "because"]);
+
+/** Programs and formats: "pass the table to Excel" is no message to anybody. */
+const PROGRAM = new Set(["word", "excel", "powerpoint", "pdf", "csv", "html", "json", "markdown", "google", "docs", "sheets", "slides", "canva", "notion", "github"]);
+
+/**
+ * Does he want what he asks for to reach somebody else (E-1774)? "Give it to Alice", "get it to my landlord", "make sure Dana has it",
+ * "she has to receive it today", "email it to her", "send it". Not "send it to me", and not what he says he does with it himself ("I have
+ * to give a talk to my class", "I need to send it on Friday"), unless he gives an address: that is there to be used. `named`: only when
+ * the words say who, for the title of a plan step ("Email Bob the report"; not "Email validation", "Post the results").
+ */
+export function toReachSomeone(text: string, named = false): boolean {
+  const ws = tokens(text);
+  const content = contentWords(ws);
+  const address = ws.some((w) => ADDRESS.test(w));
+  // Read as a name only when it is written as one ("get it to Dana", not "get it to work"); a title with every word in capitals says nothing.
+  const capitals = new Set(/(?:^|[\s(])[a-z]{3,}/.test(text) ? (text.match(/(?<![A-Za-z0-9])[A-Z][A-Za-z0-9]*/g) ?? []).map((w) => w.toLowerCase()) : []);
+  const name = (w: string) => capitals.has(w) && !PROGRAM.has(w);
+  const goes = (who: readonly Addressee[], strict = named) => who.some((a) => (a.kind === "name" ? !strict || name(a.value) : a.kind !== "self"));
+  const somebody = (at: number) => goes(recipients(ws, at).who, true) || (DETERMINER.has(ws[at] ?? "") && [1, 2, 3].some((n) => person(ws[at + n])));
+  if (goes(addressedSend(text))) return true;
+  return ws.some((w, i) => {
+    if (HAS.has(w) && isToHave(ws, i, address, name)) return true;
+    if (w === "reach" || w === "reaches") return ws.slice(Math.max(0, i - 7), i).some((x) => ["sure", "ensure", "must", "should", "has", "needs"].includes(x)) && !sentence(ws, i).question && somebody(i + 1);
+    const sends = SENDS_TO.has(w) || w === "post" || w === "publish";
+    if ((!sends && !HANDS.has(w) && !CARRIES.has(w) && !ANSWERS_TO.has(w)) || content.has(i) || !requested(ws, i)) return false;
+    const next = ws[i + 1] ?? "";
+    if (SELF.has(next) || next === "-" || (sends && NOUN_NEXT.has(next)) || (!address && ws[i - 1] === "to" && ME.has(ws[i - 3] ?? ""))) return false;
+    const direct = recipients(ws, i + 1); // "give Alice the letter"; not "give examples of"
+    if (goes(direct.who) && (DETERMINER.has(ws[direct.end] ?? "") || THE_THING.has(ws[direct.end] ?? "") || named)) return true;
+    for (let k = i + 1; k < ws.length && k <= i + 9; k++) {
+      const t = ws[k]!, to = ws[k + 1] ?? "";
+      if (t === "here") return false; // "post it here"
+      if (BOUNDARY.test(t) || (k > i + 1 && CLAUSE_WORDS.has(t))) break;
+      if (t !== "to" && !(t === "with" && w === "share")) continue;
+      if (SELF.has(to) || (to === "my" && MY_OWN.has(ws[k + 2] ?? ""))) return false;
+      return (!named && (sends || HANDS.has(w))) || somebody(k + 1);
+    }
+    return sends && !named; // "send it", "post it on my website": nobody named, so not him
+  });
+}
+
+/** "Make sure my landlord has it", "Dana must receive the letter": who is to have it stands before `i`, and before that an order or a need. */
+function isToHave(ws: string[], i: number, address: boolean, name: (w: string) => boolean): boolean {
+  const before = ws[i - 1] ?? "", what = ws[i + 1] ?? "", receives = ws[i]!.startsWith("receive");
+  const thing = [what, ws[i + 2], ws[i + 3]].slice(0, DETERMINER.has(what) ? 3 : 1).some((x) => THE_THING.has(x ?? ""));
+  if ((!thing && !DEFINITE.has(what)) || sentence(ws, i).question) return false;
+  const need = before === "to" && ["has", "have", "needs", "need", "ought"].includes(ws[i - 2] ?? "") ? i - 2 : before === "must" || before === "should" ? i - 1 : undefined;
+  let end = need ?? i;
+  if (ws[end - 1] === ")") for (let k = end - 2; k >= 0 && k > end - 12; k--) if (ws[k] === "(") { end = k; break; } // "my landlord (landlord@rent.test) has"
+  const who = ws[end - 1] ?? "", known = person(who) || ["he", "she", "they"].includes(who) || ADDRESS.test(who);
+  if (!known && !(noun(who) && (receives || name(who)))) return false;
+  let s = end - 1;
+  for (let k = s; k > s - 4 && k >= 0; k--) if (DETERMINER.has(ws[k]!) && ws[k] !== "that") { s = k; break; }
+  const start = ws[s - 1] ?? "", lead = start === "that" ? s - 2 : s - 1;
+  const order = ws[lead] === "ensure" || (ws[lead] === "sure" && ws[lead - 1] === "make") || (start === "that" && (ws[lead] === "see" || (ws[lead] === "it" && ws[lead - 2] === "see")));
+  // "Every employee gets the right salary" is about the table, "my landlord gets the notice" about what is made.
+  if (!thing && (EACH.has(ws[s]!) || !(address || receives || (order && ws[i]!.startsWith("get"))))) return false;
+  return order || (need !== undefined && (known || s < end - 1 || !start || BOUNDARY.test(start) || STARTS.has(start)));
 }
 
 const CONTACT_PLACE = /^(contacts?|contact list|contact book|address ?book|phone ?book)$/;

@@ -17,7 +17,7 @@ export const PRIVATE_WAIT_MS = 10 * 60_000;
 /** A task makes a handful of model calls: a route that allows fewer requests a day than this cannot carry one. */
 export const MIN_REQUESTS_PER_DAY = 10;
 
-export type RouteId = "ollama" | "groq" | "cerebras" | "cloudflare" | "ovh";
+export type RouteId = "ollama" | "groq" | "cerebras" | "cloudflare" | "ovh" | "custom";
 export type RouteState =
   /** A model on it can take a business step now (or within minutes). */
   | "usable"
@@ -99,7 +99,8 @@ interface Spec {
 
 // The providers whose terms rule out training (PROVIDER_TERMS), in the order worth trying: the computer's own model
 // keeps everything here; then the keyed free tiers the owner may already have; the keyless OVH route last (one request
-// a year, measured 2026-12-06). Anthropic is paid and never used at $0; `custom` is unknown, so treated as may-train.
+// a year, measured 2026-12-06). Anthropic is paid and never used at $0. His own endpoint (`custom`) counts only when he says
+// it keeps what it is sent private (IMPEX_CUSTOM_PRIVATE), and is listed only when he has one.
 const SPECS: readonly Spec[] = [
   {
     id: "ollama", name: "Ollama on this computer",
@@ -123,6 +124,10 @@ const SPECS: readonly Spec[] = [
   // which is a rest in practice, not a route.
   { id: "ovh", name: "OVHcloud (no key)", typicalRpd: 1 },
 ];
+const OWN_ENDPOINT: Spec = {
+  id: "custom", name: "Your own model endpoint",
+  add: "If nobody but you sees what your own endpoint is sent (a model on your own computer), add the line IMPEX_CUSTOM_PRIVATE=on to .env and restart IMPEX.",
+};
 
 const span = (ms: number): string =>
   ms < 90_000 ? `${Math.ceil(ms / 1000)} seconds` : ms <= 180 * 60_000 ? `${Math.ceil(ms / 60_000)} minutes` : ms <= 72 * 3_600_000 ? `${Math.round(ms / 3_600_000)} hours` : `${Math.round(ms / 86_400_000)} days`;
@@ -141,6 +146,7 @@ function routeOf(spec: Spec, input: PrivateRoutesInput): PrivateRoute {
   if (!on) return { ...base, state: "not-set-up", detail: spec.note ?? "Not set up.", ...(spec.add ? { add: spec.add } : {}) };
   if (live && rows.length === 0) {
     // On, but nothing of it in the rotation that keeps data private (no model installed, or only -cloud ones).
+    if (spec.id === "custom") return { ...base, state: "not-set-up", detail: "Set up, but not said to keep what it is sent private, so business data stays off it.", add: spec.add! };
     return { ...base, state: "not-set-up", detail: spec.id === "ollama" ? "Ollama is set up, but no model that stays on this computer is in the rotation (a -cloud model runs on ollama.com and is not used for business data)." : "Switched on, but no model of it is in the rotation yet.",
       ...(spec.add ? { add: spec.add } : {}) };
   }
@@ -167,7 +173,7 @@ function routeOf(spec: Spec, input: PrivateRoutesInput): PrivateRoute {
 }
 
 export function privateRoutes(input: PrivateRoutesInput): PrivateRoutesReport {
-  const routes = SPECS.map((s) => routeOf(s, input));
+  const routes = [...SPECS, ...(input.on.has("custom") ? [OWN_ENDPOINT] : [])].map((s) => routeOf(s, input));
   const live = input.models !== undefined;
   const usable = routes.filter((r) => r.state === "usable");
   const tight = routes.filter((r) => r.state === "tight");

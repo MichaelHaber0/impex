@@ -37,7 +37,7 @@ test("the model knows that earlier conversations are kept, so it need not say th
   const r = world();
   try {
     await ask(r.app, "how far back can you remember what i told you");
-    assert.match(r.model.lastSystem, /Past chats are kept: recall finds them/);
+    assert.match(r.model.lastSystem, /Past chats are kept: see recall/);
     assert.ok(r.app.tools.get("recall"), "the prompt names no tool that is not there");
   } finally { r.close(); }
 });

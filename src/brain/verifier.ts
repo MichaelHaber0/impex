@@ -5,6 +5,8 @@
 import { OPEN_STATUSES, type Plan } from "./plan.ts";
 import type { StepRecord } from "./agent.ts";
 import type { ChatMessage } from "../models/types.ts";
+import { says } from "../shared/typos.ts";
+export { calendarSays, wrongWeekday } from "../shared/weekdays.ts"; // the public line checks its answers with it too (E-1884)
 
 export type Completion = { ok: true } | { ok: false; open: number[] };
 
@@ -105,7 +107,7 @@ const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
 
 /** The request names an action (email, message, reminder, booking, deploy) that no successful tool did in this task. */
 export function askedActionUndone(objective: string, successfulSteps: readonly ActionReceipt[]): boolean {
-  return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(did(s))));
+  return askedActions.some(({ ask, tool }) => says(objective, ask) && !successfulSteps.some((s) => s.changes !== false && tool.test(did(s))));
 }
 
 // A message whose words and address he gave ("Email bob@x.test that we meet at 3"), or a reminder whose time he gave.
@@ -148,6 +150,29 @@ export function claimsAskedAction(objective: string, answer: string, successfulS
   const reply = answer.trim();
   if (!reply || reply.length > 400 || !DONE_WORDS.test(reply) || NOT_DONE_WORDS.test(reply)) return false;
   return askedActionUndone(objective, successfulSteps);
+}
+
+// "Done." and nothing else, with the thing named at most: "I've written the poem.", "Your packing list is ready."
+const ONLY_DONE = /^\W*(?:(?:all|it(?:['’]s| is| has been)|that(?:['’]s| is)|everything(?:['’]s| is)|(?:the|your) (?<thing>(?:[\w'’-]+ ){1,4})(?:is|are|has been|have been)|(?:i|we)(?:['’]ve| have)?(?: just)?) )?(?:now |all )?(?<state>done|set|finished|completed?|ready|written|created|drafted|prepared|made)(?: (?:it|that|them|this|(?:the|your) (?<made>[\w'’-]+(?: [\w'’-]+){0,4})))?[\s.!]*$/i;
+/** A piece of writing "Done." can never be: a question, a translation, a caption or a title can be answered with one such word. */
+const PIECE = "poem|haiku|limerick|essay|letter|e-?mail|reply|answer|message|text|note|speech|toast|story|song|lyrics|article|post|list|checklist|plan|outline|agenda|itinerary|schedule|recipe|menu|summary|overview|report|comparison|review|proposal|invitation|template|script|program|code|function|query|formula|guide|tutorial|instructions|steps|description|profile|bio|quiz|joke|riddle|ideas?|tips?|suggestions?|options?|questions?|examples?|reasons?|names?";
+const LEAD_IN = "^\\W*(?:(?:please|kindly|hey|hi|impex|ok(?:ay)?|now|so|can you|could you|will you|would you|i need you to|i want you to|help me)[,\\s]+)*";
+/** The verb and what it makes, up to the first word that starts a description of it: "write a title for a poem" asks for a title. */
+const ASKS_FOR_PIECE = new RegExp(`${LEAD_IN}(?:write|draft|compose|create|make|prepare|put together|come up with|(?:give|tell|show|suggest|recommend|list)(?!.*\\b(?:text|message|note|answer|reply|description)\\b))(?:\\s+(?!(?:for|to|about|that|which|who|with|on|in|of|from|saying|where|when|if|and|or)\\b)[\\w'’-]+){0,5}?\\s+(?<piece>${PIECE})s?\\b`, "i");
+const ASKS_TO_EXPLAIN = new RegExp(`${LEAD_IN}(?:plan|outline|explain|describe|summari[sz]e|compare)\\s(?!.*(?:["“”]|\\bstatus\\b|(?<=\\s)['‘]))`, "i");
+/** "In two words", "a one-line text", "a six word story": he may well get two words. */
+const SHORT = /\b(?:one|two|three|four|five|six|seven|single|few|short|\d{1,2})[- ]+(?:words?|lines?|liner|letters?)\b|\bin (?:a|one) (?:word|line)\b/i;
+
+/**
+ * He asked for a piece of writing and the answer only says it is done: he got nothing (E-1493). Only where that is certain, since
+ * "The backup is finished." is the right answer to a question (review of PR 207): the thing it calls done is the piece he asked
+ * for, or nothing is named, and his own words do not hold the word ("a text that the repair is completed").
+ */
+export function nothingGiven(objective: string, answer: string): boolean {
+  const said = answer.length <= 120 ? ONLY_DONE.exec(answer)?.groups : undefined;
+  if (!said || SHORT.test(objective) || new RegExp(`\\b${said.state!.replace(/d$/, "")}`, "i").test(objective)) return false;
+  const piece = ASKS_FOR_PIECE.exec(objective)?.groups?.piece, named = said.thing ?? said.made;
+  return named ? Boolean(piece && named.toLowerCase().includes(piece.toLowerCase().replace(/s$/, ""))) : Boolean(piece) || ASKS_TO_EXPLAIN.test(objective);
 }
 
 /**
@@ -229,57 +254,6 @@ export function contradictsCalculator(answer: string, steps: readonly StepRecord
   const expected = receipts[0]!.output.trim().split(" = ").at(-1)!;
   if (!scalarNumber.test(expected)) return false;
   return Number(actual.replaceAll(",", "")) !== Number(expected.replaceAll(",", ""));
-}
-
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-/** Full names in either case, short ones only with a capital ("the sun may" is no date). The first three letters name the entry. */
-const DAY_NAME = "((?:[Ss]un|[Mm]on|[Tt]ues|[Ww]ednes|[Tt]hurs|[Ff]ri|[Ss]atur)day\\b|(?:Sun|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat)\\b\\.?)";
-const MONTH_NAME = `((?:${MONTHS.map((m) => `[${m[0]}${m[0]!.toLowerCase()}]${m.slice(1)}`).join("|")})\\b|(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\\b\\.?)`;
-const TO = "[ \\t]{0,3}(?:[\u2013\u2014/&,-]|to\\b|and\\b|or\\b|through\\b|until\\b)[ \\t]{0,3}"; // between the ends of a range, or two of a list
-const DAY_NUMBER = `(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?(?!${TO.replace(",", "")}\\d{1,2}(?!\\d))`;
-const YEAR = "(?:,?[ \\t]{1,3}(\\d{4})(?!\\d))?";
-const MONTH_FIRST = new RegExp(`${MONTH_NAME}[ \\t]{1,3}${DAY_NUMBER}${YEAR}`, "g");
-const DAY_FIRST = new RegExp(`(?<!\\d)${DAY_NUMBER}(?:[ \\t]{1,3}of)?[ \\t]{1,3}${MONTH_NAME}${YEAR}`, "g");
-const ISO_DATE = /(?<![\w-])(\d{4})-(\d\d)-(\d\d)(?![\w-])/g;
-const BESIDE = "[ \\t,(|:*_\u2013\u2014-]{1,8}"; // "Friday, ", "**Friday** (", "| Friday | "
-const DATED = "\u27e6(\\d*)-(\\d+)-(\\d+)\u27e7"; // a date found, in one form for all of them
-const DAY_THEN_DATE = new RegExp(`(?<!${DAY_NAME}${TO})${DAY_NAME}${BESIDE}(?:the )?${DATED}`, "g");
-const DATE_THEN_DAY = new RegExp(`${DATED}(?:${BESIDE}|[ \\t]{1,3}(?:is|was|falls on|fell on|will be)[ \\t]{1,3}(?:on[ \\t]{1,3})?(?:an?[ \\t]{1,3})?)${DAY_NAME}(?!${TO}${DAY_NAME})(?!${BESIDE}(?:the )?${DATED})`, "g");
-
-/** From this year on every country counts its days in one calendar. */
-const SAME_EVERYWHERE = 1924;
-
-/**
- * The first weekday in an answer that is not its date's own ("Friday, December 23, 2026" is a Wednesday, E-1603). Only a
- * weekday written right beside its date counts, never one end of a range. A date without a year may be of any year the
- * answer names, else it is the one nearest to today. An older date is left alone (E-1777): "Saturday, 14 October 1066" is right in
- * the calendar of its time, and Greece kept that one until 1923. The words returned are the calendar's, none of the model's.
- */
-export function wrongWeekday(answer: string, now: number): { date: string; is: string; not: string; yearNamed: boolean } | undefined {
-  const at = (names: readonly string[], word: string) => names.findIndex((n) => n.slice(0, 3).toLowerCase() === word.slice(0, 3).toLowerCase());
-  const mark = (year: string | undefined, month: number, day: string) => `\u27e6${year ?? ""}-${month}-${day}\u27e7`;
-  const text = answer
-    .replace(ISO_DATE, (_, y: string, m: string, d: string) => mark(y, Number(m), d))
-    .replace(MONTH_FIRST, (_, m: string, d: string, y?: string) => mark(y, at(MONTHS, m) + 1, d))
-    .replace(DAY_FIRST, (_, d: string, m: string, y?: string) => mark(y, at(MONTHS, m) + 1, d));
-  if (/\b(?:BCE?|AD|CE)\b/.test(answer)) return undefined;
-  const named = [...answer.matchAll(/(?<![\d$€£])(?:1\d|2[01])\d\d(?!\d|\s?[$€£])/g)].map((m) => Number(m[0]));
-  const pairs = [
-    ...[...text.matchAll(DAY_THEN_DATE)].map((m) => ({ at: m.index, day: m[2]!, year: m[3]!, month: Number(m[4]), date: Number(m[5]) })),
-    ...[...text.matchAll(DATE_THEN_DAY)].map((m) => ({ at: m.index, day: m[4]!, year: m[1]!, month: Number(m[2]), date: Number(m[3]) })),
-  ].sort((a, b) => a.at - b.at);
-  for (const p of pairs) {
-    const timeIn = (year: number) => Date.UTC(year, p.month - 1, p.date);
-    const thisYear = new Date(now).getUTCFullYear();
-    const nearest = [thisYear - 1, thisYear, thisYear + 1].sort((a, b) => Math.abs(timeIn(a) - now) - Math.abs(timeIn(b) - now))[0]!;
-    const years = (p.year ? [Number(p.year)] : [...named, nearest]).filter((y) => new Date(timeIn(y)).getUTCDate() === p.date && p.month >= 1 && p.month <= 12);
-    const said = at(WEEKDAYS, p.day);
-    const dayIn = (year: number) => new Date(timeIn(year)).getUTCDay();
-    if (!years.length || years.some((y) => y < SAME_EVERYWHERE || dayIn(y) === said)) continue;
-    return { date: `${MONTHS[p.month - 1]} ${p.date}, ${years[0]}`, is: WEEKDAYS[dayIn(years[0]!)]!, not: WEEKDAYS[said]!, yearNamed: p.year !== "" };
-  }
-  return undefined;
 }
 
 /**

@@ -89,18 +89,29 @@ export interface ModelStat { model: string; tasks: number; doneRate: number; med
 /** How each model that answered first did on tasks of this kind; only models with at least MIN_TASKS tasks are rated. */
 export function modelStats(rows: readonly StrategyRow[], category: Category): ModelStat[] {
   const by = new Map<string, StrategyRow[]>();
-  for (const r of rows) if (r.category === category && judged(r) && r.models[0]) by.set(r.models[0], [...(by.get(r.models[0]) ?? []), r]);
+  for (const r of rows) {
+    const model = r.models[0];
+    if (r.category !== category || !judged(r) || !model) continue;
+    const mine = by.get(model);
+    if (mine) mine.push(r); else by.set(model, [r]);
+  }
   return [...by.entries()].filter(([, v]) => v.length >= MIN_TASKS).map(([model, v]) => ({
     model, tasks: v.length, doneRate: v.filter(done).length / v.length, medianMs: median(v.map((r) => r.ms)), medianCostUsd: median(v.map((r) => r.costUsd)),
   })).sort((a, b) => b.doneRate - a.doneRate || a.medianMs - b.medianMs);
 }
 
-/** A nudge for the router, -3..3: well above 80% done is +, below 40% is -; a model with too few tasks is 0 (never judged on luck). */
-export function modelScore(rows: readonly StrategyRow[], model: string, category: Category): number {
-  const s = modelStats(rows, category).find((m) => m.model === model);
-  if (!s || s.tasks < MIN_TASKS + 3) return 0;
-  return Math.max(-3, Math.min(3, Math.round((s.doneRate - 0.6) * 8)));
+/**
+ * How long a finished task counts for or against a model (E-775). Free models change behind their names, and one that was
+ * put last for its record gets no new tasks that could clear it: after this it is unknown again and gets its next chance.
+ */
+export const SCORE_DAYS = 30;
+
+/** A nudge for the router, -3..3, per model: well above 80% done is +, below 40% is -; a model with too few tasks has none (never judged on luck). */
+function modelScores(rows: readonly StrategyRow[], category: Category): Map<string, number> {
+  return new Map(modelStats(rows, category).filter((s) => s.tasks >= MIN_TASKS + 3)
+    .map((s) => [s.model, Math.max(-3, Math.min(3, Math.round((s.doneRate - 0.6) * 8)))]));
 }
+export const modelScore = (rows: readonly StrategyRow[], model: string, category: Category): number => modelScores(rows, category).get(model) ?? 0;
 
 export type Verdict = { verdict: "unproven" | "use" | "avoid"; reason: string; team: { tasks: number; doneRate: number; medianMs: number; medianCostUsd: number } | undefined; single: { tasks: number; doneRate: number; medianMs: number; medianCostUsd: number } | undefined };
 
@@ -167,6 +178,19 @@ export function createStrategyLedger(o: { file: string; now?: () => number; warn
     } catch { /* no ledger yet */ }
     return (cache = out.slice(-MAX_ROWS));
   };
+  // Putting a hundred free models in order asks for their scores some five hundred times per model call, so they are worked
+  // out once per kind of task: again after a new task, and every hour because old tasks stop counting.
+  const now = o.now ?? Date.now;
+  const HOUR = 3_600_000;
+  const scores = new Map<Category, { hour: number; of: Map<string, number> }>();
+  const scoresOf = (category: Category): Map<string, number> => {
+    const hour = Math.floor(now() / HOUR), known = scores.get(category);
+    if (known?.hour === hour) return known.of;
+    const since = now() - SCORE_DAYS * 24 * HOUR;
+    const of = modelScores(load().filter((r) => Date.parse(r.at) >= since), category);
+    scores.set(category, { hour, of });
+    return of;
+  };
   const self: StrategyLedger = {
     record(r) {
       try {
@@ -175,6 +199,7 @@ export function createStrategyLedger(o: { file: string; now?: () => number; warn
         const row = rowOf(r, categoryOf(r.objective));
         const rows = load();
         rows.push(row);
+        scores.clear();
         fs.mkdirSync(path.dirname(o.file), { recursive: true });
         if (rows.length > MAX_ROWS) { rows.splice(0, rows.length - MAX_ROWS); fs.writeFileSync(o.file, rows.map((x) => JSON.stringify(x)).join("\n") + "\n", { mode: 0o600 }); }
         else fs.appendFileSync(o.file, JSON.stringify(row) + "\n", { mode: 0o600 });
@@ -182,7 +207,7 @@ export function createStrategyLedger(o: { file: string; now?: () => number; warn
     },
     rows: () => [...load()],
     reliability: (tool) => reliabilityFrom(load(), tool),
-    modelScore: (model, category) => modelScore(load(), model, category),
+    modelScore: (model, category) => scoresOf(category).get(model) ?? 0,
     teamVerdict: (category) => teamVerdict(load(), category),
     estimate: (category) => estimate(load(), category),
     report(about) {

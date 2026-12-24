@@ -2,17 +2,22 @@
 // answer; until then a clock time in a reminder, an alarm or a schedule is a guess, and the prompt says so.
 import { z } from "zod";
 import { localIso, localWhen, zoneOffsetMin } from "../shared/local-time.ts";
+import { zoneSaid } from "../shared/zones.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import { validZone, type AccountState } from "./account-state.ts";
 import { aside } from "./closing.ts";
 
-/** One line for the system prompt. `likely`: the zone their phone number suggests, for the day it is until they said where they are (E-1883). */
-export function clockLine(now: number, zone: string | undefined, likely?: string): string {
-  const utc = `Current time: ${new Date(now).toISOString()} (UTC).`;
-  return zone ? `${utc} For the user it is ${localWhen(now, zone)} (${zone}, ${localIso(now, zone)}): every time they say or hear is in that zone.`
-    : `${utc} The user's time zone is not known${likely ? `. By their phone number it is probably ${localWhen(now, likely)} for them: take "today", "tonight" and "tomorrow" from that, not from UTC. It is a guess` : ""}: `
-      + `before anything at a clock time, ask which city they are in and call set_timezone. "In 20 minutes" needs no city: do it at once.`;
+/**
+ * One line for the system prompt. `likely`: the zone their phone number suggests, for the day it is until they said where they
+ * are (E-1883). `job`: nobody is there to be asked. Where a clock of theirs is known it is the only one named: beside London's
+ * time a small model took "today" from that, which is a day ahead every evening in America (E-1884).
+ */
+export function clockLine(now: number, zone: string | undefined, likely?: string, job = false): string {
+  const at = (z: string) => `${localWhen(now, z)} (${localIso(now, z)})`;
+  if (zone) return `Current time for the user: ${at(zone)}, in ${zone}.${job ? "" : " Every time they say or hear is in that zone."}`;
+  const time = likely ? `Current time for the user, by their phone number: probably ${at(likely)}. "Today", "tonight" and "tomorrow" count from that.` : `Current time: ${new Date(now).toISOString()} (UTC).`;
+  return job ? time : `${time} ${likely ? "Their time zone is not known for sure. It is a guess" : "The user's time zone is not known"}: before anything at a clock time, ask which city they are in and call set_timezone. "In 20 minutes" needs no city: do it at once.`;
 }
 
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
@@ -43,7 +48,12 @@ export function timezoneTool(o: { account: string; state: AccountState; tainted:
     name: "set_timezone", description: "Save the user's time zone once they said where they are or that they moved.", risk: "reversible", input,
     async run({ zone }) {
       if (o.tainted()) throw new NotAttempted("Not saved: only the user's own words say where they are.");
-      const known = validZone(zone);
+      // Everything at a clock time hangs on this, so nothing is picked for them: letters several countries use, a name without
+      // summer time and a misspelled city are asked about.
+      const { zone: meant, could } = zoneSaid(zone);
+      if (could.length === 1) throw new NotAttempted(`"${zone}" is not a time zone name. If they mean ${could[0]}, call set_timezone with exactly that.`);
+      if (could.length || (meant && /^\s*(?:gmt|greenwich|etc\/)/i.test(zone))) throw new NotAttempted(`"${zone}" does not say where they are${could.length ? ` (${could.join(", ")})` : ""}: ask which city they are in and use the time zone of that city.`);
+      const known = meant && validZone(meant);
       if (!known) throw new NotAttempted(`"${zone}" is not a time zone name. Use the IANA name, like America/New_York or Europe/London.`);
       o.state.set(o.account, "zone", known);
       o.changed?.(known);

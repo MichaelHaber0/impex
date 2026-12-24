@@ -112,6 +112,24 @@ export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin 
   };
 }
 
+// What a document playbook writes, and the other kinds of file his words can name for the same thing (E-491).
+const WRITTEN = "(?:quotes?|quotations?|proposals?|invoices?|estimates?|price ?lists?|contracts?|letters?|one-?pagers?|business plans?|statements? of work|sow|reports?|summary|recap)";
+const OTHER_FILE = "(?:spread ?sheets?|excel|xlsx|csv|google sheets?|slide ?decks?|slides|presentations?|power ?points?|pptx)";
+const FIRST_WRITTEN = new RegExp(`\\b(?:write|draft|make|create|prepare|build|put together|do|give me|send me|need|want)\\b([\\w\\s',-]{0,60}?)\\b${WRITTEN}\\b`, "i");
+const NAMES_OTHER = new RegExp(`\\b${OTHER_FILE}\\b`, "i");
+const AS_OTHER = new RegExp(`^\\s+(?:for\\s+(?:[\\w']+\\s+){1,2})?(?:as|in)\\s+(?:an?\\s+|my\\s+)?${OTHER_FILE}\\b`, "i");
+
+/**
+ * His words ask for that thing as a spreadsheet or slides: "a spreadsheet of Dana's invoices", "the quote as an Excel file".
+ * Only the first thing to be written counts, with what stands before it and right after it, so a spreadsheet that is the
+ * source ("a quote from the price list in Excel") or a second result changes nothing.
+ */
+function otherFileAsked(words: string): boolean {
+  const said = words.replace(/’/g, "'");
+  if (/\b(?:word|docx|pdf)\b/i.test(said)) return false;
+  const m = FIRST_WRITTEN.exec(said);
+  return !!m && (NAMES_OTHER.test(m[1]!) || AS_OTHER.test(said.slice(m.index + m[0].length)));
+}
 /** The same document made with the project tools, which check that it opens (E-1730: a delivered Word file was asked for again). */
 const madeInProject = (s: { tool: string; input: unknown }): boolean =>
   s.tool === "workspace_make" && /\.(?:docx|pdf|html)$/i.test(String((s.input as { path?: unknown } | undefined)?.path ?? ""));
@@ -120,12 +138,14 @@ const madeInProject = (s: { tool: string; input: unknown }): boolean =>
  * The result check (seen live on free models, 2026-12-03): the task is about to end while the playbook in force names
  * a result that no step even tried to make (the calendar never went through plan_dates, the lead list was never
  * saved). Returns the words that send the model back once; undefined when the result was tried (a failed try is
- * reported by the task's evidence instead) or when this playbook names no result for these words.
+ * reported by the task's evidence instead), when this playbook names no result for these words, or when it writes a
+ * document and his words name another kind of file for it (that file is held to by the deliverables check, ADR-0206).
  */
 export function playbookResultMissing(words: string, steps: ReadonlyArray<{ tool: string; ok: boolean; input: unknown }>): string | undefined {
   const p = playbookInForce(words, steps);
   const want = p?.result;
   if (!p || !want || (want.asked && !want.asked.test(words))) return undefined;
+  if (want.tools.every((t) => t === "write_document") && otherFileAsked(words)) return undefined;
   const named = (input: unknown) => {
     const i = (input ?? {}) as { save_as?: unknown; path?: unknown };
     return (typeof i.save_as === "string" && i.save_as.trim() !== "") || (typeof i.path === "string" && i.path.trim() !== "");

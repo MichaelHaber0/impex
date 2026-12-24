@@ -1,12 +1,13 @@
-// web_search: keyless web search, one source after another (ADR-0369): DuckDuckGo's HTML page; for Michael's own tasks
-// a free search made for agents; Bing's page, kept only when it is about the question; a small free engine (ADR-0368);
-// last, where it helps, Wikipedia.
+// web_search: keyless web search, one source after another (ADR-0369): DuckDuckGo's HTML page; the search service Michael
+// connected, if any; for his own tasks a free search made for agents; Bing's page, kept only when it is about the question;
+// a small free engine (ADR-0368); last, where it helps, Wikipedia.
 // Fragile by nature (web pages and free limits, no contract); failures are reported, never hidden.
 import crypto from "node:crypto";
 import { z } from "zod";
-import type { Tool } from "../registry.ts";
+import type { Tool, ToolContext } from "../registry.ts";
 import { taskHoldsPrivate } from "../../models/private-data.ts";
 import { htmlToText } from "../../shared/html.ts";
+import { own } from "../../shared/owner.ts";
 import { readCapped } from "./fetch-url.ts";
 import { searchWikipedia } from "./world.ts";
 
@@ -106,12 +107,13 @@ function contentWords(query: string): string[] {
  * Whether a page of results is about the question. Bing answers programs with pages about one word of it ("heat" for "how
  * a heat pump heats a home"), and a model reads those as the web's answer (E-1460: 15 of the 17 heat-pump searches of
  * one live run). A result counts when it shares two of the question's words (three of a long question); a page fits when a third
- * of its results count, so one stray result never throws a good page away. True where the words cannot be judged.
+ * of its results count, so one stray result never throws a good page away. True where the words cannot be judged, and for a
+ * question of one word, which has nothing to compare.
  */
 export function fitsQuestion(query: string, results: readonly SearchResult[]): boolean {
   const asked = contentWords(query);
-  if (!asked.length || UNSPACED.test(query)) return true;
-  const need = asked.length === 1 ? 1 : asked.length <= 5 ? 2 : 3;
+  if (asked.length < 2 || UNSPACED.test(query)) return true;
+  const need = asked.length <= 5 ? 2 : 3;
   return results.filter((r) => shared(asked, r).length >= need).length * 3 >= results.length;
 }
 
@@ -146,6 +148,19 @@ function parseFreeEngine(body: string): SearchResult[] {
     if (url && page && title && !found.has(page)) found.set(page, { title, url, snippet: words(r?.extract).slice(0, 300) });
   }
   return [...found.values()];
+}
+
+const SNIPPET_MAX = 300;
+/** The text a connected search service answers with (Exa's: "Title: ...", "URL: ...", then "Highlights:" or "Text:"). */
+export function parseSearchService(text: string): SearchResult[] {
+  return text.split(/\n---\n/).flatMap((block) => {
+    const url = realUrl(/^URL: (\S+)/m.exec(block)?.[1] ?? "");
+    if (!url) return [];
+    const title = /^Title: (.+)/m.exec(block)?.[1]?.trim() ?? "";
+    const day = /^Published: (\d{4}-\d\d-\d\d)/m.exec(block)?.[1];
+    const body = `${day ? `Published ${day}. ` : ""}${(/^(?:Highlights|Text):([\s\S]*)/m.exec(block)?.[1] ?? "").replace(/\s+/g, " ").trim()}`;
+    return [{ title: !title || title === "N/A" ? new URL(url).hostname : title.slice(0, 200), url, snippet: body.length > SNIPPET_MAX ? `${body.slice(0, SNIPPET_MAX)}...` : body }];
+  });
 }
 
 /** Parallel's free search for agents: no key, no account, nothing to bill; over its limit it refuses. */
@@ -248,6 +263,10 @@ const restFor = (status: number, retryAfter?: string | null): number =>
   Math.min(searchTiming.restMs, status !== 429 ? Infinity : Number(retryAfter) > 0 ? Number(retryAfter) * 1000 : 60_000);
 
 export interface SearchSources {
+  /** The search of a service Michael connected (src/connections/search.ts), asked when DuckDuckGo gives nothing. */
+  connected?: () => ((query: string, maxResults: number, ctx: ToolContext) => Promise<SearchResult[]>) | undefined;
+  /** What the model may offer Michael when every search is down. */
+  offer?: () => string | undefined;
   /**
    * Also ask the free search made for agents. Its terms let it learn from what it is asked, so it is for Michael's own
    * tasks, never for one that holds private data (the rule for models, ADR-0109), a question that names somebody's address or
@@ -258,7 +277,7 @@ export interface SearchSources {
   encyclopedia?: boolean;
 }
 
-export function createWebSearch({ agentSearch = false, encyclopedia = false }: SearchSources = {}): Tool<z.infer<typeof input>> {
+export function createWebSearch({ connected, offer, agentSearch = false, encyclopedia = false }: SearchSources = {}): Tool<z.infer<typeof input>> {
   /** The service counts its free searches by this; one for as long as IMPEX runs, never a new one to get more. */
   const session = crypto.randomUUID();
   return {
@@ -269,10 +288,12 @@ export function createWebSearch({ agentSearch = false, encyclopedia = false }: S
     risk: "read_only",
     untrustedOutput: true,
     vouchesForUrls: true,
+    ownRetries: true,
     input,
     run({ query, maxResults = 5, freshness }, ctx) {
       const askAgent = agentSearch && !taskHoldsPrivate() && !namesSomeone(query);
       const deadline = AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]);
+      const unavailable = () => own([UNAVAILABLE, offer?.()].filter(Boolean).join(" "));
       return serialized(deadline, async () => {
         const ask = async (url: string, init: RequestInit) => {
           try {
@@ -296,9 +317,16 @@ export function createWebSearch({ agentSearch = false, encyclopedia = false }: S
         let rest = 0;
         let results: SearchResult[] = [];
         let note = "";
-        if (!rests("duckduckgo")) {
-          ({ status, rest, results } = await load(`https://html.duckduckgo.com/html/?q=${q}${date}`, parseDuckDuckGo));
-          if (!askAgent && (status === 202 || (status === 200 && results.length === 0))) {
+        const duck = !rests("duckduckgo");
+        if (duck) ({ status, rest, results } = await load(`https://html.duckduckgo.com/html/?q=${q}${date}`, parseDuckDuckGo));
+        const service = results.length || taskHoldsPrivate() ? undefined : connected?.(); // his own service, but another company reads the question
+        if (service) {
+          results = await service(query, maxResults, { ...ctx, signal: AbortSignal.any([deadline, AbortSignal.timeout(8000)]) }).catch(() => []);
+          deadline.throwIfAborted();
+          if (results.length && freshness) note = "The fallback results have no provider date filter. ";
+        }
+        if (duck) {
+          if (!results.length && !askAgent && (status === 202 || status === 200)) {
             // The HTML form's own POST is throttled less than the GET.
             await sleep(searchTiming.retryDelayMs, deadline);
             ({ status, rest, results } = await load("https://html.duckduckgo.com/html/", parseDuckDuckGo, {
@@ -349,10 +377,10 @@ export function createWebSearch({ agentSearch = false, encyclopedia = false }: S
         }
         if (!results.length) {
           // Never echo the query: it is model-written text.
-          if (status === 200 && !aboutElse) return { text: `No results (or the search provider is rate-limiting). ${UNAVAILABLE}`, urls: [], failed: true };
-          const why = aboutElse ? "the search engines refuse this computer or answered about something else"
-            : status === 202 ? "the search providers are rate-limiting this server" : status ? `the search provider answered HTTP ${status}` : "the search provider did not respond";
-          throw new Error(`Web search is unavailable right now (${why}). ${UNAVAILABLE}`);
+          const other = aboutElse ? " What answered about something else is left out." : "";
+          if (status === 200) return { text: `No results (or the search provider is rate-limiting).${other} ${unavailable()}`, urls: [], failed: true };
+          const why = status === 202 ? "the search providers are rate-limiting this server" : status ? `the search provider answered HTTP ${status}` : "the search provider did not respond";
+          throw new Error(`Web search is unavailable right now (${why}).${other} ${unavailable()}`);
         }
         results = results.slice(0, maxResults);
         return {
@@ -368,3 +396,9 @@ export function createWebSearch({ agentSearch = false, encyclopedia = false }: S
 
 /** The search engines alone: for finding a service's site or a business, and wherever nothing more is asked for. */
 export const webSearch = createWebSearch();
+
+/** The addresses a search found, for code that reads the pages itself. */
+export async function searchUrls(search: ReturnType<typeof createWebSearch>, query: string, maxResults: number, ctx: ToolContext): Promise<string[]> {
+  const found = await search.run({ query, maxResults }, ctx);
+  return typeof found === "string" ? [] : found.urls ?? [];
+}

@@ -24,13 +24,13 @@ test("E-1783: a message that waits for a free model is sealed on the disk, and i
   const script: Script = (_req, last) => ({ text: /hiv test/.test(last) ? "I'm sorry, that is a lot to take in." : "ok" });
   const s = await setup(t, script);
   await s.pair(alice);
-  s.platform.gate.coolDown("groq", "m", Date.now() + 30 * MINUTE);
+  s.platform.gate.coolDown("groq", "m", s.now() + 30 * MINUTE);
   await s.say(alice, "my hiv test came back positive what do i do");
   assert.equal(s.line.imessageOs.stats().kept, 1);
   assert.deepEqual(holding(s, "hiv test"), []);
   await s.close(true);
   const next = await setup(t, script, { dir: s.dir, key: s.key });
-  next.clock.ahead = 31 * MINUTE;
+  next.clock.ahead += 31 * MINUTE;
   await until(() => { void next.line.imessageOs.kick(); return next.texts(alice).length > 0; }, "the answer");
   assert.deepEqual(next.texts(alice), ["I'm sorry, that is a lot to take in."]);
 });
@@ -38,7 +38,7 @@ test("E-1783: a message that waits for a free model is sealed on the disk, and i
 test("E-1783: a version from before finds a text it can answer in place of the sealed one, and a message that cannot be opened is asked for again", async (t) => {
   const s = await setup(t, () => ({ text: "Could you send that once more?" }));
   await s.pair(alice);
-  s.platform.gate.coolDown("groq", "m", Date.now() + 30 * MINUTE);
+  s.platform.gate.coolDown("groq", "m", s.now() + 30 * MINUTE);
   await s.say(alice, "what's the capital of peru");
   const row = line(s, (db) => db.prepare("SELECT chat, payload FROM photon_inbox").get() as { chat: string; payload: string }), work = JSON.parse(row.payload);
   assert.equal(work.chat, row.chat);
@@ -48,7 +48,7 @@ test("E-1783: a version from before finds a text it can answer in place of the s
   await s.close(true);
   line(s, (db) => db.prepare("UPDATE photon_inbox SET payload = ?").run(JSON.stringify({ ...work, sealed: work.sealed.slice(0, -6) + "AAAAAA" })));
   const next = await setup(t, () => ({ text: "Could you send that once more?" }), { dir: s.dir, key: s.key });
-  next.clock.ahead = 31 * MINUTE;
+  next.clock.ahead += 31 * MINUTE;
   await until(() => { void next.line.imessageOs.kick(); return next.texts(alice).length > 0; }, "the answer");
   assert.match(next.asked.at(-1)!.messages.at(-1)!.text, /Ask me to send it again/);
   assert.deepEqual(next.texts(alice), ["Could you send that once more?"]);
@@ -57,7 +57,7 @@ test("E-1783: a version from before finds a text it can answer in place of the s
 test("E-1783: a message an older version left in plain text is still answered", async (t) => {
   const s = await setup(t, () => ({ text: "Lima." }));
   await s.pair(alice);
-  s.platform.gate.coolDown("groq", "m", Date.now() + 30 * MINUTE);
+  s.platform.gate.coolDown("groq", "m", s.now() + 30 * MINUTE);
   await s.say(alice, "what's the capital of peru");
   await s.close(true);
   line(s, (db) => {
@@ -76,7 +76,7 @@ test("E-1784: what IMPEX texted is no longer in plain text on the disk once it i
   await s.pair(alice);
   await s.say(alice, "what helps with a migraine");
   await s.settle();
-  s.clock.ahead = 11 * MINUTE; // the log is emptied now and then
+  s.clock.ahead += 11 * MINUTE; // the log is emptied now and then
   await s.settle();
   assert.deepEqual(holding(s, "dark room"), []);
   assert.deepEqual(holding(s, "migraine"), []);

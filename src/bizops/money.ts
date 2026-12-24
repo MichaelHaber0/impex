@@ -53,6 +53,35 @@ export function parseMoney(raw: string | undefined, scale: 2 | 4 = 2, o: { decim
   return { kind: "ok", value: negative && value !== 0 ? -value : value };
 }
 
+const CURRENCY_NAMES: Array<[RegExp, string]> = [
+  [/^nis$|₪|shekel/i, "ILS"], [/^us\$|\bu\.?s\.? ?dollars?\b|\bamerican dollars?\b/i, "USD"], [/€|\beuros?\b/i, "EUR"], [/£|\b(?:pounds?|sterling)\b/i, "GBP"],
+  [/\bcanadian dollars?\b/i, "CAD"], [/\baustralian dollars?\b/i, "AUD"], [/\bswiss francs?\b/i, "CHF"], [/\bjapanese yen\b/i, "JPY"], [/^\$$/, "$"], [/^¥$/, "¥"],
+];
+/**
+ * The currency a cell names, as a 3-letter code (E-972): a code (`usd`, `USD - US Dollar`), a sign or a common name. A bare
+ * `$` stays `$` and a bare `¥` stays `¥`: each is written for several currencies (see `sameCurrency`).
+ */
+export function currencyOf(raw: string | undefined): Parsed<string> {
+  const s = (raw ?? "").trim();
+  if (!s) return { kind: "empty" };
+  const named = CURRENCY_NAMES.find(([re]) => re.test(s))?.[1];
+  const code = /^[a-z]{3}$/i.test(s) ? s.toUpperCase() : /\b[A-Z]{3}\b/.exec(s)?.[0];
+  if (/^nis$/i.test(s) || !code) return named ? { kind: "ok", value: named } : { kind: "bad", reason: `"${s.length > 30 ? `${s.slice(0, 30)}...` : s}" is not a currency code such as USD` };
+  return { kind: "ok", value: code };
+}
+
+/** The currency written in an amount itself (`€12.50`, `12.50 EUR`), or undefined for a plain number. */
+export function currencyInAmount(raw: string | undefined): string | undefined {
+  const m = /US\$|\b(?:USD|EUR|GBP|CHF|CAD|AUD|NZD|ILS)\b|[$€£¥₪]/i.exec(raw ?? "");
+  const c = m ? currencyOf(m[0]) : undefined;
+  return c?.kind === "ok" ? c.value : undefined;
+}
+
+const WRITTEN_FOR: Record<string, RegExp> = { $: /^(?:USD|CAD|AUD|NZD|SGD|HKD|TWD|MXN)$/, "¥": /^(?:JPY|CNY|RMB)$/ };
+/** Whether two amounts can be in the same currency: equal, or one of them says less (nothing, or only `$`). */
+export const sameCurrency = (a: string | undefined, b: string | undefined): boolean =>
+  !a || !b || a === b || !!WRITTEN_FOR[a]?.test(b) || !!WRITTEN_FOR[b]?.test(a);
+
 /** Minor units as a plain decimal string without a currency sign: 1250 -> "12.50"; -5 -> "-0.05". */
 export function formatMoney(minor: number, scale: 2 | 4 = 2): string {
   const neg = minor < 0;

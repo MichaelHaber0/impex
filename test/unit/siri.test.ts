@@ -44,7 +44,7 @@ test("follow-up questions from Siri continue the same conversation; new=1 starts
 });
 
 test("a long job answers 'on it' at once and sends the result as a notification when done", async (t) => {
-  const { ask, app } = await server([{ delayMs: 400, then: { reply: "The report is ready." } }], t);
+  const { ask, app } = await server([{ delayMs: 400, then: { reply: "The report is ready. Sales rose by 4% in November." } }], t);
   const sent: { text: string; title?: string }[] = [];
   app.notifier.addChannel({ name: "test", priority: 1, kind: "local", send: async (text, o) => void sent.push({ text, ...(o.title ? { title: o.title } : {}) }) });
   const r = await ask("write the report", "?wait=0.1");

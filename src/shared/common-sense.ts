@@ -7,7 +7,7 @@
 /** Part of the system prompt on both lines. Kept short: it goes with every request. */
 export const COMMON_SENSE = "Common sense: people mistype, misquote and mix up names. Answer what they most likely mean, read with the talk before it, and say briefly what you read differently "
   + "(\"Sapiens is by Harari, so...\"). Ask only when two meanings are equally likely. Never guess who gets a message or money, or what is deleted or cancelled: name the one you think they mean and ask. "
-  + "A line from a song or film is a quote, not news about them. Never make up a fact, name, price, link, quote or lyrics: look it up or say you are not sure.";
+  + "A line from a song or film is a quote, not news about them. Never make up a fact, name, price, link, quote or lyrics: look it up or say you're unsure.";
 
 /** The same for a model whose allowance per minute cannot take the whole prompt (ADR-0282). */
 export const COMMON_SENSE_SHORT = "- People mistype and mix up names: answer what they most likely mean and say what you read differently. Never guess who gets a message or money, or what is deleted: ask. "
@@ -71,6 +71,6 @@ export function asksMore(text: string): boolean {
 
 /** The reply before it asked something or offered to do something: then "no" answers that, and nothing was wrong. */
 export function askedSomething(reply: string): boolean {
-  const t = reply.trim().replace(/[\s"”')\]*_\p{Extended_Pictographic}\u{FE0F}\u{200D}]+$/u, "");
+  const t = reply.trim().slice(-2_000).replace(/[\s"”')\]*_\p{Extended_Pictographic}\u{FE0F}\u{200D}]+$/u, "");
   return /\?$/.test(t) || /\b(?:want me to|shall I|should I|would you like|do you want|let me know if)\b[^\n]*$/i.test(t);
 }

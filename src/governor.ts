@@ -10,14 +10,14 @@
 // - auto: nothing asks until the task has read third-party text; from then on the rules above apply.
 // - full: nothing asks (ADR-0099). After third-party text, plain code refuses the few dangerous actions he did not ask for.
 import { refusalAfterOutsideText, RISKY_CONTROL } from "./governor-refusals.ts";
-import { inventedRecipient, type KnownAddresses, type PeopleBook } from "./governor-recipients.ts";
+import { inventedRecipient, misspelledRecipient, type KnownAddresses, type PeopleBook } from "./governor-recipients.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
 export type Verdict = { decision: "allow" } | { decision: "ask" | "deny"; reason: string };
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
-type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "draftOnly" | "newOwnDocument" | "preAuthorized">;
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "draftOnly" | "newOwnDocument" | "preAuthorized" | "keepsText" | "marksGuesses">;
 
 // ADR-0087: what the user asked for is not asked about again. Reading third-party text (a page, a mail) taints the task,
 // and a tainted task used to ask before every click. Now a call that is the user's own request goes through on auto/full:
@@ -105,6 +105,8 @@ export function checkTool(
   grants: ReadonlySet<string> = new Set(),
   ctx: {
     input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string>; shownLinks?: ReadonlySet<string>; autonomy?: Autonomy; userText?: string; standing?: boolean;
+    /** What else counts as his words for whom he means: the message this one answers, and the offer he said yes to. */
+    said?: readonly string[];
     /** The addresses this task can trace (E-256): given, a recipient outside them is refused at every autonomy level. */
     knownAddresses?: KnownAddresses;
     /** His own addresses and saved contacts (E-131): "me" and a name he wrote bind to them. */
@@ -118,10 +120,10 @@ export function checkTool(
     risk = "consequential";
   }
   // E-256 (ADR-0280): an address nobody gave is not a question for Michael and no grant, consent or autonomy level covers
-  // it: the call is refused and the model is told which addresses the task does know.
+  // it: the call is refused and the model is told which addresses the task does know. One read off his picture is one (E-1487).
   if (ctx.knownAddresses && ctx.input !== undefined) {
     const invented = inventedRecipient(tool, ctx.input, risk, ctx.knownAddresses, ctx.people);
-    if (invented) return { decision: "deny", reason: invented };
+    if (invented) return invented;
   }
   const full = ctx.autonomy === "full";
   if (!full && ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls: ctx.knownUrls ?? new Set(), ...(ctx.shownLinks ? { shownLinks: ctx.shownLinks } : {}) })) {
@@ -150,6 +152,11 @@ export function checkTool(
     if (consented) return { decision: "allow" };
     // A standing authorization (ADR-0244) covers this call: the caller already matched mission, scope, limits and end time.
     if (ctx.standing === true && risk !== "read_only") return { decision: "allow" };
+  }
+  // A name he spelled differently is IMPEX's guess, and who gets a message is not settled by a guess (E-1535): asked once.
+  if (risk === "consequential" && !tool.draftOnly && ctx.input !== undefined && ctx.userText !== undefined) {
+    const guess = misspelledRecipient(ctx.input, ctx.userText, ctx.said ?? [], ctx.people);
+    if (guess) return { decision: "ask", reason: guess };
   }
   // Full access: never a question. What his own words ask for runs; after outside text a few things are refused.
   if (full && ctx.tainted) {

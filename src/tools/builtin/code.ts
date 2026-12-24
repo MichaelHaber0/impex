@@ -12,11 +12,12 @@ import { isSafetyCode, runGuarded } from "./protected.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool } from "../registry.ts";
 import { realish } from "../../shared/realpath.ts";
 import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
-import { childEnv, hostExec, hostShell, isInside, isSensitivePath, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
+import { childEnv, hostExec, hostShell, isInside, isSensitivePath, mustBeFile, mustBeFolder, notThere, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
 export const CODE_GROUP = "code";
 export const CODE_DESCRIPTION = "software engineering in any language: search and read code, edit files exactly, run tests, commands and git";
@@ -390,7 +391,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: searchInput,
     async run(i) {
       const root = path.resolve(i.path ?? ".");
-      if (!fs.existsSync(root)) throw new Error(`No such file or folder: ${root}`);
+      if (!fs.existsSync(root)) throw notThere(root, { folder: !path.extname(root), marked: true });
       const single = fs.statSync(root).isFile();
       const { files, capped } = single ? { files: [{ abs: root, rel: path.basename(root) }], capped: false } : walk(root, { ...(i.glob ? { glob: i.glob } : {}), ...(opts.selfRoot ? { selfRoot: opts.selfRoot } : {}) });
       let re: RegExp;
@@ -446,6 +447,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: outlineInput,
     async run(i) {
       const target = path.resolve(i.path);
+      if (!fs.existsSync(target)) throw notThere(target, { folder: !path.extname(target), marked: true });
       const stat = fs.statSync(target);
       if (stat.isFile()) {
         const text = readText(target);
@@ -493,6 +495,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: readInput,
     async run(i) {
       const file = path.resolve(i.path);
+      mustBeFile(file, { marked: true });
       const text = readText(file);
       if (text === undefined) return `${file} is binary, larger than ${MAX_FILE / 1000} KB, or cannot be read.`;
       const lines = text.split(/\r?\n/);
@@ -529,7 +532,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: editInput,
     async run(i) {
       const file = path.resolve(i.path);
-      if (!fs.existsSync(file)) throw new Error(`No such file: ${file}. Use write_code to create it.`);
+      if (!fs.existsSync(file)) throw new NotAttempted(`${notThere(file).message} Use write_code to create it.`);
       const text = readText(file);
       if (text === undefined) throw new Error(`${file} is binary or too large to edit.`);
       const eol = text.includes("\r\n") ? "\r\n" : "\n";
@@ -620,7 +623,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: checkInput,
     async run(i, ctx) {
       const dir = path.resolve(i.path ?? ".");
-      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`No such folder: ${dir}`);
+      mustBeFolder(dir, { marked: true });
       const kind = i.kind ?? "test";
       const cmd = checkCommand(dir, kind, i.filter, opts.selfRoot, platform);
       if ("error" in cmd) throw new Error(cmd.error);
@@ -707,7 +710,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: memoryInput,
     async run(i, ctx) {
       const dir = path.resolve(i.path);
-      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`No such folder: ${dir}`);
+      mustBeFolder(dir, { marked: true });
       // IMPEX's own notes are part of its state, not its source: they live in docs/.
       const file = ownFolder(dir) ? path.join(path.resolve(opts.selfRoot!), "docs", "engineering-notes.md") : path.join(dir, NOTES);
       if (i.note === undefined) {

@@ -90,19 +90,28 @@ const TEXTING: Record<string, string> = {
   msg: "message", msgs: "messages", txt: "text", appt: "appointment", appts: "appointments", pic: "picture", hw: "homework", fwd: "forward", mins: "minutes", hrs: "hours", evry: "every", evrey: "every", eveyr: "every",
 };
 
+/** What a message is about stands at its beginning; further on in a long text each mistyped word costs time and changes nothing. */
+const READ_CHARS = 4_000;
+/** Whether the word at `at` begins a sentence or a line. Looked at backwards: a pattern for it took 21 seconds on a message of empty lines (E-1888). */
+function begins(text: string, at: number): boolean {
+  let i = at - 1;
+  for (; i >= 0 && /\s/.test(text[i]!); i--) if (text[i] === "\n") return true;
+  return i < 0 || ".!?".includes(text[i]!);
+}
+
 /**
  * The message with its mistyped topic words put right ("remnid me tommorow" becomes "remind me tomorrow"), for the word lists that
  * choose tools or tell whose idea something is. The model always gets the words as they were typed. A word with a capital inside
  * a sentence is taken for a name and left alone.
  */
 export function readable(text: string): string {
-  return text.replace(/[\p{L}\p{N}]+(?:['’]\p{L}+)?/gu, (w, at: number) => {
+  return text.slice(0, READ_CHARS).replace(/[\p{L}\p{N}]+(?:['’]\p{L}+)?/gu, (w, at: number) => {
     const low = w.toLowerCase();
     if (Object.hasOwn(TEXTING, low)) return TEXTING[low]!;
     if (low.length < 3 || low.length > 16 || REAL_WORDS.has(low) || /[\d'’]/.test(w)) return w;
-    if (w[0] !== low[0] && w !== w.toUpperCase() && !/(?:^|[.!?\n])\s*$/.test(text.slice(0, at))) return w;
+    if (w[0] !== low[0] && w !== w.toUpperCase() && !begins(text, at)) return w;
     return meant(low, TOPIC_WORDS) ?? w;
-  });
+  }) + text.slice(READ_CHARS);
 }
 
 /** True when what is looked for is in the message as typed, or in what its mistyped words were meant to be. */

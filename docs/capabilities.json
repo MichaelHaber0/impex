@@ -283,6 +283,32 @@
    "gaps": "Mocked only: /stop, steering and resume are not checked live. The emergency stop (a separate entry) was checked live on the PC and server on 2026-12-13."
   },
   {
+   "id": "common-sense",
+   "area": "agent",
+   "name": "Reading what people most likely mean: typos, mixed-up names, \"no\", \"continue\", yes in other words (both lines)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/common-sense.ts",
+    "src/shared/typos.ts",
+    "src/shared/yes-no.ts",
+    "src/shared/zones.ts",
+    "src/shared/approval.ts",
+    "src/governor-recipients.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/common-sense.test.ts",
+     "test/unit/typos.test.ts",
+     "test/unit/names.test.ts",
+     "test/unit/yes-no.test.ts",
+     "test/unit/chat-orders.test.ts",
+     "test/unit/approval-question.test.ts",
+     "test/unit/missing-names.test.ts"
+    ]
+   },
+   "gaps": "The word lists are English. What a model makes of the instruction was seen in nine live talks with free keyless models, one run each (docs/evals/song-lookup-2026-12-22.md), which is no rate. Not yet on the PC, the server or a phone."
+  },
+  {
    "id": "subagent-delegate",
    "area": "agent",
    "name": "Sub-agent delegation and team coding (delegate, ultracode)",
@@ -344,17 +370,38 @@
    "liveEvidence": "Passed live on free models, 2026-12-13 (docs/benchmark/live-results.json) and 2026-12-23 (docs/evals/everyday-live-2026-12-23-run3.md); there $250 came out as 235 instead of 233.86 euros, because the tool rounded the rate first (E-1733, fixed, not run live again)."
   },
   {
+   "id": "song-lookup",
+   "area": "tools",
+   "name": "A song from words in it, misspelled or half remembered, and its next line, out of the song's own text (both lines)",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/song.ts",
+    "src/shared/song-words.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/song-words.test.ts",
+     "test/unit/song-lookup.test.ts",
+     "test/unit/song-both-lines.test.ts",
+     "test/unit/song-quotes.test.ts"
+    ]
+   },
+   "gaps": "Measured against the real services from a container (docs/evals/song-lookup-2026-12-22.md), not yet from the server or by a real text. Apple answers about 20 questions a minute from one address."
+  },
+  {
    "id": "web-search-and-pages",
    "area": "tools",
    "name": "Web search and reading pages",
    "status": "partially-verified",
    "paths": [
     "src/tools/builtin/web-search.ts",
+    "src/connections/search.ts",
     "src/tools/builtin/fetch-url.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/web-search.test.ts"
+     "test/unit/web-search.test.ts",
+     "test/unit/web-search-e95.test.ts"
     ],
     "live": [
      "everyday-live.fact-with-source",
@@ -364,7 +411,7 @@
    "issues": [
     "E-95"
    ],
-   "gaps": "From a cloud container 36 of 37 searches found pages about the question in two live runs on 2026-12-23, 11 of 35 before (ADR-0369, E-1460). Not measured on the server, where DuckDuckGo refuses every search; the public line has no agent search."
+   "gaps": "From a cloud container 36 of 37 searches found pages about the question in two live runs on 2026-12-23, 11 of 35 before (ADR-0369, E-1460); Exa answered 12 of 12 once connected (E-95, docs/evals/web-search-2026-12-22.md). Not measured on the server, where DuckDuckGo refuses every search; the public line has no agent search."
   },
   {
    "id": "documents-and-spreadsheets",
@@ -1463,7 +1510,8 @@
    "checks": {
     "units": [
      "test/unit/maintenance-acceptance.test.ts",
-     "test/unit/maintenance-parts.test.ts"
+     "test/unit/maintenance-parts.test.ts",
+     "test/unit/maintenance-browser.test.ts"
     ]
    },
    "issues": [
@@ -1471,7 +1519,7 @@
     "E-873",
     "E-874"
    ],
-   "gaps": "Mocked: the repair agent is a scripted function, goals and notifications are recorded; real: the test site, check and regression child processes, state files. No browser check, no deploy (interface only), no live run."
+   "gaps": "Mocked: the repair agent is a scripted function, goals and notifications are recorded; real: the test site, check and regression child processes, state files, one check in real headless Chrome. No deploy (interface only), no live run."
   },
   {
    "id": "live-verification-runbook",

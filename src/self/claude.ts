@@ -1,6 +1,6 @@
 // Claude fixes IMPEX where it runs (ADR-0054): Claude Code installed next to IMPEX (on the Oracle server) and signed
-// in with Michael's Claude account. When the nightly self-test fails there, IMPEX hands the failures to Claude, runs
-// the tests again, and tells Michael what changed. He can also ask for it ("have Claude fix ..."): the claude_fix tool.
+// in with Michael's Claude account. He asks for it ("have Claude fix ..."): the claude_fix tool. IMPEX runs the tests
+// again afterwards and tells him what changed.
 // Every change is saved as a patch in data/claude-fixes, so the copy on the PC can take it in before the next deploy.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";

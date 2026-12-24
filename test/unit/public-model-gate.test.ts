@@ -44,6 +44,19 @@ test("hard requests go to strong models, simple ones to efficient", () => {
   assert.equal(complexity("x".repeat(700)), "complex");
 });
 
+test("E-1521: a short question goes to a strong model too, until most of its day's allowance is used; a live call stays quick", () => {
+  const g = gate({ policies: [allowed("p1", 100), allowed("p2", 20)], user: { requestsPerDay: 500, tokensPerDay: 10_000_000 } });
+  const who = (text: string, more: object = {}) => { const c = g.choose({ ...ask(text), ...more }); return c.ok ? c.candidate.model : c.reason; };
+  assert.equal(who("who wrote sapiens"), "big");
+  assert.equal(who("no"), "big");
+  assert.equal(who("who wrote sapiens", { quick: true }), "small");
+  assert.equal(who("thanks!"), "small");
+  const next = Array.from({ length: 20 }, () => who("what song is this"));
+  assert.equal(next.filter((m) => m === "big").length, 12, "14 of its 20 a day go to ordinary messages");
+  assert.equal(next.at(-1), "small");
+  assert.equal(who("compare these two plans"), "big", "the rest is there for the hard ones");
+});
+
 test("private requests skip providers that may train on or keep prompts", () => {
   const g = gate({ policies: [allowed("p1", 100, "unknown"), allowed("p2", 100, false)] });
   const r = g.choose({ ...ask("hello"), private: true });

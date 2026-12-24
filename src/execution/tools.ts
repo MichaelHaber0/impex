@@ -9,7 +9,7 @@ import { describeMachine, parseMachine, type Machine, type Place } from "./machi
 import { allowedPlaces, measured, recommendation, route, WORK_KIND_HELP, WORK_KINDS, type ExecutionMode, type Seen } from "./placement.ts";
 
 export const EXECUTION_GROUP = "machines";
-export const EXECUTION_DESCRIPTION = "where work runs: Michael's computer (computer use) or the cloud server, their measured specs and which suits a job";
+export const EXECUTION_DESCRIPTION = "where work runs: Michael's computer (computer use) or the cloud server, their specs and which suits a job";
 
 /** Runs one command of src/cli/cloud.ts on the server over SSH, with stdin, and returns its stdout. */
 export type CloudRunner = (command: "machine" | "task" | "goal", stdin: string, o: { signal?: AbortSignal; timeoutMs: number }) => Promise<string>;

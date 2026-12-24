@@ -43,7 +43,9 @@ import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { writeSessionArchive } from "./sessionlog/archive.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
+import { whatFor } from "./shared/approval.ts";
 import { createHalt, type Halt } from "./shared/halt.ts";
+import { setOwnerName } from "./shared/owner.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
@@ -62,6 +64,7 @@ import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
 import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { keepCarriersIn, setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
+import { keepPrivateFilesIn } from "./models/private-files.ts";
 import { createToolRegistry, resultIsPrivate, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
@@ -71,12 +74,14 @@ import { mcpTools } from "./mcp/tools.ts";
 import { createArtifactTool } from "./tools/builtin/artifacts.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
-import { createWebSearch, webSearch } from "./tools/builtin/web-search.ts";
+import { createWebSearch, searchUrls } from "./tools/builtin/web-search.ts";
+import { connectedSearch, SEARCH_OFFER } from "./connections/search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
 import { LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
+import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool } from "./tools/builtin/song.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
@@ -89,6 +94,7 @@ import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
 import { capabilitiesTool } from "./tools/builtin/capabilities.ts";
 import { ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION, adapterTools, createAdapterStore } from "./capabilities/adapters.ts";
 import { capabilityEntries, describeRoute, routeFor } from "./capabilities/registry.ts";
+import { KNOWN_SERVICES, namesService } from "./connections/known.ts";
 import { categoryOf, createStrategyLedger, type Category } from "./strategy/ledger.ts";
 import { selfStatusTool } from "./self/status.ts";
 import { checkHealth, healthText } from "./automations/health.ts";
@@ -161,6 +167,7 @@ import { setOpenCheck } from "./shell/opened.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
+import { createPrivateWords } from "./voice/private-words.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { type CallDesk, createCallDesk } from "./call/desk.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -178,6 +185,8 @@ export interface App {
   imessage?: { describe(): string; summary(): { state: string; replies: Record<string, number>; neverDelivered: number } };
   /** A saved contact by name, email or id: who a text from his iPhone goes to (ADR-0316). */
   contactNamed(name: string): Contact | undefined;
+  /** He said yes to a text to this number of a contact, which he had not confirmed before (E-1205). */
+  contactPhoneConfirmed(id: string, number: string): void;
   /** The record and review of Michael's own conversations (ADR-0185); absent when IMPEX_SESSION_LOG is off. */
   sessionLog?: SessionLog;
   /** This machine and the other one (computer and cloud server), as measured (ADR-0097). */
@@ -449,6 +458,7 @@ function customEntry(c: NonNullable<Config["custom"]>): CatalogEntry {
     maxOutputTokens: c.maxOutputTokens,
     priceUsdPerMTok: { input: c.priceIn, output: c.priceOut, cacheRead: c.priceIn, cacheWrite: c.priceIn },
     vision: c.vision,
+    ...(c.keepsPrivate ? { keepsPrivate: true as const } : {}),
     pricesCheckedOn: "set in .env",
   };
 }
@@ -472,7 +482,7 @@ export function clockLine(t: number): string {
   // The coming week spelled out, so a weekday is looked up, never counted (2026-11-18: "Tuesday" became a Wednesday).
   const today = Date.parse(`${localIso(t, zone).slice(0, 10)}T00:00:00Z`);
   const week = Array.from({ length: 8 }, (_, d) => new Date(today + d * 86_400_000)).map((day) => `${day.toISOString().slice(0, 10)} ${day.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short" })}`).join(", ");
-  return `Right now it is ${when} (${zone}). Next days: ${week}. Use these for "today", "tomorrow", weekdays and any date; never guess or count a date.`;
+  return `Right now it is ${when} (${zone}). Next days: ${week}. Use these for "today", "tomorrow", weekdays and dates; never guess or count one.`;
 }
 
 /** Writes a Business OS support reply. A customer's message and the business's facts (S-02): only to providers that keep them private. */
@@ -484,6 +494,7 @@ export { REFERS_BACK, recentElsewhere } from "./memory/talk.ts"; // what was sai
 
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
   setOwnGitOwners(config.ownGitOwners);
+  setOwnerName(config.ownerName); // before the tools are built: their descriptions say the name
   const secrets = [
     config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
     config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,
@@ -762,7 +773,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const askMichael = (req: ApprovalRequest, context: string): Promise<boolean> => {
     if (notifier.canAsk()) return notifier.ask(req, context);
     // No phone channel can ask: the question waits in the chat window, and a notification says so.
-    void notifier.deliver(`IMPEX needs your approval to run ${req.tool} (${context}). Open the IMPEX window to answer.`, { title: "IMPEX needs your approval" });
+    void notifier.deliver(`${whatFor(req)} This is for ${context}. Open the IMPEX window to answer.`, { title: "IMPEX needs your yes or no" });
     return approvals.ask("background", req, { context });
   };
   // Controlling his PC from the phone (ADR-0181): on only where the bridge to the PC is set up.
@@ -798,7 +809,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const kokoro = kokoroOn ? { exe: kokoroPy, pre: [kokoroScript], model: "blend", serveUrl: `http://127.0.0.1:${kokoroPort}/` } : undefined;
   const piper = !config.voice.enabled || overrides.fetch ? undefined : kokoro ?? (fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { exe: piperExe, model: voiceFile } : undefined);
   const cloudflareVoiceKey = config.freeProviders.find((p) => p.id === "cloudflare")?.apiKey;
+  // Answers made with his private business data are not spoken by an online voice whose terms are unknown (E-1481).
+  const privateWords = createPrivateWords(() => sessions.list(60).flatMap(({ id }) => {
+    const said = sessions.load(id)?.messages ?? [];
+    return said.some((m) => m.privateData === true) ? said.flatMap((m) => (m.role === "assistant" && m.text ? [m.text] : [])) : [];
+  }));
+  const speaksPrivate = (text: string): boolean => {
+    if (settings.get().privateRouting === "off") return false;
+    try { return privateWords.has(text); } catch { return true; } // the conversations could not be read: keep it here
+  };
   const voice = createVoice({
+    isPrivate: speaksPrivate,
     ...(piper ? { piper } : {}),
     ...(piper && piper === kokoro && fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { spare: { exe: piperExe, model: voiceFile } } : {}),
     ...(config.voice.enabled && config.secrets.groqApiKey ? { groqApiKey: config.secrets.groqApiKey } : {}),
@@ -836,7 +857,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // The three stores the sync shares between PC and server reload when their file changes (ADR-0037).
   const memory = reloading(path.join(config.dataDir, "memory.json"), () => createMemoryStore(path.join(config.dataDir, "memory.json"), now));
   // How Michael likes to be answered, read from his own messages (ADR-0135); saved as preference notes in memory.json.
-  const learner = createPreferenceLearner({ memory: () => memory, file: path.join(config.dataDir, "learning.json"), mode: () => config.memoryLearning, now });
+  const learner = createPreferenceLearner({ memory: () => memory, file: path.join(config.dataDir, "learning.json"), mode: () => config.memoryLearning, now, who: config.ownerName });
   const skills = reloading(path.join(config.dataDir, "skills.json"), () => createSkillStore(path.join(config.dataDir, "skills.json"), now));
   const contacts = reloading(path.join(config.dataDir, "contacts.json"), () => createContactStore(path.join(config.dataDir, "contacts.json"), now));
   const proposals = createProposalStore(path.join(config.dataDir, "skill-proposals.json"), now);
@@ -943,6 +964,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // IMPEX's own folders are never "where others' text lands", whatever their parents are called (E-326).
   setOwnPlaces([selfRoot, path.resolve("workspace")]);
   keepCarriersIn(path.join(config.dataDir, "outside-text.json")); // what a task wrote after reading outside text (E-1290)
+  keepPrivateFilesIn(path.join(config.dataDir, "private-files.json"), path.resolve("workspace")); // what a task that held private data wrote (E-93)
   const journal = hostOn && config.selfImprove ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
   let restarter: Restarter | undefined;
   const code = hostOn
@@ -1035,7 +1057,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const privateReport = (o: { ollamaSeen?: readonly string[] } = {}): PrivateRoutesReport => privateRoutes({
     ...(o.ollamaSeen?.length ? { ollamaSeen: o.ollamaSeen } : {}),
     mode: settings.get().privateRouting ?? "strict",
-    on: new Set((["ollama", "groq", "cerebras", "cloudflare", "ovh"] as const).filter((id) => registry.has(id))),
+    on: new Set((["ollama", "groq", "cerebras", "cloudflare", "ovh", "custom"] as const).filter((id) => registry.has(id))),
     models: router.models().map((m) => ({ provider: m.provider, model: m.model, state: m.state, readyInMs: m.readyInMs, keepsPrivate: m.keepsPrivate, limits: ledger.limitsOf(`${m.provider}/${m.model}`), ...(m.reason ? { reason: m.reason } : {}) })),
   });
   // A task that is about to read mail, contacts or customer records is stopped first, plainly, while no model that keeps
@@ -1117,15 +1139,18 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
   // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
   const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
+  const songs = new SongDesk(); // the song each conversation is about, for "continue" and "no" (ADR-0378)
+  const searchService = { connected: () => connectedSearch(tools), offer: () => (tools.get("connect_service") && !connectedSearch(tools) ? SEARCH_OFFER : undefined) };
+  const webSearch = createWebSearch(searchService);
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     ...research.tools,
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
-    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true }), fetchUrl,
+    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off" }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
-    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
+    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")), songTool(songs),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -1175,6 +1200,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);
   tools.describeGroup(WORLD_GROUP, WORLD_DESCRIPTION);
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
+  tools.describeGroup(SONG_GROUP, SONG_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
@@ -1382,11 +1408,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   /** LEARN from a task that went badly (ADR-0021). What a task that read third-party text taught waits for Michael. */
   const postmortem = (r: TaskRecord, correction?: string) =>
     background(
-      proposeLesson({ router, trusted }, r, insights.list().map((i) => i.when), correction).then((draft) => {
+      proposeLesson({ router, trusted }, r, insights.list().filter((i) => r.private || !i.private).map((i) => i.when), correction).then((draft) => {
         if (!draft) return;
         if (!r.tainted) {
-          if (insights.add({ ...draft, source: correction ? "michael" : "self" }).created) logger.info("lesson_learned", { from: correction ? "correction" : "failure" });
-        } else if (proposals.add({ name: `lesson-${now().toString(36)}`, description: draft.when, steps: draft.advice }, r.objective, "lesson")) {
+          if (insights.add({ ...draft, source: correction ? "michael" : "self", ...(r.private ? { private: true as const } : {}) }).created) logger.info("lesson_learned", { from: correction ? "correction" : "failure" });
+        } else if (proposals.add({ name: `lesson-${now().toString(36)}`, description: draft.when, steps: draft.advice }, r.objective, "lesson", r.private)) {
           logger.info("lesson_proposed", {});
         }
       }),
@@ -1433,6 +1459,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     people: peopleBook({
       own: () => [...config.email.owner, ...mailAccounts.list().flatMap((a) => (a.address ? [a.address] : []))],
       contacts: () => contacts.list(),
+      confirm: (addresses) => contacts.confirmEmails(addresses),
     }),
     directives: {
       gate,
@@ -1444,12 +1471,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         return [learned, ownerRules(text)].filter(Boolean).join("\n") || undefined;
       },
     },
-    lessonsBlock: (objective) =>
-      [experience.promptBlock(5), ...(config.selfImprove ? [insights.promptBlock(objective, 3), experience.similarBlock(objective, 2)] : [])].filter(Boolean).join("\n\n"),
-    onUserTurn: (sessionId, text) => {
+    lessonsBlock: (objective, sessionId) => {
+      const show = { includePrivate: sessionHoldsPrivate(sessionId) };
+      return [experience.promptBlock(5), ...(config.selfImprove ? [insights.promptBlock(objective, 3, show), experience.similarBlock(objective, 2, show)] : [])].filter(Boolean).join("\n\n");
+    },
+    onUserTurn: (sessionId, text, rejected) => {
       const previous = lastRecord.get(sessionId);
       // Michael says the last answer was wrong: review that task once this one has answered him.
-      if (config.selfImprove && previous && isCorrection(text)) corrected.set(sessionId, { record: previous, text });
+      if (config.selfImprove && previous && (rejected || isCorrection(text))) corrected.set(sessionId, { record: previous, text });
     },
     onTaskRecord: (r) => {
       strategy.record(r); // never throws
@@ -1482,7 +1511,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (!config.selfImprove || r.sessionId.startsWith("sub-")) return;
       // A mistake fixed inside this very task is a lesson read straight from its steps (ADR-0258); no model is asked.
       for (const l of deriveRecoveries(r, (name) => tools.get(name) !== undefined)) {
-        if (insights.add({ when: l.when, advice: l.advice, source: "self", learned: l.learned }).created) logger.info("lesson_learned", { from: "recovery" });
+        if (insights.add({ when: l.when, advice: l.advice, source: "self", learned: l.learned, ...(r.private ? { private: true as const } : {}) }).created) logger.info("lesson_learned", { from: "recovery" });
       }
       // Reflection never delays or fails the reply: it runs afterwards and only ever adds a note or a proposal.
       if (correction) postmortem(correction.record, correction.text);
@@ -1498,6 +1527,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     grants, // IMPEX may edit its own memory without asking
     autonomy,
+    firstCall: ({ sessionId, ...m }) => songCall(songs, sessionId, m, now()),
+    checkAnswer: ({ sessionId, ...m }) => songCheck(songs, sessionId, m, now()),
     preload: (objective) => {
       const wanted = groupsFor(objective, tools.groups());
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
@@ -1506,9 +1537,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // guessed /home/impex/workspace or a temp path (E-321).
     groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
-    memoryBlock: (objective, sessionId, said) => [clockLine(now()), ...earlierTalk(sessionId, objective, said), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
+    memoryBlock: (objective, sessionId, said) => [clockLine(now()), ...earlierTalk(sessionId, objective, said), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     // The small-window form (ADR-0282): the clock, fewer notes in less room, and every standing rule and constitution line.
-    compactMemoryBlock: (objective, sessionId, said) => [clockLine(now()), ...earlierTalk(sessionId, objective, said, true), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
+    compactMemoryBlock: (objective, sessionId, said) => [clockLine(now()), ...earlierTalk(sessionId, objective, said, true), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
@@ -1526,7 +1557,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     async handle(session, text, h) {
       inFlight++;
       try {
-        return await inner.handle(session, text, h);
+        const reply = await inner.handle(session, text, h);
+        if (reply.private) privateWords.note(reply.text);
+        return reply;
       } finally {
         inFlight--;
       }
@@ -1555,6 +1588,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }) : undefined;
   const calls = createCallDesk({
     logger, now, ...(config.web.publicUrl ? { baseUrl: config.web.publicUrl } : {}),
+    isPrivate: speaksPrivate,
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
@@ -1613,10 +1647,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     secret: (name) => (vault.state() === "unlocked" ? vault.get(name) : undefined),
     mail: mailAccounts,
     compose: businessComposer(router),
-    search: async (query) => {
-      const text = String(await webSearch.run({ query, maxResults: 8 }, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch } as never));
-      return [...new Set(text.match(/https:\/\/[^\s)]+/g) ?? [])];
-    },
+    search: (query) => searchUrls(webSearch, query, 8, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch, now }),
   });
 
   let scoutRun: Promise<ScoutReport & { summary: string }> | undefined;
@@ -1678,7 +1709,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
-    mailAccounts, processes, contactNamed: (name) => contacts.resolve(name),
+    mailAccounts, processes, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
     get gmail() {
@@ -1773,7 +1804,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const p = proposals.take(id);
       if (!p) return undefined;
       const kind = p.kind === "lesson" ? "lesson" : "skill";
-      if (accept && kind === "lesson") insights.add({ when: p.description, advice: p.steps, source: "self" });
+      if (accept && kind === "lesson") insights.add({ when: p.description, advice: p.steps, source: "self", ...(p.private ? { private: true as const } : {}) });
       else if (accept) skills.save(p.name, p.description, p.steps, "model");
       return { saved: accept, kind };
     },
@@ -1809,7 +1840,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // The closest tools for a job and what to do when none fits (ADR-0250); the registry is read at the time of the question.
     find: (need) => {
       const entries = [...capabilityEntries(app.tools.manifest(), strategy.reliability), ...(adapterStore?.entries() ?? [])];
-      const connectable = app.connections.list().map((c) => ({ name: c.name, description: `${c.title} ${c.about}`, status: c.status }));
+      const have = app.connections.list();
+      const connectable = [
+        ...have.map((c) => ({ name: c.name, title: c.title, description: `${c.title} ${c.about}`, status: c.status as string, named: namesService(need, KNOWN_SERVICES.find((k) => k.id === c.name)?.names ?? [c.name, c.title.toLowerCase()]) })),
+        ...KNOWN_SERVICES.filter((k) => !have.some((c) => c.name === k.id)).map((k) => ({ name: k.id, title: k.title, description: k.about, status: "known", named: namesService(need, k.names) })),
+      ];
       return describeRoute(need, routeFor(need, entries, connectable, Boolean(adapterStore)));
     },
     strategy: (about) => strategy.report(about),

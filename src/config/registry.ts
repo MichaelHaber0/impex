@@ -128,6 +128,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_CUSTOM_PRICE_OUT", section: "models", where: "any", type: "number", values: "USD per million output tokens (0 for free)", default: "0", about: "Its output price, so the daily budget counts it." },
   { name: "IMPEX_CUSTOM_MAX_OUTPUT", section: "models", where: "any", type: "number", values: "an integer from 256 to 128000", default: "8192", about: "The longest reply that model may write, in tokens." },
   { name: "IMPEX_CUSTOM_HISTORY_CHARS", section: "models", where: "any", type: "number", values: "an integer from 4000 to 4000000", default: "200000", about: "The most conversation that model is sent, in characters." },
+  { name: "IMPEX_CUSTOM_PRIVATE", section: "models", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on when nobody but you sees what that provider is sent (a model on your own computer, not an address that passes requests on to a cloud model): it may then take your mail, contacts and customer records." },
 
   // ---- Money, time and size limits
   { name: "IMPEX_DAILY_BUDGET_USD", section: "limits", where: "any", type: "number", values: "a number greater than or equal to 0", default: "0", about: "What IMPEX may spend on paid models in a day; 0 keeps it free." },
@@ -142,7 +143,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_SESSION_REPORTS_DIR", section: "tools", where: "any", type: "path", values: "a folder", default: "<IMPEX_DATA_DIR>/session-reports", about: "Where conversation records, reviews and findings are kept; the executive controller reads findings.json from here." },
   { name: "IMPEX_GOAL_ROUNDS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 500", default: "100", about: "Work sessions one background goal may use (ADR-0182: enough for a job of a day or more)." },
   { name: "IMPEX_GOAL_HOURS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 720", default: "72", about: "Wall-clock hours one background goal may work before it pauses and asks to be resumed; sessions that wait for free models count." },
-  { name: "IMPEX_GOAL_SESSION_MIN", section: "limits", where: "any", type: "number", values: "an integer from 10 to 720", default: "120", about: "The longest one goal work session may run before the watchdog stops it and the next one carries on." },
+  { name: "IMPEX_GOAL_SESSION_MIN", section: "limits", where: "any", type: "number", values: "an integer from 10 to 720", default: "120", about: "The longest one goal work session may run before the watchdog stops it and the next one carries on; a scheduled task stops after the same time and reports what it has." },
   { name: "IMPEX_GOAL_PING_HOURS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 168", default: "6", about: "A long background goal sends one short progress text at most this often while it works (ADR-0222); its finish or a block is always sent." },
   { name: "IMPEX_GOAL_CONCURRENCY", section: "limits", where: "any", type: "number", values: "an integer from 1 to 4", default: "1", about: "How many background goals may work at the same time (ADR-0241); each has its own conversation, so they never share context. 1 is right for a small server." },
   { name: "IMPEX_NOTIFY_RATE", section: "channels", where: "any", type: "number", values: "an integer from 1 to 200", default: "8", about: "Pushes to Michael an hour before the rest wait for one summary (ADR-0240); urgent alerts, approvals and reminders are never limited." },
@@ -168,6 +169,8 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_SELF_IMPROVE", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "Reflection after tasks, the skill library, self-written tools and changes to IMPEX's own code (ADR-0019)." },
   { name: "IMPEX_CLAUDE_FIX", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: IMPEX may hand a fix to Claude Code on this machine, which uses Michael's Claude plan." },
   { name: "IMPEX_FENCE_PROXY", section: "safety", where: "server", type: "url", values: "off, or a proxy URL", about: "Where commands and scripts IMPEX runs on the server may connect: off for nowhere, or a narrower proxy; unset, the service's egress proxy." },
+  { name: "IMPEX_OWNER_NAME", section: "safety", where: "any", type: "text", values: "a name", default: "Michael", about: "Who this IMPEX works for, as its own instructions, tools and notes call them (an install for somebody else sets it by itself)." },
+  { name: "IMPEX_VAULT_CHAT_UNLOCK", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "on", about: "off: Telegram's /vault create and /vault unlock are refused, so the passphrase is typed in the IMPEX window only (Settings, Vault)." },
   { name: "IMPEX_VAULT_REMEMBER", section: "safety", where: "server", type: "choice", values: "file", about: "file: after a one-time remember, the server keeps the vault key in a 0600 file so connectors come back after a restart." },
 
   // ---- Window, local API and sign-in
@@ -221,7 +224,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "ELEVENLABS_API_KEY", section: "voice", where: "any", type: "text", values: "an API key", secret: true, about: "The ElevenLabs studio voice; it can bill beyond its free allowance, so it stays off unless IMPEX_PAID_SERVICES names elevenlabs." },
   { name: "ELEVENLABS_VOICE_ID", section: "voice", where: "any", type: "text", values: "a voice id", about: "Which ElevenLabs voice." },
   { name: "IMPEX_KOKORO_PORT", section: "voice", where: "any", type: "number", values: "a port number", default: "7790", about: "Local port of the Kokoro voice server, used when data/kokoro is installed." },
-  { name: "IMPEX_EDGE_VOICE", section: "voice", where: "any", type: "text", values: "an Edge voice name", default: "en-US-AvaMultilingualNeural", about: "The Edge voice scripts/speak.py uses." },
+  { name: "IMPEX_EDGE_VOICE", section: "voice", where: "any", type: "text", values: "an Edge voice name, or off", default: "en-US-AvaMultilingualNeural", about: "The online voice scripts/speak.py asks first, so Microsoft gets the words it speaks (private ones are kept back, E-1481)." },
   { name: "IMPEX_MAGPIE_VOICE", section: "voice", where: "any", type: "switch", values: "off", about: "off: scripts/speak.py never tries NVIDIA's Magpie voice, even with NVIDIA_API_KEY set." },
 
   // ---- Tools, automations and storage

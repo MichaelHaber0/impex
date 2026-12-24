@@ -154,15 +154,26 @@ export function searchCapabilities(entries: readonly CapabilityEntry[], need: st
   return out.slice(0, max);
 }
 
-/** A match is a real answer to the need when it covers at least half of its words (or its one word). */
+/** Words that say what is done but not to what: alone they fit half of all tools ("send a fax" is not a job for `authorize`). */
+const WEAK = new Set(["send", "read", "check", "order", "create", "list", "look", "find", "show", "open", "add", "book", "statu", "status", "search", "write", "update", "delete", "remove", "change", "set", "start", "stop", "run", "call", "save", "pay", "file", "last", "new", "my"]);
+
+/** A match is a real answer to the need when it covers at least half of its words (or its one word), one of them saying what it is about. */
 export function strongMatch(m: CapabilityMatch, need: string): boolean {
   const n = words(need).length;
-  return m.usable && m.matched.length >= Math.max(1, Math.ceil(n / 2));
+  return m.usable && m.matched.length >= Math.max(1, Math.ceil(n / 2)) && (n === 1 || m.matched.some((w) => !WEAK.has(w)));
 }
 
 // -------------------------------------------------------------------------------------------- the route for a need
 
-export interface Connectable { name: string; description?: string; status: string }
+export interface Connectable {
+  name: string;
+  title?: string;
+  description?: string;
+  /** "known": IMPEX can connect it by name, nothing is set up yet. Otherwise the state of a connection that exists. */
+  status: string;
+  /** The need names this service in its own words ("my Notion database"). */
+  named?: boolean;
+}
 
 export type Route =
   | { route: "use-existing"; tool: string; why: string }
@@ -185,12 +196,20 @@ export const ADAPTER_RULES = [
  */
 export function routeFor(need: string, entries: readonly CapabilityEntry[], connectable: readonly Connectable[], adapterBuilding: boolean): { matches: CapabilityMatch[]; route: Route } {
   const matches = searchCapabilities(entries, need);
-  const strong = matches.find((m) => strongMatch(m, need));
-  if (strong) return { matches, route: { route: "use-existing", tool: strong.entry.name, why: `matches ${strong.matched.join(", ")}; ${strong.entry.cost === "free" ? "free" : `needs ${strong.entry.cost}`}` } };
   const wanted = new Set(words(need));
-  const service = connectable.find((c) => words(`${c.name} ${c.description ?? ""}`).some((w) => wanted.has(w)));
+  const shared = (text: string) => words(text).filter((w) => wanted.has(w)).length;
+  const named = connectable.find((c) => c.named);
+  // A tool that says nothing of the service he named ("a customer in Stripe") is not the one for it.
+  const ofIt = (e: CapabilityEntry) => !named || words(`${named.name} ${named.title ?? ""}`).some((w) => words(`${e.name} ${e.group ?? ""} ${e.summary}`).includes(w));
+  const strong = matches.find((m) => strongMatch(m, need) && ofIt(m.entry));
+  if (strong) return { matches, route: { route: "use-existing", tool: strong.entry.name, why: `matches ${strong.matched.join(", ")}; ${strong.entry.cost === "free" ? "free" : `needs ${strong.entry.cost}`}` } };
+  // A service he did not name has to fit by what it is for: one shared word ("API", "customers") is no fit (E-763).
+  const service = named ?? connectable.find((c) => c.status !== "known" && shared(`${c.name} ${c.description ?? ""}`) >= Math.max(2, Math.ceil(wanted.size / 2)));
   if (service) {
-    return { matches, route: { route: "connect-service", service: service.name, why: service.status === "connected" ? `${service.name} is connected but exposes no tool that fits; check its tools with load_tools` : `${service.name} is available but not signed in: only Michael can sign in` } };
+    const why = service.status === "connected" ? `${service.name} is connected but exposes no tool that fits; check its tools with load_tools`
+      : service.status === "known" ? `${service.title ?? service.name} is not connected yet (${service.description ?? "an outside service"}); connect_service {"name":"${service.name}"} in the group "connections" gives a private setup link, only Michael can sign in or enter the key`
+      : `${service.name} is available but not signed in: only Michael can sign in`;
+    return { matches, route: { route: "connect-service", service: service.name, why } };
   }
   if (adapterBuilding) return { matches, route: { route: "build-adapter", why: "no registered tool, connection or adapter answers this need", rules: ADAPTER_RULES } };
   return { matches, route: { route: "ask-michael", why: "no tool fits and building adapters is not switched on here (it needs IMPEX_SELF_IMPROVE and a machine IMPEX controls)" } };

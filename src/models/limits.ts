@@ -183,8 +183,11 @@ export interface Rest {
 }
 
 export interface Ledger {
-  /** ms until `key` can take a request of about `tokens` tokens: 0 now, Infinity never (bigger than its whole allowance). */
-  waitMs(key: string, tokens: number): number;
+  /**
+   * ms until `key` can take a request of about `tokens` tokens: 0 now, Infinity never (bigger than its whole allowance).
+   * `slack`: the share by which the request may turn out heavier than counted, which has to fit as well.
+   */
+  waitMs(key: string, tokens: number, slack?: number): number;
   /** An attempt is about to be sent. */
   begin(key: string, tokens: number): void;
   /** The attempt never reached the provider (no connection): it used nothing of the allowance. */
@@ -229,8 +232,8 @@ interface State {
   limits: Limits;
   charsPerToken: number;
   maxChars?: number;
-  /** Seen refusing while the arithmetic said it had room: its allowance comes back all at once, not gradually. */
-  strict?: boolean;
+  /** When it was last seen refusing although the arithmetic said it had room: its allowance comes back all at once, not gradually. Believed for a day. */
+  strictAt?: number;
   /** Reply tokens a minute, where the provider limits those apart (Groq's OTPM). */
   replyTpm?: number;
   /** Refusals in a row without one answer, and when the first of them was. */
@@ -265,6 +268,8 @@ const BARREN_AFTER = 8;
 const BARREN_SPAN_MS = 6 * 3_600_000;
 /** The refusal gives the figures its wait was worked out from. */
 const COUNTED = /\blimit:?\s*\d[\d,]*\s*,\s*used:?\s*\d/i;
+/** By how much the router lets a request turn out heavier than counted (measured: up to 2.4 % within one job, E-923). */
+export const COUNT_SLACK = 0.05;
 const SHARE = 0.7; // of a model's tokens per minute one request may take, so the next step need not wait a full minute
 // A smaller stored maxChars came from the old 413 ratchet, which went down to 4,000 for good (seen live on Groq): ignored at load.
 const MIN_STORED_MAX_CHARS = 12_000;
@@ -285,7 +290,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
           limits: { ...(opts.defaults?.(key)?.limits ?? {}), ...(s.limits ?? {}) },
           charsPerToken: Number(s.charsPerToken) > 0 ? Number(s.charsPerToken) : 3.5,
           ...(typeof s.maxChars === "number" && s.maxChars >= MIN_STORED_MAX_CHARS ? { maxChars: s.maxChars } : {}),
-          ...(s.strict ? { strict: true } : {}),
+          ...(Number(s.strictAt) > 0 ? { strictAt: Number(s.strictAt) } : {}),
           ...(Number(s.replyTpm) > 0 ? { replyTpm: Number(s.replyTpm) } : {}),
           ...(Number(s.barren?.n) > 0 && Number(s.barren?.since) > 0 ? { barren: { n: Number(s.barren!.n), since: Number(s.barren!.since) } } : {}),
           day: { start: Number(s.day?.start) || 0, requests: Number(s.day?.requests) || 0, tokens: Number(s.day?.tokens) || 0 },
@@ -333,22 +338,23 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
   }
 
   const need = (m: Meter, tokens: number) => (m[0] === "r" ? 1 : tokens);
+  const strict = (s: State) => s.strictAt !== undefined && now() - s.strictAt < DAY_MS;
 
-  function waitMs(key: string, tokens: number): number {
+  function waitMs(key: string, tokens: number, slack = 0): number {
     const s = get(key);
     const t = now();
     let wait = Math.max(0, s.restUntil - t);
     for (const m of METERS) {
       const limit = s.limits[m];
-      const want = need(m, tokens);
-      if (m === "tpm" && limit !== undefined && want > limit) return Infinity; // more than a whole minute of this model
+      if (m === "tpm" && limit !== undefined && tokens > limit) return Infinity; // more than a whole minute of this model
+      const want = m[0] === "r" ? 1 : Math.min(tokens * (1 + slack), Math.max(tokens, limit ?? Infinity));
       const g = s.gauges[m];
       if (g) {
         const age = t - g.at;
         if (age >= g.resetMs) continue; // full again
         const span = (limit ?? Infinity) - g.remaining;
         // (A daily allowance is always taken as gradual: waiting a whole day on a wrong guess costs far more than one refused call.)
-        const gradual = (!s.strict || m.endsWith("d")) && Number.isFinite(span) && span > 0 && g.resetMs > 0;
+        const gradual = (!strict(s) || m.endsWith("d")) && Number.isFinite(span) && span > 0 && g.resetMs > 0;
         // A token bucket refills steadily until it is full at at+resetMs.
         const have = gradual ? g.remaining + span * (age / g.resetMs) : g.remaining;
         if (have >= want) continue;
@@ -396,7 +402,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
         const age = t - g.at;
         if (age < g.resetMs) {
           const span = limit - g.remaining;
-          const have = span > 0 && g.resetMs > 0 && (!s.strict || day) ? g.remaining + span * (age / g.resetMs) : g.remaining;
+          const have = span > 0 && g.resetMs > 0 && (!strict(s) || day) ? g.remaining + span * (age / g.resetMs) : g.remaining;
           // The provider's gauge is the truth for the minute. For the day its gauge may cover less than IMPEX counted, so the larger stands.
           used = day ? Math.max(used, 1 - have / limit) : 1 - have / limit;
         } else if (!day) used = 0; // the provider said it is full again
@@ -457,9 +463,15 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
     limited(key, r) {
       const s = get(key);
       const t = now();
-      // It refused although the arithmetic said it had room: from now on wait for its full reset.
-      if ((["rpm", "tpm"] as const).some((m) => s.gauges[m] && t - s.gauges[m]!.at < s.gauges[m]!.resetMs) && s.restUntil <= t) s.strict = true;
       const said = r.message ? parseRateMessage(r.message) : {};
+      const counted = s.events.at(-1)?.tokens ?? 0;
+      const weighed = said.meter?.[0] === "t" ? Number(/\brequested:?\s*(\d[\d,]*)/i.exec(r.message!)?.[1]?.replace(/,/g, "") ?? 0) : 0;
+      if (counted >= 200 && weighed > counted * (1 + COUNT_SLACK)) {
+        // The request weighed more than was counted: the count was short, not the refill. Counted right from now on (E-923).
+        s.charsPerToken = Math.min(6, Math.max(1.5, (s.charsPerToken * counted) / weighed));
+      } else if ((["rpm", "tpm"] as const).some((m) => s.gauges[m] && t - s.gauges[m]!.at < s.gauges[m]!.resetMs) && s.restUntil <= t) {
+        s.strictAt = t; // it refused although the arithmetic said it had room: from now on wait for its full reset
+      }
       if (said.meter && said.limit) s.limits[said.meter] = said.limit;
       learn(s, r.rate);
       const empty = METERS.find((m) => r.rate?.left?.[m]?.remaining === 0);
