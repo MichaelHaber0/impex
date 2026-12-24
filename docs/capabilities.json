@@ -1030,6 +1030,35 @@
    "gaps": "Tested against a pretend iPhone only. It cannot see the screen or tap inside other apps."
   },
   {
+   "id": "make-iphone-shortcuts",
+   "area": "channels",
+   "name": "Makes the iPhone shortcut or automation somebody asks for, as a signed file with a name and a description, and explains one they share, on the owner's line and the public number (ADR-0384)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shortcuts/plan.ts",
+    "src/shortcuts/steps.ts",
+    "src/shortcuts/file.ts",
+    "src/shortcuts/tools.ts",
+    "src/public/shortcuts.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/shortcut-plan.test.ts",
+     "test/unit/shortcut-tools.test.ts",
+     "test/unit/shortcut-public.test.ts",
+     "test/unit/shortcut-owner.test.ts",
+     "test/unit/shortcut-evidence.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1651",
+    "E-1652",
+    "E-1654"
+   ],
+   "gaps": "Free models and the free signer were used for real in a container (docs/evals/shortcuts-live-2026-12-24.md: of new wishes 12 of 16, 15 of 24, 8 of 24 and 6 of 12 fully right). No real iPhone has added or run one, and the deployed pool of models was not measured.",
+   "owner": "Claude Code"
+  },
+  {
    "id": "cross-channel-continuity",
    "area": "channels",
    "name": "One conversation and its goals across Telegram, iMessage, email and web",
