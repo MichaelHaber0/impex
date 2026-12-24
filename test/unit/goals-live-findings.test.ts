@@ -139,6 +139,31 @@ test("E-1958: an edit that puts in the text it takes out says that nothing was c
   assert.equal(g.status, "done", g.notes);
 });
 
+test("E-1959: the day's summary says of each goal what is so, in whole words", async () => {
+  // It said "working" of a goal he had paused, of one the emergency stop held and of one that waited for a model, all below "Running now:";
+  // and it cut the reason of one that needs him after 80 characters: "... doubted 3 points of it and has not clea)".
+  const { app } = testApp({});
+  await app.notifier.notify("The site is back up.", { category: "resolved" });
+  const add = (title: string) => app.goals.add({ title, objective: title, maxRounds: 5 }).id;
+  const [course, report, kit, prices, plan] = ["Course", "Report", "Launch kit", "Price list", "Plan"].map(add) as [string, string, string, string, string];
+  const later = { rounds: 1, nextRunAt: new Date(Date.now() + 600_000).toISOString() };
+  app.goals.pause(course);
+  app.goals.update(report, { status: "blocked", needs: "The work is finished, but my final check doubted 3 points of it and has not cleared them since: report.md: there is no table" });
+  app.goals.update(kit, { ...later, modelWaits: 2 });
+  app.goals.update(prices, { ...later, faultSince: new Date().toISOString() });
+  app.goals.update(plan, { running: { round: 1, startedAt: new Date().toISOString(), pid: process.pid } });
+  const says = () => app.notifier.courier!.summary("daily")!.text.split("\n").slice(-6);
+  assert.equal(says()[0], "Your goals:");
+  assert.deepEqual(says().slice(1).sort(), ["- Course: paused by you", "- Launch kit: waiting, every model is at its limit; it goes on by itself", "- Plan: working",
+    "- Price list: held up by an outage; it goes on by itself",
+    "- Report: waiting for you (The work is finished, but my final check doubted 3 points of it and has not cleared them since: report.md: there is no table)"]);
+  app.goals.update(report, { needs: `Which of the hosts should I take, ${"the cheaper one that is slow or ".repeat(8)}the other?` });
+  assert.match(says().find((l) => l.startsWith("- Report"))!, /^- Report: waiting for you \(Which of the hosts .{100,140} (?:the|cheaper|one|that|is|slow|or)…\)$/, "a long one ends with a whole word");
+  app.halt.halt("a test", "test");
+  assert.ok(says().includes("- Plan: held by the emergency stop") && says().includes("- Course: paused by you"), says().join("\n"));
+  app.close();
+});
+
 // ---------------------------------------------------------------- E-1795: a call refused for a missing field
 
 test("E-1795: a call without a field it needs is put right by the complete one, and by nothing else", async () => {

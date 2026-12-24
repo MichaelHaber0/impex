@@ -45,7 +45,7 @@ import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
 import { createHalt, type Halt } from "./shared/halt.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
-import { goalCommand } from "./goals/words.ts";
+import { goalCommand, goalLine } from "./goals/words.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
@@ -778,7 +778,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(config.notify.daily ? { daily: hhmmCron(config.notify.daily) } : {}), ...(config.notify.weekly ? { weekly: weeklyCron(config.notify.weekly) } : {}),
     warn: (detail) => logger.warn("notify_history_problem", { detail }),
     describeMission: (id) => goalsRef?.get(id)?.title,
-    missionLines: () => (goalsRef?.list() ?? []).filter((g) => g.status === "active" || g.status === "blocked").map((g) => `${g.title}: ${g.status === "blocked" ? `waiting for you (${(g.needs ?? "").slice(0, 80)})` : "working"}`),
+    missionLines: () => (goalsRef?.list() ?? []).filter((g) => g.status === "active" || g.status === "blocked").map((g) => goalLine(g, { now: now(), halted: Boolean(halt.refusal("background")) })),
   });
   const notifier = createNotifier({ inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now, courier });
   // What quiet hours held back goes out as one summary once they end (ADR-0223); checked every minute.

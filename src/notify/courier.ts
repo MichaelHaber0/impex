@@ -339,7 +339,7 @@ export function createCourier(opts: CourierOptions): Courier {
       ...group(["progress", "message"], "Other"),
     ];
     const head = kind === "daily" ? "Your day with IMPEX" : kind === "weekly" ? "Your week with IMPEX" : `${mine.length} update${mine.length === 1 ? "" : "s"} that could wait`;
-    const text = [head, ...body, ...(lines.length ? ["Running now:", ...lines.slice(0, 6).map((l) => `- ${l}`)] : [])].join("\n");
+    const text = [head, ...body, ...(lines.length ? ["Your goals:", ...lines.slice(0, 6).map((l) => `- ${l}`)] : [])].join("\n");
     return { text, ids: mine.map((e) => e.id) };
   }
 

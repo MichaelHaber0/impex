@@ -38,3 +38,18 @@ export function goalCommand(store: GoalStore, text: string, o: { now?: () => num
   return one ? `Resumed ${names(meant)}. It goes on by itself within a minute, and I tell you when it is done or needs you.`
     : `Resumed ${names(meant)}. They go on by themselves within a minute, and I tell you when they are done or need you.`;
 }
+
+const whole = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max).replace(/\s+\S*$/, "")}…`); // ends with a whole word
+
+/** What is so of an open goal, a line of his day's summary (E-1959): it said "working" of one he had paused and of one that waited for a model. */
+export function goalLine(g: Goal, o: { now: number; halted: boolean }): string {
+  const waits = !g.running && Date.parse(g.nextRunAt) - o.now > 60_000;
+  const state = g.status === "blocked" ? `waiting for you (${whole(g.needs ?? "it needs an answer", 160)})`
+    : g.paused ? "paused by you"
+    : o.halted ? "held by the emergency stop"
+    : !waits ? "working"
+    : g.modelWaits ? "waiting, every model is at its limit; it goes on by itself"
+    : g.faultSince ? "held up by an outage; it goes on by itself"
+    : "waiting; it goes on by itself";
+  return `${g.title}: ${state}`;
+}
