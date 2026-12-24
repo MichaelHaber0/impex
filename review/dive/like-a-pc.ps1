@@ -15,8 +15,30 @@ Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $f
 Start-Sleep 5
 $s = Get-MpComputerStatus
 "Defender now: on $($s.AntivirusEnabled), watches files $($s.RealTimeProtectionEnabled), watches behaviour $($s.BehaviorMonitorEnabled), signatures of $($s.AntivirusSignatureLastUpdated), nothing left out: $(-not (Get-MpPreference).ExclusionPath)"
-# the well-known harmless test text: it must be noticed, or "nothing was found" says nothing
+"Defender runs as: $($s.AMRunningMode)"
+# The well-known harmless test text: it must be noticed, or "nothing was found" says nothing.
 $t = Join-Path $env:TEMP 'test-of-defender.txt'
 try { [IO.File]::WriteAllText($t, ('X5O!P%@AP[4\PZX54(P^)7CC)7}' + '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*')) } catch { "the test text could not even be written: $($_.Exception.Message)" }
-Start-Sleep 4
-"Defender notices the test text: $([bool](Get-MpThreatDetection | Where-Object { $_.Resources -match 'test-of-defender' }))"
+Start-Sleep 3
+$read = & cmd.exe /c "type `"$t`"" 2>&1 | Out-String
+"Defender while a file is opened: the test text $(if ($read -match 'EICAR') { 'could be read, so it does NOT watch' } else { 'was kept away, so it watches' })"
+# Its own scan of the helper: the source, and what Windows makes of it.
+$out = Join-Path $env:TEMP 'dive-built'; New-Item -ItemType Directory -Force $out | Out-Null
+$source = 'under-test/src/dive/windows/Hands.cs'
+if (Test-Path $source) {
+  $refs = ([regex]::Match([IO.File]::ReadAllText('under-test/src/dive/hands.ts'), 'REFERENCES\s*=\s*\[([^\]]*)\]').Groups[1].Value -split ',') | ForEach-Object { $_.Trim(" `"'`r`n") } | Where-Object { $_ }
+  $ms = (Measure-Command { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Resolve-Path $source))) -ReferencedAssemblies $refs -OutputAssembly (Join-Path $out 'hands.dll') }).TotalMilliseconds
+  "the helper is built in $([int]$ms) ms with Defender on: $((Get-ChildItem $out).Length) bytes"
+}
+$mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
+if (-not $mp) { $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
+$bait = Join-Path $env:TEMP 'bait'; New-Item -ItemType Directory -Force $bait | Out-Null
+Set-MpPreference -DisableRealtimeMonitoring $true; Start-Sleep 2
+try { [IO.File]::WriteAllText((Join-Path $bait 'bait.txt'), ('X5O!P%@AP[4\PZX54(P^)7CC)7}' + '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*')) } catch { "the bait could not be written: $($_.Exception.Message)" }
+foreach ($what in $bait, $out, 'under-test\src\dive', 'under-test\src\desktop\electron\dive') {
+  if (-not (Test-Path $what)) { continue }
+  $said = (& $mp -Scan -ScanType 3 -File (Resolve-Path $what).Path -DisableRemediation 2>&1 | Out-String) -replace '\s+', ' '
+  "Defender scans $($what): $($said.Trim())"
+}
+Set-MpPreference -DisableRealtimeMonitoring $false; Start-Sleep 3
+"Defender now watches files again: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
