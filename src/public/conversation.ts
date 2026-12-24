@@ -21,6 +21,7 @@ import type { AccountState } from "./account-state.ts";
 import { unbackedClaims } from "./claims.ts";
 import { clockLine, timezoneTool } from "./clock.ts";
 import { phoneTools, type Phones } from "./iphone.ts";
+import { modelTestTool, type ModelTest } from "./model-test.ts";
 import { workTools, type WorkDesk } from "./work.ts";
 import { splitCallReply } from "../call/words.ts";
 import { publicFetch, webTools, WebTurn } from "./web.ts";
@@ -86,10 +87,10 @@ const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search que
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
 export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
-  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30 } as const;
+  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, stress_test_models: 10 } as const;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
 const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
-const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000 };
+const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000, stress_test_models: 8_000 };
 
 const remember = z.object({
   text: z.string().trim().min(1).max(1000), kind: z.enum(["fact", "preference", "instruction", "rule", "decision", "project", "business"]).default("fact"),
@@ -143,6 +144,7 @@ export class PlatformChat {
   /** Set where a chat line exists (the iMessage line): the account's own iPhone and background jobs. */
   phones: Phones | undefined;
   work: WorkDesk | undefined;
+  modelTest: ModelTest | undefined;
   /** Set where "call me" gives a link. */
   calls = false;
 
@@ -252,6 +254,10 @@ export class PlatformChat {
         declare({ tool: j.list, permissions: ["tenant.jobs"], cost: "$0", perDay: ALLOWANCES.list_jobs }),
         declare({ tool: j.cancel, permissions: ["tenant.jobs"], cost: "$0", perDay: ALLOWANCES.cancel_job }),
       );
+      if (this.modelTest) {
+        const test = modelTestTool({ account: t.account, test: this.modelTest, desk: this.work, userText, tainted: () => web.tainted });
+        abilities.push(declare({ tool: test, permissions: ["tenant.jobs", "model.gate"], cost: "$0", perDay: ALLOWANCES.stress_test_models }));
+      }
     }
     if (this.feedback) {
       const fb = feedbackTool({ account: t.account, feedback: this.feedback, tainted: () => web.tainted, userText, inUsersWords, note: (r) => { wish.result ??= r; } });

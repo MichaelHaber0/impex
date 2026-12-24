@@ -10,13 +10,10 @@ import type { Ledger } from "./limits.ts";
 import type { Registry } from "./registry.ts";
 import { accountHoldKey, benchHoldKey } from "./router.ts";
 import { BUDGETS } from "./scout.ts";
-import { runStress, spell, stressRests, stressText, type StressCall, type StressModel, type StressProgress, type StressReport } from "./stress.ts";
+import { ageOf, knownLimits, REST_MS, runStress, stressAnswer, stressRests, type StressCall, type StressModel, type StressProgress, type StressReport } from "./stress.ts";
 
 /** A result this young is given again: the models have not changed, and a new run spends his allowance. */
 const FRESH_MS = 3_600_000;
-const REST_MS = 2 * 3_600_000;
-/** Groq's free plan (console.groq.com/docs/rate-limits), until its first reply says it: a first question over it is refused. */
-const GROQ_TPM = 8_000;
 
 export interface StressRunOptions { again?: boolean; signal?: AbortSignal; onProgress?: (p: StressProgress) => void }
 export interface StressAnswer { text: string; report: StressReport; reused: boolean }
@@ -53,12 +50,11 @@ export function stressModels(rows: ModelRow[], o: Pick<StressDeskOptions, "regis
     const own = ledger.waitMs(key, 500);
     const rest = Math.max(Number.isFinite(own) ? own : 0, shared ? shared.untilMs - o.now() : 0);
     const said = shared ? `the free allowance all ${m.providerName} models share is used up` : RESTS.find(([re]) => re.test(m.why ?? ""))?.[1];
-    const limits = ledger.limitsOf(key);
     const cap = ledger.replyCap(key);
     const takes = [registry.has(m.provider) ? registry.get(m.provider).maxRequestChars : undefined, about?.requestChars].filter((n) => n !== undefined);
     return {
       provider: m.provider, model: m.model, service: m.providerName, tools: true,
-      limits: m.provider === "groq" ? { tpm: GROQ_TPM, ...limits } : limits, used: m.day,
+      limits: { ...knownLimits(m.provider), ...ledger.limitsOf(key) }, used: m.day,
       ...(m.free ? {} : { off: "costs money" }),
       ...(rest > 0 ? { restMs: rest, ...(said ? { restWhy: said } : {}) } : {}),
       ...(about?.sharedDay ? { shared: { requestsPerDay: about.sharedDay, used: usage.reduce((n, u) => n + (u.key.startsWith(`${m.provider}/`) ? u.day.requests : 0), 0) } } : {}),
@@ -100,12 +96,7 @@ export function createStressDesk(o: StressDeskOptions): StressDesk {
     return { done, stop, waiting: 0, watch };
   }
 
-  function words(report: StressReport): string {
-    const zone = o.timeZone?.();
-    const text = stressText(report, zone ? { timeZone: zone } : {});
-    const { rest } = stressRests(report);
-    return rest.length ? `${text}\n\nI leave ${rest.length === 1 ? "the one that is down" : `the ${rest.length} that are down`} out of my work for 2 hours, the others take over.` : text;
-  }
+  const words = (report: StressReport) => stressAnswer(report, { timeZone: o.timeZone?.(), now: o.now() });
 
   return {
     last,
@@ -113,7 +104,7 @@ export function createStressDesk(o: StressDeskOptions): StressDesk {
       const known = again || current ? undefined : last();
       const age = known ? o.now() - known.at - known.ms : Infinity;
       if (known && age < FRESH_MS) {
-        return { report: known, reused: true, text: age < 60_000 ? words(known) : `From ${spell(Math.round(age / 60_000) * 60_000)} ago (say "stress test all your models again" for a new one).\n\n${words(known)}` };
+        return { report: known, reused: true, text: age < 60_000 ? words(known) : `From ${ageOf(age)} ago (say "stress test all your models again" for a new one).\n\n${words(known)}` };
       }
       const mine = (current ??= start());
       mine.waiting++;

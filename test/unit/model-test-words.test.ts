@@ -84,6 +84,10 @@ test("anything that asks for more, for something else, or not to do it goes to t
     "rerun the stress test",
     "I had a stress test at the doctor's today",
     "stress test all your models on my website",
+    "stress test all your models and give me a pdf", // the test answers in words, a file is one step more
+    "stress test all your models and send me an excel file with the results",
+    "stress test all your models and show me a chart of the speeds",
+    "stress test all your models and send me a voice note with the results",
   ]) assert.equal(asksForModelTest(said), undefined, said);
 });
 

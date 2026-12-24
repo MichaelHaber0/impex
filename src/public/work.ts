@@ -25,13 +25,21 @@ const LATE_MS = 6 * 3_600_000;
 const DAY = 86_400_000;
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 
-interface JobBody { goal: string; said: string; steps: string[]; done: string[]; urls: string[]; files: number; quiet?: boolean; routine?: string; told?: number; waits?: boolean }
+/** A job that asks no model what to do: IMPEX's own test of its models (model-test.ts). */
+export type JobRun = "models";
+interface JobBody { goal: string; said: string; steps: string[]; done: string[]; urls: string[]; files: number; quiet?: boolean; routine?: string; told?: number; waits?: boolean; run?: JobRun }
 interface RoutineBody { what: string; said: string; time: string; repeat: "daily" | "weekdays" | "weekly"; weekday?: number; say: boolean; next: number }
 type Status = "active" | "done" | "failed" | "cancelled";
 interface Row<B> { id: string; account: string; kind: "job" | "routine"; status: Status; job: string; created: number; body: B }
 
 /** One step as the model gets it (PlatformChat.turn with `background`). */
-export interface StepInput { said: string; prompt: string; earlier: string; urls: string[]; signal: AbortSignal }
+export interface StepInput {
+  said: string; prompt: string; earlier: string; urls: string[]; signal: AbortSignal;
+  /** Set for a job of IMPEX's own; `asked`: when the person asked for it. */
+  run?: JobRun; asked: number;
+  /** How far the step is, for "status". */
+  far: (words: string) => void;
+}
 export interface StepResult { reply: string; limited?: string; files?: TurnFile[]; urls?: string[] }
 
 export interface WorkOptions {
@@ -73,7 +81,7 @@ export class WorkDesk {
   private readonly key: Buffer;
   private readonly now: () => number;
   private readonly timer: ReturnType<typeof setInterval>;
-  private running: { job: Job; abort: AbortController; id: string } | undefined;
+  private running: { job: Job; abort: AbortController; id: string; far?: string } | undefined;
   private swept = 0;
   private closed = false;
 
@@ -113,17 +121,22 @@ export class WorkDesk {
 
   // ---- What the account asks for ----
 
-  start(account: string, j: { goal: string; said: string; steps: string[]; routine?: string }): string {
+  start(account: string, j: { goal: string; said: string; steps: string[]; routine?: string; run?: JobRun }): string {
     return immediate(this.db, () => {
       const mine = this.active<JobBody>(account, "job");
       if (j.routine ? mine.some((r) => r.body.routine === j.routine) : mine.filter((r) => !r.body.routine).length >= WORK_LIMITS.active) {
         throw new NotAttempted(`Not started: ${WORK_LIMITS.active} longer jobs are already running, the most at once. The user can wait for one or cancel one.`);
       }
       const id = randomUUID();
-      const body: JobBody = { goal: j.goal, said: j.said.slice(0, 4_000), steps: j.steps.slice(0, WORK_LIMITS.steps), done: [], urls: [], files: 0, ...(j.routine ? { quiet: true, routine: j.routine } : {}) };
+      const body: JobBody = { goal: j.goal, said: j.said.slice(0, 4_000), steps: j.steps.slice(0, WORK_LIMITS.steps), done: [], urls: [], files: 0, ...(j.routine ? { quiet: true, routine: j.routine } : {}), ...(j.run ? { quiet: true, run: j.run } : {}) };
       this.insert({ id, account, kind: "job", status: "active", job: this.queueStep(account, id, 0), created: this.now(), body });
       return id;
     });
+  }
+
+  /** Is this job of IMPEX's own already going for the account? */
+  runs(account: string, run: JobRun): boolean {
+    return this.active<JobBody>(account, "job").some((r) => r.body.run === run);
   }
 
   schedule(account: string, r: Omit<RoutineBody, "next">, zone: string): { id: string; next: number } {
@@ -154,7 +167,7 @@ export class WorkDesk {
   status(account: string): string | undefined {
     const zone = this.o.state.zone(account) ?? "UTC";
     const lines = [
-      ...this.active<JobBody>(account, "job").map(({ id, body: b }) => `“${brief(b.goal)}”: ${b.done.length >= b.steps.length ? "finished, sending the result" : `step ${b.done.length + 1} of ${b.steps.length} (${brief(b.steps[b.done.length] ?? "", 60)})${b.waits ? ", waiting for a free model" : ""}`}. Id ${id.slice(0, 8)}.`),
+      ...this.active<JobBody>(account, "job").map(({ id, body: b }) => `“${brief(b.goal)}”: ${b.done.length >= b.steps.length ? "finished, sending the result" : this.running?.id === id && this.running.far ? this.running.far : `step ${b.done.length + 1} of ${b.steps.length} (${brief(b.steps[b.done.length] ?? "", 60)})${b.waits ? ", waiting for a free model" : ""}`}. Id ${id.slice(0, 8)}.`),
       ...this.active<RoutineBody>(account, "routine").map(({ id, body: b }) => `“${brief(b.what)}”: ${repeatWords(b)}, next ${localWhen(b.next, zone)}. Id ${id.slice(0, 8)}.`),
     ];
     return lines.length ? lines.join("\n") : undefined;
@@ -214,6 +227,7 @@ export class WorkDesk {
 
     const r = await this.o.step(account, {
       said: b.said, urls: b.urls, signal: AbortSignal.any([signal, AbortSignal.timeout(WORK_LIMITS.stepMs)]),
+      asked: row.created, ...(b.run ? { run: b.run } : {}), far: (words) => { if (this.running?.job === job) this.running.far = words; },
       prompt: stepPrompt(b, n),
       earlier: b.done.map((d, i) => `Step ${i + 1} (${b.steps[i]}):\n${d}`).join("\n\n"),
     });

@@ -24,7 +24,7 @@ export interface IMessageLineOptions {
   seatCeiling?: number;
   testHandles?: readonly string[];
   accounts: Accounts;
-  platform: Pick<ReturnType<typeof createPlatform>, "store" | "state" | "jobs" | "chat" | "control" | "hooks" | "api">;
+  platform: Pick<ReturnType<typeof createPlatform>, "store" | "state" | "jobs" | "chat" | "modelTest" | "control" | "hooks" | "api">;
   /** The conversation layer's own SQLite file (receipts, inbox, outbox, routes). */
   dbFile: string;
   /** The website named on IMPEX's contact card. */
@@ -72,7 +72,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   });
   const work = o.accounts.attach((db, key) => new WorkDesk({
     db, key, jobs: platform.jobs, state: platform.state, ...clock, log,
-    step: (account, s) => platform.chat.turn(account, "", s.prompt, { signal: s.signal, background: { said: s.said, earlier: s.earlier, urls: s.urls } }),
+    step: (account, s) => s.run === "models" ? platform.modelTest.step(account, s) : platform.chat.turn(account, "", s.prompt, { signal: s.signal, background: { said: s.said, earlier: s.earlier, urls: s.urls } }),
     deliver: async (account, text, d) => await imessageOs?.deliver(account, text, d) ?? false,
     remember: (account, text) => { const c = imessage.conversation(account); if (c) platform.store.tenant(account).addMessage(c, "assistant", text); },
     // This process normally sits near the level that holds other background work back (E-1303); one step at a time is let through up to the last one.
@@ -81,11 +81,12 @@ export function createIMessageLine(o: IMessageLineOptions) {
   const calls = o.callOrigin ? createPublicCalls({ origin: o.callOrigin, chat: platform.chat, line: (account) => imessageOs?.callLine(account), log, ...clock }) : undefined;
   const callRoutes = calls ? createCallRoutes({ desk: calls, voice: calls.voice, opensAMinute: 120, readBody, logger: calls.logger }) : undefined;
   const abilities = lineAbilities({
-    state: platform.state, chat: platform.chat, work, ...(calls ? { calls } : {}), ...(o.layer?.encodeVoice ? { encode: o.layer.encodeVoice } : {}),
+    state: platform.state, chat: platform.chat, work, modelTest: platform.modelTest, ...(calls ? { calls } : {}), ...(o.layer?.encodeVoice ? { encode: o.layer.encodeVoice } : {}),
     background: async (account, choice) => await imessageOs?.background(account, choice) ?? false,
   });
   platform.chat.phones = phones;
   platform.chat.work = work;
+  platform.chat.modelTest = platform.modelTest;
   platform.chat.calls = Boolean(calls);
   const forget = (account: string) => { calls?.forget(account); work.forget(account); phones.forget(account); imessageOs?.forget(account); };
   const imessage = createIMessagePilot({

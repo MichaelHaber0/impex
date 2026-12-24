@@ -32,7 +32,7 @@ const ASKING = /^(?:(?:can|could|will|would) (?:you|u|ya) |(?:i|we) (?:want|need
 const HOW = /^(?:[ ,.;!?]*\b(?:please|pls|plz|now|rn|right now|today|again|asap|quick(?:ly)?|real quick|for me|one by one|individually|separately|in parallel|at once|at the same time|fully|properly|thoroughly|hard|once more|one more time|impex|bro|dude|man|sir)\b)*/;
 const REPORT = /^[ ,.;]*(?:(?:and|then|&|n) )*(?:please )?(?:(?:tell|show|give|send|text) (?:me|us)|let me know|report(?: back)?|(?:list|rank|say|see) (?:which|what|them|how|the|if))\b[^.!?\n]{0,90}[ .!?]*$/;
 /** Asked for in the report's words, these are other work ("... and tell me every morning", "... and send me a post for my blog"). */
-const OTHER_WORK = /\b(?:write|post|publish|e?-?mail|call|build|create|fix|repair|remove|delete|buy|book|remind|schedule|every|tomorrow|weekly|daily|blog|website)\b/;
+const OTHER_WORK = /\b(?:write|post|publish|e?-?mail|call|build|create|fix|repair|remove|delete|buy|book|remind|schedule|every|tomorrow|weekly|daily|blog|website|pdf|word|docx?|excel|xlsx|csv|spreadsheet|document|file|table|charts?|graphs?|slides?|presentation|image|picture|voice)\b/;
 const AGAIN = /\b(?:again|another|new|fresh|redo|re-?run|repeat|once more|one more time)\b/;
 
 const plain = (text: string) => text.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim();

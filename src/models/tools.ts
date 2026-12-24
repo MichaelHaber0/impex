@@ -5,10 +5,10 @@
 import { z } from "zod";
 import type { ModelRow, ProviderRow } from "../app.ts";
 import type { Tool } from "../tools/registry.ts";
+import { STRESS_TOOL } from "./stress.ts";
 
 export const MODELS_GROUP = "models";
 export const MODELS_DESCRIPTION = "your own AI models: stress test, rotation, limits and use, refreshing the lists, finding more free ones";
-export const STRESS_TOOL = "stress_test_models";
 export const MODELS_GRANTED = ["refresh_models", STRESS_TOOL];
 
 export interface ModelToolsOptions {

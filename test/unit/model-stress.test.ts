@@ -2,7 +2,7 @@
 // wait to the next; they read the questions the way a model would, so a question that cannot be answered fails the test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planStress, runStress, stressRests, stressText, type StressCall, type StressModel, type StressReport } from "../../src/models/stress.ts";
+import { ageOf, planStress, runStress, stressAnswer, stressRests, stressText, type StressCall, type StressModel, type StressReply, type StressReport } from "../../src/models/stress.ts";
 import type { ProbeReply, ProbeRequest } from "../../src/models/scout.ts";
 
 function clock() {
@@ -45,9 +45,9 @@ const right = (req: ProbeRequest, ms: number): ProbeReply => {
   const { a, b, big } = solve(req);
   return big && req.tools.length ? { ok: true, text: "", ms, toolCalls: [{ id: "1", name: "add", input: { a, b } }] } : { ok: true, text: String(a + b), ms };
 };
-const fail = (kind: Extract<ProbeReply, { ok: false }>["kind"], message = "", more: object = {}): ProbeReply => ({ ok: false, kind, message, ms: 50, ...more });
+const fail = (kind: Extract<ProbeReply, { ok: false }>["kind"], message = "", more: object = {}): StressReply => ({ ok: false, kind, message, ms: 50, ...more });
 
-type Script = (req: ProbeRequest, nth: number, big: boolean) => ProbeReply | Promise<ProbeReply>;
+type Script = (req: ProbeRequest, nth: number, big: boolean) => StressReply | Promise<StressReply>;
 /** Scripted models; `log` holds every call with its start, its end and what was asked. */
 function models(c: ReturnType<typeof clock>, scripts: Record<string, Script | number>) {
   const log: Array<{ key: string; big: boolean; from: number; to: number; req: ProbeRequest }> = [];
@@ -173,6 +173,34 @@ test("what a model answers with is told in words a person understands", async ()
   for (const w of [timeout.why!]) assert.doesNotMatch(w, /TIMEOUT|undefined/);
 });
 
+test("a time-out is told with the time that was waited, not with the longest one there is", async () => {
+  const { one } = await test1([model("groq/a")], { "groq/a": () => fail("TIMEOUT", "", { ms: 25_300 }) });
+  assert.match(one.why!, /no answer within 25 seconds/);
+});
+
+test("a model that was never asked after all is not down: the caller's reason stands, and its provider's other models are tried", async () => {
+  const { report, count } = await test1([model("groq/a"), model("groq/b")], { "groq/a": () => fail("CONFIG", "", { unasked: true, why: "not allowed on this server" }) });
+  assert.deepEqual({ ...report.results[0]!, provider: "", model: "", service: "" }, { provider: "", model: "", service: "", state: "untested", right: 0, asked: 0, why: "not allowed on this server" });
+  assert.equal(count("groq/a"), 1);
+  assert.equal(report.results[1]!.state, "works");
+  assert.match(stressText(report), /Not tested:\nGroq a: not allowed on this server/);
+});
+
+test("a reason that holds for the whole provider is found out once, and told once with the time it is over", async () => {
+  const until = 5 * 3_600_000;
+  const { report, count } = await test1([model("groq/a"), model("groq/b"), model("ovh/c")], { "groq/a": () => fail("RATE_LIMIT", "", { unasked: true, all: true, why: "the shared free allowance is used up for today", retryAfterMs: until }) });
+  assert.equal(count("groq/a"), 1);
+  assert.equal(count("groq/b"), 0);
+  assert.equal(report.results[2]!.state, "works");
+  assert.match(stressText(report), /Not tested:\nGroq, 2 models: the shared free allowance is used up for today \(back in 5 h\)/);
+});
+
+test("a place that is free again in a moment is waited for, also when nothing was sent", async () => {
+  const { one, count } = await test1([model("groq/a")], { "groq/a": (req, nth) => (nth === 1 ? fail("RATE_LIMIT", "", { unasked: true, why: "busy", retryAfterMs: 4_000 }) : right(req, 500)) });
+  assert.equal(one.state, "works");
+  assert.equal(count("groq/a"), 5);
+});
+
 test("a call that breaks is a failed call, not the end of the test", async () => {
   const { report } = await test1([model("a/x"), model("b/y")], { "a/x": () => { throw new Error("boom"); } });
   assert.deepEqual(report.results.map((r) => r.state), ["down", "works"]);
@@ -207,10 +235,13 @@ test("stopped half way, it asks nothing more and gives what it has", async () =>
   assert.equal(report.results[2]!.state, "untested");
 });
 
-test("progress is told after every model", async () => {
+test("progress is told at the start and after every model", async () => {
   const seen: string[] = [];
   await test1([model("a/1"), model("a/2"), model("b/1"), model("c/off", { off: "costs money" })], {}, { onProgress: (p: { done: number; total: number }) => seen.push(`${p.done}/${p.total}`) });
-  assert.deepEqual(seen, ["1/3", "2/3", "3/3"]);
+  assert.deepEqual(seen, ["0/3", "1/3", "2/3", "3/3"]);
+  seen.length = 0;
+  await test1([model("c/off", { off: "costs money" })], {}, { onProgress: () => seen.push("told") });
+  assert.deepEqual(seen, [], "nothing is asked, so there is no progress");
 });
 
 // --- What it may use -----------------------------------------------------------------------------------------------
@@ -314,6 +345,39 @@ test("a stopped test and a test of nothing say so", () => {
 
 test("models that failed are left out for a while, models that did the work come back", () => {
   assert.deepEqual(stressRests(report()), { rest: ["llm7/gemma4:31b"], back: ["groq/openai/gpt-oss-20b", "groq/openai/gpt-oss-120b", "gemini/gemini-3-flash", "ovh/Qwen3-32B", "kilo/x/y:free"] });
+});
+
+test("times are said on the reader's clock, or from now on when it is not known", () => {
+  const results = [{ ...report().results[3]!, until: report().at + 5 * 3_600_000 }, report().results[0]!];
+  const r = report({ results });
+  assert.match(stressText(r, { timeZone: "America/New_York" }), /back 1:00 AM/);
+  assert.match(stressText(r, { now: r.at + 3_600_000 }), /back in 4 h\)/);
+  assert.match(stressText(r, { now: r.at + 4.5 * 3_600_000 }), /back in 30 min\)/);
+  assert.match(stressText(r, { now: r.at + 6 * 3_600_000 }), /back by now/);
+});
+
+test("the fastest is one that was right", () => {
+  const [good, , slow, , shaky] = report().results;
+  assert.match(stressText(report({ results: [good!, { ...shaky!, ms: 100 }] })), /Fastest: Groq gpt-oss-20b/);
+  assert.match(stressText(report({ results: [slow!, { ...shaky!, ms: 100 }] })), /Fastest: Gemini gemini-3-flash/);
+  assert.doesNotMatch(stressText(report({ results: [shaky!] })), /Fastest/);
+});
+
+test("models with the same fault share a line, also when their allowance is back a few minutes apart", () => {
+  const limited = (model: string, inMinutes: number) => ({ ...report().results[3]!, model, why: "its free allowance is used up for now", until: report().at + inMinutes * 60_000 });
+  const text = stressText(report({ results: [limited("a", 60), limited("b", 62), limited("c", 300)] }), { timeZone: "UTC" });
+  assert.match(text, /OVHcloud a, b: their free allowance is used up for now \(back 2:02 AM\)\nOVHcloud c: its free allowance is used up for now \(back 6:00 AM\)/);
+});
+
+test("what follows from the result is said as long as it holds", () => {
+  const r = report(), end = r.at + r.ms;
+  assert.match(stressAnswer(r, { now: end }), /I leave the one that is down out of my work for 2 hours, the others take over\.$/);
+  assert.doesNotMatch(stressAnswer(r, { now: end + 3 * 3_600_000 }), /I leave/);
+  assert.doesNotMatch(stressAnswer(report({ results: r.results.slice(0, 2) }), { now: end }), /I leave/);
+});
+
+test("the age of a result in a word or two", () => {
+  assert.deepEqual([10_000, 20 * 60_000, 89 * 60_000, 2 * 3_600_000, 7.6 * 3_600_000].map(ageOf), ["1 min", "20 min", "89 min", "2 h", "8 h"]);
 });
 
 test("a long list of models still fits a phone", () => {
