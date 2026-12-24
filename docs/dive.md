@@ -32,7 +32,8 @@ Not tried yet with Google's real service, a real microphone or on Michael's PC.
 - After 15 quiet minutes it closes by itself.
 
 ## What it needs
-- To see and draw: the IMPEX window. For Live also the free Gemini key that IMPEX already uses (`GEMINI_API_KEY`).
+- To see and draw: the IMPEX window. For Live also the free Gemini key that IMPEX already uses (`GEMINI_API_KEY`). It costs nothing as long as
+  billing is off for that key at Google; never switch it on, or Google charges for every minute.
 - To move the mouse and type: Windows, and `IMPEX_PC_CONTROL=on`. On a Mac or Linux it sees and explains only.
 
 ## What it cannot do
