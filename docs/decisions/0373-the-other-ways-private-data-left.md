@@ -66,7 +66,7 @@ shown. The new place of a private file gets the mark when the file is there and 
 
 Measured by really running random commands in bash on folders with private and ordinary files (the reviewer's generator and a second one with
 98 other kinds): 3,600 commands, 1,088 show a private file, none missed, 36 marked for nothing. On the 1,750 of them that were also
-tried on 77cef791: 147 of 534 missed and 162 marked for nothing before, 0 and 15 now. Strange texts of up to 100,000 characters take at most a quarter of a second.
+tried on 77cef791: 170 of 534 missed (23 of them wildcards and copies, written down as limits then) and 162 marked for nothing before, 0 and 15 now. Strange texts of up to 100,000 characters take at most a quarter of a second.
 PowerShell has a table of 58 commands and ten ways to copy or move, which GitHub's Windows runner runs for real; no random ones.
 
 What the model words itself in a chat that has read his mail is private too: code cannot tell what it took from there. So a goal

@@ -28,11 +28,15 @@ function setUp(): void {
 before(setUp);
 after(() => { keepPrivateFilesIn(undefined); fs.rmSync(root, { recursive: true, force: true }); });
 
-/** What each command prints. PowerShell takes half a second to start, so there one process runs them all, each in the same folder. */
+/** What each command prints. PowerShell takes half a second to start, so there one process runs them all, each in the same folder: from a script file, because Windows takes no command line over 32,767 characters. */
 function run(commands: string[]): string[] {
   if (!windows) return commands.map((c) => { const r = spawnSync("bash", ["-c", c], { cwd: root, encoding: "utf8", timeout: 20_000 }); return `exit code ${r.status}\n${r.stdout}${r.stderr}`; });
   const script = commands.map((c, i) => `Set-Location '${root}'; Write-Output '#### ${i} ####'; & { ${c}\n } 2>&1 | Out-String -Width 300 | Write-Output`).join("\n");
-  const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(`$ProgressPreference='SilentlyContinue'\n${script}`, "utf16le").toString("base64")], { cwd: root, encoding: "utf8", timeout: 120_000, maxBuffer: 20_000_000 });
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex-ps1-")), file = path.join(folder, "commands.ps1");
+  fs.writeFileSync(file, `\uFEFF$ProgressPreference='SilentlyContinue'\r\n${script}`);
+  const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { cwd: root, encoding: "utf8", timeout: 120_000, maxBuffer: 20_000_000 });
+  fs.rmSync(folder, { recursive: true, force: true });
+  if (r.error) throw r.error;
   return commands.map((_, i) => r.stdout.split(`#### ${i} ####`)[1]?.split(/#### \d+ ####/)[0] ?? assert.fail(`no output of command ${i}: ${r.stderr.slice(0, 500)}`));
 }
 const shows = (command: string, output: string) => readsPrivateFile("run_command", { command, cwd: root }, output);
@@ -41,10 +45,12 @@ type Row = [showsPrivate: boolean, command: string, output?: string];
 /** The rows that this shell can run are run; elsewhere the output a row gives stands for it. */
 function check(rows: Row[], really: boolean): void {
   const outputs = really ? run(rows.map((r) => r[1])) : rows.map((r) => r[2] ?? "");
-  for (const [i, [expected, command]] of rows.entries()) {
-    if (really) assert.equal(/Dana|owes/.test(outputs[i]!), expected, `the shell itself: ${command}\n${outputs[i]}`);
-    assert.equal(shows(command, outputs[i]!), expected, `${command}\n${outputs[i]}`);
-  }
+  // Every row that is wrong is named at once: a Windows run takes a quarter of an hour.
+  const wrong = rows.flatMap(([expected, command], i) => [
+    ...(really && /Dana|owes/.test(outputs[i]!) !== expected ? [`the shell itself does not do what the row says: ${command}\n${outputs[i]}`] : []),
+    ...(shows(command, outputs[i]!) !== expected ? [`should ${expected ? "" : "not "}count as showing a private file: ${command}\n${outputs[i]}`] : []),
+  ]);
+  assert.equal(wrong.length, 0, wrong.join("\n"));
 }
 
 test("E-93: a private file is recognised in whatever bash command shows it, and the file of the same name next to it is not", { skip: windows }, () => {
