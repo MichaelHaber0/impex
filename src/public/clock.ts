@@ -10,7 +10,7 @@ import { validZone, type AccountState } from "./account-state.ts";
 export function clockLine(now: number, zone: string | undefined): string {
   const utc = `Current time: ${new Date(now).toISOString()} (UTC).`;
   return zone ? `${utc} For the user it is ${localWhen(now, zone)} (${zone}, ${localIso(now, zone)}): every time they say or hear is in that zone.`
-    : `${utc} The user's time zone is not known: before anything at a clock time, ask which city they are in and call set_timezone.`;
+    : `${utc} The user's time zone is not known: before anything at a clock time, ask which city they are in and call set_timezone, but not for a calendar file: it keeps the time as they said it.`;
 }
 
 const input = z.object({ zone: z.string().max(60).describe("IANA name, e.g. America/New_York, from the city or time zone the user said.") }).strict();

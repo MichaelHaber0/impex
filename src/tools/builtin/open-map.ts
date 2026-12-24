@@ -22,7 +22,7 @@ const BUSY = "The free map is busy with other questions. Tell the user to ask ag
 export interface MapDeskOptions {
   fetch: typeof fetch; now?: () => number; sleep?: (ms: number, signal: AbortSignal) => Promise<unknown>;
   /** The public address of this IMPEX, so that the people who run the map can see who asks. */
-  site?: string | undefined;
+  site?: () => string | undefined;
 }
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   if (signal.aborted) return reject(signal.reason);
@@ -51,7 +51,8 @@ export class MapDesk {
     if (at - now > PATIENCE_MS) throw new NotAttempted(BUSY);
     this.free = at + MAP_GAP_MS;
     if (at > now) await (this.o.sleep ?? pause)(at - now, signal);
-    const res = await via(url, { headers: { "user-agent": `IMPEX/1.0 (${this.o.site ? `+${this.o.site}` : "personal assistant"})`, accept: "application/json" }, redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWER_MS)]) });
+    const site = this.o.site?.();
+    const res = await via(url, { headers: { "user-agent": `IMPEX/1.0 (${site ? `+${site}` : "personal assistant"})`, accept: "application/json" }, redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWER_MS)]) });
     if (!res.ok) {
       const wait = Number(res.headers.get("retry-after")) * 1000;
       if ([403, 429, 503, 509].includes(res.status)) this.rest = this.now() + (wait > 0 ? Math.min(wait, BLOCKED_MS) : res.status === 403 ? BLOCKED_MS : REST_MS);
@@ -132,7 +133,8 @@ function said(s: Spot, from: Spot | undefined): { text: string; urls: string[] }
   const street = [a.house_number, a.road].filter(Boolean).join(" ").slice(0, 90);
   const where = [street, [town(a).slice(0, 60), a.postcode?.slice(0, 12)].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   const food = [...(t.cuisine ?? "").split(";").slice(0, 4).map((c) => c.trim().replace(/_/g, " ")), ...DIET.filter((d) => /^(?:yes|only)$/.test(t[`diet:${d}`] ?? ""))].filter(Boolean).join(", ").slice(0, 80);
-  const text = [`${s.name || "(no name on the map)"}${where ? `, ${where}` : ""}`, from ? far(apart(from, s)) : "", t.opening_hours ? hoursSaid(t.opening_hours, TWELVE.has(a.country_code ?? "")) : "", food, (t.phone ?? t["contact:phone"] ?? "").slice(0, 60), page, map].filter(Boolean).join(" · ");
+  const whole = AREAS.has(s.as) || TOO_LARGE.has(s.as) ? [called(s), ...(a.country && !called(s).endsWith(a.country) ? [a.country] : [])].join(", ") : "";
+  const text = [whole || `${s.name || "(no name on the map)"}${where ? `, ${where}` : ""}`, from ? far(apart(from, s)) : "", t.opening_hours ? hoursSaid(t.opening_hours, TWELVE.has(a.country_code ?? "")) : "", food, (t.phone ?? t["contact:phone"] ?? "").slice(0, 60), page, map].filter(Boolean).join(" · ");
   return { text, urls: [...(page ? [page] : []), map] };
 }
 
@@ -209,7 +211,12 @@ function listed(spots: Spot[], from: Spot | undefined, head: string): { text: st
 }
 
 const BY = { car: ["by car", "driving"], foot: ["on foot", "walking"], bike: ["by bike", "bicycling"], transit: ["by train or bus", "transit"] } as const;
-const lasts = (s: number) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
+const lasts = (s: number) => { const step = s < 1_800 ? 1 : 5, m = Math.max(1, Math.round(s / 60 / step) * step); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
+/**
+ * The service drives slowly on American highways (Los Angeles to Las Vegas, 435 km, in 4 h 59 min; people know it as four hours) and
+ * about right elsewhere, so a drive is given as a span: its own time, and a fifth less.
+ */
+const drives = (s: number) => { const [quick, slow] = [lasts(s * 0.8), lasts(s)]; return quick === slow ? slow : `${quick} to ${slow}`; };
 
 /** Distance and time from one place to another, and a link that leads there. */
 export async function wayBetween(desk: MapDesk, i: { from: string; to: string; by?: keyof typeof BY | undefined }, signal: AbortSignal, via?: typeof fetch): Promise<{ text: string; urls: string[] }> {
@@ -222,6 +229,6 @@ export async function wayBetween(desk: MapDesk, i: { from: string; to: string; b
   if (!b) return { text: unknown(i.to), urls: [] };
   const head = `From ${called(a)} to ${called(b)} ${how}: `;
   const r = await desk.route(by, a, b, signal, via).catch((e: unknown) => { if (signal.aborted) throw e; return undefined; });
-  const text = r ? `${far(r.metres / 1000)}, about ${lasts(r.seconds)}${by === "car" ? " without traffic" : ""}.` : `no way found by the free route service; ${far(apart(a, b))} as the crow flies.`;
+  const text = r ? `${far(r.metres / 1000)}, about ${by === "car" ? `${drives(r.seconds)} without traffic` : lasts(r.seconds)}.` : `no way found by the free route service; ${far(apart(a, b))} as the crow flies.`;
   return { text: `${head}${text}\nTurn by turn, with traffic: ${url}\n${MAP_CREDIT}`, urls: [url] };
 }

@@ -56,3 +56,30 @@ export function tagOf(what: string): { tag: string; kitchen?: string; religion?:
   for (const w of ones(said.replace(PLACE_AFTER, ""))) if (Object.hasOwn(KITCHENS, w)) return { tag: "amenity=restaurant", kitchen: w };
   return undefined;
 }
+
+// ---- which messages are about a place or a way
+
+/** Kinds that mean something else as often as a place. They count only beside words such as "nearest" or "what time does ... close". */
+const LOOSE = new Set("gas petrol club bar er gp wc movie movies bowling camping lunch dinner sight attraction groceries laundry massage college university school police shelter ferry doctor spa pool pub bank park mall library museum gallery hospital".split(" "));
+const spelled = (words: Iterable<string>) => [...words].map((w) => w.replace(/[&.'-]/g, ".?").replace(/ /g, "[ -]?")).join("|");
+const FOODS = "sushi|ramen|pizzas?|burgers?|tacos?|pho|bbq|barbecue|shawarma|falafel|kebabs?|dim sum|steak|bagels?|wings|tapas|poke|gelato|brunch";
+const PLACES = `(?:${spelled([...TAGS.keys()].filter((w) => !LOOSE.has(w)))}|${spelled(Object.keys(WORSHIP))}|(?:${spelled(Object.keys(KITCHENS))}) (?:restaurant|food|place|spot|joint|cuisine)|${FOODS})(?:e?s)?`;
+const WANTED = "near|around|in|at|by|open|find|where|best|good|cheap|any|some|looking for|recommend|book|reserve|order|deliver\\w*|get(?: me)?|go(?:ing)? (?:to|for)|close to|need|want|show me|list(?: of)?|what|which|a|the";
+const ASKED = [
+  // A kind of place and a word that wants one: "good sushi around union square", "hotels in lisbon", "order me a pizza".
+  `(?:\\b(?:${WANTED})\\b[^.!?\\n]{0,40}?\\b(?:${PLACES})\\b|\\b(?:${PLACES})\\b[^.!?\\n]{0,30}?\\b(?:near|around|in|at|by|open|with|close|under|that|for)\\b)`,
+  // Words that ask for a place whatever it is.
+  "\\b(?:nearest|closest|near(?:by)? (?:me|here)|around (?:here|me)|close by|near (?!future|miss|perfect|impossible|death|the end|term|real|zero|100)(?=\\S))",
+  "\\b(?:address|phone number|opening hours|hours|location|number) (?:of|for|at) (?!(?:me|my|this|that|it|a|an)\\b)\\w",
+  "\\b(?:is|are) [^.!?\\n]{2,50}? open (?:now|late|today|tonight|tomorrow|on|at|this|right now|24)\\b",
+  "\\b(?:what time|when|how late) (?:does|do|will|is|are) [^.!?\\n]{2,50}? (?:opens?|closes?|closed|closing|shut)\\b",
+  "\\bwhere (?:should|can|could|to|do|would) (?:(?:i|we|you|one) )?(?:eat|go|get|buy|find|stay|park|swim|drink|watch|rent|fix|repair)\\b",
+  // Ways.
+  "\\bhow (?:far|long)\\b[^.!?\\n]{0,60}?\\b(?:(?:drive|walk|ride|trip|train|bus|bike) (?:from|to|is|take|between)|(?:is|to) (?:the )?(?:drive|walk|ride|trip|get (?:to|from|there))|from (?:here|\\w[^.!?\\n]{1,40}? to)|(?:is it|is) (?:to|from))\\b",
+  "\\b(?:drive|driving|walk|walking|bike|cycle|ride|train|bus|subway|distance|miles|route|trip) (?:from|between)\\b|\\b(?:walk|drive|ride|travel|driving|walking) (?:times?|distance)\\b|\\bdirections? (?:to|from|for)\\b|\\bhow (?:do|can|to|would|should) (?:(?:i|we|you) )?get (?:to|from|there)\\b|\\bnavigate to\\b",
+  "\\b(?:cerca de|d[oó]nde (?:est[aá]n?|hay|queda)|c[oó]mo (?:llego|llegar)|farmacias?|gasolineras?|perto d[aeo]|onde (?:fica|tem|h[aá])|pr[eè]s d[eu']|o[uù] (?:est|sont|se trouve|trouver)|in der n[aä]he|wo (?:ist|gibt es|finde)|n[aä]chste[nrs]?|vicino a|dove (?:si trova|[eè])|ristoranti?)\\b",
+].map((r) => new RegExp(r, "i"));
+const HEBREW = /(?:איפה|היכן|הכי קרוב|קרוב ל|ליד |איך (?:מגיעים|להגיע)|כמה זמן נסיעה|פתוח (?:עכשיו|היום|בשבת))/;
+
+/** Whether a message asks for a place, what is near one, its hours or number, or a way. `test`, so that it can stand where a RegExp does. */
+export const PLACE_WORDS = { test: (text: string): boolean => { const t = text.slice(0, 4_000); return ASKED.some((r) => r.test(t)) || HEBREW.test(t) || (t.length <= 60 && tagOf(t) !== undefined); } };

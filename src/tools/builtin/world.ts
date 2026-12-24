@@ -6,6 +6,7 @@ import { cutElements, htmlToText } from "../../shared/html.ts";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { mayCarryOut } from "./exfil.ts";
 import { fetchPublicFollowing, isBlockedHost } from "./fetch-url.ts";
+import { convert } from "./open-rates.ts";
 
 export const WORLD_GROUP = "world";
 export const WORLD_DESCRIPTION = "wikipedia, news headlines, RSS feeds, currency exchange rates, image generation";
@@ -124,24 +125,16 @@ export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-e
   };
 
   const fxInput = z.object({
-    from: z.string().regex(/^[A-Za-z]{3}$/).describe('Currency code to convert from, e.g. "USD".'),
-    to: z.string().regex(/^[A-Za-z]{3}$/).describe('Currency code to convert to, e.g. "ILS".'),
+    from: z.string().trim().min(1).max(30).describe('Currency code to convert from, e.g. "USD"; "BTC" for bitcoin, "XAU" for gold.'),
+    to: z.string().trim().min(1).max(30).describe('Currency code to convert to, e.g. "ILS".'),
     amount: z.number().positive().max(1e12).optional().describe("Default 1."),
   }).strict();
   const exchangeRate: Tool<z.infer<typeof fxInput>> = {
     name: "exchange_rate",
-    description: "Convert between currencies at the latest European Central Bank reference rate (updated each working day; not a live trading price).",
+    description: "Convert between currencies at the central banks' rate of the day (not a live trading price); also large coins, and gold and silver by the ounce.",
     risk: "read_only",
     input: fxInput,
-    async run({ from, to, amount = 1 }, ctx) {
-      const f = from.toUpperCase();
-      const t = to.toUpperCase();
-      if (f === t) return `${amount} ${f} = ${amount} ${t}`;
-      const data = (await (await get(ctx, `https://api.frankfurter.dev/v1/latest?base=${f}&symbols=${t}`, "application/json")).json()) as { date?: string; rates?: Record<string, number> };
-      const rate = data.rates?.[t];
-      if (typeof rate !== "number") throw new Error(`No rate for ${f} to ${t} (the European Central Bank publishes about 30 currencies).`);
-      return `${amount} ${f} = ${(amount * rate).toFixed(2)} ${t} (1 ${f} = ${rate} ${t}, ECB reference rate of ${data.date ?? "the latest working day"})`;
-    },
+    async run({ from, to, amount }, ctx) { return convert({ from, to, amount }, ctx.fetch, ctx.signal); },
   };
 
   return [wikipedia, news, readFeed, exchangeRate].map((t) => ({ ...t, group: WORLD_GROUP }));

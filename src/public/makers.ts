@@ -36,7 +36,7 @@ export function makerTools(out: TurnFiles, o: { tainted: () => boolean; now: () 
     async run({ filename, content }) { return textFile(filename, content); },
   };
   const event: Tool<z.infer<typeof eventsInput>> = {
-    name: "make_event", description: "Make a calendar file (.ics) with one or more events, also repeating ones. A tap adds them to the user's calendar; no connected iPhone is needed.",
+    name: "make_event", description: "Make a calendar file (.ics) with one or more events, also repeating ones. A tap adds them to the user's calendar; no connected iPhone is needed. It keeps the time as the user said it, so no city or time zone is needed.",
     risk: "reversible", input: eventsInput, async run(i) { return card(eventFile(i, o.now())); },
   };
   const contact: Tool<z.infer<typeof contactsInput>> = {

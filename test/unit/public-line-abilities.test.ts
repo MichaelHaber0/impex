@@ -527,7 +527,7 @@ test("help, status and chat backgrounds cost no model call; ordinary words do no
   assert.match((await s.say(alice, "what can you do?"))[0]!, /Call me/); assert.match((await s.say(alice, "HELP"))[0]!, /Connect my iPhone/);
   // The abilities of ADR-0400 are in the list, one line each, or nobody would ask for them.
   const help = (await s.say(alice, "HELP"))[0]!;
-  for (const named of [/"Draw a /, /web page/, /calendar event/, /contact card/, /QR code/, /chart/, /small program/, /"Tell me when /]) assert.match(help, named);
+  for (const named of [/"Draw a /, /web page/, /calendar event/, /contact card/, /QR code/, /chart/, /small program/, /"Tell me when /, /"Pharmacy open late near /, /drive to /, /dollars in euros/]) assert.match(help, named);
   assert.ok(help.split("\n").length <= 15, help);
   assert.match((await s.say(alice, "/background silver"))[0]!, /^Done/); assert.match((await s.say(alice, "/background nonsense"))[0]!, /Chat backgrounds/);
   assert.equal(s.asked.length, 0);

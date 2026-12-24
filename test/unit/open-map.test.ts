@@ -137,13 +137,13 @@ test("the map's rules: an answer is kept for a day, a refusal ends the questions
 
 test("how long is the drive: distance, time without traffic and a link; a place that is not known is said; trains get the link alone", async () => {
   const boston = spot("Boston", 42.3555, -71.0565, { as: "city", address: { city: "Boston", state: "Massachusetts" } }), nyc = spot("New York", 40.7127, -74.006, { as: "city", address: { state: "New York" } });
-  const answer = (q: string, _p: URLSearchParams, url: URL) => url.hostname === "routing.openstreetmap.de" ? json({ code: "Ok", routes: [{ distance: 344_000, duration: 13_260 }] }) : /boston/i.test(q) ? [boston] : /new york/i.test(q) ? [nyc] : [];
+  const answer = (q: string, _p: URLSearchParams, url: URL) => url.hostname === "routing.openstreetmap.de" ? json({ code: "Ok", routes: [{ distance: 344_000, duration: 16_900 }] }) : /boston/i.test(q) ? [boston] : /new york/i.test(q) ? [nyc] : [];
   const { desk, asked } = setup(answer);
   const w = await wayBetween(desk, { from: "Boston", to: "New York City", by: "car" }, signal);
-  assert.match(w.text, /^From Boston, Massachusetts to New York, New York by car: 344 km \(214 miles\), about 3 h 41 min without traffic\.\n/); assert.ok(w.text.endsWith(MAP_CREDIT));
+  assert.match(w.text, /^From Boston, Massachusetts to New York, New York by car: 344 km \(214 miles\), about 3 h 45 min to 4 h 40 min without traffic\.\n/); assert.ok(w.text.endsWith(MAP_CREDIT));
   assert.match(asked[2]!.url.href, /^https:\/\/routing\.openstreetmap\.de\/routed-car\/route\/v1\/driving\/-71\.0565,42\.3555;-74\.006,40\.7127\?overview=false$/);
   assert.deepEqual(w.urls, ["https://www.google.com/maps/dir/?api=1&origin=Boston&destination=New%20York%20City&travelmode=driving"]);
-  assert.match((await wayBetween(desk, { from: "Boston", to: "New York City", by: "foot" }, signal)).text, /on foot: /); assert.match(asked.at(-1)!.url.pathname, /^\/routed-foot\//);
+  assert.match((await wayBetween(desk, { from: "Boston", to: "New York City", by: "foot" }, signal)).text, /on foot: 344 km \(214 miles\), about 4 h 40 min\.\n/); assert.match(asked.at(-1)!.url.pathname, /^\/routed-foot\//);
   assert.match((await wayBetween(desk, { from: "Boston", to: "Atlantis" }, signal)).text, /does not know “Atlantis”/);
   const t = await wayBetween(desk, { from: "Boston", to: "New York City", by: "transit" }, signal);
   assert.match(t.text, /no timetable/i); assert.match(t.urls[0]!, /travelmode=transit$/);

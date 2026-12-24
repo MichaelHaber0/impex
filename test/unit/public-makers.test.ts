@@ -9,10 +9,12 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { AdapterRequest, ToolSpec } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
+import { clockLine } from "../../src/public/clock.ts";
 import { TurnFiles } from "../../src/public/files.ts";
 import { makerTools } from "../../src/public/makers.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { offerTools } from "../../src/public/tool-offer.ts";
+import { eventFile } from "../../src/shared/cards.ts";
 import type { ToolContext } from "../../src/tools/registry.ts";
 import { qrPng } from "../../src/tools/builtin/qr-png.ts";
 
@@ -155,4 +157,12 @@ test("each maker is shown only to a message about it, in the words people use", 
     ["make a contact card for Dana Lee 212 555 0100", "make_contact"], ["bar chart of my sales: jan 3, feb 5", "make_chart"], ["graph my weight for the last 5 weeks", "make_chart"], ["pie chart please", "make_chart"],
   ] as const) assert.ok(offered(text).includes(tool), `${text} -> ${offered(text)}`);
   for (const text of ["what's the capital of peru", "write a poem about snow", "how tall is mount everest", "remind me to call mom at 5"]) assert.deepEqual(offered(text), [], text);
+});
+
+test("a meeting \"tomorrow at 3pm\" goes into a file as it was said: nobody has to name their city first (E-1853)", () => {
+  // Live, 2026-12-24: the model asked for the city, because the line about the clock told it to before anything at a clock time.
+  assert.match(clockLine(Date.parse("2026-12-24T10:00:00Z"), undefined), /ask which city they are in and call set_timezone, but not for a calendar file/);
+  assert.match(made().event.description, /time as the user said it, so no city or time zone is needed/);
+  const ics = String(eventFile({ events: [{ title: "Meeting", start: "2026-12-25T15:00" }] }, Date.parse("2026-12-24T10:00:00Z")).bytes);
+  assert.match(ics, /DTSTART:20261225T150000\r\n/);
 });

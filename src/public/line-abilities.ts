@@ -27,6 +27,7 @@ export const lineHelp = (can: { calls: boolean; voice: boolean }) => [
   "• Research with sources, comparisons, plans, letters. Ask for a Word or Excel file and I'll send one.",
   "• Also a web page, a table (CSV), a calendar event, a contact card, a QR code or a chart as a file.",
   "• \"Draw a fox in the snow\" for a picture.",
+  "• \"Pharmacy open late near Times Square\", \"how long is the drive to Boston\", \"250 dollars in euros\".",
   "• Sums, dice, sorting and puzzles: a small program works them out.",
   "• Bigger jobs run in the background: I text you progress and the result. Text status or stop any time.",
   "• \"Every weekday at 8, send me the news about…\" or \"Tell me when the price drops below $50\"",
