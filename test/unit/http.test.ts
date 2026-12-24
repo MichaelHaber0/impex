@@ -180,7 +180,7 @@ test("the chat window is served without a token and carries no secret", async (t
   assert.match(res.headers.get("content-type") ?? "", /text\/html/);
   assert.match(res.headers.get("content-security-policy") ?? "", /default-src 'none'/);
   const html = await res.text();
-  assert.match(html, /<title>IMPEX<\/title>/);
+  assert.match(html, /<title>IMPEX&#x2063;&#x2060;<\/title>/);
   assert.equal(html.includes(TOKEN), false);
 });
 

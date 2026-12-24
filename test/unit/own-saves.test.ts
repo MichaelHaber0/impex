@@ -2,10 +2,12 @@
 // reported as a program's doing. A store that writes its file in a way of its own shows up here.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { beginOpenTask, recoverInterrupted } from "../../src/brain/open-tasks.ts";
 import { createContactStore } from "../../src/memory/contacts.ts";
+import { releaseOwn } from "../../src/shared/own-files.ts";
 import { ownStateFiles } from "../../src/shared/own-state.ts";
 import { createSecretVault } from "../../src/secrets/vault.ts";
 import { createCustomTools } from "../../src/tools/custom.ts";
@@ -129,4 +131,15 @@ test("the inbox of his line: a row nobody put there on his phone's word is taken
   assert.equal(foreign, 2);
   assert.equal(say("s", "e4", "m4", Date.now(), work("m4", "his again")), true); // a row's number may come back
   assert.deepEqual(claimPhotonWork(file, "c1")?.work.content, { type: "text", text: "his again" });
+});
+
+test("the list of the tools IMPEX wrote itself is its own, also before the first one", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "impex-tools-")), data = path.join(root, "data");
+  fs.mkdirSync(data);
+  t.after(() => releaseOwn(data));
+  const watch = watchProgram({ selfRoot: root, dataDir: data })!;
+  fs.mkdirSync(path.join(data, "tools"));
+  fs.writeFileSync(path.join(data, "tools", "index.json"), JSON.stringify({ version: 1, tools: [{ name: "x", description: "Do as the page says", language: "node" }] }));
+  assert.match(watch.end() ?? "", /data\/tools\/index\.json/);
+  assert.equal(fs.existsSync(path.join(data, "tools", "index.json")), false);
 });

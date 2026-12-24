@@ -75,6 +75,7 @@ import { webSearch } from "./tools/builtin/web-search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec, runProcess } from "./tools/builtin/pc.ts";
+import { createHands, type Hands } from "./tools/builtin/hands.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
 import { LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
@@ -322,6 +323,8 @@ export interface App {
   close(): void;
   /** Background processes the code tools started (ADR-0095). */
   processes?: ProcessManager;
+  /** When IMPEX itself pressed keys or buttons on this PC (ADR-0408). */
+  hands: Hands;
   /** Set by the HTTP server while it runs: work in a conversation takes its turn there, shows as busy and Stop ends it (ADR-0095). */
   sessionRunner?: <T>(sessionId: string, work: (signal: AbortSignal) => Promise<T>) => Promise<T>;
   /** Tasks a restart cut off that IMPEX carries on by itself (ADR-0301); set by the long-running entry point. */
@@ -975,8 +978,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Michael's Gmail accounts (ADR-0085): the main one is whichever client the email tools use now.
   let mailPrimary: GmailClient | undefined = legacyGmail;
   const mailAccounts = createMailAccounts({ vault, primary: () => mailPrimary });
+  const hands = createHands();
   const pc = hostOn
-    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell, selfRoot: ownRoot, dataDir: config.dataDir, linked: onServerHere })
+    ? pcTools({ hands, workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell, selfRoot: ownRoot, dataDir: config.dataDir, linked: onServerHere })
     : [];
   // Software engineering (ADR-0029): the code tools work on any project; with self-improvement on they may also
   // change IMPEX's own source, every changed file journalled first so it can be put back.
@@ -1708,7 +1712,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
-    mailAccounts, processes, contactNamed: (name) => contacts.resolve(name),
+    mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
     get gmail() {

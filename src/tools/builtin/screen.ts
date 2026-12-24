@@ -5,6 +5,7 @@
 //   Automation client in PowerShell reports only as nameless panes; they are read and operated with window messages.
 // So even a model that cannot see pictures can work an app, and acting on a control by name is more exact than by pixel.
 // These functions only build PowerShell; pc.ts runs it through the injected exec, so unit tests start nothing.
+import { lookFirst } from "./hands.ts";
 import { psQuote } from "./pc.ts";
 
 const WIN32 = `
@@ -101,20 +102,22 @@ export interface ScreenAct {
   kind?: string;
   nth?: number;
   text?: string;
+  /** The text stands in this environment variable instead of in the script. */
+  textIn?: string;
 }
 
-/** Finds one control by name (exact match first, then "contains") and operates it. Prints what it did. */
-export function screenActScript(a: ScreenAct): string {
+/** Finds one control by name (exact match first, then "contains") and operates it, never in IMPEX's own window (hands.ts). Prints what it did. */
+export function screenActScript(a: ScreenAct, look: string = lookFirst()): string {
   const kind = a.kind ? `$items = @($items | Where-Object { $_.T -eq ${psQuote(a.kind)} });` : "";
   const front = "[void][ImpexUi]::SetForegroundWindow([IntPtr]$root.Current.NativeWindowHandle); Start-Sleep -Milliseconds 150;";
   const act =
     a.action === "focus"
-      ? `if ($el.E) { $el.E.SetFocus() } else { ${front} [ImpexUi]::MouseClick($el.X, $el.Y) }; $did = 'focused'`
+      ? `if ($el.E) { $el.E.SetFocus() } else { ${front} LookAt $el.X $el.Y; [ImpexUi]::MouseClick($el.X, $el.Y) }; $did = 'focused'`
       : a.action === "set_text"
-        ? `$text = ${psQuote(a.text ?? "")};` +
+        ? `$text = ${a.textIn ? `$env:${a.textIn}` : psQuote(a.text ?? "")};` +
           "if (-not $el.E) { [ImpexUi]::SetText($el.H, $text); $did = 'set the text of' } else {" +
           " try { $el.E.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($text); $did = 'set the text of' } catch {" +
-          " $el.E.SetFocus(); Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^a'); [System.Windows.Forms.Clipboard]::SetText($text); [System.Windows.Forms.SendKeys]::SendWait('^v'); $did = 'pasted the text into' } }"
+          " $el.E.SetFocus(); Add-Type -AssemblyName System.Windows.Forms; LookFront 0; [System.Windows.Forms.SendKeys]::SendWait('^a'); [System.Windows.Forms.Clipboard]::SetText($text); LookFront 0; [System.Windows.Forms.SendKeys]::SendWait('^v'); $did = 'pasted the text into' } }"
         : "$did = $null;" +
           "if (-not $el.E) { if ($el.T -eq 'Button') { [ImpexUi]::Click($el.H); $did = 'clicked' } } else {" +
           " foreach ($p in [System.Windows.Automation.InvokePattern]::Pattern, [System.Windows.Automation.TogglePattern]::Pattern, [System.Windows.Automation.SelectionItemPattern]::Pattern, [System.Windows.Automation.ExpandCollapsePattern]::Pattern) {" +
@@ -124,15 +127,16 @@ export function screenActScript(a: ScreenAct): string {
           "  elseif ($o -is [System.Windows.Automation.SelectionItemPattern]) { $o.Select(); $did = 'selected' }" +
           "  else { $o.Expand(); $did = 'opened' } } catch {} } };" +
           // Nothing took it (a custom-drawn control): a real mouse click at its centre.
-          `if (-not $did) { ${front} [ImpexUi]::MouseClick($el.X, $el.Y); $did = 'clicked (with the mouse) on' }`;
+          `if (-not $did) { ${front} LookAt $el.X $el.Y; [ImpexUi]::MouseClick($el.X, $el.Y); $did = 'clicked (with the mouse) on' }`;
   return (
-    PRELUDE + findWindow(a.window) + COLLECT + kind +
+    PRELUDE + look + findWindow(a.window) + COLLECT + kind +
     `$want = ${psQuote(a.name)};` +
     "$hits = @($items | Where-Object { $_.N -and $_.N.ToLower() -eq $want.ToLower() });" +
     "if ($hits.Count -eq 0) { $hits = @($items | Where-Object { $_.N -and $_.N.ToLower().Contains($want.ToLower()) }) };" +
     "if ($hits.Count -eq 0) { $near = ($items | Where-Object { $_.N } | Select-Object -First 25 | ForEach-Object { $_.T + ' \"' + $_.N + '\"' }) -join ', '; throw \"Nothing named '$want' in this window. It has: $near\" };" +
     `$i = ${Math.max(1, a.nth ?? 1)}; if ($i -gt $hits.Count) { throw "Only $($hits.Count) control(s) match '$want'." }; $el = $hits[$i - 1];` +
     "if (-not $el.On) { throw \"'$($el.N)' is disabled.\" };" +
+    "LookWindow ([IntPtr]$root.Current.NativeWindowHandle);" +
     act + ";" +
     "\"$did $($el.T) '$($el.N)' at $($el.X),$($el.Y)\" + $(if ($hits.Count -gt 1) { \" ($($hits.Count) controls match; this was number $i)\" } else { '' })"
   );

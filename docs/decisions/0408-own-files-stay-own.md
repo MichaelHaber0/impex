@@ -1,4 +1,4 @@
-# ADR-0408: What IMPEX keeps for itself stays what IMPEX wrote, whatever a program it started does
+# ADR-0408: What IMPEX starts, types or clicks never speaks as Michael
 
 Status: accepted (2026-12-24). E-2070. Builds on ADR-0091 (the server's fence) and ADR-0281 (protected files).
 
@@ -23,11 +23,22 @@ command that names a protected file and undid changes to the safety code after s
 - Where the server's fence holds every program, or another IMPEX runs on the same data folder, only the safety code is
   looked after: there others write the data folder on purpose.
 
+### IMPEX's own window (`src/tools/builtin/hands.ts`)
+- `keyboard`, `mouse` and `screen_act` never operate IMPEX's own window, at any level: what is typed or clicked there counts as
+  Michael's word. The script that presses looks first, in the same moment, which window it would reach. Keys go out in pieces
+  with a look before each, so that none brings IMPEX's window forward for the ones behind it.
+- The window is known by the program that shows it (IMPEX's own Electron) or by an invisible mark at the end of the title of
+  IMPEX's pages and prompt (`src/shared/own-window.ts`), never by its name: an editor or a page called "IMPEX" is typed into as before.
+- What arrives in the window or at the prompt while IMPEX presses keys itself, or within two seconds after, is not taken as his;
+  he is asked to send it again. Words that only stop something always count, and so does his phone.
+
 ## For whoever adds a store or a tool
 - Save through `writeFileAtomic`, `renameRetry` or `jsonFile`; anything that writes a file directly calls `wroteOwn`,
   `appendOwn`, `removeOwn` or `ownWork`. `own-saves.test.ts` drives every store under a running guard.
 - A new file in the data folder goes into one of the two lists.
 - A tool that starts a program runs it under `runGuarded`, `watchProgram` or `guardedRunner`.
+- A tool that presses keys or buttons puts `lookFirst` into its script and runs under `app.hands.at`. A new page of IMPEX's own
+  carries the mark in its title (`hands.test.ts` checks it).
 
 ## Consequences
 - The first program after a pause costs one read of these files (at most 24 MB of the newest conversations), then a look every

@@ -17,6 +17,7 @@ import { fencedPlan } from "../../shell/fence.ts";
 import type { Risk, Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
 import { CREDENTIAL_NAME, URL_WITH_PASSWORD } from "../../shared/child-env.ts";
+import { createHands, keysScript, lookFirst, type Hands } from "./hands.ts";
 import { renderScreen, screenActScript, screenReadScript } from "./screen.ts";
 
 export interface PcExecResult {
@@ -24,7 +25,8 @@ export interface PcExecResult {
   stderr: string;
   code: number | null;
 }
-export type PcExec = (script: string, opts: { signal: AbortSignal; timeoutMs: number; cwd?: string }) => Promise<PcExecResult>;
+/** `extra`: values the script reads from its environment. */
+export type PcExec = (script: string, opts: { signal: AbortSignal; timeoutMs: number; cwd?: string; extra?: Record<string, string> }) => Promise<PcExecResult>;
 
 export const PC_GROUP = "pc";
 export const PC_GROUP_DESCRIPTION = "this Windows PC: commands, files, apps, reading and operating windows, keyboard, mouse, clipboard, screenshots, speech";
@@ -46,6 +48,8 @@ export interface PcOptions {
   dataDir?: string;
   /** This is the server his computer writes to over ssh (ADR-0408). */
   linked?: boolean;
+  /** Knows when IMPEX itself pressed a key or a button, for whoever takes messages from its window (ADR-0408). */
+  hands?: Hands;
 }
 
 const MAX_CAPTURE = 200_000;
@@ -140,10 +144,13 @@ export function decodeClixml(stderr: string): string {
     .replace(/\r\n/g, "\n").trim();
 }
 
+/** Windows takes 32,767 characters for a whole command line: a script may be about 12,000 long. */
+export const powershellArgs = (script: string): string[] =>
+  ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(`${PS_PREAMBLE}${script}`, "utf16le").toString("base64")];
+
 /** Run a PowerShell script without a shell or quoting: the script travels base64-encoded. */
-export const powershell: PcExec = async (script, opts) => {
-  const encoded = Buffer.from(`${PS_PREAMBLE}${script}`, "utf16le").toString("base64");
-  const r = await runProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { env: childEnv(), ...opts });
+export const powershell: PcExec = async (script, { extra, ...opts }) => {
+  const r = await runProcess("powershell.exe", powershellArgs(script), { env: { ...childEnv(), ...extra }, ...opts });
   return { ...r, stderr: decodeClixml(r.stderr) };
 };
 
@@ -167,7 +174,7 @@ export function psQuote(s: string): string {
 
 /** Text for SendKeys with its special characters made literal. */
 export function sendKeysLiteral(text: string): string {
-  return text.replace(/[+^%~(){}[\]]/g, "{$&}").replace(/\r?\n/g, "{ENTER}");
+  return text.replace(/[+^%~(){}[\]]/g, "{$&}").replace(/\r\n?|\n/g, "{ENTER}");
 }
 
 // Files whose contents are secrets: reading them sends them to the model provider, so it asks first.
@@ -189,8 +196,8 @@ export function isInside(dir: string, p: string): boolean {
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
-async function run(exec: PcExec, script: string, signal: AbortSignal, timeoutMs = 30_000): Promise<string> {
-  const r = await exec(script, { signal, timeoutMs });
+async function run(exec: PcExec, script: string, signal: AbortSignal, timeoutMs = 30_000, extra?: Record<string, string>): Promise<string> {
+  const r = await exec(script, { signal, timeoutMs, ...(extra ? { extra } : {}) });
   if (r.code !== 0) throw new Error((r.stderr || r.stdout || `exit code ${r.code}`).trim().slice(0, 2000));
   return r.stdout.trim();
 }
@@ -211,6 +218,8 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   /** Opening something, and hands on the keyboard and the mouse, can start a program too. */
   const starts = (ctx: ToolContext, run: () => Promise<string>): Promise<ToolOutput> =>
     runGuarded("", undefined, guarded, async () => ({ text: await run(), failed: false }), { tainted: ctx.tainted, what: "What this started" });
+  const hands = opts.hands ?? createHands();
+  const look = lookFirst(opts.selfRoot);
 
   const commandInput = z.object({
     command: z.string().min(1).max(8000).describe(`A ${hostShell(platform)} command or script.`),
@@ -364,11 +373,13 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     description: "Type text or press keys in the window that has focus (use focus_window first).",
     risk: "consequential",
     input: keyInput,
-    run: ({ text, keys }, ctx) => starts(ctx, async () => {
-      const send = text ? sendKeysLiteral(text) : keys!;
-      await run(exec, `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait(${psQuote(send)})`, ctx.signal);
-      return text ? `Typed ${text.length} characters.` : `Pressed ${keys}.`;
-    }),
+    async run({ text, keys }, ctx) {
+      const { script, pieces } = keysScript(text ? sendKeysLiteral(text) : keys!, { selfRoot: opts.selfRoot, settle: !text });
+      return starts(ctx, () => hands.at(async () => {
+        await run(exec, script, ctx.signal, 30_000 + (text ? 0 : pieces * 300));
+        return text ? `Typed ${text.length} characters.` : `Pressed ${keys}.`;
+      }));
+    },
   };
 
   // The picture the model last looked at is smaller than the screen: this maps its pixels back (ADR-0023).
@@ -391,7 +402,9 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
       const px = space === "image" && shot ? Math.round(shot.left + x * shot.scale) : x;
       const py = space === "image" && shot ? Math.round(shot.top + y * shot.scale) : y;
       const clicks = { move: "", click: press(2, 4), double_click: press(2, 4) + press(2, 4), right_click: press(8, 16) }[action];
-      await run(exec, `${DPI_AWARE}${MOUSE_TYPE}[void][Impex.M]::SetCursorPos(${px},${py});${clicks}`, ctx.signal);
+      const go = `[void][Impex.M]::SetCursorPos(${px},${py});`;
+      if (action === "move") await run(exec, `${DPI_AWARE}${MOUSE_TYPE}${go}`, ctx.signal);
+      else await hands.at(() => run(exec, `${DPI_AWARE}${MOUSE_TYPE}${look}${go}LookAt ${px} ${py};${clicks}`, ctx.signal));
       return `${action} at (${px}, ${py}).`;
     }),
   };
@@ -471,7 +484,11 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     riskFor: (i): Risk => (i.action === "focus" ? "reversible" : "consequential"),
     untrustedOutput: true,
     input: actInput,
-    run: (i, ctx) => starts(ctx, () => run(exec, screenActScript({ action: i.action, name: i.name, ...(i.window ? { window: i.window } : {}), ...(i.kind ? { kind: i.kind } : {}), ...(i.nth ? { nth: i.nth } : {}), ...(i.text !== undefined ? { text: i.text } : {}) }), ctx.signal, 45_000)),
+    run: (i, ctx) => {
+      const long = psQuote(i.text ?? "").length > 800; // the command line is too short for it and the script
+      const act = { action: i.action, name: i.name, ...(i.window ? { window: i.window } : {}), ...(i.kind ? { kind: i.kind } : {}), ...(i.nth ? { nth: i.nth } : {}), ...(i.text !== undefined ? { text: i.text } : {}), ...(long ? { textIn: "SCREEN_TEXT" } : {}) };
+      return starts(ctx, () => hands.at(() => run(exec, screenActScript(act, look), ctx.signal, 45_000, long ? { SCREEN_TEXT: i.text! } : undefined)));
+    },
   };
 
   const speakInput = z.object({ text: z.string().min(1).max(1500).describe("What to say, in plain words.") }).strict();
