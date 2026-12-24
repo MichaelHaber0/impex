@@ -35,6 +35,10 @@ on the screen that shows what it is doing.
    never says which key was pressed. Places are 0 to 1000 across and down the watched screen, because the live model points badly in pixels.
 5. **Plain code stands between the model and the mouse** (`policy.ts`). It reads what is really under the pointer, not only what the model says.
    When the program there does not answer Windows within 5 seconds, nothing is pressed: "no answer" is not "nothing there".
+   The same for the eyes: before each picture the helper says what is in front, and without its answer, or with a late one, the picture is not
+   sent. While the helper starts (1 s, or 7 to 15 s the first time after Windows started, as measured on GitHub's Windows) no picture goes
+   out and no step begins; then a new picture is taken at once. IMPEX builds it once in advance, 45 s after its own start, if Dive was used
+   before. Without a helper (Mac, Linux, computer control off) nobody can say what is in front, so there every picture is sent.
    - Never: passwords, password managers (no picture of them is sent either), IMPEX's own windows, and paying. The last press is the user's.
    - Shown first: sending, posting, deleting for good, installing, allowing, commands (in a terminal, the Start menu or a folder's address
      bar), program files, and addresses that could carry something out. With autonomy `auto` or `full` and when the user's own words asked for

@@ -480,6 +480,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
       try { a.vault.reload(); } catch { /* never in the way */ }
       void a.connections.refresh().catch(() => { /* logged by the manager; never in the way */ });
     }, 60_000).unref();
+    // For somebody who uses Dive on Windows: its helper once in advance, when the start itself is over (ADR-0393).
+    setTimeout(() => void a.dive.warm(), 45_000).unref();
     hooks.onRunning?.(a);
     await done;
     a.logger.info("stopped", { why: ac.signal.aborted ? "asked to stop or restart" : "nothing left to run" });

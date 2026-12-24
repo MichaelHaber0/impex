@@ -250,7 +250,7 @@ function createDive({ address, dataDir, tell }) {
   /** Over the open session, so it counts at once; before there is one, to the store. */
   function change(part) {
     if (link) return link.send({ t: "settings", change: part });
-    void ask("/v1/dive/settings", part).then((a) => { if (a?.settings.mode && !link && alive(bar)) connect(); });
+    void ask("/v1/dive/settings", part).then((a) => { if (part.mode && a && !link && alive(bar)) connect(); }); // another colour does not switch the microphone on
   }
 
   // ---------- the screens change while it is open ----------

@@ -27,6 +27,9 @@ export interface Dive {
   store: DiveStore;
   open(request: OpenRequest, send: (m: ToWindow) => void, onClose: () => void): DiveSession;
   session(id: string): DiveSession | undefined;
+  /** Builds the Windows helper once and lets it go, so that the first opening after a start does not wait for Windows' compiler to be read
+   *  from the disk and looked at by its virus scanner (seen: 7 to 15 s instead of 1). Only for somebody who uses Dive. */
+  warm(): Promise<void>;
   close(): void;
 }
 
@@ -54,6 +57,12 @@ export function createDive(o: DiveOptions): Dive {
       return mine;
     },
     session: (id) => (current?.id === id ? current : undefined),
+    async warm() {
+      if (current || o.noHands || !o.store.settings().mode) return;
+      const hands = o.hands(() => {});
+      if (typeof hands === "string") return;
+      try { await hands.front(); } catch { /* the next opening says so */ } finally { hands.close(); }
+    },
     close: () => current?.close("IMPEX is closing."),
   };
 }

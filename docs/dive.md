@@ -28,8 +28,9 @@ Not tried yet with Google's real service, a real microphone or on Michael's PC.
 - If you asked for the send or the delete yourself, it goes on after 5 seconds unless you say no. With `IMPEX_AUTONOMY=ask`, or if you did not ask for
   it, it waits for your click. A "yes" that it only hears does not count, because a video could say it.
 - It never types passwords, never opens password managers and never makes the last click of a payment.
+- On Windows it does not look while a password manager is in front. On a Mac or Linux it cannot tell, so close it first.
 - It keeps nothing it saw or heard. If you say "remember that I use Firefox", it keeps that note; the settings can forget all of them.
-- After 15 quiet minutes it closes by itself.
+- After 15 quiet minutes it closes by itself. When IMPEX restarts, Dive finds it again for ten minutes; after that, press Enter to connect.
 
 ## What it needs
 - To see and draw: the IMPEX window. For Live also the free Gemini key that IMPEX already uses (`GEMINI_API_KEY`). It costs nothing as long as
@@ -42,6 +43,7 @@ Not tried yet with Google's real service, a real microphone or on Michael's PC.
 - Go on when Google's free allowance is used up: it then says so and goes on in the private way.
 
 ## If something is wrong
+- "My eyes and hands are starting": the first time after Windows started this takes a few seconds. What you say meanwhile is not lost.
 - "I can't hear you": Windows Settings, Privacy, Microphone, allow desktop apps.
 - The keys do nothing: another program has them. Choose others in Dive's settings.
 - For developers: `npm run check:window -- --only=Dive:` runs the real window against a pretend Google (`scripts/fake-live.ts`).

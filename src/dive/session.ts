@@ -112,7 +112,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let spent: Array<{ at: number; tokens: number }> = [];
   let frameAt = 0, blindFor = "", steps = 0, asked = 0;
 
-  const say = (m: ToWindow) => { if (!closed) send(m); };
+  let noted = "";
+  const say = (m: ToWindow) => { if (closed) return; if (m.t === "note") noted = m.text; send(m); };
   const show = (s: State) => { if (s !== state) { state = s; say({ t: "state", state: s }); } };
   const rest = () => { if (!closed && !stopped && !acting && !reviews.size) show(thinking ? "thinking" : "listening"); };
   const words = () => said.filter((w) => now() - w.at < 10 * 60_000).map((w) => w.text).join(".\n").slice(-2000);
@@ -120,12 +121,27 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const handsOrWhy = parts.hands(onHands);
   const hands = typeof handsOrWhy === "string" ? undefined : handsOrWhy;
   let handsGone: string | undefined;
+  // Windows builds the helper each time: a second, or a quarter of a minute the first time after a start. Until it answers nobody can
+  // say whether passwords are in front, so no picture goes out and no step begins.
+  let up = !hands;
+  let waitingForIt: Array<() => void> = [];
+  const STARTING = "My eyes and hands are starting. This takes a few seconds the first time.";
+  const slow = up ? undefined : setTimeout(() => say({ t: "note", text: STARTING }), 1500);
+  slow?.unref?.();
+  function isUp(): void {
+    if (up) return;
+    up = true;
+    clearTimeout(slow);
+    if (noted === STARTING) say({ t: "note", text: "" });
+    for (const go of waitingForIt.splice(0)) go();
+  }
+  const untilUp = (): Promise<void> => (up || closed ? Promise.resolve() : new Promise((resolve) => waitingForIt.push(resolve)));
   const arm = () => hands?.arm({ own: open.own, speed: settings.mouseSpeed }).catch((e: unknown) => {
     if (closed || handsGone) return;
     handsGone = e instanceof Error ? e.message : String(e);
     parts.logger.warn("dive_hands_failed", { detail: handsGone.slice(0, 300) });
     say({ t: "note", text: "I can see and explain, but I can't use the mouse and keyboard: the Windows helper did not start." });
-  });
+  }).finally(isUp);
 
   // ---------- the user ----------
   function onHands(e: HandsEvent): void {
@@ -138,6 +154,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       parts.logger.warn("dive_hands_failed", { detail: e.why.slice(0, 300) });
       acting?.abort();
       say({ t: "note", text: "I can't use the mouse and keyboard any more: the Windows helper ended. Close and open me to try again." });
+      isUp();
     }
   }
 
@@ -196,8 +213,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   // ---------- eyes ----------
   /** A picture taken now, sent to the brain. False: there was none in time. */
-  function look(other?: number): Promise<boolean> {
-    if (closed || brain?.kind !== "live") return Promise.resolve(false);
+  async function look(other?: number): Promise<boolean> {
+    await untilUp();
+    if (closed || brain?.kind !== "live") return false;
     const n = ++seq;
     return new Promise((resolve) => {
       const timer = setTimeout(() => { looks.delete(n); resolve(false); }, 2500);
@@ -209,17 +227,21 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   async function frame(data: string, wanted?: number): Promise<void> {
     const answer = (ok: boolean) => { if (wanted !== undefined) looks.get(wanted)?.(ok); };
-    if (brain?.kind !== "live" || stopped) return answer(false);
+    if (brain?.kind !== "live" || stopped || !up) return answer(false);
     if (wanted === undefined) {
       const used = perMinute();
       const busy = acting || thinking || now() - lastWords < 20_000;
       if (now() - frameAt < (used > TIGHT ? 15_000 : !busy ? 5000 : used > EASY ? 3000 : 950)) return;
     }
-    const before = frameAt;
-    frameAt = now();
-    // What stands in a password manager is not sent to anyone.
+    const before = frameAt, taken = now();
+    frameAt = taken;
+    // What stands in a password manager is not sent to anyone. Without an answer, or with a late one, nobody knows what the picture shows.
     if (hands && !handsGone) {
       const front = await hands.front().catch(() => undefined);
+      if (!handsGone && (!front || now() - taken > 1500)) {
+        frameAt = before;
+        return answer(false);
+      }
       if (isPasswordWindow(front)) {
         if (blindFor !== front!.app) { blindFor = front!.app; say({ t: "note", text: "I'm not looking while your passwords are open." }); }
         frameAt = before;
@@ -308,6 +330,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     fresh = false;
     show("working");
     try {
+      await untilUp();
+      if (handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
       await untilIdle(); // they are using the mouse this moment: after them
       const out = await runSteps(wanted, {
         hands, screen: () => screen, listed, words, autonomy: parts.autonomy, draft, review, halted: parts.halted, signal: mine.signal, sleep,
@@ -335,6 +359,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
 
   async function controls(find?: string): Promise<Record<string, unknown>> {
+    await untilUp();
     if (!hands || handsGone) return { error: "The controls cannot be read here." };
     const { front, items } = await hands.controls(screen, find);
     if (isPasswordWindow(front)) return { error: "This window holds passwords. The user has to do this part." };
@@ -424,6 +449,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       say({ t: "end", why });
       closed = true;
       clearInterval(quiet);
+      clearTimeout(slow);
+      for (const go of waitingForIt.splice(0)) go();
       hands?.stop();
       acting?.abort();
       for (const answer of reviews.values()) answer("none");

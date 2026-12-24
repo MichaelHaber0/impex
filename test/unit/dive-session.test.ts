@@ -8,27 +8,28 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Brain, BrainEvents, BrainSetup } from "../../src/dive/brain.ts";
 import { HandsError, type Hands, type HandsEvent } from "../../src/dive/hands.ts";
+import { createDive, type DiveOptions } from "../../src/dive/dive.ts";
 import type { Control, Front } from "../../src/dive/policy.ts";
 import { openDive, type DiveParts, type ToWindow } from "../../src/dive/session.ts";
 import { createDiveStore, type SettingsChange } from "../../src/dive/store.ts";
 import type { Autonomy } from "../../src/governor.ts";
 import type { z } from "zod";
 
-interface World { front: Front; under: Control; focus?: Control; did: string[]; before?: (op: string) => void }
+interface World { front: Front; under: Control; focus?: Control; did: string[]; before?: (op: string) => void; asked?: (() => void) | undefined }
 
-function start(t: TestContext, o: { autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; parts?: Partial<DiveParts>; answerLooks?: boolean } = {}) {
+function start(t: TestContext, o: { autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
   const world: World = { front: { app: "notepad", title: "Notes" }, under: { name: "Save", type: "Button" }, did: [], ...o.world };
   const store = createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")));
   store.change({ mode: "live", ...o.settings });
   let handsEvent: (e: HandsEvent) => void = () => {};
   const op = async (name: string) => { await sleep(1); world.before?.(name); };
   const hands: Hands = {
-    arm: async (a) => { world.did.push(`arm ${a.speed}`); }, stop: () => void world.did.push("stop"), watch: (on) => void world.did.push(`watch ${on}`),
+    arm: async (a) => { world.did.push(`arm ${a.speed}`); await o.arm; }, stop: () => void world.did.push("stop"), watch: (on) => void world.did.push(`watch ${on}`),
     click: async (p, button, n) => { await op("click"); world.did.push(`${button}${n} ${p.x},${p.y}`); },
     move: async (p) => { await op("move"); world.did.push(`move ${p.x},${p.y}`); }, drag: async () => { await op("drag"); world.did.push("drag"); }, scroll: async (_p, n) => { await op("scroll"); world.did.push(`scroll ${n}`); },
     type: async (text, nl) => { await op("type"); world.did.push(`type ${text} (${nl})`); return text.length; }, keys: async (c) => { await op("keys"); world.did.push(`keys ${c.map((k) => k.join("+")).join(" ")}`); },
     at: async (p) => ({ ...world.under, ...p, w: 10, h: 10, front: world.front }), focus: async () => ({ ...(world.focus ? { control: world.focus } : {}), front: world.front }),
-    front: async () => world.front, controls: async () => ({ front: world.front, items: [{ name: "Save", type: "Button", x: 500, y: 250, on: true }, { name: "Old", type: "Button", x: 10, y: 10, on: false }] }),
+    front: async () => { world.asked?.(); return world.front; }, controls: async () => ({ front: world.front, items: [{ name: "Save", type: "Button", x: 500, y: 250, on: true }, { name: "Old", type: "Button", x: 10, y: 10, on: false }] }),
     open: async (w) => { await op("open"); world.did.push(`open ${w}`); return w; }, close: () => void world.did.push("close"),
   };
   const brains: Array<{ kind: "live" | "private"; ev: BrainEvents; setup: BrainSetup; told: string[]; seen: number; closed: boolean }> = [];
@@ -193,6 +194,7 @@ test("never chosen: nothing goes to Google; and no key says so", (t) => {
 
 test("while a password manager is in front no picture is sent and nothing is pressed", async (t) => {
   const d = start(t, { world: { front: { app: "bitwarden", title: "Bitwarden" } } });
+  await sleep(2); // the helper is there
   d.session.from({ t: "frame", d: "AAAA" });
   d.session.from({ t: "frame", d: "AAAA", look: 99 });
   await sleep(5);
@@ -202,9 +204,74 @@ test("while a password manager is in front no picture is sent and nothing is pre
   assert.match(String((await d.brains[0]!.ev.call({ id: "2", name: "controls", args: {} })).error), /holds passwords/);
 });
 
+// Found by the whole window check on Windows: the first picture waited 7 to 15 s for the helper, and what went out then was the oldest one.
+test("until the helper can say what is in front no picture goes out; then a new one is taken at once", async (t) => {
+  let up!: () => void;
+  const d = start(t, { arm: new Promise<void>((r) => (up = r)), world: { front: { app: "bitwarden", title: "Bitwarden" } } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "frame", d: "AAAA" });
+  d.session.from({ t: "text", text: "what is this?" });
+  const listed = d.brains[0]!.ev.call({ id: "1", name: "controls", args: {} });
+  await sleep(5);
+  assert.deepEqual([d.brains[0]!.seen, d.of("look").length, d.brains[0]!.told], [0, 0, []]);
+  d.world.front = { app: "notepad", title: "Notes" }; // they closed it meanwhile: the picture from before must not go out
+  up();
+  await sleep(20);
+  assert.equal(d.brains[0]!.seen, d.of("look").length, "only pictures taken from now on");
+  assert.ok(d.brains[0]!.seen > 0);
+  assert.deepEqual(d.brains[0]!.told, ["what is this?"], "the words go with the picture");
+  assert.match(String((await listed).result), /^Window: Notes/, "a step waits for the helper too");
+});
+
+test("the helper is built once in advance for somebody who uses Dive, and for nobody else", async () => {
+  const did: string[] = [];
+  const store = createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")));
+  const hands = () => (did.push("start"), { front: async () => { did.push("front"); throw new HandsError("slow", "failed"); }, close: () => void did.push("close") }) as unknown as Hands;
+  const dive = createDive({ store, hands } as unknown as DiveOptions);
+  await dive.warm();
+  assert.deepEqual(did, [], "never used");
+  store.change({ mode: "private" });
+  await createDive({ store, hands, noHands: "not Windows" } as unknown as DiveOptions).warm();
+  assert.deepEqual(did, []);
+  await dive.warm();
+  assert.deepEqual(did, ["start", "front", "close"], "let go also when it failed");
+});
+
+test("when it takes long the bar says so, and takes it back; a helper that does not come does not blind it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let up!: () => void;
+  const d = start(t, { arm: new Promise<void>((r) => (up = r)) });
+  assert.equal(d.of("note").length, 0);
+  t.mock.timers.tick(2000);
+  assert.match(d.of("note")[0]!.text, /starting/);
+  up();
+  await sleep(2);
+  assert.deepEqual(d.of("note").map((n) => n.text).slice(1), [""]);
+  const broken = start(t, { arm: Promise.reject(new HandsError("no PowerShell", "gone")) });
+  broken.brains[0]!.ev.ready();
+  await sleep(5);
+  assert.match(broken.of("note")[0]!.text, /can't use the mouse and keyboard/);
+  assert.equal(broken.brains[0]!.seen, 1, "it sees and explains, as on a computer without hands");
+});
+
+test("no answer about what is in front, or a late one, means no picture", async (t) => {
+  let now = 1_000_000;
+  const d = start(t, { answerLooks: false, parts: { now: () => now } });
+  await sleep(2);
+  const frame = async () => { now += 6000; d.session.from({ t: "frame", d: "AAAA" }); await sleep(3); return d.brains[0]!.seen; };
+  assert.equal(await frame(), 1);
+  d.world.asked = () => { throw new HandsError("Windows did not answer in time.", "failed"); };
+  assert.equal(await frame(), 1);
+  d.world.asked = () => { now += 5000; };
+  assert.equal(await frame(), 1, "what was in front when it was taken is not known any more");
+  d.world.asked = undefined;
+  assert.equal(await frame(), 2);
+});
+
 test("pictures are paced: at most one a second, fewer when the free minute is nearly used up", async (t) => {
   let now = 1_000_000;
   const d = start(t, { answerLooks: false, parts: { now: () => now } });
+  await sleep(2);
   const frame = async (ms: number) => { now += ms; d.session.from({ t: "frame", d: "AAAA" }); await sleep(2); return d.brains[0]!.seen; };
   assert.equal(await frame(1), 1);
   assert.equal(await frame(300), 1);
