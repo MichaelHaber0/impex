@@ -75,6 +75,26 @@ Clean stops by hand to put newer code under it: 09:25, 14:06, 14:44, 19:15, 23:5
 
 Clean stops by hand to put newer code under it: 04:50, 05:35. It went on by itself a second after each start.
 
+## Goal 5: a launch kit for a one-person mobile car wash in Austin, Texas (2026-12-24)
+Asked for: four real competitors with two quoted prices each, a price list, a budget of twelve months, a plan of two to three pages (.docx), four emails not to
+send, a one-page summary; the numbers have to agree. Started through the API, on the code of the follow-up up to E-1959. The container stood still for hours twice.
+
+| UTC | What happened |
+|-|-|
+| 10:07:48 | begun; the first list of competitors was made up, the look-up of quotes (E-1756) named every invented price and it went to search |
+| 14:54 | "done"; the first final check found one of the four is a drive-through, not mobile (true), and one fault that was none, from an old unpacked copy of the plan |
+| 15:26 to 20:16 | replaced it with a mobile one, made the plan anew, saw that it had lost parts, wrote it again; cut off once |
+| 22:04:56 | the second final check held after another stop of the container: finished, one archive with six files |
+
+Judged by a script written before it ended, and by eye: 26 of 30 checks. Right: every file, all prices on the competitors' own pages (11 of 12 quotes found; the
+twelfth is a slogan, no price), the budget adds up in every row, the summary's totals are its sums (845 jobs, 69,290 income, 14,670 costs, 54,620 profit).
+**Wrong: the plan has 363 words, one page instead of two to three, and names one way to the first twenty customers.** The final check passed it, because
+nothing in a project could read a Word file (E-1999, fixed after it). The other two of the four are the script's own: 13 prices where it wanted 8, and sums that stand in no single cell.
+
+## Goal 6: the same kit, asked in a chat message (2026-12-24, running when this was written)
+"yo work on this in the background while i'm at work ...". Twice of twice the models did the work inside the chat answer and started no goal (E-2005). With that
+fixed the goal ran 88 seconds after the message; the first brief was sent back for what it left out, and the second one held his message word for word (E-1998).
+
 ## What stopped them
 Every one of these was IMPEX's own fault, not only a weak model's; each has a row in `docs/engineering/ISSUES.md` and a test that failed before the fix.
 
@@ -89,7 +109,8 @@ Every one of these was IMPEX's own fault, not only a weak model's; each has a ro
 | After a kill | code blacked out in the saved conversation, a browser or a program that runs on alone, an empty page without a word | E-1560, E-1567, E-1575, E-1576, E-1708 |
 | Its tools | refused calls that could mean only one thing, pages that broke each other, a project inside itself, sentences with holes, pages without text or with only the text of their first screen, tables without links, an edit that was made already | E-1420, E-1422, E-1429, E-1438, E-1561, E-1573, E-1574, E-1705 to E-1707, E-1758, E-1791, E-1793 to E-1795, E-1950, E-1951 |
 | What he gets | the name of a folder inside IMPEX, "OK", nothing when it ended unfinished, one folder without the report beside it, after a resume one file of ten; doubts nobody can read; quotes no page holds | E-1424, E-1571, E-1756, E-1757, E-1762, E-1763, E-1790, E-1798, E-1952 |
-| What he says | "resume goal" needed a model, and the model did the goal's work itself | E-1799 |
+| What he says | "resume goal" needed a model, and the model did the goal's work itself; "in the background" started no goal, and a goal knew only a model's brief of his message | E-1799, E-1998, E-2005 |
+| Files it makes | nobody could read a Word, Excel or PowerPoint file of the project, so a plan of one page passed for three | E-1999 |
 | Safety, found on the way | three ways out of the project sandbox, caution lost between sessions, a page that renames its own "Pay now" | E-1437, E-1701, E-1759, E-1760 |
 
 ## Live or not
@@ -108,7 +129,7 @@ Every one of these was IMPEX's own fault, not only a weak model's; each has a ro
 - Anything about the owner's PC, Windows, his own keys, his phone: `npm run live:verify` there after the deploy.
 - A goal that sleeps through "every model at its limit", wakes by itself **and goes on with its work**, live (tested with scripted models only). Goal 4 woke by
   itself, but the models were still at their limit, and then the container was cut off.
-- A rate. Four goals, one run each; free models differ from hour to hour.
+- A rate. Five goals, one run each; free models differ from hour to hour.
 - A page's text beyond what the reader sends: 14,000 characters, long pages with lines cut at 160 (the cut shows); text in pictures and tooltips.
 - That goal 1 was right by an independent check: it had written no checklist, so nobody looked but the session that did the work. And goal 3's four
   final checks never looked at its report, for which its checklist had no line. Both are E-1954, fixed after these goals (ADR-0392).
