@@ -145,11 +145,21 @@ async function holding(p: PageSession, steps: Step[]): Promise<Set<Step>> {
 }
 const looksOnly = (s: Step) => s.do === "expect" || s.do === "wait" || s.do === "reload";
 
+/** What stands in the text fields of the form about to be sent; nothing where it asks who is writing: such a message has to reach somebody. */
+const ENTERED = `(() => { const t = window.__impexTarget, f = (t && t.isConnected && t.form) || (document.activeElement && document.activeElement.form); const all = f ? Array.from(f.elements) : [];
+  window.__impexEntered = all.some((e) => e.type === 'email' || e.type === 'tel' || e.tagName === 'TEXTAREA') ? [] : all.filter((e) => e.type === 'text' || e.type === 'search').map((e) => [e, e.value.trim()]).filter((x) => x[1].length > 2); })()`;
+/** A list a page keeps itself (E-2063): what was entered now stands in new words on the page, and its field is empty again. An error leaves the entry in the field. */
+async function tookIn(p: PageSession, fresh: string[]): Promise<boolean> {
+  const taken = await p.evaluate<string[]>("(window.__impexEntered || []).filter((x) => !x[0].isConnected || x[0].value === '').map((x) => x[1])").catch(() => []);
+  return taken.some((v) => fresh.some((l) => l.includes(v)));
+}
+
 /** Just before a step that sends a form: remember what the page shows. */
 async function sending(p: PageSession, forms: Forms): Promise<void> {
   forms.tries++;
   const now = await pageNow(p), end = forms.next.findIndex((s) => !looksOnly(s));
   const away = await p.evaluate<string>("(() => { const t = window.__impexTarget, f = (t && t.isConnected && t.form) || (document.activeElement && document.activeElement.form); return (f && f.getAttribute('action')) || ''; })()").catch(() => "");
+  await p.evaluate(ENTERED).catch(() => undefined);
   forms.last = { page: now.page, before: now.text, ...(/^\s*(?:mailto:|(?:https?:)?\/\/)/i.test(away) ? { away: away.trim().split("?")[0]!.slice(0, 80) } : {}), scriptCalls: p.scriptCalls, from: p.submissions.length, wentOut: p.wentOut, refusals: p.refusals, boxes: p.boxes.length, held: await holding(p, end < 0 ? forms.next : forms.next.slice(0, end)) };
 }
 
@@ -181,6 +191,7 @@ async function outcome(p: PageSession, a: Attempt): Promise<Outcome> {
   if (!fresh.length) return { sent: false, why: `${by} and the page shows nothing new, so a visitor cannot tell that anything was sent` };
   const shows = fresh.join(" / ").slice(0, 200);
   if (lost(p, a)) return { sent: false, why: `${by}; the page then shows "${shows}", but nothing was sent to ${a.away}, so the visitor's message is lost` };
+  if (!a.away && await tookIn(p, fresh)) return { sent: true };
   return { sent: false, unproven: true, why: `${by} and the page then shows "${shows}"`, shows: fresh[0]!.slice(0, 120) };
 }
 export const UNPROVEN = "If that is what a visitor should read after sending, expect those words with { do: \"expect\", text } right after the step that sends. If it is an error, repair the form.";

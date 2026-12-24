@@ -216,3 +216,12 @@ test("E-1395: a reply that says nothing of the failed test is led by the record,
   assert.match(recordFirst("Good to go!", taskEvidence([built], "Good to go!"), [built]).text, /^IMPEX's record of this task: no full site_check in a real browser passed\./);
   assert.doesNotMatch(recordFirst("A beauty.", taskEvidence([built, passed], "A beauty."), [built, passed]).text, /record/);
 });
+
+test("E-2063, live 2026-12-24: a form that puts what was entered on the page and empties itself works; an error or a message form is still not proven", opts, async () => {
+  const report = async (fields: string, script: string) => (await checkSite({ root: site(`<form>${fields}<button type="submit">Add</button></form><ul id="o"></ul>`, `document.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); const v = document.getElementById("n").value; ${script} });`), viewports: DEFAULT_VIEWPORTS.filter((v) => v.name === "desktop"), flows: [{ name: "add", steps: [{ do: "type", target: "Name", text: "Pasta" }, { do: "click", target: "Add" }] }], crawl: false, a11yTree: false })).findings.filter((f) => f.id === "form-not-proven" || f.id === "form-not-sent").map((f) => f.id);
+  const name = `<label for="n">Name</label><input id="n">`, add = `const li = document.createElement("li"); li.textContent = v + " 2030-01-15"; document.getElementById("o").append(li);`;
+  assert.deepEqual(await report(name, `${add} e.target.reset();`), []);
+  assert.deepEqual(await report(name, `document.getElementById("o").textContent = v + " is not valid.";`), ["form-not-proven"], "the entry stands in the field still");
+  assert.deepEqual(await report(name, `document.getElementById("o").textContent = "Something went wrong."; e.target.reset();`), ["form-not-proven"]);
+  assert.deepEqual(await report(`${name}<label for="m">Email</label><input id="m" type="email">`, `document.getElementById("o").textContent = "Thanks " + v; e.target.reset();`), ["form-not-proven"], "somebody waits for that message");
+});
