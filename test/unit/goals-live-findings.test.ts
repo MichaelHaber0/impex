@@ -120,6 +120,25 @@ test("E-1791: a text that is not there stays an error when the new one is not th
   assert.deepEqual(ws.edit("a.md", "The fee is 2.9% for every card.", "The fee is 3.3% for every card payment on the free plan."), { path: "a.md", replaced: 0 });
 });
 
+test("E-1958: an edit that puts in the text it takes out says that nothing was changed, and is no change", async () => {
+  // Live, 8 of the 161 edits of goals 2 to 4: "Edited g_term.mjs: 1 replacement." for such an edit. The model took its script for corrected, ran it
+  // again, saw the same result and sent the same edit once more.
+  const same = { find: "- Quakers", replace: "- Quakers" };
+  const k = goalKit((ws) => [
+    calls("load_tools", () => ({ group: "workspace" })), calls("workspace_open", () => ({ title: "Terms", objective: "Count" })),
+    calls("workspace_write", () => ({ workspace: ws(), path: "terms.md", content: "- Chaff\n- Quakers\n" })),
+    calls("workspace_edit", () => ({ workspace: ws(), path: "terms.md", ...same })), calls("workspace_edit", () => ({ workspace: ws(), path: "terms.md", find: "- Acidity", replace: "- Acidity" })),
+    { reply: "terms.md lists both terms.\nGOAL: done" },
+  ], "Write terms.md with two terms.");
+  const g = await k.round();
+  const [first, second] = k.gemini.calls.at(-1)!.messages.filter((m) => m.role === "tool").slice(-2);
+  assert.match(first!.text, /^Nothing was changed in terms\.md: `find` and `replace` are the same text\./);
+  assert.match(second!.text, /not found in terms\.md/, "and a text that is not there is still said to be missing");
+  const edit = k.app.tools.get("workspace_edit")!;
+  assert.deepEqual([same, { find: "a", replace: "b" }].map((c) => edit.riskFor!({ workspace: k.ws(), path: "terms.md", ...c })), ["read_only", "reversible"], "it backs no claim of a change");
+  assert.equal(g.status, "done", g.notes);
+});
+
 // ---------------------------------------------------------------- E-1795: a call refused for a missing field
 
 test("E-1795: a call without a field it needs is put right by the complete one, and by nothing else", async () => {

@@ -213,7 +213,7 @@ export class Workspace {
     return { path: clean, bytes: data.length, created: !before };
   }
 
-  /** Replace exactly one occurrence of `find` (or every one with `all`). `replaced: 0`: it was done before, the new text is there already. */
+  /** Replace exactly one occurrence of `find` (or every one with `all`). `replaced: 0`: the new text is there already, from before or because it is the old one. */
   edit(rel: string, find: string, replace: string, o: { all?: boolean; worker?: string } = {}): { path: string; replaced: number } {
     if (!find) throw new Error("Say what text to replace.");
     const text = this.read(rel).toString("utf8");
@@ -224,6 +224,7 @@ export class Workspace {
       throw new Error(`The text to replace was not found in ${this.rel(rel)}.`);
     }
     if (count > 1 && !o.all) throw new Error(`The text to replace occurs ${count} times in ${this.rel(rel)}; give more context or set all.`);
+    if (find === replace) return { path: this.rel(rel), replaced: 0 };
     const next = o.all ? text.split(find).join(replace) : text.replace(find, () => replace);
     this.write(rel, next, o.worker !== undefined ? { worker: o.worker } : {});
     return { path: this.rel(rel), replaced: o.all ? count : 1 };

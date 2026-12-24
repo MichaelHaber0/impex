@@ -193,8 +193,11 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     contained: true,
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, path: rel, find: z.string().min(1).max(100_000), replace: z.string().max(200_000), all: z.boolean().optional(), worker }).strict(),
+    // One that puts in what it takes out changes nothing, so it backs no claim of a change (E-1958).
+    riskFor: (i) => (i.find === i.replace ? "read_only" : "reversible"),
     async run(i) {
       const r = get(i.workspace).edit(i.path, i.find, i.replace, { all: i.all ?? false, ...by(i.worker) });
+      if (i.find === i.replace) return `Nothing was changed in ${r.path}: \`find\` and \`replace\` are the same text. Give in \`replace\` what it should become.`;
       return r.replaced ? `Edited ${r.path}: ${r.replaced} replacement${r.replaced === 1 ? "" : "s"}.` : `Nothing to change in ${r.path}: the text to replace is not there, and the new text is there already.`;
     },
   };
