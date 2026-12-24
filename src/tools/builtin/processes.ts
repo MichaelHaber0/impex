@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { fencedPlan } from "../../shell/fence.ts";
 import { commandIsThirdParty, keepingScratch } from "./trust.ts";
+import { runGuarded, type ProtectedOptions } from "./protected.ts";
 import { childEnv, needFolder } from "./pc.ts";
 import { CODE_GROUP } from "./code.ts";
 
@@ -166,7 +167,8 @@ const startInput = z.object({
 }).strict();
 const idInput = z.object({ id: z.string().regex(/^p\d{1,6}$/), tail: z.number().int().min(200).max(60_000).optional().describe("Characters from the end. Default 6000.") }).strict();
 
-export function processTools(pm: ProcessManager): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+/** `guarded`: IMPEX's own folder and data, whose safety code and permission state no command changes, a background one included (E-1647). */
+export function processTools(pm: ProcessManager, guarded: ProtectedOptions = {}): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const start: Tool<z.infer<typeof startInput>> = {
     name: "process_start",
     description: "Start a command that keeps running in the background (a dev server, a watcher, a long build) and return at once with its first output. Read more with process_output, end it with process_stop. Use shell for commands that finish.",
@@ -176,7 +178,7 @@ export function processTools(pm: ProcessManager): Tool<any>[] { // eslint-disabl
     untrustedOutput: true,
     untrustedFor: (i) => commandIsThirdParty(i.command, i.cwd),
     input: startInput,
-    run: (i, ctx) => keepingScratch(i.command, i.cwd, ctx, async (): Promise<ToolOutput> => {
+    run: (i, ctx) => runGuarded(i.command, i.cwd, guarded, () => keepingScratch(i.command, i.cwd, ctx, async (): Promise<ToolOutput & { failed: boolean }> => {
       const p = pm.start({ command: i.command, owner: ownerOf(ctx), ...(i.cwd ? { cwd: i.cwd } : {}), ...(i.name ? { name: i.name } : {}) });
       const until = Date.now() + (i.wait_s ?? 5) * 1000;
       while (Date.now() < until && !ctx.signal.aborted && p.state === "running" && !(pm.output(p.id)?.text.trim())) await new Promise((r) => setTimeout(r, 100));
@@ -184,8 +186,8 @@ export function processTools(pm: ProcessManager): Tool<any>[] { // eslint-disabl
       const out = pm.output(p.id)!;
       const failed = p.state === "exited" && p.exitCode !== 0;
       const head = p.state === "running" ? `Started ${p.id} (pid ${p.pid}); it is running.` : `${p.id} exited with code ${p.exitCode}.`;
-      return { text: `${head}\n${tail(out.text.trim(), 3000) || "(no output yet)"}`, ...(failed ? { failed: true } : {}) };
-    }),
+      return { text: `${head}\n${tail(out.text.trim(), 3000) || "(no output yet)"}`, failed };
+    })),
   };
   const output: Tool<z.infer<typeof idInput>> = {
     name: "process_output",

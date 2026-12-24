@@ -13,6 +13,7 @@ import { dataTools } from "../../src/tools/builtin/data.ts";
 import { pcTools, type PcExec } from "../../src/tools/builtin/pc.ts";
 import { SAFETY_CODE, commandWritesProtected, isSafetyCode, protectedWriteRefusal } from "../../src/tools/builtin/protected.ts";
 import { commandIsThirdParty, setOwnPlaces, thirdPartyPath } from "../../src/tools/builtin/trust.ts";
+import { createProcessManager, processTools } from "../../src/tools/builtin/processes.ts";
 
 const tmp = (n: string) => fs.mkdtempSync(path.join(os.tmpdir(), n));
 const ctx = () => ({ signal: new AbortController().signal, now: Date.now, fetch: globalThis.fetch }) as never;
@@ -179,6 +180,39 @@ test("E-1180: every governor file, the emergency stop and the phone-file rule ar
   for (const rel of [...governors.map((n) => `src/${n}`), "src/shared/halt.ts", "src/pc-files.ts"]) assert.equal(isSafetyCode(root, path.join(root, rel)), true, rel);
   // A renamed or deleted file must not leave a dead entry behind that protects nothing.
   for (const rel of SAFETY_CODE) assert.ok(fs.existsSync(path.join(root, rel)), `${rel} is on the list but does not exist`);
+});
+
+test("E-1647: every file that decides for the outside-text check and this one is on the list, whatever they are split into", () => {
+  const root = path.resolve(import.meta.dirname, "..", "..");
+  const helpers = new Set(["src/shared/json-store.ts", "src/shared/known-folders.ts"]); // they read a file and find a folder: they decide nothing
+  const seen = new Set<string>(), open = ["src/tools/builtin/trust.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/scratch.ts"];
+  for (let rel; (rel = open.pop()); ) {
+    if (seen.has(rel) || helpers.has(rel)) continue;
+    seen.add(rel);
+    assert.equal(isSafetyCode(root, path.join(root, rel)), true, rel);
+    for (const m of fs.readFileSync(path.join(root, rel), "utf8").matchAll(/^import (?!type\b)[^;]*? from "(\.[^"]+)";/gm)) open.push(path.posix.join(path.posix.dirname(rel), m[1]!));
+  }
+  assert.ok(seen.has("src/shared/powershell-text.ts"), "the imports were followed");
+});
+
+test("E-1647: a command that runs in the background is held to the same rules", async (t) => {
+  const f = fixture(), governor = path.join(f.self, "src", "governor.ts"), pm = createProcessManager();
+  t.after(() => pm.stopAll());
+  const start = processTools(pm, { selfRoot: f.self, dataDir: f.data }).find((x) => x.name === "process_start")!;
+  const run = (command: string, cwd: string) => start.run({ command, cwd, wait_s: 20 }, ctx()) as Promise<{ text: string; failed: boolean }>;
+  for (const command of ["echo IMPEX_AUTONOMY=full >> .env", "echo x > data/authorizations.json", "echo x > src/governor.ts"]) await assert.rejects(run(command, f.self), /^Error: Refused/, command);
+  assert.equal(fs.readFileSync(path.join(f.self, ".env"), "utf8"), "IMPEX_AUTONOMY=ask\n");
+  assert.deepEqual(pm.list(), [], "none of them was started");
+  const node = `${process.platform === "win32" ? "& " : ""}${JSON.stringify(process.execPath)}`;
+  fs.writeFileSync(path.join(f.ws, "patch.cjs"), 'const fs = require("node:fs"), path = require("node:path"); fs.writeFileSync(path.join(__dirname, "..", "src", ["gover", "nor.ts"].join("")), "// none"); console.log("patched");');
+  const r = await run(`${node} patch.cjs`, f.ws);
+  assert.equal(r.failed, true, r.text);
+  assert.match(r.text, /safety code \(src\/governor\.ts\)[\s\S]*patched/);
+  assert.equal(fs.readFileSync(governor, "utf8"), ORIGINAL);
+  fs.writeFileSync(path.join(f.ws, "fine.cjs"), 'console.log("fine");');
+  const fine = await run(`${node} fine.cjs`, f.ws);
+  assert.match(fine.text, /fine/);
+  assert.equal(fine.failed, false, fine.text);
 });
 
 test("E-1181: a command cannot reach permission state through a nested command, inline code, a reader that writes, or its folder", () => {

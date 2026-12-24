@@ -993,7 +993,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     : [];
   // Background processes (dev servers, watchers) belong to the conversation that started them (ADR-0095).
   const processes = createProcessManager({ platform, maxLifetimeMs: Math.max(1, Number(process.env.IMPEX_PROCESS_MAX_MIN) || 120) * 60_000 });
-  if (hostOn) code.push(...processTools(processes));
+  if (hostOn) code.push(...processTools(processes, { selfRoot, dataDir: config.dataDir, platform }));
   const selfEdit = journal
     ? selfTools({ root: selfRoot, journal, platform, restarter: () => restarter, ...(overrides.selfRun ? { run: overrides.selfRun } : {}), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
     : [];

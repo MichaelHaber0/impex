@@ -7,8 +7,9 @@
 // - a shell command that changed safety code without naming it (a script, base64, a variable) has the files put back
 //   from a copy taken just before it ran, and its step fails. Running code keeps what it loaded at start, so the
 //   change is undone before any restart could load it.
-// Limits: a detached process that writes after the command returned is not seen; permission state is only checked by
-// name in commands (IMPEX writes it itself while a command runs, so it cannot be put back blindly). See ADR-0281.
+// Limits: a program that writes after the call returned (a detached one, or one that process_start left running) is not
+// seen; permission state is only checked by name in commands (IMPEX writes it itself while a command runs, so it cannot
+// be put back blindly). See ADR-0281.
 import fs from "node:fs";
 import path from "node:path";
 import { knownFolders, type KnownFolders } from "../../shared/known-folders.ts";
@@ -27,8 +28,8 @@ export const SAFETY_CODE: readonly string[] = [
   "src/directives/", "src/authz/", "src/pc-scopes.ts", "src/secrets/", "src/shell/",
   "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts",
   "src/tools/registry.ts", "src/tools/engine-folder.ts",
-  "src/tools/builtin/trust.ts", "src/tools/builtin/scratch.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/fetch-url.ts",
-  "src/shared/realpath.ts", "src/shared/command-text.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/workspace/egress.ts", "src/pc-files.ts",
+  "src/tools/builtin/trust.ts", "src/tools/builtin/scratch.ts", "src/tools/builtin/code-reach.ts", "src/tools/builtin/new-files.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/processes.ts", "src/tools/builtin/fetch-url.ts",
+  "src/shared/realpath.ts", "src/shared/command-text.ts", "src/shared/command-parts.ts", "src/shared/command-marks.ts", "src/shared/powershell-text.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/login-guard.ts", "src/http/host-guard.ts", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
   "src/config/paid.ts", "src/config/registry.ts",
 ];
