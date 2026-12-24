@@ -5,6 +5,7 @@
 // "browser" verification may be called tested. Nothing here is a taste score: every number is a stated rule or a count.
 import fs from "node:fs";
 import path from "node:path";
+import { contrast } from "./colors.ts";
 import { AFTER_SENDING, checkStatic, scanSite, type SiteFiles } from "./check-static.ts";
 import { Findings, categoryScores, count, lineOf, passes, sortFindings, type Finding } from "./findings.ts";
 import type { FlowResult, Flow } from "./flows.ts";
@@ -124,6 +125,12 @@ function browserError(e: string, fix: string): Omit<Finding, "page" | "viewport"
 }
 
 /** Audit numbers of one visit become findings. */
+/** What to write (E-2064). The grey of a hint in a field is mostly the browser's own: no style of the site names it. */
+export function contrastFix(c: { sel: string; bg: string; min: number }, dark: boolean): string {
+  const colour = ["#595959", "#b3b3b3", "#000000", "#ffffff"].find((x, i) => (i < 2 ? c.sel.endsWith("::placeholder") : true) && contrast(x, c.bg) >= c.min) ?? "#000000";
+  if (c.sel.endsWith("::placeholder")) { const rule = `input::placeholder, textarea::placeholder { color: ${colour}; opacity: 1; }`; return `In the site's css: ${dark ? `@media (prefers-color-scheme: dark) { ${rule} }` : rule}. Without such a rule the browser takes a grey of its own.`; }
+  return `Change the text's colour or the background: on this background ${colour} passes (the design tokens var(--text) and var(--muted) pass on the page's own)${dark ? ". This is the dark look: the colours in @media (prefers-color-scheme: dark)" : ""}.`;
+}
 export function visitFindings(v: Visit, page: string, vp: Viewport, out: Findings, o: { dark?: boolean; isHome?: boolean; notes?: number } = {}): void {
   const label = `${viewportLabel(vp)}${o.dark ? " dark" : ""}`;
   const add = (f: Omit<Finding, "page" | "viewport">) => out.add({ ...f, page, viewport: label });
@@ -151,7 +158,7 @@ export function visitFindings(v: Visit, page: string, vp: Viewport, out: Finding
   const ov = a.overflow;
   if (ov.page) add({ id: "overflow-x", severity: "major", category: "layout", message: `The page scrolls sideways: its content is ${ov.scrollW}px wide in a ${ov.vw}px window.`, where: ov.offenders.slice(0, 3).map((x: any) => `${x.sel} (${x.left}..${x.right}px "${x.text}")`).join("; "), fix: "Let the wide elements shrink (max-width:100%, flex-wrap, grid with minmax(min(100%,16rem),1fr), overflow-wrap:anywhere for long words); never use fixed pixel widths wider than the screen." }); // eslint-disable-line @typescript-eslint/no-explicit-any
   else if (ov.offenders.length) add({ id: "content-cut-off", severity: "major", category: "layout", message: `Content runs past the edge of a ${ov.vw}px window but is hidden, so visitors cannot read it.`, where: ov.offenders.slice(0, 3).map((x: any) => `${x.sel} "${x.text}"`).join("; "), fix: "Remove overflow-x:hidden as a cover-up and make those elements fit." }); // eslint-disable-line @typescript-eslint/no-explicit-any
-  for (const c of a.contrast.fails.slice(0, 5)) add({ id: "contrast", severity: "major", category: "a11y", message: `Text "${c.text}" has contrast ${c.ratio}:1 (needs ${c.min}:1): ${c.fg} on ${c.bg}, ${c.size}px.`, where: c.sel, fix: "Darken the text or lighten the background until it reaches the ratio (the design tokens var(--text) and var(--muted) already do)." });
+  for (const c of a.contrast.fails.slice(0, 5)) add({ id: "contrast", severity: "major", category: "a11y", message: `Text "${c.text}" has contrast ${c.ratio}:1 (needs ${c.min}:1): ${c.fg} on ${c.bg}, ${c.size}px.`, where: c.sel, fix: contrastFix(c, Boolean(o.dark)) });
   if (a.contrast.unknown > 0) add({ id: "contrast-unverified", severity: "minor", category: "a11y", message: `${a.contrast.unknown} text elements sit on gradients or pictures and could not be measured.`, fix: "Put text on a solid colour, or check it by eye." });
   const told = (where: string) => out.list.some((f) => f.id === "img-broken-rendered" && f.page === page && f.where === where);
   for (const b of a.images.broken) if (!o.dark || !told(b.sel)) add({ id: "img-broken-rendered", severity: "major", category: "content", ...(/^(?:https?:)?\/\//i.test(b.src) ? { message: `The picture ${b.src} is on another site, which this check does not open: nobody has seen whether it exists.`, fix: "Save the picture into the site folder (site_image finds free ones), or leave it out." } : { message: `The picture ${b.src} did not load.`, fix: "Add the file or fix the path." }), where: b.sel });
