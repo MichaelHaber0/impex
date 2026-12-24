@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-291 settings in use, 19 retired. 132 are read once at start by `src/config/` (Loader: yes):
+292 settings in use, 19 retired. 133 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -144,6 +144,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_NODE` | `node` | a path to node | PC | no | The Node.js the desktop app starts IMPEX with. |
 | `IMPEX_WEB_PUBLISH_URL` |  | an HTTPS origin | PC | yes | The server address the desktop updater publishes the shared web app to; needs IMPEX_SYNC_HOST and IMPEX_SYNC_KEY. |
 | `IMPEX_WEB_PUBLISH_DIR` | `/home/ubuntu/impex` | a folder on the server | PC | no | Where IMPEX lives on that server. |
+| `IMPEX_OWNER_NAME` |  | a name | PC or server | yes | What IMPEX calls the person it works for, in a copy that is not Michael's; the downloaded Windows app asks for it when it is installed. |
 
 ## Telegram, email, SMS and push
 

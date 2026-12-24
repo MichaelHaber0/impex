@@ -16,6 +16,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createAddress, createSettings } = require("./address.cjs");
 const { watchFolder } = require("./changes.cjs");
+const { installedAt, NEWER } = require("./installed.cjs");
 const { createKeeper, createOutput, helperAtWork, nodeProgram } = require("./keeper.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -25,9 +26,11 @@ const ICON = path.join(SELF, "icon.png");
 const WINDOW_BACKGROUND = "#151515";
 const arg = (name) => { const a = process.argv.find((x) => x.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : undefined; };
 
-const APP_ID = "IMPEX.Desktop";
+const INSTALLED = installedAt(ROOT); // the downloaded app (ADR-0412): its launcher starts and updates it
+const APP_ID = INSTALLED ? "IMPEX.App" : "IMPEX.Desktop";
 app.setAppUserModelId(APP_ID);
 app.setName("IMPEX");
+if (INSTALLED) app.setPath("userData", path.join(app.getPath("appData"), "IMPEX-App")); // beside a checkout on the same PC it is an app of its own
 nativeTheme.themeSource = "dark"; // a dark title bar to match the app
 
 // ---------- IMPEX's settings, read each time (the token stays on this PC; it goes after "#" and is never sent) ----------
@@ -108,10 +111,10 @@ function openApp(again = false) {
 }
 
 let notice = null; // kept, or a click on it does nothing once it is swept away
-function notify(title, body) {
+function notify(title, body, clicked = () => openAgain(false)) {
   if (quitting || !Notification.isSupported()) return;
   notice = new Notification({ title, body, icon: ICON });
-  notice.on("click", () => openAgain(false));
+  notice.on("click", clicked);
   notice.show();
 }
 const tellOwner = (why) => notify("IMPEX does not answer", `${why.split("\n")[0] || "It stops or does not start."} IMPEX keeps trying by itself.`);
@@ -134,7 +137,7 @@ function createWindow(wake) {
     win.setAppDetails({
       appId: APP_ID,
       appIconPath: path.join(SELF, "shortcut.ico"),
-      relaunchCommand: [process.execPath, SELF, '--node=' + NODE].map((part) => '"' + part + '"').join(" "),
+      relaunchCommand: (INSTALLED ? [INSTALLED.launcher] : [process.execPath, SELF, '--node=' + NODE]).map((part) => '"' + part + '"').join(" "),
       relaunchDisplayName: "IMPEX",
     });
   }
@@ -251,7 +254,28 @@ function publishPhoneInBackground() {
   publishPhoneUpdate()?.catch((error) => console.warn(`IMPEX phone update: ${error.message}`));
 }
 
+/** Leaves IMPEX to its launcher: `--after` brings the newest version and opens it, `--end` ends IMPEX as well. */
+function handOver(...args) {
+  spawn(INSTALLED.launcher, args, { detached: true, stdio: "ignore", cwd: path.dirname(INSTALLED.launcher) }).unref();
+  quitting = true;
+  app.quit();
+}
+const update = () => handOver("--after", String(process.pid));
+
+let offered = false; // once while the window runs: the next start brings the update anyway
+/** The installed app: is there a newer release? Its launcher knows, and checks where it comes from. */
+function lookForRelease(byHand) {
+  execFile(INSTALLED.launcher, ["--check", "--quiet"], { timeout: 60_000 }, (error) => {
+    if (error?.code === NEWER) {
+      if (byHand) return update();
+      if (!offered) notify("A new version of IMPEX is ready", "Click here to update now, or it comes the next time you start IMPEX.", update);
+      offered = true;
+    } else if (byHand) notify("IMPEX", error ? "Could not look for a new version. Check the internet connection." : "IMPEX is up to date.");
+  });
+}
+
 async function checkForUpdates(byHand) {
+  if (INSTALLED) return lookForRelease(byHand);
   reloadWaiting = true;
   const restart = await restartImpexIfNew(byHand);
   if (byHand) {
@@ -276,13 +300,13 @@ function makeTray() {
     { label: "Check for updates", click: () => checkForUpdates(true) },
     { label: "Restart IMPEX", click: () => void restartByHand().then((why) => { if (why) notify("IMPEX did not restart", why); }) },
     { type: "separator" },
-    { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings({ args: loginArgs() }).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, path: process.execPath, args: loginArgs() }) },
+    { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings(atLogin()).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, ...atLogin() }) },
     { type: "separator" },
-    { label: "Quit the app (IMPEX keeps running)", click: () => { quitting = true; app.quit(); } },
+    INSTALLED ? { label: "Quit IMPEX", click: () => handOver("--end") } : { label: "Quit the app (IMPEX keeps running)", click: () => { quitting = true; app.quit(); } },
   ]));
   tray.on("click", () => showWindow(false));
 }
-const loginArgs = () => [SELF, `--node=${NODE}`, "--hidden"];
+const atLogin = () => (INSTALLED ? { path: INSTALLED.launcher, args: ["--hidden"] } : { path: process.execPath, args: [SELF, `--node=${NODE}`, "--hidden"] });
 
 // The app opens sign-in pages, links and its own console: IMPEX's own pages in an app window, the rest in the browser. In every window,
 // also in one that such a page opened (E-1766).
@@ -307,6 +331,7 @@ app.whenReady().then(() => {
   // restarted again and again, in the middle of work. "Check for updates" in the tray still restarts it on demand;
   // IMPEX_AUTO_RESTART=on in .env brings the old behaviour back.
   setInterval(() => { applyWaiting(); if (autoRestartOn()) restartImpexIfNew(false); publishPhoneInBackground(); }, 30_000);
+  if (INSTALLED) setInterval(() => lookForRelease(false), 6 * 3_600_000);
   if (win) { win.on("blur", applyWaiting); win.on("hide", applyWaiting); }
 });
 app.on("window-all-closed", (e) => e.preventDefault()); // the tray keeps the app

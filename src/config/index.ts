@@ -1,3 +1,4 @@
+import { cleanName } from "../shared/owner-name.ts";
 import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
@@ -94,6 +95,8 @@ export interface Config {
   grants: { add: string[]; remove: string[] };
   /** Git account names, besides the owner of IMPEX's own repository, whose repositories count as his (E-03). */
   ownGitOwners: string[];
+  /** Whose copy this is, when it is not the one IMPEX was written for (E-301). */
+  ownerName?: string;
   apiPort: number;
   /**
    * Who may reach the window and the local API by name (E-449, ADR-0284): IMPEX_HTTP_HOSTS plus the hosts of
@@ -336,6 +339,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const retiredWhatsApp = {
     token: clean(env.WHATSAPP_TOKEN), appSecret: clean(env.WHATSAPP_APP_SECRET), verifyToken: clean(env.WHATSAPP_VERIFY_TOKEN),
   };
+  const ownerName = cleanName(clean(env.IMPEX_OWNER_NAME));
   const ownGitOwners = (clean(env.IMPEX_OWN_GIT_OWNERS) ?? "").split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
   const grantsAdd = toolList("IMPEX_GRANTS");
   const grantsRemove = toolList("IMPEX_ASK");
@@ -463,6 +467,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     telegramChats: Object.freeze(telegramChats) as number[],
     autonomy,
     ownGitOwners: Object.freeze(ownGitOwners) as string[],
+    ...(ownerName ? { ownerName } : {}),
     grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
     sessionLog: Object.freeze({ enabled: sessionLogOn, idleMs: sessionIdleMin * 60_000, dir: sessionDir ? path.resolve(sessionDir) : path.join(path.resolve(dataDir), "session-reports") }),
     feedback: Object.freeze({ ...(feedbackEmail ? { email: feedbackEmail } : {}), spool: feedbackSpool ? path.resolve(feedbackSpool) : path.join(path.resolve(dataDir), "public", "feedback-spool") }),
