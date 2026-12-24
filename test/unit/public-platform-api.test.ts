@@ -64,7 +64,7 @@ async function setup(t: TestContext, o: { userRequestsPerDay?: number; trainer?:
     return r.cookie;
   };
   const admin = (path: string, body?: unknown) => fetch(`${base}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
-  return { post, register, codes, requests, admin, base, platform };
+  return { post, register, codes, requests, admin, base, platform, accounts };
 }
 
 test("sign up, chat, remember in the user's own words, and see it recalled next time", async (t) => {
@@ -87,7 +87,7 @@ test("sign up, chat, remember in the user's own words, and see it recalled next 
 });
 
 test("one account cannot read, write or delete another's conversations, memory or tasks", async (t) => {
-  const { post, register } = await setup(t);
+  const { post, register, platform, accounts } = await setup(t);
   const a = await register("a@example.test");
   const b = await register("b@example.test");
   const conv = (await post("/api/conversations/create", { title: "A private" }, a)).body;
@@ -101,7 +101,9 @@ test("one account cannot read, write or delete another's conversations, memory o
   assert.equal((await post("/api/memory/update", { id: mem.id, text: "hijack" }, b)).status, 404);
   assert.equal((await post("/api/tasks/cancel", { id: task.id }, b)).body.ok, false);
   assert.equal((await post("/api/tasks/start", { conversation: conv.id, text: "x" }, b)).status, 404);
-  const exported = JSON.stringify((await post("/api/export", {}, b)).body);
+  for (const [who, text] of [["a", "A private gift"], ["b", "B's bread"]] as const) platform.state.set(accounts.accountForEmail(`${who}@example.test`)!, "lists", { lists: { shopping: [{ text, done: false, added: "" }] } });
+  const download = (await post("/api/export", {}, b)).body, exported = JSON.stringify(download);
+  assert.deepEqual(download.lists, { shopping: [{ text: "B's bread", done: false }] }); // the lists kept by text are in the download (E-1859)
   assert.doesNotMatch(exported, /Ostrander|A-only|A private/); // a word: a bare number can turn up in a timestamp or an id (E-1556)
   assert.equal((await post("/api/messages", { id: conv.id })).status, 401); // no session
 });

@@ -32,7 +32,7 @@ export const lineHelp = (can: { calls: boolean; voice: boolean }) => [
   "• Sums, dice, sorting and puzzles: a small program works them out.",
   "• Bigger jobs run in the background: I text you progress and the result. Text status or stop any time.",
   "• \"Every weekday at 8, send me the news about…\" or \"Tell me when the price drops below $50\"",
-  "• Reminders, things to remember, and what you send me: photos, voice notes, PDFs, Word and Excel files.",
+  "• Reminders, \"add milk to my shopping list\", things to remember, and what you send me: photos, voice notes, PDFs, Word and Excel files.",
   ...(can.calls ? ["• \"Call me\" to talk live."] : []),
   ...(can.voice ? ["• \"Answer with a voice note\" to hear me."] : []),
   "• \"Connect my iPhone\" for alarms, timers, calendar events, notes and texts from your number (iOS 27).",

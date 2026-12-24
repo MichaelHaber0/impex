@@ -25,6 +25,7 @@ import type { MailService } from "./mail/service.ts";
 import { reminderTools } from "./reminders.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
+import { keptLists, listsBear, listTool } from "./lists.ts";
 import { outsideClaim, unbackedClaims } from "./claims.ts";
 import { clockLine, timezoneTool, worldClock } from "./clock.ts";
 import { phoneTools, type Phones } from "./iphone.ts";
@@ -94,15 +95,15 @@ const NOTE_STYLE = `The user wants this answer as a voice note: your reply is re
 const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. Reply in plain text.";
 const MAKERS = ["make_file", "make_slides", "make_event", "make_contact", "make_qr", "make_chart", "make_animation", "make_sound", "make_picture", "run_program"] as const;
 /** The map is not among them: its rules allow what a person asks for now, not questions that come back by themselves. */
-const BACKGROUND_TOOLS = new Set<string>(["calculate", "search_memory", "research", "web_search", "read_page", "news", "exchange_rate", "make_document", "make_spreadsheet", ...MAKERS]);
+const BACKGROUND_TOOLS = new Set<string>(["calculate", "search_memory", "research", "web_search", "read_page", "news", "exchange_rate", "lists", "make_document", "make_spreadsheet", ...MAKERS]);
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
-export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_slides: 15, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_animation: 10, make_sound: 10, make_picture: 10, run_program: 40, find_places: 30, directions: 20, one_tap_link: 40, exchange_rate: 40, news: 30, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
+export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_slides: 15, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_animation: 10, make_sound: 10, make_picture: 10, run_program: 40, find_places: 30, directions: 20, one_tap_link: 40, lists: 200, exchange_rate: 40, news: 30, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, stress_test_models: 10 } as const;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
 const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, make_chart: 40_000, make_animation: 100_000, make_sound: 60_000, make_picture: 130_000, run_program: 45_000, find_places: 50_000, directions: 50_000, one_tap_link: 45_000, exchange_rate: 15_000, news: 30_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
-const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000, stress_test_models: 8_000, run_program: 6_000, news: 7_000 };
+const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000, stress_test_models: 8_000, run_program: 6_000, news: 7_000, lists: 8_000 };
 /** The memory of a public user's program; the owner's may use twice that (PROGRAM_LIMITS). */
 const PROGRAM_BYTES = 16 * 1024 * 1024;
 
@@ -277,6 +278,7 @@ export class PlatformChat {
     }
     const state = this.state;
     const zone = () => state?.zone(t.account);
+    if (state) abilities.push(declare({ tool: listTool({ account: t.account, state, web, userText }), permissions: ["tenant.memory.read", "tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.lists }));
     if (state) abilities.push(declare({ tool: timezoneTool({ account: t.account, state, tainted: () => web.tainted, now: this.now, changed: (z) => this.work?.rezone(t.account, z) }), permissions: ["tenant.settings"], cost: "$0", perDay: ALLOWANCES.set_timezone }));
     if (this.phones) {
       const p = phoneTools({ link: this.phones.of(t.account), web, said, zone, now: this.now });
@@ -305,6 +307,9 @@ export class PlatformChat {
     }
     return abilityRegistry(t.account, background ? abilities.filter((a) => BACKGROUND_TOOLS.has(a.tool.name)) : abilities, this.budget);
   }
+
+  /** The account's kept lists, for its own download. */
+  lists(account: string) { return this.state ? keptLists(this.state, account) : {}; }
 
   /** What the call page may do for this account now: write down speech, speak with the server's voice. */
   callAbilities(account: string, privateRequest = false): { listen: boolean; speak: boolean } {
@@ -594,16 +599,18 @@ export class PlatformChat {
           o.onStep?.(call.name);
           called.add(call.name);
           const out = await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(slow), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
-          if (!out.isError) did.add(call.name);
+          // Looking at a list puts nothing on it.
+          if (!out.isError) did.add(call.name === "lists" && (call.input as { do?: unknown }).do === "show" ? "lists_seen" : call.name);
           messages.push({ role: "tool", toolCallId: call.id, text: out.text.slice(0, OUTPUT_CHARS[call.name] ?? 4000), ...(out.isError ? { isError: true } : {}) });
         }
         reply = res.text.trim();
       }
       if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
+      const unbacked = (r: string) => unbackedClaims(r, this.state && listsBear(this.state, account, r) ? new Set([...did, "lists"]) : did);
       if (no) {
         const nothing = !reply || saysOk(reply);
         if (did.size > no.done) reply = nothing ? "" : reply;
-        else if (nothing || outsideClaim(reply, asks, did) || unbackedClaims(reply, did).length) reply = no.reply;
+        else if (nothing || outsideClaim(reply, asks, did) || unbacked(reply).length) reply = no.reply;
       }
       if (!reply && files.files.length) reply = `Here ${files.files.length === 1 ? "is" : "are"} ${files.files.map((f) => f.name).join(", ")}.`;
       if (bg && !reply) return { reply: "", limited: "no-answer" };
@@ -611,7 +618,7 @@ export class PlatformChat {
       if (!o.voice) reply = web.credited(reply);
       // A draft made in this turn is always shown to the user in full, whatever the model said about it.
       if (previews.length) reply = `${reply}\n\n${previews.join("\n\n")}`;
-      if (this.phones && !bg) for (const c of unbackedClaims(reply, did)) reply = `${reply}\n\n${c}`;
+      if (this.phones && !bg) for (const c of unbacked(reply)) reply = `${reply}\n\n${c}`;
       const outside = bg ? undefined : outsideClaim(reply, asks.slice(0, 3), did);
       if (outside) reply = `${reply}\n\n${outside}`;
       if (notes.length) reply = `${reply}\n\n(${notes.join(" ")})`;
