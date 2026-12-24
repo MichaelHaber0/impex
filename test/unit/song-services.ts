@@ -27,6 +27,8 @@ export interface FakeSong {
   searchable?: boolean;
   /** How much it is played, as Deezer counts it: when nothing is said, a song many people know. */
   plays?: number;
+  /** The library's first page for the title is full of others: only asked for with its singer it shows this one. */
+  further?: boolean;
 }
 export interface Services { fetch: typeof fetch; asked: string[]; songs: FakeSong[] }
 
@@ -47,7 +49,7 @@ export function musicServices(o: { songs: FakeSong[]; down?: string[]; /** The s
     if (url.hostname === "api.deezer.com") return json({ data: found.map((s) => ({ title: s.title, artist: { name: s.artist }, rank: s.plays ?? 500_000 })) });
     if (url.hostname === "lrclib.net") {
       const title = letters(url.searchParams.get("track_name") ?? ""), artist = letters(url.searchParams.get("artist_name") ?? "");
-      return json(o.songs.filter((s) => letters(s.title).includes(title) && (!artist || letters(s.artist).includes(artist))).flatMap((s) => Array.from({ length: s.texts }, () => ({ trackName: s.title, artistName: s.artist, plainLyrics: s.words }))));
+      return json(o.songs.filter((s) => letters(s.title).includes(title) && (artist || !s.further) && (!artist || letters(s.artist).includes(artist))).flatMap((s) => Array.from({ length: s.texts }, () => ({ trackName: s.title, artistName: s.artist, plainLyrics: s.words }))));
     }
     throw new Error(`no such service in this test: ${url.hostname}`);
   }) as typeof fetch;

@@ -174,7 +174,26 @@ for (const [line, run] of LINES) {
     }, web(carols()));
     await run(says(`That's the opening line of "What Child Is This", a carol.`, "Let me think."), async (ask) => {
       await ask(question);
-      assert.match(await ask("continue"), /“(?:On Mary's lap is sleeping\?|Whom angels greet with anthems sweet)”/);
+      assert.equal(await ask("continue"), "Next: “On Mary's lap is sleeping?”");
+    }, web(carols()));
+  });
+
+  // Live, 2026-12-24: the model named the song and gave no line. "continue" then left one out: the lookup had told the model about it.
+  test(`${line}: a song goes on behind the last line they were given, not behind one that only a model saw`, async () => {
+    const said = (answer: string) => says(answer, "Hm.", "Hm.", "Hm.");
+    await run(said(`That's the opening line of "What Child Is This" by The Carolers. Did you want something from it?`), async (ask) => {
+      await ask(question);
+      assert.equal(await ask("continue"), "Next: “On Mary's lap is sleeping?”");
+      assert.equal(await ask("continue"), "Next: “Whom angels greet with anthems sweet”");
+    }, web(carols()));
+    await run(said(`"What Child Is This" by The Carolers! It goes on: "On Mary's lap is sleeping"`), async (ask) => {
+      await ask(question);
+      assert.equal(await ask("continue"), "Next: “Whom angels greet with anthems sweet”");
+    }, web(carols()));
+    // Half a line was typed: the whole of it comes next.
+    await run(said(`Ha, that's "What Child Is This", a carol by The Carolers.`), async (ask) => {
+      await ask("what child is this who laid to rest on marys lap");
+      assert.equal(await ask("continue"), "Next: “On Mary's lap is sleeping?”");
     }, web(carols()));
   });
 

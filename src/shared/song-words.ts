@@ -245,9 +245,14 @@ function laidOut(lines: readonly string[]) {
 
 /** What a crowd sings behind a line, and no text has: "sweet caroline ba ba ba". */
 const CROWD = /(?:[\s,!.]+(?:b[ao]+h?|d[aou]+h?|l[ae]+h?|na+h?|o+h+|a+h+|bum|dum|hey|yeah|woah?|who+a+)){2,}[\s,!.]*$/i;
+/** A line and behind it who sings it: "... only be in your way by dolly parton". The singer is no word of the song. */
+export function singerSaid(words: string): { line: string; singer: string } | undefined {
+  const at = words.toLowerCase().lastIndexOf(" by "), singer = at < 0 ? "" : words.slice(at + 4).trim();
+  return at > 0 && singer.length >= 2 && singer.length <= 60 ? { line: words.slice(0, at), singer } : undefined;
+}
 /** Where in a song the words are, however they were spelled; undefined when there is nothing to compare. */
-export function hear(words: string, lines: readonly string[]): Heard | undefined {
-  const asked = letters(words).slice(0, LONGEST_ASKED);
+export function hear(text: string, lines: readonly string[]): Heard | undefined {
+  const words = text.slice(0, LONGEST_ASKED * 3), asked = letters(words).slice(0, LONGEST_ASKED);
   if (!asked || !lines.length) return undefined;
   const { row, words: all } = laidOut(lines);
   const place = (part: string) => {
@@ -256,8 +261,11 @@ export function hear(words: string, lines: readonly string[]): Heard | undefined
     const last = all.find((w) => w.to >= c.end - 1) ?? all[all.length - 1]!;
     return { score: 1 - c.slips / part.length, line: last.line, rest: lines[last.line]!.slice(last.end).replace(/^[\s,;:.\-–—!?"”)]+/, "") };
   };
-  const whole = place(asked), line = letters(words.replace(CROWD, ""));
-  if (whole.score < 0.85 && line.length >= 10 && line.length < asked.length) { const h = place(line.slice(0, LONGEST_ASKED)); if (h.score > whole.score) return h; }
+  const whole = place(asked);
+  for (const [least, less] of [[0.85, words.replace(CROWD, "")], [0.97, singerSaid(words)?.line ?? ""]] as const) {
+    const line = letters(less);
+    if (whole.score < least && line.length >= 10 && line.length < asked.length) { const h = place(line.slice(0, LONGEST_ASKED)); if (h.score > whole.score) return h; }
+  }
   // Two halves in the wrong order, or a line left out in between: each part on its own, the last one says where we are.
   const parts = words.split(/[,;/\n]+|\.{2,}|…/).map((p) => letters(p).slice(0, LONGEST_ASKED)).filter((p) => p.length >= 10);
   if (parts.length < 2 || whole.score >= 0.85) return whole;

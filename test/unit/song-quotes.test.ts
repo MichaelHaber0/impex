@@ -118,7 +118,7 @@ test("what a reply says about a line somebody only typed: which song it is, or s
   ]) assert.equal(tellsWhich(reply), false, reply);
   assert.equal(tellsOfSong("What's your favorite song or album of hers?"), true);
   // Words that could be a question are a line only when the answer says so of them.
-  for (const reply of [`That's the opening line of The Bicycles' "Daisy Bell" — 1965.`, `"Daisy Bell" by The Bicycles! It goes on: "I'm half crazy"`, `**Daisy Bell** by The Bicycles 🎵`, `Haha, you're quoting "Daisy Bell"!`, `That's Daisy Bell by The Bicycles!`, `Those are the lyrics of "Daisy Bell".`]) assert.equal(tellsALine(reply), true, reply);
+  for (const reply of [`That's the opening line of The Bicycles' "Daisy Bell" — 1965.`, `"Daisy Bell" by The Bicycles! It goes on: "I'm half crazy"`, `**Daisy Bell** by The Bicycles 🎵`, `Haha, you're quoting "Daisy Bell"!`, `Ha, that's "Daisy Bell", a waltz by The Bicycles.`, `Great song! "Daisy Bell" by The Bicycles.`, `Love that one! That's "Daisy Bell".`, `That's Daisy Bell by The Bicycles!`, `Those are the lyrics of "Daisy Bell".`]) assert.equal(tellsALine(reply), true, reply);
   for (const reply of [`"Daisy Bell" was written by Harry Dacre in 1892.`, `"Daisy Bell" by The Bicycles is lovely for a wedding.`, `They are a band. It's their song "Daisy Bell" that made them famous.`, "That's the Burj Khalifa in Dubai.", `Her newest song is from the album "Daisy Bell".`]) assert.equal(tellsALine(reply), false, reply);
   assert.equal(tellsOfSong(`It's a line of the poem "The Road Not Taken" by Robert Frost.`), false);
 });

@@ -34,8 +34,10 @@ const SMALL = new Set("a an and as at but by for from in into is it n nor of on 
 const OF_A_SONG = /\b(?:songs?|lyrics?|chorus|refrain|sings?|sang|sung|singing|singer|tune|anthem|band|carol|hymn|lullaby|nursery rhyme)\b|[\u{1F3B5}\u{1F3B6}\u{1F3A4}\u266A\u266B]/iu;
 const OF_OTHERS = /\b(?:poems?|poets?|poetry|novels?|books?|films?|movies?|plays?|speech|bible|psalms?|scripture|prayer|proverb|episode|sitcom)\b/i;
 const GOES_ON = /\b(?:goes on|continues|next (?:line|lyric|part|verse|bit|comes)|(?:line|part) (?:that |which )?(?:follows|comes next))\b/i;
+/** What a reply may start with before it names the song. */
+const AHA = String.raw`(?:(?:a+h+|o+h+|aha|oo+h|(?:ha)+h?|(?:he){2,}|hey|yes|yep|yup|nice(?: one)?|great (?:song|line|one|choice)|good one|(?:i )?love (?:it|that(?: one| song)?|this(?: one| song))|(?:a |what a )?classic)\b[\s,!.]*)?`;
 /** "That's “”", "this is a line from “”", or the title comes first: what was typed is out of that. */
-const IT_IS = /\b(?:that['’]?s|that is|this is|it['’]?s|it is|those are|these are|sounds like|(?:lines?|lyrics?|words) (?:from|of)|(?:is|are|comes?) from)\b[^.!?\n]{0,80}(?:“”|\*)|^[^\p{L}\p{N}“*]*(?:(?:ah|oh|aha|ooh|haha|yes|yep)\b[\s,!.]*)?(?:“”|\*)|^[^“\n.!?]{1,50}\s[—–-]\s[*_]*“”/iu;
+const IT_IS = new RegExp(String.raw`\b(?:that['’]?s|that is|this is|it['’]?s|it is|those are|these are|sounds like|(?:lines?|lyrics?|words) (?:from|of)|(?:is|are|comes?) from)\b[^.!?\n]{0,80}(?:“”|\*)|^[^\p{L}\p{N}“*]*${AHA}(?:“”|\*)|^[^“\n.!?]{1,50}\s[—–-]\s[*_]*“”`, "iu");
 /** Without quotes: "That's Bohemian Rhapsody by Queen". */
 const IT_IS_BARE = /\b(?:[Tt]hat['’]?s|[Tt]his is|[Ii]t['’]?s|[Ss]ounds like|[Ff]rom)\s+(?:from\s+)?\p{Lu}[^.!?\n“]{1,60}\sby\s+(?:the\s+)?[\p{Lu}\p{N}]/u;
 /** “Title” by Singer; Singer — “Title”; Singer's “Title”. */
@@ -59,7 +61,7 @@ export const tellsOfSong = (reply: string): boolean => { const said = outside(re
 export const tellsWhich = (reply: string): boolean => { const said = outside(reply); return tellsOfSong(reply) && (GOES_ON.test(said) || YOU_SING.test(said) || IT_IS.test(said) || IT_IS_BARE.test(said)); };
 /** The same about words that could also be a question ("what child is this"): it says that they are a line, or its first words name the song. */
 const A_LINE = /\b(?:lines?|lyrics?|words|chorus|hook|verse) (?:from|of|to|in)\b[^.!?\n]{0,80}(?:“”|\*)/i;
-const NAMES_IT = /^[^\p{L}\p{N}“*]*(?:(?:ah|oh|aha|ooh|haha|yes|yep)\b[\s,!.]*)?(?:(?:that['’]?s|this is|it['’]?s|sounds like)\b[^.!?\n]{0,60}(?:“”|\*)|(?:“”|\*+[^*\n]{1,80}\*+)(?:\s+by\s+(?:(?!(?:is|was|would|will|can|could|has|had|are|for|if)\b)[^\s.!?“”(—–]+\s*){1,6})?\s*(?:$|[.!?(—–\n\u{1F3B5}\u{1F3B6}]))/iu;
+const NAMES_IT = new RegExp(String.raw`^[^\p{L}\p{N}“*]*${AHA}(?:(?:that['’]?s|this is|it['’]?s|sounds like)\b[^.!?\n]{0,60}(?:“”|\*)|(?:“”|\*+[^*\n]{1,80}\*+)(?:\s+by\s+(?:(?!(?:is|was|would|will|can|could|has|had|are|for|if)\b)[^\s.!?“”(—–]+\s*){1,6})?\s*(?:$|[.!?(—–\n\u{1F3B5}\u{1F3B6}]))`, "iu");
 export const tellsALine = (reply: string): boolean => { const said = outside(reply); return tellsWhich(reply) && (GOES_ON.test(said) || YOU_SING.test(said) || A_LINE.test(said) || NAMES_IT.test(said) || IT_IS_BARE.test(said.slice(0, 120))); };
 
 /** "The Sound of Silence": nearly every word of a title is written large, and of a line only the first one. */

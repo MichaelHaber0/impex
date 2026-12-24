@@ -1,7 +1,7 @@
 // find_song (ADR-0378) against stand-ins for its three services. Every song text here is in the public domain; the singers are made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linkIn, NO_SONG, plainTitle, songCall, SongDesk, songTool, withoutLink } from "../../src/tools/builtin/song.ts";
+import { linkIn, NO_SONG, plainTitle, songCall, songCheck, SongDesk, songTool, withoutLink } from "../../src/tools/builtin/song.ts";
 import { createToolRegistry, type ToolOutput } from "../../src/tools/registry.ts";
 import { BALL_GAME, DAISY, musicServices, VALLEY, type Services } from "./song-services.ts";
 
@@ -68,6 +68,24 @@ test("who gets the credit: every text counts, then who is played most, and never
   assert.match(await which(musicServices({ songs: [other, film, known] }), "daisy daisy give me your answer do"), /^That's “Daisy Bell” by The Bicycles\./);
   const sampler = musicServices({ songs: [{ title: "Down in the Valley", artist: "Various Artists", year: 1990, words: VALLEY, texts: 4 }, { title: "Down in the Valley", artist: "The Hills", year: 1980, words: VALLEY, texts: 2, searchable: false }] });
   assert.match(await which(sampler, "down in the valley the valley so low"), /^That's “Down in the Valley” by The Hills\./);
+});
+
+// Live, 2026-12-24: "what song goes look if you had one shot" was answered with "That's “Lose Yourself”. The line is “One shot”.": the
+// library's first page for that title has other singers only, and the text there breaks the line in three.
+test("the singer somebody named gets the credit when the words are theirs, and the line is told as far as it was said", async () => {
+  const covers = Array.from({ length: 5 }, (_, i) => ({ title: "Daisy Bell", artist: `Singer ${"ABCDE"[i]}`, year: 2001 + i, words: DAISY, texts: 1, plays: 60_000 - i }));
+  const known = { title: "Daisy Bell", artist: "The Bicycles", year: 1965, words: DAISY, texts: 9, plays: 900_000, further: true }, small = { ...known, artist: "Tandem Two", plays: 200_000 };
+  const services = musicServices({ songs: [...covers, known, small] }), words = "daisy daisy give me your answer do";
+  const which = async (input: Parameters<typeof run>[2]) => (await run(songTool(new SongDesk()), services, { want: "which", ...input })).answer!;
+  assert.match(await which({ words, guess: "The Bicycles - Daisy Bell" }), /^That's “Daisy Bell” by The Bicycles\./);
+  // A guess is no proof that it is this singer's song: far behind the one everybody plays, the known one is told.
+  assert.doesNotMatch(await which({ words, guess: "Singer A - Daisy Bell" }), /Singer A/);
+  // Whoever names a singer means that singer.
+  assert.match(await which({ words: `${words} by tandem two` }), /^That's “Daisy Bell” by Tandem Two\./);
+  for (const title of ["daisy bell by tandem two", "daisy bell tandem two"]) assert.match(await which({ words: title, want: "lyrics" }), /^That's “Daisy Bell” by Tandem Two\. It opens with “Daisy, Daisy, give me your answer, do”/, title);
+  assert.doesNotMatch(await which({ words: "daisy bell", want: "lyrics" }), /Singer|Tandem/);
+  const broken = musicServices({ songs: [{ ...known, words: DAISY.replace("Daisy, Daisy, give me", "Daisy, Daisy\nGive me").replace("answer, do", "answer\nDo"), further: false }] });
+  assert.match((await run(songTool(new SongDesk()), broken, { words, want: "which" })).answer!, /The line is “Daisy, Daisy\nGive me your answer\nDo”\.$/);
 });
 
 test("a version of a song is that song: its title is told without the version, and \"no\" never offers another version", async () => {
@@ -199,6 +217,17 @@ test("no more than six lines of a song are quoted in a conversation, whichever w
   assert.match(said[7]!, /I can't quote more of it here\.\nAll the words: https:/);
 });
 
+test("what counts as quoted is what they got to read, also a line a model knew by itself", async () => {
+  const services = musicServices({ songs: [{ title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 }] });
+  const lines = BALL_GAME.split("\n"), desk = new SongDesk(), tool = songTool(desk), typed = "take me out to the ball game";
+  const answered = async (answer: string) => { const since = Date.now(); await run(tool, services, { words: typed }); songCheck(desk, "s1", { asked: typed, answer, since }, Date.now()); return desk.get("s1", Date.now())!.quoted; };
+  assert.equal(await answered(`That's "Take Me Out to the Ball Game", the old waltz.`), 0, "named, and no line of it");
+  assert.equal(await answered(`"Take Me Out to the Ball Game"! It goes on: "${lines[1]}".`), 1);
+  assert.equal(await answered(`"Take Me Out to the Ball Game"! "${lines[1]} / ${lines[2]} / ${lines[3]} / ${lines[4]}"`), 5);
+  assert.match((await run(tool, services, { words: typed })).answer!, /It goes on: “Take me out with the crowd”/);
+  assert.match((await run(tool, services, { then: "next_line" })).answer!, /as much of “Take Me Out to the Ball Game” by The Bleachers as I can quote/);
+});
+
 test("a song somebody thinks it is counts only when its text has the words", async () => {
   const services = musicServices({ songs: [
     { title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6, searchable: false },
@@ -307,6 +336,15 @@ test("a song asked for by its title is opened at its first line, also when the t
   // An opening line that only says the title again says nothing: the one after it comes with it.
   const ball = musicServices({ songs: [{ title: "Take Me Out to the Ball Game", artist: "The Bleachers", year: 1908, words: BALL_GAME, texts: 6 }] });
   assert.match((await run(songTool(new SongDesk()), ball, { words: "take me out to the ballgame", want: "lyrics" })).answer!, /^That's “Take Me Out to the Ball Game” by The Bleachers\. It opens with “Take me out to the ball game\nTake me out with the crowd”\./);
+});
+
+// Live, 2026-12-24: "lyrics to stand by me" went on after the first "stand by me" of the song: "by" was taken for "by whom".
+test("a title with \"by\" in it is a title, and one that is said twice is told once", async () => {
+  const DAY = "Strength I find to meet my trials here\nDay by day, and with each passing moment\nTrusting in my Father's wise bestowment\nI've no cause for worry or for fear";
+  const services = musicServices({ songs: [{ title: "Day by Day (Day By Day)", artist: "The Rowers", year: 1959, words: DAY, texts: 6 }] });
+  const ask = async (words: string) => (await run(songTool(new SongDesk()), services, { words, want: "lyrics" })).answer!;
+  for (const words of ["day by day", "day by day by the rowers", "day by day the rowers"]) assert.match(await ask(words), /^That's “Day by Day” by The Rowers\. It opens with “Strength I find to meet my trials here”/, words);
+  assert.ok(services.asked.every((u) => !/artist_name=day/i.test(u)), "a day sings nothing");
 });
 
 test("a title of one short word finds the song of that name, never a song that only has the word in it", async () => {
