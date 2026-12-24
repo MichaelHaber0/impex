@@ -1,7 +1,7 @@
 // A small model sometimes says "your alarm is set" without having done anything. On the owner's line the verifier catches
 // that; here a fixed check of the finished reply does (ADR-0345): a claim about the iPhone or a background job needs the
 // tool that did it to have succeeded in this turn. It adds a sentence and never rewrites the reply.
-import { asksToKnow } from "../shared/asks.ts";
+import { asksAboutTheWorld, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
 
 const NOT = /\b(?:not|n't|never|cannot|couldn'?t|can'?t|unable|if|once|when|would|want|should|shall|could|need|before|after you|to set|earlier|already)\b|\?/i;
 const CLAIMS: { says: RegExp; needs: readonly string[]; note: string }[] = [
@@ -20,7 +20,7 @@ const A_WORK = /\b(?:translat\w*|stor(?:y|ies)|tales?|poems?|songs?|lyrics|jokes
  * and "The message was sent in May" is the story: there only what IMPEX says of itself or of his own things is a claim (E-1917).
  */
 export function unbackedClaims(reply: string, did: ReadonlySet<string>, said = ""): string[] {
-  const facts = asksToKnow(said) || A_WORK.test(said);
-  const sentences = reply.replace(/["“][^"“”]*["”]/g, " ").split(/(?<=[.!?])\s+|\n+/).filter((s) => !facts || /\b(?:I|we|your)\b/i.test(s));
+  const facts = asksAboutTheWorld(said) || A_WORK.test(said), own = reply.replace(/["“][^"“”]*["”]/g, " ");
+  const sentences = (said && ordersNothing(said) ? withoutTheirNews(own, said) : own).split(/(?<=[.!?])\s+|\n+/).filter((s) => !facts || /\b(?:I|we|your)\b/i.test(s));
   return CLAIMS.filter((c) => !c.needs.some((n) => did.has(n)) && sentences.some((s) => c.says.test(s) && !NOT.test(s))).map((c) => c.note);
 }

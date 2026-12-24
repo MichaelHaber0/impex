@@ -460,7 +460,7 @@ export class PlatformChat {
         return { ...c, text: spoken(c.text) };
       };
       let looked = Boolean(bg); // the one lookup such a check may ask for: never for a step of a job
-      let held = "", heldUntil = 0; // the answer that went back, and until when a better one is waited for
+      let held = "", heldUntil = 0, least = 0; // the answer that went back, until when a better one is waited for, and how long that has to be
       let answered = false; // a model answered in this turn: the message's one request is spent
       let early = false; // the last thing a model wrote came with a tool call: "Let me look that up."
       const patience = Date.now() + (o.patienceMs ?? 0);
@@ -580,11 +580,12 @@ export class PlatformChat {
             messages.push({ role: "assistant", text: "", toolCalls: [call] });
             await lookup(call);
           }
-          const back = held ? undefined : checked(reply).nudge;
-          if (!back) break;
+          const c = held ? undefined : checked(reply);
+          if (!c?.nudge) break;
           held = reply;
+          least = c.unfit ? 1 : reply.length / 3; // shorter than that it is only an excuse
           heldUntil = Date.now() + 30_000;
-          messages.push({ role: "assistant", text: reply }, { role: "user", text: back });
+          messages.push({ role: "assistant", text: reply }, { role: "user", text: c.nudge });
           continue;
         }
         usedTools = true;
@@ -600,7 +601,7 @@ export class PlatformChat {
       if (only && !reply) reply = otherwise;
       if (!only) {
         if (early) reply = checked("").text || reply;
-        const last = checked(reply.length < held.length / 3 ? held : reply); // no answer came to that, or only an excuse
+        const last = checked(reply.length < least ? held : reply); // no answer came to that, or only an excuse
         reply = last.text;
         if (last.note) notes.push(last.note);
       }

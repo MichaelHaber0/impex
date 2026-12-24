@@ -55,10 +55,15 @@ const did = (step: { tool: string; input: unknown }): string => {
 const CLOCK_CLAIM = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully)\s+)*(?:set|added|created|made)\s+(?:you\s+)?(?:up\s+)?(?:an?\s+|the\s+|your\s+)?(?:[\w:.'’-]+\s+){0,3}?(?:(?:alarm|reminder)s?(?=\s+(?:for|at|to|on|called|labell?ed)\b|\s*(?:[.!,;:)]|$))|timers?(?=\s+for\s+(?:\d|an?\s|half|one|two|three|five|ten|fifteen|twenty|thirty)))/i;
 const CLOCK_TOOL = /^schedule_task$|^iphone_(?:reminder|event|alarm|timer)$|remind|alarm|timer|calendar|event/i;
 
-/** `facts`: he only asked to know something, so "the first email was sent in 1971" and "the event was cancelled in 1916" are the answer, and nobody's deed here (E-1917). */
-export interface Reads { facts?: boolean }
+/**
+ * `facts`: he only asked to know something, so "the first email was sent in 1971" and "the event was cancelled in 1916" are the answer, and nobody's
+ * deed here (E-1917). `unseen`: nothing was looked up, and what was done today, on Friday or in "your calendar" no model knows by itself.
+ */
+export interface Reads { facts?: boolean; unseen?: boolean }
+const FRESH = /\b(?:was|were|been|got)\b.{0,200}\b(?:your|today|tonight|yesterday|just now|this (?:morning|afternoon|evening|week)|last (?:night|week)|(?:an?|\d+|two|three|a few) (?:minutes?|hours?|days?) ago|at (?:\d{1,2}(?::\d\d)?\s?[ap]\.?m|noon|midnight)|(?:on|for) (?:mon|tues|wednes|thurs|fri|satur|sun)day|on the \d{1,2}(?:st|nd|rd|th))\b/i;
+const isFact = (sentence: string, o: Reads): boolean => HISTORY.test(sentence) || Boolean(o.facts && !(o.unseen && FRESH.test(sentence)));
 /** "The event was cancelled in 1916": older than IMPEX, so nothing it did. */
-const HISTORY = /\b(?:in|since|until|from|around|by|between|and|after|before) (?:the (?:early |late )?)?(?:1\d{3}|20(?:[01]\d|2[0-5]))(?:s\b|\b)|\bcentury\b/i;
+const HISTORY = /\b(?:in|on|since|until|from|around|by|between|and|after|before) (?:the (?:early |late )?|(?:\d{1,2}(?:st|nd|rd|th)? (?:of )?)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,? (?:\d{1,2}(?:st|nd|rd|th)?,? )?)?(?:1\d{3}|20(?:[01]\d|2[0-5]))(?:s\b|\b)|\bcentury\b/i;
 
 export function missingActionEvidence(answer: string, successfulSteps: readonly { tool: string; input: unknown }[], o: Reads = {}): boolean {
   const firstPerson = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully|permanently)\s+)*([^.!?\n]+)/gi;
@@ -71,9 +76,9 @@ export function missingActionEvidence(answer: string, successfulSteps: readonly 
     }
   }
   if (CLOCK_CLAIM.test(answer) && !has(CLOCK_TOOL) && !has(FILE_WORK)) return true;
-  const passive = o.facts ? "" : answer.split(/(?<=[.!?])\s+|\n+/).filter((s) => !HISTORY.test(s)).join("\n");
-  if (/\bemail (?:was |has been )?sent\b/i.test(passive) && !has(actionPatterns[0]!.tool)) return true;
-  if (/\bmessage (?:was |has been )?sent\b/i.test(passive) && !has(SENT)) return true;
+  const passive = answer.split(/(?<=[.!?])\s+|\n+/).filter((s) => /\b(?:email|message) (?:was |has been )?sent\b/i.test(s) && !isFact(s, o));
+  if (passive.some((s) => /\bemail (?:was |has been )?sent\b/i.test(s)) && !has(actionPatterns[0]!.tool)) return true;
+  if (passive.some((s) => /\bmessage (?:was |has been )?sent\b/i.test(s)) && !has(SENT)) return true;
   if (/\b(?:I|we) (?:have )?(?:sent|emailed)\b|\bemail (?:was |has been )?sent\b/i.test(answer)) {
     const recipients = [...answer.matchAll(/\bto\s+<?([\w.+-]+@[\w.-]+\.[a-z]{2,})\b/gi)].map((match) => match[1]!.toLowerCase());
     const sent = successfulSteps.filter((step) => actionPatterns[0]!.tool.test(step.tool));
@@ -167,9 +172,8 @@ const DESTINATION = /\b(?:to|into|in|on|onto)\s+([^,;:]*)/gi;
 /** The kinds of record a claim is about: the head (last) record noun of each thing changed ("the contact and the invoice" is two), not any noun in the sentence. */
 function claimedKinds(sentence: string, o: Reads): Array<(typeof subjects)[number]> {
   const active = ACTIVE_CLAIM.exec(sentence);
-  const passive = active || o.facts || HISTORY.test(sentence) ? undefined : PASSIVE_CLAIM.exec(sentence);
-  const hit = active ?? passive;
-  if (!hit) return [];
+  const hit = active ?? PASSIVE_CLAIM.exec(sentence);
+  if (!hit || (!active && isFact(sentence, o))) return [];
   const after = sentence.slice(hit.index + hit[0].length);
   // The thing changed: what comes after "I added" (up to its first preposition), or what comes before "was created"
   // without a leading phrase of place or time ("After the payment, the invoice was created").

@@ -1,7 +1,7 @@
 // Which requests are for words in the reply itself (write, fix, shorten, translate, list), and not for a change to something outside
 // it (E-1531); and how words are compared. Used by what checks an answer: own-words.ts, kept-elsewhere.ts, past-claims.ts. Pure code.
 
-import { DOES, HOW_TO_SAY } from "../shared/asks.ts";
+import { asksIfSo, DOES, HOW_TO_SAY } from "../shared/asks.ts";
 
 /** Things made of words, which a reply can hold. */
 export const WORDS = "sentences?|paragraphs?|texts?|wording|words?|phras(?:es?|ing)|grammar|spelling|typos?|punctuation|commas?|tone|style|versions?|verses?|stanzas?|lines?|chorus|lyrics?|rhymes?|poems?|haikus?|limericks?|sonnets?|raps?|songs?|stor(?:y|ies)|plots?|tales?|jokes?|riddles?|puns?|quotes?|captions?|bios?|slogans?|taglines?|titles?|headlines?|hooks?|intros?|introductions?|endings?|conclusions?"
@@ -58,6 +58,7 @@ export function wordsWork(said: string): boolean {
   const text = said.slice(0, 4_000), asked = withoutItsText(text); // the request comes first, or last
   const last = text.trim().split(/\n+/).at(-1)!;
   if (FIXES_THIS.test(asked) && asked.trim().length < text.trim().length) return true;
+  if (asksIfSo(asked)) return false; // "the email to ron was sent, right?"
   return [asked, ...(last !== text.trim() && last.length <= 120 ? [last] : [])].some((part) => ASKS.some((a) => a.test(part)) && !outside(part.replace(NOTE, "text").replace(TELLS, "$1 ").replace(NEW_WORDS, "$1 text ")));
 }
 
