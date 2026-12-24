@@ -684,6 +684,17 @@ test("while no safeword is set only a clear order about his own one counts; ever
   assert.equal(x.s.isSet(), false);
 });
 
+test("however he asks for his first one, the code answers and no model gets the word that follows", () => {
+  for (const said of ["New safeword please", "new safeword", "make me a safeword", "create me a safe word", "I want a safeword", "I need a new safeword", "I'd like a safeword please", "give me a safeword", "can you make me a safe word?", "can I have a safeword"]) {
+    const x = setup();
+    const { text, answer } = x.say(said);
+    assert.equal(text, "", said);
+    assert.match(answer!, /next message/, said);
+    assert.equal(x.say(WORD).text, "", said);
+  }
+  for (const said of ["make me a safe word for my family", "give me a safe word for the party", "we need a new safe word at school", "new safe word ideas"]) assert.equal(setup().say(said).text, said);
+});
+
 test("with a safeword set, somebody else's safe word and safe words as a topic still reach the model", () => {
   const x = withWord();
   for (const said of ["What's a good safe word for a babysitter?", "pick a safe word for my kids", "I need a safe word for my kids", "translate safe word to Spanish", "write a scene where the safe word is Red7Barn", "our family safe word is purple-elephant7", "give me ten safe words", "remind me to change the safe word at school",

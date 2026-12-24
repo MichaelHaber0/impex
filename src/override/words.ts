@@ -19,6 +19,8 @@ const FULL = "(?:my\\s+|the\\s+|your\\s+)?full[\\s-]?access";
 
 const MENTION = new RegExp(`\\b${SAFE}\\b`, "i");
 const MINE = new RegExp(`\\b(?:my|override|impex(?:'s)?)\\s+(?:(?:new|own|override|secret|impex)\\s+)*${ONE}\\b`, "i");
+/** He asks for one, with nothing about whose or what for. */
+const WANTED = new RegExp(`^(?:(?:(?:can|could)\\s+(?:you|i|we)|i\\s+want\\s+to|let'?s)\\s+)?(?:(?:make|create|get|give|set)\\s+me|have|i(?:'d|\\s+would)?\\s+(?:want|like|need))\\s+an?\\s+(?:(?:new|secret)\\s+)*${ONE}(?:\\s+(?:please|now|too))*\\W*$|^(?:a\\s+)?new\\s+${ONE}(?:\\s+(?:please|now))*\\W*$`, "i");
 /** Before he has one: what sets it without saying "my". */
 const ORDER = new RegExp([
   `^(?:(?:i(?:'d|\\s+would)?\\s+(?:want|like|need)\\s+to|(?:can|could)\\s+(?:you|i|we)|let'?s|let\\s+me|help\\s+me)\\s+)?(?:set(?:\\s+up)?|create|make|choose|add|define|change)\\s+(?:(?:an?|the)\\s+)?(?:(?:new|secret)\\s+)*${ONE}(?:\\s+(?:to|as)\\s+\\S.*|(?:\\s+(?:for\\s+(?:you|impex|me|myself|full\\s+access)|please|now|today))*\\W*)$`,
@@ -76,7 +78,8 @@ export function safewordCommand(text: string, set = true): Command | undefined {
     if (ASK.test(plain)) return { kind: "ask" };
     if (ACCESS.test(plain)) return { kind: "access" };
   }
-  if (!MINE.test(said) && (set ? TOPIC.test(said) : !ORDER.test(said))) return undefined;
+  if (!MINE.test(said) && (set ? TOPIC.test(said) : !ORDER.test(said) && !WANTED.test(said))) return undefined;
+  if (!set && WANTED.test(said)) return { kind: "set" };
 
   const to = TO.exec(said), as = AS.exec(said), is = IS.exec(said), bare = BARE.exec(plain);
   const about = MENTION.test(said) ? HIS.test(said) || said.split(/\s+/).length <= 12 : OVERRIDE_ONLY.test(plain);
