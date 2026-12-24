@@ -6,7 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
-import { createFinder, isWord, printOf, unusable, weakness, type Print } from "./word.ts";
+import type { FullAccessTask } from "./gate.ts";
+import { createFinder, isWord, MARK, printOf, spelled, unusable, weakness, type Print } from "./word.ts";
 import { safewordCommand, type Command } from "./words.ts";
 
 /** Where he typed it. Only the first three open anything; everywhere else the word is taken out and that is all. */
@@ -23,20 +24,24 @@ export interface FullAccess {
   /** Until when it is open, or undefined when it is closed. */
   until(): number | undefined;
   close(): void;
-  /** For a task of his: true once it was open during the task, until the task ends or he closes it. */
-  forTask(): () => boolean;
+  /** For a task of his: open once it was open during the task, until the task ends or he closes it. */
+  forTask(): FullAccessTask;
+  /** Called each time he opens it. */
+  onOpen(then: () => void): void;
   /** Called when it is closed by him or by a new word, not when the hour runs out. Returns the way to unregister. */
   onClose(then: () => void): () => void;
 }
 
 export interface Safeword {
   hear(text: string, place: Place): Heard;
-  /** The text without the word; opens nothing. */
+  /** A text he wrote, without the word; opens nothing. */
   clean(text: string): string;
+  /** Any text at all, however long, with the word blotted out: from the first time he says it in this process. */
+  hide(text: string): string;
   isSet(): boolean;
+  /** Called when it is set, changed or removed here: the other computer should get the new fingerprint. */
+  onChange(then: () => void): void;
   access: FullAccess;
-  /** For the record: a step that a rule would have stopped. */
-  letThrough(tool: string, rule: string): void;
   /** For a job on his other computer: a proof that the safeword was said here, for this job and a few minutes. */
   proof(job: string): string | undefined;
   proves(proof: string, job: string): boolean;
@@ -53,8 +58,6 @@ export interface SafewordOptions {
   alert?: (text: string) => void;
   /** Takes the word out of what IMPEX saved (`since`: only what changed after that, 0 for everything). */
   forget?: (word: string, since: number) => void | Promise<void>;
-  /** The fingerprint changed: the other computer should get it. */
-  onChange?: () => void;
   warn?: (detail: string) => void;
 }
 
@@ -109,6 +112,11 @@ export function createSafeword(o: SafewordOptions): Safeword {
   const locked = new Map<Place, number>();
   const usedProofs = new Map<string, number>();
   const closers = new Set<() => void>();
+  const openers: Array<() => void> = [];
+  const changed: Array<() => void> = [];
+  /** In memory only, and only a word that no ordinary text holds: what must never be written, sent or read by a model. */
+  let known: RegExp | undefined;
+  const tell = (who: Iterable<() => void>) => { for (const then of [...who]) { try { then(); } catch { /* the word counts all the same */ } } };
   const mark = randomBytes(16);
   const markOf = (text: string) => createHash("sha256").update(mark).update(text.trim().toLowerCase()).digest("hex");
   let openUntil = 0;
@@ -142,7 +150,7 @@ export function createSafeword(o: SafewordOptions): Safeword {
     const last = Date.parse(entry()?.updatedAt ?? "") || 0;
     // Always later than the version before it: that is how the other computer knows which one counts.
     file.write({ words: [{ id: "owner", updatedAt: new Date(Math.max(now(), last + 1)).toISOString(), ...what }] });
-    o.onChange?.();
+    tell(changed);
   };
 
   const clock = (t: number) => new Intl.DateTimeFormat("en-US", { timeZone: o.zone(), hour: "numeric", minute: "2-digit" }).format(new Date(t)).replace(/\s/g, " ");
@@ -154,7 +162,7 @@ export function createSafeword(o: SafewordOptions): Safeword {
     openUntil = 0;
     if (!was) return false;
     audit("closed", place ? { place } : {});
-    for (const then of [...closers]) { try { then(); } catch { /* it is closed anyway */ } }
+    tell(closers);
     return true;
   };
 
@@ -173,6 +181,7 @@ export function createSafeword(o: SafewordOptions): Safeword {
    * a computer, later what changed since. So a trace that slipped in by another way is gone the next time he says it.
    */
   const forget = (print: Print, word: string) => {
+    known = weakness(word) ? undefined : spelled(word).pattern;
     const last = local.read().cleaned;
     const since = last?.hash === print.hash ? last.at : 0;
     const began = now();
@@ -229,6 +238,7 @@ export function createSafeword(o: SafewordOptions): Safeword {
     return `${differs ? "That was not the same as before." : "Got it."} Send it once more, alone, so that a typing mistake cannot lock you out.`;
   };
   const remove = (place: Place, how: "removed" | "reset"): string => {
+    known = undefined;
     keep({ removed: true });
     close(place);
     wait(undefined);
@@ -291,6 +301,7 @@ export function createSafeword(o: SafewordOptions): Safeword {
           openedWith = print!.hash;
           audit("opened", { place });
           forget(print!, found.word!);
+          tell(openers);
           if (command) return answer(command, place, true);
           return found.text ? openLine() : `${openLine()} "Close full access" ends it sooner.`;
         },
@@ -307,14 +318,16 @@ export function createSafeword(o: SafewordOptions): Safeword {
   return {
     hear,
     clean: (text) => { const print = current(); return print ? finder.takeOut(text, print).text : text; },
+    hide: (text) => (known ? text.replace(known, MARK) : text),
     isSet: () => current() !== undefined,
+    onChange: (then) => void changed.push(then),
     access: {
       until,
       close: () => void close(),
-      forTask: () => { const born = now(); return () => openUntil > born && isOpen(); },
+      forTask: () => { const born = now(); return { open: () => openUntil > born && isOpen(), letThrough: (tool, what) => audit("let_through", { tool, rule: what }) }; },
+      onOpen: (then) => void openers.push(then),
       onClose: (then) => { closers.add(then); return () => closers.delete(then); },
     },
-    letThrough: (tool, rule) => audit("let_through", { tool, rule }),
     proof(job) {
       const print = current();
       if (!print) return undefined;

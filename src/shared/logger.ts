@@ -139,6 +139,8 @@ export interface LoggerOptions {
   file: string;
   level: LogLevel;
   secrets: readonly string[];
+  /** One more thing to take out of every text, whatever the capitals or quotes (the owner's safeword, ADR-0404). */
+  hide?: (text: string) => string;
   stderr?: { write(s: string): unknown };
 }
 
@@ -160,7 +162,7 @@ export function withLogContext<T>(context: Record<string, string | number>, run:
 
 export function createLogger(opts: LoggerOptions): Logger {
   fs.mkdirSync(path.dirname(opts.file), { recursive: true });
-  const scrub = (text: string) => redactRecord(text, opts.secrets);
+  const scrub = (text: string) => redactRecord(opts.hide ? opts.hide(text) : text, opts.secrets);
   const redactJson = (value: unknown) => JSON.stringify(redactValue(value, scrub));
 
   function write(level: LogLevel, event: string, meta: Meta = {}): void {

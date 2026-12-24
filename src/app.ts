@@ -116,6 +116,8 @@ import { createJournal, type Journal } from "./self/journal.ts";
 import { reloading } from "./memory/reload.ts";
 import { checkpoint } from "./self/checkpoint.ts";
 import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, type Runner } from "./self/tools.ts";
+import { createSafeword, type Safeword } from "./override/safeword.ts";
+import { sweepWord } from "./override/sweep.ts";
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
 import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./email/accounts.ts";
@@ -139,7 +141,7 @@ import { RESEARCH_GROUP, researchTools } from "./research/tools.ts";
 import { createResearchCache } from "./research/cache.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
-import { currentTaskOrigin } from "./brain/initiative.ts";
+import { currentTaskOrigin, fullAccessOpen } from "./brain/initiative.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
@@ -306,8 +308,12 @@ export interface App {
   /** The chat window is open: called on each of its polls. */
   windowSeen(): void;
   windowOpen(): boolean;
-  /** IMPEX's own source code and the undo journal of its changes to it, when self-editing is on (ADR-0029). */
+  /** The owner's safeword and the full access it opens (ADR-0404). */
+  safeword: Safeword;
+  /** IMPEX's own source code and the undo journal of its changes to it, when self-editing is on (ADR-0029) or he has a safeword (ADR-0404). */
   self?: { root: string; journal: Journal };
+  /** Called once with `self`: now when it is there, else when he sets a safeword. */
+  onSelf(then: (self: { root: string; journal: Journal }) => void): void;
   /** How IMPEX restarts itself, set by the interface that can do it (the local web server). */
   setRestarter(fn: Restarter | undefined): void;
   /** Restart IMPEX (Michael's own button in the window). Undefined where it cannot restart itself. */
@@ -531,6 +537,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...config.freeProviders.map((p) => p.apiKey),
   ].filter((s): s is string => Boolean(s));
   const now = overrides.now ?? Date.now;
+  // The owner's safeword (ADR-0404; the service itself is made further down): once he has said it, no log line, saved
+  // conversation, model request or answer can hold it, wherever the text came from.
+  let hideWord = (text: string): string => text;
   // Log lines always go to data/log.jsonl. They are echoed to the terminal only in debug mode;
   // otherwise the CLI's own notices and error lines tell the user what happened.
   const stderr = overrides.stderr ?? (config.logLevel === "debug" ? process.stderr : undefined);
@@ -538,6 +547,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     file: path.join(config.dataDir, "log.jsonl"),
     level: config.logLevel,
     secrets,
+    hide: (text) => hideWord(text),
     ...(stderr ? { stderr } : {}),
   });
   const usage = createUsageTracker({ file: path.join(config.dataDir, "usage.jsonl"), logger, now });
@@ -639,6 +649,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     usage,
     logger,
     ledger,
+    hide: (text) => hideWord(text),
     switchAt: config.switchAt,
     codeScore: (k) => codeScores[k] ?? 0,
     taskScore: (k, category) => strategy.modelScore(k, category as Category),
@@ -920,6 +931,26 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const herePlace = machines.place();
   const handoff = herePlace === "computer" ? (cloudRunner ? "cloud_do" as const : undefined) : (process.env.IMPEX_PC_TOKEN?.trim() ? "pc_do" as const : undefined);
   const halt = createHalt(path.join(config.dataDir, "halt.json"), now, (detail) => logger.warn("halt_file_problem", { detail }));
+  // The owner's safeword (ADR-0404): heard only by the code of his own chats, never by a model or a tool.
+  const safeword = createSafeword({
+    dataDir: config.dataDir, now, zone: localZone, home: !onServerHere,
+    warn: (detail) => logger.warn("safeword", { detail }),
+    alert: (text) => void notifier.notify(text, { title: "IMPEX: your safeword", kind: "alert", urgent: true }).catch(() => {}),
+    forget: (word, since) => {
+      const work = sweepWord({ dir: config.dataDir, word, ...(since ? { since } : {}), warn: (detail) => logger.warn("safeword_cleaning", { detail }) }).then((r) => {
+        if (!r.places) return;
+        logger.info("safeword_cleaned", { places: r.places, files: r.files, left: r.common });
+        if (since && !r.common) return; // a later look: the log is enough
+        const text = r.common
+          ? `Your safeword stands ${r.places} times in what I have saved, so it is a word you use. I left those texts as they are. A rarer word is safer: say "change my safeword".`
+          : `Your safeword stood in what I had saved before (chats, notes, logs), and I took it out of ${r.places} place${r.places === 1 ? "" : "s"}. What your phone and other apps keep of those messages is out of my reach: delete them there, or change your safeword.`;
+        void notifier.notify(text, { title: "IMPEX: your safeword", kind: "message" }).catch(() => {});
+      });
+      background(work, "safeword_cleaning");
+      return work;
+    },
+  });
+  hideWord = safeword.hide;
   const placed = (name: string, input: unknown, risk: Risk): string | undefined => {
     // The emergency stop is enforced here, at the tool boundary, whoever asks and whatever the model was told (ADR-0200).
     if (risk !== "read_only") { const stopped = halt.refusal("tool"); if (stopped) return stopped; }
@@ -963,37 +994,46 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Michael's Gmail accounts (ADR-0085): the main one is whichever client the email tools use now.
   let mailPrimary: GmailClient | undefined = legacyGmail;
   const mailAccounts = createMailAccounts({ vault, primary: () => mailPrimary });
+  /** A file of its own source is kept as it was. `was`: what it held, when a command has changed it already. */
+  function keepOwn(file: string, was?: Buffer | null): void {
+    if (!journal) return;
+    if (was === undefined && journal.pending().length === 0) {
+      try {
+        checkpoint(selfRoot, "before a self-change", now);
+      } catch (e) {
+        logger.warn("checkpoint_failed", { detail: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    journal.before(file, was);
+  }
   const pc = hostOn
-    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell, selfRoot: ownRoot, dataDir: config.dataDir })
+    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell, selfRoot: ownRoot, dataDir: config.dataDir, keep: keepOwn })
     : [];
-  // Software engineering (ADR-0029): the code tools work on any project; with self-improvement on they may also
-  // change IMPEX's own source, every changed file journalled first so it can be put back.
+  // Software engineering (ADR-0029): the code tools work on any project; with self-improvement on, or with his full access
+  // open (ADR-0404), they may also change IMPEX's own source, every changed file journalled first so it can be put back.
   const selfRoot = ownRoot;
   // IMPEX's own folders are never "where others' text lands", whatever their parents are called (E-326).
   setOwnPlaces([selfRoot, path.resolve("workspace")]);
   keepCarriersIn(path.join(config.dataDir, "outside-text.json")); // what a task wrote after reading outside text (E-1290)
-  const journal = hostOn && config.selfImprove ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
+  const journal = hostOn ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
   let restarter: Restarter | undefined;
   const code = hostOn
     ? codeTools({
         workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, platform, exec: hostShell,
         ...(overrides.git ? { git: overrides.git } : {}),
         onBeforeWrite: (file) => {
-          if (!journal) throw new Error("Changing IMPEX's own code is switched off. IMPEX_SELF_IMPROVE=on in .env turns it on.");
-          if (journal.pending().length === 0) {
-            try {
-              checkpoint(selfRoot, "before a self-change", now);
-            } catch (e) {
-              logger.warn("checkpoint_failed", { detail: e instanceof Error ? e.message : String(e) });
-            }
-          }
-          journal.before(file);
+          if (!config.selfImprove && !fullAccessOpen()) throw new Error("Changing IMPEX's own code is switched off. IMPEX_SELF_IMPROVE=on in .env turns it on.");
+          keepOwn(file);
         },
+        keep: keepOwn,
       })
     : [];
   // Background processes (dev servers, watchers) belong to the conversation that started them (ADR-0095).
   const processes = createProcessManager({ platform, maxLifetimeMs: Math.max(1, Number(process.env.IMPEX_PROCESS_MAX_MIN) || 120) * 60_000 });
   if (hostOn) code.push(...processTools(processes));
+  // The tools to check, restart and undo: with self-improvement on, or from the moment he has a safeword.
+  let selfOn = Boolean(journal) && (config.selfImprove || safeword.isSet());
+  const selfWaits: Array<Parameters<App["onSelf"]>[0]> = [];
   const selfEdit = journal
     ? selfTools({ root: selfRoot, journal, platform, restarter: () => restarter, ...(overrides.selfRun ? { run: overrides.selfRun } : {}), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
     : [];
@@ -1003,7 +1043,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     [
       "create_artifact", "workspace_deliver",
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...OBSERVE_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", SECOND_OPINION_TOOL, "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", SECOND_OPINION_TOOL, "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(hostOn ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
@@ -1174,7 +1214,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }),
     // ChatGPT through his own official sign-in on this PC (ADR-0356): only where that program is installed.
     ...(opinionSource ? [secondOpinionTool({ source: opinionSource, file: path.join(config.dataDir, "second-opinion.json"), unattended: () => Boolean(currentTaskOrigin()?.unattended) })] : []),
-    ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
+    ...pc.map(guardFolder), ...code.map(guardFolder), ...(selfOn ? selfEdit : []), ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
   ], { guard: placed, hooks: scopedHooks, paid: paidAllowed });
@@ -1186,6 +1226,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(MAINTENANCE_GROUP, MAINTENANCE_DESCRIPTION);
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
   tools.describeGroup(SELF_GROUP, SELF_DESCRIPTION);
+  const switchOnSelf = () => {
+    if (selfOn || !journal || !safeword.isSet()) return;
+    selfOn = true;
+    tools.add(selfEdit);
+    for (const then of selfWaits.splice(0)) then({ root: selfRoot, journal });
+  };
+  safeword.onChange(switchOnSelf);
+  safeword.access.onOpen(switchOnSelf); // set on his other computer
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
   tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
   tools.describeGroup(ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION);
@@ -1522,7 +1570,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     preload: (objective) => groupsFor(objective, tools.groups()),
     // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
     // guessed /home/impex/workspace or a temp path (E-321).
-    groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
+    groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", selfOn ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
     memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
     // The small-window form (ADR-0282): the clock, fewer notes in less room, and every standing rule and constitution line.
@@ -1544,7 +1592,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     async handle(session, text, h) {
       inFlight++;
       try {
-        return await inner.handle(session, text, h);
+        // The last place his safeword is taken out, whichever way the text came (ADR-0404); the chats did it before.
+        const reply = await inner.handle(session, safeword.clean(text), h?.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h);
+        return { ...reply, text: safeword.hide(reply.text) };
       } finally {
         inFlight--;
       }
@@ -1803,7 +1853,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     localUrl: () => localUrl,
     windowSeen: () => void (windowSeenAt = now()),
     windowOpen: () => now() - windowSeenAt < 20_000,
-    ...(journal ? { self: { root: selfRoot, journal } } : {}),
+    safeword,
+    get self() { return selfOn && journal ? { root: selfRoot, journal } : undefined; },
+    onSelf(then) { if (selfOn && journal) then({ root: selfRoot, journal }); else selfWaits.push(then); },
     setRestarter: (fn) => void (restarter = fn),
     restart: (note) => restarter?.(note),
     busy: () => inFlight > 0,
@@ -1819,7 +1871,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     has: {
       gmail: Boolean(app.gmail), telegram: Boolean(config.secrets.telegramToken), sms: Boolean(config.secrets.twilio),
       groq: Boolean(config.secrets.groqApiKey), openai: Boolean(config.secrets.openaiApiKey), elevenlabs: Boolean(config.secrets.elevenLabsApiKey),
-      calendarFeed: Boolean(config.calendarIcs), pcControl: pcOn, browser: true, selfEdit: Boolean(journal),
+      calendarFeed: Boolean(config.calendarIcs), pcControl: pcOn, browser: true, selfEdit: selfOn,
       publicServer: Boolean(process.env.IMPEX_PUBLIC_URL?.trim()), publishing: Boolean(app.tools.get("site_publish")),
       whatsapp: false,
     },

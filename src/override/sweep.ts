@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate as breathe } from "node:timers/promises";
 import { writeFileAtomic } from "../shared/json-store.ts";
-import { spelled, weakness } from "./word.ts";
+import { MARK, spelled, weakness } from "./word.ts";
 
 export interface Swept {
   places: number;
@@ -14,7 +14,6 @@ export interface Swept {
   common: boolean;
 }
 
-const MARK = "[safeword]";
 /** Sealed (the vault), this feature's own files, sign-ins of connections, and what belongs to other people (the public line). */
 const LEAVE = /^(?:vault\.json|safeword|connections\.json|public$|node_modules$|piper$|kokoro$)/;
 const DATABASE = /\.(?:sqlite|db)$/i;

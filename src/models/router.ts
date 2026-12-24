@@ -3,7 +3,7 @@ import { FREE_PROVIDERS, freeProvider, isWeakModel, keepsDataPrivate } from "./f
 import { carriesPrivate } from "./private-data.ts";
 import { classifyError, cooldownMs, ModelError, routerAction, TASK_CAP, type ErrorKind } from "./errors.ts";
 import { computeCost, type UsageTracker } from "./usage.ts";
-import type { Logger } from "../shared/logger.ts";
+import { redactValue, type Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
 import { isFree } from "./catalog.ts";
 import { createLedger, GATEWAY_WORDS, parseRateMessage, sharedAllowance, type Ledger } from "./limits.ts";
@@ -97,6 +97,21 @@ export interface RouterOptions {
   codeScore?: (key: string) => number;
   /** What is known about each model's allowance (ADR-0028). Without one the router keeps its own, in memory. */
   ledger?: Ledger;
+  /** Taken out of every text on its way to a model, wherever it stood: the owner's safeword (ADR-0404). */
+  hide?: (text: string) => string;
+}
+
+/** The request without what no model may read. A message that never held it goes through as it is. */
+function withHidden(req: ModelRequest, hide: (text: string) => string): ModelRequest {
+  const messages = req.messages.map((m) => {
+    const { native, images, ...rest } = m;
+    const hits = { n: 0 };
+    const clean = redactValue(rest, hide, hits);
+    // The provider's own copy of an answer is replayed as it is, so it stays behind when the word stands in it.
+    const raw = native && JSON.stringify(native.content);
+    return hits.n || (raw && hide(raw) !== raw) ? { ...clean, ...(images ? { images } : {}) } : m;
+  });
+  return { ...req, system: hide(req.system), messages };
 }
 
 /** How much of a request a model is sent (ADR-0282): all of it, short tool descriptions, or the small-window form. */
@@ -777,6 +792,7 @@ export function createRouter(opts: RouterOptions): Router {
   }
 
   async function complete(req: ModelRequest): Promise<ModelResponse> {
+    if (opts.hide) req = withHidden(req, opts.hide);
     if (opts.dailyBudgetUsd === 0 && !req.freeOnly) req = { ...req, freeOnly: true };
     let candidates = listCandidates().filter((c) => opts.registry.has(c.provider));
     if (req.onlyProvider) candidates = candidates.filter((c) => c.provider === req.onlyProvider);

@@ -235,39 +235,39 @@ test("looking at a message changes nothing until it counts (a webhook that comes
 test("a task that began while it was open keeps it to its end; one that began before gets it when he says the word", () => {
   const x = withWord();
   const before = x.s.access.forTask();
-  assert.equal(before(), false);
+  assert.equal(before.open(), false);
   x.say(WORD);
-  assert.equal(before(), true, "said while it runs");
+  assert.equal(before.open(), true, "said while it runs");
   const during = x.s.access.forTask();
   x.pass(2 * HOUR);
-  assert.equal(before(), true);
-  assert.equal(during(), true, "though nothing asked it while the hour ran");
-  assert.equal(x.s.access.forTask()(), false, "a new task does not");
+  assert.equal(before.open(), true);
+  assert.equal(during.open(), true, "though nothing asked it while the hour ran");
+  assert.equal(x.s.access.forTask().open(), false, "a new task does not");
 });
 
 test("closing ends it for running tasks too", () => {
   const x = open();
   const task = x.s.access.forTask();
-  assert.equal(task(), true);
+  assert.equal(task.open(), true);
   const closed: number[] = [];
   x.s.access.onClose(() => closed.push(1));
   const r = x.say("close full access");
   assert.equal(r.text, "");
   assert.match(r.answer!, /Full access is closed/);
-  assert.equal(task(), false);
+  assert.equal(task.open(), false);
   assert.equal(closed.length, 1);
   assert.match(x.say("Close full access.").answer!, /not open/);
   x.say(WORD);
-  assert.equal(task(), true, "said again while the task still runs");
+  assert.equal(task.open(), true, "said again while the task still runs");
 });
 
 test("after the hour he can still close it for a task that has it", () => {
   const x = open();
   const task = x.s.access.forTask();
   x.pass(2 * HOUR);
-  assert.equal(task(), true);
+  assert.equal(task.open(), true);
   assert.match(x.say("close full access").answer!, /closed/);
-  assert.equal(task(), false);
+  assert.equal(task.open(), false);
 });
 
 test("a restart closes it", () => {
@@ -421,7 +421,7 @@ test("removing it needs the word too, and closes full access", () => {
   assert.match(x.say("remove my safeword").answer!, /gone/);
   assert.equal(x.s.isSet(), false);
   assert.equal(x.s.access.until(), undefined);
-  assert.equal(task(), false);
+  assert.equal(task.open(), false);
   assert.equal(x.say("hello there").text, "hello there");
   const kept = JSON.parse(fs.readFileSync(path.join(x.dir, "safeword.json"), "utf8")) as { words: Array<Record<string, unknown>> };
   assert.deepEqual(Object.keys(kept.words[0]!).sort(), ["id", "removed", "updatedAt"], "what is left tells the other computer that it was removed, and no fingerprint");
@@ -487,13 +487,13 @@ test("a job for the PC carries a proof that only a holder of the same fingerprin
 test("the record says what happened, when and where, and stays small", () => {
   const x = withWord();
   x.say(WORD, "window");
-  x.s.letThrough("email_send", "rule 3");
+  x.s.access.forTask().letThrough("email_send", "rule 3");
   x.say("close full access");
   x.say("safeword: Blue8Canoe!");
   assert.deepEqual(x.audit().map((e) => [e.event, e.place, e.tool, e.rule].filter(Boolean).join(" ")),
     ["set imessage", "opened window", "let_through email_send rule 3", "closed imessage", "wrong imessage"]);
   assert.equal(x.audit()[0]!.at, "2026-12-24T20:00:00.000Z");
-  for (let i = 0; i < 9_000; i++) x.s.letThrough("shell", "a rule with a fairly long name, so that the file grows");
+  for (let i = 0; i < 9_000; i++) x.s.access.forTask().letThrough("shell", "a rule with a fairly long name, so that the file grows");
   assert.ok(fs.statSync(path.join(x.dir, "safeword-audit.jsonl")).size < 600_000);
 });
 
@@ -517,4 +517,43 @@ test("which command a message about the safeword is", () => {
     ["what's the weather", undefined], ["give me full access to her files", undefined], ["is this a safe worded letter", undefined],
   ];
   for (const [said, kind] of cases) assert.equal(safewordCommand(said)?.kind, kind, said);
+});
+
+// ---- for the rest of IMPEX ------------------------------------------------------------------------------------------------------------
+
+test("from the first time he says it in this process, any text can be cleared of it, however it is written", () => {
+  const x = withWord();
+  x.restart();
+  assert.equal(x.s.hide(`it is ${WORD}`), `it is ${WORD}`, "a fingerprint alone does not know the word");
+  x.say(WORD);
+  assert.equal(x.s.hide(`a BLUE7CANOE b {"t":"blue7canoe\\n"} Blue7Canoes`), 'a [safeword] b {"t":"[safeword]\\n"} Blue7Canoes');
+  x.say("change my safeword to purple canoe lake");
+  x.say("purple canoe lake");
+  assert.equal(x.s.hide(`${WORD}, Purple  Canoe Lake`), `${WORD}, [safeword]`, "the new one, and only that");
+  x.say("purple canoe lake");
+  x.say("remove my safeword");
+  assert.equal(x.s.hide("purple canoe lake"), "purple canoe lake", "no longer a secret");
+});
+
+test("a word he uses every day is not blotted out of everything", () => {
+  const x = setup();
+  x.say("set my safeword");
+  x.say("elephant");
+  x.say("elephant");
+  assert.equal(x.s.isSet(), true, "his choice, after a warning");
+  assert.equal(x.s.hide("the elephant report"), "the elephant report");
+});
+
+test("those who need to know hear when it is set, changed, removed and opened; one that fails stops nobody", () => {
+  const x = setup();
+  const heard: string[] = [];
+  x.s.onChange(() => { throw new Error("no disk"); });
+  x.s.onChange(() => heard.push("changed"));
+  x.s.access.onOpen(() => heard.push("opened"));
+  x.say(`set my safeword to ${WORD}`);
+  assert.deepEqual(heard, []);
+  x.say(WORD);
+  x.say(WORD);
+  x.say("remove my safeword");
+  assert.deepEqual(heard, ["changed", "opened", "changed"]);
 });

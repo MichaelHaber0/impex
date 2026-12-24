@@ -81,6 +81,8 @@ export interface Found {
 
 // Words that only introduce the safeword go with it: "my safeword is ...", "... is my safeword".
 const GAP = "\u0000";
+/** What stands in its place wherever it is taken out of a text that stays. */
+export const MARK = "[safeword]";
 const LEAD_IN = /(?:\b(?:my|the|our)\s+)?(?:\b(?:override|secret)\s+)?\bsafe[\s-]?word(?:\s+is)?\s*[:=,-]?\s*\u0000/gi;
 const LEAD_OUT = /\u0000\s*(?:is|=)\s+(?:my|the|our)\s+(?:(?:override|secret)\s+)?safe[\s-]?word\b[.!,;:]*/gi;
 

@@ -409,7 +409,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
         void a.notifier.notify(`My code failed to start twice after a change (${marker?.note ? `"${marker.note}"; ` : ""}${healed.reason.slice(0, 160)}), so I put back the last version that worked. I'm running on it now. The broken version is saved in ${healed.broken} if you want it looked at.`, { title: "IMPEX fixed itself", kind: "message" }).catch(() => {});
       }
     } catch { /* never in the way of starting */ }
-    if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort(RESTARTING), marker, Boolean(healed));
+    // At once with self-improvement on; else when he first has a safeword (ADR-0404).
+    a.onSelf((self) => wireSelfRestart(a, self, parts.http?.port, () => ac.abort(RESTARTING), marker, Boolean(healed)));
     if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
     nightlyTests(a);
     dailyModelScout(a);
