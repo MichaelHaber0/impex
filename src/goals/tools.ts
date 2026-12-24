@@ -4,6 +4,8 @@ import type { Goal, GoalStore } from "./store.ts";
 import { currentTaskOrigin, nearlySame } from "../brain/initiative.ts";
 import { OWN_LINE } from "../governor-recipients.ts";
 import { marksFrom } from "../execution/handover.ts";
+import { NotAttempted } from "../tools/outcome.ts";
+import { notInBrief, piecesOf } from "./asked.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
 import { showsKept } from "../models/private-data.ts";
 
@@ -23,6 +25,9 @@ export function describeGoal(g: Goal, now: number = Date.now(), halted = false):
 
 /** What the model that starts or resumes a goal must know: told only "Resumed goal", it went on to do the goal's work in the chat, beside the goal's own session (E-1799). */
 const ALONE = "Its own work session begins within a minute and it goes on by itself; Michael is told when it is done or needs him. Say only that to him: nothing of its work is to be done in this conversation.";
+
+/** A message this long says more than a brief written from memory keeps; a shorter one is not looked at. */
+const LONG_ASK = 300;
 
 /**
  * Adds a goal unless the same one is already open; the one place both start_goal and the cloud server's owner API
@@ -56,7 +61,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
   const baseInput = z
     .object({
       title: z.string().min(3).max(80).describe("A short name for the goal."),
-      objective: z.string().min(10).max(2000).describe("The whole goal as a complete brief: what to achieve, what 'done' looks like, any limits. It runs later without this conversation."),
+      objective: z.string().min(10).max(4000).describe("The whole goal as a complete brief: what to achieve, what 'done' looks like, any limits. It runs later without this conversation."),
       max_sessions: z.number().int().min(1).max(limits.maxRounds).optional().describe(`Work sessions allowed before you stop and report. Default ${limits.maxRounds}.`),
       max_hours: z.number().int().min(1).max(limits.maxHours ?? 720).optional().describe(`Wall-clock hours the goal may work in all (waiting for free models counts). Default ${limits.maxHours ?? 72}; a big build such as a game may need a day or more.`),
       due: z.string().regex(/^\d{4}-\d{2}-\d{2}(?:T[\d:.+Z-]+)?$/).optional().describe("The date he needs it done by (YYYY-MM-DD), only when he named one: IMPEX looks ahead to it and tells him when time is short."),
@@ -67,6 +72,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
   });
   // `where` is offered only when a cloud server is linked: naming an absent choice made models use it.
   const startInput = (cloud ? placedInput : baseInput) as z.ZodType<z.infer<typeof placedInput>>;
+  let asked: string | undefined; // the message whose left-out parts were named last
   const start: Tool<z.infer<typeof placedInput>> = {
     name: "start_goal",
     description:
@@ -78,6 +84,11 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     async run({ title, objective, max_sessions, max_hours, due, where }, ctx) {
       const maxRounds = max_sessions ?? limits.maxRounds;
       const marks = marksFrom(ctx); // after outside text, its text is not his: what he wrote goes with it (E-1696)
+      // The brief is all the goal and its final check ever see of the request. What it leaves out of his message is named, once: the model knows what belongs to the goal (E-1998).
+      const his = marks.outside ? "" : ctx?.said ?? "", key = `${ctx?.sessionId ?? ""} ${his}`;
+      const missing = asked !== key && his.length > LONG_ASK ? notInBrief(piecesOf(his), `${title}\n${objective}`) : [];
+      asked = key;
+      if (missing.length) throw new NotAttempted(`Not started yet. The goal sees only its objective, and this one leaves out what he wrote:\n${missing.map((m) => `- ${m}`).join("\n")}\nCall start_goal again with what of this belongs to the goal in the objective, in his words. What does not belong to it stays out.`);
       if (cloud) {
         const mode = cloud.mode();
         const place = mode === "cloud" ? "cloud" : where ?? "here";

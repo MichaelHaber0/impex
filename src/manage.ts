@@ -59,7 +59,7 @@ export async function manageAction(app: App, m: Manage, now: () => number = Date
       // A goal handed over from the PC's start_goal (ADR-0100): the PC already checked that Michael asked for it.
       const title = need(m.title, "title").trim();
       const { task: objective, outside, said, private: held } = marksOf(need(m.prompt, "prompt").trim());
-      if (title.length < 3 || objective.length < 10 || objective.length > 2000) return { status: 400, data: { error: "A goal needs a title of 3+ characters and an objective of 10 to 2000." } };
+      if (title.length < 3 || objective.length < 10 || objective.length > 4000) return { status: 400, data: { error: "A goal needs a title of 3+ characters and an objective of 10 to 4000." } };
       const maxRounds = Math.min(m.sessions ?? app.config.goals.maxRounds, app.config.goals.maxRounds);
       const maxHours = m.hours ? Math.min(m.hours, 720) : undefined;
       const mine = m.private === true || held === true;

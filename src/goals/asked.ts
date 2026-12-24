@@ -61,3 +61,12 @@ export function leftOut(pieces: readonly string[], checklist: readonly string[])
   const lines = checklist.map((c) => new Set(wordsOf(c)));
   return pieces.filter((p) => p.split(/[,;:()]\s*|\s(?:and|or|with|then)\s/i).map((part) => wordsOf(part.replace(ORDER, ""))).some((part) => part.length > 0 && !lines.some((l) => holds(part, l))));
 }
+
+/** Those pieces of the request that a brief written from it does not hold: a file or a number of theirs is not in it, or most of their words are not (E-1998). */
+export function notInBrief(pieces: readonly string[], brief: string): string[] {
+  const there = new Set(wordsOf(brief));
+  return pieces.filter((p) => {
+    const words = wordsOf(p), held = words.filter((w) => there.has(w)).length;
+    return held < words.length / 2 || words.some((w) => !there.has(w) && (/\p{L}\.\p{L}/u.test(w) || /^\d{2,}$/.test(w)));
+  });
+}

@@ -1,0 +1,47 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { testApp } from "./helpers.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
+
+// The same long request as goal 5, sent as a chat message. Asked "in the background while i'm at work", the live models did the work in the chat
+// and no goal was started (E-2005); and the brief a model writes for a goal is all the goal and its final check see of the request (E-1998).
+
+const ASK = "yo work on this in the background while i'm at work. make me a launch kit for a one person mobile car wash in austin texas, everything in a folder launch-kit. "
+  + "Competitors.md with 4 businesses that really work in austin and 2 prices of each in quotes. Budget.csv with 12 rows, one per month, i start with 3000 dollars cash. "
+  + "Plan.docx, 2-3 pages: services, customers, main risks and what i have to check with the city. Summary.md is one page for my phone with the 3 things i have to decide.";
+const start = (id: string, objective: string): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name: "start_goal", input: { title: "Car wash launch kit", objective } }] });
+const run = async (words: string, steps: FakeStep[]) => {
+  const { app, gemini } = testApp({ gemini: steps }, { IMPEX_AUTONOMY: "auto" });
+  const r = await app.orchestrator.handle(app.orchestrator.createSession(), words, { approve: async () => true });
+  return { app, r, first: JSON.stringify(gemini.calls[0]!.messages) };
+};
+
+test("E-2005: work he wants done without him is led to a goal, a program in the background and an ordinary request are not", async () => {
+  for (const words of [ASK, "Research the best heat pumps overnight and write a report", "Compare three CRMs for me while I'm at school"]) {
+    assert.match((await run(words, [{ reply: "It is running." }])).first, /call start_goal now/, words);
+  }
+  for (const words of ["Compare three CRMs for me", "Don't do this in the background, compare the CRMs now", "What is running in the background?"]) {
+    assert.doesNotMatch((await run(words, [{ reply: "All right." }])).first, /call start_goal now/, words);
+  }
+});
+
+test("E-1998: what the brief of a goal leaves out of a long message is named once, then the goal starts", async () => {
+  const short = "Create a launch kit in the folder launch-kit for a one person mobile car wash in Austin, Texas: competitors.md with 4 businesses and 2 quoted prices each, budget.csv with 12 monthly rows from 3000 dollars cash.";
+  const { app, r } = await run(ASK, [start("a", short), start("b", `${short} plan.docx, 2-3 pages: services, customers, main risks, what to check with the city. summary.md, one page for the phone with the 3 things to decide.`), { reply: "It is running." }]);
+  const refused = String(r.steps[0]?.output);
+  assert.match(refused, /Not started yet/);
+  assert.match(refused, /Plan\.docx, 2-3 pages/);
+  assert.match(refused, /Summary\.md/);
+  assert.doesNotMatch(refused, /Budget\.csv/, "what the brief holds is not named");
+  assert.equal(app.goals.list().length, 1);
+  assert.match(app.goals.list()[0]!.objective, /summary\.md/);
+});
+
+test("E-1998: a model that keeps its brief is not held up twice, and a short message is not looked at", async () => {
+  const brief = "Create a launch kit for a car wash, whatever that needs.";
+  const kept = await run(ASK, [start("a", brief), start("b", brief), { reply: "It is running." }]);
+  assert.equal(kept.app.goals.list().length, 1);
+  const plain = await run("Set up a goal: find me a better phone plan, under 30 dollars", [start("a", "Find a cheaper phone plan for Michael."), { reply: "It is running." }]);
+  assert.equal(plain.app.goals.list().length, 1);
+  assert.equal(plain.r.steps.length, 1);
+});
