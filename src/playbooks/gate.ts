@@ -3,6 +3,7 @@
 // words, so a model that "helpfully" sends the chasing emails it was asked to prepare cannot. The hold is a result,
 // not a question: the drafts stay, the task finishes, and the reply says what is waiting for his word. It never
 // loosens anything: it is checked after his standing rules and the Business OS, and only adds holds.
+import { doings, onlyShows } from "../brain/command-kind.ts";
 import type { TaskOrigin } from "../brain/initiative.ts";
 import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
 import { PLAYBOOKS, type Playbook } from "./library.ts";
@@ -112,6 +113,43 @@ export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin 
   };
 }
 
+/** Files his words ask to be made, by name ("make overdue.csv with the columns ...", "save it as report.docx"), and data files a program names. */
+const ASKED_FILE = /\b(?:make|create|write|build|generate|produce|prepare|save|export|put)\b[^.!?\n]{0,80}?((?:[\w.-]{1,60}[\\/]){0,8}[\w-]{1,80}\.(?:csv|tsv|xlsx?|md|txt|docx?|pdf|html?|json))\b/gi;
+const DATA_FILE = /(?<![\w-])[\w-]{1,80}\.(?:csv|tsv|xlsx?|json|txt|db|sqlite3?|pdf)\b/gi;
+const baseOf = (f: string) => f.trim().split(/[\\/]/).pop()!.toLowerCase();
+
+/**
+ * Whether the files he named are there, worked out by a program (E-1990, live 2026-12-24: asked for overdue.csv and summary.md, a model had
+ * made both right from his messy orders.csv; sent back for the playbook's own aging, it wrote wrong figures over them). Every
+ * file his words ask for was written in this task, and a program that also names a data file wrote one of them. Figures
+ * that were only typed still go through the playbook's tool, and so does a request that names no file.
+ */
+function madeWhatHeNamed(words: string, steps: ReadonlyArray<{ tool: string; ok: boolean; input: unknown }>): boolean {
+  const asked = [...new Set([...words.slice(0, 20_000).matchAll(ASKED_FILE)].map((m) => baseOf(m[1]!)))];
+  if (!asked.length) return false;
+  const names = (text: string, file: string) => text.toLowerCase().includes(file);
+  const programs: Array<{ file: string; text: string }> = [];
+  const written = new Set<string>();
+  let workedOut = false;
+  for (const s of steps) {
+    if (!s.ok) continue;
+    const i = (s.input ?? {}) as Record<string, unknown>;
+    const target = [i.save_as, i.path].find((f): f is string => typeof f === "string" && f.trim() !== "");
+    if (typeof i.command === "string") {
+      const command = i.command;
+      if (onlyShows(command) || !doings(command).some((d) => !/^(?:rm|del|rmdir|remove-item)\b/i.test(d))) continue;
+      const text = [command, ...programs.filter((p) => names(command, p.file)).map((p) => p.text)].join("\n");
+      const made = asked.filter((f) => names(text, f));
+      made.forEach((f) => written.add(f));
+      if (made.length && [...text.matchAll(DATA_FILE)].some((m) => !asked.includes(m[0].toLowerCase()))) workedOut = true;
+    } else if (target && asked.includes(baseOf(target)) && (typeof i.save_as === "string" || typeof i.content === "string")) {
+      written.add(baseOf(target));
+      if (typeof i.file === "string") workedOut = true;
+    } else if (target && typeof i.content === "string") programs.push({ file: baseOf(target), text: i.content });
+  }
+  return workedOut && asked.every((f) => written.has(f));
+}
+
 /**
  * The result check (seen live on free models, 2026-12-03): the task is about to end while the playbook in force names
  * a result that no step even tried to make (the calendar never went through plan_dates, the lead list was never
@@ -127,6 +165,7 @@ export function playbookResultMissing(words: string, steps: ReadonlyArray<{ tool
     return (typeof i.save_as === "string" && i.save_as.trim() !== "") || (typeof i.path === "string" && i.path.trim() !== "");
   };
   if (steps.some((s) => want.tools.includes(s.tool) && (!want.saved || named(s.input)))) return undefined;
+  if (madeWhatHeNamed(words, steps)) return undefined;
   return `[IMPEX verifier - automatic check, not a message from Michael] The ${p.name} playbook is not finished: its result is ${want.what}, ` +
     "and no step has made it yet. Make it now with that tool, then give the answer again with the real figures and file name. " +
     "If it cannot be made (no data file, a tool missing), say plainly what is missing instead.";

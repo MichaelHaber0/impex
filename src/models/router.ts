@@ -1096,6 +1096,7 @@ export function createRouter(opts: RouterOptions): Router {
     // right after its wait, so keep going to whichever frees up next until the allowance is used.
     const waitBudget = Math.min(maxWait, req.maxRateLimitWaitMs ?? maxWait);
     let soonestMs: number | undefined;
+    const freed = new Set<CatalogEntry>(); // asked below as soon as they were free again, once each
     for (let waited = 0; ; ) {
       // A request with private business data (S-02) may go to only a few models, and on a server those are often a
       // keyless endpoint at a few requests a minute and a small local model. When all of them rest, a guessed rest
@@ -1104,6 +1105,11 @@ export function createRouter(opts: RouterOptions): Router {
       // Only a rest that waiting can end: not a refused request (a bad or unknown one), whose pause is only a guess too.
       const lastKind = new Map(attempts.filter((a) => a.outcome === "failed").map((a) => [`${a.provider}/${a.model}`, a.errorKind]));
       const waitFixes = (c: CatalogEntry) => { const kind = lastKind.get(key(c)); return kind === undefined || WAIT_FIXES.has(kind); };
+      // While one model was waited for, or hung for a minute, the rest of another may have ended: it is asked at once, the best
+      // one first (E-1543). Seen live: a finished task failed with "free again in about 53 minutes" while two models that had
+      // answered all along were free.
+      const ready = order.filter((c) => usable.includes(c) && !freed.has(c) && (lastKind.get(key(c)) ?? "RATE_LIMIT") === "RATE_LIMIT" && !offWhy(c) && !broke(c, req) && !tooBig.has(key(c)) && coolFor(c).until <= now());
+      if (ready[0]) freed.add(ready[0]);
       // Nor a model resting because it hung, on this request or an earlier one, its bench kept across a restart too: the
       // rest says when it may be asked again, not that it will answer, and waiting it out asks it to hang once more
       // (OpenCode review of PR #81: a bench is a hard rest, so the server's hung model was still waited for).
@@ -1111,22 +1117,24 @@ export function createRouter(opts: RouterOptions): Router {
       const hard = waiting(true, (c) => !hung(c));
       const soft = privateOnly ? waiting(false, (c) => waitFixes(c) && !hung(c)) : undefined;
       const next = hard && soft ? (soft.cool.until < hard.cool.until ? soft : hard) : hard ?? soft;
-      const waitMs = next ? Math.max(0, next.cool.until - now()) : Infinity;
-      if (next) soonestMs = waitMs;
-      if (!next || waited + waitMs > waitBudget) break;
-      const nextFree = next.c;
-      safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, model: nextFree.id, ms: waitMs }));
-      req.onWait?.(nextFree.provider, waitMs);
-      await sleep(waitMs, req.signal);
-      waited += Math.max(waitMs, 1); // always advances, so the loop ends
+      const waitMs = ready[0] ? 0 : next ? Math.max(0, next.cool.until - now()) : Infinity;
+      if (!ready[0] && next) soonestMs = waitMs;
+      const nextFree = ready[0] ?? next?.c;
+      if (!nextFree || waited + waitMs > waitBudget) break;
+      if (!ready[0]) {
+        safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, model: nextFree.id, ms: waitMs }));
+        req.onWait?.(nextFree.provider, waitMs);
+        await sleep(waitMs, req.signal);
+        waited += Math.max(waitMs, 1); // always advances, so the loop ends
+      }
       const before = attempts.length;
-      const r = await attempt(nextFree, req, attempts);
+      const r = await attempt(nextFree, req, attempts, ready.length > 1 || req.fast ? quickFor(nextFree) : undefined);
       if (r) return r;
       const kind = attempts[before]?.errorKind;
       if (kind === "BAD_OUTPUT" && !slipped(attempts[before]?.detail)) {
         const again = await attempt(nextFree, req, attempts); // the model slipped: one more go while it is free
         if (again) return again;
-      } else if (kind !== "RATE_LIMIT" && kind !== "TOO_LARGE" && kind !== "TIMEOUT" && kind !== "SERVER" && kind !== "OVERLOADED" && kind !== "NETWORK" && kind !== "BAD_REQUEST") break; // a failure waiting will not fix
+      } else if (!ready[0] && kind !== "RATE_LIMIT" && kind !== "TOO_LARGE" && kind !== "TIMEOUT" && kind !== "SERVER" && kind !== "OVERLOADED" && kind !== "NETWORK" && kind !== "BAD_REQUEST") break; // a failure waiting will not fix
     }
     // Nobody did better than a reply cut off before its text: that is still an answer the caller can act on.
     const cutOff = forRequest(req).cutOff;

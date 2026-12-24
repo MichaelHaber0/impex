@@ -3,7 +3,8 @@
 // `test -f report.csv` is an answer about the work, not a wrong turn. When in doubt a command does something.
 import { lettersAway, splitCommand } from "../shared/command-text.ts";
 import { TEST_COMMAND } from "../shared/exit-codes.ts";
-import { commandsOf } from "./code-modes.ts";
+import type { StepRecord } from "./agent.ts";
+import { commandsOf, pipeExits } from "./code-modes.ts";
 
 /** The words of a command and where its output goes: `>`, `>>`, `2>`, `&>` stand alone, quotes stay on the words. */
 const TOKENS = /(?:(?<!\S)\d+|&)?(?:>>|>\||>&|<<<|<<|<&|<>|>|<)|(?:"[^"]*"|'[^']*'|[^\s"'<>])+/g;
@@ -26,9 +27,13 @@ const hideQuoted = (line: string) => line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 
 /** Programs that only read, and what makes one of them do more (undefined: nothing). */
 const LOOKS = new Map<string, ((rest: string[]) => boolean) | undefined>([
   // "-v node" is what is left of "command -v node".
-  ...("ls dir cat type head tail wc grep egrep fgrep findstr pwd cut tr nl tac rev comm stat file tree du df ps free uptime id basename dirname realpath readlink which where whoami uname printenv jq -v "
+  ...("ls dir cat type head tail wc grep egrep fgrep findstr pwd cut tr nl tac rev comm stat file tree du df ps free uptime id basename dirname realpath readlink zipinfo which where whoami uname printenv jq -v "
     + "gci gc select-string sls test-path resolve-path gl measure-object select-object sort-object format-list format-table fl ft out-string").split(" ").map((n) => [n, undefined] as const),
   ["tree", (r) => r.includes("-o")],
+  ["tar", (r) => !/^-?[a-z]*t[a-z]*$/i.test(r[0] ?? "") && !r.includes("--list")], // an archive that is listed
+  ["unzip", (r) => !/^-[lztv]+$/i.test(r[0] ?? "")],
+  ["gzip", (r) => !/^-[ltv]+$/.test(r[0] ?? "")],
+  ["7z", (r) => r[0] !== "l" && r[0] !== "t"],
   ["find", (r) => r.some((w) => /^-(?:exec|ok|delete|fprint|fls)/.test(w))],
   ["rg", (r) => r.some((w) => w.startsWith("--pre"))],
   ["sort", (r) => r.some((w) => /^(?:-[A-Za-z]*o|--(?:output|compress))/.test(w))],
@@ -92,6 +97,27 @@ export function doings(command: string): string[] {
 export function onlyShows(command: string): boolean {
   const all = doings(command);
   return all.length > 0 && all.every((d) => /^(?:python3?|py|node|ruby|php)(?: -[a-z]*)?$/i.test(d)) && !/write|append|dump|rename|replace|copy|move|unlink|remove|delete|\brm|mkdir|save|truncate|exec|spawn|run\(|system|popen|>|open\([^)]*,\s*\\?["'][rbt]*[wax+]/i.test(command);
+}
+
+/** Cut off by the program behind it (a shell's, Node's and Python's code for that), by a time limit or a signal: no failure of what it did. */
+const CUT_OFF: ReadonlySet<number> = new Set([141, 7, 120, 124, 137, 143]);
+/** Programs that pass text on or fetch a page, unless they are told to write or to send. */
+function passesOn(raw: string): boolean {
+  const { words } = wordsOf(raw), name = (words[0] ?? "").toLowerCase(), rest = words.slice(1);
+  if (/^(?:g?awk|sed|perl)$/.test(name)) return !rest.some((w) => /^(?:-[A-Za-z]*i|--in-place)/.test(w));
+  if (/^(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)$/.test(name)) return !rest.some((w) => /^(?:-[A-Za-z]*[oOXdFT]|--(?:output|remote-name|request|data|json|form|upload|post|method))/.test(w));
+  return name === "xargs" && rest.some((w) => SEARCHES.has(w));
+}
+/**
+ * Whether what a piped line did worked, where the line's own exit code does not say it (E-1643): false for
+ * `git commit -m x | tail -1` when git failed, true for `git push 2>&1 | grep -i error` when only the search found nothing.
+ */
+export function pipeWorked(s: StepRecord): boolean | undefined {
+  const all = pipeExits(s);
+  const did = all.filter(({ words, raw }) => TEST_COMMAND.exec(words)?.index !== 0 && doings(raw).length > 0 && !onlyShows(raw) && !passesOn(raw));
+  if (did.some(({ code }) => code !== 0 && !CUT_OFF.has(code))) return false;
+  const last = all.find((p) => p.last);
+  return did.length && last?.code === 1 && SEARCHES.has((last.raw.split(/\s/)[0] ?? "").toLowerCase()) ? true : undefined;
 }
 
 /**

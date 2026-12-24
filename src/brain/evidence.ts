@@ -5,7 +5,7 @@
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenCheck, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
-import { doings, filesChangedBy, kindOf, objectsOf, onlyShows, TRIED, type CommandKind } from "./command-kind.ts";
+import { doings, filesChangedBy, kindOf, objectsOf, onlyShows, pipeWorked, TRIED, type CommandKind } from "./command-kind.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 
 export interface Unsettled {
@@ -73,12 +73,13 @@ const kindOfStep = (s: StepRecord): CommandKind => {
   return k;
 };
 /**
- * Whether a step worked, by the exit code of its tests where the shell told it (E-1643): `npm test | tail` ends well whatever
- * the tests did, and Windows PowerShell calls a line failed because its tests printed a warning.
+ * Whether a step worked, by the exit code of its programs where the shell told it (E-1643): `npm test | tail` and
+ * `git push | tail` end well whatever became of the tests and the push, a search behind them that finds nothing makes a line
+ * fail that did its work, and Windows PowerShell calls a line failed because its tests printed a warning.
  */
 function worked(s: StepRecord): boolean {
-  const tests = s.exits && checkPassed(s);
-  return tests === false ? false : s.ok || (tests === true && kindOfStep(s).kind === "test");
+  const tests = s.exits && checkPassed(s), piped = pipeWorked(s);
+  return tests !== false && piped !== false && (s.ok || piped === true || (tests === true && kindOfStep(s).kind === "test"));
 }
 /** A step that worked and shows or did something, so that a look before it which failed was not the last word: not a mere `cd` or `echo`. */
 const shows = (s: StepRecord): boolean => worked(s) && (isCommand(s) ? kindOfStep(s).kind !== "talk" : s.risk !== undefined && s.risk !== "read_only");

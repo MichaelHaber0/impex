@@ -180,6 +180,12 @@ test("E-1643: only a command that did something makes one that failed good", () 
     assert.equal(unsettledActions([sh(command, no), sh("node build.js")]).length, command === "git push" ? 1 : 0, command); // another way to the same end, as before; not for what others are to find
     assert.equal(unsettledActions([sh(command, no), sh("node build.js", no), sh("npm test 2>&1 | tail -3", { exits: { pipe: [1, 0] } })]).length, 3, command);
   }
+  // To list an archive is not to make it.
+  for (const command of ["tar -tzf out.tgz", "tar tf out.tgz", "tar --list -f out.tgz", "unzip -l out.zip", "zipinfo out.zip", "gzip -l a.gz", "7z l out.7z"]) {
+    assert.equal(kindOf(command).kind, "look", command);
+    for (const making of ["tar czf out.tgz dist", "zip -r out.zip dist", "7z a out.7z dist", "gzip a"]) assert.equal(unsettledActions([sh(making, no), sh(command)]).length, 1, `${making}, ${command}`);
+  }
+  for (const command of ["tar -czf out.tgz dist", "tar xzf t.tgz", "tar -xf out.tar", "tar -uf t.tar a", "unzip out.zip", "gzip a.txt", "7z x out.7z", "tar -cf list.tar t"]) assert.equal(kindOf(command).kind, "act", command);
   // An answer about the work: `test -f report.csv` failed, so the report is not there. Only the same question answered otherwise, or work, settles it.
   for (const command of ["test -f report.csv", "[ -s out.tgz ] && echo ok", "diff a.txt b.txt", "cmp a b", "grep -q total out.txt", "jq -e .ok r.json", "git diff --exit-code"]) {
     assert.equal(kindOf(command).kind, "check", command);
@@ -276,4 +282,36 @@ test("E-1643: an edit that asks for no change, and a tool that does not exist, c
   assert.deepEqual(unsettledActions([unknown("list_files", { path: "/w" }), unknown("get_weather", {}), unknown("read_file_content", { path: "a" })]), []);
   assert.equal(unsettledActions([unknown("send_email", { to: "a@b.test", subject: "Hi" }), step("email_draft", { to: "c@d.test", subject: "Hi" })]).length, 1);
   assert.deepEqual(unsettledActions([unknown("send_email", { to: "a@b.test", subject: "Hi" }), step("email_draft", { to: "a@b.test", subject: "Hi" })]), []);
+});
+
+test("E-1643: a program that failed in front of a pipe did not work, though the line ended well", () => {
+  const piped = (command: string, pipe: number[], more: Partial<StepRecord> = {}) => sh(command, { ok: pipe.at(-1) === 0, output: `exit code ${pipe.at(-1)}`, exits: { pipe }, ...more });
+  for (const command of ["git commit -m 'add notes' | tail -1", "tar -czf out.tgz dist 2>&1 | tail -2", "python3 report.py 2>&1 | tail -3", "npm run build 2>&1 | tail -20", "cd web && git push 2>&1 | tee push.log", "cp a.txt b/ 2>&1 | cat", "curl -d @a.json https://x.test/api | jq .id"]) {
+    assert.equal(unsettledActions([piped(command, [1, 0])]).length, 1, command);
+    assert.deepEqual(unsettledActions([piped(command, [0, 0])]), [], command);
+    assert.deepEqual(unsettledActions([piped(command, [1, 0]), piped(command, [0, 0])]), [], command);
+    // `head` had seen enough, or a time limit ended it: no failure of what it did.
+    for (const code of [141, 120, 7, 124, 143]) assert.deepEqual(unsettledActions([piped(command, [code, 0])]), [], `${command} ${code}`);
+  }
+  // It does not make an earlier failure good either: the commit is still missing.
+  const commit = step("git", { args: "commit -m x" }, no);
+  assert.equal(unsettledActions([commit, piped("git commit -m x | tail -1", [1, 0]), sh("git status --short")]).length, 2);
+  assert.deepEqual(unsettledActions([commit, piped("git add -A && git commit -m x | tail -1", [0, 0])]), []);
+  // What only reads, passes text on or fetches a page leaves nothing undone.
+  for (const command of ["grep -rn foo src | head -5", "cat a.txt | wc -l", "git log --oneline | head -3", "diff a b | head", "awk '{print $1}' a.txt | sort", "sed 's/a/b/' a.txt | head", "ls *.js | xargs grep -l foo | head", "curl -s https://x.test/a | head -50", "node -e 'console.log(require(\"./a.json\").b)' | head", "test -f a.txt | cat"]) {
+    assert.deepEqual(unsettledActions([piped(command, command.split("|").map((_, i, all) => (i === all.length - 1 ? 0 : 1)))]), [], command);
+  }
+  // The other way round: the work was done, and only a search behind it found nothing.
+  for (const command of ["git push 2>&1 | grep -i error", "npm run build 2>&1 | grep -i warn", "tar czf out.tgz dist 2>&1 | grep -v removing"]) {
+    assert.deepEqual(unsettledActions([piped(command, [0, 1])]), [], command);
+    assert.equal(unsettledActions([piped(command, [1, 1])]).length, 1, command);
+    assert.equal(unsettledActions([piped(command, [0, 2])]).length, 1, command); // the search itself failed
+  }
+  // Nothing says it for a program further in front.
+  assert.deepEqual(unsettledActions([piped("git commit -m x | tail -1; ls | head", [0, 0])]), []);
+  if (process.platform === "win32") {
+    const ps = (command: string, program: number) => sh(command, { output: "exit code 0", exits: { program } });
+    assert.equal(unsettledActions([ps("git commit -m x | Select-Object -Last 1", 1)]).length, 1);
+    assert.deepEqual(unsettledActions([ps("git commit -m x | Select-Object -Last 1", 0), ps("git log --oneline | Select-Object -First 3", 1)]), []);
+  }
 });

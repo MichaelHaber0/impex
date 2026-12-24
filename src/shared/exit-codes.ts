@@ -1,5 +1,6 @@
-// What a test run inside a longer command line really ended with (E-1549, E-1643). A shell answers with the exit code of
-// the last program, so `npm test 2>&1 | tail -20` "passes" whatever the tests did. Their printed summary does not settle it
+// What a program inside a longer command line really ended with (E-1549, E-1643). A shell answers with the exit code of the
+// last one, so `npm test 2>&1 | tail -20` "passes" whatever the tests did, and `git push | tail -1` when nothing was pushed.
+// The summary that tests print does not settle it
 // either: a lint step behind the tests, a missed coverage limit and a first suite that `tail` cut off all end in "fail 0".
 // So the shell itself is asked: behind the command's output it prints its own record of the exit codes, on a line marked
 // with a number of this one call, and that line is taken out again. Nothing the command prints can stand in for it.
@@ -23,11 +24,13 @@ export interface Asked {
  */
 const ENDS_WELL = /(?:^|[;&(){\n]|\b(?:then|else|do|builtin|command)\s)\s*(?:exit|logout)\b(?!\s+[1-9])|\|\|\s*(?:exit|logout)\s+0/;
 
-/** Only for a line whose own exit code can hide how its test run ended; every other command runs as it was written. */
+/** A backtick at the end would take PowerShell's next line, which is the question, into the command; and these must stand first in a script. */
+const NOT_ASKED = /`\s*$|^\s*(?:(?:using|param|begin|process|end|dynamicparam)\b|#requires\b)/i;
+
+/** Only for a line whose own exit code can hide how a program of it ended: a pipe, in PowerShell also `npm test; echo done`. */
 export function askExits(command: string, powershell: boolean): Asked {
-  const hides = powershell ? /[|;\n{]/ : /\|/;
-  // A backtick at the end would take PowerShell's next line, which is the question, into the command.
-  if (!TEST_COMMAND.test(command) || !hides.test(command) || (powershell ? /`\s*$/ : ENDS_WELL).test(command)) return { script: command, read: (stdout) => ({ stdout }) };
+  const hides = powershell && TEST_COMMAND.test(command) ? /[|;\n{]/ : /(?<!\|)\|(?!\|)/;
+  if (!hides.test(command) || (powershell ? NOT_ASKED : ENDS_WELL).test(command)) return { script: command, read: (stdout) => ({ stdout }) };
   const mark = String(randomInt(10 ** 11, 10 ** 12));
   const script = powershell
     // The question must not change the answer: a last statement that failed still ends the script with code 1. (An `exit 1` does
@@ -46,8 +49,8 @@ export function askExits(command: string, powershell: boolean): Asked {
   };
 }
 
-/** Said behind the exit code when it does not tell how the programs ended, so that the model does not take a failed test run for a pass. */
+/** Said behind the exit code when it does not tell how the programs ended, so that the model does not take a failed test run for a pass. (141: `head` had seen enough.) */
 export function exitsNote(code: number | null, exits: Exits | undefined): string {
-  if (code === 0 && exits?.pipe?.some((c) => c !== 0)) return ` (the programs of the pipe ended with ${exits.pipe.join(", ")})`;
+  if (code === 0 && exits?.pipe?.some((c) => c !== 0 && c !== 141)) return ` (the programs of the pipe ended with ${exits.pipe.join(", ")})`;
   return exits?.program !== undefined && (exits.program === 0) !== (code === 0) ? ` (its last program ended with ${exits.program})` : "";
 }

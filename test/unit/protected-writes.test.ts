@@ -147,7 +147,8 @@ test("E-441: reading safety code, and work on other projects, still run without 
     const r = await get("shell").run({ command, cwd: f.self }, ctx()) as { failed: boolean };
     assert.equal(r.failed, false, command);
   }
-  assert.deepEqual(ran, reads);
+  assert.equal(ran.length, reads.length);
+  ran.forEach((script, i) => assert.ok(script.includes(reads[i]!), script)); // the shell is also asked how a pipe's programs ended (E-1643)
   // Another project's logger.ts and trust.ts are its own.
   const shop = tmp("shop-");
   fs.mkdirSync(path.join(shop, "src", "shared"), { recursive: true });

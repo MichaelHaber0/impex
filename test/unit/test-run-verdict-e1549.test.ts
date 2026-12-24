@@ -46,8 +46,8 @@ test("E-1643: the shell says how a piped test run ended, and nothing else of the
     assert.equal(said.stderr.replace(/line \d+/g, ""), plain.stderr.replace(/line \d+/g, ""), command);
     assert.deepEqual(read.exits, pipe && { pipe }, command);
   }
-  // Every other command runs as it was written, and one that an `exit` may end well: the answer would be about ~/.bash_logout.
-  for (const command of ["npm test", "npm test && echo ok", "cat a | tail -1", "ls", "npm test | tail -3; exit 0", "npm test | tail -3\nexit", "npm test | tail; exit ${PIPESTATUS[0]}", "if ls; then exit; fi; npm test | tail", "cd /w || exit 0; npm test | tail"]) assert.equal(askExits(command, false).script, command);
+  // A line without a pipe runs as it was written, and one that an `exit` may end well: the answer would be about ~/.bash_logout.
+  for (const command of ["npm test", "npm test && echo ok", "ls", "git push; echo done", "npm test | tail -3; exit 0", "npm test | tail -3\nexit", "npm test | tail; exit ${PIPESTATUS[0]}", "if ls; then exit; fi; npm test | tail", "cd /w || exit 0; npm test | tail"]) assert.equal(askExits(command, false).script, command);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -162,6 +162,12 @@ test("E-1643: the question to PowerShell changes neither what a line prints nor 
   if (!shells) t.skip("no PowerShell here");
 });
 
+test("E-1643: a PowerShell line whose first word must come first is not asked", () => {
+  for (const command of ["using namespace System.IO; [File]::ReadAllText('a') | Select-String b", "param($a) $a | Out-String", "#requires -Version 5\nls | select Name", "begin { 1 } end { 2 | Out-String }"]) assert.equal(askExits(command, true).script, command);
+  for (const command of ["git push | Out-String", "ls | select Name", "node a.js; npm test"]) assert.notEqual(askExits(command, true).script, command);
+  assert.equal(askExits("git push; echo done", true).script, "git push; echo done");
+});
+
 test("E-1643: what never ran any test is no check, and no failed one either", () => {
   const ok = run("npm test", 0);
   for (const never of [
@@ -207,6 +213,7 @@ test("E-1549: a hidden result is said as what it is, to the model and in the ans
   const failed = [edited, run("npm test 2>&1 | tail -20", 0, [1, 0])];
   assert.match(taskEvidence(failed, "All tests pass.").falseClaim ?? "", /failed/);
   assert.equal(exitsNote(0, { pipe: [1, 0] }), " (the programs of the pipe ended with 1, 0)");
+  assert.equal(exitsNote(0, { pipe: [141, 0] }), "", "`head` had seen enough");
   assert.deepEqual([exitsNote(1, { pipe: [1, 1] }), exitsNote(0, { pipe: [0, 0] }), exitsNote(0, { program: 0 }), exitsNote(0, undefined)], ["", "", "", ""]);
   assert.equal(exitsNote(1, { program: 0 }), " (its last program ended with 0)");
 });
@@ -219,4 +226,27 @@ test("E-1549: tests that failed behind a pipe do not prove that a program works,
   // Without a change of the code nothing else would say it: the line ended well, its tests did not.
   assert.equal(unsettledActions([run("npm test 2>&1 | tail -20", 0, [1, 0])]).length, 1);
   assert.deepEqual(unsettledActions([run("npm test 2>&1 | tail -20", 0, [1, 0]), run("npm test 2>&1 | tail -20", 0, [0, 0])]), []);
+});
+
+test("E-1643: the shell is asked about every pipe: a commit that failed in front of `tail` is not done", async () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "e1643-git-")), git = (...args: string[]) => spawnSync("git", args, { cwd: ws, encoding: "utf8" });
+  git("init", "-q"); git("config", "user.email", "t@example.test"); git("config", "user.name", "t"); git("config", "commit.gpgsign", "false");
+  fs.writeFileSync(path.join(ws, "notes.md"), "a\n");
+  const tools = [...codeTools({ workspace: ws }), ...pcTools({ workspace: ws, shotsDir: ws })].filter((t) => t.name === "shell" || t.name === "run_command");
+  const registry = createToolRegistry(tools), last = windows ? "Select-Object -Last 1" : "tail -1";
+  const go = async (tool: string, command: string): Promise<StepRecord> => {
+    const r = await registry.execute({ id: "1", name: tool, input: { command, cwd: ws } }, { signal: new AbortController().signal, now: Date.now, fetch });
+    return step(tool, r.text.slice(0, 500), { command, cwd: ws }, { ok: !r.isError, ...(r.exits ? { exits: r.exits } : {}) });
+  };
+  for (const tool of ["shell", "run_command"]) {
+    fs.appendFileSync(path.join(ws, "notes.md"), "b\n");
+    const failed = await go(tool, `git commit -m notes | ${last}`);
+    assert.equal(unsettledActions([failed]).length, 1, JSON.stringify(failed));
+    assert.match(failed.output, /^exit code \d+ \((?:the programs of the pipe ended with 1, 0|its last program ended with 1)\)|^exit code 1/, "the model is told");
+    git("add", "-A");
+    const done = await go(tool, `git commit -m notes | ${last}`);
+    assert.deepEqual(unsettledActions([failed, done]), [], JSON.stringify(done));
+    assert.doesNotMatch(done.output, /ended with/);
+  }
+  fs.rmSync(ws, { recursive: true, force: true });
 });

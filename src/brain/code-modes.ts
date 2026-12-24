@@ -231,6 +231,16 @@ function ownExit(cmds: readonly Part[], k: number, exits: StepRecord["exits"], l
   return exits.pipe[k - first];
 }
 
+/** The programs of a command step whose own exit code the shell told beyond doubt. `last`: its code is the line's. */
+export function pipeExits(s: StepRecord): Array<{ words: string; raw: string; code: number; last: boolean }> {
+  if (!s.exits || !COMMAND_TOOLS.has(s.tool) || s.denied) return [];
+  const cmds = commandsOf(shellCommand(s)), lineCode = Number(/^exit code (-?\d+)/.exec(s.output)?.[1] ?? 1), end = cmds.findLastIndex((c) => !/^[)}\s]*$/.test(c.words));
+  return cmds.flatMap(({ words, raw }, k) => {
+    const code = ownExit(cmds, k, s.exits, lineCode);
+    return code === undefined || !words ? [] : [{ words, raw, code, last: k === end }];
+  });
+}
+
 function endOf(words: string, code: number | undefined, piped: boolean): End {
   if (code === 0) return "passed";
   if (code === undefined) return "hidden";

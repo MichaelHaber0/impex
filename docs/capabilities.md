@@ -26,7 +26,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   model); free/open providers (`src/models/free-providers.ts`: Gemini, Cerebras, Mistral, OpenRouter, NVIDIA, Ollama; model
   chosen from each provider's own list at start-up). ADR-0160: Cloudflare Workers AI (no-training, may take private work; `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`) and Z.ai (free GLM Flash, `ZAI_API_KEY`), offline-tested only until keys are added; Gemini takes every free model, paid and retired ones left out; `npm run models:count` counts free models per list without calling any. Measured 2026-12-09: about 60 free models listed, 14 passed a live tool call. ADR-0175: the public line's gate and broker take each model's own daily allowance (`Candidate.pool`), rotate same-tier models least-full first, rest a model on its own 429 while its siblings serve, and fall back to a plain-text model when every tool-capable one is resting; open endpoints are opt-in for the broker (`IMPEX_BROKER_KEYLESS`); `npm run models:probe` calls every free model once (plain and tool) and `npm run models:policy` proposes the broker's provider file from it. New: OpenCode Zen (keyless), MegaNova and Requesty (keys), AI Horde (text only, broker only). Keyless live probe: 16 answered (offline tests otherwise); 100+ free endpoints at $0 do not exist today. A provider marked `lastResort` in the broker file (Kilo and Horde on the public line, owner's choice 2026-12-09) is tried only after every other one and gets only the message's own words: no memory, history, attachments, tool results or tools; never a private request (PR 119). A public user's daily allowance counts messages, not model calls (tool rounds, retries and the planning call are free of it; a call that never went out is refunded), default 60 messages and 400k tokens a day; `unlimitedAccounts` in the operator settings exempts the operator's own account (the provider pools still apply).
 - A request over the size a provider states is not sent to it, and a model that never answered is asked ever more rarely (E-1544,
-  E-1545); a coding request loads the code tools only (E-1540, E-1541). Live: `docs/evals/coding-live-2026-12-22.md`.
+  E-1545); a model that is free again is asked before a task gives up (E-1543); a coding request loads the code tools only (E-1540,
+  E-1541). Live: `docs/evals/coding-live-2026-12-22.md`.
 - ADR-0028 to 0031 (`docs/decisions/0028-models-coding-self-edit.md`): the usage ledger (`src/models/limits.ts`: limits
   learned from reply headers and refusals, a model without room is skipped, the router waits up to `IMPEX_MAX_WAIT_MIN` when
   all rest); several models per provider chosen from its own list; usage-based switching before the limit
@@ -126,8 +127,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   about a CRM record, calendar event or invoice, needs a successful changing tool of that kind (`claimsAskedAction`,
   `claimsUnrelatedAction`); one tool result backs one plan step; a compaction summary of untrusted text keeps the mark for a
   continued task.
-- How a step ended is taken from facts (E-1549, E-1587, E-1588, E-1642, E-1643): the shell is asked how each program of a piped test
-  run ended (`src/shared/exit-codes.ts`); a failed step is settled only by what does the same (tests by tests, a push by a push, a
+- How a step ended is taken from facts (E-1549, E-1587, E-1588, E-1642, E-1643): the shell is asked how each program of a pipe
+  ended (`src/shared/exit-codes.ts`); a failed step is settled only by what does the same (tests by tests, a push by a push, a
   refused write by the file holding that text), never by a mere look (`src/brain/evidence.ts`, `command-kind.ts`, `made-good.ts`).
   Tested with scripted models in real bash and PowerShell; limits: E-1649.
 - Execution engine (ADR-0095, `docs/decisions/0095-execution-engine-gaps.md`, matrix
@@ -337,7 +338,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   recurring jobs of a small business (customer inbox, chasing invoices, weekly report, leads, content calendar, spreadsheets,
   business documents, expenses) and a drafts-first hold: while a playbook is in force its sends, posts and payments are held
   unless Michael's own words ask for them (an unattended run is judged by its own request, `HandleOptions.request`);
-  `npm run eval:playbooks`.
+  `npm run eval:playbooks`. Files that the request names, worked out by a program from its data, are the result, too (E-1990).
 - Standing go-aheads (ADR-0105, `docs/decisions/0105-playbook-go-aheads.md`, `src/playbooks/standing.ts`): Michael's own
   message ("from now on send the invoice reminders automatically, at most 5 a day") lets one playbook's sends run without the
   hold, in unattended runs too, at most `perDay` a day (default 10, max 50), never spending or deleting, after his rules;
