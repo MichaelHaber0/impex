@@ -4,6 +4,8 @@ export interface El { tag: string; attrs: Record<string, string>; children: Arra
 
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
 const RAW = new Set(["script", "style", "textarea", "title"]);
+/** Deeper than this a browser puts an element beside the last one, not in it; everything that walks a page may count on it (E-2053). */
+const DEEPEST = 512;
 // An opening tag that ends another still open: <li> after <li>, and so on.
 export const CLOSES: Record<string, string[]> = { li: ["li"], p: ["p"], option: ["option"], tr: ["tr", "td", "th"], td: ["td", "th"], th: ["td", "th"], dt: ["dt", "dd"], dd: ["dt", "dd"], thead: ["tbody"], tbody: ["thead", "tbody"] };
 
@@ -31,6 +33,7 @@ export interface Doc { root: El; all: El[]; hasDoctype: boolean }
 export function parseHtml(src: string): Doc {
   const root: El = { tag: "#root", attrs: {}, children: [], parent: null, line: 1 };
   const all: El[] = [];
+  const depth = new Map<El, number>([[root, 0]]);
   let cur = root;
   let i = 0, line = 1, last = 0;
   const lineAt = (to: number) => { for (; last < to; last++) if (src.charCodeAt(last) === 10) line++; return line; };
@@ -70,7 +73,8 @@ export function parseHtml(src: string): Doc {
       i += end ? end.index + end[0].length : body.length;
       continue;
     }
-    cur = el;
+    const at = depth.get(cur)! + 1;
+    if (at < DEEPEST) { depth.set(el, at); cur = el; }
   }
   return { root, all, hasDoctype };
 }
@@ -88,7 +92,7 @@ export function textOf(el: El, skip = new Set(["script", "style", "noscript", "t
   return out.replace(/\s+/g, " ").trim();
 }
 
-export const INLINE = new Set("a abbr b bdi bdo cite code data dfn em font i kbd mark q s samp small span strong sub sup time u var wbr".split(" "));
+export const INLINE = new Set("a abbr b bdi bdo big cite code data del dfn em font i ins kbd mark nobr q s samp small span strike strong sub sup time tt u var wbr".split(" "));
 /** The visible text with a line for each block: a sentence stays whole, whatever is bold in it. Parts shown as samples are left out. */
 export function linesOf(el: El): string {
   let out = "";

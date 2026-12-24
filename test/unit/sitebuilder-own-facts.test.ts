@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { ownerFacts } from "../../src/sitebuilder/facts.ts";
 import { readSpec } from "../../src/sitebuilder/spec-read.ts";
 import { specProblems } from "../../src/sitebuilder/spec.ts";
+import { renderSite } from "../../src/sitebuilder/render.ts";
 
 const site = (name: string, sections: unknown[] = [{ type: "text", body: "We cook over oak." }], more: Record<string, unknown> = {}) => ({ name, pages: [{ slug: "", title: "Home", sections }], ...more });
 function read(said: string, spec: unknown, noted?: string) {
@@ -124,9 +125,15 @@ test("E-1414: a hint in a form's field is no fact", () => {
     assert.equal(r.spec.kind === "site" && r.spec.pages[0]!.sections[0]!.sample, undefined, section.type);
     assert.deepEqual([r.problems, r.unsaid], [[], []], section.type);
   }
-  // The address the form goes to is a fact, wherever it stands.
-  const bad = read(said, site("Casa Lumbre", [{ type: "html", html: '<form action="mailto:jane@example.com"><label for="e">Email</label><input id="e" name="email"><button>Send</button></form>' }], { contact }));
-  assert.equal(bad.spec.kind === "site" && bad.spec.pages[0]!.sections[0]!.sample, true);
+  // The address the form goes to is a fact, wherever it stands. A form that is nothing else is built as the builder's own, to the owner's address (E-1988).
+  const form = '<form action="mailto:jane@example.com"><label for="e">Email</label><input id="e" name="email"><button>Send</button></form>';
+  const made = (html: string) => { const r = read(said, site("Casa Lumbre", [{ type: "html", html }], { contact })); assert.ok(r.spec.kind === "site"); return { section: r.spec.pages[0]!.sections[0]!, files: renderSite(r.spec, { now: new Date(0) } as never).files }; };
+  const own = made(`<table><tr><th>Mon</th><td>8 to 5</td></tr></table>${form}`);
+  assert.deepEqual([own.section.type, own.section.sample], ["html", true]);
+  const built = made(form);
+  assert.deepEqual([built.section.type, built.section.sample], ["contact", undefined]);
+  assert.match(built.files.get("index.html")!, /action="mailto:book@casalumbre\.test"/);
+  assert.doesNotMatch(built.files.get("index.html")!, /jane@example\.com/);
 });
 
 test("E-1414: a long text without a blank, or one full of numbers, costs no time", () => {

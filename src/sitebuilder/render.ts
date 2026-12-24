@@ -4,7 +4,8 @@
 // gives the same files (the year comes from `now`).
 import { designTokens, heroArt, stylesheet, type Tokens } from "./design.ts";
 import type { Credit } from "./images.ts";
-import { BOLD, ITALIC, LINK, plainWords, STRONG } from "./words.ts";
+import { esc, markdownLite, rich, says, small } from "./markdown.ts";
+import { plainWords } from "./words.ts";
 import { hasForm, markupTargets, pageFile, plainAddress, safeHref, sectionId, unconnected, type AppSpec, type FormField, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
 
 export interface Rendered {
@@ -17,54 +18,6 @@ export interface Rendered {
   sample: string[];
   notes: string[];
 }
-
-export const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-const unesc = (s: string): string => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
-
-/** Inline markup of already-escaped text: **bold**, *italic*, [label](address). */
-function inline(escaped: string): string {
-  return escaped
-    .replace(LINK, (_m, label: string, href: string) => (safeHref(unesc(href)) ? `<a href="${href}">${label}</a>` : label))
-    .replace(BOLD, "<strong>$1</strong>")
-    .replace(STRONG, "<strong>$1</strong>")
-    .replace(ITALIC, "<em>$1</em>");
-}
-export const rich = (s: string): string => inline(esc(s));
-
-/** The heading of a part of a section: one level below the section's title, or in its place where there is none (E-1970). It looks the same. */
-const small = (under: boolean, inner: string, attrs = ""): string => (under ? `<h3${attrs}>${inner}</h3>` : `<h2 class="h3"${attrs}>${inner}</h2>`);
-
-const HEAD = /^\s{0,3}#{1,6}\s+(?=\S)/, BULLET = /^\s{0,3}[-*+\u2022]\s+(?=\S)/, NUMBER = /^\s{0,3}\d{1,3}[.)]\s+(?=\S)/;
-/** A body of paragraphs, bullets, numbered items and "## " sub-headings (`under` a title or not). */
-export function markdownLite(body: string, under = true): string {
-  const out: string[] = [];
-  for (const block of body.split(/\n{2,}/)) {
-    const lines = block.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() && !/^\s*(?:-{3,}|\*{3,}|_{3,})$/.test(l));
-    // One line with a number is a list only when it is its first entry: "2. floor, left" is an address.
-    const numbered = (i: number): boolean => NUMBER.test(lines[i] ?? "") && (/^\s*1[.)]/.test(lines[i]!) || NUMBER.test(lines[i + 1] ?? "") || NUMBER.test(lines[i - 1] ?? ""));
-    let i = 0;
-    const list = (tag: string, mark: RegExp, is: (i: number) => boolean): void => {
-      const items: string[] = [];
-      while (i < lines.length && is(i)) items.push(`<li>${rich(lines[i++]!.replace(mark, ""))}</li>`);
-      out.push(`<${tag}>${items.join("")}</${tag}>`);
-    };
-    while (i < lines.length) {
-      if (HEAD.test(lines[i]!)) { out.push(small(under, rich(lines[i++]!.replace(HEAD, "")))); continue; }
-      if (BULLET.test(lines[i]!)) { list("ul", BULLET, (n) => BULLET.test(lines[n]!)); continue; }
-      if (numbered(i)) { list("ol", NUMBER, numbered); continue; }
-      const para: string[] = [];
-      do para.push(lines[i++]!); while (i < lines.length && !HEAD.test(lines[i]!) && !BULLET.test(lines[i]!) && !numbered(i));
-      out.push(`<p>${rich(para.join(" "))}</p>`);
-    }
-  }
-  return out.join("\n");
-}
-/** A text of a card, a question or a quote: a paragraph, or what several lines of it are. */
-const says = (s: string, cls = ""): string => {
-  if (!/\n\s*\S/.test(s) && !BULLET.test(s) && !HEAD.test(s)) return `<p${cls}>${rich(s)}</p>`;
-  const all = markdownLite(s);
-  return cls ? `<div${cls}>${all}</div>` : all;
-};
 
 const href = (h: string): string => esc(h === "" ? "index.html" : h.replace(/^\.?\/(?!\/)/, "").replace(/^$/, "index.html"));
 

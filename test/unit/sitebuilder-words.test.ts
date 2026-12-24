@@ -49,9 +49,9 @@ test("E-1986: words about tags, signs of their own and unfinished markup stay as
   for (const s of ["The <h1> tag is the page's headline", "1 < 2 and 3 > 2", "AT&T", "Fish & chips; peas & mint", "5 * 3 * 2", "snake_case_name", "R&D", "I <3 coffee", "<script> tags are not used here", "a <- b", "Terms & conditions apply*", "&nope; stays"]) {
     assert.equal(plainWords(s), s); assert.equal(richWords(s), s); assert.equal(proseWords(s), s);
   }
-  // Written so that the visitor reads the tags: read once more, the words would lose them.
+  // Written so that the visitor reads the tags: a sample of code, so that the words do not lose them when they are read once more (E-2053).
   const about = "Write &lt;b&gt;bold&lt;/b&gt; for bold";
-  assert.equal(plainWords(about), about);
+  for (const f of [plainWords, richWords, proseWords]) { assert.equal(f(about), "Write `<b>bold</b>` for bold"); assert.equal(f(f(about)), f(about)); }
   assert.ok(markupShown(about));
 });
 
