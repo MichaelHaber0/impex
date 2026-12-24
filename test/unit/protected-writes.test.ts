@@ -47,7 +47,7 @@ test("E-441: the protected list covers the governor, trust, fence, secrets, logg
   const self = "/srv/impex";
   for (const rel of ["src/governor.ts", "src/governor-refusals.ts", "src/governor-asked.ts", "src/tools/builtin/trust.ts", "src/shell/fence.ts", "src/shell/fence.py",
     "src/secrets/vault.ts", "src/secrets/seal.ts", "src/shared/logger.ts", "src/authz/store.ts", "src/directives/owner.ts", "src/tools/builtin/protected.ts",
-    "src/tools/builtin/code.ts", "src/tools/registry.ts", "src/config/paid.ts", "src/business-os/policy.ts", "SRC/Governor.ts"]) {
+    "src/tools/builtin/code.ts", "src/tools/registry.ts", "src/config/paid.ts", "src/business-os/policy.ts", "src/dive/policy.ts", "src/dive/windows/Hands.cs", "SRC/Governor.ts"]) {
     assert.equal(isSafetyCode(self, path.join(self, rel)), true, rel);
   }
   for (const rel of ["src/app.ts", "src/business-os/leads.ts", "docs/governor.md", "test/unit/trust.test.ts", "src/shell-old/fence.ts"]) {
@@ -211,7 +211,7 @@ test("E-1184: what IMPEX carries on after a restart is not a tool's to write: a 
 test("E-1189: the code that decides who may start a call or use his iPhone, and the phone's start code, are not a tool's to change", () => {
   const self = path.resolve("/srv/impex");
   const o = { selfRoot: self, dataDir: path.join(self, "data") };
-  for (const f of ["src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts", "data/iphone-shortcuts.json"]) {
+  for (const f of ["src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts", "data/iphone-shortcuts.json", "src/dive/policy.ts", "data/dive.json"]) {
     assert.match(protectedWriteRefusal(o, path.join(self, f)) ?? "allowed", /^Refused/, f);
     assert.match(commandWritesProtected(`echo x > ${f}`, self, o) ?? "allowed", /^Refused/, f);
   }
