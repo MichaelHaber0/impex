@@ -59,6 +59,12 @@ test("a question about a place or a way brings the map, also in other words; eve
   assert.deepEqual(offered("nearest gas station"), ["web_search", "find_places", "directions"]); assert.deepEqual(offered("250 usd to euros"), ["web_search", "exchange_rate"]); assert.deepEqual(offered("tell me a joke"), ["web_search"]);
 });
 
+test("on Christmas Eve the user's own day decides what is said about the hours", async () => {
+  const at = async (now: string, zone: string) => String(await placeTools({ desk: quick([]), web: new WebTurn("x", ""), now: () => Date.parse(now), zone: () => zone }).find.run({ what: "pharmacy", near: "Times Square, New York" }, ctx));
+  assert.match(await at("2026-12-24T03:00:00Z", "America/New_York"), /Tomorrow is Christmas Eve/); assert.match(await at("2026-12-24T03:00:00Z", "Europe/London"), /Today is Christmas Eve/);
+  assert.doesNotMatch(await at("2026-12-10T03:00:00Z", "America/New_York"), /Christmas/);
+});
+
 test("a filled-in link is IMPEX's own text; only a ride shows a name from the map, and is marked as such", async () => {
   const asked: string[] = [], web = new WebTurn("where is 1Z5R89390357567127", "my doctor is Willowbrook"), t = placeTools({ desk: quick(asked), web, now: () => Date.parse("2026-12-24T20:00:00Z"), zone: () => "America/New_York" });
   const parcel = String(await t.link.run({ kind: "parcel", what: "1Z5R89390357567127" }, ctx));

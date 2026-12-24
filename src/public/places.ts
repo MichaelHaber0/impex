@@ -3,6 +3,7 @@
 // tools/builtin/open-map.ts. Everybody writes on that map: its text comes marked as data from outside, and the turn counts as one
 // that read the web. The rates are numbers in IMPEX's own words, so they do not.
 import { z } from "zod";
+import { localIso } from "../shared/local-time.ts";
 import { LINK_DESCRIPTION, linkFor, linkInput, type LinkWish } from "../tools/builtin/one-tap.ts";
 import { findPlaces, MAP_CREDIT, spotOf, wayBetween, type MapDesk } from "../tools/builtin/open-map.ts";
 import { convert } from "../tools/builtin/open-rates.ts";
@@ -26,6 +27,7 @@ const rateInput = z.object({
 export function placeTools(o: { desk: MapDesk; web: WebTurn; now?: () => number; zone?: () => string | undefined }): { find: Tool<z.input<typeof findInput>>; way: Tool<z.input<typeof wayInput>>; link: Tool<LinkWish> } {
   /** Only the user's own request goes out: after a page was read, no words from their notes. */
   const mayAsk = (...words: (string | undefined)[]) => { const why = o.web.leaks(words.filter(Boolean).join(" ")); if (why) throw new Error(why); };
+  const now = o.now ?? Date.now, today = () => localIso(now(), o.zone?.() ?? "America/New_York").slice(0, 10);
   const shown = (r: { text: string; urls: string[] }): string => {
     o.web.tainted = true;
     for (const u of r.urls) o.web.vouched.add(new URL(u).href);
@@ -35,9 +37,9 @@ export function placeTools(o: { desk: MapDesk; web: WebTurn; now?: () => number;
   return {
     find: {
       name: "find_places",
-      description: "Places on the map: address, distance, opening hours, phone, website. For what is near somewhere, where something is, its number or hours; faster and surer than a web search. If you don't know where the user is, ask them. Compare the hours with the time now, and give each place's map link.",
+      description: "Places on the map: address, distance, opening hours, phone, website. For what is near somewhere, where something is, its number, whether a shop or a museum is open; faster and surer than a web search. If you don't know where the user is, ask them. Compare the hours with the time now, and give each place's map link.",
       risk: "read_only", untrustedOutput: true, input: findInput,
-      async run({ what, near }, ctx) { mayAsk(what, near); return shown(await findPlaces(o.desk, { what, near }, ctx.signal)); },
+      async run({ what, near }, ctx) { mayAsk(what, near); return shown(await findPlaces(o.desk, { what, near, today: today() }, ctx.signal)); },
     },
     way: {
       name: "directions",
@@ -50,7 +52,7 @@ export function placeTools(o: { desk: MapDesk; web: WebTurn; now?: () => number;
       name: "one_tap_link", description: LINK_DESCRIPTION, risk: "read_only", input: linkInput,
       async run(i, ctx) {
         mayAsk(i.what, i.from, i.to, i.shop);
-        const r = await linkFor(i, { now: o.now ?? Date.now, ...(o.zone ? { zone: o.zone } : {}), spot: (p, s) => spotOf(o.desk, p, s), reader: "read_page" }, ctx.signal);
+        const r = await linkFor(i, { now, ...(o.zone ? { zone: o.zone } : {}), spot: (p, s) => spotOf(o.desk, p, s), reader: "read_page" }, ctx.signal);
         if (r.mapped) return shown({ text: `${r.text}\n${MAP_CREDIT}`, urls: r.urls });
         for (const u of r.urls) o.web.vouched.add(new URL(u).href);
         return r.text;

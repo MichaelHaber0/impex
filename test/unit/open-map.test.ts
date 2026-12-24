@@ -104,9 +104,24 @@ test("opening hours in the words people read", () => {
     ["24/7", "open 24 hours"], ["Mo-Su 07:00-23:00", "every day 7 AM-11 PM"], ["Mo-Fr 08:00-21:00; Sa, Su 09:00-18:00", "Mon-Fri 8 AM-9 PM; Sat, Sun 9 AM-6 PM"],
     ["Mo-Th 11:30-22:00, Fr-Sa 11:30-00:30", "Mon-Thu 11:30 AM-10 PM, Fri-Sat 11:30 AM-12:30 AM"], ["Mo-Su 17:00-24:00; PH off", "every day 5 PM-midnight; public holidays closed"],
     ["Tu-Sa 12:00-15:00,17:00-22:00", "Tue-Sat noon-3 PM, 5 PM-10 PM"], ["Mo off", "Mon closed"], ["We 09:00+", "Wed 9 AM or later"], ["sunrise-sunset", "sunrise-sunset"],
+    // "May Mon[1]" said nothing to a model or a reader (E-1858).
+    ["10:00-17:00; Nov Th[4] off; Dec 25 off", "10 AM-5 PM; fourth Thu of Nov closed; Dec 25 closed"], ["May Mo[1] off", "first Mon of May closed"], ["Su[-1] 10:00-14:00", "last Sun of the month 10 AM-2 PM"], ["Sa[1,3] 09:00-12:00", "first and third Sat of the month 9 AM-noon"],
   ] as const) assert.equal(hoursSaid(raw, true), said, raw);
   assert.equal(hoursSaid("Mo-Fr 08:00-21:00", false), "Mon-Fri 08:00-21:00");
   assert.ok(hoursSaid("Mo-Fr 08:00-21:00; ".repeat(500), true).length <= 200);
+});
+
+test("on a holiday and the two days before it the answer says that these are the ordinary hours (E-1858)", async () => {
+  const at = async (today: string | undefined, country = "us", what = "Target") => {
+    const { desk } = setup((q) => q === "Times Square" ? [SQUARE] : [spot("Target", 40.757, -73.985, { kind: ["shop", "department_store"], address: { country_code: country }, tags: { opening_hours: "Mo-Su 08:00-22:00" } })]);
+    return (await findPlaces(desk, { what, near: "Times Square", ...(today ? { today } : {}) }, signal)).text;
+  };
+  assert.match(await at("2026-12-24"), /every day 8 AM-10 PM[^]*\nToday is Christmas Eve, tomorrow is Christmas Day: the hours above are the ordinary ones, and many places close early or stay closed\. Say so\.\n/);
+  assert.match(await at("2026-12-23"), /\nTomorrow is Christmas Eve, Dec 25 is Christmas Day: /);
+  assert.match(await at("2026-11-26"), /\nToday is Thanksgiving, tomorrow is the day after Thanksgiving: /); assert.match(await at("2027-03-28"), /\nToday is Easter Sunday: /); assert.match(await at("2027-07-03"), /\nTomorrow is Independence Day: /);
+  assert.match(await at("2026-10-12"), /\nToday is Columbus Day, a federal holiday: banks, post offices and public offices are closed, most shops are open\. Say so/);
+  assert.doesNotMatch(await at("2026-12-20"), /ordinary ones/); assert.doesNotMatch(await at(undefined), /ordinary ones/);
+  assert.doesNotMatch(await at("2026-12-24", "il"), /Christmas/, "not everywhere is it a holiday"); assert.doesNotMatch(await at("2026-11-26", "gb"), /Thanksgiving/); assert.match(await at("2026-12-26", "gb"), /Boxing Day/);
 });
 
 test("what strangers wrote on the map stays one short line of data", async () => {

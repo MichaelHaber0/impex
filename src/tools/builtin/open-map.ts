@@ -7,6 +7,7 @@
 // At most one request a second for ALL of IMPEX together; only what a person asks for now (nothing in bulk, nothing on a schedule, no
 // guesses while they type); answers kept, never asked for twice; the program says who it is; the credit is shown; nothing personal is
 // sent; and it must be possible to switch the service off without a release: IMPEX_EGRESS_DENY=nominatim.openstreetmap.org.
+import { holidayNote } from "../../shared/holidays.ts";
 import { DIETS, kitchenWords, tagOf } from "../../shared/place-words.ts";
 import { NotAttempted } from "../outcome.ts";
 import { readCapped } from "./fetch-url.ts";
@@ -111,9 +112,11 @@ const circle = (c: { lat: number; lon: number }, km: number) => { const y = km /
 
 const DAYS: Record<string, string> = { Mo: "Mon", Tu: "Tue", We: "Wed", Th: "Thu", Fr: "Fri", Sa: "Sat", Su: "Sun", PH: "public holidays", SH: "school holidays" };
 const clock = (h: number, m: string, twelve: boolean) => !twelve ? `${String(h).padStart(2, "0")}:${m}` : h % 24 === 0 && m === "00" ? "midnight" : h === 12 && m === "00" ? "noon" : `${h % 12 || 12}${m === "00" ? "" : `:${m}`} ${h % 24 < 12 ? "AM" : "PM"}`;
+const NTH = ["first", "second", "third", "fourth", "fifth"];
 /** The map's opening hours ("Mo-Fr 08:00-21:00; Sa off") in the words people read. `twelve`: AM and PM. */
 export function hoursSaid(raw: string, twelve: boolean): string {
   return line(raw, 400)
+    .replace(/\b(?:(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) )?(Mo|Tu|We|Th|Fr|Sa|Su)\[(-1|[1-5](?:,[1-5])*)\]/g, (_, month: string | undefined, d: string, n: string) => `${n === "-1" ? "last" : n.split(",").map((x) => NTH[Number(x) - 1]).join(" and ")} ${DAYS[d]} of ${month ?? "the month"}`)
     .replace(/\b24\/7\b|\b00:00 ?- ?24:00\b/g, "open 24 hours").replace(/\bMo ?- ?Su\b/g, "every day")
     .replace(/\b(\d{1,2}):(\d\d)\b/g, (_, h: string, m: string) => clock(Number(h), m, twelve))
     .replace(/ (AM|PM)\+/g, " $1 or later").replace(/(\d\d:\d\d)\+/g, "$1 or later")
@@ -162,13 +165,13 @@ function called(s: Spot): string {
 }
 
 /** What there is of a kind or a name around a place, the closest first. */
-export async function findPlaces(desk: MapDesk, i: { what: string; near?: string | undefined }, signal: AbortSignal, via?: typeof fetch): Promise<{ text: string; urls: string[] }> {
+export async function findPlaces(desk: MapDesk, i: { what: string; near?: string | undefined; /** The user's own day, YYYY-MM-DD. */ today?: string }, signal: AbortSignal, via?: typeof fetch): Promise<{ text: string; urls: string[] }> {
   const what = i.what.replace(/\s+/g, " ").trim(), around = i.near?.replace(/\s+/g, " ").trim();
   const kind = tagOf(what);
   if (!around || /^(?:me|here|nearby|(?:around|near) (?:me|here)|my (?:location|place|house|home|area|city|town)|(?:the )?(?:user|user's location)|current location)$/i.test(around)) {
     if (kind || around) throw new NotAttempted("Near what? Give `near`: an address, a station, a neighbourhood or a town. If the user did not say where they are, ask them; you cannot see it.");
     const found = spotsOf(await desk.search({ q: what, limit: "5" }, signal, via));
-    return found.length ? listed(found, undefined, `${found.length === 1 ? "1 place" : `${found.length} places`} for “${what}”:`) : { text: unknown(what), urls: [] };
+    return found.length ? listed(found, undefined, i.today, `${found.length === 1 ? "1 place" : `${found.length} places`} for “${what}”:`) : { text: unknown(what), urls: [] };
   }
   const at = await locate(desk, around, signal, via);
   if (!at) return { text: unknown(around), urls: [] };
@@ -207,12 +210,12 @@ export async function findPlaces(desk: MapDesk, i: { what: string; near?: string
   // In a whole town the middle means nothing: no distances there.
   if (!area) spots.sort((a, b) => apart(at, a) - apart(at, b));
   const count = more ? `${Math.min(SHOWN, spots.length)} of more than ${FULL} places` : spots.length > SHOWN ? `${SHOWN} of ${spots.length} places` : spots.length === 1 ? "1 place" : `${spots.length} places`;
-  return listed(spots, area ? undefined : at, `${count} for “${what}” ${where}${!area && spots.length > 1 ? ", the closest first" : ""}:`);
+  return listed(spots, area ? undefined : at, i.today, `${count} for “${what}” ${where}${!area && spots.length > 1 ? ", the closest first" : ""}:`);
 }
 
-function listed(spots: Spot[], from: Spot | undefined, head: string): { text: string; urls: string[] } {
-  const rows = spots.slice(0, SHOWN).map((s) => said(s, from));
-  return { text: [head, ...rows.map((r, n) => `${n + 1}. ${r.text}`), CALL_FIRST, MAP_CREDIT].join("\n"), urls: rows.flatMap((r) => r.urls) };
+function listed(spots: Spot[], from: Spot | undefined, today: string | undefined, head: string): { text: string; urls: string[] } {
+  const rows = spots.slice(0, SHOWN).map((s) => said(s, from)), feast = today ? holidayNote(today, spots[0]!.address.country_code) : undefined;
+  return { text: [head, ...rows.map((r, n) => `${n + 1}. ${r.text}`), ...(feast ? [feast] : []), CALL_FIRST, MAP_CREDIT].join("\n"), urls: rows.flatMap((r) => r.urls) };
 }
 
 const BY = { car: ["by car", "driving"], foot: ["on foot", "walking"], bike: ["by bike", "bicycling"], transit: ["by train or bus", "transit"] } as const;

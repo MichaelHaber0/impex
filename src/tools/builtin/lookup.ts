@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { htmlToText } from "../../shared/html.ts";
-import { localZone } from "../../shared/local-time.ts";
+import { localIso, localZone } from "../../shared/local-time.ts";
 import { LINK_DESCRIPTION, linkFor, linkInput, type LinkWish } from "./one-tap.ts";
 import { findPlaces, MAP_CREDIT, MapDesk, spotOf, wayBetween } from "./open-map.ts";
 import { qrPng } from "./qr-png.ts";
@@ -47,7 +47,7 @@ export function lookupTools(workspace: string, desk = new MapDesk({ fetch: (...a
     vouchesForUrls: true,
     timeoutMs: 60_000,
     input: placeInput,
-    async run({ query, near }, ctx): Promise<ToolOutput> { return findPlaces(desk, { what: query, near }, ctx.signal, ctx.fetch); },
+    async run({ query, near }, ctx): Promise<ToolOutput> { return findPlaces(desk, { what: query, near, today: localIso(ctx.now(), localZone()).slice(0, 10) }, ctx.signal, ctx.fetch); },
   };
 
   const routeInput = z.object({
