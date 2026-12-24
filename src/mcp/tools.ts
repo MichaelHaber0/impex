@@ -6,7 +6,7 @@ import { NotAttempted } from "../tools/outcome.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { McpServerConfig, McpToolInfo } from "./client.ts";
 import type { McpConnection } from "./http.ts";
-import { BrowserSnapshotMemory, controlLabels, fixBrowserArgs } from "./browser-target.ts";
+import { BrowserSnapshotMemory, fixBrowserArgs } from "./browser-target.ts";
 
 const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
@@ -75,15 +75,24 @@ function placeToSave(tool: string, args: Record<string, unknown>, cwd: string): 
   const ending = kind.test(name) ? path.extname(name) : tool === "browser_pdf_save" ? ".pdf" : `.${picture}`;
   const stem = kind.test(name) ? name.slice(0, -ending.length) : name;
   const at = (file: string) => path.resolve(cwd, "workspace", "downloads", file);
+  fs.mkdirSync(at("."), { recursive: true });
+  // The name is taken at once: two pictures of one answer are made side by side.
   let file = `${stem}${ending}`;
-  for (let n = 2; fs.lstatSync(at(file), { throwIfNoEntry: false }); n++) file = `${stem}-${n}${ending}`;
+  for (let n = 2; ; n++) {
+    try { fs.closeSync(fs.openSync(at(file), "wx")); break; } catch (e) { if ((e as { code?: string }).code !== "EEXIST") throw e; }
+    file = `${stem}-${n}${ending}`;
+  }
   return { args: { ...rest, filename: `workspace/downloads/${file}` }, kept: at(file) };
 }
 
-/** What the answer says about the file. The whole path, because the chat attaches a file that an answer names this way; nothing when no file is there. */
+/** What the answer says about the file. The whole path, because the chat attaches a file that an answer names this way; nothing when none was written. */
 function whereSaved(tool: string, kept: string | undefined): string {
   if (kept) {
-    try { return fs.statSync(kept).size > 0 ? `\nSaved as ${kept}` : ""; } catch { return ""; }
+    try {
+      if (fs.statSync(kept).size > 0) return `\nSaved as ${kept}`;
+      fs.unlinkSync(kept); // only its name was taken
+    } catch { /* gone */ }
+    return "";
   }
   return tool === "browser_take_screenshot" ? "\nThis picture is only for looking at: its file is deleted after a week. To keep one, give a filename." : "";
 }
@@ -186,20 +195,22 @@ export async function mcpTools(
       ...(cfg.deferred ? { group: safe(server) } : {}),
       untrustedOutput: true,
       ...(cfg.uiControl && riskOf(info, cfg) !== "read_only"
-        ? { interaction: { descriptive: ["element", "target", "ref", "selector", "name"], labelsOf: (args: Record<string, unknown>) => controlLabels(args, snapshots.text), ...(cfg.trustedHosts?.length ? { trustedHosts: cfg.trustedHosts } : {}) } }
+        ? { interaction: { descriptive: ["element", "target", "ref", "selector", "name"], labelsOf: (args: Record<string, unknown>) => snapshots.controls(info.name, args), ...(cfg.trustedHosts?.length ? { trustedHosts: cfg.trustedHosts } : {}) } }
         : {}),
       ...(cfg.trustedHosts?.length ? { trustedResult: (text: string) => onTrustedSites(text, cfg.trustedHosts!) } : {}),
       // The server validates arguments against its own schema; we only require an object.
       input: z.record(z.string(), z.unknown()),
       jsonSchema: bounded.get(info) ?? { type: "object", properties: {} },
       run: async (args, ctx) => {
-        const { args: given, kept } = placeToSave(info.name, cfg.uiControl ? fixBrowserArgs(args, snapshots.text) : args, path.resolve(("cwd" in cfg && cfg.cwd) || "."));
-        const r = await client.callTool(info.name, given, ctx.signal);
-        if (cfg.uiControl) snapshots.see(r.text ?? "");
+        const cwd = path.resolve(("cwd" in cfg && cfg.cwd) || ".");
+        const { args: given, kept } = placeToSave(info.name, cfg.uiControl ? fixBrowserArgs(args, snapshots.text) : args, cwd);
+        const r = await client.callTool(info.name, given, ctx.signal).catch((e: unknown) => { whereSaved(info.name, kept); throw e; });
+        const saved = whereSaved(info.name, kept);
+        if (cfg.uiControl) await snapshots.load(r.text ?? "", info.name, given, cwd);
         if (r.isError) throw new Error(r.text || "the MCP tool reported an error");
         // Only the picture kinds every model takes; anything else stays a note in the text.
         const images = (r.images ?? []).filter((i): i is ImagePart => ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(i.mediaType));
-        const text = (r.text ?? "") + whereSaved(info.name, kept);
+        const text = (r.text ?? "") + saved;
         return images.length ? { text, images } : text;
       },
     }));

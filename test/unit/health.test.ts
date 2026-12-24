@@ -65,9 +65,9 @@ test("the browser's folder: its own leftovers go after a week, what he saved or 
   const folder = path.join(root, ".playwright-mcp"), kept = path.join(root, "workspace", "downloads");
   for (const f of [path.join(folder, "saved"), kept]) fs.mkdirSync(f, { recursive: true });
   const stamp = "2026-11-10T09-30-00-123Z";
-  const goes = [`page-${stamp}.yml`, `page-${stamp}.png`, `element-${stamp}.jpeg`, `console-${stamp}.log`, `result-${stamp}.json`, `storage-state-${stamp}.json`].map((f) => path.join(folder, f));
-  // A page printed as PDF is always a wish of his: nothing prints one by itself. A download keeps the name the page gave it.
-  const stays = [...["saved/notes.md", `page-${stamp}.pdf`, "bank-statement.pdf", "photo.jpg"].map((f) => path.join(folder, f)), path.join(kept, "invoice.pdf"), path.join(kept, "shop.png")];
+  const goes = [`page-${stamp}.yml`, `page-${stamp}.png`, `element-${stamp}.jpeg`, `console-${stamp}.log`, `result-${stamp}.json`, `find-${stamp}.yml`, `request-${stamp}.txt`, `response-${stamp}.html`, `network-${stamp}.log`, `storage-state-${stamp}.json`].map((f) => path.join(folder, f));
+  // A page printed as PDF is always a wish of his: nothing prints one by itself. A download keeps the name the page gave it, and many a site puts the time into it.
+  const stays = [...["saved/notes.md", `page-${stamp}.pdf`, "bank-statement.pdf", "photo.jpg", `backup-${stamp}.json`, `my-orders-${stamp}.md`, `download-${stamp}.txt`].map((f) => path.join(folder, f)), path.join(kept, "invoice.pdf"), path.join(kept, "shop.png")];
   const eightDaysAgo = (now - 8 * 86_400_000) / 1000;
   for (const f of [...goes, ...stays]) { fs.writeFileSync(f, "x"); fs.utimesSync(f, eightDaysAgo, eightDaysAgo); }
   for (const f of [path.join(folder, "saved"), kept]) fs.utimesSync(f, eightDaysAgo, eightDaysAgo);
