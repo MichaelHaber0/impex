@@ -148,7 +148,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   A named picture and every PDF from the browser go to `workspace/downloads`, never over another file, and the answer names the path; page
   text goes to `.playwright-mcp/saved`; a place outside IMPEX's folder is refused (E-1940, E-1941). With full access, once a page was read:
   no upload he did not ask for, never a file with secrets, no page script, no script or file address (E-1754; clicks on controls whose
-  names were not read are still open).
+  names were not read are still open). `npm run check:browser` lets a bad page and ordinary jobs loose on the real browser server and
+  IMPEX's own Chrome, with made-up files, on Windows in CI too.
 - The `code` tools (`src/tools/builtin/code.ts`) and coding prompt (ADR-0028 to 0030).
 - Exact calculators in the `data` group (`receivables_aging`, `compare_periods`, `plan_dates`, and a `categorize` step in
   `data_table`, ADR-0101).

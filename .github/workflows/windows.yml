@@ -19,6 +19,11 @@ on:
       - "src/tools/builtin/code.ts"
       - "src/secrets/**"
       - "src/mcp/**"
+      # What a web page may get through the browser tool, and where that tool saves (E-1754, E-1940): paths differ on Windows.
+      - "src/governor.ts"
+      - "src/governor-refusals.ts"
+      - "impex.mcp.json"
+      - "scripts/browser-check.ts"
       - "src/shell/**"
       - "src/cli/relaunch.ts"
       - "src/setup/**"
@@ -96,3 +101,20 @@ jobs:
       - run: node --import ./test/temp-sandbox.ts --test test/unit/start-and-end.test.ts
       - run: npm run check:window
         if: ${{ !cancelled() }}
+
+  # A bad web page against the browser tool, and ordinary jobs with it: the browser server that impex.mcp.json pins (from npm),
+  # the runner's own Chrome, made-up files, no model and no key.
+  browser:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check:browser
