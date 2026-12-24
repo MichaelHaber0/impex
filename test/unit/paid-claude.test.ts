@@ -11,9 +11,11 @@ import { createPaidClaude, type PaidClaude, type PaidClaudeOptions } from "../..
 import type { PaidRequest } from "../../src/models/paid/lane.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
+import { linkLock, type KeyLock } from "../../src/models/paid/lock.ts";
 import { KEY, ORG, OTHER_ORG, claudeWire, netError, type Wire, type WireReply } from "./claude-wire.ts";
 
 const SONNET = CLAUDE_HELPERS.sonnet.id;
+const LINK = linkLock("the password both machines know");
 const OPUS = CLAUDE_HELPERS.opus.id;
 const DAY = 86_400_000;
 
@@ -24,7 +26,7 @@ function machine(o: Partial<PaidClaudeOptions> & { wire?: Wire; clock?: { t: num
   const told: string[] = [];
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
   const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger, now });
-  const make = (more: Partial<PaidClaudeOptions> = {}): PaidClaude => createPaidClaude({ dataDir: dir, role: "server", linked: false, usage, logger, now, fetch: wire.fetch, tell: (t) => told.push(t), taskUsd: 0.5, ...over, ...more });
+  const make = (more: Partial<PaidClaudeOptions> = {}): PaidClaude => createPaidClaude({ dataDir: dir, role: "server", linked: false, usage, logger, now, fetch: wire.fetch, tell: (t) => told.push(t), taskUsd: 0.5, lock: LINK, ...over, ...more });
   const claude = make();
   const ask = (over: Partial<PaidRequest> = {}, c = claude) => c.lane.ask({ helper: "sonnet", task: "t1", capUsd: 0.5, why: "checks", system: "You are IMPEX.", tools: [], messages: [{ role: "user", text: "Fix the tests." }], effort: "medium", sessionId: "s1", ...over });
   return { dir, wire, claude, again: make, ask, told, clock, usage, logger, files: () => fs.readdirSync(dir), text: (n: string) => { try { return fs.readFileSync(path.join(dir, n), "utf8"); } catch { return ""; } } };
@@ -126,6 +128,39 @@ test("paid claude: the key never comes back out: not in the status, the count or
   m.logger.error("something_failed", { detail: `headers: x-api-key=${KEY}, more` });
   assert.match(m.text("log.jsonl"), /something_failed/);
   for (const text of [JSON.stringify(m.claude.status()), m.claude.line()!, m.text("log.jsonl"), m.text("claude-spend.jsonl"), m.text("usage.jsonl")]) assert.ok(!text.includes("sk-ant-api"), text);
+});
+
+test("paid claude: a key that cannot be locked is not kept, and he hears why", async () => {
+  const m = machine({ lock: { close: () => { throw new Error("Windows could not seal it"); }, open: () => undefined } });
+  const r = await m.claude.enter(KEY, ORG);
+  assert.equal(r.ok, false);
+  assert.match((r as { error: string }).error, /could not save this[\s\S]*Windows could not seal it[\s\S]*nothing was switched on/);
+  assert.equal(m.claude.status().state, "none");
+  assert.ok(!m.files().includes("paid-claude.json"));
+});
+
+test("paid claude: a key this computer cannot open any more is told once, costs nothing, and entering it again helps", async () => {
+  let broken = false;
+  const lock: KeyLock = { close: (k) => LINK.close(k), open: (t) => (broken ? undefined : LINK.open(t)) };
+  const m = machine({ lock });
+  await m.claude.enter(KEY, ORG);
+  broken = true;
+  const later = m.again();
+  assert.equal(later.status().state, "on", "nobody needed the key yet");
+  for (let i = 0; i < 3; i++) { assert.equal(await m.ask({}, later), undefined); m.clock.t += 3_600_000; }
+  assert.equal(m.told.length, 1, m.told.join("\n"));
+  assert.match(m.told[0]!, /cannot open the key[\s\S]*free models[\s\S]*enter it again on the Models page/i);
+  assert.equal(m.wire.paid.length, 0);
+  assert.equal(await m.ask({}, later), undefined);
+  assert.equal(later.status().state, "resting");
+  assert.match(later.status().note!, /cannot open the key/i);
+  later.turnOff();
+  const on = await later.turnOn();
+  assert.equal(on.ok, false);
+  assert.match((on as { error: string }).error, /cannot open the key[\s\S]*Enter it again/i);
+  broken = false;
+  assert.deepEqual(await later.enter(KEY, ORG), { ok: true });
+  assert.ok(await m.ask({}, later));
 });
 
 // ---------- the switch ----------

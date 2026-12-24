@@ -22,7 +22,7 @@ const AT = Date.parse("2026-12-24T12:00:00Z");
 /** A request the gate lets out. */
 const SMALL = { model: SONNET, max_tokens: 100, system: "s", stream: true, output_config: { effort: "low" }, messages: [{ role: "user", content: "hi" }] };
 
-interface Kit { wire: Wire; spend: ReturnType<typeof createSpend>; gate: ReturnType<typeof createGate>; alarms: string[]; account: { now: PaidAccount | undefined }; call: PaidCall; complete: (over?: Partial<AdapterRequest>, call?: PaidCall) => Promise<Awaited<ReturnType<AnthropicProvider["complete"]>>>; file: string }
+interface Kit { wire: Wire; spend: ReturnType<typeof createSpend>; gate: ReturnType<typeof createGate>; alarms: string[]; account: { now: PaidAccount | "locked" | undefined }; call: PaidCall; complete: (over?: Partial<AdapterRequest>, call?: PaidCall) => Promise<Awaited<ReturnType<AnthropicProvider["complete"]>>>; file: string }
 
 function kit(script: WireReply | WireReply[] = { text: "ok" }, o: { free?: WireReply | ((m: string) => WireReply); caps?: Partial<SpendCaps>; gate?: Partial<GateOptions>; begin?: boolean } = {}): Kit {
   const wire = claudeWire(script, o.free);
@@ -30,7 +30,7 @@ function kit(script: WireReply | WireReply[] = { text: "ok" }, o: { free?: WireR
   const spend = createSpend({ file, role: "pc", caps: { ...CLAUDE_CAPS, ...o.caps }, now: () => AT });
   if (o.begin !== false) spend.begin();
   const alarms: string[] = [];
-  const account: { now: PaidAccount | undefined } = { now: { key: KEY, organization: ORG } };
+  const account: { now: PaidAccount | "locked" | undefined } = { now: { key: KEY, organization: ORG } };
   const gate = createGate({ account: () => account.now, spend, fetch: wire.fetch, now: () => AT, onAlarm: (why) => { alarms.push(why); account.now = undefined; }, ...o.gate });
   const call: PaidCall = { task: "t1", taskCap: $(0.5), why: "checks" };
   const complete: Kit["complete"] = (over = {}, c = call) => {
@@ -420,6 +420,16 @@ test("paid gate: switched off means off, also for a call that was about to leave
   const late = kit({ text: "ok" }, { free: { during: () => { late.account.now = undefined; } } });
   await fails(late.complete());
   assert.deepEqual([late.call.refused, late.wire.paid.length, late.spend.state().total], ["off", 0, 0]);
+});
+
+test("paid gate: a key this computer cannot open sends nothing, counts nothing and is no alarm", async () => {
+  const k = kit();
+  k.account.now = "locked";
+  await fails(k.complete());
+  assert.deepEqual([k.call.refused, k.wire.sent.length, k.spend.state().total, k.alarms], ["locked", 0, 0, []]);
+  const late = kit({ text: "ok" }, { free: { during: () => { late.account.now = "locked"; } } });
+  await fails(late.complete());
+  assert.deepEqual([late.wire.paid.length, late.spend.state().total], [0, 0]);
 });
 
 // --- The limits -------------------------------------------------------------------------------------------------------

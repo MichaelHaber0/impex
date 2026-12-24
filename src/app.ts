@@ -20,6 +20,7 @@ import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./
 import { createRegistry } from "./models/registry.ts";
 import { OPEN_MODELS } from "./models/open-models.ts";
 import { createPaidClaude, type PaidClaude } from "./models/paid/claude.ts";
+import { accountLock, linkLock } from "./models/paid/lock.ts";
 import { hideClaudeKeys } from "./models/paid/key.ts";
 import { keepClaudeKeysOut } from "./chat/claude-key.ts";
 import { createRouter, type ModelState, type Router } from "./models/router.ts";
@@ -335,6 +336,8 @@ export interface App {
 export interface AppOverrides {
   /** Tests: a stand-in for the Windows account sealer behind "remember this device". */
   vaultSeal?: Sealer;
+  /** Tests: a stand-in for the Windows account sealer around the Claude key; null: a computer that has none. */
+  claudeSeal?: Sealer | null;
   /** Tests: a stand-in for IMPEX's own browser. */
   browser?: InternalBrowser;
   /** Where delivered workspace files are also copied for the chat channels (default workspace/outputs). */
@@ -917,8 +920,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const pcLinkToken = onServerHere ? process.env.IMPEX_PC_TOKEN?.trim() : undefined;
   // The one exception to $0 (ADR-0401): Claude Opus 5.6 and Sonnet 5.6 on the key of his organization. Only the task loop may
   // ask for them; the router never sees them. A PC keeps a second copy of the count outside the project; the server may
-  // write only in its data folder.
+  // write only in its data folder. The key lies locked in both: on the PC by Windows, elsewhere and on the way between them by
+  // the password both have (the PC's API token).
+  const linkOfKey = linkLock(pcLinkToken ?? config.secrets.apiToken ?? path.resolve(config.dataDir));
+  const claudeSeal = overrides.claudeSeal === undefined ? windowsSealer() : overrides.claudeSeal;
   const claude = createPaidClaude({
+    lock: claudeSeal ? accountLock(claudeSeal) : linkOfKey, link: linkOfKey,
     dataDir: config.dataDir, role: linkedServer ? "pc" : "server", linked: Boolean(linkedServer || pcLinkToken),
     ...(onServerHere ? {} : { copyDir: process.env.IMPEX_LOCK_DIR?.trim() || path.join(os.homedir(), ".impex") }),
     usage, logger, now, ...(overrides.fetch ? { fetch: overrides.fetch } : {}), taskUsd: config.limits.maxCostUsd,

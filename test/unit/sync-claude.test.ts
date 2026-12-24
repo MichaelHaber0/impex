@@ -12,12 +12,14 @@ import { pathToFileURL } from "node:url";
 import { exchangeClaude, shareClaude, sshAside, sshClaudeTransport, type ClaudeTransport } from "../../src/cli/sync-claude.ts";
 import { ssh, type SyncTarget } from "../../src/cli/sync.ts";
 import { createPaidClaude, type PaidClaudeOptions } from "../../src/models/paid/claude.ts";
+import { linkLock } from "../../src/models/paid/lock.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { KEY, ORG, claudeWire } from "./claude-wire.ts";
 
 const noShell = process.platform === "win32" ? "the server's commands need a Unix shell" : false;
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-sync-claude-"));
+const TOKEN = "claude-boot-test-token-claude-boot-test";
 const target = (remoteDir: string): SyncTarget => ({ host: "ubuntu@server.test", keyFile: "k", remoteDir });
 /** What `ssh` does with a command, on this computer. */
 const here = async (_t: SyncTarget, command: string, input?: string): Promise<string> => {
@@ -225,14 +227,14 @@ test("claude exchange: a real IMPEX on the PC hands his switch over to the serve
   fs.mkdirSync(data);
   const machine = (dataDir: string, role: PaidClaudeOptions["role"]) => {
     const logger = createLogger({ file: path.join(dataDir, "log.jsonl"), level: "debug", secrets: [] });
-    return createPaidClaude({ dataDir, role, linked: true, usage: createUsageTracker({ file: path.join(dataDir, "usage.jsonl"), logger }), logger, fetch: claudeWire().fetch, tell: () => {}, taskUsd: 0.5 });
+    return createPaidClaude({ dataDir, role, linked: true, lock: linkLock(TOKEN), usage: createUsageTracker({ file: path.join(dataDir, "usage.jsonl"), logger }), logger, fetch: claudeWire().fetch, tell: () => {}, taskUsd: 0.5 });
   };
   assert.deepEqual(await machine(data, "pc").enter(KEY, ORG), { ok: true }); // entered before this start
   const bin = path.join(home, "bin");
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, "ssh"), '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n', { mode: 0o755 }); // the server is this computer
   const port = await new Promise<number>((resolve) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => resolve(p)); }); });
-  const token = "claude-boot-test-token-claude-boot-test";
+  const token = TOKEN;
   const child = spawn(process.execPath, ["--import", pathToFileURL(path.resolve(import.meta.dirname, "network-trap.ts")).href, path.resolve(import.meta.dirname, "../../src/cli/serve.ts")], {
     cwd: home, stdio: ["ignore", "ignore", "pipe"],
     env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: home, IMPEX_DATA_DIR: data, IMPEX_LOCK_DIR: path.join(home, "locks"), IMPEX_MCP_CONFIG: path.join(home, "no-mcp.json"), IMPEX_DISCOVER: "off", IMPEX_API_TOKEN: token, IMPEX_API_PORT: String(port),

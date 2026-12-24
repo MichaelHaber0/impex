@@ -22,7 +22,7 @@ function kit(script: WireReply | WireReply[] = { text: "ok" }, o: { caps?: Parti
   const wire = claudeWire(script, o.free);
   let at = Date.parse("2026-12-24T12:00:00Z");
   const now = () => at;
-  const account: { now: PaidAccount | undefined } = { now: { key: KEY, organization: ORG } };
+  const account: { now: PaidAccount | "locked" | undefined } = { now: { key: KEY, organization: ORG } };
   const logs: string[] = [];
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [KEY], stderr: { write: (s: string) => logs.push(s) } });
   const spend = createSpend({ file: path.join(dir, "claude-spend.jsonl"), role: "pc", caps: { ...CLAUDE_CAPS, ...o.caps }, now, needsPeer: () => o.needsPeer ?? false });
@@ -30,7 +30,7 @@ function kit(script: WireReply | WireReply[] = { text: "ok" }, o: { caps?: Parti
   const problems: LaneProblem[] = [];
   const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger, now });
   const gate = createGate({ account: () => account.now, spend, fetch: wire.fetch, now, onAlarm: () => { account.now = undefined; } });
-  const lane = createLane({ account: () => account.now, gate, usage: o.usage ?? usage, logger, now, onProblem: (p) => problems.push(p) });
+  const lane = createLane({ ready: () => account.now !== undefined, gate, usage: o.usage ?? usage, logger, now, onProblem: (p) => problems.push(p) });
   const ask = (over: Partial<PaidRequest> = {}) => lane.ask({ helper: "sonnet", task: "t1", capUsd: 0.5, why: "checks", system: "You are IMPEX.", tools: TOOLS, messages: [{ role: "user", text: "Fix the tests." }], effort: "medium", sessionId: "s1", ...over });
   return { dir, wire, spend, usage, lane, ask, problems, account, now, wait: (ms: number) => { at += ms; }, file: (n: string) => fs.readFileSync(path.join(dir, n), "utf8") };
 }
@@ -125,6 +125,21 @@ test("paid lane: nothing to ask, no key or switched off: no call, and nothing go
   assert.equal(k.lane.closed("sonnet", "t1"), "off");
   assert.equal(await k.ask(), undefined);
   assert.equal(k.wire.sent.length, 0);
+});
+
+test("paid lane: a key this computer cannot open rests for an hour, he is told, and then it is tried again", async () => {
+  const k = kit();
+  k.account.now = "locked";
+  assert.equal(await k.ask(), undefined);
+  assert.equal(k.lane.closed("sonnet", "t1"), "locked");
+  assert.equal(k.lane.closed("opus", "t2"), "locked", "both models have the same key");
+  assert.deepEqual(k.problems, ["locked"]);
+  k.account.now = { key: KEY, organization: ORG };
+  k.wait(3_599_000);
+  assert.equal(await k.ask(), undefined);
+  assert.equal(k.wire.sent.length, 0);
+  k.wait(1_000);
+  assert.ok(await k.ask());
 });
 
 test("paid lane: his own stop ends the task; every other failure only means that the free models go on", async () => {

@@ -12,7 +12,7 @@ import type { UsageTracker } from "../usage.ts";
 import type { Gate, PaidAccount, PaidCall } from "./gate.ts";
 
 /** What only Michael can change: no credit left, the limit he set at Claude, the lifetime share used up, the count unreadable. */
-export type LaneProblem = "credit" | "console-limit" | "lifetime" | "count";
+export type LaneProblem = "credit" | "console-limit" | "lifetime" | "count" | "locked";
 
 /** Why a model may not be asked now. "peer": what the other computer has spent is not known yet. "busy": Claude is, or it cannot be reached. "model": this key does not have it. "declined": it did not take this task's request. */
 export type LaneClosed = LaneProblem | "off" | "peer" | "day" | "task" | "busy" | "model" | "declined";
@@ -45,7 +45,8 @@ export interface Lane extends PaidLane {
 }
 
 export interface LaneOptions {
-  account: () => PaidAccount | undefined;
+  /** There is a key and it is switched on. */
+  ready: () => boolean;
   gate: Gate;
   usage: Pick<UsageTracker, "record">;
   logger: Logger;
@@ -109,7 +110,7 @@ export function createLane(o: LaneOptions): Lane {
   const hold = (ms: number, why: LaneClosed, who: ClaudeHelper | "*" = "*") => void rest.set(who, { until: now() + ms, why });
   const his = (ms: number, why: LaneProblem) => { hold(ms, why); o.onProblem(why); };
   const closed = (helper: ClaudeHelper, task: string): LaneClosed | undefined => {
-    if (!o.account()) return "off";
+    if (!o.ready()) return "off";
     for (const who of ["*", helper] as const) {
       const r = rest.get(who);
       if (r && now() < r.until) return r.why;
@@ -124,6 +125,7 @@ export function createLane(o: LaneOptions): Lane {
     else if (why === "day") hold(new Date(now()).setHours(24, 0, 0, 0) - now(), "day");
     else if (why === "lifetime") his(24 * HOUR, "lifetime");
     else if (why === "unreadable") his(10 * MINUTE, "count");
+    else if (why === "locked") his(HOUR, "locked");
     else if (why === "peer") hold(2 * MINUTE, "peer");
     else if (why === "offline") hold(2 * MINUTE, "busy");
     // "off", "organization" and "key": there is no account any more, so nothing is asked.

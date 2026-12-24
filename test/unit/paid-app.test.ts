@@ -14,17 +14,18 @@ import { serveMcp } from "../../src/mcp/server.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { ToolCall } from "../../src/models/types.ts";
 import { describeOps, opsSnapshot } from "../../src/ops/snapshot.ts";
+import type { Sealer } from "../../src/secrets/seal.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { KEY, ORG, OTHER_ORG, claudeWire, onlyClaude, type WireReply } from "./claude-wire.ts";
 import { testApp } from "./helpers.ts";
 
 const SONNET = `anthropic/${CLAUDE_HELPERS.sonnet.id}`;
 
-function setup(free: FakeStep[], o: { claude?: WireReply | WireReply[]; key?: boolean; env?: Record<string, string>; tools?: Tool<any>[]; clock?: { t: number } } = {}) {
+function setup(free: FakeStep[], o: { claude?: WireReply | WireReply[]; key?: boolean; env?: Record<string, string>; tools?: Tool<any>[]; clock?: { t: number }; seal?: Sealer } = {}) {
   const wire = claudeWire(o.claude ?? { text: "Sonnet's answer." });
   // The second copy of the count lies outside the data folder: one folder for each app, never the real home folder.
   const copies = process.env.IMPEX_LOCK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "impex-locks-"));
-  const t = testApp({ gemini: free }, o.env ?? {}, { fetch: onlyClaude(wire), extraTools: o.tools ?? [], ...(o.clock ? { now: () => o.clock!.t } : {}) });
+  const t = testApp({ gemini: free }, o.env ?? {}, { fetch: onlyClaude(wire), extraTools: o.tools ?? [], ...(o.seal ? { claudeSeal: o.seal } : {}), ...(o.clock ? { now: () => o.clock!.t } : {}) });
   const read = (n: string) => { try { return fs.readFileSync(path.join(t.dataDir, n), "utf8"); } catch { return ""; } };
   return { ...t, wire, copies, read, enter: () => t.app.claude.enter(KEY, ORG) };
 }
@@ -155,7 +156,7 @@ test("app: a key that answers for another organization is switched off, and he i
   assert.match(told[0]!.text, /Nothing more is spent/);
 });
 
-test("app: the key is in one file only: not in the log, the conversations, the records or any report", async () => {
+test("app: the key can be read in no file: not in its own, the log, the conversations, the records or any report", async () => {
   const k = setup([{ reply: "The free answer." }]);
   await k.enter();
   await k.app.orchestrator.handle(k.app.orchestrator.createSession(), ASKED);
@@ -164,7 +165,7 @@ test("app: the key is in one file only: not in the log, the conversations, the r
   const walk = (dir: string) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (fs.readFileSync(p, "utf8").includes(KEY)) found.push(e.name); } };
   walk(k.dataDir);
   walk(k.copies);
-  assert.deepEqual(found, ["paid-claude.json"]);
+  assert.deepEqual(found, []);
   assert.ok(!JSON.stringify(k.app.claude.status()).includes(KEY));
 });
 
@@ -200,11 +201,44 @@ test("app: a conversation that held a key before this version goes to a model wi
   assert.ok(!JSON.stringify(k.gemini.calls[0]!.messages).includes(KEY.slice(0, 40)));
 });
 
-test("app: which computer it is decides its share; with another one linked it waits for that one's count", async (t) => {
-  const names = ["IMPEX_SYNC_HOST", "IMPEX_SYNC_KEY", "IMPEX_PUBLIC_URL", "IMPEX_PC_TOKEN"] as const;
-  const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
-  const set = (env: Partial<Record<(typeof names)[number], string>>) => { for (const name of names) { if (env[name] === undefined) delete process.env[name]; else process.env[name] = env[name]; } };
+const MACHINE = ["IMPEX_SYNC_HOST", "IMPEX_SYNC_KEY", "IMPEX_PUBLIC_URL", "IMPEX_PC_TOKEN"] as const;
+/** What tells his PC from the server, for the apps this test starts from then on. */
+function machines(t: { after(fn: () => void): void }) {
+  const before = Object.fromEntries(MACHINE.map((name) => [name, process.env[name]]));
+  const set = (env: Partial<Record<(typeof MACHINE)[number], string>>) => { for (const name of MACHINE) { if (env[name] === undefined) delete process.env[name]; else process.env[name] = env[name]; } };
   t.after(() => set(before));
+  return set;
+}
+
+test("app: the key entered on his PC, locked there by Windows, works on the server that knows the PC's token, and on no other", async (t) => {
+  const set = machines(t);
+  const token = "made-up-token-0123456789";
+  const windows: Sealer = { protect: (b) => Buffer.from(b.toString("hex")), unprotect: (b) => Buffer.from(b.toString(), "hex") };
+  set({ IMPEX_SYNC_HOST: "ubuntu@192.0.2.1", IMPEX_SYNC_KEY: "no-such-key-file" });
+  const pc = setup([], { env: { IMPEX_API_TOKEN: token }, seal: windows });
+  assert.deepEqual(await pc.enter(), { ok: true });
+  assert.match(pc.read("paid-claude.json"), /"key":"account:/);
+  const server = async (knows: string) => {
+    set({ IMPEX_PUBLIC_URL: "https://impex.example", IMPEX_PC_TOKEN: knows });
+    const s = setup([{ reply: "The free answer." }], { env: { IMPEX_API_TOKEN: "the-servers-own-token-0123456789" } });
+    const left = pc.app.claude.meet({ spend: "", key: "" });
+    assert.ok(![left.key, left.spend].join().includes(KEY.slice(0, 20)));
+    fs.writeFileSync(path.join(s.dataDir, "claude-spend.peer.jsonl"), left.spend);
+    fs.writeFileSync(path.join(s.dataDir, "paid-claude.peer.json"), left.key);
+    s.app.claude.refresh();
+    const said = (await s.app.orchestrator.handle(s.app.orchestrator.createSession(), ASKED)).text;
+    return { said, state: s.app.claude.status().state, kept: s.read("paid-claude.json"), sent: s.wire.sent.map((r) => r.headers["x-api-key"]) };
+  };
+  const his = await server(token);
+  assert.deepEqual([his.said, his.state], ["Sonnet's answer.", "on"]);
+  assert.match(his.kept, /"key":"link:/);
+  assert.ok(his.sent.length && his.sent.every((k) => k === KEY));
+  const other = await server("another-token-0123456789-0123");
+  assert.deepEqual([other.said, other.state, other.kept, other.sent], ["The free answer.", "none", "", []]);
+});
+
+test("app: which computer it is decides its share; with another one linked it waits for that one's count", async (t) => {
+  const set = machines(t);
   const see = async (env: Parameters<typeof set>[0]) => {
     set(env);
     const k = setup([]);

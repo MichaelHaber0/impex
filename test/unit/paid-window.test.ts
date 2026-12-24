@@ -32,9 +32,9 @@ async function win(t: { after(fn: () => unknown): void }, o: { free?: FakeStep[]
   };
   const get = (route: string) => ask(route);
   const post = (route: string, body: unknown) => ask(route, { method: "POST", body: JSON.stringify(body) });
-  /** Everything IMPEX wrote into its data folder, as one text, without the one file that is there to hold the key. */
+  /** Everything IMPEX wrote into its data folder, as one text; the key lies locked in it. */
   const written = () => fs.readdirSync(ta.dataDir, { recursive: true, withFileTypes: true })
-    .filter((f) => f.isFile() && f.name !== "paid-claude.json").map((f) => fs.readFileSync(path.join(f.parentPath, f.name), "latin1")).join("\n");
+    .filter((f) => f.isFile()).map((f) => fs.readFileSync(path.join(f.parentPath, f.name), "latin1")).join("\n");
   return { ...ta, wire, copies, base, get, post, ask, written };
 }
 

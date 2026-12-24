@@ -8,6 +8,7 @@ import type { Logger } from "../../shared/logger.ts";
 import type { UsageTracker } from "../usage.ts";
 import { createGate, type GateAlarm, type KeyCheck } from "./gate.ts";
 import { createKeyStore, isClaudeKey, isOrganizationId } from "./key.ts";
+import type { KeyLock } from "./lock.ts";
 import { createLane, type LaneClosed, type LaneProblem, type PaidLane } from "./lane.ts";
 import { createSpend } from "./spend.ts";
 
@@ -55,6 +56,9 @@ export interface PaidClaudeOptions {
   linked: boolean;
   /** A folder outside the data folder that keeps a second copy of the count. */
   copyDir?: string;
+  /** How the key is locked in this machine's file, and on its way to the other one when that is another way. */
+  lock: KeyLock;
+  link?: KeyLock;
   usage: Pick<UsageTracker, "record">;
   logger: Logger;
   now?: () => number;
@@ -85,6 +89,7 @@ const PROBLEM: Record<LaneProblem, (limit: number) => string> = {
   "console-limit": () => `The spending limit you set for your organization at Claude is reached, so ${BOTH} rest. ${GO_ON} You find it at platform.claude.com/spending/spend-limits.`,
   lifetime: (limit) => `What ${BOTH} may ever cost on this computer (${showUsd(limit)}) is used up. They stay off here for good, so that it never comes to $100. ${GO_ON}`,
   count: () => `I cannot read my count of what ${BOTH} have cost so far, so I don't use them until I can. ${GO_ON}`,
+  locked: () => `I cannot open the key of your organization on this computer, so ${BOTH} rest here. ${GO_ON} I try again every hour. If this message comes again, enter it again on the Models page.`,
 };
 /** Why nothing is asked just now, for the Models page. */
 const REST: Record<Exclude<LaneClosed, "off" | "task" | "declined">, string> = {
@@ -92,6 +97,7 @@ const REST: Record<Exclude<LaneClosed, "off" | "task" | "declined">, string> = {
   "console-limit": "The spending limit set for the organization at Claude is reached. I ask again once a day.",
   lifetime: "What may ever be spent on this computer is used up.",
   count: "The count of what was spent could not be read a moment ago.",
+  locked: "This computer cannot open the key it keeps for you. I try again every hour; you can also enter it again.",
   day: "Today's limit on this computer is used up. It goes on tomorrow.",
   peer: "What was spent here has to reach your other computer first. That happens by itself while IMPEX runs on both.",
   busy: "Claude is busy or could not be reached a moment ago.",
@@ -116,7 +122,7 @@ const uncheckable = (why: Extract<KeyCheck, { ok: false }>["why"]): string => ({
 export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
   const file = (name: string) => path.join(o.dataDir, name);
   const inboxes = o.role === "server";
-  const keys = createKeyStore({ file: file(CLAUDE_FILES.key), ...(inboxes ? { inbox: file(CLAUDE_FILES.keyInbox) } : {}), ...(o.now ? { now: o.now } : {}) });
+  const keys = createKeyStore({ file: file(CLAUDE_FILES.key), lock: o.lock, ...(o.link ? { link: o.link } : {}), ...(inboxes ? { inbox: file(CLAUDE_FILES.keyInbox) } : {}), ...(o.now ? { now: o.now } : {}) });
   const spend = createSpend({
     file: file(CLAUDE_FILES.spend), mark: file(CLAUDE_FILES.mark), role: o.role, needsPeer: () => o.linked, ...(inboxes ? { inbox: file(CLAUDE_FILES.spendInbox) } : {}),
     ...(o.copyDir ? { copy: path.join(o.copyDir, CLAUDE_FILES.spend) } : {}), ...(o.now ? { now: o.now } : {}),
@@ -134,7 +140,7 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
     },
   });
   const lane = createLane({
-    account: keys.account, gate, usage: o.usage, logger: o.logger, ...(o.now ? { now: o.now } : {}),
+    ready: keys.ready, gate, usage: o.usage, logger: o.logger, ...(o.now ? { now: o.now } : {}),
     onProblem: (p) => { if (keys.tellNow(p)) o.tell(PROBLEM[p](microToUsd(spend.state().share))); },
   });
 
@@ -216,9 +222,11 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
     async turnOn() {
       const r = keys.get();
       if (!r?.key || !r.organization) return failure("There is no key yet. Enter one first.");
-      const said = await check(r.key, r.organization);
+      const key = keys.key();
+      if (!key) return failure("This computer cannot open the key it keeps for you. Enter it again.");
+      const said = await check(key, r.organization);
       if (typeof said === "string") return failure(said);
-      const done = kept(() => keys.enter({ key: r.key!, organization: said.organization, models: said.models }));
+      const done = kept(() => keys.enter({ key, organization: said.organization, models: said.models }));
       if (done.ok) o.logger.info("paid_claude_on", {});
       return done;
     },

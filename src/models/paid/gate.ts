@@ -18,7 +18,7 @@ export interface PaidAccount {
 }
 
 /** "shape": not a request this door knows. "off": no key, or switched off. "offline": nobody could say whose key it is. */
-export type GateRefusal = SpendRefusal | "off" | "shape" | "organization" | "key" | "offline";
+export type GateRefusal = SpendRefusal | "off" | "locked" | "shape" | "organization" | "key" | "offline";
 /** What ends the paid help until he looks at it: another organization answered, a call cost more than its worst case, the key was refused. */
 export type GateAlarm = "organization" | "cost" | "key";
 
@@ -50,7 +50,8 @@ export type KeyCheck =
 
 export interface GateOptions {
   /** The key and organization to use now; nothing when the help is off. Asked again right before a request leaves. */
-  account: () => PaidAccount | undefined;
+  /** "locked": there is a key, but this computer could not open it. */
+  account: () => PaidAccount | "locked" | undefined;
   spend: Spend;
   onAlarm: (why: GateAlarm) => void;
   fetch?: typeof globalThis.fetch;
@@ -214,10 +215,11 @@ export function createGate(o: GateOptions): Gate {
   const send = async (call: PaidCall, shape: Shape, address: string, signal: AbortSignal | null | undefined): Promise<Response> => {
     const a = o.account();
     if (!a) return refuse(call, "off", "The paid Claude models are switched off.");
+    if (a === "locked") return refuse(call, "locked", "The key could not be opened on this computer.");
     await prove(call, a);
     if (signal?.aborted) throw aborted();
     const still = o.account(); // the free question takes a moment, in which he can switch it off
-    if (still?.key !== a.key || still.organization !== a.organization) return refuse(call, "off", "The paid Claude models were switched off.");
+    if (still === "locked" || still?.key !== a.key || still.organization !== a.organization) return refuse(call, "off", "The paid Claude models were switched off.");
 
     const factor = claudePriceFactor(now());
     const p = shape.price;

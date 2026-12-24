@@ -200,6 +200,7 @@ const STOPPED: Record<LaneClosed, string> = {
   peer: "I did not know yet what was spent on your other computer",
   task: "this task's limit was reached",
   count: "the count of what was spent could not be read",
+  locked: "this computer could not open your key",
   busy: "Claude was busy or could not be reached",
   model: "your key does not have that model",
   declined: "Claude did not take the request",

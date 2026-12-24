@@ -75,7 +75,7 @@ export function sshClaudeTransport(t: SyncTarget, run: typeof sshAside = sshAsid
       if (key === undefined) throw new Error("the server's answer was not whole");
       return { spend: spend!, key: key.trim() };
     },
-    // Only this user may read what is left there: one of the two files holds the key.
+    // Only this user may read what is left there: one of the two files holds the key, locked.
     write: async (name, text) => void await run(t, `umask 077; cd '${t.remoteDir}' && cat > ${name}.tmp && mv ${name}.tmp ${name}`, text),
   };
 }

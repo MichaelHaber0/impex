@@ -142,7 +142,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         let res: Response;
         try {
           const job = { text, stream: true, interactive: true, via: "phone", ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
-          const paid = o.paid?.() ?? { freeOnly: true };
+          const paid = o.paid?.() ?? {};
           const unknown = async () => res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""));
           res = await send({ ...job, ...paid });
           // A PC without the paid models does not know these fields and has nothing to spend: it gets the job as before.
