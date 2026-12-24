@@ -134,6 +134,7 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     if (s.tool === "site_build" && !s.denied && !s.unknown && /nothing was written/i.test(s.output.split("\n")[0]!)
       && steps.some((x) => x.tool === "site_build" && x.ok && siteDirOf(x) === siteDirOf(s)) && later.some((x) => siteProved(x) && siteDirOf(x) === siteDirOf(s))) return;
     if (byHandSettled(steps, i, said)) return;
+    if (nothingLost(steps, i)) return;
     const prior = out.get(sig);
     const unknown = Boolean(s.unknown) || prior?.state === "unknown";
     if (!unknown) {
@@ -147,6 +148,20 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : reason(s) });
   });
   return [...out.values()];
+}
+
+/**
+ * A failed call that would have left nothing behind (E-2069): a workspace opened wrongly while one is open, a write that named no
+ * file, and a refused look at this computer's own preview, the last two only when the site then passed its full test. A write that
+ * named its file, and anything on another website, stay undone.
+ */
+function nothingLost(steps: readonly StepRecord[], i: number): boolean {
+  const s = steps[i]!, input = inputOf(s);
+  if (s.unknown) return false;
+  if (s.tool === "workspace_open") return Boolean(s.rejected) && !s.denied && steps.some((x) => x.ok && x.tool === "workspace_open");
+  const looked = s.tool === "web_act" && Boolean(s.denied) && s.approved !== false && input.action === "new_tab" && /^http:\/\/(?:127\.0\.0\.1|localhost):\d+(?:[/?#]|$)/.test(String(input.url ?? ""));
+  const named = s.tool === "workspace_write" && Boolean(s.rejected) && !s.denied && (input.path === undefined || input.path === "");
+  return (looked || named) && steps.slice(i + 1).some(siteProved);
 }
 
 /** What a step acted on, for "the newest result on the same thing": a website by its folder, anything else by its target fields. */
@@ -270,9 +285,9 @@ export function hollowCheck(steps: readonly StepRecord[], index: number): string
   const s = steps[index];
   if (!s || s.tool !== "workspace_run" || !s.ok) return undefined;
   const runners = steps.filter((x) => x.tool === "workspace_run").flatMap((x, k, all) => checkerFiles(x, steps, steps.indexOf(all[k]!)));
-  const built = [...new Set(steps.slice(0, index).flatMap((x) => {
+  const built = [...new Set(steps.slice(0, index).flatMap((x, k) => {
     const p = pathOf(x);
-    return x.ok && CHANGES_CODE.has(x.tool) && p && ARTIFACT.test(p) && !TESTISH.test(norm(p)) && !runners.some((r) => samePath(r, p)) ? [p] : [];
+    return x.ok && CHANGES_CODE.has(x.tool) && p && ARTIFACT.test(p) && !testedAsSite(steps, k) && !deletedLater(steps, k) && !TESTISH.test(norm(p)) && !runners.some((r) => samePath(r, p)) ? [p] : [];
   }))];
   if (!built.length) return undefined;
   const files = checkerFiles(s, steps, index);
@@ -325,10 +340,24 @@ const testedAsSite = (steps: readonly StepRecord[], i: number): boolean => {
     siteProved(x) && workspaceOf(x) === at && norm(p).startsWith(`${siteDirOf(x)}/`) && !norm(p).split("/").includes(".."));
 };
 
+/** The file step `i` wrote was deleted later and not brought back: nothing of it is left to test (E-2069). */
+const deletedLater = (steps: readonly StepRecord[], i: number): boolean => {
+  const p = pathOf(steps[i]!), at = workspaceOf(steps[i]!);
+  if (p === undefined || at === undefined) return false;
+  const gone = steps.findLastIndex((s, k) => k > i && s.ok && s.tool === "workspace_move" && inputOf(s).to === undefined && workspaceOf(s) === at && pathOf(s) !== undefined && norm(pathOf(s)!) === norm(p));
+  return gone >= 0 && !steps.slice(gone + 1).some((s) => s.ok && s.tool === "workspace_checkpoint" && inputOf(s).action === "restore" && workspaceOf(s) === at);
+};
+/** A change of source code that still needs a test of its own. */
+const needsTest = (steps: readonly StepRecord[], i: number): boolean => changesSource(steps[i]!) && !testedAsSite(steps, i) && !deletedLater(steps, i);
+
 /** The code check for any task: source code that changed needs a passing check after the last change, one that exercised what was built. */
 export function codeGate(steps: readonly StepRecord[]): GateResult {
-  const kept = steps.map((s, i) => [s, i] as const).filter(([s, i]) => !CHANGES_CODE.has(s.tool) || (changesSource(s) && !testedAsSite(steps, i)));
-  return advised(deepCodeGate(kept.map(([s]) => s), (k) => hollowCheck(steps, kept[k]![1])));
+  const kept = steps.map((s, i) => [s, i] as const).filter(([s, i]) => !CHANGES_CODE.has(s.tool) || needsTest(steps, i));
+  const gate = advised(deepCodeGate(kept.map(([s]) => s), (k) => hollowCheck(steps, kept[k]![1])));
+  // Beside a site that passed its test, say which file is meant: a model took it for the site's own scripts and tested those again (E-2069).
+  if (gate.ok || !gate.why?.startsWith("nothing has run") || !steps.some((s, i) => s.ok && CHANGES_CODE.has(s.tool) && testedAsSite(steps, i))) return gate;
+  const names = [...new Set(kept.filter(([s]) => s.ok && CHANGES_CODE.has(s.tool)).map(([s]) => norm(pathOf(s)!).replace(/[^\w./-]/g, "").slice(0, 60)))].slice(0, 3).join(", ");
+  return { ...gate, why: `${gate.why}: ${names}. The site's own scripts were tested by site_check; this is not part of the site. If it is a left-over nobody needs, delete it (workspace_move without "to")` };
 }
 
 /** Deep code's gate (every change, not only source), with the same rule for what a passing check must have exercised. */
@@ -442,7 +471,7 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
   if (!answer || !claimsChecksPassed(answer)) return undefined;
   let lastChange = -1;
   // Source only, as in codeGate: a README or changelog edited after a green run does not make "all tests pass" false (E-404).
-  steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool) && changesSource(s) && !testedAsSite(steps, i)) lastChange = i; });
+  steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool) && needsTest(steps, i)) lastChange = i; });
   if (lastChange < 0) return undefined;
   const runs = steps.map((s, i) => [s, i] as const).filter(([s]) => isCheckStep(s));
   const after = runs.filter(([, i]) => i > lastChange);

@@ -225,3 +225,12 @@ test("E-2063, live 2026-12-24: a form that puts what was entered on the page and
   assert.deepEqual(await report(name, `document.getElementById("o").textContent = "Something went wrong."; e.target.reset();`), ["form-not-proven"]);
   assert.deepEqual(await report(`${name}<label for="m">Email</label><input id="m" type="email">`, `document.getElementById("o").textContent = "Thanks " + v; e.target.reset();`), ["form-not-proven"], "somebody waits for that message");
 });
+
+test("E-2067, live 2026-12-24: an expectation gives the page a moment, as a visitor does; what never comes true still fails", opts, async () => {
+  // The app took the item off its list; the note "Added: Bread" was still fading, and the check called the button broken.
+  const flow = async (note: number, script: string, expect: Record<string, string>) => (await checkSite({ root: site(`<ul id="o"><li>Bread</li></ul><p id="t"></p><button type="button">Used</button>`, `document.querySelector("button").addEventListener("click", () => { const t = document.getElementById("t"); t.textContent = "Added: Bread"; setTimeout(() => { t.textContent = ""; }, ${note}); ${script} });`), viewports: DEFAULT_VIEWPORTS.filter((v) => v.name === "desktop"), flows: [{ name: "use", steps: [{ do: "click", target: "Used" }, { do: "expect", ...expect }] }], crawl: false, a11yTree: false })).flows[0]!.ok;
+  const gone = `document.querySelector("li").remove();`;
+  assert.equal(await flow(3000, gone, { absent: "Bread" }), true);
+  assert.equal(await flow(1500, `setTimeout(() => { document.getElementById("o").textContent = "All used"; }, 1500);`, { text: "All used" }), true);
+  assert.equal(await flow(500, "", { absent: "Bread" }), false, "the item is still listed");
+});

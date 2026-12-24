@@ -243,8 +243,12 @@ export function unsupportedCitations(answer: string, urls: ReadonlySet<string>):
 }
 
 const fetchedKeys = (urls: ReadonlySet<string>) => new Set([...urls].map((href) => citationKey(href) ?? href));
+/** An address of the owner's own computer ("open http://localhost:8000") says how to open something; it is no source (E-2068). */
+const ownComputer = (cited: string): boolean => citedForms(cited).some((form) => {
+  try { const u = new URL(form); return /^https?:$/.test(u.protocol) && !u.username && !u.password && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname); } catch { return false; }
+});
 const wasFetched = (cited: string, fetched: ReadonlySet<string>) =>
-  citedForms(cited).map(citationKey).some((key) => key !== undefined && fetched.has(key));
+  ownComputer(cited) || citedForms(cited).map(citationKey).some((key) => key !== undefined && fetched.has(key));
 
 /**
  * The answer with every address no fetch in this task retrieved taken out (E-1291). A right answer was thrown away whole
@@ -263,7 +267,7 @@ export function withoutUnopened(answer: string, urls: ReadonlySet<string>): { te
       const core = citedForms(piece).at(-1)!;
       return LEFT_OUT + piece.slice(core.length);
     }).join("]("));
-  return { text, cites: /https?:\/\//i.test(text) };
+  return { text, cites: [...text.matchAll(/https?:\/\/[^\s<>"`]+/gi)].some((m) => m[0].split("](").some((piece) => !ownComputer(piece))) };
 }
 
 /**

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { StepRecord } from "../../src/brain/agent.ts";
-import { evidenceNote, taskEvidence, unsettledActions } from "../../src/brain/evidence.ts";
+import { codeGate, evidenceNote, taskEvidence, unsettledActions } from "../../src/brain/evidence.ts";
 import { beginOpenTask, describeInterrupted, recoverInterrupted } from "../../src/brain/open-tasks.ts";
 import { createMemoryStore, supersedes } from "../../src/memory/store.ts";
 import { BREAK_AFTER, BREAK_FOR_MS, certainlyNotDone, classifyError, createBreaker, serviceOf } from "../../src/tools/outcome.ts";
@@ -338,7 +338,7 @@ const realChecker = "const fs = require('fs'); const vm = require('vm');\nconst 
   "const script = html.match(/<script>([\\s\\S]*?)<\\/script>/)[1];\nvm.runInNewContext(script, { document: stubDom() });";
 
 test("a passing check that re-implements or greps the built page does not verify it (E-122, build 1 2026-12-07)", async () => {
-  const { codeGate, hollowCheck } = await import("../../src/brain/evidence.ts");
+  const { hollowCheck } = await import("../../src/brain/evidence.ts");
   const built = [ws("workspace_write", { path: "tip-splitter.html", content: page }), ws("workspace_write", { path: "verify.cjs", content: copyChecker })];
   const ran = ws("workspace_run", { kind: "node", entry: "verify.cjs" }, true, "Ran node verify.cjs in the node sandbox: exit 0 in 0.1 s.");
   const gate = codeGate([...built, ran]);
@@ -457,6 +457,37 @@ test("E-1294: a site whose script was edited and then passed the full browser ch
   assert.equal(unsettledActions([refused, check()]).length, 1, "never built: the refused build stays undone");
   assert.equal(unsettledActions([build, refused]).length, 1, "not checked after it: still said");
   assert.equal(unsettledActions([build, { ...refused, output: "The build failed halfway" }, check()]).length, 1, "only a refusal that wrote nothing");
+});
+
+test("E-2069, live 2026-12-24: a left-over draft beside a tested site is named, and once it is deleted the site's test is enough", () => {
+  // A first try (app.js, a server that was never used) stood in the workspace; the model was told only that "nothing has run the tests" and tested the wrong files.
+  const W = "w-aaaaaaaaaaaa", pass = "Result: PASS (0 blocker, 0 major, 0 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768";
+  const write = (path: string, content = "x()") => step({ tool: "workspace_write", input: { workspace: W, path, content }, risk: "reversible" });
+  const drop = (path: string, more: Record<string, unknown> = {}) => step({ tool: "workspace_move", input: { workspace: W, path, ...more }, risk: "reversible" });
+  const done = [write("app.js"), write("site/assets/main.js"), step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: pass, risk: "read_only" })];
+  const why = codeGate(done).why ?? "";
+  assert.match(why, /app\.js[^\n]*workspace_move/); assert.doesNotMatch(why, /main\.js/);
+  assert.equal(codeGate([...done, drop("app.js")]).ok, true);
+  assert.equal(taskEvidence([...done, drop("app.js")], "All checks passed.").ok, true);
+  for (const [name, more] of [["another file", [drop("old.js")]], ["only moved", [drop("app.js", { to: "server.js" })]], ["another workspace", [drop("app.js", { workspace: "w-bbbbbbbbbbbb" })]], ["written again", [drop("app.js"), write("app.js")]], ["brought back", [drop("app.js"), step({ tool: "workspace_checkpoint", input: { workspace: W, action: "restore" }, risk: "reversible" })]]] as Array<[string, StepRecord[]]>)
+    assert.equal(codeGate([...done, ...more]).ok, false, name);
+  // A check that loads nothing is said to miss what is untested, not what the browser had tested.
+  const hollow = codeGate([...done, write("check-syntax.mjs", "console.log(1)"), step({ tool: "workspace_run", input: { workspace: W, kind: "node", entry: "check-syntax.mjs" }, risk: "reversible" })]).why ?? "";
+  assert.match(hollow, /never ran or loaded app\.js,/);
+});
+
+test("E-2069, live 2026-12-24: a call that named nothing, and a refused look at the preview, leave no work undone once the site passed its full test", () => {
+  const W = "w-aaaaaaaaaaaa", pass = "Result: PASS (0 blocker, 0 major, 0 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768";
+  const opened = step({ tool: "workspace_open", output: `Created workspace ${W}: "Pantry". It is empty.`, risk: "reversible" });
+  const check = step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: pass, risk: "read_only" });
+  const bad = (tool: string, input: Record<string, unknown>) => step({ tool, input, ok: false, rejected: true, output: `Invalid input for ${tool}: workspace`, risk: "reversible" });
+  const look = (url: string, action = "new_tab") => step({ tool: "web_act", input: { action, url }, ok: false, denied: true, output: "Denied: web_act changes stored data after untrusted content was read." });
+  const nothing = [bad("workspace_write", { workspace: "w-placeholder", content: "x" }), bad("workspace_open", { id: `${W}-find`, title: "Check" }), look("http://127.0.0.1:46721/index.html")];
+  assert.deepEqual(unsettledActions([opened, ...nothing, check]), []);
+  assert.equal(unsettledActions([opened, ...nothing]).length, 2, "no test followed: only the needless opening is settled");
+  for (const [why, s] of [["it named the file", bad("workspace_write", { workspace: "w-placeholder", path: "site/legal.html", content: "x" })], ["another website", look("https://example.com/")], ["not a look", look("http://127.0.0.1:46721/", "click")]] as Array<[string, StepRecord]>)
+    assert.equal(unsettledActions([opened, s, check]).length, 1, why);
+  assert.equal(unsettledActions([bad("workspace_open", { id: "x" })]).length, 1, "no workspace was ever opened");
 });
 
 test("E-1978: a page that was not to be changed by hand is no work left undone once the site was built again, or stands as it was tested", () => {

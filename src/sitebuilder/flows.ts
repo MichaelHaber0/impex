@@ -316,10 +316,12 @@ async function runStep(p: PageSession, base: string, s: Step, forms: Forms): Pro
         }
         if (!checksPage(s)) return "The form was sent.";
       }
-      const bad = await misses(p, s, forms.boxes);
+      let bad = await misses(p, s, forms.boxes);
       // The model once wrote a script that said "Thank you" and swallowed the message, because nothing told it this (E-1397).
       // After a reload it is no answer of the form that is missing, but something the page should have kept.
       if (bad.length && forms.last?.away && !forms.last.reloaded && await carried(p, forms.last)) throw new FlowFault("words", `Expected: ${bad.join("; ")}. The form itself works: the browser sent it to ${forms.last.away}. Such a form shows nothing on this page afterwards, so end the flow with { do: "expect", sent: true } and change nothing on the form (a script that says thank you would only hide whether it was sent).`);
+      // A note such as "Added: Bread" fades after some seconds, and a script may answer late: look again before calling it broken (E-2067).
+      for (const until = Date.now() + 6000; bad.length && Date.now() < until;) { await sleep(200); bad = await misses(p, s, forms.boxes); }
       if (bad.length) throw new Error(`Expected: ${bad.join("; ")}.`);
       return "As expected.";
     }
