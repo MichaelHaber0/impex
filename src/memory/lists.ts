@@ -4,9 +4,10 @@ import fs from "node:fs";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { z } from "zod";
+import { keptPrivate, showsKept } from "../models/private-data.ts";
 import type { Tool } from "../tools/registry.ts";
 
-export interface ListItem { text: string; done: boolean; added: string; due?: string }
+export interface ListItem { text: string; done: boolean; added: string; due?: string; /** Written by a task that held his private business data (E-1498). */ private?: true }
 type Lists = Record<string, ListItem[]>;
 
 const norm = (name: string) => name.trim().toLowerCase().replace(/\s+list$/, "").replace(/[^a-z0-9 -]/g, "").trim() || "to-do";
@@ -33,7 +34,7 @@ export function createLists(file: string, warn?: (detail: string) => void) {
       const added: string[] = [];
       for (const t of items.map((x) => x.trim()).filter(Boolean)) {
         if (list.some((i) => !i.done && i.text.toLowerCase() === t.toLowerCase())) continue;
-        list.push({ text: t, done: false, added: new Date().toISOString(), ...(due ? { due } : {}) });
+        list.push({ text: t, done: false, added: new Date().toISOString(), ...(due ? { due } : {}), ...keptPrivate(t) });
         added.push(t);
       }
       save();
@@ -48,6 +49,7 @@ export function createLists(file: string, warn?: (detail: string) => void) {
       if (remove) list.splice(at, 1);
       else item.done = true;
       save();
+      showsKept(item);
       return item.text;
     },
     clear(name: string, onlyDone = true) {
@@ -64,6 +66,7 @@ export function createLists(file: string, warn?: (detail: string) => void) {
       return names.map((k) => {
         const items = lists[k] ?? [];
         if (!items.length) return `${k}: empty`;
+        showsKept(...items);
         return `${k}:\n${items.map((i, n) => `${n + 1}. ${i.done ? "✓ " : ""}${i.text}${i.due ? ` (by ${i.due})` : ""}`).join("\n")}`;
       }).join("\n\n");
     },

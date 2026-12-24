@@ -178,7 +178,7 @@ test("E-1480 (review of PR 207): 'yes' to an earlier question never allows the n
     const drafts: string[] = [];
     c.app.tools.add([{ ...mailer([]), run: async (i: { body: string }) => (drafts.push(i.body), "Draft saved.") }] as never);
     const hub = c.open();
-    const questions = () => c.sent.filter((m) => /^IMPEX wants to run/.test(m)).map((m) => ({ said: m.replace(/\s+/g, " ").slice(0, 300) }));
+    const questions = () => c.sent.filter((m) => /Reply yes or no\.$/.test(m)).map((m) => ({ said: m.replace(/\s+/g, " ").slice(0, 300) }));
     const until = async (done: () => boolean) => { for (let i = 0; i < 250 && !done(); i++) await tick(); assert.ok(done(), c.sent.join(" | ")); };
     hub.onMessage(1, "Draft our offer for the garden to bob@example.com");
     await until(() => questions().length === 1);

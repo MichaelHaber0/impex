@@ -247,7 +247,7 @@ export interface OrchestratorOptions {
    */
   compactMemoryBlock?: (objective: string, sessionId?: string) => string;
   /** Saved skills (names and descriptions) rendered for the prompt, given the request at hand. */
-  skillsBlock?: (objective: string) => string;
+  skillsBlock?: (objective: string, sessionId: string) => string;
   /** Summarize the older part of a conversation once its history is larger than this (ADR-0017). Off when unset. */
   compactAboveChars?: number;
   /** Called with the full history just before it is replaced by a summary (e.g. to archive it). */
@@ -266,6 +266,8 @@ export interface OrchestratorOptions {
   standing?: StandingGate;
   /** His own addresses and saved contacts: whom "me" and a name bind to, and addresses a task knows (E-256, E-131). */
   people?: PeopleBook;
+  /** Whether this text was cut from an answer or alert made with his private business data (E-1498); an error counts as yes. */
+  quotesPrivate?: (said: string) => boolean;
   directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string, sessionId?: string) => string | undefined };
   /** Told what Michael wrote before the task starts (to notice a correction of the previous answer). */
   onUserTurn?: (sessionId: string, text: string) => void;
@@ -434,7 +436,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         opts.logger.error("user_turn_hook_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
       // Memories go after the static prompt, so the cached prefix survives until memory changes.
-      const skillsText = opts.skillsBlock?.(query) ?? "";
+      const skillsText = opts.skillsBlock?.(query, session.id) ?? "";
       const memory = [opts.memoryBlock?.(query, session.id, h.request) ?? "", skillsText, opts.lessonsBlock?.(query, session.id) ?? ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): fewer notes, the skills and playbooks on offer, no lessons (advice, not rules).
       const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id), skillsText].filter(Boolean).join("\n\n") : memory;
@@ -486,6 +488,12 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         const s = await settleActions(task, opts.tools, { signal: h.signal ?? new AbortController().signal, now: opts.now ?? Date.now, fetch: globalThis.fetch, sessionId: session.id });
         if (s.settled) { opts.logger.info("actions_settled", { sessionId: session.id, settled: s.settled, unknown: s.unknown.length }); save(); }
       }
+      // A report made from his mail that he answers inline is private in this conversation too (E-1498). What stands in this one
+      // already needs no comparing: the conversation has the mark or it was made without such data.
+      const privateQuote = (h.quoted ?? []).some(({ said }) => {
+        if (!said || !opts.quotesPrivate || session.messages.some((m) => m.role === "assistant" && quotedFrom(said, m.text))) return false;
+        try { return opts.quotesPrivate(said); } catch { return true; }
+      });
       const r = await runWithOrigin(origin, () => runTask(
         {
           router: opts.router, tools: opts.tools, logger: opts.logger,
@@ -499,6 +507,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
           ...(h.images?.length ? { images: h.images } : {}),
           ...(h.quoted?.length ? { quoted: h.quoted } : {}),
+          ...(privateQuote ? { privateQuote } : {}),
           ...(carried ? { initialPlan: carried } : {}),
           ...(continuing ? { continues: true, askedFor: objective } : {}),
           ...(afterStop ? { afterStop: true } : {}),

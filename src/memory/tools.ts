@@ -1,7 +1,7 @@
 import { linkLines } from "./links.ts";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
-import { holdPrivate, taskHoldsPrivate } from "../models/private-data.ts";
+import { holdPrivate, keptPrivate } from "../models/private-data.ts";
 import { MEMORY_KINDS, type MemoryItem, type MemoryStore } from "./store.ts";
 import { MEMORY_TOPICS, doubts } from "./topics.ts";
 
@@ -32,11 +32,11 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     async run({ text, kind, replaces, topic, expires_in_days }, ctx) {
       const expiresAt = expires_in_days ? new Date(ctx.now() + expires_in_days * 86_400_000).toISOString() : undefined;
       if (replaces) {
-        const item = store.update(replaces, text, kind, taskHoldsPrivate(), expiresAt || topic ? { ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}) } : undefined);
+        const item = store.update(replaces, text, kind, keptPrivate(text).private === true, expiresAt || topic ? { ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}) } : undefined);
         if (!item) throw new Error(`No memory with id ${replaces}.`);
         return `Updated [${item.id}]: ${item.text}`;
       }
-      const { item, created, replaced } = store.add(text, kind ?? "fact", { source: "model", ...(taskHoldsPrivate() ? { private: true } : {}), ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}) });
+      const { item, created, replaced } = store.add(text, kind ?? "fact", { source: "model", ...keptPrivate(text), ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}) });
       const retired = replaced.length ? ` It replaces the older note${replaced.length > 1 ? "s" : ""} ${replaced.map((m) => `[${m.id}] "${m.text}"`).join(", ")}, now marked outdated; if both are true, save the older one again.` : "";
       return created ? `Remembered [${item.id}]: ${item.text}${retired}` : `Already remembered as [${item.id}].`;
     },

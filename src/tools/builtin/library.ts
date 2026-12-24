@@ -10,6 +10,7 @@ import { readChecked } from "../../shell/opened.ts";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { hisPart, OWN_LINE } from "../../governor-recipients.ts";
+import { showsKept, sincePrivate } from "../../models/private-data.ts";
 import type { Tool } from "../registry.ts";
 
 export const LIBRARY_GROUP = "library";
@@ -85,8 +86,8 @@ export function libraryTools(opts: LibraryOptions): Tool<any>[] {
   const pastDb = (): DatabaseSync => {
     if (past && now() - past.at < 120_000) return past.db;
     const db = new DatabaseSync(":memory:");
-    db.exec("CREATE VIRTUAL TABLE p USING fts5(text, kind UNINDEXED, ref UNINDEXED, at UNINDEXED)");
-    const add = db.prepare("INSERT INTO p VALUES (?, ?, ?, ?)");
+    db.exec("CREATE VIRTUAL TABLE p USING fts5(text, kind UNINDEXED, ref UNINDEXED, at UNINDEXED, private UNINDEXED)");
+    const add = db.prepare("INSERT INTO p VALUES (?, ?, ?, ?, ?)");
     const dirs = [path.join(opts.dataDir, "sessions"), path.join(opts.dataDir, "sessions", "archive")];
     for (const dir of dirs) {
       let files: string[] = [];
@@ -97,12 +98,13 @@ export function libraryTools(opts: LibraryOptions): Tool<any>[] {
       }
       for (const f of files) {
         try {
-          const s = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as { id?: string; messages?: Array<{ role: string; text?: string; request?: string; internal?: boolean }> };
+          const s = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as { id?: string; messages?: Array<{ role: string; text?: string; request?: string; internal?: boolean; privateData?: boolean }> };
           const at = fs.statSync(path.join(dir, f)).mtime.toISOString().slice(0, 10);
+          const kept = new Set(sincePrivate(s.messages ?? []));
           for (const m of s.messages ?? []) {
             if (m.internal || !m.text?.trim() || (m.role !== "user" && m.role !== "assistant")) continue;
             const text = m.role === "user" ? hisPart({ ...m, text: m.text }) : m.text;
-            if (text.trim()) add.run(text.slice(0, 4_000), m.role === "user" ? "Michael" : "IMPEX", s.id ?? f, at);
+            if (text.trim()) add.run(text.slice(0, 4_000), m.role === "user" ? "Michael" : "IMPEX", s.id ?? f, at, Number(kept.has(m)));
           }
         } catch {
           // an unreadable conversation is skipped
@@ -113,8 +115,8 @@ export function libraryTools(opts: LibraryOptions): Tool<any>[] {
       for (const line of fs.readFileSync(path.join(opts.dataDir, "tasks.jsonl"), "utf8").split("\n")) {
         if (!line.trim()) continue;
         try {
-          const t = JSON.parse(line) as { objective?: string; status?: string; startedAt?: string; steps?: Array<{ tool: string }> };
-          if (t.objective) add.run(`${hisPart({ text: t.objective })} [${t.status}; tools: ${[...new Set((t.steps ?? []).map((x) => x.tool))].join(", ")}]`, "task", "", (t.startedAt ?? "").slice(0, 10));
+          const t = JSON.parse(line) as { objective?: string; status?: string; startedAt?: string; steps?: Array<{ tool: string }>; private?: boolean };
+          if (t.objective) add.run(`${hisPart({ text: t.objective })} [${t.status}; tools: ${[...new Set((t.steps ?? []).map((x) => x.tool))].join(", ")}]`, "task", "", (t.startedAt ?? "").slice(0, 10), Number(t.private === true));
         } catch {
           // skip a broken line
         }
@@ -172,7 +174,8 @@ export function libraryTools(opts: LibraryOptions): Tool<any>[] {
     async run(i) {
       const q = ftsQuery(i.query);
       if (!q) return "Give a few words to search for.";
-      const rows = pastDb().prepare("SELECT kind, at, snippet(p, 0, '[', ']', '…', 28) AS text FROM p WHERE p MATCH ? ORDER BY bm25(p) LIMIT ?").all(q, i.max_results ?? 8) as Array<{ kind: string; at: string; text: string }>;
+      const rows = pastDb().prepare("SELECT kind, at, private, snippet(p, 0, '[', ']', '…', 28) AS text FROM p WHERE p MATCH ? ORDER BY bm25(p) LIMIT ?").all(q, i.max_results ?? 8) as Array<{ kind: string; at: string; private: number; text: string }>;
+      showsKept(...rows.map((r) => ({ private: r.private === 1 })));
       // An old answer of IMPEX is a model's text, so an address or a number in it is no proof of one (E-1496). One he gave
       // stays in one piece: the marks around the words that matched are taken out of it.
       const shown = (text: string) => text.replace(/\s+/g, " ").replace(/\S*@\S*/g, (a) => a.replace(/[[\]]/g, ""));

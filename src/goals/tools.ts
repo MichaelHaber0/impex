@@ -4,6 +4,7 @@ import type { Goal, GoalStore } from "./store.ts";
 import { nearlySame } from "../brain/initiative.ts";
 import { OWN_LINE } from "../governor-recipients.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
+import { showsKept } from "../models/private-data.ts";
 
 export const GOALS_GROUP = "goals";
 export const GOALS_DESCRIPTION = "long work you keep doing in the background across sessions";
@@ -26,7 +27,10 @@ export function describeGoal(g: Goal, now: number = Date.now(), halted = false):
 export function addGoal(store: GoalStore, g: { title: string; objective: string; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): string {
   // The same goal again (ADR-0086): the one already running or waiting is enough.
   const twin = store.list().find((x) => (x.status === "active" || x.status === "blocked") && (nearlySame(x.title, g.title) || nearlySame(x.objective, g.objective)));
-  if (twin) return `Already a goal: [${twin.id}] "${twin.title}" (${twin.status}). Nothing was added; use resume_goal or list_goals.`;
+  if (twin) {
+    showsKept(twin);
+    return `Already a goal: [${twin.id}] "${twin.title}" (${twin.status}). Nothing was added; use resume_goal or list_goals.`;
+  }
   const open = store.list().filter((x) => x.status === "active").length;
   if (open >= 5) throw new Error("Five goals are already running. Finish or cancel one first (list_goals).");
   const goal = store.add(g);
@@ -93,6 +97,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     input: none,
     async run() {
       const goals = store.list();
+      showsKept(...goals);
       // What it needs and its notes are IMPEX's own words, each on a line that says so (E-1496).
       const here = goals.length ? goals.map(({ needs, ...g }) => [describeGoal(g), ...[needs, g.notes].flatMap((t) => (t ? [`${OWN_LINE}${t.replace(/\s+/g, " ").slice(0, 300)}`] : []))].join("\n")).join("\n") : "No goals.";
       if (!cloud) return here;
@@ -111,6 +116,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     async run({ id }) {
       const g = store.get(id);
       if (!g) throw new Error(`No goal with id ${id}.`);
+      showsKept(g);
       store.update(id, { status: "cancelled" });
       return `Cancelled goal [${id}] "${g.title}".`;
     },
@@ -126,6 +132,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
       if (!g) throw new Error(`No goal with id ${id}.`);
       if (g.status !== "active") return `Goal [${id}] is ${g.status}, not running: nothing to pause.`;
       if (g.paused) return `Goal [${id}] is already paused.`;
+      showsKept(g);
       store.pause(id);
       return `Paused goal [${id}] "${g.title}". Say "resume goal ${id}" to carry on from where it stopped.`;
     },
@@ -143,6 +150,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
       const g = store.get(id);
       if (!g) throw new Error(`No goal with id ${id}.`);
       if (g.status === "active" && !g.paused) return `Goal [${id}] is already running.`;
+      showsKept(g);
       if (g.status === "active" && g.paused) { store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined); return `Resumed goal [${id}] "${g.title}" from where it was paused.`; }
       store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined);
       return `Resumed goal [${id}] "${g.title}" with ${g.maxRounds} more sessions and a fresh time allowance.`;

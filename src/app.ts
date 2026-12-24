@@ -61,6 +61,7 @@ import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
 import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { keepCarriersIn, setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
+import { sincePrivate, taskHoldsPrivate } from "./models/private-data.ts";
 import { keepPrivateFilesIn } from "./models/private-files.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
@@ -72,7 +73,7 @@ import { createArtifactTool } from "./tools/builtin/artifacts.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { createWebSearch, searchUrls } from "./tools/builtin/web-search.ts";
-import { connectedSearch, SEARCH_OFFER } from "./connections/search.ts";
+import { connectedSearch, SEARCH_HELD_BACK, SEARCH_OFFER } from "./connections/search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
@@ -787,7 +788,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     describeMission: (id) => goalsRef?.get(id)?.title,
     missionLines: () => (goalsRef?.list() ?? []).filter((g) => g.status === "active" || g.status === "blocked").map((g) => `${g.title}: ${g.status === "blocked" ? `waiting for you (${(g.needs ?? "").slice(0, 80)})` : "working"}`),
   });
-  const notifier = createNotifier({ inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now, courier });
+  const notifier = createNotifier({
+    inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now, courier,
+    // Conversations and their words are set up further down; nothing is told before then but what is IMPEX's own.
+    sessionIsPrivate: (id) => sessionHoldsPrivate(id), onPrivate: (text) => privateWords.note(text),
+  });
   // What quiet hours held back goes out as one summary once they end (ADR-0223); checked every minute.
   const quietTimer = setInterval(() => void notifier.flushHeld().catch(() => {}), 60_000);
   quietTimer.unref();
@@ -849,11 +854,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const kokoro = kokoroOn ? { exe: kokoroPy, pre: [kokoroScript], model: "blend", serveUrl: `http://127.0.0.1:${kokoroPort}/` } : undefined;
   const piper = !config.voice.enabled || overrides.fetch ? undefined : kokoro ?? (fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { exe: piperExe, model: voiceFile } : undefined);
   const cloudflareVoiceKey = config.freeProviders.find((p) => p.id === "cloudflare")?.apiKey;
-  // Answers made with his private business data are not spoken by an online voice whose terms are unknown (E-1481).
-  const privateWords = createPrivateWords(() => sessions.list(60).flatMap(({ id }) => {
-    const said = sessions.load(id)?.messages ?? [];
-    return said.some((m) => m.privateData === true) ? said.flatMap((m) => (m.role === "assistant" && m.text ? [m.text] : [])) : [];
-  }));
+  // Answers and alerts made with his private business data are not spoken by an online voice whose terms are unknown (E-1481), and
+  // a quote of one keeps the mark (E-1498). Those from before this start are read from the conversations and the inbox.
+  const privateWords = createPrivateWords(() => [
+    ...sessions.list(60).flatMap(({ id }) => {
+      const said = sincePrivate(sessions.load(id)?.messages ?? []);
+      return said.flatMap((m) => (m.role === "assistant" && m.text ? [m.text] : []));
+    }),
+    ...inbox.after(0, 200).flatMap((i) => (i.private ? [`${i.title ?? ""}\n${i.text}`] : [])),
+  ]);
   const speaksPrivate = (text: string): boolean => {
     if (settings.get().privateRouting === "off") return false;
     try { return privateWords.has(text); } catch { return true; } // the conversations could not be read: keep it here
@@ -875,10 +884,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const lists = createLists(path.join(config.dataDir, "lists.json"));
-  /** E-93: the conversation already holds Michael's private business data, so private notes may be shown in it. */
-  const sessionHoldsPrivate = (id?: string): boolean => {
-    try { return Boolean(id && sessions.load(id)?.messages.some((m) => m.privateData === true)); } catch { return false; }
-  };
+  /** E-93: the conversation, or the task it runs in, already holds Michael's private business data, so private notes may be shown in it. */
+  function sessionHoldsPrivate(id?: string): boolean {
+    try { return taskHoldsPrivate() || Boolean(id && sessions.load(id)?.messages.some((m) => m.privateData === true)); } catch { return false; }
+  }
   const elsewhere = (current?: string, request?: string): string => {
     try {
       return recentElsewhere(sessions, current, now(), request);
@@ -1163,7 +1172,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
   // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
   const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
-  const webSearch = createWebSearch({ connected: () => connectedSearch(tools), offer: () => (tools.get("connect_service") && !connectedSearch(tools) ? SEARCH_OFFER : undefined) });
+  // A service that keeps what it is sent for its own use gets no words from a task that holds his private data (E-93).
+  const keepsHere = () => taskHoldsPrivate() && settings.get().privateRouting !== "off";
+  const webSearch = createWebSearch({
+    connected: () => (keepsHere() ? undefined : connectedSearch(tools)),
+    offer: () => {
+      const connected = connectedSearch(tools);
+      if (keepsHere()) return connected && SEARCH_HELD_BACK;
+      return !connected && tools.get("connect_service") ? SEARCH_OFFER : undefined;
+    },
+  });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     ...research.tools,
@@ -1172,7 +1190,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
-    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
+    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace"), keepsHere),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -1482,6 +1500,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       contacts: () => contacts.list(),
       confirm: (addresses) => contacts.confirmEmails(addresses),
     }),
+    quotesPrivate: (said) => privateWords.quotes(said),
     directives: {
       gate,
       onOwnerMessage: (text, sessionId) => {
@@ -1539,8 +1558,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       else if (worthPostmortem(r)) postmortem(r);
       else if (worthReflecting(r)) {
         background(
-          proposeSkill({ router }, r, skills.list().map((s) => s.name)).then((draft) => {
-            if (draft && proposals.add(draft, r.objective)) logger.info("skill_proposed", { name: draft.name });
+          proposeSkill({ router }, r, skills.list().filter((s) => r.private || !s.private).map((s) => s.name)).then((draft) => {
+            if (draft && proposals.add(draft, r.objective, "skill", r.private)) logger.info("skill_proposed", { name: draft.name });
           }),
           "reflect",
         );
@@ -1557,7 +1576,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     memoryBlock: (objective, sessionId, request = objective) => [clockLine(now()), elsewhere(sessionId, request), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     // The small-window form (ADR-0282): the clock, fewer notes in less room, and every standing rule and constitution line.
     compactMemoryBlock: (objective, sessionId) => [clockLine(now()), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
-    skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
+    skillsBlock: (objective, sessionId) => [skills.relevantBlock(objective, 4, { includePrivate: sessionHoldsPrivate(sessionId) }), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
       // Nothing is lost: the full conversation is kept beside the sessions before the summary replaces it.
@@ -1822,7 +1841,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (!p) return undefined;
       const kind = p.kind === "lesson" ? "lesson" : "skill";
       if (accept && kind === "lesson") insights.add({ when: p.description, advice: p.steps, source: "self", ...(p.private ? { private: true as const } : {}) });
-      else if (accept) skills.save(p.name, p.description, p.steps, "model");
+      else if (accept) skills.save(p.name, p.description, p.steps, "model", p.private === true);
       return { saved: accept, kind };
     },
     settled: async () => {
