@@ -21,11 +21,15 @@ An inline reply put IMPEX's own earlier message in front of the owner's text, an
    and whether "continue" means the last task. A "yes" that answers an older message is not a go-ahead for the last task.
 4. **A "yes" sent as an inline reply to another message never answers an open approval question.** That question stays open, and the
    message is handled as a request about the one he replied to.
+   Which message he replied to is decided by when it was sent (`Quoted.at`; kept over a restart on iMessage): one sent since the
+   question was asked is the question. An older one, or one whose time the channel no longer knows (Telegram after a restart),
+   counts only when it asks exactly the same, so a yes to an old mail never sends the new one; one cut too short to tell (iMessage
+   keeps 300 letters) is asked about again (`answersQuestion`, review of PR 207).
 
 ## Left as it is, on purpose
 - A quoted address can still be used after he says so: he names it, or answers the question that names it.
 - WhatsApp is a retired transport with no live default and passes only the id of the quoted message: nothing changes there.
 
 ## Verified
-`test/unit/quoted-e930.test.ts` (14 tests; real hub, agent, governor, iMessage channel and Telegram bot; fake models). The two
+`test/unit/quoted-e930.test.ts` (16 tests; real hub, agent, governor, iMessage channel and Telegram bot; fake models). The two
 reproductions above and the Telegram one failed before the change. Nothing here ran on a real phone.
