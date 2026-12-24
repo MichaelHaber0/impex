@@ -145,6 +145,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - PC control tools (`src/tools/builtin/pc.ts`, `IMPEX_PC_CONTROL=on`, Windows) and browser control through the Playwright MCP
   server (ADR-0018); `trustedHosts` for a browser server; browser `target`s written as `link 'Next'` are resolved to snapshot
   refs (`uiControl` in `impex.mcp.json`, ADR-0087).
+  A named picture and every PDF from the browser go to `workspace/downloads`, never over another file, and the answer names the path; page
+  text goes to `.playwright-mcp/saved`; a place outside IMPEX's folder is refused (E-1940, E-1941). With full access, once a page was read:
+  no upload he did not ask for, never a file with secrets, no page script, no script or file address (E-1754; clicks on controls whose
+  names were not read are still open).
 - The `code` tools (`src/tools/builtin/code.ts`) and coding prompt (ADR-0028 to 0030).
 - Exact calculators in the `data` group (`receivables_aging`, `compare_periods`, `plan_dates`, and a `categorize` step in
   `data_table`, ADR-0101).
