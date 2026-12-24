@@ -46,7 +46,9 @@ Format:
 - Fixed on the way, both also on main: the private browser judges a press by every name of the control and of the button Enter presses, asks the page again right before it, and the question names
   the button (E-1997); it does not load the answer to a sent form again (E-2000).
 - Fixed after the review of the join: two leaks of private words, a false "done" and a lost origin mark where branches meet (E-2001 to E-2004).
-- Next free here: E-2005, ADR 0407.
+- Last join: PR 269 (1a4a2cd7), PR 205 at 42d1cf79, the public number's E-1750 and E-1753. `data/private-files.json` is in the list of files a program IMPEX starts cannot change (`own-state.ts`):
+  the test of PR 269 found it missing. The nightly self-test of `boot.ts` stays gone (E-1491), so PR 269's watch around it is not needed. Linux check: 25 minutes (it was cut off at 15 with no failure).
+- Next free here: E-2006, ADR 0407.
 
 ## 2026-12-24: the public number, judged by the conversations a new person has with it (Claude Code, branch claude/project-thread-308tf2, PR 205; ADR-0366..0368, E-1440..E-1459, E-1610..E-1629, E-1780..E-1789, E-1880..E-1889, E-2030..E-2039)
 - Why: it had been tested with scripted models. Twenty invented people texted it on live free models; with the review 70 findings, each fix with a test that failed before.
@@ -54,6 +56,7 @@ Format:
 - Changed, memory: `kept-files.ts` (documents stay with the chat), `own-words.ts`, `forget.ts` + `told.ts` (only an order to IMPEX deletes, one thing stays one thing), sealed inbox and notes of what was sent (`imessage-inbox.ts`, `photon/outbox.ts`).
 - Changed, work and web: jobs end with their file (`work.ts`), PDFs (`tools/builtin/pdf.ts`), weather (`weather.ts`), long pages and links of a page (`web.ts`, `shared/acting-links.ts`), Mwmbl behind the big engines (`web-search.ts`, both lines), dates in `calculate`.
 - **Independent review** (another Claude thread): 24 faults, among them a text to somebody else sent up to six times (E-1780), "forget my history exam" deleting the chat (E-1885), a new check that corrected right answers (E-2034) and one that deleted a note after "help me forget my ex" (E-2030); all fixed.
+- After the review (security review thread, E-1751, E-1752): "forget that" stood still for 52 s on very long messages, and after a long answer took notes that only shared words with it.
 - Lesson: a rule that acts by itself needs two witnesses, the person's words and the model's own answer. Words alone were wrong in every round.
 - Moved: `wrongWeekday` and `calendarSays` to `src/shared/weekdays.ts`; `verifier.ts` still exports them.
 - Verified: the area's 95 test files, 1,229 pass; the whole check runs at GitHub for this commit. Live: 570 of 578 checks in seven runs (a sample, no rate). Rehearsal from main 58890260 to this, and back. `npm run load:imessage` at 180 MB: nobody's text lost; without the memory settings of PR 203 the line was once ended in the burst of 100 (12 people asked to write again), with them 100 of 100 answered.
