@@ -620,3 +620,12 @@ test("words that only sound like a wish press nothing by themselves", () => {
   for (const [words, name, title] of some) assert.equal(goes(words, name, title), true, words);
   assert.equal(goes("restart the music", "Restart", "Start"), false);
 });
+
+test("a password field gives nothing away, and after a tab nothing more is written (E-1832, E-1833)", () => {
+  const password = { name: "Password", type: "Edit", password: true };
+  for (const keys of ["ctrl+c", "ctrl+x", "ctrl+insert"]) {
+    assert.equal(at({ step: { do: "keys", keys }, control: password }).do, "refuse", keys);
+    assert.equal(at({ step: { do: "keys", keys }, control: { name: "Notes", type: "Edit" } }).do, "allow", keys);
+  }
+  for (const text of ["hello\t  world", "hello\t "]) assert.equal(at({ step: { do: "type", text }, control: { name: "Notes", type: "Edit" } }).do, "refuse", JSON.stringify(text));
+});

@@ -275,7 +275,7 @@ export function judge(s: Situation): Decision {
     if ((isTerminal(front, control) || isLauncher(front, control)) && /[\r\n]/.test(text)) return refuse("Here enter runs what is written: type one line without a line break and press enter as a step of its own.");
     if (notWritten(front, control)) return refuse(`Not a field but “${short(control!.name || control!.type)}” has the keyboard, and words would press it. Click the field first.`);
     if (control?.fixed && !inPageEditor(front)) return refuse("No field has the keyboard, so the page would take every letter for one of its keys: some delete or report. Click the field first. If this page is meant to take letters by themselves, as a game does, press them with keys.");
-    if (/\t\S|\t\s*[\r\n]/.test(text)) return refuse("After a tab the words go to the next field: write into one field at a time.");
+    if (/\t[^]/.test(text)) return refuse("After a tab the words go to the next field: write into one field at a time.");
     const bar = isBrowser(front) && ADDRESS_FIELD.test(control?.name ?? "");
     if (!control || !control.name || bar) {
       if (bar && runsInBrowser(text)) return refuse("The address bar takes only words to look up and http or https addresses.");
@@ -290,6 +290,7 @@ export function judge(s: Situation): Decision {
     const has = (...keys: string[]) => keys.every((k) => chord.includes(k));
     if (has("win", "l") || has("alt", "ctrl", "f4") || (has("alt", "f4") && front?.app === "explorer" && /^(?:program manager|)$/i.test(front.title))) return refuse("That would lock or leave the computer.");
     if (secret && (isLetter(chord) || pastes(chord) || has("space"))) return refuse("This is a password field. The user has to fill it in.");
+    if (secret && has("ctrl") && /^(?:c|x|insert)$/.test(chord.at(-1)!)) return refuse("This is a password field. Nothing is copied from it.");
     if (pastes(chord) && isTerminal(front, control)) return refuse("Nobody can see what would be pasted there. Type the command instead.");
     if (pastes(chord) && control?.copied === "files" && (isBrowser(front) || isChat(front) || isMail(front))) return gives("the copied file", "");
     if (has("delete", "shift")) return review("delete", `Delete for good${inApp(front)}`, wished(said("delete"), DELETE_VERBS, about("")));
