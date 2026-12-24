@@ -241,9 +241,9 @@ export function anotherWay(tool: Pick<Tool<any>, "name" | "interaction">, input:
 }
 
 /** The names the page gives the controls a call would press: `""` for one without a name; undefined: nobody can tell what it would press (E-1754). */
-export function controlsOf(tool: Pick<Tool<any>, "interaction">, input: unknown): readonly string[] | undefined {
+export function controlsOf(tool: Pick<Tool<any>, "interaction">, input: unknown, all = false): readonly string[] | undefined {
   if (!tool.interaction?.labelsOf || !input || typeof input !== "object") return [];
-  try { return tool.interaction.labelsOf(input as never); } catch { return undefined; }
+  try { return tool.interaction.labelsOf(input as never, all); } catch { return undefined; }
 }
 
 /** A question that names nothing: what it is about was pressed before it came. */
@@ -330,7 +330,7 @@ export function refusalAfterOutsideText(
       const why = linkBeyondHisWords(text, userText, knownUrls);
       if (why) return why;
     }
-    if (tool.interaction && !offered(key, text, labels)) {
+    if (tool.interaction && !offered(key, text, labels) && !tool.interaction.offers?.(input as never, key)) {
       const why = beyondThePage(tool.name, key, text, userText, knownUrls);
       if (why) return why;
     }

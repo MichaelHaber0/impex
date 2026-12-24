@@ -12,6 +12,7 @@ import { onlyStartNote, startOf } from "../shared/only-start.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import { isSmallTalk } from "../shared/small-talk.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
+import { controlsOf } from "../governor-refusals.ts";
 import { inventedNumber, isGuess, isGuessedNumber, knownAddresses, recipientsOf, traceAddresses, withoutOwnLines, type PeopleBook, type ResultSource } from "../governor-recipients.ts";
 import { ModelError, plainFailure, stoppedByTaskCap, worthRetrying } from "../models/errors.ts";
 import { categoryOf } from "../strategy/ledger.ts";
@@ -75,6 +76,8 @@ export interface ApprovalRequest {
   reason: string;
   /** What the tool says it does, for the words of the question. */
   about?: string;
+  /** What a page calls the controls this would press, "" for one without a name: a ref says nothing to him (E-1997). */
+  controls?: readonly string[];
   /** What this is for when he is not in the conversation that asks: a scheduled task, a goal. */
   context?: string;
   /**
@@ -1910,13 +1913,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         } else if (verdict.decision === "ask" && tool) {
           if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
           else {
-            const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, about: tool.description, signal };
+            const pressed = () => controlsOf(tool, valid.input, true), controls = pressed();
+            const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, about: tool.description, ...(controls?.length ? { controls } : {}), signal };
             // A stop does not wait for his answer: a goal's question may stay open for ten minutes (E-1579).
             approved = await unlessStopped(opts.approve(question), signal);
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
             if (!approved) unanswered = question.unanswered;
             if (!approved) result = { text: unanswered ? UNANSWERED[unanswered] : "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
+            else if (JSON.stringify(pressed()) !== JSON.stringify(controls)) result = { text: "Not run: the page changed or was closed while approval was pending, so this would not press what he said yes to. Look at the page again and request approval for what it shows now.", isError: true };
             else {
               // He saw whom it goes to and said yes: he is not asked about the same address again, here or later (E-1487).
               if (valid.ok) {

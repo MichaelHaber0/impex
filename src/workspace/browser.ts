@@ -35,15 +35,38 @@ interface Live {
   world?: number;
   /** The address of the newest snapshot. */
   at?: string;
-  labels: Map<string, string>;
+  /** What the page calls its controls, by ref, and what has the focus: from the newest snapshot, or from the page's answer right before a press. */
+  controls: Map<string, Named>;
+  focus?: Named | undefined;
   /** What the page on show has asked for and not got yet: when it asked, by request. The page itself (`main`), its scripts and its data; not pictures. */
   asked: Map<string, { at: number; main: boolean }>;
+  /** How the page on show was asked for: GET, or POST with a form (E-2000). Not known after a step back, and in a tab that a page opened. */
+  how?: string | undefined;
   lastUsed: number;
   downloads: Map<string, { name: string; bytes: number; done: boolean; failed?: boolean }>;
 }
 
-/** `labels`: the name of each control by its ref, from the page itself and not from `text`, where the page can write what it likes (E-1759). `cut`: the page goes on. */
-export interface Snapshot { url: string; title: string; text: string; refs: number; labels: Record<string, string>; cut?: boolean }
+/** What a press on a control does, as far as its names say: all of them count, since what it shows and what it is called can differ (E-1997). */
+export interface Named {
+  /** All its names in one line. "": it has none, or lies in a frame, which cannot be read. */
+  own: string;
+  /** A field: the buttons that Enter presses there. */
+  enter?: string[];
+  /** ... and what stands in it is what IMPEX typed, nothing of the page's. */
+  his?: boolean;
+  /** A list, or a group of radio buttons: the words of each choice, and the value behind them. */
+  options?: Array<[words: string, value: string]>;
+}
+/** `controls`: by ref, from the page itself and not from `text`, where the page can write what it likes (E-1759). `cut`: the page goes on. */
+export interface Snapshot { url: string; title: string; text: string; refs: number; controls: Record<string, Named>; focus?: Named | null; cut?: boolean }
+/** Called right before a press with what the page says today; throws when that is not what was judged. */
+export type Sure = (now: Named | undefined) => void;
+
+/** The choice of a list that is meant: by its words or its value, else the first whose words hold it. */
+export const optionOf = (options: NonNullable<Named["options"]>, want: string): [words: string, value: string] | undefined => {
+  const w = want.trim().toLowerCase();
+  return w ? options.find(([words, value]) => words.toLowerCase() === w || value.toLowerCase() === w) ?? options.find(([words]) => words.toLowerCase().includes(w)) : undefined;
+};
 
 const HUMAN_ONLY_FIELD = /pass(word|code|phrase)|\bpin\b|one[- ]?time|otp|2fa|two[- ]factor|verification code|security code|auth(entication)? code|card ?number|\bcvv\b|\bcvc\b|\bcc-?(number|csc|exp)\b|social security|\bssn\b/i;
 const ROBOT_CHECK = /recaptcha|hcaptcha|turnstile|captcha|arkose|funcaptcha|i'?m not a robot|verify you are human|are you a robot/i;
@@ -51,43 +74,93 @@ const ROBOT_CHECK = /recaptcha|hcaptcha|turnstile|captcha|arkose|funcaptcha|i'?m
 // Runs in the isolated world. Keeps refs -> elements in a Map the page cannot reach. A line of the page is a line of the text: the links
 // and bold words of a sentence stand in it, and its links follow with their refs (E-1758: "Square has . Our software is , ...").
 const SNAPSHOT_JS = String.raw`(() => {
-  const refs = new Map(); globalThis.__impex = refs;
-  const lines = []; let n = 0, size = 0, long = 600, labels = {}; const MAX = 14000;
+  // Read through the browser's own ways in: a form with a field called "children" (a hotel's) has that field in this place (E-1997).
+  const get = (proto, key) => { const g = Object.getOwnPropertyDescriptor(proto, key).get; return (el) => g.call(el); }, via = (proto, key) => (el, ...a) => proto[key].apply(el, a);
+  const tagOf = get(Element.prototype, 'tagName'), nodes = get(Node.prototype, 'childNodes'), parts = get(Element.prototype, 'children'), above = get(Node.prototype, 'parentElement'), inText = get(HTMLElement.prototype, 'innerText');
+  const attr = via(Element.prototype, 'getAttribute'), is = via(Element.prototype, 'matches'), box = via(Element.prototype, 'getBoundingClientRect'), within = via(Element.prototype, 'querySelectorAll'), all = via(Document.prototype, 'querySelectorAll');
+  const body = () => get(Document.prototype, 'body')(document), text = (el) => (el instanceof HTMLElement && inText(el)) || '';
+  const before = globalThis.__impex, refs = new Map(); globalThis.__impex = refs; refs.last = before && before.last;
+  const lines = []; let n = 0, size = 0, long = 600, controls = {}; const MAX = 14000;
   const push = (s) => { if (size < MAX) { lines.push(s); size += s.length + 1; } };
   const say = (s) => push(s.replace(/\[(e\d+)\]/g, '($1)')); // only a control has a ref, whatever the page's own words look like
   const seen = (el) => getComputedStyle(el).visibility === 'visible';
   // On show. A wrapper that has no box of its own (display: contents, or all in it floats or is fixed, like a cookie bar) or is itself
   // not to be seen hides nothing unless it clips: what stands in it decides (E-1793: whole pages were "no text").
   const visible = (el) => {
-    const s = getComputedStyle(el), r = el.getBoundingClientRect(), wide = r.width >= 1, high = r.height >= 1;
+    const s = getComputedStyle(el), r = box(el), wide = r.width >= 1, high = r.height >= 1;
     if (s.display === 'none' || Number(s.opacity) <= 0.05) return false;
     if (wide && high && s.visibility === 'visible') return true;
-    return el.hasChildNodes() && !interactive(el) && !/^(?:IFRAME|TABLE|H[1-6])$/.test(el.tagName) && (wide || s.overflowX === 'visible') && (high || s.overflowY === 'visible');
+    return nodes(el).length > 0 && !interactive(el) && !/^(?:IFRAME|TABLE|H[1-6])$/.test(tagOf(el)) && (wide || s.overflowX === 'visible') && (high || s.overflowY === 'visible');
   };
   const cut = (s, max) => { const t = (s || '').replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max) + '…' : t; };
   const clean = (s) => cut(s, 160);
-  const label = (el) => clean(el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || (el.tagName === 'INPUT' ? '' : el.innerText) || el.getAttribute('alt') || el.getAttribute('name') || el.id || '');
-  const interactive = (el) => el.matches('a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[contenteditable=""],[contenteditable=true]');
-  const ref = (el, kind, name) => { const id = 'e' + (++n); refs.set(id, el); labels[id] = name; return '[' + id + '] ' + kind + ' ' + JSON.stringify(name); };
-  const nothing = (el) => /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName);
+  const spoken = (s) => /[\p{L}\p{N}]/u.test(s), letters = (s) => (s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const interactive = (el) => is(el, 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[contenteditable=""],[contenteditable=true]');
+  const field = (el) => is(el, 'input:not([type=button],[type=submit],[type=reset],[type=image]),select,textarea,[contenteditable=""],[contenteditable=true]');
+  // Every name of a control, the one a screen reader says first. A long one is a card to press: behind its first words only those that destroy count.
+  const names = (el) => {
+    const tag = tagOf(el), whole = /^(?:INPUT|TEXTAREA|SELECT)$/.test(tag) ? '' : text(el).replace(/\s+/g, ' ').trim();
+    const told = (attr(el, 'aria-labelledby') || '').split(/\s+/).map((id) => { const x = id && Document.prototype.getElementById.call(document, id); return x ? x.textContent : ''; });
+    const push = tag === 'INPUT' && /^(?:button|submit|reset)$/.test(el.type) ? el.value || { submit: 'Submit', reset: 'Reset' }[el.type] : '';
+    const inside = [...within(el, '[aria-label],[alt],[title],title')].slice(0, 40).flatMap((x) => [attr(x, 'aria-label'), attr(x, 'alt'), attr(x, 'title'), tagOf(x) === 'title' ? x.textContent : '']);
+    const found = [attr(el, 'aria-label'), ...told, ...(el.labels instanceof NodeList ? [...el.labels].map(text) : []), push, attr(el, 'placeholder'), whole, attr(el, 'title'), attr(el, 'alt'), ...inside, ...(whole.slice(200).match(/\b(?:delete|remove|erase|wipe|deactivate)\b/gi) || [])];
+    const plain = (list, most) => [...new Set(list.map((s) => cut((s || '').replace(/[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g, ''), most)).filter(Boolean))]; // "Dele\u00adte" shows as Delete
+    const list = plain(found, 200);
+    return list.length ? list : plain([attr(el, 'name'), attr(el, 'id')], 160);
+  };
+  const joined = (el) => names(el).join(' · ');
+  // What Enter in this field presses: the button that sends its form. Without one a script may listen for the key, for the buttons beside it.
+  const forms = new Map(), boxes = new Map(), once = (map, key, find) => { if (!map.has(key)) map.set(key, find()); return map.get(key); };
+  const sends = (el) => {
+    const form = 'form' in el ? el.form : via(Element.prototype, 'closest')(el, 'form');
+    const own = !form ? [] : once(forms, form, () => {
+      const buttons = [...get(HTMLFormElement.prototype, 'elements')(form), ...[...all(document, 'input[type=image]')].filter((b) => b.form === form)].filter((b) => /^(?:BUTTON|INPUT)$/.test(tagOf(b)) && /^(?:submit|image)$/.test(b.type)).sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
+      return [...new Set([buttons[0], buttons.find((b) => !b.disabled)])].filter(Boolean).map(joined);
+    });
+    if (own.length) return own;
+    for (let at = above(el), end = body(); at && at !== end; at = above(at)) {
+      const beside = once(boxes, at, () => [...within(at, 'button,input[type=submit],input[type=image],input[type=button],[role=button]')].filter(visible).map(joined));
+      if (beside.length) return beside;
+    }
+    return [];
+  };
+  const focus = () => {
+    let el = get(Document.prototype, 'activeElement')(document);
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    return el && el !== body() && el !== document.documentElement ? el : undefined;
+  };
+  const held = (el) => letters(/^(?:INPUT|TEXTAREA)$/.test(tagOf(el)) ? el.value : text(el));
+  const named = (el, group) => {
+    const tag = tagOf(el), radio = group && tag === 'INPUT' && el.type === 'radio';
+    const choices = tag === 'SELECT' ? [...el.options].slice(0, 5000).map((o) => [o.text.trim(), o.value]) : radio ? [...all(document, 'input[type=radio]')].filter((r) => r.name === el.name && r.form === el.form).slice(0, 200).map((r) => [joined(r), r.value]) : undefined;
+    return { own: /^(?:IFRAME|FRAME|OBJECT|EMBED)$/.test(tag) ? '' : joined(el), ...(field(el) ? { enter: sends(el) } : {}), ...(refs.last && refs.last.el === el && refs.last.text === held(el) ? { his: true } : {}), ...(choices ? { options: choices } : {}) };
+  };
+  // Asked again right before a press: a script may have changed the page since. Without a ref: what has the focus.
+  refs.who = (id) => { forms.clear(); boxes.clear(); const el = id ? refs.get(id) : focus(); return el && el.isConnected ? named(el, true) : null; };
+  refs.typed = (words) => { const el = focus(); refs.last = el && letters(words) ? { el, text: letters(words) } : undefined; };
+  const ref = (el, kind, title) => {
+    const id = 'e' + (++n), its = named(el), name = title === undefined ? clean(names(el)[0]) : title, shows = title === undefined && !field(el) ? clean(text(el)) : '';
+    refs.set(id, el); controls[id] = its;
+    return '[' + id + '] ' + kind + ' ' + JSON.stringify(name) + (spoken(shows) && !name.toLowerCase().includes(shows.toLowerCase()) ? ' (shows ' + JSON.stringify(shows) + ')' : '');
+  };
+  const nothing = (el) => /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(tagOf(el));
   const INLINE = /^(?:A|ABBR|B|BDI|BDO|BR|CITE|CODE|DATA|DEL|DFN|EM|FONT|I|IMG|INS|KBD|MARK|PICTURE|Q|S|SAMP|SMALL|SPAN|STRIKE|STRONG|SUB|SUP|TIME|TT|U|VAR|WBR)$/;
-  const inline = (el) => nothing(el) || el.tagName === 'svg' || (INLINE.test(el.tagName) && /^(?:inline|contents)/.test(getComputedStyle(el).display) && [...el.children].every(inline));
+  const inline = (el) => nothing(el) || tagOf(el) === 'svg' || (INLINE.test(tagOf(el)) && /^(?:inline|contents)/.test(getComputedStyle(el).display) && [...parts(el)].every(inline));
   const control = (el) => {
     const tag = el.tagName, t = tag === 'INPUT' && el.hasAttribute('type') ? el.type : '';
-    if (tag === 'A') push(ref(el, 'link', label(el)) + ' -> ' + cut(el.getAttribute('href'), 300));
-    else if (tag === 'INPUT' && (t === 'checkbox' || t === 'radio')) push(ref(el, t, label(el)) + (el.checked ? ' (checked)' : ''));
-    else if (tag === 'INPUT' || tag === 'TEXTAREA') push(ref(el, tag === 'TEXTAREA' ? 'textarea' : 'input' + (t ? '[' + t + ']' : ''), label(el)) + (t === 'password' ? (el.value ? ' (filled)' : '') : el.value ? ' value=' + JSON.stringify(String(el.value).slice(0, 120)) : ''));
-    else if (tag === 'SELECT') push(ref(el, 'select', label(el)) + ' options=' + JSON.stringify([...el.options].slice(0, 30).map((o) => (o.selected ? '*' : '') + clean(o.text))));
-    else push(ref(el, 'button', label(el)));
+    if (tag === 'A') push(ref(el, 'link') + ' -> ' + cut(el.getAttribute('href'), 300));
+    else if (tag === 'INPUT' && (t === 'checkbox' || t === 'radio')) push(ref(el, t) + (el.checked ? ' (checked)' : ''));
+    else if (tag === 'INPUT' || tag === 'TEXTAREA') push(ref(el, tag === 'TEXTAREA' ? 'textarea' : 'input' + (t ? '[' + t + ']' : '')) + (t === 'password' ? (el.value ? ' (filled)' : '') : el.value && field(el) ? ' value=' + JSON.stringify(String(el.value).slice(0, 120)) : ''));
+    else if (tag === 'SELECT') push(ref(el, 'select') + ' options=' + JSON.stringify([...el.options].slice(0, 30).map((o) => (o.selected ? '*' : '') + clean(o.text))));
+    else push(ref(el, 'button'));
   };
-  const controlsIn = (el) => { if (interactive(el)) control(el); else for (const c of el.children) if (!nothing(c) && visible(c)) controlsIn(c); };
-  const spoken = (s) => /[\p{L}\p{N}]/u.test(s);
-  const words = (el) => el.tagName !== 'svg' && !interactive(el) && [...el.childNodes].some((c) => (c.nodeType === 3 ? spoken(c.textContent) : c.nodeType === 1 && !nothing(c) && words(c)));
+  const controlsIn = (el) => { if (interactive(el)) control(el); else for (const c of parts(el)) if (!nothing(c) && visible(c)) controlsIn(c); };
+  const words = (el) => tagOf(el) !== 'svg' && !interactive(el) && [...nodes(el)].some((c) => (c.nodeType === 3 ? spoken(c.textContent) : c.nodeType === 1 && !nothing(c) && words(c)));
   const one = (el) => {
-    if (el.tagName === 'IFRAME') push(ref(el, 'frame', clean(el.title || el.getAttribute('src') || '')));
+    if (tagOf(el) === 'IFRAME') push(ref(el, 'frame', clean(el.title || el.getAttribute('src') || '')) + (/^https?:/.test(el.src) ? ' -> ' + cut(el.src, 300) : ''));
     else if (interactive(el)) control(el);
-    else if (/^H[1-6]$/.test(el.tagName)) { say('#'.repeat(Number(el.tagName[1])) + ' ' + clean(el.innerText)); controlsIn(el); }
-    else if (el.tagName === 'TABLE') table(el);
+    else if (/^H[1-6]$/.test(tagOf(el))) { say('#'.repeat(Number(tagOf(el)[1])) + ' ' + clean(text(el))); controlsIn(el); }
+    else if (tagOf(el) === 'TABLE') table(el);
     else walk(el);
   };
   // Data: one line of rows, then the controls in them, as after a sentence (E-1794). A table that lays out the page is read as the page.
@@ -103,23 +176,23 @@ const SNAPSHOT_JS = String.raw`(() => {
       if (line.trim() && (said || !parts.length)) { say(cut(line, long)); parts.forEach(controlsIn); } else parts.forEach(one);
       line = ''; parts = []; said = false;
     };
-    for (const c of node.childNodes) {
+    for (const c of nodes(node)) {
       if (size >= MAX) return;
       if (c.nodeType === 3) { if (own) { line += c.textContent; said = said || spoken(c.textContent); } continue; }
       if (c.nodeType !== 1 || nothing(c)) continue;
-      if (c.tagName === 'BR') { line += ' '; continue; }
+      if (tagOf(c) === 'BR') { line += ' '; continue; }
       if (!visible(c)) continue;
       if (!inline(c)) { end(); one(c); continue; }
-      const text = c.innerText || '';
-      line += getComputedStyle(c).display === 'inline' ? text : ' ' + text + ' '; // a badge or a button-like word stands apart
+      const shown = text(c);
+      line += getComputedStyle(c).display === 'inline' ? shown : ' ' + shown + ' '; // a badge or a button-like word stands apart
       parts.push(c); said = said || words(c);
     }
     end();
   };
-  const read = (max) => { long = max; lines.length = n = size = 0; labels = {}; refs.clear(); walk(document.body || document.documentElement); };
+  const read = (max) => { long = max; lines.length = n = size = 0; controls = {}; refs.clear(); walk(body() || document.documentElement); };
   read(600);
   if (size >= MAX) read(160); // a long page: more of its lines, and its controls, in place of whole paragraphs
-  return { url: location.href, title: document.title, text: lines.join('\n'), refs: n, labels, ...(size >= MAX ? { cut: true } : {}) };
+  return { url: location.href, title: get(Document.prototype, 'title')(document), text: lines.join('\n'), refs: n, controls, focus: refs.who(''), ...(size >= MAX ? { cut: true } : {}) };
 })()`;
 
 /** Is it loaded, and how much text does it show; a picture or a file has none to wait for. */
@@ -227,7 +300,7 @@ export class WorkspaceBrowsers {
     fs.mkdirSync(dlDir, { recursive: true });
     await browser.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dlDir, eventsEnabled: true });
     const page = await this.firstPage(port);
-    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, labels: new Map(), asked: new Map(), lastUsed: Date.now(), downloads };
+    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, controls: new Map(), asked: new Map(), lastUsed: Date.now(), downloads };
     this.listenDownloads(live);
     await this.prepare(live);
     this.live.set(ws.dir, live);
@@ -277,9 +350,11 @@ export class WorkspaceBrowsers {
 
   private async prepare(l: Live): Promise<void> {
     const asked = l.asked = new Map<string, { at: number; main: boolean }>(); // a tab's own
+    l.how = undefined;
     l.page.on((method, p) => {
       if (method === "Network.requestWillBeSent") {
         const main = p.type === "Document" && p.frameId === l.pageId;
+        if (main) l.how = p.request?.method;
         if (main || /^(?:Script|Fetch|XHR)$/.test(p.type)) asked.set(p.requestId, { at: Date.now(), main });
       } else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") asked.delete(p.requestId);
     });
@@ -374,7 +449,8 @@ export class WorkspaceBrowsers {
     const world = await l.page.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "impex", grantUniveralAccess: false });
     l.world = world.executionContextId;
     const snap = await this.evaluate<Snapshot>(l, SNAPSHOT_JS);
-    l.labels = new Map(Object.entries(snap.labels));
+    l.controls = new Map(Object.entries(snap.controls));
+    l.focus = snap.focus ?? undefined;
     l.at = snap.url;
     l.lastUsed = Date.now();
     return snap;
@@ -394,9 +470,20 @@ export class WorkspaceBrowsers {
     if (page !== this.lastPage(ws)) try { fs.writeFileSync(path.join(ws.dir, LAST_PAGE), JSON.stringify({ page }), { mode: 0o600 }); } catch { /* the workspace is gone */ }
   }
 
-  /** The name the page gives a ref in the newest snapshot (for the governor's risky-control check). */
-  labelOf(ws: Workspace, ref: string): string | undefined {
-    return this.live.get(ws.dir)?.labels.get(ref);
+  /** What the page calls a control in the newest snapshot (for the governor's risky-control check); without a ref, what has the focus. */
+  named(ws: Workspace, ref?: string): Named | undefined {
+    const l = this.live.get(ws.dir);
+    return ref === undefined ? l?.focus : l?.controls.get(ref);
+  }
+  labelOf(ws: Workspace, ref: string): string | undefined { return this.named(ws, ref)?.own; }
+
+  /** Asks the page once more, right before a press: its scripts may call the thing something else by now. What it says is what counts from here on (E-1997). */
+  private async today(l: Live, ref: string | undefined, sure?: Sure, key = false): Promise<Named | undefined> {
+    const now = await this.evaluate<Named | null>(l, `globalThis.__impex.who(${JSON.stringify(key ? "" : ref ?? "")})`) ?? undefined; // a key goes to what has the focus
+    if (key) l.focus = now;
+    if (ref && now) l.controls.set(ref, now);
+    sure?.(now);
+    return now;
   }
 
   async navigate(ws: Workspace, to: string): Promise<{ ok: boolean; detail: string }> {
@@ -406,12 +493,18 @@ export class WorkspaceBrowsers {
       const h = await l.page.send("Page.getNavigationHistory");
       const entry = h.entries[h.currentIndex + (to === "back" ? -1 : 1)];
       if (!entry) return { ok: false, detail: `There is no page to go ${to} to.` };
+      l.how = undefined;
       await l.page.send("Page.navigateToHistoryEntry", { entryId: entry.id });
       await this.settle(l);
       this.noteLastPage(ws);
       return { ok: true, detail: `Went ${to}.` };
     }
-    if (to === "reload") { await l.page.send("Page.reload"); await this.settle(l); return { ok: true, detail: "Reloaded." }; }
+    if (to === "reload") {
+      if (l.how !== "GET") return { ok: false, detail: "Not loaded again: this page may be the answer to a form that was sent, and that could send the form a second time. Read it as it is with web_read, or open its address." };
+      await l.page.send("Page.reload");
+      await this.settle(l);
+      return { ok: true, detail: "Reloaded." };
+    }
     try { url = new URL(to); } catch { return { ok: false, detail: "Give a full web address starting with https://." }; }
     if (url.protocol !== "https:" && url.protocol !== "http:") return { ok: false, detail: "Only http and https pages open in the workspace browser." };
     if (url.username || url.password) return { ok: false, detail: "Addresses with a user name or password are not opened." };
@@ -442,7 +535,7 @@ export class WorkspaceBrowsers {
     return undefined;
   }
 
-  async click(ws: Workspace, ref: string): Promise<string> {
+  async click(ws: Workspace, ref: string, sure?: Sure): Promise<string> {
     const l = await this.open(ws);
     const info = await this.element(l, ref);
     const stop = this.humanOnly(info, false);
@@ -451,44 +544,55 @@ export class WorkspaceBrowsers {
     if (at.covered) throw new BrowserError("Something on the page covers that control (an overlay or pop-up); take a new snapshot and close it first.");
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
       await l.page.send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", clickCount: type === "mouseMoved" ? 0 : 1 });
+      if (type === "mouseMoved") await this.today(l, ref, sure); // the mouse over it can change it too
     }
     await this.settle(l);
     return `Clicked ${ref} (${info.text.slice(0, 60) || info.tag.toLowerCase()}).`;
   }
 
-  async type(ws: Workspace, ref: string, text: string, o: { submit?: boolean; clear?: boolean } = {}): Promise<string> {
+  async type(ws: Workspace, ref: string, text: string, o: { submit?: boolean; clear?: boolean; sure?: Sure } = {}): Promise<string> {
     const l = await this.open(ws);
     const info = await this.element(l, ref);
     const stop = this.humanOnly(info, true);
     if (stop) throw new BrowserError(stop);
     await this.evaluate(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(ref)}); el.scrollIntoView({ block: 'center' }); el.focus(); if (${o.clear !== false} && 'value' in el) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
     await l.page.send("Input.insertText", { text });
-    await this.evaluate(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(ref)}); el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
-    if (o.submit) await this.press(ws, "Enter");
+    await this.evaluate(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(ref)}); el.dispatchEvent(new Event('change', { bubbles: true })); globalThis.__impex.typed(${JSON.stringify(text)}); return true; })()`);
+    if (o.submit) await this.press(ws, "Enter", { ...(o.sure ? { sure: o.sure } : {}) });
     return `Typed ${text.length} characters into ${ref}${o.submit ? " and pressed Enter" : ""}.`;
   }
 
-  async select(ws: Workspace, ref: string, value: string): Promise<string> {
+  async select(ws: Workspace, ref: string, value: string, sure?: Sure): Promise<string> {
     const l = await this.open(ws);
-    const chosen = await this.evaluate<string>(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(ref)}); if (!el || el.tagName !== 'SELECT') throw new Error('${ref} is not a list to choose from.'); const want = ${JSON.stringify(value)}.toLowerCase(); const o = [...el.options].find((o) => o.value.toLowerCase() === want || o.text.trim().toLowerCase() === want) || [...el.options].find((o) => o.text.toLowerCase().includes(want)); if (!o) throw new Error('No option ' + ${JSON.stringify(value)}); el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return o.text.trim(); })()`);
-    return `Chose "${chosen}" in ${ref}.`;
+    await this.element(l, ref);
+    const options = (await this.today(l, ref, sure))?.options, chosen = options && optionOf(options, value);
+    if (!chosen) throw new BrowserError(options ? `No option ${JSON.stringify(value)} in ${ref}. It offers: ${options.slice(0, 40).map(([words]) => words).join(" | ")}` : `${ref} is not a list to choose from.`);
+    await this.evaluate(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(ref)}); el.selectedIndex = ${options!.indexOf(chosen)}; for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, { bubbles: true })); return true; })()`);
+    return `Chose "${chosen[0]}" in ${ref}.`;
   }
 
-  async check(ws: Workspace, ref: string, on: boolean): Promise<string> {
+  async check(ws: Workspace, ref: string, on: boolean, sure?: Sure): Promise<string> {
     const l = await this.open(ws);
     const info = await this.element(l, ref);
     const stop = this.humanOnly(info, false);
     if (stop) throw new BrowserError(stop);
     const state = await this.evaluate<boolean>(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(ref)}); return !!el.checked; })()`);
-    if (state !== on) return this.click(ws, ref);
+    if (state !== on) return this.click(ws, ref, sure);
     return `${ref} is already ${on ? "checked" : "unchecked"}.`;
   }
 
-  async press(ws: Workspace, key: string): Promise<string> {
+  /** With a ref the cursor goes there first; else the key goes to what has the focus. */
+  async press(ws: Workspace, key: string, o: { ref?: string; sure?: Sure } = {}): Promise<string> {
     const l = await this.open(ws);
     const keys: Record<string, { code: string; vk: number; text?: string }> = { Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 }, ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowUp: { code: "ArrowUp", vk: 38 }, PageDown: { code: "PageDown", vk: 34 }, PageUp: { code: "PageUp", vk: 33 }, Backspace: { code: "Backspace", vk: 8 } };
     const k = keys[key];
     if (!k) throw new BrowserError(`Keys: ${Object.keys(keys).join(", ")}.`);
+    if (o.ref) {
+      const stop = this.humanOnly(await this.element(l, o.ref), false);
+      if (stop) throw new BrowserError(stop);
+      await this.evaluate(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(o.ref)}); el.scrollIntoView({ block: 'center' }); el.focus(); return true; })()`);
+    }
+    if (o.sure) await this.today(l, o.ref, o.sure, true);
     await l.page.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: k.code, windowsVirtualKeyCode: k.vk, ...(k.text ? { text: k.text } : {}) });
     await l.page.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: k.code, windowsVirtualKeyCode: k.vk });
     await this.settle(l);

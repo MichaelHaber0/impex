@@ -14,8 +14,9 @@ export interface PendingApproval {
   input: unknown;
   /** The question in plain words, with everything the call carries (E-1536). */
   say: Question;
-  /** What the tool says it does, for a server that asks him on. */
+  /** What the tool says it does, and what a page calls the controls it would press, for a server that asks him on. */
   about?: string;
+  controls?: readonly string[];
   /** What the question belongs to when it is not the conversation on screen, e.g. a goal's title. */
   context?: string;
   createdAt: string;
@@ -59,6 +60,7 @@ export function createApprovalDesk(opts: { timeoutMs?: number; now?: () => numbe
       const entry: PendingApproval = {
         id, session, tool: req.tool, risk: req.risk, reason: req.reason, input: req.input, say: questionOf(o.context ? { ...req, context: o.context } : req),
         ...(req.about ? { about: req.about } : {}),
+        ...(req.controls ? { controls: req.controls } : {}),
         ...(o.context ? { context: o.context } : {}),
         createdAt: new Date(now()).toISOString(),
       };

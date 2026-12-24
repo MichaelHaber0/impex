@@ -89,7 +89,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   keyboard: ["type this {where}", "text"],
   mouse: ["use the mouse {where}"],
   screen_act: ['use "{name}" on the screen'],
-  web_act: ["do this on the web page that is open"],
+  web_act: ["do this on the web page that is open", "text"],
   pc_do: ["do this on your PC", "task"],
   cloud_do: ["do this on the server", "task"],
   claude_fix: ["let Claude change IMPEX's own code", "task"],
@@ -163,6 +163,31 @@ function toYou(text: string): string {
 /** The first sentence of what a tool says about itself. */
 const saysOfItself = (about: string) => { const first = oneLine(about).split(/(?<=[.!?])\s/)[0]!; return toYou(first.length > 200 ? `${first.slice(0, 200).toWellFormed()}…` : first); };
 
+/** What a page calls the things a step presses: its own words, so each is cut and stands in quotes. */
+function pressed(controls: readonly string[] = []): string {
+  const names = controls.map((name) => { const n = oneLine(name); return n ? `"${n.length > 100 ? `${n.slice(0, 100).toWellFormed()}…` : n}"` : "something without a name"; });
+  return names.slice(0, 4).join(", ") + (names.length > 4 ? ` and ${names.length - 4} more` : "");
+}
+/** A step on a web page, by what the page calls the thing it presses: the number IMPEX gave that says nothing to him (E-1997). */
+function step(i: Record<string, unknown>, controls: readonly string[] | undefined): { does: string; used: string[] } | undefined {
+  const page = "the web page that is open", it = pressed(controls), own = "IMPEX's own browser";
+  const short = (v: unknown) => { const s = flat(v); return s.length > 160 ? `${s.slice(0, 150).toWellFormed()}…` : s; }, whole = (key: string) => (flat(i[key]).length > 160 ? [] : [key]); // a longer one is given whole below
+  switch (i.action) {
+    case "click": return { does: `click ${it || "something"} on ${page}`, used: [] };
+    case "check": return { does: `tick ${it || "a box"} on ${page}`, used: [] };
+    case "uncheck": return { does: `take the tick off ${it || "a box"} on ${page}`, used: [] };
+    case "type": return { does: `type this on ${page}${i.submit ? ` and press Enter there${it && ` (${it})`}` : ""}`, used: ["submit"] };
+    case "press": return { does: `press ${short(i.key ?? "a key")} on ${page}${it && ` (${it})`}`, used: ["key"] };
+    case "select": return { does: `choose ${it || `"${short(i.text)}"`} from a list on ${page}`, used: whole("text") };
+    case "scroll": return { does: `scroll ${i.text === "up" ? "up" : "down"} on ${page}`, used: ["text"] };
+    case "upload": return { does: `give the file ${short(i.path)} to ${page}${it && ` (${it})`}`, used: whole("path") };
+    case "new_tab": return { does: i.url ? `open ${short(i.url)} in ${own}` : `open a new tab in ${own}`, used: whole("url") };
+    case "switch_tab": return { does: `go to another tab of ${own}`, used: ["tab"] };
+    case "close_tab": return { does: `close a tab of ${own}`, used: ["tab"] };
+    default: return undefined;
+  }
+}
+
 /** The question itself, the fields it does not name yet, and the text it is about. */
 function put(req: ApprovalRequest, most = SHOWN): { head: string; rest: string[]; text: string } {
   const on = req.tool.endsWith(ON_PC), tool = on ? req.tool.slice(0, -ON_PC.length) : req.tool;
@@ -183,7 +208,9 @@ function put(req: ApprovalRequest, most = SHOWN): { head: string; rest: string[]
     for (const key of taken) used.add(key);
     return text;
   };
-  let does: string | undefined;
+  const onPage = tool === "web_act" && input ? step(input, req.controls) : undefined;
+  let does = onPage?.does;
+  for (const key of onPage ? ["workspace", "action", "ref", ...onPage.used] : []) used.add(key);
   for (const wording of known?.[0].split(" | ") ?? []) does ??= filled(wording);
   const rest: string[] = [];
   if (!does) {
@@ -192,8 +219,9 @@ function put(req: ApprovalRequest, most = SHOWN): { head: string; rest: string[]
     does = action.length ? `use "${words(action.join(" "))}" in ${words(service!)}` : `use "${words(tool)}"`;
     if (!action.length && req.about) rest.push(`What it does: ${saysOfItself(req.about)}`);
   }
+  if (!onPage && req.controls?.length) rest.push(`On the page: ${pressed(req.controls)}`);
   if (on && !does.includes(ON_PC)) does += ON_PC;
-  const about = known?.[1], text = about && typeof input?.[about] === "string" ? input[about] : undefined;
+  const about = known?.[1], text = about && !used.has(about) && typeof input?.[about] === "string" ? input[about] : undefined;
   for (const [key, v] of Object.entries(input ?? {})) if (v !== undefined && !used.has(key) && !(key === about && text !== undefined)) rest.push(field(key, v, most));
   return { head: `OK to ${does}?`, rest, text: text !== undefined ? quoted(text, most) : input || req.input === undefined ? "" : quoted(flat(req.input), most) };
 }

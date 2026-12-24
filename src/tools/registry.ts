@@ -145,8 +145,13 @@ export interface Tool<I = unknown> {
     /**
      * The names the UI itself gives the controls this call would press (from the newest snapshot), checked like `descriptive`; `""` for one
      * without a name. Undefined: nobody can tell what it would press, and after untrusted text it is not run on auto and full (E-1754).
+     * `all`: also what his own words in a field make harmless, for the question he gets.
      */
-    labelsOf?(input: I): readonly string[] | undefined;
+    labelsOf?(input: I, all?: boolean): readonly string[] | undefined;
+    /** Does this field (its key in small letters) hold something the page or IMPEX offers, an option or a workspace, not text for the page? */
+    offers?(input: I, key: string): boolean;
+    /** The tool that looks at the page again and gives today's refs (default browser_snapshot). */
+    look?: string;
   };
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;

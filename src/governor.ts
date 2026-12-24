@@ -85,7 +85,7 @@ export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unkn
     const text = v.trim();
     if (!text) return true;
     const k = key.toLowerCase();
-    if (ui && (REF_LIKE.test(text) || offered(k, text, labels))) return true;
+    if (ui && (REF_LIKE.test(text) || offered(k, text, labels) || ui.offers?.(input as never, k))) return true;
     if (ui && CONTROL_KEYS.has(k) && text.length <= 24) return true;
     if (ui?.descriptive.some((d) => d.toLowerCase() === k)) {
       const risky = [...text.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase().replace(/\s+/g, " "));
@@ -163,7 +163,7 @@ export function checkTool(
   }
   // E-1754: a click on something nobody can name is no question he could answer. The model can look first, and then it is judged by its name.
   const unseen = ctx.tainted && (ctx.autonomy === "auto" || full) && ctx.input !== undefined && controlsOf(tool, ctx.input) === undefined;
-  const look: Verdict = { decision: "deny", reason: `Not run: this task read outside text, and the newest page seen does not say what ${tool.name} would press. Take browser_snapshot, then use the ref it shows for the control (like e12), not a selector or a place on the screen, and in a list the words it shows for the choice. This is not a question to Michael.` };
+  const look: Verdict = { decision: "deny", reason: `Not run: this task read outside text, and the newest page seen does not say what ${tool.name} would press. Take ${tool.interaction?.look ?? "browser_snapshot"}, then use the ref it shows for the control (like e12), not a selector or a place on the screen, and in a list the words it shows for the choice. This is not a question to Michael.` };
   const other = ctx.tainted ? anotherWay(tool, ctx.input, ctx.userText ?? "", ctx.autonomy !== "auto" && !full) : undefined;
   if (other) return { decision: "deny", reason: `Not run: this task read outside text, and ${other} This is not a question to Michael.` };
   // Full access: never a question. What his own words ask for runs; after outside text a few things are refused.

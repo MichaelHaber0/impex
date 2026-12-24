@@ -422,7 +422,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `web_read`, `web_act`; all three taint the task, and a new tab whose address carries a query asks after a page was read,
   E-173). The UI check waits for the app's `appReady` mark before it clicks (E-170).
   Since 2026-12-23 (ADR-0390, ADR-0391, PR 200): pages keep their sentences, links and prices whole and a control's name comes from the page's elements, never from its
-  text; one page of a project at a time; a Chrome left by a killed IMPEX is closed; a program can start in its own folder (`cwd`) and ends with IMPEX;
+  text; every name of a control counts, also of the button Enter presses, the page is asked for them again right before a press, and the question to him names the
+  button (E-1997); a page that answers a sent form is not loaded again (E-2000); one page of a project at a time; a Chrome left by a killed IMPEX is closed; a program can start in its own folder (`cwd`) and ends with IMPEX;
   passages a document quotes are looked up in what the task read (`src/brain/quotes.ts`); three ways out of the sandbox closed (E-1437, E-1760).
 - Website and app builder (ADR-0245..0248, `src/sitebuilder/`, group `site`, loaded by words like "build me a website"): `site_plan`
   (what a complete site of the kind needs, and the fields of each section), `site_build` (a spec of words and facts to a static site with a design system whose
