@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { unbackedClaims, type Told } from "../../src/public/claims.ts";
+import { momentOf } from "../../src/public/clock.ts";
 import { asksToBeReminded, promisesReminder, standsBehind, untrueReminder, type ReminderFacts } from "../../src/public/promises.ts";
+import { zoneOffsetMin } from "../../src/shared/local-time.ts";
 import { alice, setup, until, type Script } from "./public-line-helper.ts";
 
 const NY = "America/New_York";
@@ -229,7 +231,6 @@ for (const [name, asked, call, answer, is] of [
   ["five in the morning for five in the afternoon", "remind me at 5 to call mom", { text: "call mom", at: "2026-12-23T05:00:00-05:00" }, "Got it, I'll remind you at 5 PM to call mom.", "“call mom”, tomorrow at 5:00 AM"],
   ["Thursday for Friday", "remind me friday at noon to call the bank", { text: "call the bank", at: "2026-12-24T12:00:00-05:00" }, "I'll remind you on Friday at noon to call the bank.", "“call the bank”, Thursday at 12:00 PM"],
   ["one of two", "remind me at 5 to call mom and at 6 to feed the cat", { text: "call mom", at: "2026-12-22T17:00:00-05:00" }, "Done! I'll remind you at 5 PM to call mom and at 6 PM to feed the cat.", "“call mom”, today at 5:00 PM"],
-  ["one of two, and only a nod", "remind me at 5 to call mom and at 6 to feed the cat", { text: "call mom", at: "2026-12-22T17:00:00-05:00" }, "All set!", "“call mom”, today at 5:00 PM"],
   ["two hundred minutes for twenty", "remind me in 20 minutes to check the oven", { text: "check the oven", in_minutes: 200 }, "I'll remind you in 20 minutes to check the oven.", "“check the oven”, today at 5:20 PM"],
 ] as const) test(`E-2035: ${name}: the model is told once, then the person reads what is set`, async (t) => {
   const s = await inNewYork(t, (r) => (r.messages.at(-1)!.role === "tool" || /IMPEX check/.test(r.messages.at(-1)!.text) ? { text: answer } : { tools: [["set_reminder", call]] })), from = s.asked.length;
@@ -252,6 +253,80 @@ test("E-2035: a true word about what was set is left alone", async (t) => {
     const from = s.asked.length;
     assert.deepEqual(await s.say(alice, asked), [said]);
     assert.equal(s.asked.length - from, 2, asked);
+  }
+});
+
+test("E-2035: \"All set!\" to a message with more times than reminders: the person reads what is set, and no model is told to set one more", async (t) => {
+  for (const [asked, call, answer, is] of [
+    ["remind me at 5 that dinner is at 7 and the movie at 9", { text: "dinner at 7, movie at 9", at: "2026-12-22T17:00:00-05:00" }, "All set!", "“dinner at 7, movie at 9”, today at 5:00 PM"],
+    ["wake me at 6 so i can catch the train at 7:15", { text: "catch the train at 7:15", at: "2026-12-23T06:00:00-05:00" }, "You got it 👍", "“catch the train at 7:15”, tomorrow at 6:00 AM"],
+    ["set one alarm for 6 tomorrow morning and one for 7", { text: "alarm", at: "2026-12-23T06:00:00-05:00" }, "Both are set.", "“alarm”, tomorrow at 6:00 AM"],
+    ["remind me at 5 to call mom. also at 6 to feed the cat", { text: "call mom", at: "2026-12-22T17:00:00-05:00" }, "All set!", "“call mom”, today at 5:00 PM"],
+  ] as const) {
+    // Told that something is missing, this model sets one more, whether it was asked for or not.
+    const s = await inNewYork(t, (r, last) => (/IMPEX check/.test(last) ? { tools: [["set_reminder", { ...call, text: "one more" }]] } : r.messages.at(-1)!.role === "tool" ? { text: answer } : { tools: [["set_reminder", call]] })), from = s.asked.length;
+    assert.deepEqual(await s.say(alice, asked), [`${answer}\n\nThis is what is set: ${is}.`]);
+    assert.equal(s.asked.length - from, 2, asked);
+    assert.equal(s.reminders().length, 1, asked);
+    await s.close();
+  }
+  // Both are set, or the answer names the one time itself, or there is one: nothing is added.
+  let answer = "Both are set.", calls: [string, object][] = [["set_reminder", { text: "call mom", at: "2026-12-22T17:00:00-05:00" }], ["set_reminder", { text: "feed the cat", at: "2026-12-22T18:00:00-05:00" }]];
+  const s = await inNewYork(t, (r) => (r.messages.at(-1)!.role === "tool" ? { text: answer } : { tools: calls }));
+  assert.deepEqual(await s.say(alice, "remind me at 5 to call mom and at 6 to feed the cat"), [answer]);
+  [answer, calls] = ["You'll hear from me at 4 PM, so you're ready for dinner at 7.", [["set_reminder", { text: "dinner at 7", at: "2026-12-22T16:00:00-05:00" }]]];
+  assert.deepEqual(await s.say(alice, "remind me at 4 that dinner is at 7"), [answer]);
+  [answer, calls] = ["Done!", [["set_reminder", { text: "the plumber comes between 5 and 6", at: "2026-12-22T16:30:00-05:00" }]]];
+  assert.deepEqual(await s.say(alice, "remind me at 4:30 that the plumber comes between 5 and 6"), [answer]);
+});
+
+test("E-2035: one of two on another day is seen in the answer, and one reminder with two times in it is one", async (t) => {
+  let call: object = {}, answer = "";
+  const s = await inNewYork(t, (r) => (r.messages.at(-1)!.role === "tool" || /IMPEX check/.test(r.messages.at(-1)!.text) ? { text: answer } : { tools: [["set_reminder", call]] }));
+  [call, answer] = [{ text: "pay the rent", at: "2026-12-23T08:00:00-05:00" }, "I'll remind you tomorrow at 8 AM to pay the rent and Friday at noon to call the bank."];
+  assert.deepEqual(await s.say(alice, "remind me tomorrow at 8 to pay the rent and friday at noon to call the bank"), [`${answer}\n\nTo be clear: this is what is set: “pay the rent”, tomorrow at 8:00 AM.`]);
+  [call, answer] = [{ text: "dinner is at 7 and the movie at 9", at: "2026-12-22T17:00:00-05:00" }, "I'll remind you at 5 PM that dinner is at 7 and the movie at 9."];
+  assert.deepEqual(await s.say(alice, "remind me at 5 that dinner is at 7 and the movie at 9"), [answer]);
+});
+
+/** Every quarter of an hour of a day, on the clock of each zone, as [the moment, the same clock written with a Z]. */
+const ZONES = ["America/New_York", "America/Chicago", "America/Los_Angeles", "America/Sao_Paulo", "America/Halifax", "America/St_Johns", "Europe/Berlin", "Africa/Lagos", "Asia/Kolkata", "Asia/Tokyo", "Australia/Sydney"];
+const moment = (zone: string, minutes: number): [at: number, slip: string] => { const u = Date.UTC(2026, 11, 29, 0, minutes); return [u - zoneOffsetMin(zone, u) * 60_000, new Date(u).toISOString()]; };
+
+test("E-2035: a moment that is written right stays, in every zone, when the time in the message is another thing's", () => {
+  for (const said of ["my flight is at 9 am, remind me early enough", "i have the dentist tomorrow at 3pm, remind me in the morning", "wake me up for my 9 am flight", "remind me in the evening that the plumber comes at 8 am", "the movie is at 7 pm, remind me when i should leave", "remind me in the morning about the dentist at 3pm", "9am flight tomorrow, wake me in time", "i need to be at work at 8 am. remind me to iron a shirt", "remind me tomorrow morning, the package comes at 2pm",
+    "remind me a few hours before my 6 pm shift", "remind me to pack tonight, bus leaves at 7 am", "remind me the night before, my exam is at 10 am", "dinner with ana at 8pm, remind me to book a table", "remind me to leave before 5 pm"]) for (const zone of ZONES) for (let m = 0; m < 1_440; m += 15) {
+    const [at] = moment(zone, m);
+    assert.equal(momentOf(new Date(at).toISOString(), said, zone), at, `${said}: ${m / 60} in ${zone}`);
+  }
+});
+
+test("E-2035: counted from a time in the message, the moment stays where it is right, and is read as theirs where it was written with London's sign", () => {
+  for (const zone of ZONES) for (let hour = 5; hour <= 21; hour++) for (const [words, minutes] of [["45 minutes before", -45], ["2 hours ahead", -120], ["half an hour after", 30], ["an hour and a half earlier", -90], ["3 hrs prior", -180]] as const) {
+    const said = `my bus is at ${hour % 12 || 12} ${hour < 12 ? "am" : "pm"}, remind me ${words}`, [at, slip] = moment(zone, hour * 60 + minutes);
+    assert.equal(momentOf(new Date(at).toISOString(), said, zone), at, `${said} in ${zone}`);
+    assert.equal(momentOf(slip, said, zone), at, `${said}, ${slip} in ${zone}`);
+  }
+  // The order's own time, wherever it stands in the message.
+  for (const [said, hour] of [["remind me at 9pm to lock the door", 21], ["remind me to call mom at 5 pm", 17], ["tomorrow at 8 am can you remind me to water the plants", 8], ["actually 6 pm", 18], ["make it 7:00 pm", 19], ["hey remind me on friday at 10 am to renew my license", 10], ["remind me at 5 pm that dinner is at 7 pm", 17], ["my flight is at 9 am, wake me at 5 am", 5], ["remind me tomorrow morning at 8 am to pay the rent", 8]] as const) for (const zone of ZONES) {
+    const [at, slip] = moment(zone, hour * 60);
+    assert.deepEqual([momentOf(new Date(at).toISOString(), said, zone), momentOf(slip, said, zone)], [at, at], `${said} in ${zone}`);
+  }
+});
+
+test("E-2035: when a repeating job was refused, \"Done.\" and \"every Sunday evening it is\" do not stand; an answer that says so or asks does", async (t) => {
+  for (const [asked, answer] of [["every sunday evening give me a recipe idea", "Every Sunday evening you'll get a recipe idea."], ["each weekday at 7 say if i need an umbrella", "Done ✅"], ["every morning at 6 one line of motivation", "You got it!"]] as const) {
+    const s = await setup(t, (r, last) => (r.messages.at(-1)!.role === "tool" || /IMPEX check/.test(last) ? { text: answer } : { tools: [["schedule_job", { what: asked, time: "07:00", repeat: "daily" }]] }));
+    await s.pair(alice);
+    assert.match((await s.say(alice, asked)).join("\n"), /\n\nTo be clear: nothing is scheduled yet\./, asked);
+    await s.close();
+  }
+  for (const answer of ["Which city are you in? Then I'll set it up.", "I couldn't set that up yet: I need your city first."]) {
+    const s = await setup(t, (r) => (r.messages.at(-1)!.role === "tool" ? { text: answer } : { tools: [["schedule_job", { what: "a poem", time: "07:00", repeat: "daily" }]] })), a = await s.pair(alice), from = s.asked.length;
+    assert.ok(a);
+    assert.deepEqual(await s.say(alice, "every day at 7 write me a poem"), [answer]);
+    assert.equal(s.asked.length - from, 2);
+    await s.close();
   }
 });
 

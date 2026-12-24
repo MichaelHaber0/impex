@@ -19,13 +19,13 @@ import { isPhantom } from "../voice/voice.ts";
 import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
 import { offerTools } from "./tool-offer.ts";
 import { callItNow, DONE, forgetTool, notDeleted, onlyForgets, type Forgot, type Undone } from "./forget.ts";
-import { ASKS_TO_DELETE } from "./told.ts";
+import { ASKS_TO_DELETE, ordersDeletion } from "./told.ts";
 import type { MailService } from "./mail/service.ts";
 import { REMINDER_KIND, reminderTools, timerFor, type ReminderPayload } from "./reminders.ts";
 import { fitTheDates, promisesReminder, sameTimes, standsBehind, untrueReminder, withReminder } from "./promises.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
-import { asksBack, claimsDeleted, CORRECTED, saysAllGone, unbackedClaims, type Told } from "./claims.ts";
+import { asksBack, claimsDeleted, CORRECTED, saysAllGone, saysForgotten, saysIDeleted, tookTheOrder, unbackedClaims, type Told } from "./claims.ts";
 import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, notTwice, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatIsUnsure, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
 import { clockLine, sayWhen, span, timezoneTool } from "./clock.ts";
 import { notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
@@ -224,7 +224,9 @@ export class PlatformChat {
         if (asksForNow(text, Boolean(asksForFile(userText)) || wantsLongText(userText))) throw new NotAttempted("Not saved: that is what the user asks for now, not a fact about them. Do it instead.");
         // After web text was read, only this message's own words may be saved: a page cannot plant a memory (ADR-0170).
         const own = inUsersWords(text, userText) ? text : ownSentence(text, web.tainted ? said.slice(0, 1) : said, web.tainted, dayZone());
-        if (ASKS_TO_DELETE.test(userText) && (ASKS_TO_DELETE.test(text) || (!own && (forgot.all || forgot.says?.(text))))) throw new NotAttempted("Not saved: the user wants something deleted, and that is no fact about them. forget_memory deletes it.");
+        // The order to delete something is no fact about them, and what the model writes of its own about what is gone would bring it back (E-2032).
+        const ordered = ordersDeletion(userText);
+        if (own ? ordered && ordersDeletion(text) : forgot.all || forgot.says?.(text) || (ASKS_TO_DELETE.test(text) && (ordered || forgot.lines.length))) throw new NotAttempted("Not saved: the user wants something deleted, and that is no fact about them. forget_memory deletes it.");
         if (web.tainted && !own) throw new Error("Not saved: after reading web pages I only save what the user said in their own words.");
         const known = t.memories({ limit: 500 }, clock()).find((m) => m.text === (own ?? text) && m.confirmed === Boolean(own) && !m.disabled && !m.expired);
         const m = known ?? t.remember({ layer: kind as Layer, text: own ?? text, source: own ? "user" : "assistant", ...(expires_in_days ? { expires: clock() + expires_in_days * 86_400_000 } : {}) }, clock());
@@ -632,7 +634,9 @@ export class PlatformChat {
         const left = there === null ? (there = forgot.undone?.()) : there;
         return left && !left.all && steps.some((x) => /^(?:forget|cancel)_/.test(x.call.name)) ? undefined : left;
       };
-      const unheard = (answer: string) => { const left = undone(); return left && (left.order ? claimsDeleted(answer, true) || !asksBack(answer) : left.all && saysAllGone(answer)) ? left : undefined; };
+      // Of one thing the answer says how the model read the words: only a claim, a nod or an excuse took them for that order.
+      const standing = (left: Undone, answer: string) => (left.order ? claimsDeleted(answer, true) || (left.sure ? !asksBack(answer) : tookTheOrder(answer)) : left.all ? saysAllGone(answer) : saysIDeleted(answer));
+      const unheard = (answer: string) => { const left = undone(); return left && (left.order || left.all) && standing(left, answer) ? left : undefined; };
       let held = "", heldUntil = 0; // the answer that went back, and until when a better one is waited for
       let answered = false; // a model answered in this turn: the message's one request is spent
       let failed = false; // a model was asked and gave no answer: then "all are busy" is not the reason
@@ -821,8 +825,9 @@ export class PlatformChat {
         if (last.note) notes.push(last.note);
         if (day?.yearNamed) notes.push(calendarSays(day));
       }
-      // The model was told, and nothing went: the person's own words are enough, by the same rules as when it calls the tool.
-      const left = undone(), alone = onlyForgets(text), tried = Boolean(left?.order && left.clear && unheard(reply) && (alone || claimsDeleted(reply, true)));
+      // The model was told, and nothing went: the person's own words are enough, by the same rules as when it calls the tool. One
+      // thing goes only where the model says as well that it is forgotten; after a mere nod the person is asked.
+      const left = undone(), alone = onlyForgets(text), tried = Boolean(left?.order && left.clear && unheard(reply) && (left.sure ? alone || claimsDeleted(reply, true) : alone && saysForgotten(reply)));
       if (tried) {
         await lookup({ id: "said", name: "forget_memory", input: {} });
         if (forgot.lines.length && alone) reply = "";
@@ -866,7 +871,7 @@ export class PlatformChat {
       const claims = bg ? [] : unbackedClaims(reply, did, Boolean(this.phones), unsure, { text: typed, earlier, waits: (said) => standsBehind(said, { waiting: waiting(), now: this.now(), ...(own() ? { zone: own()! } : {}) }) });
       for (const c of untrue ? withReminder(claims, untrue.note) : claims) reply = `${reply}\n\n${c}`;
       const refused = steps.some((x) => x.failed && x.call.name.startsWith("forget_")) && ![...did].some((n) => tools.get(n)?.risk !== "read_only");
-      if (refused ? tried || claimsDeleted(reply) : left && !forgot.lines.length && (left.order ? !asksBack(reply) : left.all ? saysAllGone(reply) : claimsDeleted(reply, true))) reply = `${reply}\n\n${notDeleted(left ?? forgot.undone?.(), forgot.closest)}`;
+      if (refused ? tried || claimsDeleted(reply) : left && !forgot.lines.length && standing(left, reply)) reply = `${reply}\n\n${notDeleted(left ?? forgot.undone?.(), forgot.closest, reply.includes("?"))}`;
       if (notes.length) reply = `${reply}\n\n(${notes.join(" ")})`;
       const help = bg ? "" : helpLine(text);
       if (help && !namesHelpLine(reply)) reply = `${reply}\n\n${help}`;

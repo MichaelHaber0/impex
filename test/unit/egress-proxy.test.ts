@@ -69,6 +69,28 @@ test("fetch_url uses the egress proxy when the process runs behind one, and only
   }
 });
 
+test("E-2039: a proxy that refuses a page and then breaks the connection costs that page, not the whole program", async () => {
+  // Node left the connection open with nobody listening: its end was an error that ended the process, and until then it was one more open connection.
+  for (const breaks of [false, true]) {
+    let there: net.Socket | undefined;
+    const closed = Promise.withResolvers<string>();
+    const fake = net.createServer((c) => {
+      there = c.on("error", () => {}).on("close", () => closed.resolve("closed"));
+      c.once("data", () => { c.write("HTTP/1.1 403 Forbidden\r\n\r\n"); if (breaks) setTimeout(() => c.resetAndDestroy(), 30); });
+    });
+    await new Promise<void>((r) => fake.listen(0, "127.0.0.1", r));
+    const env = { NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: `http://127.0.0.1:${(fake.address() as net.AddressInfo).port}` };
+    try {
+      await assert.rejects(fetchPublic(new URL("https://example.com/page"), AbortSignal.timeout(5000), undefined, env), /403/);
+      assert.equal(await Promise.race([closed.promise, new Promise((r) => setTimeout(r, 3000, "still open"))]), "closed");
+      await new Promise((r) => setTimeout(r, 60)); // an error nobody hears comes a moment later
+    } finally {
+      there?.destroy();
+      fake.close();
+    }
+  }
+});
+
 test("the workspace browser's proxy hands a name it cannot resolve to the upstream proxy, which decides", async () => {
   const { startEgressProxy } = await import("../../src/workspace/egress.ts");
   let saw = "";

@@ -172,6 +172,20 @@ test("E-1447: a corrected time moves the reminder, a second one is added, and a 
   assert.equal(two.platform.jobs.waiting(two.account, "reminder").length, 2, "both were asked for in one message");
 });
 
+test("E-2038: one request that the models set twice in other words is one reminder; two things for the same minute stay two", async (t) => {
+  const after = async (text: string, ...set: [string, number][]) => {
+    const s = chat(t, ({ req }) => { const n = req.messages.filter((m) => m.role === "tool").length; return n < set.length ? { tools: [["set_reminder", { text: set[n]![0], in_minutes: set[n]![1] }]] } : { text: "Set." }; });
+    await s.say(text);
+    return s.platform.jobs.waiting<{ text: string }>(s.account, "reminder").map((j) => j.payload.text).sort();
+  };
+  for (const again of ["Call mom now", "Time to call mom!", "Reminder: call your mom", "It's time to call Mom", "please call mom", "Don't forget to call mom"]) assert.deepEqual(await after("remind me in 20 minutes to call mom", ["call mom", 20], [again, 20]), ["call mom"], again);
+  assert.deepEqual(await after("remind me in 20 min to call mom about dinner", ["call mom about dinner", 20], ["call mom", 20]), ["call mom about dinner"]);
+  assert.deepEqual(await after("remind me in 20 min to call mom about dinner", ["call mom", 20], ["Call mom about dinner", 20]), ["Call mom about dinner"], "the fuller words stay");
+  assert.deepEqual(await after("remind me in 20 min to call mom and call mom's doctor", ["call mom", 20], ["call mom's doctor", 20]), ["call mom", "call mom's doctor"]);
+  assert.deepEqual(await after("remind me in 20 min to take pill a and pill b", ["take pill a", 20], ["take pill b", 20]), ["take pill a", "take pill b"]);
+  assert.deepEqual(await after("remind me in 20 and 40 minutes to drink water", ["drink water", 20], ["Drink water now", 40]), ["Drink water now", "drink water"], "another time is another reminder");
+});
+
 // ---- E-1441: a document stays with the conversation ----
 
 const doc = (name: string, text: string): TurnAttachment => ({ kind: "file", mime: "text/plain", name, bytes: Buffer.from(text) });

@@ -57,6 +57,24 @@ Test it with simulated people: `npm run load:imessage -- steady kill --users 25`
 Before the line moves to another release: `node scripts/rehearse-public-line.ts --old <running folder> --new <new folder>` (local, made-up people; about four
 minutes) runs both on one data folder, there and back. Move its model broker first (ADR-0340), and switch when nobody is being answered.
 
+### What a person can count on there (ADR-0366 to 0368)
+- **Every message ends with an answer.** At a model limit IMPEX says so once, keeps the message for a day and answers by itself when a model is free,
+  not at night. A photo waits for a model that sees pictures.
+- **Times are the person's own.** Until they said where they are, "today" is the likely day by the area code of their number; a clock time still
+  asks for the city once. "In 20 minutes" and a plain timer ask nothing, and the timer needs no model.
+- **What IMPEX promises is set.** An answer that speaks of a reminder is held against the queue before it goes out; an action nobody confirmed (a text to
+  somebody else, a mail, the iPhone) is never repeated and is told as unconfirmed.
+- **"Forget that" deletes** the note and the messages that say it. Only the person's own order to IMPEX counts; a pasted text or an unclear "delete all" is
+  asked about once, and a plain yes means that question. STOP in capitals deletes the account.
+- **Files**: documents stay with their chat for 90 days (the newest five, sealed). PDF, Word and Excel files are made here, also when no model manages it, and
+  can be changed afterwards. Background jobs end with their file.
+- **The web**: search, long pages read where they fit the question, two links of a page for one message, none that books or cancels. Weather from MET Norway.
+- **On the disk** messages, notes and what was sent are sealed with the account's key; an answer lies in plain text only until Photon has taken it.
+- Someone who writes that they may harm themselves always reads a help line.
+
+Try it with invented people on live free models: `npm run eval:talk:live -- nina,wes` (free, 5 to 40 minutes, a sample and no rate; last results:
+`docs/evals/public-talk-2026-12-23.md`). New hosts the server must reach: `api.met.no`, `mwmbl.org` (`deploy/impex-egress.service`).
+
 ## Feedback: wishes people text IMPEX (ADR-0172)
 Off until `IMPEX_PUBLIC_FEEDBACK=1` in `.env.public`. When someone texts a wish for something new ("IMPEX should...", "it would be great if...") the service
 writes down one cleaned sentence (no phone number, address or link) with a vote count, answers "Passed to Michael", and mails the owner a capped digest.
