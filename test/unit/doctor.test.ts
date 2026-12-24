@@ -22,6 +22,7 @@ test("doctor: a value pasted on a line that still starts with # is found; templa
   ].join("\r\n");
   assert.deepEqual(commentedOut(env), ["TELEGRAM_BOT_TOKEN", "IMPEX_TELEGRAM_CHAT_IDS", "IMPEX_AUTONOMY"]);
   assert.deepEqual(commentedOut(""), []);
+  assert.deepEqual(commentedOut("IMPEX_SALES= \nGROQ_API_KEY=gsk_live\n# GROQ_API_KEY=gsk_old\n"), [], "E-1765: it is set, below a name with nothing but a blank after it");
 });
 
 test("doctor: the setup check says what is on, what is off, and never shows a secret", () => {

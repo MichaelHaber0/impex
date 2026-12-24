@@ -999,13 +999,16 @@
     "units": [
      "test/unit/photon-channel.test.ts",
      "test/unit/photon-delivery.test.ts",
+     "test/unit/photon-confirmation.test.ts",
      "test/unit/photon-channel-os.test.ts"
     ]
    },
    "issues": [
-    "E-626"
+    "E-626",
+    "E-1305",
+    "E-1637"
    ],
-   "gaps": "Live device verification is open: no real two-way iMessage round trip is recorded."
+   "gaps": "Live in daily use on the owner's and the public line; read marks and a reminder were seen on a phone on 2026-12-23. Between 2026-12-10 and 12-23 Photon never confirmed 21 of 139 texts on the owner's line; whether they arrived is unknown, and what IMPEX does about it (ADR-0383) is mocked only."
   },
   {
    "id": "iphone-shortcuts",
@@ -1467,7 +1470,69 @@
     "E-1024",
     "E-1025"
    ],
-   "gaps": "Mocked: the run itself is tested against a stub IMPEX and recorded step lists; the node, owner-emails and doctor rows ran in a container. Never run on the PC. The PowerShell wrapper was never run. Not in the table: the phone, Groq's small-window form (PR 169), the server and public lines."
+   "gaps": "Run on the owner's PC on 2026-12-22 (docs/evals/live-verify-2026-12-22.md): setup rows, notification, research and the website row passed, each once, not all on the same commit; owner-emails failed (the setting is not set there) and groq-private failed (empty reply). The PowerShell wrapper was never run. Not in the table: the phone, Groq's small-window form (PR 169), the server and public lines."
+  },
+  {
+   "id": "pc-stays-up",
+   "area": "operations",
+   "name": "IMPEX on the owner's PC is started again by its window after a failed start or an end, and every end leaves a line in the log (ADR-0381)",
+   "status": "partially-verified",
+   "paths": [
+    "src/desktop/electron/keeper.cjs",
+    "src/desktop/electron/address.cjs",
+    "src/desktop/electron/main.cjs",
+    "src/self/last-words.ts",
+    "src/shared/running.ts",
+    "src/self/guard.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/desktop-keeper.test.ts",
+     "test/unit/desktop-address.test.ts",
+     "test/unit/start-and-end.test.ts",
+     "test/unit/relaunch.test.ts",
+     "test/unit/autostart.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1550",
+    "E-1551",
+    "E-1552",
+    "E-1553",
+    "E-1554",
+    "E-1555",
+    "E-1557",
+    "E-1558",
+    "E-1559",
+    "E-1710",
+    "E-1711",
+    "E-1712",
+    "E-1713",
+    "E-1714",
+    "E-1715",
+    "E-1716",
+    "E-1717",
+    "E-1718",
+    "E-1719",
+    "E-1720",
+    "E-1721",
+    "E-1722",
+    "E-1723",
+    "E-1724",
+    "E-1725",
+    "E-1726",
+    "E-1727",
+    "E-1728",
+    "E-1729",
+    "E-1740",
+    "E-1741",
+    "E-1742",
+    "E-1743",
+    "E-1744",
+    "E-1765",
+    "E-1766"
+   ],
+   "gaps": "Seen with the real window and real kills in a Linux container and on a Windows runner (npm run check:window), not on the owner's PC. Nothing keeps the window itself running, and Start with Windows is switched off on that PC. An IMPEX that hangs is ended only when this window started it."
   }
  ]
 }
