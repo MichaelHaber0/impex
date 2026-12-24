@@ -437,7 +437,7 @@ export class PlatformChat {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         // The tool list counts too: it is often the largest part, and a small model was picked for what it cannot hold (E-1367).
-        const offered = !toolsOn ? [] : no ? offerAgain(tools.specs(), text, no.sentence, recent, called, zone !== undefined).tools : offerTools(tools.specs(), text, recent, undefined, zone !== undefined);
+        const offered = !toolsOn ? [] : no ? offerAgain(tools.specs(), text, no.sentence, recent, { called, tried: false, zoneKnown: zone !== undefined }).tools : offerTools(tools.specs(), text, recent, undefined, zone !== undefined);
         const estTokens = Math.ceil((system.length + (offered.length ? JSON.stringify(offered).length : 0) + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
         // One message is one request of the user's allowance: only until a model has answered in this turn.
         const ask = (needsTools: boolean, exclude: ReadonlySet<string> = failedProviders) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}) });
@@ -540,7 +540,7 @@ export class PlatformChat {
         if (!calls.length) {
           reply = res.text.trim();
           const tried = triedAny(called), sentence = no || bg || plainOnly || o.voice === true || o.voice === "line" ? undefined : doubtfulNo(reply, text, tried);
-          const again = sentence === undefined ? undefined : offerAgain(tools.specs(), text, sentence, recent, called, zone !== undefined);
+          const again = sentence === undefined ? undefined : offerAgain(tools.specs(), text, sentence, recent, { called, tried, zoneKnown: zone !== undefined });
           if (sentence === undefined || !again || (tried && !again.fit.length)) break;
           no = { reply, sentence, by: `${choice.candidate.provider}/${choice.candidate.model}`, done: did.size };
           messages.push({ role: "assistant", text: reply }, { role: "user", text: secondLookNote("the user", again.fit, again.wide) });

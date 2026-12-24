@@ -77,13 +77,14 @@ const WIDE: readonly [string, string][] = [
 ];
 /**
  * The tools for a second look, at most `max`: those his words and the sentence that said no are about, then the wide ones, then
- * the rest. `fit` names the topic tools for exactly this that were not called yet, `wide` the general ones that are there.
+ * the rest. `fit` names the topic tools for exactly this that were not called yet (after a try only what the no itself names
+ * counts), `wide` the general ones that are there.
  */
-export function offerAgain(all: readonly ToolSpec[], text: string, no: string, recent: readonly string[], called: ReadonlySet<string>, zoneKnown: boolean, max = MAX_OFFERED_TOOLS): { tools: ToolSpec[]; fit: string[]; wide: string[] } {
-  const about = `${text}\n${no}`;
-  const topical = new Set(TOPICS.flatMap((t) => t.tools)), on = onTopic(about, recent, zoneKnown);
-  const fit = all.filter((s) => topical.has(s.name) && on.has(s.name) && !called.has(s.name)).map((s) => s.name);
-  const here = new Set(all.map((s) => s.name)), wideNames = WIDE.map(([names, what]) => ({ names: names.split(" and "), what })).filter((w) => w.names.every((n) => here.has(n)));
-  const first = [...new Set([...on, ...wideNames.flatMap((w) => w.names), ...offerTools(all, about, recent, max, zoneKnown).map((s) => s.name)])].filter((n) => here.has(n)).slice(0, max);
-  return { tools: all.filter((s) => first.includes(s.name)), fit, wide: wideNames.filter((w) => !w.names.some((n) => fit.includes(n))).map((w) => `${w.names.join(" and ")} (${w.what})`) };
+export function offerAgain(all: readonly ToolSpec[], text: string, no: string, recent: readonly string[], o: { called: ReadonlySet<string>; tried: boolean; zoneKnown: boolean }, max = MAX_OFFERED_TOOLS): { tools: ToolSpec[]; fit: string[]; wide: string[] } {
+  const about = `${text}\n${no}`, here = new Set(all.map((s) => s.name));
+  const topical = TOPICS.flatMap((t) => t.tools), on = onTopic(about, recent, o.zoneKnown), named = o.tried ? onTopic(no, [], true) : on;
+  const fit = topical.filter((n) => here.has(n) && named.has(n) && !o.called.has(n));
+  const wide = WIDE.map(([names, what]) => ({ names: names.split(" and "), what })).filter((w) => w.names.every((n) => here.has(n)));
+  const first = [...new Set([...on, ...wide.flatMap((w) => w.names), ...offerTools(all, about, recent, max, o.zoneKnown).map((s) => s.name)])].filter((n) => here.has(n)).slice(0, max);
+  return { tools: all.filter((s) => first.includes(s.name)), fit, wide: wide.filter((w) => !w.names.some((n) => fit.includes(n))).map((w) => `${w.names.join(" and ")} (${w.what})`) };
 }

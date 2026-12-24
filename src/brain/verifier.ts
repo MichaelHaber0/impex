@@ -5,6 +5,7 @@
 import { OPEN_STATUSES, type Plan } from "./plan.ts";
 import type { StepRecord } from "./agent.ts";
 import type { ChatMessage } from "../models/types.ts";
+import { saysOk } from "../shared/second-look.ts";
 
 export type Completion = { ok: true } | { ok: false; open: number[] };
 
@@ -28,9 +29,7 @@ export function nudgeText(open: number[], plan: Plan): string {
 }
 
 /** The reply after a nudge only confirms the previous answer. */
-export function isAck(text: string): boolean {
-  return /^\s*ok\s*[.!]?\s*$/i.test(text);
-}
+export const isAck = saysOk;
 
 /** Tools that send something to someone; his own iPhone sends texts, and its setup is a message to him (ADR-0316). */
 const SENT = /^(?:email_send|send_email|iphone_(?:send_text|setup)|(?:.+__)?send_(?:mail|message))$/;

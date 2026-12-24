@@ -171,6 +171,9 @@ function stems(word: string): string[] {
   return out;
 }
 
+/** The words that carry what a text is about, each in every form it may be one of. */
+export const contentWords = (text: string): Set<string> => new Set(words(flat(text)).filter((w) => w.length >= 3 && !COMMON.has(w)).flatMap(stems));
+
 interface Asked { writing: boolean; ownNo: boolean; stems: Set<string>; content: Set<string>; possible: boolean }
 
 /** Is what follows "can't" something IMPEX would do? `rest` starts with the verb. */
@@ -230,7 +233,7 @@ export function denied(answer: string, said: string, o: { tried?: boolean } = {}
   const his = words(ask);
   const asked: Asked = {
     writing: WRITING.test(ask), ownNo: HIS_OWN_NO.test(ask), possible: ASKS_IF_POSSIBLE.test(ask),
-    stems: new Set(his.flatMap(stems)), content: new Set(his.filter((w) => w.length >= 3 && !COMMON.has(w)).flatMap(stems)),
+    stems: new Set(his.flatMap(stems)), content: contentWords(ask),
   };
   const kept = withoutQuoted(answer), short = answer.length < SHORT;
   const list = sentences(kept);
