@@ -11,6 +11,30 @@ const CLAIMS: { says: RegExp; needs: readonly string[]; note: string }[] = [
     needs: ["start_job", "schedule_job", "list_jobs"], note: "To be clear: no background job was started." },
 ];
 
+/** He asks for something out in the world: an order, a booking, a payment, a call, a post, a switch. */
+const ASKS_OUTSIDE = /\b(?:order|book|reserve|buy|purchase|pay|call|phone|ring|dial|post|tweet|publish|cancel|renew|sign me up|register me|send|dm|message|email|text|turn (?:on|off)|turn \w+(?: \w+){0,3} (?:on|off)|switch|unlock|lock|play|get me (?:a|an|the|some|\d+))\b/i;
+const ASKS_TEXT = /\b(?:write|draft|compose|lyrics?|poems?|song|stor(?:y|ies)|script|diary|essay|letter|role ?-?play|pretend|translate)\b/i;
+const I_DID = String.raw`\bI(?:['’]ve| have)? (?:(?:just|now|already|also|then|successfully|gone ahead and|went ahead and) ){0,3}`;
+/** What it says was done outside, and the tools that could have done it (or have read that somebody did). */
+const OUTSIDE: { says: RegExp; needs: readonly string[] }[] = [
+  { says: new RegExp(`${I_DID}(?:(?:booked|reserved|bought|purchased)\\b|paid\\b(?! attention)|ordered\\b(?![^.!?\\n]{0,60}\\b(?:by|alphabetically|chronologically|from (?:the )?(?:cheapest|lowest|highest|best|worst|most|least|oldest|newest|closest|nearest|shortest|longest|first|easiest|a to z))\\b)`
+    + "|(?:called|phoned|rang) (?:them|him|her|your|the (?!function|method|api|script|tool|endpoint|command)|\\w+ (?:and|at|to)\\b)|posted\\b[^.!?\\n]{0,40}\\b(?:to|on)\\b|(?:cancell?ed|renewed) your (?:\\w+ )?(?:order|subscription|membership|reservation|booking|appointment|flight|plan)|signed you up)", "i"), needs: [] },
+  { says: /\b(?:your (?:[\w'’-]+ ){0,2}?(?:order|pizza|food|table|reservation|booking|appointment|tickets?|flight|ride|uber|taxi|cab|room)|the (?:order|payment|transfer))(?: (?:for|at|to|with|on) [\w:'’]+(?: [\w:'’]+){0,3}?)? (?:(?:is|are|has been|have been|was|were) (?:now |all |already |officially |successfully )?(?:booked(?! out| up)|reserved|ordered|placed|confirmed|paid|on (?:its|the|their) way)|went through)\b/i,
+    needs: ["web_search", "read_page", "research", "read_file", "email_read", "email_list", "email_search", "email_thread"] },
+  { says: new RegExp(`${I_DID}(?:(?:turned|switched) (?:on|off)|(?:turned|switched) [^.!?\\n]{0,30}\\b(?:on|off))\\b`, "i"), needs: ["iphone_do"] },
+  { says: new RegExp(`${I_DID}(?:emailed|messaged|dm['’]?e?d)\\b`, "i"), needs: ["iphone_send_text", "email_send"] },
+];
+/**
+ * "I've ordered your pizza": nothing here can order, book, pay, call or post. Read only after a message that asks for such a
+ * thing (`said`: his messages), so a story keeps its "I called her". The sentence to add, or undefined.
+ */
+export function outsideClaim(reply: string, said: readonly string[], did: ReadonlySet<string>): string | undefined {
+  if (!said.some((s) => ASKS_OUTSIDE.test(s) && !ASKS_TEXT.test(s))) return undefined;
+  const claims = (s: string, says: RegExp) => { const m = says.exec(s); return m !== null && !NOT.test(s.slice(0, m.index + m[0].length)) && !/\?\s*$/.test(s); };
+  return reply.split(/(?<=[.!?])\s+|\n+/).some((s) => OUTSIDE.some((c) => !c.needs.some((n) => did.has(n)) && claims(s, c.says)))
+    ? "To be clear: I did not order, book, pay, call, post or switch anything myself." : undefined;
+}
+
 /** Sentences to add to `reply`, given the tools that succeeded in this turn. */
 export function unbackedClaims(reply: string, did: ReadonlySet<string>): string[] {
   const sentences = reply.split(/(?<=[.!?])\s+|\n+/);

@@ -13,12 +13,12 @@ import type { JobQueue } from "./jobs.ts";
 import { documentText, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
 import { isPhantom } from "../voice/voice.ts";
 import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
-import { offerTools } from "./tool-offer.ts";
+import { offerAgain, offerTools } from "./tool-offer.ts";
 import type { MailService } from "./mail/service.ts";
 import { reminderTools } from "./reminders.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
-import { unbackedClaims } from "./claims.ts";
+import { outsideClaim, unbackedClaims } from "./claims.ts";
 import { clockLine, timezoneTool } from "./clock.ts";
 import { phoneTools, type Phones } from "./iphone.ts";
 import { modelTestTool, type ModelTest } from "./model-test.ts";
@@ -29,6 +29,7 @@ import type { ModelGate } from "./model-gate.ts";
 import { tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
+import { doubtfulNo, saysOk, secondLookNote, triedAny } from "../shared/second-look.ts";
 
 /**
  * How this user likes to be answered, read from their own message (ADR-0135), the same reader as the owner's. Here the
@@ -427,15 +428,25 @@ export class PlatformChat {
       const patience = Date.now() + (o.patienceMs ?? 0);
       const rested = new Set<string>(); // excluded in this turn only for a rate limit: free again after a wait
       let spare = o.patienceMs ? 60 : 0; // rate limits met while waiting do not use up the turn's six rounds
+      // An answer that says "I can't" without a try goes back to a model once (ADR-0399). It is kept, and goes out unless what
+      // comes of the second look is better; `by`: the model that gave it, so another one is asked first.
+      let no: { reply: string; sentence: string; by: string; done: number } | undefined;
+      const called = new Set<string>(); // tools called in this turn, whether or not they worked
+      const recent = history.map((m) => m.text), asks = [text, ...history.filter((m) => m.role === "user").map((m) => m.text)];
       for (let round = 0; round < 6; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         // The tool list counts too: it is often the largest part, and a small model was picked for what it cannot hold (E-1367).
-        const offered = toolsOn ? offerTools(tools.specs(), text, history.map((m) => m.text), undefined, zone !== undefined) : [];
+        const offered = !toolsOn ? [] : no ? offerAgain(tools.specs(), text, no.sentence, recent, called, zone !== undefined).tools : offerTools(tools.specs(), text, recent, undefined, zone !== undefined);
         const estTokens = Math.ceil((system.length + (offered.length ? JSON.stringify(offered).length : 0) + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
         // One message is one request of the user's allowance: only until a model has answered in this turn.
-        const ask = (needsTools: boolean) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude: failedProviders, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}) });
-        let choice = ask(toolsOn);
+        const ask = (needsTools: boolean, exclude: ReadonlySet<string> = failedProviders) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}) });
+        let choice = no ? ask(true, new Set([...failedProviders, no.by])) : ask(toolsOn);
+        if (no && (!choice.ok || this.gate.lastResort(choice.candidate.provider))) {
+          if (choice.ok) choice.settle({ tokens: 0, outcome: "unsent" });
+          choice = ask(true);
+          if (!choice.ok) break; // the first answer is there: nobody waits for a second
+        }
         // Every model that takes tool calls is resting (pools used up, 429s, failures): answer in plain text from one that
         // does not, when nothing has been done with tools yet and no picture needs a model that sees it. A background step
         // waits instead: research written from a model's memory is not research.
@@ -463,7 +474,7 @@ export class PlatformChat {
         // A last-resort provider (open endpoint, may train) gets only this message's own words: no saved memory, mail,
         // earlier messages, attachments, tool results or tools. A turn that already holds more than that skips it.
         const lastResort = this.gate.lastResort(choice.candidate.provider);
-        if (lastResort && (bg || usedTools || images.length > 0 || fileTexts.length > 0 || !text.trim())) {
+        if (lastResort && (no || bg || usedTools || images.length > 0 || fileTexts.length > 0 || !text.trim())) {
           choice.settle({ tokens: 0, outcome: "caller" });
           failedProviders.add(choice.candidate.provider);
           continue;
@@ -526,12 +537,23 @@ export class PlatformChat {
         answered = true;
         model = choice.candidate.model;
         const calls: ToolCall[] = plainOnly ? [] : res.toolCalls ?? [];
-        if (!calls.length) { reply = res.text.trim(); break; }
+        if (!calls.length) {
+          reply = res.text.trim();
+          const tried = triedAny(called), sentence = no || bg || plainOnly || o.voice === true || o.voice === "line" ? undefined : doubtfulNo(reply, text, tried);
+          const again = sentence === undefined ? undefined : offerAgain(tools.specs(), text, sentence, recent, called, zone !== undefined);
+          if (sentence === undefined || !again || (tried && !again.fit.length)) break;
+          no = { reply, sentence, by: `${choice.candidate.provider}/${choice.candidate.model}`, done: did.size };
+          messages.push({ role: "assistant", text: reply }, { role: "user", text: secondLookNote("the user", again.fit, again.wide) });
+          reply = "";
+          round = Math.min(round, 2); // three rounds at least to do it in
+          continue;
+        }
         usedTools = true;
         messages.push({ role: "assistant", text: res.text, toolCalls: calls });
         for (const call of calls.slice(0, 3)) {
           const slow = TOOL_MS[call.name] ?? 5_000;
           o.onStep?.(call.name);
+          called.add(call.name);
           const out = await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(slow), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
           if (!out.isError) did.add(call.name);
           messages.push({ role: "tool", toolCallId: call.id, text: out.text.slice(0, OUTPUT_CHARS[call.name] ?? 4000), ...(out.isError ? { isError: true } : {}) });
@@ -539,12 +561,19 @@ export class PlatformChat {
         reply = res.text.trim();
       }
       if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
+      if (no) {
+        const nothing = !reply || saysOk(reply);
+        if (did.size > no.done) reply = nothing ? "" : reply;
+        else if (nothing || outsideClaim(reply, asks, did) || unbackedClaims(reply, did).length) reply = no.reply;
+      }
       if (!reply && files.files.length) reply = `Here ${files.files.length === 1 ? "is" : "are"} ${files.files.map((f) => f.name).join(", ")}.`;
       if (bg && !reply) return { reply: "", limited: "no-answer" };
       reply = (reply || "I couldn't produce an answer. Try again.").slice(0, 6000);
       // A draft made in this turn is always shown to the user in full, whatever the model said about it.
       if (previews.length) reply = `${reply}\n\n${previews.join("\n\n")}`;
       if (this.phones && !bg) for (const c of unbackedClaims(reply, did)) reply = `${reply}\n\n${c}`;
+      const outside = bg ? undefined : outsideClaim(reply, asks.slice(0, 3), did);
+      if (outside) reply = `${reply}\n\n${outside}`;
       if (notes.length) reply = `${reply}\n\n(${notes.join(" ")})`;
       // The thanks is fixed text: said by the platform when it recorded the wish itself, or when the model passed one on and did not say so.
       const note = thanks();

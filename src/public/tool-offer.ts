@@ -69,3 +69,21 @@ export function offerTools(all: readonly ToolSpec[], text: string, recent: reado
   if (!mail) for (const name of FIRST_OUT) { if (list.length <= max) break; list = list.filter((s) => s.name !== name); }
   return list.slice(0, max);
 }
+
+/** What does most things there is no tool of its own for, with what it is for (a second look at a "no", ADR-0399). */
+const WIDE: readonly [string, string][] = [
+  ["web_search and read_page", "anything on the web"], ["make_document", "a Word or PDF file"], ["make_spreadsheet", "a table as a file"],
+  ["start_job", "long work in the background"], ["schedule_job", "watching or repeating something"],
+];
+/**
+ * The tools for a second look, at most `max`: those his words and the sentence that said no are about, then the wide ones, then
+ * the rest. `fit` names the topic tools for exactly this that were not called yet, `wide` the general ones that are there.
+ */
+export function offerAgain(all: readonly ToolSpec[], text: string, no: string, recent: readonly string[], called: ReadonlySet<string>, zoneKnown: boolean, max = MAX_OFFERED_TOOLS): { tools: ToolSpec[]; fit: string[]; wide: string[] } {
+  const about = `${text}\n${no}`;
+  const topical = new Set(TOPICS.flatMap((t) => t.tools)), on = onTopic(about, recent, zoneKnown);
+  const fit = all.filter((s) => topical.has(s.name) && on.has(s.name) && !called.has(s.name)).map((s) => s.name);
+  const here = new Set(all.map((s) => s.name)), wideNames = WIDE.map(([names, what]) => ({ names: names.split(" and "), what })).filter((w) => w.names.every((n) => here.has(n)));
+  const first = [...new Set([...on, ...wideNames.flatMap((w) => w.names), ...offerTools(all, about, recent, max, zoneKnown).map((s) => s.name)])].filter((n) => here.has(n)).slice(0, max);
+  return { tools: all.filter((s) => first.includes(s.name)), fit, wide: wideNames.filter((w) => !w.names.some((n) => fit.includes(n))).map((w) => `${w.names.join(" and ")} (${w.what})`) };
+}
