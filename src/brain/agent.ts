@@ -24,7 +24,7 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
-import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
+import { calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, asksForWork, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
@@ -471,7 +471,6 @@ export const HANDBACK_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer asks Michael to run or confirm a step you can do yourself with your tools. " +
   "His standing rule: IMPEX decides and does it, no asking. Do it now with your tools and report the result. " +
   "Hand a step back only when it needs something only he has (a password, a sign-in, a code, a payment) or no tool can do it: once, saying exactly what is needed.";
-const calendarSays = (d: { date: string; is: string; not: string }) => `${d.date} is a ${d.is}, not a ${d.not}.`;
 /** What a restart finds for an action that was running when IMPEX stopped: it may or may not have happened. */
 export const OUTCOME_UNKNOWN = "Outcome unknown: IMPEX stopped (a restart or a crash) while this action was running. It may or may not have happened. Check the external state before doing it again.";
 /** How a message Michael sent while the task was running is shown to the model (ADR-0095). */

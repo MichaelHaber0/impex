@@ -22,9 +22,9 @@ const setInput = z.object({
 const cancelInput = z.object({ id: z.string().min(4).max(40) }).strict();
 
 // Is a reminder with the words of a waiting one that reminder? (E-1447)
-const CORRECTS = /\b(?:actually|instead|rather|i meant|make (?:it|that)|(?:change|move|push|reschedule) (?:it|that|the (?:time|reminder)))\b|^\s*(?:no|wait|sorry|oops)\b/i;
+export const CORRECTS = /\b(?:actually|instead|rather|i meant|make (?:it|that)|(?:change|move|push|reschedule) (?:it|that|the (?:time|reminder)))\b|^\s*(?:no|wait|sorry|oops)\b/i;
 const ONE_MORE = /\b(?:remind me|also|another|too|as well|both|again)\b/i;
-const NAMES_TIME = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|half|quarter|noon|midnight|hours?|minutes?|mins?|later|earlier|sooner|today|tonight|tomorrow|morning|afternoon|evening|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+export const NAMES_TIME = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|half|quarter|noon|midnight|hours?|minutes?|mins?|later|earlier|sooner|today|tonight|tomorrow|morning|afternoon|evening|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 const NEAR = 2 * 3_600_000;
 
 // "Set a timer for 5 min" as a rule (E-1616): two of four free models asked for a city first, and at a model limit there was none.
@@ -32,7 +32,8 @@ const ONES = "one two three four five six seven eight nine ten eleven twelve thi
 const TENS: Record<string, number> = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, ninety: 90 };
 const NUMBER = `\\d{1,3}(?:[.,]\\d)?|(?:${Object.keys(TENS).join("|")})(?:[ -](?:${ONES.slice(0, 9).join("|")}))?|${ONES.join("|")}|an?`;
 const MINUTES = "(?:minutes?|mins?|m)";
-const SPAN = `(?:half an? hour|(?:${NUMBER})(?: and a half)?[ -]?(?:hours?|hrs?|h|${MINUTES})(?: and a half)?(?:,? (?:and )?(?:${NUMBER})[ -]?${MINUTES})?)`;
+/** A length of time in words, "half an hour" or "1 h 20 min"; `minutesIn` reads it. */
+export const SPAN = `(?:half an? hour|(?:${NUMBER})(?: and a half)?[ -]?(?:hours?|hrs?|h|${MINUTES})(?: and a half)?(?:,? (?:and )?(?:${NUMBER})[ -]?${MINUTES})?)`;
 const TIMER = new RegExp(`^(?:(?:hey|hi|ok|okay|yo|please|pls|plz|impex|(?:can|could|will|would) (?:you|u))[,!]? )*(?:(?:set|start|make|give|do)(?: me| up)? )?(?:an? |the |another )?(?:(?<before>${SPAN})[ -]timer|timer (?:for |of )?(?<after>${SPAN}))(?: for (?<what>(?:the |my |our )?[\\p{L}'-]+(?: [\\p{L}'-]+)??))??(?: (?:please|pls|plz|thanks|thank you|thx|ty))*[.!]*$`, "iu");
 const PARTS = new RegExp(`(${NUMBER})( and a half)?[ -]?(h|${MINUTES})[a-z]*( and a half)?`, "gi");
 const TIME_WORD = /\b(?:now|later|today|tonight|tomorrow|every|each|daily|morning|noon|evening|night|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
@@ -40,12 +41,13 @@ const amount = (w: string): number => {
   const [a = "", b] = w.toLowerCase().split(/[ -]/);
   return /^\d/.test(a) ? Number(a.replace(",", ".")) : /^an?$/.test(a) ? 1 : (TENS[a] ?? ONES.indexOf(a) + 1) + (b ? ONES.indexOf(b) + 1 : 0);
 };
+export const minutesIn = (span: string): number => /^half/i.test(span) ? 30 : [...span.matchAll(PARTS)].reduce((sum, p) => sum + (amount(p[1]!) + (p[2] || p[4] ? 0.5 : 0)) * (/^h/i.test(p[3]!) ? 60 : 1), 0);
 /** A message that asks for a timer and nothing else: how long, and what for. */
 export function timerFor(text: string): { minutes: number; what?: string } | undefined {
   const m = text.length > 200 ? null : TIMER.exec(text.replace(/^\[Voice note\] /, "").trim().replace(/\s+/g, " "));
   if (!m) return undefined;
   const span = (m.groups!.before ?? m.groups!.after)!, what = m.groups!.what;
-  const minutes = /^half/i.test(span) ? 30 : [...span.matchAll(PARTS)].reduce((sum, p) => sum + (amount(p[1]!) + (p[2] || p[4] ? 0.5 : 0)) * (/^h/i.test(p[3]!) ? 60 : 1), 0);
+  const minutes = minutesIn(span);
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1_440 || (what && TIME_WORD.test(what))) return undefined;
   return { minutes, ...(what ? { what } : {}) };
 }

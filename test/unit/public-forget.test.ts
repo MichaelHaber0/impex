@@ -284,7 +284,8 @@ test("E-1880: what somebody else is to delete, or is said to forget, deletes not
     const r = await afterwards(t, words, [{ about }]);
     assert.deepEqual(r.left, ["my birthday is june 5", "my daughter is allergic to penicillin"], words);
     assert.match(r.told[0]!, /Nothing was deleted:.*(?:someone else|not clear).*“forget everything”/s, words);
-    assert.equal(r.reply, "Okay.");
+    if (/^remind/.test(words)) assert.match(r.reply, /^To be clear: no reminder is set yet\./m, "the model never set the reminder (E-1887)");
+    else assert.equal(r.reply, "Okay.");
   }
 });
 

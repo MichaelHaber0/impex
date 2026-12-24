@@ -20,12 +20,13 @@ import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
 import { offerTools } from "./tool-offer.ts";
 import { DONE, forgetTool, onlyForgets, type Forgot } from "./forget.ts";
 import type { MailService } from "./mail/service.ts";
-import { REMINDER_KIND, reminderTools, timerFor } from "./reminders.ts";
+import { REMINDER_KIND, reminderTools, timerFor, type ReminderPayload } from "./reminders.ts";
+import { fitTheDates, promisesReminder, sameTimes, standsBehind, untrueReminder, withReminder } from "./promises.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
-import { claimsDeleted, unbackedClaims } from "./claims.ts";
+import { claimsDeleted, CORRECTED, unbackedClaims } from "./claims.ts";
 import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, notTwice, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatIsUnsure, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
-import { clockLine, span, timezoneTool } from "./clock.ts";
+import { clockLine, sayWhen, span, timezoneTool } from "./clock.ts";
 import { notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { workTools, type WorkDesk } from "./work.ts";
 import { splitCallReply } from "../call/words.ts";
@@ -35,7 +36,7 @@ import { askAgain, gaveUp, KEPT_MS, limitText, untilMorning, type Refusal, type 
 import type { Choice, ModelGate } from "./model-gate.ts";
 import { asksForNow, askToRemember, inUsersWords, notRemembered, ownSentence, plainYes, type Said } from "./own-words.ts";
 import { QuotaError, START_WORDS, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
-import { localWhen } from "../shared/local-time.ts";
+import { calendarSays, wrongWeekday } from "../shared/weekdays.ts";
 import { askedBefore, askedSomething, COMMON_SENSE, LAST_ANSWER_WRONG, needsTalk, rejectsAnswer } from "../shared/common-sense.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
@@ -107,6 +108,8 @@ const FINDING_TOOLS = new Set(["calculate", "search_memory", "research", "web_se
 const BACKGROUND_TOOLS = new Set([...FINDING_TOOLS, "make_document", "make_spreadsheet"]);
 /** How long a model may take when nobody is waiting: a report of two thousand tokens took the free ones over 40 seconds (E-1617). */
 const PATIENT_MS = 110_000;
+/** Tools, those of the iPhone with their action, that leave something which comes by itself (E-1887). */
+const SETS_ONE = /^(?:set_reminder|schedule_job|email_follow_up|iphone_do (?:alarm|timer|reminder|event))$/;
 /** So long a message every model has failed on before is asked again that way: the person's next text waits behind it (E-1624). */
 const RETRY_PATIENT_MS = 120_000;
 /** A long text at the first try: the free models that wrote one took 9 to 47 seconds, and a model that hangs may not cost much more (E-1628). */
@@ -561,8 +564,7 @@ export class PlatformChat {
         [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse()], bg && (bg.files === false ? FINDING_TOOLS : BACKGROUND_TOOLS), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot);
       // The time is IMPEX's own text, not the user's: reminders need it.
       const zone = this.state?.zone(account), likely = zone ? undefined : this.likelyZone(account);
-      const time = this.state && !bg ? clockLine(this.now(), zone, likely)
-        : `Current time: ${new Date(this.now()).toISOString()} (UTC).${zone ? ` The user is in ${zone}.` : likely ? ` For the user it is probably ${localWhen(this.now(), likely)}: "today" is that day.` : ""}`;
+      const time = clockLine(this.now(), zone, likely, bg !== undefined || !this.state);
       const system = `${SYSTEM}${!bg && this.phones && this.work ? lineSystem({ calls: this.calls, voice: this.callAbilities(account).speak, phone: phoneLine(this.phones.of(account)) }) : NO_PHONE}${bg ? BACKGROUND_STYLE : `${about(this.site)}${this.mail ? MAIL_SYSTEM : ""}`}${reopen ? FILES_SYSTEM : ""}${!images.length && history.some((m) => m.role === "user" && m.text.includes("[picture]")) ? PICTURE_GONE : ""} ${time}${found.signal === "maybe" ? FEEDBACK_HINT : ""}${rejected ? ` ${LAST_ANSWER_WRONG}` : ""}`;
       let reply = "";
       let model: string | undefined;
@@ -601,6 +603,24 @@ export class PlatformChat {
       // Lines of a song a model quotes are held against the song (E-1539); one that is not in it goes back to the model once.
       const since = Date.now();
       const checked = (answer: string) => songCheck(this.songs, `${account}:${conversation}`, { asked: text, answer, since }, Date.now());
+      // So does a reminder that is only promised (E-1887): what waits in the queue decides. Their own iPhone may hold an alarm of an
+      // earlier message, the text a running job ends with is no reminder, and a mail or a text to somebody else may promise anything.
+      const phone = Boolean(this.phones) && !off.has("iphone_do"), own = () => this.state?.zone(account), typed = text.replace(/\[Voice note\]\s*/g, "");
+      const waiting = () => [...(this.jobs?.waiting<ReminderPayload>(account, REMINDER_KIND, 200) ?? []).map((r) => ({ at: r.runAt, text: r.payload.text })), ...(this.work?.repeating(account) ?? [])];
+      let toldBefore: string[] | undefined;
+      const earlier = () => (toldBefore ??= t.messages(conversation, { limit: 100 }).filter((m) => m.role === "assistant").map((m) => m.text));
+      const ran = (names: RegExp, how: (x: Step) => boolean) => steps.some((x) => how(x) && names.test(x.call.name === "iphone_do" ? `iphone_do ${String((x.call.input as { action?: unknown } | undefined)?.action)}` : x.call.name));
+      const promised = (answer: string) => {
+        if (bg || only || !this.jobs) return undefined;
+        const now = this.now(), zone = own(), asked = saidBefore.at(-1);
+        return untrueReminder(answer, {
+          text: typed, ...(asked ? { asked } : {}), answered: answeredBefore, now, ...(zone ? { zone } : {}), phone, waiting,
+          elsewhere: (said) => did.has("start_job") || Boolean(this.work?.working(account)) || previews.length > 0 || files.files.length > 0 || steps.some((x) => /^(?:iphone_send_text|email_\w+)$/.test(x.call.name))
+            || (phone && earlier().some((e) => !CORRECTED.test(e) && promisesReminder(e).some((x) => sameTimes(said, x)))),
+          ran: { set: ran(SETS_ONE, (x) => !x.failed || Boolean(x.unknown)), gone: ran(/^cancel_(?:reminder|job)$/, (x) => !x.failed), noted: did.has("remember"), refused: ran(SETS_ONE, (x) => x.failed) },
+          say: (w) => `${w.text ? `“${w.text}”, ` : ""}${sayWhen(w.at, now, zone)}`,
+        });
+      };
       let held = "", heldUntil = 0; // the answer that went back, and until when a better one is waited for
       let answered = false; // a model answered in this turn: the message's one request is spent
       let failed = false; // a model was asked and gave no answer: then "all are busy" is not the reason
@@ -749,7 +769,8 @@ export class PlatformChat {
             }
           }
           if (reply || written) {
-            const back = held || closing || written ? undefined : checked(reply).nudge;
+            const day = wrongWeekday(reply, this.now()); // E-1884
+            const back = held || closing || written ? "" : [checked(reply).nudge, !plainOnly && offered.some((x) => x.name === "set_reminder") && promised(reply)?.nudge, day && fitTheDates(day)].filter(Boolean).join("\n\n");
             if (!back) break;
             held = reply;
             heldUntil = Date.now() + 30_000;
@@ -781,9 +802,11 @@ export class PlatformChat {
       unfinished ||= Boolean(written) && !reply;
       reply = `${written}${reply}`.trim();
       if (!only && (reply || held)) {
-        const last = checked(reply.length < held.length / 3 ? held : reply); // no answer came to that, or only an excuse
+        // No answer came to that, or only an excuse: the first one stands, unless what it promised is still not so.
+        const last = checked(reply && (reply.length >= held.length / 3 || promised(held)) ? reply : held), day = wrongWeekday(last.text, this.now());
         reply = last.text;
         if (last.note) notes.push(last.note);
+        if (day?.yearNamed) notes.push(calendarSays(day));
       }
       const wrote = Boolean(reply); // a model did: only its words can be the text of a file (E-1786)
       const forgets = forgot.lines.join("\n");
@@ -818,7 +841,10 @@ export class PlatformChat {
       // A draft made in this turn is always shown to the user in full, whatever the model said about it.
       if (previews.length) reply = [reply, ...previews].filter(Boolean).join("\n\n");
       if (history.some((m) => m.role === "assistant" && m.text.includes("[Sent "))) did.add("make_document"); // it may speak of that one
-      if (!bg) for (const c of unbackedClaims(reply, did, Boolean(this.phones), unsure)) reply = `${reply}\n\n${c}`;
+      if (this.work?.status(account)) did.add("list_jobs"); // one does run or wait
+      const untrue = promised(reply);
+      const claims = bg ? [] : unbackedClaims(reply, did, Boolean(this.phones), unsure, { text: typed, earlier, waits: (said) => standsBehind(said, { waiting: waiting(), now: this.now(), ...(own() ? { zone: own()! } : {}) }) });
+      for (const c of untrue ? withReminder(claims, untrue.note) : claims) reply = `${reply}\n\n${c}`;
       if (steps.some((x) => x.failed && x.call.name.startsWith("forget_")) && ![...did].some((n) => tools.get(n)?.risk !== "read_only") && claimsDeleted(reply)) reply = `${reply}\n\nTo be clear: nothing was deleted.`;
       if (notes.length) reply = `${reply}\n\n(${notes.join(" ")})`;
       const help = bg ? "" : helpLine(text);

@@ -705,7 +705,7 @@ test("E-1628: a long text gets the time and the room of one from the first try, 
   assert.deepEqual([s.asked.map((r) => r.patient ?? false), steps], [[true, true, true, true], ["writing", "writing", "writing", "writing"]]);
   for (const text of ["who wrote the story of the three pigs", "describe bees in under 100 words", "what's a good essay topic", "my article is due tomorrow, remind me"]) await turn(text);
   await turn("write me a 1500 word essay on phones", { voice: "line" });
-  assert.deepEqual(s.asked.slice(4).map((r) => r.patient ?? false), [false, false, false, false, false]);
+  assert.deepEqual([s.asked.length, s.asked.slice(4).filter((r) => r.patient).length], [10, 0], "the reminder nobody set is asked for a second time (E-1887)");
 });
 
 test("E-1629: a file made twice under one name in the same message goes out once, as it was made last", async (t) => {

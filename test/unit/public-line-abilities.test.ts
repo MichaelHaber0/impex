@@ -640,6 +640,27 @@ test("a finished reply that claims an alarm, a text or a job nothing did is corr
   assert.match((await s.say(alice, "wake me at 7"))[0]!, /no alarm or timer was set on your iPhone/);
 });
 
+test("E-1887: what an earlier message did is not denied afterwards", async (t) => {
+  // Seen while reading: "Your alarm is set for 7 AM." was true, and the answer to "thanks" said that no alarm was set.
+  const claims = (text: string, reply: string, earlier: string[], waits = false) => unbackedClaims(reply, new Set(), true, new Map(), { text, earlier: () => earlier, waits: () => waits });
+  const alarm = ["hi", "Your alarm is set for 7 AM."], sent = ["I sent the text to +12025550188."];
+  for (const [text, reply, earlier] of [["thanks", "You're welcome! Your alarm is set for 7:00 AM.", alarm], ["when is my alarm", "Your alarm is set for 7 AM.", alarm], ["did you text her?", "Yes, I sent the text to +1 202 555 0188 at 3 PM.", sent], ["ok thx", "I sent the text, so you're all good.", sent]] as const)
+    assert.deepEqual(claims(text, reply, [...earlier]), [], text);
+  assert.deepEqual(claims("thanks", "Sure! Your timer is set for 10 minutes.", [], true), [], "it waits in the queue");
+  for (const [text, reply, earlier] of [["set an alarm for 7 again", "Your alarm is set for 7 AM.", alarm], ["and one for 8", "Your alarm is set for 8 AM.", alarm], ["tell her i'm late", "I sent the text to +12025550188.", sent], ["and +12025550199", "I sent the text to +12025550199.", sent]] as const)
+    assert.match(claims(text, reply, [...earlier]).join(), /^To be clear: no (?:alarm or timer was set on your iPhone|text was sent to anyone) just now\.$/, text);
+  for (const earlier of [[], ["I can't set an alarm yet."], ["Your alarm is set for 7 AM.\n\nTo be clear: no alarm or timer was set on your iPhone."]]) assert.deepEqual(claims("thanks", "Your alarm is set for 7 AM.", earlier), ["To be clear: no alarm or timer was set on your iPhone."], earlier.join());
+
+  const s = await setup(t, (r, last) => r.messages.at(-1)!.role === "tool" ? { text: "Your alarm is set for 7 AM." } : /^set an alarm/.test(last) ? { tools: [["iphone_do", { action: "alarm", at: "07:00", text: "Gym" }]] } : { text: "You're welcome! Your alarm is set for 7 AM." });
+  hasPhone(s, await s.pair(alice));
+  await s.text(alice, "set an alarm for 7");
+  await phoneAnswers(s, alice);
+  await until(() => s.texts(alice).includes("Your alarm is set for 7 AM."), "the alarm");
+  const from = s.asked.length;
+  assert.deepEqual(await s.say(alice, "thanks"), ["You're welcome! Your alarm is set for 7 AM."]);
+  assert.equal(s.asked.length - from, 1);
+});
+
 test("what is offered is what works here: no voice, no voice notes in the help or in what the model is told; no calls, no \"call me\"", async (t) => {
   const s = await setup(t, () => ({ text: "ok" }), { speak: false, calls: false });
   await s.pair(alice);

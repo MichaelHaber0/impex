@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { clockLine } from "../../src/public/clock.ts";
 import { zoneOfPhone } from "../../src/shared/phone-zone.ts";
-import { alice, setup } from "./public-line-helper.ts";
+import { alice, setup, until } from "./public-line-helper.ts";
 
 const EVENING = Date.parse("2026-12-24T01:30:00Z"); // 8:30 PM on Wednesday the 23rd in New York, 5:30 PM in Los Angeles
 
@@ -42,6 +42,33 @@ test("E-1883: \"today\" is the person's day on the line, by their phone number, 
   await s.say(alice, "how many days until christmas");
   assert.match(s.asked.at(-1)!.system, /probably Wed, Dec 23, 8:30 PM EST/);
   assert.ok(!s.asked.some((r) => JSON.stringify(r).includes(alice.slice(1))), "the number itself goes to no model");
+});
+
+test("E-1884: where the day is known or likely, nothing a model reads names another one", async (t) => {
+  // Seen live at 8 PM in New York: "That's 19 days from today, Thursday, Dec 24". It was the 23rd; the prompt began with London's time.
+  for (const line of [clockLine(EVENING, "America/New_York"), clockLine(EVENING, undefined, "America/New_York")]) {
+    assert.match(line, /Wed, Dec 23, 8:30 PM EST/);
+    assert.match(line, /2026-12-23T20:30:00-05:00/, "the way a tool takes it");
+    assert.doesNotMatch(line, /2026-12-24|Dec 24|UTC/, line);
+  }
+  assert.match(clockLine(EVENING, undefined), /2026-12-24T01:30:00\.000Z \(UTC\)/, "nothing better is known");
+  const results = "<html><div><a rel=\"nofollow\" class=\"result__a\" href=\"https://one.example/party\">New Year party in Salem</a><a class=\"result__snippet\" href=\"https://one.example/party\">New Year party in Salem at the harbor.</a></div></html>";
+  for (const zone of ["America/New_York", undefined]) {
+    const s = await setup(t, (r) => {
+      if (r.messages.some((m) => /Do it now\.|Do step/.test(m.text))) return { text: "Found it: the harbor party." };
+      return r.messages.at(-1)!.role === "tool" ? { text: "There is one at the harbor." } : /in the background/.test(r.messages.at(-1)!.text) ? { tools: [["start_job", { goal: "Find a New Year party in Salem", steps: ["Search for New Year parties in Salem", "Write down the best one"] }]] } : { tools: [["web_search", { query: "New Year party Salem" }]] };
+    }, { web: (async () => new Response(results, { headers: { "content-type": "text/html" } })) as typeof fetch });
+    s.clock.ahead = EVENING - Date.now();
+    const account = await s.pair(alice), from = s.asked.length;
+    if (zone) s.platform.state.set(account, "zone", zone);
+    await s.say(alice, "search the web for a new year party in salem");
+    assert.match(s.asked.at(-1)!.messages.at(-1)!.text, /one\.example\/party[\s\S]*Snippets are leads/);
+    await s.say(alice, "research new year parties in salem in the background");
+    await until(() => { void s.line.imessageOs.kick(); return s.asked.some((r) => r.messages.some((m) => /Do it now\.|Do step/.test(m.text))); }, "the job");
+    const read = s.asked.slice(from).map((r) => [r.system, ...r.messages.map((m) => m.text)].join("\n"));
+    assert.ok(read.every((x) => /Wed, Dec 23/.test(x)));
+    assert.deepEqual(read.flatMap((x) => x.match(/.{0,60}(?:2026-12-24|Dec(?:ember)? 24|\bUTC\b).{0,20}/g) ?? []), []);
+  }
 });
 
 test("E-1883: a kept message is not answered in the middle of the night they probably have", async (t) => {
