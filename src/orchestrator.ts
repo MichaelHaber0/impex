@@ -1,4 +1,5 @@
-import { runWithOrigin, saidIn } from "./brain/initiative.ts";
+import { runWithOrigin, saidIn, type TaskOrigin } from "./brain/initiative.ts";
+import type { ClaudeHelper } from "./config/paid.ts";
 import { randomUUID } from "node:crypto";
 import { OUTCOME_UNKNOWN, runTask, effortFor, PROVIDER_NAMES, type ApprovalRequest, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { Router } from "./models/router.ts";
@@ -208,6 +209,8 @@ export interface HandleOptions {
   noResume?: boolean;
   /** Free models only: the request comes from another program or a test, not from Michael (ADR-0402). */
   freeOnly?: boolean;
+  /** A job the server handed over for him, written by a model: the paid model he named there, when he did (ADR-0402). */
+  handed?: { helper?: ClaudeHelper };
 }
 
 export interface Orchestrator {
@@ -441,6 +444,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const steered = (texts: string[]): string[] => texts.map((t) => {
         if (h.unattended) return t;
         origin.said.push(t); // a reminder he asks for mid-task is his own idea (ADR-0086)
+        origin.wrote!.push(t);
         try {
           const note = opts.directives?.onOwnerMessage?.(t, session.id);
           return note ? `${t}\n\n${note}` : t;
@@ -452,7 +456,10 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
       // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run.
       const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text));
-      const origin = { said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
+      const origin: TaskOrigin = {
+        wrote: h.unattended ? [] : [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text])],
+        ...(h.freeOnly || h.onlyProvider ? { freeOnly: true as const } : {}),
+        said: h.unattended ? [] : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
@@ -478,12 +485,13 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(continuing && h.carriedOn ? { carriedOn: true } : {}),
           ...(deep || ultra ? { mode: deep ? "deepcode" as const : "ultracode" as const } : {}),
           ...(h.noResume ? { noResume: true } : {}),
+          ...(h.freeOnly ? { freeOnly: true } : {}),
           ...(h.spoken || chit ? { fast: true } : {}),
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
           ...(h.unattended ? { unattended: h.unattended } : {}),
-          ...(opts.paid && !h.freeOnly && !h.onlyProvider && (!h.unattended || (h.unattended === GOAL_RUN && h.mission)) ? { paid: { lane: opts.paid, ...(h.unattended ? { goal: h.mission! } : {}) } } : {}),
+          ...(opts.paid && !h.freeOnly && !h.onlyProvider && (!h.unattended || (h.unattended === GOAL_RUN && h.mission)) ? { paid: { lane: opts.paid, ...(h.unattended ? { goal: h.mission!, asks: h.request ?? "" } : {}), ...(h.handed ? { handed: h.handed } : {}) } } : {}),
           ...(h.inbox ? { inbox: () => steered(h.inbox!()) } : {}),
           ...(opts.directives ? { directives: opts.directives.gate } : {}),
           ...(opts.standing ? { standing: opts.standing } : {}),

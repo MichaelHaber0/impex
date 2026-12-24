@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
+import { namedHelper } from "../brain/paid-words.ts";
 import { describeConnection } from "../connections/tools.ts";
 import { describeGoal } from "../goals/tools.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
@@ -369,6 +370,10 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
   }
 }
 
+/** Any program can start a command line, so what is typed there spends nothing (ADR-0402). Said when it names a paid model. */
+export const notPaidHere = (app: App, text: string): string[] =>
+  namedHelper(text) && app.claude.status().state === "on" ? ["Claude answers only in the IMPEX window and on your phone, not in a terminal: a free model did this."] : [];
+
 /** Handle one REPL line. Never throws for model failures; prints them instead. */
 export async function processLine(
   app: App,
@@ -384,6 +389,7 @@ export async function processLine(
   try {
     const r = await app.orchestrator.handle(state.session, input.text, {
       ...(signal ? { signal } : {}),
+      freeOnly: true,
       ...(state.only ? { onlyProvider: state.only } : {}),
       onStep: (s) => io.out(formatStep(s)),
       onPlan: planPrinter(io.out),
@@ -391,7 +397,7 @@ export async function processLine(
       ...(approve ? { approve } : {}),
     });
     if (r.text) io.out(r.text);
-    for (const n of r.notices) io.out(`! ${n}`);
+    for (const n of [...r.notices, ...notPaidHere(app, input.text)]) io.out(`! ${n}`);
     io.out(formatFooter(r));
   } catch (e) {
     if (e instanceof ModelError && e.kind === "CANCELLED") io.err("Cancelled.");

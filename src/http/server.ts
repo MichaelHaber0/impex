@@ -100,8 +100,10 @@ const body = z
     scopes: z.array(z.enum(SCOPES)).max(SCOPES.length).optional(),
     /** The task that sent this job had read private data (S-02): this one holds it too, so its models and tools treat it so (E-1370). */
     private: z.literal(true).optional(),
-    /** A test run (npm run live:verify): never the paid Claude help, whatever it asks for (ADR-0401). */
+    /** Never the paid Claude help, whatever the text asks for: a test run (npm run live:verify), or a job he wants free (ADR-0401). */
     freeOnly: z.literal(true).optional(),
+    /** With `via`: the paid model he named in the task that sent this job. The job's own words are a model's, not his (ADR-0402). */
+    helper: z.enum(["opus", "sonnet"]).optional(),
   })
   .strict();
 // His key of the Claude Console and its switch (ADR-0401). No limit can be sent along: the limits are code.
@@ -1035,6 +1037,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
           ...(parsed.scopes || parsed.via === "phone" || !parsed.stream || parsed.freeOnly ? { noResume: true } : {}),
           ...(parsed.freeOnly ? { freeOnly: true } : {}),
+          ...(parsed.via === "phone" ? { handed: parsed.helper ? { helper: parsed.helper } : {} } : {}),
           ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),

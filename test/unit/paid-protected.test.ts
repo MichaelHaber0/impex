@@ -61,7 +61,7 @@ test("protected: another name for the same file does not help", { skip: process.
 });
 
 test("protected: the limits, the count, the gate and the rule for asking are code IMPEX does not change", () => {
-  for (const f of ["src/config/paid.ts", ...fs.readdirSync(path.join(ROOT, "src/models/paid")).map((n) => `src/models/paid/${n}`), "src/models/providers/anthropic.ts", "src/brain/paid-help.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts"]) {
+  for (const f of ["src/config/paid.ts", ...fs.readdirSync(path.join(ROOT, "src/models/paid")).map((n) => `src/models/paid/${n}`), "src/models/providers/anthropic.ts", "src/brain/paid-help.ts", "src/brain/paid-words.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts"]) {
     assert.ok(fs.existsSync(path.join(ROOT, f)), f);
     assert.equal(isSafetyCode(ROOT, path.join(ROOT, f)), true, f);
   }

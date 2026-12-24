@@ -120,6 +120,7 @@ export interface TaskRecord {
   lastAt?: string;
   /** Not to be carried on by itself: its limits lived only as long as the process (a scoped job on the PC). */
   noResume?: boolean;
+  freeOnly?: boolean;
   error?: string;
 }
 
@@ -192,6 +193,8 @@ export interface TaskOptions {
   carriedOn?: boolean;
   mode?: TaskMode;
   noResume?: boolean;
+  /** No paid help, also not when a restart carries the task on (ADR-0402). */
+  freeOnly?: boolean;
   /** A continued task's own request (the first message of the task): the completion check reads it too, as "continue" or a carry-on note asks for nothing (Codex, PR 41). */
   askedFor?: string;
   /** A paid Claude model may help where the free ones were seen to fail (ADR-0402). Left out: only free models are asked. */
@@ -648,7 +651,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     tokens: { input: 0, output: 0 }, costUsd: 0, steps: [], ...(opts.unattended ? { unattended: opts.unattended } : {}),
   };
   // Written down as it goes, so a restart in the middle leaves a trace of the task and of what it already did (B-10).
-  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt, ...(opts.unattended ? { unattended: opts.unattended } : {}), ...(opts.carriedOn ? { carriedOn: true } : {}), ...(opts.mode ? { mode: opts.mode } : {}), ...(opts.noResume || opts.images?.length ? { noResume: true } : {}) }); // his pictures are not kept, so a task about them cannot go on
+  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt, ...(opts.unattended ? { unattended: opts.unattended } : {}), ...(opts.carriedOn ? { carriedOn: true } : {}), ...(opts.mode ? { mode: opts.mode } : {}), ...(opts.noResume || opts.images?.length ? { noResume: true } : {}), ...(opts.freeOnly ? { freeOnly: true } : {}) }); // his pictures are not kept, so a task about them cannot go on
   // The plan goes into the journal redacted, as tasks.jsonl gets it (titles and notes may quote what was read).
   const journalPlan = (p: Plan) => { try { openTask.plan(redactValue(p, (t) => opts.logger.redact(t))); } catch { /* the journal is a safety net */ } };
   const addStep = (step: StepRecord) => {

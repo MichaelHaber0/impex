@@ -16,7 +16,9 @@ import type { ChatMessage, ModelResponse, ToolSpec } from "../models/types.ts";
 import type { StepRecord } from "./agent.ts";
 import { checkRun } from "./code-modes.ts";
 import { siteVerdict, writesSource } from "./evidence.ts";
+import { declinesHelp, namedHelper } from "./paid-words.ts";
 import { planLevel, renderPlan, type Plan } from "./plan.ts";
+export { declinesHelp, namedHelper };
 
 type Why = "checks" | "circles" | "answer" | "free-down" | "asked";
 
@@ -58,46 +60,6 @@ export function failedRounds(steps: readonly StepRecord[]): number {
   }
   return Math.max(failed.types, failed.run);
 }
-
-// ------------------------------------------------------------------------------------------------------ his own words
-
-const MODEL = "(?:claude\\s+)?(opus|sonnet)\\b(?!\\s+(?:form|structure|style|format|met(?:er|re)|rhyme|verse|lines?|files?|dei)\\b)";
-const NAMED = new RegExp(`\\b(?:use|ask|with|via|using|let|have|try|get|on|through|(?:switch|change|move|go)(?:ing)? to)\\s+(?:the\\s+)?${MODEL}`, "i");
-/** At the start of a line: "Opus: ...", "Claude Sonnet 5.6, ...". "Sonnet" alone may be a poem. */
-const ADDRESSED = /^\s*(?:(?:claude\s+)?(opus)(?:\s+\d(?:\.\d)?)?|claude\s+(sonnet)(?:\s+\d(?:\.\d)?)?|(sonnet)\s+\d(?:\.\d)?)\s*$/i;
-const ABOUT_THEM = /^\s*(?:how|what|why|when|which|who|where|should|did|does|do you|is|are|was|were|has)\b/i;
-const AUDIO = /\b(?:codecs?|audio|songs?|sounds?|music|encod\w+|bitrate|ffmpeg|mp3|ogg|webm|wav|recordings?)\b/i;
-const DECLINED = [
-  /\b(?:don['’]?t|do not|never|without|stop|avoid|not)\s+(?:\w+\s+){0,2}?(?:us(?:e|ing)|ask(?:ing)?|spend(?:ing)?|pay(?:ing)?)\b.{0,40}\b(?:opus|sonnet|claude|paid\s+(?:models?|ai|help))\b/i,
-  /\bwithout\s+(?:(?:the|any)\s+)?(?:claude|opus|paid\s+(?:models?|ai|help))\b/i,
-  /\bno\s+(?:claude|opus|paid\s+(?:models?|ai|help))\b/i,
-  /\b(?:only|just)\s+(?:use\s+|with\s+)?(?:the\s+)?free\s+(?:models?|ai)\b|\bfree\s+(?:models?|ai)\s+only\b/i,
-];
-
-/** What he said about the paid models, the last word counting: the one he named, "none", or nothing. Long pasted text is not his wish: only its first and last part is read. */
-function wish(said: string): ClaudeHelper | "none" | undefined {
-  const near = said.length > 1_200 ? `${said.slice(0, 600)}\n${said.slice(-600)}` : said;
-  let out: ClaudeHelper | "none" | undefined;
-  for (const line of near.split("\n")) {
-    if (ABOUT_THEM.test(line)) continue;
-    line.split(/[!?;:,]+|\.(?!\d)|\bbut\b/i).forEach((clause, i) => {
-      if (DECLINED.some((d) => d.test(clause))) { out = "none"; return; }
-      const m = NAMED.exec(clause) ?? (i === 0 ? ADDRESSED.exec(clause) : null);
-      const name = m?.slice(1).find(Boolean)?.toLowerCase() as ClaudeHelper | undefined;
-      if (name && !(name === "opus" && AUDIO.test(clause))) out = name;
-    });
-  }
-  return out;
-}
-
-/** The paid model he asked for by name. */
-export function namedHelper(said: string): ClaudeHelper | undefined {
-  const w = wish(said);
-  return w === "none" ? undefined : w;
-}
-
-/** He said that no paid model may be used. */
-export const declinesHelp = (said: string): boolean => wish(said) === "none";
 
 // ------------------------------------------------------------------------------------------------- what is sent to it
 
@@ -177,6 +139,10 @@ export interface PaidHelpFor {
   lane: PaidLane;
   /** The goal an unattended run works for: its spending is counted under the goal, once for all its runs. */
   goal?: string;
+  /** What that goal asks for: his "no paid models" may stand in it. */
+  asks?: string;
+  /** A job the server handed to this PC: its text is a model's, so only the helper he named there counts as named. */
+  handed?: { helper?: ClaudeHelper };
 }
 
 export interface PaidHelpOptions extends PaidHelpFor {
@@ -268,11 +234,9 @@ export function createPaidHelp(o: PaidHelpOptions): PaidHelp {
   };
 
   const need = (m: PaidMoment): { helper: ClaudeHelper; why: Why } | undefined => {
-    if (attended) {
-      const named = wish(m.said);
-      if (named === "none") return undefined;
-      if (named) return { helper: named, why: "asked" };
-    }
+    if (declinesHelp(attended ? m.said : o.asks ?? "")) return undefined;
+    const named = !attended ? undefined : o.handed ? o.handed.helper : namedHelper(m.said);
+    if (named) return { helper: named, why: "asked" };
     const helper = forChecks(failedRounds(m.steps));
     if (helper) return { helper, why: "checks" };
     if (!attended) return undefined;
