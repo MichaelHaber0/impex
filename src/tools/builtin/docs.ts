@@ -12,7 +12,7 @@ import { z } from "zod";
 import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool } from "../registry.ts";
 import { zip } from "./data.ts";
-import { isSensitivePath } from "./pc.ts";
+import { isSensitivePath, mustBeFile } from "./pc.ts";
 import { DATA_GROUP, inWorkspace } from "./data.ts";
 import { documentPlace, newInWorkspace, type PlaceOptions } from "./protected.ts";
 import { noteWritten } from "./trust.ts";
@@ -272,6 +272,7 @@ export function transcribeTool(o: PlaceOptions & { transcribe: (audio: Buffer, m
       const file = resolve(i.path);
       const mime = AUDIO[path.extname(file).toLowerCase()];
       if (!mime) throw new Error(`Not a recording I can read: ${path.extname(file) || "no extension"}. Use mp3, m4a, wav, ogg, webm or flac.`);
+      mustBeFile(file, { marked: true });
       const size = fs.statSync(file).size;
       if (size > 24 * 1024 * 1024) throw new Error(`That recording is ${(size / 1e6).toFixed(0)} MB; the limit is 24 MB (about 25 minutes). Split it first.`);
       const text = (await o.transcribe(readChecked(file), mime, ctx.signal)).trim();

@@ -62,6 +62,7 @@ the price of surviving a damaged file. No optimisation was made, because nothing
   audit state. Requirements, artifacts and decisions of a mission live in its conversation, plan and acceptance checklists.
 - A generic cross-task action ledger: the replay guard, the inflight journal and the email and iMessage ledgers cover the paths
   tested; no unguarded path was found that a crash can repeat. Not proved for every one of the 43 consequential tools.
-- Circuit-breaker state in the ops view (E-469) and iMessage outbox counts (E-470): other threads' stores, need small interfaces.
+- Circuit-breaker state in the ops view (E-469) and iMessage outbox counts (E-470): other threads' stores, need small interfaces (both
+  built since: ADR-0222 and 2026-12-23).
 - Live runs: nothing here touched a real model, mailbox, phone or server. A real 24-hour goal and a real kill of the deployed
   process on the PC are unverified.

@@ -207,7 +207,7 @@ Photon's own: 50 recipients a minute and 500 a day for a new organization.
 
 ## Not supported, said plainly
 
-- Attachment text extraction from PDF and Office files; rich HTML (the web shows sanitized text, images are never loaded).
+- Attachment text from scans (a PDF without a text layer), pictures, archives and the old .doc, .xls and .ppt; rich HTML (the web shows sanitized text, images are never loaded).
 - Custom display names or headers (Photon's send request has none), sending as another domain.
 - A third-party spam score beyond Photon's own verdict; no SPF/DKIM results exist to show.
 - Guaranteed inbound during a long outage of IMPEX (Photon retries up to 4 days and 20 attempts, then drops it).

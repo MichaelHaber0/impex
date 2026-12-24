@@ -7,6 +7,7 @@
 //   auth       credentials missing, expired or refused (401, 403, invalid_grant): retrying will not help
 //   invalid    the input was wrong (400, 404, 422, a validation error): change the input
 //   permanent  anything else
+import { own } from "../shared/owner.ts";
 import type { Risk } from "./registry.ts";
 
 export type ErrorClass = "transient" | "ambiguous" | "auth" | "invalid" | "permanent";
@@ -80,7 +81,8 @@ export const retryable = (c: ErrorClass) => c === "transient" || c === "ambiguou
 export const outcomeUnknown = (c: ErrorClass, risk: Risk) => risk !== "read_only" && c === "ambiguous";
 
 /** What the model is told after the error text, so its next step fits what actually went wrong. */
-export function guidance(c: ErrorClass, risk: Risk): string {
+export const guidance = (c: ErrorClass, risk: Risk): string => own(advice(c, risk));
+function advice(c: ErrorClass, risk: Risk): string {
   if (outcomeUnknown(c, risk)) return "[Outcome unknown: the request may have reached the service before the answer was lost. Do not send it again; check whether it happened (read the external state) and tell Michael what is confirmed.]";
   if (c === "auth") return "[Credentials missing, expired or refused: retrying will not help. Tell Michael which connection needs signing in again.]";
   if (c === "invalid") return "[The service rejected this input: correct the input before trying again.]";
@@ -99,6 +101,20 @@ export interface Breaker {
   succeeded(key: string): void;
   /** The call ended without a verdict on the service (the task was stopped): a trial slot is given back. */
   abandoned(key: string): void;
+  /** What is left alone now, for the ops view (E-469). Reading it changes nothing and takes no trial call. */
+  snapshot(): HeldService[];
+}
+
+/** A service that failed BREAK_AFTER times in a row: held until `until`, then one trial call; listed until a call has worked. */
+export interface HeldService {
+  service: string;
+  fails: number;
+  /** Milliseconds since 1970: when one trial call may be made. */
+  until: number;
+  /** The trial call is under way. */
+  trying: boolean;
+  /** The service's own words at the last failure. */
+  last: string;
 }
 
 /** Whether a failure says something about the service (and counts toward the breaker), not only about one input. */
@@ -115,7 +131,7 @@ export function createBreaker(now: () => number = Date.now): Breaker {
   // trial: a half-open trial call is in flight; every other call waits for its result.
   const state = new Map<string, { fails: number; until: number; last: string; trial: boolean }>();
   const refusal = (key: string, s: { fails: number; until: number; last: string }) =>
-    `Not run: ${key} failed ${s.fails} times in a row with temporary errors (last: ${s.last.slice(0, 160)}). It is left alone for ${Math.max(1, Math.ceil((s.until - now()) / 1000))} s. Do not call it again now: use another source, or tell Michael it is unavailable.`;
+    `Not run: ${key} failed ${s.fails} times in a row with temporary errors (last: ${s.last.slice(0, 160)}). It is left alone for ${Math.max(1, Math.ceil((s.until - now()) / 1000))} s. ${own("Do not call it again now: use another source, or tell Michael it is unavailable.")}`;
   return {
     open(key) {
       const s = state.get(key);
@@ -143,6 +159,8 @@ export function createBreaker(now: () => number = Date.now): Breaker {
       const s = state.get(key);
       if (s) s.trial = false;
     },
+    snapshot: () => [...state].filter(([, s]) => s.fails >= BREAK_AFTER)
+      .map(([service, s]) => ({ service, fails: s.fails, until: s.until, trying: s.trial, last: s.last })),
   };
 }
 

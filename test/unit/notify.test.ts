@@ -94,7 +94,9 @@ test("approval desk: a question waits until it is answered, times out, or its ta
   assert.equal(desk.answer(p!.id, true), true);
   assert.equal(await asked, true);
   assert.equal(desk.answer(p!.id, true), false);
-  assert.equal(await desk.ask("s1", req), false); // silence declines
+  const quiet: ApprovalRequest = { ...req };
+  assert.equal(await desk.ask("s1", quiet), false); // silence declines
+  assert.equal(quiet.unanswered, "silence", "and is not told as a no of his (E-1527)");
   const ac = new AbortController();
   const gone = desk.ask("s1", req, { signal: ac.signal });
   ac.abort();

@@ -3,6 +3,7 @@ import { connectMcp, createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { explainLines } from "../setup/friendly.ts";
 import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
+import { questionOf } from "../shared/approval.ts";
 import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 
 export interface MainDeps extends CliIO {
@@ -111,6 +112,8 @@ export async function repl(
         new Promise<boolean>((resolve) => {
           if (closed || ac.signal.aborted) return resolve(false);
           io.out(`  ? IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}): ${JSON.stringify(req.input)}`);
+          const { why } = questionOf(req);
+          if (why) io.out(`    ${why}`);
           ac.signal.addEventListener("abort", () => resolve(false), { once: true });
           rl.once("close", () => resolve(false)); // Ctrl+D / end of input = no
           rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => resolve(/^\s*y(es)?\s*$/i.test(answer)));

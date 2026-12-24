@@ -30,11 +30,12 @@ const answer = (r: { text?: string; calls?: Omit<ToolCall, "id">[] }, n: number)
 
 const ddg = (results: { url: string; title: string }[]) => `<html>${results.map((r) => `<div><a rel="nofollow" class="result__a" href="${r.url}">${r.title}</a><a class="result__snippet" href="${r.url}">About ${r.title}</a></div>`).join("")}</html>`;
 
-function web(pages: Record<string, string>) {
+function web(pages: Record<string, string>, searchDown = false) {
   const hits: string[] = [];
   const fetchStub = (async (input: string | URL | Request) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     hits.push(url.href);
+    if (searchDown && /duckduckgo|bing/.test(url.hostname)) return new Response("<html></html>", { status: 202 });
     if (url.hostname === "html.duckduckgo.com") {
       const q = url.searchParams.get("q") ?? "";
       return new Response(ddg([{ url: `https://one.example/${encodeURIComponent(q)}`, title: `One ${q}` }, { url: `https://two.example/${encodeURIComponent(q)}`, title: `Two ${q}` }]), { status: 200, headers: { "content-type": "text/html" } });
@@ -45,10 +46,10 @@ function web(pages: Record<string, string>) {
   return { fetchStub, hits };
 }
 
-function setup(script: Script, pages: Record<string, string> = {}, o: { requestsPerDay?: number } = {}) {
+function setup(script: Script, pages: Record<string, string> = {}, o: { requestsPerDay?: number; searchDown?: boolean } = {}) {
   const accounts = new Accounts(":memory:", randomBytes(32));
   const requests: AdapterRequest[] = [];
-  const w = web(pages);
+  const w = web(pages, o.searchDown);
   const platform = createPlatform({
     accounts, dataDir: "/nonexistent", memoryLimit: 1e12, webFetch: w.fetchStub,
     policies: [{ provider: "fake", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 10_000, tokensPerDay: 100_000_000 } }],
@@ -314,6 +315,15 @@ test("E-1613: the steps of a longer job go on with the numbers of the earlier on
   assert.equal(turn.number("https://one.example/a"), 1);
   assert.equal(turn.linked("Cheap [1], new [5]."), "Cheap [1], new [5].\n\n[1] https://one.example/a\n[5] https://five.example/");
   assert.equal(new WebTurn("x", "").linked("see [1] and arr[2]"), "see [1] and arr[2]", "nothing was read: the marks are the person's own or code");
+});
+
+test("a failed search on the public line speaks of the user, never of IMPEX's owner (E-1484)", async () => {
+  const s = setup((req) => (lastTool(req) ? { text: "Search is not working right now." } : { calls: [{ name: "web_search", input: { query: "bakery flour prices" } }] }), {}, { searchDown: true });
+  const u = s.make("down@example.com");
+  await s.platform.chat.turn(u.id, u.conv, "find bakery flour prices on the web");
+  const told = lastTool(s.requests.at(-1)!)!;
+  assert.match(told.text, /tell the user plainly that web search is not working/);
+  assert.doesNotMatch(told.text, /Michael/);
 });
 
 test("E-1460: when the engines refuse, a public user gets Wikipedia's articles, and the search that learns from what it is asked is never used", async () => {

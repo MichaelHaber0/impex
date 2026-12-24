@@ -6,12 +6,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { formatMoney, parseDate, parseMoney, parseNumber } from "../../src/bizops/money.ts";
-import { parseTable, type Table } from "../../src/bizops/table.ts";
+import { parseTable, readTable, type Table } from "../../src/bizops/table.ts";
 import { analysePricing, PRICING_COLUMNS } from "../../src/bizops/pricing.ts";
 import { analyseInventory, SALES_COLUMNS, STOCK_COLUMNS } from "../../src/bizops/inventory.ts";
 import { analyseOrders, ORDER_COLUMNS } from "../../src/bizops/orders.ts";
-import { analyseSuppliers, SUPPLIER_COLUMNS, supplierQuestions } from "../../src/bizops/suppliers.ts";
-import { BANK_COLUMNS, LEDGER_COLUMNS, reconcile, reconciliationCsv } from "../../src/bizops/reconcile.ts";
+import { analyseSuppliers, SUPPLIER_COLUMNS, supplierQuestions, suppliersReport } from "../../src/bizops/suppliers.ts";
+import { BANK_COLUMNS, LEDGER_COLUMNS, reconcile, reconcileReport, reconciliationCsv } from "../../src/bizops/reconcile.ts";
 import { diffSnapshots, extractPage, type Snapshot } from "../../src/bizops/competitors.ts";
 import { csvCell, md, quoted, toCsv } from "../../src/bizops/report.ts";
 
@@ -190,4 +190,135 @@ test("review: a very slow mover does not crash the analysis: the stock-out date 
   const it = r.items.find((i) => i.sku === "SLOW")!;
   assert.ok(it, "reported, not thrown");
   assert.equal(it.stockOutDate, undefined);
+});
+
+test("E-855: shipping per unit and price-break rows count in the landed cost, and a price is only used from its quantity on", () => {
+  const quotes = (rows: Array<Record<string, unknown>>) => readTable("q.json", JSON.stringify(rows.map((r) => ({ item: "Towel", currency: "USD", duties_pct: 10, source_url: "https://s.example/q", ...r }))), SUPPLIER_COLUMNS);
+  // Per unit only, both kinds, and a flat charge only, at 200 units.
+  const r = analyseSuppliers(quotes([
+    { supplier: "Per unit", unit_price: 4, shipping_per_unit: "0.35" },
+    { supplier: "Both", unit_price: 4, shipping: 50, shipping_per_unit: "0.125" },
+    { supplier: "Flat", unit_price: 4, shipping: 100 },
+    { supplier: "Neither", unit_price: 4 },
+  ]), { quantity: 200 });
+  const q = Object.fromEntries(r.quotes.map((x) => [x.supplier, x]));
+  assert.equal(q["Per unit"]!.landed4, 47_850); // (4.00 + 0.35) x 1.10
+  assert.equal(q["Both"]!.landed4, 48_125); // (4.00 + 0.125 + 50.00 / 200) x 1.10 = 4.8125
+  assert.equal(q["Flat"]!.landed4, 49_500); // (4.00 + 100.00 / 200) x 1.10
+  assert.equal(q["Neither"]!.landed4, undefined, "no shipping at all is still unknown, never free");
+  assert.ok(!q["Per unit"]!.missing.includes("shipping"), "nothing to ask about shipping");
+  assert.ok(q["Neither"]!.missing.includes("shipping"));
+  assert.equal(r.items[0]!.cheapest!.supplier, "Per unit");
+  const report = suppliersReport(r);
+  const text = [...report.sections.flatMap((s) => s.lines), ...report.assumptions].join("\n");
+  assert.match(text, /50\.00 \+ 0\.1250\/unit/);
+  assert.match(text, /shipping per unit/i);
+
+  // One supplier's price breaks: 5.00 from 1, 4.00 from 100, 3.00 from 1000; the other has one price.
+  const tiers = [
+    { supplier: "Mill", unit_price: 5, from_qty: 1, shipping: 0 }, { supplier: "Mill", unit_price: 4, from_qty: 100, shipping: 0 }, { supplier: "Mill", unit_price: 3, from_qty: 1000, shipping: 0 },
+    { supplier: "Trader", unit_price: "4.20", moq: 50, shipping: 0 },
+  ];
+  const at = (quantity?: number) => analyseSuppliers(quotes(tiers), quantity === undefined ? {} : { quantity }).items[0]!;
+  assert.deepEqual([at(60).cheapest!.supplier, at(60).cheapest!.unitPrice4], ["Trader", 42_000], "the price from 100 is not to be had at 60");
+  assert.deepEqual([at(100).cheapest!.supplier, at(100).cheapest!.unitPrice4], ["Mill", 40_000]);
+  assert.deepEqual([at(5000).cheapest!.supplier, at(5000).cheapest!.unitPrice4], ["Mill", 30_000]);
+  assert.match(at(60).quotes.find((x) => x.unitPrice4 === 40_000)!.notCompared!, /this price starts at 100 units, the order is 60/);
+  // Without a quantity: the smallest order every supplier takes, not the largest price break.
+  assert.equal(at().qty, 50);
+  assert.equal(at().qtyAssumed, true);
+
+  // A supplier's price breaks are one offer in the median, so three of them do not make it look too cheap or too dear.
+  const med = analyseSuppliers(quotes([
+    { supplier: "Mill", unit_price: 9, from_qty: 1, shipping: 0, duties_pct: 0 }, { supplier: "Mill", unit_price: 8, from_qty: 10, shipping: 0, duties_pct: 0 }, { supplier: "Mill", unit_price: 7, from_qty: 20, shipping: 0, duties_pct: 0 },
+    { supplier: "Trader", unit_price: 3, shipping: 0, duties_pct: 0 }, { supplier: "Shop", unit_price: 5, shipping: 0, duties_pct: 0 },
+  ]), { quantity: 50 }).items[0]!;
+  assert.equal(med.median4, 50_000, "3, 5 and 7: the middle one");
+  assert.deepEqual(med.risks, []);
+});
+
+test("E-855: price breaks and freight per unit are found under the names suppliers use", () => {
+  const t = readTable("quote.csv", "Vendor,Product,Price Break Qty,Unit Price,Currency,Freight per Unit,Duty,Link\nMill,Towel,100,4.00,USD,0.35,0,https://m.example/q\nMill,Towel,500,3.50,USD,0.30,0,https://m.example/q\n", SUPPLIER_COLUMNS);
+  const item = analyseSuppliers(t, { quantity: 499 }).items[0]!;
+  assert.deepEqual([item.cheapest!.unitPrice4, item.cheapest!.landed4], [40_000, 43_500]);
+  assert.equal(analyseSuppliers(t, { quantity: 500 }).items[0]!.cheapest!.landed4, 38_000);
+  assert.match(analyseSuppliers(t, { quantity: 20 }).items[0]!.risks.join("|"), /no quote can be compared at this quantity/);
+});
+
+// ---- E-972: a file in several currencies is not read as one ----
+const BANK_MIXED = "date,amount,currency,description\n2026-12-01,100.00,USD,Stripe payout\n2026-12-01,100.00,EUR,Stripe payout\n2026-12-02,-40.00,usd,Hosting\n2026-12-03,-12.00,EUR,Monthly account fee\n2026-12-05,75.00,USD,Lakeside\n";
+const LEDGER_MIXED = "date,amount,ccy,memo\n2026-12-01,100.00,EUR,Stripe payout\n2026-12-01,100.00,USD,Stripe payout\n2026-12-02,-40.00,US Dollar,Hosting\n2026-12-05,75.00,GBP,Lakeside\n";
+const pairs = (r: ReturnType<typeof reconcile>) => r.matches.map((m) => [m.bank.line, m.ledger.line]);
+
+test("E-972: lines are only paired in the same currency, and totals are given for each currency", () => {
+  const r = reconcile(readTable("bank.csv", BANK_MIXED, BANK_COLUMNS), readTable("ledger.csv", LEDGER_MIXED, LEDGER_COLUMNS));
+  assert.deepEqual(pairs(r), [[2, 3], [3, 2], [4, 4]], "100 USD is not 100 EUR, 75 USD is not 75 GBP");
+  assert.deepEqual([r.unmatchedBank.map((x) => x.line), r.unmatchedLedger.map((x) => x.line)], [[5, 6], [5]]);
+  assert.deepEqual(r.currencies, ["EUR", "GBP", "USD"]);
+  assert.match(r.causes.find((c) => c.side === "bank" && c.line === 6)!.detail, /ledger line 5 has the same number in GBP/);
+  const { summary, sections, assumptions } = reconcileReport(r);
+  const text = summary.join("\n");
+  assert.match(text, /USD: bank total 135\.00, ledger total 60\.00, difference 75\.00 = unmatched bank 75\.00 - unmatched ledger 0\.00\./);
+  assert.match(text, /EUR: bank total 88\.00, ledger total 100\.00, difference -12\.00 = unmatched bank -12\.00 - unmatched ledger 0\.00\./);
+  assert.match(text, /GBP: bank total 0\.00, ledger total 75\.00, difference -75\.00/);
+  assert.doesNotMatch(text, /Bank total 223/, "no sum over different currencies");
+  assert.match(sections[0]!.lines.join("\n"), /line 6, 2026-12-05, 75\.00 USD, Lakeside/);
+  assert.match(assumptions.join("\n"), /same currency.*nothing is converted/i);
+  const csv = reconciliationCsv(r);
+  assert.equal(csv.header.at(-1), "currency");
+  assert.deepEqual(csv.rows.map((row) => row.at(-1)), ["USD", "EUR", "USD", "EUR", "USD", "GBP"]);
+});
+
+test("E-972: neither a fee gap, a sum of rows, a late payment nor a duplicate is found across currencies", () => {
+  const r = reconcile(
+    readTable("b.csv", "date,amount,currency,description\n2026-12-01,300.00,USD,Transfer in\n2026-12-01,100.00,USD,Card settlement\n2026-12-02,50.00,USD,Refund\n2026-12-09,80.00,USD,Same\n2026-12-09,80.00,EUR,Same\n", BANK_COLUMNS),
+    readTable("l.csv", "date,amount,currency,memo\n2026-12-01,100.00,EUR,Part one\n2026-12-01,200.00,EUR,Part two\n2026-12-01,98.00,EUR,Settlement\n2026-12-20,50.00,EUR,Refund\n", LEDGER_COLUMNS));
+  assert.equal(r.matches.length, 0);
+  assert.deepEqual(r.duplicates, []);
+  assert.deepEqual(r.causes.filter((c) => c.kind !== "currency"), []);
+});
+
+test("E-972: a currency written in the amount counts, one that names none is compared with every currency unless it is given", () => {
+  const signs = reconcile(readTable("b.csv", "date,amount,description\n2026-12-01,€12.50,Coffee\n2026-12-01,$12.50,Coffee\n", BANK_COLUMNS), readTable("l.csv", "date,debit,credit,memo\n2026-12-01,CAD 12.50,,Coffee\n2026-12-01,12.50 EUR,,Coffee\n", LEDGER_COLUMNS));
+  assert.deepEqual(pairs(signs), [[2, 3], [3, 2]], "a bare $ may be any dollar, never a euro");
+
+  const bank = () => readTable("b.csv", "date,amount,description\n2026-12-01,20.00,Shop\n", BANK_COLUMNS);
+  const ledger = () => readTable("l.csv", "date,amount,currency,memo\n2026-12-01,20.00,EUR,Shop\n2026-12-03,20.00,USD,Shop\n", LEDGER_COLUMNS);
+  const open = reconcile(bank(), ledger());
+  assert.deepEqual(pairs(open), [[2, 2]]);
+  assert.match(reconcileReport(open).notes.join(" "), /1 bank line\(s\) name no currency.*EUR, USD.*currency/);
+  assert.deepEqual(pairs(reconcile(bank(), ledger(), { currency: "usd" })), [[2, 3]]);
+
+  // An accounting export whose Currency column belongs to its foreign amount: the amounts themselves are in one currency.
+  const home = reconcile(readTable("b.csv", "date,amount,currency,description\n2026-12-01,108.00,USD,Berlin GmbH\n", BANK_COLUMNS), readTable("l.csv", "date,amount,foreign amount,currency,memo\n2026-12-01,108.00,100.00,EUR,Berlin GmbH\n", LEDGER_COLUMNS));
+  assert.deepEqual(pairs(home), [[2, 2]]);
+  assert.match(reconcileReport(home).notes.join(" "), /l\.csv.*foreign amount/);
+
+  const odd = reconcile(readTable("b.csv", "date,amount,currency,description\n2026-12-01,5.00,shells,Beach\n", BANK_COLUMNS), readTable("l.csv", "date,amount,memo\n2026-12-01,5.00,Beach\n", LEDGER_COLUMNS));
+  assert.deepEqual(odd.skipped.map((s) => [s.line, s.reason]), [[2, 'currency: "shells" is not a currency code such as USD']]);
+});
+
+// ---- E-973: a shop names an item one way in its product data and another way on the page ----
+const shopPage = (o: { data: string; shown: string; label?: string }) => `<html><head><title>Mug shop</title><script type="application/ld+json">${JSON.stringify({ "@type": "Product", name: "Acme Ceramic Mug 350 ml, Blue", sku: "M-1", offers: { price: o.data, priceCurrency: "USD" } })}</script></head><body>
+  <h1>Blue Ceramic Mug</h1><p>$${o.shown}</p>${o.label ? `<p>${o.label} $${o.shown}</p>` : ""}<ul><li>Red Ceramic Mug $12.00</li><li>Teapot $24.90</li></ul></body></html>`;
+const snap = (html: string, day: number): Snapshot => { const p = extractPage(html); return { url: "https://shop.example/m", host: "shop.example", fetchedAt: `2026-12-0${day}T00:00:00.000Z`, ok: true, headlines: p.headlines, items: p.items, ...(p.title ? { title: p.title } : {}) }; };
+
+test("E-973: an item the page data and the visible text name differently is listed once; another item at the same price stays", () => {
+  const page = extractPage(shopPage({ data: "12.00", shown: "12.00", label: "Our price:" }));
+  assert.deepEqual(page.items.map((i) => [i.name, i.price]), [["Acme Ceramic Mug 350 ml, Blue", 1200], ["Red Ceramic Mug", 1200], ["Teapot", 2490]]);
+  assert.deepEqual(page.items[0]!.also, ["Blue Ceramic Mug", "Our price"]);
+  // Not the same price, not the same item: a sale shown on the page only stays visible.
+  assert.deepEqual(extractPage(shopPage({ data: "12.00", shown: "9.99" })).items.map((i) => [i.name, i.price]), [["Acme Ceramic Mug 350 ml, Blue", 1200], ["Blue Ceramic Mug", 999], ["Red Ceramic Mug", 1200], ["Teapot", 2490]]);
+});
+
+test("E-973: a price change between the two names is still a price change, and an older snapshot with both names reports nothing gone", () => {
+  const usual = snap(shopPage({ data: "12.00", shown: "12.00" }), 1), sale = snap(shopPage({ data: "12.00", shown: "9.99" }), 2);
+  assert.deepEqual(diffSnapshots(usual, sale).map((c) => [c.kind, c.oldPrice, c.newPrice]), [["price", 1200, 999]]);
+  assert.match(diffSnapshots(usual, sale)[0]!.text, /Acme Ceramic Mug 350 ml, Blue/);
+  assert.deepEqual(diffSnapshots(sale, { ...usual, fetchedAt: "2026-12-03T00:00:00.000Z" }).map((c) => [c.kind, c.oldPrice, c.newPrice]), [["price", 999, 1200]], "the sale is over");
+  // A snapshot written before this fix holds the item under both names.
+  const before: Snapshot = { ...usual, items: [...usual.items.map(({ also: _, ...i }) => i), { name: "Blue Ceramic Mug", price: 1200, raw: "$12.00" }] };
+  assert.deepEqual(diffSnapshots(before, usual), []);
+  // Both prices move together: one change, not two.
+  assert.deepEqual(diffSnapshots(usual, snap(shopPage({ data: "13.00", shown: "13.00" }), 4)).map((c) => [c.kind, c.oldPrice, c.newPrice]), [["price", 1200, 1300]]);
 });

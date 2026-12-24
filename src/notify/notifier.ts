@@ -72,7 +72,7 @@ export interface Notifier {
   /** The courier: history, preferences, summaries (ADR-0240). Absent in a notifier made without one. */
   courier?: Courier;
   /** For a short reply from Michael: the note that ties it to the mission of the notification it answers, or undefined. */
-  followUp(text: string): string | undefined;
+  followUp(text: string, repliedTo?: readonly string[]): string | undefined;
 }
 
 interface Held { title?: string; text: string; files?: string[]; at: string; entry?: string }
@@ -171,11 +171,13 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Qui
     },
     async ask(req, context) {
       const c = ordered().find((x) => x.ask);
-      if (!c?.ask) return false;
+      if (!c?.ask) { req.unanswered = "silence"; return false; }
+      req.context ??= context; // he is not in the conversation that asks: the question says what it is for
       try {
         return await c.ask(req, context);
       } catch (e) {
         opts.logger.warn("ask_failed", { channel: c.name, detail: opts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300) });
+        req.unanswered = "silence"; // the question never reached him
         return false;
       }
     },
@@ -202,6 +204,6 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Qui
     channels: () => ordered().map((c) => c.name),
     canAsk: () => list.some((c) => c.ask),
     ...(courier ? { courier } : {}),
-    followUp: (text: string) => courier?.followUp(text),
+    followUp: (text: string, repliedTo?: readonly string[]) => courier?.followUp(text, repliedTo),
   };
 }

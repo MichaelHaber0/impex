@@ -50,6 +50,8 @@ export interface ChatMessage {
   privateData?: boolean;
   continuation?: boolean; // user: this turn carries on the preceding task
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
+  /** user: IMPEX wrote this message to start a run nobody watches (a goal's session with its notes): the request in it, which alone is his (E-1497). */
+  request?: string;
   /** A compaction summary: the email addresses the summarized part could trace, carried on whole (E-256, ADR-0280). */
   addresses?: string[];
   /** When it was said (ISO), for the times shown in the chat. Older messages have none. */
@@ -80,14 +82,22 @@ export interface CatalogEntry {
   timeoutMs?: number;
   /** Found in the provider's own model list at start-up, not in the catalog. */
   discovered?: boolean;
+  /** His own endpoint, which he says keeps what it is sent private (IMPEX_CUSTOM_PRIVATE, E-93): may take his business data. */
+  keepsPrivate?: true;
   pricesCheckedOn: string; // ISO date
 }
 
 export interface ModelRequest {
   /** How hard to think for this request (ADR-0061); falls back to the global policy. */
   effort?: import("../config/index.ts").Effort;
-  /** Michael is waiting on a spoken answer: the fastest free models first (2026-11-19). */
+  /** Michael is waiting on a spoken answer, or only said hello: the fastest free models first (2026-11-19). */
   fast?: boolean;
+  /**
+   * The small free models last, as for hard work, without asking for more reasoning: who answers, not how long it thinks. For
+   * the rest of a task that has already worked (E-950), and for a message a person typed and waits for (E-1521): small models
+   * misread a mistyped or half-said message, and made up an answer to a question they did not know.
+   */
+  strongFirst?: boolean;
   system: string;
   messages: ChatMessage[];
   maxTokens: number;

@@ -5,7 +5,7 @@ import { nearlySame } from "../brain/initiative.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
 
 export const GOALS_GROUP = "goals";
-export const GOALS_DESCRIPTION = "long work you keep doing in the background across sessions";
+export const GOALS_DESCRIPTION = "long work in the background across sessions";
 export const GOALS_GRANTED = ["cancel_goal", "resume_goal", "pause_goal"] as const; // safe without asking
 
 export function describeGoal(g: Goal, now: number = Date.now(), halted = false): string {
@@ -64,6 +64,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
       "Start a background goal: work that is too long for this conversation (research across many sources, a multi-part build, anything Michael wants done while he is away). " +
       "You then work on it by yourself in sessions, each under the normal limits and approval rules, and message Michael when it is done or you need him. Michael is asked to approve each new goal.",
     risk: "reversible", // not granted: like a schedule, it creates future autonomous work
+    keepsText: true,
     input: startInput,
     async run({ title, objective, max_sessions, max_hours, due, where }, ctx) {
       const maxRounds = max_sessions ?? limits.maxRounds;

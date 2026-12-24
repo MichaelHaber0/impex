@@ -2,6 +2,7 @@
 // answer; until then a clock time in a reminder, an alarm or a schedule is a guess, and the prompt says so.
 import { z } from "zod";
 import { localIso, localWhen, zoneOffsetMin } from "../shared/local-time.ts";
+import { zoneSaid } from "../shared/zones.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import { validZone, type AccountState } from "./account-state.ts";
@@ -43,7 +44,12 @@ export function timezoneTool(o: { account: string; state: AccountState; tainted:
     name: "set_timezone", description: "Save the user's time zone once they said where they are or that they moved.", risk: "reversible", input,
     async run({ zone }) {
       if (o.tainted()) throw new NotAttempted("Not saved: only the user's own words say where they are.");
-      const known = validZone(zone);
+      // Everything at a clock time hangs on this, so nothing is picked for them: letters several countries use, a name without
+      // summer time and a misspelled city are asked about.
+      const { zone: meant, could } = zoneSaid(zone);
+      if (could.length === 1) throw new NotAttempted(`"${zone}" is not a time zone name. If they mean ${could[0]}, call set_timezone with exactly that.`);
+      if (could.length || (meant && /^\s*(?:gmt|greenwich|etc\/)/i.test(zone))) throw new NotAttempted(`"${zone}" does not say where they are${could.length ? ` (${could.join(", ")})` : ""}: ask which city they are in and use the time zone of that city.`);
+      const known = meant && validZone(meant);
       if (!known) throw new NotAttempted(`"${zone}" is not a time zone name. Use the IANA name, like America/New_York or Europe/London.`);
       o.state.set(o.account, "zone", known);
       o.changed?.(known);

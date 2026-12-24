@@ -43,8 +43,22 @@ through, and a name he wrote ("email Bob") bound to whatever address a mail chos
 - Cost: one scan of the conversation per task and one of the task's own messages per non-read-only call; the known set is
   capped at 5,000 addresses.
 
-## Limits (E-907)
-A memory note the model saved in an earlier conversation still makes an address known once the call that wrote it has left
-the history. Addresses split across a line or written "bob @ x.com" and internationalized addresses are refused. Phone
-numbers are not checked. A name that is not a contact binds to any address that holds the name (as before). All mocked:
-scripted models and fake mail tools; nothing live.
+## Amended 2026-12-23 (E-907, E-1487, E-1488)
+- **How he gives an address does not matter.** Said aloud and transcribed ("jane at acme dot example"), written with spaces or
+  hidden from robots on a page ("jane [at] acme.example"): the address the model writes is looked up in the text as typed,
+  whole words only. It is never read out the other way round, so "look at acme.example" offers no address.
+- **His "yes"** to a question the address stands in ("Is it jane@acme.example?") makes it known. A "yes" to another question
+  ("I could not trace x@y.z. Shall I look it up?") does not.
+- **A picture he sent** (a business card, a flyer): code cannot read it. For his next ten messages an address nothing else gives may
+  be kept (a contact, a note) and is asked about once per task before anything goes there, at every autonomy level; it was a
+  refusal, so "save this card" and "mail this person" failed. Without a picture nothing changes.
+- **Text kept for later** (`Tool.keepsText`: notes, contacts' notes, lists, reminders, scheduled tasks, goals) may hold only
+  traceable addresses: in a later run it counts as something he said or IMPEX knows.
+- A call's input is read string by string: read as JSON, an address after a line break was not seen as the model's own.
+
+## Limits
+Accepted (lead engineer, 2026-12-23): an address split across a line and internationalized addresses are refused, with the
+address named, because a look-alike cannot be told from the real one; a name that is not a contact binds to any address that
+holds the name (as before), since nothing else says who that person is; a file the model wrote earlier makes its addresses known
+when it is read again; notes saved before this change stay. Phone numbers are marked and asked about where a text goes to a
+contact (E-1205, ADR-0316), and not checked elsewhere. All mocked: scripted models and fake mail tools; nothing live.

@@ -36,6 +36,12 @@ Three open P2 findings with a live path and no owner:
    way out (mark the step skipped or failed with the reason), so a weak model is not stuck. Steps the runtime closes itself
    (`closeFromEvidence`) already excluded action titles.
 
+4. **Whom a step goes to counts as well** (E-983 (3), 2026-12-23). "Email Bob the report" and "Send the summary to the client" were held to
+   nothing: the first has no determiner after its verb, and any title with "report", "summary" or "reply" in it counted as an answer.
+   `stepGoesToSomeone` (`src/governor-asked.ts`, the reader the guard uses for his own words) says whether a title goes to somebody else: an
+   address, a number, "the client", or a name written as a name. Then it needs a changing tool. "Reply to the user", "Tell Michael the
+   result" and "Send the report" stay the answer; "Publish the report" does not.
+
 ## Not decided here
 Forwarded media other than caption and voice (a forwarded PDF is saved like any file and is third-party by its place only
 when read through the attachments folder; the file name is the sender's). E-983 lists what is left.
