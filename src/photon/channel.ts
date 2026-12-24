@@ -369,7 +369,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         if (work.safeword) {
           const answer = connector.safewordAnswer(work.messageId);
           // The word alone also answers the question that waits here, unless it is one that always needs his own yes.
-          const asked = answer?.opened && app.safeword.access.until() ? hub.opened(chat) : undefined;
+          const asked = answer?.opened && app.safeword.access.until() ? hub.opened(chat, answer.at) : undefined;
           const line = !answer ? "I restarted just then, so full access is closed. Say it again if you still need it."
             : [answer.text, asked ? OPENED[asked] : ""].filter(Boolean).join(" ");
           await hub.send(chat, line).catch(() => {});

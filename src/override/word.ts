@@ -228,14 +228,21 @@ export function createFinder(): Finder {
 export function spelled(word: string): { pattern: RegExp; clue: string } {
   const w = canonical(word);
   const alike = (c: string) => [c, ...Object.keys(FOLD).filter((k) => FOLD[k] === c)];
+  const gone = "[\\u{ad}\\u{200b}-\\u{200f}\\u{2060}-\\u{2064}\\u{fe00}-\\u{fe0f}\\u{feff}]*"; // signs nobody sees
+  /** The same letter in full width, as JSON may escape it and as an address does. */
+  const other = (c: string): string[] => [...new Set([c, c.toUpperCase()])].flatMap((x) => {
+    const n = x.codePointAt(0)!;
+    if (n > 0xffff) return [];
+    return [`\\\\u${n.toString(16).padStart(4, "0")}`, ...(n > 32 && n < 127 ? [`\\u{${(n + 0xfee0).toString(16)}}`, `%${n.toString(16).padStart(2, "0")}`] : [])];
+  });
   const one = (c: string) => {
-    if (c === " ") return "(?:\\s|\\\\[nrt])+";
+    if (c === " ") return "(?:\\s|\\\\[nrt]|%20|\\+|\\\\u00[2a]0)+";
     if (c === "-") return `[${alike(c).map((x) => `\\u{${x.codePointAt(0)!.toString(16)}}`).join("")}]+`;
     const ways = [...new Set(alike(c).flatMap((x) => [x, x.normalize("NFD")]))].map((x) => x.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"));
-    return ways.length > 1 ? `(?:${ways.join("|")})` : ways[0]!;
+    return `(?:${[...ways, ...other(c)].join("|")})`;
   };
   // A line break in JSON is written as a backslash and an "n": that "n" is no part of a word.
-  const pattern = new RegExp(`(?<=^|[^\\p{L}\\p{N}\\p{M}]|\\\\[nrtbf])${[...w].map(one).join("")}(?![\\p{L}\\p{N}\\p{M}])`, "giu");
+  const pattern = new RegExp(`(?<=^|[^\\p{L}\\p{N}\\p{M}]|\\\\[nrtbf])${[...w].map(one).join(gone)}(?![\\p{L}\\p{N}\\p{M}])`, "giu");
   const plain = [...w.matchAll(/[a-z0-9]{3,}/g)].map((m) => m[0]).sort((a, b) => b.length - a.length)[0] ?? "";
   return { pattern, clue: plain };
 }

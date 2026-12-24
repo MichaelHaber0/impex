@@ -82,8 +82,9 @@ export function createApprovalDesk(opts: { timeoutMs?: number; now?: () => numbe
     },
     opened(session) {
       const asked = [...pending.values()].filter((p) => p.session === session);
-      for (const p of asked) if (!p.stays) p.done(true);
-      return asked.some((p) => p.stays) ? "stays" : asked.length ? "answered" : undefined;
+      const his = (p: PendingApproval) => p.stays || p.context !== undefined; // a goal or a job asks, not what he just requested
+      for (const p of asked) if (!his(p)) p.done(true);
+      return asked.some(his) ? "stays" : asked.length ? "answered" : undefined;
     },
     approver(session, signal, context) {
       const always = new Set<string>();

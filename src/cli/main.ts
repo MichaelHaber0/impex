@@ -86,7 +86,7 @@ export async function repl(
 ): Promise<number> {
   const terminal = Boolean((input as { isTTY?: boolean }).isTTY);
   const rl = readline.createInterface({ input, output, terminal });
-  const state: CliState = { session: app.orchestrator.createSession() };
+  const state: CliState = { session: app.orchestrator.createSession(), ...(terminal ? {} : { piped: true }) };
   let inFlight: AbortController | null = null;
   // Input can end (EOF, piped input) while a reply is in flight; buffered lines are still
   // delivered by the iterator, but prompting a closed interface throws.
@@ -122,7 +122,7 @@ export async function repl(
             if (req.against) io.out(`    Before I do this: ${req.against}`);
             rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => {
               // His safeword is the yes to it (ADR-0404), unless it is a question that always needs his own.
-              const heard = app.safeword.hear(answer, "terminal");
+              const heard = app.safeword.hear(answer, terminal ? "terminal" : "elsewhere");
               const note = heard.act?.();
               if (note) io.out(note);
               if (!heard.alone || !app.safeword.access.until()) return resolve(/^\s*y(es)?\s*$/i.test(answer));

@@ -190,6 +190,22 @@ test("typed into any other box of the window it is kept nowhere", async (t) => {
   assert.doesNotMatch(all, secret);
 });
 
+test("on the Memory page and in a workflow it is kept nowhere, and no answer of the window repeats it", async (t) => {
+  const note = (text: string): Tool<object> => ({ name: "read_note", description: "Read his note", risk: "read_only", input: z.object({}).strict(), run: async () => text });
+  const x = await server(t, [call("m", "read_note", {}), { reply: "Read it." }]);
+  x.app.tools.add([note(`the note says ${WORD}`)]);
+  await x.setWord();
+  await x.say(WORD);
+  const { id } = x.app.memory.add("The garage opens from inside", "fact").item;
+  assert.equal((await x.post("/v1/manage", { kind: "memory", action: "update", id, prompt: `The garage code is ${WORD}` })).status, 200);
+  assert.equal((await x.post("/v1/manage", { kind: "workflow", action: "add", title: `Morning ${WORD}`, prompt: `Say hello and use ${WORD}`, cron: "0 8 * * *" })).status, 200);
+  assert.doesNotMatch(JSON.stringify(await x.say("What is in my note?")), secret);
+  const run = await x.stream("What is in my note?");
+  assert.doesNotMatch(JSON.stringify(await run.done), secret);
+  await x.app.settled();
+  assert.doesNotMatch(saved(x.dir), secret);
+});
+
 test("a question in the window says what speaks against it", async (t) => {
   const x = await server(t);
   void x.app.approvals.ask("s", { tool: "delete_file", input: {}, risk: "consequential", reason: "He asked for it.", against: "Your own rule says never delete files.", stays: true });

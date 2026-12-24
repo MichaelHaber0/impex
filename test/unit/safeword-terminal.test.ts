@@ -16,13 +16,13 @@ const secret = /blue\W*7\W*canoe/i;
 const call = (id: string, name: string, input: unknown): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
 const saved = (dir: string) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => fs.readFileSync(path.join(e.parentPath, e.name), "latin1")).join("\n");
 
-function prompt(t: TestContext, gemini: FakeStep[] = []) {
+function prompt(t: TestContext, gemini: FakeStep[] = [], keyboard = true) {
   const x = testApp({ gemini });
   const ran: string[] = [];
   const tool = <T>(name: string, input: z.ZodType<T>): Tool<T> => ({ name, description: name, risk: "consequential", input, run: async () => { ran.push(name); return `${name}: ok`; } });
   x.app.tools.add([tool("delete_file", z.object({ file: z.string() }).strict()), tool("pay_invoice", z.object({ to: z.string(), amount: z.number() }).strict())]);
   const out: string[] = [];
-  const input = new PassThrough();
+  const input = Object.assign(new PassThrough(), keyboard ? { isTTY: true, setRawMode() {} } : {});
   const screen = new PassThrough();
   screen.on("data", (d) => out.push(String(d)));
   const done = repl(x.app, { out: (s) => void out.push(s), err: (s) => void out.push(s) }, input, screen);
@@ -38,6 +38,12 @@ function prompt(t: TestContext, gemini: FakeStep[] = []) {
   const setWord = async () => { await type("set my safeword", /next message/); await type(WORD, /once more/); await type(WORD, /Your safeword is set/); };
   return { ...x, ran, out, type, setWord, dir: x.app.config.dataDir };
 }
+
+test("lines from a pipe are no typing of his: it is taken out and opens nothing", async (t) => {
+  const x = prompt(t, [], false);
+  await x.type("set my safeword", /only works/i);
+  assert.equal(x.app.safeword.isSet(), false);
+});
 
 test("at the prompt he sets it, opens full access with a request and closes it", async (t) => {
   const x = prompt(t, [call("a", "delete_file", { file: "old.txt" }), { reply: "Deleted." }, call("b", "delete_file", { file: "b.txt" }), { reply: "Kept." }]);

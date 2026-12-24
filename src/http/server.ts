@@ -61,6 +61,7 @@ import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
 import { createCallRoutes } from "../call/routes.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
 import { BY_VOICE } from "../override/says.ts";
+import { redactValue } from "../shared/logger.ts";
 import { OPENED } from "../shared/approval.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
@@ -140,7 +141,7 @@ function sameToken(given: string, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function send(res: http.ServerResponse, status: number, data: unknown): void {
+function sendJson(res: http.ServerResponse, status: number, data: unknown): void {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(JSON.stringify(data));
 }
@@ -304,6 +305,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   /** The same for the other boxes of the window that are kept: a title, a reminder, a reason. */
   const unsaid = <T,>(v: T): T => (typeof v === "string" ? app.safeword.clean(v) : Array.isArray(v) ? v.map(unsaid)
     : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unsaid(x)])) : v) as T;
+
+  /** No answer of the window repeats his safeword, wherever it stood (ADR-0404). */
+  const send = (res: http.ServerResponse, status: number, data: unknown) => sendJson(res, status, redactValue(data, app.safeword.hide));
 
   function state(): unknown {
     const plan = app.modelPlan();
@@ -885,7 +889,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!post) return send(res, 405, { error: "Use POST." });
         const m = await json(manage, 'Body must be JSON: {"kind": "...", "action": "...", "id"?: "..."}.');
         if (!m) return;
-        const r = await manageAction(app, m, now);
+        const r = await manageAction(app, unsaid(m), now);
         return send(res, r.status, r.data);
       }
       // IMPEX's own browser, live (ADR-0063): the current tab as a picture, and Michael's clicks and typing.
@@ -1062,7 +1066,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       running.set(sessionId, ac);
       // A stream sends one JSON object per line as things happen; the last line is the reply or an error.
       let ping: NodeJS.Timeout | undefined;
-      const emit = (event: object) => void (parsed.stream && !res.writableEnded && res.write(`${JSON.stringify(event)}\n`));
+      const emit = (event: object) => void (parsed.stream && !res.writableEnded && res.write(`${JSON.stringify(redactValue(event, app.safeword.hide))}\n`));
       if (parsed.stream) {
         streaming();
         emit({ type: "session", session: sessionId });

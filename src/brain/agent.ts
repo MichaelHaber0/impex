@@ -59,7 +59,7 @@ export interface ApprovalRequest {
   reason: string;
   /** What speaks against it, for him to read before he answers: his own rule, a made-up address, outside text (ADR-0404). */
   against?: string;
-  /** Full access does not answer it: it moves money or touches a stored secret (ADR-0404). */
+  /** His safeword alone does not answer it: it moves money, touches a stored secret, or outside text was read for it (ADR-0404). */
   stays?: true;
 }
 
@@ -1539,7 +1539,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           else {
             approved = await opts.approve({
               tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, ...(verdict.why ? { against: verdict.why } : {}),
-              ...(!valid.ok || staysShut(tool, valid.input, risk, userText) ? { stays: true } : {}),
+              ...(!valid.ok || tainted || staysShut(tool, valid.input, risk, userText) ? { stays: true } : {}),
             });
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
             if (approved && !tainted) for (const a of aside) agreed.add(a);

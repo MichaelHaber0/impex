@@ -28,7 +28,7 @@ const stored = photonSetup.extend({
 });
 
 /** What to tell him about a text with his safeword, and whether it was the word alone and opened full access. */
-export interface SafewordAnswer { text?: string | undefined; opened: boolean }
+export interface SafewordAnswer { text?: string | undefined; opened: boolean; at: number }
 
 /** `hear`: his safeword (ADR-0404), taken out of a text before it is written down anywhere. */
 export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" | "put" | "remove">, recordReceipt: RecordPhotonReceipt, request = globalThis.fetch, now = Date.now, hear?: (text: string) => Heard) {
@@ -152,7 +152,7 @@ export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" |
         if (first && heard?.act) {
           const text = heard.act();
           if (answers.size > 100) answers.delete(answers.keys().next().value!);
-          answers.set(event.messageId, { text, opened: heard.alone === true });
+          answers.set(event.messageId, { text, opened: heard.alone === true, at: Date.now() });
         }
         return 204;
       }

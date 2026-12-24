@@ -698,6 +698,8 @@ test("from the first time he says it in this process, any text can be cleared of
   x.restart();
   assert.equal(x.s.hide(`it is ${WORD}`), `it is ${WORD}`, "a fingerprint alone does not know the word");
   x.say(WORD);
+  const wide = [...WORD].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("");
+  for (const form of ["Blu\u200be7Canoe!", wide, "\\u0042lue7Canoe!", "\\u0062\\u006cue7canoe", "%42lue7Canoe%21"]) assert.match(x.s.hide(`<<${form}>>`), /^<<\[safeword\]\S{0,3}>>$/, form);
   assert.equal(x.s.hide(`a BLUE7CANOE b {"t":"blue7canoe\\n"} Blue7Canoes`), 'a [safeword] b {"t":"[safeword]\\n"} Blue7Canoes');
   x.say(`${WORD} change my safeword to purple canoe lake`);
   x.say("purple canoe lake");
@@ -728,4 +730,17 @@ test("those who need to know hear when it is set, changed, removed and opened; o
   assert.deepEqual(heard, ["changed", "opened"]);
   x.say(`${WORD} remove my safeword`);
   assert.deepEqual(heard, ["changed", "opened", "changed"]);
+});
+
+test("the fingerprint is blotted out too when a command turned it into other letters", () => {
+  const x = withWord();
+  const file = fs.readFileSync(path.join(x.dir, "safeword.json"), "utf8"), { hash, salt } = JSON.parse(file).words[0];
+  for (const shift of ["", "a", "ab"]) for (const text of [Buffer.from(shift + file).toString("base64"), Buffer.from(shift + file).toString("hex"), [...file].reverse().join("")]) {
+    const out = x.s.hide(`before ${text} after`);
+    assert.match(out, /^before .*\[safeword\].* after$/s);
+    for (const piece of [hash, salt]) for (const as of ["base64", "hex"] as const) assert.ok(!Buffer.from(out.replace(/before | after/g, ""), as).toString("utf8").includes(piece));
+    assert.ok(![...out].reverse().join("").includes(hash));
+  }
+  const plain = "x".repeat(100) + " an ordinary answer";
+  assert.equal(x.s.hide(plain), plain);
 });

@@ -126,6 +126,13 @@ function slip(text: string, print: Print): boolean {
   return !/^[/#@]|:\/\/|^www\.|@[\w-]+\.\w|\.[a-z][a-z0-9]{1,4}$/i.test(w); // a command, a tag, an address, a file
 }
 
+/** How a command may have rewritten a piece of the fingerprint: hex, turned round, and base64 wherever in the file it began. */
+function disguised(piece: string): string[] {
+  const bytes = Buffer.from(piece), hex = bytes.toString("hex");
+  const packed = [0, 1, 2].map((n) => Buffer.concat([Buffer.alloc(n), bytes]).toString("base64").replace(/=+$/, "").slice(n ? n + 1 : 0, -2));
+  return [hex, hex.toUpperCase(), [...piece].reverse().join(""), ...packed];
+}
+
 export function createSafeword(o: SafewordOptions): Safeword {
   const now = o.now ?? Date.now;
   const warn = o.warn ?? ((detail: string) => console.error(`IMPEX: ${detail}`));
@@ -419,7 +426,11 @@ export function createSafeword(o: SafewordOptions): Safeword {
   /** The fingerprint must not go around either: who has it can try words on it. So its whole entry goes, with what it says about the word. */
   const withoutPrint = (text: string): string => {
     const print = keeper.print();
-    const pieces = print ? [print.salt, print.hash].filter((s) => text.includes(s)).map((s) => s.replace(/[+/=]/g, "\\$&")) : [];
+    if (!print) return text;
+    // Turned into other letters by a command (base64, hex, turned round), it is still the fingerprint.
+    const wide = text.length > 60 ? [print.salt, print.hash].flatMap(disguised).filter((s) => text.includes(s)) : [];
+    if (wide.length) text = text.replace(new RegExp(`[\\w+/=-]*(?:${wide.map((s) => s.replace(/[+/=]/g, "\\$&")).join("|")})[\\w+/=-]*`, "g"), MARK);
+    const pieces = [print.salt, print.hash].filter((s) => text.includes(s)).map((s) => s.replace(/[+/=]/g, "\\$&"));
     return pieces.length ? text.replace(new RegExp(`\\{[^{}]*(?:${pieces.join("|")})[^{}]*\\}|${pieces.join("|")}`, "g"), MARK) : text;
   };
 

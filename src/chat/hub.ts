@@ -137,7 +137,7 @@ export interface ChatHub<K extends string | number> {
   /** An approval question is waiting for this chat's answer. */
   asking(chat: K): boolean;
   /** He opened full access (ADR-0404): that answers the question waiting here, unless it is one that always needs his own yes. */
-  opened(chat: K): "answered" | "stays" | undefined;
+  opened(chat: K, typed: number): "answered" | "stays" | undefined;
 }
 
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
@@ -229,7 +229,7 @@ interface ChatState {
   abort: AbortController | undefined;
   waiter: ((text: string) => void) | undefined;
   /** What the waiting question is about. */
-  asked?: ApprovalRequest | undefined;
+  asked?: { stays: boolean; at: number } | undefined;
   running: Promise<void> | undefined;
   approvals: Promise<unknown>; // tail of this chat's approval questions
   /** Tasks running alongside the main one (several messages at once). */
@@ -355,13 +355,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   }
 
   /** One question at a time per chat (a chat task and a scheduled job may both ask): the next waits its turn. */
-  function askApproval(chat: K, req: ApprovalRequest, signal: AbortSignal = opts.signal): Promise<boolean> {
+  function askApproval(chat: K, req: ApprovalRequest, signal: AbortSignal = opts.signal, own = false): Promise<boolean> {
     const state = stateOf(chat);
     const answer = state.approvals.then(async () => {
       if (signal.aborted) return false;
       state.call?.say("I need a yes or no from you for that. I texted you the question.", "command");
       await sendChat(chat, approvalQuestion(req));
-      state.asked = req;
+      state.asked = { stays: !own || Boolean(req.stays), at: Date.now() };
       const said = await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
       state.asked = undefined;
       if (!signal.aborted) opts.sessionLog?.note(rec(chat), { t: "approval", tool: req.tool, outcome: said === "" ? "timeout" : isYes(said) ? "yes" : "no" });
@@ -499,7 +499,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const run = (): Promise<Outcome> => item.resume ? item.resume.run({
         signal: taskSignal, onStep: progressOf.onStep, onPlan: progressOf.onPlan,
         ...(instructions ? { systemHint: instructions } : {}),
-        approve: (req) => askApproval(chat, req, taskSignal),
+        approve: (req) => askApproval(chat, req, taskSignal, true),
         say: (line) => void send(chat, line),
       }) : app.orchestrator.handle(session, (reacted ? `${reacted}\n\n` : "") + (text || (attachments?.images?.length ? "(a picture)" : "(a file)")) + files, {
         signal: taskSignal,
@@ -509,7 +509,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         ...(instructions || followNote ? { systemHint: [instructions, followNote].filter(Boolean).join("\n\n") } : {}),
         ...(item.call ? { spoken: true, inbox: () => item.call!.added.splice(0) } : {}),
         ...(item.fullAccess ? { fullAccess: item.fullAccess } : {}),
-        approve: (req) => askApproval(chat, req, taskSignal),
+        approve: (req) => askApproval(chat, req, taskSignal, true),
         ...(attachments?.images?.length ? { images: attachments.images } : {}),
       }).then((reply) => ({ reply }));
       // Tools see which chat asked (a reminder set here is sent back here).
@@ -610,7 +610,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       enqueue(chat, { text: words, call: { added: [] } });
       return "task";
     },
-    askApproval,
+    askApproval: (chat, req, signal) => askApproval(chat, req, signal),
     noteReaction(chat, line) {
       const state = stateOf(chat);
       state.reactions = [...state.reactions, line].slice(-5);
@@ -623,10 +623,10 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     asking(chat) {
       return Boolean(chats.get(chat)?.waiter);
     },
-    opened(chat) {
+    opened(chat, typed) {
       const state = chats.get(chat);
       if (!state?.waiter) return undefined;
-      if (state.asked?.stays) return "stays";
+      if (!state.asked || state.asked.stays || typed <= state.asked.at) return "stays";
       state.waiter("yes");
       return "answered";
     },
