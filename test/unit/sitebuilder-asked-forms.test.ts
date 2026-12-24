@@ -102,6 +102,23 @@ test("E-1416: the build says which asked-for form is still missing, with a corre
   assert.doesNotMatch((await kit("A site for Alder Physio, hello@alder-physio.test. No booking form, people should just write.")({ spec: pages({ type: "contact", title: "Write to us" }) })).text, /they asked for/);
 });
 
+test("E-1416: a site without any form is told of the one they asked for, too, and where it goes", async () => {
+  const said = "A site for Alder Physio, hello@alder-physio.test: a page about us and a wholesale inquiry form for clinics", about = { slug: "about", title: "About us", sections: [{ type: "text", body: "We treat backs, knees and shoulders. Come by without an appointment on weekday mornings." }] };
+  const build = kit(said), home = pages({ type: "text", title: "What we do", body: "Backs, knees and shoulders." });
+  const none = await build({ spec: { ...home, pages: [...home.pages, about] } });
+  const fix = /The "Wholesale inquiry" form they asked for is not there yet[^\n]*fix: (\[.*\])/.exec(none.text);
+  assert.ok(fix, none.text);
+  const then = await build({ fix: JSON.parse(fix[1]!) });
+  assert.match(then.text, /^Built 3 page\(s\)[^\n]*wholesale-inquiry\.html/, then.text);
+  assert.doesNotMatch(then.text, /they asked for/);
+  // A page that is there for it takes it.
+  const page = await kit(said)({ spec: { ...home, pages: [...home.pages, about, { slug: "wholesale", title: "Wholesale", sections: [{ type: "text", body: "Clinics order tape and bands from us by the box. Tell us what you need and how often." }] }] } });
+  const there = /not there yet[^\n]*fix: (\[.*\])/.exec(page.text);
+  assert.equal((JSON.parse(there?.[1] ?? "[{}]") as Array<{ at?: string }>)[0]!.at, "pages.2.sections.+", page.text);
+  // Nobody asked for one: nothing is said.
+  assert.doesNotMatch((await kit("A site for Alder Physio, hello@alder-physio.test, with a page about us")({ spec: { ...home, pages: [...home.pages, about] } })).text, /they asked for/);
+});
+
 test("E-1416: the plan hands over every form that was asked for", () => {
   const plan = (r: string) => describePlan(planSite(r), r);
   assert.match(plan("a clinic site with a patient intake form and an appointment form"), /"formTitle": "Patient intake".*"formTitle": "Appointment"/);

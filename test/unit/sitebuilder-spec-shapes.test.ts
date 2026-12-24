@@ -239,3 +239,31 @@ test("E-1971 review: an app's views without a name get one that no other view ha
   assert.equal(new Set(app.spec.views.map((v) => v.slug)).size, 3);
   assert.equal(app.spec.views[2]!.slug, "view-2", "the view that has the name keeps it");
 });
+
+test("E-1985, live 2026-12-24: a section that stands among the pages belongs to the page before it", () => {
+  // A bracket closed the home page behind its hero: its other sections came as pages, one of them became a page of its own, and two
+  // refused the whole description.
+  const hero = { type: "hero", title: "Cooked over embers" }, list = { type: "menu", title: "Tonight", items: [{ dish: "Charred leeks", price: 9 }] }, cta = { type: "cta", title: "Come by", action: { label: "Call us", href: "tel:+15550001111" } };
+  const pages = (given: unknown[]) => { const r = readSpec({ name: "Casa Lumbre", ...OWN, pages: given }, NAMED); assert.ok(r.spec?.kind === "site", JSON.stringify([r.problems, r.notes])); return { pages: r.spec.pages.map((p) => [p.slug, p.sections.map((x) => x.type)]), notes: r.notes.join("\n") }; };
+  const about = { slug: "about", title: "About", sections: [{ type: "text", body: "Two cooks and a grill." }] };
+  const stray = pages([{ slug: "", title: "Home", sections: [hero] }, list, cta, about]);
+  assert.deepEqual(stray.pages, [["", ["hero", "list", "cta"]], ["about", ["text"]]]);
+  assert.match(stray.notes, /pages\.1 and pages\.2 \(menu, cta\) are sections, not pages: they stand on "Home", the page before them, and the pages after them move up by 2\./);
+  // A page without sections takes those behind it; without any page before them they are the home page.
+  assert.deepEqual(pages([{ slug: "", title: "Home" }, hero, about, { type: "contact" }]).pages, [["", ["hero"]], ["about", ["text", "contact"]]]);
+  assert.deepEqual(pages([hero, list]).pages, [["", ["hero", "list"]]]);
+  // A page may carry a type; with an address or sections of its own it is one.
+  assert.deepEqual(pages([{ slug: "", title: "Home", sections: [hero] }, { type: "contact", slug: "contact", title: "Contact", sections: [{ type: "contact" }] }, { type: "text", path: "/story", title: "Story", body: "Two cooks and a grill." }]).pages, [["", ["hero"]], ["contact", ["contact"]], ["story", ["text"]]]);
+});
+
+test("E-1989, live 2026-12-24: a page sent without a title and an address goes by its headline", () => {
+  const home = { slug: "", title: "Home", sections: [{ type: "hero", title: "Cooked over embers" }] };
+  const pages = (given: unknown[]) => { const r = readSpec({ name: "Casa Lumbre", ...OWN, pages: given }, NAMED); assert.ok(r.spec?.kind === "site", JSON.stringify([r.problems, r.notes])); return { pages: r.spec.pages.map((p) => [p.slug, p.title]), notes: r.notes.join("\n") }; };
+  const out = pages([home, { sections: [{ type: "hero", title: "What we cook tonight", text: "Four plates over oak." }, { type: "text", title: "More", body: "Two cooks and a grill." }] }]);
+  assert.deepEqual(out.pages, [["", "Home"], ["what-we-cook-tonight", "What we cook tonight"]]);
+  assert.match(out.notes, /pages\.1: it had no title and no slug, so it goes by its headline, "What we cook tonight"\./);
+  // Without a headline at its top, the first title on it names it; the home page keeps its own name.
+  assert.deepEqual(pages([{ sections: home.sections }, { sections: [{ type: "text", body: "Two cooks." }, { type: "text", title: "Our oven", body: "Brick." }] }]).pages, [["", "Home"], ["our-oven", "Our oven"]]);
+  // Nothing on it names it: that is still a fault to put right.
+  assert.equal(readSpec({ name: "Casa Lumbre", ...OWN, pages: [home, { sections: [{ type: "text", body: "Two cooks." }] }] }, NAMED).problems.length > 0, true);
+});

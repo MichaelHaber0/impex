@@ -385,7 +385,7 @@ export function siteImageTool(o: { /** The workspace a call means (E-1405). */ a
     timeoutMs: 120_000,
     serviceFor: () => "wikimedia-commons",
     input: z.object({
-      workspace: z.string().regex(/^w-[a-z0-9]{12}$/).optional().describe("The workspace id; leave out for the site this conversation builds."),
+      workspace: z.string().max(200).optional().describe("The workspace id; leave out for the site this conversation builds."),
       dir: z.string().min(1).max(100).default("site").describe("The site's folder in the workspace (default site)."),
       query: z.string().trim().min(3).max(100).describe("What to search for, in English works best: \"sourdough bread loaf\", \"bicycle repair workshop\"."),
       alt: z.string().trim().min(8).max(200).describe("The alt text: what the picture will show the visitor, in the site's language. Required."),

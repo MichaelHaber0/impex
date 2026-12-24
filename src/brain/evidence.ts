@@ -128,7 +128,7 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     if (later.some((x) => x.ok && signature(x) === sig)) return;
     // A picture that did not come, for a site that passed its full test afterwards: that test fails on a missing picture, so the
     // site is finished without it (E-1298). That it has none is said with the site itself (`siteBuilderStatus`).
-    if (s.tool === "site_image" && !s.unknown && later.some((x) => siteProved(x) && siteDirOf(x) === siteDirOf(s) && (typeof inputOf(s).workspace !== "string" || siteKey(x) === siteKey(s)))) return;
+    if (s.tool === "site_image" && !s.unknown && later.some((x) => siteProved(x) && siteDirOf(x) === siteDirOf(s) && (workspaceOf(s) === undefined || siteKey(x) === siteKey(s)))) return;
     // A site spec that was refused before anything was written, for a site that was built and later passed its full check:
     // nothing is left undone by it (E-1294).
     if (s.tool === "site_build" && !s.denied && !s.unknown && /nothing was written/i.test(s.output.split("\n")[0]!)
@@ -291,8 +291,13 @@ const inputOf = (s: StepRecord): Record<string, unknown> => (s.input && typeof s
 const siteDirOf = (s: StepRecord) => norm(typeof inputOf(s).dir === "string" ? inputOf(s).dir as string : "site").replace(/\/+$/, "");
 /** A site check that passed in full in a real browser (not "PARTIAL", not on the files only). */
 const siteProved = (s: StepRecord) => s.tool === "site_check" && s.ok && /^Result: PASS \(\d+ blocker[^\n]*Tested in headless Chrome/.test(s.output);
-/** The site a step is about: its workspace (given, or named in the answer of a build that made one) and folder. */
-const siteKey = (s: StepRecord) => `${typeof inputOf(s).workspace === "string" ? inputOf(s).workspace as string : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1] ?? ""}/${siteDirOf(s)}`;
+/** The workspace a step worked in: the one it was given, or, where that was left out or cannot be one (E-1983), the one its answer names. */
+export function workspaceOf(s: StepRecord): string | undefined {
+  const given = inputOf(s).workspace;
+  return typeof given === "string" && /^w-[a-z0-9]{12}$/.test(given.trim()) ? given.trim() : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1];
+}
+/** The site a step is about: its workspace and folder. */
+const siteKey = (s: StepRecord) => `${workspaceOf(s) ?? ""}/${siteDirOf(s)}`;
 /** The verdict of a site check that ran to its end. */
 const siteVerdict = (s: StepRecord): "PASS" | "FAIL" | undefined => (s.tool === "site_check" ? /^Result: (PASS|FAIL)\b/.exec(s.output)?.[1] as "PASS" | "FAIL" | undefined : undefined);
 /** How closely a site check looked: 0 only the files, 1 some pages or widths, 2 everything in a real browser. */
@@ -315,9 +320,9 @@ function replacedSite(steps: readonly StepRecord[], i: number): boolean {
  * folder and workspace that was checked, and only when the check came after the change.
  */
 const testedAsSite = (steps: readonly StepRecord[], i: number): boolean => {
-  const c = steps[i]!, p = pathOf(c);
-  return p !== undefined && typeof inputOf(c).workspace === "string" && steps.slice(i + 1).some((x) =>
-    siteProved(x) && inputOf(x).workspace === inputOf(c).workspace && norm(p).startsWith(`${siteDirOf(x)}/`) && !norm(p).split("/").includes(".."));
+  const c = steps[i]!, p = pathOf(c), at = typeof inputOf(c).workspace === "string" ? workspaceOf(c) : undefined;
+  return p !== undefined && at !== undefined && steps.slice(i + 1).some((x) =>
+    siteProved(x) && workspaceOf(x) === at && norm(p).startsWith(`${siteDirOf(x)}/`) && !norm(p).split("/").includes(".."));
 };
 
 /** The code check for any task: source code that changed needs a passing check after the last change, one that exercised what was built. */
@@ -378,7 +383,7 @@ const CHANGES_SITE = /^(?:site_build|site_image|workspace_(?:write|edit|unzip|mo
  */
 export function changesSite(s: StepRecord, ws: string | undefined, dir: string): boolean {
   if (!CHANGES_SITE.test(s.tool) || (!s.ok && s.tool !== "workspace_run")) return false; // a run that failed halfway has changed what it had changed
-  const i = inputOf(s), at = typeof i.workspace === "string" ? i.workspace : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1];
+  const i = inputOf(s), at = workspaceOf(s);
   if (ws !== undefined && at !== undefined && at !== ws) return false;
   const inside = (p: string): boolean => { const n = norm(p).replace(/^(?:\.?\/)+/, "").replace(/\/+$/, ""); return n === "" || n === "." || n === dir || n.startsWith(`${dir}/`) || dir.startsWith(`${n}/`); };
   if (s.tool.startsWith("site_")) return siteDirOf(s) === dir;

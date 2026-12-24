@@ -17,11 +17,25 @@ test("E-1973 review: no text holds the process: brackets, quotes, commas and spa
   for (const [what, text] of Object.entries({
     "objects as values, the last brace missing": `{${Array.from({ length: 30_000 }, (_, i) => `"${i}":{}`).join(",")}`, "a real description, the last brace missing": JSON.stringify({ pages: [{ sections: entries }] }).slice(0, -1),
     '{"a": again and again': rep('{"a":'), "entries closed too early": rep('[{"a":1},"b":2},'), "brackets that open": rep("["), "braces that open": rep("{"), "quotes": rep('"'), "backslashes in a word": `"${rep("\\")}`, "commas and spaces": rep(",    "),
-    "a fence before spaces": `\`\`\`${rep(" ")}x`, "a fence before line breaks": `\`\`\`json${rep("\n")}{`,
+    "closed too early again and again": `{"a":[1${rep(']},2')}`, "closed far too early": `${rep("[")}${rep("]")},1`, "a fence before spaces": `\`\`\`${rep(" ")}x`, "a fence before line breaks": `\`\`\`json${rep("\n")}{`,
   })) {
     const from = performance.now();
     parseLooseJson(text, { ends: true });
     const ms = performance.now() - from;
     assert.ok(ms < 3000, `${what}: ${Math.round(ms)} ms for ${Math.round(text.length / 1024)} KB`);
   }
+});
+
+test("E-1984, live 2026-12-24: text that goes on behind its end was closed too early, and what follows is read where it fits", () => {
+  const read = (text: string) => { const r = parseLooseJson(text, { ends: true }); return r.ok ? [r.value, r.early ?? false] : r.why; };
+  // The next entry of the outermost list, or the next field of the whole.
+  assert.deepEqual(read('{"pages": [{"a": 1}]}, {"b": 2}]}'), [{ pages: [{ a: 1 }, { b: 2 }] }, true]);
+  assert.deepEqual(read('{"pages": [{"a": [1]}]}, "footer": {"text": "Hi, there"}}'), [{ pages: [{ a: [1] }], footer: { text: "Hi, there" } }, true]);
+  // A page closed behind its first section, as the model wrote it: every later page came after the end.
+  const text = '{"name": "Harvest Coffee", "pages": [{"slug": "", "sections": [{"type": "hero", "actions": [{"label": "Shop"}]}]}, {"type": "list", "items": [{"name": "Guji"}]}]}, {"slug": "about", "sections": [{"type": "text", "body": "We roast."}]}]}';
+  assert.deepEqual(read(text), [{ name: "Harvest Coffee", pages: [{ slug: "", sections: [{ type: "hero", actions: [{ label: "Shop" }] }] }, { type: "list", items: [{ name: "Guji" }] }, { slug: "about", sections: [{ type: "text", body: "We roast." }] }] }, true]);
+  assert.deepEqual(read('{"a": [1]}, {"b": 2}}'), [{ a: [1, { b: 2 }] }, true], "the only list there is");
+  // What was well formed is left alone, and what does not go on is not made to.
+  assert.deepEqual(read('{"a": [1]}'), [{ a: [1] }, false]);
+  for (const other of ['{"a": 1} {"b": 2}', '{"a": 1}, and that is the site', '{"a": 1}, {"b": 2}']) assert.equal(typeof read(other), "string", other);
 });

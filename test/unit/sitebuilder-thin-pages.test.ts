@@ -67,7 +67,7 @@ test("E-1981: a page is judged by its own part: three names or one sentence fail
   assert.equal(page("<main><h1>Hello</h1></main>"), 1);
   assert.equal(page("<h1>Hello</h1><p>Come in.</p>"), 1);
   assert.equal(page("<main><h1>Hello</h1><picture><source srcset='a.webp'><img src='a.jpg' alt='The loft'></picture></main>"), 1, "one picture in two tags is one");
-  for (const other of ["<iframe title='Map' src='https://maps.test/x'></iframe>", "<video src='a.mp4'></video>", "<canvas></canvas>", "<table><tr><th>Mon</th><td>9-5</td></tr></table>", "<label>Kilos <input name='k'></label>", "<a href='tel:+442079460812'>Call us</a>", "<address>12 Net Loft Lane</address>", "<img src='a.jpg' alt='The loft'><img src='b.jpg' alt='The roaster'>", "<ul><li>Soup £4.50</li><li>Bread 2 €</li></ul>"]) assert.equal(page(`<main><h1>Hello</h1>${other}</main>`), 0, other);
+  for (const other of ["<iframe title='Map' src='https://maps.test/x'></iframe>", "<video src='a.mp4'></video>", "<canvas></canvas>", "<table><tr><th>Mon</th><td>9-5</td></tr></table>", "<label>Kilos <input name='k'></label>", "<a href='tel:+15550001111'>Call us</a>", "<address>12 Net Loft Lane</address>", "<img src='a.jpg' alt='The loft'><img src='b.jpg' alt='The roaster'>", "<ul><li>Soup £4.50</li><li>Bread 2 €</li></ul>"]) assert.equal(page(`<main><h1>Hello</h1>${other}</main>`), 0, other);
 });
 
 test("E-1981: the build names the pages that say too little and the places that hold a name alone, before a check has to fail them", async () => {

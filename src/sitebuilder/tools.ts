@@ -9,7 +9,7 @@ import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { makeZip } from "../workspace/artifacts.ts";
 import type { CapabilityRegistry } from "../workspace/capabilities.ts";
 import { cleanRelative } from "../workspace/paths.ts";
-import { QuotaError, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "../workspace/store.ts";
+import { QuotaError, workspaceId, type TenantWorkspaces, type Workspace, type WorkspaceStore } from "../workspace/store.ts";
 import { ownerFacts, type OwnerWords } from "./facts.ts";
 import { afterPass, checkSite, fromElsewhere, notReady, type Measured, type Remembered, type SiteReport } from "./check.ts";
 import { CREDITS_FILE, creditsOf, handWrittenCredits, readyFor, sealProblems, siteImageTool, sniffImage, takeAlong } from "./images.ts";
@@ -17,9 +17,9 @@ import { onThePages, tooLittle } from "./inventory.ts";
 import { scanSite, siteDigest, siteTakes, thinPages } from "./check-static.ts";
 import { lineOf, perFinding } from "./findings.ts";
 import { changedSince, handWritten, lastBuild, manifestOf, notesTakenOff } from "./hand-edits.ts";
-import { applyFixes, readFixes } from "./fix.ts";
+import { applyFixes, inValueOf, readFixes } from "./fix.ts";
 import { flowSchema, givenFlow, namedFlow, sameName } from "./flows.ts";
-import { formsAskedFor } from "./asked-forms.ts";
+import { owedForm } from "./asked-forms.ts";
 import { moodFromWords } from "./design.ts";
 import { describePlan, planSite, spaced } from "./kinds.ts";
 import { renderSite } from "./render.ts";
@@ -60,8 +60,8 @@ export interface SiteToolOptions {
   pause?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
-const wsId = z.string().regex(/^w-[a-z0-9]{12}$/).optional().describe("The workspace id; leave out to use (or create) the one for this site.");
-const wsLast = z.string().regex(/^w-[a-z0-9]{12}$/).optional().describe("The workspace id; leave out for the site this conversation built last.");
+const wsId = z.string().max(200).optional().describe("The workspace id; leave out to use (or create) the one for this site.");
+const wsLast = z.string().max(200).optional().describe("The workspace id; leave out for the site this conversation built last.");
 /** The flows of the last checks, kept with the site (E-1399). Not part of it: scanSite leaves .site/ out of the digest and the package. */
 const FLOWS_FILE = ".site/flows.json", MAX_FLOWS = 12;
 const keptFlows = z.object({ flows: z.array(z.object({ flow: flowSchema, passed: z.boolean() })).max(MAX_FLOWS) });
@@ -88,6 +88,8 @@ const holdsPages = (v: unknown): boolean => {
 };
 /** What a description says and the site does not have, or has in another way: the model must know, in a refusal too. */
 const differently = (read: Reading): string[] => (read.notes.length ? [`Read differently from what you sent:\n${read.notes.map((n) => `- ${n}`).join("\n")}`] : []);
+/** What to do about a page or a form that is gone (E-1987): "only if the owner asked for it to go" made a model put back what nobody had asked for. */
+const LET_GO = 'If the owner asked for it, put it back. If it was your own idea or a mistake, call site_build with nothing but removed: "why it went".';
 const dirIn = z.string().min(1).max(100).default("site").describe("The folder in the workspace that holds the site (default site).");
 const tail = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[...cut]` : s);
 
@@ -165,8 +167,9 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     const forward = !sent.fixed || (before !== undefined && ((before.stage === "schema" && stage === "rules") || (before.stage === stage && open.every((at) => before.open?.includes(at)))));
     const kept = forward && keep(here, { value: read.value, site: sent.workspace ?? sameSite(here, read.value), stage, open });
     const call = `"fix": [{ "at": "${open.find(Boolean) ?? "pages.0.sections.0.title"}", "value": ... }] (one entry for each place; without a value the place is removed)`;
+    const inside = open.map((at) => inValueOf(sent.given, sent.parts ?? new Map(), at)), wrong = inside[0];
     const next = kept ? [`What you sent is kept: do not send it again. Call site_build with the corrections only, no spec: ${call}. site_plan lists the fields of every section type.`]
-      : sent.fixed ? [`Nothing was changed, by none of these corrections. Send them again with the wrong one put right: ${call}.`] : [];
+      : sent.fixed ? [`Nothing was changed, by none of these corrections. ${wrong ? `Send all of them again, with ${[...new Set(inside.flatMap((x) => (x?.at === wrong.at && x.rest ? [x.rest] : [])))].slice(0, 6).join(", ") || "it"} put right in the value of "${wrong.at}"` : `Send them again with the wrong one put right: ${call}`}.`] : [];
     return { text: [text, ...differently(read), ...next].join("\n"), failed: true };
   };
   /** Links to pages nobody described: a model that sends one page at a time is told how to send the others (E-1976). */
@@ -199,7 +202,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
 
   // ---------------------------------------------------------------- build
   /** What a call describes, and from what: `from` is the refused description it corrects, `fixed` that it holds corrections. */
-  interface Sent { given: unknown; workspace: string | undefined; fixed?: boolean; from?: Draft | undefined; notes: string[] }
+  interface Sent { given: unknown; workspace: string | undefined; fixed?: boolean; parts?: ReadonlyMap<object, string>; from?: Draft | undefined; notes: string[] }
   /** A whole spec, or corrections of the one sent before or of the site that was built. A text says why it describes nothing. */
   const described = (i: { workspace?: string | undefined; spec?: unknown; fix?: unknown; removed?: string | undefined }, dir: string, here: string, sessionId: string | undefined): Sent | string => {
     // Small models fill in every field they are shown: an empty one says nothing.
@@ -212,6 +215,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (!read.ok) return `The spec is not valid, nothing was written:\n- (spec): it was sent as text and that text is not valid JSON (${read.why}). Send the spec as JSON object fields, not as a string.`;
       given = read.value;
       if (read.added) notes.push(`The text ended ${read.added} bracket${read.added === 1 ? "" : "s"} too early; ${read.added === 1 ? "it was" : "they were"} added. If a page or a section is missing, add it with "fix".`);
+      if (read.early) notes.push("One of its brackets closed too early; what stood behind it is read as going on there. If a section is on the wrong page, move it with \"fix\".");
     }
     const fixes = blank(i.fix) ? undefined : readFixes(i.fix);
     if (typeof fixes === "string") return fixes;
@@ -257,7 +261,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     }
     if (!fixes) return { given: base, workspace, from, notes };
     const done = applyFixes(base, fixes, { gone: i.removed !== undefined });
-    return "problems" in done ? `Nothing was changed:\n${done.problems.slice(0, 12).map((p) => `- ${p}`).join("\n")}` : { given: done.value, workspace, fixed: true, from, notes: done.notes };
+    return "problems" in done ? `Nothing was changed:\n${done.problems.slice(0, 12).map((p) => `- ${p}`).join("\n")}` : { given: done.value, workspace, fixed: true, parts: done.parts, from, notes: done.notes };
   };
   const live = new Map<string, Preview>();
   const timers = new Map<string, NodeJS.Timeout>();
@@ -267,7 +271,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     risk: "reversible",
     contained: true,
     group: SITE_GROUP,
-    input: z.object({ workspace: wsId, dir: dirIn, spec: z.unknown().optional().describe("The site spec: { name, tagline?, description?, lang?, baseUrl?, design?: { mood?, brand?, scheme?, fonts?, radius? }, contact?: { email?, phone?, address?, hours?, formEndpoint?, source: \"owner\"|\"research\"|\"sample\" (required with any detail; research also needs sourceUrl), sourceUrl? }, headerAction?, footer?, pages: [{ slug, title, description?, sections: [{ type: ... }] }] } or { kind: \"app\", name, views: [{ slug, title, html }] }."), fix: z.unknown().optional().describe("Instead of spec: the changes to the spec just refused or to the site built last, everything else stays: [{ \"at\": \"pages.1.sections.0.title\", \"value\": \"New title\" }]. No value removes the place; \"pages.1.sections.+\" adds one at the end."), removed: z.string().max(300).optional().describe("Only when the owner asked to take a page or the form out: say so in a sentence. Otherwise a build that loses a page or a form the last build had is flagged and site_check fails it until it is back.")}).strict(),
+    input: z.object({ workspace: wsId, dir: dirIn, spec: z.unknown().optional().describe("The site spec: { name, tagline?, description?, lang?, baseUrl?, design?: { mood?, brand?, scheme?, fonts?, radius? }, contact?: { email?, phone?, address?, hours?, formEndpoint?, source: \"owner\"|\"research\"|\"sample\" (required with any detail; research also needs sourceUrl), sourceUrl? }, headerAction?, footer?, pages: [{ slug, title, description?, sections: [{ type: ... }] }] } or { kind: \"app\", name, views: [{ slug, title, html }] }."), fix: z.unknown().optional().describe("Instead of spec: the changes to the spec just refused or to the site built last, everything else stays: [{ \"at\": \"pages.1.sections.0.title\", \"value\": \"New title\" }]. No value removes the place; \"pages.1.sections.+\" adds one at the end."), removed: z.string().max(300).optional().describe("Why a page or a form the last build had is gone, in a sentence: the owner asked for that, or it was your own idea or a mistake. Without it such a build is flagged and site_check fails it until it is back; a form the owner asked for stays owed.")}).strict(),
     async run(i, ctx): Promise<string | ToolOutput> {
       const dir = siteDir(i.dir), here = `${ctx.sessionId ?? ""}\n${dir}`;
       const sent = described(i, dir, here, ctx.sessionId);
@@ -355,26 +359,25 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       ws.write(`${dir}/.site/manifest.json`, JSON.stringify(manifestOf(out.files)));
       ws.write(`${dir}/.site/spec.json`, JSON.stringify(read.value, null, 2));
       if (theirs) ws.write(`${dir}/${FACTS_FILE}`, JSON.stringify({ ...(facts.named ? { named: spec.name } : {}), unsaid: facts.unsaid }));
+      // The owner asked for a form that is not there: said with a correction that works as it stands (E-1416).
+      const owed = theirs ? owedForm(spec, theirs.said) : undefined;
       // What this build lost that the last one had (E-881): said now, kept in .site/dropped.json, and failed by site_check until it is back.
       const nowFeatures = featuresOf(spec);
       let before: Features | undefined;
       try { before = JSON.parse(ws.read(`${dir}/.site/features.json`).toString("utf8")) as Features; } catch { /* first build */ }
-      const lost = before && !i.removed ? lostFeatures(before, nowFeatures) : [];
-      ws.write(`${dir}/.site/features.json`, JSON.stringify(lost.length && before ? { pages: [...new Set([...before.pages, ...nowFeatures.pages])], forms: before.forms.length > nowFeatures.forms.length ? before.forms : nowFeatures.forms } : nowFeatures));
+      // A reason lets go of what nobody asked for. A form the owner asked for goes on their word alone, and that is in `theirs` (E-1987).
+      const went = before ? lostFeatures(before, nowFeatures) : [], aForm = (x: string) => x.startsWith("a form ");
+      const lost = i.removed ? went.filter((x) => owed && aForm(x)) : went, gone = went.filter((x) => !lost.includes(x));
+      ws.write(`${dir}/.site/features.json`, JSON.stringify({ pages: i.removed || !before ? nowFeatures.pages : [...new Set([...before.pages, ...nowFeatures.pages])], forms: before && lost.some(aForm) ? before.forms : nowFeatures.forms }));
       if (lost.length) ws.write(`${dir}/.site/dropped.json`, JSON.stringify({ lost, at: now().toISOString() }));
       else if (ws.exists(`${dir}/.site/dropped.json`)) ws.remove(`${dir}/.site/dropped.json`);
-      // A removal the model says the owner asked for is not silent: it stays on record and site_check lists it in every report.
-      const gone = before && i.removed ? lostFeatures(before, nowFeatures) : [];
+      // What went for a reason is not silent: it stays on record and site_check lists it in every report.
       // What worked with the part that went is not owed any more; a flow that never worked keeps its say.
-      if (i.removed) rememberFlows(ws, dir, rememberedFlows(ws, dir).map((f) => ({ ...f, passed: false })));
+      if (i.removed && !lost.length) rememberFlows(ws, dir, rememberedFlows(ws, dir).map((f) => ({ ...f, passed: false })));
       if (gone.length) ws.write(`${dir}/.site/removed.json`, JSON.stringify({ removed: gone, said: i.removed, at: now().toISOString() }));
       else if (ws.exists(`${dir}/.site/removed.json`) && !before) ws.remove(`${dir}/.site/removed.json`);
       const loose = spec.kind === "site" ? markupTargets(spec).filter((t) => reachesNobody(t.to) || siteTakes(t.file, t, { has: (f) => out.files.has(f) || ws.exists(`${dir}/${f}`) }) === false).map((t) => t.file) : [];
       const nobody = spec.kind === "site" ? [...new Set([...spec.pages.filter((p) => p.sections.some((x) => unconnected(spec, x))).map((p) => pageFile(p.slug)), ...loose])] : [];
-      // The owner asked for a form of their own and the site has only the usual one, or lacks one of several: said with a correction
-      // that works as it stands (E-1416).
-      const forms = spec.kind === "site" ? spec.pages.flatMap((p, pi) => p.sections.flatMap((x, si) => (hasForm(x) || (x.type === "html" && /<form\b/i.test(x.html)) ? [{ file: pageFile(p.slug), at: `pages.${pi}.sections.${si}`, next: `pages.${pi}.sections.${p.sections.length}`, words: JSON.stringify(x), own: x.type === "html" || (x.type === "contact" && x.fields !== undefined) }] : []))) : [];
-      const own = forms.filter((f) => f.own), asked = theirs && forms.length ? formsAskedFor(theirs.said) : [], owed = own.length < asked.length ? asked.find((a) => !own.some((f) => a.fits(f.words))) : undefined, usual = forms.find((f) => !f.own);
       // A site of words alone looks unfinished, and a model that is not told so seldom thinks of a picture (E-1974).
       const bare = spec.kind === "site" && !credits.length && !lookedFor.has(here) && !/"images?":|<(?:img|picture|video)\b/i.test(JSON.stringify(spec.pages)) && !/\b(?:no|without|skip|don.?t (?:want|need|use|add))\s+(?:(?:any|the|stock|more)\s+){0,2}(?:pictures?|images?|photos?|photograph\w*)\b/i.test(theirs?.said ?? "");
       const thin = tooLittle(spec, new Set(thinPages(out.files)));
@@ -383,9 +386,9 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const lines = [
         `Built ${spec.kind === "app" ? "the app" : `${out.pages.length} page(s)`} of "${spec.name}" in workspace ${ws.id}, folder ${dir}/ (${out.files.size} files): ${out.pages.map((p) => p.file).join(", ")}.`,
         `Design: ${out.tokens.mood}, ${out.tokens.scheme === "auto" ? "light and dark" : out.tokens.scheme} (every text colour pair meets WCAG AA).`,
-        ...(lost.length ? [`WARNING: this build LOST what the last build had: ${lost.join("; ")}. Put it back, or call site_build again with removed: \"why\" only if the owner asked for it to go. site_check fails the site until then, and it must not be described as having it.`] : []),
+        ...(lost.length ? [`WARNING: this build LOST what the last build had: ${lost.join("; ")}. ${LET_GO} site_check fails the site until then, and it must not be described as having it.`] : []),
         ...(unproven.length ? [`Taken out with their hand-written credits, because the site no longer shows them and site_image never recorded their licence: ${unproven.join(", ")}.`] : []),
-        ...(i.removed && before ? [`Removed on purpose, as you said: ${i.removed}.`] : []),
+        ...(i.removed && before && !lost.length ? [`Removed on purpose, as you said: ${i.removed}.`] : []),
         ...(kept.length ? [`Kept your files: ${kept.join(", ")}.`] : []),
         ...(byHand.length ? [`Changed by hand since the last build and now written anew: ${byHand.slice(0, 8).join(", ")}. The changed ones are kept as ${byHand.slice(0, 8).map((f) => `${dir}/.site/edited/${f}`).join(", ")}: put what is still needed into the spec (an html section takes your own markup) or into assets/custom.css.`] : []),
         ...sent.notes,
@@ -393,7 +396,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ...(facts.example ? [`Example business: the owner named none, so every page says that "${spec.name}" is an example. Invent what it needs; take no name, people, story, prices or reviews from a real company's pages. Tell the owner that it needs their real facts.`] : []),
         ...(facts.unsaid.length ? [`Not from the owner: ${facts.unsaid.join("; ")}. Where you made them up, mark the section sample: true or take them out; where you read them on this business's own pages, ask the owner to confirm them.`] : []),
         ...(nobody.length ? [`Form not connected: ${nobody.join(", ")}. It can be filled in, but nothing sent there reaches anybody until contact.email or contact.formEndpoint holds the owner's real address${loose.length ? " (a form in your own markup needs it as its action; the form of a contact section does this by itself)" : ""}. Do not invent one; tell the owner.`] : []),
-        ...(owed ? [usual ? `The form on ${usual.file} asks for name, email and message only. For the "${owed.name}" they asked for, give it its own questions, for example fix: ${spaced([{ at: `${usual.at}.fields`, value: owed.section.fields }])}` : `The "${owed.name}" form they asked for is not there yet. Add it, for example fix: ${spaced([{ at: own[0]!.next, value: owed.section }])}`] : []),
+        ...(owed ? [`${owed.say}, for example fix: ${spaced(owed.fix)}`] : []),
         ...differently(read),
         ...out.notes,
         ...(thin.length ? [`Too little on ${thin.join("; ")}: besides the menu and the footer there is nothing to read, and site_check fails such a page. Say there what a visitor came for, before the check, with fix; what you make up for it is an example (sample: true on its section).`] : []),
@@ -496,8 +499,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const altered = sealProblems(ws, dir);
         const byHand = handWrittenCredits(ws, dir);
         if (altered.length) known.push({ id: "picture-credit-altered", severity: "major", category: "content", message: `The picture credits do not match what site_image saved: ${altered.slice(0, 4).join("; ")}. A changed licence or author could hide a credit the licence requires.`, fix: `${byHand.length ? `Not saved by site_image: ${byHand.slice(0, 6).join(", ")}. Editing credits.json cannot fix that. Run site_build again with a spec that leaves these pictures out (it then removes them), or that uses a picture site_image saves now.` : ""}${altered.length > byHand.length ? `${byHand.length ? " For the others: put" : "Put"} assets/img/credits.json back as site_image wrote it, or fetch the picture again with site_image.` : ""}` });
-        try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[] }; if (d.lost?.length) known = [...known, { id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: "Put it back with site_build, or, only if the owner asked for it to go, build again with removed: the reason." }]; } catch { /* nothing dropped */ }
-        try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose (the builder was told the owner asked: "${String(d.said ?? "").slice(0, 120)}"): ${d.removed.join("; ")}. Not verified with the owner.`, fix: "Confirm with the owner that this was wanted." }]; } catch { /* nothing removed */ }
+        try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[] }; if (d.lost?.length) known = [...known, { id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: LET_GO }]; } catch { /* nothing dropped */ }
+        try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose: ${d.removed.join("; ")}. The reason given: "${String(d.said ?? "").slice(0, 120)}". Nobody has asked the owner.`, fix: "Say in your answer that it went, and why." }]; } catch { /* nothing removed */ }
         const silent = notesTakenOff(ws, dir);
         if (silent.length) known = [...known, { id: "notice-removed", severity: "major", category: "content", message: `Since the build these pages no longer say what is not real on them: ${silent.slice(0, 8).join("; ")}. A visitor would take it for real.`, fix: `Call site_build with workspace "${ws.id}", dir "${dir}" and nothing else: it writes them as they were. Such a note goes only when the owner has given the real information; until then say in your answer what they have to send.` }];
         const unsaid = factsOf(ws, dir).unsaid;
@@ -596,7 +599,13 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   };
 
   o.closers?.push(() => { for (const t of timers.values()) clearTimeout(t); timers.clear(); for (const p of live.values()) void p.close(); live.clear(); ports.length = 0; });
-  return [plan, build, preview, check, pack, siteImageTool({ at: forPictures, taken: (file, ws) => ws.meta.title === PICTURES_FIRST && mine.list().some((m) => m.id !== ws.meta.id && /^Site: /.test(m.title) && mine.get(m.id)?.exists(file) === true), group: SITE_GROUP, now, ...(o.requestWords ? { said: o.requestWords } : {}), ...(o.pause ? { pause: o.pause } : {}) })];
+  // A model that knows no id yet makes one up from the site's name, and its whole description came back as invalid (E-1983): what cannot
+  // be an id counts as left out, for every one of these tools and before anything is asked about the call.
+  const byId = (t: Tool<any>): Tool<any> => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const known = (i: { workspace?: unknown }) => ({ ...i, workspace: workspaceId(i.workspace) }), { run, untrustedFor } = t;
+    return { ...t, run: (i, ctx) => run.call(t, known(i), ctx), ...(untrustedFor ? { untrustedFor: (i) => untrustedFor.call(t, known(i)) } : {}) };
+  };
+  return [plan, ...[build, preview, check, pack, siteImageTool({ at: forPictures, taken: (file, ws) => ws.meta.title === PICTURES_FIRST && mine.list().some((m) => m.id !== ws.meta.id && /^Site: /.test(m.title) && mine.get(m.id)?.exists(file) === true), group: SITE_GROUP, now, ...(o.requestWords ? { said: o.requestWords } : {}), ...(o.pause ? { pause: o.pause } : {}) })].map(byId)];
 }
 
 /** For whoever writes the answer: what is on the pages, by the description they were built from (E-1981). Nothing for a site IMPEX did not build. */

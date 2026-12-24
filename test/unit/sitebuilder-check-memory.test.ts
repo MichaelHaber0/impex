@@ -8,7 +8,7 @@ import path from "node:path";
 import { findChrome } from "../../src/browser/internal.ts";
 import type { StepRecord } from "../../src/brain/agent.ts";
 import { deliverableStatus } from "../../src/brain/deliverables.ts";
-import { taskEvidence } from "../../src/brain/evidence.ts";
+import { codeGate, taskEvidence } from "../../src/brain/evidence.ts";
 import { siteTools } from "../../src/sitebuilder/tools.ts";
 import type { Tool, ToolContext, ToolOutput } from "../../src/tools/registry.ts";
 import { WorkspaceStore } from "../../src/workspace/store.ts";
@@ -108,6 +108,22 @@ test("E-1405: without a workspace a call means the site this conversation built 
   assert.equal(check.untrustedFor!({ dir: "site" }), true);
 });
 
+test("E-1983, live 2026-12-24: a workspace that cannot be an id is none: the description is built, not refused, and the calls after it find the site", async () => {
+  // A model that knows no id yet makes one up from the site's name; its whole description came back as "Invalid input" for that.
+  const k = impex(tmp()), made = "w-coffee-roaster";
+  await assert.rejects(k.call("site_check", { workspace: made, staticOnly: true }), /No site was built in this conversation yet: run site_build first/);
+  const built = await k.call("site_build", { workspace: made, spec: spec() }), ws = wsOf(built.text);
+  assert.match(built.text, /^Built 1 page/);
+  assert.equal(wsOf((await k.call("site_build", { workspace: "Olive & Thyme", fix: [{ at: "tagline", value: "Slow food" }] })).text), ws, "a correction goes to the site this conversation built");
+  assert.match((await k.call("site_check", { workspace: made, staticOnly: true })).text.split("\n")[1]!, new RegExp(`^Checked: site/ in workspace ${ws}\\.$`));
+  await assert.rejects(k.call("site_package", { workspace: "" }), /not a complete test/);
+  assert.match((await k.call("site_preview", { workspace: made, action: "status" })).text, /No preview running/);
+  k.files(ws).markUntrusted(["site/quote.html"]);
+  assert.equal(k.tools.get("site_check")!.untrustedFor!({ workspace: made, dir: "site" }), true, "and whose pages came from outside is asked of the same site");
+  // One that could be an id may be a slip of the pen in one of several: nothing is guessed there.
+  await assert.rejects(k.call("site_build", { workspace: "w-aaaaaaaaaaaa", spec: spec() }), /No workspace w-aaaaaaaaaaaa here/);
+});
+
 test("E-1405: the record knows the site of a check whose workspace was left out", () => {
   const w = "w-abcdefghijkl", other = "w-zzzzzzzzzzzz";
   const step = (tool: string, input: object, output: string, ok = true): StepRecord => ({ tool, input, output, ok, latencyMs: 0, risk: "reversible" });
@@ -120,6 +136,21 @@ test("E-1405: the record knows the site of a check whose workspace was left out"
   assert.match(site([build, pass(other)]).problems.join(), /never tested/, "a check of another site is no test of this one");
   assert.equal(taskEvidence([build, fail, pass(w)], "The site is built and tested.").ok, true);
   assert.equal(taskEvidence([build, fail, pass(other)], "The site is built and tested.").ok, false);
+  // The same when a call named one that cannot be an id (E-1983): what counts is the workspace its answer names.
+  const named = (x: StepRecord): StepRecord => ({ ...x, input: { ...(x.input as object), workspace: "w-coffee-roaster" } });
+  assert.deepEqual(site([named(build), pass(w)]).problems, []);
+  assert.deepEqual(site([build, named(pass(w))]).problems, []);
+  assert.match(site([named(build), named(pass(other))]).problems.join(), /never tested/);
+  assert.equal(taskEvidence([named(build), fail, named(pass(w))], "The site is built and tested.").ok, true);
+  assert.equal(taskEvidence([named(build), fail, named(pass(other))], "The site is built and tested.").ok, false);
+  // A script of the site that was changed, and a picture that did not come, belong to that site as well.
+  const wrote = step("workspace_write", { workspace: w, path: "site/assets/main.js", content: "x" }, `Wrote site/assets/main.js (1 bytes) in workspace ${w}.`);
+  for (const check of [pass, (at: string) => named(pass(at))]) {
+    assert.equal(codeGate([build, wrote, check(w)]).ok, true, codeGate([build, wrote, check(w)]).why);
+    assert.equal(codeGate([build, wrote, check(other)]).ok, false);
+  }
+  const noPicture = step("site_image", { workspace: "w-coffee-roaster", query: "beans", alt: "Beans" }, "Tool site_image failed: Wikimedia Commons refused the search.", false);
+  assert.equal(taskEvidence([noPicture, build, pass(w)], "The site is built and tested, without a picture.").ok, true);
 });
 
 test("E-1405: a flow without a name is named after what it does", opts, async () => {

@@ -23,10 +23,11 @@ import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } 
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations, withoutUnopened } from "./verifier.ts";
 import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, hesitates, waitsForGoAhead } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
-import { lastTaskStart, recentFrom } from "./compact.ts";
+import { CLEARED, lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 import { codeGate as sourceCodeGate, deepGate, doneOtherwise, evidenceNote, failingTools, recordFirst, taskEvidence } from "./evidence.ts";
 import { isWeakModel } from "../models/free-providers.ts";
+import { TRIMMED } from "../models/providers/fit.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 import type { StandingGate } from "../authz/gate.ts";
@@ -471,17 +472,30 @@ function badArgs(input: unknown): string | undefined {
 // Names weaker models invent for the plan tool ("edit_plan" on 2026-11-26): they mean update_plan.
 const PLAN_ALIAS = /^(?:(?:edit|set|create|make|write|save|new)_?plan|plan|planner|todo_?write|update_?todos?)$/i;
 
+/** Where a call holds one of IMPEX's own notes about a text it does not repeat. Copied into a call, a tool wrote it down as content (E-2050). */
+function copiedNote(value: unknown, at = ""): string | undefined {
+  if (typeof value === "string") return /\[IMPEX: \d+ more characters were sent here\./.test(value) || [SHORTENED, CLEARED, TRIMMED].some((n) => value.includes(`\n${n}`)) ? at : undefined;
+  if (typeof value !== "object" || value === null) return undefined;
+  for (const [k, v] of Object.entries(value)) { const hit = copiedNote(v, at ? `${at}.${k}` : k); if (hit !== undefined) return hit; }
+  return undefined;
+}
+
+/** `error`: why the call is answered without being run. */
 function cleanCall(raw: ToolCall): { call: ToolCall; error?: string } {
   const call = PLAN_ALIAS.test(raw.name) ? { ...raw, name: PLAN_TOOL.name } : raw;
-  if (isPlainObject(call.input)) return { call };
+  const read = (input: Record<string, unknown>): { call: ToolCall; error?: string } => {
+    const at = copiedNote(input);
+    return at === undefined ? { call: { ...call, input } } : { call: { ...call, input }, error: `Not run: "${at.slice(0, 120)}" holds IMPEX's own note about a text that is not repeated. It stands in this conversation for words that were sent or read before, and the tool would take it for content. Send that text in full, or change only the part that differs.` };
+  };
+  if (isPlainObject(call.input)) return read(call.input);
   if (typeof call.input === "string") {
     try {
       const v: unknown = JSON.parse(call.input);
-      if (isPlainObject(v)) return { call: { ...call, input: v } };
+      if (isPlainObject(v)) return read(v);
     } catch { /* reported below */ }
   }
   const why = badArgs(call.input);
-  return why ? { call: { ...call, input: {} }, error: why } : { call: { ...call, input: {} } };
+  return why ? { call: { ...call, input: {} }, error: `Your arguments were not valid JSON (${why.slice(0, 200)}). Resend one valid JSON object; keep long scripts short or split them.` } : { call: { ...call, input: {} } };
 }
 
 /** The same answer, shown in Michael's conversation. */
@@ -1136,7 +1150,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
 
       const wantsTools = r.stopReason === "tool_use" && Boolean(r.toolCalls?.length);
       // History must always carry a tool call's input as a plain object; a call whose arguments were not
-      // valid JSON is stored with {} and answered with the parse error instead of being run.
+      // valid JSON is stored with {} and answered with the parse error instead of being run. So is one that holds a copied note.
       const cleaned = wantsTools ? r.toolCalls!.map(cleanCall) : [];
       const calls = cleaned.map((c) => c.call);
       const badInput = new Map(cleaned.flatMap((c) => (c.error ? [[c.call.id, c.error] as const] : [])));
@@ -1399,7 +1413,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
         const bad = badInput.get(call.id);
         if (bad !== undefined) {
-          const text = `Your arguments were not valid JSON (${bad.slice(0, 200)}). Resend one valid JSON object; keep long scripts short or split them.`;
+          const text = bad;
           const step: StepRecord = { tool: call.name, input: {}, ok: false, output: text.slice(0, 500), latencyMs: 0 };
           addStep(step);
           sincePlan += 1;

@@ -272,3 +272,17 @@ test("E-1978 review: a correction that names the words standing there now change
   assert.match(no(await k.build({ fix: [{ at: "pages.0.sections.1.body", old: "from 8 to 5", value: "from 9 to 5" }] })).text, /pages\.0\.sections\.1\.body holds "The story of Casa Lumbre\.", not "from 8 to 5"/);
   assert.match(k.words("index.html"), /The story of Casa Lumbre\./);
 });
+
+test("E-1989, live 2026-12-24: a refused correction is told where in its own value the fault is, not a place the site does not have", async () => {
+  const k = kit();
+  ok(await k.build({ spec: site() }));
+  // The site has pages.0 and pages.1. The answer said to correct "pages.2.slug", and that call found "no such entry".
+  const added = no(await k.build({ fix: [{ at: "pages.0.sections.0.text", value: "Only on Sundays." }, { at: "pages.+", value: { slug: "faq", title: "Questions", sections: [{ type: "faq", items: [{ q: "Do you take walk-ins?" }] }] } }] }));
+  assert.match(added.text, /Nothing was changed, by none of these corrections\. Send all of them again, with sections\.0\.items\.0\.a put right in the value of "pages\.\+"\./, added.text);
+  assert.doesNotMatch(added.text, /"at": "pages\.2/);
+  const set = no(await k.build({ fix: [{ at: "pages.0.sections.1", value: { type: "faq", items: [{ q: "Do you take walk-ins?" }] } }] }));
+  assert.match(set.text, /with items\.0\.a put right in the value of "pages\.0\.sections\.1"\./, set.text);
+  // What is wrong elsewhere, because of a correction, still has a place of its own.
+  const away = no(await k.build({ fix: [{ at: "pages.1" }] }));
+  assert.equal(hint(away.text), "pages.0.sections.0.actions.0.href", away.text);
+});

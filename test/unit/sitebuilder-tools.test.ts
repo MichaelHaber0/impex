@@ -279,6 +279,27 @@ test("E-1973, live 2026-12-24: one bracket missing in 4,500 characters does not 
   }
 });
 
+test("E-1984, E-1985, live 2026-12-24: a page closed behind its first section costs neither its other sections nor the pages after it", async () => {
+  // 5,300 characters were refused twice over this; the model then sent the home page alone, and two of its sections became pages.
+  const page = (slug: string, title: string, sections: unknown[]) => ({ slug, title, sections });
+  const whole = JSON.stringify({ name: "Harvest Coffee", pages: [
+    page("", "Home", [{ type: "hero", title: "Roasted on Tuesdays", actions: [{ label: "Shop", href: "shop.html" }] }, { type: "features", title: "Why us", items: [{ title: "Small batches", text: "Two people and one drum." }] }, { type: "cta", title: "Come by", action: { label: "Shop", href: "shop.html" } }]),
+    page("shop", "Shop", [{ type: "list", items: [{ name: "Guji", price: "$18", text: "Jasmine and peach." }] }]), page("wholesale", "Wholesale", [{ type: "contact", formTitle: "Wholesale inquiry" }]),
+  ] }), text = whole.replace('}]},{"type":"features"', '}]}]},{"type":"features"');
+  assert.notEqual(text, whole);
+  assert.throws(() => JSON.parse(text));
+  const k = kit(), out = await k.call("site_build", { dir: "site", spec: text });
+  assert.notEqual(out.failed, true, out.text);
+  assert.match(out.text, /^Built 3 page\(s\)/);
+  assert.match(out.text, /closed too early/);
+  assert.match(out.text, /pages\.1 and pages\.2 \(features, cta\) are sections, not pages/);
+  const ws = k.store.forTenant("owner").get(wsOf(out.text))!, home = ws.read("site/index.html").toString("utf8");
+  assert.match(home, /Small batches/);
+  assert.match(home, /Come by/);
+  assert.match(ws.read("site/wholesale.html").toString("utf8"), /Wholesale inquiry/);
+  assert.doesNotMatch((await kit().call("site_build", { dir: "site", spec: whole })).text, /too early/);
+});
+
 test("E-1976, live 2026-12-24: links to pages that were not described: the refusal says how to add those pages, and that call builds the site", async () => {
   // The model had sent the home page alone, was told that its links go nowhere, and sent the whole site again as one long text.
   const k = kit(), home = { slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee, roasted on Tuesdays", actions: [{ label: "Shop", href: "shop.html" }, { label: "For cafes", href: "/wholesale-orders" }] }] };

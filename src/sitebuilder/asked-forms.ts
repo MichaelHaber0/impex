@@ -1,6 +1,7 @@
 // Which forms a request asks for beyond "contact us", each with questions that fit it (E-1416). A small model copies what it is
 // handed: a booking form for "our book club", one the owner said no to, or "How much do you need" on a patient's form is worse than
 // no hint at all. So a form is found by what it is for, never by the word before "form" alone, and the owner's last word on it counts.
+import { hasForm, pageFile, type Spec } from "./spec.ts";
 
 /** "Label", "Label*" when it must be answered, "Label:type", "Label:One|Two" for a choice. */
 const field = (f: string): Record<string, unknown> => {
@@ -109,4 +110,28 @@ export function formsAskedFor(request: string): AskedForm[] {
     else if (!out.has(key)) out.set(key, asked(h.kind, h.name));
   }
   return [...out.values()].slice(0, 3);
+}
+
+/** The usual form asks for name, email and message. Asked for by its name, it is owed like any other when a site has no form at all. */
+function contactFormAsked(request: string): boolean {
+  let wanted = false;
+  for (const m of request.matchAll(/\b(?:contact|message|inquiry|enquiry|feedback)(?:[ -]us)? forms?\b/gi)) wanted = !REFUSED.test(clause(request.slice(Math.max(0, m.index - 90), m.index)));
+  return wanted;
+}
+const REACH = /\b(?:contact|reach us|get in touch|visit|find us)\b/i;
+
+/**
+ * The form the owner's words ask for and the site does not have: it has only the usual one, lacks one of several, or has none at
+ * all. `fix` puts it right as it stands: on the page that is there for it, else on one of its own.
+ */
+export function owedForm(spec: Spec, said: string): { say: string; fix: Array<{ at: string; value: unknown }> } | undefined {
+  if (spec.kind === "app") return undefined;
+  const forms = spec.pages.flatMap((p, pi) => p.sections.flatMap((x, si) => (hasForm(x) || (x.type === "html" && /<form\b/i.test(x.html)) ? [{ file: pageFile(p.slug), at: `pages.${pi}.sections.${si}`, page: pi, words: JSON.stringify(x), own: x.type === "html" || (x.type === "contact" && x.fields !== undefined) }] : [])));
+  const own = forms.filter((f) => f.own), all = formsAskedFor(said), owed = own.length < all.length ? all.find((a) => !own.some((f) => a.fits(f.words))) : undefined, usual = forms.find((f) => !f.own);
+  if (owed && usual) return { say: `The form on ${usual.file} asks for name, email and message only. For the "${owed.name}" they asked for, give it its own questions`, fix: [{ at: `${usual.at}.fields`, value: owed.section.fields }] };
+  const form = owed ?? (!forms.length && contactFormAsked(said) ? { name: "Contact", section: { type: "contact", title: "Contact" }, fits: (t: string) => REACH.test(t) } : undefined);
+  if (!form) return undefined;
+  const page = own[0]?.page ?? spec.pages.findIndex((p) => p.slug !== "" && form.fits(`${p.title} ${p.slug.replace(/-/g, " ")}`));
+  const slug = form.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "form";
+  return { say: `The "${form.name}" form they asked for is not there yet. Add it`, fix: [page >= 0 ? { at: `pages.${page}.sections.+`, value: form.section } : { at: "pages.+", value: { slug, title: form.name, sections: [form.section] } }] };
 }

@@ -661,8 +661,34 @@ function page(x: unknown, at: string, found: Found, sample: boolean): unknown {
       for (const p of parts) { const r = section(p, `${at}.sections.${out.length}`, found, out.length === 0); out.push(marked && isObj(r) && r.sample === undefined ? { ...r, sample: true } : r); }
     }
     o.sections = titlesAlone(out, at, found);
+    // Without a name of its own it goes by its headline (E-1989). The first page is the home page and needs none.
+    if (o.title === undefined && o.slug === undefined && at !== "pages.0") {
+      const titles = (o.sections as unknown[]).filter((s): s is Obj => isObj(s) && says(s.title) && s.title.trim().length <= 80), by = titles.find((s) => s.type === "hero") ?? titles[0];
+      if (by) { o.title = String(by.title).trim(); found.changed.push(`${at}: it had no title and no slug, so it goes by its headline, "${short(String(o.title))}". "fix" gives it a shorter title for the menu, or a slug.`); }
+    }
   }
   return o;
+}
+/** What makes an entry of `pages` a page: an address or sections of its own. */
+const PAGE_FIELD = /^(?:slug|path|url|file|filename|href|route|sections|blocks|components)$/;
+/** Sections among the pages (E-1985: a bracket closed the home page behind its first section) belong to the page before them. */
+function strays(given: unknown[], found: Found): unknown[] {
+  const out: unknown[] = [], runs: Array<{ from: number; types: string[]; to: Obj }> = [];
+  given.forEach((p, i) => {
+    const stray = isObj(p) && says(p.type) && typeOf(p.type) !== undefined && !Object.keys(p).some((k) => PAGE_FIELD.test(flat(k))) && !Array.isArray(p.content) && !Array.isArray(p.body);
+    if (!stray) { out.push(isObj(p) ? { ...p } : p); return; }
+    let to = out.at(-1);
+    if (!isObj(to)) out.push(to = { slug: "", title: "Home" } as Obj);
+    const page = to as Obj, held = ["sections", "content", "blocks", "components", "body"].find((k) => Array.isArray(page[k])) ?? "sections", run = runs.at(-1);
+    if (run && run.to === page) run.types.push(String((p as Obj).type));
+    else { runs.push({ from: i, types: [String((p as Obj).type)], to: page }); page[held] = Array.isArray(page[held]) ? [...page[held]] : []; }
+    (page[held] as unknown[]).push(p);
+  });
+  for (const r of runs) {
+    const n = r.types.length, places = n === 1 ? `pages.${r.from}` : n === 2 ? `pages.${r.from} and pages.${r.from + 1}` : `pages.${r.from} to pages.${r.from + n - 1}`;
+    found.changed.push(`${places} (${r.types.map((t) => short(t, 20)).join(", ")}) ${n === 1 ? "is a section, not a page: it stands" : "are sections, not pages: they stand"} on "${short(String(r.to.title ?? r.to.name ?? r.to.slug ?? "Home"))}", the page before ${n === 1 ? "it" : "them"}, and the pages after ${n === 1 ? "it" : "them"} move up by ${n}.`);
+  }
+  return out;
 }
 /** A text section that has a title and nothing else is the title of the section after it, where that has none (E-1972). */
 function titlesAlone(sections: unknown[], at: string, found: Found): unknown[] {
@@ -908,7 +934,7 @@ function inOurWords(given: unknown, found: Found, look?: Pictures): unknown {
   if (isObj(o.pages)) o.pages = Object.entries(o.pages).map(([slug, p]) => (isObj(p) ? { slug, ...p } : p));
   if (o.pages === undefined && Array.isArray(o.sections)) { o.pages = [{ slug: "", title: "Home", sections: o.sections }]; delete o.sections; }
   if (!Array.isArray(o.pages)) return o;
-  o.pages = o.pages.map((p, i) => page(p, `pages.${i}`, found, sample));
+  o.pages = strays(o.pages, found).map((p, i) => page(p, `pages.${i}`, found, sample));
   const pages = (o.pages as unknown[]).filter(isObj);
   if (look) pictures(pages, (src) => look(src, String(o.name ?? "")), found);
   const names = slugs(pages, String(o.name ?? ""), found.changed);

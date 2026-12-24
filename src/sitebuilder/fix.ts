@@ -91,11 +91,12 @@ function whole(parts: string[], root: Obj): string[] | string {
 }
 
 /** The corrected copy with what the answer has to say about it, or every correction that cannot be made; nothing is changed by halves. */
-export function applyFixes(base: unknown, fixes: Fix[], o: { /** The owner asked for something to go: gone already is as good. */ gone?: boolean } = {}): { value: unknown; notes: string[] } | { problems: string[] } {
+export function applyFixes(base: unknown, fixes: Fix[], o: { /** Something is meant to go: gone already is as good. */ gone?: boolean } = {}): { value: unknown; notes: string[]; /** What a correction put there, with its place as it was sent. */ parts: Map<object, string> } | { problems: string[] } {
   const root = structuredClone(base) as Obj, problems: string[] = [], notes: string[] = [], ALREADY = "already gone";
   const missing = (at: string, list: unknown[], removal: boolean): string => (removal && o.gone ? ALREADY : `${at}: there is no such entry; ${shown(list)}.`);
   /** A contact detail named at a form belongs to the whole site: every page's footer shows it. */
   const toSite = (contact: Obj): void => { if (Object.keys(contact).length) root.contact = { ...(isObj(root.contact) ? root.contact : {}), ...contact }; };
+  const put = new Map<object, string>(), sets = (f: Fix, v: unknown): unknown => { if (typeof v === "object" && v !== null) put.set(v, f.at); return v; };
   const added = new Map<unknown[], unknown[]>(), between = new Map<unknown[], Array<{ at: number; value: unknown }>>();
   for (const f of fixes) {
     const parts = whole(partsOf(f.at), root);
@@ -108,11 +109,11 @@ export function applyFixes(base: unknown, fixes: Fix[], o: { /** The owner asked
       let key: string | number = part;
       if (Array.isArray(here)) {
         const list = here, extra = added.get(list) ?? [];
-        if (last && (part === "+" || part === "-" || Number(part) === list.length + extra.length)) { if (removal) bad = `${at}: there is nothing here to remove.`; else added.set(list, [...extra, opened(f.value ?? f.beside)]); break; }
+        if (last && (part === "+" || part === "-" || Number(part) === list.length + extra.length)) { if (removal) bad = `${at}: there is nothing here to remove.`; else added.set(list, [...extra, sets(f, opened(f.value ?? f.beside))]); break; }
         if (/^\d+$/.test(part)) key = Number(part);
         else { const hits = part === "-1" ? byName(list, "last") : byName(list, part); if (hits.length === 1) key = hits[0]!; else { bad = hits.length ? `${at}: ${hits.length} entries fit that name (${hits.join(", ")}); use the number.` : missing(at, list, removal && last); break; } }
         if (!(key in list) || (list[key] as unknown) === GONE) { bad = missing(at, list.filter((v) => (v as unknown) !== GONE), removal && last); break; }
-        if (last && f.insert && !removal) { between.set(list, [...(between.get(list) ?? []), { at: key as number, value: opened(f.value ?? f.beside) }]); break; }
+        if (last && f.insert && !removal) { between.set(list, [...(between.get(list) ?? []), { at: key as number, value: sets(f, opened(f.value ?? f.beside)) }]); break; }
       } else if (!isObj(here) || NEVER.has(part)) { bad = `${at}: there is no such place.`; break; }
       else if (!Object.hasOwn(here, part)) {
         if (last && !removal && type === "contact" && real.length === 4) { const { contact } = partInOurWords(real, type, { [part]: f.value ?? f.beside }); if (Object.keys(contact).length) { toSite(contact); break; } }
@@ -126,8 +127,8 @@ export function applyFixes(base: unknown, fixes: Fix[], o: { /** The owner asked
           if ("bad" in got) { bad = `${at} ${got.bad}`; break; }
           toSite(got.contact ?? {});
           if (got.note) notes.push(`${real.join(".")} ${got.note}`);
-          if (got.join) added.set(holder[key] as unknown[], [...(added.get(holder[key] as unknown[]) ?? []), got.value]);
-          else holder[key] = got.value;
+          if (got.join) added.set(holder[key] as unknown[], [...(added.get(holder[key] as unknown[]) ?? []), sets(f, got.value)]);
+          else holder[key] = sets(f, got.value);
         } else if (Array.isArray(here)) holder[key] = GONE;
         else if (Object.hasOwn(holder, key)) delete holder[key];
         else notes.push(`${real.join(".")} was not there, so there was nothing to remove.`);
@@ -143,13 +144,13 @@ export function applyFixes(base: unknown, fixes: Fix[], o: { /** The owner asked
   if (problems.length) return { problems };
   const settle = (v: unknown): void => {
     if (Array.isArray(v)) {
-      const put = between.get(v) ?? [], kept = [...v.flatMap((x, i) => [...put.filter((p) => p.at === i).map((p) => p.value), ...((x as unknown) === GONE ? [] : [x])]), ...(added.get(v) ?? [])];
+      const before = between.get(v) ?? [], kept = [...v.flatMap((x, i) => [...before.filter((p) => p.at === i).map((p) => p.value), ...((x as unknown) === GONE ? [] : [x])]), ...(added.get(v) ?? [])];
       v.splice(0, v.length, ...kept);
       for (const x of v) settle(x);
     } else if (isObj(v)) for (const x of Object.values(v)) settle(x);
   };
   settle(root);
-  return { value: root, notes };
+  return { value: root, notes, parts: put };
 }
 
 /** The field a name that is not there stands for: "heading" is the title, "subtitle" the hero's text, read as in a whole description. */
@@ -217,4 +218,17 @@ function placed(f: Fix, was: unknown, at: string[], type: string): Got {
     ...(kept.length && (v.type !== undefined || at.length === 1) ? [`keeps what you did not name: ${kept.join(", ")}. To take one out, name its place and give no value.`] : []),
   ].join(" It ");
   return { value: all, contact, ...(note ? { note } : {}) };
+}
+
+/** Which correction's own value a faulty place lies in, and where in it (E-1989): the site itself has no such place yet. */
+export function inValueOf(given: unknown, parts: ReadonlyMap<object, string>, place: string): { at: string; rest: string } | undefined {
+  const names = place.split(".").filter(Boolean);
+  let here: unknown = given, hit: { at: string; rest: string } | undefined;
+  for (let n = 0; typeof here === "object" && here !== null; n++) {
+    const at = parts.get(here);
+    if (at !== undefined) hit = { at, rest: names.slice(n).join(".") };
+    if (n === names.length || !Object.hasOwn(here, names[n]!)) break;
+    here = (here as Record<string, unknown>)[names[n]!];
+  }
+  return hit;
 }

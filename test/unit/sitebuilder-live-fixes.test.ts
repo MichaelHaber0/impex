@@ -16,9 +16,9 @@ const roots: string[] = [];
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "site-live-")); roots.push(d); return d; };
 after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
 
-function kit() {
+function kit(o: { said?: string } = {}) {
   const store = new WorkspaceStore({ root: tmp() });
-  const tools = siteTools({ store, tenant: "owner", previewPorts: [], closers: [], outputsDir: path.join(tmp(), "outputs") });
+  const tools = siteTools({ store, tenant: "owner", previewPorts: [], closers: [], outputsDir: path.join(tmp(), "outputs"), ...(o.said ? { ownerWords: () => ({ said: o.said! }) } : {}) });
   const byName = new Map(tools.map((t) => [t.name, t]));
   const call = async (name: string, input: Record<string, unknown>): Promise<ToolOutput> => {
     const tool = byName.get(name)! as Tool<unknown>;
@@ -56,6 +56,27 @@ test("E-881: a rebuild that loses the form the last build had says so, site_chec
   assert.match(gone.text, /Removed on purpose, as you said: the owner asked/);
   assert.doesNotMatch(gone.text, /LOST/);
   assert.doesNotMatch((await k.call("site_check", { workspace: ws, staticOnly: true })).text, /feature-dropped/);
+});
+
+test("E-1987: what nobody asked for may go with a reason; a form the owner asked for may not", async () => {
+  // Run live: two pages the owner never asked for were gone, and the model was told to put them back "unless the owner asked for it to go".
+  const said = "A website for the Bistro, with a menu page and a table booking form", k = kit({ said });
+  const extra = () => { const s = withForm(); s.pages.push({ slug: "why-us", title: "Why us", sections: [{ type: "text", body: "Two cooks, one oven and a short menu that changes with the season. Nothing on it travels far." }] }); return s; };
+  const ws = wsOf((await k.call("site_build", { spec: extra() })).text);
+  const less = await k.call("site_build", { workspace: ws, spec: withForm() });
+  assert.match(less.text, /WARNING: this build LOST what the last build had: the page why-us\.html\. If the owner asked for it, put it back\. If it was your own idea or a mistake, call site_build with nothing but removed: "why it went"/, less.text);
+  assert.match((await k.call("site_check", { workspace: ws, staticOnly: true })).text, /feature-dropped[^\n]*If the owner asked for it, put it back/);
+  const said1 = await k.call("site_build", { workspace: ws, removed: "a page of my own that says nothing new" });
+  assert.doesNotMatch(said1.text, /LOST/);
+  assert.match(said1.text, /Removed on purpose, as you said: a page of my own/);
+  const check = (await k.call("site_check", { workspace: ws, staticOnly: true })).text;
+  assert.doesNotMatch(check, /feature-dropped/);
+  assert.match(check, /feature-removed: Taken out on purpose: the page why-us\.html\. The reason given: "a page of my own that says nothing new"/, check);
+  // The booking form is what they asked for: no reason of the model's own does.
+  const none = await k.call("site_build", { workspace: ws, spec: withoutForm(), removed: "a phone number is enough" });
+  assert.match(none.text, /WARNING: this build LOST what the last build had: a form/, none.text);
+  assert.match(none.text, /form they asked for is not there yet/);
+  assert.match((await k.call("site_check", { workspace: ws, staticOnly: true })).text, /feature-dropped/);
 });
 
 test("E-883: a form the model wrote and no flow ever filled in fails the check (major); the generated contact form is only a minor note", async () => {

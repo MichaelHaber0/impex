@@ -6,7 +6,7 @@
 // Deterministic, no model call. What cannot be checked is said as not checked, never as checked (ADR-0094 transparency).
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE } from "./code-modes.ts";
-import { changesSite, codeGate } from "./evidence.ts";
+import { changesSite, codeGate, workspaceOf } from "./evidence.ts";
 
 export type DeliverableKind = "document" | "spreadsheet" | "presentation" | "website" | "app";
 
@@ -234,11 +234,10 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   const buildIn = inputOf(steps[build]!);
   const dirOf = (i: Record<string, unknown>) => (typeof i.dir === "string" && i.dir ? i.dir.replace(/^\/+|\/+$/g, "") : "site");
   // The workspace the build went into: the one it was given, else the one its own answer names (site_build creates one when none is given).
-  const wsOf = typeof buildIn.workspace === "string" ? buildIn.workspace : /workspace (w-[a-z0-9]{12})/.exec(steps[build]!.output)?.[1];
+  const wsOf = workspaceOf(steps[build]!);
   const dir = dirOf(buildIn);
   // A check counts only for the folder and workspace that were built.
-  const at = (s: StepRecord) => (typeof inputOf(s).workspace === "string" ? inputOf(s).workspace : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1]);
-  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dir && at(x.s) === wsOf);
+  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dir && workspaceOf(x.s) === wsOf);
   // What the builder said about its own work (E-898, E-1413, E-1414): it decides what is an example, whatever the spec claimed. The
   // owner's own facts add no caveat line: a tested site needs none.
   const told = (s: StepRecord) => s.record ?? s.output; // the start of an answer does not hold all its warnings
@@ -259,7 +258,7 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   const head = /^Result:\s*(PASS|FAIL)/m.exec(told(last.s))?.[1];
   if (/^Stopped:/m.test(told(last.s))) { status.problems.push(`${d.label}'s last test was stopped before it finished, so nothing counts as tested: run site_check again`); return status; }
   const lostNow = /WARNING: this build LOST what the last build had: ([^\n]*)/.exec(told(steps[build]!))?.[1];
-  if (lostNow) status.problems.push(`the last build lost what the build before it had (${lostNow.slice(0, 160)}): put it back before calling ${d.label} finished, and do not say it is there`);
+  if (lostNow) status.problems.push(`the last build lost what the build before it had (${lostNow.slice(0, 160)}). Before ${d.label} counts as finished: put it back if the owner asked for it, or let it go with a reason (site_build with nothing but removed). Do not say it is there`);
   if (!last.s.ok || head === "FAIL") {
     status.problems.push(`${d.label} still fails its own test (blocker or major findings): fix the cause, build and run site_check again`);
     return status;

@@ -58,6 +58,8 @@ export class ClaimError extends Error {}
 
 const TENANT = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ID = /^w-[a-z0-9]{12}$/;
+/** What can be the id of a workspace, or nothing: a name a model made up ("w-coffee-roaster") is none. */
+export const workspaceId = (v: unknown): string | undefined => (typeof v === "string" && ID.test(v.trim()) ? v.trim() : undefined);
 
 /** A folder-safe name for a tenant id: kept when it is already one, otherwise a stable hash (no id text on disk). */
 export function tenantKey(id: string): string {
