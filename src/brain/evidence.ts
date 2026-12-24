@@ -5,7 +5,7 @@
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenCheck, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
-import { doings, filesChangedBy, kindOf, objectsOf, TRIED, type CommandKind } from "./command-kind.ts";
+import { doings, filesChangedBy, kindOf, objectsOf, onlyShows, TRIED, type CommandKind } from "./command-kind.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 
 export interface Unsettled {
@@ -106,8 +106,10 @@ const LASTS = /^git (?:commit|push|merge|rebase|tag|cherry-pick|revert|am)$/;
 function commandMadeGood(s: StepRecord, later: readonly StepRecord[]): boolean {
   const command = commandOf(s), mine = command === undefined ? [] : doings(command);
   const byTests = kindOfStep(s).kind === "test" || mine.every((d) => TRIED.test(d));
-  const did = later.filter((x) => worked(x) && isCommand(x) && /^(?:act|test)$/.test(kindOfStep(x).kind));
+  const looked = command !== undefined && onlyShows(command);
+  const did = later.filter((x) => worked(x) && isCommand(x) && /^(?:act|test)$/.test(kindOfStep(x).kind) && (looked || !onlyShows(commandOf(x)!)));
   if (checkPassed(s) === false) return did.some((x) => checkPassed(x) === true);
+  if (hiddenCheck(s) !== undefined && kindOfStep(s).kind === "test") return did.some((x) => checkPassed(x) ?? kindOfStep(x).kind === "test"); // nothing shows how they ended
   if (/\bnothing to commit, working tree clean\b/.test(s.output) && mine.every((d) => /^git (?:add|commit)$/.test(d))) return true; // it is committed
   const lasts = mine.some((d) => LASTS.test(d)), about = command === undefined ? [] : objectsOf(command);
   if (!lasts && did.some((x) => x.tool === s.tool && (byTests || kindOfStep(x).kind === "act") && (!about.length || kindOfStep(x).kind === "test" || about.some((w) => commandOf(x)!.toLowerCase().includes(w)) || doings(commandOf(x)!).some((d) => SCRIPT.test(d))))) return true;
@@ -120,7 +122,7 @@ function commandMadeGood(s: StepRecord, later: readonly StepRecord[]): boolean {
 }
 
 /** A command that did something and names this file. */
-const actsOn = (x: StepRecord, file: string): boolean => COMMAND_TOOLS.has(x.tool) && worked(x) && kindOfStep(x).kind === "act" && commandOf(x)!.toLowerCase().includes(baseOf(file));
+const actsOn = (x: StepRecord, file: string): boolean => COMMAND_TOOLS.has(x.tool) && worked(x) && kindOfStep(x).kind === "act" && commandOf(x)!.toLowerCase().includes(baseOf(file)) && !onlyShows(commandOf(x)!);
 /** An edit whose old and new text are the same, of a file that another step of the task did change: nothing is left to do. */
 function changesNothing(s: StepRecord, steps: readonly StepRecord[]): boolean {
   const i = inputOf(s), file = pathOf(s);

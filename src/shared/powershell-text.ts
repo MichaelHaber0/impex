@@ -7,12 +7,14 @@ import { asLetter, FILL, INNER, MARK, unmarked, type CarriedText, type SplitComm
 /** "start": a statement may start here. "value": an expression. "command": the arguments of a command. "key": a name in `@{ name = value }`. */
 type Mode = "start" | "value" | "command" | "key";
 interface Level {
-  by: '"' | "(" | "$(" | "{" | "@{";
+  /** "text": a here-string that is not literal, where only `$` and a backtick mean something. */
+  by: '"' | "(" | "$(" | "{" | "@{" | "text";
   /** It is an argument of a command, or a part of one: what follows it is so, too. */
   given: boolean;
-  /** From where on it is in `out` and in `line`. */
+  /** From where on it is in `out`, in `line` and in the text itself. */
   from: number;
   at: number;
+  raw: number;
   /** What holds behind its end: the mode, whether an argument may start there, and the argument so far. */
   then: Mode;
   fresh: boolean;
@@ -41,15 +43,20 @@ const CONTROL: Record<string, string> = { 0: "\0", a: "\x07", b: "\b", f: "\f", 
 /** What a backtick and this character stand for outside of quotes. */
 const escaped = (c: string): string => { const says = CONTROL[c] ?? c; return SPECIAL.test(says) || CONTROL[c] ? asLetter(says) : says; };
 
-export function splitPowerShell(given: string): SplitCommand {
-  const text = plainQuotes(unmarked(given));
+/** So many characters are looked at twice for the ends of here-strings. After that the first end mark counts. */
+const MAX_STEPS = 1_000_000;
+
+/** With `ran` the text is a here-string that is not literal, and each `$(...)` that PowerShell runs in it is put there as it is written. */
+export function splitPowerShell(given: string, ran?: string[]): SplitCommand {
+  // Each of the two alone ends a line. What a blank is for PowerShell and what for `\s` differs in two characters.
+  const text = plainQuotes(unmarked(given)).replace(/\r(?!\n)/g, "\n").replaceAll("\u0085", " ").replaceAll("\ufeff", "_");
   const texts: CarriedText[] = [];
   const quoted: string[] = [];
   const runs: string[] = [];
-  const levels: Level[] = [];
+  const levels: Level[] = ran ? [{ by: "text", given: false, from: 0, at: 0, raw: 0, then: "value", fresh: false, word: "", behind: false }] : [];
   let out = "";
   let line = "";
-  let mode: Mode = "start";
+  let mode: Mode = ran ? "value" : "start";
   /** An argument may start here. */
   let fresh = true;
   /** The argument up to `k`, and whether it stands right behind a string or a bracket. */
@@ -57,7 +64,9 @@ export function splitPowerShell(given: string): SplitCommand {
   let behind = false;
   /** `if`, `foreach` ...: what stands in the brackets behind it is no value, a statement follows them. */
   let keyword = false;
+  let k = 0;
   const by = () => levels.at(-1)?.by;
+  const inQuotes = () => by() === '"' || by() === "text";
   const is = (...modes: Mode[]): boolean => modes.includes(mode);
   const put = (s: string, inLine = s) => { out += s; line += inLine; };
   const begin = () => { mode = by() === "@{" ? "key" : "start"; fresh = true; behind = false; keyword = false; };
@@ -70,14 +79,15 @@ export function splitPowerShell(given: string): SplitCommand {
   };
   const enter = (b: Level["by"]) => {
     const then: Mode = b === "{" ? (mode === "command" ? "command" : "start") : mode !== "start" ? mode : b === "(" && keyword ? "start" : "value";
-    levels.push({ by: b, given: b !== '"' && b !== "$(" && then === "command", from: out.length, at: line.length, then, fresh: fresh || b === "{", word: `${word} `, behind });
+    levels.push({ by: b, given: b !== '"' && b !== "$(" && then === "command", from: out.length, at: line.length, raw: k + b.length, then, fresh: fresh || b === "{" || b === "(", word: `${word} `, behind });
     if (b !== '"') begin();
   };
   /** Leaves the innermost bracket or string, with the character that closes it. */
   const leave = (c: string) => {
     const was = levels.pop()!;
     if (was.by === "$(") {
-      if (by() === '"') quoted.push(out.slice(was.from));
+      if (inQuotes()) quoted.push(out.slice(was.from));
+      if (by() === "text") ran!.push(text.slice(was.raw, k));
       out += c;
       runs.push(line.slice(was.at));
       line = `${line.slice(0, was.at - 2)}${FILL}${runs.length - 1}${FILL}`;
@@ -90,25 +100,38 @@ export function splitPowerShell(given: string): SplitCommand {
     keyword = false;
   };
   const lineEnd = (from: number) => { const e = text.indexOf("\n", from); return e < 0 ? text.length : e; };
-  /** Where the text that `@'` opens at `k` ends, or -1. */
-  const ends: Record<string, number> = {};
-  const endOf = (quote: string, k: number): number => (ends[quote] === -1 || ends[quote]! > k ? ends[quote]! : (ends[quote] = text.indexOf(`\n${quote}@`, k)));
-  const commentHere = () => mode !== "command" || fresh || (behind ? MEMBER_BEHIND : MEMBER).test(word);
+  /** The next line that starts with `'@` or `"@`: where it is, or -1. */
+  const marks: Record<string, number> = {};
+  const nextMark = (quote: string, from: number): number => (marks[quote] === -1 || marks[quote]! >= from ? marks[quote]! : (marks[quote] = text.indexOf(`\n${quote}@`, from)));
+  let steps = 0;
+  /** Where the text ends whose first line ends at `from`. A `"@` within a `$(...)` of it ends nothing; PowerShell finds the end of that one by its brackets alone. */
+  const endOf = (quote: string, from: number): number => {
+    const first = nextMark(quote, from);
+    let open = 0;
+    for (let e = from; quote === '"' && first >= 0 && e < text.length && steps < MAX_STEPS; e++, steps++) {
+      const c = text[e];
+      if (c === "`") e++;
+      else if (!open && c === "\n" && text.startsWith('"@', e + 1)) return e;
+      else if (open ? c === "(" : c === "$" && text[e + 1] === "(") { if (!open++) e++; } else if (c === ")" && open) open--;
+    }
+    return first;
+  };
+  const commentHere = () => mode !== "command" || fresh || MEMBER.test(word) || (behind && MEMBER_BEHIND.test(word));
 
-  let k = 0;
   while (k < text.length) {
     const c = text[k]!;
     const next = text[k + 1];
-    if (c === "`" && is("command") && fresh && text.startsWith("--%", k + 1) && by() !== '"') k++; else if (c === "`" && next !== undefined) {
+    if (c === "`" && is("command") && fresh && text.startsWith("--%", k + 1) && !inQuotes()) k++; else if (c === "`" && next !== undefined) {
       const goesOn = /^\r?\n/.exec(text.slice(k + 1, k + 3))?.[0];
-      if (by() === '"') put(goesOn ?? (/["$`]/.test(next) ? asLetter(next) : text.slice(k, k + 2)));
-      else if (goesOn) { put(" "); fresh = true; behind = false; } else { if (is("start")) mode = "command"; say(escaped(next)); }
+      if (inQuotes()) put(goesOn ?? (/["$`]/.test(next) ? asLetter(next) : text.slice(k, k + 2)));
+      else if (goesOn || (fresh && /\s/.test(next))) { put(" "); fresh = true; behind = false; } else { if (is("start")) mode = "command"; say(escaped(next)); }
       k += 1 + (goesOn?.length ?? 1);
       continue;
     }
     const name = c === "$" && next === "{" ? NAME_IN_BRACES.exec(text.slice(k, k + 300))?.[0] : undefined;
-    if (by() === '"') {
-      if (c === '"' && next === '"') { put(asLetter('"')); k += 2; } else if (c === '"') { leave(c); k++; } else if (c === "$" && next === "(") {
+    if (inQuotes()) {
+      const quote = c === '"' && by() === '"';
+      if (quote && next === '"') { put(asLetter('"')); k += 2; } else if (quote) { leave(c); k++; } else if (c === "$" && next === "(") {
         put("$(");
         enter("$(");
         k += 2;
@@ -127,8 +150,8 @@ export function splitPowerShell(given: string): SplitCommand {
       fresh = was;
       behind ||= was;
       k++;
-    } else if (c === "@" && (fresh || !is("command")) && /^@["'][ \t]*\r?\n/.test(text.slice(k, k + 80)) && endOf(next!, k) > 0) {
-      const start = lineEnd(k), end = endOf(next!, k);
+    } else if (c === "@" && (fresh || !is("command")) && /^@["'][ \t]*\r?\n/.test(text.slice(k, k + 80)) && nextMark(next!, lineEnd(k)) > 0) {
+      const start = lineEnd(k), end = endOf(next!, start);
       say(` '<<${MARK}${texts.length}' `);
       texts.push({ body: end === start ? "" : `${text.slice(start + 1, end).replace(/\r$/, "")}\n`, literal: next === "'", closed: true });
       k = end + 3;
@@ -144,12 +167,14 @@ export function splitPowerShell(given: string): SplitCommand {
     } else if (name) {
       say(plainName(name));
       k += name.length;
+    } else if (c === "@" && (next === "(" || next === "{") && (fresh || !is("command"))) {
+      if (is("start")) mode = "value";
+      put(c + next);
+      enter(next === "{" ? "@{" : next);
+      k += 2;
     } else if (c === "(" || c === "{") {
-      const map = c === "{" && text[k - 1] === "@";
       put(c);
-      enter(map ? "@{" : c);
-      if (map) levels.at(-1)!.then = is("command") ? "command" : "value";
-      if (map) begin();
+      enter(c);
       k++;
     } else if ((c === ")" && (by() === "(" || by() === "$(")) || (c === "}" && (by() === "{" || by() === "@{"))) {
       leave(c);

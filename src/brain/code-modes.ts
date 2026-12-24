@@ -140,7 +140,7 @@ function failureShows(cmds: readonly Part[], k: number, on: ReadonlySet<string>)
     if ((then === "|" || then === "|&") && on.has("pipefail")) { j++; continue; }
     // In a group with a pipe behind it, "set -e" ends only the group.
     if (then === ";" || then === "\n") return (on.has("errexit") && !hopped && !cmds.some((c) => /[({]/.test(c.lead))) || HANDS_ON.test(next.raw);
-    return then === "||" && next.depth === 0 && /^exit\s/.test(next.words) && fails(next.words.slice(5).trim());
+    return then === "||" && next.depth === 0 && /^exit\s/.test(next.words) && fails(next.words.slice(5).trim()) && !/^\|&?$/.test(next.then); // in a pipe it ends only its part
   }
 }
 
@@ -219,14 +219,15 @@ function maySkip(cmds: readonly Part[], k: number): boolean {
  */
 function ownExit(cmds: readonly Part[], k: number, exits: StepRecord["exits"], lineCode: number): number | undefined {
   if (exits?.program !== undefined) return cmds.every((c, j) => j === k || (NO_PROGRAM.test(c.words) && !/LASTEXITCODE\s*=/i.test(c.words))) ? exits.program : undefined;
-  // A line that failed though its last pipeline is said to have ended well was left before that pipeline.
-  if (!exits?.pipe || lineCode !== 0) return undefined;
+  if (!exits?.pipe) return undefined;
   let last = cmds.length - 1;
   while (last > k && /^[)}\s]*$/.test(cmds[last]!.words)) last--;
-  const first = startOf(cmds, last);
-  if (k < first || exits.pipe.length !== last - first + 1 || !/^[;\n]?$/.test(cmds[last]!.then)) return undefined;
-  // The pipeline ran if the shell came to it: not behind "||", nor behind a way out. One that failed stopped the line before it.
-  if (exits.pipe.at(-1) !== 0 || cmds[first - 1]?.then === "||" || cmds.slice(0, first).some((c, j) => leaves(cmds, j) || (TAKES_OVER.test(c.words) && cmds[j - 1]?.then !== "||"))) return undefined;
+  const first = startOf(cmds, last), length = last - first + 1;
+  if (k < first || exits.pipe.length !== length || !/^[;\n]?$/.test(cmds[last]!.then)) return undefined;
+  // The pipeline ran if the shell came to it: not behind "||", nor behind a way out.
+  if (exits.pipe.at(-1) !== lineCode || cmds[first - 1]?.then === "||" || cmds.slice(0, first).some((c, j) => leaves(cmds, j) || (TAKES_OVER.test(c.words) && cmds[j - 1]?.then !== "||"))) return undefined;
+  // `npm test | grep fail` fails because it found none. That a line failed can also mean that it stopped before: at a pipeline of another length.
+  if (lineCode !== 0 && (cmds.some((c) => /[({]/.test(c.lead)) || cmds.slice(0, first).some((c, j) => !/^\|&?$/.test(c.then) && !/^[;\n]$/.test(c.then) && j - startOf(cmds, j) + 1 === length) || cmds.some((c) => /^set\s/.test(c.words)))) return undefined;
   return exits.pipe[k - first];
 }
 

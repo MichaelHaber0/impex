@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runTask, type StepRecord, type TaskOptions } from "../../src/brain/agent.ts";
-import { doings, kindOf } from "../../src/brain/command-kind.ts";
+import { doings, kindOf, onlyShows } from "../../src/brain/command-kind.ts";
 import { taskEvidence, unsettledActions } from "../../src/brain/evidence.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
@@ -192,7 +192,7 @@ test("E-1643: only a command that did something makes one that failed good", () 
   const tests = [sh("npm test"), sh("node --test 2>&1 | tail -5", { exits: { pipe: [0, 0] } })];
   for (const t of tests) {
     for (const command of ["node src/cli.js sample.log", "npm install", "mkdir -p src", "sed -i 's/a/b/' src/a.js"]) assert.deepEqual(unsettledActions([sh(command, no), t]), [], command);
-    for (const command of ["git push", "tar czf out.tgz dist", "npm run build", "npm publish", "node src/cli.js && git push", "curl -d @a.json https://x.test"]) assert.equal(unsettledActions([sh(command, no), t]).length, 1, command);
+    for (const command of ["mv util.js lib/", "cp app.js dist/", "rm old.js", "git push", "tar czf out.tgz dist", "npm run build", "npm publish", "node src/cli.js && git push", "curl -d @a.json https://x.test"]) assert.equal(unsettledActions([sh(command, no), t]).length, 1, command);
   }
   // The other command tool: only when it did all of the same.
   const pc = (command: string) => step("run_command", { command }, { risk: "consequential" });
@@ -212,6 +212,13 @@ test("E-1643: tests that failed are made good by tests that pass, by nothing els
     assert.equal(unsettledActions([wrote, failing, sh("mkdir -p tmp"), sh("node -e 'console.log(1)'"), sh("touch notes.txt")]).length, 1);
     assert.deepEqual(unsettledActions([wrote, failing, sh("python3 -m unittest")]), []);
   }
+  // Also when the search behind them found nothing, whether or not the shell could say how they ended.
+  for (const more of [{ exits: { pipe: [1, 1] } }, {}]) {
+    const failing = sh("python3 -m unittest calc 2>&1 | grep -c OK", { ok: false, output: "exit code 1\n0", ...more });
+    assert.equal(unsettledActions([failing, sh("awk -F, '{print $1}' data.csv > report.csv"), sh("node build.js")]).length, 1);
+    assert.deepEqual(unsettledActions([failing, sh("python3 -m unittest calc")]), []);
+  }
+  assert.deepEqual(unsettledActions([sh("npm test 2>&1 | grep -i fail", { ok: false, output: "exit code 1", exits: { pipe: [0, 1] } })]), [], "none failed");
   // No test ran at all: a project without a test script, a Python without the module. Then the next try stands for it, as before.
   for (const output of ['exit code 1\nstderr:\nnpm error Missing script: "test"\nnpm error\nnpm error To see a list of scripts, run:', '\n> x@1.0.0 test\n> echo "Error: no test specified" && exit 1\n\nError: no test specified'.replace(/^/, "exit code 1\n"), "exit code 1\nstderr:\n/usr/bin/python3: No module named pytest"]) {
     const command = output.includes("pytest") ? "python3 -m pytest" : "npm test";
@@ -258,6 +265,12 @@ test("E-1643: an edit that asks for no change, and a tool that does not exist, c
   const unknown = (tool: string, input: unknown): StepRecord => ({ tool, input, ok: false, rejected: true, errorClass: "invalid", output: `Unknown tool: ${tool}. Use only tools from your tool list.`, latencyMs: 0 });
   assert.deepEqual(unsettledActions([unknown("str_replace_editor", { path: "/w/a.js", new_str: "x" }), sh("sed -i 's/a/x/' a.js")]), []);
   assert.equal(unsettledActions([unknown("create_file", { path: "/w/a.js", content: "x" }), sh("mkdir -p tmp"), sh("cat a.js")]).length, 1);
+  for (const [line, reads] of [["node -e 'JSON.parse(require(\"fs\").readFileSync(\"a.json\"))'", true], ["python3 -c 'print(open(\"a.json\").read())'", true], ["python3 -c 'open(\"a.json\", \"w\").write(x)'", false], ["node -e 'require(\"fs\").writeFileSync(\"a.json\", x)'", false], ["node fix.js a.json", false]] as const) {
+    assert.equal(onlyShows(line), reads, line);
+    assert.equal(unsettledActions([unknown("edit_file", { path: "/w/a.json", new_text: "x" }), sh(line)]).length, reads ? 1 : 0, line);
+    assert.equal(unsettledActions([sh("node make.js", no), sh(line)]).length, reads ? 1 : 0, line);
+  }
+  assert.deepEqual(unsettledActions([sh("node -e 'require(\"./a\")'", no), sh("node -e 'require(\"./lib/a\")'")]), [], "the same question, asked rightly");
   assert.deepEqual(unsettledActions([unknown("Bash", { command: "npm install" }), sh("npm install")]), []);
   assert.deepEqual(unsettledActions([unknown("Bash", { command: "ls -la" }), sh("ls -la")]), []);
   assert.deepEqual(unsettledActions([unknown("list_files", { path: "/w" }), unknown("get_weather", {}), unknown("read_file_content", { path: "a" })]), []);

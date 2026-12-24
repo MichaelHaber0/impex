@@ -74,8 +74,8 @@ export function kindOf(command: string): CommandKind {
   return looks ? { kind: "look", ...(SEARCHES.has(last) && (looks === 1 || !silent) ? { search: true as const } : {}) } : { kind: "talk" };
 }
 
-/** Commands of which passing tests show that nothing is missing any more: a run of the project's own code, a package, a folder. Not a build, an archive, a push. */
-export const TRIED = /^(?:node|python3?|py|ruby|php|java|deno|bun|tsx|ts-node|bash|sh|pwsh|npx|npm (?:install|i|ci|init|exec|pkg|start)|pnpm|yarn|pip3?|uv|poetry|mkdir|md|cp|mv|rm|rmdir|touch|chmod|ln|sed|tee|copy|move|del|new-item|copy-item|move-item|remove-item|set-content|add-content|out-file|\.{0,2}[\\/]\S+)(?=\s|$)/i;
+/** Commands of which passing tests show that nothing is missing any more: a run of the project's own code, a package, a folder. Not a build, an archive, a push, nor a file that was to be moved. */
+export const TRIED = /^(?:node|python3?|py|ruby|php|java|deno|bun|tsx|ts-node|bash|sh|pwsh|npx|npm (?:install|i|ci|init|exec|pkg|start)|pnpm|yarn|pip3?|uv|poetry|mkdir|md|touch|chmod|sed|tee|new-item|set-content|add-content|out-file|\.{0,2}[\\/]\S+)(?=\s|$)/i;
 
 /** What a command line does, one entry for each program it runs: the program and the word that says what of it ("npm test", "git push"). */
 export function doings(command: string): string[] {
@@ -86,6 +86,12 @@ export function doings(command: string): string[] {
     out.push(words.slice(0, /^(?:run|-m|exec|x)$/.test(words[1] ?? "") ? 3 : 2).join(" "));
   }
   return out;
+}
+
+/** Whether all it runs is a program given in the line itself that writes nothing by its words: `node -e 'JSON.parse(readFileSync("a.json"))'`. */
+export function onlyShows(command: string): boolean {
+  const all = doings(command);
+  return all.length > 0 && all.every((d) => /^(?:python3?|py|node|ruby|php)(?: -[a-z]*)?$/i.test(d)) && !/write|append|dump|rename|replace|copy|move|unlink|remove|delete|\brm|mkdir|save|truncate|exec|spawn|run\(|system|popen|>|open\([^)]*,\s*\\?["'][rbt]*[wax+]/i.test(command);
 }
 
 /**

@@ -38,7 +38,7 @@ test("E-1643: the shell says how a piped test run ended, and nothing else of the
     ["cd . && node --test 1 | tail -1\n", [1, 0]], ["cat > t.txt <<'EOF'\na | b\nEOF\nnode --test 1 | tail -1", [1, 0]], ["(cd . && node --test 1) | tail -1", [1, 0]],
     ["node --test 1 | tail -1; echo done", [0]], ["node --test 1 | grep nothing", [1, 1]], ["set -e; node --test 1 | tail -1; false; echo no", [1]], ["cd nowhere || exit; node --test 1 | tail -1", [0, 0, 0]], ["cd . || exit 1; node --test 1 | tail -1", [1, 0]],
     ["node --test 1 | tail -1; printf end", [0]], ["set -o pipefail; node --test 5 | tail -1", [5, 0]], ["exec 1>/dev/null; node --test 1 | tail -1", undefined], ["trap 'echo mine' EXIT; node --test 1 | tail -1", undefined],
-    ["node --test 1 | tail -1 | (exit 9", undefined], ["IFS=,; node --test 1 | tail -1", [1, 0]], ["node --test 1 | tail -1 \\", [1, 1]],
+    ["node --test 1 | tail -1 | (exit 9", undefined], ["IFS=,; node --test 1 | tail -1", [1, 0]], ["node --test 1 | cat - \\", [1, 1]],
   ] as Array<[string, number[] | undefined]>) {
     const asked = askExits(node + command, false), plain = await go(node + command), said = await go(asked.script), read = asked.read(said.stdout);
     assert.notEqual(asked.script, node + command, command);
@@ -110,6 +110,13 @@ test("E-1643: a test run behind a pipe counts by its own exit code", () => {
   assert.equal(passes(run("npm test", 1)), false);
   // The line failed and its last pipeline did not: it was left before that one, and ~/.bash_logout has the last word.
   assert.equal(passes(run("cd /w || exit 1; npm test | tail -3", 1, [0, 0])), false);
+  // The line failed because a search behind the tests found nothing: they still count by their own code.
+  for (const [command, pipe, want] of [
+    ["npm test 2>&1 | grep -i fail", [0, 1], true], ["cd /w && npm test 2>&1 | grep -i fail", [0, 1], true], ["npm test 2>&1 | grep -c OK", [1, 1], false], ["npm test 2>&1 | grep -i fail", [0, 2], false],
+    // Unless it may have stopped before them: at a pipeline just as long, or in a group.
+    ["ls | grep x && npm test | grep fail", [0, 1], false], ["set -e; ls | grep x; npm test | grep fail", [0, 1], false], ["{ ls | grep x; } && npm test | grep fail", [0, 1], false], ["npm test | grep fail && echo bad", [0, 1], false],
+  ] as Array<[string, number[], boolean]>) assert.equal(passes(run(command, 1, pipe)), want, `${command} ${pipe}`);
+  assert.equal(passes(run("npm test || exit 1 | cat", 0, [1, 0])), false, "an `exit` in a pipe ends only its own part");
   // PowerShell: `$?` is true or false there, so `exit $?` ends with 0 after a failure, and `set -e` is only an error message.
   for (const command of ["npm test; exit $?", 'npm test; exit "$?"', "set -e; npm test; echo done"]) assert.equal(passes(run(command, 0)), !windows, command);
   for (const command of ["npm test; exit $LASTEXITCODE", "npm test"]) assert.equal(passes(run(command, 0)), true, command);

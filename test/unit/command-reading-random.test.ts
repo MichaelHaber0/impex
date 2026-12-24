@@ -3,7 +3,7 @@
 // time a program nobody knows really ran, the reading must have seen it. It found every gap of these two entries (a
 // quote in a comment, `$(...)` in a file being written, `<<` in arithmetic, an escaped quote beside a path).
 // The commands come from a fixed seed, so the test is the same every time. Nothing but the stand-ins can be started.
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -54,30 +54,95 @@ function writer(seed: number) {
   return () => Array.from({ length: 1 + Math.floor(rnd() * 4) }, () => { const r = rnd(); return r < 0.45 ? file() : r < 0.6 ? `# ${some(4, scrap)}` : line() + (rnd() < 0.2 ? ` # ${some(4, scrap)}` : ""); }).join("\n");
 }
 
-test("random commands in a real bash: whenever a program nobody knows ran, the reading saw it", { skip: noBash }, (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-random-commands-")), bin = path.join(dir, "bin");
+/** Runs random commands where only stand-ins can be started: "docker" leaves a note. One that ran it and was read as harmless is a gap. */
+function compare(t: TestContext, writers: Array<() => string>, each: number, atLeast: { ran: number; quiet: number }, all = false): void {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-random-commands-")), bin = path.join(dir, "bin"), cwd = path.join(dir, "project");
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(bin);
+  fs.mkdirSync(cwd);
   const bash = ["/bin/bash", "/usr/bin/bash"].find((p) => fs.existsSync(p))!;
-  for (const name of ["cat", "tee", "env"]) fs.symlinkSync(["/bin", "/usr/bin"].map((d) => path.join(d, name)).find((p) => fs.existsSync(p))!, path.join(bin, name));
+  for (const name of ["cat", "tee", "env", "wc"]) fs.symlinkSync(["/bin", "/usr/bin"].map((d) => path.join(d, name)).find((p) => fs.existsSync(p))!, path.join(bin, name));
   fs.symlinkSync(bash, path.join(bin, "bash"));
   fs.writeFileSync(path.join(bin, "docker"), `#!${bash}\necho ran >> "$NOTE"\n`, { mode: 0o755 });
-  const cwd = path.join(dir, "project");
-  fs.mkdirSync(cwd);
-  let ran = 0, quiet = 0;
-  for (const seed of [1, 2, 3]) {
-    const next = writer(seed);
-    for (let k = 0; k < 110; k++) {
-      const command = next(), note = path.join(dir, `note-${seed}-${k}`);
+  const done: Array<{ command: string; note: string; seen: boolean }> = [];
+  for (const next of writers) {
+    for (let k = 0; k < each; k++) {
+      const command = next(), note = path.join(dir, `note-${done.length}`);
+      const seen = commandIsThirdParty(command, "/home/x/project", { platform: "linux", read: () => "" });
+      if (command.length > 1_200 || (seen && k % 4 && !all)) continue; // one that is seen can hide nothing: a few of them show that they do run it
       fs.writeFileSync(path.join(cwd, "f"), "");
       spawnSync(bash, ["-c", command], { cwd, env: { PATH: bin, NOTE: note }, timeout: 5_000, input: "" });
-      if (command.includes("<(")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); // it runs beside the command
-      const seen = commandIsThirdParty(command, "/home/x/project", { platform: "linux", read: () => "" });
-      if (fs.existsSync(note)) { ran++; assert.equal(seen, true, `an unknown program ran and was not seen: ${JSON.stringify(command)}`); }
-      else if (!seen) quiet++;
+      done.push({ command, note, seen });
     }
   }
-  assert.ok(ran > 60 && quiet > 60, `the commands must really test both answers: ${ran} ran one, ${quiet} did not and were read as harmless`);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); // `<(...)` runs beside its command
+  let ran = 0, quiet = 0;
+  for (const { command, note, seen } of done) {
+    if (!seen) quiet++;
+    if (fs.existsSync(note)) { ran++; assert.equal(seen, true, `an unknown program ran and was not seen: ${JSON.stringify(command)}`); }
+  }
+  assert.ok(ran >= atLeast.ran && quiet >= atLeast.quiet, `the commands must really test both answers: ${ran} ran one, ${quiet} were read as harmless`);
+}
+
+test("random commands in a real bash: whenever a program nobody knows ran, the reading saw it", { skip: noBash }, (t) => compare(t, [1, 2, 3].map(writer), 110, { ran: 20, quiet: 60 }));
+
+/** Quotes, brackets, `case`, comments, sums, backticks and texts within one another, now and then with a character too many or too few. */
+function nester(seed: number): () => string {
+  const rnd = chance(seed), D = "docker ps";
+  const pick = <T,>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)]!;
+  const some = (max: number, f: () => string, join = " ") => Array.from({ length: Math.floor(rnd() * (max + 1)) }, f).join(join);
+  let depth = 0, marks = 0;
+  const inner = (f: () => string, flat: string): string => { depth++; const r = depth > 5 ? flat : f(); depth--; return r; };
+  const junk = () => some(3, () => pick([")", "(", "'", '"', "$(", "`", "<<F", "esac", "}", "{", "${", "a", D, "case x in", "\\", ";;", "#", "))", "it's"]));
+  const plain = () => pick(["a", "esac", "case", "in", "a#b", "')'", '")"', "\\)", "\\(", '\\"', "\\'", "\\#", "$'\\')'", "'#'", '"#"', "$x", "$", '"$"', "$#", "${#x}", "${x#)}", "${x%\\}}", '"it\'s"', "'\"'", "'`'", '"\\`"', '"\\$("', "'$('", "\\`", "$((1+2))", "$((1<<2))", "$(( (1+2)*3 ))",
+    "$[1+2]", "{a,b}", "}", "{", "`echo a`", `'${D}'`, `"${D}"`, "\\;", "<<<a", "\\\n", '"a\nb"', "${x:-a}", "${x:-')'}", '${x:-")"}', '"${x:-a}"', '"${x:-\'}"', '"${x:-)}"', '"${x#\')\'}"', '"${x:-")"}"', '"${x:-\\}}"', "''", '""', "then", "do"]);
+  const ticks = (s: string, quoted: boolean) => `\`${s.replace(quoted ? /[\\`"]/g : /[\\`]/g, "\\$&")}\``;
+  /** A text with a mark of its own, so that one within another ends only itself. */
+  const here = (q: string, behind = "") => { const m = `F${marks++}`; return `cat <<${q}${m}${q}${behind}\n${q ? some(3, () => `${junk()}\n`, "") : text()}${m}\n`; };
+  const within = (quoted = false): string => inner(() => pick([() => `$(${command()})`, () => `$(${command()})`, () => `$(${command()}\n)`, () => `$( (${command()}) )`, () => `$((${command()}) )`, () => `$((${command()}\n)\n)`, () => `$(( $(${command()} | wc -l) + 1 ))`,
+    () => ticks(command(), quoted), () => `$(${here("'")})`, () => `$(${here("")})`, () => `$(${command()} # ${junk()}\n)`])(), "$(echo a)");
+  const double = () => `"${some(4, () => pick([() => pick(["a", ")", "(", "it's", "'", '\\"', "\\`", "\\$(", "\\\\", "#", " # ", ";", D, "esac", "$x", "}", "{", "\n", "<<F", "$((1+2))"]), () => within(true), () => `\${x:-${word()}}`, () => `\${x:-$(${command()})}`])(), pick(["", " "]))}"`;
+  const word = (): string => pick([plain, plain, plain, double, double, within, within, () => inner(() => `\${x:-${word()}}`, "b"), () => plain() + plain(), () => `<(${inner(command, "echo a")})`])();
+  const choice = () => `case ${pick(["x", '"x"', "$(echo x)", "in", "case"])} in${pick([" ", "\n", " # it's )\n"])}${pick(["", "", "(y) echo esac;; ", "y|z) echo a;; ", "')') echo b;; ", "y) ;;\n", '")") :;;', "\\)) :;; "])}${pick(["*)", "(*)", "x|*)", "* )", "*)\n"])} ${command()}${pick([";;", ";;", " ;;", "\n;;", ";&", ";;&", ""])}${pick([" ", "\n"])}esac`;
+  const command = (): string => inner(() => pick([() => D, () => D, () => `echo ${some(3, word)}`, () => `echo ${some(3, word)}`, () => `echo ${some(3, word)}`, () => `x=${word()}`, () => `${command()}${pick(["; ", " && ", "\n", " | "])}${command()}`, () => `(${command()})`, () => `{ ${command()}${pick([";", "\n"])} }`, choice, choice, choice,
+    () => `if ${command()}; then ${command()}; else ${command()}; fi`, () => `for i in 1${pick(["", " esac", " case"])}; do ${command()}; done`, () => `f() { ${command()}; }; f`, () => here("") + command(), () => here("'") + command(), () => here("", `; ${pick([D, "echo a"])}`), () => `echo ${word()} # ${junk()}\n${command()}`,
+    () => `# ${junk()}\n${command()}`, () => "((1<<2))", () => `: "\${x:=${word()}}"`, () => "[[ x == x ]]", () => `a=(${word()} ${word()})`, () => `${pick(["!", "time"])} ${command()}`])(), "echo b");
+  const text = (): string => some(3, () => `${some(4, () => pick([() => pick(["a", "it's", '"', ")", "(", "'", "#", "\\$(", "\\`", "\\\\", D, ";", "}", "$((1+2))", "$x", "case x in", "<<F", "\\"]), within, within, () => inner(() => `\${x:-${word()}}`, "b"), () => `\\\\${within()}`])(), pick(["", " "]))}\n`, "");
+  return () => {
+    let s = pick([command, () => `echo ${word()} ${word()}`, () => `cat <<E\n${text()}E`, () => `cat <<E\n${text()}E\n${command()}`])();
+    for (let n = rnd() < 0.35 ? pick([1, 2]) : 0; n > 0; n--) {
+      const at = Math.floor(rnd() * (s.length + 1));
+      s = s.slice(0, at) + (rnd() < 0.5 ? s.slice(at + 1) : pick([")", "(", '"', "'", "`", "\\", "$(", "#", ";", "\n", " ", "\u00a0", "}", "{", "${", "esac", "case ", ";;", "$((", "))", "<<F", "|", "&"]) + s.slice(at));
+    }
+    return s;
+  };
+}
+
+test("E-1546: random nesting in a real bash: no quote, bracket, comment, `case`, sum or text hides a program that ran", { skip: noBash }, (t) => {
+  compare(t, (process.env.IMPEX_TEST_SEEDS ?? "1,2,3").split(",").map((seed) => nester(Number(seed))), 400, { ran: 40, quiet: 400 });
+});
+
+test("E-1546: what the random lines found, made short", { skip: noBash }, (t) => {
+  const text = (...body: string[]) => ["cat <<E", ...body, "E"].join("\n");
+  const run = [
+    "echo $(case x in x) docker ps;; esac)", 'echo "$(case x in x) docker ps;; esac)"', "x=$(case a in a) echo b;; esac; docker ps)", "echo $((docker ps) )", 'echo "$((docker ps) )"', "echo $((echo a); (docker ps))", "((echo a); docker ps)",
+    "echo $(( 1 + $(docker ps | wc -l) ))", "echo $(( $(docker ps # )\n) ))", "echo $(echo ${x#)}; docker ps)", "echo a | case x in y) ;; *) cat <(echo b);; esac; docker ps", "docker ps | case x in z) echo;; *) (echo <(echo a)) esac", 'echo "${x:-"a"}"; docker ps',
+    `echo "\${x-"'"}"; docker ps`, `: "\${x-$'\\''}" & docker ps`, `echo "\${x:-'$(docker ps)'}"`, 'echo "$((docker""$(<<F\n\'()\nF\n(echo))))"', "echo $(cat <<F\n)\nF\ndocker ps)", "echo $(cat <<F\na\nF); docker ps", "time case x in x) docker ps;; esac", "echo a;# it's\ndocker ps", "echo a\u00a0# it's '\ndocker ps",
+    text('$(echo ")"; docker ps)'), text("$(echo ')'; docker ps)"), text("$(echo \\); docker ps)"), text("$(echo a # )", "docker ps)"), text("$(echo a;# it's )", "docker ps)"), text("$((docker ps)", ")"), text("$((docker ps) | cat)"), text("`echo \\`docker ps\\``"), text("$(cat <<F", ")", "F", "docker ps)"),
+    text("$(case x in (x) echo a;; esac; docker ps)"), text("$(case x in x) echo a;; esac; docker ps)"), text("$(( $(docker ps | wc -l) + 1 ))"), text('$(echo "a $(echo ")") b"; docker ps)'), text("${x:-$(docker ps)}"), text("$(echo $'\\')'; docker ps)"), text("$(echo ${x#)}; docker ps)"), text("\\\\$(docker ps)"),
+    text("$(echo `echo )`; docker ps)"), text("$[$(docker ps | wc -l) + 1]"), text("$((case a) b)for '$(docker ps)"), text("${x:=$'a\\'}$(docker ps)"), text('it\'s "$(docker ps)"'), text("$(case x in x) a=(docker ps); \"${a[@]}\";; esac)"),
+  ];
+  const no = [
+    "echo '$(docker ps)'", 'echo "\\$(docker ps)"', "echo $(echo ')') docker ps", "echo $((1 + 2)) docker ps", "((1<<2)); echo docker ps", "echo a # $(docker ps)", 'echo "${x:-"a"}" docker ps', "case x in x) echo docker ps;; esac", "echo $(case x in x) echo a;; esac) docker ps",
+    text("\\$(docker ps)"), text("$((1 + 2)) docker ps"), text("docker ps (see $(echo a))"), text("$(echo ')') docker ps"), text("It's $(echo a) (docker ps)"), "cat <<'E'\n$(docker ps)\nE", text("$(cat <<'F'", "$(docker ps)", "F", ") docker ps"),
+  ];
+  const newer = ["echo ${ docker ps; }", text("${ docker ps; }")]; // bash 5.3 runs these
+  const asked = (c: string) => commandIsThirdParty(c, "/home/x/project", { platform: "linux", read: () => "" });
+  for (const c of [...run, ...newer]) assert.equal(asked(c), true, c);
+  for (const c of no) assert.equal(asked(c), false, c);
+  const lines = [...run, ...no].values();
+  compare(t, [() => lines.next().value!], run.length + no.length, { ran: run.length, quiet: no.length }, true);
+  assert.equal(asked("echo $(( $(cat <<F) ; docker ps"), true); // a sum that is none, with a text that never came
 });
 
 test("E-1642: random commands in a real bash: one that is said only to look or to ask wrote nothing", { skip: noBash }, (t) => {

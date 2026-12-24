@@ -34,6 +34,8 @@ const MAX_HELD = 500;
 /** What a path held when it was the task's own; for a folder also what was in it, by the path from there. `beside`: see `besideOthers`. */
 interface Mark { seen: Thing | "absent"; holds?: Map<string, Thing>; beside?: boolean }
 const marks = new Map<string, Mark>();
+/** What was somebody else's when the last command that names it started. That one may have shown it and then removed it, so that nothing is there now. */
+const theirs = new Set<string>();
 const fold = (p: string): string => (process.platform === "win32" ? p.toLowerCase() : p);
 const keyOf = (file: string): string => fold(path.resolve(file));
 
@@ -81,7 +83,7 @@ function strangers(dir: string): Set<string> | undefined {
 
 /** Made by a task's own command and unchanged since, not there at all, or in a folder that such a command made. */
 export function ownScratch(file: string): boolean {
-  if (!marks.size || !path.isAbsolute(file)) return false;
+  if (!marks.size || !path.isAbsolute(file) || theirs.has(keyOf(file))) return false;
   const now = look(file);
   return held(file, now) && (typeof now !== "object" || !now.dir || strangers(file)?.size === 0);
 }
@@ -118,7 +120,10 @@ function setMark(key: string, mark: Mark | undefined): void {
 }
 
 /** A file tool wrote it: `own` when all that is in it came from a task that had read nothing from outside. */
-export const markScratch = (file: string, own: boolean): void => setMark(keyOf(file), own ? markOf(file) : undefined);
+export function markScratch(file: string, own: boolean): void {
+  if (own) theirs.delete(keyOf(file));
+  setMark(keyOf(file), own ? markOf(file) : undefined);
+}
 
 export interface NamedFile {
   file: string;
@@ -139,10 +144,13 @@ export function watchScratch(named: readonly NamedFile[]): { settle(clean: () =>
   /** The folders of its own that it names or names something in, with what is somebody else's there. */
   const folders = new Map<string, Set<string> | undefined>();
   for (const { file } of before) for (let d = path.resolve(file); d !== path.dirname(d); d = path.dirname(d)) if (!folders.has(d) && marks.get(keyOf(d))?.holds && held(d)) folders.set(d, strangers(d));
-  const beside = new Set([...before.map((b) => b.file), ...folders.keys()].filter(besideOthers).map(keyOf));
+  const looked = [...before.map((b) => b.file), ...folders.keys()], beside = new Set(looked.filter(besideOthers).map(keyOf));
+  for (const file of looked) theirs.delete(keyOf(file));
+  for (const file of looked.filter((f) => !nobodyElses(f))) theirs.add(keyOf(file));
+  while (theirs.size > MAX_MARKS) theirs.delete(theirs.values().next().value as string);
   return {
     settle(clean) {
-      const old = new Map([...before.map((b) => b.file), ...folders.keys()].map((f) => [keyOf(f), marks.get(keyOf(f))]));
+      const old = new Map(looked.map((f) => [keyOf(f), marks.get(keyOf(f))]));
       for (const b of before) {
         const mark = b.own && !(b.awaited && !same(b.was, look(b.file))) ? markOf(b.file) : undefined;
         if (!folders.has(path.resolve(b.file))) setMark(keyOf(b.file), mark);

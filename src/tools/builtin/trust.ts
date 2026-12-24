@@ -1216,11 +1216,9 @@ function judgeLine(line: string, ctx: Ctx): boolean {
 function judge(command: string, outer: Ctx): boolean {
   const ps = outer.shell === "powershell";
   const known = outer.known;
-  const asIs = (quoted: string[] = []): SplitCommand => ({ command, texts: [], quoted, line: command, runs: [] });
-  // The text of a file being written is not a list of commands (E-1546). One that is never closed is judged as it stands.
-  let split = outer.shell === "cmd" ? asIs() : splitCommand(command, ps);
-  const open = split.texts.some((t) => !t.closed);
-  if (open) split = asIs(split.quoted);
+  // The text of a file being written is not a list of commands (E-1546). One that is never closed may be anything.
+  const split: SplitCommand = outer.shell === "cmd" ? { command, texts: [], quoted: [], line: command, runs: [] } : splitCommand(command, ps);
+  if (split.texts.some((t) => !t.closed && t.body.trim())) return true;
   if (fetchesRemote(split.command) || namesThirdPartyPath(split.command)) return true;
   known.namesTemp ||= /\bmktemp\b/.test(split.command) || [...split.command.matchAll(PATH_WORD)].some(([w]) => /[\\/]/.test(w) && landing(tempNamed(w)) === "temp");
   const texts = split.texts.map((t): Text => ({ ...t, to: [], depth: outer.depth }));
@@ -1228,7 +1226,6 @@ function judge(command: string, outer: Ctx): boolean {
   const ctx: Ctx = { ...outer, texts, runs: split.runs, fed: undefined, gives: "unknown", later: [] };
   if (ps) for (const r of split.runs) noteValues(commandParts(r, true), ctx.values, true); // a block sets names for the whole line
   if (split.texts.some((t) => !t.literal && ranInText(t.body, ps).some((c) => ctx.depth >= MAX_DEPTH || judge(c, { ...ctx, depth: ctx.depth + 1 })))) return true;
-  if (open && split.quoted.some((c) => judgeLine(c, { ...ctx }))) return true;
   return judgeLine(split.line, ctx) || ctx.later.some((c) => ctx.depth >= MAX_DEPTH || judge(c, { ...ctx, depth: ctx.depth + 1 }));
 }
 

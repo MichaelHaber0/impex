@@ -45,7 +45,7 @@ export function commandParts(line: string, powershell = false, tests = !powershe
     if (!words.length) return;
     out.push({ words, ...(fed && { fed }), ...(and && { and: true }), ...(open.at(-1) === "values" && { value: true }), ...(opens && { opens: true }) });
     const first = words.find((w) => !BEFORE_TEST.test(w));
-    if (!powershell && first === "case") open.push("case");
+    if (!powershell && first === "case") { open.push("case"); from = out.length - 1; }
     if (!powershell && first === "esac" && open.at(-1) === "case") open.pop();
     words = [];
     fed = undefined;
