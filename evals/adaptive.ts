@@ -220,10 +220,10 @@ function baselineBlock(items: MemoryItem[], query: string, limit: number): strin
 }
 
 // ---------------------------------------------------------------- 6. earlier talk: what was said weeks ago comes up by itself (ADR-0387)
-// Two made-up people with months of talk, and what they then ask: 75 questions with the answer somewhere in that talk and 60
-// messages nothing earlier belongs to, each through the real stores of both lines. The engine was built with the first
-// person's talk; the second's was never tuned against. Then the same again, each question asked right after talk about
-// something else. The author of the engine wrote it all, so this says that it works as meant, not how often it helps real people.
+// Two made-up people with months of talk, and what they then ask: 75 questions with the answer somewhere in that talk and 55
+// messages nothing earlier belongs to, each through the real stores of both lines. Then the same again, each question asked
+// right after talk about something else. The engine is known to do well on these two, so this says that nothing got worse, not
+// how often it helps people it has never seen: that is measured in docs/evals/recall-2026-12-23.md.
 {
   type Shown = (ask: string, before: readonly string[]) => string;
   const byAge = (p: Person) => [...p.talk].sort((a, b) => saidAt(a) - saidAt(b));
@@ -279,8 +279,8 @@ function baselineBlock(items: MemoryItem[], query: string, limit: number): strin
   const talk: Record<string, unknown> = {};
   // The public line before ADR-0387 (exact words only) as measured on commit 828808ce with these same cases.
   for (const [name, p, before, least] of [
-    ["the talk it was built with", FIRST, "25/40 found, needless for 15/30", 0.9], ["talk it was not built with", SECOND, "25/35 found, needless for 9/25", 0.8],
-    ["the first again, right after talk about something else", afterOther(FIRST), "", 0.9], ["the second again, right after talk about something else", afterOther(SECOND), "", 0.8],
+    ["the first person", FIRST, "25/40 found, needless for 15/30", 0.9], ["the second person", SECOND, "25/35 found, needless for 9/25", 0.9],
+    ["the first again, right after talk about something else", afterOther(FIRST), "", 0.9], ["the second again, right after talk about something else", afterOther(SECOND), "", 0.9],
   ] as const) {
     const mine = his(p), pub = theirs(p);
     const owner = count(p, mine.now), was = count(p, mine.was), line = count(p, pub.now, pub.inView);

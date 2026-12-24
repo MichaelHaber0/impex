@@ -1,6 +1,7 @@
 // Made-up chats and what a person then asks (ADR-0387), for `npm run eval:adaptive` and the recall tests. Everyone and
-// everything in here is invented. Two people who write differently: the engine was built against FIRST; SECOND was written
-// before it, was never tuned against, and says how well it does on talk it has not seen.
+// everything in here is invented. Two people who write differently. The engine was built against FIRST; SECOND was written
+// before it and first tried when it stood (33 of 35). Both are known to it by now, so they show that nothing got worse, not how
+// it does on people it has never seen: that is in docs/evals/recall-2026-12-23.md.
 
 /** [days before now, local time, conversation, what they wrote, what IMPEX answered] */
 export type Line = readonly [days: number, time: string, chat: string, said: string, answer: string];

@@ -18,7 +18,7 @@ import { asksAboutThem, OPENS_SOMETHING } from "../shared/lasting.ts";
 import { containsCredential } from "../shared/logger.ts";
 import { doubts, topicOf } from "../shared/memory-topics.ts";
 import { notesFor } from "../shared/notes.ts";
-import { earlier, mostOf, readAsk, without, type Found } from "../shared/recall.ts";
+import { byTime, earlier, mostOf, readAsk, WHOLE_DAY, without, type Earlier, type Found } from "../shared/recall.ts";
 import { wordsOf } from "../shared/words.ts";
 import { KEPT_FILES } from "./kept-files.ts";
 import { immediate } from "./sqlite-tx.ts";
@@ -173,15 +173,13 @@ export class TenantStore {
   }
 }
 
-interface Recall {
+interface Recall extends Pick<Earlier, "missing" | "then"> {
   /** Rules, instructions and preferences: always. */
   rules: Memory[];
   /** Notes that belong to the request, the best first. */
   relevant: Memory[];
   /** Earlier exchanges that belong to it, oldest first. */
   messages: Found<StoredTalk>[];
-  /** They ask for something said before that is nowhere, neither here nor in view. */
-  missing: boolean;
 }
 export interface RecallOptions {
   scope?: string;
@@ -523,15 +521,15 @@ export class Tenant {
     return { rules, relevant, ...this.earlierTalk(query, { ...o, now, limit, before }) };
   }
 
-  private earlierTalk(query: string, o: RecallOptions & { now: number; limit: number; before: readonly string[] }): Pick<Recall, "messages" | "missing"> {
+  private earlierTalk(query: string, o: RecallOptions & { now: number; limit: number; before: readonly string[] }): Omit<Recall, "rules" | "relevant"> {
     const ask = readAsk(query, { now: o.now, zone: o.zone, before: o.before, ...(o.searching ? { searching: true } : {}) });
     if (!ask) return { messages: [], missing: false };
     const talk = this.talk(o.mine);
     try { talk.catchUp(); } catch { /* the store is busy or full: found with the next message */ }
     // A key never comes up again, and a password only when they ask for one.
     const held = (t: StoredTalk) => { const all = [t.said, t.answer, t.lead?.question, t.lead?.said].filter(Boolean).join("\n"); return containsCredential(all) || OPENS_SOMETHING.test(all) && !OPENS_SOMETHING.test(query); };
-    const { found, missing } = earlier(query, ask, without(talk, held), (t) => Boolean(o.seen?.has(Number(t.id))), { now: o.now, max: o.searching ? o.limit : mostOf(ask), ...(o.searching ? { wide: true } : {}) });
-    return { messages: found, missing };
+    const { found, ...rest } = earlier(query, ask, without(talk, held), (t) => Boolean(o.seen?.has(Number(t.id))), { now: o.now, max: !o.searching ? mostOf(ask) : byTime(ask) ? WHOLE_DAY : o.limit, ...(o.searching ? { wide: true } : {}) });
+    return { messages: found, ...rest };
   }
 
   /** Everything this account stores, readable, for the user's own export. */

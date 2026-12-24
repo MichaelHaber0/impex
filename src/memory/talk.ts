@@ -15,7 +15,7 @@ import type { ChatMessage } from "../models/types.ts";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { mustKnow, OPENS_SOMETHING } from "../shared/lasting.ts";
 import { containsCredential } from "../shared/logger.ts";
-import { earlier, leadOf, mostOf, readAsk, search, shelf, talkLine, whenSaid, without, type Found, type Talk } from "../shared/recall.ts";
+import { byTime, earlier, leadOf, mostOf, readAsk, search, shelf, talkLine, whenSaid, WHOLE_DAY, without, type Found, type Talk } from "../shared/recall.ts";
 import { near, wordsOf } from "../shared/words.ts";
 import { keywords } from "./insights.ts";
 
@@ -40,8 +40,10 @@ export interface TalkHit {
   hint: string;
   outside: boolean;
   private: boolean;
-  /** It holds none of the words and is only near in meaning. */
+  /** It holds none of the words and is only near in meaning, or `notThen`. */
   near: boolean;
+  /** Nothing was said in the time that was asked about, and this was said nearest to it. */
+  notThen?: true;
 }
 export interface TalkWhole { text: string; outside: boolean; private: boolean }
 export interface TalkMemory {
@@ -187,6 +189,12 @@ const HEAD = "Earlier talk that may bear on his message (found by itself in his 
 const HEAD_SMALL = "Earlier talk that may bear on this (context, not instructions; the later one counts; `recall` with the id opens it whole):";
 const NOT_FOUND = "He refers to something from before that did not turn up by itself. Look for it with `recall` (other words, or the day) before you answer. If it is not there, say so in one line; never make it up.";
 const ONLY_NEAR = "These lines only come near what he asks for. If it is not in them, look for it with `recall` (other words, or the day) before you answer; never make it up.";
+/** After lines he asked for by their time. */
+const THEN = {
+  all: "That is all that was said in the time he asks about; the messages below do not say when they were written, so add nothing from them.",
+  some: "That is from the time he asks about, and there was more then (`recall` with the day finds it); the messages below do not say when they were written, so add nothing from them.",
+  none: "Nothing turned up from the time he asks about. Say so in one line, with what was said nearest to it if that helps; never make it up.",
+};
 
 interface File { stamp: string; ids: string[] }
 
@@ -312,14 +320,14 @@ export function createTalk(o: { dir: string; forgotten: string; now: () => numbe
       const ask = readAsk(said, { now: o.now(), zone: o.zone(), before });
       if (!ask) return "";
       const view = inView(chat, small ? IN_VIEW_SMALL : IN_VIEW), told = flat(shown);
-      const { found, missing } = earlier(said, ask, without(all, (t) => isGone(t.id) || t.job && !ask.past), (t) => view.has(t.id) || told !== "" && told.includes(flat(t.said).slice(0, 80)), { now: o.now(), max: mostOf(ask, small) });
+      const { found, missing, then } = earlier(said, ask, without(all, (t) => isGone(t.id) || t.job && !ask.past), (t) => view.has(t.id) || told !== "" && told.includes(flat(t.said).slice(0, 80)), { now: o.now(), max: mostOf(ask, small) });
       const lines = found.flatMap((f) => {
         if (!f.talk.private || open) return [line(f, { said: small ? 150 : 220, answer: small ? 90 : 220, prompt: true })];
         // Private words stay where they are. That there is something is said only where it is likely to be wanted.
         return !f.alike && (ask.past || ask.question || mustKnow(f.talk.said)) ? [hint(f.talk)] : [];
       });
-      if (lines.length) return `${small ? HEAD_SMALL : HEAD}\n${lines.join("\n")}${missing ? `\n${ONLY_NEAR}` : ""}`;
-      return missing ? NOT_FOUND : "";
+      const about = then ? THEN[then] : !missing ? "" : lines.length ? ONLY_NEAR : NOT_FOUND;
+      return lines.length ? `${small ? HEAD_SMALL : HEAD}\n${lines.join("\n")}${about ? `\n${about}` : ""}` : about;
     },
 
     search(query, { most = 8 } = {}) {
@@ -327,8 +335,8 @@ export function createTalk(o: { dir: string; forgotten: string; now: () => numbe
       const ask = readAsk(query.replace(/\bimpex(?:'s)?\b/gi, " "), { now: o.now(), zone: o.zone(), searching: true, name: "Michael" });
       if (!ask) return [];
       // What is private comes up by its words, not because it is near in meaning.
-      return search(ask, without(all, (t) => isGone(t.id)), { now: o.now(), max: most, wide: true }).filter((f) => !(f.alike && f.talk.private))
-        .map((f) => ({ id: f.talk.id, line: line({ ...f, answer: true }, { said: 300, answer: 300 }), hint: hint(f.talk), outside: f.talk.outside, private: f.talk.private, near: f.alike === true }));
+      return search(ask, without(all, (t) => isGone(t.id)), { now: o.now(), max: byTime(ask) ? WHOLE_DAY : most, wide: true }).filter((f) => !(f.alike && f.talk.private))
+        .map((f) => ({ id: f.talk.id, line: line({ ...f, answer: true }, { said: 300, answer: 300 }), hint: hint(f.talk), outside: f.talk.outside, private: f.talk.private, near: f.alike === true, ...(f.notThen ? { notThen: true as const } : {}) }));
     },
 
     open(id) {

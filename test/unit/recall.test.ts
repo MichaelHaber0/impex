@@ -349,6 +349,28 @@ test("what only comes near what they ask for is shown and still counts as missin
   assert.deepEqual(look("what did i tell you about the boat"), [[], true]);
 });
 
+test("asked about a time in which nothing was said, the talk nearest to it comes up, and that it was not then", () => {
+  const list = shelf<Talk>();
+  for (const t of chat([[9, "the roofer wants 7800", "Okay."], [4, "I parked on level 3, spot 17", "Level 3, spot 17."], [3.99, "good night", "Sleep well!"], [0.3, "slept 3 hours", "That sounds rough."], [0.02, "the shop opens at 10", "Okay."]])) list.put(t);
+  const look = (said: string, view: readonly string[] = []) => { const { found, missing, then } = earlier(said, readAsk(said, { now: NOW, zone: ZONE })!, list, (t) => view.includes(t.said), { now: NOW, max: 6 }); return [found.map((f) => f.talk.said), missing, then]; };
+  // 0.3 days ago was at 1:48 at night: today by the calendar, and maybe still "yesterday" for who was up. Not this morning's, nor what is much older than the last talk before.
+  for (const said of ["what did we talk about yesterday", "what did we do yesterday", "remind me what i said last sunday"]) assert.deepEqual(look(said).slice(1), [true, "none"], said);
+  assert.deepEqual(look("what did we talk about yesterday")[0], ["I parked on level 3, spot 17", "slept 3 hours"]);
+  assert.deepEqual(look("what did i tell you about the roofer yesterday"), [["the roofer wants 7800"], false, undefined], "said on another day, and the line says when");
+  assert.deepEqual(earlier("what did we talk about yesterday", readAsk("what did we talk about yesterday", { now: NOW, zone: ZONE })!, shelf<Talk>(), () => false, { now: NOW, max: 6 }), { found: [], missing: true, then: "none" });
+});
+
+test("asked what was said at a time, all of it comes up with its day, also what is in view, and that this is all, or that there was more", () => {
+  const list = shelf<Talk>();
+  for (const t of chat([[4, "I parked on level 3, spot 17", "Level 3, spot 17."], [1, "ordered the paint for the fence, forest green", "Nice."], [0.99, "the plumber comes on Friday", "Okay."], [0.02, "the shop opens at 10", "Okay."]])) list.put(t);
+  const look = (max: number, view: readonly string[] = []) => { const said = "what did we talk about yesterday", { found, missing, then } = earlier(said, readAsk(said, { now: NOW, zone: ZONE })!, list, (t) => view.includes(t.said), { now: NOW, max }); return [found.map((f) => f.talk.said), missing, then]; };
+  const both = ["ordered the paint for the fence, forest green", "the plumber comes on Friday"];
+  assert.deepEqual(look(6), [both, false, "all"]);
+  assert.deepEqual(look(6, both), [both, false, "all"], "a message in front of the model does not say when it was written");
+  assert.deepEqual(look(6, [both[1]!]), [both, false, "all"]);
+  assert.deepEqual(look(1).slice(1), [false, "some"]);
+});
+
 test("of several lines with the word, the one that means what is asked comes first", () => {
   const list = chat([[90, "sam's mom lives in Ohio", "Noted."], [80, "me and sam got engaged on the beach in tulum", "Congratulations!"], [70, "sam is allergic to bees", "Carry an EpiPen."], [60, "sam's cousin plays the drums", "Fun!"], [50, "sam starts the new job on monday", "Good luck!"], [40, "sam hates mondays", "Who doesn't?"], [30, "sam wants a blue car", "Nice."]]);
   assert.ok(recall(list, "where did sam propose to me").includes(list[1]!.said), recall(list, "where did sam propose to me").join(" | "));

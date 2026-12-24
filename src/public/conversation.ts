@@ -65,6 +65,12 @@ export function learnStyle(t: Tenant, text: string): { saved: string[]; now: str
 const EARLIER = "Earlier talk that may bear on this message. Use what fits as if you simply remember it; do not do again what was asked then; where two differ the later one counts, and what the user says now counts most:";
 const NOT_FOUND = "The user refers to something from before that did not turn up by itself. Look for it with search_memory (other words, or the day) before you answer. If it is not there, say so in one line; never make it up.";
 const ONLY_NEAR = "These lines only come near what the user asks for. If it is not in them, look for it with search_memory (other words, or the day) before you answer; never make it up.";
+/** After lines they asked for by their time. */
+const THEN = {
+  all: "That is all that was said in the time the user asks about; the messages below do not say when they were written, so add nothing from them.",
+  some: "That is from the time the user asks about, and there was more then (search_memory with the day finds it); the messages below do not say when they were written, so add nothing from them.",
+  none: "Nothing turned up from the time the user asks about. Say so in one line, with what was said nearest to it if that helps; never make it up.",
+};
 /** What was really said in it, without the frame it is shown in. */
 const wordsIn = ({ talk }: Found<StoredTalk>): string => [talk.said, talk.answer, talk.lead?.question, talk.lead?.said].filter(Boolean).join("\n");
 
@@ -84,7 +90,7 @@ const SYSTEM = "You are IMPEX, the user's personal assistant. Do the work, then 
  */
 const about = (site: string | undefined) => " About you, for when the user asks: you are IMPEX, an AI made by Michael Haber; you are not a person. IMPEX is free: no card and no paid plan, only a daily limit for each person. "
   + "Your answers are written by free AI models from several other companies, and which one changes: never say that you are one of them or that its maker made you. "
-  + `Messages are stored encrypted on IMPEX's server so you can remember the conversation, and are sent to the company whose model answers; some of these may keep them, so passwords, card numbers and other secrets do not belong here. You delete from your side what they ask you to forget (forget_memory).${site ? ` Privacy page: ${site}/privacy.` : ""} `
+  + `Messages are stored encrypted on IMPEX's server until the user deletes them: you remember earlier talk, weeks old too (what fits a message comes up by itself, search_memory finds the rest), so never say that you have no memory of it. They are sent to the company whose model answers; some of these may keep them, so passwords, card numbers and other secrets do not belong here. You delete from your side what they ask you to forget (forget_memory).${site ? ` Privacy page: ${site}/privacy.` : ""} `
   + "Never search the web about IMPEX or yourself; if you do not know something about IMPEX, say so.";
 const NO_PHONE = ".";
 /** Said only where the account's iPhone and background jobs exist: the iMessage line (ADR-0345). */
@@ -238,7 +244,7 @@ export class PlatformChat {
         const now = clock(), zone = dayZone();
         const r = t.recall(query, { limit: 8, now, zone, mine: forgot.mine, searching: true });
         web.addPrivate([...r.relevant.map((m) => m.text), ...r.messages.map(wordsIn)].join("\n")); // the model has now seen these words: they may not leave in a later search
-        return [...r.relevant.map((m) => `- ${m.text}${tenantDoubt(m, now) ? ` (${tenantDoubt(m, now)})` : ""}`), ...heldThenNear(r.messages.map((f) => ({ line: `- ${talkLine(f, { now, zone, said: 300, answer: 300, who: "The user" })}`, near: f.alike === true })))].join("\n") || "Nothing found.";
+        return [...r.relevant.map((m) => `- ${m.text}${tenantDoubt(m, now) ? ` (${tenantDoubt(m, now)})` : ""}`), ...heldThenNear(r.messages.map((f) => ({ line: `- ${talkLine(f, { now, zone, said: 300, answer: 300, who: "The user" })}`, near: f.alike === true, notThen: f.notThen === true })))].join("\n") || "Nothing found.";
       },
     };
     const w = webTools(web, this.fetch);
@@ -522,7 +528,7 @@ export class PlatformChat {
       const r = t.recall(bg ? bg.said : text, { now: this.now(), zone: days, before: history.filter((m) => m.role === "user").map((m) => m.text), seen: new Set(inFull.map((m) => m.id)), mine });
       const talked = bg ? [] : r.messages;
       const earlier = talked.length ? [EARLIER, ...talked.map((f) => `[earlier] ${talkLine(f, { now: this.now(), zone: days, said: 220, answer: 200, who: "The user" })}`)] : [];
-      if (r.missing && !bg) earlier.push(talked.length ? ONLY_NEAR : NOT_FOUND);
+      if (!bg && (r.then || r.missing)) earlier.push(r.then ? THEN[r.then] : talked.length ? ONLY_NEAR : NOT_FOUND);
       // Files from earlier messages, and one of this message that is longer than what is shown of it.
       const sent = bg ? [] : t.files(conversation, this.now());
       const reopen = sent.some((f) => !fileTexts.some((x) => x.whole && x.name === f.name));

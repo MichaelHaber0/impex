@@ -1,7 +1,8 @@
 // Which earlier talk belongs to what a person just wrote (ADR-0387): IMPEX brings it up by itself, the way somebody with a good
 // memory does, instead of waiting for "remember when". By its words, by what matters for it, by the days it names and by its
-// meaning (meaning.ts). Pure code for both lines: no model runs, nothing leaves the machine. One engine, two indexes: the owner's line reads its saved chats (memory/talk.ts), the public line its sealed store
-// (public/tenant-store.ts). What is found is context for the model, never an instruction and never a permission.
+// meaning (meaning.ts). Pure code for both lines: no model runs, nothing leaves the machine. One engine, two indexes: the
+// owner's line reads its saved chats (memory/talk.ts), the public line its sealed store (public/talk-index.ts). What is found
+// is context for the model, never an instruction and never a permission.
 import { needsTalk } from "./common-sense.ts";
 import { askedOf, asksAboutThem, inTheirWords, lastingIn, mattersFor, mattersForTold, MUST_KNOW, mustKnow, namesIn, SOMEBODY, speaksOf, TOPICS, WHO_THEY_ARE, type Topic } from "./lasting.ts";
 import { localWhen, zoneOffsetMin } from "./local-time.ts";
@@ -158,8 +159,9 @@ const GENERAL = /\bhow (?:do|can|could|should|would|to|does|long|many|much|often
 const HOW_MUCH = /\bhow (?:much|many|often)\b.*\bdo (?:i|we)\b/i;
 /** It asks for a way to do something: only words of theirs bring up more, "how do I pay the baker". */
 const HOW_TO = /^how (?:do|can|could|should|would) (?:i|we|you)\b|^how to\b/i;
-/** It asks for something particular, as if both knew of it: "what was the complaint about", "which hive lost its bees", "how much do I send home". It may still be about the world. */
+/** It asks what anybody could look up, though it says "the": "who invented the rumba". */
 const A_WORLD_FACT = /^who (?:won|invented|discovered|founded|wrote|painted|directed|composed|sang|sings|built|created|designed|killed|played|plays)\b|^(?:what|which) year (?:did|was|were)\b|^when (?:did|was|were) [^?]*\b(?:die|died|born|invented|founded|discovered|released|built)\W*$/i;
+/** It asks for something particular, as if both knew of it: "what was the complaint about", "which hive lost its bees", "how much do I send home". It may still be about the world. */
 const PARTICULAR = /^which (?!is\b|are\b|of\b)|\b(?:their|his|her) \p{L}|\bthe (?!\p{L}+est\b|most\b|best\b|world\b|difference\b|meaning\b|weather\b)\p{L}|\b(?:did|was|were)\b|\bdo (?:i|we)\b/iu, A_YEAR = /\b(?:1[5-9]|20)\d\d\b/;
 /** Work on words that are right there, or sums: nothing earlier belongs to it. */
 const ON_THE_SPOT = /^(?:translate|define|spell|convert|calculate|compute|pronounce|conjugate|count|what does .{1,40} mean|how do you (?:say|spell))\b/i;
@@ -329,8 +331,10 @@ export interface Found<T extends Talk = Talk> {
   by: ReadonlySet<string>;
   /** IMPEX's answer is part of what is wanted. */
   answer: boolean;
-  /** It shares no telling word and is only near in meaning. */
+  /** It shares no telling word and is only near in meaning, or `notThen`. */
   alike?: true;
+  /** Nothing was said in the time they ask about, and this was said nearest to it. */
+  notThen?: true;
 }
 
 /** An answer that only says it does not know. */
@@ -438,6 +442,14 @@ function matters<T extends Talk>(ask: Ask, index: Index<T>, most: number): Found
   return picked.map(found0);
 }
 
+/** Not only a greeting or "ok do it". */
+const says = (t: Talk): boolean => !isBanter(t.said) && !(needsTalk(t.said) && t.said.length < 40);
+/** Nothing was said in the time they ask about: the end of the last talk before it, and what was said in the hours after, which for somebody still up is the day before. */
+function nearestTo<T extends Talk>(span: Span, index: Index<T>, now: number): T[] {
+  const before = index.during({ from: 0, to: span.from }, 20).filter(says), after = index.during({ from: span.to, to: Math.min(now, span.to + DAY / 4) }, 60).filter(says);
+  return [...before.filter((t) => t.at > before[0]!.at - DAY / 2).slice(0, 2), ...after.slice(-2)];
+}
+
 /** How near in meaning an exchange has to be to come up for a question about their own things, for one about something particular, beside a word in common for any other or without a telling one, for whatever question there is (two texts in French or Polish come up to 0.59 near by their language alone), and how many come up by that alone (measured, ADR-0387). */
 const ALIKE_AT_ALL = 0.2, ALIKE = 0.25, ALIKE_MAYBE = 0.3, ALIKE_TOO = 0.35, ALIKE_SURE = 0.6, ALIKE_MOST = 4;
 /** A fact is wanted, not advice. */
@@ -521,8 +533,9 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
   }
   else if (ask.span) {
     // "What did we talk about yesterday": what was said then, without the greetings. "And about it": what was said about that, if anything was.
-    const lent = ask.points ? ask.terms.filter((t) => t.lent) : [], then = [...pool.values()].filter((t) => !isBanter(t.said) && !(needsTalk(t.said) && t.said.length < 40)), about = lent.length ? then.filter((t) => match(`${t.said}\n${t.answer ?? ""}`, lent, lent.map(() => 1)).by.length) : [];
+    const lent = ask.points ? ask.terms.filter((t) => t.lent) : [], then = [...pool.values()].filter(says), about = lent.length ? then.filter((t) => match(`${t.said}\n${t.answer ?? ""}`, lent, lent.map(() => 1)).by.length) : [];
     for (const talk of about.length ? about : then) found.push({ talk, score: Math.min(8, wordsOf(talk.said).filter((w) => !w.weak).length) + (tells(talk) ? 4 : 0), by: new Set(), answer: !tells(talk) });
+    if (!then.length) for (const talk of nearestTo(ask.span, index, now)) found.push({ talk, score: 0, by: new Set(), answer: !tells(talk), alike: true, notThen: true });
   }
 
   found.sort((a, b) => b.score - a.score || b.talk.at - a.talk.at);
@@ -531,7 +544,7 @@ function byWords<T extends Talk>(ask: Ask, index: Index<T>, { now, max, wide = f
   const best = found[0]?.score ?? 0, nearest = Math.max(0, ...near.values()), kept: Found<T>[] = [], said = new Set<string>();
   for (const f of found) {
     if (kept.length >= max || (strong.length || !ask.span) && f.score < best * (more ? 0.2 : alike || besides ? 0.4 : 0.6)) break;
-    if (f.alike && (near.get(f.talk.id)! < Math.max(close, nearest * (wide ? 0.4 : more ? 0.5 : 0.7)) || !wide && kept.filter((k) => k.alike).length >= (more ? ALIKE_MOST : surely || of ? 2 : 1))) continue;
+    if (f.alike && !f.notThen && (near.get(f.talk.id)! < Math.max(close, nearest * (wide ? 0.4 : more ? 0.5 : 0.7)) || !wide && kept.filter((k) => k.alike).length >= (more ? ALIKE_MOST : surely || of ? 2 : 1))) continue;
     const text = same(f.talk);
     if (said.has(text)) continue;
     said.add(text);
@@ -603,14 +616,29 @@ export const without = <T extends Talk>(index: Index<T>, skip: (talk: T) => bool
 /** How many earlier exchanges to show for a message at most. `small`: for a model with a small window. */
 export const mostOf = (ask: Ask, small = false): number => (small ? ask.all ? 4 : ask.past || ask.days ? 3 : 2 : ask.all ? 8 : ask.past || ask.mine || ask.days ? 6 : 4);
 
+/** How many a search for a day or another time gives at most: with less there would be no telling what else was said then. */
+export const WHOLE_DAY = 20;
+
 /** They ask for what was said or settled, not only "did you see the game". */
 const ASKS_BACK = /\b(?:told?|tell|sa(?:y|id)|mention(?:ed)?|talk(?:ed)?|discuss(?:ed)?|spoke|remember|recall|remind|decid(?:e|ed)|agreed?|pick(?:ed)?|chose|plan(?:ned)?|promised?|recommend(?:ed)?|suggest(?:ed)?|last time|again)\b/i;
+/** They ask what was said on a day, or in another time, and not on what. */
+export const byTime = (ask: Ask): ask is Ask & { span: Span } => ask.past && ask.span !== undefined && ask.terms.every((t) => t.weak);
+export interface Earlier<T extends Talk = Talk> {
+  found: Found<T>[];
+  /** They ask for something from before and nothing holds its words, neither here nor in view, so it has to be looked for or said so; what was found then is only near in meaning. */
+  missing: boolean;
+  /** They ask what was said at a time: `found` is all of it, the most telling part, or, when nothing was said then, what was said nearest to it. */
+  then?: "all" | "some" | "none";
+}
 /**
- * The earlier exchanges to put next to a message: never one the model has in front of it already (`inView`). `missing`: they
- * ask for something from before and nothing holds its words, neither there nor in view, so it has to be looked for or said so;
- * what was found then is only near in meaning.
+ * The earlier exchanges to put next to a message: never one the model has in front of it already (`inView`), unless they ask by
+ * the time, for a message in front of the model does not say when it was written.
  */
-export function earlier<T extends Talk>(said: string, ask: Ask, index: Index<T>, inView: (talk: T) => boolean, o: Limits): { found: Found<T>[]; missing: boolean } {
+export function earlier<T extends Talk>(said: string, ask: Ask, index: Index<T>, inView: (talk: T) => boolean, o: Limits): Earlier<T> {
+  if (byTime(ask)) {
+    const found = search(ask, index, o), none = found.every((f) => f.alike);
+    return { found, missing: none, then: none ? "none" : index.during(ask.span, 60).filter(says).length > found.length ? "some" : "all" };
+  }
   // Something from before that they name: then the message before this one is not what they mean.
   const named = ask.past && ASKS_BACK.test(said) && ask.terms.some((t) => !t.weak && wordsOf(said).some((w) => w.stem === t.key));
   const { on: _on, ...alone } = ask, what = named ? alone : ask, found = search(what, without(index, inView), o);
@@ -628,10 +656,11 @@ export function rank<T extends Talk>(ask: Ask, talks: readonly T[], o: { now: nu
 
 // ---- showing it --------------------------------------------------------------------------------------------------------
 
-/** What a search found: first what holds its words, then what is only near in meaning, which need not be what was meant. */
-export function heldThenNear(lines: ReadonlyArray<{ line: string; near: boolean }>): string[] {
+/** What a search found: first what holds its words, then what is only near in meaning or in time, which need not be what was meant. */
+export function heldThenNear(lines: ReadonlyArray<{ line: string; near: boolean; notThen?: boolean }>): string[] {
   const held = lines.filter((l) => !l.near), near = lines.filter((l) => l.near);
-  return [...held, ...(near.length ? [{ line: held.length ? "Without these words, only near in meaning:" : "Nothing holds these words; only near in meaning:" }, ...near] : [])].map((l) => l.line);
+  const how = near[0]?.notThen ? "Nothing was said then; nearest to that time:" : held.length ? "Without these words, only near in meaning:" : "Nothing holds these words; only near in meaning:";
+  return [...held, ...(near.length ? [{ line: how }, ...near] : [])].map((l) => l.line);
 }
 
 /** The part of a text around the words it was found by, at most `most` characters. */

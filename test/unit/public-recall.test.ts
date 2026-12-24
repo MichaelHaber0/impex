@@ -461,6 +461,35 @@ test("in a turn: a password stays where it is until they ask for one", async (t)
   assert.match(s.context(), /tulip-77/);
 });
 
+test("in a turn: asked about a day on which nothing was said, the model is told so, with the talk nearest to it", async (t) => {
+  const s = line(t, ({ n }) => (n % 2 ? { tools: [["search_memory", { query: "yesterday" }]] } : { text: "ok" }));
+  s.past("i parked on level 3, spot 17", "Level 3, spot 17.", 4 * DAY);
+  s.chatter();
+  await s.say("what did we talk about yesterday");
+  assert.match(s.context(), /\[earlier\][^\n]*spot 17[^]*\nNothing turned up from the time the user asks about/);
+  assert.doesNotMatch(s.context(), /look for it with/);
+  assert.match(s.results(), /^Nothing was said then; nearest to that time:\n- [^\n]*spot 17/m);
+});
+
+test("in a turn: the model knows that IMPEX remembers, so it need not say that it has no memory", async (t) => {
+  const s = line(t);
+  await s.say("how far back can you remember what i told you");
+  assert.match(s.asked.at(-1)!.system, /stored encrypted on IMPEX's server until the user deletes them: you remember earlier talk, weeks old too/);
+});
+
+test("in a turn: asked what was said on a day, the lines say when, also those of the messages in view, and that nothing else is of that day", async (t) => {
+  const s = line(t);
+  s.past("find me a good sushi place", "Umi on 5th Street.", 2 * DAY);
+  s.past("ordered the paint for the fence, forest green", "Nice.", DAY);
+  s.past("the plumber comes on friday", "Okay.", HOUR);
+  await s.say("what did we talk about yesterday");
+  assert.match(s.context(), /\[earlier\] \(yesterday [^\n]*forest green[^\n]*\nThat is all that was said in the time the user asks about; [^\n]*add nothing from them\.$/);
+  assert.doesNotMatch(s.context(), /sushi|plumber/);
+  for (let i = 0; i < 9; i++) s.past(`my order number ${i} is on its way`, "Okay.", DAY - i * MIN);
+  await s.say("what did we talk about yesterday");
+  assert.match(s.context(), /\nThat is from the time the user asks about, and there was more then \(search_memory with the day finds it\)/);
+});
+
 test("in a turn: search_memory finds by other words, by a day and through a slip, with the day and the answer, never the question itself", async (t) => {
   let query = "";
   const s = line(t, ({ n }) => (n % 2 ? { tools: [["search_memory", { query }]] } : { text: "ok" }));

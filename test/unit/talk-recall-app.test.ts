@@ -33,6 +33,15 @@ test("what he said in an earlier chat is in the prompt when he asks about it, an
   } finally { r.close(); }
 });
 
+test("the model knows that earlier conversations are kept, so it need not say that it has no memory of them", async () => {
+  const r = world();
+  try {
+    await ask(r.app, "how far back can you remember what i told you");
+    assert.match(r.model.lastSystem, /Past chats are kept: recall finds them/);
+    assert.ok(r.app.tools.get("recall"), "the prompt names no tool that is not there");
+  } finally { r.close(); }
+});
+
 test("a model with a small window gets it too, in the short form", async () => {
   const r = world(undefined, FLIGHT);
   (r.model as { maxRequestChars?: number }).maxRequestChars = 15_000;
