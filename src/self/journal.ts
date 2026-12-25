@@ -14,8 +14,8 @@ interface Manifest {
 }
 
 export interface Journal {
-  /** Keep the file as it is now, once per change set, before it is changed. */
-  before(file: string): void;
+  /** Keep the file as it is now, once per change set, before it is changed. `was`: what it held when it is changed already (null: it did not exist). */
+  before(file: string, was?: Buffer | null): void;
   /** Files changed since the last restart or undo, relative to the source root. */
   pending(): string[];
   /** Put the files of the open change set back; with none open, of the newest closed one. Returns what was restored. */
@@ -76,16 +76,17 @@ export function createJournal(root: string, dir: string, now: () => number = Dat
   };
   return {
     current,
-    before: (file) => ownWork(dir, () => {
+    before: (file, was) => ownWork(dir, () => {
       const name = rel(root, file);
       if (name.startsWith("..")) return;
       const m = load();
       if (m.files[name]) return;
-      const existed = fs.existsSync(file);
+      const existed = was === undefined ? fs.existsSync(file) : was !== null;
       if (existed) {
         const copy = path.join(current, "files", name);
         fs.mkdirSync(path.dirname(copy), { recursive: true });
-        fs.copyFileSync(file, copy);
+        if (was) fs.writeFileSync(copy, was);
+        else fs.copyFileSync(file, copy);
       }
       m.files[name] = { existed };
       save(m);

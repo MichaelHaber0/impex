@@ -17,6 +17,22 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-24: the owner's safeword (Claude Code, branch claude/project-thread-lepn7v, draft PR 242; ADR-0404, E-1920..E-1939)
+- Why: the owner asked for a word that always gives him full access, IMPEX's own code included, and that IMPEX cannot give out.
+- Changed: new `src/override/` (`word`, `words`, `safeword`, `keeper`, `access`, `gate`, `sweep`, `says`) and `src/self/approved.ts`; its hooks in `src/governor*.ts`, `src/orchestrator.ts`, `src/brain/agent.ts`, `src/directives/store.ts`, `src/business-os/policy.ts`, `src/app.ts`, `src/bridge.ts`, `src/chat/hub.ts`, the four chat channels, `src/http/server.ts` and its page, `src/tools/registry.ts`, `src/tools/builtin/{code,pc,protected}.ts`, `src/models/router.ts`, `src/shared/logger.ts`, `src/self/{journal,claude}.ts`, `src/cli/{main,commands,sync,boot}.ts`. Without a safeword set nothing behaves differently.
+- For anyone who touches this: code hears the word before anything keeps the message. A new way in for texts calls `safeword.hear` (what he types himself) or `safeword.clean` (all else) first; a new place that saves or sends text goes through `safeword.hide`. Only a refusal with a `why` can become a question. Never write his word or its fingerprint anywhere; tests use a made-up one. `src/public/` must not import `src/override/`. A new file that holds a spending limit goes into `MONEY_CODE` (`protected.ts`), and a tool that changes a limit sets `guardsMoney`: then full access never answers its question.
+- An independent review found ten points (E-1930..E-1939); all are answered in the code, each with a test, and held in its second look (b2940b72). More ways of asking for a first word were added after it.
+- Joined with d19b5e51 on 2026-12-25 (main 55231de3 and PRs 282, 290). While full access is open, `watchProgram` looks after `MONEY_CODE` as well as `SAFETY_CODE`. A question with `hisOwn` (money, a stored secret, anything asked while full access is open) takes a yes only from his window or phone, also in an IMPEX that knows no window. The server's word about full access to the PC now carries the PC's key (`pcFetch`); without it "close full access" from the phone would not have arrived. Verified: typecheck clean; 5,632 tests in 521 files, 17 skipped; five failed in the full run and pass now: four stand-ins of the safeword tests that did not know the new `/health` question and the new check of orders, and one timing test of the public line that passes alone; all seven evals pass. All mocked, the window in a real headless Chrome.
+- Not verified: anything live, no real phone, PC or server (E-1920).
+- Open: merge and deploy on the owner's word; then he sets a new word himself, the first one stands in a chat. E-1921, E-1922 (the desktop pet never gets an answer, on main). Holds before the deploy: the reviewer's word on the joined commit. Next free: E-1924, ADR 0405.
+
+## 2026-12-25: The server reaches the owner's PC, and deploys 18 to 20 (Claude Code, deploy thread, branch claude/project-thread-t0uwg2; E-2045)
+- Changed: two units in `deploy/` that lead from IMPEX's own network to the tunnel's port, `src/bridge.ts` (real cause in the record), `src/shell/fence.ts` (a server without its fence starts no program, E-2046; workspace programs, product checks and ffmpeg run in it too, E-2077), two benchmark cases whose stand-in model said "done" without doing anything.
+- Verified: both ends with a real systemd on GitHub's machine, also after a restart of IMPEX; unit tests. Not verified yet: on the server (needs the owner's yes; what to prove: `docs/zero-cost-egress.md`).
+- Live: 18 = 1ef2dde8, 19 = 8815500c (big release, also the public line), 20 = 390de87e (who is asking) on the server 05:42Z and the PC 05:48Z. After 20: health, tokens, fence, `check:browser` 15 of 15 good; the sign-in code alone may give no orders on the PC.
+- Learned: port 7700 belongs to `impex-ingress.socket`: start it before waiting for health.
+- Open: cloud_do, a real call and a real text on this version; the paid models with a real key.
+
 ## 2026-12-25: long goals on free models, second part (Claude Code, branch claude/project-thread-gamt8u, follow-up to PR 200; ADR-0392, E-1796..E-1799, E-1950..E-1959, E-1995, E-1996, E-1998, E-1999, E-2005, E-2008, E-2009)
 - Changed: `src/goals/` (`asked.ts`: the check also judges the pieces of the request; `words.ts`: resume, pause, cancel without a model; `acceptance.ts`, `worker.ts`), `src/shared/office-text.ts` (Word, Excel,
   PowerPoint for project files), `src/workspace/browser.ts`, `deliver.ts`, `src/brain/{agent,intent}.ts` ("in the background" starts a goal). No new setting or dependency.
@@ -74,6 +90,7 @@ Format:
 - Deploy: `deploy/impex-egress.service` lets `api.anthropic.com` through, a step as root on the server; `IMPEX_PC_TOKEN` must be set there, or the server does not know that the PC's count belongs to the total. Nothing is spent until the owner enters his key in the window.
 - For anyone who touches this: a new way to spend money goes through `gate.ts` or not at all. In Node 24 `fs.writeFileSync(path, text, { flush: true })` does not flush a string, so `spend.ts` opens, writes, syncs and closes by itself.
 - Open: E-1892 (one call by name after the deploy, against the Console's usage page), E-1893 (prices, before 2027-06-21), E-1894. Next free here: E-1896, ADR 0403.
+
 ## 2026-12-24: limits around the programs IMPEX starts, tables, uploads, the server's workspace (Claude Code, branch claude/project-thread-t0uwg2, PR 269; ADR-0408, E-2044, E-1754, E-2070..E-2074)
 - Changed: `src/shared/own-*.ts` (new), `src/tools/builtin/{protected,github,code,pc,data}.ts`, `src/shell/fence.ts`, `src/shared/office-text.ts`, browser upload rules, `scripts/window-check.ts`. Details of E-2070 to E-2072 follow after the deploy.
 - Verified: at f44978d all of GitHub's checks are green on Linux and Windows; two independent reviews approved that commit; rehearsed from the running release and back. Documents and `deploy/live.json` came on top.

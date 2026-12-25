@@ -197,7 +197,8 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
       for (const id of ids.reverse()) { // oldest first
         if (opts.signal.aborted) return;
         if (processed.has(id) || queued.has(id)) continue;
-        const mail = await opts.gmail.read(id, opts.signal); // a failure here is retried by the next scan
+        const read = await opts.gmail.read(id, opts.signal); // a failure here is retried by the next scan
+        const mail = { ...read, subject: app.safeword.clean(read.subject) }; // the subject goes into the answer and into email.json
         const sender = senderAddress(mail.from);
         const reason = !opts.allow.has(sender) ? "sender not allowed" : !isAuthentic(mail) ? "sender not authenticated" : undefined;
         if (reason) {
@@ -270,16 +271,23 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
       state.threads[mail.threadId] = session.id;
       save();
     }
+    // His safeword opens nothing by email (ADR-0404): it is taken out, and he is told where it works.
+    const heard = app.safeword.hear(stripQuoted(mail.text), "elsewhere");
+    const note = heard.act?.();
     const parts = [
       !existing && mail.subject ? `Subject: ${mail.subject}` : "",
-      stripQuoted(mail.text),
+      heard.text,
       mail.attachments.length ? `(Attachments not read: ${mail.attachments.join(", ")})` : "",
     ].filter(Boolean);
     const work: Working = { sessionId: session.id, sender, mail: { id: mail.id, threadId: mail.threadId, subject: mail.subject, ...(mail.messageId ? { messageId: mail.messageId } : {}), ...(mail.references ? { references: mail.references } : {}) } };
     state.working = [...(state.working ?? []), work];
     save();
+    if (note && !heard.text && !mail.attachments.length) return reply(work, async () => ({ say: note }));
     const more: string[] = []; // what he writes instead of a yes or no reaches the task that asked
-    await reply(work, async (approve) => ({ reply: await app.orchestrator.handle(session, parts.join("\n\n") || "(empty email)", { signal: opts.signal, approve, inbox: () => more.splice(0) }) }), more);
+    await reply(work, async (approve) => {
+      const r = await app.orchestrator.handle(session, parts.join("\n\n") || "(empty email)", { signal: opts.signal, approve, inbox: () => more.splice(0) });
+      return { reply: note ? { ...r, notices: [note, ...r.notices] } : r };
+    }, more);
   }
 
   /** Does the work and answers in its thread. IMPEX going down in the middle leaves it noted for the next start. */

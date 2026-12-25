@@ -18,6 +18,7 @@ import path from "node:path";
 import { renameRetry } from "../shared/fs-retry.ts";
 import { quotedFrom } from "../shared/quoted.ts";
 import { z } from "zod";
+import type { FullAccessTask } from "../override/gate.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export type InitiativeKind = "schedule" | "goal" | "list";
@@ -38,6 +39,8 @@ export interface TaskOrigin {
   /** The mission (goal id) or scheduled task (job id) this run works for: what a standing authorization is matched to (ADR-0244). */
   mission?: string;
   job?: string;
+  /** He said his safeword (ADR-0404): set by the code that heard it, for a task he started himself. */
+  fullAccess?: FullAccessTask;
   /** What Michael wrote in this very task, also while it ran: never an older message or an offer of IMPEX's (ADR-0402). */
   wrote?: string[];
   /** This task gets free models only, and so does what it hands on. */
@@ -47,6 +50,8 @@ export interface TaskOrigin {
 const store = new AsyncLocalStorage<TaskOrigin>();
 export const runWithOrigin = <T>(origin: TaskOrigin, fn: () => T): T => store.run(origin, fn);
 export const currentTaskOrigin = (): TaskOrigin | undefined => store.getStore();
+/** He has full access open for the task that is running now (ADR-0404). */
+export const fullAccessOpen = (): boolean => currentTaskOrigin()?.fullAccess?.open() === true;
 
 const ASKS: Record<InitiativeKind, RegExp> = {
   schedule: /\b(remind\w*|schedul\w*|every (?:day|morning|evening|night|week|weekday|month|hour|minute|other|few|\d+|mon|tue|wed|thu|fri|sat|sun)\w*|each (?:day|morning|evening|week|month|hour)|daily|nightly|weekly|hourly|monthly|recurring|wake me|alarm|timer|(?:tell|text|message|email|notify|alert|ping|warn) me (?:when|if|once|as soon as|every)|let me know (?:when|if|once|as soon as)|as soon as|when(?:ever)? .{0,80}\b(?:changes?|drops?|arrives?|posts?|replies|answers|is (?:back|up|down|available|out|released|ready))|watch (?:for|the|this|that|my|out)|monitor\w*|keep (?:an eye|checking|track|watching)|track (?:the|this|that|my)|follow up|check (?:back|again|every|on)|briefing|digest|automat\w*|cron)\b/i,

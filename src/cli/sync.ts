@@ -1,14 +1,18 @@
 // One memory for the PC and the server (ADR-0037): npm run sync, and every 15 minutes while IMPEX runs on the PC.
 // Notes, skills and lessons are merged both ways over SSH: each item is kept once, the newer version wins.
 // Keys, settings and conversations are not synced. Memory deletions travel with the notes.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
+import type { App } from "../app.ts";
 import { memoryDeletionIds } from "../memory/store.ts";
+import { joinWords, type WordDoc } from "../override/keeper.ts";
+import type { Safeword } from "../override/safeword.ts";
 import { asVaultFile, type SecretVault, vaultId, type VaultFile } from "../secrets/vault.ts";
 import { isEntryPoint } from "../shared/entry.ts";
+import { writeFileAtomic } from "../shared/json-store.ts";
 
 const FILES = [
   { name: "memory.json", list: "items", key: "id" },
@@ -22,7 +26,10 @@ const FILES = [
   // The list of connections (ADR-0092): settings only, removals as tombstones. Keys travel in the vault; sign-ins
   // never travel (per computer). A copy written by older code still holds sign-ins (`auth`): then it is not synced.
   { name: "connections.json", list: "connections", key: "name", skipWhenItemHas: "auth" },
+  // His safeword (ADR-0404): only its fingerprint. Not merged by date like the rest: src/override/keeper.ts says whose counts.
+  { name: "safeword.json", list: "words", key: "id" },
 ] as const satisfies ReadonlyArray<{ name: string; list: string; key: string; skipWhenItemHas?: string }>;
+const WORD_FILE = "safeword.json";
 
 export interface SyncTarget {
   host: string; // user@address
@@ -35,6 +42,7 @@ const when = (x: Record<string, unknown>) => String(x.updatedAt ?? x.createdAt ?
 
 /** Both sides' items, each once; for the same key the newer one. Other fields: the local file's. */
 export function mergeDocs(local: Doc | undefined, remote: Doc | undefined, list: string, key: string): Doc {
+  if (list === "words") return { ...joinWords(local, remote) };
   const byKey = new Map<string, Record<string, unknown>>();
   for (const doc of [remote, local]) {
     for (const item of (doc?.[list] as Array<Record<string, unknown>> | undefined) ?? []) {
@@ -66,12 +74,41 @@ export function ssh(t: SyncTarget, command: string, input?: string): string {
   return r.stdout;
 }
 
-/** Merge the three files both ways. Returns how many items each side now has. */
-export function syncMemory(localDir: string, t: SyncTarget): string[] {
+const there = (t: SyncTarget, name: string) => `${t.remoteDir.replace(/\/+$/, "")}/${name}`;
+const read = (t: SyncTarget, name: string) => `cat '${there(t, name)}' 2>/dev/null || true`;
+
+/** What the server's file about his safeword should say, when it says something else. A damaged one counts as none: the server mends its own. */
+function wordFor(raw: string, join: (theirs: unknown) => WordDoc): { count: number; text?: string } {
+  let theirs: unknown;
+  try { theirs = JSON.parse(raw); } catch { /* none yet, or damaged */ }
+  const doc = join(theirs), text = JSON.stringify(doc, null, 2);
+  return { count: doc.words.length, ...((theirs ? JSON.stringify(theirs, null, 2) !== text : doc.words.length) ? { text } : {}) };
+}
+/** Only he may read that file. */
+const writeWord = (t: SyncTarget) => `umask 077 && cat > '${there(t, WORD_FILE)}.tmp' && mv '${there(t, WORD_FILE)}.tmp' '${there(t, WORD_FILE)}'`;
+
+/** For the sync by hand, when no IMPEX runs that would look after the file here. */
+const wordByHand = (localDir: string) => (theirs: unknown): WordDoc => {
+  const file = path.join(localDir, WORD_FILE);
+  let mine: unknown;
+  try { mine = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* none yet, or damaged */ }
+  const doc = joinWords(mine, theirs);
+  if (doc.words.length && JSON.stringify(mine) !== JSON.stringify(doc)) writeFileAtomic(file, JSON.stringify(doc, null, 2), 0o600);
+  return doc;
+};
+
+/** Merge the files both ways. Returns how many items each side now has. `safeword`: of the IMPEX that runs here; without it the file is read. */
+export function syncMemory(localDir: string, t: SyncTarget, safeword?: Pick<Safeword, "exchange">): string[] {
   const report: string[] = [];
   for (const f of FILES) {
+    if (f.name === WORD_FILE) {
+      const { count, text } = wordFor(ssh(t, read(t, WORD_FILE)), safeword ? (theirs) => safeword.exchange(theirs) : wordByHand(localDir));
+      if (text) ssh(t, writeWord(t), text);
+      report.push(`${f.name}: ${count}`);
+      continue;
+    }
     const localFile = path.join(localDir, f.name);
-    const remoteFile = `${t.remoteDir.replace(/\/+$/, "")}/${f.name}`;
+    const remoteFile = there(t, f.name);
     let local: Doc | undefined;
     let remote: Doc | undefined;
     try {
@@ -79,7 +116,7 @@ export function syncMemory(localDir: string, t: SyncTarget): string[] {
     } catch {
       // nothing here yet
     }
-    const raw = ssh(t, `cat '${remoteFile}' 2>/dev/null || true`);
+    const raw = ssh(t, read(t, f.name));
     try {
       remote = raw.trim() ? (JSON.parse(raw) as Doc) : undefined;
     } catch {
@@ -97,6 +134,54 @@ export function syncMemory(localDir: string, t: SyncTarget): string[] {
     report.push(`${f.name}: ${(merged[f.list] as unknown[]).length}`);
   }
   return report;
+}
+
+/** A rule he sets here reaches the other computer within seconds, not 15 minutes (ADR-0090). */
+export function syncSoon(a: Pick<App, "directives">, run: () => void, afterMs = 5_000): void {
+  let soon: NodeJS.Timeout | undefined;
+  a.directives.onChange(() => { clearTimeout(soon); soon = setTimeout(run, afterMs); soon.unref(); });
+}
+
+/** Like `ssh`, without holding up everything else while it waits. */
+const sshLater = (t: SyncTarget, command: string, input = ""): Promise<string> => new Promise((resolve, reject) => {
+  const child = spawn("ssh", ["-i", t.keyFile, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", t.host, command], { windowsHide: true, timeout: 60_000 });
+  let out = "", err = "";
+  child.stdout.setEncoding("utf8").on("data", (s: string) => { out += s; });
+  child.stderr.setEncoding("utf8").on("data", (s: string) => { err += s; });
+  child.stdin.on("error", () => { /* its exit says why */ });
+  child.on("error", reject);
+  child.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error((err || `ssh exit ${code}`).trim().slice(0, 300)))));
+  child.stdin.end(input);
+});
+
+/**
+ * His safeword reaches the server at once (ADR-0404): a new one, a removal, a wish to reset it, and that he closed full access on this PC.
+ * When the server cannot be reached it is tried again for a quarter of an hour; after that the ordinary sync has it.
+ */
+export function syncWordSoon(safeword: Pick<Safeword, "exchange" | "onChange" | "fetchedBy">, t: SyncTarget, o: { failed?: (detail: string) => void; firstWaitMs?: number } = {}): () => void {
+  let more = false, busy = false, stopped = false;
+  const run = async () => {
+    if (busy) return;
+    busy = true;
+    const since = Date.now();
+    for (let wait = o.firstWaitMs ?? 1_000; more && !stopped;) {
+      more = false;
+      try {
+        const { text } = wordFor(await sshLater(t, read(t, WORD_FILE)), (theirs) => safeword.exchange(theirs));
+        if (text) await sshLater(t, writeWord(t), text);
+      } catch (e) {
+        if (Date.now() - since > 15 * 60_000) { o.failed?.(e instanceof Error ? e.message : String(e)); break; }
+        more = true;
+        await new Promise((r) => setTimeout(r, wait).unref());
+        wait = Math.min(wait * 2, 60_000);
+      }
+    }
+    busy = false;
+  };
+  const soon = () => { more = true; setImmediate(() => void run()); }; // the answer to him goes first
+  safeword.onChange(soon);
+  safeword.fetchedBy(soon);
+  return () => { stopped = true; };
 }
 
 export function syncTarget(env: NodeJS.ProcessEnv = process.env): SyncTarget | undefined {
