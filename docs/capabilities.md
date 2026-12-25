@@ -370,8 +370,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   not count a session which did real work, and passing outages waited out for 24 hours of wall clock (progress restarts it).
   $0 stays: the paid-model allowance per goal is unchanged.
 - Long goals seen live on free models that need no key (ADR-0363, 0364, 0365, 0390 to 0392; E-1420 to E-1439, E-1560 to E-1579, E-1700 to E-1709, E-1755 to
-  E-1764, E-1790 to E-1799, E-1950 to E-1959; record `docs/evals/live-goals-2026-12-22.md`; PR 200 and its follow-up): four goals finished in a cloud container, three of them after hours,
-  across SIGKILL, clean restarts, power cuts and model limits, at $0 (57, 838, 803 and 277 answered calls). A goal keeps its own record (`src/goals/record.ts`: what its tools did, pages read, its plan, whether it read outside text) and every
+  E-1764, E-1790 to E-1799, E-1950 to E-1959, E-1995 to E-2008; record `docs/evals/live-goals-2026-12-22.md`; PR 200 and its follow-up): six goals finished in a cloud container, three of them after hours,
+  across SIGKILL, clean restarts, power cuts and model limits, at $0 (57, 838, 803 and 277 answered calls in the first four). A goal keeps its own record (`src/goals/record.ts`: what its tools did, pages read, its plan, whether it read outside text) and every
   session starts with it. "Done" is saved before it is checked; the final check works in a copy, goes on after a cut, speaks only about the checklist and what of the request no line of it covers, owes one verdict per
   item ("HOLDS" or "FAIL"), and each fault it finds gets a second look by a fresh conversation. Words in quotation marks are looked up in what the goal's tools really read, and the
   check is told which were found. A question nobody is there to answer is not waited for; hours in which IMPEX was off or
@@ -381,6 +381,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `npm run live:verify -- --only live-goal --limit-min 120`. Not verified: the owner's PC, Windows, his keys and phone; a goal that sleeps through a limit of
   every model, wakes and goes on (live it woke, and the limit was still there); a rate (one run each).
   A goal of one or two sentences without a checklist has no independent check.
+  "Work on this in the background" in a chat starts a goal (E-2005), which holds his message word for word (E-1998); the check can read Word, Excel and PowerPoint files (E-1999). It
+  passed a budget for a year that was over and a wrong number in the closing message (E-2008, open).
 - `start_goal` `where: cloud` puts a goal on the server over the cloud link (`src/cli/cloud.ts goal`, `/v1/manage` goal add,
   `addGoal`) so it runs with the PC off (ADR-0100).
 - Restart journals (`<channel>-queue.json`, `data/tasks-open.jsonl`, task status `interrupted`, ADR-0086).

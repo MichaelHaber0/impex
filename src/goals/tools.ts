@@ -9,6 +9,7 @@ import { NotAttempted } from "../tools/outcome.ts";
 import { notInBrief, piecesOf } from "./asked.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
 import { showsKept } from "../models/private-data.ts";
+import { own } from "../shared/owner.ts";
 
 export const GOALS_GROUP = "goals";
 export const GOALS_DESCRIPTION = "long work in the background across sessions";
@@ -54,7 +55,7 @@ export function addGoal(store: GoalStore, g: { title: string; objective: string;
   const open = store.list().filter((x) => x.status === "active").length;
   if (open >= 5) throw new Error("Five goals are already running. Finish or cancel one first (list_goals).");
   const goal = store.add(g);
-  return `Started goal [${goal.id}] "${goal.title}". ${ALONE}`;
+  return `Started goal [${goal.id}] "${goal.title}". ${own(ALONE)}`;
 }
 
 /**
@@ -179,13 +180,13 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
       if (!g) throw new Error(`No goal with id ${id}.`);
       const o = currentTaskOrigin();
       if (o && !o.unattended && handOn(o).freeOnly) store.update(id, { objective: brief(g.objective) }); // his no counts from now on
-      if (g.status === "active" && !g.paused) return `Goal [${id}] is already running. ${ALONE}`;
+      if (g.status === "active" && !g.paused) return `Goal [${id}] is already running. ${own(ALONE)}`;
       showsKept(g);
       const wasPaused = g.status === "active";
       // `answer` is the model's account of what he said, so it is a note; the message he typed is his word (E-1432).
       const origin = currentTaskOrigin();
       store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined, origin && !origin.unattended ? origin.said[0] : undefined);
-      return `Resumed goal [${id}] "${g.title}" ${wasPaused ? "from where it was paused" : `with ${g.maxRounds} more sessions and a fresh time allowance`}. ${ALONE}`;
+      return `Resumed goal [${id}] "${g.title}" ${wasPaused ? "from where it was paused" : `with ${g.maxRounds} more sessions and a fresh time allowance`}. ${own(ALONE)}`;
     },
   };
 
