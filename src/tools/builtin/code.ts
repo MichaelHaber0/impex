@@ -7,20 +7,21 @@
 // anywhere else (so it asks). IMPEX's state and secrets (data/, .env, .git, node_modules of its own folder)
 // are never written by these tools at all.
 import { knownFolders, knownFoldersNote, type KnownFolders } from "../../shared/known-folders.ts";
-import { commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
+import { carriesOutsideText, commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
 import { isGuardCode, isMoneyCode, isOwnProgram, isPermissionState, isSafetyCode, runGuarded, type ProtectedOptions } from "./protected.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool, ToolContext } from "../registry.ts";
 import { fullAccessOpen } from "../../brain/initiative.ts";
 import { realish } from "../../shared/realpath.ts";
 import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
+import { namesFolder } from "../../workspace/paths.ts";
+import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
+import { childEnv, hostExec, hostShell, isInside, isSensitivePath, mustBeFile, mustBeFolder, notThere, psQuote, runProcess, type PcExec, type PcExecResult, PRETEND_FILES } from "./pc.ts";
 import { readStart } from "../../shared/read-start.ts";
 import { inTurns, translates, within } from "../../shared/turns.ts";
-import { NotAttempted } from "../outcome.ts";
-import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
-import { childEnv, hostExec, hostShell, isInside, isSensitivePath, PRETEND_FILES, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
 export const CODE_GROUP = "code";
 export const CODE_DESCRIPTION = "software engineering in any language: search and read code, edit files exactly, run tests, commands and git";
@@ -441,7 +442,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: searchInput,
     async run(i, { signal }) {
       const root = path.resolve(i.path ?? ".");
-      if (!fs.existsSync(root)) throw new Error(`No such file or folder: ${root}`);
+      if (!fs.existsSync(root)) throw notThere(root, { folder: !path.extname(root), marked: true });
       const single = fs.statSync(root).isFile(), turn = inTurns(signal);
       const { files, capped } = single ? { files: [{ abs: root, rel: path.basename(root) }], capped: false } : await walkInTurns(root, { ...(i.glob ? { glob: i.glob } : {}), ...(opts.selfRoot ? { selfRoot: opts.selfRoot } : {}) }, turn, signal);
       let re: RegExp;
@@ -457,6 +458,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       const hitFiles: string[] = [];
       let hits = 0;
       let more = false;
+      let outside = false;
       for (const f of files) {
         await turn();
         const text = readText(f.abs);
@@ -473,6 +475,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
         if (more) at.pop();
         hits += at.length;
         if (at.length) hitFiles.push(`${f.rel} (${at.length})`);
+        outside ||= at.length > 0 && !i.files_only && carriesOutsideText(f.abs);
         if (!i.files_only) for (const n of at) {
           for (let k = Math.max(0, n - ctx); k < n; k++) out.push(`${f.rel}-${k + 1}- ${lines[k]!.trimEnd().slice(0, 220)}`);
           out.push(`${f.rel}:${n + 1}: ${lines[n]!.trim().slice(0, 220)}`);
@@ -484,7 +487,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       if (hits === 0) return `No match for ${JSON.stringify(i.pattern)} in ${root} (${files.length} files searched${i.glob ? `, glob ${i.glob}` : ""}). Try a shorter pattern, ignore_case, or another folder.`;
       const head = `${hits}${more ? "+" : ""} match${hits === 1 ? "" : "es"} in ${hitFiles.length} file${hitFiles.length === 1 ? "" : "s"} under ${root}:`;
       const tail = [more ? `[More matches exist: narrow the pattern, add a glob, or raise max_results.]` : "", capped ? `[Only the first ${MAX_FILES} files were searched: give a narrower path.]` : ""].filter(Boolean);
-      return [head, ...(i.files_only ? hitFiles : out), ...tail].join("\n");
+      return { text: [head, ...(i.files_only ? hitFiles : out), ...tail].join("\n"), ...(outside ? { outside } : {}) };
     },
   };
 
@@ -500,6 +503,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: outlineInput,
     async run(i, { signal }) {
       const target = path.resolve(i.path);
+      if (!fs.existsSync(target)) throw notThere(target, { folder: !path.extname(target), marked: true });
       const stat = fs.statSync(target);
       if (stat.isFile()) {
         const text = readText(target);
@@ -549,6 +553,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: readInput,
     async run(i) {
       const file = path.resolve(i.path);
+      mustBeFile(file, { marked: true });
       const text = readText(file);
       if (text === undefined) return `${file} is binary, larger than ${MAX_FILE / 1000} KB, or cannot be read.`;
       const lines = text.split(/\r?\n/);
@@ -588,7 +593,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: editInput,
     async run(i) {
       const file = path.resolve(i.path);
-      if (!fs.existsSync(file)) throw new Error(`No such file: ${file}. Use write_code to create it.`);
+      if (!fs.existsSync(file)) throw new NotAttempted(`${notThere(file).message} Use write_code to create it.`);
       const text = readText(file);
       if (text === undefined) throw new Error(`${file} is binary or too large to edit.`);
       const eol = text.includes("\r\n") ? "\r\n" : "\n";
@@ -654,6 +659,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: writeInput,
     async run(i) {
       const file = path.resolve(i.path);
+      if (namesFolder(i.path)) throw new Error(`${i.path} names a folder: give the file a name too. Folders are made with the files in them.`);
       const exists = fs.existsSync(file);
       if (exists && !i.overwrite) throw new Error(`${file} already exists. Change it with edit_code, or pass overwrite: true to replace all of it.`);
       guardWrite(file);
@@ -682,7 +688,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: checkInput,
     async run(i, ctx) {
       const dir = path.resolve(i.path ?? ".");
-      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`No such folder: ${dir}`);
+      mustBeFolder(dir, { marked: true });
       const kind = i.kind ?? "test";
       const cmd = checkCommand(dir, kind, i.filter, opts.selfRoot, platform);
       if ("error" in cmd) throw new Error(cmd.error);
@@ -774,7 +780,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: memoryInput,
     async run(i, ctx) {
       const dir = path.resolve(i.path);
-      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`No such folder: ${dir}`);
+      mustBeFolder(dir, { marked: true });
       // IMPEX's own notes are part of its state, not its source: they live in docs/.
       const file = ownFolder(dir) ? path.join(path.resolve(opts.selfRoot!), "docs", "engineering-notes.md") : path.join(dir, NOTES);
       if (i.note === undefined) {

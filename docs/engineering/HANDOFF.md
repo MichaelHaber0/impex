@@ -22,10 +22,23 @@ Format:
 - Changed: new `src/override/` (`word`, `words`, `safeword`, `keeper`, `access`, `gate`, `sweep`, `says`) and `src/self/approved.ts`; its hooks in `src/governor*.ts`, `src/orchestrator.ts`, `src/brain/agent.ts`, `src/directives/store.ts`, `src/business-os/policy.ts`, `src/app.ts`, `src/bridge.ts`, `src/chat/hub.ts`, the four chat channels, `src/http/server.ts` and its page, `src/tools/registry.ts`, `src/tools/builtin/{code,pc,protected}.ts`, `src/models/router.ts`, `src/shared/logger.ts`, `src/self/{journal,claude}.ts`, `src/cli/{main,commands,sync,boot}.ts`. Without a safeword set nothing behaves differently.
 - For anyone who touches this: code hears the word before anything keeps the message. A new way in for texts calls `safeword.hear` (what he types himself) or `safeword.clean` (all else) first; a new place that saves or sends text goes through `safeword.hide`. Only a refusal with a `why` can become a question. Never write his word or its fingerprint anywhere; tests use a made-up one. `src/public/` must not import `src/override/`. A new file that holds a spending limit goes into `MONEY_CODE` (`protected.ts`), and a tool that changes a limit sets `guardsMoney`: then full access never answers its question.
 - An independent review found ten points (E-1930..E-1939); all are answered in the code, each with a test, and held in its second look (b2940b72). More ways of asking for a first word were added after it.
-- Joined with PR 269 and PR 253 on 2026-12-25: while full access is open, `watchProgram` looks after `MONEY_CODE` as well as `SAFETY_CODE`, also for what a command left running. Verified: typecheck clean; 4,393 tests in 441 files, 4,382 pass, 0 fail, 11 skipped, and one new test after them; all seven evals pass; the reviewer's attack scripts for a command that answers questions in his name find nothing any more. All mocked, the window in a real headless Chrome.
-- The idle check of the acceptance tests failed on Windows here and on other branches: V8 collects garbage some 8 s after its last full collection. Those slices are now left out, three at most (E-1203).
+- Joined with main 390de87e on 2026-12-25 (PRs 269, 253, 200, 276, 270, 277). While full access is open, `watchProgram` looks after `MONEY_CODE` as well as `SAFETY_CODE`. A question with `hisOwn` (money, a stored secret, anything asked while full access is open) takes a yes only from his window or phone, also in an IMPEX that knows no window. The server's word about full access to the PC now carries the PC's key (`pcFetch`); without it "close full access" from the phone would not have arrived. Verified: typecheck clean; 5,504 tests in 508 files, 5,490 pass, 0 fail, 14 skipped; all seven evals pass. All mocked, the window in a real headless Chrome.
 - Not verified: anything live, no real phone, PC or server (E-1920).
-- Open: merge and deploy on the owner's word; then he sets a new word himself, the first one stands in a chat. E-1921, E-1922 (the desktop pet never gets an answer, on main). Holds before the deploy: "who is asking" from the security thread (questions that always need his yes then count only from his window or phone) and the reviewer's word on the joined commit. Next free: E-1924, ADR 0405.
+- Open: merge and deploy on the owner's word; then he sets a new word himself, the first one stands in a chat. E-1921, E-1922 (the desktop pet never gets an answer, on main). Holds before the deploy: the reviewer's word on the joined commit. Next free: E-1924, ADR 0405.
+
+## 2026-12-25: IMPEX knows who is asking (Claude Code, security thread; brought to main by branch claude/project-thread-4ky1uc; E-2075, E-2076, E-1905)
+- Changed: `src/http/who.ts` (his window, his phone, or only somebody with the sign-in code), `src/shared/window-key.ts`, `src/bridge.ts`, `src/desktop/`, `src/pet/`; entering or switching on the paid key asks for his window or phone, everybody else gets free models.
+- Verified (all mocked, Linux): 4,184 tests pass, 0 fail, 11 skipped; the seven evals; the reviewer's money scripts. Not verified: Windows by hand, the real link, his phone.
+- For tests: paid calls over the local address need `who: createWho({ windowKey })` and the header `x-impex-proof: window KEY`.
+- Deploy: PC and server together, no setting. A browser tab on the PC may only look and stop afterwards.
+- Open: E-1892 (first real call), after the reviewer's word on the deployed version.
+
+## 2026-12-24: IMPEX for Windows, a download that updates itself (Claude Code, branch claude/project-thread-1og5wy, PR 270; ADR-0412, E-2110, E-2111)
+- Why: the owner wants a download on the site, always the latest version, that updates when it is started.
+- Changed: `src/desktop/app/` (installer and updater, C#), `scripts/build-pc-app.ts`, `scripts/check-pc-app.ts`, `.github/workflows/pc-app.yml`, `deploy/live-pc.json`, installed mode in `main.cjs`, `IMPEX_OWNER_NAME` (`src/shared/owner-name.ts`), the button on the public page.
+- Verified: update logic 261 checks, one with a real Sigstore proof; the rest on a Windows runner in PR 270 (its checks say what passed).
+- Not verified: a person's own PC, the Windows warning, a model's answer in an installed copy.
+- Owner said yes 2026-12-24 23:15Z. Open: the first release BEFORE the page goes on the site, or the button leads nowhere.
 
 ## 2026-12-24: the paid Claude help after its independent review (Claude Code, branch claude/project-thread-4ky1uc, PR 253; E-1900..E-1909)
 - Why: the reviewer found rare cases in which the total could be passed, and unclear rules about whose words count and how the key is kept. No key was ever entered.
@@ -65,6 +78,92 @@ Format:
 - Open: limits of the browser's rules (ADR-0087; more comes with PR 203); E-1944, E-2042; the memory of `impex.service` after its deploy.
 
 ## 2026-12-23: texts Photon never confirms as delivered (Claude Code, branch claude/project-thread-2zo8ew, PR 208, merged 1c32542; ADR-0383, E-1305, E-1630..E-1637)
+
+## 2026-12-24: step 2 joined: PRs 207, 202, 204, 205, 203 and 200 in one branch (Claude Code, branch claude/project-thread-gamt8u, PR 200; E-1997, E-2000)
+- Changed: merges, and what no branch had alone. A run has `request` (his own words: what is allowed) and `brief` (what it has to do), so a goal started after outside text is held to the
+  goal, not to all he asked for beside it (ADR-0377 point 9). `src/public/claims.ts`: a quoted line is no claim, but still says which text is meant. One person's share of the public free
+  allowance: the 70 % for ordinary questions and the last quarter for people who had little hold together (`public-model-gate.test.ts`).
+- Fixed on the way, both also on main: the private browser judges a press by every name of the control and of the button Enter presses, asks the page again right before it, and the question names
+  the button (E-1997); it does not load the answer to a sent form again (E-2000).
+- Fixed after the review of the join: two leaks of private words, a false "done" and a lost origin mark where branches meet (E-2001 to E-2004).
+- Last join: PR 269 (1a4a2cd7), PR 205 at 42d1cf79, the public number's E-1750 and E-1753. `data/private-files.json` is in the list of files a program IMPEX starts cannot change (`own-state.ts`):
+  the test of PR 269 found it missing. The nightly self-test of `boot.ts` stays gone (E-1491), so PR 269's watch around it is not needed. Linux check: 25 minutes (it was cut off at 15 with no failure).
+- Then main 1ef2dde8 (PR 253, paid Claude). Where they meet: a job that holds outside text names no paid model by its text, only by what he wrote himself (E-2006); a job for the PC carries
+  both the marks of whose words it is and his wish; the conversation saved after a key in a chat goes through the same form as every other. Two checks on Windows judged the computer:
+  E-1748's test counts work, not the clock (as slow before the join as after it), and the window check tells two starts apart by more than the process number.
+- Then main 89ecaccf (PR 270) and PR 277. Both sides had read `IMPEX_OWNER_NAME`: `config.ownerName` is now set only in somebody else's copy, and `owner.ts` puts the name into every
+  text IMPEX writes, notes too, so the line in the prompt about notes that say "Michael" is gone (it forbade the name of a brother called so). A name set twice stays one name.
+- Next free here: E-2007, ADR 0407.
+
+## 2026-12-24: the public number, judged by the conversations a new person has with it (Claude Code, branch claude/project-thread-308tf2, PR 205; ADR-0366..0368, E-1440..E-1459, E-1610..E-1629, E-1780..E-1789, E-1880..E-1889, E-2030..E-2039)
+- Why: it had been tested with scripted models. Twenty invented people texted it on live free models; with the review 70 findings, each fix with a test that failed before.
+- Changed, a turn: `src/public/closing.ts` (it ends with an answer), `limits.ts` (kept at a model limit, answered by itself), `promises.ts` + `claims.ts` (a promised reminder must wait in the queue), `clock.ts` + `shared/phone-zone.ts` (the person's own day).
+- Changed, memory: `kept-files.ts` (documents stay with the chat), `own-words.ts`, `forget.ts` + `told.ts` (only an order to IMPEX deletes, one thing stays one thing), sealed inbox and notes of what was sent (`imessage-inbox.ts`, `photon/outbox.ts`).
+- Changed, work and web: jobs end with their file (`work.ts`), PDFs (`tools/builtin/pdf.ts`), weather (`weather.ts`), long pages and links of a page (`web.ts`, `shared/acting-links.ts`), Mwmbl behind the big engines (`web-search.ts`, both lines), dates in `calculate`.
+- **Independent review** (another Claude thread): 24 faults, among them a text to somebody else sent up to six times (E-1780), "forget my history exam" deleting the chat (E-1885), a new check that corrected right answers (E-2034) and one that deleted a note after "help me forget my ex" (E-2030); all fixed.
+- After the review (security review thread, E-1751, E-1752): "forget that" stood still for 52 s on very long messages, and after a long answer took notes that only shared words with it.
+- Lesson: a rule that acts by itself needs two witnesses, the person's words and the model's own answer. Words alone were wrong in every round.
+- Moved: `wrongWeekday` and `calendarSays` to `src/shared/weekdays.ts`; `verifier.ts` still exports them.
+- Verified: the area's 95 test files, 1,229 pass; the whole check runs at GitHub for this commit. Live: 570 of 578 checks in seven runs (a sample, no rate). Rehearsal from main 58890260 to this, and back. `npm run load:imessage` at 180 MB: nobody's text lost; without the memory settings of PR 203 the line was once ended in the burst of 100 (12 people asked to write again), with them 100 of 100 answered.
+- Not verified: a real iPhone, real Photon, the server's Groq and Gemini, a model that sees pictures.
+- Deploy: the broker before the line (new optional field `patient`), hosts `api.met.no` and `mwmbl.org`, `deploy/impex-public-memory.conf` (PR 203) for 25 voice notes or 100 texts at once. No new setting. The way back is in ADR-0366.
+- Open: E-1203 (a burst of CPU while idle, seen once), the possible next steps in ADR-0366, and the reviewer's last suggestion (`suggestions/205-25-…diff` in the project folder: a claim counts only when nothing else stands in the answer). The block is used up.
+
+## 2026-12-23: long goals finish on free models (Claude Code, branch claude/project-thread-gamt8u, PR 200; ADR-0363..0365, 0390, 0391; E-1420..E-1439, E-1560..E-1579, E-1700..E-1709, E-1755..E-1764, E-1790..E-1795)
+- Changed: `src/goals/` (record, final check in a copy with a second look, waits, hand-over), `src/models/router.ts`, `providers/fit.ts`, `src/brain/{agent,quotes,project-in-use}.ts`,
+  `src/workspace/` (sandbox doors, kills, paths, browser), `src/approval/unattended.ts`, `scripts/live-goal.ts`. No new dependency or setting; `Goal.offMs` is optional.
+- Live (cloud container, keyless free models, $0): three goals, two of them for hours across SIGKILL, clean restarts, power cuts and model limits: `docs/evals/live-goals-2026-12-22.md`,
+  which also says what was only scripted. Every row in `ISSUES.md` names its test, which failed before the fix.
+- Not verified: the owner's PC, Windows with a live model, his keys; a goal that sleeps through a limit of every model; a rate.
+- Open: after the deploy `npm run live:verify -- --only live-goal --limit-min 120` on the PC. Next free here: E-1796, ADR 0392.
+
+## 2026-12-23: security review of the live changes nobody had checked: PRs 188, 192, 195, 196 (Claude Code, branch claude/project-thread-4w5f33, PR #203; ADR-0375..0377, E-1500..E-1519, E-1690..E-1699, E-1745..E-1749)
+- Changed, public line: strangers' files open with small limits (`public/media.ts`, `shared/office-text.ts`), fair parts of the free day for chat and listening (`model-gate.ts`, `model-broker.ts`), iPhone jobs run once and only when asked, calls (`src/call/`), what counts as the person's own words.
+- Changed, owner's IMPEX: a text a model wrote after outside text, or that quotes it, no longer counts as Michael's words when it comes back (watch, job, goal, workflow, helper, other machine, reaction): `execution/handover.ts`, `orchestrator.ts` (`outside`, `request`, `opens`), `scheduler/`, `goals/`. Files written after outside text keep their mark in projects, sites and searches. A repair of a watched product is marked too; its permission covers only edits in its folder.
+- Changed, both: what the user tells IMPEX not to do is never read as asking for it (`src/shared/forbids.ts`, used by the guard, the playbook hold and the public line). No reader of an answer may take long for a strange one (`strange-texts.test.ts`: add a row for every new pattern that reads a model's or a person's text).
+- Verified: 34 faults, each with a test that failed before; full check and its numbers in the PR. Load scenarios against the real line process under 180 MB with simulated models. All mocked: no live model, phone, mailbox or PC-server link.
+- Needs at the deploy: server and PC together (a PC that is not updated refuses background jobs); the public line and its broker together, with `deploy/impex-public-memory.conf` as drop-in; then one real voice note, one watched page.
+- Not verified: the server's own ffmpeg under the new limits; Groq's day limits are from its table.
+- Open: E-1694 (iPhone HEIC pictures). Next free in the block: E-1750 (to E-1754); no ADR number left.
+
+## 2026-12-23: everyday jobs on free models, measured, fixed, measured again (Claude Code, branch claude/project-thread-5vph5f, PR 204; ADR-0369..0371, E-1460..E-1479, E-1590..E-1609, E-1730..E-1739, E-1770..E-1779, E-1870..E-1876)
+- Measured: `npm run eval:everyday:live` in a cloud container without any key, three times the same 20 jobs, of which 18 can be tested there: 14 passed on main 5889026, 11 on 31fa29b9, 13 on d5567291. Then 14 questions written before they were run: 11 on 43d7fdd2 (12 really done); six more, four of them about a part of a long page: 6 on 2013b458; four with every search engine refusing: 4 on 164afae5. Reports: `docs/evals/everyday-*2026-12-2*.md`. **No better rate is shown**: the free models' speed that hour moves a run by about three jobs. What is shown is why jobs failed, and that those causes are gone.
+- Changed, search and pages: `web-search.ts`, `world.ts`, `public/web.ts`, `html.ts`, `fetch-url.ts` (`find`), `shared/passages.ts`, `research/`. Plans and "done": `plan.ts`, `completion.ts`, `evidence.ts`, `code-modes.ts`, `verifier.ts`, `agent.ts`. Models: `router.ts`, `openai-compat.ts` (answers in pieces, Kilo only), `free-providers.ts`, `scout.ts`, `probe.ts`, `tool-args.ts`. Private data: `private-routes.ts`, `registry.ts`, `contacts.ts`, `email/tools.ts`. Files and tables: `data.ts`, `docs.ts`, `artifacts.ts`, `chat/hub.ts`, `playbooks/gate.ts`, `deliverables.ts`. Dates, weather, sums: `datetime.ts`, `weather.ts`, `shared/units.ts`, `calculate.ts`. **The clock (E-1737)**: `config/env-file.ts` puts every IMPEX program on the owner's time.
+- **Independent review** (another Claude thread, at 2013b458, 3bbd3125 and eca45cd2): a choppy page froze IMPEX (E-1773), unfinished work called done (E-1774, E-1778, E-1871, E-1875), finished work called unfinished (E-1779, E-1870, E-1876), three small ones; each fixed with a test that failed before.
+  Its random jobs with known truth, plan rules only: 1,500 of writing, unfinished ones called done 41 of 745 on main, 4 now; finished ones called unfinished 182 of 755, 4 now. 3,000 with mails, reminders, pictures and look-ups: 427 of 1,478, 94 now; 189 of 1,522, 0 now. The 118 plan calls of the live runs: the same ones accepted, and three more whose only fault was a missing note.
+- Holds PR 202 at 3b6fcbbf, so PRs 206, 207 and 208 too. Joined by hand: `web-search.ts` (Exa between DuckDuckGo and Parallel, never in a private task), `deliverables.ts` (both ways to read a file request), `plan.ts` (what goes to somebody is judged by the record, E-983, so it needs no note). Both prompts together passed the size limit only by day: the clock line lost six characters, and `prompt-size.test.ts` now measures the longest date.
+- Eval: `npm run eval:everyday:more:live`, 18 further jobs. Two checks of `everyday-live.ts` are stricter (currency, weather figure), none is looser.
+- Verified: `npm run check` of the joined branch, figures in the PR. Search, pages, weather and models live from a container; mail and private models only mocked.
+- Limits: `draft-reply` and `inbox-triage` cannot be tested there (mailbox work needs a private model, and no key is set), `pdf-summary` needs `--host`.
+- Not verified: the PC and the server, the Wikipedia step of the search (it refused this address), Parallel's limits (once it answered 429 for 47 minutes).
+- Deploy: `deploy/impex-egress.service` names five more hosts; with `IMPEX_EGRESS_PUBLIC=1` they were reachable already. No new setting, no migration. On the server the 8:00 health check, the 3:30 nightly tests and "until tomorrow" go by New York time from then on, no longer by UTC.
+- Open: E-1472 (public line); a look-up step backed by a search about something else, a picture by another picture. PR 201's `wasALook` covers more than the one here (E-1735): take theirs when it comes.
+
+## 2026-12-23: wrong song lyrics, common sense for typos and mixed-up names, and the sweep for bugs like it (Claude Code, branch claude/project-thread-wnx9wf, PR 202; E-1520..E-1539, E-1910..E-1919, ADR-0378, ADR-0379)
+- Why: the owner's chat of 12-22: a line of a song got a wrong song and made-up lines; small free models answered the short messages and nothing looked the words up.
+- Changed: `find_song` on both lines (`tools/builtin/song.ts`, `shared/song-words.ts`, `shared/song-quotes.ts`): the runtime looks a song up before any model, and holds the lines a model quotes
+  against the song. Common sense (`shared/common-sense.ts`, `typos.ts`, `names`): the likely meaning is answered and said; who gets a message, money or a deletion is never guessed. Yes or no questions
+  in plain words (`shared/approval.ts`), short messages to strong models, texts that come in meanwhile stay in the talk, time zones by town (`shared/zones.ts`), near names of files, apps, notes and connections.
+  What IMPEX says it did (`src/brain/{word-work,kept-elsewhere,past-claims,own-words}.ts`, E-1531): one decision, "is the thing in this talk or kept elsewhere", used wherever a claim is judged.
+- Reviewed by another Claude thread: eleven findings (202-1 to 202-11), all confirmed and fixed with a test that was red before (named in the rows). A line somebody only typed stays here, a song is
+  looked up by its name (`shared/song-named.ts`); a plain question gets its answer, and "yes, it was sent" about his own things needs a lookup (`shared/asks.ts`). Its random test tells 1 of 1,528 undone changes as done now (541 on main 04699b35) and refuses 0 of 1,472 real edits (736).
+- Holds PR 207 at 77cef791, so PR 206 and 208 too. Where both touched one line, both behaviours stay; `answersQuestion` (PR 207) decides which question an inline reply answers.
+- Verified: mocked: every row has a test that was red before; the full run is in the PR. Live from a container with keyless free models and the real music services, both lines: `docs/evals/song-lookup-2026-12-22.md`.
+- Not verified: the server, the PC, a phone; whether the server reaches the three music services (public hosts are allowed there, no new line in `impex-egress.service`).
+- Open: E-1910 (the words that start a business playbook are too wide) and E-1919 (a pop-up asks what a typo means), next pull request. One song and one mistyped reminder on each line from a phone after the deploy. Tests whose old wording changed on purpose are listed in the PR. No setting, no data change; `src/public/` changes, so the public line needs its own release.
+
+## 2026-12-23 and 24: the rest of the open issue list (Claude Code, branch claude/project-thread-wplegv, draft PR #207; ADR-0372..0374, E-1480..E-1499)
+- Why: the owner wanted everything done. Each open row nobody held was reproduced on main 58890260 or later before it was touched; 37 rows are closed with their evidence, 31 of them fixed long ago or a decision already made.
+- Changed, by row: quoted words (E-930, E-1480), private data on other ways out, in voices and in what a private task leaves behind (E-93, E-1481, E-1482, E-1222, E-1498), vault (E-444), owner's name (E-301), web search from a server (E-95, E-1483, E-1484), recipients, phone numbers and pasted pictures (E-907, E-1205, E-1487, E-1488, E-1496, E-1497), the search in old talks (E-1499), learned style (E-211), scheduler lanes (E-1489, E-412), model record (E-775, E-1486), files by mail (E-307), restart at once (E-1492), "Done." (E-1493), requests for a file in other words and a formula taken for one (E-492, E-1494), and the small rows of `ISSUES.md` marked "fixed on the branch".
+- Reviewed three times by another Claude thread (`/mnt/project-files/qa/pr207-review/REVIEW.md`, scripts in `repro/`): 21 findings and some remarks, all confirmed. Fixed, each with a test that failed before, but for what the rows E-492 and E-1495 call open.
+- The unknown ffmpeg on the server (2026-12-16 entry below) was IMPEX's own nightly test run at 03:30, whose picture test needed 1.9 GB (E-1491; the server's log fits every night but one). The run is gone and the test needs 149 MB.
+- Old PRs 9, 29, 32, 40, 42, 83, 135 compared with main: none is needed any more, what was missing from 83 and 135 is here (E-16).
+- Verified: mocked, except `docs/evals/web-search-2026-12-22.md` (live from a container), headless Chrome for E-125 and E-872, and `live-verify.ps1` on GitHub's Windows runner. The full run is in the PR. Not verified: PC, server, phone, any keyed provider.
+- For the deploy: a vault opened with its passphrase on this version cannot be opened by an older one, so keep a copy of the file and update PC and server together. A Business OS that is switched on now really searches the web and opens shops' sites (E-1483); in dry run it still sends nothing.
+- For a branch that joins this one: `/mnt/project-files/qa/pr207-joins/README.md`. A new store that a model fills and another chat reads needs `keptPrivate` and `showsKept` (E-1498) and `keepsText` (E-907); IMPEX's own words shown again need `OWN_LINE` (E-1496).
+- Open for the owner or the PC: the rows whose status says so. This block is used up.
+
+## 2026-12-23: texts Photon never confirms as delivered (Claude Code, branch claude/project-thread-2zo8ew, draft PR; ADR-0383, E-1305, E-1630..E-1637)
 - Why: the owner kept being told that replies "never reached the phone". The server's ledger (read only: states, times, codes): 21 of 139 parts since 2026-12-10 never confirmed, none failed, no pattern. By Photon's documentation that does not say whether they arrived.
 - Changed: `src/photon/{outbox,delivery,channel,line-view,capabilities}.ts`, `src/public/imessage-os.ts` (look-ups until Photon's last word, its reason kept, capital failure codes, honest notices, nothing sent again), `src/notify/{courier,tools}.ts` (kind `delivery`), `src/sessionlog/analyze.ts`.
 - Same as before: what `delivery.sendText` returns and when its `queued` callback runs.
@@ -166,10 +265,3 @@ Format:
 - Changed: `src/iphone/` (jobs as texts, three tools), `src/photon/channel.ts` (tools only while paired; the phone's answer is never a request), `verifier.ts` (what each phone job proves), idle-CPU benchmark case prints its samples on failure.
 - Verified: `npm run check` parts, result in the PR; the real iMessage channel code with a stub Photon and a pretend iPhone.
 - Not verified: any real iPhone, and whether Apple's "Describe a Shortcut" builds the pasted words correctly (E-1204). Not merged or deployed. Next free: E-1206, ADR 0317.
-
-## 2026-12-21: Project Omni, first part: "call me" from iMessage (Claude Code, branch claude/project-thread-wdb1oq, draft PR; ADR-0320, ADR-0321, E-1220..E-1222)
-- Changed: `src/call/` (new), `hub.ts` (`attachCall`, `onSpoken`, more status and pause words), `src/voice/speak-long.ts`, small parts of `photon/channel.ts`, `app.ts`, `http/server.ts`, setting `IMPEX_CALLS`, `deploy/impex-call.caddy`.
-- Documents: `docs/OMNI_CAPABILITY_MATRIX.md`, `docs/omni/{photon-beta,competitors,voice}.md`.
-- Verified: `npm run check` result in the PR (mocked); real headless Chromium with real speech in and out and a scripted model: interrupt, mute, network cut, hang-up, texted result.
-- Not verified: an iPhone, a live model on the call, Groq's hearing, a real voice note. Nothing merged or deployed.
-- Open: deploy needs `IMPEX_PUBLIC_URL` and the Caddy lines; the public line has no call link; tapbacks and edits are now listed for shared lines. Next free: E-1223, ADR 0322.

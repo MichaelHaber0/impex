@@ -94,6 +94,7 @@ test("schedule_task with a trigger; the runner calls the model only when it fire
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response(html, { status: 200, headers: { "content-type": "text/html" } })) as typeof fetch;
   const app = {
+    config: { goals: { sessionMs: 7_200_000 } },
     orchestrator: { createSession: () => ({ id: "s1", messages: [] }), handle: async (_s: unknown, p: string) => { prompts.push(p); return { text: "Price dropped to $79.", steps: [], notices: [] }; } },
     inbox: { add: () => {} },
     logger: { info: () => {}, warn: () => {}, error: () => {}, redact: (s: string) => s },

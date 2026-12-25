@@ -29,7 +29,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 
 ## Benchmark baseline (2026-12-13, main a1ed6ad + benchmark; details `docs/benchmark/RESULTS.md`, gates `docs/benchmark/GATES.md`)
 - `npm run benchmark`: 368 cases, weighted 90.8 with the live record (92.5 over measured cases; mocked only 85.3 / 95.5). Target 95, each category 90: not met.
-- Live on free keyless models in a container: everyday jobs 15 of 20, playbooks 2 of 8 (E-420: no private-safe model left for business data). Gates met in suite: false completion, duplicates, unauthorised actions, cross-user, $0. Open P1: E-400, E-403.
+- Live on free keyless models in a container: everyday jobs 15 of 20 (2026-12-22 and 12-23: 14, 11 and 13 of the 18 that can be tested without a key, `docs/evals/everyday-live-2026-12-2*.md`; 14 questions nobody had fixed for: 11, `everyday-fresh-live-2026-12-23.md`), playbooks 2 of 8 (E-420: no private-safe model left for business data). Gates met in suite: false completion, duplicates, unauthorised actions, cross-user, $0. Open P1: E-400, E-403.
 
 ## Acceptance tests and capability inventory (mocked run of 2026-12-23; the live column from the PC's runs)
 - `npm run acceptance`: the owner's 15 end-to-end tests: 4 passing mocked (8, 11, 13, 14), 10 partial (1, 2, 3, 4, 5, 6, 7, 9, 10, 12), 1 pending (15). None is
@@ -45,6 +45,8 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 | Server, owner's agent (`impex.service`) | 04699b3 | 2026-12-22 23:09 | `rollback.sh` in the server's backup folder `pre-main-04699b35-20261222T230928Z` |
 | Server, public iMessage line and its broker | 5889026 | 2026-12-22 13:34 | `rollback.sh` in `pre-public-line-58890260-20261222T130735Z` |
 | Server, public website (`impex-public.service`) and its broker | 0cbd3cd | 2026-12-13 | public AI is off there |
+
+Not deployed yet (PR 203, 2026-12-23): until then a watched page, feed or mail can still make its job act (E-1698), "don't reply, forward or delete anything" still counts as a wish to forward and delete after outside text (E-1745), one oddly formatted answer can stop an iMessage line for half a minute (E-1749), and the public line has neither the limits of ADR-0375 nor the fair shares of ADR-0376.
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
   `git merge-base --is-ancestor <commit> <what runs there>`. Deployed is not live-verified: see "Verified capabilities vs not".
@@ -83,6 +85,7 @@ Live-verified 2026-12-03 on keyless free models (no key, mock mailbox): the eigh
 Live-verified 2026-12-04/05 on keyless free models (S-01, `docs/evals/live-proof-2026-12-05.md`): 15 of 20 everyday jobs passed every run (clean a CSV into .xlsx, draft a reply, reminder, shopping list, remember and recall, mortgage, date math, plan dates, sandbox script, weather, exchange rate, fact with source, translate to Word, budget sheet, summarise a page); flaky: send-email, research-doc, inbox-triage, compare-prices; not passed: presentation (E-96); not run: PDF summary (needs the PC). Playbooks 5/8 on 2026-12-05. Web search from a datacenter IP mostly fails (E-95).
 Live-verified on the PC 2026-12-22 with its own free keys (`npm run live:verify`, `docs/evals/live-verify-2026-12-22.md`): on 04699b3 the website test PASS in 793 s (2 builds, 2 site checks, $0) after three FAILs on older commits; on 5889026 the research test PASS (314 s); on c52ee8c node, doctor, health, sign-in and the notification row PASS, `owner-emails` FAIL (not set there), Groq's private form FAIL (empty reply). Each once: a pass, not a rate.
 Live-verified on a real phone 2026-12-23 04:13-04:22Z, public iMessage line (`HANDOFF.md`, E-1304): "Read" shows (8 of 8 marks taken) and a reminder arrived 1.5 s after it was due. On the owner's line the mark is unproven, and some replies are never confirmed as delivered (E-1305).
+Live-verified 2026-12-23/24 in a cloud container, public iMessage line with invented people on four keyless free models (PR 205, `npm run eval:talk:live`, `docs/evals/public-talk-2026-12-23.md`): 570 of 578 checks in seven runs, half of the answers within 6 to 8 s (37 s in one slow hour); reminders, files, jobs, weather, forgetting and a model limit judged by what was really there. A pretend phone stood in for Photon; the server's Groq and Gemini were not part of it.
 Not live-verified (owner access needed): Business OS with real Brevo/Gmail/web research, the paid help from Claude (ADR-0401: built, never
 used, waits for the owner's key; E-1892), studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, rollback after a failed self-restart,
 real-provider quota wording (ISSUES E-06). Public AI for other people is **off** by design (ADR-0100): it waits for the owner's

@@ -26,9 +26,9 @@ const port = Number(process.env.IMPEX_API_PORT) || 7700;
 const token = process.env.IMPEX_API_TOKEN?.trim();
 const base = `http://127.0.0.1:${port}`;
 
-function openWindow(): void {
+function openWindow(other = false): void {
   if (process.env.IMPEX_NO_WINDOW) return; // started by the window itself or by the restart helper: it is open, or hidden on purpose
-  openImpexWindow(port, token ?? ""); // the IMPEX desktop app (src/desktop), or a browser window without Electron
+  openImpexWindow(port, token ?? "", { other }); // the IMPEX desktop app (src/desktop), or a browser window without Electron
 }
 
 async function alreadyRunning(): Promise<boolean> {
@@ -45,7 +45,7 @@ if (!token) {
   (await import("../self/last-words.ts")).noteFailedStart(undefined, process.env.IMPEX_DATA_DIR ?? "./data", new Error(why), false);
   process.exitCode = TURNED_AWAY_CODE;
 } else if (await alreadyRunning()) {
-  openWindow();
+  openWindow(true);
 } else {
   // A move of the data folder off OneDrive that Michael started in the window (S-06) finishes here, while nothing has
   // the folder open yet; it points this process at the new folder.

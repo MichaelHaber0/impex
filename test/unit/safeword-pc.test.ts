@@ -8,8 +8,9 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
-import { pcBridgeTool, tellPc, type PcBridgeOptions } from "../../src/bridge.ts";
+import { LINK_KEY_FILE, pcBridgeTool, tellPc, type PcBridgeOptions } from "../../src/bridge.ts";
 import { startHttpServer } from "../../src/http/server.ts";
+import { createWho, PROOF } from "../../src/http/who.ts";
 import { inTaskScope } from "../../src/models/private-data.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { createPcControl } from "../../src/pc-control.ts";
@@ -20,6 +21,7 @@ import { setup as line } from "./photon-kit.ts";
 const WORD = "Blue7Canoe!";
 const secret = /blue\W*7\W*canoe/i;
 const TOKEN = "p".repeat(32);
+const LINK = "s".repeat(43);
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const call = (id: string, name: string, input: unknown): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
 const onPc = (task: string): FakeStep => call("job", "pc_do", { task });
@@ -33,7 +35,7 @@ async function computer(t: TestContext, steps: FakeStep[]) {
   const gate = Promise.withResolvers<void>();
   const tool = <T>(name: string, input: z.ZodType<T>, first?: Promise<void>): Tool<T> => ({ name, description: name, risk: first ? "read_only" : "consequential", input, run: async () => { ran.push(name); await first; return `${name}: ok`; } });
   x.app.tools.add([tool("delete_file", z.object({ file: z.string() }).strict()), tool("pay_invoice", z.object({ to: z.string(), amount: z.number() }).strict()), tool("slow", z.object({}).strict(), gate.promise)]);
-  const srv = await startHttpServer(x.app, { token: TOKEN, port: 0 });
+  const srv = await startHttpServer(x.app, { token: TOKEN, port: 0, who: createWho({ given: true, linkKey: LINK }) }); // its window is known: the sign-in code alone gives no order
   t.after(async () => { gate.resolve(); await srv.close(); x.app.close(); });
   const base = `http://127.0.0.1:${srv.port}`;
   const bodies: Json[] = [];
@@ -47,7 +49,7 @@ async function computer(t: TestContext, steps: FakeStep[]) {
     return fetch(base + u.pathname, { ...init, headers: { ...init?.headers, authorization: `Bearer ${TOKEN}` } });
   }) as typeof fetch;
   const post = async (route: string, body: unknown, token = TOKEN) => {
-    const res = await fetch(base + route, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch(base + route, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", [PROOF]: `server ${LINK}` }, body: JSON.stringify(body) });
     return { status: res.status, data: await res.json() as Json };
   };
   const questions = async (): Promise<Json[]> => (await (await fetch(`${base}/v1/approvals`, { headers: { authorization: `Bearer ${TOKEN}` } })).json() as Json).pending;
@@ -59,6 +61,7 @@ async function phone(t: TestContext, pc: Awaited<ReturnType<typeof computer>>, s
   process.env.IMPEX_PUBLIC_URL = "https://impex.example"; // how IMPEX knows that it is the server
   const x = line(t, steps, pc.tunnel);
   delete process.env.IMPEX_PUBLIC_URL;
+  fs.writeFileSync(path.join(x.app.config.dataDir, LINK_KEY_FILE), LINK); // what the PC gives its server at every start (ADR-0408)
   const texts = () => x.sent.map((s) => s.content.text ?? "");
   const send = async (words: string) => { x.ingest({ type: "text", text: words }); await x.channel.kick(); };
   const say = async (words: string) => { const from = x.sent.length; await send(words); await x.channel.idle(); await wait(20); return texts().slice(from); };
@@ -90,7 +93,7 @@ test("the same job without the safeword asks him on the phone, as before", async
   const his = await phone(t, pc, [onPc("Delete old.txt on the desktop"), "I left it."]);
   await his.send("delete old.txt on my PC");
   void his.channel.idle();
-  await until(() => /delete_file on your PC/.test(his.texts().join("\n")), () => his.texts().join(" | "));
+  await until(() => /delete file" on your PC/.test(his.texts().join("\n")), () => his.texts().join(" | "));
   assert.equal(pc.bodies[0].fullAccess, undefined);
   await his.say("no");
   assert.deepEqual(pc.ran, []);
@@ -101,7 +104,7 @@ test("a payment on the PC still needs his own yes: the word alone is none", asyn
   const his = await phone(t, pc, [onPc("Pay the Acme invoice of 40 dollars"), "Paid Acme 40 dollars."]);
   await his.send(`${WORD} pay the Acme invoice of 40 dollars on my PC`);
   void his.channel.idle();
-  await until(() => /pay_invoice on your PC/.test(his.texts().join("\n")), () => his.texts().join(" | "));
+  await until(() => /pay invoice" on your PC/.test(his.texts().join("\n")), () => his.texts().join(" | "));
   await his.send(WORD);
   await until(() => /still needs your own yes or no/.test(his.texts().join("\n")), () => his.texts().join(" | "));
   assert.deepEqual(pc.ran, []);

@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { ImagePart, ToolCall, ToolSpec } from "../models/types.ts";
-import { NotAttempted, certainlyNotDone, classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
+import { NotAttempted, certainlyNotDone, classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass, type HeldService } from "./outcome.ts";
 import { paidRefusal, type PaidService } from "../config/paid.ts";
 import { MalformedOutput, checkToolOutput, manifestEntry, type ToolManifestEntry } from "./manifest.ts";
+import { own, ownIn } from "../shared/owner.ts";
 
 /** READ.md §7: read-only, reversible, consequential (sends, deletes, payments). */
 export type Risk = "read_only" | "reversible" | "consequential";
@@ -13,8 +14,18 @@ export interface ToolContext {
   fetch: typeof globalThis.fetch;
   /** The conversation the call belongs to (ADR-0095: background processes are kept per conversation). */
   sessionId?: string;
+  /** The conversation the person is in: the same, except for a request that runs beside another one in a conversation of its own (E-1525). */
+  talk?: string;
   /** The task has read outside text before this call (E-131: what a contact gets then is marked as from outside). */
   tainted?: boolean;
+  /** An email address the model read off a picture, or out of words that only sound like one: nobody has confirmed it yet (E-1487). */
+  isGuess?(address: string): boolean;
+  /** A phone number that stands neither in his words nor in anything the task read (E-1205). */
+  isGuessedNumber?(number: string): boolean;
+  /** What Michael himself wrote in this task. Work that a tool hands on after outside text (a later run, a helper, the other machine) is held to these words, never to its own text (ADR-0377). */
+  said?: string;
+  /** Addresses this task may open without a question; a helper it starts gets the same ones. */
+  knownUrls?: ReadonlySet<string>;
 }
 
 export interface Tool<I = unknown> {
@@ -28,6 +39,8 @@ export interface Tool<I = unknown> {
    * no outcome to be unsure about: the failure is a plain temporary one and a later success settles it (E-388).
    */
   repeatSafe?: boolean;
+  /** The tool tries again (or elsewhere) by itself, so the registry adds no tries of its own: one refused search made 9 requests (E-95). */
+  ownRetries?: boolean;
   /** Runs programs on this machine itself (a local MCP server's tools): "where work runs" governs it (ADR-0097). */
   runsOnHost?: boolean;
   /** Longest a call may take before it is abandoned as hung (ADR-0094). Default DEFAULT_TOOL_TIMEOUT_MS; 0: no limit. */
@@ -82,7 +95,9 @@ export interface Tool<I = unknown> {
   /**
    * Every effect of this tool stays inside a sandboxed workspace (ADR-0093): files in one tenant's workspace and runs
    * without network or host access. A contained reversible call is allowed at every autonomy level, tainted or not,
-   * because nothing outside the workspace changes; consequential inputs (riskFor) still ask.
+   * because nothing outside the workspace changes; consequential inputs (riskFor) still ask. Reading a public page with a
+   * GET is not an effect (E-853, `bizops_competitors`): such a tool sets `untrustedOutput` and `askWhenTainted`, which is
+   * checked before this rule, so an address that could carry something out still asks.
    */
   contained?: boolean;
   /**
@@ -96,6 +111,13 @@ export interface Tool<I = unknown> {
    * nothing is run and nothing leaves the computer, so on the auto level it is not a question after outside text was read.
    */
   newOwnDocument?(input: I): boolean;
+  /**
+   * The text of this call comes back in a later conversation or run as something IMPEX knows (a note, a list, a reminder, a
+   * goal). An email address in it must be traceable now (E-907, ADR-0280): later nobody can tell that a model made it up.
+   */
+  keepsText?: boolean;
+  /** An address under a recipient key that is only a guess (`ToolContext.isGuess`) is kept with a mark, so saving it is no question (E-1487). */
+  marksGuesses?: boolean;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
   /**
@@ -103,6 +125,10 @@ export interface Tool<I = unknown> {
    * task's model requests go only to providers whose terms rule out training and human review (S-02).
    */
   privateOutput?: boolean;
+  /** The same for one result: true when it shows something of his own (his webmail or his bank in the browser, E-93). */
+  privateResult?(text: string): boolean;
+  /** Narrows `privateOutput` by input: false when the result of this call shows no more than the call said itself, his own sending address and a message id (E-1463). */
+  privateFor?(input: I): boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */
   trustedResult?(text: string): boolean;
   /** Narrows `untrustedOutput` by input: false when this particular call reads only trusted text (IMPEX's own source, ADR-0029). */
@@ -110,8 +136,9 @@ export interface Tool<I = unknown> {
   /** A worked example of the input (JSON text), shown only after a call with invalid input, never in the always-sent spec (E-1031). */
   inputExample?: string;
   /** Once the task is tainted, ask before running with this input (e.g. a URL that carries data out).
-   *  `knownUrls`: URLs from Michael's message or from search-engine results, which cannot carry data the model composed. */
-  askWhenTainted?(input: I, ctx: { knownUrls: ReadonlySet<string> }): boolean;
+   *  `knownUrls`: URLs from Michael's message or from search-engine results, which cannot carry data the model composed.
+   *  `shownLinks`: links of pages read in this task, as listed; for readers without cookies or sign-in only (E-1469). */
+  askWhenTainted?(input: I, ctx: { knownUrls: ReadonlySet<string>; shownLinks?: ReadonlySet<string> }): boolean;
   /**
    * The tool operates the controls of a UI (browser clicks, key presses). Once the task has read untrusted text, a call is
    * still the user's own request when it carries nothing but what he said and names no sending or destroying control he did
@@ -124,11 +151,18 @@ export interface Tool<I = unknown> {
     /**
      * The names the UI itself gives the controls this call would press (from the newest snapshot), checked like `descriptive`; `""` for one
      * without a name. Undefined: nobody can tell what it would press, and after untrusted text it is not run on auto and full (E-1754).
+     * `all`: also what his own words in a field make harmless, for the question he gets.
      */
-    labelsOf?(input: I): readonly string[] | undefined;
+    labelsOf?(input: I, all?: boolean): readonly string[] | undefined;
+    /** Does this field (its key in small letters) hold something the page or IMPEX offers, an option or a workspace, not text for the page? */
+    offers?(input: I, key: string): boolean;
+    /** The tool that looks at the page again and gives today's refs (default browser_snapshot). */
+    look?: string;
   };
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;
+  /** This tool reads a page and names in `links` what IMPEX listed from its markup. Without it `links` counts for nothing (E-1469). */
+  listsLinks?: boolean;
   /**
    * The output is written by a model (a sub-agent's report, another assistant's answer), not read from a mailbox, page or
    * record: an email address in it proves nothing, so it never makes a recipient known to the task (E-256, ADR-0280).
@@ -143,12 +177,24 @@ export interface Tool<I = unknown> {
   settle?(input: I, ctx: ToolContext): Promise<Settled>;
 }
 
+/** Whether what this call returns is private business data (S-02): the tool's mark, narrowed by the input; in doubt it is. */
+export function resultIsPrivate(tool: Tool | undefined, input: unknown): boolean {
+  if (tool?.privateOutput !== true) return false;
+  try {
+    return tool.privateFor?.(input) !== false;
+  } catch {
+    return true;
+  }
+}
+
 export type Settled = "done" | "not_done" | { unknown: true; retryInMs?: number };
 
 /** Structured tool output. `urls`: links the tool vouches for (search-engine result URLs), never scraped from text. */
 export interface ToolOutput {
   text: string;
   urls?: string[];
+  /** Links of the page this result shows, as they are listed in it. The page chose them, so they are never `urls` (E-1469). */
+  links?: string[];
   source?: { url: string; retrievedAt: string; publishedAt?: string; lastModified?: string; ageSeconds?: number };
   artifact?: { name: string; path: string };
   /** Pictures for the model to look at (a screenshot). Dropped, with a note, for models that cannot see. */
@@ -156,6 +202,17 @@ export interface ToolOutput {
   /** The tool ran but what it was asked to do did not happen (a command's non-zero exit, failing checks, a PC that
    *  stopped early). The text still goes to the model; the step is recorded as failed, not as a success (audit P1). */
   failed?: boolean;
+  /**
+   * The finished reply, written by the tool's own code from what it looked up. When the runtime made this call itself because
+   * the message asks for exactly this (`firstCall`), the reply is these words and no model is asked (ADR-0378).
+   */
+  answer?: string;
+  /** The text shows lines of a file written after outside text was read, though the call itself names no such place (E-1518): taints the task. */
+  outside?: boolean;
+  /** Whether this very result shows private data, for a tool marked `privateOutput` that knows (E-1477). Left out: `resultIsPrivate`. */
+  private?: boolean;
+  /** The answer is only likely. A model is asked for a better one first, with this same tool; without one these words are the reply. */
+  unsure?: boolean;
 }
 
 export interface ToolResult {
@@ -168,9 +225,14 @@ export interface ToolResult {
   /** The call was refused for its input before it acted: its schema failed, or the tool threw `NotAttempted` (E-96). */
   rejected?: boolean;
   urls?: string[];
+  links?: string[];
   source?: ToolOutput["source"];
   artifact?: ToolOutput["artifact"];
   images?: ImagePart[];
+  answer?: string;
+  outside?: boolean;
+  private?: boolean;
+  unsure?: boolean;
 }
 
 export interface ToolGroup {
@@ -190,6 +252,8 @@ export interface ToolRegistry {
   get(name: string): Tool | undefined;
   /** Every tool described by one record: schemas, permission, cost, timeout, retry, side effects, idempotency, availability (ADR-0210). */
   manifest(): ToolManifestEntry[];
+  /** The services left alone for now because they kept failing (E-469). */
+  leftAlone(): HeldService[];
   /** Check the call's input without running it (used before asking for approval); a paid call that may not bill fails it (E-85). */
   validate(call: ToolCall): { ok: true; input: unknown } | { ok: false; error: string };
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
@@ -300,17 +364,26 @@ const MAX_SPEC_PATTERN = 100;
 
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   const { $schema: _ignored, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
-  return withoutLongPatterns(rest) as Record<string, unknown>;
+  return forTheModel(rest) as Record<string, unknown>;
 }
 
-/** The spec the model reads leaves out long regexes (the input is checked by zod when the call arrives, E-419); `format` stays. */
-function withoutLongPatterns(node: unknown): unknown {
-  if (Array.isArray(node)) return node.map(withoutLongPatterns);
+/**
+ * The spec the model reads leaves out long regexes (the input is checked by zod when the call arrives, E-419); `format` stays.
+ * A field with a default is not listed as required: zod describes the parsed value, where it always is (E-1429).
+ */
+function forTheModel(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(forTheModel);
   if (!node || typeof node !== "object") return node;
   const out: Record<string, unknown> = {};
+  const fields = (node as { properties?: unknown }).properties;
   for (const [k, v] of Object.entries(node)) {
     if (k === "pattern" && typeof v === "string" && v.length > MAX_SPEC_PATTERN) continue;
-    out[k] = withoutLongPatterns(v);
+    if (k === "required" && Array.isArray(v) && isPlainObject(fields)) {
+      const needed = v.filter((f) => !(isPlainObject(fields[f]) && Object.hasOwn(fields[f], "default")));
+      if (needed.length) out[k] = needed;
+      continue;
+    }
+    out[k] = forTheModel(v);
   }
   return out;
 }
@@ -365,6 +438,27 @@ export function suggest(name: string, known: string[], max = 3): string[] {
   const close = known.map((k) => ({ k, d: levenshtein(n, k) })).filter((x) => x.d <= Math.min(3, Math.floor(n.length / 2))).sort((x, y) => x.d - y.d);
   for (const { k } of close) push(k);
   return out.slice(0, max);
+}
+
+/**
+ * null for a field that may be left out says "nothing" (models trained on strict schemas send every field, the unused ones
+ * as null): read as left out, for every tool, as it changes nothing about what the call does (E-1429). Only where the schema
+ * refused it: a null the tool has a use for never gets here, and without its null a needed field is still reported missing.
+ */
+function withoutNulls(input: Record<string, unknown>, issues: z.core.$ZodIssue[]): Record<string, unknown> | undefined {
+  const out = structuredClone(input);
+  let changed = false;
+  for (const i of issues) {
+    let holder: unknown = out;
+    for (const k of i.code === "unrecognized_keys" ? i.path : i.path.slice(0, -1)) holder = isPlainObject(holder) || Array.isArray(holder) ? (holder as Record<string, unknown>)[k as string] : undefined;
+    if (!isPlainObject(holder)) continue; // a list keeps its places
+    for (const k of i.code === "unrecognized_keys" ? i.keys : [String(i.path.at(-1))]) {
+      if (holder[k] !== null) continue;
+      delete holder[k];
+      changed = true;
+    }
+  }
+  return changed ? out : undefined;
 }
 
 const SAFE = Number.MAX_SAFE_INTEGER;
@@ -450,7 +544,10 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
     rebuild();
   }
   function rebuild(): void {
-    specs = [...map.values()].map((t) => ({ name: t.name, description: t.description, inputSchema: t.jsonSchema ?? jsonSchema(t.input) }));
+    // `own`: the owner's name in IMPEX's own descriptions (E-301); a connected server's tools (their own schema) are left as they came.
+    specs = [...map.values()].map((t) => t.jsonSchema
+      ? { name: t.name, description: t.description, inputSchema: t.jsonSchema }
+      : { name: t.name, description: own(t.description), inputSchema: ownIn(jsonSchema(t.input)) });
   }
   add(tools);
 
@@ -482,6 +579,10 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
       } catch { /* left as is: the schema error below says what is wrong */ }
     }
     let parsed = tool.input.safeParse(input);
+    if (!parsed.success && isPlainObject(input)) {
+      const bare = withoutNulls(input, parsed.error.issues);
+      if (bare) parsed = tool.input.safeParse(input = bare);
+    }
     const notes: string[] = [];
     // Repair near misses only where it cannot change what an action does: never strip or bend
     // the input of a tool that sends, deletes or writes (dropping email_send.bcc would change the email).
@@ -535,6 +636,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
         registered,
       }));
     },
+    leftAlone: () => breaker.snapshot(),
     validate(call) {
       const p = parse(call);
       if (!p.ok) return { ok: false, error: p.error };
@@ -593,7 +695,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(shown(out.text))), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}) };
+          return { text: noted(truncate(shown(out.text))), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: shown(out.answer), ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.outside ? { outside: true } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
         } catch (e) {
           const full = shown(describeThrown(e));
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).
@@ -609,7 +711,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // host, a refusal) shows the service is up.
           if (countsAgainstService(errorClass, message)) breaker.failed(service, message);
           else breaker.succeeded(service);
-          const again = risk === "read_only" && retryable(errorClass) && !(e instanceof ToolTimeout) && attempt < READ_RETRIES.length && !breaker.holding(service);
+          const again = !tool.ownRetries && risk === "read_only" && retryable(errorClass) && !(e instanceof ToolTimeout) && attempt < READ_RETRIES.length && !breaker.holding(service);
           if (again) {
             await pause(READ_RETRIES[attempt]!, ctx.signal);
             continue;

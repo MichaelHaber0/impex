@@ -5,7 +5,9 @@ import type { Tool } from "../tools/registry.ts";
 import type { Notifier } from "./notifier.ts";
 import { CATEGORIES, hhmmCron, weeklyCron, type Category } from "./courier.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
+import { showsKept } from "../models/private-data.ts";
 import { describeQuiet, parseQuietHours, type Quiet } from "./quiet.ts";
+import { OWN_LINE } from "../governor-recipients.ts";
 
 export const NOTIFY_TOOL = "notify_michael";
 
@@ -66,10 +68,11 @@ export function notifyTools(notifier: Notifier, quiet?: Quiet): Tool<any>[] { //
     risk: "read_only", group: "dashboard", input: histInput,
     async run({ limit, mission }) {
       const list = courier.history(limit ?? 15).filter((e) => !mission || e.missionId === mission);
+      showsKept(...list);
       const c = courier.counts();
       const head = `Last 24 h: ${c.last24h} notifications; ${c.pending} waiting to be retried, ${c.failed} never reached his phone, ${c.digest} in the next summary, ${c.held} held for the morning.`;
       if (!list.length) return `${head}\nNothing to show.`;
-      return [head, ...list.map((e) => `${e.at.slice(0, 16).replace("T", " ")} [${e.category}/${e.priority}] ${e.title ?? e.text.slice(0, 70)}: ${e.outcome}${e.why ? ` (${e.why})` : ""}${e.channels.length ? `; ${e.channels.map((ch) => `${ch.name} ${ch.state}`).join(", ")}` : ""}${e.missionId ? `; mission ${e.missionId}` : ""}`)].join("\n");
+      return [head, ...list.map((e) => `${OWN_LINE}${e.at.slice(0, 16).replace("T", " ")} [${e.category}/${e.priority}] ${e.title ?? e.text.slice(0, 70)}: ${e.outcome}${e.why ? ` (${e.why})` : ""}${e.channels.length ? `; ${e.channels.map((ch) => `${ch.name} ${ch.state}`).join(", ")}` : ""}${e.missionId ? `; mission ${e.missionId}` : ""}`)].join("\n");
     },
   };
   const prefInput = z.object({

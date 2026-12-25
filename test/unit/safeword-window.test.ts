@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import { startHttpServer } from "../../src/http/server.ts";
+import { createWho } from "../../src/http/who.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { testApp } from "./helpers.ts";
@@ -25,10 +26,11 @@ async function server(t: TestContext, gemini: FakeStep[] = [], env: Record<strin
   const ran: string[] = [];
   const tool = <T>(name: string, input: z.ZodType<T>): Tool<T> => ({ name, description: name, risk: "consequential", input, run: async () => { ran.push(name); return `${name}: ok`; } });
   x.app.tools.add([tool("delete_file", z.object({ file: z.string() }).strict()), tool("pay_invoice", z.object({ to: z.string(), amount: z.number() }).strict())]);
-  const srv = await startHttpServer(x.app, { token: TOKEN, port: 0 });
+  const who = createWho({ given: false });
+  const srv = await startHttpServer(x.app, { token: TOKEN, port: 0, who });
   t.after(async () => { await srv.close(); x.app.close(); });
   const base = `http://127.0.0.1:${srv.port}`;
-  const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+  const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...who.own }; // the page in IMPEX's own window
   const post = async (route: string, body: unknown): Promise<{ status: number; data: Json }> => {
     const res = await fetch(base + route, { method: "POST", headers, body: JSON.stringify(body) });
     return { status: res.status, data: await res.json() };
@@ -105,6 +107,7 @@ test("typed while a question waits, it answers that question and nobody else's; 
   const money = await x.until(() => x.app.approvals.list().find((p) => p.session === session && p.tool === "pay_invoice"));
   assert.deepEqual(x.ran, ["delete_file"]);
   assert.match((await x.post("/v1/steer", { session, text: WORD })).data.note, /still needs your own yes or no/);
+  assert.equal(money.hisOwn, true, "a yes from his window or his phone only");
   assert.equal((await x.post("/v1/approvals", { id: money.id, approve: true })).status, 200);
   assert.equal((await run.done).at(-1).reply.text, "All done.");
   assert.deepEqual(x.ran, ["delete_file", "pay_invoice"]);

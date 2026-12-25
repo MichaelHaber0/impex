@@ -2,6 +2,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
+/**
+ * For the answer of a tool that wrote a file (E-1605): what hands the file over is the reply that gives its path (`filesIn`).
+ * Without it models looked for a tool that delivers, made the file a second time in a project workspace, and ran out of time
+ * with the finished file in place (four jobs of the live runs of 2026-12-22 and 23).
+ */
+export const GIVE_ITS_PATH = "Give this path in your answer and Michael has the file; no tool has to deliver it.";
+
 const SENDABLE = /\.(png|jpe?g|gif|webp|svg|pdf|docx?|xlsx?|pptx?|csv|txt|md|zip|mp3|m4a|wav|ogg|mp4|html?|json|ics)$/i;
 /** Files a reply points at that exist on this computer: sent along so Michael gets them, not just their path. */
 export function filesIn(text: string, exists: (p: string) => boolean = fs.existsSync): string[] {

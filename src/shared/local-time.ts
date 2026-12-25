@@ -1,23 +1,24 @@
 // Michael's local time for scheduling: models get absolute UTC times wrong (a reminder "in 25 seconds" was set
 // a day late, 2026-11-25), so times are shown and read in his zone, with the offset spelled out.
+import { zoneToShow } from "./zones.ts";
 
 const UTC_LIKE = /^(UTC|GMT|Etc\/(UTC|GMT|Universal|Zulu|GMT[+-]0)|Universal|Zulu)$/i;
 
-function validZone(zone: string): boolean {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** IMPEX_TIMEZONE when set, else the machine's zone; a UTC machine (the server) means Michael's America/New_York. */
+/** IMPEX_TIMEZONE when set ("EST" is the zone with its summer time), else the machine's zone; a UTC machine (the server) means Michael's America/New_York. */
 export function localZone(env: NodeJS.ProcessEnv = process.env): string {
   const set = env.IMPEX_TIMEZONE?.trim();
-  if (set && validZone(set)) return set;
+  if (set) try { return zoneToShow(set); } catch { /* no zone: the machine's own */ }
   const machine = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return !machine || UTC_LIKE.test(machine) ? "America/New_York" : machine;
+}
+
+/**
+ * Puts the whole program on the owner's clock (E-1737): "today", "until tomorrow" and eight o'clock in the code mean his,
+ * and on the UTC server they were UTC's. Programs it starts get the same clock.
+ */
+export function keepOwnersTime(): void {
+  const zone = localZone();
+  if (zone !== Intl.DateTimeFormat().resolvedOptions().timeZone) process.env.TZ = zone;
 }
 
 /** The zone's offset from UTC at instant `t`, in minutes (New York in winter: -300). */

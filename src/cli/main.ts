@@ -4,7 +4,7 @@ import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { explainLines } from "../setup/friendly.ts";
 import { onlyStops } from "../chat/plain-ops.ts";
 import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
-import { OPENED } from "../shared/approval.ts";
+import { OPENED, questionOf } from "../shared/approval.ts";
 import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, notPaidHere, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 import { OWN_MARK } from "../shared/own-window.ts";
 import { TYPED_MYSELF } from "../tools/builtin/hands.ts";
@@ -131,7 +131,8 @@ export async function repl(
           rl.once("close", () => resolve(false)); // Ctrl+D / end of input = no
           const ask = () => {
             io.out(`  ? IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}): ${JSON.stringify(req.input)}`);
-            if (req.against) io.out(`    Before I do this: ${req.against}`);
+            const { why } = questionOf(req);
+            if (why) io.out(`    ${why}`);
             rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => {
               if (app.hands.lately()) return resolve(false); // IMPEX was typing itself: not his answer (ADR-0408)
               // His safeword is the yes to it (ADR-0404), unless it is a question that always needs his own.

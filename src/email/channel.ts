@@ -12,10 +12,11 @@ import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import type { App } from "../app.ts";
-import { formatError } from "../cli/commands.ts";
+import { plainFailure } from "../models/errors.ts";
+import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { isEmailAddress } from "../shared/address.ts";
-import { approvalQuestion, isYes } from "../shared/approval.ts";
+import { approvalQuestion, yesOrNo } from "../shared/approval.ts";
 import { pause } from "../shared/sleep.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import type { Claim, Outcome } from "../cli/resume.ts";
@@ -49,6 +50,9 @@ const MAX_PROCESSED = 1000;
 const SCAN_MAX = 200; // messages looked at per scan
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
 const APPROVAL_POLL_MS = 20_000;
+/** What stands under a mail without being part of it: a closing word, and the line a phone or a mail program puts there. */
+const CLOSING = /^(?:(?:(?:kind|best|warm|kindest|warmest|many) )?(?:regards|wishes|thanks)|best|cheers|sincerely(?: yours)?|yours(?: truly| sincerely)?|thank you|thx|talk soon|love)$/;
+const MAILER = /^(?:sent (?:from|via|with|using) |get outlook for )/i;
 
 export function impexAddress(account: string): string {
   const at = account.lastIndexOf("@");
@@ -79,13 +83,37 @@ export const FORWARDED_MARKER = "[A forwarded message followed here. Its text is
 export function stripQuoted(text: string): string {
   const lines = text.split("\n");
   const wrote = /^On\b.{0,300}\bwrote:\s*$/;
+  // Outlook puts no ">" in front of a mail it answers or forwards, only its header: "From: Name <address>", "Sent: …", "To: …", "Subject: …".
+  const header = (i: number) => /^\*?From:\*?\s.{0,200}@/i.test((lines[i] ?? "").trim()) && lines.slice(i + 1, i + 6).some((l) => /^\*?Subject:/i.test(l.trim()));
   const forwarded = /^(?:-{2,}\s*Forwarded message\s*-{2,}|Begin forwarded message:?|-{5,}\s*Forwarded Message\s*-{5,})\s*$/i;
   const cut = lines.findIndex((l, i) =>
     wrote.test(l.trim()) || (/^On\b/.test(l.trim()) && wrote.test(`${l.trim()} ${(lines[i + 1] ?? "").trim()}`)) ||
-    /^-{2,}\s*Original Message\s*-{2,}$/i.test(l.trim()) || forwarded.test(l.trim()));
-  const forward = cut >= 0 && forwarded.test((lines[cut] ?? "").trim());
-  const kept = (cut >= 0 ? lines.slice(0, cut) : lines).filter((l) => !/^\s*>/.test(l)).join("\n").trim();
+    /^-{2,}\s*Original Message\s*-{2,}$/i.test(l.trim()) || forwarded.test(l.trim()) || header(i));
+  // Under Outlook's header stands IMPEX's own mail, or somebody else's.
+  const forward = cut >= 0 && (forwarded.test((lines[cut] ?? "").trim()) || header(cut) && !/\+impex@/i.test(lines[cut] ?? ""));
+  const kept = (cut >= 0 ? lines.slice(0, cut) : lines).filter((l) => !/^\s*>/.test(l)).join("\n").trim().replace(/\n\s*_{10,}$/, "").trimEnd();
   return forward ? [kept, FORWARDED_MARKER].filter(Boolean).join("\n\n") : kept;
+}
+
+/** Their own name under a mail: words of the name or the address it came from, or the initials. */
+function isTheirName(line: string, from: string): boolean {
+  const words = (s: string): string[] => s.toLowerCase().match(/\p{L}+/gu) ?? [];
+  const said = words(line), called = from.includes("<") ? words(from.replace(/<[^>]*>/g, " ")) : [];
+  if (!said.length || said.length > 3 || /[?@:\d]/.test(line)) return false;
+  const address = senderAddress(from).split("@")[0]!.replace(/\+.*$/, ""), initials = called.map((w) => w[0]).join("");
+  return said.every((w) => called.includes(w) || w.length >= 3 && address.includes(w)) || said.join("") === initials || said.join("").length === 1 && initials.startsWith(said[0]!);
+}
+
+/**
+ * What somebody wrote in a mail, without the signature under it. Only what surely is one goes: everything under the standard
+ * "-- " line, and from the end a closing, their own name, "Sent from my …". Whatever else is there they said.
+ */
+export function withoutSignature(text: string, from: string): string {
+  const all = text.split("\n"), rule = all.findIndex((l) => l === "-- ");
+  const left = (rule > 0 ? all.slice(0, rule) : all).map((l) => l.trim()).filter(Boolean);
+  const signs = (l: string) => CLOSING.test(l.toLowerCase().replace(/[^\p{L} ]+/gu, "").trim()) || MAILER.test(l) || /^[-–—_]+$/.test(l) || isTheirName(l, from);
+  while (left.length > 1 && signs(left[left.length - 1]!)) left.pop();
+  return left.join("\n");
 }
 
 /** An answer whose send failed: kept and sent again on the next polls (bug B-14), never silently dropped. */
@@ -206,8 +234,11 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
     return /^re:/i.test(subject) ? subject : `Re: ${subject}`;
   };
 
-  /** Wait for Michael's next authentic message in the thread (delivered by scan): only a clear yes approves. */
-  async function awaitAnswer(threadId: string, asked: number): Promise<boolean> {
+  /**
+   * Wait for Michael's next authentic message in the thread (delivered by scan): only a clear yes approves. Anything that is
+   * neither yes nor no goes to the task that asked (`more`), or is answered as a message of its own (E-1526).
+   */
+  async function awaitAnswer(threadId: string, asked: number, req: ApprovalRequest, more?: string[]): Promise<boolean> {
     let got: Mail | undefined;
     const waiter = (mail: Mail) => void (got = mail);
     waiters.set(threadId, waiter);
@@ -221,9 +252,15 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
       if (waiters.get(threadId) === waiter) waiters.delete(threadId);
     }
     const reply = got as Mail | undefined;
-    if (!reply) return false;
+    if (!reply) { req.unanswered = "silence"; return false; }
     await opts.gmail.markRead(reply.id, opts.signal).catch((e: unknown) => app.logger.warn("email_mark_read_failed", { detail: why(e) }));
-    return isYes(stripQuoted(reply.text).split("\n")[0] ?? "");
+    // A yes counts with a signature under it. Any other line there is something they say: "Ok" and "let me think about it first".
+    const own = stripQuoted(reply.text).trim(), said = yesOrNo(withoutSignature(own, reply.from), req.tool);
+    if (said || !own) return said === "yes";
+    req.unanswered = "other";
+    if (more) more.push(own);
+    else { queued.add(reply.id); queue.push({ mail: reply, sender: senderAddress(reply.from) }); }
+    return false;
   }
 
   async function answer({ mail, sender }: Command): Promise<void> {
@@ -246,27 +283,28 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
     state.working = [...(state.working ?? []), work];
     save();
     if (note && !heard.text && !mail.attachments.length) return reply(work, async () => ({ say: note }));
+    const more: string[] = []; // what he writes instead of a yes or no reaches the task that asked
     await reply(work, async (approve) => {
-      const r = await app.orchestrator.handle(session, parts.join("\n\n") || "(empty email)", { signal: opts.signal, approve });
+      const r = await app.orchestrator.handle(session, parts.join("\n\n") || "(empty email)", { signal: opts.signal, approve, inbox: () => more.splice(0) });
       return { reply: note ? { ...r, notices: [note, ...r.notices] } : r };
-    });
+    }, more);
   }
 
   /** Does the work and answers in its thread. IMPEX going down in the middle leaves it noted for the next start. */
-  async function reply(work: Working, run: (approve: (req: ApprovalRequest) => Promise<boolean>) => Promise<Outcome>): Promise<void> {
+  async function reply(work: Working, run: (approve: (req: ApprovalRequest) => Promise<boolean>) => Promise<Outcome>, more?: string[]): Promise<void> {
     const { sender, mail } = work;
     let text: string;
     try {
       const r = await run(async (req) => {
         const asked = now();
         await send(sender, reSubject(mail), approvalQuestion(req), mail);
-        return awaitAnswer(mail.threadId, asked);
+        return awaitAnswer(mail.threadId, asked, req, more);
       });
       if (!r.reply && !r.say) { if (r.again === undefined && !stoppedByRestart(opts.signal)) finished(work); return; }
-      text = r.reply ? [r.reply.text, r.reply.notices.map((n) => `! ${n}`).join("\n")].filter(Boolean).join("\n\n") || "(no reply)" : r.say!;
+      text = r.reply ? [r.reply.text, plainNotes(r.reply.notices)].filter(Boolean).join("\n\n") || "(no reply)" : r.say!;
     } catch (e) {
       if (stoppedByRestart(opts.signal)) return;
-      text = app.logger.redact(formatError(e));
+      text = app.logger.redact(plainFailure(e));
     }
     const unsent: Unsent = {
       to: sender, subject: reSubject(mail), body: text, mailId: mail.id, tries: 0,
@@ -360,7 +398,7 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
         state.threads[threadId] = sessionId;
         save();
       }
-      return awaitAnswer(threadId, asked);
+      return awaitAnswer(threadId, asked, req);
     },
     async run(everyMs = 60_000) {
       while (!opts.signal.aborted) {

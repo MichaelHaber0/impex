@@ -28,14 +28,14 @@ import { commandSegments } from "./trust.ts";
  * checked file opens, secrets, the logger's redaction, the $0 rule and settings defaults, and this check itself.
  */
 export const SAFETY_CODE: readonly string[] = [
-  "src/governor.ts", "src/governor-asked.ts", "src/governor-refusals.ts", "src/governor-recipients.ts", "src/governor-uploads.ts",
+  "src/governor.ts", "src/governor-asked.ts", "src/governor-refusals.ts", "src/governor-recipients.ts", "src/governor-uploads.ts", "src/shared/forbids.ts",
   "src/directives/", "src/authz/", "src/pc-scopes.ts", "src/secrets/", "src/shell/",
   "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts",
   "src/tools/registry.ts", "src/tools/engine-folder.ts", "src/mcp/browser-target.ts", "src/mcp/tools.ts",
   "src/tools/builtin/trust.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/fetch-url.ts",
   "src/tools/builtin/hands.ts", "src/tools/builtin/own-door.ts", "src/config/own-secrets.ts", "src/config/env-file.ts",
   "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/shared/own-files.ts", "src/shared/own-state.ts", "src/workspace/egress.ts", "src/pc-files.ts",
-  "src/http/login-guard.ts", "src/http/host-guard.ts", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
+  "src/http/login-guard.ts", "src/http/host-guard.ts", "src/http/who.ts", "src/shared/window-key.ts", "src/notify/approvals.ts", "src/desktop/electron/address.cjs", "src/desktop/electron/main.cjs", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
   "src/config/paid.ts", "src/config/registry.ts", "src/override/",
   "src/models/paid/", "src/models/providers/anthropic.ts", "src/brain/paid-help.ts", "src/brain/paid-words.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts", // what Michael's Claude credit may be spent on (ADR-0401)
 ];
@@ -500,8 +500,18 @@ export function documentPlace(o: PlaceOptions, file: string): { ok: true; inWork
   return { ok: false, why: `Files are saved in ${where}, not ${file}. Save it there, then send, attach or publish it.` };
 }
 
-/** A document that does not exist yet, in IMPEX's own workspace (E-1284): the only file a tainted task saves on auto without asking. */
+/** What makes a folder a site or a program: a file added to it goes online, or runs, with the rest. */
+const PROJECT = ["index.html", ".git", "package.json", "pyproject.toml", "requirements.txt", "setup.py", "Cargo.toml", "go.mod", "CMakeLists.txt", "Makefile"];
+function inProject(workspace: string, file: string): boolean {
+  for (let d = path.dirname(path.resolve(file)); within(workspace, d) && !within(d, workspace); d = path.dirname(d)) if (PROJECT.some((f) => fs.existsSync(path.join(d, f)))) return true;
+  return false;
+}
+
+/**
+ * A document that does not exist yet, in IMPEX's own workspace (E-1284): the only file a tainted task saves on auto without
+ * asking. Not inside a finished site or a program there (E-1519): nobody would notice a page added to it before it is public.
+ */
 export function newInWorkspace(o: PlaceOptions, file: string): boolean {
   const place = documentPlace(o, file);
-  return place.ok && place.inWorkspace && !fs.existsSync(file);
+  return place.ok && place.inWorkspace && !fs.existsSync(file) && !inProject(o.workspace, file);
 }

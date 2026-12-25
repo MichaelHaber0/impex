@@ -6,12 +6,11 @@
 // benchmark case ids make up each acceptance test and what is still not possible.
 import fs from "node:fs";
 import path from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { constants, PerformanceObserver } from "node:perf_hooks";
-import v8 from "node:v8";
-import vm from "node:vm";
 import { z } from "zod";
 import { createChatHub } from "../../../src/chat/hub.ts";
 import { runGoalRound } from "../../../src/goals/worker.ts";
@@ -528,29 +527,16 @@ const idle: NativeCase = {
         collectGarbage();
         await sleep(300); // the end of that collection and of the first request
         const c0 = process.cpuUsage(), m0 = process.memoryUsage().rss, t0 = performance.now();
-        // V8's own full collections still come some 8 s after the last one, whatever was collected before (E-1203). Their slices are not IMPEX's work:
-        // up to three are left out, so a program that makes garbage all the time still fails.
-        const collected: number[] = [];
-        const watch = new PerformanceObserver((list) => { for (const e of list.getEntries()) if ((e as { detail?: { kind?: number } }).detail?.kind !== constants.NODE_PERFORMANCE_GC_MINOR) collected.push(e.startTime + e.duration); });
-        watch.observe({ entryTypes: ["gc"] });
-        const parts: Array<{ from: number; to: number; ms: number }> = [];
-        for (let last = c0, from = t0; parts.length < 16;) {
-          await sleep(250);
-          const now = process.cpuUsage(), to = performance.now();
-          parts.push({ from, to, ms: (now.user + now.system - last.user - last.system) / 1000 });
-          last = now; from = to;
-        }
-        await sleep(20); // the observer hears of the last one a moment later
-        watch.disconnect();
-        const slices = parts.map((p) => Math.round(p.ms));
-        const byV8 = parts.filter((p) => collected.some((t) => t >= p.from && t <= p.to)).slice(0, 3);
-        const own = parts.filter((p) => !byV8.includes(p));
-        mm.cpuPercentOfOneCore = (own.reduce((n, p) => n + p.ms, 0) / own.reduce((n, p) => n + p.to - p.from, 0)) * 100;
-        mm.collections = byV8.length;
+        // Kept for a failure only (E-1203): work spread over the slices is polling, one busy slice is a burst.
+        const slices: number[] = [];
+        for (let last = c0; slices.length < 16;) { await sleep(250); const now = process.cpuUsage(); slices.push(Math.round((now.user + now.system - last.user - last.system) / 1000)); last = now; }
+        const wall = performance.now() - t0;
+        const c = process.cpuUsage(c0);
+        mm.cpuPercentOfOneCore = ((c.user + c.system) / 1000 / wall) * 100;
         mm.rssGrowthMb = (process.memoryUsage().rss - m0) / 1_048_576;
         mm.timers = process.getActiveResourcesInfo().filter((x) => x === "Timeout").length;
         const out: string[] = [];
-        if (mm.cpuPercentOfOneCore > 3) out.push(`idle CPU was ${r1(mm.cpuPercentOfOneCore)} % of one core (budget 3 %); CPU ms in each 250 ms: ${slices.join(" ")}; V8 collected in ${byV8.length} of them, left out`);
+        if (mm.cpuPercentOfOneCore > 3) out.push(`idle CPU was ${r1(mm.cpuPercentOfOneCore)} % of one core (budget 3 %); CPU ms in each 250 ms: ${slices.join(" ")}`);
         if (mm.rssGrowthMb > 12) out.push(`idle memory grew ${r1(mm.rssGrowthMb)} MB in 4 s (budget 12 MB)`);
         return out;
       } finally { hub.stop.abort(); await srv.close().catch(() => {}); r.close(); }

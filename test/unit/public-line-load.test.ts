@@ -72,7 +72,7 @@ function open(t: TestContext, o: Setup = {}) {
     return Response.json({ id: "pho_msg_x", status: "dispatched" }, { status: 202 });
   }) as typeof fetch;
   const pub = createPublicIMessage({
-    projectId, webhookSecrets: [`whsec_${secret.toString("base64")}`], apiKey: "test-key", dbFile: join(dir, "imessage-os.sqlite"),
+    projectId, webhookSecrets: [`whsec_${secret.toString("base64")}`], apiKey: "test-key", dbFile: join(dir, "imessage-os.sqlite"), key: secret,
     accountFor: ({ phone }) => phone.startsWith("+1202555") ? "acct_" + phone.slice(-4) : undefined,
     turn: async (_a, text) => ({ reply: `re: ${text}` }), acceptsAttachments: true, request,
     ...(o.turn ? { turn: o.turn } : {}), ...(o.inboundLimits ? { inboundLimits: o.inboundLimits } : {}), ...(o.maxTurns ? { maxTurns: o.maxTurns } : {}), ...(o.now ? { now: o.now } : {}),

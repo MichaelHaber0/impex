@@ -31,6 +31,7 @@ export function emailAccountTools(d: AccountToolDeps): Tool<z.infer<typeof input
     risk: "reversible",
     riskFor: (i) => (i.action === "list" ? "read_only" : i.action === "remove" ? "consequential" : "reversible"),
     ...(d.group ? { group: d.group } : {}),
+    privateOutput: true, // his own addresses (E-93)
     input,
     async run({ action, label, new_label }) {
       const a = d.accounts;

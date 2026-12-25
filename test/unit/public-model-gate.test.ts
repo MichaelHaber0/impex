@@ -44,6 +44,29 @@ test("hard requests go to strong models, simple ones to efficient", () => {
   assert.equal(complexity("x".repeat(700)), "complex");
 });
 
+test("E-1521: a short question goes to a strong model too, until most of its day's allowance is used; a live call stays quick", () => {
+  const strong = { ...free("p2", "big", "strong"), pool: { requestsPerDay: 20, tokensPerDay: 1_000_000 } }; // its own allowance, as Groq gives each model
+  const g = gate({ policies: [allowed("p1", 100), allowed("p2", 1000)], candidates: [free("p1", "small"), strong], user: { requestsPerDay: 500, tokensPerDay: 10_000_000 } });
+  const who = (text: string, more: object = {}) => { const c = g.choose({ ...ask(text), ...more }); return c.ok ? c.candidate.model : c.reason; };
+  assert.equal(who("who wrote sapiens"), "big");
+  assert.equal(who("no"), "big");
+  assert.equal(who("who wrote sapiens", { quick: true }), "small");
+  assert.equal(who("thanks!"), "small");
+  const next = Array.from({ length: 20 }, () => who("what song is this"));
+  assert.equal(next.filter((m) => m === "big").length, 12, "14 of its 20 a day go to ordinary messages");
+  assert.equal(next.at(-1), "small");
+  assert.equal(who("compare these two plans"), "big", "the rest is there for the hard ones");
+});
+
+test("E-1521 with E-1504: of an allowance all models of a provider share, the rest is there for the hard questions of people who had little", () => {
+  const g = gate({ policies: [allowed("p1", 1000), allowed("p2", 20)], user: { requestsPerDay: 500, tokensPerDay: 10_000_000 } });
+  const who = (text: string, account?: string) => { const c = g.choose(ask(text, account)); return c.ok ? c.candidate.model : c.reason; };
+  assert.equal(Array.from({ length: 20 }, () => who("what song is this")).filter((m) => m === "big").length, 13, "open to everybody: three quarters of 18");
+  assert.equal(who("compare these two plans"), "small", "u1 had more than a tenth of it");
+  assert.equal(who("compare these two plans", "u2"), "big");
+  assert.equal(who("what song is this", "u3"), "small", "an ordinary one is not what it is kept for");
+});
+
 test("private requests skip providers that may train on or keep prompts", () => {
   const g = gate({ policies: [allowed("p1", 100, "unknown"), allowed("p2", 100, false)] });
   const r = g.choose({ ...ask("hello"), private: true });
@@ -71,7 +94,7 @@ test("user allowance: refused with a reset time, never charged when refused", ()
 
 test("concurrent reservations never exceed a pool", async () => {
   const g = gate({ policies: [allowed("p1", 11)], candidates: [free("p1", "a")], user: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } });
-  const results = await Promise.all(Array.from({ length: 50 }, (_, i) => Promise.resolve().then(() => g.choose(ask("hi", `u${i % 7}`)))));
+  const results = await Promise.all(Array.from({ length: 50 }, (_, i) => Promise.resolve().then(() => g.choose(ask("hi", `u${i}`))))); // fifty people: a few would be stopped at their part of it (E-1504)
   assert.equal(results.filter((r) => r.ok).length, 9);
   assert.ok(results.filter((r) => !r.ok).every((r) => !r.ok && r.reason === "pool-limit"));
 });
@@ -102,4 +125,28 @@ test("usage beyond the reservation is charged; caller-side failures never open t
   const g2 = gate();
   for (let i = 0; i < 5; i++) { const c = g2.choose(ask()); assert.ok(c.ok); c.ok && c.settle({ tokens: 0, outcome: "caller" }); }
   assert.equal(g2.health().every((h) => !h.open), true);
+});
+
+test("E-1512: one person cannot use up the day's listening for everybody; what was not heard is given back", () => {
+  const g = gate({ policies: [allowed("p1")] });
+  const hear = (account: string, seconds = 5) => g.hear(account, "p1", seconds);
+  let mine = 0;
+  while (typeof hear("talker") !== "string") mine++;
+  assert.ok(mine >= 60 && mine <= 70, `most of a quiet day, not all of it: ${mine}`);
+  assert.match(String(hear("talker")), /your part of today's free listening/i);
+  assert.equal(g.hear("local", "local", 300) instanceof Function, true, "a server on this machine has no such limit");
+  // Five minutes cost as much of the provider's day as five sentences.
+  const back = hear("reporter", 300);
+  assert.ok(back instanceof Function);
+  let left = 0;
+  while (typeof hear("reporter") !== "string") left++;
+  assert.equal(left, 9 - 5, "the rest of this person's part");
+  back();
+  assert.ok(hear("reporter") instanceof Function, "nothing was heard: it does not count");
+  let others = 0;
+  for (let i = 0; i < 20; i++) if (typeof hear(`person ${i}`) !== "string") others++;
+  assert.ok(others >= 10, `the others are still heard: ${others}`);
+  while (typeof hear(`late ${mine++}`) !== "string") { /* the whole day */ }
+  assert.match(String(hear("nobody yet")), /^Today's free listening is used up/);
+  assert.match(String(g.mayHear("nobody yet", "p1")), /used up/, "known before a call is offered");
 });

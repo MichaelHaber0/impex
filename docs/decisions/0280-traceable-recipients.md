@@ -43,8 +43,34 @@ through, and a name he wrote ("email Bob") bound to whatever address a mail chos
 - Cost: one scan of the conversation per task and one of the task's own messages per non-read-only call; the known set is
   capped at 5,000 addresses.
 
-## Limits (E-907)
-A memory note the model saved in an earlier conversation still makes an address known once the call that wrote it has left
-the history. Addresses split across a line or written "bob @ x.com" and internationalized addresses are refused. Phone
-numbers are not checked. A name that is not a contact binds to any address that holds the name (as before). All mocked:
-scripted models and fake mail tools; nothing live.
+## Amended 2026-12-23 and 24 (E-907, E-1205, E-1487, E-1488, E-1496, E-1497)
+- **How he gives an address does not matter.** Said aloud and transcribed ("jane at acme dot example"), written with spaces or
+  hidden from robots on a page ("jane [at] acme.example"): the address the model writes is looked up in the text as typed,
+  whole words only. It is never read out the other way round, so "look at acme.example" offers no address. Words that only
+  sound like one ("ask Jane at acme.example") make it a guess, unless IMPEX had just asked for the address.
+- **His "yes"** to a question the address or number stands in ("Is it jane@acme.example?", "I will write to ... Is that ok?")
+  makes it known. A yes to another question ("I could not trace x@y.z. Shall I look it up?"), to "this one or that one?", or
+  one that asks back ("Yes? Who is that?") does not (`askedAbout`, `saysYesTo`, `confirms`).
+- **A guess is used only after he saw it.** What the model reads off a picture he sent (code cannot check it; his next ten
+  messages) or out of such words may be kept as a contact's, with a mark (`unsureEmails`, `unsurePhones`). Before anything goes
+  there, or it is kept anywhere else, he is asked once, at every autonomy level and in every later conversation. His yes settles
+  it: for the rest of the conversation (`addresses` on the tool message) and in the contact. It was a refusal, so "save this
+  card" failed. Without a picture an address nothing gives is refused as before.
+- **What IMPEX made up stays made up** (E-1496, E-1497). A tool that repeats an address the model wrote first ("No contact
+  matches ...") gives nothing, in whatever form either wrote it. IMPEX's own words shown again (his other conversations in the
+  prompt, `recall_past`, `notification_history`, a goal's notes) stand on lines that begin with `OWN_LINE` and prove nothing. His
+  notes, rules and other chats are traced before the conversation, so what he gave there is his however often IMPEX repeats it.
+- **Text kept for later** (`Tool.keepsText`: notes, contacts' notes, lists, reminders, scheduled tasks, goals, skills) may hold
+  only addresses and phone numbers that can be traced: in a later run they count as something he said or IMPEX knows. A number
+  is looked for inside neighbouring groups of digits, and a country code the model adds is no reason to refuse keeping it.
+- A call's input is read string by string: read as JSON, an address after a line break was not seen as the model's own.
+
+## Limits
+Accepted (lead engineer, 2026-12-23): an address split across a line is refused, with the address named; an internationalized one
+passes only exactly as he typed it, because a look-alike cannot be told from the real one; a name that is not a contact binds to
+any address that holds the name (as before), since nothing else says who that person is; notes saved before this change stay. A
+file IMPEX wrote earlier makes its addresses known when it is read again: one it made up in a draft saved as a workspace file is
+not caught when that file is mailed in a later conversation. A number saved with a country code the model added is asked about
+once in a contact, and counts as given in a list or a note.
+All mocked: scripted models and fake mail tools, also in the independent review's random conversations (100 of them on the
+last code: nothing sent to an address nobody gave, nothing he gave refused); nothing live.

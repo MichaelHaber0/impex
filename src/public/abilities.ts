@@ -7,11 +7,12 @@ import type { z } from "zod";
 import { createToolRegistry, type Tool, type ToolContext, type ToolOutput } from "../tools/registry.ts";
 import type { Accounts } from "./accounts.ts";
 import { DAY } from "./accounts.ts";
+import { span } from "./clock.ts";
 
 /** Everything a public tool may touch. There is deliberately no permission for the owner's data, a shell, the file
- *  system or credentials. `tenant.iphone` (ADR-0345) reaches the account's own iPhone only, by texts to its own chat. `mail.send` (ADR-0171) is the one way out to other people: only through the user's own approval of a shown draft, under hard daily caps. */
+ *  system or credentials. `tenant.iphone` (ADR-0345) reaches the account's own iPhone only, by texts to its own chat; `tenant.files` (ADR-0366) is the text of documents the person sent in this conversation, in the accounts database, not a file system. `mail.send` (ADR-0171) is the one way out to other people: only through the user's own approval of a shown draft, under hard daily caps. */
 export const PUBLIC_PERMISSIONS = ["tenant.memory.read", "tenant.memory.write", "tenant.reminders", "net.public.read", "model.gate", "turn.files", "mail.read", "mail.write", "mail.send", "feedback.submit",
-  "tenant.settings", "tenant.jobs", "tenant.iphone"] as const;
+  "tenant.settings", "tenant.jobs", "tenant.iphone", "tenant.files"] as const;
 export type Permission = typeof PUBLIC_PERMISSIONS[number];
 
 export interface Ability<I = unknown> {
@@ -37,6 +38,9 @@ export class Budget {
   take(account: string, name: string, perDay: number, units = 1): boolean {
     return this.accounts ? this.accounts.take([{ key: `ability:${name}:${account}`, max: perDay, window: DAY, units }], this.now()) : true;
   }
+
+  /** How long until the day's allowances are back. */
+  untilTomorrow(): number { return DAY - this.now() % DAY; }
 
   /** A slot of a global cap, or undefined when all are busy. Call the returned function once to free it. */
   slot(name: string, max: number): (() => void) | undefined {
@@ -66,7 +70,7 @@ export function abilityRegistry(account: string, abilities: readonly Ability<any
         if (!free) throw new Error(`${a.tool.name} is busy for other people right now; try once more in a minute or answer without it.`);
         if (a.perDay !== undefined && !budget.take(account, a.tool.name, a.perDay)) {
           free();
-          throw new Error(`Today's allowance for ${a.tool.name} (${a.perDay} a day) is used up; it resets at 00:00 UTC. Answer without it.`);
+          throw new Error(`Today's allowance for ${a.tool.name} (${a.perDay} a day) is used up; it is back in ${span(budget.untilTomorrow())}. Answer without it.`);
         }
         try { return await run(input as never, ctx); } finally { free(); }
       },
