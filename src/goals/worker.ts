@@ -7,6 +7,7 @@
 // same task, from what the conversation saved as it went: an action that ran, or may have run, is not run again.
 // A goal that keeps dying with IMPEX stops after three in a row; one session never runs longer than the watchdog
 // allows; a session that cannot run waits longer each time, and longer still before giving up on a passing outage.
+import { declinesHelp } from "../brain/paid-words.ts";
 import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
@@ -482,7 +483,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
       mission: goal.id,
       earlier: { did: record.did.map((d) => ({ ...d, changes: true })), read: record.read, ...(record.outside ? { outside: true } : {}), ...(goal.plan ? { plan: goal.plan } : {}) },
       interim: isProgressNote,
-      ...(REPAIR.test(goal.title) ? { freeOnly: true } : {}), // IMPEX's own work, not a goal he set (ADR-0402)
+      ...(REPAIR.test(goal.title) || declinesHelp(goal.objective) ? { freeOnly: true } : {}), // IMPEX's own work, or its brief says so: `request` need not (ADR-0402)
       onStep: (step) => {
         const next = nextPhase(phase, step, failedCheck);
         failedCheck = next.failedCheck;

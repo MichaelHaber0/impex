@@ -193,7 +193,7 @@ test("relay: such a task gets free models only even when IMPEX carries it on aft
 
 // --- goals ----------------------------------------------------------------------------------------------------------------
 const OBJECTIVE = "Fix the bug in a.ts in the background until the tests pass.";
-async function goalRun(g: { title?: string; objective: string; ask?: string }): Promise<number> {
+async function goalRun(g: { title?: string; objective: string; ask?: string; own?: true; outside?: boolean }): Promise<number> {
   const s = stuck();
   const k = await impex({ free: s.free, claude: s.claude, tools: s.tools });
   const goal = k.app.goals.add({ title: "Fix a.ts", maxRounds: 6, ...g });
@@ -206,6 +206,10 @@ test("relay: a goal whose request says no gets no help, and neither does a repai
   assert.equal(await goalRun({ objective: `${OBJECTIVE} Use free models only.` }), 0);
   assert.equal(await goalRun({ objective: OBJECTIVE, ask: `${OBJECTIVE} Don't use Claude.` }), 0);
   assert.equal(await goalRun({ title: "Repair Shop [maint p_1 o_1#1]", objective: OBJECTIVE, ask: "Repair Shop" }), 0, "a repair");
+  // Beside a brief written after outside text stand his own words: they need not hold the line that IMPEX put into the brief.
+  const read = { ask: OBJECTIVE, outside: true };
+  assert.ok(await goalRun({ objective: OBJECTIVE, ...read }) > 0, "he wants it done, and nothing says no");
+  assert.equal(await goalRun({ objective: `${OBJECTIVE}\n${FREE_ONLY}`, ...read }), 0, "the line in the brief counts");
 });
 
 test("relay: a goal takes his no along, here and on the server; IMPEX's own idea gets free models only", async () => {
