@@ -15,12 +15,14 @@ const START = Date.parse("2026-12-14T13:00:00Z"); // Monday, 8:00 AM in New York
 /**
  * The owner's sending code on a fresh ledger. `photon.says` is what Photon answers when asked about a message. With `takesBack`
  * Photon can take a text back like it does for the real line: `unsend` is what it answers, `gone` are the texts that are away.
+ * `sealed`: the ledger seals each note for its own row, as the public line's does.
  */
-function sender(t: TestContext, o: { elsewhere?: boolean; takesBack?: boolean } = {}) {
+function sender(t: TestContext, o: { elsewhere?: boolean; takesBack?: boolean; sealed?: boolean } = {}) {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   let clock = START, wroteAt: number | undefined;
-  const outbox = createPhotonOutbox(db, () => clock);
+  const notes = { seal: (note: string, key: string) => `${key}|${note}`, open: (sealed: string, key: string) => sealed.startsWith(key + "|") ? sealed.slice(key.length + 1) : undefined };
+  const outbox = createPhotonOutbox(db, () => clock, o.sealed ? { notes } : {});
   const photon: {
     says: Record<string, SubmitResult>; down: boolean; refuses?: number; asked: string[]; sent: number; texts: string[]; keys: Set<string>;
     slow: number; unsend: "works" | "accepted" | "refused" | "no answer" | "error 503" | "error 408"; takenBack: string[]; gone: Set<string>;
@@ -468,6 +470,26 @@ test("what a shortcut on his phone reads is never sent twice: the job would run 
   await s.delivery.sendText("chat", "IMPEX-JOB call", { exact: true });
   await s.pass(HOUR);
   assert.deepEqual([s.photon.takenBack, s.photon.sent], [[], 1]);
+});
+
+test("a text that names what he had deleted is not kept for a second copy", async (t) => {
+  const s = sender(t, { takesBack: true });
+  await s.delivery.sendText("chat", "I deleted the note about your surprise party", { unnoted: true });
+  assert.deepEqual(s.kept(), []);
+  await s.pass(10 * MIN);
+  assert.deepEqual([s.photon.takenBack, s.photon.sent], [[], 1]);
+});
+
+test("the second copy has its own note, also where notes are sealed for one row: he can reply to it, and a notice names it", async (t) => {
+  for (const sealed of [false, true]) {
+    const s = sender(t, { takesBack: true, sealed });
+    await s.send("The plumber comes at nine");
+    await s.pass(2 * MIN);
+    assert.deepEqual([s.photon.sent, s.outbox.previewOf("chat", "m2")], [2, "The plumber comes at nine"]);
+    await s.send("later", DELIVERED);
+    await s.pass(HOUR);
+    assert.match(s.notices[0]!.text, /: "The plumber comes at nine"/);
+  }
 });
 
 test("a text whose delivery nobody can confirm is left alone, and so is a file, also the one of a long reply", async (t) => {

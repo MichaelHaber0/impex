@@ -21,8 +21,8 @@ export function knowOwnDoor(o: { port: number; names?: Iterable<string> }): () =
 
 /** What stands behind /v1/ on IMPEX's server and on no model server. A test compares it with the server. */
 export const DOOR_ROUTES: readonly string[] = [
-  "approvals", "artifacts", "ask", "browser", "business", "connect", "costs", "execution", "halt", "inbox", "login", "logs", "machine", "manage", "memory", "messages", "observe", "ops", "overview",
-  "pc", "photon", "prompts", "proposals", "push", "react", "restart", "schedules", "session-findings", "sessions", "settings", "state", "status", "steer", "stop", "vault", "voice", "wake", "wallpaper", "widget",
+  "approvals", "artifacts", "ask", "browser", "business", "connect", "costs", "execution", "full-access", "halt", "inbox", "login", "logs", "machine", "manage", "memory", "messages", "observe", "ops", "overview",
+  "pc", "photon", "prompts", "proposals", "push", "react", "restart", "schedules", "session-findings", "sessions", "settings", "state", "status", "steer", "stop", "vault", "voice", "wake", "wallpaper", "widget", "window",
 ];
 const ROUTE = new RegExp(`/v1/(?:(?:${DOOR_ROUTES.join("|")})(?![\\w-])|models/(?:key|refresh|claude)(?![\\w-]))`, "i");
 /** Anyone may look at these: whether IMPEX is there, its page without a key, and the sites it publishes. */

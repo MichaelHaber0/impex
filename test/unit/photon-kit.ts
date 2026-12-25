@@ -33,7 +33,7 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
     projectId, ownerPhone, linePhone, apiKey: randomBytes(32).toString("hex"), webhookSecret: `whsec_${key.toString("base64")}`,
     challenge: { digest: createHash("sha256").update(marker).digest("hex"), expiresAt: Date.now() + 60_000 },
   }));
-  const connector = createPhotonConnector(app.vault, photonReceipts(file));
+  const connector = createPhotonConnector(app.vault, photonReceipts(file), undefined, undefined, (text) => app.safeword.hear(text, "imessage"));
   const sent: { content: { type: string; text?: string } }[] = [];
   const paths: string[] = [];
   const typingBodies: { content: { type: string; active?: boolean } }[] = [];
@@ -83,8 +83,9 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
   /** The line stops and starts anew on the same files, like after a restart of IMPEX. */
   const restart = () => { running.close(); running = start(); };
   let seq = 0;
-  const ingest = (content: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
-    const id = `pho_evt_${++seq}`;
+  /** `again`: Photon sends the last event a second time. */
+  const ingest = (content: Record<string, unknown>, extra: Record<string, unknown> = {}, again = false) => {
+    const id = `pho_evt_${again ? seq : ++seq}`;
     const common = { projectId, platform: "imessage" };
     const body = Buffer.from(JSON.stringify({ id, type: "message.received", data: { projectId, object: {
       ...common, id: `pho_msg_${seq}`, status: "received",

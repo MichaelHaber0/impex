@@ -149,13 +149,22 @@ test("over HTTP: preview does not use the link, other sites are refused, cookie 
   assert.equal((await post("/call/turn", new Uint8Array(wav), { cookie })).status, 401);
 });
 
-test("an error is not read out: he hears that it failed, and the reason is texted", async (t) => {
-  const { texts, call } = setup(t, []);
+test("no model answers: he hears that in plain words", async (t) => {
+  const { call } = setup(t, []);
+  const { events, s } = call();
+  s.said("what is one", false);
+  await until(() => events.length === 1, "the answer");
+  assert.match(events[0]!.text, /^None of my models could answer that\./);
+});
+
+test("an error inside IMPEX is not read out: he hears that it failed, and the reason is texted", async (t) => {
+  const { app, texts, call } = setup(t, []);
+  app.orchestrator.handle = async () => { throw new Error("ENOSPC: no space left on device"); };
   const { events, s } = call();
   s.said("what is one", false);
   await until(() => events.length === 1 && texts.length === 1, "both");
   assert.equal(events[0]!.text, "That didn't work. I texted you what went wrong.");
-  assert.match(texts[0]!, /providers failed/);
+  assert.equal(texts[0], "Something went wrong on my side: ENOSPC: no space left on device");
 });
 
 test("a link on its own line is texted, not read as \"a link\"; IMPEX's own remark is mentioned and texted", async (t) => {
@@ -177,4 +186,42 @@ test("his words reach the page before the answer to them, also when the answer i
   s.said("what's the status", false);
   await until(() => all.length === 2, "both");
   assert.deepEqual(all.map((e) => e.type), ["you", "say"]);
+});
+
+/** The call routes on a real port, with speech that waits until it is let go. */
+async function served(t: TestContext, o: { opensAMinute?: number } = {}) {
+  const s = setup(t, []);
+  const waiting: (() => void)[] = [];
+  const routes = createCallRoutes({ desk: s.desk, logger: s.app.logger, ...o, voice: { transcribe: () => new Promise<string>((r) => waiting.push(() => r("hello"))), speechEngine: () => undefined, speak: async () => { throw new Error("no voice"); } },
+    readBody: async (req, max) => { const c: Buffer[] = []; let n = 0; for await (const b of req) { n += (b as Buffer).length; if (n > max) throw new Error("too large"); c.push(b as Buffer); } return Buffer.concat(c); } });
+  const server = http.createServer(async (req, res) => { if (!(await routes(req, res, new URL(req.url!, "http://x")))) res.writeHead(404).end(); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r)); t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (p: string, body: string | Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}) => fetch(base + p, { method: "POST", body, headers: { origin: base, ...headers } });
+  const open = async (key: string, cookie = "") => { const r = await post("/call/open", JSON.stringify({ key }), cookie ? { cookie } : {}); await r.arrayBuffer(); return { status: r.status, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? cookie }; };
+  return { ...s, post, open, waiting };
+}
+const sentence = () => { const wav = Buffer.alloc(44 + 32_000); wav.write("RIFF", 0); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(16000, 24); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(32_000, 40); return new Uint8Array(wav); };
+
+test("E-1514: a stranger who keeps trying keys cannot keep a person out of their own call", async (t) => {
+  const { key, open } = await served(t, { opensAMinute: 5 });
+  for (let i = 0; i < 5; i++) assert.equal((await open("0".repeat(64))).status, 401);
+  assert.equal((await open("0".repeat(64))).status, 429, "the stranger is slowed down");
+  const mine = await open(key());
+  assert.equal(mine.status, 200, "a good link opens all the same");
+  assert.equal((await open("", mine.cookie)).status, 200, "and a reloaded page goes on");
+});
+
+test("E-1513: one call holds at most three sentences at a time, however many are sent at once", async (t) => {
+  const { key, open, post, waiting } = await served(t);
+  const { cookie } = await open(key());
+  const sent = Array.from({ length: 10 }, () => post("/call/turn", sentence(), { cookie }).then((r) => r.status));
+  await until(() => waiting.length >= 3, "the first three");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(waiting.length, 3, "the others are not kept in memory");
+  for (const go of waiting.splice(0)) go();
+  assert.deepEqual((await Promise.all(sent)).sort(), [200, 200, 200, 429, 429, 429, 429, 429, 429, 429]);
+  const next = post("/call/turn", sentence(), { cookie });
+  await until(() => waiting.length === 1, "there is room again"); waiting[0]!();
+  assert.equal((await next).status, 200);
 });

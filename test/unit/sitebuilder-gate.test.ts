@@ -10,7 +10,7 @@ const step = (tool: string, input: Record<string, unknown>, output = "ok", ok = 
 const WS = "w-aaaaaaaaaaaa";
 const chk = (input: Record<string, unknown>, output: string, ok = true): StepRecord => step("site_check", { workspace: WS, ...input }, output, ok);
 const ASK = "Build me a website for my bakery";
-const build = (sample = false) => step("site_build", { spec: { name: "Bakery", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Bread", ...(sample ? { sample: true } : {}) }] }] } }, "Built 3 page(s) of \"Bakery\" in workspace w-aaaaaaaaaaaa");
+const build = (sample = false) => step("site_build", { spec: { name: "Bakery", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Bread", ...(sample ? { sample: true } : {}) }] }] } }, `Built 3 page(s) of "Bakery" in workspace w-aaaaaaaaaaaa${sample ? "\nSample content on: Home: Bread. The site is not publish-ready until the owner gives the real information." : ""}`);
 const PASS = "Result: PASS (0 blocker, 0 major, 2 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768, desktop 1280, wide 1920, dark mode and keyboard, 3 page(s), 0 flow(s), 24s.";
 const FAIL = "Result: FAIL (1 blocker, 2 major, 0 minor, 0 info). Tested in headless Chrome";
 const STATIC = "Result: PASS (0 blocker, 0 major, 0 minor, 1 info). NOT tested in a browser: only the files were read.";
@@ -127,7 +127,8 @@ test("E-881/E-861: a last build that lost the form, a stopped check, and a pictu
 });
 
 // E-898: the live site test (2026-12-16) built contact details marked sample, but IMPEX's reply never said they were made up.
-const withContact = (contact: Record<string, unknown>) => step("site_build", { spec: { name: "Roast", contact, pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee" }] }] } }, "Built 3 page(s) of \"Roast\" in workspace w-aaaaaaaaaaaa");
+const withContact = (contact: Record<string, unknown>) => step("site_build", { spec: { name: "Roast", contact, pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee" }] }] } },
+  `Built 3 page(s) of "Roast" in workspace w-aaaaaaaaaaaa${contact.source === "sample" ? `\nSample content on: Contact details (${["email", "phone", "address"].filter((f) => contact[f]).join(", ")} made up as an example). The site is not publish-ready until the owner gives the real information.` : ""}`);
 
 test("E-898: contact details marked sample are named in IMPEX's note as made up, in the owner's words", () => {
   const s = deliverableStatus(ASK, [withContact({ email: "hello@example.com", phone: "(415) 555-0123", address: "1 Dock Rd", source: "sample" }), chk({}, PASS)])[0]!;
@@ -154,4 +155,15 @@ test("E-899: made-up contact details are named even when the site was never test
     assert.ok(s.unchecked.some((u) => /contact details/.test(u) && /made up/.test(u)), JSON.stringify(s));
     assert.match(deliverableNote([s]), /made up/);
   }
+});
+
+test("E-1413: a form that sends to a service is named as never seen to arrive, and a build made from corrections is judged like any other", () => {
+  const fixed = step("site_build", { fix: [{ at: "pages.0.title", value: "Home" }] }, `Built 3 page(s) of "Bakery" in workspace ${WS}, folder site/ (9 files): index.html.\nSample content on: Home: Reviews. The site is not publish-ready until the owner gives the real information.`);
+  const s = deliverableStatus(ASK, [build(), fixed, chk({}, `${PASS}\nform-delivery-unknown: A form sends to https://formspree.io/f/mqkvyzzo. This check stops the message before it leaves this computer, so nobody has seen one arrive.`)])[0]!;
+  assert.deepEqual(s.problems, []);
+  assert.ok(s.checked.some((c) => /real browser/.test(c)));
+  assert.ok(s.unchecked.some((u) => /sample content[^\n]*Reviews/.test(u)), s.unchecked.join("\n"));
+  assert.ok(s.unchecked.some((u) => /nobody has seen a message/.test(u)), s.unchecked.join("\n"));
+  const app = deliverableStatus("build me an app that tracks my habits", [step("site_build", { fix: [{ at: "views.0.title", value: "Habits" }] }, `Built the app of "Habits" in workspace ${WS}, folder site/ (5 files)`), chk({}, PASS)])[0]!;
+  assert.ok(app.unchecked.some((u) => /behaviour/.test(u)), "the answer says that it is an app");
 });

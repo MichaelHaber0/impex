@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import zlib from "node:zlib";
 import { parseMarkdown, toDocx, toHtml, type Block } from "../tools/builtin/docs.ts";
+import { pdfHolds, toPdf } from "../tools/builtin/pdf.ts";
 import { parseCsv, writeXlsx, zip, type Table } from "../tools/builtin/data.ts";
 import { cleanRelative } from "./paths.ts";
 
@@ -177,8 +178,9 @@ export function makeHtml(markdown: string, title?: string): string {
 
 const firstHeading = (blocks: Block[]) => (blocks.find((b) => b.kind === "heading") as { text?: string } | undefined)?.text;
 
-export function makeZip(files: Array<[string, Buffer]>): Buffer {
-  return zip(files.map(([n, b]) => [cleanRelative(n), b]));
+/** An archive for a person: its files carry the time it was made (E-1956: they were all dated 31 December 1979). */
+export function makeZip(files: Array<[string, Buffer]>, at = new Date()): Buffer {
+  return zip(files.map(([n, b]) => [cleanRelative(n), b]), at);
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
@@ -225,57 +227,9 @@ export function makePptx(slides: Array<{ title: string; bullets?: string[] }>, t
   return zip(files);
 }
 
-/** A text PDF (Helvetica, US Letter) from simple Markdown, written directly: works on the server without Chrome. */
+/** A PDF from simple Markdown, written directly: works on the server without Chrome. */
 export function makePdf(markdown: string, title?: string): Buffer {
+  if (!pdfHolds(markdown)) throw new Error("A PDF made here can only show the letters of Western European languages, and this text has others. Make a .docx (or .html) of it.");
   const blocks = parseMarkdown(markdown);
-  const lines: Array<{ text: string; size: number; bold: boolean; gap: number }> = [];
-  const plain = (s: string) => s.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)");
-  const wrap = (text: string, size: number, bold: boolean, gap: number, indent = "") => {
-    const max = Math.floor(468 / (size * (bold ? 0.56 : 0.52)));
-    let cur = "";
-    for (const word of plain(text).split(/\s+/).filter(Boolean)) {
-      if ((cur + " " + word).trim().length > max && cur) { lines.push({ text: cur, size, bold, gap }); cur = indent + word; gap = 0; }
-      else cur = cur ? `${cur} ${word}` : word;
-    }
-    lines.push({ text: cur, size, bold, gap });
-  };
-  for (const b of blocks) {
-    if (b.kind === "heading") wrap(b.text, b.level === 1 ? 18 : b.level === 2 ? 14 : 12, true, 10);
-    else if (b.kind === "para") wrap(b.text, 11, false, 6);
-    else if (b.kind === "list") b.items.forEach((it, i) => wrap(`${b.ordered ? `${i + 1}.` : "-"} ${it}`, 11, false, i ? 0 : 4, "   "));
-    else if (b.kind === "table") b.rows.forEach((r, i) => wrap(r.join("  |  "), 10, i === 0, i ? 0 : 6));
-    else lines.push({ text: "", size: 11, bold: false, gap: 8 });
-  }
-  if (!lines.length) lines.push({ text: "", size: 11, bold: false, gap: 0 });
-  const latin1 = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/•/g, "-").replace(/[^\x20-\x7e\xa0-\xff]/g, "?");
-  const pdfStr = (s: string) => latin1(s).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
-  const pages: string[] = [];
-  let y = 720, ops: string[] = [];
-  for (const l of lines) {
-    const step = l.size * 1.35 + l.gap;
-    if (y - step < 72) { pages.push(ops.join("\n")); ops = []; y = 720; }
-    y -= step;
-    if (l.text) ops.push(`BT /${l.bold ? "F2" : "F1"} ${l.size} Tf 72 ${y.toFixed(1)} Td (${pdfStr(l.text)}) Tj ET`);
-  }
-  pages.push(ops.join("\n"));
-  const objs: string[] = [];
-  const add = (s: string) => { objs.push(s); return objs.length; };
-  const catalog = add(""), pagesObj = add("");
-  const f1 = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
-  const f2 = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-  const kids: number[] = [];
-  for (const content of pages) {
-    const stream = add(`<< /Length ${Buffer.byteLength(content, "latin1")} >>\nstream\n${content}\nendstream`);
-    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${stream} 0 R >>`));
-  }
-  const info = add(`<< /Title (${pdfStr(title ?? firstHeading(blocks) ?? "Document")}) /Producer (IMPEX) >>`);
-  objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
-  objs[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;
-  let out = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";
-  const offsets: number[] = [];
-  objs.forEach((o, i) => { offsets.push(Buffer.byteLength(out, "latin1")); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
-  const xref = Buffer.byteLength(out, "latin1");
-  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
-  out += `trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(out, "latin1");
+  return toPdf(blocks, title ?? firstHeading(blocks) ?? "Document");
 }

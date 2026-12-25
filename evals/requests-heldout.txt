@@ -1,0 +1,1025 @@
+# Messages by another author that ask for a file, a website or a program, or only name one (E-492, E-1494). Free models wrote them for this
+# measure on 2026-12-23 and 2026-12-24, without seeing the reader. One per line, `label | message`; `-` = an answer in the chat is enough
+# (ADR-0206: also a letter, a waiver or a contract without a named format). First reading of each set, before any rule was changed for it: see
+# ISSUES.md, E-492. Later figures are a regression guard, no measure of new wording.
+spreadsheet | can you make me something i can open in excel for my rent split? 3 roommates, names and amounts
+spreadsheet | need a google sheet style tab for soccer snack schedule, dates rows
+spreadsheet | make me a numbers page for my shop inventory, sku price stock
+spreadsheet | build an excel-ish budget for family trip to japan, day by day spend
+spreadsheet | can u format a sheet for my landlord with rent ledger and late fees
+spreadsheet | i need a printable spreadsheet for little league stats, hits runs errors
+spreadsheet | make a budget workbook for my Etsy shop fees and profit
+spreadsheet | google sheet for meal prep macros, days columns
+spreadsheet | can you make a table i can open in sheets for class attendance
+spreadsheet | excel file for my gym's membership renewals, names dates fees
+spreadsheet | need a simple spreadsheet for tracking freelance invoices paid/unpaid
+spreadsheet | make me a cost comparison sheet for 3 phone plans, family of 4
+presentation | slides for monday pitch to my boss, 6 slides max, before/after
+presentation | can you make a deck for my bakery pop up, menu and story
+presentation | ppt for parents night at school, agenda and volunteer sign up
+presentation | need slides for my fantasy football draft, sleeper picks
+presentation | make a deck for client review tomorrow, metrics and next steps
+presentation | can u build powerpoint slides for my grandma's 80th slideshow?
+presentation | deck for rent increase meeting with tenants, clear and calm
+presentation | slides for kids soccer awards, names and fun stats
+presentation | deck for shop anniversary event, promo + schedule
+presentation | make a slide deck for travel agency promo, 8-10 slides
+presentation | can u make slides for science fair project, hypothesis and charts
+presentation | deck for HOA meeting about parking rules, keep it short
+website | page for my bakery with menu hours and map
+website | can you make a simple site for my tutoring, contact and prices
+website | build a homepage for our soccer club, schedule and roster
+website | need a one page site for my plumbing side hustle, call button
+website | make a web page for my mom's quilting, gallery and shop
+website | can u create a site for our family reunion, rsvp and details
+website | landing page for my freelance bookkeeping, services + faq
+website | small website for dog walking route area and rates
+website | page for my band with shows and merch
+website | can you make a site for my bake sale class fundraiser
+website | make a homepage for our travel blog trip to italy
+website | simple site for my rent collection reminders and tenant portal
+app | little app for my shop that scans barcode and adds stock
+app | make me a mini app for splitting dinner bills, names and items
+app | need a tiny program for my league to calculate standings from wins/losses
+app | can u build a script that renames my photo files by date
+app | small tool for my phone to track my dad's meds times
+app | make an app-like thing for my kids chore chart and points
+app | can you write a program for my shop to print price tags from csv
+app | need a bot-ish script for soccer practice attendance text replies
+app | make me a widget for tracking family chores and stars
+app | can u code a small app for my running pace calculator
+app | tiny program to convert my rent receipts pdfs to excel
+app | make an app for my bakery custom cake order form
+document | can you make a pdf letter to my landlord asking for repair timeline
+document | need something i can print for class syllabus, clean layout
+document | make me a word doc flyer for neighborhood garage sale
+document | can u draft a pdf invoice for my tutoring, name and hours
+document | document for my kid's school permission slip, editable
+document | make a printable checklist for packing for japan trip
+document | pdf handout for soccer team rules and parent code
+document | can you make a word file for my resume, updated skills
+document | flyer for bake sale with prices and allergy notes, printable
+document | make a pdf receipt template for my shop
+- | letter to tenants about new parking rules, polite and firm
+document | can u create a doc for my family emergency contacts list
+spreadsheet | can u make me a sheet for my side hustle expenses? columns for date item cost and notes, google sheet
+spreadsheet | need something I can open in excel for rent split with roomies, auto totals
+spreadsheet | make me a budget grid for family groceries, formulas please
+spreadsheet | quick table for kid soccer fees and snacks, shareable
+spreadsheet | i need an excel file for monthly truck payments and miles
+spreadsheet | can you do a sheet that tracks my meds and refill dates
+spreadsheet | make a spreadsheet-ish thing for my bakery ingredient costs per batch
+spreadsheet | need google sheet for travel costs split between 4 people
+spreadsheet | excel thing for student club dues and attendance
+spreadsheet | build me a cost tracker for dog grooming appts
+spreadsheet | can u make a sheet for our fishing trip expenses, fuel bait snacks
+spreadsheet | i need an excel workbook for work hours and overtime
+spreadsheet | make a google sheet for rent ledger with landlord and tenant tabs
+spreadsheet | need a table I can sort by due date for bills
+spreadsheet | can u make excel file for bakery orders and delivery status
+spreadsheet | sheet for my mom's knee rehab exercises reps and pain score
+presentation | slides for monday standup, 5 slides max, blockers and wins
+presentation | deck for client pitch about our cleaning service
+presentation | can u make ppt for my kid's science project on volcanoes
+presentation | need a presentation for HOA meeting about parking
+presentation | slides for travel itinerary presentation to family
+presentation | make powerpoint for bakery menu launch, pretty
+presentation | deck for soccer team sponsor pitch
+presentation | can you make 8 slides for class on roman empire
+presentation | need ppt for grandma's 80th slideshow
+presentation | slides for rent negotiation with notes
+presentation | make deck for side hustle coaching, pricing and offer
+presentation | presentation for school fundraiser, keep simple
+presentation | can u do slides for work safety training 10 min
+presentation | deck for restaurant idea, 6 slides
+presentation | need a slideshow for my travel vlog intro
+presentation | make ppt for parent teacher night, concise
+website | a page for my bakery with menu hours and order form
+website | need a site for my dog walking side hustle
+website | can u make a landing page for my cleaning business
+website | build me a simple homepage for family reunion
+website | need website for my soccer team schedule and photos
+website | make a page for my travel blog with map
+website | site for rent listings in my building
+website | can you do a one-page site for my mom's tutoring
+website | need a shop page for handmade candles, prices and cart
+website | make a personal site with resume and projects
+website | website for my catering menu, mobile friendly
+website | can u make a page for garage sale with item pics
+website | need site for local church potluck signups
+website | make a homepage for my fishing charter, book now button
+website | can you build a simple site for my kid's lemonade stand
+app | small app to track my kid's chore points
+app | can you make a python script to rename invoice pdfs by date
+app | need a simple program for splitting restaurant bill
+app | make an app that reminds me to take meds
+app | make me a tiny web app for tracking rent payments
+app | can u code a script to sort photos by trip date
+app | need an app for practice drills times for my soccer team
+app | build a small program to calculate bakery margins
+app | can you make a python script to convert csv to pdf
+app | make an app for family grocery list shared
+app | need a script that organizes downloads into folders by type
+app | build me a budget app for travel with offline mode
+app | can u make a simple timer app for study sessions
+app | app for tracking my dad's blood pressure readings
+app | need a program to backup files to usb
+app | make a small script to email weekly reports
+document | word doc for lease addendum with tenants names
+document | need a pdf contract for freelance cleaning
+- | can u make a resume for my bakery assistant job
+- | write a letter to landlord about broken heater
+document | need pdf menu for my restaurant
+document | make a word document for school permission slip
+document | can u create a pdf flyer for garage sale
+document | need a doc for family emergency contacts
+document | make a resume pdf for my teen's first job
+document | can you draft a travel itinerary document printable
+- | need a contract for dog walking clients
+document | make a word doc for meeting notes template
+document | pdf for sports club bylaws
+- | can u write a letter to cancel gym membership
+document | need a document for baking recipe card printable
+document | make a pdf for rental application checklist
+- | can u draft a letter of recommendation for my nephew
+document | need a doc for soccer team rules and punishments
+spreadsheet | can you make me a thing i can open in excel for my plumbing invoices, columns for customer, job, date, amount, paid or not
+spreadsheet | i need a google sheets tracker for my nurse shifts this month, with sleep hours and mood maybe
+spreadsheet | make me a budget table for the cafe, rent, beans, milk, wages, sales, profit, in excel format
+spreadsheet | hey can you turn these gas receipts into a spreadsheet i can keep on my phone, date gallons price total
+spreadsheet | landlord here, make a rent roll with unit, tenant, due date, amount, late fee, status, excel please
+spreadsheet | student asking for a grade calculator in excel, weighted averages and what-if scores
+spreadsheet | please make me a mileage log i can print, date start end miles reason, excel style
+spreadsheet | truck driver needs fuel cost sheet per trip, load id, route, gallons, price, total
+spreadsheet | church secretary needs tithe log with name, date, amount, method, yearly total maybe google sheets
+spreadsheet | coach wants practice attendance tracker by player and date, excel
+spreadsheet | can you make inventory list for my bakery, ingredient, supplier, cost, stock, reorder level
+spreadsheet | make a personal debt tracker with creditor, balance, min payment, due day, interest, excel
+spreadsheet | need a class roster spreadsheet for my 3rd period, name, id, grades, parent phone, email
+spreadsheet | create an excel file for my farm produce sales by day, item, qty, price
+spreadsheet | make google sheet for volunteer hours at the shelter, volunteer, date, hours, task
+spreadsheet | need a medication schedule sheet for grandma, pill, dose, times, refill date
+presentation | slides for monday morning staff meeting at the clinic, burnout tips and new protocol, 8-10 slides
+presentation | can you make a slide deck for my history presentation, renaissance art, sources at end
+presentation | need powerpoint style slides for my bakery pop-up pitch to investors, 6 slides max
+presentation | make me slides for sunday sermon notes, psalm 23, simple, big font
+presentation | coach needs pregame talk slides, opponent tendencies, keys, matchups, 5 slides
+presentation | landlord association meeting slides, new lease rules, late fees, qna
+presentation | trucking safety training slides, hours of service, pretrip, weather, 12 slides
+presentation | teacher wants science fair intro slides, hypothesis, method, results
+presentation | nurse needs discharge teaching slides for new moms, feeding, warning signs
+presentation | grandmother wants birthday slideshow captions for grandkids photos
+presentation | cafe owner wants pitch to landlords for new location, sales, neighborhood
+presentation | church secretary need slides for memorial service, photos, scripture, timeline
+presentation | plumber wants a quick sales deck for tankless water heaters, pricing, warranty
+presentation | student needs debate slides, gun control pro/con, sources, rebuttal
+presentation | make a slide deck for my real estate open house, photos, price, features
+presentation | teacher parent night slides, curriculum, grading, contact info
+website | make a page for my bakery with menu, hours, address, order form
+website | need a simple site for my plumbing business, services, prices, call now
+website | can you make a landing page for my food truck, locations this week, menu
+website | church needs a one page site, service times, events, contact pastor
+website | create a website for my tutoring side hustle, subjects, rates, booking
+website | make a page for my rental properties, unit photos, apply now
+website | need a site for the youth soccer team, schedule, roster, sponsors
+website | can you build a small website for my salon, stylists, prices, book online
+website | truck driver wants a site for his owner operator business, lanes, contact
+website | make a personal portfolio site for my nursing resume and certifications
+website | create a page for grandma's pie shop, story, flavors, order by phone
+website | need a homepage for my cafe, menu and events
+website | make a landing page for the fundraiser, goal, donate button, updates
+website | can you make a site for my music lessons, instruments, availability, rates
+website | build a page for the animal shelter foster program, apply, faq
+website | need a simple site for my storage units, sizes, prices, reserve
+app | can you code a small app that tracks my nurse medication times and reminds me
+app | make me a program that converts recipes by servings for my cafe
+app | i need a script that renames all my photos by date, windows or mac
+app | build a tiny app for my church offering counting, totals per service
+app | make a flashcard app for spanish class with audio maybe
+app | can you write a python script to back up my documents to a folder
+app | need a small app for truck fuel mileage tracking with input only
+app | create a program for my landlord rent reminders, email tenants, mark paid
+app | make an app for my bakery where staff log closing tasks
+app | i want a script that combines pdfs into one for my student papers
+app | can you build a simple calorie tracker app for my wife and me
+app | make a program that downloads my bank csv and categorizes spending
+app | need an app for practice drills randomizer for my basketball team
+app | create a little app for grandma's medication list with big buttons
+app | make a script to check website uptime and text me if down
+app | i need a program to sort my plumber job photos into folders by address
+document | can you make a pdf invoice template for my plumbing jobs with line items
+document | need a word doc with my nursing resume, clean and one page
+document | create a fillable pdf rental application for my apartments
+- | make a letter to my landlord about the broken heater, polite but firm
+document | i need a printable meal plan pdf for my cafe weekly specials
+document | can you make a study guide doc for chapter 4 biology, key terms
+document | create a sermon outline pdf for sunday, verses and notes
+document | make a class handout pdf on fractions for my 5th graders
+document | need a simple service contract pdf for handyman jobs
+document | can you make a brochure pdf for my salon's new services
+document | create a permission slip pdf for the field trip, signature line
+document | make a medical history form pdf for new patients
+document | need a welcome packet pdf for new tenants, rules and contacts
+document | can you make a cleaning checklist pdf for the salon, printable
+document | create a resume pdf for my trucking driving experience
+document | make a takeout menu pdf with prices for my food truck
+- | need an excel formula to flag overdue invoices
+- | write a site bio for my small bakery page
+- | create a tab name for the budget spreadsheet
+- | draft a message to my landlord about the leak
+- | make a reminder in the calendar app for mom meds
+- | set up auto pay on the phone bill app
+- | put together a packing list in notes
+- | generate an explanation for the form error
+- | need a job application answer for teamwork question
+- | want a tweak to the existing slide deck intro
+- | make a macro line to delete blank rows in excel
+- | write wording for the donation button on the site
+- | create a name for the new product page
+- | draft an email to customer service about delivery
+- | build a plan for saturday errands in notes
+- | design a description for the shopify product page
+- | prepare a review of the new blender on amazon
+- | set up two factor on the banking app
+- | put together a grocery list in the supermarket app
+- | generate a confirmation message for the booking
+- | need a formula in google sheets to sum hours
+- | want a name for the discord bot
+- | make a payment on the electric bill app
+- | write a letter to cancel the gym membership
+- | create an outline for the client presentation
+- | draft a review for the dentist on google
+- | build a script outline for the youtube video
+- | design a dashboard layout tweak for sales
+- | prepare a reminder for the dentist app
+- | set up delivery preferences on the food app
+- | put together a plan for game night with friends
+- | generate a job application answer for weakness
+- | need a wording change on the about page
+- | want an account recovery email drafted
+- | make a booking for the dog groomer app
+- | write a description for the youtube channel
+- | create a list of chores for the kids
+- | draft a message to reschedule the appointment
+- | build a setting change for the thermostat app
+- | design a name for the discord server bot
+- | prepare an explanation for the tax document
+- | set up a direct debit on the water bill app
+- | put together a reminder for the school pickup
+- | generate a title for the slides deck
+- | need a payment receipt wording for the pdf
+- | want a review answer to a bad yelp review
+- | make a formula in excel for commission
+- | write an email to boss about deadline
+- | create a list of baby names in notes
+- | draft a blurb for the events page
+- | build a macro line to format columns
+- | design a name for the discord bot command
+- | prepare a booking note for the airbnb app
+- | set up notifications on the fitness app
+- | put together a plan for the road trip
+- | generate an explanation of the pdf terms
+- | need a job application answer for salary
+- | want a settings toggle change in the game app
+- | make a reminder for pill refill in pharmacy app
+- | write a description for the etsy listing page
+- | create an account username for the new app
+- | draft a message to the contractor about quote
+- | build a list of interview questions in notes
+- | design a review response for the hotel
+- | prepare a payment note for the invoice pdf
+- | set up the savings goal in banking app
+- | put together a deck outline for investors
+- | generate a name for the whatsapp group
+- | need a wording tweak on the contact page
+- | want an explanation of the spreadsheet error
+- | make a booking for the car service app
+- | write a letter to the school about absence
+- | create a reminder for the vet appointment app
+- | draft a description for the resume document
+- | build a plan for the weekend market stall
+- | design a setting change on the smart tv app
+- | prepare a message to the landlord group
+- | set up payment method on the shopping app
+- | put together a list of questions for doctor
+- | generate an outline for the presentation slides
+- | need a name for the new project spreadsheet
+- | want a review of the latest phone on blog
+- | make an email draft for the insurance claim
+- | write a macro line to highlight duplicates
+- | create a booking for the train ticket app
+- | draft a blurb for the nonprofit website
+- | build a reminder for the mortgage payment app
+- | design a payment confirmation message for site
+- | prepare a job application answer for culture
+- | set up the newsletter signup form setting
+- | put together a spreadsheet formula for tax
+- | generate a description for the podcast page
+- | need a list of tasks in the project app
+- | want a wording change in the employment letter
+- | make a review draft for the Airbnb stay
+- | write a plan for the birthday party slides
+- | create an explanation for the bank statement
+- | draft a reminder for the renewal notice pdf
+- | build a name for the customer service bot
+- | design a payment receipt email for the site
+- | prepare a setting change on the browser app
+- | set up a booking reminder in calendar app
+- | put together an outline for the script draft
+- | generate a list of names for the game clan
+- | need a formula to average scores in excel
+- | want a macro line to sort columns
+- | make a description for the club website
+- | write a job application answer for relocation
+- | create a payment reminder message for app
+- | draft a review for the local cafe
+- | build a booking note for the hotel site
+- | design a setting for the privacy dashboard
+- | prepare an email draft to the vet clinic
+- | set up an account alias on the gaming app
+- | put together a list of supplies in spreadsheet
+- | generate an explanation for the excel macro
+- | need a reminder note in the notes app
+- | want a plan tweak for the marketing deck
+- | make a message template for the site contact form
+- | write a formula in google sheets for overtime
+- | make a remnider in the reminder app for mom's surgery tomorrow morning
+- | write wording for the new hire email in the outlook app
+- | create an outline in the existing word doc for sunday's sermon
+- | draft a description for my daughter's etsy shop page
+- | build a packing list in the notes app before the road trip
+- | generate an excel formula to flag late rent on the landlord sheet
+- | need a name for our church softball team page on facebook
+- | want to change the auto-pay setting in the water bill app
+- | put together a study plan in the calendar app for finals week
+- | set up two-factor auth on the banking app for dad
+- | design a seating chart for the wedding reception document
+- | make a booking at the vet through the pet portal app
+- | write a macro line in the excel time sheet
+- | prepare a grocery list in the grocery store app
+- | draft a reply review on the plumber's google business page
+- | need an answer for the teacher job application about classroom management
+- | create a password reset email message in the mail app
+- | adjust the dashboard layout in the payroll app
+- | generate a payment receipt pdf from the invoice app
+- | want to purchase a fishing license through the state wildlife app
+- | write a script outline for the church livestream in the script app
+- | make a table reservation in the restaurant app
+- | create an account on the pharmacy app for grandpa
+document | draft a rent increase letter in the word app
+- | build a practice schedule in the team app
+- | want to buy shipping labels through the seller app
+- | write an explanation of the tax table in the accountant spreadsheet
+- | make a playlist in the music app for the drive
+- | set up voicemail greeting on the phone app
+- | draft a survey question for the google forms page
+- | create a seating plan on the seating chart app
+- | make a donation receipt for the church giving app
+- | write a macro to clean duplicates in the contact sheet
+- | need a business name for the food truck page
+- | want to move the widget order on the phone home screen
+- | put together a meal plan in the diet app
+- | generate a qr code for the event page
+- | draft a birthday invitation message in the messenger app
+- | update the budget table in the family finance spreadsheet
+- | make a follow-up reminder in the crm app
+- | write a job reference email in the mail app
+- | update the class roster table in the school portal
+- | draft cancellation policy wording for the booking site
+- | need a pool name for the fantasy football app
+- | want to sync the apple health app with the watch
+- | generate a route plan in the trucker log app
+- | set up a group in the family chat app
+- | put together a sunday school lesson outline in the teaching app
+- | make a tuition payment on the university portal app
+- | write a macro line to sort names in the student roster sheet
+- | create a plant care reminder in the garden app
+- | draft an apology message to the client in the chat app
+- | make a playlist in the podcast app for cleanup day
+- | need the account number from the bank app
+- | want to adjust the thermostat setting in the smart home app
+- | generate a mileage report from the fuel tracking app
+- | prepare a grocery delivery order in the store app
+- | make a volunteer sign-up form on the church website page
+- | write an explanation of the payroll pdf for dad
+- | create a bedtime routine reminder in the kids app
+- | draft a job application answer about reliability for warehouse work
+- | want to reset the leaderboard in the game app
+- | make a campsite booking in the parks app
+- | write a review reply on the restaurant's yelp page
+- | need a description for the ebay listing page
+- | put together a vacation itinerary in the trip app
+- | set up direct deposit on the payroll app
+- | generate a return label in the mail app
+- | draft an invoice email to the client in the billing app
+- | make a substitution plan for the soccer team app
+- | write a macro to highlight absences in the attendance sheet
+- | need a name for the baby shower event page
+- | want to add a beneficiary to the life insurance app
+- | need to upload the floor plan to the design app
+- | prepare a packing checklist in the travel app
+- | generate a tenant screening report in the landlord portal app
+- | draft an absence note in the school app
+- | update the scoreboard on the team app
+- | make a car maintenance reminder in the auto app
+- | write permission slip wording in the school portal
+- | create a refund request message in the support chat app
+- | need a pay stub pdf from the employer app
+- | want to transfer points in the loyalty app
+- | put together a devotional outline in the bible app
+- | set up a recurring tithe payment in the church giving app
+- | generate a shipping tracking update in the courier app
+- | draft a complaint letter to the hoa portal
+- | make a nurse shift swap request in the scheduling app
+- | write a macro line to freeze panes in the budget spreadsheet
+- | need a description for the linkedin profile page
+- | want to change the privacy setting in the social app
+- | build a volunteer roster in the nonprofit app
+- | need to upload tax docs to the tax app
+- | generate a confirmation email for the ticket purchase app
+- | draft a thank-you note in the greeting card app
+- | make a camp pickup authorization form in the school app
+- | write a board meeting agenda outline in the committee app
+- | create a grocery reorder list in the delivery app
+- | need a playlist name for the party music app
+- | want to cancel the subscription in the streaming app
+- | update the menu page on the cafe website
+- | set up a new wi-fi network on the router app
+- | generate an appointment confirmation text from the salon app
+- | draft a performance review reply on the employee portal
+- | make a tool inventory list in the maintenance app
+- | write a macro to total hours in the timesheet spreadsheet
+- | need a slogan for the bakery page
+- | want to merge duplicate contacts in the phone app
+- | build a route plan for deliveries in the driver app
+- | prepare a lease renewal letter in the landlord portal
+- | create a medication reminder in the pill tracker app
+- | draft an outline for the alumni newsletter in the email app
+- | make a lab result description for the patient portal app
+- | generate a mortgage payment confirmation pdf in the bank app
+- | write a committee meeting reminder in the church app
+- | need a username for the gaming app
+- | want to share the calendar app with grandma
+- | put together a hymn list for the service document
+- | set up a pickup order in the grocery app
+- | create a return authorization number in the seller app
+- | can u open the spreadsheet from yesterday and tell me the total sales?
+- | my app keeps crashing when i upload photos, how do i fix it
+- | find the invoice for march in my email and send it to accounting
+- | i need the pdf contract on my desktop summarized in 5 bullets
+- | read me that report from ryan so i dont have to open it
+- | the website wont load on my phone, what should i try first
+- | compare the two slide decks b4 i send them to boss
+- | open the page where i saved those hotel prices
+- | remind me to finish the spreadsheet at 4
+- | the calculator app says error after i press percent, whats going on
+- | can you explain what this bot is doing in my chat
+- | summarize the meeting document from this morning
+- | open the program settings and tell me where backup is
+- | fix the table in that excel file, numbers look wrong
+- | look up how to send a letter by certified mail
+- | the dashboard shows zero but sales shouldnt, advice?
+- | send the slide deck to maria and cc me
+- | find the script that runs backups and tell me last run time
+- | which tool should i use to convert this pdf to text?
+- | read page 3 of that report and tell me the due date
+- | open the game and say if it saved my progress
+- | whats in the report tab of that dashboard?
+- | the invoice total doesnt match my records, help me compare
+- | can u find the contract pdf in downloads
+- | explain this website privacy policy in plain english
+- | remind me to email the invoice tomorow
+- | open the spreadsheet and find duplicate names
+- | summarize the slides so i can present fast
+- | the app logged me out again, how to stay signed in?
+- | compare prices on this site with last weeks
+- | open the document and find section 4
+- | read the bot message from last night and tell me if its scam
+- | fix my excel formula, =sum(range) returns 0
+- | look up where to pay this invoice online
+- | find the page with office hours
+- | remind me to print the letter at lunch
+- | open the table of contents in this pdf
+- | summarize the report for client call
+- | the website keeps asking for password loop, fix?
+- | app notification wont stop, turn off?
+- | compare these two contract terms quickly
+- | read the spreadsheet column totals and tell me biggest
+- | open dashboard and see if trend down
+- | find the slides in drive
+- | fix my phone pdf viewer, keeps closing
+- | explain how to use this tool for batch resize
+- | remind me check game update at 6
+- | write a short thank-you letter text i can paste in chat
+- | open document and find section 4
+- | summarize bot conversation for hr
+- | compare sites for flight prices
+- | the excel file is locked, how to open?
+- | look up report deadline
+- | find invoice number on page 2
+- | fix app camera permission
+- | read contract clauses about cancelation
+- | open presentation in browser, it lags
+- | remind me bring spreadsheet printout
+- | summarize site terms in one line
+- | compare report numbers with invoice
+- | Can you check the invoice PDF in my email and tell me if the tax looks wrong?
+- | Open the airline app and see if my boarding pass loaded.
+- | My spreadsheet shows #REF after I deleted a column, how do I fix it without losing data?
+- | Read the contract PDF and summarize the cancelation terms in plain english.
+- | The school portal website won't let me upload the science fair form, any idea why?
+- | Compare prices for this laptop on that store site and bestbuy.
+- | Explain the chart on slide 7 of my deck without rewriting anything.
+- | My calculator app keeps crashing when I divide by zero, is that normal?
+- | Find the repair shop address from the receipt image I sent.
+- | Remind me to renew my passport 6 months before it expires.
+- | What's wrong with this table in excel, the totals look doubled.
+- | The HVAC dashboard says offline but the unit is running, should I call someone?
+- | Summarize the meeting report from yesterday's pdf.
+- | Read this letter from the HOA and tell me the deadline.
+- | The payment site timed out after I entered card details, did it charge me?
+- | Look up if this game update fixed the crashing bug on PS5.
+- | My script won't run in terminal, error says permission denied.
+- | Compare two phone plans from the carrier website.
+- | Find the cheaper flight on the travel site with 1 stop max.
+- | The document scanner app made the text crooked, can I straighten it?
+- | Explain this invoice line item labeled misc fees.
+- | Open the booking app and check if our hotel has free parking.
+- | The presentation remote app isn't pairing with my laptop.
+- | Summarize the warranty report attached to the email.
+- | The online form page keeps resetting when I hit submit.
+- | Find a plumber near me with good reviews on this local site.
+- | Read the terms on that subscription site before I click accept.
+- | My kids game froze mid level, how do I save progress?
+- | Check the spreadsheet total for last month's gas receipts.
+- | The calculator on this site gives a different mortgage number than my bank.
+- | Explain the legal jargon in that contract pdf.
+- | Find the nearest urgent care on the maps app.
+- | The slides look blurry when I project them, is resolution too low?
+- | Summarize this pdf research article for my brother.
+- | The bot in customer service isn't answering my question, how get human?
+- | Open my banking app and see if the deposit cleared.
+- | Compare these two renter insurance quotes from their websites.
+- | The deck file won't open on my phone, says corrupt.
+- | Read this invoice and tell me due date.
+- | My spreadsheet macro stopped working after update, any quick fix?
+- | Find the train schedule on the transit site for Sunday.
+- | The app for our school lunch menu shows last week's items.
+- | Explain why this document needs notarization.
+- | The table on page 3 of the report is missing units.
+- | Check the invoice pdf from the contractor against the agreed price.
+- | The program installer says disk full but I have space.
+- | Find the city permit page and tell me fees.
+- | Summarize the safety report for our warehouse.
+- | The letter template has my old address, how change before sending?
+- | The website checkout added a weird handling fee, should I proceed?
+- | Read the game patch notes and summarize changes.
+- | My dashboard says tire pressure low but gauge reads fine.
+- | The app won't scan the QR code on my boarding pass.
+- | Compare prices for tires on that auto parts site.
+- | Find out if the flight delay qualifies for compensation.
+- | The spreadsheet filter hid rows I need back.
+- | Explain this invoice discrepancy to my boss maybe.
+- | Open the insurance app and check deductible.
+- | The deck slides advance too fast on presenter mode.
+- | Summarize this pdf lease before I sign.
+- | Can you open the repair shop website and see if they take walk-ins today?
+- | My kid's school app shows a fee, can you tell me where the invoice is?
+- | Find the table of contents page in this pdf manual please.
+- | Can you summarize the quarterly report that landed in my email?
+- | The excel sheet has a weird total, can you help me spot it?
+- | I need the letter I saved in docs, can you remind me later tonight?
+- | Does the travel site still show seats for the Friday flight?
+- | Can you compare the two contract pdfs for differences?
+- | The presentation slides from yesterday's meeting won't open, help?
+- | Is there a calculator on the tax website I should use?
+- | Can you find the invoice number on the plumber's site receipt?
+- | The family calendar app keeps crashing, any quick fix?
+- | Read the top part of the warranty document to me.
+- | Where is the download page for the printer driver?
+- | Can you explain what the dashboard on my fitness app tracks?
+- | The bot in customer service gave a weird answer, what now?
+- | Need a reminder to send the rent check after reading the lease.
+- | The game on my phone won't load, is the server down?
+- | Can you look up the store hours on their website?
+- | Find me the nutrition table on this food site's page.
+- | Can you open the spreadsheet shared in our chat?
+- | The appointment site keeps spinning, any trick?
+- | Summarize this pdf of HOA rules for me.
+- | Where did I save that spreadsheet for groceries?
+- | Can you compare invoice amounts on these two emails?
+- | The slides for my class won't upload, error says what?
+- | Find the repair log document on the mechanic's portal.
+- | Can you read the warranty contract section about returns?
+- | The tax calculator on this site gave a different result.
+- | Does the app send push reminders for school events?
+- | Can you find the payment page after login?
+- | My dad's medical report pdf is locked, ideas?
+- | The website table looks misaligned on mobile.
+- | Can you open the deck from yesterday's zoom?
+- | Find the shipping invoice on the shop's order page.
+- | Explain the grades page in the school portal.
+- | Can you remind me to check the repair estimate site at noon?
+- | The spreadsheet formula #REF! what does it mean?
+- | Can you find my mom's favorite recipe on this cooking site?
+- | The presentation link says access denied, how fix?
+- | Can you summarize the insurance report pdf?
+- | Look up train tickets on the rail website please.
+- | The website's calculator is missing tax, right?
+- | Can you open the document titled insurance renewal?
+- | Find the terms page before I pay the invoice.
+- | The app dashboard shows double steps today.
+- | Can you read the small print on the car warranty page?
+- | Which site has the cheapest flights this week?
+- | Can you compare the two car repair quotes in pdf?
+- | The slide deck from training is huge, can you summarize it?
+- | Find the receipts page on the store app.
+- | Can you explain the invoice line items?
+- | The school website calendar won't load.
+- | Can you remind me to send the permission slip letter?
+- | Open the shared google sheet and tell total.
+- | Can you find the returns policy page?
+- | The repair ticket script is in Spanish, translate?
+- | Can you read the contract termination clause?
+- | Where is the store discount code on this page?
+- | The app says update required, should I install?
+spreadsheet | hey can u make me a crop tracking sheet? need columns for planting dates, acres, and expected yield. thanks
+spreadsheet | build a simple weekly appointment grid for me, name, time, service, paid yes/no. keep it clean
+spreadsheet | i need a volunteer roster in sheet form with contact info and availability. can you generate that?
+spreadsheet | make a vendor budget table please. categories, estimated cost, actual cost, due dates. pretty please
+spreadsheet | parts inventory list, sku, part name, quantity on hand, reorder point. export as a file i can open in excel
+spreadsheet | baby feeding and sleep tracker sheet? columns for time, type, duration, notes. ty
+spreadsheet | dear assistant, please construct a monthly expense ledger with categories and running totals. best regards
+spreadsheet | yo can u make me a grade calc sheet? assignments, weights, scores, final grade. thx
+spreadsheet | membership tracker grid, member name, join date, plan type, payment status. needs to be usable
+spreadsheet | comp analysis table for my listings. address, price, sqft, beds, days on market. make it look professional
+spreadsheet | daily sales log table. item, qty sold, price, total, date. i'll use it every shift
+spreadsheet | equipment maintenance log sheet, item, last inspected, next due, notes. keep it simple
+spreadsheet | feed cost ledger by animal type, lbs per week, cost per lb, monthly total. can u do that?
+spreadsheet | need a monthly revenue table, service type, count, avg price, total. nothing fancy
+spreadsheet | tithe and offering tracker grid by date, fund, amount, method. thanks in advance
+spreadsheet | guest list table with names, plus ones, rsvp status, dietary restrictions. urgent
+presentation | put together a slide deck about my pumpkin patch for the bank loan meeting. photos and bullet points, keep it short
+presentation | make me a 5-slide deck to show investors my new shop concept. include pricing and layout ideas
+presentation | i need a sermon slide deck, 3 points, scripture, and a closing image. can you build it?
+presentation | bridal show pitch deck please. packages, pricing, testimonials, contact slide. make it pretty
+presentation | training slides for new hires on brake service. step by step with safety warnings. keep it basic
+presentation | daycare slideshow for the nanny share group? schedule, emergency contacts, feeding plan. thanks
+presentation | retirement talk slide deck for the senior center. engineering career highlights, lessons learned, q&a slide
+presentation | history class slides on the civil rights movement, 6 slides, key dates and figures. due friday
+presentation | member challenge deck, rules, prizes, weekly leaderboard slide. for the summer shred thing
+presentation | open house slideshow for the maple street listing. interior pics, neighborhood info, price. make it pop
+presentation | pitch deck for a festival spot application. menu, photos, customer quotes, why we're great
+presentation | fire safety slideshow for the elementary school. stop drop roll, escape plan, meet the truck slide
+presentation | crop rotation deck for the co-op meeting. fields, seasons, benefits. keep it farmer-friendly
+presentation | style trends deck for my instagram highlight. fades, textures, product recs. 8 slides max
+presentation | wedding prep slides for premarital counseling. communication, finances, faith. gentle tone
+presentation | service upsell deck for the service advisors. tires, alignments, batteries. scripts included
+website | build me a simple site for my roadside stand. hours, location, what's in season. nothing fancy
+website | i want a booking site for my chair. services, prices, calendar link. mobile friendly please
+website | church site with service times, location, online giving button, and pastor bio. keep it welcoming
+website | portfolio site for my planning business. past weddings, packages, contact form. make it elegant
+website | auto repair site. services, hours, phone number, customer reviews. local seo friendly
+website | baby shower site? registry link, date, location, gift suggestions. cute but simple
+website | consulting site for my engineering services. resume, project list, contact email. professional look
+website | personal site for my art portfolio. gallery, about me, instagram link. free hosting is fine
+website | gym site with class schedule, membership prices, trainer bios, sign-up button. needs to convert
+website | real estate agent site. listings, about me, scheduler, testimonials. IDX would be great if possible
+website | food truck site with menu, schedule, locations, online ordering link. bright colors
+website | fire department site. contact, recruitment info, safety tips, donation link. simple and fast
+website | farmers market vendor site. product list, market dates, pre-order form. keep it rustic
+website | barber portfolio site. haircut pics, booking page, prices. modern vibe
+website | sermon archive site. audio player, scripture references, search by date. easy to update
+website | mobile mechanic site. service areas, pricing, book now button. works on phones
+app | write a little script that logs rainfall and field conditions daily. export to csv. keep it offline
+app | make me a tip calculator tool for the shop. service total, tip percent, split options. quick and easy
+app | build a prayer request tool where people can submit and mark as prayed for. private and simple
+app | seating chart tool for weddings. drag guests to tables, export pdf. that'd be awesome
+app | diagnostic checklist tool for brake jobs. checkboxes, notes, sign-off. usable in the bay
+app | baby milestones tool? track first words, steps, photos by month. reminders would be cool
+app | unit conversion tool for old-school engineering units. pressure, temperature, flow. no ads please
+app | study timer tool with pomodoro and subject tags. export study hours. for ap exams
+app | workout logging tool for members. exercises, sets, reps, weight. progress charts please
+app | mortgage calculator tool for clients. price, down payment, rate, term. email results to them
+app | order-ahead tool for my truck. menu, pickup time, payment. keep it lightweight
+app | incident log tool for calls. time, address, type, units responding. sync with crew
+app | livestock weight tracker tool. animal id, weight, date, notes. graph trends over time
+app | client history tool. haircut preferences, last visit, notes. so i remember regulars
+app | bible reading plan tool. daily verse, checkbox, streak counter. encouraging design
+app | oil change reminder tool. vehicle, last service, next due, push notification. simple
+document | write a lease agreement for the 40 acres i'm renting out. terms, payment, usage rights. pdf format
+document | make an employment contract for my new barber. commission split, schedule, duties. word file please
+- | draft a membership covenant for the church. expectations, beliefs, commitment. keep it warm
+document | create a wedding day timeline file for the jones ceremony. hour by hour, vendor contacts. printable
+document | write a service invoice template. shop info, customer, parts, labor, total. pdf and word
+document | birth plan paper for the hospital. preferences, contacts, pediatrician. print it for my bag
+- | consulting agreement for my structural review work. scope, rate, liability. formal tone
+- | make me a resume file for my first job. school, skills, volunteer work. one page
+document | member waiver and release form. liability, health info, signature line. pdf please
+- | purchase agreement addendum for the lake house. repairs, closing date, contingencies. legal sounding
+document | health inspection prep checklist file. cleaning logs, temp logs, certifications. print for the binder
+document | incident report template. date, time, location, narrative, signatures. word format
+- | equipment loan agreement for borrowing the neighbor's tractor. dates, damage clause, return terms. simple
+document | chair rental agreement for the booth. rent amount, supplies, rules. word file
+- | funeral service program file. order of service, hymns, obituary. respectful tone
+document | pre-purchase inspection checklist file. exterior, interior, engine, test drive. print for clipboard
+spreadsheet | hey can u make me a google sheet for my grooming biz? columns: dog name, breed, owner, phone, last visit, next due, vaccines, notes. thx
+document | landlord here, need a simple one-page lease template in pdf, fill-in blanks for rent, deposit, dates, signatures. make it look official plz
+presentation | principal speaking — build me a 6-slide deck for back-to-school night: welcome, schedule, safety, contacts, Q&A. keep it clean for parents
+spreadsheet | caterer here, make an excel sheet to track wedding food orders. guest name, meal choice, allergies, table #, deposit paid, final balance
+website | i need a basic website for my lawn service. home page, services (mowing, mulch, tree trimming), contact form, my phone number front and center
+app | can you code a tiny app that tracks my assignments and sends reminders before they’re due? iPhone, nothing fancy, just works
+document | night shift nurse here, i need a printable patient handoff sheet, pdf format, room, meds, vitals, concerns, sign-off line. thanks
+spreadsheet | spreadsheet for team roster. player name, parent phone, jersey size, practice attendance, game goals. google sheets please
+website | make me a small website to show my handmade rings and earrings. photo gallery, about me, email link. keep it simple and pretty
+spreadsheet | quickbooks sucks for this one client. build me a google spreadsheet: date, vendor, amount, category, tax deductible?, notes. clean layout
+document | write me a one-page city walking tour pdf with stops, times, fun facts, and a little map sketch. print it for guests
+app | can you make me a simple app where i tap a button and it calls my grandkids? big text, loud ring. please
+spreadsheet | i need a sheet to track inventory: shampoo, clippers, towels, quantity on hand, reorder level, supplier. make it easy
+presentation | deck for staff meeting, 5 slides: test scores, new policy, PD dates, shoutouts, action items. not too wordy
+document | menu draft in word doc, dinner party, 4 courses, wine pairings, print it on nice paper. send me the file
+website | i want a website with before/after photo slider and a booking calendar. can u do that?
+app | small script/app to calculate IV drip rates. input weight and dose, output ml per hour. save it so i can use at clinicals
+spreadsheet | snack schedule spreadsheet. parent name, date, what they’re bringing, allergies to avoid. shareable link
+document | invoice template pdf, my logo at top, item description, materials cost, labor, total, payment terms. professional looking
+spreadsheet | monthly expense tracker for my bakery. flour, sugar, eggs, utilities, rent, total per category, grand total. keep it tidy
+presentation | 10-slide presentation for a travel agency about our hiking tours. trail difficulty, gear list, emergency contacts, photos. engaging
+app | i want an app that reads the newspaper aloud to me. simple voice thing. can you?
+spreadsheet | tax spreadsheet for 2024. income by month, expenses, mileage, net. i’m not good at math so do the formulas
+document | move-in/move-out checklist pdf for tenants. checkboxes for walls, appliances, cleanliness, damages. make it printable
+presentation | slide deck for school board about new STEM program. budget, timeline, teacher training, expected outcomes. 8 slides max
+website | website for my catering business with menu pages, pricing, testimonials, and a contact form. look yummy
+app | make a flashcard app that lets me make decks and quiz myself. dark mode please, i study at night
+document | discharge instructions template for post-op patients, word doc, big font, bullet points, call doctor if fever section
+spreadsheet | tournament bracket spreadsheet, 8 teams, auto-update winners? if not possible just blank bracket i can fill
+website | e-commerce lite site where people can email me about custom pieces, no checkout, just inquiries. showcase portfolio
+spreadsheet | client billing tracker. hours worked, rate, total, date invoiced, date paid, overdue flag. color code the overdue ones
+document | emergency contact sheet pdf for my tour group. hospital, police, embassy, my cell, bus driver number. laminate it
+app | medication reminder app, one alarm at 8am and one at 8pm, says “take your pills.” big buttons. thx
+spreadsheet | birthday list for dogs, owner name, dog name, birthdate, send reminder 1 week before. cute formatting ok
+presentation | 3-slide deck for morning announcements: weather, lunch menu, birthday shoutouts. loop it on the tv in lobby
+document | staff schedule word doc for Saturday event. arrival time, role, break, end time, cell phone. print 5 copies
+website | one-page site, just my logo, services list, google maps location, call button. mobile friendly since people search on phones
+app | shift swap app for hospital staff. post shift, claim shift, manager approval. keep it small and secure
+spreadsheet | equipment inventory. cones, balls, pinnies, first aid kits, quantity, condition, needs replacement
+document | care instructions pdf for customers. how to clean silver, store earrings, avoid water. print and bag with orders
+spreadsheet | quarterly tax estimate sheet. income, deductions, estimated tax, due dates, amount paid. i hate doing this by hand
+presentation | 12-slide deck about local history museum highlights. artifact names, dates, stories, visitor tips. for school groups
+app | photo slideshow app of my grandkids, just press play and it cycles pictures with music. no ads
+spreadsheet | referral tracker. client name, referred by, discount given, date. i give free bath for referrals
+document | rent increase notice letter, formal tone, 30-day warning, new amount, effective date. pdf ready to mail
+presentation | open house presentation for prospective families. campus, electives, sports, tuition, application steps. 7 slides
+website | blog-style website where i post seasonal recipes and photos from events. contact page at bottom. i’ll update it myself later
+app | group expense splitter for my house. who paid what, who owes who, settle up button. venmo-style but simpler
+document | pain assessment chart to print and hang at station. 0-10 scale, face icons, location, duration, interventions
+spreadsheet | season stats tracker. player, games played, goals, assists, yellow cards, minutes. auto calculate percentages
+website | password-protected page for wholesale buyers to see my catalog and line sheet. keep retail site separate
+spreadsheet | accounts receivable aging. customer, invoice #, amount, 0-30 days, 31-60, 61-90, over 90. highlight red if over 60
+document | itinerary word doc for 3-day Napa trip. wineries, lunch spots, hotel, confirmation numbers, daily schedule
+app | radio app that only plays 1950s music. big play button, volume slider. nothing else
+spreadsheet | no-show log. date, client, dog, deposit collected?, rescheduled yes/no. help me stop losing money
+presentation | teacher of the month slideshow. photo, bio, quote from student, why they rock. 4 slides, loop in office
+document | food safety checklist pdf for kitchen staff. temps, cross-contamination, handwashing, cleanup. daily sign-off
+website | seasonal blog + portfolio site. spring cleanup pics, fall leaf removal tips, contact me. easy to read on phone
+app | bed assignment board app for charge nurse. room, patient, nurse, status (admit/discharge/transfer). real-time-ish
+spreadsheet | field rental schedule. date, time, field #, team, coach contact, fee paid. shared with other coaches
+document | brand story one-paper pdf for craft fair booth. who i am, materials, process, prices. print on cardstock
+spreadsheet | payroll calculator. employee, hours, rate, overtime, taxes withheld, net pay. small team only
+presentation | night tour slideshow for ghost walk. spooky stops, legends, times, meeting point. dramatic fonts ok
+app | large text weather app. just today and tomorrow, rain or shine, temp. no complicated stuff
+spreadsheet | breed-specific price list. small/medium/large, bath only, bath+trim, add-ons. i can show clients on tablet
+- | pet policy addendum to lease. allowed pets, fees, rules, damage clause. legal-sounding but simple
+presentation | safety drill presentation for staff. fire, lockdown, evacuation routes, headcount procedure. clear and serious
+website | landing page for holiday catering. thanksgiving, christmas, new year menus. order deadline and deposit info
+app | sleep tracker. bedtime, wake time, quality rating, notes. graph over week so i can see patterns
+document | breastfeeding log pdf for new moms. time, side, duration, wet diapers, notes. hospital handout style
+spreadsheet | parent volunteer signup. name, child, can coach, can bring snacks, can ref, phone, email
+website | repair request page. form: name, item, problem, photo upload, contact. sends to my email
+spreadsheet | inventory tracker for boutique. item, sku, cost, price, qty in, qty sold, current stock. low stock alert column
+document | visa/packing checklist pdf for international trip. passport, shots, adapters, currency, emergency numbers
+app | magnifier app using phone camera. just big image on screen, flashlight toggle. for reading labels
+spreadsheet | grooming styles reference. breed, photo link, standard cut, client preference, notes. for my apprentices
+presentation | end-of-year awards deck. student names, award, teacher comment. 20 slides, festive
+document | bar service agreement word doc. bartender hours, drink menu, corkage fee, liability. client signs it
+website | snow removal site separate from lawn. services, pricing per storm, sign-up form, service area map
+spreadsheet | supply room inventory. item, par level, current count, reorder when below, ordered date. keep ward stocked
+spreadsheet | Monthly car repair invoices, date, customer, vehicle, parts, labor, total
+spreadsheet | Sunday offering and expenses, date, amount, fund, notes
+spreadsheet | Wedding vendor payments, vendor, deposit, final due, date paid, contact
+spreadsheet | Swim team roster, swimmer name, age, best time, emergency contact
+spreadsheet | Food truck daily sales, item, price, quantity sold, total, cash vs card
+spreadsheet | AP Biology lab data, trial, temperature, pH, observation, result
+spreadsheet | Garden supply inventory, item, quantity, cost per unit, reorder date
+spreadsheet | Family camping trip checklist, category, item, packed, weight, notes
+spreadsheet | can u make me a spreadsheet for my auto shop invoices? need date, customer, parts, labor, total. thanks
+spreadsheet | Please build a weekly offering spreadsheet for the church, columns for date, amount, fund, and notes.
+spreadsheet | Make a wedding vendor payment tracker, include deposit amounts, final due dates, and contacts.
+spreadsheet | Hey, I need a swim roster spreadsheet with names, ages, best times, and emergency contacts.
+spreadsheet | create food truck sales log pls, items prices qty sold cash card
+spreadsheet | Can you make a simple inventory spreadsheet for my garden supplies? qty cost reorder date.
+spreadsheet | Make me a spreadsheet for camping gear checklist with packed status and weights.
+spreadsheet | make me a spreadsheet for my plumbing jobs: customer, address, issue, parts, hours, total, thanks
+presentation | Quarterly sales review, revenue chart, top products, goals, Q4 plan
+presentation | New sermon series overview, scripture, theme, key points, illustrations
+presentation | Wedding day timeline, ceremony, cocktail hour, reception, vendor cues
+presentation | Swim meet program, heat schedule, lane assignments, team records, announcements
+presentation | Food truck menu board, item descriptions, prices, allergen notes, daily specials
+presentation | End of year classroom showcase, student projects, photos, quotes, teacher notes
+presentation | Gentle yoga sequence, pose names, duration, breath cues, modifications
+presentation | Open house listing packet, photos, price history, neighborhood info, next steps
+presentation | could you make a slide deck for my auto shop quarterly review? charts and goals pls
+presentation | Please create a presentation for my sermon series with scripture and key points.
+presentation | Make a wedding day timeline slide deck, include ceremony and vendor cues.
+presentation | I need a swim meet presentation, heats lanes records announcements.
+presentation | build me a food truck menu slideshow with prices and allergens
+presentation | Can you put together a classroom showcase presentation? photos and student quotes.
+presentation | Please make a gentle yoga sequence slide deck with pose names and breath cues.
+presentation | Make an open house listing presentation for my real estate listings, include photos and price history.
+website | Auto repair shop site, services, pricing, appointment booking, testimonials
+website | Church homepage, service times, location, online giving, upcoming events
+website | Wedding planner portfolio, past weddings, packages, inquiry form, gallery
+website | Swim club site, practice schedule, registration, coach bios, meet results
+website | Food truck site, menu, locations, hours, catering request form
+website | Student club homepage, meeting times, membership form, photo gallery, contacts
+website | Retired teacher tutoring site, subjects offered, rates, availability, testimonials
+website | Plumber services site, emergency repairs, service areas, booking, reviews
+website | Can u build me a website for my mechanic shop? services pricing booking testimonials
+website | Please make a church website with service times, location, and online giving.
+website | I need a wedding planner website with portfolio packages and inquiry form.
+website | Hey create a swim club website, practice schedule registration coach bios
+website | Build a food truck website showing menu locations hours catering form
+website | Can you make a website for my high school club? meeting times membership photo gallery.
+website | Please create a tutoring website for retired teacher, subjects rates availability testimonials.
+website | Make me a plumber website with emergency repairs service areas and booking.
+app | Car maintenance tracker, mileage, service type, cost, next due date, reminders
+app | Prayer request app, name, request, date, status, prayer team notes
+app | Wedding guest RSVP app, guest name, meal choice, plus one, song request
+app | Swim lesson booking app, student name, level, instructor, time slot, payment
+app | Food truck locator app, current city, schedule, menu, order ahead
+app | Homework planner app, class, assignment, due date, priority, completed
+app | Senior fitness app, workout type, duration, heart rate, notes, progress
+app | Pipe leak reporting app, location, photo, severity, plumber assigned, status
+app | can u make an app to track my car maintenance? mileage service cost reminders
+app | Please build a prayer request app for my church with status and notes.
+app | Make a wedding RSVP app with meal choices and song requests.
+app | I need a swim lesson booking app where parents pick time slots and pay.
+app | create food truck locator app with schedule menu order ahead
+app | Can you make a homework planner app for high school with classes due dates?
+app | Please make a senior fitness app that tracks workouts and progress.
+app | Build an app for reporting pipe leaks with photo and severity status.
+- | Vehicle service estimate, customer info, vehicle, parts list, labor, total, signature
+- | Baptism certificate, name, date, officiant, scripture verse, church seal
+- | Wedding ceremony script, processional, readings, vows, pronouncement, recessional
+- | Swim meet waiver, participant name, age, emergency contact, medical conditions, signature
+- | Food truck health inspection log, date, inspector, temperature log, violations, corrective action
+document | College application essay prompt, word count, deadline, topic, formatting requirements
+- | Yoga teacher training manual, philosophy, anatomy, sequencing, ethics, practice logs
+- | Real estate purchase agreement, buyer, seller, property, price, contingencies, closing date, signatures
+- | can u type up a service estimate document for my garage? parts labor total signature
+- | Please create a baptism certificate document with name date officiant and scripture.
+- | Make a wedding ceremony script document with readings and vows.
+- | I need a swim meet waiver document with emergency contact and medical info.
+document | create food truck health inspection log doc please
+- | Can you write a college application essay document with prompts and formatting?
+- | Please make a yoga teacher training manual document with anatomy and sequencing.
+- | Make a real estate purchase agreement document with buyer seller price contingencies.
+- | airline site with the cheapest bags
+- | coffee table with drawers oak under 200
+- | best meditation app for anxiety
+- | mortgage calculator monthly payment
+- | grocery delivery app in my zip code
+- | workout tracker app no subscription
+- | meal planning spreadsheet template
+- | flight tracker page for delta
+- | hiking trail app offline maps
+- | expense tracker ledger app simple
+- | recipe site with nutritional info
+- | wedding invitation website templates
+- | budget dashboard app free
+- | moving checklist printable pdf
+- | car repair app find mechanic
+- | language learning app for kids
+- | stock portfolio tracker app
+- | weather app with radar map
+- | note taking app with handwriting
+- | home inventory spreadsheet template
+- | tax calculator 2024 self employed
+- | pet adoption site near me
+- | furniture assembly app instructions
+- | skincare routine app tracker
+- | book reading app library sync
+- | ticket resale site for concerts
+- | apartment rental site with floor plans
+- | resume builder website free pdf
+- | calorie counter app barcode scanner
+- | grocery price comparison app
+- | plant care app watering reminders
+- | fuel price app nearby stations
+- | translation app camera text
+- | podcast app sleep timer
+- | finance dashboard crypto stocks
+- | habit tracker app streaks
+- | event planning checklist app
+- | yoga app beginner routines
+- | credit score app free report
+- | recipe converter tool cups to grams
+- | word count tool online page
+- | excel budget template monthly
+- | powerpoint presentation deck examples
+- | google slides template business
+- | project management tool kanban board
+- | invoice template pdf free download
+- | meeting agenda template word doc
+- | contact list app merge duplicates
+- | password manager app two factor
+- | sleep tracker app snoring detection
+- | baby feeding app log schedule
+- | period tracker app calendar view
+- | running app route planner
+- | bike shop site near me
+- | guitar tuner app microphone
+- | art portfolio website creator
+- | real estate site map search
+- | coupon app grocery stores
+- | gift idea app for dad
+- | home workout app no equipment
+- | movie showtime app local theaters
+- | restaurant reservation site open table
+- | public transit app bus train
+- | parking app city downtown
+- | electric car charging site map
+- | insurance comparison site auto home
+- | loan calculator personal interest rate
+- | retirement savings calculator age
+- | college scholarship site search
+- | study flashcard app spaced repetition
+- | add to the checklist: tent, stove, rope, tarp
+- | menu at Luigi's, prices, opening hours, parking?
+- | deck chairs, umbrella, cooler, where to buy
+- | remind me to check the inventory sheet on Friday
+- | what's the schedule for the bus route 12 tomorrow?
+- | open the site for concert tickets and find the cheapest seat
+- | compare the excel spreadsheet with my phone calculator for this tip
+- | explain the word excel in this job description
+- | summarize the pdf about car insurance coverage
+- | where can I buy a good checklist app for groceries
+- | note down the invoice number and total from the email
+- | find a log of my running miles from last month
+- | is there a form to reset my password on that website?
+- | recommend a dashboard tool for tracking monthly spending
+- | what time does the presentation start at the conference center?
+- | add to my grocery sheet: milk, eggs, bread, butter
+- | fix my schedule so I don't overlap yoga and the meeting
+- | where to buy slides for the kids' pool party?
+- | look up the menu at the new sushi page, prices and address
+- | remind me to mail the letter before the post office closes
+- | what's in the contract clause about late fees?
+- | open the app and check my bank balance
+- | find a spreadsheet template for wedding planning
+- | compare two hotel sites: price, location, free breakfast?
+- | recommend a calculator for converting recipes to metric
+- | add to the travel checklist: passport, charger, toothbrush, socks
+- | what's the schedule for the gym classes this week?
+- | summarize the word document on climate change I emailed you
+- | where can I find a deck of playing cards nearby?
+- | fix the tracker for my water intake, it's stuck at zero
+- | is there a website that compares phone plans side by side?
+- | note down the wifi password from the cafe website
+- | explain the invoice line item labeled shipping
+- | look up the menu page for Taco Tuesday specials
+- | add to my reading checklist: book, author, genre, rating?
+- | remind me to renew the contract before December
+- | what app can scan a receipt and log the expense?
+- | open the site for train tickets and book the 8am one
+- | compare the excel file with the online calculator for mortgage
+- | recommend a form builder for RSVP cards
+- | find a log of past doctor appointments
+- | what's on the dashboard of my car right now?
+- | where to buy a site license for the design software?
+- | add to the party sheet: cups, plates, napkins, forks
+- | fix my calendar schedule around the flight times
+- | explain this pdf form before I sign it
+- | recommend a checklist for moving to a new apartment
+- | what words should I avoid in the contract?
+- | open the presentation on the big screen in room B
+- | add to the inventory log: chair, desk, lamp, monitor
+- | find a menu page with gluten free options near me
+- | note down the tracking number in my shipping log
+- | what's the best app for a daily habit tracker?
+- | compare the costs on these two invoice sites
+- | open the spreadsheet and tell me the total column
+- | remind me to log the library book return on Tuesday
+- | explain the word spreadsheet in simple terms
+- | where can I buy deck stains for outdoor wood?
+- | summarize the letter from the school principal
+- | fix my workout schedule for Monday, Wednesday, Friday
+- | look up the website for local farmers market hours
+- | add to the camping checklist: tent, stove, rope, tarp, lantern
+- | what's the schedule for the museum free day?
+- | recommend a tool for splitting restaurant bills
+- | open the app store page for the meditation app
+- | compare the excel budget with last month's actual spending
+- | note down the wifi code from the hotel page
+- | explain the invoice tax line to me
+- | find a log of my sleep hours from the watch app
+- | where to buy slides for a office presentation?

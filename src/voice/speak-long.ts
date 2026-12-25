@@ -30,7 +30,7 @@ export function joinWav(files: Buffer[]): Buffer {
 
 /** Speaks all of `text`, however long the engine's own limit is. */
 export async function speakWhole(voice: Pick<Voice, "speak" | "speechEngine">, text: string, signal?: AbortSignal): Promise<{ audio: Buffer; mime: string }> {
-  const engine = voice.speechEngine();
+  const engine = voice.speechEngine(text);
   if (text.length <= MAX_SPEAK_CHARS || engine === "elevenlabs") return voice.speak(text, signal);
   const parts: { audio: Buffer; mime: string }[] = [];
   for (const piece of chunk(text, MAX_SPEAK_CHARS)) parts.push(await voice.speak(piece, signal));

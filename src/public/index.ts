@@ -1,3 +1,4 @@
+import type { Socket } from "node:net";
 import { resolve } from "node:path";
 import { brokerBilling, brokerVerificationEmail, relayBrokerWebhook } from "../billing/broker-client.ts";
 import { BillingFirewall } from "../billing/firewall.ts";
@@ -16,11 +17,12 @@ import { egressWarnings } from "./egress-check.ts";
 import { feedbackFromEnv } from "./feedback.ts";
 import { FREE_CAPACITY, type PilotMode } from "./imessage.ts";
 import { createIMessageLine } from "./imessage-line.ts";
+import { memoryWarnings } from "./media.ts";
 import { httpsOrigin, proxyWarnings, publicServer } from "./server.ts";
 
 process.umask(0o077);
 const env = process.env;
-for (const warning of [...egressWarnings(env), ...proxyWarnings(env)]) console.error(`WARNING: ${warning}`);
+for (const warning of [...egressWarnings(env), ...proxyWarnings(env), ...memoryWarnings(env)]) console.error(`WARNING: ${warning}`);
 const key = env.IMPEX_PUBLIC_ACCOUNT_KEY ?? "";
 if (!/^[a-f\d]{64}$/i.test(key)) throw new Error("Set IMPEX_PUBLIC_ACCOUNT_KEY to 64 hex digits and keep the key with encrypted backups.");
 const origin = new URL(env.IMPEX_PUBLIC_ORIGIN ?? "");
@@ -100,6 +102,7 @@ if (mail) {
 }
 if (backupDir) setInterval(() => {
   platform.jobs.prune();
+  platform.store.pruneFiles();
   accounts.attach((db, k) => backup(db, k, backupDir, { keep: 7, maxBytes: BACKUP_MAX })).catch(() => console.error("Public IMPEX backup failed."));
 }, 86_400_000).unref();
 // The public iMessage line (ADR-0112 pilot, in git since ADR-0283): off unless the operator names a mode and a separate
@@ -143,6 +146,15 @@ const { server, drained } = publicServer({ platform: platform.api, ...(imessage 
   ...(whatsapp && whatsappNumber ? { whatsapp, whatsappNumber } : {}), ...(env.IMPEX_PUBLIC_INSTALLER ? { installer: env.IMPEX_PUBLIC_INSTALLER } : {}),
 });
 server.listen(port, "127.0.0.1", () => console.log(`Public IMPEX listening on loopback port ${port}.`));
-function stop() { line?.hangUp(); server.close(async () => { await drained(); accounts.close(); billing.close(); }); }
+/** Connections the proxy opened ahead: one that never asked anything would keep the server open for ever (E-1306). */
+const connections = new Set<Socket>();
+server.on("connection", (socket) => { connections.add(socket); socket.once("close", () => connections.delete(socket)); });
+function stop() {
+  line?.hangUp();
+  // The end is an exit: a request of our own that nobody answers would keep the process alive with everything closed.
+  server.close(async () => { await drained(); accounts.close(); billing.close(); process.exit(); });
+  for (const socket of connections) if (!socket.bytesRead) socket.destroy();
+  setTimeout(() => server.closeAllConnections(), 20_000).unref();
+}
 process.once("SIGTERM", stop);
 process.once("SIGINT", stop);

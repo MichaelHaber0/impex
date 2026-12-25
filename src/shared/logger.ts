@@ -21,7 +21,7 @@ export const KEY_PATTERNS = [
 // must hold a digit or symbol, so "password is required" stays readable.
 const PASSWORD_WORDS = /\b(pass(?:word|wd|phrase)?|pwd)(\s*(?:is|are|was|=|:)\s*)(["']?)(?=[^\s"',;]*[\d!@#$%^&*_+=~-])[^\s"',;]{6,}\3/gi;
 // "the API key is 9f8e...": a credential named in words, followed by a long token (the shapes above miss unknown issuers).
-const NAMED_TOKEN = /\b(?:api[ _-]?key|access[ _-]?key|secret(?:[ _-]?key)?|client[ _-]?secret|token|bearer)\b\s*(?:is|was|=|:)?\s*["']?([A-Za-z0-9_\-./+=]{16,})/gi;
+const NAMED_TOKEN = /\b(?:api[ _-]?key|access[ _-]?key|secret(?:[ _-]?key)?|client[ _-]?secret|token|bearer)\b\s*(?:is|was|=|:)?\s*\\?["']?([A-Za-z0-9_\-./+=]{16,})/gi; // \" too: a call's arguments are JSON text
 // For memory only: a password named as one. Not "pass" alone: a boarding pass, a ski pass or a gate pass is not a
 // secret (review 2026-12-02).
 const MEMORY_PASSWORD = /\b(?:password|passwd|passphrase|pwd)\s*(?:is|are|was|=|:)\s*["']?(?=[^\s"',;]*[\d!@#$%^&*_+=~-])[^\s"',;]{6,}/i;
@@ -50,7 +50,7 @@ const ACCESS_KEY_ID = /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g;
 const URL_USERINFO = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@"'\\]+:[^\s/@"'\\]+@/gi;
 // A PEM private key, whole: the body between the BEGIN and END lines (or to the end of the text when it was cut).
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
-const namedTokens = (text: string) => text.replace(NAMED_TOKEN, (m, value: string) => (looksRandom(value) ? m.replace(value, "[REDACTED]") : m));
+const namedTokens = (text: string, random = looksRandom) => text.replace(NAMED_TOKEN, (m, value: string) => (random(value) ? m.replace(value, "[REDACTED]") : m));
 
 /**
  * For anything written to disk (logs, task records, journals): known secrets and key shapes, a password in words, a
@@ -73,6 +73,16 @@ export function redactPrompt(text: string): string {
   // A generated-looking value named as a token ("Authorization: Bearer x9Y..."); `token = randomBytes(24)` is not one.
   return namedTokens(out);
 }
+/**
+ * For the code of a project in a saved conversation, which the model reads again and works on (E-1560): known secrets, key
+ * shapes, private keys, logins inside addresses, generated-looking tokens. Not the rules for a named value or a password in
+ * words: `key = a.slice(2)` and `password: form.password_again` are what a program is made of.
+ */
+export function redactCode(text: string, secrets: readonly string[]): string {
+  const out = redact(text, secrets).replace(PRIVATE_KEY, "[REDACTED]").replace(ACCESS_KEY_ID, "[REDACTED]").replace(URL_USERINFO, "$1[REDACTED]@");
+  // A setting read in code ("settings.SHOP_KEY_2") is a path through names: generated-looking only if one of its parts is.
+  return namedTokens(out, (value) => value.split(".").some(looksRandom));
+}
 // A key that names a credential (`apiKey`, `HF_TOKEN`, `password`): its string value is checked as `key=value`, the way
 // NAMED_VALUE read it when records were redacted as one serialized line.
 const CREDENTIAL_KEY = /(?:key|secret|token|password|passwd|passphrase|credentials?)$/i;
@@ -82,37 +92,42 @@ const CREDENTIAL_KEY = /(?:key|secret|token|password|passwd|passphrase|credentia
  * saved conversation threw). A string under a credential-named key that holds a value of its own shape is replaced
  * whole. `hits.n` counts the strings that changed. Values that are not plain JSON come back as JSON would write them.
  */
-export function redactValue<T>(value: T, redactText: (text: string) => string, hits: { n: number } = { n: 0 }): T {
+export function redactValue<T>(
+  value: T, redactText: (text: string) => string, hits: { n: number } = { n: 0 },
+  /** Another rule for this object and everything in it; undefined keeps the one in force. */
+  ruleFor?: (node: Record<string, unknown>) => ((text: string) => string) | undefined,
+): T {
   const seen = new WeakSet<object>();
-  const walk = (v: unknown, key?: string): unknown => {
+  const walk = (v: unknown, rule: (text: string) => string, key?: string): unknown => {
     if (typeof v === "string") {
-      const own = redactText(v);
+      const own = rule(v);
       if (own !== v) { hits.n += 1; return own; }
       if (key !== undefined && CREDENTIAL_KEY.test(key)) {
         const pair = `${key}=${v}`;
-        if (redactText(pair) !== pair) { hits.n += 1; return "[REDACTED]"; }
+        if (rule(pair) !== pair) { hits.n += 1; return "[REDACTED]"; }
       }
       return v;
     }
     if (!v || typeof v !== "object") return v;
     const json = (v as { toJSON?: unknown }).toJSON;
-    if (typeof json === "function") return walk((json as () => unknown).call(v), key);
+    if (typeof json === "function") return walk((json as () => unknown).call(v), rule, key);
     if (seen.has(v)) return undefined; // JSON.stringify would throw on a cycle; a record keeps the rest
     seen.add(v);
     try {
-      if (Array.isArray(v)) return v.map((x) => walk(x));
+      if (Array.isArray(v)) return v.map((x) => walk(x, rule));
+      const inner = ruleFor?.(v as Record<string, unknown>) ?? rule;
       const out: Record<string, unknown> = {};
       for (const [k, x] of Object.entries(v)) {
-        const rk = redactText(k);
+        const rk = inner(k);
         if (rk !== k) hits.n += 1;
-        out[rk] = walk(x, k);
+        out[rk] = walk(x, inner, k);
       }
       return out;
     } finally {
       seen.delete(v);
     }
   };
-  return walk(value) as T;
+  return walk(value, redactText) as T;
 }
 const RANK: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
@@ -139,6 +154,8 @@ export interface LoggerOptions {
   file: string;
   level: LogLevel;
   secrets: readonly string[];
+  /** One more thing to take out of every text, whatever the capitals or quotes (the owner's safeword, ADR-0404). */
+  hide?: (text: string) => string;
   stderr?: { write(s: string): unknown };
 }
 
@@ -160,7 +177,7 @@ export function withLogContext<T>(context: Record<string, string | number>, run:
 
 export function createLogger(opts: LoggerOptions): Logger {
   fs.mkdirSync(path.dirname(opts.file), { recursive: true });
-  const scrub = (text: string) => redactRecord(text, opts.secrets);
+  const scrub = (text: string) => redactRecord(opts.hide ? opts.hide(text) : text, opts.secrets);
   const redactJson = (value: unknown) => JSON.stringify(redactValue(value, scrub));
 
   function write(level: LogLevel, event: string, meta: Meta = {}): void {

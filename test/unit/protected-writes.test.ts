@@ -45,7 +45,7 @@ function tools(f: ReturnType<typeof fixture>, exec: PcExec) {
 
 test("E-441: the protected list covers the governor, trust, fence, secrets, logger, the permission store and the check itself", () => {
   const self = "/srv/impex";
-  for (const rel of ["src/governor.ts", "src/governor-refusals.ts", "src/governor-asked.ts", "src/governor-uploads.ts", "src/tools/builtin/trust.ts", "src/shell/fence.ts", "src/shell/fence.py",
+  for (const rel of ["src/governor.ts", "src/governor-refusals.ts", "src/governor-asked.ts", "src/governor-uploads.ts", "src/shared/forbids.ts", "src/tools/builtin/trust.ts", "src/shell/fence.ts", "src/shell/fence.py",
     "src/secrets/vault.ts", "src/secrets/seal.ts", "src/shared/logger.ts", "src/authz/store.ts", "src/directives/owner.ts", "src/tools/builtin/protected.ts",
     "src/tools/builtin/code.ts", "src/tools/registry.ts", "src/config/paid.ts", "src/business-os/policy.ts", "SRC/Governor.ts"]) {
     assert.equal(isSafetyCode(self, path.join(self, rel)), true, rel);
@@ -348,4 +348,12 @@ test("E-446: data_table saves its files only where documents belong", async () =
   const table = dataTools({ workspace: f.ws, selfRoot: f.self, dataDir: f.data, folders: {} }).find((t) => t.name === "data_table")!;
   await assert.rejects(Promise.resolve(table.run({ csv: "a,b\n1,2\n", save_as: path.join(f.self, "src", "x.csv") }, ctx())), /workspace/);
   await assert.rejects(Promise.resolve(table.run({ csv: "a,b\n1,2\n", save_as: "../../outside.csv" }, ctx())), /workspace/);
+});
+
+test("E-2078: every file that asks who is asking, or hands on a yes, is on the protected list", () => {
+  const root = path.resolve(import.meta.dirname, "..", "..");
+  const src = path.join(root, "src");
+  const askers = (fs.readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts") && /\bwho\.(?:order|money|of)\(|\bapprovals\.answer\(/.test(fs.readFileSync(path.join(src, f), "utf8")));
+  assert.ok(askers.length >= 3, askers.join(", "));
+  for (const f of askers) assert.equal(isSafetyCode(root, path.join(src, f)), true, f);
 });

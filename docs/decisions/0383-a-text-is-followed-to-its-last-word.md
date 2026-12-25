@@ -61,9 +61,10 @@ confirmation is there soon: 116 of 118 at IMPEX's first question, at most 32 sec
    401, 403, 404, 409, 410, 422) ends the attempt; after any other error the look-ups show whether the text is gone.
    - Once per text. A second copy that is not confirmed either is told like any other text (decision 3); one that Photon refuses is told
      at once.
-   - Never for a file, for what a shortcut on the phone reads (the job would run twice), for a text he wrote something after (he has seen
-     it, or asks again himself; read from the ledger, so a restart does not forget it), for one Photon says it cannot confirm at all, and in a chat whose last second copy is still open while
-     nothing arrived after it: that phone is off, or never confirms anything.
+   - Never for a file, for what a shortcut on the phone reads (the job would run twice), for a text that names what he had deleted (its words
+     are not to be kept), for a text he wrote something after (he has seen it, or asks again himself; read from the ledger, so a restart does
+     not forget it), for one Photon says it cannot confirm at all, and in a chat whose last second copy is still open while nothing arrived
+     after it: that phone is off, or never confirms anything.
    - A text Photon does not take back stays and is told as in decision 3. It is not repeated: he might have it twice.
    - A text that is gone always comes again, also when he read or answered it at the last moment: his chat would lack it otherwise.
    - For this the ledger keeps the words of a text until it is confirmed, sent again or too old to be taken back (12 hours at most, when
@@ -74,8 +75,9 @@ confirmation is there soon: 116 of 118 at IMPEX's first question, at most 32 sec
 - Delivery events by webhook (`message.delivered`, `message.accepted`): they need a changed subscription at Photon and tell nothing a free
   look-up does not.
 - A notice to people on the public line whose answer was given up (E-1637, open).
-- Taking back on the public line. 91 of 92 texts were confirmed there, and its ledger keeps no words. It is one function to pass in
-  (`takeBack`), once the owner's line has shown that Photon really does it.
+- Taking back on the public line. 91 of 92 texts were confirmed there, and its ledger drops the words as soon as a text is out. It is one
+  function to pass in (`takeBack`), once the owner's line has shown that Photon really does it; `forget` must then also drop the words of
+  a text that may still go out again.
 
 ## How it was checked
 Mocked: a stand-in for Photon that answers in the shape of its documentation, read by the real SDK, the real ledger, channel and notifier

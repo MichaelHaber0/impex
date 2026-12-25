@@ -54,7 +54,12 @@ the request's fixed part.
 - In the test that plays Groq's free tier (`test/unit/small-window.test.ts`: the real GroqProvider and app, a stub `fetch`
   with a token bucket per model, 413 and 429 as Groq words them), a private mail job used two requests of about 3,300
   tokens and finished with no wait; on `main` the same job sent 6,500-token requests, and at 2.6 characters a token it was
-  refused and waited. A six-step job that uses up all three Groq models' minutes now waits for the window and finishes (about 45 s of waiting in the test; three of its nine calls were still refused with 429 before the wait, E-923).
+  refused and waited. A six-step job that uses up all three Groq models' minutes now waits for the window and finishes (28 s of waiting in the test, no call refused).
+- Why three of that job's nine calls used to be refused after a wait (E-923, settled 2026-12-23): IMPEX counts a request's
+  tokens from its characters and was 1.5 to 2.4 % short, and it waited for exactly that count. The router now waits until 5 %
+  more is there (`COUNT_SLACK`). A refusal that says the request weighed more than that corrects the count. Such a refusal used
+  to mark the model as one whose allowance comes back all at once, for good, so each later wait was the whole minute: that mark
+  now needs a request that was counted right, and lasts a day. Marks saved before this are dropped.
 - A small model sees fewer rules about method and voice; answers on Groq are plainer. The safety rules are unchanged.
 - The compact prompt is a second text to keep in step with `SYSTEM_PROMPT`: a rule added to one must be judged for the
   other (`prompt-size.test.ts` checks that the guarding rules are present).
@@ -64,8 +69,8 @@ the request's fixed part.
 ## Limits
 - Mocked only. No Groq key in the cloud container. The live check is on the owner's PC (see the PR): strict private
   routing, Groq key only, the mail question, then read `data/usage.jsonl` for `sent.form: "tiny"` and the tokens.
-- E-419's 12,027 tokens on the booted server (OVH, plain question) are still not reproduced: in-process the same request is
-  19,203 characters, so the server counted about 1.6 characters a token. The likeliest cause is the model's chat template
-  rendering tool schemas verbosely; the new `sent` field in `usage.jsonl` settles it from the server's own log.
+- E-419's 12,027 tokens were not one call (settled 2026-12-23): `reply.tokens` adds up the whole task, and that question is two calls
+  (the question, then the answer from the calculator's result), about 6,000 each. A booted `serve.ts` against a stub model sends 18,089
+  characters first: prompt 3,683, tools 14,374 (`load_tools` 2,937, `update_plan` 1,870, `remember` 1,387), question 32.
 - Groq's free plan also allows only 100 requests a day per model; a long day of mail jobs runs out of requests before
   tokens. The ledger learns that limit from the headers; nothing here changes it.

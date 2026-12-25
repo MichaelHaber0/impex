@@ -23,6 +23,7 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/steer": chat("a message sent while a task runs steers it; change-the-plan words stop and replace it"),
   "/v1/stop": cmds("/stop"),
   "/v1/halt": cmds("/halt", "/unhalt"),
+  "/v1/full-access": chat("\"close full access\", said on the phone, closes it there and reaches the PC over this route (ADR-0404)"),
   "/v1/ops": cmds("/ops"),
   "/v1/restart": cmds("/reset"),
   "/v1/approvals": cmds("/approvals", "/approve", "/deny"),
@@ -35,6 +36,7 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/schedules/reminders/done": tools("cancel_schedule"),
   "/v1/settings": tools("settings_show", "settings_change"),
   "/v1/manage": tools("start_goal", "cancel_goal", "resume_goal", "automation_preset", "workflow_manage", "forget", "memory_correct", "memory_confirm", "delete_skill", "forget_lesson", "connect_service", "disconnect_service", "connection_reconnect", "vault_status"),
+  "/v1/vault": only("the vault's passphrase is typed in the window, never in a text; vault_status tells whether it is open"),
   "/v1/proposals": tools("proposals_show", "proposal_decide"),
   "/v1/memory/export": tools("memory_export"),
   "/v1/costs": tools("cost_report"),
@@ -65,5 +67,6 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/push/test": chat("web push is the window's way of reaching a phone; iMessage is the push"),
   "/v1/push/message/": chat("web push is the window's way of reaching a phone; iMessage is the push"),
   "/v1/wake": chat("the window's idle wake-up; not a feature"),
+  "/v1/window": chat("how IMPEX and its desktop window find each other again; not a feature"),
   "/v1/wallpaper": chat("the window's background picture; not a feature"),
 };

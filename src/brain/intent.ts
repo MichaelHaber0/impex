@@ -2,6 +2,8 @@
 // already say which group the task needs, load it up front (ADR-0021): on the free models, where a call can
 // mean a minute's wait, that turn is worth saving. Deterministic: a word list per group, nothing learned.
 import type { ToolGroup } from "../tools/registry.ts";
+import { aboutSong } from "../shared/song-words.ts";
+import { readable } from "../shared/typos.ts";
 
 const HINTS: Record<string, RegExp> = {
   research: /\b(research|fact[- ]?check|cross[- ]?check|verify (?:the |whether |that )?\w*|(?:primary|reliable|credible|original|good) sources?|cite|citations?|credib\w*|contradict\w*|evidence|due diligence|market (?:research|analysis)|competitor (?:research|analysis)|literature review|how reliable)\b/i,
@@ -12,7 +14,7 @@ const HINTS: Record<string, RegExp> = {
   toolmaker: /\b((create|write|make|build)\s+(yourself\s+)?(a\s+|your own\s+)?(new\s+)?(tool|script)|custom tool|your own tools?|run_tool|create_tool)\b/i,
   adapters: /\b(adapters?|no tool (?:for|to)|missing (?:tool|capability|capabilities)|build (?:yourself )?an? (?:integration|connector|adapter)|(?:a|the) tool (?:for|that) (?:\w+ ){0,3}(?:doesn.t|does not) exist)\b/i,
   iphone: /\b(i ?phones?|my (?:phone|cell)(?:'s)?|alarms?|timers?|flash ?light|torch|brightness|low power|do not disturb|from my (?:own )?(?:phone )?number|where am i)\b/i,
-  goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone)|while (my |the )?(pc|computer|laptop) is (off|asleep|closed))\b/i,
+  goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|sleeping|out|gone|driving|at (work|school)|in (class|a meeting))|while (my |the )?(pc|computer|laptop) is (off|asleep|closed))\b/i,
   contacts: /\b(contacts?|customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?|who is|who's|who was|relationship|crm|address book|phone number|email address|follow[- ]?up with|last (talked|spoke|emailed|heard)|introduce|reach out|write to|email (him|her|them)|my (brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i,
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?|owes?|owed|owing|overdue|unpaid|receivables?|expenses?|transactions?|bank statements?|kpis?|content calendar|posting plan)\b/i,
   // The website and app builder (ADR-0245): building, previewing and testing a site in a real browser.
@@ -64,10 +66,11 @@ const OWN_WORDS: Record<string, RegExp> = {
   maintenance: /\b(uptime|keep (it|my \w+|the \w+) (running|working|healthy|up)|monitor (my |the )?(site|app|api|website|product)s?|(site|app|website|product) maintenance)\b/i,
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|datasets?|data ?set|pivot|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|bank statements?|dedupe|de-?duplicate)\b/i,
   lookup: /\b(directions?|translat\w*|dictionary|synonyms?|holidays?|qr ?codes?|whois|stocks?|bitcoin|ethereum|crypto\w*|air quality|wayback|research|papers?|books?)\b/i,
-  goals: /\b(goals?|missions?|in the background|overnight|keep working|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone))\b/i,
+  goals: /\b(goals?|missions?|in the background|overnight|keep working|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|sleeping|out|gone|driving|at (work|school)|in (class|a meeting)))\b/i,
   // A timer, an alarm screen or an iPhone app is what the code is about; only a job for his own phone loads its tools (E-1190).
   iphone: /\b((?:on|from|to|with) my (?:i ?phone|phone|cell)|connect my i ?phone|do not disturb|flash ?light|low power|(?:set|start) (?:an? |the |my )?(?:alarm|timer) (?:for|at))\b(?!['’]s| app)/i,
   machines: /\b(cloud|computer use|which (machine|computer)|how much (ram|memory)|cpus?)\b/i,
+  songs: /\b(lyrics|(?:what|which|name (?:this|that|the)) song|sings?)\b/i,
   // Not checkout, login or sign up: in a coding request those name a function or a bug (E-407); a site's own name still loads it.
   browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|youtube|amazon|ebay|linkedin|twitter|facebook|instagram|reddit)\b/i,
   // The managed project workspaces (a sandbox with its own files) are for building deliverables; "your workspace" or "the project"
@@ -78,10 +81,13 @@ const OWN_WORDS: Record<string, RegExp> = {
 
 /** The groups whose tools this request will clearly need. Unknown groups (any MCP server) match by their own name. */
 export function groupsFor(text: string, groups: ToolGroup[]): string[] {
-  const t = text.slice(0, 2000);
+  // As typed, and as it was meant: "remnid me" wants the reminder tools as much as "remind me" does (E-1529).
+  const typed = text.slice(0, 2000), read = readable(typed);
+  const t = read === typed ? typed : `${typed}\n.\n${read}`;
   const names = new Set(groups.map((g) => g.name));
   const wanted = groups
-    .filter((g) => (HINTS[g.name] ? HINTS[g.name]!.test(t) : new RegExp(`\\b${escape(g.name)}\\b`, "i").test(t)))
+    .filter((g) => (g.name === "songs" ? aboutSong(typed) || aboutSong(typed.split("\n", 1)[0]!) // the request a "continue" goes on with comes first
+      : HINTS[g.name] ? HINTS[g.name]!.test(t) : new RegExp(`\\b${escape(g.name)}\\b`, "i").test(t)))
     .map((g) => g.name);
   // A request that is plainly about code mentions invoices, totals, packages and folders as the thing it builds, and
   // everyday words must not load the data, lookup, goals, machines and browser tools on top of the coding ones: on the

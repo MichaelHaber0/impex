@@ -27,6 +27,7 @@ const stopsNoLess = (now: Buffer, was: Buffer | undefined): boolean => {
 export const PERMISSION_STATE: readonly string[] = [
   "authorizations.json", "directives.json", "directives-held.json", "alert-mutes.json", "pc-control.json", "playbook-go-aheads.json",
   "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json", "task-resume.json", "tasks-open.jsonl", "iphone-shortcuts.json",
+  "safeword.json", "safeword-local.json", // the fingerprint of his safeword (ADR-0404)
 ];
 
 export const OWN_STATE: readonly string[] = [
@@ -35,19 +36,19 @@ export const OWN_STATE: readonly string[] = [
   "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", // what IMPEX knows of him
   "photon-queue.json", "telegram-queue.json", "whatsapp-queue.json", "photon-chats.json", "telegram.json", "whatsapp.json", "email.json", // his messages
   "inbox.json", "quiet-held.json", "quiet-hours.json", "notify-prefs.json", "push.json", "email-sent.json", // what reaches him, and what was sent
-  "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", // what IMPEX is connected to
+  "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", "pc-bridge.key", "pc-bridge.ready", // what IMPEX is connected to
   "paid-claude.json", // the locked key and the switch of the paid Claude models
-  "outside-text.json", // which files hold text from outside
+  "outside-text.json", "private-files.json", // which files hold text from outside, and which hold something private
   "maintenance/products.json", "adapters/index.json", "tools/index.json", "businesses/stop.json", "businesses/constitution.json",
   "self-heal/last-good.stamp", // the fingerprint that says which copy of IMPEX's source may be put back
 ];
 
-/** What the owner's computer writes into the server's data folder over ssh (cli/sync.ts, cli/schedules.ts). */
-const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "insights.json", "contacts.json", "directives.json", "alert-mutes.json", "connections.json", "vault.json"]);
+/** What the owner's computer writes into the server's data folder over ssh (cli/sync.ts, cli/schedules.ts, bridge.ts). */
+const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "insights.json", "contacts.json", "directives.json", "alert-mutes.json", "connections.json", "vault.json", "safeword.json", "pc-bridge.key"]);
 
 /** Files in the data folder a change of which says nothing in his name, or that others write on purpose. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {
-  "log.jsonl": "record", "usage.jsonl": "record", "tasks.jsonl": "record", "strategy.jsonl": "record", "pc-audit.jsonl": "record", "notify-history.json": "record",
+  "log.jsonl": "record", "usage.jsonl": "record", "tasks.jsonl": "record", "strategy.jsonl": "record", "pc-audit.jsonl": "record", "safeword-audit.jsonl": "record", "notify-history.json": "record",
   "claude-spend.jsonl": "a count that only grows, checked against its second copy and the other computer", "claude-spend.json": "the same",
   "code-scores.json": "measured", "model-limits.json": "measured", "model-rotation.json": "measured", "model-scout.json": "measured", "model-speed.json": "measured",
   "health.json": "last run", "automations.json": "last run", "telegram-offset.json": "last seen", "second-opinion.json": "count of a day", "photon-welcomed.json": "said once",

@@ -2,6 +2,7 @@
 // ledger's stable key. Parts whose outcome is unknown are resent later with the same key by `retryPending`; parts Photon
 // accepted are looked up by `confirmRecent` to learn whether they were delivered. Nothing here re-runs a task.
 import { randomUUID } from "node:crypto";
+import { hideCode } from "../iphone/jobs.ts";
 import { renderReply } from "./render.ts";
 import { stateFor, type DeliveryState, type OutboundContent, type OutboxRow, type PhotonOutbox, type SubmitResult } from "./outbox.ts";
 import { localZone } from "../shared/local-time.ts";
@@ -166,9 +167,10 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
      * Sends one whole reply. Each call is its own origin: the ledger's own retries reuse the stored key, so a reply is
      * never sent twice; a reply the hub sends again is a new reply. Throws only when Photon refused a part.
      * `queued` runs in the same transaction that writes the parts (ordered lines with their own connection): what the
-     * reply answers is then done exactly when the reply is safely written, whatever is killed when.
+     * reply answers is then done exactly when the reply is safely written, whatever is killed when. `unnoted`: no note of
+     * what it says is kept (it names what the person had deleted).
      */
-    async sendText(chat: string, text: string, opts: { origin?: string; replyTo?: string; exact?: boolean; queued?: () => void } = {}): Promise<DeliveryState[]> {
+    async sendText(chat: string, text: string, opts: { origin?: string; replyTo?: string; exact?: boolean; unnoted?: boolean; queued?: () => void } = {}): Promise<DeliveryState[]> {
       const origin = opts.origin ?? "reply:" + randomUUID();
       // `exact`: lines a shortcut on the phone reads (ADR-0316); nothing in them is Markdown.
       let rendered: ReturnType<typeof renderReply> = opts.exact ? { messages: [text] } : renderReply(text);
@@ -184,13 +186,16 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
         }
       }
       if (!contents.length) contents.push(...rendered.messages.map((m) => ({ type: "text", format: "plain", text: m }) as const));
+      // Words that would start a shortcut on the phone go out only in `exact` texts, never in a reply a model wrote (E-1507).
+      if (!opts.exact) for (const c of contents) if (c.type === "text") c.text = hideCode(c.text);
       // A native inline reply: the first part answers the message it was asked in.
       if (opts.replyTo && contents[0]) contents[0] = { ...contents[0], replyTo: opts.replyTo };
       // Every part is written before the first is sent, so /stop (cancelQueued) reaches the parts not yet sent.
       const keys = outbox.together(() => {
         opts.queued?.();
-        // What a shortcut on the phone reads never goes out twice: the job would run twice.
-        return contents.map((content, i) => outbox.enqueue(chat, origin, i, content, undefined, Boolean(deps.takeBack) && !opts.exact && content.type === "text").key);
+        // What a shortcut on the phone reads never goes out twice (the job would run twice), and what names something deleted is not kept for it.
+        const again = Boolean(deps.takeBack) && !opts.exact && !opts.unnoted;
+        return contents.map((content, i) => outbox.enqueue(chat, origin, i, content, opts.unnoted ? false : undefined, again && content.type === "text").key);
       });
       if (deps.ordered) return flushFor(chat, keys);
       const states: DeliveryState[] = [];

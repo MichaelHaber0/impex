@@ -26,6 +26,23 @@ test("intent: building or making files loads the workspace group; small talk and
   assert.deepEqual(groupsFor("good morning! how are you", groups), []);
 });
 
+test("E-1466: whatever words stand around the thing he asks for, the tools that make it are there from the first call", async () => {
+  const offered = async (say: string): Promise<string[]> => {
+    const { app, gemini } = testApp({ gemini: [{ reply: "Is that all?" }] });
+    await app.orchestrator.handle(app.orchestrator.createSession(), say, { approve: async () => false }).catch(() => undefined);
+    return (gemini.calls[0]?.tools ?? []).map((t) => t.name);
+  };
+  for (const say of ["Make a 5-slide presentation about the benefits of composting at home.", "I need a 10 slide pitch deck for my bakery", "Can you put together a quick presentation on recycling?"]) {
+    assert.ok((await offered(say)).includes("workspace_make"), say);
+  }
+  assert.ok((await offered("Build me a simple tip calculator app")).includes("workspace_write"));
+  assert.ok((await offered("Make a small web page for my bakery")).includes("site_build"));
+  // Already served by the group its own words load: nothing on top of it, every tool costs room in every call.
+  const sheet = await offered("Make a monthly budget spreadsheet with rent 1200 and food 300");
+  assert.ok(sheet.includes("data_table") && !sheet.includes("workspace_make"), sheet.join(" "));
+  for (const say of ["What is 17 times 23?", "How do I make a good presentation?", "Write a short toast for my sister's wedding"]) assert.ok(!(await offered(say)).includes("workspace_make"), say);
+});
+
 test("Test A in the app: 'build me a website' runs end to end through the agent with no approval asked", { timeout: 120_000 }, async () => {
   let dataDir = "";
   const wsId = () => {
@@ -73,4 +90,14 @@ test("an ordinary question is answered without a workspace or any execution", as
   assert.equal(fs.existsSync(path.join(t.dataDir, "workspaces", "owner")), false);
   assert.ok(![...t.gemini.calls, ...t.groq.calls][0]!.tools!.some((x) => x.name.startsWith("workspace_")), "the workspace tools were not even sent");
   t.app.close();
+});
+
+for (const wrong of ["v1/artifacts", "v1.artifacts"]) test(`E-2133, live 2026-12-25: a download's path that the model wrote as a web address is put right (https://${wrong})`, async () => {
+  const link = (): string => /v1\/artifacts\/[a-z0-9-]+/.exec(t.gemini.calls.at(-1)!.messages.map((m) => m.text).join("\n"))![0];
+  const made = { reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "a", name: "create_artifact", input: { name: "list.md", format: "md", content: "# List\n\nMilk" } }] };
+  const last: FakeStep = { get reply() { return `Here it is: [list.md](https://${link().replace("v1/artifacts", wrong)}). Enjoy.`; } };
+  const t = testApp({ gemini: [made, last, last, last], groq: [] });
+  const r = await t.app.orchestrator.handle({ id: "s-link", messages: [] }, "Write my shopping list as a markdown file: milk", { approve: async () => true });
+  assert.ok(r.text.includes(`[list.md](/${link()})`), r.text);
+  assert.ok(!r.text.includes("https://"), r.text);
 });
