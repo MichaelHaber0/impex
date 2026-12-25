@@ -387,6 +387,12 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     }
     for (const s of byTag(doc, "script")) {
       const src = s.attrs.src;
+      // A browser loads no module from a file on the disk: a finished, tested app did nothing when its owner opened it (E-2132).
+      if (/^module$/i.test(s.attrs.type ?? "") && (src ? !isExternal(src) : /\b(?:from|import)\s*\(?\s*["'`]\.{0,2}\//.test(textOf(s, new Set())))) {
+        const built = s.attrs.crossorigin !== undefined; // what a build tool writes: not to be rewritten by hand
+        here({ id: "needs-server", severity: built ? "minor" : "major", category: "functional", message: "Its script is a module, and a browser loads no module from a file: opened by double-click, as people open what they are sent, the page does nothing. (This test uses a web server, where it works.)", where: describe(s),
+          fix: built ? "Tell the owner that it must be put online or opened through a local web server." : "Use plain scripts: take import and export out of the files, load them in order with <script src=\"...\" defer></script>, and share what they need through one object (window.App = { ... }). A test in Node can still load such a file: globalThis.window = globalThis; await import(\"../site/app.js\")." });
+      }
       if (src) {
         if (isExternal(src)) here({ id: "external-resource", severity: "minor", category: "security", message: `A script loads from another site (${src.slice(0, 60)}).`, where: describe(s), fix: "Download a pinned copy into the site folder, or drop it." });
         else { const r = resolveLocal(page, src); if (r && !site.files.has(r.file)) here({ id: "asset-missing", severity: "blocker", category: "functional", message: `The script ${src} does not exist.`, where: describe(s), fix: "Add the file or correct the path." }); }

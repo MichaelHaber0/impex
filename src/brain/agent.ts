@@ -947,7 +947,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return undefined;
   };
   /** An answer whose only fault is an address this task never opened: the words stay, the address goes (E-1291). */
-  const unopenedOut = (text: string): string => {
+  /** "https://v1/artifacts/...": a model made a web address of a download's path, which then opens nothing (E-2133). Only for a file of this task. */
+  const ownLinks = (text: string): string => text.replace(/\b(?:https?|sandbox):\/{0,3}(v1\/artifacts\/[a-z0-9-]+)/gi, (whole, at: string) => (artifacts.has(`/${at}`) ? `/${at}` : whole));
+  const unopenedOut = (said: string): string => {
+    const text = ownLinks(said);
     if (sources.size === 0 || evidenceProblem(text) !== UNFETCHED) return text;
     const clean = withoutUnopened(text, sources);
     return clean.cites && evidenceProblem(clean.text) === undefined ? clean.text : text;
@@ -1556,7 +1559,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             isError: true,
           };
         } else if (!valid.ok) {
-          result = { text: valid.error, isError: true };
+          result = { text: valid.error, isError: true, errorClass: "invalid", rejected: true }; // it did nothing: the right call settles it (E-96, E-2130)
         } else if (!popupSentBack && tool?.asksMichael && hesitant(askedOf(tool, valid.input))) {
           // E-80: the model asks him whether to do what he asked for. Not shown to him: back to the model, once.
           popupSentBack = true;

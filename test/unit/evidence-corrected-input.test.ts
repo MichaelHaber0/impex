@@ -140,3 +140,23 @@ test("E-96 end to end: a deck made after a rejected file name is a done task, wi
   assert.equal(r.record.status, "done", r.text);
   assert.doesNotMatch(r.text, /workspace_make failed/);
 });
+
+test("E-2130, live 2026-12-25: a call that does not fit the tool's input is recorded as rejected in a real task, so the right call settles it", async () => {
+  // The loop checks the input itself before the registry does, and lost the mark on the way: finished work of every kind ended "not finished".
+  const dir = tmp();
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger });
+  const tools = workspaceTools({ store: new WorkspaceStore({ root: tmp() }), tenant: "owner", dataDir: dir, backends: [new NodePermissionBackend({ pollMs: 100 })], outputsDir: tmp() });
+  const reg = createToolRegistry(tools);
+  const ws = /w-[a-z0-9]{12}/.exec((await reg.execute({ id: "o", name: "workspace_open", input: { title: "Notes", objective: "notes" } }, ctx())).text)![0];
+  const use = (id: string, name: string, input: Record<string, unknown>): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
+  const script: FakeStep[] = [
+    use("t1", "workspace_write", { workspace: "w-placeholder", path: "notes.txt", content: "Water the plants" }),
+    use("t2", "workspace_write", { workspace: ws, path: "notes.txt", content: "Water the plants" }),
+    { reply: "Your notes are in notes.txt." },
+  ];
+  const router = createRouter({ candidates: [findModel("groq", "openai/gpt-oss-120b")!], registry: createRegistry([new FakeProvider("groq", script)]), usage, logger, timeoutMs: 1000, dailyBudgetUsd: 5 });
+  const r = await runTask({ router, tools: reg, logger, system: "sys", maxTokens: 1000, sessionId: "s", tasksFile: path.join(dir, "tasks.jsonl"), limits: { maxSteps: 8, maxTimeMs: 20_000, maxCostUsd: 1 } }, [], "Write my notes into notes.txt");
+  assert.deepEqual(r.record.steps.map((s) => [s.tool, s.ok, s.rejected ?? false]), [["workspace_write", false, true], ["workspace_write", true, false]]);
+  assert.equal(r.record.status, "done", r.text);
+});

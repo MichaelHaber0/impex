@@ -480,14 +480,30 @@ test("E-2069, live 2026-12-24: a call that named nothing, and a refused look at 
   const W = "w-aaaaaaaaaaaa", pass = "Result: PASS (0 blocker, 0 major, 0 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768";
   const opened = step({ tool: "workspace_open", output: `Created workspace ${W}: "Pantry". It is empty.`, risk: "reversible" });
   const check = step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: pass, risk: "read_only" });
+  const shown = step({ tool: "site_preview", input: { action: "start" }, output: "Preview running at http://127.0.0.1:46721/index.html (this computer only)", risk: "reversible" });
   const bad = (tool: string, input: Record<string, unknown>) => step({ tool, input, ok: false, rejected: true, output: `Invalid input for ${tool}: workspace`, risk: "reversible" });
   const look = (url: string, action = "new_tab") => step({ tool: "web_act", input: { action, url }, ok: false, denied: true, output: "Denied: web_act changes stored data after untrusted content was read." });
   const nothing = [bad("workspace_write", { workspace: "w-placeholder", content: "x" }), bad("workspace_open", { id: `${W}-find`, title: "Check" }), look("http://127.0.0.1:46721/index.html")];
-  assert.deepEqual(unsettledActions([opened, ...nothing, check]), []);
-  assert.equal(unsettledActions([opened, ...nothing]).length, 2, "no test followed: only the needless opening is settled");
-  for (const [why, s] of [["it named the file", bad("workspace_write", { workspace: "w-placeholder", path: "site/legal.html", content: "x" })], ["another website", look("https://example.com/")], ["not a look", look("http://127.0.0.1:46721/", "click")]] as Array<[string, StepRecord]>)
-    assert.equal(unsettledActions([opened, s, check]).length, 1, why);
+  assert.deepEqual(unsettledActions([opened, shown, ...nothing, check]), []);
+  assert.equal(unsettledActions([opened, shown, ...nothing]).length, 2, "no test followed: only the needless opening is settled");
+  for (const [why, s] of [["it named the file", bad("workspace_write", { workspace: "w-placeholder", path: "site/legal.html", content: "x" })], ["another website", look("https://example.com/")], ["his own no", { ...look("http://127.0.0.1:46721/"), approved: false }]] as Array<[string, StepRecord]>)
+    assert.equal(unsettledActions([opened, shown, s, check]).length, 1, why);
   assert.equal(unsettledActions([bad("workspace_open", { id: "x" })]).length, 1, "no workspace was ever opened");
+});
+
+test("E-2131, live 2026-12-25: a refused try on IMPEX's own preview leaves nothing undone while the site's full test stands", () => {
+  const W = "w-aaaaaaaaaaaa", pass = "Result: PASS (0 blocker, 0 major, 0 minor, 2 info). Tested in headless Chrome at mobile 360, tablet 768";
+  const check = step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: pass, risk: "read_only" });
+  const go = (url: string) => step({ tool: "web_go", input: { url, workspace: W }, risk: "read_only" });
+  const type = step({ tool: "web_act", input: { action: "type", ref: "e4", text: "Milk", workspace: W }, ok: false, denied: true, output: "Denied: web_act changes stored data." });
+  const own = go("http://127.0.0.1:37481/index.html"), shown = step({ tool: "site_preview", input: { action: "start" }, output: "Preview running at http://127.0.0.1:37481/index.html (this computer only)", risk: "reversible" });
+  assert.deepEqual(unsettledActions([shown, check, own, type]), []);
+  assert.equal(unsettledActions([shown, own, type]).length, 1, "nothing was ever tested");
+  assert.equal(unsettledActions([shown, check, go("https://example.com/order"), type]).length, 1, "another website");
+  assert.equal(unsettledActions([shown, check, own, go("https://example.com/order"), type]).length, 1, "left the preview");
+  assert.equal(unsettledActions([shown, check, step({ tool: "workspace_edit", input: { workspace: W, path: "site/app.js" }, risk: "reversible" }), own, type]).length, 1, "changed since its test");
+  assert.equal(unsettledActions([shown, check, own, { ...type, approved: false }]).length, 1, "his own no is always said");
+  assert.equal(unsettledActions([shown, check, go("http://127.0.0.1:8080/admin"), type]).length, 1, "another program on this computer");
 });
 
 test("E-1978: a page that was not to be changed by hand is no work left undone once the site was built again, or stands as it was tested", () => {

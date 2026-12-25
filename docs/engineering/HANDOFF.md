@@ -17,14 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-24: the website builder finishes a site on free models (Claude Code, branch claude/project-thread-715u7p, PR #210; ADR-0360..0362, E-1298, E-1392, E-1399..E-1419, E-1970..E-1989, E-2050..E-2069)
+## 2026-12-24: the website builder finishes a site on free models (Claude Code, branch claude/project-thread-715u7p, PR #210; ADR-0360..0362, E-1298, E-1392, E-1399..E-1419, E-1970..E-1989, E-2050..E-2069, E-2130..E-2133)
 - Why: on 04699b35 a free model needed 879 s for one site, had 5 of 6 descriptions refused, wrote the form by hand and found no pictures. Nearly every stop was IMPEX's own.
 - Changed: `src/sitebuilder/` (new: `spec-read`, `markup`, `fix`, `facts`, `owner-words`, `asked-forms`, `picture-words`, `unfinished`, `hand-edits`), what a passed check stands for in `src/brain/{evidence,deliverables,plan,step-work,carry-on}.ts`, questions nobody can answer in `src/notify/prompts.ts` + `src/chat/{hub,questions}.ts`, bracket repair in `src/models/providers/tool-args.ts`, message boxes in `src/workspace/browser.ts`.
 - Verified: every website-builder test file with real headless Chrome, the seven offline evals, CI on the PR. Independent reviewers ran attack scripts four times; every finding is a test or a row in `ISSUES.md`.
-- Live (keyless free models, cloud container, $0): seven website runs: PASS 879 s before this work, then 563 s, 840 s and 216 s (the newest); 1 FAIL, 2 not finished, 1 finished but poor. Four app runs: none passed; the last ended because every free model was at its limit. `docs/evals/live-site-2026-12-24.md`.
+- Live (keyless free models, cloud container, $0): seven website runs: PASS 879 s before this work, then 563 s, 840 s and 216 s (the newest); 1 FAIL, 2 not finished, 1 finished but poor. Seven app runs: no full pass, see Open. `docs/evals/live-site-2026-12-24.md`.
 - Whoever merges after this: PR 200 gives a call without `workspace` a default, `inItsDescription` (`app.ts`) must resolve it the same way; PR 203's `put`/`noteWritten` is also needed where `.site/edited/`, `takeAlong` and the credits are written; PRs 202 and 207 touch the same lines of `chat/hub.ts`, PR 204 `evidence.ts`, `deliverables.ts` and `plan.ts`: keep both sides, then run every `sitebuilder-*`, `chat-questions` and `execution-evidence` test.
 - Not verified: the owner's PC, a phone (E-1410), pictures at a busy time, anyone but a test looking at a finished site.
-- Open: E-1412 (half in PR 201), E-733 (a rate, not single runs), E-734, E-740. Own id block used up. A small app on free models: one worked (run 5, 20 min), its answer was still withheld (E-2067 to E-2069, fixed after it); no full pass.
+- Open: E-1412 (half in PR 201), E-733 (a rate, not single runs), E-734, E-740. Next free: E-2134 to E-2139. Small apps on free models: seven runs, two delivered an app that works (runs 5 and 7, 18 to 20 min), neither a full pass: an answer withheld, an app that needs a web server (fixed after them, E-2067 to E-2069, E-2130 to E-2133).
 
 ## 2026-12-24: the paid Claude help after its independent review (Claude Code, branch claude/project-thread-4ky1uc, PR 253; E-1900..E-1909)
 - Why: the reviewer found rare cases in which the total could be passed, and unclear rules about whose words count and how the key is kept. No key was ever entered.

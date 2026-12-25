@@ -152,16 +152,22 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
 
 /**
  * A failed call that would have left nothing behind (E-2069): a workspace opened wrongly while one is open, a write that named no
- * file, and a refused look at this computer's own preview, the last two only when the site then passed its full test. A write that
+ * file, and a refused try on this computer's own preview, the last two only when the site passed its full test. A write that
  * named its file, and anything on another website, stay undone.
  */
 function nothingLost(steps: readonly StepRecord[], i: number): boolean {
   const s = steps[i]!, input = inputOf(s);
   if (s.unknown) return false;
   if (s.tool === "workspace_open") return Boolean(s.rejected) && !s.denied && steps.some((x) => x.ok && x.tool === "workspace_open");
-  const looked = s.tool === "web_act" && Boolean(s.denied) && s.approved !== false && input.action === "new_tab" && /^http:\/\/(?:127\.0\.0\.1|localhost):\d+(?:[/?#]|$)/.test(String(input.url ?? ""));
   const named = s.tool === "workspace_write" && Boolean(s.rejected) && !s.denied && (input.path === undefined || input.path === "");
-  return (looked || named) && steps.slice(i + 1).some(siteProved);
+  if (named) return steps.slice(i + 1).some(siteProved);
+  if (s.tool !== "web_act" || !s.denied || s.approved === false) return false;
+  // Where it was: the address it named, else the page that was opened last. The site's full test tries the same page (E-2131).
+  const at = String(input.url ?? inputOf(steps.slice(0, i).findLast((x) => x.ok && x.tool === "web_go") ?? s).url ?? "");
+  const proof = steps.findLastIndex(siteProved);
+  const preview = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+(?=[/?#]|$)/.exec(at)?.[0];
+  return preview !== undefined && steps.some((x) => x.ok && x.tool === "site_preview" && x.output.includes(`${preview}/`)) && proof >= 0
+    && !steps.slice(proof + 1).some((x) => changesSite(x, workspaceOf(steps[proof]!), siteDirOf(steps[proof]!)));
 }
 
 /** What a step acted on, for "the newest result on the same thing": a website by its folder, anything else by its target fields. */

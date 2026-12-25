@@ -74,3 +74,13 @@ test("an ordinary question is answered without a workspace or any execution", as
   assert.ok(![...t.gemini.calls, ...t.groq.calls][0]!.tools!.some((x) => x.name.startsWith("workspace_")), "the workspace tools were not even sent");
   t.app.close();
 });
+
+test("E-2133, live 2026-12-25: a download's path that the model wrote as a web address is put right", async () => {
+  const link = (): string => /v1\/artifacts\/[a-z0-9-]+/.exec(t.gemini.calls.at(-1)!.messages.map((m) => m.text).join("\n"))![0];
+  const made = { reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "a", name: "create_artifact", input: { name: "list.md", format: "md", content: "# List\n\nMilk" } }] };
+  const last: FakeStep = { get reply() { return `Here it is: [list.md](https://${link()}). Enjoy.`; } };
+  const t = testApp({ gemini: [made, last, last, last], groq: [] });
+  const r = await t.app.orchestrator.handle({ id: "s-link", messages: [] }, "Write my shopping list as a markdown file: milk", { approve: async () => true });
+  assert.ok(r.text.includes(`[list.md](/${link()})`), r.text);
+  assert.ok(!r.text.includes(`https://${link()}`));
+});

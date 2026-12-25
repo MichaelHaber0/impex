@@ -304,3 +304,12 @@ test("E-2062: the label of a form's field (\"Item name:\") is no stand-in for a 
   await assert.rejects(async () => k.call("site_check", { workspace: ws, staticOnly: true }), /index\.html stands in the workspace itself: call it with dir "\."/);
   for (const dir of [".", "./"]) assert.match((await k.call("site_check", { workspace: ws, dir, staticOnly: true })).text, /^Checked: \.\/ in workspace/m);
 });
+
+test("E-2132, live 2026-12-25: a page whose script is a module does nothing when its file is opened by double-click, and the check says so", () => {
+  const found = (script: string) => { const dir = tmp(); fs.writeFileSync(path.join(dir, "index.html"), `<!doctype html><html lang="en"><head><title>Pantry</title></head><body><main><h1>Pantry</h1></main>${script}</body></html>`); fs.writeFileSync(path.join(dir, "app.js"), "export const x = 1;"); const f = new Findings(); checkStatic(scanSite(dir), f, {}); return f.list.filter((x) => x.id === "needs-server"); };
+  const [f] = found(`<script type="module" src="app.js"></script>`);
+  assert.equal(f?.severity, "major"); assert.match(f!.message, /double-click/); assert.match(f!.fix, /defer/);
+  assert.equal(found(`<script type="module">import { x } from "./app.js"; x;</script>`)[0]?.severity, "major");
+  assert.equal(found(`<script type="module" crossorigin src="app.js"></script>`)[0]?.severity, "minor", "a build tool's output: only to be said");
+  for (const ok of [`<script src="app.js" defer></script>`, `<script type="module">document.title = "x";</script>`]) assert.deepEqual(found(ok), []);
+});
