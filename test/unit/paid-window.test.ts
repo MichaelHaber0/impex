@@ -8,11 +8,12 @@ import os from "node:os";
 import path from "node:path";
 import { CLAUDE_HELPERS } from "../../src/config/paid.ts";
 import { startHttpServer } from "../../src/http/server.ts";
+import { createWho, PROOF } from "../../src/http/who.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { KEY, ORG, OTHER_ORG, claudeWire, onlyClaude, type WireReply } from "./claude-wire.ts";
 import { testApp } from "./helpers.ts";
 
-const TOKEN = "w".repeat(32);
+const TOKEN = "w".repeat(32), OWN = "o".repeat(43);
 const ASKED = "Use Sonnet 5.6: what is a monad?";
 const ENTER = { action: "enter", key: KEY, organization: ORG };
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -21,10 +22,10 @@ async function win(t: { after(fn: () => unknown): void }, o: { free?: FakeStep[]
   const wire = claudeWire(o.claude ?? { text: "Sonnet's answer." }, o.whose);
   const copies = process.env.IMPEX_LOCK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "impex-locks-")); // never the real home folder
   const ta = testApp({ gemini: o.free ?? [] }, {}, { fetch: onlyClaude(wire) });
-  const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0 });
+  const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0, who: createWho({ windowKey: OWN }) });
   t.after(() => srv.close());
   const base = `http://127.0.0.1:${srv.port}`;
-  const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+  const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", [PROOF]: `window ${OWN}` }; // as the desktop app sends it
   const ask = async (route: string, init: RequestInit = {}) => {
     const res = await fetch(base + route, { headers, ...init });
     const text = await res.text();

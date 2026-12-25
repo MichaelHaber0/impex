@@ -27,6 +27,8 @@ const WINDOW_BACKGROUND = "#151515";
 const arg = (name) => { const a = process.argv.find((x) => x.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : undefined; };
 
 delete process.env.IMPEX_STARTED_BY; // opened by a program of IMPEX: the IMPEX this app starts is still his (ADR-0408)
+const handedKey = process.env.IMPEX_WINDOW_KEY; // from the IMPEX that opened this app: its requests show it (address.cjs)
+delete process.env.IMPEX_WINDOW_KEY; // no program this app starts finds it, but IMPEX
 
 const INSTALLED = installedAt(ROOT); // the downloaded app (ADR-0412): its launcher starts and updates it
 const APP_ID = INSTALLED ? "IMPEX.App" : "IMPEX.Desktop";
@@ -37,12 +39,13 @@ nativeTheme.themeSource = "dark"; // a dark title bar to match the app
 
 // ---------- IMPEX's settings, read each time (the token stays on this PC; it goes after "#" and is never sent) ----------
 const setting = createSettings(path.join(ROOT, ".env"));
-const address = createAddress({ setting });
+const address = createAddress({ setting, key: handedKey });
 const NODE = arg("node") || process.env.IMPEX_NODE || "node";
 const output = createOutput(path.join(app.getPath("userData"), "impex-output.log")); // what IMPEX prints when this app started it
 
 // ---------- one app ----------
-if (!app.requestSingleInstanceLock()) { app.quit(); return; }
+// `--key`: IMPEX only gives the open window its key; without an open window there is nothing to do.
+if (!app.requestSingleInstanceLock(handedKey ? { key: handedKey } : {}) || process.argv.includes("--key")) { app.quit(); return; }
 let win = null;
 let tray = null;
 let quitting = false;
@@ -53,7 +56,10 @@ let said = { state: "starting" }; // what the keeper said last
 let waitingFor = ""; // what the waiting page says
 
 // Opened again (the icon, the pet, the wake word): bring the window forward with the newest version of the app.
-app.on("second-instance", (_e, argv) => openAgain(argv.includes("--wake")));
+app.on("second-instance", (_e, argv, _folder, data) => {
+  address.take(data?.key);
+  if (!argv.includes("--key")) openAgain(argv.includes("--wake"));
+});
 function openAgain(wake) {
   showWindow(wake);
   if (!wake && win && !win.isDestroyed() && atImpex(win.webContents.getURL())) win.webContents.reloadIgnoringCache();
@@ -65,7 +71,7 @@ function startImpex() {
   const out = output.open();
   try {
     const child = spawn(nodeProgram(NODE), [path.join(ROOT, "src", "cli", "app.ts")], {
-      cwd: ROOT, detached: true, stdio: ["ignore", out, out], windowsHide: true, env: { ...process.env, IMPEX_NO_WINDOW: "1" },
+      cwd: ROOT, detached: true, stdio: ["ignore", out, out], windowsHide: true, env: { ...process.env, ...address.fresh(), IMPEX_NO_WINDOW: "1" },
     });
     child.unref();
     return child;
@@ -188,6 +194,7 @@ function applyWaiting() {
   if (relaunchWaiting && quiet()) {
     const visible = win && !win.isDestroyed() && win.isVisible();
     quitting = true;
+    Object.assign(process.env, address.given()); // the app that starts now goes on with the key IMPEX knows
     app.relaunch({ args: process.argv.slice(1).filter((a) => a !== "--hidden").concat(visible ? [] : ["--hidden"]) });
     app.exit(0);
     return;
@@ -321,7 +328,15 @@ app.on("web-contents-created", (_e, page) => {
   page.on("will-navigate", (e, url) => { if (!atImpex(url) && !url.startsWith("data:")) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); } });
 });
 
+/** From IMPEX's own page to IMPEX. A site it published, a page in a frame and a page from elsewhere have another origin: they get no key. */
+const fromOwnPage = ({ url, frame }) => { try { return atImpex(url) && Boolean(frame) && !frame.parent && atImpex(frame.origin); } catch { return false; } }; // the frame may be gone by now
+
 app.whenReady().then(() => {
+  session.defaultSession.webRequest.onBeforeSendHeaders((d, go) => go({ requestHeaders: fromOwnPage(d) ? { ...d.requestHeaders, ...address.proof() } : d.requestHeaders }));
+  session.defaultSession.webRequest.onHeadersReceived((d, go) => {
+    if (fromOwnPage(d)) address.answered(Object.entries(d.responseHeaders ?? {}).find(([name]) => name.toLowerCase() === "x-impex-window")?.[1]);
+    go({});
+  });
   // The microphone, notifications and the clipboard for IMPEX's own pages only.
   session.defaultSession.setPermissionRequestHandler((wc, perm, ok) => ok(atImpex(wc.getURL()) && ["media", "notifications", "clipboard-sanitized-write", "clipboard-read", "fullscreen"].includes(perm)));
   session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => atImpex(origin) && ["media", "notifications", "clipboard-sanitized-write", "clipboard-read"].includes(perm));

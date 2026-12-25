@@ -66,5 +66,6 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/push/test": chat("web push is the window's way of reaching a phone; iMessage is the push"),
   "/v1/push/message/": chat("web push is the window's way of reaching a phone; iMessage is the push"),
   "/v1/wake": chat("the window's idle wake-up; not a feature"),
+  "/v1/window": chat("how IMPEX and its desktop window find each other again; not a feature"),
   "/v1/wallpaper": chat("the window's background picture; not a feature"),
 };
