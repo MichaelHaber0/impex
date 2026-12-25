@@ -62,6 +62,14 @@ export function needsFromHim(answer: string, done = false): boolean {
   });
 }
 
+/** How a file is to look, which IMPEX decides itself when it has what goes in. */
+const LOOKS = /\b(?:lay(?:ing)?[ -]?(?:it |them |this )?out|layout|laid out|columns?|rows?|headers?|headings?|format(?:ted|ting)?|style|colou?rs?|organi[sz]ed?|arranged?|sorted|file ?name|name the (?:file|sheet)|total row|totals?)\b/i;
+/** Every question in this short answer is about how the file should look (E-2018). */
+export function asksOnlyLooks(answer: string): boolean {
+  const asks = sentences(answer).filter((s) => needsFromHim(s));
+  return asks.length > 0 && asks.every((s) => LOOKS.test(s));
+}
+
 // E-2012: his next message gives it: "Make a Word document with my prices", "Please send me the list first.", "cut 40, color 90". Read as a request of its own it
 // had no tool that makes a document and no check of what was made: the list written in the chat was called done. It goes on with what he ordered.
 // He writes several things in one message, so each piece is judged by itself: "I'll send the rest later" does not undo "cut 40" in front of it.
