@@ -34,7 +34,7 @@ const BESIDE = new Set("actually again already anymore btw bro dude earlier ever
 const WRITTEN: Record<string, string> = { ...SHORT, colour: "color", st: "street", ave: "avenue", rd: "road", apt: "apartment", jan: "january", feb: "february", mar: "march", apr: "april", jun: "june", jul: "july", aug: "august", sep: "september", sept: "september", oct: "october", nov: "november", dec: "december",
   mon: "monday", tue: "tuesday", tues: "tuesday", wed: "wednesday", thu: "thursday", thurs: "thursday", fri: "friday", sat: "saturday", sun: "sunday" };
 const HOW = /\bhow (?:much|many|old|long|tall|far|often|big|heavy|early|late)\b/g;
-const named = (t: string): string[] => [...new Set((t.normalize("NFKC").toLowerCase().replace(/['’]/g, "").replace(HOW, " ").match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => WRITTEN[w] ?? w))].filter((w) => !EMPTY.has(w) && (w.length > 1 || /\d/.test(w)));
+const named = (t: string): string[] => [...new Set((t.normalize("NFKC").toLowerCase().replace(/['’]/g, "").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").replace(HOW, " ").match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => WRITTEN[w] ?? w))].filter((w) => !EMPTY.has(w) && (w.length > 1 || /\d/.test(w)));
 /** The same with "name" in it, for "all but my name". */
 const content = (t: string): string[] => [...named(t), ...(/\bname\b/i.test(t) ? ["name"] : [])];
 /** One word and its endings, or one family of words: "live" and "lives", "allergy" and "allergic". Not "ann" and "anna", nor "car" and "card". */
@@ -291,7 +291,9 @@ function together(texts: readonly string[]): string[][] {
 /** How the talk just before says a text: "yes", or "near" where only a part of a long sentence of IMPEX's does (E-2140). */
 type Spoken = "yes" | "near" | undefined;
 function spokenOf(before: readonly (string | undefined)[]): (text: string) => Spoken {
-  const texts = before.filter((t) => t !== undefined), last = together(texts), own = new Set(together(texts.slice(0, 1)).map((x) => x.join(" "))), long = last.length > 1;
+  // Their own message as a whole when it is short; IMPEX's answer sentence by sentence, also a short one: it has the words of many a note.
+  const texts = before.filter((t) => t !== undefined), mine = together(texts.slice(0, 1)), answer = texts.slice(1).flatMap((t) => t.split(/(?<=[.!?…])\s+|\n+/)).flatMap((x) => together([x]));
+  const last = [...mine, ...answer], own = new Set(mine.map((x) => x.join(" "))), long = last.length > 1;
   const theirs = last.map((l) => own.has(l.join(" "))), all = [...new Set(last.flat())], look = lookOf(all), at = new Map<string, number[]>(all.map((w) => [w, []]));
   for (const [i, l] of last.entries()) for (const w of new Set(l)) at.get(w)!.push(i);
   // Which sentences have a word is looked up once for each word: comparing every sentence of a chat with each of these held everybody up (E-2141).
@@ -492,7 +494,7 @@ export function forgetTool(o: {
       tenant.erase(notes.map((m) => m.id), [...gone]);
       lost.push(...notes.map((m) => m.text), ...found.orders.flatMap((x) => [x.whole, ...x.parts]).filter((x) => !open.includes(x)).map((x) => x.said));
       return done(notes.length ? `Deleted: ${quote(notes.map((m) => m.text))}. ${notes.length > 1 ? "They are" : "It is"} gone from my notes, and so are the messages that said it.`
-        : "Deleted: the messages in which you said that, and my answers to them. I had no note of it.", says, open.length ? ` Nothing is saved about ${quote(open.map((x) => x.said))}: if they asked to forget that too, say so.` : "", messages.filter((m) => gone.has(m.id)).map((m) => m.text));
+        : "Deleted: the messages in which you said that, and my answers to them. I found no note that says it.", says, open.length ? ` Nothing is saved about ${quote(open.map((x) => x.said))}: if they asked to forget that too, say so.` : "", messages.filter((m) => gone.has(m.id)).map((m) => m.text));
     },
   };
 }

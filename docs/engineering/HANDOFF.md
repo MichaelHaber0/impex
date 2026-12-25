@@ -17,10 +17,10 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-25: "forget that" after long answers, part two (Claude Code, branch claude/project-thread-308tf2, E-2140, E-2141)
+## 2026-12-25: "forget that" after long answers, part two (Claude Code, branch claude/project-thread-308tf2, PR 283, E-2140..E-2142)
 - Why: the independent review of PR 205 left two findings for after the release (205-27, 205-28).
-- Changed: `src/public/forget.ts` (`spokenOf` looks words up in an index and knows "near"; IMPEX's own long sentence must be about the note for half of its words, else it asks), `src/public/conversation.ts` (a bare "Okay." after a refused deletion gets the question).
-- Verified: both tests failed before; the area's 103 files; the reviewer's lists (0 of 50 wrong deletions, was 4; long chats 0.3 s, was 16 s). All mocked.
+- Changed: `src/public/forget.ts` (`spokenOf` looks words up in an index and knows "near"; IMPEX's own long sentence must be about the note for half of its words, else it asks; the same in a short answer, E-2142), `src/public/conversation.ts` (a bare "Okay." after a refused deletion gets the question).
+- Verified: the tests failed before; the area's 103 files; the reviewer's lists (0 of 116 wrong deletions, was 16; long chats 0.3 s, was 16 s). All mocked.
 - Not verified: a live model, a real phone.
 - Open: text made only of words with one beginning still takes about 2 s; 205-25's wider suggestion.
 

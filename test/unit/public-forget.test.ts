@@ -108,7 +108,7 @@ test("E-1611: what was never noted is deleted from the chat; the request itself 
   await s.say(alice, "i have diabetes, what can i eat");
   await s.say(alice, "what's the capital of france");
   const said = (await s.say(alice, "forget that i have diabetes. what is the capital of peru?")).join("\n");
-  assert.match(said, /^Deleted: the messages in which you said that, and my answers to them\. I had no note of it\.\n\nDone\. And the capital of Peru is Lima\.$/);
+  assert.match(said, /^Deleted: the messages in which you said that, and my answers to them\. I found no note that says it\.\n\nDone\. And the capital of Peru is Lima\.$/);
   assert.doesNotMatch(stored(s, a), /diabetes/);
   assert.match(stored(s, a), /capital of france/);
 });
@@ -506,13 +506,30 @@ test("E-2140: a note that IMPEX's long answer names inside a sentence is deleted
   assert.match((await named.s.say(alice, "forget that")).join("\n"), /^Deleted: “i'm allergic to peanuts”/);
   assert.deepEqual(notes(named.s, named.a), ["my cousin is called abigail"]);
   const open = await afterCooking(t, "that"), said = (await open.s.say(alice, "forget that")).join("\n");
-  assert.match(said, /Do you want me to delete “i'm allergic to peanuts”\?/, "not \"I had no note of it\" while it is there");
+  assert.match(said, /Do you want me to delete “i'm allergic to peanuts”\?/, "not \"I found no note that says it\" while it is there");
   assert.equal(notes(open.s, open.a).length, 2, "and nothing goes before the yes");
   await open.s.say(alice, "yes");
   assert.deepEqual(notes(open.s, open.a), ["my cousin is called abigail"], "a yes deletes that one and no other");
   const two = await afterCooking(t, "that", ["i'm allergic to peanuts", "i work three days a week"]);
   assert.match((await two.s.say(alice, "forget that")).join("\n"), /not sure which note you mean: “.*peanuts”, “.*week”|not sure which note you mean: “.*week”, “.*peanuts”/);
   assert.equal(notes(two.s, two.a).length, 2);
+});
+
+test("E-2142: after a short answer too, \"forget that\" takes no note that only shares words with it", async (t) => {
+  const movie = "Paddington 2 is warm and funny, and both kids and grown-ups like it. If you want something light for tonight, try that. For a thriller go with Knives Out.";
+  const talk = async (facts: string[], ask: string, answer: string) => {
+    const s = await setup(t, (req, last) => (req.messages.at(-1)!.role === "tool" ? { text: "Okay." } : /^forget/.test(last) ? { tools: [["forget_memory", { about: "that" }]] } : { text: last === ask ? answer : "Okay." }));
+    const a = await s.pair(alice), tenant = s.platform.store.tenant(a);
+    for (const text of facts) tenant.remember({ layer: "fact", text, source: "user" });
+    await s.say(alice, ask);
+    return { said: (await s.say(alice, "forget that")).join("\n"), left: notes(s, a) };
+  };
+  const other = ["likes light food", "my kids like thriller movies"], one = await talk(other, "what movie tonight", movie);
+  assert.deepEqual(one.left.sort(), other);
+  const both = await talk([...other, "my cat is called luna"], "whats my cats name", "Your cat is called Luna. Want a movie for tonight, something light?");
+  assert.deepEqual(both.left.sort(), other, "what the answer does say goes");
+  const rent = await talk(["my rent is 1450", "makes 3200 a month"], "what is my rent", "Your rent is $1,450.");
+  assert.deepEqual(rent.left, ["makes 3200 a month"], "1,450 is 1450");
 });
 
 test("E-2141: many long messages of common words are searched without holding everybody up", async (t) => {
