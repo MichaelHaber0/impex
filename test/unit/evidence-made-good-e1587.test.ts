@@ -25,7 +25,7 @@ const failed = (tool: string, input: unknown, output: string, s: Partial<StepRec
 const sh = (command: string, s: Partial<StepRecord> = {}) => step("shell", { command }, { risk: "consequential", ...s });
 
 /** Runs a task whose model answers with these calls, one by one, on the real code tools in a fresh folder. */
-async function run(calls: (dir: string) => Array<[string, unknown]>, files: Record<string, string> = {}): Promise<{ steps: StepRecord[]; status: string; text: string }> {
+async function run(calls: (dir: string) => Array<[string, unknown]>, files: Record<string, string> = {}): Promise<{ steps: StepRecord[]; status: string; text: string; told: string }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "e1587-"));
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
   const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger });
@@ -33,13 +33,14 @@ async function run(calls: (dir: string) => Array<[string, unknown]>, files: Reco
   fs.mkdirSync(ws);
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(ws, name), text);
   const script: FakeStep[] = [...calls(ws).map(([name, input], i): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id: `t${i}`, name, input }] })), { reply: "Wrote the notes." }];
-  const router = createRouter({ candidates: [findModel("groq", "openai/gpt-oss-120b")!], registry: createRegistry([new FakeProvider("groq", script)]), usage, logger, timeoutMs: 1000, dailyBudgetUsd: 5 });
+  const fake = new FakeProvider("groq", script);
+  const router = createRouter({ candidates: [findModel("groq", "openai/gpt-oss-120b")!], registry: createRegistry([fake]), usage, logger, timeoutMs: 1000, dailyBudgetUsd: 5 });
   const opts: TaskOptions = {
     router, tools: createToolRegistry(codeTools({ workspace: ws })), logger, system: "sys", maxTokens: 1000, sessionId: "s", tasksFile: path.join(dir, "tasks.jsonl"),
     limits: { maxSteps: 12, maxTimeMs: 20_000, maxCostUsd: 1 }, autonomy: "full",
   };
   const r = await runTask(opts, [], "Write two notes files");
-  return { steps: r.record.steps, status: r.record.status, text: r.text };
+  return { steps: r.record.steps, status: r.record.status, text: r.text, told: fake.calls.at(-1)!.messages.map((m) => (m.role === "tool" ? m.text : "")).filter(Boolean).at(-1) ?? "" }; // told: the answer to the last call
 }
 
 test("E-1587: a call the agent itself refuses for its input is recorded as one that did nothing", async () => {
@@ -95,6 +96,18 @@ test("E-1643: a second file does not stand for the first that was never written"
   assert.equal(unsettledActions([failed("email_draft", { to: "a@x.test", body: "Hi" }, "Invalid input", { rejected: true }), step("email_draft", { to: "b@x.test", subject: "S", body: "Hi" })]).length, 1);
 });
 
+test("E-1643: another file of the same project does not stand for the first either, nor another edit for one without its path", () => {
+  const workspace = "w-aaaaaaaaaaaa", refused = (tool: string, input: object) => failed(tool, { workspace, ...input }, `Invalid input for ${tool}`, { rejected: true });
+  const open = (first: ReturnType<typeof failed>, tool: string, input: object) => unsettledActions([first, step(tool, { workspace, ...input })]).length;
+  assert.equal(open(refused("workspace_write", { path: "a.md" }), "workspace_write", { path: "b.md", content: "about pears" }), 1); // its text was missing
+  assert.equal(open(refused("workspace_make", { path: "prices.xlsx" }), "workspace_make", { path: "costs.xlsx", table: { columns: ["cost"], rows: [[1]] } }), 1);
+  assert.equal(open(refused("workspace_write", { path: "a.md" }), "workspace_write", { path: "a.md", content: "about apples" }), 0);
+  // An edit without its path (E-1795) is made by one that leaves the same text, whether it names less of the line or more.
+  const edit = refused("workspace_edit", { find: "Square,2.9%", replace: "Square,3.3%" });
+  for (const [find, replace] of [["Square,2.9%", "Square,3.3%"], ["2.9%", "3.3%"], ["Square,2.9%,yes", "Square,3.3%,yes"]]) assert.equal(open(edit, "workspace_edit", { path: "data.csv", find, replace }), 0, find);
+  for (const [find, replace] of [["Square", "Block"], ["2.9%", ""], ["Stripe,2.9%", "Stripe,3.1%"]]) assert.equal(open(edit, "workspace_edit", { path: "data.csv", find, replace }), 1, find);
+});
+
 /** One line of the shell of this computer that puts a text into a file. */
 const put = (text: string, file: string) => (process.platform === "win32" ? `Set-Content -Path '${file}' -Value '${text}'` : `printf '%s\\n' '${text}' > '${file}'`);
 
@@ -126,6 +139,17 @@ test("E-1588, E-1643: a file that a file tool could not write is written once it
   }
   // Written and then lost again: the last state counts.
   assert.equal((await go((ws) => [["shell", { command: put(words, path.join(ws, "notes.md")) }], ["shell", { command: copy(ws, "old.md", "notes.md") }]])).status, "incomplete");
+});
+
+test("E-1588: a plan step that names the edit is not held back once the file holds the change", async () => {
+  const title = "Correct notes.md with edit_code", closed = async (text: string) => (await run((ws) => [
+    ["update_plan", { steps: [{ title, status: "in_progress" }] }],
+    ["edit_code", { path: path.join(ws, "notes.md"), old_text: "text that is not there", new_text: "apples pears plums" }],
+    ["shell", { command: put(text, path.join(ws, "notes.md")) }],
+    ["update_plan", { steps: [{ title, status: "done", note: "it is in the file" }] }],
+  ], { "notes.md": "old text\n" })).told;
+  assert.match(await closed("something else"), /Step 1 stays in progress: the newest result of edit_code is a failure/);
+  assert.doesNotMatch(await closed("apples pears plums"), /stays in progress/);
 });
 
 test("E-1993: a file that never ends or that nobody writes to does not hold up the look at a failed call", { skip: process.platform !== "linux" }, () => {

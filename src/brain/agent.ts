@@ -1055,6 +1055,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       && record.steps.slice(i + 1).some((x) => x.ok && x.risk !== undefined && x.risk !== "read_only" && family(x.tool) === family(failed!.tool));
   };
   const planEvidence = (): PlanEvidence => {
+    failedChanges.settle(); // an edit that failed and was then made another way holds no step back
     const steps = wholeRecord(), failing = failingTools(steps, (i) => i >= earlier.length && replanned(i - earlier.length));
     return { okSteps: shown.length, okChanges: shown.filter((s) => s.changes).length, openedAt, changeOpenedAt, shown, asked: userText, sendsHeld: holdsEverySend(userText), failing, doneOtherwise: doneOtherwise(steps, failing) };
   };

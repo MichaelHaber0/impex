@@ -53,6 +53,11 @@ test("E-1582: calculate takes sums the way models write them: with their result,
   for (const [bad, why] of [["250 + 60; 5 * apples", /In "5 \* apples": Unknown name "apples"/], ["2 * x = 10", /Unknown name "x"/], ["total = ", /Expression ended early/], ["=", /Expression ended early/], [";", /Expression ended early/], ["net = 5; net() = 4", /Unexpected/]] as const) {
     await assert.rejects(async () => out(bad), why, bad);
   }
+  // A number of days has a name as well; a day, or hours and minutes, is no number for the sums behind it.
+  assert.match(await out("days = 2027-01-12 - 2026-12-24; cost = days * 35"), /^days = 2027-01-12 - 2026-12-24 = 19 days.*\ncost = days \* 35 = 665$/);
+  assert.match(await out("nights = 5; nights = 2027-01-12 - 2026-12-24; cost = nights * 35"), /cost = nights \* 35 = 665$/); // 175 went by the name's first value
+  assert.match(await out("due = 2026-12-24 + 45 = 2027-02-07; again = date(2026,12,24) + timedelta(days=45) = Feb 7, 2027"), /^due = 2026-12-24 \+ 45 = Sunday, February 7, 2027 .*\nagain = date.* = Sunday, February 7, 2027 /);
+  for (const no of ["due = 2026-12-24 + 45; x = due * 2", "t = 2026-12-25T12:00 - 2026-12-24T09:00; h = t * 24", "t = 5; t = 2026-12-25T12:00 - 2026-12-24T09:00; h = t * 24"]) await assert.rejects(async () => out(no), /Unknown name "(?:due|t)"/, no);
   // The answer check reads the receipt: any of the results may be the one asked for, a different number is not.
   const step = (output: string): StepRecord => ({ tool: "calculate", input: {}, ok: true, output, latencyMs: 1 });
   const receipt = step(await out("net = 310; tax = net * 8%; total = net + tax"));

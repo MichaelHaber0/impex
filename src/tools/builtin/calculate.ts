@@ -165,14 +165,17 @@ export function workOut(text: string): string {
   if (!lines.length) throw new Error("Expression ended early");
   const names = new Map<string, number>();
   return lines.map((line) => {
-    // "2027-01-12 - 2026-12-24" is about days. Asked before the line is cut at "=": "timedelta(days=45)" holds one.
-    const [, name = "", rest] = /^(\p{L}[\p{L}\p{N}_ ]*?\s*:?=\s*)?(.*?)(?:\s*=\s*(?:\?*|\d+(?: days?)?))?$/su.exec(line.trim())!;
-    const dated = dateSum(rest!, evaluate, formatNumber);
-    if (dated !== undefined) return `${name}${rest} = ${dated}`;
-    const parts = line.split(/:=|==?|≈/).map((p) => p.trim());
+    const parts = line.split(/(?<!\([^()]*)(?::=|==?|≈)/).map((p) => p.trim()); // not at the "=" inside "timedelta(days=45)"
     const label = parts.length > 1 && LABEL.test(parts[0]!) ? parts.shift()! : undefined;
     const sum = parts.shift()!;
     let value: number;
+    const dated = dateSum(sum, evaluate, formatNumber); // "2027-01-12 - 2026-12-24" is about days, not numbers
+    if (dated !== undefined) {
+      // A number of days may be used by the sums behind it; a day, or hours and minutes, is no such number.
+      const n = /\b(?:hour|minute)/.test(dated) ? undefined : /^-?\d+(?:\.\d+)?(?= days?\b|$)/.exec(dated)?.[0], as = label?.toLowerCase().replace(/ +/g, "_");
+      if (as) { if (n === undefined) names.delete(as); else names.set(as, Number(n)); }
+      return `${label ? `${label} = ` : ""}${sum} = ${dated}`;
+    }
     try { value = evaluate(sum, names); } catch (e) { throw lines.length > 1 && e instanceof Error ? new Error(`In "${line}": ${e.message}`) : e; }
     if (label) names.set(label.toLowerCase().replace(/ +/g, "_"), value);
     const wrong = parts.find((p) => p && !/^\?+$/.test(p) && !agrees(p, value, names));

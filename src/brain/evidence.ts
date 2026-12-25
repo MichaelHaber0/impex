@@ -162,6 +162,9 @@ function linesOf(input: Record<string, unknown>): string[] {
   const old = new Set(typeof input.old_text === "string" ? input.old_text.split("\n").map((l) => l.trim()) : []);
   return [...new Set(out)].filter((l) => !old.has(l));
 }
+/** Whether an edit, made in the text that another one was to replace, leaves what that one was to put there: "2.9%" to "3.3%" is "Square,2.9%" to "Square,3.3%" (E-1795). */
+const makes = (edit: Record<string, unknown>, other: Record<string, unknown>): boolean =>
+  edit.find !== "" && String(other.find).includes(String(edit.find)) && String(other.find).replace(String(edit.find), () => String(edit.replace ?? "")) === String(other.replace ?? "");
 /**
  * Whether a later call does the job of one that was refused for its input (E-96, E-1643): it acts on whoever that one
  * named, and is about the same thing: the same id, name or path, or the same content under another name. A second file that
@@ -170,12 +173,12 @@ function linesOf(input: Record<string, unknown>): string[] {
 function sameJob(refused: StepRecord, later: StepRecord): boolean {
   const a = inputOf(refused), b = inputOf(later);
   if (!IDENTITY_KEYS.every((k) => !(k in a) || equal(a[k], b[k]))) return false;
-  const named = NAME_KEYS.some((k) => typeof a[k] === "string" && (a[k] as string).trim() !== ""), lines = linesOf(a);
+  const named = NAME_KEYS.some((k) => typeof a[k] === "string" && (a[k] as string).trim() !== ""), edit = !named && typeof a.find === "string" && typeof b.find === "string";
+  const lines = linesOf(named || edit ? { ...a, workspace: undefined } : a); // the project is where it goes: every other file of it has that in common
   if (a.id !== undefined || a.url !== undefined || (!named && (!lines.length || PEOPLE_KEYS.some((k) => k in a)))) return true;
   if (named && sameName(a, b)) return true;
-  // An edit names a piece of a line, and the complete one often a shorter piece of the same line (E-1795).
-  const there = linesOf(b), piece = !named && typeof a.find === "string" && typeof b.find === "string";
-  const found = lines.filter((l) => there.some((t) => t === l || (piece && (l.includes(t) || t.includes(l))))).length;
+  if (edit && (makes(b, a) || makes(a, b))) return true;
+  const there = new Set(linesOf(b)), found = lines.filter((l) => there.has(l)).length;
   return found > 0 && (named ? found === lines.length : found * 2 >= lines.length);
 }
 

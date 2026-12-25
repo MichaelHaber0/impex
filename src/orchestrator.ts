@@ -301,7 +301,7 @@ export interface OrchestratorOptions {
    * The same in the small-window form (ADR-0282): the clock, fewer notes and the standing rules, never fewer rules. Unset:
    * the small-window prompt carries `memoryBlock` as it is.
    */
-  compactMemoryBlock?: (objective: string, sessionId?: string) => string;
+  compactMemoryBlock?: (objective: string, sessionId?: string, request?: string) => string;
   /** Saved skills (names and descriptions) rendered for the prompt, given the request at hand. */
   skillsBlock?: (objective: string, sessionId: string) => string;
   /** Summarize the older part of a conversation once its history is larger than this (ADR-0017). Off when unset. */
@@ -557,7 +557,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const skillsText = opts.skillsBlock?.(query, session.id) ?? "";
       const memory = [opts.memoryBlock?.(query, session.id, h.request) ?? "", skillsText, opts.lessonsBlock?.(query, session.id) ?? ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): fewer notes, the skills and playbooks on offer, no lessons (advice, not rules).
-      const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id), skillsText].filter(Boolean).join("\n\n") : memory;
+      const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id, h.request), skillsText].filter(Boolean).join("\n\n") : memory;
       // A long conversation: replace its older part with a summary before going on. Failing to
       // summarize never blocks the task; the full history is simply used once more.
       let compacted = false;
