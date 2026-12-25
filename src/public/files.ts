@@ -73,6 +73,9 @@ function sheetOf(table: Table, filename: string): TurnFile {
   return { name, mime: MIME.xlsx, bytes: writeXlsx(table, name.replace(/\.xlsx$/, "").slice(0, 31)), text: [rowOf(table.columns), `|${"-|".repeat(table.columns.length)}`, ...table.rows.map(rowOf)].join("\n") };
 }
 
+/** What the model is told when it answered an order for a file with words only (E-2017). What was made decides, not how the answer sounds. */
+export const makeItNow = (kind: FileKind): string => `[IMPEX check, not from the user] No file is attached to your reply, though they ask for one. Call ${kind === "xlsx" ? "make_spreadsheet" : "make_document"} now with everything that belongs in it, then answer in one sentence. If you lack something for it, ask for that in one question; if they did not ask for a file, send your answer again. Do not mention this check.`;
+
 /** A finished text as the file that was asked for, made without a model (E-1617). A text without a table is no spreadsheet: undefined. */
 export function fileFrom(markdown: string, kind: FileKind, called: string): TurnFile | undefined {
   const blocks = parseMarkdown(markdown), title = blocks.find((b) => b.kind === "heading")?.text.replace(/\*\*|`/g, "") ?? "", name = title.length > 3 ? title : called;
@@ -96,15 +99,15 @@ const sheetInput = z.object({
   rows: z.array(z.array(cell).max(FILE_LIMITS.columns)).max(FILE_LIMITS.rows),
 }).strict();
 
-/** `linked` puts the links of source marks into a document. */
-export function fileTools(out: TurnFiles, linked: (markdown: string) => string = (x) => x): { document: Tool<z.infer<typeof docInput>>; spreadsheet: Tool<z.infer<typeof sheetInput>> } {
+/** `linked` puts the links of source marks into a document. `wish`: what they ask for, when the model names no format: a PDF came as a Word file first. */
+export function fileTools(out: TurnFiles, linked: (markdown: string) => string = (x) => x, wish?: FileKind): { document: Tool<z.infer<typeof docInput>>; spreadsheet: Tool<z.infer<typeof sheetInput>> } {
   return {
     document: {
       name: "make_document",
       description: "Make a document for the user, Word (.docx) or PDF: a report, plan, letter, proposal or summary. It is sent with your reply.",
       risk: "reversible", input: docInput,
       async run({ filename, markdown, title, format }) {
-        const asked = format === "pdf" || (!format && /\.pdf$/i.test(filename)), file = documentOf(linked(markdown), asked, filename, title), made = out.add(file);
+        const asked = format === "pdf" || (!format && (wish === "pdf" || /\.pdf$/i.test(filename))), file = documentOf(linked(markdown), asked, filename, title), made = out.add(file);
         return asked && file.mime !== MIME.pdf ? `${made} Say that it is a Word file: a PDF from you can only show the letters of Western European languages.` : made;
       },
     },

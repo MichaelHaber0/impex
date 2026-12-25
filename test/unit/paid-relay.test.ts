@@ -236,8 +236,8 @@ test("relay: a goal takes his no along, here and on the server; IMPEX's own idea
     assert.equal(await made(his("What is in the archive?"), plain, where), `${plain}\n${FREE_ONLY}`, "nobody asked for a goal");
     assert.equal(await made({ said: [], unattended: "a scheduled task", objective: "Index it" }, plain, where), `${plain}\n${FREE_ONLY}`);
     assert.equal(await made(undefined, plain, where), plain, "his own panel");
-    const long = await made(his("Index the archive in the background, no paid models"), `Use Opus. ${"x".repeat(1990)}`, where);
-    assert.ok(long.length <= 2000 && long.endsWith(`\n${FREE_ONLY}`), "it fits what the server takes");
+    const long = await made(his("Index the archive in the background, no paid models"), `Use Opus. ${"x".repeat(3990)}`, where);
+    assert.ok(long.length <= 4000 && long.endsWith(`\n${FREE_ONLY}`), "it fits what the server takes");
     assert.equal(handOn(his(long)).freeOnly, true, "and is heard, whatever the brief says");
   }
 });

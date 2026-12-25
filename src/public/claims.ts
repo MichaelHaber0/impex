@@ -2,12 +2,13 @@
 // that; here a fixed check of the finished reply does (ADR-0345): a claim about the iPhone or a background job needs the
 // tool that did it to have succeeded in this turn. It adds a sentence and never rewrites the reply.
 import { asksAboutTheWorld, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
+import { wordsIn } from "../shared/passages.ts";
 import { asksToBeReminded, sameTimes } from "./promises.ts";
 
 const DENIES = /\b(?:not|never|cannot|unable|if|would|want|should|shall|could)\b|\b(?:do|does|did|have|has|had|is|are|was|were|wo|ca|would|could|should)n['’]?t\b|\?/i;
 const NOT = new RegExp(`${DENIES.source}|\\b(?:once|when|need|before|after you|to set|earlier|already)\\b`, "i");
 /** The chat before this message: an alarm of an earlier one is still set, and a text sent yesterday was sent (E-1887). */
-export interface Before { text: string; earlier: () => readonly Told[]; waits: (said: string) => boolean }
+export interface Before { text: string; /** Their words that ask for a file. */ file?: string; /** The whole answer is short and none was made: "Sent!" and "It's coming up" can only be about it. */ onlyThat?: boolean; /** Is this the address of a page that was found, or that they sent? */ known?: (url: string) => boolean; earlier: () => readonly Told[]; waits: (said: string) => boolean }
 /** An answer of the chat, and the message it answered. */
 export interface Told { text: string; asked?: string }
 const ABOUT_THEN = /^\W*(?:(?:so|and|ok|okay|wait|hey|hi|but)\W+)*(?:did|have|has|had|was|were|is|are|what|who|whom|why|(?:when|how) (?:did|was|were|is|are|have|has|do|does))\b/i;
@@ -24,11 +25,37 @@ const sameText = (said: string, then: Told): boolean => {
 };
 const sameAlarm = (said: string, then: Told, about: boolean): boolean => sameTimes(said, then.text) && (about || (said.match(WEEKDAY) ?? []).every((d) => then.text.toLowerCase().includes(d.toLowerCase())));
 
+// A file that is only said to be there, or to come in a moment (E-2016). Read only for someone who asked for one: "the PDF is ready" may be about a page of others.
+// A sentence counts up to the first word that takes it back: "Your PDF is ready, let me know if ..." says so, "Once I have the prices your PDF is ready" does not.
+const NAMED = "(?<![\\w-])[\\w-]{1,80}\\.(?:pdf|docx?|xlsx?|csv|ods|odt)\\b", KIND = "(?:pdfs?|docx?|docs|xlsx|csv|spreadsheets?|(?:work)?sheets?|workbooks?|documents?|files?|(?:word|excel) \\w+)\\b";
+/** "The outline for the PDF", "a PDF maker" and "your PDF outline" are no PDF. */
+const A_FILE = new RegExp(`${NAMED}|(?<!\\b(?:for|of|from|about) (?:(?:the|your|an?|this|that) )?(?:[\\w-]+ )?)\\b${KIND}(?! (?:outline|layout|text|contents?|plan|draft|idea|structure|template|format|title|mak|convert|read|view|app|tool|page|site))`, "i");
+const HERE_IT_IS = new RegExp(`\\bhere(?:['’]s| is| are| you go| it is)\\b[\\s:,–—-]*(?:(?!(?:for|of|from|about|that|which|what|if|to|you|text|copy)\\b)[\\w'’&-]+[ ,:]+){0,7}?(?:${NAMED}|${KIND}(?! (?:outline|layout|text|contents?|plan|draft|idea|structure|template)))`, "i");
+const IS_THERE = /\b(?:ready|done|finished|completed?|attached|made|created|built|prepared|generated|sent|e?mailed|saved|exported|converted|turned|compiled|designed|written|wrote|(?:put|wrapped|whipped) (?:it )?(?:all )?(?:up|together)|(?:wrapped|whipped) up|all set|waiting|called|named|is now|should be (?:there|in|with))\b/i;
+const COMES = /\b(?:I['’]m|I am|we['’]re|is|are|I['’]ll|will|should|let me|give me|while I|I['’]ve started|almost|just)\b|['’](?:s|ll)\b|^\W*\w+ing\b/i, SOON = /\b(?:now|currently|shortly|soon|right away|(?:a|one|few|couple(?: of)?) (?:\w+ )?(?:moments?|minutes?|mins?|secs?|seconds?|bit)|as we speak|on (?:its|the) way|in progress|on it|being \w+)\b/i;
+const TAKES_BACK = /\b(?:not|never|nothing|none|no|cannot|unable|unless|until|if|once|when|before|after|as soon as|would|could|might|may|need|want|shall|(?:I|you|we) can|to be|how to|let me know|(?:tell|send|give) me (?!(?:just )?(?:an?|one)\b)|say the word|just say|share|happy to|glad to|copy|paste|type|save (?:it|this|that|them) as|earlier|yourself|the attached|web ?site|online|irs|browser)\b|\bI['’]d\b|n['’]t\b|\byou(?:['’]ve| have)? (?:just )?(?:sent|attached|uploaded|shared|gave|pasted)\b|https?:|\b\w{1,60}\.(?:com|org|gov|net)\b/i;
+/** "Your price list is ready!", said to someone who asked for a price list as a file. */
+const THING_THERE = /\byour ((?:[\w'’&-]+ ){1,5}?)(?:is|are|has been|have been) (?:(?:now|all|also|just) )?(?:ready|done|finished|made|attached)\b(?! to\b(?! download))/i;
+function fileSaid(sentence: string, before?: Before): "there" | "comes" | undefined {
+  if (before?.file === undefined) return undefined;
+  const s = sentence.replace(/\bno (?:problem|prob|worries|sweat|biggie)\b/gi, "ok"), end = s.search(TAKES_BACK), said = end < 0 ? s : s.slice(0, end);
+  if ((end < 0 && s.includes("?")) || /^\W*(?:an?|any|every|most) (?:[\w-]+ ){0,3}(?:is|are) (?!attached\b)/i.test(s)) return undefined; // "A PDF is ready to print" is said of all of them
+  const file = (x: string) => before.onlyThat === true || A_FILE.test(x);
+  if (end < 0 && file(s) && COMES.test(s) && SOON.test(s) && !/\bis now\b/i.test(s)) return "comes";
+  if (/\b(?:will|I['’]ll|being|should be)\b/i.test(said)) return undefined;
+  return HERE_IT_IS.test(said) || (file(said) && IS_THERE.test(said)) || wordsIn(THING_THERE.exec(said)?.[1] ?? "").some((w) => wordsIn(before.file!).includes(w)) ? "there" : undefined;
+}
+/** "Here is the form: https://..." hands over a page that was found. */
+const isFound = (s: string, next: string | undefined, before?: Before): boolean => /\bhere\b/i.test(s)
+  && (`${s} ${/:\s*$/.test(s) ? next ?? "" : ""}`.match(/https?:\/\/[^\s<>")\]]+/g) ?? []).some((u) => before?.known?.(u.replace(/[.,;:!?]+$/, "")));
+const NO_FILE = "To be clear: no file was made. Text “make the file” and I'll make it.";
+
 /**
+ * `also`: other words for it, which say so only to someone who asked for that. `found`: what is handed over is a page, not something made here.
  * `instead`: another tool did something like it; the person is told what it is, unless the reply (`told`) says so itself.
  * `before`: an earlier message may have done it, unless this one `orders` one more; `same`: do two claims fit each other?
  */
-const CLAIMS: { says: RegExp; needs: readonly string[]; note: string; anywhere?: true; instead?: { did: string; told: RegExp; note: string }; before?: { orders: (text: string) => boolean; same: (said: string, then: Told, about: boolean) => boolean; waits?: true } }[] = [
+const CLAIMS: { says: RegExp; also?: (sentence: string, before?: Before) => boolean; found?: typeof isFound; needs: readonly string[]; note: string; anywhere?: true; instead?: { did: string; told: RegExp; note: string }; before?: { orders: (text: string) => boolean; same: (said: string, then: Told, about: boolean) => boolean; waits?: true } }[] = [
   { says: /\b(?:alarm|timer)\b[^.!?\n]{0,40}\b(?:is|has been|was|are)\b[^.!?\n]{0,12}\b(?:set|started|running|on)\b|\bI(?:'ve| have)? (?:just )?(?:set|started)\b[^.!?\n]{0,30}\b(?:alarm|timer)\b/i,
     needs: ["iphone_do"], note: "To be clear: no alarm or timer was set on your iPhone.", before: { orders: asksToBeReminded, same: sameAlarm, waits: true },
     instead: { did: "set_reminder", told: /\b(?:texts?|messages?|remind\w*|in this chat)\b/i, note: "It comes as a text in this chat, not as a ringing alarm." } },
@@ -37,8 +64,9 @@ const CLAIMS: { says: RegExp; needs: readonly string[]; note: string; anywhere?:
     before: { orders: (t) => /\b(?:text|txt|message|msg|sms|dm|tell|send|let|reply|respond|write|forward)\b|\+?\d[\d ().-]{5,}\d/i.test(t) && !ABOUT_THEN.test(t), same: sameText } },
   { says: /\b(?:job|research|report)\b[^.!?\n]{0,40}\b(?:is|has)(?: been)? (?:now )?(?:started|running|scheduled)\b|\bI(?:'ve| have)? (?:just )?(?:started|scheduled)\b(?! (?:with|by|from)\b)[^.!?\n]{0,40}\b(?:job|research|report|background)\b/i,
     needs: ["start_job", "schedule_job", "list_jobs"], note: "To be clear: no background job was started." },
-  { says: /\bI(?:'ve| have)? (?:just |now |also )?(?:attached|made|created|built|prepared|generated|sent)\b[^.!?\n]{0,40}\b(?:pdfs?|spreadsheets?|docx|xlsx|word (?:document|doc|file)|excel (?:file|sheet))\b|\b(?:pdf|spreadsheet|document|file|report) (?:is|has been|was) attached\b|\bhere(?:'s| is) (?:your|the) (?:[\w-]+ ){0,3}(?:pdf|spreadsheet|word (?:document|file)|excel (?:file|sheet))\b/i,
-    needs: ["make_document", "make_spreadsheet"], note: "To be clear: no file was made. Text “make the file” and I'll make it.", anywhere: true },
+  { says: /\bI(?:'ve| have)? (?:just |now |also )?(?:attached|made|created|built|prepared|generated|sent)\b[^.!?\n]{0,40}\b(?:pdfs?|spreadsheets?|docx|xlsx|word (?:document|doc|file)|excel (?:file|sheet))\b|\b(?:pdf|spreadsheet|document|file|report) (?:is|has been|was) attached\b|\bhere(?:'s| is) (?:your|the) (?:(?!(?:for|of|from|about|that|which|what|if|to)\b)[\w-]+ ){0,3}(?:pdf|spreadsheet|word (?:document|file)|excel (?:file|sheet))\b/i,
+    also: (s, before) => fileSaid(s, before) === "there", found: isFound, needs: ["make_document", "make_spreadsheet"], note: NO_FILE, anywhere: true },
+  { says: /(?!)/, also: (s, before) => fileSaid(s, before) === "comes", needs: ["make_document", "make_spreadsheet", "start_job", "schedule_job", "list_jobs"], note: NO_FILE, anywhere: true },
 ];
 
 const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/);
@@ -98,7 +126,7 @@ export function unbackedClaims(reply: string, did: ReadonlySet<string>, line = t
   const facts = Boolean(before) && (asksAboutTheWorld(before!.text) || A_WORK.test(before!.text));
   for (const c of CLAIMS) {
     if (!(line || c.anywhere) || c.needs.some((n) => did.has(n) || unsure.has(n))) continue;
-    const claimed = (text: string) => sentencesOf(text).filter((s) => c.says.test(s) && !NOT.test(s));
+    const claimed = (text: string) => sentencesOf(text).filter((s, i, all) => ((c.says.test(s) && !NOT.test(s)) || c.also?.(s, before)) && !c.found?.(s, all[i + 1], before));
     const said = claimed(own).filter((s) => c.anywhere || !facts || /\b(?:I|we|your)\b/i.test(s));
     if (!said.length) continue;
     if (c.instead && did.has(c.instead.did)) {
@@ -107,7 +135,8 @@ export function unbackedClaims(reply: string, did: ReadonlySet<string>, line = t
     }
     const then = before && c.before ? before.earlier().filter((e) => !CORRECTED.test(e.text)).flatMap((e) => claimed(e.text).map((text) => ({ ...e, text }))) : [], about = ABOUT_THEN.test(before?.text ?? "");
     if (before && c.before && !c.before.orders(before.text) && said.every((s) => (c.before!.waits && before.waits(whole(s))) || ((about || !ONE_MORE.test(s)) && then.some((e) => c.before!.same(whole(s), e, about))))) continue;
-    out.push(then.length ? c.note.replace(/\.$/, " just now.") : c.note);
+    const note = then.length ? c.note.replace(/\.$/, " just now.") : c.note;
+    if (!out.includes(note)) out.push(note);
   }
   return out;
 }
