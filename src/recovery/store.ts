@@ -47,7 +47,8 @@ export type Decision =
 
 export interface Recovery {
   /** A failure of `subject` ("job:j1", "goal:g1"): retry later, or report. Written to disk before returning. */
-  fail(subject: string, e: unknown, what: string): Decision;
+  /** `patienceMs`: he knows that it waits its turn, so a passing failure is told only when it has lasted this long. */
+  fail(subject: string, e: unknown, what: string, patienceMs?: number): Decision;
   /** `subject` worked. `recovered`: it had failed before and Michael was told, so a "back to normal" notice is due. */
   ok(subject: string): { recovered: boolean; failures: number; what?: string };
   /** The report for this streak went out: it is not repeated until a week has passed. */
@@ -86,18 +87,18 @@ export function createRecovery(o: { dataDir: string; now?: () => number; warn?: 
   };
 
   const self: Recovery = {
-    fail(subject, e, what) {
+    fail(subject, e, what, patienceMs = 0) {
       const failure = classifyFailure(e);
       failure.blocker = redact(failure.blocker);
       const doc = disk.read();
       const prior = doc.streaks[subject];
       const failures = (prior?.failures ?? 0) + 1;
       const streak: Streak = { subject, what: what.slice(0, 120), failures, firstAt: prior?.firstAt ?? stamp(), lastAt: stamp(), kind: failure.kind, blocker: failure.blocker, reported: prior?.reported ?? false, ...(prior?.reportedAt ? { reportedAt: prior.reportedAt } : {}) };
-      const retry = failure.temporary && failure.strategy === "wait" && failures < MAX_TRIES;
+      const retry = failure.temporary && failure.strategy === "wait" && (failures < MAX_TRIES || now() - Date.parse(streak.firstAt) < patienceMs);
       if (retry) {
         doc.streaks[subject] = streak;
         disk.write(doc);
-        return { action: "retry", attempt: failures, max: MAX_TRIES, retryInMs: RETRY_MIN[failures - 1]! * 60_000, failure };
+        return { action: "retry", attempt: failures, max: MAX_TRIES, retryInMs: RETRY_MIN[Math.min(failures, RETRY_MIN.length) - 1]! * 60_000, failure };
       }
       // Reported once per streak, and again after a week of still failing: a job that keeps failing is not announced every
       // cycle, nor forgotten for good. `reported` is set by markReported once the message has gone out, so a kill or a

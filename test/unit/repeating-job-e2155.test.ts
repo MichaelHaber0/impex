@@ -9,10 +9,11 @@ import { createLedger } from "../../src/models/limits.ts";
 import { createRouter } from "../../src/models/router.ts";
 import { createRegistry } from "../../src/models/registry.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
-import { ProviderFailure } from "../../src/models/errors.ts";
+import { ModelError, ProviderFailure } from "../../src/models/errors.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { createSchedule, repeatsOften, type Repeat } from "../../src/scheduler/store.ts";
 import { runDueJobs } from "../../src/scheduler/runner.ts";
+import { checkTrigger } from "../../src/scheduler/triggers.ts";
 import type { AdapterResult, CatalogEntry, ChatMessage, ModelRequest, ProviderAdapter, ProviderId } from "../../src/models/types.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { smallModelNote } from "../../src/brain/evidence.ts";
@@ -23,14 +24,14 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-e2155-"));
 const free = (provider: ProviderId, id: string): CatalogEntry => ({ provider, id, maxOutputTokens: 8_192, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "test" });
 
 /** Models that take 10,000 tokens a request; the listed ones have a day of 200,000, as Groq's have. */
-function rig(entries: CatalogEntry[], daily: string[], refuses: ProviderId[] = []) {
+function rig(entries: CatalogEntry[], daily: string[], refuses: ProviderId[] = [], runKind?: () => object) {
   const dir = tmp(), clock = { t: T0 };
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
   const adapter = (id: ProviderId): ProviderAdapter => ({ id, complete: async (r): Promise<AdapterResult> => { if (refuses.includes(id)) throw new ProviderFailure("Provider returned error", { status: 400 }); return { text: "ok", model: r.model.id, stopReason: "end", tokens: { input: 9_900, output: 100, cacheRead: 0, cacheWrite: 0 }, native: null }; } });
   const ledger = createLedger({ now: () => clock.t });
   for (const k of daily) ledger.limited(k, { message: "Rate limit reached on tokens per day (TPD): Limit 200000, Used 199000, Requested 9000.", retryAfterMs: 1 });
   clock.t += 25 * HOUR; // a new day: the limit is known, nothing is used
-  const router = createRouter({ candidates: entries, registry: createRegistry([...new Set(entries.map((e) => e.provider))].map(adapter)), ledger, usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger, timeoutMs: 1000, dailyBudgetUsd: 0, now: () => clock.t, sleep: async (ms) => { clock.t += ms; } });
+  const router = createRouter({ candidates: entries, registry: createRegistry([...new Set(entries.map((e) => e.provider))].map(adapter)), ledger, usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger, timeoutMs: 1000, dailyBudgetUsd: 0, ...(runKind ? { runKind } : {}), now: () => clock.t, sleep: async (ms) => { clock.t += ms; } });
   const ask = async (n: number, more: Partial<ModelRequest>) => {
     const by: string[] = [];
     for (let i = 0; i < n; i++) {
@@ -112,14 +113,14 @@ test("E-2156: two gateways that refuse in the same words do not end a request wh
 
 /** The runner with the model's part replaced: what it is told about each run, and what he reads. */
 function scripted(text: string | ((prompt: string, session: { messages: ChatMessage[] }) => string)) {
-  const { app } = testApp({});
-  const often: unknown[] = [], told: string[] = [];
-  const handle = async (session: { messages: ChatMessage[] }, prompt: string, h: { often?: string }) => { often.push(h.often); return { text: typeof text === "string" ? text : text(prompt, session), steps: [], notices: [] }; };
   let now = T0;
+  const { app } = testApp({}, {}, { now: () => now });
+  const often: unknown[] = [], room: unknown[] = [], told: string[] = [];
+  const handle = async (session: { messages: ChatMessage[] }, prompt: string, h: { often?: string; roomFirst?: true }) => { often.push(h.often); room.push(h.roomFirst); return { text: typeof text === "string" ? text : text(prompt, session), steps: [], notices: [] }; };
   const s = createSchedule(path.join(tmp(), "schedule.json"), () => now);
   const opts = { deliver: async (_j: unknown, t: string) => void told.push(t), signal: new AbortController().signal, now: () => now };
   const turn = async () => { await runDueJobs({ ...app, orchestrator: { ...app.orchestrator, handle } } as never, s, opts as never); now += 31 * MIN; };
-  return { s, often, told, turn };
+  return { s, often, room, told, turn };
 }
 
 test("E-2157: a watch that fires at every look counts as a job that repeats often from the fourth look on, and one quiet look ends that", async () => {
@@ -191,4 +192,87 @@ test("E-2159: weeks of use without a known limit are not waited for once a refus
   use(20_000);
   clock.t -= 24 * 30 * HOUR;
   assert.equal(l.waitMs("gemini/g", 8_000), 0);
+});
+
+test("E-2160: a run that needs room first begins only under half of a model's day, and then goes on to three quarters", async () => {
+  let kind: object = {};
+  const run = () => (kind = { background: true, recurring: true, run: {} });
+  const a = rig([free("groq", "g"), free("kilo", "k")], ["groq/g"], [], () => kind);
+  const groq = async (n: number) => count(await a.ask(n, { onlyProvider: "groq" }), "groq");
+  await groq(13); // his own messages: 130,000 of 200,000
+  run();
+  assert.equal(await groq(1), 0, "over half: not begun");
+  assert.deepEqual(await a.ask(1, {}), ["kilo"], "another free model may still do it");
+  assert.equal(await groq(1), 0, "which is no beginning on Groq's day");
+  a.clock.t += 4 * HOUR; // under half again
+  assert.equal(await groq(8), 6, "begun, it goes on to three quarters");
+  run();
+  assert.equal(await groq(1), 0, "the next run waits for room again");
+  kind = { background: true, recurring: true }; a.clock.t += 2 * HOUR;
+  assert.equal(await groq(1), 1, "a job that never broke off keeps its three quarters");
+});
+
+test("E-2160: a frequent job on his private data still finishes runs when its share is used up, and he hears once that turns are left out", async () => {
+  let now = T0, size = 150_000, finished = 0;
+  const groq: ProviderAdapter = { id: "groq", complete: async (r): Promise<AdapterResult> => {
+    now += 2_000;
+    const did = r.messages.slice(r.messages.findLastIndex((m) => m.role === "user" && !m.internal)).filter((m) => m.role === "tool").length;
+    const more = size === 6_000 && did < 5;
+    if (size === 6_000 && !more) finished++;
+    return { text: more ? "" : "Three new orders.", model: r.model.id, stopReason: more ? "tool_use" : "end", ...(more ? { toolCalls: [{ id: `c${now}`, name: "recall", input: { query: `thing ${did}` } }] } : {}), tokens: { input: size - 100, output: 100, cacheRead: 0, cacheWrite: 0 }, native: null } as AdapterResult;
+  } };
+  const { app } = testApp({}, {}, { adapters: [groq], now: () => now, sleep: async (ms: number) => { now += ms; } });
+  for (let i = 0; i < 3; i++) await app.orchestrator.handle(app.orchestrator.createSession(), "Good morning, how are you?"); // three quarters of each model's day
+  size = 6_000;
+  const s = createSchedule(path.join(tmp(), "schedule.json"), () => now), told: string[] = [];
+  s.add({ objective: "Look in my mail for new orders", at: now, repeat: "none", everyMs: 30 * MIN, private: true, quiet: true });
+  for (const end = now + 24 * HOUR; now < end; now += 10 * MIN) await runDueJobs(app, s, { deliver: async (_j: unknown, t: string) => void told.push(t), signal: new AbortController().signal, now: () => now } as never);
+  assert.ok(finished >= 8, `${finished} finished runs of 6 calls in a day that gives back 600,000 tokens`);
+  assert.equal(told.filter((t) => /some turns of this task/.test(t)).length, 1);
+  assert.deepEqual(told.filter((t) => /failed/i.test(t)), []);
+});
+
+test("E-2160: turns left out for the share are told as a failure only after a day without a finished run, and a good quiet run ends the count", async () => {
+  let short = true;
+  const r = scripted((_prompt, session) => {
+    if (!short) return "NO_UPDATE";
+    session.messages.push({ role: "assistant", text: "Looking." });
+    throw new ModelError("ALL_PROVIDERS_FAILED", "All model providers failed", { attempts: [{ provider: "groq", model: "g", outcome: "skipped", detail: "the rest of its day is kept for Michael's own messages", latencyMs: 0 }] });
+  });
+  r.s.add({ objective: "Tell me only when there is news", at: T0, repeat: "none", everyMs: 30 * MIN, quiet: true });
+  for (let i = 0; i < 40; i++) await r.turn();
+  assert.equal(r.told.length, 1);
+  assert.match(r.told[0]!, /some turns of this task/);
+  assert.deepEqual(r.room.slice(0, 3), [undefined, true, true]);
+  for (let i = 0; i < 20; i++) await r.turn();
+  assert.equal(r.told.length, 2);
+  assert.match(r.told[1]!, /failed after \d+ tries/);
+  short = false; await r.turn();
+  assert.match(r.told[2]!, /^Back to normal/);
+  for (let i = 0; i < 50; i++) await r.turn();
+  assert.equal(r.told.length, 3);
+  assert.equal(r.room.at(-1), undefined, "a day without a run that broke off: as before");
+});
+
+test("E-2160: of two jobs that wait for room the one that has waited longer goes first", async () => {
+  let room = 0;
+  const done: string[] = [];
+  const r = scripted((prompt, session) => {
+    if (room-- > 0) { done.push(/part (\w)/.exec(prompt)![1]!); return "Done."; }
+    session.messages.push({ role: "assistant", text: "Looking." });
+    throw new ModelError("ALL_PROVIDERS_FAILED", "All model providers failed", { attempts: [{ provider: "groq", model: "g", outcome: "skipped", detail: "the rest of its day is kept for Michael's own messages", latencyMs: 0 }] });
+  });
+  for (const part of ["A", "B"]) r.s.add({ objective: `Look through my mail, part ${part}`, at: T0, repeat: "none", everyMs: 30 * MIN });
+  await r.turn();
+  for (let i = 0; i < 4; i++) { room = 1; await r.turn(); }
+  assert.deepEqual(done, ["A", "B", "A", "B"]);
+});
+
+test("E-2160: a watch that had to wait names everything that came meanwhile", async () => {
+  const mails = Array.from({ length: 20 }, (_, i) => ({ id: `m${i}`, from: "shop@example.com", subject: `Order ${i}.`, date: "", snippet: "" }));
+  const mail = await checkTrigger({ kind: "email", query: "order" } as never, { ready: true, seen: [] }, { searchMail: async () => mails } as never);
+  assert.deepEqual(mails.filter((m) => !mail.what!.includes(m.subject)), []);
+  const items = Array.from({ length: 23 }, (_, i) => `<item><title>News ${i}.</title><link>https://a.example/${i}</link></item>`).join("");
+  const feed = await checkTrigger({ kind: "feed", url: "https://93.184.216.34/" }, { ready: true, seen: [] }, { fetch: (async () => new Response(`<rss><channel>${items}</channel></rss>`)) as typeof fetch });
+  assert.match(feed.what!, /^23 new items .*[\s\S]*News 19\.[\s\S]*\(\+3 more\)$/);
 });
