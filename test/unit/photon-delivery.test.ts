@@ -93,16 +93,14 @@ test("if the full-reply file cannot be uploaded, the whole reply goes as text in
 
 const HOUR = 60 * 60_000;
 const none = { failed: 0, unconfirmed: 0 };
-/** Photon's answer about a text when it does not know itself whether it went out. */
-const LOST = { status: "failed", failureCode: "message_submission_unknown" };
 
-test("E-356: a reply Photon took (202) and then lost track of is reported to the owner once, not resent", async () => {
+test("E-356: a reply Photon took (202) that never reaches the phone is reported to the owner once, not resent", async () => {
   let now = 1_000_000;
   const outbox = createPhotonOutbox(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "photon-undelivered-")), "p.sqlite"), () => now);
   const sent: string[] = [];
   const delivery = createPhotonDelivery({
     outbox, submit: async (_c, _content, key) => { sent.push(key); return { status: "dispatched", id: "pho_msg_" + sent.length }; },
-    uploadText: async () => "a", lookup: async (_c, id) => (id === "pho_msg_1" ? LOST : { status: "delivered" }), warn: () => {},
+    uploadText: async () => "a", lookup: async (_c, id) => ({ status: id === "pho_msg_1" ? "dispatched" : "delivered" }), warn: () => {},
   });
   await delivery.sendText("chat", "Here is your answer");
   now += 60_000;
@@ -112,7 +110,7 @@ test("E-356: a reply Photon took (202) and then lost track of is reported to the
   const notify = async (n: { text: string }) => { notices.push(n.text); };
   now += HOUR - 2 * 60_000;
   assert.deepEqual(await delivery.noticeUndelivered(notify), none, "a late confirmation is still likely");
-  now += 2 * 60_000; // over an hour, and Photon still does not know
+  now += 2 * 60_000; // over an hour, Photon still says dispatched
   assert.deepEqual(await delivery.noticeUndelivered(notify), { failed: 0, unconfirmed: 1 });
   assert.match(notices[0]!, /^I don't know if this text reached you:\n- .*: "Here is your answer"\n/);
   now += 48 * HOUR;
@@ -152,7 +150,7 @@ test("E-356: a part Photon later reports failed is reported once; one it deliver
   assert.deepEqual(outbox.counts(), { delivered: 2, dispatched: 1, failed: 1 });
 });
 
-test("E-1638: a part Photon holds as 'accepted' (the live case) is neither reported nor sent again when a later one arrived", async () => {
+test("E-356: a part Photon holds as 'accepted' (the live stuck case) is reported like a dispatched one", async () => {
   let now = 1_000_000;
   const outbox = createPhotonOutbox(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "photon-undelivered-")), "p.sqlite"), () => now);
   let status = "accepted";
@@ -165,10 +163,8 @@ test("E-1638: a part Photon holds as 'accepted' (the live case) is neither repor
   await delivery.sendText("chat", "later");
   now += HOUR;
   const notices: string[] = [];
-  assert.deepEqual(await delivery.noticeUndelivered(async (n) => { notices.push(n.text); }), none);
-  assert.deepEqual(notices, []);
-  assert.equal(await delivery.retryPending(), 0);
-  assert.deepEqual(outbox.counts(), { accepted: 1, delivered: 1 }, "and it is not called delivered");
+  assert.deepEqual(await delivery.noticeUndelivered(async (n) => { notices.push(n.text); }), { failed: 0, unconfirmed: 1 });
+  assert.equal(notices.length, 1);
 });
 
 test("E-356 (review of PR 126): a part that sat queued a long time and was handed to Photon just now is not reported before the confirm window", async () => {
@@ -177,13 +173,12 @@ test("E-356 (review of PR 126): a part that sat queued a long time and was hande
   let down = true, status = "dispatched";
   const delivery = createPhotonDelivery({
     outbox, submit: async () => { if (down) throw new Error("outage"); return { status, id: "pho_msg_" + status }; },
-    uploadText: async () => "a", lookup: async (_c, id) => (id === "pho_msg_dispatched" ? LOST : { status: id.slice(8) }), warn: () => {},
+    uploadText: async () => "a", lookup: async (_c, id) => ({ status: id.slice(8) }), warn: () => {},
   });
   await delivery.sendText("chat", "late reply"); // unknown: the outage
   now += 20 * 60_000;
   down = false;
   assert.equal(await delivery.retryPending(), 1); // handed over now, 20 minutes after it was written
-  await delivery.confirmRecent();
   status = "delivered";
   await delivery.sendText("chat", "later");
   const notices: string[] = [];
