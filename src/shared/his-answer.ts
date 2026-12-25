@@ -62,8 +62,9 @@ export function needsFromHim(answer: string, done = false): boolean {
   });
 }
 
-/** How a file is to look, which IMPEX decides itself when it has what goes in. */
-const LOOKS = /\b(?:lay(?:ing)?[ -]?(?:it |them |this )?out|layout|laid out|columns?|rows?|headers?|headings?|format(?:ted|ting)?|style|colou?rs?|organi[sz]ed?|arranged?|sorted|file ?name|name the (?:file|sheet)|total row|totals?)\b/i;
+/** A question about how a file is to look and about nothing else: IMPEX decides that itself when it has what goes in. */
+const LOOKS = new RegExp(String.raw`^\W*(?:(?:please |just )?(?:tell me|let me know) )?(?:(?:how|what|which)\b[^,;]{0,30}?\b(?:should|would|do|shall)? ?(?:you|I)\b[^,;]{0,30}?\b(?:lay (?:it|them|this) out|laid out|formatted|organi[sz]ed|arranged|format it|lay it out)` +
+  String.raw`|(?:what|which) (?:columns?|layout|format|style|headings?|headers?|colou?rs?)(?: and (?:columns?|layout|format|style|headings?|headers?|colou?rs?))? (?:do|would|should|shall) (?:you|I|it|the (?:sheet|file|spreadsheet))\b(?:(?! and )[^,;]){0,40}|(?:do|would|should|shall) (?:you|I)\b(?:(?! and )[^,;]){0,30}?\b(?:a total row|totals?|headings|headers))\W*$`, "i");
 /** Every question in this short answer is about how the file should look (E-2018). */
 export function asksOnlyLooks(answer: string): boolean {
   const asks = sentences(answer).filter((s) => needsFromHim(s));

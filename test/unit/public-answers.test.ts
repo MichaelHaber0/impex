@@ -168,7 +168,7 @@ test("E-2018: how a spreadsheet should look is not asked when all its figures ar
     assert.match(r.sent, /yours to decide: never ask about that/);
   }
   // A fact that is missing is still asked for, and so is the look of a file with nothing to put in it.
-  for (const [text, answer] of [[order, "Which month is this for?"], ["make me an excel file for my bills", "Which columns do you want in it?"]] as const) {
+  for (const [text, answer] of [[order, "Which month is this for?"], [order, "Which columns, and what was March's rent?"], [order, "Which currency for the total?"], [order, "Which month is this for, and how should I format it?"], ["make me an excel file for my bills", "Which columns do you want in it?"]] as const) {
     const o = chat(t), a = await o.say(text, { text: answer }, make);
     assert.equal(a.files, undefined, answer);
     assert.equal(a.reply, answer);

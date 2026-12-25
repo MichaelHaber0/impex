@@ -57,23 +57,32 @@ const keepsInGit = (title: string): boolean => {
 const ONLINE = /\b(?:web\s?(?:sites?|pages?|shop)|sites?|home\s?page|landing page|online|live|blog|deploy\w*|publish\w*|production|server|hosting|hosted|domain)\b/i;
 const NAMES_GIT = /\b(?:git\w*|commit\w*|push\w*|branch\w*|pull requests?|prs?|merge\w*|repo(?:s|sitory|sitories)?|version control|release\w*)\b/i;
 
-/** The place a look-up step names: "Get price at Micro Center". */
-const OWN_PICK = /\b(?:at|from|on)\s+([A-Z][\w&'’-]*)/;
+/** A look-up step at a place: what it seeks, and where ("Get price", "Micro"). */
+const AT_PLACE = /^(.*?)\s+(?:at|from|on)\s+([A-Z][\w&'’-]*)/;
 const COUNTS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
-const PLACES = /\b(two|three|four|five|six|seven|eight|nine|ten|[2-9]|10)\s+(?:[\w-]+\s+){0,2}?(?:shops?|stores?|sites?|websites?|retailers?|sellers?|suppliers?|vendors?|sources?|places)\b/gi;
-const hostOf = (url: unknown): string | undefined => { try { return new URL(String(url)).hostname.replace(/^www\./, "").toLowerCase(); } catch { return undefined; } };
+const PLACES = /\b(two|three|four|five|six|seven|eight|nine|ten|(?<![\d.])[2-9]|10)\s+(?:[\w-]+\s+){0,2}?(?:shops?|stores?|sites?|websites?|retailers?|sellers?|suppliers?|vendors?)\b/gi;
+const PRICE = /\b(?:pric\w*|costs?|cheap\w*)\b/i;
+const MONEY = /[$€£]\s?\d|\b\d[\d.,]*\s?(?:dollars?|usd|euros?|eur|pounds?|gbp)\b/i;
+const FINDS_SHOPS = /^(?:google|bing|duckduckgo|yahoo|brave|ecosia|startpage)\./;
+/** One name per shop: "shop.sparkfun.com" is sparkfun.com. */
+const shopOf = (url: unknown): string | undefined => {
+  try {
+    const parts = new URL(String(url)).hostname.toLowerCase().split("."), keep = parts.length > 2 && parts.at(-1)!.length === 2 && parts.at(-2)!.length <= 3 ? 3 : 2, name = parts.slice(-keep).join(".");
+    return FINDS_SHOPS.test(name) ? undefined : name;
+  } catch { return undefined; }
+};
 /**
- * "Compare the price at three online shops": the answer gives that many different ones, each on a line with a figure and a link to a site
- * this task really read. Counted from the step records, so two shops are never "three".
+ * "Compare the price at three online shops": the answer gives that many different ones, each on a line with an amount of money and a link to a
+ * shop this task really read. Counted from the step records, so two shops are never "three". Only for prices: nothing else can be counted so surely.
  */
 export function enoughPlaces(objective: string, steps: ReadonlyArray<{ tool: string; ok: boolean; input?: unknown }>, answer: string): boolean {
   const asked = [...objective.matchAll(PLACES)].map((m) => COUNTS[m[1]!.toLowerCase()] ?? Number(m[1]));
-  if (asked.length !== 1) return false;
-  const read = new Set(steps.filter((s) => s.ok && (s.tool === "fetch_url" || s.tool === "research_read")).map((s) => hostOf((s.input as { url?: unknown } | undefined)?.url)));
+  if (asked.length !== 1 || !PRICE.test(objective)) return false;
+  const read = new Set(steps.filter((s) => s.ok && (s.tool === "fetch_url" || s.tool === "research_read")).map((s) => shopOf((s.input as { url?: unknown } | undefined)?.url)));
   const given = new Set<string>();
   for (const line of answer.split("\n")) {
-    const links = line.match(/https?:\/\/[^\s|)\]>"]+/g) ?? [], host = links.length === 1 ? hostOf(links[0]) : undefined;
-    if (host && read.has(host) && /\d/.test(line.replace(links[0]!, " ").replace(/^\W*\d+[.)]\s/, ""))) given.add(host);
+    const links = line.match(/https?:\/\/[^\s|)\]>"]+/g) ?? [], shop = links.length === 1 ? shopOf(links[0]) : undefined;
+    if (shop && read.has(shop) && MONEY.test(line.replace(links[0]!, " "))) given.add(shop);
   }
   return given.size >= asked[0]!;
 }
@@ -85,7 +94,11 @@ export function enoughPlaces(objective: string, steps: ReadonlyArray<{ tool: str
  * step that was tried and failed always count. Nor a shop or site only the model had picked, once others gave the number he asked for (E-2024).
  */
 export function givenUp(plan: Plan | undefined, objective: string | undefined, dictatedDone = false, placesDone = false): PlanStep[] {
-  const ownPick = (title: string) => { const place = OWN_PICK.exec(title)?.[1]; return place !== undefined && !(objective ?? "").toLowerCase().includes(place.toLowerCase()); };
+  /** Only the model had picked this shop, and another step that sought the same elsewhere is done. */
+  const ownPick = (title: string) => {
+    const [, seeks, place] = AT_PLACE.exec(title) ?? [];
+    return place !== undefined && !(objective ?? "").toLowerCase().includes(place.toLowerCase()) && (plan?.steps ?? []).some((s) => s.status === "done" && AT_PLACE.exec(s.title)?.[1]?.toLowerCase() === seeks!.toLowerCase());
+  };
   const notNeeded = (s: PlanStep) => !s.req?.length && looksUp(s.title) && (dictatedDone || (placesDone && ownPick(s.title)));
   const unasked = (title: string) => objective !== undefined && !NAMES_GIT.test(objective) && keepsInGit(title) && !(/\b(?:push|pull request|pr)\b/i.test(title) && ONLINE.test(objective));
   const nothingLost = (s: PlanStep) => !s.req?.length && (ONLY_IF.test(s.title) || unasked(s.title));

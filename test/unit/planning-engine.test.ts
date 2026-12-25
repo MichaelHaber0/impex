@@ -406,13 +406,16 @@ test("E-2024: a shop only the model had picked may be swapped once the answer gi
   assert.equal(enoughPlaces(ASK, three, answer.split("\n").slice(0, 2).join("\n")), false, "two are not three");
   assert.equal(enoughPlaces(ASK, three, answer.replace("$200.00", "no price")), false, "a shop without a figure");
   assert.equal(enoughPlaces(ASK, read("canakit.com"), [1, 2, 3].map(() => row("canakit.com", "$175")).join("\n")), false, "one shop three times");
+  for (const bad of ["Pi 5 8GB: price not shown", "blocked, error 403", "no price found on 12/25"]) assert.equal(enoughPlaces(ASK, three, answer.replace("$200.00", bad)), false, bad);
+  assert.equal(enoughPlaces(ASK, read("canakit.com", "sparkfun.com", "shop.sparkfun.com"), [row("canakit.com", "$175"), row("sparkfun.com", "$180"), row("shop.sparkfun.com", "$181")].join("\n")), false, "one shop under two names");
+  assert.equal(enoughPlaces(ASK, read("canakit.com", "sparkfun.com", "duckduckgo.com"), [row("canakit.com", "$175"), row("sparkfun.com", "$180"), row("duckduckgo.com", "$170")].join("\n")), false, "a search page is no shop");
   assert.equal(enoughPlaces("Compare prices at some shops.", three, answer), false, "no number to count against");
   const reasons = (title: string, objective = ASK, more: object = {}, placesDone = true) =>
-    decideCompletion({ ...facts, objective, placesDone, plan: { steps: [{ title: "Compare", status: "done", note: "$175" }, { title, status: "skipped", note: "403", ...more }] } }).reasons;
+    decideCompletion({ ...facts, objective, placesDone, plan: { steps: [{ title: "Get price at CanaKit (done)", status: "done", note: "$175" }, { title, status: "skipped", note: "403", ...more }] } }).reasons;
   const open = ["steps_failed_or_skipped"];
   assert.deepEqual(reasons("Get price at Micro Center"), []);
   assert.deepEqual(reasons("Get price at Micro Center", ASK, {}, false), open);
   assert.deepEqual(reasons("Get price at Micro Center", `${ASK} One of them must be Micro Center.`), open, "a shop he named");
   assert.deepEqual(reasons("Get price at Micro Center", ASK, { req: ["R1"] }), open);
-  for (const title of ["Send the result to Dana at Micro Center", "Write the comparison", "Compare the prices"]) assert.deepEqual(reasons(title), open, title);
+  for (const title of ["Look up the exchange rate on XE", "Find the opening hours at Micro Center", "Send the result to Dana at Micro Center", "Write the comparison", "Compare the prices"]) assert.deepEqual(reasons(title), open, title);
 });
