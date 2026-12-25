@@ -102,6 +102,21 @@ a script written before it ended pass, and all 18 quotes in competitors.md stand
 - Two of the four prices are below every competitor for the same work, and the file says so, where the request was a price between them. summary.md does not name the assumptions.
 Seen once, not cured (E-2008): the final check asks if each piece is there and if the files agree, not if a plan for the future lies in the past.
 
+## Goals 7 and 8: the course again, each in an IMPEX of its own (2026-12-25, `npm run live:verify -- --own --only live-goal`, $0)
+The same goal as 1 and 4, started and judged by one command, in a copy of the committed code with an empty data folder. Nobody touched the runs.
+
+| | 7 | 8 |
+|-|-|-|
+| Code | main b17560e6 with E-2145 to E-2148 | the same with E-2149 and E-2150 |
+| From, to (UTC) | 07:44 to 08:10, 26 minutes | 08:15 to 08:52, 37 minutes |
+| Work sessions, final checks | 2, 2 | 2, 2 |
+| Answered model calls, failed ones | 141, 85 | 197, 81 |
+| Verdict of the command | **FAIL**: the goal said done, but lesson-03.md has about 338 words of teaching, not 350 | **PASS**: all ten files complete, handed over with a report |
+
+Run 7 counted the words of the whole file, and its final check took that over (E-2150); what he would have been sent began with a cut-off list of steps (E-2149). In run 8
+the final check refused "Use free models only", a line IMPEX itself had added to the goal, since no file can prove it: one more work session and check for nothing. Cured
+after the run (E-2151), so with that cure no goal has run live yet. One run each: that the words are now counted right may also be luck.
+
 ## What stopped them
 Every one of these was IMPEX's own fault, not only a weak model's; each has a row in `docs/engineering/ISSUES.md` and a test that failed before the fix.
 
