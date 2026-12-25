@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import net from "node:net";
+import { pathToFileURL } from "node:url";
 import { LINK_KEY_FILE, giveLinkKey, pcBridgeTool, pcFetch, readyForLinkKey, startBridge } from "../../src/bridge.ts";
 import { wirePet } from "../../src/pet/index.ts";
 import { startHttpServer } from "../../src/http/server.ts";
@@ -168,12 +169,13 @@ test("a program that looks is not taken for him looking at the window", async (t
   assert.equal(app.windowOpen(), true);
 });
 
+const fileUrl = (file: string) => pathToFileURL(path.join(ROOT, file)).href; // Windows imports no "D:\\..."
 test("the key is out of the environment before anything else runs; the window IMPEX opens gets it, its programs do not", () => {
   const script = `
-    const { cleanEnv } = await import(${JSON.stringify(path.join(ROOT, "src/self/restart.ts"))});
-    const { windowEnv } = await import(${JSON.stringify(path.join(ROOT, "src/desktop/launch.ts"))});
-    const { programEnv } = await import(${JSON.stringify(path.join(ROOT, "src/tools/builtin/pc.ts"))});
-    const key = await import(${JSON.stringify(path.join(ROOT, "src/shared/window-key.ts"))});
+    const { cleanEnv } = await import(${JSON.stringify(fileUrl("src/self/restart.ts"))});
+    const { windowEnv } = await import(${JSON.stringify(fileUrl("src/desktop/launch.ts"))});
+    const { programEnv } = await import(${JSON.stringify(fileUrl("src/tools/builtin/pc.ts"))});
+    const key = await import(${JSON.stringify(fileUrl("src/shared/window-key.ts"))});
     console.log(JSON.stringify([process.env.IMPEX_WINDOW_KEY, cleanEnv().IMPEX_WINDOW_KEY, programEnv().IMPEX_WINDOW_KEY, windowEnv().IMPEX_WINDOW_KEY, key.WINDOW_KEY, key.windowKeyGiven].map((v) => v ?? null)));`;
   const run = (env: Record<string, string>) => {
     const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, ...env } });
