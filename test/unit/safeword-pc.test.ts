@@ -203,6 +203,7 @@ function bridge(o: Partial<PcBridgeOptions> = {}, unknown: string[] = []) {
   let open = true;
   const control = createPcControl({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "impex-safeword-pc-")) });
   const stub = (async (url: string, init: RequestInit) => {
+    if (url.endsWith("/health")) return Response.json({ ok: true });
     if (url.endsWith("/v1/full-access")) return unknown.includes("fullAccess") ? Response.json({ error: "Not found." }, { status: 404 }) : Response.json({ open: false, nonce: "n1" });
     const body = JSON.parse(String(init.body)) as Json;
     bodies.push(body);

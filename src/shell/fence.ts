@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { NotAttempted } from "../tools/outcome.ts";
 import { openData, workFolder, type Folders } from "./hidden.ts";
 
 export interface FenceExtra {
@@ -28,16 +29,24 @@ export interface Fence {
 }
 
 let active: Fence | undefined;
+let off: string | undefined;
 
-export function setFence(fence: Fence | undefined): void {
+/** `why`: this server needs a fence and has none. Then no program starts at all (E-2046): without it any command could read
+ *  the keys, speak to IMPEX's own address and, through the way to his PC, to the PC as if it were the server. */
+export function setFence(fence: Fence | undefined, why?: string): void {
   active = fence;
+  off = fence ? undefined : why;
 }
+
+/** Why no program may start here, or undefined. */
+export const programsOff = (): string | undefined => off;
 
 /** Is every program IMPEX starts kept from its state by the kernel? */
 export const fenceOn = (): boolean => active !== undefined;
 
 /** The command as it must be started: through the fence when one is set. */
 export function fencedPlan(file: string, args: string[], extra?: FenceExtra): { file: string; args: string[] } {
+  if (off !== undefined) throw new NotAttempted(`IMPEX starts no programs on this server right now: the fence that keeps them away from his keys did not come on (${off}). Nothing was run. A restart of IMPEX tries it again; tell him so.`);
   return active ? active.wrap(file, args, extra) : { file, args };
 }
 
@@ -134,7 +143,9 @@ export function linuxFence(o: FenceFolders, python = "python3"): Fence | { error
     return { error: `the fence could not be tried: ${(e as Error).message}` };
   }
   const probe = fence.wrap("/bin/sh", ["-c", 'if cat "$1" >/dev/null 2>&1; then exit 9; fi', "sh", canary]);
-  const r = spawnSync(probe.file, probe.args, { encoding: "utf8", timeout: 20_000, cwd: os.tmpdir() });
+  // A small server can be too busy at a start: only a fence that let the canary be read is final.
+  let r = spawnSync(probe.file, probe.args, { encoding: "utf8", timeout: 20_000, cwd: os.tmpdir() });
+  for (let again = 2; again > 0 && r.status !== 0 && r.status !== 9; again--) r = spawnSync(probe.file, probe.args, { encoding: "utf8", timeout: 20_000, cwd: os.tmpdir() });
   fs.rmSync(canary, { force: true });
   if (r.status !== 0) return { error: r.status === 9 ? "the fence did not hold" : `the fence did not start: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(0, 200)}` };
   return fence;

@@ -10,6 +10,7 @@ import type { StepRecord } from "../../src/brain/agent.ts";
 import { unsettledActions } from "../../src/brain/evidence.ts";
 import { goalPrompt, recoverGoals, runGoalRound } from "../../src/goals/worker.ts";
 import { MAX_AUDITS } from "../../src/goals/acceptance.ts";
+import { CODING_PROMPT } from "../../src/orchestrator.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { RESTARTING } from "../../src/shared/stopping.ts";
 import { codeTools } from "../../src/tools/builtin/code.ts";
@@ -118,6 +119,82 @@ test("E-1791: a text that is not there stays an error when the new one is not th
   assert.throws(() => ws.edit("a.md", "The price", "The fee"), /not found in a\.md/, "two words prove nothing");
   assert.throws(() => ws.edit("a.md", "A sentence to delete", ""), /not found in a\.md/);
   assert.deepEqual(ws.edit("a.md", "The fee is 2.9% for every card.", "The fee is 3.3% for every card payment on the free plan."), { path: "a.md", replaced: 0 });
+});
+
+test("E-1958: an edit that puts in the text it takes out says that nothing was changed, and is no change", async () => {
+  // Live, 8 of the 161 edits of goals 2 to 4: "Edited g_term.mjs: 1 replacement." for such an edit. The model took its script for corrected, ran it
+  // again, saw the same result and sent the same edit once more.
+  const same = { find: "- Quakers", replace: "- Quakers" };
+  const k = goalKit((ws) => [
+    calls("load_tools", () => ({ group: "workspace" })), calls("workspace_open", () => ({ title: "Terms", objective: "Count" })),
+    calls("workspace_write", () => ({ workspace: ws(), path: "terms.md", content: "- Chaff\n- Quakers\n" })),
+    calls("workspace_edit", () => ({ workspace: ws(), path: "terms.md", ...same })), calls("workspace_edit", () => ({ workspace: ws(), path: "terms.md", find: "- Acidity", replace: "- Acidity" })),
+    { reply: "terms.md lists both terms.\nGOAL: done" },
+  ], "Write terms.md with two terms.");
+  const g = await k.round();
+  const [first, second] = k.gemini.calls.at(-1)!.messages.filter((m) => m.role === "tool").slice(-2);
+  assert.match(first!.text, /^Nothing was changed in terms\.md: `find` and `replace` are the same text\./);
+  assert.match(second!.text, /not found in terms\.md/, "and a text that is not there is still said to be missing");
+  const edit = k.app.tools.get("workspace_edit")!;
+  assert.deepEqual([same, { find: "a", replace: "b" }].map((c) => edit.riskFor!({ workspace: k.ws(), path: "terms.md", ...c })), ["read_only", "reversible"], "it backs no claim of a change");
+  assert.equal(g.status, "done", g.notes);
+});
+
+test("E-1959: the day's summary says of each goal what is so, in whole words", async () => {
+  // It said "working" of a goal he had paused, of one the emergency stop held and of one that waited for a model, all below "Running now:";
+  // and it cut the reason of one that needs him after 80 characters: "... doubted 3 points of it and has not clea)".
+  const { app } = testApp({});
+  await app.notifier.notify("The site is back up.", { category: "resolved" });
+  const add = (title: string) => app.goals.add({ title, objective: title, maxRounds: 5 }).id;
+  const [course, report, kit, prices, plan] = ["Course", "Report", "Launch kit", "Price list", "Plan"].map(add) as [string, string, string, string, string];
+  const later = { rounds: 1, nextRunAt: new Date(Date.now() + 600_000).toISOString() };
+  app.goals.pause(course);
+  app.goals.update(report, { status: "blocked", needs: "The work is finished, but my final check doubted 3 points of it and has not cleared them since: report.md: there is no table" });
+  app.goals.update(kit, { ...later, modelWaits: 2 });
+  app.goals.update(prices, { ...later, faultSince: new Date().toISOString() });
+  app.goals.update(plan, { running: { round: 1, startedAt: new Date().toISOString(), pid: process.pid } });
+  const says = () => app.notifier.courier!.summary("daily")!.text.split("\n").slice(-6);
+  assert.equal(says()[0], "Your goals:");
+  assert.deepEqual(says().slice(1).sort(), ["- Course: paused by you", "- Launch kit: waiting, every model is at its limit; it goes on by itself", "- Plan: working",
+    "- Price list: held up by an outage; it goes on by itself",
+    "- Report: waiting for you (The work is finished, but my final check doubted 3 points of it and has not cleared them since: report.md: there is no table)"]);
+  app.goals.update(report, { needs: `Which of the hosts should I take, ${"the cheaper one that is slow or ".repeat(8)}the other?` });
+  assert.match(says().find((l) => l.startsWith("- Report"))!, /^- Report: waiting for you \(Which of the hosts .{100,140} (?:the|cheaper|one|that|is|slow|or)…\)$/, "a long one ends with a whole word");
+  app.halt.halt("a test", "test");
+  assert.ok(says().includes("- Plan: held by the emergency stop") && says().includes("- Course: paused by you"), says().join("\n"));
+  app.close();
+});
+
+// ---------------------------------------------------------------- E-1995: one project for one piece of work
+
+test("E-1995: a model that takes over in a goal and creates its project once more gets the one that is there", async () => {
+  // Live in two of five goals: "Mobile Car Wash Launch Kit" beside "Launch kit for a mobile car wash in Austin", made two minutes before by the
+  // model that had the turn then. What one had written the other did not see.
+  const k = goalKit((ws) => [
+    calls("load_tools", () => ({ group: "workspace" })), calls("workspace_open", () => ({ title: "Launch kit for a mobile car wash in Austin", objective: "Six files" })),
+    calls("workspace_write", () => ({ workspace: ws(), path: "launch-kit/prices.md", content: "Four packages.\n" })),
+    calls("workspace_open", () => ({ title: "Mobile Car Wash Launch Kit", objective: "Prepare a launch kit" })),
+    { reply: "launch-kit/prices.md lists four packages.\nGOAL: done" },
+  ], "Write launch-kit/prices.md with four packages.");
+  const g = await k.round();
+  assert.deepEqual(k.app.workspaces.list().map((w) => w.title), ["Launch kit for a mobile car wash in Austin"]);
+  assert.match(k.gemini.calls.at(-1)!.messages.filter((m) => m.role === "tool").at(-1)!.text, new RegExp(`already has a project for this[\\s\\S]*Workspace ${k.ws()}[\\s\\S]*launch-kit/prices\\.md`));
+  assert.equal(g.status, "done", g.notes);
+});
+
+test("E-1995: another piece of work, another conversation and a later day get a project of their own", async () => {
+  let at = Date.parse("2026-12-24T10:00:00Z");
+  const store = new WorkspaceStore({ root: tmp(), now: () => at });
+  const open = workspaceTools({ store, tenant: "owner", dataDir: tmp(), backends: [], outputsDir: tmp() }).find((t) => t.name === "workspace_open") as Tool<unknown>;
+  const id = async (title: string, sessionId = "chat-1") => /w-[a-z0-9]{12}/.exec(String(await open.run({ title }, { signal: new AbortController().signal, now: () => at, fetch, sessionId })))![0];
+  const first = await id("invoicing-comparison");
+  assert.equal(await id("Invoicing Comparison Project"), first, "the other pair seen live");
+  assert.notEqual(await id("Invoicing comparison", "chat-2"), first);
+  const week = await id("Week 3 report");
+  assert.notEqual(await id("Week 4 report"), week, "a number tells two titles apart");
+  assert.notEqual(await id("Invoicing comparison logo"), first);
+  at += 13 * 3_600_000;
+  assert.notEqual(await id("Invoicing comparison"), first, "a chat goes on for months; the same words the next day are new work");
 });
 
 // ---------------------------------------------------------------- E-1795: a call refused for a missing field
@@ -240,6 +317,7 @@ test("E-1425: a requirement finished in one session stays finished in the next",
     { reply: "Two of three are done.\nGOAL: continue" }, { reply: "Two of three are done, the index is next.\nGOAL: continue" }, // sent back once for the open step
     calls("workspace_write", () => ({ workspace: ws(), path: "index.md", content: "# Course\n- lesson-01.md\n- lesson-02.md" })),
     plan(["done", "done", "done"]), { reply: "The course is complete: two lessons and the index.\nGOAL: done" },
+    ...["lesson-01.md", "lesson-02.md", "index.md"].map((file) => calls("workspace_read", () => ({ workspace: ws(), path: file }))), { reply: "AUDIT: 0 failed of 3" }, // its final check (ADR-0392)
   ], `Make the course:\n${titles.join("\n")}`);
   const first = await k.round();
   assert.deepEqual(first.plan?.steps.map((s) => s.status), ["done", "done", "pending"], first.notes);
@@ -565,4 +643,17 @@ test("E-1701: a goal that read outside text starts its next session as one that 
   assert.deepEqual(await run([page]), ["send_note"]);
   assert.deepEqual(await run([page], true), ["send_note"]);
   assert.deepEqual(await run([clock]), [], "nothing from outside was read: as free as before");
+});
+
+test("E-2009: IMPEX's own words around a goal do not turn on the coding tools; a goal that is about code does", async (t) => {
+  for (const [objective, coding] of [["Find the cheapest way to pay the clinic by Friday", false], ["Write a Python script that renames photos and run its tests", true]] as const) {
+    const steps = [1, 2, 3].map(() => ({ reply: "Looked.\nGOAL: continue" }));
+    const { app, gemini, groq } = testApp({ gemini: [...steps], groq: [...steps] });
+    t.after(() => app.close());
+    app.goals.add({ title: "It", objective, maxRounds: 5 });
+    for (let session = 1; session <= 2; session++) await runGoalRound(app, app.goals.list()[0]!, { signal: new AbortController().signal });
+    const asked = [...gemini.calls, ...groq.calls];
+    assert.ok(asked.length >= 2);
+    for (const r of asked) assert.equal(JSON.stringify(r.system).includes(JSON.stringify(CODING_PROMPT.slice(0, 60)).slice(1, -1)), coding, objective);
+  }
 });

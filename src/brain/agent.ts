@@ -25,14 +25,17 @@ import { isPlainObject, resultIsPrivate, type Risk, type Tool, type ToolGroup, t
 import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, givenUp, type IncompleteReason } from "./completion.ts";
-import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
+import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, handedOn, requestedDeliverables } from "./deliverables.ts";
 import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
-import { GO_AHEAD_NUDGE, HESITATION_NUDGE, POPUP_SENT_BACK, asksForWork, hesitates, waitsForGoAhead } from "./hesitation.ts";
+import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, MEANING_SENT_BACK, onlyTalks, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
+import { handsOverFile, needsFromHim } from "../shared/his-answer.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, forSomebody, messageAlone, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
 import { asksAboutTheWorld, asksInGeneral, asksToKnow, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
 import { delivers, saysItWentOut } from "./went-out.ts";
+import { besideTheOrder, carriesOut, notDone, type Order, orderOf, promisesLater, readsAsDone, runsOn, saysItWasDone, withoutPromises } from "./orders.ts";
 import { asksAboutPast, lookedUp, lookupShows, standsIn } from "./past-claims.ts";
+import { filesClaimed, withoutClaims } from "./file-claims.ts";
 import { nearlySame } from "./initiative.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
@@ -50,7 +53,7 @@ import { staysShut, withFullAccess, type FullAccessTask } from "../override/gate
 import type { StandingGate } from "../authz/gate.ts";
 import { quotedNote, repliedTo, type Quoted } from "../shared/quoted.ts";
 import { IMAGE_GONE } from "../shared/pictures.ts";
-import { PLAYBOOKS } from "../playbooks/library.ts";
+import { means, PLAYBOOKS } from "../playbooks/library.ts";
 import { DEFAULT_RESEARCH_BUDGET, enoughRead, playbookResearch, playbookResultMissing, RESEARCH_TOOLS, holdsEverySend } from "../playbooks/gate.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
@@ -247,6 +250,8 @@ export interface TaskOptions {
    * leaves nothing open ("settled"): asked once more for its plan, a small model gave a worse verdict (E-1755).
    */
   finding?: (answer: string) => boolean | "settled";
+  /** So long after it began, waits for a model included, such a run is asked for that answer with what it has, without tools (E-1957). */
+  findingAfterMs?: number;
   /**
    * The task so far, as it would be appended to the session (audit P7): after every tool turn, and before every action that
    * must not run twice, with that action recorded as attempted and its outcome unknown. A restart then finds in the
@@ -284,6 +289,10 @@ export interface TaskOptions {
   freeOnly?: boolean;
   /** A continued task's own request (the first message of the task): the completion check reads it too, as "continue" or a carry-on note asks for nothing (Codex, PR 41). */
   askedFor?: string;
+  /** His message gives what IMPEX asked him for (E-2012): facts, not a list of work, however he numbers them. */
+  answers?: boolean;
+  /** What he had ordered, when his message may give what IMPEX asked for or be about something else: a request of its own, and the talk goes on with that order. */
+  mayAnswer?: string;
   /** The message asks for exactly what one tool does: that call is made before any model is asked (ADR-0378). */
   firstCall?: FirstCall;
   /** Holds what an answer quotes against its source, the lines of a song (ADR-0378), and gives it back put right. */
@@ -493,7 +502,7 @@ export function effortFor(objective: string, o: { fast?: boolean; code?: boolean
   if (o.fast || isSmallTalk(objective)) return "low";
   // A business playbook (ADR-0101) is many tool steps with exact figures: seen live on free models (2026-12-03), a
   // 1.7B "lightning" model given it skipped steps and made up its own numbers, so it goes to the stronger models first.
-  if (o.code || objective.length > 400 || PLAYBOOKS.some((p) => p.when.test(objective)) || /\b(plan|research|compare|analy[sz]e|figure out|strategy|debug|fix|build|write (a|an|the)|design|why|decide|best way|step by step)\b/i.test(objective)) return "high";
+  if (o.code || objective.length > 400 || PLAYBOOKS.some((p) => means(p, objective)) || /\b(plan|research|compare|analy[sz]e|figure out|strategy|debug|fix|build|write (a|an|the)|design|why|decide|best way|step by step)\b/i.test(objective)) return "high";
   // E-99 (ADR-0285): a job that sends, schedules or notifies goes to the stronger free models first. Live 2026-12-05, a 1.7B
   // model saved a draft instead of sending, made and cancelled a stray schedule, and notified twice unasked.
   if (ACTS.test(objective)) return "high";
@@ -517,6 +526,15 @@ export const CLAIM_NUDGE =
   "Do it now with the right tool, or correct the answer and say plainly that it is not done. " +
   "If an earlier request already did it, say that instead; never repeat a send or another action that already happened. " +
   "If you only wrote or changed words in your reply, give the reply again without saying that you did.";
+/** He ordered something that only a tool can do, and the answer reads as if it was done (E-1877). */
+export const ORDER_NUDGE =
+  "[IMPEX verifier - automatic check, not a message from Michael] He asked for something that only a tool can do, and no tool did it in this task: words in the chat change nothing, and nothing goes on after your answer. " +
+  "Do it now with the right tool. If a fact is missing that only he has, ask him for it. If no tool here can do it, say plainly that it is not done and what he can do instead. " +
+  "If an earlier request already did it, say that; never do it twice.";
+/** The answer says that IMPEX will come back to it, and nothing would (E-1877). */
+export const LATER_NUDGE =
+  "[IMPEX verifier - automatic check, not a message from Michael] Your answer promises something for later, but no tool set it up: nothing goes on after your answer. " +
+  "If he asked for it, set it up now with the right tool. If not, give the answer again without the promise; you may offer it.";
 /** The same when his message asks a question: nothing is to be done now ("did you email Dan?" must never send a mail, E-1531). */
 export const CLAIM_ASKED_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer says you did something, but nothing in this conversation shows it. " +
@@ -557,11 +575,18 @@ const FINAL_REPORT =
 // Progress guard: long runs that only read (the same files again and again) without a plan.
 const CHECK_EVERY = 8; // tool steps between progress checks
 const ACTION_EVIDENCE = "The claimed action has no matching successful tool result.";
+const ORDER_EVIDENCE = "He asked for something only a tool can do, and no tool did it.";
+const LATER_EVIDENCE = "The answer promises something for later, and nothing is set up to do it.";
 const MATH_EVIDENCE = "The numerical answer disagrees with the calculator result.";
 const DAY_EVIDENCE = "The answer does not report the weekday shown by the system clock.";
 const SEARCH_EVIDENCE = "The answer claims a web search without a web search result.";
 const SOURCE_EVIDENCE = "This request needs successfully retrieved source evidence.";
 const FILE_EVIDENCE = "The answer names a download without a matching artifact receipt.";
+const FILE_NOT_MADE = "The answer hands over a file that no step of this task made.";
+const FILE_NUDGE =
+  "[IMPEX verifier - automatic check, not a message from Michael] Your answer hands over something finished to open, but no step of this task made it and nothing in this conversation names it. " +
+  "If he wants a file, a page or an app, make it now with the right tool and give its real name. If it was made earlier, look it up first. " +
+  "If your answer itself holds all he asked for, give it again without speaking of a file.";
 /** The sentence says itself that it is about an earlier time: "I already sent that", "I sent it at 5:02". */
 const SAYS_EARLIER = /\b(?:already|earlier|before|previous(?:ly)?|last time|yesterday|(?:this|last) (?:morning|afternoon|evening|night|week|month)|ago|at \d{1,2}[:.]\d\d)\b/i;
 /** A time of day in a claim: the talk's record does not say when something was sent. */
@@ -595,6 +620,15 @@ const verdictText = (n: number) =>
   `[IMPEX progress check - automatic, not a message from Michael] You have made ${n} tool calls, and the last ones brought little that is new. ` +
   "If you have looked at every item you were given, give your verdict now, in the form you were asked for. If not, take one you have not looked at yet.";
 const NO_PLAN_NEEDED = " A check needs no plan: go on with the next item you were given, or give your verdict.";
+/** He wants it done while he does something else. The models had start_goal for it and did an hour's work in the chat instead, where a closed window or the limits of one answer end it (E-2005). */
+const WITHOUT_HIM = /\b(?:in the background(?! of\b)|overnight|while i(?:['’]?m| am) (?:away|asleep|sleeping|out|gone|driving|at (?:work|school|the \w+)|in (?:class|a meeting|meetings))|while i (?:sleep|work|drive))\b/i;
+const goesOnWithoutHim = (words: string): boolean => {
+  const at = WITHOUT_HIM.exec(words)?.index;
+  if (at === undefined) return false;
+  const before = words.slice(Math.max(0, at - 200), at).split(/[.!?\n]/).at(-1)!.trim();
+  return !/(?:\b(?:not|never|stop\w*)|n['’]t)\b/i.test(before.split(/[;,]/).at(-1)!) && !/^(?:what|which|who|when|where|why|how|is|are|was|did|does|has|have)\b/i.test(before);
+};
+const START_A_GOAL = "[IMPEX - automatic, not a message from Michael] He asks for work that goes on without him. If it is more than a few steps, call start_goal now, with everything he wrote about it in the objective, then tell him it is running; do none of that work in this conversation. A single program or command he wants running in the background is no goal.";
 const PLAN_FIRST = "[IMPEX progress check - automatic, not a message from Michael] This task has taken several steps without a plan. Call update_plan first: what is already done as done with what its result showed, then the steps left. Then continue.";
 
 function badArgs(input: unknown): string | undefined {
@@ -671,6 +705,14 @@ function changedInLastTurn(turn: ChatMessage[], tools: ToolRegistry): boolean {
 }
 
 /** What each earlier request of a talk came to: his words, the reply, and the calls that succeeded for them. */
+/** The calls of an earlier part of this task as step records: what they were given and what they answered. */
+function stepsOf(task: readonly ChatMessage[]): StepRecord[] {
+  return task.flatMap((m, i) => (m.toolCalls ?? []).flatMap((c) => {
+    const result = task.slice(i + 1).find((r) => r.role === "tool" && r.toolCallId === c.id);
+    return result ? [{ tool: c.name, input: c.input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: 0 }] : [];
+  }));
+}
+
 function earlierRequests(history: readonly ChatMessage[], tools: ToolRegistry): Array<Exchange & { did: ActionReceipt[] }> {
   const ok = new Set(history.flatMap((m) => (m.role === "tool" && !m.isError ? [m.toolCallId] : [])));
   const out: Array<Exchange & { did: ActionReceipt[] }> = [];
@@ -821,7 +863,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // His own words, the report he answers, or the private job or goal this runs for: the conversation keeps the mark from here on.
   // It says so itself, also when the history says it already: of a message answered beside another task only this part is kept (src/chat/hub.ts).
   const privateFromStart = taskHoldsPrivate();
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.unattended || opts.outside ? { request: opts.traceWords ?? "" } : {}), ...(opts.outside ? { untrusted: true } : {}), ...(privateFromStart ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true || opts.mayAnswer !== undefined, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.unattended || opts.outside ? { request: opts.traceWords ?? "" } : {}), ...(opts.outside ? { untrusted: true } : {}), ...(privateFromStart ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const pointsAt = quotedNote(opts.quoted);
   if (pointsAt) newMessages.push({ role: "user", internal: true, text: pointsAt });
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
@@ -881,7 +923,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let last: ModelResponse | undefined;
   // Time spent waiting for a model's allowance is not the task's own time: a rate limit must not end a task (ADR-0028).
   let waitedMs = 0;
-  const requestedPlan = opts.initialPlan || (opts.unattended && opts.continues) ? undefined : planFromObjective(words);
+  const requestedPlan = opts.initialPlan || opts.answers || (opts.unattended && opts.continues) ? undefined : planFromObjective(words);
   let plan: Plan | undefined = opts.initialPlan ?? requestedPlan;
   if (plan) {
     record.plan = plan;
@@ -899,7 +941,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const finishedMeans = opts.continues || opts.unattended ? undefined : acceptanceNote(objective);
   if (finishedMeans) newMessages.push({ role: "user", internal: true, text: finishedMeans });
   const canMakeFiles = () => ["workspace_make", "write_document", "create_artifact", "workspace_write", "write_code", "write_file"].some((n) => opts.tools.get(n) !== undefined);
-  const deliverablesOf = () => (opts.unattended ? [] : deliverableStatus(objective, record.steps, canMakeFiles()));
+  // Going on with a task ("continue", the fact IMPEX asked for), the file ordered then still counts, and so does what was made for it before (E-2012).
+  const newFile = requestedDeliverables(objective).some((d) => d.requiresFile), fileOrder = opts.askedFor && !newFile ? opts.askedFor : objective;
+  let earlier: StepRecord[] | undefined;
+  const stepsForOrder = () => [...(earlier ??= stepsOf(continuedTask)), ...record.steps];
+  const orderWords = opts.askedFor && opts.askedFor !== objective ? `${opts.askedFor}\n${objective}` : words; // which playbook is in force does not hang on "go ahead"
+  // Words that only may be the answer hold nothing against the reply, unless it hands the file over: then the model took them for it.
+  const deliverablesOf = (answer = "") => (opts.unattended ? [] : deliverableStatus(opts.mayAnswer && !newFile && handsOverFile(answer) ? opts.mayAnswer : fileOrder, stepsForOrder(), canMakeFiles()));
   let deliverableNudges = 0; // the deliverable check sent the model back this many times (ADR-0206)
   let nudges = 0; // verifier turns about the answer
   let goAheadNudges = 0; // verifier turns because the answer waited for a go-ahead (E-1101)
@@ -910,6 +958,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let playbookNudged = false; // the playbook result check sent the model back (once per task)
   // A playbook's result made by an earlier session of the goal is made (ADR-0363).
   const playbookSteps = () => [...(opts.earlier?.did ?? []).map((d) => ({ tool: d.tool, ok: true, input: d.input })), ...record.steps];
+  const stepsForPlaybook = () => (opts.unattended || opts.earlier ? playbookSteps() : stepsForOrder());
   let researchNoted = false; // the playbook research budget was announced (E-45)
   let researchClosed = false; // past twice the budget: web reads are not run
   let readsNoted = 0; // how many budgets of web reads a task without a playbook was told about (E-1592)
@@ -934,9 +983,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     notices, now, shorten: (m) => newestPictures(keepRecentResults(m)), ...(opts.signal ? { signal: opts.signal } : {}),
   }) : undefined;
   const ownCost = () => record.costUsd - (paid?.usd ?? 0);
+  const spelled = (ms: number): string => (ms < 600_000 ? `${Math.round(ms / 1000)}s` : `${Math.round(ms / 60_000)} min`);
   const limitReached = () =>
     record.modelCalls >= stepBudget ? `step limit (${stepBudget})`
-    : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${opts.limits.maxTimeMs < 600_000 ? `${Math.round(opts.limits.maxTimeMs / 1000)}s` : `${Math.round(opts.limits.maxTimeMs / 60_000)} min`})`
+    : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${spelled(opts.limits.maxTimeMs)})`
+    : opts.findingAfterMs && now() - started >= opts.findingAfterMs ? `time limit (${spelled(opts.findingAfterMs)})`
     : costCapped || ownCost() >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   const continuedTask = opts.continues ? history.slice(Math.max(0, lastTaskStart(history))) : [];
@@ -1026,6 +1077,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   /** With full access: his rules he said yes to in this task (ADR-0404). */
   const agreed = new Set<string>();
   let userText = notHis ? typed : [...continuedTask.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => m.text), objective].map(withoutSteer).join("\n");
+  if (!opts.unattended && opts.tools.get("start_goal") && goesOnWithoutHim(userText)) newMessages.push({ role: "user", internal: true, text: START_A_GOAL });
   saidNow = () => userText;
   urlsNow = () => knownUrls;
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
@@ -1171,11 +1223,41 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       return aboutPast && !earlier.some((e) => standsIn(s.replace(CLOCK_TIME, " "), words, `${e.said}\n${JSON.stringify(e.did.map((d) => d.input))}`, e.did.map((d) => `${d.tool} ${opts.tools.get(d.tool)?.description ?? ""}`).join("\n")));
     }).join("\n");
   };
+  /** The sentences that hand over a file although no step made one and nothing names it (E-1495). One he ordered has its own check (deliverables.ts). */
+  const madeUpFiles = (text: string): string[] => {
+    if (artifacts.size || actionReceipts.some((r) => r.changes !== false && r.tool !== "start_goal" && r.tool !== "schedule_task" && !opts.tools.get(r.tool)?.keepsText)) return []; // those two make no file themselves
+    const asks = opts.unattended ? [] : requestedDeliverables(fileOrder).filter((d) => d.requiresFile);
+    if (asks.some((d) => !d.maybe && !handedOn(d, fileOrder, stepsForOrder()))) return [];
+    let named: string | undefined;
+    // What IMPEX was told and what it read. The echo of its own plan, reminder or note is its own word again.
+    const own = (m: ChatMessage) => { const call = newMessages.flatMap((x) => x.toolCalls ?? []).find((c) => c.id === m.toolCallId)?.name ?? ""; return call === PLAN_TOOL.name || call === LOAD_TOOLS || Boolean(opts.tools.get(call)?.keepsText); };
+    const known = (name: string) => (named ??= [records, opts.traceWords ?? "", ...[...conversation, { role: "user", text: objective }].map((m) => m.text),
+      ...newMessages.filter((m) => (m.role === "tool" && !own(m)) || (m.role === "user" && !m.internal)).map((m) => m.text)].join("\n").toLowerCase()).includes(name);
+    return filesClaimed(withoutAskedText(text, hisWords, talk(), (s) => /\b(?:is|are|has been|have been)\b|\b(?:I|we)\b/i.test(s)), { asked: objective, known, may: asks.map((d) => d.kind) });
+  };
+  // E-1877: what he orders and only a tool can do. The run of a job that is due is no order, and a helper that only reads cannot act.
+  let read: { order?: Order } | undefined;
+  const ordered = (): Order | undefined => {
+    if (!read) {
+      const order = opts.unattended || aboutPast || !(canAct ??= opts.tools.specs().some((s) => { const t = opts.tools.get(s.name); return t !== undefined && t.risk !== "read_only"; })) ? undefined : orderOf(asked, talk(), nearlySame);
+      read = order ? { order } : {};
+    }
+    return read.order;
+  };
+  /** What a tool tried and could not do, or he declined, stands beside the answer already (`evidenceNote`). */
+  const tried = () => record.steps.some((s) => !s.ok && s.risk !== undefined && s.risk !== "read_only" && !s.rejected);
+  const onlySaid = (claims: string): boolean => {
+    const order = readsAsDone(claims) ? ordered() : undefined;
+    return order !== undefined && readsAsDone(claims, order) && !tried() && !actionReceipts.some((s) => carriesOut(order, asked, s));
+  };
+  const onlyPromised = (claims: string): boolean => promisesLater(claims) && !tried() && !actionReceipts.some(runsOn) && !talk().some((e) => e.did.some((d) => d.changes !== false && runsOn(d)));
   const evidenceProblem = (text: string) => {
     if (!changed && !changedEarlier && artifacts.size === 0 && (nothingGiven(words, text) || onlySaysWritten(text, hisWords, talk())) && !deliverablesOf().length) return NOTHING_GIVEN; // a file has its own check
     const claims = newClaims(text);
     if ((!changed && !changedEarlier && CLAIMS_ACTION.test(claims)) || missingActionEvidence(claims, actionReceipts, reads(claims)) || claimsUnrelatedAction(claims, actionReceipts, reads(claims))
       || (!interim(text) && ((!reads(claims).facts && asked.some((o) => claimsAskedAction(o, claims, actionReceipts))) || neverSent(claims)))) return ACTION_EVIDENCE;
+    if (onlySaid(claims)) return ORDER_EVIDENCE;
+    if (!opts.unattended && onlyPromised(claims)) return LATER_EVIDENCE;
     if (contradictsCalculator(text, record.steps)) return MATH_EVIDENCE;
     if (clockWeekday) {
       const days = text.match(WEEKDAY)?.map((day) => day.toLowerCase()) ?? [];
@@ -1191,7 +1273,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if ([...text.matchAll(/\/v1\/artifacts\/[a-z0-9-]+/gi)].some(([path]) => !artifacts.has(path) && !objective.includes(path))) {
       return FILE_EVIDENCE;
     }
-    return undefined;
+    return madeUpFiles(text).length ? FILE_NOT_MADE : undefined;
   };
   /** An answer whose only fault is an address this task never opened: the words stay, the address goes (E-1291). */
   const unopenedOut = (text: string): string => {
@@ -1211,21 +1293,37 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         : did.length ? `I can't confirm everything I was about to say. What was done:\n${did.join("\n")}`
         : `That is not done: nothing was sent, saved or changed for this.${opts.unattended || account.length ? "" : " Say \"try again\" and I'll do it."}`;
     }
+    if (problem === ORDER_EVIDENCE) {
+      const did = recordAccount(record.steps).filter((line) => line.endsWith(": done"));
+      const { what, again } = notDone(ordered(), asked);
+      return `That is not done: ${what}.${did.length ? ` What was done instead:\n${did.join("\n")}` : again ? " Say \"try again\" and I'll do it." : ""}`;
+    }
+    if (problem === LATER_EVIDENCE) return "Nothing is set up to do that later. Say \"set it up\" and I will.";
     if (problem === MATH_EVIDENCE) return `The calculator says ${record.steps.findLast((s) => s.ok && s.tool === "calculate")!.output.trim()}.`;
     if (problem === DAY_EVIDENCE) return `By the system clock it is ${clockWeekday![0]!.toUpperCase()}${clockWeekday!.slice(1)}.`;
     if (problem === SEARCH_EVIDENCE) return `I did not look this up: no web search ran, so I couldn't verify it and won't give it as fact.${opts.unattended ? "" : " Say \"search the web\" and I will."}`;
     if (problem === UNFETCHED) return "I couldn't verify my answer: it pointed to a page I never opened, so I won't give it as fact.";
     if (problem === SOURCE_EVIDENCE) return "I couldn't verify this: it needs a source I can read, and I got none. So I won't give you an answer as fact.";
     if (problem === FILE_EVIDENCE) return "I was about to name a download that was never made. There is no file yet.";
+    if (problem === FILE_NOT_MADE) return `I was about to hand you something that was not made: there is no file yet.${opts.unattended ? "" : " Say \"try again\" and I'll make it."}`;
     return `I couldn't verify my answer, so I won't give it as fact. ${problem}`;
   };
   /** What he reads instead of `answer`. "I've fixed the typo in your LinkedIn post: ...", with nothing done there: the words, and that they are only here. */
   const instead = (problem: string, answer: string): string => {
     // Words that only say "done" harm nobody, so they stay beside the note; a claim nothing backs does not (E-1493).
     if (problem === NOTHING_GIVEN) return `${answer}\n\nThat is all I wrote: what you asked for is not in my answer.${opts.unattended ? "" : " Say \"try again\" and I'll write it out."}`;
+    if (problem === FILE_NOT_MADE) {
+      const rest = withoutClaims(answer, madeUpFiles(answer));
+      return rest && !evidenceProblem(rest) ? `${rest}\n\nThere is no file of this: it was not made.` : told(problem, answer);
+    }
+    if (problem === ORDER_EVIDENCE && !saysItWasDone(answer)) return `${answer}\n\n${told(problem, answer)}`;
+    // The rest of the answer is no less true for it: the weather that was looked up, a kind word.
+    const rest = problem === LATER_EVIDENCE ? withoutPromises(answer) : problem === ORDER_EVIDENCE && record.steps.some((s) => s.ok && s.risk === "read_only") ? besideTheOrder(answer) : "";
+    if (/[\p{L}\d]/u.test(rest) && !evidenceProblem(rest)) return `${rest}\n\n${told(problem, answer)}`;
     const only = problem === ACTION_EVIDENCE && !changed && !changedEarlier, claims = (s: string) => claimsOne(s) || neverSent(s);
     const alone = only ? wordsAlone(answer, hisWords, talk(), claims) : "";
-    if (alone && !evidenceProblem(alone)) return `${alone}\n\nThat is only written here: nothing outside this chat was changed.`;
+    const wrong = alone ? evidenceProblem(alone) : undefined;
+    if (alone && (!wrong || (wrong === ORDER_EVIDENCE && !saysItWasDone(alone)))) return `${alone}\n\nThat is only written here: nothing outside this chat was changed.`;
     const message = only && !record.steps.length ? messageAlone(answer, hisWords, claims) : "";
     return message ? `${message}\n\nThat is only written here: nothing was sent.${opts.unattended ? "" : " Say \"try again\" and I'll send it."}` : told(problem, answer);
   };
@@ -1579,7 +1677,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const planNudge = open.length && plan ? (canNudgePlan ? nudgeText(open, plan) : undefined) : undefined;
         const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined
           : candidateProblem === ACTION_EVIDENCE && !changed ? (aboutPast || onlyAsks || (asksMore(objective) && !asksForWork(userText)) ? CLAIM_ASKED_NUDGE : CLAIM_NUDGE)
+          : candidateProblem === ORDER_EVIDENCE ? ORDER_NUDGE : candidateProblem === LATER_EVIDENCE ? LATER_NUDGE
           : candidateProblem === NOTHING_GIVEN ? GIVE_NUDGE
+          : candidateProblem === FILE_NOT_MADE ? FILE_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
           : quoted?.nudge ? quoted.nudge
           : wrongDay ? `[IMPEX verifier - automatic check, not a message from Michael] A weekday in your answer does not fit its date: ${calendarSays(wrongDay)} Work out the dates in the answer again${opts.tools.get("date_math") ? " with date_math" : ""} and give the whole answer again. If it already says so itself, reply with just: OK`
@@ -1644,8 +1744,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           opts.logger.info("ui_gate", { taskId: record.id, nudge: uiNudges });
           continue;
         }
+        // A needed fact asked for is not an unmade file (E-2010): "Which amount should I put on it?" is his to answer, not to be pushed into a made-up one.
+        const askingHim = needsFromHim(answer, changed);
         // A business playbook's result (a calendar, a saved lead list, the aging) that no step even tried: back once.
-        const missingResult = !nudgeWith && !playbookNudged && keep && r.stopReason === "end" && !limitReached() && !interim(answer) ? playbookResultMissing(words, playbookSteps()) : undefined;
+        const missingResult = !nudgeWith && !askingHim && !playbookNudged && keep && r.stopReason === "end" && !limitReached() && !interim(answer) ? playbookResultMissing(orderWords, stepsForPlaybook()) : undefined;
         if (missingResult) {
           newMessages.push(assistant);
           draft = answer;
@@ -1660,8 +1762,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           continue;
         }
         // A requested file or program that no step made, or that is still a placeholder (ADR-0206): back, at most twice.
-        const askingHim = answer.trim().length < 600 && /\?\s*$/.test(answer.trim()); // a needed fact asked for is not an unmade file
-        const missingDeliverable = !nudgeWith && !askingHim && deliverableNudges < 2 && keep && r.stopReason === "end" && !limitReached() ? deliverableNudge(deliverablesOf()) : undefined;
+        const missingDeliverable = !nudgeWith && !askingHim && deliverableNudges < 2 && keep && r.stopReason === "end" && !limitReached() ? deliverableNudge(deliverablesOf(answer)) : undefined;
         if (missingDeliverable) {
           newMessages.push(assistant);
           draft = answer;
@@ -1724,8 +1825,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (led?.small === "acted") notices.push(`The last answer came from a small model (${smallModel}); the reply leads with IMPEX's own record.`);
         if (led?.small) opts.logger.info("small_model_answer", { taskId: record.id, model: smallModel, acted: led.small === "acted" });
         if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode), claim: Boolean(evidence.falseClaim) });
-        const deliverables = deliverablesOf();
-        const said = withDownloads(problem ? instead(problem, proposed) : led!.text) + note + deliverableNote(deliverables);
+        const deliverables = deliverablesOf(answer);
+        const said = withDownloads(problem ? instead(problem, proposed) : led!.text) + note + deliverableNote(askingHim ? deliverables.filter((d) => d.made) : deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
         if (keep) newMessages.push(problem || note || answer !== wrote || artifacts.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
@@ -1951,6 +2052,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           popupSentBack = true;
           result = { text: POPUP_SENT_BACK, isError: true };
           opts.logger.info("hesitation_sent_back", { taskId: record.id, tool: call.name });
+        } else if (!popupSentBack && tool?.asksMichael && asksWhatHeMeant(askedOf(tool, valid.input)) && onlyTalks(userText)) {
+          // E-1919: "What do you mean by balgame?" The likely meaning is the model's to work out.
+          popupSentBack = true;
+          result = { text: MEANING_SENT_BACK, isError: true };
+          opts.logger.info("meaning_sent_back", { taskId: record.id, tool: call.name });
         } else if (held) {
           result = { text: held.text, isError: true };
           opts.logger.info("directive_held", { taskId: record.id, tool: call.name, rule: held.directive?.n ?? held.rule });
@@ -2108,7 +2214,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       checkpoint();
       if (foundAnswer !== undefined) return endWith(foundAnswer);
       // A playbook's research budget (E-45): at the budget the model is told once to make the result; at twice it, no more reads.
-      const research = playbookResearch(words, playbookSteps());
+      const research = playbookResearch(orderWords, stepsForPlaybook());
       if (research?.over && !researchNoted) {
         researchNoted = true;
         newMessages.push({ role: "user", text: research.note, internal: true });
@@ -2160,8 +2266,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const problem = evidenceProblem(draft);
         const evidence = taskEvidence(record.steps, draft, replanned);
         if (!problem && evidence.ok) left = closeStepsFromRecord(left);
-        const deliverables = deliverablesOf();
-        const asking = draft.trim().length < 600 && /\?\s*$/.test(draft.trim());
+        const deliverables = deliverablesOf(draft);
+        const asking = needsFromHim(draft, changed);
         settled = decideCompletion({
           plan: plan!, objective, dictatedDone: dictatedActionDone(words, actionReceipts), unconfirmedAction: unconfirmedActionNow(), answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: true, cutOff: false,
           appChecked: uiGate(record.steps).ok, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),

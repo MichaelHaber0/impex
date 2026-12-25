@@ -65,7 +65,7 @@ const ASKS: Record<InitiativeKind, RegExp> = {
  */
 const WHEN = /\b(tomorrow|tonight|later (?:today|tonight|this)|in (?:a|an|one|two|three|four|five|ten|fifteen|twenty|thirty|half an?|\d+) ?(?:sec|min|hour|hr|day|week)\w*|at \d{1,2}(?::\d\d)? ?(?:am|pm|o'?clock)?|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 const QUESTION = /\?\s*$|^\s*(?:what|when|where|who|why|how|which|is|are|was|were|will|would|could|can|do|does|did|should)\b/i;
-const YES = /^\s*(?:y|yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|go for it|sounds good|that works|correct|right|exactly|absolutely|definitely)\b.{0,40}$/i;
+export const YES = /^\s*(?:y|yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|go for it|sounds good|that works|correct|right|exactly|absolutely|definitely)\b.{0,40}$/i;
 
 /** Whether Michael's own words ask for this kind of thing. Read by plain code, so a model cannot talk its way past it. */
 export function askedFor(kind: InitiativeKind, said: readonly string[]): boolean {

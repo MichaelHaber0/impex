@@ -385,7 +385,7 @@
    "status": "planned",
    "paths": [],
    "checks": {},
-   "gaps": "Only goals with an acceptance checklist get a fresh-session audit (goal-acceptance-audit); ordinary tasks use the evidence gate.",
+   "gaps": "Only goals with an acceptance checklist, or with a request of several parts, get a fresh-session audit (goal-acceptance-audit); ordinary tasks use the evidence gate.",
    "owner": "quality (independent review)"
   },
   {
@@ -989,8 +989,8 @@
    "issues": [
     "E-820"
    ],
-   "gaps": "Not run on the owner's PC, Windows or his keys: `npm run live:verify -- --only live-goal --limit-min 120` there after a deploy. A goal that sleeps through a limit of every model and wakes by itself was seen with scripted models only. One run each, not a rate.",
-   "liveEvidence": "2026-12-22 and 23, cloud container, free models without a key: three goals, across SIGKILL, clean restarts, power cuts and model limits (docs/evals/live-goals-2026-12-22.md)."
+   "gaps": "Not run on the owner's PC, Windows or his keys: `npm run live:verify -- --only live-goal --limit-min 120` there after a deploy. A goal that sleeps through a limit of every model, wakes and goes on was seen with scripted models only: live it woke, and the limit was still there. One run each, not a rate.",
+   "liveEvidence": "2026-12-22 to 24, cloud container, free models without a key: four goals, across SIGKILL, clean restarts, power cuts and model limits (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "interrupted-task-resume",
@@ -1017,10 +1017,11 @@
   {
    "id": "goal-acceptance-audit",
    "area": "missions",
-   "name": "Acceptance gate, program-exercised gate and independent audit of a goal's 'done', in a copy, with a second look at each fault (ADR-0285, ADR-0364)",
+   "name": "Acceptance gate, program-exercised gate and independent audit of a goal's 'done', in a copy, with a second look at each fault (ADR-0285, ADR-0364, ADR-0392)",
    "status": "partially-verified",
    "paths": [
-    "src/goals/acceptance.ts"
+    "src/goals/acceptance.ts",
+    "src/goals/asked.ts"
    ],
    "checks": {
     "cases": [
@@ -1030,11 +1031,12 @@
      "test/unit/goal-acceptance.test.ts",
      "test/unit/goal-program-check.test.ts",
      "test/unit/goal-check-missed-e1439.test.ts",
-     "test/unit/goal-own-checklists-e1570.test.ts"
+     "test/unit/goal-own-checklists-e1570.test.ts",
+     "test/unit/goal-asked-adr0392.test.ts"
     ]
    },
-   "gaps": "A free model checks as well as it can: of one check's last four faults three were not there. What the checklist leaves out is not checked, and a goal without one has no independent check. The program gate (E-374) does not see source written by a shell command (E-951).",
-   "liveEvidence": "2026-12-23, cloud container, free models without a key: six final checks and their second looks in two live goals (docs/evals/live-goals-2026-12-22.md)."
+   "gaps": "A free model checks as well as it can: of one check's last four faults three were not there. It judges the checklist and what of the request no line of it covers (ADR-0392, seen live in one goal); a goal of one or two sentences without a checklist has no independent check. The program gate (E-374) does not see source written by a shell command (E-951).",
+   "liveEvidence": "2026-12-23 and 24, cloud container, free models without a key: ten final checks and their second looks in three live goals (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "mission-object",

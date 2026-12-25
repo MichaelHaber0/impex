@@ -55,6 +55,7 @@ import { createHalt, type Halt } from "./shared/halt.ts";
 import { besideAnother } from "./shared/running.ts";
 import { setOwnerName } from "./shared/owner.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
+import { goalCommand, goalLine } from "./goals/words.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
@@ -181,7 +182,7 @@ import { createNtfyChannel } from "./notify/ntfy.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
-import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
+import { linuxFence, programsOff, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
 import { setOpenCheck } from "./shell/opened.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, pcFetch, serverShellTool, tellPc } from "./bridge.ts";
@@ -395,8 +396,8 @@ export interface AppOverrides {
   scriptRunner?: ScriptRunner;
   /** Runs PowerShell for the PC tools; tests pass a fake. */
   pcExec?: PcExec;
-  /** The kernel fence around processes on the server (ADR-0091); null: none. Default: tried when it is needed. */
-  fence?: Fence | null;
+  /** The kernel fence around processes on the server (ADR-0091); null: none; an error: it did not come on. Default: tried when it is needed. */
+  fence?: Fence | { error: string } | null;
   /** Tests: what happens to a reminder, task or goal Michael did not ask for (otherwise IMPEX_INITIATIVE). */
   initiative?: InitiativeMode;
   /** Network access for voice, SMS and connections; tests pass a stub. */
@@ -833,7 +834,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(config.notify.daily ? { daily: hhmmCron(config.notify.daily) } : {}), ...(config.notify.weekly ? { weekly: weeklyCron(config.notify.weekly) } : {}),
     warn: (detail) => logger.warn("notify_history_problem", { detail }),
     describeMission: (id) => goalsRef?.get(id)?.title,
-    missionLines: () => (goalsRef?.list() ?? []).filter((g) => g.status === "active" || g.status === "blocked").map((g) => `${g.title}: ${g.status === "blocked" ? `waiting for you (${(g.needs ?? "").slice(0, 80)})` : "working"}`),
+    missionLines: () => (goalsRef?.list() ?? []).filter((g) => g.status === "active" || g.status === "blocked").map((g) => goalLine(g, { now: now(), halted: Boolean(halt.refusal("background")) })),
   });
   const notifier = createNotifier({
     inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now, courier,
@@ -965,20 +966,23 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const hostOn = pcOn || serverOn;
   const onServerHere = Boolean(process.env.IMPEX_PUBLIC_URL?.trim());
   // Computer control on the server (ADR-0091, ADR-0408): every process IMPEX starts is fenced by the kernel from its rules,
-  // keys and state, and its own tools refuse those paths. A fence that cannot be proven here leaves none, and the
-  // Business OS then refuses to run beside control. A Linux desktop, where he works in the same home folder, has none.
+  // keys and state, and its own tools refuse those paths. Where it cannot be proven the server starts no program at all (E-2046),
+  // and the Business OS refuses to run beside control. A Linux desktop, where he works in the same home folder, has none.
   const ownRoot = overrides.selfRoot ?? path.resolve(import.meta.dirname, "..");
   const folders = { root: ownRoot, home: os.homedir(), dataDir: path.resolve(config.dataDir), workspace: path.resolve("workspace") };
-  let fence = overrides.fence ?? undefined;
+  let tried = overrides.fence ?? undefined;
   if (overrides.fence === undefined && serverOn && process.platform === "linux" && (process.env.IMPEX_BUSINESS_OS === "on" || process.env.IMPEX_SERVER_CONTROL === "on" || onServerHere)) {
-    const tried = linuxFence(folders);
-    if ("error" in tried) logger.warn("fence_unavailable", { detail: tried.error });
-    else { fence = tried; logger.info("fence_on", {}); }
+    tried = linuxFence(folders);
+    if (!("error" in tried)) logger.info("fence_on", {});
   }
-  setFence(fence);
+  const noFence = tried && "error" in tried ? tried.error : undefined;
+  if (noFence !== undefined) logger.warn("fence_unavailable", { detail: noFence });
+  const fence = tried && !("error" in tried) ? tried : undefined;
+  const shut = noFence !== undefined && serverOn && (process.env.IMPEX_SERVER_CONTROL === "on" || onServerHere);
+  setFence(fence, shut ? noFence : undefined);
   // The in-process tools also check the file they actually opened, so a link swapped after the path check leads nowhere (E-11).
-  setOpenCheck(fence ? (real, write) => hiddenPath(real, folders, write) : undefined);
-  const guard = fence ? (name: string, input: unknown, risk: Risk): string | undefined =>
+  setOpenCheck(fence || shut ? (real, write) => hiddenPath(real, folders, write) : undefined);
+  const guard = fence || shut ? (name: string, input: unknown, risk: Risk): string | undefined =>
     name === "pc_do" && process.env.IMPEX_BUSINESS_OS === "on" && currentTaskOrigin()?.unattended
       ? "Michael's PC is not fenced from his business rules, so only a task he started himself may be sent there."
       : hiddenInput(input, folders, risk) : undefined;
@@ -1724,6 +1728,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const wanted = groupsFor(objective, tools.groups());
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
+    command: (text, { freeOnly }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) }),
     // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
     // guessed /home/impex/workspace or a temp path (E-321).
     groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", selfOn ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
@@ -2117,6 +2122,9 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
       }
     }),
   ]);
+  // Said once per start: until a start with the fence, commands, browsers and connectors that are programs do nothing here.
+  const off = programsOff();
+  if (off) void app.notifier.notify(`On the server I start no programs right now, because the protection around them did not come on (${off}). Talking, mail and reminders work. Restarting me there tries it again.`, { title: "IMPEX: commands on the server are off", kind: "alert", category: "problem", key: "fence-off" }).catch(() => {});
   status.connected.sort((a, b) => a.name.localeCompare(b.name));
   return status;
 }

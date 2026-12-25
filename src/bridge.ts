@@ -272,12 +272,15 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
       let saved: string[] = [];
       try {
         const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
-        let res: Response;
+        let res: Response, sent = false;
         try {
           // The model wrote this text. It stands for Michael's own message only in a task he started himself that has read no
           // outside text; otherwise the PC is told, and takes no rule, go-ahead or consent of his from it (E-1690, E-1691).
           const notHis = { ...(o.attended?.() ?? true ? {} : { unattended: true }), ...marksFrom(ctx) };
           const job = { text, stream: true, interactive: true, via: "phone", ...notHis, ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
+          // Is the PC there at all? Asked first, because a job whose connection breaks may have been taken.
+          await f(`${base}/health`, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) }).then((r) => void r.body?.cancel().catch(() => {}), (e: unknown) => { throw e instanceof Error && e.name === "TimeoutError" && !signal.aborted ? new TypeError("no answer", { cause: { code: "ETIMEDOUT" } }) : e; });
+          sent = true;
           const paid = o.paid?.() ?? {};
           const unknown = async () => res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""));
           const fields = proof ? { ...job, fullAccess: proof } : job;
@@ -297,7 +300,11 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
           if (switchedOff) { outcome = "stopped: switched off"; await stopPc(); throw new Error("Computer control was switched off while the PC was working. I told the PC to stop; what it had already done stays done. The outcome is UNKNOWN: ask the PC what it did before doing anything again."); }
           // A time-out is not "the PC is off": the PC may have done some or all of it (audit P18).
           if (e instanceof Error && e.name === "TimeoutError") { outcome = "unknown: timeout"; await stopPc(); throw new Error("Michael's PC took longer than 20 minutes and did not answer. I told it to stop. The outcome is UNKNOWN: it may have done some or all of it. Check what happened (ask the PC) before doing anything again."); }
-          outcome = "unreachable";
+          // The code only (ECONNREFUSED and the like): why it failed stands in the record, or a wrong setup looks like a PC that is off (E-2045).
+          const code = String((e as { cause?: { code?: unknown } })?.cause?.code ?? "").replace(/\W/g, "").slice(0, 40);
+          // Only before the job was sent, or when nobody took the connection, is it certain that nothing was done.
+          if (sent && code !== "ECONNREFUSED") { outcome = `unknown: no answer${code ? ` (${code})` : ""}`; await stopPc(); throw new Error("The link to Michael's PC broke before it answered. The outcome is UNKNOWN: it may have done some or all of it. Check what happened (ask the PC) before doing anything again."); }
+          outcome = code ? `unreachable (${code})` : "unreachable";
           throw new Error("Michael's PC is not reachable right now (it is off, asleep or offline), so nothing was done there. Tell him, and offer to do it when the PC is back.");
         }
         let data: { reply?: typeof reply; error?: string } = {};

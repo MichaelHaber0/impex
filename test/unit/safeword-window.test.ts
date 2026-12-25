@@ -138,7 +138,7 @@ test("a job from another computer, a spoken request and Siri open nothing", asyn
   const x = await server(t, [{ reply: "One." }, { reply: "Two." }, { reply: "Three." }, { reply: "Four." }]);
   await x.setWord();
   await x.say(`${WORD} summarise this`, { relayed: "computer" });
-  await x.say(`${WORD} open the calculator`, { via: "phone" });
+  await x.say(`${WORD} what is two plus two`, { via: "phone" });
   const spoken = await x.say(`${WORD} what is the weather`, { spoken: true });
   assert.match(spoken.reply.notices.join(), /only counts when you type it/);
   const siri = await fetch(`${x.base}/v1/ask`, { method: "POST", headers: { ...x.headers, "content-type": "text/plain" }, body: `${WORD} what is the weather` });

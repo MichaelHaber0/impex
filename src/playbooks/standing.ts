@@ -12,7 +12,7 @@ import { randomBytes } from "node:crypto";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 import type { DirectiveAction } from "../directives/store.ts";
 import { FORBIDS, untilIn } from "../directives/owner.ts";
-import { PLAYBOOKS, type Playbook } from "./library.ts";
+import { means, PLAYBOOKS, type Playbook } from "./library.ts";
 import { ownerName } from "../shared/owner.ts";
 
 /** What a go-ahead can ever cover. Spending and deleting are left out on purpose. */
@@ -86,7 +86,7 @@ const ALSO: Record<string, RegExp> = {
 };
 
 export function playbookNamed(words: string): Playbook | undefined {
-  return PLAYBOOKS.find((p) => ALSO[p.name]?.test(words)) ?? PLAYBOOKS.find((p) => p.when.test(words));
+  return PLAYBOOKS.find((p) => ALSO[p.name]?.test(words)) ?? PLAYBOOKS.find((p) => means(p, words));
 }
 
 /** What his words would let go: the playbook's own holds, never spending or deleting. */

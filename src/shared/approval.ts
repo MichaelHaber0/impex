@@ -71,6 +71,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   write_file: ["write the file {path}", "content"],
   write_code: ["write the file {path}", "content"],
   edit_code: ["change the file {path}"],
+  workspace_edit: ["change the file {path} in this project"],
   read_file: ["read the file {path}"],
   read_code: ["read the file {path}"],
   write_document: ["write the document {path}", "content"],

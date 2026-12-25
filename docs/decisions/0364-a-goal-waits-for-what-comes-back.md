@@ -1,6 +1,6 @@
 # ADR-0364: A goal waits for the model that comes back, and its final check is worked for like the goal
 
-Status: accepted (2026-12-22, last part 2026-12-23). E-1431, E-1433, E-1439, E-1562 to E-1567, E-1569, E-1572, E-1578, E-1702, E-1755, E-1757, E-1761. Builds on ADR-0028, ADR-0183. Live runs:
+Status: accepted (2026-12-22, last part 2026-12-23). E-1431, E-1433, E-1439, E-1562 to E-1567, E-1569, E-1572, E-1578, E-1702, E-1755, E-1757, E-1761, E-1797, E-1798. Builds on ADR-0028, ADR-0183. Live runs:
 `docs/evals/live-goals-2026-12-22.md`.
 
 ## Context
@@ -43,6 +43,12 @@ the project's own tests fail now. An audit can take a tick back, it cannot ask f
 
 **What it refutes gets a second look** (E-1578): a fresh conversation in the same copy, told only the claims and what was found, tries to show each
 fault with a tool. What it cannot show is dropped; the rest sends the work back. Without a complete verdict of its own the first one stands.
+
+**A verdict has a word for what holds** (E-1797): one line for every item, `HOLDS:` or `FAIL:`. With a word only for a fault, a second look that had
+disproved seven of them wrote "FAIL: <claim> - <why there is none>" seven times, and the finished goal ended "needs you". When every item has its own
+line the lines decide, whatever the sum says; both words for one item are a fault. What an earlier audit found is shown as quoted data that may be wrong or out of date.
+
+**When check and work still disagree he reads about what** (E-1798): that the work is finished, up to four doubted points in plain words, and his files.
 
 **It works in a copy** of each project (`TenantWorkspaces.copyOf`), opened by its id only, shown by no list or search, deleted once no waiting audit names
 it. Items it refutes are opened again in the project itself, and the next session is told what it found, not only which box it opened.
