@@ -1,0 +1,58 @@
+// The IMPEX a check starts for itself (scripts/own-impex.ts). A real child process, but a stand-in for IMPEX that says what it was given: nothing is asked of a model.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { ownEnv, startOwnImpex } from "../../scripts/own-impex.ts";
+import { parseArgs } from "../../scripts/live-verify.ts";
+
+const SERVE = `import http from "node:http"; import fs from "node:fs";
+const env = Object.fromEntries(fs.readFileSync(".env", "utf8").split("\\n").filter(Boolean).map((l) => l.split("=")));
+fs.mkdirSync("data", { recursive: true });
+http.createServer((_q, r) => r.end(JSON.stringify({ env, names: Object.keys(process.env), home: process.env.HOME, files: fs.readdirSync(".") }))).listen(Number(env.IMPEX_API_PORT), "127.0.0.1");
+`;
+function checkout(serve: string): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "own-impex-root-"));
+  fs.mkdirSync(path.join(root, "src/cli"), { recursive: true });
+  fs.mkdirSync(path.join(root, "node_modules/kept"), { recursive: true });
+  fs.writeFileSync(path.join(root, "src/cli/serve.ts"), serve);
+  fs.writeFileSync(path.join(root, "package.json"), '{"type":"module"}');
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["add", "src", "package.json"], { cwd: root });
+  fs.writeFileSync(path.join(root, ".env"), "GROQ_API_KEY=his-key\n"); // his own, not known to git
+  fs.writeFileSync(path.join(root, "his-notes.txt"), "private");
+  return root;
+}
+
+test("it gets nothing of the owner's: no key, no setting, no file git does not know, and folders of its own", async () => {
+  const root = checkout(SERVE), before = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = "his-key";
+  try {
+    const own = await startOwnImpex(root, 30_000);
+    const seen = await (await fetch(`${own.api.base}/health`)).json() as { env: Record<string, string>; names: string[]; home: string; files: string[] };
+    assert.deepEqual(seen.names.filter((n) => /KEY|TOKEN|SECRET|^IMPEX_/i.test(n)), []);
+    assert.equal(seen.env.IMPEX_API_TOKEN, own.api.token);
+    assert.deepEqual([seen.env.IMPEX_PC_CONTROL, seen.env.IMPEX_DESKTOP_NOTIFY, seen.env.IMPEX_SELF_IMPROVE, seen.env.GROQ_API_KEY], ["off", "off", "off", undefined]);
+    assert.ok(seen.home.startsWith(own.folder));
+    assert.ok(!seen.files.includes("his-notes.txt"));
+    await own.stop();
+    await assert.rejects(fetch(`${own.api.base}/health`));
+    assert.ok(!fs.existsSync(path.join(own.folder, "app/node_modules")), "the link to the real packages is gone");
+    assert.ok(fs.existsSync(path.join(root, "node_modules/kept")) && fs.existsSync(path.join(own.folder, "app/data")));
+  } finally {
+    if (before === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = before;
+  }
+});
+
+test("one that ends at once says where its output is", async () => {
+  await assert.rejects(startOwnImpex(checkout('console.log("no"); process.exit(3);'), 30_000), /did not start \(it ended at once\).*output\.log/);
+});
+
+test("--own goes only with the long goal, and the environment passes only the way to programs and the internet", () => {
+  assert.equal(parseArgs(["--own", "--only", "live-goal"]).own, true);
+  for (const bad of [["--own"], ["--own", "--only", "live-site"], ["--own", "--only", "live-goal", "--url", "http://127.0.0.1:1"], ["--own", "--only", "live-goal", "--quick"]]) assert.throws(() => parseArgs(bad), /--own goes only with/);
+  const env = ownEnv("/x", { Path: "p", HTTPS_PROXY: "http://proxy", GH_TOKEN: "t", IMPEX_DATA_DIR: "d", OneDrive: "o" });
+  assert.deepEqual(Object.keys(env).filter((k) => !/HOME|USERPROFILE|APPDATA|TE?MP/.test(k)), ["Path", "HTTPS_PROXY"]);
+});

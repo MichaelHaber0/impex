@@ -13,6 +13,7 @@ npm run live:verify                      # everything: a minute of setup checks 
 npm run live:verify -- --quick           # the six setup checks only, about a minute
 npm run live:verify -- --only health,api,live-notify
 npm run live:verify -- --only live-goal --limit-min 120   # a long goal, ten files over several work sessions (ADR-0363); only when it is named
+npm run live:verify -- --own --only live-goal --limit-min 120   # the same in an IMPEX of its own: own folder, data and port, no key, no account
 npm run live:verify -- --report          # also writes docs/evals/live-verify-<date>.md (nothing secret is in it)
 powershell -ExecutionPolicy Bypass -File scripts\live-verify.ps1 [-Quick] [-Only health,api] [-Report]   # the same, from PowerShell
 ```

@@ -275,7 +275,7 @@ test("scrub: keys, tokens, long key-like strings and addresses never reach the s
 });
 
 test("args: flags are parsed, an unknown check or a bad limit is refused with the valid list", () => {
-  assert.deepEqual(parseArgs([]), { quick: false, only: undefined, url: undefined, limitMin: 25, report: false });
+  assert.deepEqual(parseArgs([]), { quick: false, only: undefined, url: undefined, limitMin: 25, report: false, own: false });
   const o = parseArgs(["--quick", "--only", "node-version,health", "--url", "http://127.0.0.1:9", "--limit-min", "5", "--report"]);
   assert.deepEqual(o, { quick: true, only: ["node-version", "health"], url: "http://127.0.0.1:9", limitMin: 5, report: true });
   for (const none of [["--only", ","], ["--only", " "], ["--only"]]) assert.throws(() => parseArgs(none), /--only needs at least one check/, "a run that checks nothing must not exit 0 (E-1185)");
