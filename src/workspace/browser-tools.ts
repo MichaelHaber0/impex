@@ -46,8 +46,8 @@ export function browserTools(o: BrowserToolOptions): Tool<any>[] { // eslint-dis
     }
   };
   const page = async (ws: Workspace, lead: string) => {
-    const s = await o.browsers.snapshot(ws);
-    return `${lead}\nWorkspace ${ws.id} — ${s.title || "(no title)"} — ${s.url}\n${s.text || "(this page shows no text)"}${s.cut ? "\n[…cut here: the page is longer. web_read with what=text gives all its text]" : ""}`;
+    const s = await o.browsers.snapshot(ws), boxes = o.browsers.boxes(ws);
+    return `${lead}\nWorkspace ${ws.id} — ${s.title || "(no title)"} — ${s.url}\n${boxes.length ? `The page opened a message box: ${boxes.join("; ")}.\n` : ""}${s.text || "(this page shows no text)"}${s.cut ? "\n[…cut here: the page is longer. web_read with what=text gives all its text]" : ""}`;
   };
   /** The browser is closed when idle, for another workspace's and with IMPEX: before a read, the page opened last is opened again (E-1576). */
   const reopened = async (ws: Workspace): Promise<string> => {

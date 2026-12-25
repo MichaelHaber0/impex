@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { NotAttempted } from "../tools/outcome.ts";
 import { openData, workFolder, type Folders } from "./hidden.ts";
 
 export interface FenceExtra {
@@ -28,16 +29,24 @@ export interface Fence {
 }
 
 let active: Fence | undefined;
+let off: string | undefined;
 
-export function setFence(fence: Fence | undefined): void {
+/** `why`: this server needs a fence and has none. Then no program starts at all (E-2046): without it any command could read
+ *  the keys, speak to IMPEX's own address and, through the way to his PC, to the PC as if it were the server. */
+export function setFence(fence: Fence | undefined, why?: string): void {
   active = fence;
+  off = fence ? undefined : why;
 }
+
+/** Why no program may start here, or undefined. */
+export const programsOff = (): string | undefined => off;
 
 /** Is every program IMPEX starts kept from its state by the kernel? */
 export const fenceOn = (): boolean => active !== undefined;
 
 /** The command as it must be started: through the fence when one is set. */
 export function fencedPlan(file: string, args: string[], extra?: FenceExtra): { file: string; args: string[] } {
+  if (off !== undefined) throw new NotAttempted(`IMPEX starts no programs on this server right now: the fence that keeps them away from his keys did not come on (${off}). Nothing was run. A restart of IMPEX tries it again; tell him so.`);
   return active ? active.wrap(file, args, extra) : { file, args };
 }
 
@@ -100,10 +109,14 @@ export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
   const proxyUrl = fenceProxy === "off" ? null : fenceProxy ?? env.HTTPS_PROXY;
   const proxy = portOf(proxyUrl ?? undefined);
   const write = [work, ...TEMP, ...(extra.write ?? [])];
+  // Node looks for a package.json in every folder above a program, and stops with an error at one it may not read. When the code runs
+  // from a release elsewhere, the one beside data/ is such a file: no workspace program ran on the server (E-2047).
+  const above: string[] = [];
+  for (let d = path.dirname(data); ; d = path.dirname(d)) { above.push(path.join(d, "package.json")); if (d === path.dirname(d)) break; }
   return {
     list: [o.home, root],
     nolinks: [work, ...TEMP.filter((t) => !(extra.write ?? []).includes(t))],
-    read: [...SYSTEM, ...code, ...openData(data), ...HOME_FILES.map((f) => path.join(o.home, f)), ...(extra.read ?? [])],
+    read: [...SYSTEM, ...code, ...openData(data), ...HOME_FILES.map((f) => path.join(o.home, f)), ...above, ...(extra.read ?? [])],
     // Never a folder that holds the home, IMPEX itself or its data: what is allowed there is allowed in everything below.
     write: write.filter((w) => ![o.home, root, data].some((p) => `${path.resolve(p)}${path.sep}`.startsWith(path.resolve(w) + path.sep))),
     // With a fence proxy, IMPEX's own proxy port is taken out of the development ranges too (3128 sits in 3000-3999).
@@ -134,7 +147,9 @@ export function linuxFence(o: FenceFolders, python = "python3"): Fence | { error
     return { error: `the fence could not be tried: ${(e as Error).message}` };
   }
   const probe = fence.wrap("/bin/sh", ["-c", 'if cat "$1" >/dev/null 2>&1; then exit 9; fi', "sh", canary]);
-  const r = spawnSync(probe.file, probe.args, { encoding: "utf8", timeout: 20_000, cwd: os.tmpdir() });
+  // A small server can be too busy at a start: only a fence that let the canary be read is final.
+  let r = spawnSync(probe.file, probe.args, { encoding: "utf8", timeout: 20_000, cwd: os.tmpdir() });
+  for (let again = 2; again > 0 && r.status !== 0 && r.status !== 9; again--) r = spawnSync(probe.file, probe.args, { encoding: "utf8", timeout: 20_000, cwd: os.tmpdir() });
   fs.rmSync(canary, { force: true });
   if (r.status !== 0) return { error: r.status === 9 ? "the fence did not hold" : `the fence did not start: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(0, 200)}` };
   return fence;

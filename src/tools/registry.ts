@@ -18,6 +18,10 @@ export interface ToolContext {
   talk?: string;
   /** The task has read outside text before this call (E-131: what a contact gets then is marked as from outside). */
   tainted?: boolean;
+  /** False: whoever started this task gave no way to put a question to Michael, so nobody would answer one (E-1407). */
+  canAsk?: boolean;
+  /** The chat this task runs in asks him itself; his next message there is the answer (E-1410). */
+  ask?: AskHim;
   /** An email address the model read off a picture, or out of words that only sound like one: nobody has confirmed it yet (E-1487). */
   isGuess?(address: string): boolean;
   /** A phone number that stands neither in his words nor in anything the task read (E-1205). */
@@ -27,6 +31,11 @@ export interface ToolContext {
   /** Addresses this task may open without a question; a helper it starts gets the same ones. */
   knownUrls?: ReadonlySet<string>;
 }
+
+/** What he answered: his words, and the pictures he sent with them. */
+export interface HisAnswer { text: string; images?: ImagePart[] }
+/** Puts a question to Michael where he is; undefined when no answer came. It fails when the question could not be sent. */
+export type AskHim = (q: { question: string; kind: "text" | "done" }, signal: AbortSignal) => Promise<HisAnswer | undefined>;
 
 export interface Tool<I = unknown> {
   name: string;
@@ -74,6 +83,12 @@ export interface Tool<I = unknown> {
    * goal he did not ask for. Undefined: the usual rules decide.
    */
   mustAsk?(input: I): string | undefined;
+  /** With full access open (ADR-0404) his request is the yes `mustAsk` wants, while the task has read no outside text. */
+  fullAccessIsYes?: boolean;
+  /** This call changes what keeps his spending under his limits: full access changes nothing about its question (ADR-0404). */
+  guardsMoney?(input: I): boolean;
+  /** This call changes IMPEX's own program (ADR-0404): `guard`, a file that holds IMPEX to his rules and limits, or any other file of it. */
+  ownPart?(input: I): { guard: string } | { program: string } | undefined;
   /**
    * Michael's recorded, revocable written consent covers this whole tool for a task he started himself (ADR-0181: his PC
    * from his phone): it runs without a question while the task has read no outside text, at every autonomy level. After
@@ -105,6 +120,13 @@ export interface Tool<I = unknown> {
    * nothing is run and nothing leaves the computer, so on the auto level it is not a question after outside text was read.
    */
   newOwnDocument?(input: I): boolean;
+  /**
+   * For a reversible tool that sends a few words to one fixed, harmless service and otherwise stays in IMPEX's own workspace
+   * (E-1298): asked on the auto level after outside text was read. Undefined: what leaves holds nothing the outside text could
+   * have put there, so the call runs. A reason: it is refused with that reason, which says what would pass; nobody is asked,
+   * because the tool can always be used with harmless words instead. Whose words are his: `requestWords` (brain/initiative.ts).
+   */
+  carriesOutsideText?(input: I): string | undefined;
   /**
    * The text of this call comes back in a later conversation or run as something IMPEX knows (a note, a list, a reminder, a
    * goal). An email address in it must be traceable now (E-907, ADR-0280): later nobody can tell that a model made it up.
@@ -196,6 +218,9 @@ export interface ToolOutput {
   /** The tool ran but what it was asked to do did not happen (a command's non-zero exit, failing checks, a PC that
    *  stopped early). The text still goes to the model; the step is recorded as failed, not as a success (audit P1). */
   failed?: boolean;
+  /** What the tool states for the task's record (`StepRecord.record`): the record keeps only the start of `text`, and what a judge of
+   *  the finished task must know may stand further down (E-1414). The tool's own words, never a page's or a file's, one fact a line; cut after MAX_RECORD_CHARS. */
+  record?: string;
   /**
    * The finished reply, written by the tool's own code from what it looked up. When the runtime made this call itself because
    * the message asks for exactly this (`firstCall`), the reply is these words and no model is asked (ADR-0378).
@@ -223,6 +248,7 @@ export interface ToolResult {
   source?: ToolOutput["source"];
   artifact?: ToolOutput["artifact"];
   images?: ImagePart[];
+  record?: string;
   answer?: string;
   outside?: boolean;
   private?: boolean;
@@ -271,6 +297,7 @@ export function inheritedLimits(parent: ToolRegistry): { guard?: ToolGuard; paid
 export type ToolGuard = (name: string, input: unknown, risk: Risk) => string | undefined;
 
 const MAX_OUTPUT_CHARS = 20_000;
+const MAX_RECORD_CHARS = 8_000;
 /** A backstop against a call that never returns (a hung page, a stuck server): a quarter of an hour. */
 export const DEFAULT_TOOL_TIMEOUT_MS = 15 * 60_000;
 /** A read-only call that failed with a temporary error is made again this many times, after these pauses. */
@@ -352,6 +379,8 @@ function truncate(text: string): string {
   if (text.length <= MAX_OUTPUT_CHARS) return text;
   return `${text.slice(0, MAX_OUTPUT_CHARS)}\n[truncated: ${text.length - MAX_OUTPUT_CHARS} more characters]`;
 }
+/** Every line of a record is read by itself: half a line would say something else. */
+const wholeLines = (record: string): string => (record.length <= MAX_RECORD_CHARS ? record : record.slice(0, Math.max(0, record.lastIndexOf("\n", MAX_RECORD_CHARS)) || MAX_RECORD_CHARS));
 
 /** A `pattern` longer than this is validation, not guidance: zod's date-time regex alone is about 290 characters in every model call. */
 const MAX_SPEC_PATTERN = 100;
@@ -457,7 +486,7 @@ function withoutNulls(input: Record<string, unknown>, issues: z.core.$ZodIssue[]
 
 const SAFE = Number.MAX_SAFE_INTEGER;
 
-/** One round of repair for a read-only tool: clamp numbers to their bounds, drop keys the schema does not know. */
+/** One round of repair for a read-only tool: read a list, record, number or yes/no that came as text, clamp numbers to their bounds, drop keys the schema does not know. */
 function repair(input: Record<string, unknown>, issues: z.core.$ZodIssue[], notes: string[]): Record<string, unknown> | undefined {
   const out = structuredClone(input);
   let changed = false;
@@ -479,6 +508,16 @@ function repair(input: Record<string, unknown>, issues: z.core.$ZodIssue[], note
       if (i.expected === "array" ? !Array.isArray(v) : !isPlainObject(v)) continue;
       o[key] = v;
       notes.push(`${i.path.join(".")} was text, read it as a ${i.expected === "array" ? "list" : "record"}`);
+      changed = true;
+    } else if (i.code === "invalid_type" && (i.expected === "number" || i.expected === "boolean") && i.path.length) {
+      // "8000" where a number belongs, "true" where a yes or no does (E-1996): only what can be read in one way.
+      const o = parentOf(i.path.slice(0, -1));
+      const key = i.path.at(-1) as string;
+      const text = typeof o?.[key] === "string" ? (o[key] as string).trim() : "";
+      const v = i.expected === "number" ? (/^-?\d{1,15}(\.\d{1,15})?$/.test(text) ? Number(text) : undefined) : /^true$/i.test(text) ? true : /^false$/i.test(text) ? false : undefined;
+      if (!o || v === undefined) continue;
+      o[key] = v;
+      notes.push(`${i.path.join(".")} was text, read it as ${i.expected === "number" ? "a number" : v}`);
       changed = true;
     } else if (i.code === "unrecognized_keys") {
       const o = parentOf(i.path);
@@ -689,7 +728,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
           const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          return { text: noted(truncate(shown(out.text))), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: shown(out.answer), ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.outside ? { outside: true } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
+          return { text: noted(truncate(shown(out.text))), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: shown(out.answer), ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.record ? { record: wholeLines(shown(out.record)) } : {}), ...(out.outside ? { outside: true } : {}), ...(out.private === undefined ? {} : { private: out.private }) };
         } catch (e) {
           const full = shown(describeThrown(e));
           // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).

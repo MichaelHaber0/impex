@@ -107,7 +107,7 @@ export function bizopsTools(o: BizopsToolOptions): Tool<any>[] { // eslint-disab
     if (sources.some((s) => /^https?:\/\//i.test(s)) || untrustedFiles(ws.id, sources)) {
       ws.markUntrusted([path, ...(EXTRA_FILES[name] ?? []).map((f) => `reports/bizops/${f}`).filter((f) => ws.exists(f))]);
     }
-    ws.record("completed", `${report.title} written to ${path}`, { evidence: `${report.summary[0] ?? ""} ${report.skipped.length} row(s) skipped`.slice(0, 300), by: "tool" });
+    ws.record("completed", `${report.title} written to ${path}`, { evidence: `${report.summary[0] ?? ""} ${report.skipped.length} row(s) skipped`.slice(0, 300), by: "tool", private: true });
     return [renderBrief(report, { reportPath: path, workspace: ws.id }), ...extra].join("\n");
   };
   const common = { risk: "reversible" as const, contained: true, group: BIZOPS_GROUP, privateOutput: true, untrustedOutput: true };

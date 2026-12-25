@@ -7,7 +7,7 @@ import type { TaskOrigin } from "../brain/initiative.ts";
 import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
 import { requested, toReachSomeone } from "../governor-asked.ts";
 import { ADDRESSED, ADVERBS, BOUNDARY, forbidden, heForbidsOne, SELF, SEND_VERBS, STARTS, tokens, wordsHeAllows } from "../shared/forbids.ts";
-import { PLAYBOOKS, type Playbook } from "./library.ts";
+import { means, PLAYBOOKS, type Playbook } from "./library.ts";
 import type { GoAheadStore } from "./standing.ts";
 
 /** His words that ask for each kind of action. "Draft" without "send" asks for drafts; "don't send" asks for nothing. */
@@ -43,6 +43,8 @@ export function wordsHoldBack(words: string): boolean {
 
 /** What "don't send" is about when it is all there is to send: "don't send it", "do not send", "don't mail it yet". */
 const ALL_OF_IT: ReadonlySet<string> = new Set(["it", "them", "this", "that", "these", "those", "any", "anything", "anyone", "anybody", "yet", "now", "today", "out", "off", "before", "until", "unless", "without", "and", "or", "but"]);
+/** Said before he takes it back, so "don't" still starts the clause: "actually dont send it", "on second thought don't" (E-2025). */
+const SECOND_THOUGHT = /^(?:actually|h+m+|u+[hm]+|a+h+|o+h+|well|wait|sorry|no|nah|nope|nvm|nevermind|please|pls|on|second|thoughts?)$/;
 /**
  * Whether these words keep every send of the task back (E-983). "Email Bob the report, but don't send the photos", "Tell Jane not to send
  * it" and "Email the draft to the client" still ask for a message: a step that sends it is done only when something went out.
@@ -56,16 +58,45 @@ export function holdsEverySend(words: string): boolean {
   /** Said to IMPEX: "but don't ...", "I don't want you to ..."; not "tell Jane not to ..." nor "that he should not ...". */
   const order = (n: number) => {
     let b = n - 1;
-    while (b >= 0 && ADVERBS.has(ws[b]!)) b--;
+    while (b >= 0 && (ADVERBS.has(ws[b]!) || SECOND_THOUGHT.test(ws[b]!))) b--;
     return b < 0 || BOUNDARY.test(ws[b]!) || STARTS.has(ws[b]!) || ws[b] === "you" || /^(?:want|need)$/.test(ws[n + 1] ?? "");
   };
   return ws.some((w, i) => (SEND_VERBS.has(w) || ADDRESSED.has(w)) && no.has(i) && order(no.get(i)!)
     && (ws[i + 1] === undefined || BOUNDARY.test(ws[i + 1]!) || ALL_OF_IT.has(ws[i + 1]!)));
 }
 
+/**
+ * A "don't" that leaves the mail he orders alone (E-2021): "don't send it to Rita though", "don't reply to that phishing mail", "don't email anyone else",
+ * "don't send my address", "why don't you just send it", "we do not send refunds by mail".
+ */
+const DONT = String.raw`(?:do not|don['’]?t)`, SENDS = "(?:send|e?mail|forward|text|message)", TAIL = String.raw`[^.,;!?\n]*?(?=\s(?:and|but)\b|[.,;!?\n]|$)`;
+const OTHER_DONT = new RegExp([
+  String.raw`\b${DONT}\s+(?:send|e?mail|forward)\s+(?:it|this|that|them|anything)\s+to\s+(?!(?:him|her|them|any\w*|me)\b)([\p{L}\d@._-]+)${TAIL}`,
+  String.raw`\b${DONT}\s+(?:reply|respond|answer)\s+to\s+(?:that|this|the|any)\b${TAIL}`,
+  String.raw`\b${DONT}\s+${SENDS}\s+(?:it\s+to\s+)?(?:any(?:one|body)|to\s+any(?:one|body))\s+else\b`,
+  String.raw`\b${DONT}\s+(?:send|include|forward|mention)\s+(?:\w+\s+)?(?:my|our)\s+(?!e?mail|message|text|reply|draft)[\p{L}-]+`,
+  String.raw`\bwhy\s+${DONT}\s+you\b`, String.raw`\b(?:we|they)\s+${DONT}\s+\w+${TAIL}`,
+].join("|"), "giu");
+/** "yes send it", "reply yes", "just email him": an order that names nobody, at the head of a clause. */
+const SENDS_IT = new RegExp(String.raw`(?:^|[.,;:!?\n]|\b(?:and|but|then|so))\s*(?:(?:yes|yeah|yep|ok(?:ay)?|sure|please|pls|just|now|go ahead and)[\s,]+)*(?:${SENDS}|reply|tell)\b(?!\s+(?:me|us)\b)`, "i");
+/** "1850 but hold off until I talk to him", "let me check with Rita first", "hold the email": he is not done yet. */
+const WAITS = new RegExp(String.raw`\bhold (?:off|the (?:e-?mail|message|text|reply))\b|\blet me (?:\w+ ){1,5}?first\b|\bnot final\b|\bneed to think\b|\b(?:he|she|they) already (?:has|have|got) (?:it|that|them)\b|\b${DONT}\s+${SENDS}\s+(?:it|that|this|him|her|them)\b`, "i");
+/** Said last or of everything (E-2022): "send it? no dont", "dont mail anything out today", "I'll send it myself". An order beside it is taken back. */
+const STOPS = new RegExp([
+  String.raw`(?:^|[.,;:!?\n] ?|\b(?:no|nope|nah|wait|actually|h+m+|u+[hm]+|a+h+|sorry|well|oh|nvm|never ?mind|ok(?:ay)?|k|yeah|yes|thoughts?|please|pls),? )${DONT}(?: do (?:it|that))?[ .!]*$`, String.raw`\?\s?(?:no|nope|nah)(?:,? not (?:yet|now))?[ .!]*$`,
+  String.raw`(?:^|[.,;:!?\n] ?|\b(?:no|nope|nah|wait|actually|please|pls|and|but|so|then|just|yes|yeah|ok|okay) )${DONT} ${SENDS} any(?:thing|one|body)\b(?! (?:else|to)\b)`, String.raw`\bI(?:['’]?ll| will| want to| can)? (?:send|e?mail|forward) (?:it|them|this|that)(?: (?!to\b)\w+){0,2} (?:myself|on my own)\b`,
+].join("|"), "i");
+/** His newest message says that nothing may go out, whatever playbook or none is in force (E-2020). One that also orders a mail keeps that mail. */
+function saysNotToSend(message: string): boolean {
+  const words = message.replace(/[^\S\n]+/g, " ").replace(/(?: ?\n)+ ?/g, "\n").trim(); // thousands of empty lines took most of a second
+  if (STOPS.test(words.replace(/["“][^"”]{0,400}["”]/g, " "))) return true; // what he dictates in quotes is no order to IMPEX
+  const rest = words.replace(OTHER_DONT, (all, who: string | undefined) => (who && words.toLowerCase().split(who.toLowerCase()).length > 2 ? all : " ")), orders = toReachSomeone(rest) || SENDS_IT.test(rest);
+  return holdsEverySend(words) ? rest === words || !orders || holdsEverySend(rest) : WAITS.test(words) && !orders;
+}
+
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */
 export function playbookFor(words: string): Playbook | undefined {
-  return PLAYBOOKS.find((p) => p.when.test(words));
+  return PLAYBOOKS.find((p) => means(p, words));
 }
 
 /** The playbook in force for a call: the newest one this task loaded with use_skill, else the one his words name. */
@@ -86,6 +117,9 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, g
   if (!origin || call.risk === "read_only") return undefined;
   const acts = actionsOf(call);
   if (!acts.size) return undefined;
+  if (!origin.unattended && (["email", "bulk_email", "messages", "posting"] as const).some((a) => acts.has(a)) && saysNotToSend(origin.said[0] ?? "")) {
+    return { rule: "his own words", text: "Held, not run: his message says not to send it. Keep it as a draft or in your reply, do not retry, and say that it was not sent." };
+  }
   const words = wordsOf(origin);
   const p = playbookInForce(words, call.earlier);
   if (!p) return undefined;

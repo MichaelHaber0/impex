@@ -203,6 +203,40 @@ test("site: the 2026-12-13 failures are caught: dropped form, failing last check
   assert.match(assessSite(rejected).evidence, /2 build call\(s\) rejected on the way/);
 });
 
+test("site: corrections (fix) are judged together with the description they correct, a refused one included (live 2026-12-24)", () => {
+  // The run that delivered a tested site in 563 s was called one "without the wholesale form": its last site_build held only a correction.
+  const whole = (form: boolean) => ({ dir: "site", spec: JSON.stringify({ pages: [{ slug: "contact", sections: [form ? { type: "contact", title: "Wholesale inquiry" } : { type: "text", body: "Wholesale: call us" }] }] }) });
+  const fix = (...f: unknown[]) => step("site_build", { input: { dir: "site", fix: f } });
+  const tested = step("site_check", { output: 'Result: PASS (0 blocker, 0 major, 1 minor, 0 info)\nFlow "form on contact.html" (desktop, made by the check itself): passed' });
+  const bare = step("site_check", { output: "Result: PASS (0 blocker, 0 major, 1 minor, 0 info)" });
+  const verdict = (...steps: StepRecord[]) => assessSite({ status: "done", text: "Built and tested.", steps });
+  const title = { at: "pages.0.title", value: "Home" }, refused = (form: boolean) => step("site_build", { ok: false, input: whole(form), output: "The spec is not valid" });
+  assert.equal(verdict(refused(true), fix(title), tested).result, "PASS");
+  assert.equal(verdict(step("site_build", { input: whole(true) }), fix(title), fix(title), tested).result, "PASS");
+  assert.equal(verdict(step("site_build", { input: whole(false) }), fix({ at: "pages.0.sections.+", value: { type: "contact", title: "Wholesale inquiry" } }), tested).result, "PASS");
+  assert.match(verdict(step("site_build", { input: whole(false) }), fix(title), tested).evidence, /no wholesale inquiry form/);
+  assert.match(verdict(step("site_build", { input: whole(true) }), refused(false), fix(title), tested).evidence, /no wholesale inquiry form/, "the correction belongs to the newer description");
+  assert.match(verdict(step("site_build", { input: whole(true) }), fix({ at: "pages.0.sections.0" }), bare).evidence, /no wholesale inquiry form/, "taken out by a correction: the check met no form");
+  const menu = step("site_check", { output: 'Result: PASS (0 blocker, 0 major)\nFlow "open the menu" (mobile): passed' });
+  assert.match(verdict(step("site_build", { input: whole(true) }), fix({ at: "pages.0.sections.0" }), menu).evidence, /no wholesale inquiry form/, "E-2066: a flow that is about no form shows no form");
+  assert.equal(verdict(step("site_build", { input: whole(true) }), refused(false), tested).result, "PASS", "a refused description nobody followed up changed nothing");
+  for (const input of [{}, { dir: "site", removed: ["the map"] }]) assert.equal(verdict(step("site_build", { input: whole(true) }), step("site_build", { ok: false, input, output: "arguments were not valid JSON" }), fix(title), tested).result, "PASS", `E-2167: a call without a description replaces none: ${JSON.stringify(input)}`);
+});
+
+test("site: the check's flows are read from its record, because a step's output is cut to 500 characters (E-1982, live 2026-12-24)", () => {
+  // The fourth live run had the form in its description, filled it in and sent it in the browser, and was called one without a form.
+  const whole = { dir: "site", spec: JSON.stringify({ pages: [{ slug: "contact", sections: [{ type: "contact", title: "Wholesale inquiry" }] }] }) };
+  const fix = step("site_build", { input: { dir: "site", fix: [{ at: "pages.0.title", value: "Home" }] } });
+  const head = "Result: PASS (0 blocker, 0 major, 5 minor, 2 info). Tested in headless Chrome at mobile 360, tablet 768, desktop 1280, wide 1920, dark mode, keyboard, accessibility tree and an automatic crawl, 5 page(s), 1 flow(s), 58s.";
+  const output = `${head}\nThe minor remarks below fail nothing and need no work. ${"Only the owner can settle what is not real yet. ".repeat(9)}`.slice(0, 500);
+  const flow = 'Flow "form on contact.html" (desktop, made by the check itself): ';
+  const verdict = (record?: string) => assessSite({ status: "done", text: "Built and tested.", steps: [step("site_build", { input: whole }), fix, step("site_check", { output, ...(record === undefined ? {} : { record }) })] });
+  assert.equal(verdict(`${head}\nChecked: site/ in workspace w-1.\n${flow}passed`).result, "PASS");
+  assert.match(verdict(`${head}\nChecked: site/ in workspace w-1.\n${flow}FAILED at step 3`).evidence, /no wholesale inquiry form/);
+  assert.match(verdict(`${head}\nChecked: site/ in workspace w-1.`).evidence, /no wholesale inquiry form/, "no form was met");
+  assert.match(verdict().evidence, /no wholesale inquiry form/, "a step without a record has only what is left of its output");
+});
+
 const entry = (o: Partial<{ text: string; outcome: string; missionId: string; session: string; channels: Array<{ name: string; state: string }> }> = {}) => ({
   at: "2026-12-18T17:00:00Z", text: "Goal done: the note was written and checked.", outcome: "delivered", missionId: "g_1", channels: [{ name: "photon", state: "accepted" }, { name: "webpush", state: "delivered" }], ...o,
 });
@@ -275,9 +309,9 @@ test("scrub: keys, tokens, long key-like strings and addresses never reach the s
 });
 
 test("args: flags are parsed, an unknown check or a bad limit is refused with the valid list", () => {
-  assert.deepEqual(parseArgs([]), { quick: false, only: undefined, url: undefined, limitMin: 25, report: false });
+  assert.deepEqual(parseArgs([]), { quick: false, only: undefined, url: undefined, limitMin: 25, report: false, own: false });
   const o = parseArgs(["--quick", "--only", "node-version,health", "--url", "http://127.0.0.1:9", "--limit-min", "5", "--report"]);
-  assert.deepEqual(o, { quick: true, only: ["node-version", "health"], url: "http://127.0.0.1:9", limitMin: 5, report: true });
+  assert.deepEqual(o, { quick: true, only: ["node-version", "health"], url: "http://127.0.0.1:9", limitMin: 5, report: true, own: false });
   for (const none of [["--only", ","], ["--only", " "], ["--only"]]) assert.throws(() => parseArgs(none), /--only needs at least one check/, "a run that checks nothing must not exit 0 (E-1185)");
   assert.throws(() => parseArgs(["--only", "nope"]), /Unknown check: nope.*node-version/);
   assert.throws(() => parseArgs(["--limit-min", "0"]), /1 to 120/);
@@ -300,7 +334,7 @@ test("ask: reads the last reply of a streamed answer and reports an error line o
 // ------------------------------------------------------------------------------------------------ the whole run against a stub IMPEX
 
 interface Stub {
-  site: "good" | "formDropped"; headers: string[]; goal?: string; managed?: Array<{ action?: string; id?: string }>;
+  site: "good" | "formDropped"; headers: string[]; goal?: string; managed?: Array<{ action?: string; id?: string }>; window?: true;
   /** Where the running IMPEX keeps its things, when that is not where this check would look. */
   folders?: { workspace: string; data: string };
 }
@@ -314,6 +348,8 @@ async function withStubImpex(stub: Stub, run: (url: string, dataDir: string) => 
     req.on("end", () => {
       if (req.url === "/health") return send({ ok: true, providers: ["groq"] });
       if (req.headers.authorization !== "Bearer stub-token-0123456789abcdef0123") return send({ error: "Unauthorized." }, 401);
+      if (req.method === "POST" && stub.window) return send({ error: "Only IMPEX's own window and your phone give orders here." }, 403);
+      if (req.url === "/v1/steer") return send({ error: "text: Required" }, 400);
       if (req.url === "/v1/state") return send({ autonomy: "full" });
       if (req.url === "/v1/models") return send({ privateRouting: "strict", models: [{ provider: "groq", model: "m", state: "ready", keepsPrivate: true }] });
       if (req.url === "/v1/messages") {
@@ -444,6 +480,16 @@ test("run: for an address other than this computer the notification test is skip
     assert.match(out, /^SKIP +live: notification .*on the computer that runs IMPEX/m);
     assert.equal(code, 0);
     assert.deepEqual(stub.managed, []);
+  });
+});
+
+test("run: an IMPEX that takes orders only from its window is looked at, and the live tests are SKIP with the way to run them (E-2075)", async () => {
+  await withStubImpex({ site: "good", headers: [], window: true }, async (url, dataDir) => {
+    const { code, out } = await runMain(["--only", "live-site,live-notify", "--url", url], dataDir, {});
+    assert.match(out, /^PASS +api .*orders only from its window/m);
+    assert.match(out, /^SKIP +live: one-shot website .*IMPEX_WINDOW_CHECK=off/m);
+    assert.match(out, /^SKIP +live: notification .*IMPEX_WINDOW_CHECK=off/m);
+    assert.equal(code, 0);
   });
 });
 

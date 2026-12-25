@@ -37,8 +37,11 @@ const tooLarge = (what: string): Error => new Error(`That table is too large to 
 // ---------------------------------------------------------------- zip (for .xlsx)
 export const unzip = (buf: Buffer): Map<string, Buffer> => new Map([...zipEntries(buf)].map(([name, read]) => [name, read()]));
 
-export function zip(files: Array<[string, Buffer]>): Buffer {
+/** `at`: the date its files carry, for an archive somebody opens; without it they carry none, and the same content is the same bytes. */
+export function zip(files: Array<[string, Buffer]>, at?: Date): Buffer {
   const locals: Buffer[] = [], centrals: Buffer[] = [];
+  const time = at ? (at.getHours() << 11) | (at.getMinutes() << 5) | (at.getSeconds() >> 1) : 0;
+  const date = at ? ((at.getFullYear() - 1980) << 9) | ((at.getMonth() + 1) << 5) | at.getDate() : 0;
   let offset = 0;
   for (const [name, data] of files) {
     const nameBuf = Buffer.from(name, "utf8");
@@ -47,7 +50,9 @@ export function zip(files: Array<[string, Buffer]>): Buffer {
     const head = Buffer.alloc(30);
     head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(0x0800, 6); head.writeUInt16LE(8, 8);
     head.writeUInt32LE(crc, 14); head.writeUInt32LE(comp.length, 18); head.writeUInt32LE(data.length, 22); head.writeUInt16LE(nameBuf.length, 26);
+    head.writeUInt16LE(time, 10); head.writeUInt16LE(date, 12);
     const cen = Buffer.alloc(46);
+    cen.writeUInt16LE(time, 12); cen.writeUInt16LE(date, 14);
     cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6); cen.writeUInt16LE(0x0800, 8); cen.writeUInt16LE(8, 10);
     cen.writeUInt32LE(crc, 16); cen.writeUInt32LE(comp.length, 20); cen.writeUInt32LE(data.length, 24); cen.writeUInt16LE(nameBuf.length, 28); cen.writeUInt32LE(offset, 42);
     locals.push(head, nameBuf, comp);
@@ -553,7 +558,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
     csv: z.string().min(1).max(200_000).optional().describe("The table itself as CSV text with a header row, instead of a file: a list you put together (leads, prices, a plan). Save it with save_as."),
     sheet: z.string().max(100).optional().describe("Excel: which sheet (default the first)."),
     steps: z.array(step).max(30).optional().describe("Done in order, e.g. [{op:'clean'},{op:'dedupe',by:['email']},{op:'filter',column:'state',is:'=',value:'NY'},{op:'group',by:['city'],aggregates:[{fn:'count'},{fn:'sum',column:'revenue'}]},{op:'sort',by:'sum of revenue',desc:true}]."),
-    save_as: z.string().max(500).optional().describe("Save the result: .csv, .xlsx (a real Excel file) or .json."),
+    save_as: z.string().max(500).optional().describe("Save the result: .xlsx (a real Excel file: use it when a person asks for a spreadsheet), .csv (when CSV is asked for or a program reads it) or .json."),
     overwrite: z.boolean().optional().describe("Allow replacing an existing file at save_as."),
     show: z.number().int().min(0).max(50).optional().describe("How many rows to show (default 10)."),
     chart: z.object({

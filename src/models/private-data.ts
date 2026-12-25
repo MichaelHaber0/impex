@@ -11,8 +11,9 @@ interface Scope {
   held: boolean;
   /** What Michael typed for this task; nothing where nobody typed it, or where he called it confidential. */
   typed: string;
-  /** What was private in it: the names and numbers in it stay private when he repeats them. */
+  /** What was private in it, and the names and numbers found in it so far: they stay private when he repeats them. */
   seen: string[];
+  told: Set<string>;
 }
 
 const scope = new AsyncLocalStorage<Scope>();
@@ -28,7 +29,7 @@ export function inTaskScope<T>(holds: boolean, run: () => T, typed = ""): T {
     if (holds) outer.held = true;
     return run();
   }
-  return scope.run({ held: holds, typed, seen: [] }, run);
+  return scope.run({ held: holds, typed, seen: [], told: new Set() }, run);
 }
 
 /** The running task has read private data (`text`, where the caller has it): from now on all of its model calls carry it. */
@@ -57,23 +58,30 @@ const HIM_OR_ME = new Set("i me my mine myself you your yours yourself".split(" 
 /** Its words in one line; "call my mother" and "Call your mother." are the same. */
 const line = (text: string): string => ` ${tokens(text.toLowerCase()).map((w) => (HIM_OR_ME.has(w) ? "me" : w)).join(" ")} `;
 
+/** An address, a link, a handle or a file name writes a name small ("Dana Whitlock <dana.whitlock@acme.example>"): that makes it no ordinary word. */
+const WRITES_SMALL = /@|:\/\/|_|[\p{L}\p{N}]\.[\p{L}\p{N}]/u;
+const DESK = new Set("admin alert alerts billing booking bookings contact customer desk hello help info mail marketing news newsletter noreply notification notifications office order orders reply sales service shop staff store support team update updates web".split(" "));
+/** Whom an address is of: "dana" and "whitlock" in dana.whitlock84@..., nobody in info@... */
+const inAddresses = (text: string): string[] => [...text.matchAll(/([\p{L}\p{M}\p{N}._%+-]{2,64})@[\p{L}\p{N}-]+\.\p{L}/gu)]
+  .flatMap((m) => m[1]!.toLowerCase().match(/[\p{L}\p{M}]{3,}/gu) ?? []).filter((w) => !DESK.has(w) && !SAYS_NOTHING.has(w));
+
 /** What would tell whom or how much a private text is about: numbers of three digits or more, and names (in a script without capitals, any word). */
-function telling(text: string): Set<string> {
-  const all = tokens(text), small = new Set(all.filter((w) => w === w.toLowerCase()));
-  return new Set(all.flatMap((w) => {
+function telling(text: string): string[] {
+  const small = new Set(tokens(text.split(/\s+/).filter((w) => !WRITES_SMALL.test(w)).join(" ")).filter((w) => w === w.toLowerCase()));
+  return [...inAddresses(text), ...tokens(text).flatMap((w) => {
     const low = w.toLowerCase();
     if (/\p{N}/u.test(w)) return w.length > 2 ? [low] : [];
     if (low === w.toUpperCase()) return w.length > 1 ? [low] : [];
     return w !== low && w.length > 2 && !small.has(low) && !SAYS_NOTHING.has(low) ? [low] : [];
-  }));
+  })];
 }
 
 /** Words he typed in this very message ("put milk on my list"), kept as he gave them, without a name or a number from the private part. */
 function dictated(text: string, s: Scope): boolean {
   const said = line(text);
   if (!said.trim() || !line(s.typed).includes(said)) return false;
-  const words = new Set(tokens(text.toLowerCase()));
-  return !s.seen.some((t) => [...telling(t)].some((w) => words.has(w)));
+  for (const t of s.seen.splice(0)) for (const w of telling(t)) s.told.add(w); // each text is looked through once, and only when it is asked for
+  return !tokens(text.toLowerCase()).some((w) => s.told.has(w));
 }
 
 /**
@@ -112,7 +120,7 @@ const SAYS_SO = new RegExp([
   String.raw`\b(?:this|that|it|the following|what follows)(?: (?:e-?mail|message|note|document|file|information|info|conversation|chat|text))?(?:['’]s| is| stays?| must stay| has to stay)\s+${CONFIDENTIAL}${ENDS}`,
   String.raw`\bkeep (?:this|it|that|these|them|everything)\s+${CONFIDENTIAL}${ENDS}`,
   String.raw`\b(?:do not|don['’]?t|never)\s+(?:share|tell|show|repeat|forward|mention)(?:(?: (?:this|it|that|these|them))(?: (?:with|to))? (?:others|people)\b|(?: (?:this|it|that|these|them))?(?: (?:with|to))? (?:(?:anyone|anybody|a soul)\b|(?:others|people)${ENDS}))`,
-  String.raw`(?:^|[\n.!?,]\s*)(?:strictly |private and |private & )?(?:confidential|between us|between you and me|off the record|in confidence)\s*[:,–—-]`,
+  String.raw`(?:^|[\n.!?,][^\S\n]*)(?:strictly |private and |private & )?(?:confidential|between us|between you and me|off the record|in confidence)\s*[:,–—-]`,
 ].join("|"), "i");
 const SOCIAL_SECURITY = /(?<![\d-])(?!000|666|9)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?![\d-])/;
 const PASSWORD = /\b(?:password|passcode|passphrase)\s*(?:is\s*:?|:|=)\s*(?=\S*(?:[\d@#$%^&*_+=]|[!?-]+[^\s!?.,;:)-]))\S{4,}|\b(?:pin(?: code)?|cvv2?|cvc|security code)\s*(?:is\s*:?|:|=)\s*\d{3,8}\b/i;

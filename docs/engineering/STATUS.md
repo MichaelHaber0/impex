@@ -36,21 +36,19 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   live-verified; live "partial": website (1), notification (2), memory (10). `docs/acceptance/RESULTS.md`.
 - Live verification of a deploy (ADR-0288): `npm run live:verify` (`docs/live-verification.md`) runs on the PC after a deploy; results in
   "Verified capabilities vs not" below and in `docs/evals/`.
-- `docs/capabilities.json`: 74 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
+- `docs/capabilities.json`: 75 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
 
-## What runs where (2026-12-24, from the deploy reports; `HANDOFF.md`)
+## What runs where (2026-12-25 20:45 UTC, from the deploy reports; `HANDOFF.md`)
 | Where | Runs `main` | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 1c32542 | 2026-12-24 00:10 | quit the window, `git reset --hard 04699b35` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261224T000807Z` in the PC's backups folder |
-| Server, owner's agent (`impex.service`) | 04699b3 | 2026-12-22 23:09 | `rollback.sh` in the server's backup folder `pre-main-04699b35-20261222T230928Z` |
-| Server, public iMessage line and its broker | 5889026 | 2026-12-22 13:34 | `rollback.sh` in `pre-public-line-58890260-20261222T130735Z` |
+| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 2ad3ae6 | 2026-12-25 20:13 | quit the window, `git reset --hard 00857dfe` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261225T201248Z` in the PC's backups folder |
+| Server, owner's agent (`impex.service`) | 7c54dac | 2026-12-25 20:12 | by itself (updater), or the release folder `owner-b3704c66dbb7` before it; `.env` stays as it is |
+| Server, public iMessage line and its broker | df7c437 | 2026-12-25 18:45 | `rollback.sh` in `pre-public-line-df7c4370-20261225T074614Z` |
 | Server, public website (`impex-public.service`) and its broker | 0cbd3cd | 2026-12-13 | public AI is off there |
-
-Not deployed yet (PR 203, 2026-12-23): until then a watched page, feed or mail can still make its job act (E-1698), "don't reply, forward or delete anything" still counts as a wish to forward and delete after outside text (E-1745), one oddly formatted answer can stop an iMessage line for half a minute (E-1749), and the public line has neither the limits of ADR-0375 nor the fair shares of ADR-0376.
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
   `git merge-base --is-ancestor <commit> <what runs there>`. Deployed is not live-verified: see "Verified capabilities vs not".
-- **Deploys to the owner's agent on the server need no PC since 2026-12-24 (ADR-0409):** a pull request with `[live]` in its title that names a green commit in
+- **Deploys to the owner's agent on the server without the PC (ADR-0409): works since 2026-12-25** (first one: PR 282, df7c4370, live 07:39Z, away about 50 s). A pull request with `[live]` in its title that names a green commit in
   `deploy/live.json`, merged on the owner's yes. That file says what the server runs, not the table above. Releases made that way lie in `/opt/impex-releases`.
 - Server (956 MB of RAM): each release is a new folder, chosen by the systemd drop-in `impex.service.d/98-photon-release.conf`. `~/impex` holds
   only the shared `.env` and `data/`; copying code there changes nothing that runs. IMPEX is capped at 600 MB plus 256 MB of swap
@@ -84,7 +82,9 @@ Verified by offline tests and evaluations only (no real accounts): everything in
 Live-verified 2026-12-03 on keyless free models (no key, mock mailbox): the eight business playbooks, 7/8 with PR #46 (`npm run eval:playbooks:live`, `docs/evals/playbooks-live-2026-12-03.md`).
 Live-verified 2026-12-04/05 on keyless free models (S-01, `docs/evals/live-proof-2026-12-05.md`): 15 of 20 everyday jobs passed every run (clean a CSV into .xlsx, draft a reply, reminder, shopping list, remember and recall, mortgage, date math, plan dates, sandbox script, weather, exchange rate, fact with source, translate to Word, budget sheet, summarise a page); flaky: send-email, research-doc, inbox-triage, compare-prices; not passed: presentation (E-96); not run: PDF summary (needs the PC). Playbooks 5/8 on 2026-12-05. Web search from a datacenter IP mostly fails (E-95).
 Live-verified on the PC 2026-12-22 with its own free keys (`npm run live:verify`, `docs/evals/live-verify-2026-12-22.md`): on 04699b3 the website test PASS in 793 s (2 builds, 2 site checks, $0) after three FAILs on older commits; on 5889026 the research test PASS (314 s); on c52ee8c node, doctor, health, sign-in and the notification row PASS, `owner-emails` FAIL (not set there), Groq's private form FAIL (empty reply). Each once: a pass, not a rate.
+Live in a cloud container 2026-12-24 on keyless free models, branch of PR 210 (`docs/evals/live-site-2026-12-24.md`): the website request PASS in 840 s and, on the newest code, 216 s; of eight small apps the newest is a full pass (27 min), two more worked but fell short. Not the PC, no rate.
 Live-verified on a real phone 2026-12-23 04:13-04:22Z, public iMessage line (`HANDOFF.md`, E-1304): "Read" shows (8 of 8 marks taken) and a reminder arrived 1.5 s after it was due. On the owner's line the mark is unproven, and some replies are never confirmed as delivered (E-1305).
+Live on the server 2026-12-25, public iMessage line on 8815500c and then df7c4370: made-up voice notes (15 s and 300 s), a 12-megapixel picture and a PDF went through its own ffmpeg and pdftotext under the 180 MB limit; three real answers delivered on the first of the two (3.3, 3.5 and 23.5 s). Not seen there with a real message yet: a voice note, a picture, a PDF, a call, the weather.
 Live-verified 2026-12-23/24 in a cloud container, public iMessage line with invented people on four keyless free models (PR 205, `npm run eval:talk:live`, `docs/evals/public-talk-2026-12-23.md`): 570 of 578 checks in seven runs, half of the answers within 6 to 8 s (37 s in one slow hour); reminders, files, jobs, weather, forgetting and a model limit judged by what was really there. A pretend phone stood in for Photon; the server's Groq and Gemini were not part of it.
 Not live-verified (owner access needed): Business OS with real Brevo/Gmail/web research, the paid help from Claude (ADR-0401: built, never
 used, waits for the owner's key; E-1892), studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, rollback after a failed self-restart,

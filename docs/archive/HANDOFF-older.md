@@ -3,6 +3,127 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-23 and 24: the rest of the open issue list (Claude Code, branch claude/project-thread-wplegv, draft PR #207; ADR-0372..0374, E-1480..E-1499)
+- Why: the owner wanted everything done. Each open row nobody held was reproduced on main 58890260 or later before it was touched; 37 rows are closed with their evidence, 31 of them fixed long ago or a decision already made.
+- Changed, by row: quoted words (E-930, E-1480), private data on other ways out, in voices and in what a private task leaves behind (E-93, E-1481, E-1482, E-1222, E-1498), vault (E-444), owner's name (E-301), web search from a server (E-95, E-1483, E-1484), recipients, phone numbers and pasted pictures (E-907, E-1205, E-1487, E-1488, E-1496, E-1497), the search in old talks (E-1499), learned style (E-211), scheduler lanes (E-1489, E-412), model record (E-775, E-1486), files by mail (E-307), restart at once (E-1492), "Done." (E-1493), requests for a file in other words and a formula taken for one (E-492, E-1494), and the small rows of `ISSUES.md` marked "fixed on the branch".
+- Reviewed three times by another Claude thread (`/mnt/project-files/qa/pr207-review/REVIEW.md`, scripts in `repro/`): 28 findings and some remarks, all confirmed. Fixed, each with a test that failed before, but for what the rows E-492 and E-1495 call open. The review approved `77cef791`; findings 22 to 28 and what lay beside them came after it (what a private task leaves behind, which files a command shows: ADR-0373, "Added 2026-12-24").
+- The unknown ffmpeg on the server (2026-12-16 entry below) was IMPEX's own nightly test run at 03:30, whose picture test needed 1.9 GB (E-1491; the server's log fits every night but one). The run is gone and the test needs 149 MB.
+- Old PRs 9, 29, 32, 40, 42, 83, 135 compared with main: none is needed any more, what was missing from 83 and 135 is here (E-16).
+- Verified: mocked, except `docs/evals/web-search-2026-12-22.md` (live from a container), headless Chrome for E-125 and E-872, and `live-verify.ps1` on GitHub's Windows runner. The full run is in the PR. Not verified: PC, server, phone, any keyed provider.
+- For the deploy: a vault opened with its passphrase on this version cannot be opened by an older one, so keep a copy of the file and update PC and server together. A Business OS that is switched on now really searches the web and opens shops' sites (E-1483); in dry run it still sends nothing.
+- For a branch that joins this one: `/mnt/project-files/qa/pr207-joins/README.md`. A new store that a model fills and another chat reads needs `keptPrivate` and `showsKept` (E-1498) and `keepsText` (E-907); IMPEX's own words shown again need `OWN_LINE` (E-1496). A new field in a project folder's `meta.json` makes older versions refuse it: put it beside (`src/workspace/store.ts`).
+- Open for the owner or the PC: the rows whose status says so. This block is used up.
+
+## 2026-12-23: texts Photon never confirms as delivered (Claude Code, branch claude/project-thread-2zo8ew, draft PR; ADR-0383, E-1305, E-1630..E-1637)
+- Why: the owner kept being told that replies "never reached the phone". The server's ledger (read only: states, times, codes): 21 of 139 parts since 2026-12-10 never confirmed, none failed, no pattern. By Photon's documentation that does not say whether they arrived.
+- Changed: `src/photon/{outbox,delivery,channel,line-view,capabilities}.ts`, `src/public/imessage-os.ts` (look-ups until Photon's last word, its reason kept, capital failure codes, honest notices, nothing sent again), `src/notify/{courier,tools}.ts` (kind `delivery`), `src/sessionlog/analyze.ts`.
+- Same as before: what `delivery.sendText` returns and when its `queued` callback runs.
+- Verified: `npm run check`: typecheck clean, 3,623 tests, 3,617 pass, 0 fail, 6 skipped, all seven evals pass; two small changes after it (which channel a notice about a failed text takes, 60 look-ups a round) with the tests of both lines, notifications and documents run again. All mocked: a stand-in for Photon in the shape of its documentation; each cause has a test that failed before.
+- Not verified: anything live. The 21 old texts were not looked up at Photon, and nobody has checked them on the phone.
+- Open: E-1305 (after the deploy ask IMPEX "is iMessage working": `imessage_status` names Photon's reasons), E-1637 (public line: an answer given up in a long outage). Next free: E-1638, ADR 0391 (0384 to 0390 are reserved).
+
+## 2026-12-23: IMPEX on the PC starts and stays up by itself (Claude Code, branch claude/project-thread-t0uwg2, PR 206, merged 1c32542; ADR-0381, E-1550..E-1559, E-1710..E-1729, E-1740..E-1744, E-1765, E-1766)
+- Why: on 2026-12-22 the owner's PC was without IMPEX twice, without a word. One cause is proven: Windows gave the killed IMPEX's process number to another program, so every start answered "already running"; two such refusals then made self-heal put the old code back over the update.
+- Changed: `src/shared/running.ts` (a number counts only with its start time), `src/self/guard.ts` + `src/cli/{app,boot,relaunch}.ts` (what counts against the code; the port is asked for first; exit code 69 = turned away for an outside reason), `src/self/last-words.ts` (a log line for every end), `src/desktop/electron/{keeper,address,main}.cjs` (starts IMPEX again, ends a hanging one, follows `.env`, says why), `src/setup/{autostart,chores}.ts` + `doctor --fix`.
+- Reviewed by another Claude thread (`/mnt/project-files/qa/pr206-review/REVIEW.md`): twelve findings and six remarks, all confirmed. Fixed, each with a test that failed before; fixing them turned up E-1716, E-1717, E-1723, E-1727, E-1728, E-1741, E-1742 and E-1740 (P1, on main: a crafted link opened a foreign page in IMPEX's window with the microphone allowed). Not changed on purpose: the guard and helper files stay off `SAFETY_CODE` (a list of what holds IMPEX to the owner's rules). Its second look found E-1743, E-1744 and E-1766; E-1744 also came up here, with E-1765 (on main), by comparing what the real Electron and IMPEX read in random `.env` files.
+- Verified: `npm run check` 3,675 tests: 3,668 pass, 0 fail, 7 skipped, all seven evals pass. `npm run check:window` (the real window and its tray with a real IMPEX) passes in a Linux container and on a Windows runner; table in the ADR.
+- For anyone who touches this: `src/desktop/electron/` runs on Electron's Node 20.18, the unit tests on 24, so only `check:window` or `ELECTRON_RUN_AS_NODE=1 <electron> file.cjs` shows a fault of the older one (E-1744). A PowerShell child uses .NET calls only, no cmdlet (E-53). A page is not loaded again for what stands after "#". A check that searches for a bare number takes the clock for a leak (E-1556).
+- Not verified: the owner's PC. What ended IMPEX at 18:50Z is likely the remote session's shell, not proven.
+- Open: after the deploy, kill IMPEX once on the PC, see it come back, read `%APPDATA%\IMPEX\impex-output.log`. To stop IMPEX there, quit its window first. Limits are in the ADR. ADR 0382 is free.
+
+## 2026-12-22: deploys #10 to #15, on the owner's word each time (Claude Code, deploy thread, branch claude/project-thread-t0uwg2)
+- Server, owner's agent only; way back `rollback.sh` in the named backup folder: #10 (12-21 21:17Z) c066d57 `pre-main-c066d57-20261221T211711Z`; #11 (04:45Z) c52ee8c `pre-main-c52ee8c-20261222T044430Z`, which also puts back `.env` and the Caddyfile; #12 (05:50Z) ae90e1d `pre-main-ae90e1d-20261222T054922Z`; #13 (06:35Z) 42dfe75 `pre-main-42dfe751-20261222T063520Z`; #14 (13:01Z) 5889026 `pre-main-58890260-20261222T130112Z`; #15 (23:09Z) 04699b3 `pre-main-04699b35-20261222T230928Z`.
+- PC: the same commits; way back `git reset --hard <the commit before>` and a start from the shortcut. Now 04699b3 since 23:23Z, before it 5889026.
+- Verified live after #15: server restarts 0, health 200 inside and outside, a plain question in 4.3 s, unsigned iMessage webhooks refused with 400 on both hosts, `IMPEX_SALES` off, 352 MB free; PC typecheck clean, health 200, a plain question in 1.4 s, website test PASS (793 s).
+- Went wrong: the PC's disk was full (two Windows boot-trace files, 147 GB, deleted on the owner's card), IMPEX gone at 18:50Z, window without IMPEX at 23:19Z (the entry above).
+- Not verified: a real call, a signed iMessage end to end on the owner's line (its "Read" mark too), a long private question on the server, the phone's own notifications.
+- The public iMessage line and its broker stay on 5889026, the public website units on 0cbd3cd. What runs where: `STATUS.md`.
+
+## 2026-12-22: why the PC's website test still failed with PR 192 (Claude Code, branch claude/project-thread-bbk8rp, draft PR; E-1299, E-1390..E-1392)
+- Why: main 58890260 on the PC: research PASS, website FAIL (18 checks, 52 minutes, the form never tested, the reply said "verified"). Pictures and credits worked.
+- Changed: `sitebuilder/flows.ts` (a missed name lists the real ones; tag selectors), `check-static.ts` (a ready flow for an untested form), `check.ts` + `tools.ts` (page measurements kept for unchanged files, memory only, one hour, only when clean), `brain/evidence.ts` ("verified" about a site whose last check failed is taken out), `scripts/live-verify.ts` (a timeout says so).
+- Verified: `sitebuilder-form-retry.test.ts` fails on the code before and passes now (real headless Chrome); results of the full run and a live container run in the PR.
+- Not verified: the PC. The ready flow for a mailto form expects the page's heading, so it proves the form can be filled and sent without an error, not that mail arrives.
+- Open: E-1392 (a plan step marked done on a failed check), E-1298 (pictures unattended). E-1399 (alert boxes, left-out flows). This block is used up; next free: E-1400, ADR 0336.
+- Independent review of 8287425 (another Claude thread; `qa/pr198-review/REVIEW.md` in the project files): five findings, all reproduced and
+  fixed: E-1394 (dead forms passed), E-1395 (false "verified"), E-1396 (too slow to measure passed), honest sentences deleted, and the browser's
+  60 s start allowance that `Page.navigate` cut to 30 s. One probe of it edited `assets/main.js`, which a website does not load; with the file
+  that is loaded the fault is the same. The live run below was before these fixes.
+- Second review (of b10e565, `REVIEW-2.md`): matching words was the wrong base. Now the record decides: a form is sent when the browser says so
+  or when a step's words are new; the last site test leads every reply. Live run of b10e565 in the container: website **FAIL** after 1,445 s
+  (free models out of quota), after two misleading messages of IMPEX (E-1397, E-1398, both fixed since).
+- Third review (of a0c0823, `REVIEW-3.md`): the same loss by the button's click, fixed. Known limits: a script that removes the form's address first,
+  or makes an unrelated request in the same handler, can still pass; the ready flow types into hidden spam-trap fields; a form that posts by
+  `fetch` to an outside service sees its request blocked in the test.
+  On the safe side: a script that opens the mail program with `window.open`, and a form sent only after a second confirming click, are refused.
+- Live run of a0c0823 in the container: **FAIL** after 1,499 s, free models at their limit. Before that the site passed its full check on the
+  second try. 900 s went to a question to the owner that nobody could answer (`ask_michael` in an unattended run); not looked into yet.
+- Live in the container with the first version (keyless free models, `auto`, 4dfe009a): website **PASS** in 976 s, 4 site checks. One pass, not a
+  rate; the quick recheck (E-1390) did not come up in it. Not run on the PC yet.
+- E-1393: the Windows check failed once because a just-started Chrome held its first request for 20 s. The page's time now counts from the
+  request leaving the browser; `checkSite` opens `/robots.txt` once, unmeasured, first. A page that is really stuck still fails, by name.
+
+## 2026-12-22: open P1s cleared, and what the live free-model runs broke (Claude Code, branch claude/project-thread-bbk8rp, draft PR; ADR-0335, E-1280..E-1297)
+- Why: December 24 release gate "no open P1 without a fix or a named blocker". Every open P1 row was checked on main d00a93c; about 120 rows whose fix was merged said "fixing" and now say "fixed". Left: E-10, E-335, E-341 (owner), E-320, E-420 (need the PC's free keys).
+- Changed: `src/shared/html.ts` (linear reader, main text first, links), `research/` (links, what to do next, one row per claim), `models/{limits,router}.ts` and `openai-compat.ts` (repeated "wait 1 second", refused effort, gateway stock words), `sitebuilder/` (fields shown, one workspace, extra brace), `governor.ts` + `trust.ts` (new documents on auto, marked), `agent.ts` + `verifier.ts` (one unopened address no longer costs the whole answer), `plan.ts`, `evidence.ts` (a resent plan keeps its steps; a site check is the test of a site's script).
+- Verified: `npm run check` in parts on the merged branch: tsc clean, 3,282 tests, 3,278 pass, 0 fail, 4 skipped (62 of them with real headless Chrome, the rest mocked); all seven evals pass.
+- Live (cloud container, keyless models): website PASS (1,347 s) and research PASS (349 s) after two and three failed runs; one pass each, not a rate; `docs/evals/live-verify-2026-12-22.md`.
+- PC run of 2026-12-22 on main c52ee8c, without this branch: website FAIL, research FAIL then PASS. Causes and fixes: E-1295..E-1297 (pictures, credits, spec forms); the research answer was E-1291, already fixed here.
+- Not verified: this branch on the PC, any keyed provider, the server. Merged 6912762 and deployed with 58890260 the same day.
+- Live once more with every fix in (container, 2026-12-22): website PASS (1,335 s, 5 checks), without pictures because `auto` asked for them (E-1298, open).
+
+## 2026-12-22: public iMessage line moved to main 7f00cdb2, then 42dfe751 (Claude Code, branch claude/project-thread-mxi1qx, docs PR after #195)
+- Changed on the server: the line and its broker run 7f00cdb2 from new `/opt` folders (drop-ins `96-release-main-7f00cdb2.conf`); `/call` rule in the public Caddy site; `poppler-utils` installed. Owner agent and the public web units untouched.
+- Verified (live): source hash equal to the tested tree; same counts of accounts, conversations and messages; pause 3.4 s; 0 restarts, no error lines after five minutes; from outside `/` and `/call` 200, unsigned webhook 400, false call key 401, foreign page 403. Memory 99 to 109 MB of 180 (line), 18 to 42 MB of 130 (broker).
+- Went wrong: the copy of the line's data before the switch was empty (a `*` was expanded without root in a 700 folder) and was noticed after the start; a copy from just after the start exists. Next time `sudo sh -c 'cp ...'`, then compare sizes before the start.
+- Not verified: a real phone (call, iPhone shortcuts, reminder, voice note), live free models on longer jobs. The server cannot make a voice itself, so the phone speaks on calls and IMPEX sends no voice notes there.
+- Way back: `rollback.sh` in the backup folder `pre-public-line-7f00cdb2-20261222T060150Z` returns to 9e796e9d and never restores data.
+- Second move the same night, to 42dfe751 (PR 196): data copied first and compared, pause 3.9 s, counts equal, 0 restarts, no error lines. Way back to 7f00cdb2: `pre-public-line-42dfe751-20261222T063906Z`. No text arrived yet.
+- Provider limits: the line (`IMPEX_PUBLIC_PROVIDERS`, read at start) and the broker (read at each request) have a file each; keep them equal. Both now give each Groq model 45 requests and 90,000 tokens a day (half: the owner's agent uses the same key) and Groq 200 / 300,000; `gpt-oss-20b` is on again.
+
+## 2026-12-22: free model limits on both lines, and ChatGPT through the owner's sign-in (Claude Code, branch claude/project-thread-c7rct8, draft PR; ADR-0355, ADR-0356, E-1360..E-1370)
+- Changed: `src/models/{router,limits,free-providers,types}.ts`, `providers/{fit,groq,openai-compat}.ts`, `brain/agent.ts` (tool groups, background flag), `public/conversation.ts` (a refusing model is left), `billing/{model-broker,policy-builder}.ts`, new `tools/builtin/second-opinion.ts`, `executive/agents.ts` (text only), `bridge.ts` + `http/server.ts` (private mark), `scripts/live-verify-lib.ts`.
+- Verified: new tests fail on the code before; results in the PR. Read-only look at the server's logs for the causes.
+- Live on the PC with the branch code: a private request with six tool groups answered by two Groq models; `second_opinion` answered and could not see files.
+- Not verified: the reply cap (E-1361) and the background share live; `second_opinion` picked by a model in a real chat; the public line on the server.
+- Deploy: the owner's line and the PC need this commit (no new setting, host or key). The public line needs line + broker, and the Groq pools in `/etc/impex-broker/model-providers.json` set to 90 requests and 180,000 tokens for each model (E-1368).
+- Next free: E-1371, ADR 0357.
+
+## 2026-12-22: the owner's features on the public iMessage line (Claude Code, branch claude/project-thread-mxi1qx, draft PR containing PR 194; ADR-0345, E-1320..E-1323)
+- Why: owner: everything goes to the public IMPEX too, not only to his own number.
+- Changed: new `src/public/{line-abilities,calls,iphone,work,clock,claims,account-state}.ts`; `conversation.ts`, `imessage*.ts`, `media.ts`, `tool-offer.ts`; `src/call/{routes,desk}.ts` serve one desk or many; `src/shared/{local-time,office-text}.ts` moved out of owner folders.
+- Verified (mocked): `test/unit/public-line-abilities.test.ts` (two or more people at once), `npm run check` in the PR.
+- Not verified: a phone, a stranger setting up the iPhone shortcuts, live free models on longer jobs, `pdftotext` on the server.
+- Checked besides: full unit suite 3,500 pass, 0 fail, 6 skipped; seven evals pass; the switch rehearsed there and back twice (once with `--memory 100`); 100 people at once under 180 MB lose nothing (134 MB, before 135); a call in headless Chromium.
+- Deploy: `deploy/impex-public-call.caddy` in the public site, then the line's service and its broker. Next free: E-1324, ADR 0346.
+
+## 2026-12-22: the silent first call (Claude Code, branch claude/project-thread-wdb1oq, PR after #188; E-1223, E-1224)
+- Changed: `src/call/web/`, `src/call/routes.ts`, `src/call/server-voice.ts` (new), `src/voice/voice.ts` (`spare`, broken local voice), one line in `app.ts`.
+- Verified: result of the checks in the PR (mocked); Chromium with real speech: server voice, phone voice, a server voice that takes 8 s, a dead microphone.
+- Not verified: a real iPhone. The server log now shows `call_played`, `call_mic` and `call_no_sound` for the next call.
+- Open: Groq's voice needs its terms accepted once in the Groq console by the owner; then voice notes and short calls sound natural. Next free: E-1225.
+
+## 2026-12-22: public line, large voice notes and a rehearsed switch (Claude Code, PR #191 merged, public line switched; ADR-0340, E-1170, E-1300..E-1303)
+- Changed: `src/billing/model-broker-client.ts` (recordings sent in pieces, busy is waited for), `model-broker.ts` + `broker.ts` (`readSpeech`, `hear`: decoded as they arrive, two at most), `src/public/media.ts` (iPhone notes become AAC, one at a time), `scripts/load-imessage.ts` (real connection to a speech stand-in, new scenario `voicenotes`), new `scripts/rehearse-public-line.ts`, `src/public/platform-api.ts` (a due reminder no longer waits for memory, E-1303).
+- Verified (simulated): the new tests fail on the code before; load runs before and after under 180 MB, the broker under 130 MB (ADR-0340); the rehearsal from the server's 2026-12-16 code to this one and back; test results in the PR.
+- Switched 2026-12-22 04:55-04:58Z on the owner's word: `impex-pilot-broker.service`, then `impex-imessage-pilot.service`, run main 9e796e9 from their own new `/opt/impex-imessage-{broker,line}-main-9e796e9d` (new drop-ins `95-release-main-9e796e9d.conf`; no off-git files). About 12 s of pause, all counts the same before and after, one hour later 0 restarts, six texts in and six answered, the only log errors refused read receipts (E-1304), peaks 111 of 180 MB and 97 of 130 MB. The way back (`rollback.sh`, never restores data) is in the server's backup folder.
+- After the switch (PR #193): the "Read" mark is fixed in code and installed: the owner's line runs 58890260 since 2026-12-22 13:01Z, the public line and its broker since 13:34Z (from 42dfe751, pause 3.5 s, counts equal, three hours later 0 restarts and no error lines; way back: `pre-public-line-58890260-20261222T130735Z`). Proven live on the public line 2026-12-23 04:13-04:22Z: the owner sees "Read" on the phone, 8 of 8 marks got 202, no 422; a real reminder was queued 1.5 s after it was due and reached the phone. The owner's line has had no incoming text since, so its mark is unproven (it moved on to 04699b35 on 2026-12-22 23:09Z). Photon replaced the mark for one message with one for the conversation on 2026-12-12 (`src/photon/signals.ts`, `capabilities.ts`, E-1304; both iMessage lines). A 202 from Photon only means accepted, so look at a phone.
+- Not verified: Groq with a real AAC voice note, a voice note from a real phone, a full day under load.
+- Open: the public web service (`impex-public.service`) and its own broker still run 0cbd3cd, with E-1300 and E-1303 in them (public AI is off there); the line's small relay unit still needs two old broker folders (`...-14826fe-main-0cbd3cd` for its code, `...-fd438fc` as its working folder), so do not delete them. The owner's line has replies Photon took and never confirmed as delivered (E-1305). Next free: E-1306, ADR 0341. The server clock is US Eastern: `journalctl --since` with a UTC time finds nothing and looks clean; use `--since "@<epoch>"`.
+
+## 2026-12-21: the owner's iPhone with no computer (Claude Code, branch claude/project-thread-si791c, draft PR; ADR-0316, E-1203..E-1205)
+- Why: the owner refused the cable-and-PC route of PR 186 (closed, unmerged): "just an iPhone".
+- Changed: `src/iphone/` (jobs as texts, three tools), `src/photon/channel.ts` (tools only while paired; the phone's answer is never a request), `verifier.ts` (what each phone job proves), idle-CPU benchmark case prints its samples on failure.
+- Verified: `npm run check` parts, result in the PR; the real iMessage channel code with a stub Photon and a pretend iPhone.
+- Not verified: any real iPhone, and whether Apple's "Describe a Shortcut" builds the pasted words correctly (E-1204). Not merged or deployed. Next free: E-1206, ADR 0317.
+
+## 2026-12-21: Project Omni, first part: "call me" from iMessage (Claude Code, branch claude/project-thread-wdb1oq, draft PR; ADR-0320, ADR-0321, E-1220..E-1222)
+- Changed: `src/call/` (new), `hub.ts` (`attachCall`, `onSpoken`, more status and pause words), `src/voice/speak-long.ts`, small parts of `photon/channel.ts`, `app.ts`, `http/server.ts`, setting `IMPEX_CALLS`, `deploy/impex-call.caddy`.
+- Documents: `docs/OMNI_CAPABILITY_MATRIX.md`, `docs/omni/{photon-beta,competitors,voice}.md`.
+- Verified: `npm run check` result in the PR (mocked); real headless Chromium with real speech in and out and a scripted model: interrupt, mute, network cut, hang-up, texted result.
+- Not verified: an iPhone, a live model on the call, Groq's hearing, a real voice note. Nothing merged or deployed.
+- Open: deploy needs `IMPEX_PUBLIC_URL` and the Caddy lines; the public line has no call link; tapbacks and edits are now listed for shared lines. Next free: E-1223, ADR 0322.
+
 ## 2026-12-21: public iMessage line under load (Claude Code, branch claude/project-thread-k6nxx9, draft PR on top of PR 163; ADR-0305, E-1160..E-1170)
 - Changed: `scripts/load-imessage.ts` + `-server.ts` (simulated people against the real line in its own process); `src/public/imessage-os.ts` (each chat on its own, turn places, file budget), new `src/public/imessage-inbox.ts`, `src/photon/outbox.ts` + `delivery.ts` (open connection, sending in order; options only the public line sets), `conversation.ts` + `model-gate.ts` (wait for a busy model).
 - Verified: 19 new tests, each red on PR 163's code; the same load runs before and after (`docs/capacity-report.md`); `npm run check` result in the PR. All simulated: fake model, stand-in for Photon.
@@ -31,7 +152,7 @@ Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. N
 - Found in review and fixed on the PR's own branch: protected list gaps and nested commands (E-1180, E-1181, PR 165), clones inside the workspace (E-1182, PR 177), forwarded files (E-1183, PR 174); PR 179's decision is ADR-0310 because main took 0291.
 - Only in the combination: `src/shared/child-env.ts`, `src/http/host-guard.ts` and `login-guard.ts` (PR 164) are on PR 165's protected list; in `agent.ts` PR 182's go-ahead branch also records which model wrote the draft, which PR 167 needs; the files PR 185 resumes from are protected state (E-1184).
 - Verified (mocked): typecheck, the full test suite and the seven evals on the combination; result in the PR. Nothing live, nothing deployed.
-- Before a deploy: Node 24.13 or newer on the PC (PR 174), `IMPEX_PUBLIC_TRUST_PROXY=1` only where a proxy forwards to the public line (PR 163), and stop IMPEX before its folder is updated (PR 165 puts changed safety files back). 
+- Before a deploy: Node 24.13 or newer on the PC (PR 174), `IMPEX_PUBLIC_TRUST_PROXY=1` only where a proxy forwards to the public line (PR 163), and stop IMPEX before its folder is updated (PR 165 puts changed safety files back).
 
 ## 2026-12-21: IMPEX stops to wait for "continue" and other annoyances (Claude Code, branch claude/project-thread-0c1gje, draft PR; ADR-0300, E-1100..E-1103)
 - Changed: `src/brain/hesitation.ts` (coding verbs are work, `waitsForGoAhead`, `GO_AHEAD_NUDGE`), `src/brain/agent.ts` (go-ahead pauses sent back up to 3 times, limit stop says "say continue"), `src/http/web/app.js` + `app.css` (sign-in card takes the access key, no red bubble), Google tool error texts and the capability report (Settings, Connectors, not a terminal).
@@ -543,6 +664,7 @@ Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. N
   Each fix has a test that failed without it.
 - Not verified: variance (one run each), t4's reminder step (private-safe models were all at their limit), any run on the PC.
 - Open: E-325, E-326, E-327, E-330 (plan step never closed: `incomplete` on finished work); rerun on a machine with a free Groq key.
+
 ## 2026-12-09 (late): welcome sequence for a new person's first messages (Claude Code, branch claude/project-thread-ai0kbe)
 - Why: owner wants the very first thing IMPEX sends to be a cool welcome ("Founded by Michael Haber"), then the banner picture and how to add the contact and set its poster.
 - Changed: `src/public/contact-card.ts` (`welcome`/`howTo` options, `DEFAULT_WELCOME`, `defaultHowTo()`; `defaultContactCard()` now returns the welcome sequence with the portrait poster on, `welcome: false` / `poster: false` opt out), `src/public/imessage-os.ts` (`sendCard` is a resumable sequence: welcome text, poster, .vcf, steps; files uploaded before anything is sent; a `step` column records each bubble so none repeats; with `welcome` set it goes before the first answer, so it works with or without `introduce`), tests in `public-contact-card.test.ts` (+2) and `public-imessage-os.test.ts` (+5). Fixed text, no model call, $0. The owner's own line does not use this layer: no variant.
@@ -588,7 +710,6 @@ Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. N
 - Verified: five new test files, mocked/temp files only. Not verified: a real Startup folder or reboot, the PC's git slowness, a real iMessage line, the server's old outreach files.
 - Owner steps after deploy: press "Start IMPEX with Windows" and "Start Ollama with Windows" on the status page; run `npm run business -- import-optouts saunders` (dry run), then `--apply`, on the server's data before Saunders goes live; run `node scripts/measure-git.ts` on the PC and note the numbers in E-132.
 - Next free: E-376 (E-362 used here; check open PRs), ADR 0185.
-
 
 ## 2026-12-11: review fixes on the backlog sweep (PR 132, Claude Code)
 - OpenCode on PR 132: fixed `scripts/measure-git.ts` (credential.*/protocol.* values hidden, P1) and the legacy opt-out import (a ledger complaint is imported as `complained`; an old unsubscribe never softens a customer already marked `complained`; new test). Rejected P2 on `imessage_status`: `photon-chats.json` maps only the owner's paired chat (hub pairing), the tool already returns nothing when any message is `privateData`, and the texts are the owner's own.
@@ -666,6 +787,7 @@ Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. N
   Each fix has a test that failed without it.
 - Not verified: variance (one run each), t4's reminder step (private-safe models were all at their limit), any run on the PC.
 - Open: E-325, E-326, E-327, E-330 (plan step never closed: `incomplete` on finished work); rerun on a machine with a free Groq key.
+
 ## 2026-12-09 (late): welcome sequence for a new person's first messages (Claude Code, branch claude/project-thread-ai0kbe)
 - Why: owner wants the very first thing IMPEX sends to be a cool welcome ("Founded by Michael Haber"), then the banner picture and how to add the contact and set its poster.
 - Changed: `src/public/contact-card.ts` (`welcome`/`howTo` options, `DEFAULT_WELCOME`, `defaultHowTo()`; `defaultContactCard()` now returns the welcome sequence with the portrait poster on, `welcome: false` / `poster: false` opt out), `src/public/imessage-os.ts` (`sendCard` is a resumable sequence: welcome text, poster, .vcf, steps; files uploaded before anything is sent; a `step` column records each bubble so none repeats; with `welcome` set it goes before the first answer, so it works with or without `introduce`), tests in `public-contact-card.test.ts` (+2) and `public-imessage-os.test.ts` (+5). Fixed text, no model call, $0. The owner's own line does not use this layer: no variant.
@@ -712,7 +834,6 @@ Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. N
 - Owner steps after deploy: press "Start IMPEX with Windows" and "Start Ollama with Windows" on the status page; run `npm run business -- import-optouts saunders` (dry run), then `--apply`, on the server's data before Saunders goes live; run `node scripts/measure-git.ts` on the PC and note the numbers in E-132.
 - Next free: E-376 (E-362 used here; check open PRs), ADR 0185.
 
-
 ## 2026-12-11: review fixes on the backlog sweep (PR 132, Claude Code)
 - OpenCode on PR 132: fixed `scripts/measure-git.ts` (credential.*/protocol.* values hidden, P1) and the legacy opt-out import (a ledger complaint is imported as `complained`; an old unsubscribe never softens a customer already marked `complained`; new test). Rejected P2 on `imessage_status`: `photon-chats.json` maps only the owner's paired chat (hub pairing), the tool already returns nothing when any message is `privateData`, and the texts are the owner's own.
 - PR 133 review: `Crm.suppress` itself now never softens a complaint (suppression row and customer), so the plain-address import path is covered too; the import builds a Set instead of `includes` in a loop. New test failed before the fix.
@@ -724,6 +845,7 @@ Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. N
 - Live pack result today (this container, not the PC): the failures were environmental or model quality, not IMPEX logic: OVH keyless rests until 2027 (private jobs `inbox-triage`, `remember-and-recall` have no private model), Open-Meteo 429 (weather fell back to a web page and said so), shops answering 403, search results off-topic (`research-doc`), a weak model drafting instead of sending (`send-email`, addressed by E-393 wording, not re-measured).
 - Seen, not changed: the chat window forces Full access on every open (E-392, owner's 2026-12-01 choice); E-330 (a plan step the model never closes ends a finished task `incomplete`) also hit the live `reminder` job and still needs the planning-engine owner; a new API session answered with a number from an earlier session's chat (memory carries recent context into fresh sessions; left alone).
 - Next free: E-394, ADR 0187 (0186 is the observers branch, PR 137, whose E-384..E-387 this avoids).
+
 ## 2026-12-10: native email over Photon Beta (Claude Code, branch claude/project-thread-u0kt75)
 - Why: owner replaced the Brevo outbound plan with Photon Beta for inbound and outbound mail on impex.dpdns.org, paid only from promotional credit.
 - Changed: `src/billing/photon-credit.ts` (credit hard stop), `photon-mail.ts`, `photon-mail-api.ts` (broker, allow-listed SDK adapter), routes in `broker.ts` and `broker-index.ts`; `src/public/mail/photon.ts` (signed webhook, dedupe, broker client), `store.ts` (four tables, verdict and link), `service.ts` (thread lookup, delivery follow-up), `tools.ts` (forward, `email_status`), wiring in `index.ts`, `server.ts`, `platform.ts`, `conversation.ts`; 15 settings rows; ADR-0178; `docs/native-email.md` rewritten (billing, options, DNS runbook, credentials, checklist); issues E-341..E-345.
@@ -1126,9 +1248,6 @@ Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. N
 - Not verified: the running controller on the PC (old code until merged; its `data/executive/` was not read). Not fixed here: E-72
   (legacy sales engine, off) and E-73 (belongs to PR #57).
 - Open: Codex audit of this PR; the owner's word to merge. The PC controller then updates itself; no server change.
-
-
-
 
 ## 2026-12-05: E-81 and E-90, send words read as requests on `full` (Claude Code, branch claude/project-thread-oiabhd, PR #73)
 - Changed: `src/governor-asked.ts` (new), `src/governor-refusals.ts`, `src/shared/address.ts` (the mail address-list parser moved

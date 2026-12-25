@@ -32,7 +32,8 @@ Where two readings are equally likely it asks one short question.
    PC is also looked for in the Start menu. Hidden files, secrets and names other people gave are left out (E-1538).
 
 ## What the model is told
-One paragraph in the system prompt of both lines (`COMMON_SENSE`; a shorter one for models with a small allowance). Only small talk
+One paragraph in the system prompt of both lines (`COMMON_SENSE`; a shorter one for models with a small allowance). A pop-up that only asks what he meant ("What do you mean by balgame?") goes back to the model once, when his message asks for no work (E-1919).
+Only small talk
 and live calls go to the fastest models; every other short message starts at a strong free one (E-1521).
 
 ## Plain words
@@ -76,5 +77,4 @@ mark in the copy, so it reaches no provider that may train on it.
   so it sounds friendlier"), and "update the text of my email footer" right after a letter is taken for that letter.
 - Whether a question is about his own things is judged by words. On a list written after the rules 7 of 30 untrue "yes, it was sent" still stand
   (none on main, which refused 23 of 30 right answers for it); this branch refuses none of the 30.
-- On the owner's line a weak model may ask in a pop-up what a typo means instead of working it out (E-1919, next pull request).
 - Whether a model follows the paragraph is up to the model. Seen in nine live talks, one run each: no rate.

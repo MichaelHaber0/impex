@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { FREE_PROVIDERS, freeProvider, isWeakModel, keepsDataPrivate } from "./free-providers.ts";
 import { carriesPrivate } from "./private-data.ts";
-import { classifyError, cooldownMs, ModelError, routerAction, TASK_CAP, type ErrorKind } from "./errors.ts";
+import { classifyError, cooldownMs, KEPT_FOR_HIM, ModelError, routerAction, TASK_CAP, type ErrorKind } from "./errors.ts";
 import { computeCost, type UsageTracker } from "./usage.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
@@ -67,6 +67,11 @@ export interface RouterOptions {
   /** A reason to leave paid models alone although budget remains (ignored when no free model is enabled). */
   holdPaid?: () => string | undefined;
   /**
+   * What the running task is, for every call made inside it: work nobody waits for, and a job that repeats often. `run` (the same
+   * object for every call of one run): it begins only with room to finish, because an earlier one broke off in the middle.
+   */
+  runKind?: () => Pick<ModelRequest, "background" | "recurring"> & { run?: object };
+  /**
    * Michael's setting for private business data (S-02): "strict" (the default) sends a request that carries it only to
    * providers whose terms rule out training and human review; "off" lets it go to every model.
    */
@@ -130,6 +135,13 @@ const OVER_ALLOWANCE = "the request is larger than this model's allowance";
 const SMALL_DAY = 100;
 /** How much of it background work may use before it turns to other models. */
 const BACKGROUND_SHARE = 0.5;
+/**
+ * Where a job that repeats often stops altogether: its next turn comes soon, his next message must find a model (E-2155). A run that
+ * begins on the little that came back since the last turn breaks off here in the middle, and so does the next: a job on his private
+ * data finished none from the second day on and used its whole share for that. After such a break its runs begin only while a model
+ * is under BACKGROUND_SHARE (E-2160).
+ */
+const RECURRING_SHARE = 0.75;
 const RETRYABLE: ReadonlySet<ErrorKind> = new Set(["OVERLOADED", "SERVER", "NETWORK", "BAD_OUTPUT"]);
 /**
  * Failures a wait can end (a limit, a busy provider, the connection): a private request waits out their guessed rests
@@ -469,9 +481,12 @@ export function createRouter(opts: RouterOptions): Router {
     refusedSize: Map<string, number>;
     /** Models that would have told of every word they write, and told of none before their time was up. */
     mute: Set<string>;
+    /** The run this request belongs to, when it may begin only with room to finish. */
+    run?: object;
   }
   let requestIds = 0;
   const perRequest = new WeakMap<object, PerRequest>();
+  const begun = new WeakSet<object>(); // such runs that a model with a daily allowance has answered
   const forRequest = (req: ModelRequest): PerRequest => {
     let p = perRequest.get(req);
     if (!p) perRequest.set(req, (p = { id: ++requestIds, refused: [], tooBig: new Set(), refusedSize: new Map(), mute: new Set() }));
@@ -798,6 +813,8 @@ export function createRouter(opts: RouterOptions): Router {
         ...(result.rate ? { rate: result.rate } : {}),
       }),
     );
+    const { run } = forRequest(req);
+    if (run && (freeProvider(entry.provider)?.sharedDay || ledger.usage(k).day !== undefined)) begun.add(run);
     const latencyMs = now() - start;
     const price = usage.price(model, entry);
     const response: ModelResponse = {
@@ -826,7 +843,17 @@ export function createRouter(opts: RouterOptions): Router {
     return response;
   }
 
-  async function complete(req: ModelRequest): Promise<ModelResponse> {
+  /** How much of its day a free model has used, 0 to 1: requests or tokens, whichever is further; 0 where no daily limit is known. */
+  function dayUsed(c: CatalogEntry, spent: Map<string, number>): number {
+    const shared = freeProvider(c.provider)?.sharedDay;
+    if (!shared) return ledger.usage(key(c)).day ?? 0;
+    return [...spent].reduce((n, [k, r]) => (k.startsWith(`${c.provider}/`) ? n + r : n), 0) / shared;
+  }
+
+  async function complete(asked: ModelRequest): Promise<ModelResponse> {
+    // Every call of a run nobody watches counts as such, also its summaries and reviews (E-2155).
+    const { run, ...kind } = opts.runKind?.() ?? {};
+    let req: ModelRequest = { ...kind, ...asked };
     if (opts.hide) req = withHidden(req, opts.hide);
     if (opts.dailyBudgetUsd === 0 && !req.freeOnly) req = { ...req, freeOnly: true };
     let candidates = listCandidates().filter((c) => opts.registry.has(c.provider));
@@ -878,7 +905,11 @@ export function createRouter(opts: RouterOptions): Router {
         : req.onlyProvider ? `Provider "${req.onlyProvider}" is not enabled.` : "No model provider is enabled.";
       throw new ModelError("NO_PROVIDER", which);
     }
-    const usable = (hold ? free : candidates).filter((c) => !broke(c, req));
+    const daySpent = req.background ? new Map(ledger.snapshot().map((s) => [s.key, s.day.requests])) : new Map<string, number>();
+    if (run) forRequest(req).run = run;
+    const share = run && !begun.has(run) ? BACKGROUND_SHARE : RECURRING_SHARE;
+    const kept = new Set(req.recurring ? free.filter((c) => dayUsed(c, daySpent) >= share) : []);
+    const usable = (hold ? free : candidates).filter((c) => !broke(c, req) && !kept.has(c));
     const coolFor = (c: CatalogEntry) => cool(c, weight(c, req).tokens);
     // Usage-based switching (ADR-0031): a model this request would take past the switching point is tried after
     // the ones with more room. It is still there when they cannot answer, so no allowance is ever lost.
@@ -894,14 +925,12 @@ export function createRouter(opts: RouterOptions): Router {
     // answers. Seen live: 48 half-hourly runs used up every strong model's 20 to 50 requests before he wrote.
     const reserved = new Set<string>();
     if (req.background) {
-      const used = new Map(ledger.snapshot().map((s) => [s.key, s.day.requests]));
       for (const c of candidates) {
         if (!isFree(c)) continue;
-        const shared = freeProvider(c.provider)?.sharedDay;
-        const day = shared ?? ledger.limitsOf(key(c)).rpd;
-        if (day === undefined || day > SMALL_DAY) continue;
-        const spent = shared ? [...used].reduce((n, [k, r]) => (k.startsWith(`${c.provider}/`) ? n + r : n), 0) : used.get(key(c)) ?? 0;
-        if (spent >= day * BACKGROUND_SHARE) reserved.add(key(c));
+        const { rpd, tpd } = ledger.limitsOf(key(c));
+        const small = freeProvider(c.provider)?.sharedDay ?? rpd;
+        // A day of tokens counts as well: Groq's 200,000 are about 20 large requests (E-2155).
+        if ((tpd !== undefined || (small !== undefined && small <= SMALL_DAY)) && dayUsed(c, daySpent) >= BACKGROUND_SHARE) reserved.add(key(c));
       }
     }
     const wantsVision = req.messages.some((m) => m.images?.length);
@@ -1001,6 +1030,10 @@ export function createRouter(opts: RouterOptions): Router {
         attempts.push({ ...base, outcome: "skipped", detail: hold, latencyMs: 0 });
         continue;
       }
+      if (kept.has(entry)) {
+        attempts.push({ ...base, outcome: "skipped", detail: KEPT_FOR_HIM, latencyMs: 0 });
+        continue;
+      }
       const credit = broke(entry, req);
       if (credit) {
         attempts.push({ ...base, outcome: "skipped", detail: `${credit.why} (asked again in ${Math.ceil((credit.untilMs - now()) / 60_000)} min)`, latencyMs: 0 });
@@ -1020,7 +1053,12 @@ export function createRouter(opts: RouterOptions): Router {
       // Another model that could answer right now? Then this one gets the short limit and no second try.
       const others = queue.slice(queue.lastIndexOf(entry) + 1).some((c) => c !== entry && usable.includes(c) && !offWhy(c) && coolFor(c).until <= now());
       const quick = others ? quickFor(entry) : undefined;
-      let r = await attempt(entry, req, attempts, quick);
+      let r = await attempt(entry, req, attempts, quick).catch((e: unknown) => {
+        // Two gateways refusing in the same words blame the request, but one held back for his own messages may still answer it.
+        const held = queue.slice(queue.lastIndexOf(entry) + 1).some((c) => reserved.has(key(c)) && usable.includes(c) && !offWhy(c) && coolFor(c).until <= now());
+        if (held && e instanceof ModelError && e.kind === "BAD_REQUEST") return null;
+        throw e;
+      });
       const failed = () => attempts.at(-1)?.errorKind ?? "UNKNOWN";
       if (!r && (failed() === "TIMEOUT" || failed() === "TOO_LARGE" || failed() === "SERVER" || failed() === "OVERLOADED" || failed() === "NETWORK")) troubled.add(entry.provider);
       // Asked again below with the full time, unless it had all of its own time and said nothing in it.
@@ -1168,12 +1206,13 @@ export function createRouter(opts: RouterOptions): Router {
     const back = soonestMs !== undefined && Number.isFinite(soonestMs) && soonestMs > 0
       ? sizeNote ? ` Another model is free again in about ${span(soonestMs)}.` : ` Every model is at its limit; the first is free again in about ${span(soonestMs)}.`
       : "";
+    const keptNote = kept.size ? " What is left of today's free allowance is kept for your own messages." : "";
     const overTask = attempts.filter((a) => a.outcome === "skipped" && a.detail?.endsWith(TASK_CAP));
     const taskNote = overTask.length ? ` ${overTask.length === 1 ? "A paid model was" : `${overTask.length} paid models were`} not used: it could have cost more than the budget ${TASK_CAP}.` : "";
     const budgetNote = paidHeld
       ? ` ${paidHeld === 1 ? "A paid model was" : `${paidHeld} paid models were`} not used: ${opts.dailyBudgetUsd === 0 ? "the budget is $0" : "this request is limited to free models"}, and IMPEX never falls back to a paid model without your permission.`
       : "";
-    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${sizeNote}${back}${budgetNote}${taskNote}${privateNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
+    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${sizeNote}${back}${keptNote}${budgetNote}${taskNote}${privateNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
   }
 
   function providerStatus() {

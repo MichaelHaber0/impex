@@ -78,8 +78,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   own message when he calls it confidential or it holds a card, IBAN or social security number, and what the PC reports for `pc_do`.
   Rules in the prompt leave out addresses and names; lessons from private tasks stay in private conversations. His own model endpoint
   counts as private only with `IMPEX_CUSTOM_PRIVATE=on`. What a private task leaves behind keeps the mark (E-1498): lists,
-  reminders, goals, skills, workflows, old messages found again, inline replies to a private report; words he dictates stay
-  ordinary. Its search words do not go to Exa, nor its text to MyMemory, which keeps every text. Mocked only.
+  reminders, goals, skills, workflows, project folders, summaries and alerts, old messages found again, inline replies to a private
+  report, question or list; so does a run that a new mail starts. Words he dictates stay ordinary. The event log keeps no words of a
+  private task's failed call. Its search words do not go to Exa, nor its text to MyMemory, which keeps every text. Mocked only.
+- Which files a command shows is read from the command (E-93, `src/models/command-files.ts`): wildcards, `grep -r`, `find -exec`, `xargs`,
+  variables, loops, python/node/perl code, PowerShell; copies, new names and IMPEX's own `data/` count too. 3,600 random commands really run in
+  bash: of 1,088 that showed a private file none missed, 36 marked for nothing. Not seen: what a program opens by itself.
 - Which private route exists (ADR-0221, E-610, `src/models/private-routes.ts`): `app.privateRoutes()`, the status page's "Business
   data" item and a doctor line say, per route (Ollama on this computer, Groq, Cerebras, Cloudflare, OVH keyless), whether it is
   usable, tight (free allowance below one business step: Groq's 8,000 tokens a minute), scarce (OVH: one request a year),
@@ -143,7 +147,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   an unfinished draft (E-124); a call refused for its input before it acted (a schema failure, or a tool's `NotAttempted`:
   no extension, wrong format, missing field) is settled by a later success of the same kind that acts on everyone it named,
   wherever it puts the result, so a deck made as `composting.pptx` after `slides` was refused is done (E-96); MCP actions
-  never replay; `npm run eval:reliability` (50 scenarios).
+  never replay; `npm run eval:reliability` (54 scenarios).
+- What he orders is held against the record (E-1877): "done" without the step goes back once. The fact he gives after IMPEX's question goes
+  on with the order, on both lines (`src/shared/his-answer.ts`); the public line sends a missing file back once (E-2017). Gap: of two orders in one message, one done passes.
 - Planning and execution engine (ADR-0125, `docs/decisions/0125-planning-and-execution-engine.md`): requirements `R1..Rn`
   from the objective's numbered list or one bulleted list of work (`src/brain/requirements.ts`; constraints and context are
   not requirements) live on the plan and are re-seeded by `restorePlan` after a restart (E-190, E-191); `update_plan` steps
@@ -251,6 +257,13 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   and is asked about once before a mail goes there; notes, lists, reminders, goals and skills keep no address or phone number
   nobody gave (E-907, E-1205, E-1487). One IMPEX made up stays a guess when a tool, an old chat or its own notes repeat it
   (E-1496, E-1497).
+- The owner's safeword (ADR-0404, `src/override/`): set, said, changed and closed in his own iMessage chat, the window or the
+  terminal; heard by code before anything is kept, only a salted slow fingerprint on disk (`data/safeword.json`, synced to the
+  PC). For an hour his requests run without a question; what his own rules, a doubt after outside text or an unknown address
+  would refuse becomes one question; IMPEX may change its own code, each file kept first and its guard only on his yes; jobs from the phone carry a signed proof to
+  the PC. A yes to money, a stored secret or full access counts only from his window or phone. Money and the code of its limits, stored secrets, permission files, the emergency stop and the self-check stay. Not on
+  the public number, not by voice, mail, Telegram or WhatsApp. Mocked tests, the window in a real headless Chrome
+  (`test/unit/safeword*.test.ts`, E-1920).
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
   model, checked `rules` tools), enforced in the agent loop and the Business OS before any grant or autonomy, followed up
@@ -271,6 +284,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   The scripts ran in PowerShell 7 against a stand-in for Windows; `hands-windows.test.ts` runs the look on GitHub's Windows.
 - IMPEX's own address (ADR-0408, `src/tools/builtin/own-door.ts`, `src/config/own-secrets.ts`): no program or browser tool of IMPEX
   speaks to it or starts a second IMPEX, and what stands in its settings never reaches a model. It reads text; it is not a wall.
+- Who is asking (ADR-0408, `src/http/who.ts`): once IMPEX knows its desktop window, only that window and his phone give orders and
+  say yes; the sign-in code alone looks and stops. Tried in the real Electron window on Linux with IMPEX killed, restarted and updated;
+  not yet on Windows, nor over a real link between his computer and the server.
 - The server's fence (ADR-0091, ADR-0408): on for every server that runs commands, and open for the workspace IMPEX works in. The
   file, code, document and program tools were tried behind the real kernel fence in the server's folder layout, on a copy.
 
@@ -369,16 +385,20 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `start_goal`; past it the goal pauses and `resume_goal` renews it), a 2-hour watchdog (`IMPEX_GOAL_SESSION_MIN`) that does
   not count a session which did real work, and passing outages waited out for 24 hours of wall clock (progress restarts it).
   $0 stays: the paid-model allowance per goal is unchanged.
-- Long goals seen live on free models that need no key (ADR-0363, 0364, 0365, 0390, 0391; E-1420 to E-1439, E-1560 to E-1579, E-1700 to E-1709, E-1755 to
-  E-1764, E-1790 to E-1795; record `docs/evals/live-goals-2026-12-22.md`; PR 200): three goals in a cloud container, two of them for hours, across SIGKILL, clean restarts,
-  power cuts and model limits, at $0. A goal keeps its own record (`src/goals/record.ts`: what its tools did, pages read, its plan, whether it read outside text) and every
-  session starts with it. "Done" is saved before it is checked; the final check works in a copy, goes on after a cut, speaks only about the checklist, owes one verdict per
-  item, and each fault it finds gets a second look by a fresh conversation. Words in quotation marks are looked up in what the goal's tools really read, and the
-  check is told which were found. A question nobody is there to answer is not waited for; hours in which IMPEX was off are not hours the goal worked. Models: a free one that is back
+- Long goals seen live on free models that need no key (ADR-0363, 0364, 0365, 0390 to 0392; E-1420 to E-1439, E-1560 to E-1579, E-1700 to E-1709, E-1755 to
+  E-1764, E-1790 to E-1799, E-1950 to E-1959, E-1995 to E-2008; record `docs/evals/live-goals-2026-12-22.md`; PR 200 and its follow-up): six goals finished in a cloud container, three of them after hours,
+  across SIGKILL, clean restarts, power cuts and model limits, at $0 (57, 838, 803 and 277 answered calls in the first four). A goal keeps its own record (`src/goals/record.ts`: what its tools did, pages read, its plan, whether it read outside text) and every
+  session starts with it. "Done" is saved before it is checked; the final check works in a copy, goes on after a cut, speaks only about the checklist and what of the request no line of it covers, owes one verdict per
+  item ("HOLDS" or "FAIL"), and each fault it finds gets a second look by a fresh conversation. Words in quotation marks are looked up in what the goal's tools really read, and the
+  check is told which were found. A question nobody is there to answer is not waited for; hours in which IMPEX was off or
+  stopped, or the goal paused, are not hours the goal worked. "Resume goal", "pause goal" and "cancel goal" are carried out without a model (`src/goals/words.ts`). Models: a free one that is back
   meanwhile is asked before a longer wait, a gateway back within a minute is waited for, a small one is sent the summary and the task itself. He gets the
   real report and the finished files (`src/workspace/deliver.ts`), also when it ends unfinished. Again, with one command against a running IMPEX:
-  `npm run live:verify -- --only live-goal --limit-min 120`. Not verified: the owner's PC, Windows, his keys and phone; a goal that sleeps through a limit of
-  every model and wakes by itself (scripted models only); a rate (one run each). A goal without a checklist has no independent check.
+  `npm run live:verify -- --only live-goal --limit-min 120`, or with `--own` in an IMPEX of its own, since his takes orders only from him (ADR-0408). Not verified: the owner's PC, Windows, his keys and phone; a goal that sleeps through a limit of
+  every model, wakes and goes on (live it woke, and the limit was still there); a rate (one run each).
+  A goal of one or two sentences without a checklist has no independent check.
+  "Work on this in the background" in a chat starts a goal (E-2005), which holds his message word for word (E-1998); the check can read Word, Excel and PowerPoint files (E-1999). It
+  passed a budget for a year that was over and a wrong number in the closing message (E-2008, open).
 - `start_goal` `where: cloud` puts a goal on the server over the cloud link (`src/cli/cloud.ts goal`, `/v1/manage` goal add,
   `addGoal`) so it runs with the PC off (ADR-0100).
 - Restart journals (`<channel>-queue.json`, `data/tasks-open.jsonl`, task status `interrupted`, ADR-0086).
@@ -458,10 +478,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   1280 and 1920, dark mode, a keyboard walk, emulated Slow 4G, console and network errors, and click-through `flows`; PASS means
   no blocker or major finding; with no browser it reads files only and says so; the browser refuses downloads and can reach only the preview), `site_package`
   (refuses an untested, partial, files-only or changed site; ZIP with the test report, `stage: true` for `site_publish`). Nothing publishes by itself.
-  The deliverable gate reads its record. Tested with a real Chrome and scripted models; no live model, no deployment (E-733, E-737).
+  The deliverable gate reads its record. Tested with a real Chrome and scripted models; live on free models a few times (E-733, below); no deployment (E-737).
   A flow step that opens another page waits for it to load, and a stop ends the check at once, not after the load time limit (ADR-0290, E-1040, E-1041).
-
-## Public service for other people (off)
   Added after the first live run (ADR-0271, ADR-0272, E-736, E-739, E-741, E-860, E-881..E-885): an automatic crawl (dead links, dead buttons, errors
   thrown by a click), Chrome's accessibility tree (not a screen reader), a fresh browser context per flow, `site_image` (free, licensed
   Wikimedia Commons pictures with credits; a busy search is waited for or answered from a category; alone it saved 2 of 3 live), a build that loses a page or form the last one had is warned about and
@@ -469,6 +487,15 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   does not define are a major finding, and the spec may be sent as a JSON string. A flow that names a control wrongly is told the names
   the page has, an untested form comes with a flow to copy, and other flows on unchanged files rerun without measuring the pages again (E-1299, E-1390).
   A form counts as tested only when the browser really sent it (E-1394), and only a full check after the last change lets a reply call the site verified (E-1395).
+  On free models (ADR-0360, ADR-0361, E-1298, E-1392, E-1399..E-1419, E-1970..E-1982): a description is read as it was meant and what is
+  not used is named; small corrections go in as `fix: [{ at, value }]`, all or nothing, and never change a site of another name; a
+  generated page is not changed by hand, the answer to such an edit names the place in the description. The check fills in and sends a form
+  of the usual kind by itself, answers message boxes, and fails a missing cart, search box or asked-for form, a form that sends to nobody,
+  a page that lost or hides its "sample content" notes and one that says next to nothing of its own. What the pages hold is listed for
+  whoever writes the answer; what that answer says is not checked. A flow that failed cannot be left out. Facts the owner never gave are listed for the owner (years,
+  prices, people, ratings, reviews, addresses), made-up contact details are shown as samples. After outside text `site_image` runs unasked
+  with plain picture words only. The record of builds and checks, also of a task that is continued or restarted, decides what is said at
+  the end. Live runs: `docs/evals/live-site-2026-12-24.md`.
 - Business analyses (ADR-0270, `src/bizops/`, group `bizops`, loaded by words like "reconcile the bank statement" or "reorder"):
   `bizops_competitors` (price and headline changes between two visits), `bizops_pricing`, `bizops_inventory`, `bizops_orders`,
   `bizops_suppliers`, `bizops_reconcile`: deterministic, integer cents, read a CSV or JSON in a workspace and write a report there; they
@@ -482,6 +509,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   permission for that product (only inside its folder), IMPEX re-checks and runs the regression itself, and sends one message; deploying
   is the owner's. A site check with `browser: true` also opens the pages in headless Chrome when a file changed and once a day (script
   errors, layout, flows; E-872). Mocked repair agent; no live run (E-874).
+
+## Public service for other people (off)
 - The public welcome page (`src/public/web/`) features the IMPEX mascot and links to the existing signup form.
 - Downloadable Windows app controlled from iMessage (ADR-0180, in progress, not deployed): `src/devicelink/relay.ts` links
   an account on the public iMessage line to the IMPEX app on that person's PC. The PC only connects out (long poll, ack,

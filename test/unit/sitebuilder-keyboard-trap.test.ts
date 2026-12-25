@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { checkSite } from "../../src/sitebuilder/check.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "../../src/sitebuilder/runner.ts";
+import { startPreview } from "../../src/sitebuilder/serve.ts";
 
 const have = SiteBrowser.available();
 const opts = { skip: have.ok ? false : `no browser here: ${have.reason}` };
@@ -37,5 +38,25 @@ test("E-886: a closed off-screen drawer with a close button does not trap the wa
 
 test("a real trap, a handler that puts focus back on the same control, is still a blocker", opts, async () => {
   const dir = page(`<a href="index.html">Home</a><button id="t" type="button">Stuck</button><button type="button">Next</button><button type="button">Last</button>`, `const t=document.getElementById('t');t.addEventListener('blur',()=>setTimeout(()=>t.focus(),0));`);
+  assert.ok((await ids(dir)).includes("keyboard-trap"));
+});
+
+test("E-1415: a date field, a video and a control of its own hold several Tab stops each; none of them is a trap", opts, async () => {
+  const dir = page(`<a href="index.html">Home</a>
+    <label for="d">First delivery</label> <input id="d" type="date"><label for="t">When</label> <input id="t" type="datetime-local">
+    <video controls width="300" height="150" aria-label="How we roast"></video><star-rating></star-rating><button type="button">Send</button>`,
+    `customElements.define('star-rating', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<button>1 star</button><button>2 stars</button><button>3 stars</button><button>4 stars</button><button>5 stars</button>'; } });`);
+  const preview = await startPreview(dir), browser = await SiteBrowser.launch({ ports: [preview.port] }), p = await browser.newPage();
+  try {
+    await p.emulate(desktop[0]!);
+    await p.navigate(`${preview.url}/index.html`);
+    const walk = await p.focusWalk(30);
+    assert.equal(walk.trapped, false);
+    assert.deepEqual(walk.steps.map((s) => s.tag), ["A", "INPUT", "INPUT", "VIDEO", "STAR-RATING", "BUTTON"], "every control is reached, each counted once");
+  } finally { p.close(); await browser.close(); await preview.close(); }
+});
+
+test("E-1415: a date field that takes the focus back is still a trap", opts, async () => {
+  const dir = page(`<a href="index.html">Home</a><label for="d">First delivery</label> <input id="d" type="date"><button type="button">Send</button>`, `const d=document.getElementById('d');d.addEventListener('blur',()=>setTimeout(()=>d.focus(),0));`);
   assert.ok((await ids(dir)).includes("keyboard-trap"));
 });

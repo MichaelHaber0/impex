@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { electronExecutable } from "../pet/launcher.ts";
 import { cleanEnv } from "../self/restart.ts";
+import { WINDOW_KEY, WINDOW_KEY_NAME } from "../shared/window-key.ts";
 
 export const DESKTOP_APP_DIR = path.resolve(import.meta.dirname, "electron");
 
@@ -30,18 +31,31 @@ export function appBrowser(env: NodeJS.ProcessEnv = process.env, exists: (p: str
   return undefined;
 }
 
-/** The environment the desktop app gets: not what IMPEX read from .env, or the app would start IMPEX with those values whatever .env says later (E-1728). */
-export function windowEnv(): NodeJS.ProcessEnv {
+/**
+ * The environment the desktop app gets: not what IMPEX read from .env, or the app would start IMPEX with those values whatever .env says later (E-1728).
+ * `ours`: this process is the IMPEX that the window shows, so the window gets the key the two share (ADR-0408).
+ */
+export function windowEnv(ours = true): NodeJS.ProcessEnv {
   const { ELECTRON_RUN_AS_NODE: _node, ...env } = cleanEnv(); // Electron must start as an app, not as node
-  return env;
+  return ours ? { ...env, [WINDOW_KEY_NAME]: WINDOW_KEY } : env;
 }
 
-/** Shows IMPEX: the desktop app, or a browser window on `port` with `token` after "#" (never sent anywhere). */
-export function openImpexWindow(port: number, token: string, o: { wake?: boolean } = {}): void {
+/** Gives the key to the desktop app that is open already; nothing comes forward (`--key`, main.cjs). false: this computer has no desktop app. */
+export function handKeyToWindow(): boolean {
+  const desktop = process.env.IMPEX_DESKTOP_APP === "off" ? undefined : desktopCommand();
+  if (!desktop) return false;
+  const child = spawn(desktop.file, [...desktop.args, "--key"], { detached: true, stdio: "ignore", windowsHide: true, env: windowEnv() });
+  child.on("error", () => {});
+  child.unref();
+  return true;
+}
+
+/** Shows IMPEX: the desktop app, or a browser window on `port` with `token` after "#" (never sent anywhere). `other`: the IMPEX that runs there is not this process. */
+export function openImpexWindow(port: number, token: string, o: { wake?: boolean; other?: boolean } = {}): void {
   const desktop = process.env.IMPEX_DESKTOP_APP === "off" ? undefined : desktopCommand({ wake: o.wake === true });
   let child;
   if (desktop) {
-    child = spawn(desktop.file, desktop.args, { detached: true, stdio: "ignore", windowsHide: false, env: windowEnv() });
+    child = spawn(desktop.file, desktop.args, { detached: true, stdio: "ignore", windowsHide: false, env: windowEnv(!o.other) });
   } else {
     const url = `http://127.0.0.1:${port}/#token=${token}${o.wake ? "&wake=1" : ""}`;
     const browser = appBrowser();

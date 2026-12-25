@@ -1,7 +1,8 @@
-// A headless Chrome for checking a site (ADR-0246): its own throwaway profile, no saved sign-ins, and a network that
-// resolves nothing except this computer (`--host-resolver-rules`): a page under test cannot reach the internet or the
-// local network, and what it tries to fetch from elsewhere is recorded as "external", not loaded. Started on demand,
-// closed when the check ends. IMPEX's keys are not in its environment.
+// A headless Chrome for checking a site (ADR-0246): its own throwaway profile, no saved sign-ins, and a network that ends
+// at the preview: a page under test cannot reach the internet, the local network or another program of this computer, and
+// what it tries to fetch from elsewhere is recorded as "external", not loaded. Three fences: the page's requests are
+// answered here (`Fetch.requestPaused`), names do not resolve, and everything but the preview's port goes to a proxy that
+// does not exist (E-1401). Started on demand, closed when the check ends. IMPEX's keys are not in its environment.
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -30,11 +31,13 @@ export interface Capture {
   failed: Array<{ url: string; why: string; type: string }>;
   /** Other sites the page tried to reach (not loaded). */
   external: string[];
+  /** What this browser itself refused to load, because it is not part of the preview: untested, not an error of the page (E-1401). */
+  fenced: Array<{ url: string; type: string }>;
   requests: number;
   bytes: number;
 }
 
-export interface FocusStep { /** The element itself, counted in the order it was first reached: two controls that look alike (same class and label) differ. */ id: number; sel: string; name: string; visibleIndicator: boolean; focusVisible: boolean; inView: boolean; tag: string }
+export interface FocusStep { /** The element itself, counted in the order it was first reached: two controls that look alike (same class and label) differ. */ id: number; sel: string; name: string; visibleIndicator: boolean; focusVisible: boolean; inView: boolean; tag: string; /** How many more Tab presses may stay on it: the day, month and year of a date field, the buttons of a video (E-1415). */ inner?: number; /** A control the count before the walk did not know. */ extra?: boolean }
 
 export interface Visit {
   url: string;
@@ -47,8 +50,13 @@ export interface Visit {
   throttled?: { lcp: number; cls: number; loadMs: number; /** The page was still loading when the time was up: `lcp` is that time. */ unfinished?: true } | undefined;
   shot?: Buffer;
   fullShot?: Buffer;
+  /** What message boxes said that opened while the page loaded and was read (E-1399). */
+  boxes?: string[];
   error?: string;
 }
+
+/** A message box the page opened (alert, confirm, prompt), as the browser reported it, and what was typed into it. */
+export interface Box { kind: "alert" | "confirm" | "prompt"; text: string; typed?: string }
 
 /** A form the page under test submitted, as the browser itself reported it. `prevented` is unset when the page was left at once. */
 export interface Submission { page: string; prevented?: boolean }
@@ -60,8 +68,16 @@ export interface Submission { page: string; prevented?: boolean }
 const SUBMIT_BINDING = "__impexSubmitted";
 const SUBMIT_WATCH = `(() => { const tell = window.${SUBMIT_BINDING}, later = window.setTimeout.bind(window), json = JSON.stringify; try { delete window.${SUBMIT_BINDING}; } catch (e) {} if (typeof tell !== 'function' || window.top !== window) return; let n = 0; window.addEventListener('submit', (e) => { if (!e.isTrusted) return; const id = ++n, page = location.pathname; tell(json({ id, page })); later(() => tell(json({ id, page, prevented: e.defaultPrevented })), 0); }, true); window.addEventListener('invalid', (e) => { if (e.isTrusted) tell(json({ refused: true })); }, true); })();`;
 
+/**
+ * A row of message boxes without end (`while (confirm("Again?"))`) would keep the check busy for ever: within one run of a
+ * script the sixth question is answered with Cancel, and the twentieth box ends the script with an error (E-1399).
+ */
+const BOX_GUARD = `(() => { const later = window.setTimeout.bind(window); let n = 0; for (const kind of ['alert', 'confirm', 'prompt']) { const real = window[kind].bind(window); window[kind] = function (...a) { if (!n++) later(() => { n = 0; }, 0); if (n > 20) throw new Error('The page opens one message box after another without end (' + kind + ').'); return n > 5 && kind !== 'alert' ? (kind === 'confirm' ? false : null) : real(...a); }; } })()`;
+
 /** How long a browser may take to send out the first request of a load, on top of the page's own time limit (E-1393). */
 const BROWSER_START_MS = 60_000;
+/** Port 1 of this computer, where no program listens. */
+const NOBODY = "127.0.0.1:1";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class SiteBrowser {
@@ -83,7 +99,11 @@ export class SiteBrowser {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "impex-site-check-"));
     const args = [
       "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${profile}`,
-      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost", "--no-proxy-server",
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost",
+      // A WebSocket, a worker, a prerendered page and WebRTC do not pass the page's request filter (E-1401): everything but the
+      // preview goes to a proxy that does not exist, and nothing goes around it.
+      `--proxy-server=${NOBODY}`, `--proxy-bypass-list=${["<-loopback>", ...(o.ports ?? []).flatMap((p) => [`127.0.0.1:${p}`, `localhost:${p}`])].join(";")}`,
+      "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", // the second is its name in older versions
       "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
       "--disable-default-apps", "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication", "--force-device-scale-factor=1",
       "--js-flags=--max-old-space-size=384", "--mute-audio", "--password-store=basic", "--hide-scrollbars",
@@ -189,6 +209,7 @@ export class PageSession {
   private mainUrl = "";
   private types = new Map<string, string>();
   private urls = new Map<string, string>();
+  private refused = new Set<string>();
   // Navigations the page itself started (a clicked link, a submitted form) and how many of them have finished (E-1040).
   private mainFrame = "";
   private navAsked = 0;
@@ -202,6 +223,8 @@ export class PageSession {
   scriptCalls = 0;
   /** How often the browser refused a field of a form (a required one left empty). */
   refusals = 0;
+  /** The message boxes the pages of this session opened, oldest first (E-1399). */
+  readonly boxes: Box[] = [];
 
   readonly cdp: Cdp;
   private id: string;
@@ -221,6 +244,7 @@ export class PageSession {
     await c.send("Page.addScriptToEvaluateOnNewDocument", { source: SUBMIT_WATCH });
     await c.send("Page.addScriptToEvaluateOnNewDocument", { source: PERF_INIT });
     await c.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.open = function () { return null; };" });
+    await c.send("Page.addScriptToEvaluateOnNewDocument", { source: BOX_GUARD });
     // Only the preview under test may be reached: another port on this computer (127.0.0.1 is not blocked by name rules) is refused.
     await c.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   }
@@ -233,6 +257,7 @@ export class PageSession {
         this.handedOver ||= Date.now();
         let ok = false;
         try { const u = new URL(String(p.request?.url ?? "")); ok = /^(?:data|blob|about):$/.test(u.protocol) || (/^https?:$/.test(u.protocol) && /^(?:127\.0\.0\.1|localhost)$/.test(u.hostname) && this.allow.includes(Number(u.port || (u.protocol === "https:" ? 443 : 80)))); } catch { ok = false; }
+        if (!ok) this.fence(String(p.request?.url ?? ""), String(p.resourceType ?? ""));
         void this.cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId: p.requestId } : { requestId: p.requestId, errorReason: "AccessDenied" }).catch(() => {});
         break;
       }
@@ -244,6 +269,14 @@ export class PageSession {
           const key = `${p.executionContextId}:${m.id}`, had = this.submitted.get(key);
           if (had) { if (m.prevented !== undefined) had.prevented = m.prevented; } else { const one: Submission = { page: m.page }; this.submitted.set(key, one); this.submissions.push(one); }
         } catch { /* not ours */ }
+        break;
+      }
+      // A message box holds the whole tab until somebody answers it, and nobody did: the click that opened it never came back
+      // and the check ended there (E-1399). It is answered with OK, as a visitor would, and what it said is kept.
+      case "Page.javascriptDialogOpening": {
+        const kind = String(p.type), typed = kind === "prompt" ? String(p.defaultPrompt || "Test") : undefined;
+        if (kind !== "beforeunload" && this.boxes.length < 500) this.boxes.push({ kind: kind as Box["kind"], text: String(p.message ?? "").replace(/\s+/g, " ").trim().slice(0, 300), ...(typed !== undefined ? { typed } : {}) });
+        void this.cdp.send("Page.handleJavaScriptDialog", { accept: true, ...(typed !== undefined ? { promptText: typed } : {}) }).catch(() => {});
         break;
       }
       case "Page.loadEventFired": this.loaded = true; this.navDone = this.navAsked; break;
@@ -270,7 +303,7 @@ export class PageSession {
         this.inflight.delete(p.requestId);
         const url = this.urls.get(p.requestId) ?? "";
         if (p.canceled || p.errorText === "net::ERR_ABORTED") break;
-        if (/ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED/.test(String(p.errorText)) && !this.sameOrigin(url)) break; // an external host: recorded as external
+        if (this.refused.has(url) || (/ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED|ERR_PROXY_CONNECTION_FAILED/.test(String(p.errorText)) && !this.sameOrigin(url))) break; // another site: recorded as external
         if (/^https?:/i.test(url) && cap.failed.length < 40) cap.failed.push({ url: this.rel(url), why: String(p.errorText ?? "failed"), type: this.types.get(p.requestId) ?? "" });
         break;
       }
@@ -282,14 +315,26 @@ export class PageSession {
         break;
       }
       case "Log.entryAdded": {
-        const e = p.entry ?? {};
-        if (e.level === "error") { if (!/Failed to load resource.*ERR_NAME_NOT_RESOLVED/i.test(String(e.text))) addUnique(cap.errors, `${e.source ?? "browser"}: ${e.text}${e.url ? ` (${this.rel(String(e.url))})` : ""}`); }
+        const e = p.entry ?? {}, live = /^WebSocket connection to '([^']{1,300})' failed: .*ERR_(?:PROXY_CONNECTION_FAILED|NAME_NOT_RESOLVED)/.exec(String(e.text))?.[1];
+        if (live && URL.canParse(live)) { // this browser's fence, not an error of the page
+          const { host } = new URL(live);
+          if (!cap.external.includes(host) && cap.external.length < 20) cap.external.push(host);
+          this.fence(live, "WebSocket");
+          break;
+        }
+        if (e.level === "error") { if (!/Failed to load resource.*ERR_(?:NAME_NOT_RESOLVED|PROXY_CONNECTION_FAILED)/i.test(String(e.text)) && !(/Failed to load resource/i.test(String(e.text)) && this.refused.has(String(e.url)))) addUnique(cap.errors, `${e.source ?? "browser"}: ${e.text}${e.url ? ` (${this.rel(String(e.url))})` : ""}`); }
         else if (e.level === "warning") addUnique(cap.warnings, `${e.source ?? "browser"}: ${e.text}`);
         break;
       }
     }
   }
 
+  /** Remember a request this browser refused: what Chrome then says about it is not the page's fault. */
+  private fence(url: string, type: string): void {
+    if (this.refused.size < 1000) this.refused.add(url);
+    const f = { url: this.rel(url), type };
+    if (this.capture.fenced.length < 40 && !this.capture.fenced.some((x) => x.url === f.url && x.type === f.type)) this.capture.fenced.push(f);
+  }
   private sameOrigin(url: string): boolean { try { return new URL(url).origin === this.origin; } catch { return false; } }
   private rel(url: string): string { try { const u = new URL(url); return u.origin === this.origin ? u.pathname + u.search : u.host + u.pathname; } catch { return url.slice(0, 80); } }
 
@@ -413,6 +458,7 @@ export class PageSession {
     await this.emulate(vp, o.dark ? { dark: true } : {});
     let throttled: Visit["throttled"];
     if (o.throttle) throttled = await this.throttledLoad(url);
+    const boxes = this.boxes.length;
     const nav = await this.navigate(url);
     const base: Visit = { url, status: nav.status, loadMs: nav.loadMs, capture: this.capture, throttled };
     if (nav.error && !nav.status) return { ...base, error: nav.error };
@@ -421,6 +467,7 @@ export class PageSession {
     try { base.audit = await this.evaluate(AUDIT); } catch (e) { base.error = `The audit could not run: ${(e as Error).message}`; }
     if (o.shots?.viewport) base.shot = await this.screenshot().catch(() => undefined) as Buffer;
     if (o.shots?.full) base.fullShot = await this.screenshot({ full: true }).catch(() => undefined) as Buffer;
+    if (this.boxes.length > boxes) base.boxes = this.boxes.slice(boxes).map((b) => b.text);
     if (nav.error) base.error = nav.error;
     return base;
   }
@@ -429,8 +476,8 @@ export class PageSession {
   async focusWalk(n = 25): Promise<{ controls: number; steps: FocusStep[]; trapped: boolean }> {
     const controls = await this.evaluate<number>(FOCUS_BASELINE);
     const steps: FocusStep[] = [];
-    let last = 0, same = 0, trapped = false;
-    for (let i = 0; i < Math.min(n, controls + 1); i++) {
+    let last = 0, same = 0, trapped = false, known = controls;
+    for (let i = 0, pressed = 0; i < Math.min(n, known + 1) && pressed < 120; i++, pressed++) {
       await this.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
       await this.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
       await sleep(40);
@@ -438,7 +485,9 @@ export class PageSession {
       if (!s) { last = 0; same = 0; continue; } // focus left the page (the browser's own controls): not a trap
       same = s.id === last ? same + 1 : 0; // the same element, not one that looks alike (E-886)
       last = s.id;
-      if (same >= 2) { trapped = true; break; }
+      if (same >= 2 + (s.inner ?? 0)) { trapped = true; break; }
+      if (same && s.inner) { i--; continue; } // still inside the same control
+      if (s.extra) known++;
       steps.push(s);
     }
     return { controls, steps, trapped };
@@ -458,4 +507,4 @@ export class PageSession {
   }
 }
 
-function emptyCapture(): Capture { return { errors: [], warnings: [], failed: [], external: [], requests: 0, bytes: 0 }; }
+function emptyCapture(): Capture { return { errors: [], warnings: [], failed: [], external: [], fenced: [], requests: 0, bytes: 0 }; }

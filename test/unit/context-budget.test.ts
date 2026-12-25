@@ -8,6 +8,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { CLEARED } from "../../src/brain/compact.ts";
+import { TRIMMED } from "../../src/models/providers/fit.ts";
 import { INPUT_SHORTENED, keepRecentResults, runTask, SHORTENED, type TaskOptions } from "../../src/brain/agent.ts";
 import { clearOldResults, recentFrom } from "../../src/brain/compact.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
@@ -103,6 +105,36 @@ test("E-76: a task that writes 10 files does not send each file again with every
   assert.equal((lastCall[0]!.input as { path: string }).path, "f1.ts"); // short arguments are untouched
   // The saved conversation keeps every call as it was made.
   assert.ok(r.messages.flatMap((m) => m.toolCalls ?? []).filter((c) => c.name === "save_file").every((c) => (c.input as { content: string }).content.length === 6_000));
+});
+
+test("E-2050, live 2026-12-24: IMPEX's own note about a shortened text is never written down as content", async () => {
+  // A model had seen its earlier calls with the note in them and wrote one like it: the note went into a web page in place of the form.
+  const saved: string[] = [], keep: Tool<{ path: string; content: string }> = { ...saveFile, run: async ({ path: p, content }) => { saved.push(content); return `Saved ${p}.`; } };
+  const whole = page(1, 2_000), copied = `${whole.slice(0, 300)}\n${INPUT_SHORTENED(2_102)}`, old = `${whole.slice(0, 700)}\n${SHORTENED}`;
+  const { opts, groq } = setup([
+    { reply: "", stopReason: "tool_use", toolCalls: [call("a", "save_file", { path: "a.html", content: copied }), call("b", "save_file", { path: "b.html", content: old })] },
+    { reply: "", stopReason: "tool_use", toolCalls: [call("c", "save_file", { path: "a.html", content: whole })] },
+    { reply: "Saved." },
+  ]);
+  opts.tools = createToolRegistry([readPage, keep]);
+  await runTask(opts, [], "save the page");
+  assert.deepEqual(saved, [whole], "only the call with the text itself ran");
+  const answers = groq.calls[1]!.messages.filter((m) => m.role === "tool").map((m) => m.text);
+  assert.match(answers[0]!, /^Not run: "content" holds IMPEX's own note about a text that is not repeated\. .*Send that text in full/, answers[0]);
+  assert.match(answers[1]!, /^Not run: "content" holds IMPEX's own note/, answers[1]);
+  // E-2168: also as the whole text, and inside a text that is itself JSON.
+  for (const content of [SHORTENED, CLEARED, TRIMMED, JSON.stringify({ html: old })]) {
+    const one = setup([{ reply: "", stopReason: "tool_use", toolCalls: [call("e", "save_file", { path: "e.html", content })] }, { reply: "Not saved." }]);
+    one.opts.tools = createToolRegistry([readPage, keep]);
+    await runTask(one.opts, [], "save the page");
+    assert.deepEqual(saved, [whole], content.slice(0, 80));
+  }
+  // Text about such notes is no copy of one.
+  const about = "The note starts with [IMPEX: and says how many more characters were sent. [Shortened to save tokens] is another.";
+  const other = setup([{ reply: "", stopReason: "tool_use", toolCalls: [call("d", "save_file", { path: "d.md", content: about })] }, { reply: "Saved." }]);
+  other.opts.tools = createToolRegistry([readPage, keep]);
+  await runTask(other.opts, [], "save the note");
+  assert.equal(saved.at(-1), about);
 });
 
 const result = (id: string, text: string): ChatMessage => ({ role: "tool", text, toolCallId: id });

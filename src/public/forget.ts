@@ -15,8 +15,8 @@ import { ASKS_TO_DELETE, deletions, isHello, type Deletion } from "./told.ts";
 
 /** How the request and the answer are kept in the chat: what was deleted must not come back through them. */
 export const ASKED = "(The user asked IMPEX to forget something it knew.)", DONE = "I deleted what you asked me to forget.";
-/** Of this turn: `mine` is the user's message as it is stored, `lines` say what was deleted, `says` whether a text would bring it back, `closest` is a note that only comes near what they named, `all` that no single thing was meant, `undone` what is ordered and still there. */
-export interface Forgot { conversation: string; mine: number | undefined; lines: string[]; says?: (text: string) => boolean; closest?: string; all?: boolean; undone?: () => Undone | undefined }
+/** Of this turn: `mine` is the user's message as it is stored, `lines` say what was deleted, `says` whether a text would bring it back, `closest` is a note that only comes near what they named, or the several that may be meant, `all` that no single thing was meant, `undone` what is ordered and still there. */
+export interface Forgot { conversation: string; mine: number | undefined; lines: string[]; says?: (text: string) => boolean; closest?: string | string[]; all?: boolean; undone?: () => Undone | undefined }
 /**
  * All of it, or these notes (none: only messages say it). `named`: how the person put it. `order`: that is what they say, no line of a text or a list.
  * `sure`: the words can mean nothing else, as "forget the peanuts" can. `clear`: no other note fits.
@@ -34,7 +34,7 @@ const BESIDE = new Set("actually again already anymore btw bro dude earlier ever
 const WRITTEN: Record<string, string> = { ...SHORT, colour: "color", st: "street", ave: "avenue", rd: "road", apt: "apartment", jan: "january", feb: "february", mar: "march", apr: "april", jun: "june", jul: "july", aug: "august", sep: "september", sept: "september", oct: "october", nov: "november", dec: "december",
   mon: "monday", tue: "tuesday", tues: "tuesday", wed: "wednesday", thu: "thursday", thurs: "thursday", fri: "friday", sat: "saturday", sun: "sunday" };
 const HOW = /\bhow (?:much|many|old|long|tall|far|often|big|heavy|early|late)\b/g;
-const named = (t: string): string[] => [...new Set((t.normalize("NFKC").toLowerCase().replace(/['’]/g, "").replace(HOW, " ").match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => WRITTEN[w] ?? w))].filter((w) => !EMPTY.has(w) && (w.length > 1 || /\d/.test(w)));
+const named = (t: string): string[] => [...new Set((t.normalize("NFKC").toLowerCase().replace(/['’]/g, "").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").replace(HOW, " ").match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => WRITTEN[w] ?? w))].filter((w) => !EMPTY.has(w) && (w.length > 1 || /\d/.test(w)));
 /** The same with "name" in it, for "all but my name". */
 const content = (t: string): string[] => [...named(t), ...(/\bname\b/i.test(t) ? ["name"] : [])];
 /** One word and its endings, or one family of words: "live" and "lives", "allergy" and "allergic". Not "ann" and "anna", nor "car" and "card". */
@@ -51,18 +51,28 @@ type Fits = (a: string, b: string) => boolean;
 /** A word and what is left without its last one to four letters: two that fit have one of these in common ("run", "running"). */
 const stems = (w: string): string[] => [0, 1, 2, 3, 4].filter((n) => !n || w.length - n >= 2).map((n) => w.slice(0, w.length - n));
 /** No text people write has as many words of one stem; one made to stop IMPEX has thousands. */
-const OF_ONE_STEM = 200;
-const looks = new WeakMap<readonly string[], { all: Set<string>; by: Map<string, string[]> }>();
-/** Whether one of `words` fits, without comparing each word of a long text with each of another (E-1751). */
-function oneOf(words: readonly string[], fit: Fits): (w: string) => boolean {
-  if (words.length < 40) return (w) => words.some((x) => fit(x, w));
+const OF_ONE_STEM = 100;
+type Look = { all: Set<string>; by: Map<string, string[]> };
+const looks = new WeakMap<readonly string[], Look>();
+function lookOf(words: readonly string[]): Look {
   let look = looks.get(words);
   if (!look) {
     looks.set(words, (look = { all: new Set(words), by: new Map() }));
-    for (const w of words) for (const k of stems(w)) { const has = look.by.get(k); if (!has) look.by.set(k, [w]); else if (has.length < OF_ONE_STEM) has.push(w); }
+    for (const w of look.all) for (const k of stems(w)) { const has = look.by.get(k); if (!has) look.by.set(k, [w]); else if (has.length < OF_ONE_STEM) has.push(w); }
   }
-  const { all, by } = look;
-  return (w) => all.has(w) || stems(w).some((k) => by.get(k)?.some((x) => fit(x, w)));
+  return look;
+}
+/** The words that may fit `w`, those with most in common first. */
+function near(by: Look["by"], w: string): string[] {
+  const out: string[] = [];
+  for (const k of stems(w)) { const has = by.get(k); if (has) out.push(...has); if (out.length >= OF_ONE_STEM) break; }
+  return out.slice(0, OF_ONE_STEM);
+}
+/** Whether one of `words` fits, without comparing each word of a long text with each of another (E-1751). */
+function oneOf(words: readonly string[], fit: Fits): (w: string) => boolean {
+  if (words.length < 40) return (w) => words.some((x) => fit(x, w));
+  const { all, by } = lookOf(words);
+  return (w) => all.has(w) || near(by, w).some((x) => fit(x, w));
 }
 /** How much of `a` is said in `b`, from 0 to 1. */
 const within = (a: readonly string[], b: readonly string[]): number => (a.length ? a.filter(oneOf(b, alike)).length / a.length : 0);
@@ -278,16 +288,45 @@ function together(texts: readonly string[]): string[][] {
   if (texts.length > 1) return texts.flatMap((t) => together([t]));
   return texts[0]!.split(/(?<=[.!?…])\s+|\n+/).flatMap((s) => { const n = named(s); return Array.from({ length: Math.ceil(n.length / TOGETHER) }, (_, i) => n.slice(i * TOGETHER, (i + 1) * TOGETHER)); });
 }
-/** Whether the talk just before says `text`. */
-function spokenOf(before: readonly (string | undefined)[]): (text: string) => boolean {
-  const texts = before.filter((t) => t !== undefined), last = together(texts), all = last.flat(), own = new Set(together(texts.slice(0, 1)).map((x) => x.join(" "))), long = last.length > 1;
-  // One word of a sentence in IMPEX's long answer does not make it about the note "i'm vegetarian"; their own message does.
-  const about = (x: string[], l: string[]) => within(x, l) >= ENOUGH && (!long || own.has(l.join(" ")) || within(l, x) >= 0.3);
+/** How the talk just before says a text: "yes", or "near" where only a part of a long sentence of IMPEX's does (E-2140). */
+type Spoken = "yes" | "near" | undefined;
+function spokenOf(before: readonly (string | undefined)[]): (text: string) => Spoken {
+  // Their own message as a whole when it is short; IMPEX's answer sentence by sentence, also a short one: it has the words of many a note.
+  const texts = before.filter((t) => t !== undefined), mine = together(texts.slice(0, 1)), answer = texts.slice(1).flatMap((t) => t.split(/(?<=[.!?…])\s+|\n+/)).flatMap((x) => together([x]));
+  const last = [...mine, ...answer], own = new Set(mine.map((x) => x.join(" "))), long = last.length > 1;
+  const theirs = last.map((l) => own.has(l.join(" "))), all = [...new Set(last.flat())], look = lookOf(all), at = new Map<string, number[]>(all.map((w) => [w, []]));
+  for (const [i, l] of last.entries()) for (const w of new Set(l)) at.get(w)!.push(i);
+  // Which sentences have a word is looked up once for each word: comparing every sentence of a chat with each of these held everybody up (E-2141).
+  const found = new Map<string, { words: Set<string>; lines: number[] }>(), known = new Map<string, Spoken>();
+  const find = (w: string) => {
+    let f = found.get(w);
+    if (!f) {
+      const words = new Set(look.all.has(w) ? [w] : []);
+      for (const x of near(look.by, w)) if (!words.has(x) && alike(x, w)) words.add(x);
+      found.set(w, (f = { words, lines: [...new Set([...words].flatMap((x) => at.get(x)!))] }));
+    }
+    return f;
+  };
+  const one = (x: string[]): Spoken => {
+    const key = x.join(" ");
+    if (known.has(key)) return known.get(key);
+    const hits = x.map(find), count = new Map<number, number>();
+    for (const h of hits) for (const i of h.lines) count.set(i, (count.get(i) ?? 0) + 1);
+    let said: Spoken;
+    for (const [i, n] of count) {
+      if (n < x.length * ENOUGH) continue;
+      // One word of a sentence in IMPEX's long answer does not make it about the note "i'm vegetarian"; their own message does.
+      if (!long || theirs[i] || last[i]!.filter((w) => hits.some((h) => h.words.has(w))).length >= last[i]!.length * 0.5) { said = "yes"; break; }
+      said = "near";
+    }
+    known.set(key, said);
+    return said;
+  };
   return (text) => {
-    if (texts.includes(text)) return named(text).length > 0;
-    const parts = together([text]), size = parts.reduce((n, x) => n + x.length, 0);
-    const said = parts.filter((x) => within(x, all) >= ENOUGH && last.some((l) => about(x, l))).reduce((n, x) => n + x.length, 0);
-    return size > 0 && said >= size * ENOUGH;
+    if (texts.includes(text)) return named(text).length > 0 ? "yes" : undefined;
+    const parts = together([text]), size = parts.reduce((n, x) => n + x.length, 0), as = parts.map(one);
+    const much = (ok: (x: Spoken) => boolean) => size > 0 && parts.reduce((n, x, i) => n + (ok(as[i]) ? x.length : 0), 0) >= size * ENOUGH;
+    return much((x) => x === "yes") ? "yes" : much((x) => x !== undefined) ? "near" : undefined;
   };
 }
 /** Whether a message says what was in a note. One that says a note that stays, or the same of somebody else, does not. */
@@ -305,7 +344,8 @@ const list = (all: readonly string[]) => (all.length > 1 ? `${all.slice(0, -1).j
 /** What the model is told once when it only says that something is deleted (E-2030). */
 export const callItNow = (left: Undone): string => `[IMPEX check, not from the user] Nothing is deleted yet${left.notes.length ? `: ${quote(left.notes)} ${left.notes.length > 1 ? "are" : "is"} still in my notes` : ""}, because forget_memory was not called. Call it now${left.all ? ", without `about`" : ""}. If they meant something else (${left.all ? "" : "“never mind”, a line of a text, "}a reminder, a file), answer again and do not say that anything is deleted.`;
 /** What the person is told when nothing went although they asked, or the reply says so: what is there still, and the words that delete it. `asks`: the reply asks something already, so a yes would not say to what. */
-export function notDeleted(left: Undone | undefined, closest?: string, asks = false): string {
+export function notDeleted(left: Undone | undefined, closest?: string | string[], asks = false): string {
+  if (Array.isArray(closest)) return `To be clear: nothing was deleted. I am not sure which note you mean: ${quote(closest)}. Text “forget” and which one should go.`;
   if (closest) return `To be clear: nothing was deleted. The closest note I have is ${quote([closest])}. Do you want me to delete ${quote([closest])}?`;
   if (!left) return "To be clear: nothing was deleted.";
   const { notes, named, clear } = left, what = left.all ? "nothing was deleted" : notes.length ? `${quote(notes)} ${notes.length > 1 ? "are" : "is"} still in my notes` : "nothing was deleted";
@@ -394,13 +434,19 @@ export function forgetTool(o: {
         }
       }
     } else if (by.words.length || quoted.length) {
-      take(which(some ? meant : meant.filter((m) => spoken(m.text)), false));
+      take(which(some ? meant : meant.filter((m) => spoken(m.text) !== undefined), false));
       if (!hit.size && !meant.length) { if (theirs.some((m) => fits(by, m.text))) says.push((t) => fits(by, t)); }
       if (!hit.size && !says.length && !already(by)) open.push(by);
     } else if (POINTS.test(userText)) {
       if (OTHERS.test(o.before[0] ?? "")) throw no("“that” is most likely the reminder, job, file or mail they just wrote about, which have tools of their own (cancel_reminder, cancel_job, forget_file). If they mean something you know about them, call again with `about` set to it.");
-      take(notes.filter((m) => spoken(m.text)));
-      for (const m of theirs) if (named(m.text).length > 1 && spoken(m.text)) says.push(saying(m.text, []));
+      take(notes.filter((m) => spoken(m.text) === "yes"));
+      const near = hit.size ? [] : notes.filter((m) => spoken(m.text) === "near").map((m) => m.text);
+      if (near.length) {
+        if (!dry) forgot.closest = near.length > 1 ? near : near[0]!;
+        throw no(near.length > 1 ? `it is not clear which of my notes they mean: ${quote(near)}. Ask them which one, or call again with \`about\` set to its exact words if what you two just said leaves no doubt.`
+          : `it is not clear whether they mean my note ${quote(near)}. Ask them: “Do you want me to delete ${quote(near)}?” A yes to that is enough.`);
+      }
+      for (const m of theirs) if (named(m.text).length > 1 && spoken(m.text) === "yes") says.push(saying(m.text, []));
     } else if (named(userText).length) open.push(thing(userText));
     else throw no("it is not clear what they mean. Ask them what to forget, or whether they mean everything.");
     if (!hit.size && !says.some((f) => theirs.some((m) => f(m.text)))) {
@@ -448,7 +494,7 @@ export function forgetTool(o: {
       tenant.erase(notes.map((m) => m.id), [...gone]);
       lost.push(...notes.map((m) => m.text), ...found.orders.flatMap((x) => [x.whole, ...x.parts]).filter((x) => !open.includes(x)).map((x) => x.said));
       return done(notes.length ? `Deleted: ${quote(notes.map((m) => m.text))}. ${notes.length > 1 ? "They are" : "It is"} gone from my notes, and so are the messages that said it.`
-        : "Deleted: the messages in which you said that, and my answers to them. I had no note of it.", says, open.length ? ` Nothing is saved about ${quote(open.map((x) => x.said))}: if they asked to forget that too, say so.` : "", messages.filter((m) => gone.has(m.id)).map((m) => m.text));
+        : "Deleted: the messages in which you said that, and my answers to them. I found no note that says it.", says, open.length ? ` Nothing is saved about ${quote(open.map((x) => x.said))}: if they asked to forget that too, say so.` : "", messages.filter((m) => gone.has(m.id)).map((m) => m.text));
     },
   };
 }

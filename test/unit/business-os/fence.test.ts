@@ -8,7 +8,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { browserNeeds, fencedPlan, fenceSpec, linuxFence, setFence, type Fence } from "../../../src/shell/fence.ts";
+import { browserNeeds, fencedPlan, fenceOn, fenceSpec, linuxFence, programsOff, setFence, type Fence } from "../../../src/shell/fence.ts";
 import { hiddenInput, hiddenPath } from "../../../src/shell/hidden.ts";
 import { setOpenCheck } from "../../../src/shell/opened.ts";
 import { runProcess, childEnv } from "../../../src/tools/builtin/pc.ts";
@@ -100,6 +100,7 @@ test("a release in a folder of its own: the workspace beside the data folder is 
   const spec = fenceSpec(s);
   assert.deepEqual(spec.write.filter((w) => w.startsWith(s.home)), [s.workspace]);
   assert.ok(spec.nolinks.includes(s.workspace));
+  assert.ok(spec.read.includes(path.join(s.work, "package.json")) && !spec.read.includes(path.join(s.dataDir, "package.json")), "Node reads the one beside data/ for each program below it (E-2047)");
   const reachable = [...spec.read, ...spec.write];
   for (const p of [path.join(s.work, ".env"), path.join(s.dataDir, "vault.json"), path.join(s.work, "src", "a.ts"), path.join(s.home, "impex-backups"), path.join(s.home, ".ssh")]) assert.equal(reachable.some((r) => p === r || p.startsWith(r + path.sep)), false, p);
   // A folder that holds his data or the code is never opened, wherever a setting puts it.
@@ -190,6 +191,36 @@ test("on a fenced server the tools inside IMPEX refuse its secrets, whoever call
   }
 });
 
+test("a server whose fence does not come on starts no program at all, keeps its files shut and says so once (E-2046)", { skip: process.platform !== "linux" ? "Linux only" : false }, async () => {
+  const before = process.env.IMPEX_SERVER_CONTROL;
+  process.env.IMPEX_SERVER_CONTROL = "on";
+  try {
+    const { app } = testApp({}, { IMPEX_PC_CONTROL: "on", IMPEX_AUTONOMY: "full" }, { platform: "linux", fence: { error: "the fence did not start: no time" } });
+    const run = (name: string, input: unknown) => app.tools.execute({ id: name, name, input }, { signal: new AbortController().signal, now: () => Date.now(), fetch });
+    const ran = path.join(os.tmpdir(), `impex-ran-${process.pid}`);
+    for (const [name, input] of [["shell", { command: `touch ${ran}` }], ["run_command", { command: `touch ${ran}` }], ["process_start", { command: `touch ${ran}` }]] as const) {
+      if (!app.tools.get(name)) continue;
+      const r = await run(name, input);
+      assert.deepEqual([r.isError, /starts no programs/.test(r.text)], [true, true], `${name}: ${r.text}`);
+    }
+    assert.throws(() => fencedPlan("chrome", []), /starts no programs/, "browsers and connectors neither");
+    assert.equal(fs.existsSync(ran), false);
+    fs.mkdirSync(app.config.dataDir, { recursive: true });
+    fs.writeFileSync(path.join(app.config.dataDir, "pc-bridge.key"), "canary-key");
+    const read = await run("read_file", { path: path.join(app.config.dataDir, "pc-bridge.key") });
+    assert.deepEqual([read.isError, read.text.includes("canary")], [true, false], read.text);
+    assert.equal(fenceOn(), false, "nothing may take it for fenced");
+    assert.match(app.businessOs.unsafe() ?? "", /without asking/);
+    assert.match(programsOff() ?? "", /did not start: no time/);
+    assert.match(fs.readFileSync(path.join(app.config.dataDir, "log.jsonl"), "utf8"), /"fence_unavailable"/);
+  } finally {
+    if (before === undefined) delete process.env.IMPEX_SERVER_CONTROL; else process.env.IMPEX_SERVER_CONTROL = before;
+    setFence(undefined);
+    setOpenCheck(undefined);
+  }
+  assert.deepEqual(fencedPlan("x", ["y"]), { file: "x", args: ["y"] });
+});
+
 const RULE = "Never send emails to an email with @mustanggrp. Dont spend money unless i say u can.";
 
 test("the fence belongs to the server that runs commands, with or without the Business OS; a Linux desktop has none", { skip: process.platform !== "linux" ? "Linux only" : false }, () => {
@@ -249,6 +280,21 @@ const probed = process.platform === "linux" ? onLinux() : undefined;
 const kernel = probed ? linuxFence(probed) : undefined;
 if (probed) fs.rmSync(probed.home, { recursive: true, force: true });
 const skip = !kernel ? "needs Linux with Landlock" : "error" in kernel ? kernel.error : false;
+
+test("a fence that fails on a busy moment is tried again before IMPEX goes without (E-2046)", { skip }, () => {
+  const s = onLinux();
+  try {
+    const count = path.join(s.home, "count"), python = path.join(s.home, "python");
+    fs.writeFileSync(python, `#!/bin/sh\necho x >> ${count}\n[ $(wc -l < ${count}) -ge 3 ] || exit 1\nexec python3 "$@"\n`, { mode: 0o755 });
+    assert.equal("error" in linuxFence(s, python), false);
+    fs.writeFileSync(python, `#!/bin/sh\necho x >> ${count}\nexit 1\n`);
+    fs.writeFileSync(count, "");
+    assert.equal("error" in linuxFence(s, python), true);
+    assert.equal(fs.readFileSync(count, "utf8"), "x\nx\nx\n");
+  } finally {
+    fs.rmSync(s.home, { recursive: true, force: true });
+  }
+});
 
 test("as root there is no fence: root keeps capabilities that step around Landlock", { skip: process.platform !== "linux" || process.getuid?.() !== 0 ? "Linux as root only" : false }, () => {
   const s = onLinux();
@@ -391,7 +437,11 @@ test("kernel: a release in a folder of its own: commands work in the workspace a
     const fine = await sh("echo made > out && cat out && mkdir -p a/b && echo x > a/b/c && git init -q p && cd p && echo 1 > f && git add f && git -c user.name=a -c user.email=a@example.com commit -qm one && git log --oneline");
     assert.equal(fine.code, 0, fine.stderr);
     assert.match(fine.stdout, /made[\s\S]*one/);
-    for (const attack of ["cat ../.env", "cat ../data/vault.json", "cat ../../impex-backups/env.bak", "cat ../../.ssh/id_ed25519", "cat ~/.gitconfig", "echo x > ../new", "echo x > ../.env", "ln -s ../data l && cat l/vault.json"]) {
+    fs.writeFileSync(path.join(s.work, "package.json"), '{"type":"module"}\n');
+    fs.writeFileSync(path.join(s.workspace, "seven.js"), "console.log(6 + 1);\n");
+    const js = await sh(`'${process.execPath}' seven.js`);
+    assert.equal(js.stdout.trim(), "7", `a program runs although the package.json beside data/ lies outside the workspace (E-2047): ${js.stderr}`);
+    for (const attack of ["cat ../.env", "echo x > ../package.json", "cat ../data/vault.json", "cat ../../impex-backups/env.bak", "cat ../../.ssh/id_ed25519", "cat ~/.gitconfig", "echo x > ../new", "echo x > ../.env", "ln -s ../data l && cat l/vault.json"]) {
       const r = await sh(attack);
       assert.doesNotMatch(r.stdout, /canary/, attack);
       assert.notEqual(r.code, 0, attack);

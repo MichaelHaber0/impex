@@ -28,7 +28,10 @@ if (WINDOWS && !process.env.CI) {
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex-window-check-"));
 const copy = path.join(folder, "app");
-const profile = path.join(folder, "profile");
+const electron = argument("electron") ?? (createRequire(import.meta.url)("electron") as string);
+// Where the window's program keeps its things. Not chosen with a switch: the one that IMPEX starts to hand its key over has to find the open window there (ADR-0408).
+const profile = WINDOWS ? path.join(process.env.APPDATA!, "IMPEX") : path.join(folder, "home", "IMPEX");
+const itsPlace: Record<string, string> = { ELECTRON_OVERRIDE_DIST_PATH: path.dirname(electron), ...(WINDOWS ? {} : { XDG_CONFIG_HOME: path.join(folder, "home"), ELECTRON_DISABLE_SANDBOX: "1" }) };
 const data = path.join(copy, "data");
 const output = path.join(profile, "impex-output.log");
 const newCode = () => crypto.randomBytes(24).toString("hex");
@@ -57,15 +60,14 @@ const base = () => `http://127.0.0.1:${port}`;
 // As a person may leave it: a line that is no setting, and quotes in a last line without a line end. The first hid the port from the
 // window, the second ended it on the spot (E-1744).
 const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `my own note\n${token && `IMPEX_API_TOKEN=${token}\n`}IMPEX_API_PORT=${port}\nIMPEX_KEYLESS=on\nIMPEX_SELF_IMPROVE=on\nIMPEX_PC_CONTROL=on\n${extra}IMPEX_DISCOVER="off"`);
-const electron = argument("electron") ?? (createRequire(import.meta.url)("electron") as string);
 
 let theWindow: ChildProcess | undefined;
 const hook = path.join(folder, "hook.cjs"); // loaded before the window's own program: remembers its menus, for `tray`
 function openWindow(first: boolean): ChildProcess {
   const { ELECTRON_RUN_AS_NODE: _run, IMPEX_DATA_DIR: _data, ...env } = process.env;
   if (first) fs.writeFileSync(hook, 'const { Menu } = require("electron"); const build = Menu.buildFromTemplate; globalThis.menus = []; Menu.buildFromTemplate = (t) => { const m = build(t); menus.push(m); return m; };\n');
-  const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`, "-r", hook] : []), `--user-data-dir=${profile}`, ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
-  return spawn(electron, [...flags, path.join(copy, "src", "desktop", "electron"), `--node=${process.execPath}`], { env, stdio: "ignore" });
+  const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`, "-r", hook] : []), ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
+  return spawn(electron, [...flags, path.join(copy, "src", "desktop", "electron"), `--node=${process.execPath}`], { env: { ...env, ...itsPlace }, stdio: "ignore" });
 }
 
 /** The window's own program, asked over its debugging port. `code` sees `electron`. */
@@ -77,23 +79,26 @@ async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
       const [at] = (await (await fetch(`http://127.0.0.1:${inspect}/json/list`)).json()) as Array<{ webSocketDebuggerUrl: string }>;
       const line = (ws = new WebSocket(at!.webSocketDebuggerUrl));
       const program = await onLine(line);
-      // In the middle of its start the program does not know `require` yet, or has only the first pieces of Electron, and the line that asked then never gets to know more: the next try has its own.
-      await program('if (!electron.BrowserWindow || !electron.app) throw new Error("it is still starting"); return 1;');
+      // In the middle of its start the program does not know `require` yet, and the line that asked then never gets to know it: the next try has its own.
+      if ((await program.ready()) !== true) throw new Error("Electron is not ready yet");
       letGo = () => { line.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
       return program;
     } catch (e) { why = e; ws?.close(); await sleep(500); }
   }
   throw new Error(`the window did not start: ${why instanceof Error ? why.message : String(why)}`);
 }
-async function onLine(ws: WebSocket): Promise<(code: string) => Promise<unknown>> {
+async function onLine(ws: WebSocket): Promise<((code: string) => Promise<unknown>) & { ready(): Promise<unknown> }> {
   await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("no connection to the window's program")); });
   const waiting = new Map<number, (m: { result?: { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string } } } }) => void>();
   ws.onmessage = (e) => { const m = JSON.parse(String(e.data)) as { id?: number }; if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } };
   let id = 0;
-  return (code) => new Promise((resolve, reject) => {
+  const evaluate = (expression: string) => new Promise<unknown>((resolve, reject) => {
     waiting.set(++id, ({ result }) => (result?.exceptionDetails ? reject(new Error(result.exceptionDetails.exception?.description ?? "failed in the window")) : resolve(result?.result?.value)));
-    ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: `((electron) => { ${code} })(require("electron"))`, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
+    ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
   });
+  // Asked for before Electron has put itself in place, "electron" is npm's package of that name, and stays it for as long as the program runs. So
+  // `ready` does not ask for it: the hook has, at the right moment, once `menus` is there (E-1203).
+  return Object.assign((code: string) => evaluate(`((electron) => { ${code} })(require("electron"))`), { ready: () => evaluate('typeof require === "function" && Array.isArray(globalThis.menus)') });
 }
 
 let ask: (code: string) => Promise<unknown> = async () => undefined;
@@ -138,6 +143,20 @@ async function until(what: string, seconds: number, ok: () => Promise<boolean> |
 /** The app is on the screen again, with another IMPEX behind it. */
 const back = (seconds: number, not?: string) => until("IMPEX is back", seconds, async () => (await healthy()) && whichStart() !== not && (await screen()) === "app");
 function expect(ok: boolean, what: string): void { if (!ok) throw new Error(what); }
+/** The window that runs now is over; after an update of its own program that is not the one this script started. */
+async function windowIsOver(): Promise<void> {
+  await until("the window's program is over", 30, async () => { try { await fetch(`http://127.0.0.1:${inspect}/json/list`); return false; } catch { return true; } });
+  await sleep(1000); // it lets go of its lock last
+}
+/** An order that changes nothing: what IMPEX answers to its own page, and to a program that has read the sign-in code. */
+const fromThePage = async () => Number(await ask(`return electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript('fetch("/v1/halt", { method: "POST", headers: { authorization: "Bearer " + localStorage.getItem("impex.token") }, body: JSON.stringify({ on: false }) }).then((r) => r.status)');`));
+const readCode = () => /^IMPEX_API_TOKEN=(\S+)/m.exec(fs.readFileSync(path.join(copy, ".env"), "utf8"))?.[1]; // it may be one that IMPEX made
+const fromAProgram = async () => (await fetch(`${base()}/v1/halt`, { method: "POST", headers: { authorization: `Bearer ${readCode()}` }, body: '{"on":false}' })).status;
+/** The window gives an order at once: nothing had to be handed over first. */
+async function windowIsKnown(after: string): Promise<void> {
+  const [before, page, program] = [count("window_introduced"), await fromThePage(), await fromAProgram()];
+  expect(page === 200 && program === 403 && count("window_introduced") === before, `${after}: IMPEX answered its page with ${page} and a program with ${program}, and the key was handed over ${count("window_introduced") - before} times`);
+}
 
 const LAST_WEEK = new Date(Math.floor(Date.now() / 1000) * 1000 - 7 * 86_400_000);
 const READ = ["src/desktop/electron/icon.ico", "src/http/web/app.css"].map((f) => path.join(copy, f)); // of the window's folder and of its page's
@@ -156,9 +175,10 @@ const steps: Array<[string, () => Promise<string>]> = [
     expect(running(other.pid!), "the other program was ended");
     other.kill();
     expect(count("start_refused") === 0, "the start was refused");
+    await windowIsKnown("started by its window");
     return `up after ${s} s, the other program was left alone`;
   }],
-  ["killed", async () => `back after ${await back(60, kill())} s`],
+  ["killed", async () => { const s = await back(60, kill()); await windowIsKnown("started again by its window"); return `back after ${s} s`; }],
   ["a link that only begins like IMPEX's address, in the app and in the console it opens", async () => {
     const elsewhere = http.createServer((_q, r) => r.end("not IMPEX"));
     await new Promise<void>((r) => elsewhere.listen(0, "127.0.0.1", () => r()));
@@ -183,6 +203,19 @@ const steps: Array<[string, () => Promise<string>]> = [
       elsewhere.close();
       await ask('electron.BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().endsWith("/console")).forEach((w) => w.destroy());');
     }
+  }],
+  ["a site that IMPEX published, open in a window of the app", async () => {
+    fs.mkdirSync(path.join(data, "sites", "shop"), { recursive: true });
+    fs.writeFileSync(path.join(data, "sites", "shop", "index.html"), `<!doctype html><title>shop</title><script>fetch("/v1/halt", { method: "POST", mode: "no-cors", body: '{"on":false}' })</script>`);
+    await ask('globalThis.sent = []; electron.session.defaultSession.webRequest.onSendHeaders((d) => { sent.push([d.method, new URL(d.url).pathname, d.frame?.origin ?? "", "x-impex-proof" in d.requestHeaders]); });');
+    await ask(`return electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript('void window.open("/sites/shop/")');`);
+    const from = async (own: boolean) => ((await ask("return sent;")) as Array<[string, string, string, boolean]>).filter(([method, route, origin]) => (own ? origin === base() : origin === "null" && method === "POST" && route === "/v1/halt"));
+    await until("the site has asked IMPEX for something", 20, async () => (await from(false)).length > 0);
+    await until("the app's page has asked too", 30, async () => (await from(true)).some(([, route]) => route.startsWith("/v1/")));
+    expect((await from(false)).every(([, , , key]) => !key), "the site's request shows the window's key");
+    expect((await from(true)).filter(([, route]) => route.startsWith("/v1/")).every(([, , , key]) => key), "the app's own page asked without the window's key");
+    await ask('electron.BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().includes("/sites/")).forEach((w) => w.destroy()); electron.session.defaultSession.webRequest.onSendHeaders(null);');
+    return "it has no key, the app's own page has";
   }],
   ["a wrong setting", async () => {
     settings("IMPEX_AUTONOMY=sometimes\n");
@@ -219,7 +252,8 @@ const steps: Array<[string, () => Promise<string>]> = [
     const s = await back(100, old);
     await until("the restart helper is done", 60, () => /restart over: up/.test(fs.readFileSync(path.join(data, "relaunch-last.log"), "utf8")));
     expect(startedByWindow() === starts && count("start_refused") === refused, "the window started a second one beside the restart");
-    return `back after ${s} s, one helper, no second copy`;
+    await windowIsKnown("restarted by itself");
+    return `back after ${s} s, one helper, no second copy, the window is known to it`;
   }],
   ["killed right after that, with the window closed to the tray", async () => {
     await ask("electron.BrowserWindow.getAllWindows()[0].close();");
@@ -277,13 +311,29 @@ const steps: Array<[string, () => Promise<string>]> = [
     ask = await mainProcess();
     await until("the app is on the screen", 60, async () => (await screen()) === "app");
     expect(impex() === pid, "IMPEX was started again as well");
+    await windowIsKnown("the window restarted");
     return `nothing happened; after the update it restarted within ${s} s, IMPEX ran on`;
+  }],
+  ["quit in the tray and opened again with the icon, while IMPEX runs on", async () => {
+    const quit = 'setTimeout(() => menus.flatMap((m) => m.items).find((i) => i.label.startsWith("Quit the app")).click(), 500);';
+    await ask(quit);
+    letGo();
+    await windowIsOver();
+    expect(await fromAProgram() === 403, "without its window IMPEX takes orders from any program");
+    const [pid, before] = [impex(), count("window_introduced")];
+    theWindow = openWindow(true);
+    ask = await mainProcess();
+    await until("the app is on the screen", 60, async () => (await screen()) === "app");
+    const s = await until("the new window is known to IMPEX", 30, async () => (await fromThePage()) === 200);
+    expect(impex() === pid && count("window_introduced") === before + 1, `the key was handed over ${count("window_introduced") - before} times`);
+    await windowIsKnown("after that");
+    return `known ${s} s after its page was open, a program is still refused`;
   }],
   ["\"Quit the app\" in the tray", async () => {
     await ask(`setTimeout(() => menus.flatMap((m) => m.items).find((i) => i.label.startsWith("Quit the app")).click(), 500);`);
     letGo();
-    await until("the window's program is over", 30, async () => { try { await fetch(`http://127.0.0.1:${inspect}/json/list`); return false; } catch { return true; } });
-    await sleep(5000);
+    await windowIsOver();
+    await sleep(4000);
     expect(await healthy(), "IMPEX ended with its window");
     const pid = impex()!;
     kill();

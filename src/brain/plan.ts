@@ -17,6 +17,7 @@ import { parseLooseJson } from "../models/providers/tool-args.ts";
 import type { ToolSpec } from "../models/types.ts";
 import { own } from "../shared/owner.ts";
 import { extractRequirements, type Requirement } from "./requirements.ts";
+import { toolOfStep } from "./step-work.ts";
 
 export type PlanStepStatus = "pending" | "in_progress" | "done" | "skipped" | "failed" | "superseded";
 
@@ -320,6 +321,10 @@ export interface PlanEvidence {
    */
   okChanges?: number;
   changeOpenedAt?: ReadonlyMap<string, number>;
+  /** Tools whose newest result is a failure nothing settled, with the reason (E-1392, `failingTools`). */
+  failing?: ReadonlyMap<string, string>;
+  /** Of those, the ones whose work another tool did since: a page written by hand, the files handed over another way (`doneOtherwise`). */
+  doneOtherwise?: ReadonlySet<string>;
   /** His words keep this task's sends back ("don't send it", "only a draft"): "Reply to the landlord" is then a text to write (E-983). */
   sendsHeld?: boolean;
   /** What each successful tool step answered and was given, in order, and whether it changed something: a done step's note can point at it (E-1474). */
@@ -726,6 +731,8 @@ export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: P
   const latest = (a: Want, b: Want) => b.opened - a.opened || a.number - b.number;
   const worked = plan.steps.flatMap((s, i): Want[] => {
     if (!OPEN_STATUSES.has(s.status) || s.req?.length || answerStep(s) || onlyTheFile(s.title) || toSomebody(s.title, evidence)) return [];
+    // Nor does it close a step about a tool whose newest result is a failure (E-1392).
+    if (evidence.failing?.size && toolOfStep(s.title, evidence.failing, evidence.doneOtherwise)) return [];
     const setsUp = evidence.shown !== undefined && SETS_UP.test(s.title);
     if (!setsUp && !ACTION_TITLE.test(s.title)) return [at(i)];
     const fits = actionShown(s.title);
@@ -809,7 +816,31 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, reco
       ...(replacedBy?.length ? { replacedBy } : {}),
     };
   });
+  // E-1392: a step about a tool's work is not done while that tool's newest result is a failure. It stays open, and so does what
+  // waits for it; the rest of the update counts: a refused update is often sent again unchanged by a small model.
+  const was = (s: PlanStep): PlanStepStatus => before.get(key(s.title))?.status ?? "pending";
+  const moves = steps.filter((s) => (s.status === "done" || s.status === "in_progress") && was(s) !== s.status);
+  const failed = new Map<PlanStep, string>();
+  for (const s of moves) {
+    const tool = s.status === "done" && evidence?.failing?.size ? toolOfStep(s.title, evidence.failing, evidence.doneOtherwise) : undefined;
+    if (tool) failed.set(s, tool);
+  }
+  const waits = new Set<PlanStep>();
+  const kept = (title: string) => [...failed.keys(), ...waits].some((h) => key(h.title) === key(title));
+  for (let n = -1; n !== waits.size;) {
+    n = waits.size;
+    for (const s of moves) if (s.after?.some(kept)) waits.add(s);
+  }
+  for (const s of new Set([...failed.keys(), ...waits])) {
+    s.status = waits.has(s) ? was(s) : "in_progress";
+    const note = before.get(key(s.title))?.note;
+    if (note) s.note = note;
+    else delete s.note;
+  }
   const draft: Plan = { steps };
+  const numbers = (list: Iterable<PlanStep>) => [...list].map((s) => numberOf(draft, s.title)).sort((a, b) => a - b).join(", ");
+  const held = [...failed].filter(([s]) => !waits.has(s)).map(([s, tool]) => `Step ${numbers([s])} stays in progress: the newest result of ${tool} is a failure (${evidence!.failing!.get(tool)}). Settle that first, or mark the step failed or skipped with the reason.`);
+  if (waits.size) held.push(`${waits.size > 1 ? "Steps" : "Step"} ${numbers(waits)} ${waits.size > 1 ? "stay open: they wait" : "stays open: it waits"} for step ${numbers([...failed.keys()].filter((s) => !waits.has(s)))}.`);
   const bare = steps.findIndex((s) => s.status === "superseded" && !s.replacedBy?.length);
   if (bare >= 0) return { ok: false, error: `Invalid input for update_plan: steps.${bare}.replacedBy: a superseded step needs replacedBy: the numbers of the steps that replace it` };
   const n = (s: PlanStep) => numberOf(draft, s.title);
@@ -882,6 +913,6 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, reco
   };
   const done = steps.filter((s) => s.status === "done").length;
   const finished = steps.every((s) => !OPEN_STATUSES.has(s.status));
-  const text = `Plan updated (${done}/${steps.length} done).\n${renderPlan(plan)}${finished ? "\nAll steps are finished; give your final answer." : ""}`;
+  const text = `Plan updated (${done}/${steps.length} done).\n${renderPlan(plan)}${held.length ? `\n${held.join("\n")}` : ""}${finished ? "\nAll steps are finished; give your final answer." : ""}`;
   return { ok: true, plan, text, ...(joined.length ? { joined } : {}) };
 }

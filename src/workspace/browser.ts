@@ -44,6 +44,8 @@ interface Live {
   how?: string | undefined;
   lastUsed: number;
   downloads: Map<string, { name: string; bytes: number; done: boolean; failed?: boolean }>;
+  /** Message boxes the page opened since the last answer, and what was answered (E-1411). */
+  boxes: string[];
 }
 
 /** What a press on a control does, as far as its names say: all of them count, since what it shows and what it is called can differ (E-1997). */
@@ -71,6 +73,38 @@ export const optionOf = (options: NonNullable<Named["options"]>, want: string): 
 const HUMAN_ONLY_FIELD = /pass(word|code|phrase)|\bpin\b|one[- ]?time|otp|2fa|two[- ]factor|verification code|security code|auth(entication)? code|card ?number|\bcvv\b|\bcvc\b|\bcc-?(number|csc|exp)\b|social security|\bssn\b/i;
 const ROBOT_CHECK = /recaptcha|hcaptcha|turnstile|captcha|arkose|funcaptcha|i'?m not a robot|verify you are human|are you a robot/i;
 
+// Runs in the isolated world, once for each address. A page may hold back what stands further down until somebody scrolls to it (E-1950: of one
+// product page 39% was read, and "it does not say so" was wrong). So it is scrolled through as a person would do it and put back where it stood;
+// what came out is remembered, as many pages hide it again on the way up. What nobody can bring out by scrolling stays unread.
+const REVEAL_JS = String.raw`(async () => {
+  const here = location.href.split('#')[0];
+  if (globalThis.__impexWalked === here || !document.body) return false;
+  globalThis.__impexWalked = here;
+  const shown = globalThis.__impexShown = globalThis.__impexShown || new WeakSet();
+  const faint = (el) => { const s = getComputedStyle(el); return Number(s.opacity) <= 0.05 || s.visibility !== 'visible'; };
+  const faded = new Set([...document.body.querySelectorAll('*')].filter(faint));
+  const held = () => { // characters below the first screen that are not on show yet
+    let count = 0;
+    for (const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); w.nextNode();) {
+      const p = w.currentNode.parentElement, size = w.currentNode.textContent.trim().length;
+      if (!size || /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(p.tagName)) continue;
+      let by = p; while (by && !(faded.has(by) && !shown.has(by))) by = by.parentElement;
+      const r = by && p.getBoundingClientRect();
+      if (r && r.width >= 1 && r.height >= 1 && r.top + scrollY > innerHeight) count += size;
+    }
+    return count;
+  };
+  let left = held();
+  if (left < 200) return false;
+  const nap = (ms) => new Promise((go) => setTimeout(go, ms)), to = (top) => scrollTo({ top, behavior: 'instant' });
+  const look = () => { for (const el of faded) if (!shown.has(el) && !faint(el)) shown.add(el); };
+  const from = scrollY, end = document.documentElement.scrollHeight, step = Math.max(innerHeight * 0.8, end / 50);
+  for (let y = step; y < end; y += step) { to(y); await nap(60); look(); }
+  for (let t = 0, still = 0; t < 20 && still < 5; t++) { await nap(100); look(); const now = held(); still = now < left ? 0 : still + 1; left = now; }
+  to(from); await nap(100);
+  return true;
+})()`;
+
 // Runs in the isolated world. Keeps refs -> elements in a Map the page cannot reach. A line of the page is a line of the text: the links
 // and bold words of a sentence stand in it, and its links follow with their refs (E-1758: "Square has . Our software is , ...").
 const SNAPSHOT_JS = String.raw`(() => {
@@ -78,18 +112,21 @@ const SNAPSHOT_JS = String.raw`(() => {
   const get = (proto, key) => { const g = Object.getOwnPropertyDescriptor(proto, key).get; return (el) => g.call(el); }, via = (proto, key) => (el, ...a) => proto[key].apply(el, a);
   const tagOf = get(Element.prototype, 'tagName'), nodes = get(Node.prototype, 'childNodes'), parts = get(Element.prototype, 'children'), above = get(Node.prototype, 'parentElement'), inText = get(HTMLElement.prototype, 'innerText');
   const attr = via(Element.prototype, 'getAttribute'), is = via(Element.prototype, 'matches'), box = via(Element.prototype, 'getBoundingClientRect'), within = via(Element.prototype, 'querySelectorAll'), all = via(Document.prototype, 'querySelectorAll');
-  const body = () => get(Document.prototype, 'body')(document), text = (el) => (el instanceof HTMLElement && inText(el)) || '';
+  const body = () => get(Document.prototype, 'body')(document), closest = via(Element.prototype, 'closest'), allText = get(Node.prototype, 'textContent');
   const before = globalThis.__impex, refs = new Map(); globalThis.__impex = refs; refs.last = before && before.last;
   const lines = []; let n = 0, size = 0, long = 600, controls = {}; const MAX = 14000;
   const push = (s) => { if (size < MAX) { lines.push(s); size += s.length + 1; } };
   const say = (s) => push(s.replace(/\[(e\d+)\]/g, '($1)')); // only a control has a ref, whatever the page's own words look like
-  const seen = (el) => getComputedStyle(el).visibility === 'visible';
+  const came = (el) => !!globalThis.__impexShown && globalThis.__impexShown.has(el); // was on show when the page was scrolled through
+  const seen = (el) => getComputedStyle(el).visibility === 'visible' || came(el);
+  // What came out on the way and hides again, or stands in a closed <details>, has no innerText, although its sentences are read.
+  const text = (el) => (el instanceof HTMLElement && inText(el)) || (came(el) || closest(el, 'details:not([open])') ? allText(el) : '') || '';
   // On show. A wrapper that has no box of its own (display: contents, or all in it floats or is fixed, like a cookie bar) or is itself
   // not to be seen hides nothing unless it clips: what stands in it decides (E-1793: whole pages were "no text").
   const visible = (el) => {
     const s = getComputedStyle(el), r = box(el), wide = r.width >= 1, high = r.height >= 1;
-    if (s.display === 'none' || Number(s.opacity) <= 0.05) return false;
-    if (wide && high && s.visibility === 'visible') return true;
+    if (s.display === 'none' || s.contentVisibility === 'hidden' || (Number(s.opacity) <= 0.05 && !came(el))) return false;
+    if (wide && high && seen(el)) return true;
     return nodes(el).length > 0 && !interactive(el) && !/^(?:IFRAME|TABLE|H[1-6])$/.test(tagOf(el)) && (wide || s.overflowX === 'visible') && (high || s.overflowY === 'visible');
   };
   const cut = (s, max) => { const t = (s || '').replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max) + '…' : t; };
@@ -112,7 +149,7 @@ const SNAPSHOT_JS = String.raw`(() => {
   // What Enter in this field presses: the button that sends its form. Without one a script may listen for the key, for the buttons beside it.
   const forms = new Map(), boxes = new Map(), once = (map, key, find) => { if (!map.has(key)) map.set(key, find()); return map.get(key); };
   const sends = (el) => {
-    const form = 'form' in el ? el.form : via(Element.prototype, 'closest')(el, 'form');
+    const form = 'form' in el ? el.form : closest(el, 'form');
     const own = !form ? [] : once(forms, form, () => {
       const buttons = [...get(HTMLFormElement.prototype, 'elements')(form), ...[...all(document, 'input[type=image]')].filter((b) => b.form === form)].filter((b) => /^(?:BUTTON|INPUT)$/.test(tagOf(b)) && /^(?:submit|image)$/.test(b.type)).sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
       return [...new Set([buttons[0], buttons.find((b) => !b.disabled)])].filter(Boolean).map(joined);
@@ -166,8 +203,8 @@ const SNAPSHOT_JS = String.raw`(() => {
   // Data: one line of rows, then the controls in them, as after a sentence (E-1794). A table that lays out the page is read as the page.
   const table = (el) => {
     const rows = [...el.rows], shown = rows.slice(0, 30), before = n;
-    if (el.querySelector('table') || rows.some((r) => [...r.cells].some((c) => (c.innerText || '').length > 1000))) return walk(el);
-    say('table: ' + shown.map((r) => [...r.cells].map((c) => clean(c.innerText)).join(' | ')).join(' / ') + (rows.length > shown.length ? ' / … ' + (rows.length - shown.length) + ' more rows: web_read with what=tables gives them' : ''));
+    if (el.querySelector('table') || rows.some((r) => [...r.cells].some((c) => text(c).length > 1000))) return walk(el);
+    say('table: ' + shown.map((r) => [...r.cells].map((c) => clean(text(c))).join(' | ')).join(' / ') + (rows.length > shown.length ? ' / … ' + (rows.length - shown.length) + ' more rows: web_read with what=tables gives them' : ''));
     for (const r of shown) { if (n - before >= 40) { push('… more controls in this table: web_read with what=links gives its links'); break; } controlsIn(r); }
   };
   const walk = (node) => {
@@ -193,6 +230,17 @@ const SNAPSHOT_JS = String.raw`(() => {
   read(600);
   if (size >= MAX) read(160); // a long page: more of its lines, and its controls, in place of whole paragraphs
   return { url: location.href, title: get(Document.prototype, 'title')(document), text: lines.join('\n'), refs: n, controls, focus: refs.who(''), ...(size >= MAX ? { cut: true } : {}) };
+})()`;
+
+/**
+ * Runs `js` with the whole page laid out. Where a page tells the browser to lay out only what is near the screen ("content-visibility: auto"),
+ * the rest has no text for `innerText`: headings came empty, links without a name (E-1951). Set back in the same turn, so nothing is drawn.
+ */
+const laidOut = (js: string): string => `(() => {
+  const far = [...Document.prototype.querySelectorAll.call(document, '*')].filter((el) => el.style && getComputedStyle(el).contentVisibility === 'auto')
+    .map((el) => [el, el.style.getPropertyValue('content-visibility'), el.style.getPropertyPriority('content-visibility')]);
+  for (const [el] of far) el.style.setProperty('content-visibility', 'visible', 'important');
+  try { return ${js}; } finally { for (const [el, was, how] of far) el.style.setProperty('content-visibility', was, how); }
 })()`;
 
 /** Is it loaded, and how much text does it show; a picture or a file has none to wait for. */
@@ -300,8 +348,9 @@ export class WorkspaceBrowsers {
     fs.mkdirSync(dlDir, { recursive: true });
     await browser.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dlDir, eventsEnabled: true });
     const page = await this.firstPage(port);
-    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, controls: new Map(), asked: new Map(), lastUsed: Date.now(), downloads };
+    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, controls: new Map(), asked: new Map(), lastUsed: Date.now(), downloads, boxes: [] };
     this.listenDownloads(live);
+    await this.watchBoxes(live);
     await this.prepare(live);
     this.live.set(ws.dir, live);
     this.timer ??= setInterval(() => void this.closeIdle(), 30_000);
@@ -346,6 +395,29 @@ export class WorkspaceBrowsers {
     const p = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
     if (!p) throw new BrowserError("The browser has no page.");
     return { id: p.id, cdp: await Cdp.open(p.webSocketDebuggerUrl!) };
+  }
+
+  /**
+   * A box a page opens stops it, and every command with it, until somebody answers (E-1411), and one that is open before
+   * anybody looks at its tab cannot be answered any more: every tab is watched before its first line runs, also one that a page
+   * opens itself. An alert has only its OK button, and leaving a page is what the model just asked for. A question gets No: a
+   * Yes could delete or buy something.
+   */
+  private async watchBoxes(l: Live): Promise<void> {
+    const tabs = new Map<string, string>(), quietly = (method: string, params: Record<string, unknown>, session: string) => void l.browser.send(method, params, 15_000, session).catch(() => { /* the tab or its box is gone */ });
+    l.browser.on((method, p, session) => {
+      if (method === "Target.attachedToTarget") {
+        tabs.set(String(p.sessionId), String(p.targetInfo?.targetId));
+        quietly("Page.enable", {}, String(p.sessionId));
+        quietly("Runtime.runIfWaitingForDebugger", {}, String(p.sessionId));
+      }
+      if (method === "Target.detachedFromTarget") tabs.delete(String(p.sessionId));
+      if (method !== "Page.javascriptDialogOpening" || !session) return;
+      const asks = p.type === "confirm" || p.type === "prompt", tab = tabs.get(session) ?? "";
+      if (l.boxes.length < 10) l.boxes.push(`${String(p.type)} ${JSON.stringify(String(p.message ?? "").slice(0, 300))}${asks ? " (answered No)" : ""}${tab === l.pageId ? "" : ` in tab ${tab.slice(0, 8)}`}`);
+      quietly("Page.handleJavaScriptDialog", { accept: !asks }, session);
+    });
+    await l.browser.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }, { exclude: true }] });
   }
 
   private async prepare(l: Live): Promise<void> {
@@ -445,10 +517,14 @@ export class WorkspaceBrowsers {
 
   async snapshot(ws: Workspace): Promise<Snapshot> {
     const l = await this.open(ws);
-    const tree = await l.page.send("Page.getFrameTree");
-    const world = await l.page.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "impex", grantUniveralAccess: false });
-    l.world = world.executionContextId;
-    const snap = await this.evaluate<Snapshot>(l, SNAPSHOT_JS);
+    const world = async () => {
+      const tree = await l.page.send("Page.getFrameTree");
+      l.world = (await l.page.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "impex", grantUniveralAccess: false })).executionContextId;
+    };
+    await world();
+    // What it asked for on the way down is waited for; one that went to another page meanwhile is read as it is there.
+    if (await this.evaluate<boolean>(l, REVEAL_JS).catch(() => true)) { await this.settle(l, 3000); await world(); }
+    const snap = await this.evaluate<Snapshot>(l, laidOut(SNAPSHOT_JS));
     l.controls = new Map(Object.entries(snap.controls));
     l.focus = snap.focus ?? undefined;
     l.at = snap.url;
@@ -479,7 +555,7 @@ export class WorkspaceBrowsers {
 
   /** Asks the page once more, right before a press: its scripts may call the thing something else by now. What it says is what counts from here on (E-1997). */
   private async today(l: Live, ref: string | undefined, sure?: Sure, key = false): Promise<Named | undefined> {
-    const now = await this.evaluate<Named | null>(l, `globalThis.__impex.who(${JSON.stringify(key ? "" : ref ?? "")})`) ?? undefined; // a key goes to what has the focus
+    const now = await this.evaluate<Named | null>(l, laidOut(`globalThis.__impex.who(${JSON.stringify(key ? "" : ref ?? "")})`)) ?? undefined; // a key goes to what has the focus
     if (key) l.focus = now;
     if (ref && now) l.controls.set(ref, now);
     sure?.(now);
@@ -620,9 +696,9 @@ export class WorkspaceBrowsers {
   async extract(ws: Workspace, what: "text" | "links" | "tables"): Promise<unknown> {
     const l = await this.open(ws);
     if (l.world === undefined) await this.snapshot(ws);
-    if (what === "text") return await this.evaluate<string>(l, "(document.body ? document.body.innerText : '').slice(0, 40000)");
-    if (what === "links") return await this.evaluate(l, "[...document.querySelectorAll('a[href]')].slice(0, 500).map((a) => ({ text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 160), href: a.href }))");
-    return await this.evaluate(l, "[...document.querySelectorAll('table')].slice(0, 20).map((t) => [...t.rows].slice(0, 1000).map((r) => [...r.cells].map((c) => c.innerText.replace(/\\s+/g, ' ').trim().slice(0, 500))))");
+    if (what === "text") return await this.evaluate<string>(l, laidOut("(document.body ? document.body.innerText : '').slice(0, 40000)"));
+    if (what === "links") return await this.evaluate(l, laidOut("[...document.querySelectorAll('a[href]')].slice(0, 500).map((a) => ({ text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 160), href: a.href }))"));
+    return await this.evaluate(l, laidOut("[...document.querySelectorAll('table')].slice(0, 20).map((t) => [...t.rows].slice(0, 1000).map((r) => [...r.cells].map((c) => c.innerText.replace(/\\s+/g, ' ').trim().slice(0, 500))))"));
   }
 
   async screenshot(ws: Workspace): Promise<Buffer> {
@@ -660,6 +736,9 @@ export class WorkspaceBrowsers {
     await fetch(`http://127.0.0.1:${l.port}/json/activate/${t.id}`);
     return `Switched to ${t.id.slice(0, 8)} (${t.title.slice(0, 60)}).`;
   }
+
+  /** The boxes the page opened since this was asked last: page text, so untrusted. */
+  boxes(ws: Workspace): string[] { return this.live.get(ws.dir)?.boxes.splice(0) ?? []; }
 
   downloads(ws: Workspace): Array<{ name: string; bytes: number; done: boolean; failed?: boolean }> {
     return [...(this.live.get(ws.dir)?.downloads.values() ?? [])];

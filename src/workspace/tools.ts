@@ -4,6 +4,9 @@
 // recorded only by the tools themselves, from evidence (a passing sandboxed run, a validated file).
 import path from "node:path";
 import { z } from "zod";
+import { currentTaskOrigin } from "../brain/initiative.ts";
+import { keptPrivate, showsKept } from "../models/private-data.ts";
+import { officeWords } from "../shared/office-text.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { extOf, makeDocx, makeHtml, makePdf, makePptx, makeXlsx, makeZip, readZip, validateFile } from "./artifacts.ts";
@@ -16,6 +19,10 @@ import { PROGRESS_STATES, type TenantWorkspaces, type Workspace, type WorkspaceS
 export const WORKSPACE_GROUP = "workspace";
 export const WORKSPACE_DESCRIPTION = "project workspaces: files, sandboxed JavaScript/TypeScript runs, Word, Excel, PowerPoint, PDF, CSV, HTML and ZIP downloads, restart-safe progress";
 
+const OFFICE: ReadonlySet<string> = new Set(["docx", "xlsx", "pptx"]);
+/** A paragraph of a document as lines short enough to be shown whole, cut between words. */
+const inParts = (line: string): string[] => line.match(/.{1,1000}(?=\s|$)|.{1,1000}/gu)?.map((s) => s.trim()) ?? [""];
+
 export interface WorkspaceToolOptions {
   store: WorkspaceStore;
   tenant: string;
@@ -26,6 +33,8 @@ export interface WorkspaceToolOptions {
   outputsDir?: string;
 }
 
+/** So long after its last use a project's title still means the same work in a chat. */
+const SAME_WORK_MS = 12 * 3_600_000;
 const id = z.string().regex(/^w-[a-z0-9]{12}$/).describe("The workspace id from workspace_open.");
 const rel = z.string().min(1).max(400).describe("A path inside the workspace, e.g. site/index.html.");
 const worker = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/).optional().describe("Your worker name when several workers share this workspace (from workspace_claim).");
@@ -59,6 +68,7 @@ const tellsOutside = (ws: Workspace): boolean => { const t = told(ws); return [t
 function summary(ws: Workspace): string {
   const m = ws.meta;
   const { steps, checkpoints } = told(ws);
+  showsKept(m, ...steps.flatMap((s) => s.last), ...checkpoints);
   const files = ws.list();
   const lines = [
     `Workspace ${m.id}: "${m.title}" (${m.status})`,
@@ -108,6 +118,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       if (i.id) { const ws = mine.get(i.id); return ws !== undefined && tellsOutside(ws); }
       const hits = i.find ? mine.find(i.find) : [];
       if (hits.length === 1) return tellsOutside(mine.get(hits[0]!.id)!);
+      if (i.title && mine.titled(i.title).some((m) => tellsOutside(mine.get(m.id)!))) return true; // it may be that one that is opened
       return (i.find || i.title ? hits : mine.list()).some((m) => mine.get(m.id)?.progress()[0]?.outside);
     },
     async run(i, ctx) {
@@ -115,15 +126,26 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       if (i.find) {
         const hits = mine.find(i.find);
         if (hits.length === 1) { const ws = get(hits[0]!.id); ws.touch(); return summary(ws); }
+        showsKept(...hits);
         if (hits.length > 1) return `Several workspaces match "${i.find}"; none was opened. Ask Michael which one:\n${hits.map((h) => `- ${h.id}: ${h.title} (last used ${new Date(h.lastUsedAt).toISOString().slice(0, 10)})`).join("\n")}`;
         if (!i.title) return `No workspace matches "${i.find}". Create one with a title and objective if this is new work.`;
       }
       if (i.title) {
-        const ws = mine.create({ title: i.title, ...(i.objective ? { objective: i.objective } : {}) });
-        ws.record("planned", i.objective ?? i.title, { by: "model", outside: ctx.tainted });
+        // A model that takes over from another one creates the project it already has, and the work is split in two (E-1995). A goal is one piece of
+        // work however long it lasts; in a chat the same words a day later are new work.
+        const since = currentTaskOrigin()?.unattended ? 0 : ctx.now() - SAME_WORK_MS;
+        const twin = ctx.sessionId ? mine.titled(i.title).find((m) => m.lastUsedAt >= since && mine.get(m.id)!.progress()[0]?.session === ctx.sessionId) : undefined;
+        if (twin) {
+          const ws = get(twin.id);
+          ws.touch();
+          return `This conversation already has a project for this, so it is open again and no second one was made (different work needs a title that says what is different).\n${summary(ws)}`;
+        }
+        const ws = mine.create({ title: i.title, ...(i.objective ? { objective: i.objective } : {}), ...keptPrivate(i.title, i.objective ?? i.title) });
+        ws.record("planned", i.objective ?? i.title, { by: "model", outside: ctx.tainted, session: ctx.sessionId });
         return `Created workspace ${ws.id}: "${ws.meta.title}". It is empty; write files with workspace_write.`;
       }
       const all = mine.list();
+      showsKept(...all);
       return all.length ? `Workspaces:\n${all.map((m) => `- ${m.id}: ${m.title} (last used ${new Date(m.lastUsedAt).toISOString().slice(0, 10)})`).join("\n")}` : "No workspaces yet.";
     },
   };
@@ -142,7 +164,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
 
   const read: Tool<{ workspace: string; path: string; start_line?: number | undefined; end_line?: number | undefined }> = {
     name: "workspace_read",
-    description: "Read a text file of a workspace with line numbers (use line ranges for long files). A binary file (docx, xlsx, pdf, zip, image) is described and checked instead.",
+    description: "Read a text file of a workspace with line numbers (use line ranges for long files). Of a docx, xlsx or pptx it gives the text and the number of words; a pdf, zip or image is described and checked.",
     risk: "read_only",
     untrustedOutput: true,
     untrustedFor: (i) => untrustedFile(i),
@@ -152,11 +174,19 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       const ws = get(i.workspace);
       const bytes = ws.read(i.path);
       const ext = extOf(i.path);
+      let lines: string[], about = "";
       if (["docx", "xlsx", "pptx", "pdf", "zip", "png", "jpg", "jpeg"].includes(ext)) {
-        const v = validateFile(i.path, bytes);
-        return `${ws.rel(i.path)}: ${bytes.length} bytes, ${v.ok ? "valid" : "INVALID"} ${v.kind}: ${v.detail}`;
-      }
-      const lines = bytes.toString("utf8").split(/\r?\n/);
+        const v = validateFile(i.path, bytes), is = `${bytes.length} bytes, ${v.ok ? "valid" : "INVALID"} ${v.kind}: ${v.detail}`;
+        const only = (more = "") => `${ws.rel(i.path)}: ${is}${more}`;
+        if (!v.ok) return only();
+        if (ext === "pdf") return only(". Its words cannot be read here: read the file it was made from.");
+        if (ext === "zip") return only(`\n${[...readZip(bytes).keys()].slice(0, 200).join("\n")}`);
+        // A plan of one page passed for the three it had to have, because nobody could read a Word file here (E-1999).
+        const text = OFFICE.has(ext) ? officeWords(bytes).replace(/^== word\/document\.xml\n/, "").trim() : "";
+        if (!text) return only();
+        lines = text.split("\n").flatMap(inParts);
+        about = `, ${text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length} words, ${is}`;
+      } else lines = bytes.toString("utf8").split(/\r?\n/);
       const start = i.start_line ?? 1;
       if (start > lines.length) return `${ws.rel(i.path)} has ${lines.length} line${lines.length === 1 ? "" : "s"}, all of them before line ${start}. The file is complete.`;
       const end = Math.min(Math.max(start, i.end_line ?? start + 199), start + 399, lines.length);
@@ -166,7 +196,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
         if (out.length + row.length > 18_000) break;
         out += row;
       }
-      return `${ws.rel(i.path)} (lines ${start}–${Math.min(end, lines.length)} of ${lines.length})\n${out}`;
+      return `${ws.rel(i.path)} (lines ${start}–${Math.min(end, lines.length)} of ${lines.length}${about})\n${out}`;
     },
   };
 
@@ -194,9 +224,12 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     contained: true,
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, path: rel, find: z.string().min(1).max(100_000), replace: z.string().max(200_000), all: z.boolean().optional(), worker }).strict(),
+    // One that puts in what it takes out changes nothing, so it backs no claim of a change (E-1958).
+    riskFor: (i) => (i.find === i.replace ? "read_only" : "reversible"),
     async run(i, ctx) {
       const ws = get(i.workspace);
       const r = ws.edit(i.path, i.find, i.replace, { all: i.all ?? false, ...by(i.worker) });
+      if (i.find === i.replace) return `Nothing was changed in ${r.path}: \`find\` and \`replace\` are the same text. Give in \`replace\` what it should become.`;
       if (ctx.tainted) ws.noteWritten(r.path, true);
       return r.replaced ? `Edited ${r.path}: ${r.replaced} replacement${r.replaced === 1 ? "" : "s"}.` : `Nothing to change in ${r.path}: the text to replace is not there, and the new text is there already.`;
     },
@@ -387,7 +420,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: id, action: z.enum(["save", "restore", "changes"]), id: z.string().max(60).optional(), label: z.string().max(200).optional() }).strict(),
     async run(i, ctx) {
       const ws = get(i.workspace);
-      if (i.action === "save") return `Saved checkpoint ${ws.checkpoint(i.label ?? "checkpoint", ctx.tainted)}.`;
+      if (i.action === "save") return `Saved checkpoint ${ws.checkpoint(i.label, ctx.tainted)}.`;
       const cp = i.id ?? ws.checkpoints().at(-1)?.id;
       if (!cp) return "No checkpoints yet.";
       if (i.action === "restore") { ws.restore(cp); ws.record("attempted", `Restored checkpoint ${cp}`, { by: "tool" }); return `Restored ${cp}.`; }

@@ -41,6 +41,7 @@ import type { AddressInfo } from "node:net";
 import { z } from "zod";
 import { clientKey, createLoginGuard, trustedProxy, type LoginGuardOptions, type TrustedProxy } from "./login-guard.ts";
 import { allowedHosts, hostAllowed, hostName } from "./host-guard.ts";
+import { createWho, PROOF_NOTE, type Who } from "./who.ts";
 import os from "node:os";
 import type { App } from "../app.ts";
 import { pageFor } from "../shared/owner-name.ts";
@@ -62,6 +63,9 @@ import { nextCron } from "../scheduler/cron.ts";
 import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
 import { createCallRoutes } from "../call/routes.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
+import { BY_VOICE } from "../override/says.ts";
+import { redactValue } from "../shared/logger.ts";
+import { OPENED } from "../shared/approval.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
 import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
@@ -81,12 +85,14 @@ const LOOPBACK_PEER = /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/;
 
 export interface HttpServer {
   port: number;
+  who: Who;
   close(): Promise<void>;
 }
 
 const MAX_BODY = 64 * 1024;
 const MAX_IMAGE_BODY = 12 * 1024 * 1024;
 const MAX_AUDIO_BODY = 24 * 1024 * 1024;
+const HIS_YES = "Your yes to this counts only from IMPEX's own window or your phone. Open IMPEX from its desktop icon, or answer on your phone.";
 const image = z.object({ mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]), data: z.string().min(16).max(8_000_000).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
 const body = z
   .object({
@@ -106,6 +112,8 @@ const body = z
     scopes: z.array(z.enum(SCOPES)).max(SCOPES.length).optional(),
     /** The task that sent this job had read private data (S-02): this one holds it too, so its models and tools treat it so (E-1370). */
     private: z.literal(true).optional(),
+    /** With `via`: he said his safeword on his phone (ADR-0404). A proof for this one job, checked against this PC's fingerprint. */
+    fullAccess: z.string().max(200).optional(),
     /** A job from the server's scheduled or background work: nobody is waiting on it, and its text is not Michael's message (E-1690). */
     unattended: z.literal(true).optional(),
     /** The task that wrote this job had read outside text: only `said`, what he wrote himself there, counts as his words, and this task starts marked (E-1691, ADR-0377). */
@@ -123,6 +131,7 @@ const claudeAct = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["on", "off", "remove"]) }).strict(),
 ]);
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
+const fullAccessNews = z.union([z.object({ open: z.literal(false), ago: z.number().min(0).max(7 * 24 * 3_600_000).optional() }).strict(), z.object({ changed: z.literal(true) }).strict()]);
 const scheduleAdd = z.object({
   message: z.string().trim().min(1).max(1000).optional(),
   objective: z.string().trim().min(3).max(1000).optional(),
@@ -156,7 +165,7 @@ function sameToken(given: string, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function send(res: http.ServerResponse, status: number, data: unknown): void {
+function sendJson(res: http.ServerResponse, status: number, data: unknown): void {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(JSON.stringify(data));
 }
@@ -250,10 +259,14 @@ export async function checkLogin(email: string, password: string, env: NodeJS.Pr
   return got.length === expected.length && crypto.timingSafeEqual(got, expected) && emailOk;
 }
 
-export async function startHttpServer(app: App, opts: { token: string; port: number; host?: string; approvalTimeoutMs?: number; wallpaper?: string; trustProxy?: TrustedProxy | "none"; loginGuard?: LoginGuardOptions }): Promise<HttpServer> {
+export async function startHttpServer(app: App, opts: { token: string; port: number; host?: string; approvalTimeoutMs?: number; wallpaper?: string; trustProxy?: TrustedProxy | "none"; loginGuard?: LoginGuardOptions; who?: Who; introduce?: () => boolean }): Promise<HttpServer> {
   // Wrong sign-in tries (B-22, review F-1): per client, a slow-down across all clients, and forwarded headers only from a named proxy.
   const trust = opts.trustProxy === "none" ? undefined : opts.trustProxy ?? trustedProxy();
   const loginGuard = createLoginGuard(opts.loginGuard);
+  const who = opts.who ?? createWho({
+    check: app.config.web.windowCheck,
+    introduce: () => { const given = opts.introduce?.() ?? false; if (given) app.logger.info("window_introduced", {}); return given; },
+  });
   const hosts = allowedHosts({ configured: app.config.web.hosts, tunnel: app.config.web.tunnel, machine: os.hostname() });
   let warnedProxy = false;
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
@@ -306,6 +319,30 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     };
   };
 
+  /**
+   * What he typed in the window, heard for his safeword (ADR-0404) before anything keeps it. `left`: what is still to do, undefined
+   * when it is dealt with; `note`: what to tell him; `shown`: what his own message shows from now on, when the word was in it.
+   */
+  const hear = (text: string, session?: string): { left?: string; note?: string; shown?: string } => {
+    const heard = app.safeword.hear(text, "window", session);
+    const said = heard.act?.();
+    // The word alone also answers what this conversation asks him; with more words he may want something else instead.
+    const asked = heard.alone && session && app.safeword.access.until() ? app.approvals.opened(session) : undefined;
+    const note = [said, asked ? OPENED[asked] : ""].filter(Boolean).join(" ");
+    return { ...(heard.act && !heard.text ? {} : { left: heard.text }), ...(note ? { note } : {}), ...(heard.secret ? { shown: heard.text || "••••••••" } : {}) };
+  };
+  /** Speech, and what another computer hands over: the word is only taken out. */
+  const strip = (text: string): { left?: string; note?: string; shown?: string } => {
+    const left = app.safeword.clean(text);
+    return left === text ? { left } : { ...(left ? { left } : {}), note: BY_VOICE, shown: left || "••••••••" };
+  };
+  /** The same for the other boxes of the window that are kept: a title, a reminder, a reason. */
+  const unsaid = <T,>(v: T): T => (typeof v === "string" ? app.safeword.clean(v) : Array.isArray(v) ? v.map(unsaid)
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unsaid(x)])) : v) as T;
+
+  /** No answer of the window repeats his safeword, wherever it stood (ADR-0404). */
+  const send = (res: http.ServerResponse, status: number, data: unknown) => sendJson(res, status, redactValue(data, app.safeword.hide));
+
   function state(): unknown {
     const plan = app.modelPlan();
     const health = app.router.providerStatus();
@@ -319,6 +356,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       current: next ? { provider: next.provider, name: next.providerName, model: next.model } : null,
       autonomy: app.autonomy(),
       autonomyFromEnv: app.config.autonomy,
+      /** Until when his safeword keeps full access open (ms), or null (ADR-0404). */
+      fullAccess: app.safeword.access.until() ?? null,
       budget: { spentUsd: spent, dailyUsd: app.config.dailyBudgetUsd, left: plan.budgetLeft },
       voice: { transcribe: app.voice.canTranscribe(), speech: app.voice.speechEngine() ?? null, problem: app.voice.speechProblem() ?? null, chunk: MAX_SPEAK_CHARS },
       vision: app.router.canSee(),
@@ -366,8 +405,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
 
 
   const receiptFile = path.join(app.config.dataDir, "photon-receipts.sqlite");
-  const photon = createPhotonConnector(app.vault, photonReceipts(receiptFile));
+  const photon = createPhotonConnector(app.vault, photonReceipts(receiptFile), undefined, undefined, (text) => app.safeword.hear(text, "imessage"));
   const photonChannel = startPhotonChannel(app, photon, receiptFile, undefined, { welcome: true });
+  // Once his phone is connected a first safeword is chosen there, where no program on a computer can type (ADR-0404).
+  const hisPhone = () => { try { if (photon.pairedAt() !== undefined) app.safeword.line(); } catch { /* the channel says what is wrong */ } };
+  hisPhone();
+  app.vault.onUnlock(hisPhone);
   const callRoutes = createCallRoutes({ desk: app.calls, voice: app.voice, readBody, logger: app.logger });
   const server = http.createServer(async (req, res) => {
     try {
@@ -382,7 +425,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { status = photon.ingest(bytes, req.headers); }
         catch { app.logger.warn("photon_webhook_storage_failure"); status = 503; }
         res.writeHead(status, { "cache-control": "no-store" }).end();
-        if (status === 204) void photonChannel.kick();
+        if (status === 204) { hisPhone(); void photonChannel.kick(); }
         return;
       }
       // A service posting an event to a watch-only webhook (ADR-0186): the secret in the address is the credential. 404 for a wrong id or secret.
@@ -478,6 +521,18 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       const get = req.method === "GET";
       const post = req.method === "POST";
+      // The code is right. Is it Michael, in his window or on his phone, or only somebody on this computer who has read the code (ADR-0408)?
+      const from = who.of(req);
+      if (who.stale(req)) res.setHeader(PROOF_NOTE, "unknown");
+      const notHis = who.refusal(req, req.method ?? "", route);
+      if (notHis) {
+        app.logger.warn("not_his_window", { route, method: req.method ?? "" });
+        if (route !== "/v1/ask") return send(res, notHis.status, { error: notHis.error });
+        res.writeHead(notHis.status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+        return void res.end(notHis.error);
+      }
+      const windowSeen = () => { if (from !== "address" || !who.strict()) app.windowSeen(); }; // a program that looks is not him at the window
+      if (route === "/v1/window" && post) return from === "window" || who.introduce() ? send(res, 202, { ok: true }) : send(res, 409, { error: "There is no IMPEX window on this computer." });
       const artifact = get ? ARTIFACT_PATH.exec(route) : null;
       if (artifact) {
         const file = readArtifact(app.config.dataDir, artifact[1]!);
@@ -529,7 +584,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
 
       if (route === "/v1/state" && get) {
-        app.windowSeen();
+        windowSeen();
         return send(res, 200, state());
       }
       if (route === "/v1/connect/setup") {
@@ -562,7 +617,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
       }
       if (route === "/v1/inbox" && get) {
-        app.windowSeen();
+        windowSeen();
         const after = Number(url.searchParams.get("after"));
         return send(res, 200, { items: app.inbox.after(Number.isFinite(after) ? after : 0), latest: app.inbox.latestId() });
       }
@@ -613,7 +668,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const m: unknown = cancel ? await json(scheduleCancel, "Send {id}.", 8_000) : await json(scheduleAdd, "Send {message or objective, and in_seconds, at, cron, repeat or every_minutes}.", 8_000);
         if (!m) return;
         try {
-          const text = await app.schedules.tool(cancel ? "cancel_schedule" : "schedule_task", m, { signal: AbortSignal.timeout(60_000), now, fetch: globalThis.fetch });
+          const text = await app.schedules.tool(cancel ? "cancel_schedule" : "schedule_task", unsaid(m), { signal: AbortSignal.timeout(60_000), now, fetch: globalThis.fetch });
           return send(res, 200, { ok: true, text });
         } catch (e) {
           return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
@@ -653,7 +708,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           const forked = app.sessions.fork(id, app.orchestrator.createSession().id);
           return forked ? send(res, 200, { ok: true, session: forked.id, title: forked.title }) : send(res, 500, { error: "Could not fork it." });
         }
-        const ok = action === "rename" ? app.sessions.rename(id, String(b.title ?? ""))
+        const ok = action === "rename" ? app.sessions.rename(id, app.safeword.clean(String(b.title ?? "")))
           : action === "delete" ? app.sessions.remove(id)
           : app.sessions.archive(id, action === "archive");
         if (ok && action === "delete") app.processes?.stopOwner(id, "its conversation was deleted"); // nothing left running for a conversation that is gone
@@ -742,15 +797,28 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { b = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof b; } catch { return send(res, 400, { error: "Not JSON." }); }
         if (typeof b.on !== "boolean") return send(res, 400, { error: "Send {\"on\": true} or {\"on\": false}." });
         if (!b.on) {
+          const no = who.order(req);
+          if (no) return send(res, no.status, { error: no.error });
           app.logger.warn("halt_lifted", { by: "http" });
           return send(res, 200, app.halt.resume("http"));
         }
-        const state = app.halt.halt(typeof b.reason === "string" ? b.reason : "", "http");
+        const state = app.halt.halt(typeof b.reason === "string" ? app.safeword.clean(b.reason) : "", "http");
         app.logger.warn("halt_on", { by: "http", reason: app.logger.redact(state.reason ?? "") });
         let ended = 0;
         for (const ac of running.values()) { ac.abort(); ended++; }
         app.processes?.stopAll("Michael's emergency stop");
         return send(res, 200, { ...state, ended });
+      }
+      // Between his two computers (ADR-0404). It never opens anything: a number for the proof of one job, his "close full access" on the
+      // phone (`ago`: how long since, so that what he opened here afterwards stays), and that there is something new to fetch.
+      if (route === "/v1/full-access") {
+        if (get) return send(res, 200, { open: app.safeword.access.until() !== undefined, nonce: app.safeword.challenge() });
+        if (!post) return send(res, 405, { error: "Use GET or POST." });
+        const b = await json(fullAccessNews, 'Body must be JSON: {"open": false} or {"changed": true}.');
+        if (!b) return;
+        if ("changed" in b) return send(res, 200, { fetching: app.safeword.refresh() });
+        const was = app.safeword.access.close(b.ago === undefined ? undefined : now() - b.ago);
+        return send(res, 200, { open: app.safeword.access.until() !== undefined, was });
       }
       if (route === "/v1/stop" && post) {
         let sid = "";
@@ -770,12 +838,15 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const sid = String(b.session ?? ""), text = String(b.text ?? "").trim().slice(0, 20_000);
         if (!sid || !text) return send(res, 400, { error: "session and text are needed." });
         if (!onlyStops(text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
-        if (!steerable.has(sid)) return send(res, 200, { steered: false }); // nothing running that would read it: the window sends it as a message
+        const { left, ...rest } = hear(text, sid);
+        const told = { ...rest, ...(left !== text ? { text: left ?? "" } : {}) };
+        if (left === undefined) return send(res, 200, { steered: true, ...told });
+        if (!steerable.has(sid) || (app.claude.status().state === "on" && who.money(req))) return send(res, 200, { steered: false, ...told }); // nothing running that would read it: the window sends it as a message
         const list = steering.get(sid) ?? [];
         if (list.length >= 20) return send(res, 429, { error: "Too many messages are waiting for this task." });
-        list.push(text);
+        list.push(left);
         steering.set(sid, list);
-        return send(res, 200, { steered: true });
+        return send(res, 200, { steered: true, ...told });
       }
       if (route.startsWith("/v1/sessions/") && get) {
         const s = app.sessions.load(route.slice("/v1/sessions/".length));
@@ -808,7 +879,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           return send(res, 400, { error: "Body must be a JSON object of settings." });
         }
         try {
-          const settings = app.settings.set(patch);
+          const settings = app.settings.set(unsaid(patch));
           if ("autonomy" in patch) app.logger.warn("autonomy_changed", { level: app.autonomy() });
           if ("privateRouting" in patch) app.logger.warn("private_routing_changed", { mode: settings.privateRouting ?? "strict" });
           return send(res, 200, { settings, autonomy: app.autonomy() });
@@ -884,6 +955,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (post) {
           const b = await json(claudeAct, 'Body must be JSON: {"action": "enter", "key": "...", "organization": "..."} or {"action": "on" | "off" | "remove"}.');
           if (!b) return;
+          const no = b.action === "off" || b.action === "remove" ? undefined : who.money(req);
+          if (no) return send(res, no.status, { error: no.error });
           if (b.action === "off") app.claude.turnOff();
           else if (b.action === "remove") app.claude.remove();
           else {
@@ -897,7 +970,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!post) return send(res, 405, { error: "Use POST." });
         const m = await json(manage, 'Body must be JSON: {"kind": "...", "action": "...", "id"?: "..."}.');
         if (!m) return;
-        const r = await manageAction(app, m, now);
+        const r = await manageAction(app, unsaid(m), now, Boolean(who.money(req)));
         return send(res, r.status, r.data);
       }
       // IMPEX's own browser, live (ADR-0063): the current tab as a picture, and Michael's clicks and typing.
@@ -930,7 +1003,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           return send(res, 413, { error: "That recording is too long." });
         }
         try {
-          return send(res, 200, { text: await app.voice.transcribe(audio, req.headers["content-type"] ?? "audio/webm") });
+          const { left = "", note } = strip(await app.voice.transcribe(audio, req.headers["content-type"] ?? "audio/webm"));
+          return send(res, 200, { text: left, ...(note ? { note } : {}) });
         } catch (e) {
           return send(res, e instanceof VoiceError ? e.status : 502, { error: e instanceof Error ? e.message : String(e) });
         }
@@ -957,13 +1031,17 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       if (route === "/v1/approvals") {
         if (get) {
-          app.windowSeen();
+          windowSeen();
           return send(res, 200, { pending: app.approvals.list() });
         }
         if (!post) return send(res, 405, { error: "Use POST." });
         const a = await json(answer, 'Body must be JSON: {"id": "...", "approve": true|false, "remember"?: true}.');
         if (!a) return;
-        const ok = app.approvals.answer(a.id, a.approve, a.approve ? (a.all ? "task" : a.remember ? "tool" : undefined) : undefined);
+        // Money, a stored secret, full access: at any time, known window or not, more than the sign-in code is needed (ADR-0404).
+        const own = a.approve && app.approvals.list().some((p) => p.id === a.id && p.hisOwn) ? who.money(req) : undefined;
+        const no = a.approve ? who.order(req) ?? (own && own.status === 403 ? { ...own, error: HIS_YES } : own) : undefined;
+        if (no) return send(res, no.status, { error: no.error });
+        const ok = app.approvals.answer(a.id, a.approve, a.approve ? (a.all ? "task" : a.remember ? "tool" : undefined) : undefined, from);
         return ok ? send(res, 200, { ok: true }) : send(res, 404, { error: "No such pending approval (already answered or timed out)." });
       }
       // "Hey Siri, IMPEX" (ADR-0065): a Shortcut on the iPhone works with the IMPEX app closed and the phone locked.
@@ -984,6 +1062,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
         text = text.trim().slice(0, 20_000);
         if (!text) return say(400, "I didn't catch that. Say IMPEX, then what you need.");
+        const { left, note = "" } = strip(text);
+        if (left === undefined) return say(200, note);
+        text = left;
         const waitS = Math.min(55, Math.max(0.1, Number(url.searchParams.get("wait")) || 25));
         // Follow-ups within half an hour continue the same conversation, like talking to someone.
         const prior = url.searchParams.get("new") ? undefined : siri && now() - siri.at < 30 * 60_000 ? app.sessions.load(siri.id) : undefined;
@@ -995,7 +1076,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const previous = locks.get(sessionId) ?? Promise.resolve();
         const run: Promise<Reply> = previous.catch(() => {}).then(() => {
           const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
-          return app.orchestrator.handle(session, text, { signal: ac.signal, spoken: true, approve: (r) => app.askMichael(r, "what you asked by Siri") });
+          return app.orchestrator.handle(session, text, { signal: ac.signal, spoken: true, ...(who.money(req) ? { freeOnly: true } : {}), approve: (r) => app.askMichael(r, "what you asked by Siri") });
         });
         locks.set(sessionId, run);
         void run.catch(() => {}).finally(() => {
@@ -1007,7 +1088,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), waitS * 1000)));
         try {
           const first = await Promise.race([run, late]);
-          if (first !== "late") return say(200, spokenText(first.text));
+          if (first !== "late") return say(200, spokenText(`${note} ${first.text}`));
         } catch (e) {
           const why = e instanceof ModelError ? app.logger.redact(e.message) : "something went wrong inside IMPEX";
           if (!(e instanceof ModelError)) app.logger.error("siri_error", { detail: e instanceof Error ? e.message : String(e) });
@@ -1019,7 +1100,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           (r) => app.notifier.notify(r.text, { title: finishTitle(r.status), session: sessionId, urgent: true }),
           (e) => app.notifier.notify(`What you asked by Siri ("${text.slice(0, 80)}") did not finish: ${e instanceof Error ? app.logger.redact(e.message) : String(e)}`, { title: "IMPEX: failed", kind: "alert", session: sessionId }),
         );
-        return say(200, "I'm working on it. I'll send you a notification when it's done.");
+        return say(200, `${note} I'm working on it. I'll send you a notification when it's done.`.trim());
       }
       if (route !== "/v1/messages") return send(res, 404, { error: "Not found." });
       if (!post) return send(res, 405, { error: "Use POST." });
@@ -1040,9 +1121,29 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 400, { error: 'Body must be JSON: {"text": "...", "session"?: "..."}.' });
       }
       if (!parsed.relayed && !parsed.via && !parsed.spoken && !onlyStops(parsed.text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
+      if (who.money(req)) parsed.freeOnly = true;
       const fresh = parsed.session ? undefined : app.orchestrator.createSession();
       if (parsed.session && !app.sessions.load(parsed.session)) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
       const sessionId = parsed.session ?? fresh!.id;
+      const his = !parsed.relayed && !parsed.via;
+      const { left, note, shown } = his && !parsed.spoken ? hear(parsed.text, parsed.session) : strip(parsed.text);
+      const text = left || (parsed.images?.length ? "What is in this picture?" : "(empty)");
+      // First of all, before the page keeps anything of what he typed. With nothing left to do the note is the answer itself.
+      const told = shown === undefined ? undefined : { type: "heard", text: shown, ...(note && left !== undefined ? { note } : {}) };
+      const streaming = () => {
+        res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" });
+        if (told) res.write(`${JSON.stringify(told)}\n`);
+      };
+      if (left === undefined && note && !parsed.images?.length) {
+        // Dealt with here: no conversation is made for it and no model sees it.
+        const answer = { session: parsed.session ?? null, reply: { text: note, notices: [], steps: [] } };
+        if (!parsed.stream) return send(res, 200, answer);
+        streaming();
+        return void res.end(`${JSON.stringify({ type: "reply", ...answer })}\n`);
+      }
+      // His own request, typed or spoken: it counts from now, however long it waits its turn. A job from his phone brings a proof.
+      const job = parsed.via && parsed.fullAccess ? app.safeword.forJob(parsed.fullAccess, parsed.text) : undefined;
+      const fullAccess = his ? app.safeword.access.forTask(sessionId) : job;
 
       const ac = new AbortController();
       // A phone drops the connection when it locks or switches apps (ADR-0047): the work goes on and is saved with
@@ -1052,9 +1153,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       running.set(sessionId, ac);
       // A stream sends one JSON object per line as things happen; the last line is the reply or an error.
       let ping: NodeJS.Timeout | undefined;
-      const emit = (event: object) => void (parsed.stream && !res.writableEnded && res.write(`${JSON.stringify(event)}\n`));
+      const emit = (event: object) => void (parsed.stream && !res.writableEnded && res.write(`${JSON.stringify(redactValue(event, app.safeword.hide))}\n`));
       if (parsed.stream) {
-        res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" });
+        streaming();
         emit({ type: "session", session: sessionId });
         ping = setInterval(() => emit({ type: "ping" }), 15_000);
       }
@@ -1066,18 +1167,19 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         reactions.delete(sessionId);
         steerable.add(sessionId);
         app.pcScopes.set(sessionId, parsed.scopes);
-        const marks = parsed.relayed ? marksOf(parsed.text) : parsed;
-        return inTaskScope(marks.private === true, () => app.orchestrator.handle(session, parsed.text, {
+        const marks = parsed.relayed ? marksOf(text) : parsed;
+        return inTaskScope(marks.private === true, () => app.orchestrator.handle(session, text, {
           signal: ac.signal,
+          ...(fullAccess ? { fullAccess } : {}),
           ...(seen?.length ? { quoted: seen } : {}), // beside his words, never in them (E-930)
           // A job the phone sent to this PC has scopes that live only here, and the server is told its outcome is unknown.
           // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
           ...(parsed.scopes || parsed.via === "phone" || !parsed.stream || parsed.freeOnly ? { noResume: true } : {}),
           ...(parsed.freeOnly ? { freeOnly: true } : {}),
           ...(parsed.via === "phone" ? { handed: parsed.helper ? { helper: parsed.helper } : {} } : {}),
-          ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
-          ...(parsed.unattended ? { unattended: "scheduled or background work on Michael's server", request: parsed.text } : {}),
-          ...(marks.outside ? { outside: true, request: marks.said ?? "", brief: "task" in marks ? marks.task : parsed.text, opens: parsed.text } : {}),
+          ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: text } : {}),
+          ...(parsed.unattended ? { unattended: "scheduled or background work on Michael's server", request: text } : {}),
+          ...(marks.outside ? { outside: true, request: strip(marks.said ?? "").left ?? "", brief: "task" in marks ? marks.task : text, opens: text } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
           ...(parsed.spoken ? { spoken: true } : {}),
@@ -1101,7 +1203,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         // message of its own; one that came after the task's last step goes back to the window to send next.
         (reply) => {
           const late = endSteering(sessionId);
-          return late.length ? { ...reply, unanswered: late } : reply;
+          return { ...reply, ...(late.length ? { unanswered: late } : {}), ...(note ? { notices: [note, ...reply.notices] } : {}) };
         },
         (e: unknown) => {
           const late = endSteering(sessionId);
@@ -1119,6 +1221,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       void run.catch(() => {}).finally(() => {
         if (running.get(sessionId) === ac) running.delete(sessionId);
         app.pcScopes.set(sessionId, undefined);
+        job?.end();
       });
       try {
         const reply = await run;
@@ -1172,7 +1275,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   };
   app.sessionRunner = runner;
   return {
-    port,
+    port, who,
     close: () =>
       new Promise((resolve) => {
         for (const ac of running.values()) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
