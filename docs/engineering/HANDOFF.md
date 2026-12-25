@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-25: IMPEX for Windows is live (Claude Code, PRs 277, 278; ADR-0412)
+Release 1.0.9 (main 89ecaccf) is on GitHub and the button is on theimpex.duckdns.org. Checked from outside: page on computer and phone
+size, the button gives the published file, a fresh Windows installs and starts it. Not checked: a person's own PC, a model's answer there.
+Next release: name a green commit of main in `deploy/live-pc.json`; do it after every approved release, or the download falls behind.
+
 ## 2026-12-24: IMPEX for Windows, a download that updates itself (Claude Code, branch claude/project-thread-1og5wy, PR 270; ADR-0412, E-2110, E-2111)
 - Why: the owner wants a download on the site, always the latest version, that updates when it is started.
 - Changed: `src/desktop/app/` (installer and updater, C#), `scripts/build-pc-app.ts`, `scripts/check-pc-app.ts`, `.github/workflows/pc-app.yml`, `deploy/live-pc.json`, installed mode in `main.cjs`, `IMPEX_OWNER_NAME` (`src/shared/owner-name.ts`), the button on the public page.

@@ -1683,7 +1683,7 @@
     "E-2110",
     "E-2111"
    ],
-   "gaps": "Seen on a Windows runner (scripts/check-pc-app.ts), not on a person's PC. No release is published yet. The file has no paid certificate, so Windows warns on the first start."
+   "gaps": "Seen on a Windows runner (scripts/check-pc-app.ts), not on a person's PC. Not checked: a model's answer in an installed copy. The file has no paid certificate, so Windows warns on the first start."
   }
  ]
 }
