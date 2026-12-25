@@ -121,6 +121,9 @@ test("\"done\" is said, never guessed: whatever else he writes is passed on as w
     assert.match(got, /not say that he did it/, word);
   }
   for (const word of ["done", "Done!", "ok done", "yes", "yep, signed in", "I'm signed in now", "signed in", "I did it", "all set", "finished", "👍", "כן", "עשיתי", "Done, signed in with the shop account"]) assert.match(await answer("done", word), /^Michael did it/, word);
+  // E-2138: "in" ends the sentence, or it is where he is; a part is not the whole.
+  for (const word of ["I'm in", "in now", "I'm in, thanks"]) assert.match(await answer("done", word), /^Michael did it/, word);
+  for (const word of ["I'm in a meeting", "I am in the car", "in a call", "done with the first half", "partly done", "done with half of it"]) assert.match(await answer("done", word), /^Michael wrote: /, word);
 });
 
 test("the words a channel puts around his message are not his answer", async () => {

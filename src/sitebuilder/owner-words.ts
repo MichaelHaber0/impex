@@ -11,6 +11,8 @@ export const typings = (t: string): string[] => [...new Set([t, spelled(t)])];
 /** A number as people write it: 1250, 1,250.00, 1.250, 1'250, 1 250, 18,5. Every pattern here has its bound: the text can be long. */
 export const NUMBER = "\\d{1,15}(?:(?:[.,'\\u2019]|[ \\u00a0\\u202f](?=\\d{3}(?!\\d)))\\d{1,15}){0,6}";
 const BIG: Readonly<Record<string, number>> = { k: 1e3, thousand: 1e3, m: 1e6, mn: 1e6, million: 1e6, bn: 1e9, billion: 1e9, hundred: 100, dozen: 12 };
+/** "5 m" is a length as often as five million, so both count. "5k" is never 5 (E-2139). */
+const METRES = /^m$/i;
 export const MAGNITUDE = "(?:k|thousand|mn?|million|bn|billion|hundred|dozen)";
 const tidy = (n: string): string => n.replace(/^0+(?=\d)/, "").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 /** Everything a written number can mean ("1.250" is 1250 or 1.25); a date such as 12.05.2026 is three numbers. */
@@ -90,7 +92,7 @@ export function ownersWords(text: string): OwnersWords {
   const all = typings(text).map((t) => ` ${fold(t)} `).join("\n"), has = (p: string) => typings(p).some((x) => { const w = fold(x); return w !== "" && all.includes(` ${w} `); });
   const numbers = new Set<string>(numberWords(text).map(String)), times = new Set<number>();
   for (const m of text.matchAll(new RegExp(`(${NUMBER})(?:\\s?(${MAGNITUDE})\\b)?`, "gi"))) for (const r of readings(m[1]!).flat()) {
-    numbers.add(r);
+    if (!m[2] || METRES.test(m[2])) numbers.add(r);
     if (m[2]) numbers.add(String(Number(r) * BIG[m[2].toLowerCase()]!));
   }
   for (const m of text.matchAll(TIME)) { times.add(minutesOf(m) % DAY); if (!m[3]) times.add((minutesOf(m) + DAY / 2) % DAY); }
@@ -98,7 +100,7 @@ export function ownersWords(text: string): OwnersWords {
   const phones = phonesIn(text).map((m) => digits(m[0])), emails = new Set((text.match(EMAIL) ?? []).map((e) => e.toLowerCase()));
   const number = (written: string): boolean => {
     const m = new RegExp(`(${NUMBER})(?:\\s?(${MAGNITUDE})\\b)?`, "i").exec(written);
-    return m !== null && readings(m[1]!).every((any) => any.some((r) => numbers.has(r) || (m[2] !== undefined && numbers.has(String(Number(r) * BIG[m[2].toLowerCase()]!)))));
+    return m !== null && readings(m[1]!).every((any) => any.some((r) => ((!m[2] || METRES.test(m[2])) && numbers.has(r)) || (m[2] !== undefined && numbers.has(String(Number(r) * BIG[m[2].toLowerCase()]!)))));
   };
   const time = (at: number) => times.has(at % DAY);
   const everyDay = /\b(?:every ?day|daily|all week|(?:7|seven) days|24\/7)\b/i.test(text);

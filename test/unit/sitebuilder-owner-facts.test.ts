@@ -13,6 +13,7 @@ import type { Tool, ToolContext } from "../../src/tools/registry.ts";
 import { afterPass } from "../../src/sitebuilder/check.ts";
 import { siteTools } from "../../src/sitebuilder/tools.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { ownersWords } from "../../src/sitebuilder/owner-words.ts";
 import { testApp } from "./helpers.ts";
 import { WorkspaceStore } from "../../src/workspace/store.ts";
 
@@ -166,4 +167,9 @@ test("E-1977, live 2026-12-24: a description that names no look gets the one tha
   assert.match(await build({ dir: "two", spec: site("Harbour Lantern Two", { mood: "bold" }) }), /Design: bold/);
   said = "Build a website for our dental clinic";
   assert.match(await build({ dir: "three", spec: site("Alder Dental") }), /Design: calm/);
+});
+
+test("E-2139: 5 products are not 5k customers, and 5k is not 5", () => {
+  for (const [said, onPage] of [["we have 5 products", "5k"], ["we have 5 products", "5 million"], ["we sold 5k bags", "5"], ["about 3 dozen loaves", "3"]] as const) assert.equal(ownersWords(said).number(onPage), false, `${said} / ${onPage}`);
+  for (const [said, onPage] of [["we sold 5k bags", "5,000"], ["5,000 bags", "5k"], ["5k bags", "5 thousand"], ["3 dozen loaves", "36"], ["a 5 m table", "5 metres"], ["a table of 5 metres", "5 m"], ["2 million", "2m"]] as const) assert.equal(ownersWords(said).number(onPage), true, `${said} / ${onPage}`);
 });

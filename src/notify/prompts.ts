@@ -73,8 +73,8 @@ export function createPrompts(o: PromptsOptions): Prompts {
 // Only words that say so mean that he did it: "can't", "it says wrong password" and "what do you mean?" all came back as
 // "Michael did it" (E-1410). What is neither a yes nor a no is passed on as he wrote it.
 const NOT_DONE = /^\W*(?:no|nope|nah|not|can(?:['’]?t|not)|could ?n(?:o|['’])?t|did ?n(?:o|['’])?t|do ?n(?:o|['’])?t|does ?n(?:o|['’])?t|won['’]?t|(?:i|we) (?:can(?:['’]?t|not| not)|could ?n['’]?t|did ?n['’]?t|do ?n['’]?t|won['’]?t)|unable|later|skip|nein|לא|michael (?:could not|chose not))(?![\p{L}\p{N}])/iu;
-const DID = /^\W*(?:(?:ok(?:ay)?|yes|yep|yeah|sure|all|now|it['’]?s|i['’]?m|i am|i have|i['’]?ve|just)[\s,.!]+)*(?:done|did(?: it| that)?|i did(?: it| that)?|finished|completed?|ready|all set|set|signed in|signed[- ]?on|logged in|logged[- ]?on|in(?: now)?|yes|yep|yeah|yup|ok(?:ay)?|sure|כן|בוצע|עשיתי|סיימתי|התחברתי|מוכן|מוכנה)(?![\p{L}\p{N}])/iu;
-const TROUBLE = /\?|\b(?:not|no|never|but|however|except|wrong|errors?|fail(?:s|ed|ing)?|problems?|stuck|locked|blocked|expired|unable|which|where|what|how|why|try(?:ing)?|tried|almost|nearly|before|later|soon|will|when|until|wait)\b|n['’]t\b|לא|שגיאה/iu;
+const DID = /^\W*(?:(?:ok(?:ay)?|yes|yep|yeah|sure|all|now|it['’]?s|i['’]?m|i am|i have|i['’]?ve|just)[\s,.!]+)*(?:done|did(?: it| that)?|i did(?: it| that)?|finished|completed?|ready|all set|set|signed in|signed[- ]?on|logged in|logged[- ]?on|in(?: now)?(?=[\s,.!]*$|[,.!])|yes|yep|yeah|yup|ok(?:ay)?|sure|כן|בוצע|עשיתי|סיימתי|התחברתי|מוכן|מוכנה)(?![\p{L}\p{N}])/iu;
+const TROUBLE = /\?|\b(?:not|no|never|but|however|except|wrong|errors?|fail(?:s|ed|ing)?|problems?|stuck|locked|blocked|expired|unable|which|where|what|how|why|try(?:ing)?|tried|almost|nearly|before|later|soon|will|when|until|wait|half|part(?:ly|ially)?|first)\b|n['’]t\b|לא|שגיאה/iu;
 /** Whether his answer says that he did what he was asked to do. */
 const didIt = (said: string): "yes" | "no" | "unclear" => {
   const words = said.trim();
