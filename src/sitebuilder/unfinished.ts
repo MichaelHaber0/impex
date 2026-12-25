@@ -44,9 +44,12 @@ const RULES: Rule[] = [
   [/\b(?:xxx[- ]xxx|000[- ]0000|\(?555\)? ?555)/gi, "an invented phone number", "fact", true],
 ];
 
+/** The label of a form field or a table column says what goes in it: "Item name" is finished there (E-2134). */
+const NAMES_A_FIELD = /(<(?:label|th)\b[^<>]{0,300}>\s{0,20}(?:<span\b[^<>]{0,300}>\s{0,20})?|\saria-label\s?=\s?["'])[a-z -]{1,30} name\s?[:*]?(?=\s{0,20}[<"'])/gi;
+
 /** What markup shows or reads out, a line for each tag: its text and the words of its alt, title and label attributes. The names of
  * attributes and classes are not on the page (E-1416), and the hint of a field tells the visitor what to type. */
-const shown = (s: string): string => s.replace(/<!--[^]*?-->/g, "\n").replace(/<[a-z/](?:"[^"]*"|'[^']*'|[^'"<>])*>/gi, (tag) => `\n${[...tag.matchAll(/\s(?:alt|title|aria-label|value)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map((m) => m[1] ?? m[2]).join("\n")}\n`)
+const shown = (s: string): string => s.replace(/<!--[^]*?-->/g, "\n").replace(NAMES_A_FIELD, "$1").replace(/<[a-z/](?:"[^"]*"|'[^']*'|[^'"<>])*>/gi, (tag) => `\n${[...tag.matchAll(/\s(?:alt|title|aria-label|value)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map((m) => m[1] ?? m[2]).join("\n")}\n`)
   .split("\n").map((l) => l.replace(/^[\s*_#>-]{1,40}/, "").replace(/[\s*_]{1,40}$/, "")).join("\n");
 
 /** Everything unfinished or made up in a text. What the owner said is neither: a Jane Smith at 123 Main St exists, and a page can be

@@ -19,6 +19,8 @@ import { DASHBOARD_DESCRIPTION, DASHBOARD_GRANTED, DASHBOARD_GROUP, dashboardToo
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
 import { createRegistry } from "./models/registry.ts";
 import { OPEN_MODELS } from "./models/open-models.ts";
+import { installedAt } from "./setup/installed.ts";
+import { namedTools } from "./shared/owner-name.ts";
 import { createPaidClaude, type PaidClaude } from "./models/paid/claude.ts";
 import { accountLock, linkLock } from "./models/paid/lock.ts";
 import { hideClaudeKeys } from "./models/paid/key.ts";
@@ -648,7 +650,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const settings = createSettings(path.join(config.dataDir, "settings.json"));
   // What past tasks showed, by kind of task (ADR-0252): counts only, never the words of a task.
   const strategy = createStrategyLedger({ file: path.join(config.dataDir, "strategy.jsonl"), warn: (detail) => logger.warn("strategy_ledger", { detail }) });
-  const router = createRouter({
+  const plainRouter = createRouter({
     speedFile: path.join(config.dataDir, "model-speed.json"),
     candidates: process.env.IMPEX_OLLAMA_ONLY === "1" ? () => freeEntry("ollama") : modelCandidates,
     mayCall,
@@ -672,6 +674,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     privateRouting: () => settings.get().privateRouting ?? "strict",
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
+  const named = namedTools(config.ownerName);
+  const router: Router = { ...plainRouter, complete: (req) => plainRouter.complete(named(req)) };
   // Model lists are read over the network: never in a unit test, unless it brought its own fetch.
   const canDiscover = config.discover && (!overrides.adapters || Boolean(overrides.fetch));
   // Refreshes of one provider can overlap (the 6-hourly timer, the Models page, a key just added, the end of a scout
@@ -1022,14 +1026,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // IMPEX's own folders are never "where others' text lands", whatever their parents are called (E-326).
   setOwnPlaces([selfRoot, path.resolve("workspace")]);
   keepCarriersIn(path.join(config.dataDir, "outside-text.json")); // what a task wrote after reading outside text (E-1290)
-  const journal = hostOn && config.selfImprove ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
+  // The installed app gets its code from releases (ADR-0412): what IMPEX changed there would be gone with the next one.
+  const journal = hostOn && config.selfImprove && !installedAt(selfRoot) ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
   let restarter: Restarter | undefined;
   const code = hostOn
     ? codeTools({
         workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, linked: onServerHere, platform, exec: hostShell,
         ...(overrides.git ? { git: overrides.git } : {}),
         onBeforeWrite: (file) => {
-          if (!journal) throw new Error("Changing IMPEX's own code is switched off. IMPEX_SELF_IMPROVE=on in .env turns it on.");
+          if (!journal) throw new Error(installedAt(selfRoot) ? "This is the downloaded IMPEX app: its code comes from its releases and is not changed here." : "Changing IMPEX's own code is switched off. IMPEX_SELF_IMPROVE=on in .env turns it on.");
           if (journal.pending().length === 0) {
             try {
               checkpoint(selfRoot, "before a self-change", now);
@@ -1124,7 +1129,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     { isPrivateTool: (name) => tools.get(name)?.privateOutput === true, report: () => privateReport() },
   );
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
-  const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
+  const businessIds = () => [...new Set([...(config.ownerName ? [] : ["saunders"]), ...businessOs.ids()])];
   // Project workspaces (ADR-0093): Michael's own tenant; files under data/workspaces (out of reach of the host code
   // tools), runs in the Node permission sandbox, delivered files also copied to workspace/outputs for the chat channels.
   const workspaceStore = new WorkspaceStore({ root: path.join(config.dataDir, "workspaces"), now });
@@ -1502,6 +1507,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const inner = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits, paid: claude.lane,
     tasksFile,
+    ...(config.ownerName ? { ownerName: config.ownerName } : {}),
     standing: standingGate(standing, (mission, call) => repairSubject(mission, call)),
     // Whom "me" and a name he writes are, and the addresses every task may write to besides what it read (E-256, E-131).
     people: peopleBook({
@@ -1593,7 +1599,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     personality: () => { const s = settings.get(); return { responseLength: s.responseLength, friendliness: s.friendliness, customPersonality: s.customPersonality }; },
     ...(overrides.now ? { now: overrides.now } : {}),
   });
-  const handle = keepClaudeKeysOut((s, text, h) => inner.handle(s, text, h), { save: (s) => sessions.save(redactValue(s, (t) => logger.redact(t))), logger, now });
+  const handle = keepClaudeKeysOut((s, text, h) => inner.handle(s, text, h), { save: (s) => sessions.save(redactValue(s, (t) => logger.redact(t))), logger, now, copy: Boolean(config.ownerName) });
   // Counted so a restart can wait for the task that asked for it to finish its reply.
   const orchestrator: Orchestrator = {
     createSession: () => inner.createSession(),

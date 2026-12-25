@@ -43,6 +43,7 @@ import { clientKey, createLoginGuard, trustedProxy, type LoginGuardOptions, type
 import { allowedHosts, hostAllowed, hostName } from "./host-guard.ts";
 import os from "node:os";
 import type { App } from "../app.ts";
+import { pageFor } from "../shared/owner-name.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
 import { fixFromApp, runChecks, setupStatus } from "../setup/from-app.ts";
@@ -169,7 +170,7 @@ function readBody(req: http.IncomingMessage, max = MAX_BODY): Promise<Buffer> {
   });
 }
 
-const STATIC: Record<string, { file: string; type: string }> = {
+export const STATIC_PAGES: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
   "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
   "/aurora.css": { file: "aurora.css", type: "text/css; charset=utf-8" }, // the aurora glass look (2026-11-26)
@@ -266,14 +267,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   // Size and change time of every file the app loads: cheap, and different after any edit or deploy.
   const webVersion = (): string => {
     const h = crypto.createHash("sha1");
-    for (const f of new Set(Object.values(STATIC).map((s) => s.file))) {
+    for (const f of new Set(Object.values(STATIC_PAGES).map((s) => s.file))) {
       try { const st = fs.statSync(new URL(f, web)); h.update(`${f}:${st.size}:${st.mtimeMs};`); } catch { h.update(`${f}:-;`); }
     }
     return h.digest("hex").slice(0, 12);
   };
   // Read on each request: the files are tiny and local, and an edit shows up on the next reload.
-  for (const f of Object.values(STATIC)) fs.accessSync(new URL(f.file, web));
-  const files = { get:(route: string) => (STATIC[route] ? { type: STATIC[route].type, data: fs.readFileSync(new URL(STATIC[route].file, web)) } : undefined) };
+  for (const f of Object.values(STATIC_PAGES)) fs.accessSync(new URL(f.file, web));
+  const files = { get:(route: string) => {
+    const known = STATIC_PAGES[route];
+    if (!known) return undefined;
+    const data = fs.readFileSync(new URL(known.file, web));
+    const named = app.config.ownerName && /^text\/(?:html|javascript)/.test(known.type);
+    return { type: known.type, data: named ? pageFor(data.toString("utf8"), app.config.ownerName) : data };
+  } };
   const now = () => Date.now();
   // A wrong token is answered slowly once there have been many: guessing over a tunnel gets nowhere.
   let failures: number[] = [];
@@ -783,7 +790,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { mode, here: app.machines.place(), machines: seen, report: executionReport(mode, app.machines.place(), seen) });
       }
       if (route === "/v1/settings") {
-        if (get) return send(res, 200, { settings: app.settings.get(), autonomy: app.autonomy(), levels: AUTONOMY_LEVELS });
+        if (get) return send(res, 200, { settings: app.settings.get(), autonomy: app.autonomy(), levels: AUTONOMY_LEVELS, ...(app.config.ownerName ? { ownChoice: true } : {}) });
         if (!post) return send(res, 405, { error: "Use GET or POST." });
         let patch: Record<string, unknown>;
         try {
@@ -809,7 +816,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           if (!body) return;
         }
         const r = await businessApi({
-          os: app.businessOs, providers: app.businessProviders,
+          os: app.businessOs, providers: app.businessProviders, copy: Boolean(app.config.ownerName),
           setSecret: (name, value) => { if (app.vault.state() !== "unlocked") throw new Error("Unlock the vault first (in the IMPEX window)."); app.vault.put(name, value); },
           ...(process.env.IMPEX_BUSINESS_OS === "on" ? { runNow: () => businessRuntime(app).tick() } : {}),
         }, route, req.method ?? "GET", body);
@@ -851,6 +858,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       if (route === "/v1/models/claude") {
         if (!get && !post) return send(res, 405, { error: "Use GET or POST." });
+        // The one exception to $0 is the owner's, with his limits (ADR-0401): a copy that belongs to somebody else does not have it (ADR-0412).
+        if (app.config.ownerName) return get ? send(res, 200, { state: "absent" }) : send(res, 403, { error: "This IMPEX works with free models only." });
         if (post) {
           const b = await json(claudeAct, 'Body must be JSON: {"action": "enter", "key": "...", "organization": "..."} or {"action": "on" | "off" | "remove"}.');
           if (!b) return;

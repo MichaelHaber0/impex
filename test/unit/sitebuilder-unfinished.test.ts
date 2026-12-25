@@ -101,3 +101,8 @@ test("no text takes long to judge", () => {
     assert.ok(performance.now() - from < 1_000, `${JSON.stringify(c)}: ${Math.round(performance.now() - from)} ms`);
   }
 });
+
+test("E-2134, live 2026-12-25: the label of a field or a column names what goes in it, a heading of that wording is still a stand-in", () => {
+  for (const fine of ['<label for="n">Item name</label><input id="n">', '<label class="a"><span>Product name:</span><input></label>', "<th>Customer name</th>", '<input aria-label="Item name">']) assert.equal(placeholderIn(fine), undefined, fine);
+  for (const bad of ["<h3>Item name</h3>", "<p>Product name</p>", "Service name", "<label>Service 1</label>", '<img alt="Product name">']) assert.equal(placeholderIn(bad), "a numbered stand-in such as Service 1", bad);
+});

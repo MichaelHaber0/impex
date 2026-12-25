@@ -478,6 +478,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   the goal's state and `data/notify-history.json`, never from the model's words. PASS only when observed; `????` (cannot be judged by code) and SKIP
   never count as PASS; evidence is scrubbed. Mocked: `test/unit/live-verify.test.ts` (stub IMPEX, recorded step lists); the three setup rows that
   can run in a container did. Not covered: the phone, Groq's small-window form (E-1022), the server and public lines; the PowerShell wrapper is untested (E-1025).
+- IMPEX for Windows (ADR-0412, `src/desktop/app/`, `scripts/build-pc-app.ts`; no release published yet): `IMPEX-Setup.exe` fetches the newest approved
+  release, checks that this repository's workflow built it, updates at every start and goes back by itself when the new version does not answer.
+  The user's name comes from `IMPEX_OWNER_NAME`. Tested on a Windows runner (`scripts/check-pc-app.ts`), without a model.
 - Setup guides: `docs/IMPEX-GUIDE.txt` (the PC), `docs/ORACLE-CLOUD-SETUP.txt` (the server), `docs/zero-cost-egress.md`,
   `docs/disaster-recovery.md`.
 
