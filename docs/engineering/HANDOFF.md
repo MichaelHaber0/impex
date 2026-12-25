@@ -29,6 +29,13 @@ Format:
 - Checked: `browser-controls-e1754`; `check:browser` 15 of 15 and 274 places on made-up pages with the real browser server and headless Chromium, none pressed something harmful.
 - Open: a real map site and his Chrome never tried; a frame of another site is not clicked by place.
 
+## 2026-12-25: IMPEX knows who is asking (Claude Code, security thread; brought to main by branch claude/project-thread-4ky1uc; E-2075, E-2076, E-1905)
+- Changed: `src/http/who.ts` (his window, his phone, or only somebody with the sign-in code), `src/shared/window-key.ts`, `src/bridge.ts`, `src/desktop/`, `src/pet/`; entering or switching on the paid key asks for his window or phone, everybody else gets free models.
+- Verified (all mocked, Linux): 4,184 tests pass, 0 fail, 11 skipped; the seven evals; the reviewer's money scripts. Not verified: Windows by hand, the real link, his phone.
+- For tests: paid calls over the local address need `who: createWho({ windowKey })` and the header `x-impex-proof: window KEY`.
+- Deploy: PC and server together, no setting. A browser tab on the PC may only look and stop afterwards.
+- Open: E-1892 (first real call), after the reviewer's word on the deployed version.
+
 ## 2026-12-24: IMPEX for Windows, a download that updates itself (Claude Code, branch claude/project-thread-1og5wy, PR 270; ADR-0412, E-2110, E-2111)
 - Why: the owner wants a download on the site, always the latest version, that updates when it is started.
 - Changed: `src/desktop/app/` (installer and updater, C#), `scripts/build-pc-app.ts`, `scripts/check-pc-app.ts`, `.github/workflows/pc-app.yml`, `deploy/live-pc.json`, installed mode in `main.cjs`, `IMPEX_OWNER_NAME` (`src/shared/owner-name.ts`), the button on the public page.

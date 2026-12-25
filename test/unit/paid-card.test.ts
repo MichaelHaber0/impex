@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { startHttpServer } from "../../src/http/server.ts";
+import { createWho } from "../../src/http/who.ts";
 import { KEY_IN_CHAT } from "../../src/chat/claude-key.ts";
 import { openAppPage, noBrowser } from "./app-page.ts";
 import { KEY, ORG, OTHER_ORG, claudeWire, onlyClaude, type WireReply } from "./claude-wire.ts";
@@ -20,9 +21,10 @@ async function models(t: { after(fn: () => unknown): void }, o: { claude?: WireR
   const wire = claudeWire(o.claude ?? { text: "Sonnet's answer." }, o.whose);
   process.env.IMPEX_LOCK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "impex-locks-")); // never the real home folder
   const ta = testApp({ gemini: [{ reply: "A free answer." }] }, {}, { fetch: onlyClaude(wire) });
-  const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0 });
+  const who = createWho();
+  const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0, who });
   t.after(() => srv.close());
-  const page = await openAppPage(t, `http://127.0.0.1:${srv.port}`, TOKEN, o.size);
+  const page = await openAppPage(t, `http://127.0.0.1:${srv.port}`, TOKEN, o.size, who.own);
   const open = async () => {
     if (await page.run(`document.getElementById("app").classList.contains("is-collapsed")`)) await page.press("Show chats and settings"); // on a phone
     await page.press("Settings");

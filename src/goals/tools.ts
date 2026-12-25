@@ -37,9 +37,10 @@ const MOST_CHARS = 4000;
  */
 function brief(objective: string): string {
   const o = currentTaskOrigin();
-  if (!o || declinesHelp(objective) || !(handOn(o).freeOnly || whoseIdea("goal").by === "impex")) return objective;
-  return `${objective.slice(0, MOST_CHARS - FREE_ONLY.length - 1)}\n${FREE_ONLY}`;
+  return o && (handOn(o).freeOnly || whoseIdea("goal").by === "impex") ? withoutPaid(objective) : objective;
 }
+/** The brief of a goal that no paid model may help. */
+export const withoutPaid = (objective: string): string => (declinesHelp(objective) ? objective : `${objective.slice(0, MOST_CHARS - FREE_ONLY.length - 1)}\n${FREE_ONLY}`);
 
 /**
  * Adds a goal unless the same one is already open; the one place both start_goal and the cloud server's owner API
