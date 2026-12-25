@@ -41,6 +41,8 @@ export interface TaskOrigin {
   job?: string;
   /** He said his safeword (ADR-0404): set by the code that heard it, for a task he started himself. */
   fullAccess?: FullAccessTask;
+  /** That scheduled task has another turn soon: this run gets little room and leaves a share of each model's day (E-2155). */
+  often?: "soon" | "today";
   /** What Michael wrote in this very task, also while it ran: never an older message or an offer of IMPEX's (ADR-0402). */
   wrote?: string[];
   /** This task gets free models only, and so does what it hands on. */

@@ -259,6 +259,8 @@ export interface HandleOptions {
   noResume?: boolean;
   /** The longest this run may take before it reports what it has: for a run nobody watches. In a chat only his Stop ends a task (ADR-0076). */
   maxTimeMs?: number;
+  /** A scheduled job that repeats often (E-2155): four turns a day or more, "soon" when the next one comes within the hour. */
+  often?: "soon" | "today";
   /** Free models only: the request comes from another program or a test, not from Michael (ADR-0402). */
   freeOnly?: boolean;
   /** A job the server handed over for him, written by a model: the paid model he named there, when he did (ADR-0402). */
@@ -595,7 +597,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         // Of a job that holds outside text only what he wrote himself may name a paid model or refuse one (ADR-0377, ADR-0402).
         wrote: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text])],
         ...(h.freeOnly || h.onlyProvider ? { freeOnly: true as const } : {}),
-        said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : [...new Set([...saidIn(text, session.messages, replied.at(-1)), ...(continuing ? hisWords() : [])])], ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(access ? { fullAccess: access } : {}) };
+        said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : [...new Set([...saidIn(text, session.messages, replied.at(-1)), ...(continuing ? hisWords() : [])])], ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(access ? { fullAccess: access } : {}), ...(h.often ? { often: h.often } : {}) };
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));

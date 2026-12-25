@@ -117,6 +117,8 @@ export interface ModelRequest {
   privateData?: boolean;
   /** Work nobody is waiting for (a scheduled job, a goal): half of each small daily allowance is left to Michael's own messages (E-1365). */
   background?: boolean;
+  /** With `background`: a scheduled job that repeats often. It stops at three quarters of a free model's day (E-2155). */
+  recurring?: boolean;
   /** Use only models whose configured pricing is zero for every token category. */
   freeOnly?: boolean;
   /** Upper bound on how long this request may wait for provider quotas to reset. */

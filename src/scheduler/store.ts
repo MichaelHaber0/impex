@@ -270,6 +270,20 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   };
 }
 
+/** The occurrence of a repeating job after `at`; undefined for a one-off. */
+const following = (job: Pick<Job, "repeat" | "everyMs" | "cron">, at: number): number | undefined =>
+  job.cron ? nextCron(job.cron, at) : nextRun(at, job.repeat, at, job.everyMs);
+
+/**
+ * A job with four turns a day or more, the last of them less than a day after the first: it leaves a share of each free
+ * model's day to Michael's own messages (E-2155: one used up the day of every Groq model).
+ */
+export function repeatsOften(job: Pick<Job, "repeat" | "everyMs" | "cron">, now: number): boolean {
+  const turns: number[] = [];
+  for (let at: number | undefined = now; turns.length < 4; turns.push(at)) if ((at = following(job, at)) === undefined) return false;
+  return turns[3]! - turns[0]! < 24 * 3_600_000;
+}
+
 /** How a job repeats, in words. */
 export function describeRepeat(job: Pick<Job, "repeat" | "everyMs" | "cron">): string {
   if (job.cron) return describeCron(job.cron);
