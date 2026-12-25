@@ -269,6 +269,12 @@ const REQUESTS: Array<[string, string | undefined]> = [
   ["categorise costs and find what to cut", "expense-review"],
   ["fix the formulas in prices.xlsx, it is my price list", "spreadsheet-job"],
   ["clean up the excel formula column in orders.csv", "spreadsheet-job"],
+  // Review 279-2: a real quote keeps its playbook, and with it the hold on sending.
+  ["write a quote for the birthday party catering, 40 guests at 25", "business-document"],
+  ["draft a quote for a wedding shoot, 1200 total", "business-document"],
+  ["write a quote about the roof job for Ms Chen", "business-document"],
+  ["prepare the quotes from Tuesday's visits", "business-document"],
+  ["how do i look this month, merge the two price lists and tell me", "spreadsheet-job"],
   ["reply to the support mail", "customer-inbox"],
   ["remind customers to pay", "chase-invoices"],
 ];

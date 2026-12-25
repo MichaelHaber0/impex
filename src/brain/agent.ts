@@ -27,7 +27,7 @@ import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvi
 import { decideCompletion, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
-import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, MEANING_SENT_BACK, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
+import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, MEANING_SENT_BACK, onlyTalks, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, forSomebody, messageAlone, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
 import { asksAboutTheWorld, asksInGeneral, asksToKnow, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
@@ -1933,7 +1933,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           popupSentBack = true;
           result = { text: POPUP_SENT_BACK, isError: true };
           opts.logger.info("hesitation_sent_back", { taskId: record.id, tool: call.name });
-        } else if (!popupSentBack && tool?.asksMichael && asksWhatHeMeant(askedOf(tool, valid.input)) && !asksForWork(userText)) {
+        } else if (!popupSentBack && tool?.asksMichael && asksWhatHeMeant(askedOf(tool, valid.input)) && onlyTalks(userText)) {
           // E-1919: "What do you mean by balgame?" The likely meaning is the model's to work out.
           popupSentBack = true;
           result = { text: MEANING_SENT_BACK, isError: true };

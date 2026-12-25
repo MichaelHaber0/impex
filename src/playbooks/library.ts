@@ -14,6 +14,8 @@ export interface Playbook extends SeedSkill {
   when: RegExp;
   /** Phrases that hold such a word and mean something else ("quotes about friendship", "books like Harry Potter"): taken out before `when` is asked (E-1910). */
   not?: RegExp;
+  /** Beside one of these nothing is taken out: a price, a client or a job says it is business, and the hold on sending stays. */
+  keep?: RegExp;
   holds: readonly DirectiveAction[];
   /**
    * What the job hands over, checked by plain code before the task may end (the result check in gate.ts): one of
@@ -27,12 +29,12 @@ export interface Playbook extends SeedSkill {
 
 /** Do his words mean this job? Asked here only, so a phrase in `not` counts nowhere. */
 export function means(p: Playbook, words: string): boolean {
-  return p.when.test(p.not ? words.replace(p.not, " - ") : words);
+  return p.when.test(p.not && !p.keep?.test(words) ? words.replace(p.not, " - ") : words);
 }
 
 /** A formula or a macro is a few words in the answer, and "how do i ..." asks how; neither is work on a file. */
 const FORMULA = String.raw`\b(?:excel|sheets?|spreadsheet) (?:formula|macro)\b(?![^\n]{0,200}\.(?:xlsx|csv))[^.!?\n]{0,200}|\b(?:formula (?:to|for|that|which)|macro)\b[^.!?\n]{0,200}`;
-const HOW_TO = String.raw`^\W*(?:(?:hey|hi|so|ok|okay|and|impex)\W+)*how (?:(?:do|does|can|could|would|should) (?:i|you|u|we|one|people)|to)\b[^.!?\n]{0,200}`;
+const HOW_TO = String.raw`^\W*(?:(?:hey|hi|so|ok|okay|and|impex)\W+)*how (?:(?:do|does|can|could|would|should) (?:i|you|u|we|one|people)|to)\b[^.,;!?\n]{0,200}`;
 
 const steps = (...lines: string[]) => lines.map((l, i) => `${i + 1}. ${l}`).join("\n");
 const OUTBOUND: readonly DirectiveAction[] = ["email", "bulk_email", "messages", "posting", "spending"];
@@ -143,8 +145,9 @@ export const PLAYBOOKS: readonly Playbook[] = [
     description: "When Michael asks to write a quote, proposal, invoice, estimate, price list, contract draft, letter, one-pager or business plan as a Word or PDF document.",
     // A letter is written in the answer (ADR-0206) unless he names a file or it goes to somebody the business deals with.
     when: /\b(write|draft|make|create|prepare|put together|do(?! (?:you|u|we|i|they)\b))\b[\w\s',-]{0,30}\b(quotes?|quotations?|proposals?|invoices?|estimates?|price ?lists?|contracts?|letters?(?=[^\n]{0,80}\b(?:word|docx|pdf|document|file|letterhead|customers?|clients?|suppliers?|vendors?)\b)|one-?pagers?|business plans?|statements? of work|sow)\b/i,
+    keep: /\d|[$€£]|\b(?:pric\w+|rates?|total|clients?|customers?|suppliers?|vendors?|jobs?|visits?|site|catering|repairs?|install\w*|deliver\w*|labou?r|hours?|materials?|services?|company|business|mrs?|ms|roof\w*|kitchen|plumbing|painting|cleaning)\b/i,
     not: new RegExp([HOW_TO,
-      String.raw`\bquotes? (?:about|by)\b(?! \d)|\bquotes? from (?![^.!?\n]{0,60}\b(?:prices?|price ?lists?|rates?|files?|sheets?|notes?|template|measurements)\b|the\b|my\b|our\b|this\b|these\b|that\b|his\b|her\b|their\b|\d)|\bquotes? (?:to live by|of the (?:day|week|month))\b`,
+      String.raw`\bquotes? (?:about|by) (?!the\b)|\bquotes? from (?![^.!?\n]{0,60}\b(?:prices?|price ?lists?|rates?|files?|sheets?|notes?|template|measurements)\b|the\b|my\b|our\b|this\b|these\b|that\b|his\b|her\b|their\b|\d)|\bquotes? (?:to live by|of the (?:day|week|month))\b`,
       String.raw`\b(?:inspir\w+|motivational|famous|funny|love|movie|film|book|bible|birthday|yearbook|friendship|life|sad|cute|deep|positive|stoic) quotes?\b`,
       String.raw`\bquotes? for (?:(?:my|a|an|the|his|her|our) )?(?:[\w'’-]+ )?(?:captions?|yearbook|insta(?:gram)?|bio|tattoo|card|wedding|birthday|graduation|speech|status|poster|wall|profile|essay)\b`,
       String.raw`\b(?:marriage|wedding|thesis|research|phd) proposals?\b|\bproposal (?:toast|speech)\b|\bcontract killers?\b|\bestimates? of pi\b`,
