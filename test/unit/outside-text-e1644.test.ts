@@ -67,7 +67,7 @@ const READS = [
 const RUNS = [
   "docker ps", '"docker" ps', "'docker' ps", "\\docker ps", 'do""cker ps', "c=docker; $c ps", 'c=docker; "${c}" ps', "c=(docker ps); \"${c[@]}\"", "for c in docker; do $c ps; done", "d=ock; d${d}er ps", "printf -v c %s docker; $c ps", "$(echo docker) ps", "`which docker` ps", 'f() { "$@"; }; f docker ps', 'f() { docker "$@"; }; f ps',
   "[[ a == b ]]; docker ps", "[[ a == a* ]]; if docker ps; then :; fi", "[[ ( a == b || 1 < 2 ) ]] && docker ps", "a=(x y); docker ps", "case x in x) docker ps;; esac", "case y in x) ;; (y | z) docker ps;; esac", "if docker ps; then :; fi", "! docker ps", "until docker ps; do :; done", "{ docker ps; }", "(docker ps)", "echo $((docker ps); (true))", "echo $(( $(docker ps | wc -c) )); docker ps",
-  "exec docker ps", "nice docker ps", "timeout 5 docker ps", "env A=1 docker ps", "x=1 docker ps", "> o.txt docker ps; cat o.txt", "xargs docker <<< ps", "find . -maxdepth 0 -exec docker ps \\;", "coproc docker ps; cat <&\"${COPROC[0]}\"", "docker ps & wait", "docker ps |& cat", "docker ps > out.txt; cat out.txt",
+  "exec docker ps", "nice docker ps", "timeout 5 docker ps", "env A=1 docker ps", "x=1 docker ps", "> o.txt docker ps; cat o.txt", "xargs docker <<< ps", "find . -maxdepth 0 -exec docker ps \\;", "coproc { docker ps; read -r _; }; head -n 1 <&\"${COPROC[0]}\"", "docker ps & wait", "docker ps |& cat", "docker ps > out.txt; cat out.txt",
   'eval "docker logs web"', 'c="docker ps"; eval "$c"', "eval docker ps", 'eval "$(echo docker ps)"', 'bash -c "docker ps"', "bash -lc 'docker ps'", "bash -ec 'docker ps'", "echo 'docker ps' | bash", "printf 'docker ps\\n' | bash -x 2>/dev/null", "bash <<'EOF'\ndocker ps\nEOF", "bash <(echo docker ps)", "source /dev/stdin <<< 'docker ps'", "trap 'docker ps' EXIT", "trap 'docker ps' ERR; false", "echo 'docker ps' > r.sh; bash r.sh",
   "make -s -f - <<< $'all:\\n\\t@docker ps'", "git -c alias.x='!docker ps' x", "sed '1e docker ps' note.txt", "awk 'BEGIN { system(\"docker ps\") }'",
   `python3 -c 'import os; os.system("docker ps")'`, `python3 -c 'import subprocess as s; print(s.getoutput("docker ps"))'`, `node -e 'require("child_process").execSync("docker ps", { stdio: "inherit" })'`, `node -e 'console.log(String(require("child_process").spawnSync("docker", ["ps"]).stdout))'`, "perl -e 'system(\"docker ps\")'", "perl -e 'print `docker ps`'",
@@ -86,6 +86,8 @@ test("E-1644: a program that nobody knows is seen, however its name is written a
     assert.equal(r.shown, true, `it must start the program, or it tests nothing: ${c}\n${r.out}`);
     assert.equal(r.outside, true, c);
   });
+  // Bash forgets the pipe as soon as the program has ended, so what this shows depends on who is faster (seen on GitHub, 2026-12-25).
+  assert.equal((await play("coproc docker ps; cat <&\"${COPROC[0]}\"")).outside, true);
 });
 
 test("E-1644: the same joined at random with ordinary commands", bash, async () => {
