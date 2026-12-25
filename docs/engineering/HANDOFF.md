@@ -17,6 +17,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-25: public iMessage line on the big release, and scripts for its next moves (Claude Code, branch claude/project-thread-m89wzj, PR #281)
+- Changed: `deploy/public-line/` (`prepare.sh`, `media-try.mjs`, `switch.sh`, `rollback.sh`, `state.mjs`, `compare.mjs`, `README.md`). The line and its broker went from
+  58890260 to 8815500c at 05:17Z on the owner's word. No application code changed.
+- Verified on the server: 8 s stopped, listening after at most 32 s; accounts, conversations, messages, seats, jobs and outbox equal before and after; both databases
+  `quick_check` ok; after 10 minutes 0 restarts, 0 errors, 0 out-of-memory lines, line 84 of 180 MB, broker 40 of 130 MB, three real answers delivered.
+- Verified before it, with stand-ins for systemd and invented people: a broker or line that does not start, a line that does not listen, a lost message, somebody
+  talking all the time, a second run after half a switch; three rehearsals there and back; load under 180 MB (peak 147 MB).
+- Not verified: a real voice note, picture, PDF, call or weather question on the new version.
+- Open: the owner's voice note from a phone. The broker goes first on the way there and last on the way back. The restart needs the owner's own answer in the thread that does it.
+
 ## 2026-12-24: IMPEX for Windows, a download that updates itself (Claude Code, branch claude/project-thread-1og5wy, PR 270; ADR-0412, E-2110, E-2111)
 - Why: the owner wants a download on the site, always the latest version, that updates when it is started.
 - Changed: `src/desktop/app/` (installer and updater, C#), `scripts/build-pc-app.ts`, `scripts/check-pc-app.ts`, `.github/workflows/pc-app.yml`, `deploy/live-pc.json`, installed mode in `main.cjs`, `IMPEX_OWNER_NAME` (`src/shared/owner-name.ts`), the button on the public page.
@@ -248,10 +258,3 @@ Format:
 - Changed: `src/iphone/` (jobs as texts, three tools), `src/photon/channel.ts` (tools only while paired; the phone's answer is never a request), `verifier.ts` (what each phone job proves), idle-CPU benchmark case prints its samples on failure.
 - Verified: `npm run check` parts, result in the PR; the real iMessage channel code with a stub Photon and a pretend iPhone.
 - Not verified: any real iPhone, and whether Apple's "Describe a Shortcut" builds the pasted words correctly (E-1204). Not merged or deployed. Next free: E-1206, ADR 0317.
-
-## 2026-12-21: Project Omni, first part: "call me" from iMessage (Claude Code, branch claude/project-thread-wdb1oq, draft PR; ADR-0320, ADR-0321, E-1220..E-1222)
-- Changed: `src/call/` (new), `hub.ts` (`attachCall`, `onSpoken`, more status and pause words), `src/voice/speak-long.ts`, small parts of `photon/channel.ts`, `app.ts`, `http/server.ts`, setting `IMPEX_CALLS`, `deploy/impex-call.caddy`.
-- Documents: `docs/OMNI_CAPABILITY_MATRIX.md`, `docs/omni/{photon-beta,competitors,voice}.md`.
-- Verified: `npm run check` result in the PR (mocked); real headless Chromium with real speech in and out and a scripted model: interrupt, mute, network cut, hang-up, texted result.
-- Not verified: an iPhone, a live model on the call, Groq's hearing, a real voice note. Nothing merged or deployed.
-- Open: deploy needs `IMPEX_PUBLIC_URL` and the Caddy lines; the public line has no call link; tapbacks and edits are now listed for shared lines. Next free: E-1223, ADR 0322.
