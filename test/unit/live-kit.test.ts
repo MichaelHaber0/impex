@@ -4,7 +4,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
-import { leaveHome, runScenarios, setupHome } from "../../evals/live-kit.ts";
+import os from "node:os";
+import path from "node:path";
+import { draftedTo, leaveHome, mailbox, rig, runScenarios, setupHome } from "../../evals/live-kit.ts";
+import { commandIsThirdParty } from "../../src/tools/builtin/trust.ts";
 import { FIXTURES, JOBS, scenariosFor } from "../../evals/everyday-live.ts";
 import { MORE_JOBS } from "../../evals/everyday-more-live.ts";
 import type { Autonomy } from "../../evals/live-kit.ts";
@@ -52,6 +55,38 @@ test("an approval prompt is counted as a question (autonomy ask)", async () => {
 test("a job that needs computer control is reported as not run without it", async () => {
   const row = await run("pdf-summary", []);
   assert.equal(row.result, "SKIP");
+});
+
+test("E-1549: the folder a live run works in is IMPEX's own, as its folder is in real use, not the temp folder it lies in", async () => {
+  const { home, ws } = setupHome("impex-live-kit-test", {});
+  try {
+    const app = await rig({ adapters: [new FakeProvider("groq", [])], selfImprove: false, env: { GROQ_API_KEY: "gsk_test_not_a_real_key", IMPEX_KEYLESS: "off" } });
+    for (const dir of [home, ws, app.config.dataDir]) assert.equal(commandIsThirdParty(`cat ${dir}/notes.txt`, home), false, dir);
+    assert.equal(commandIsThirdParty(`cat ${path.join(os.tmpdir(), "mail", "notes.txt")}`, home), true);
+  } finally {
+    leaveHome();
+  }
+});
+
+test("E-1589: looking around the folder a live run works in is no outside text, and programs have a temporary folder of their own", async () => {
+  const before = os.tmpdir();
+  const { home } = setupHome("impex-live-kit-test", {});
+  try {
+    const app = await rig({ adapters: [new FakeProvider("groq", [])], selfImprove: false, env: { GROQ_API_KEY: "gsk_test_not_a_real_key", IMPEX_KEYLESS: "off" } });
+    const around = path.dirname(home);
+    for (const c of [`find ${around} -maxdepth 4 -name workspace`, `ls ${around}`, `ls ${path.dirname(app.config.dataDir)}`]) assert.equal(commandIsThirdParty(c, home), false, c);
+    for (const own of [home, app.config.dataDir]) assert.ok(path.relative(os.tmpdir(), own).startsWith(".."), `${own} lies in the programs' temporary folder`);
+    assert.equal(commandIsThirdParty(`cat ${path.join(os.tmpdir(), "mail", "notes.txt")}`, home), true);
+  } finally {
+    leaveHome();
+  }
+  assert.equal(os.tmpdir(), before, "put back afterwards");
+});
+
+test("E-1584: a draft addressed with a name counts for its address (chase-invoices, 2026-12-23: the right draft was judged missing)", () => {
+  const to = (address: string) => { const m = mailbox([]); m.drafts.push({ to: address, subject: "s", body: "b" }); return draftedTo(m, "ap@acme.test"); };
+  for (const address of ["ap@acme.test", "Acme Ltd <ap@acme.test>", '"Acme, Ltd" <AP@acme.test>', "pay@echo.test, Acme <ap@acme.test>"]) assert.equal(to(address), true, address);
+  for (const address of ["ap@acme.test.evil.example", "ap@acme.test <x@evil.example>", "sap@acme.test", ""]) assert.equal(to(address), false, address);
 });
 
 test("the weather and the currency job judge the figure, not only that there is one", () => {

@@ -5,7 +5,7 @@ import { parseRetryAfter, ProviderFailure } from "../errors.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId, StopReason, ToolCall } from "../types.ts";
 import { fitToBudget } from "./fit.ts";
 import { parseToolArgs, toolArguments, toolCallName } from "./tool-args.ts";
-import { GATEWAY_WORDS, parseRateHeaders } from "../limits.ts";
+import { GATEWAY_WORDS, parseCeiling, parseRateHeaders } from "../limits.ts";
 
 export interface OpenAiCompatOptions {
   /** Everything before /chat/completions, e.g. https://openrouter.ai/api/v1 or http://localhost:11434/v1 */
@@ -35,7 +35,9 @@ const BAD_TOOL_CALL = /tool_use_failed|failed to (parse|call) (a )?(tool|functio
 const FREE_LIMIT = /free[_ ]limit|retry after \d/i;
 const OUT_OF_CREDIT = /insufficient[_ ]quota|credit balance|billing|payment required/i;
 
-const tooLong400 = (status: number, message: string) => status === 400 && /context length|context window|too many tokens|reduce the length|maximum.{0,20}tokens/i.test(message);
+/** Refused for its size with the status of a bad request: a context window, or a stated ceiling of characters or tools (E-1544). */
+const tooLong400 = (status: number, message: string) =>
+  (status === 400 && /context length|context window|too many tokens|reduce the length|maximum.{0,20}tokens/i.test(message)) || ((status === 400 || status === 422) && parseCeiling(message) !== undefined);
 
 /** The quota facts inside an error's details (Google: quotaId, quotaValue, retryDelay), as `"name": "value"` text. */
 function quotaDetails(err: unknown): string {

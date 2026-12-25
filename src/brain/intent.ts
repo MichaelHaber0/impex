@@ -67,6 +67,24 @@ const OWN_WORDS: Record<string, RegExp> = {
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|datasets?|data ?set|pivot|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|bank statements?|dedupe|de-?duplicate)\b/i,
   lookup: /\b(directions?|translat\w*|dictionary|synonyms?|holidays?|qr ?codes?|whois|stocks?|bitcoin|ethereum|crypto\w*|air quality|wayback|research|papers?|books?)\b/i,
   goals: /\b(goals?|missions?|in the background|overnight|keep working|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|sleeping|out|gone|driving|at (work|school)|in (class|a meeting)))\b/i,
+  // A log, a settings page, an event, a customer record, a rule or a plugin is what the code is about: on the live coding run of
+  // 2026-12-22 "reads a web server log" sent the 21 dashboard tools with every call (E-1540). These need a job for IMPEX itself,
+  // for his calendar, his people or his accounts.
+  dashboard: /\b(quiet hours|do not disturb|private routing|set ?up status|event log|autonomy|morning briefing|evening recap|news watch|model health|your (own )?(logs?|settings?|vault|memory)|impex(?:'s)? (?:\w+ )?(?:logs?|settings?)|(?:pending|open|waiting) approvals?|proposed (?:skills?|lessons?)|fix (?:the |your )?(?:setup|env)\b)/i,
+  schedule: /\b(remind me|(?:set|add|make) (?:me )?(?:an? |the )?(?:reminder|alarm|timer)|(?:my|our) (?:\w+ )?(?:calendar|day|week|schedule|meetings?|to-?do|(?:shopping|grocery) list)|grocer(?:y|ies)|shopping list|appointments?|every (?:day|morning|evening|night|weekday|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|tomorrow|tonight|later today|keep an eye|let me know when|(?:tell|notify|alert) me (?:when|if)|schedule (?:it|this|that|a (?:daily|weekly|nightly|run|task)))\b/i,
+  connections: /\b(connect (?:my|to my|me to|yourself|impex)|link (?:my|your)|hook (?:it |this |my \w+ )?up|sign in to my|mcp servers?|integrat\w* (?:it |this )?with my|(?:in|on|to|from) (?:my )?(?:notion|slack|linear|canva|jira|asana|trello|discord|dropbox|figma|hubspot|salesforce|airtable|zapier)|my (?:notion|slack|linear|canva|stripe|jira|asana|trello|discord|dropbox|figma|spotify|hubspot|salesforce|shopify|airtable|zapier)|(?:another|second|other|new) (?:g|e-?)mail account)\b/i,
+  contacts: /\b(my contacts?|address book|phone number of|follow[- ]?up with|reach out to|last (?:talked|spoke|emailed|heard)|(?:email|write to|text|call) (?:him|her|them|(?:the|my|our|all|every|each) (?:\w+ )?(?:customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?))|my (?:brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i,
+  rules: /\b(from now on|going forward|until (?:i say|i tell you|further notice)|standing (?:rules?|instructions?|orders?)|unmute|(?:stop|quit|no more) (?:\w+ ){0,2}(?:remind\w*|notif\w*|alert\w*|telling me|bugging me)|what did i tell you not|pre-?approv\w*|your rules?|(?:a |new )?rules? for you)\b/i,
+  models: /\b(groq|gemini|openrouter|cerebras|mistral|ollama|free (?:tier|apis?|llms?|models?|brains?)|your (?:models?|providers?|quota|limits?)|which (?:ai )?models? (?:are|do|can) you|out of (?:credits?|usage|tokens)|(?:token |your )?usage limits?)\b/i,
+  learning: /\b(improve yourself|self[- ]improve|post-?mortem|what went wrong|lessons? learned|learn from (?:this|that|it|your)|your (?:lessons?|mistakes?))\b/i,
+  library: /\b(skill library|find a skill|search (?:the )?skills|last time|earlier conversation|past conversations?|we (?:discussed|talked about)|what did (?:i|we) (?:say|ask|decide)|remember when|do you remember)\b/i,
+  business: /\b((?:my|our|the|his|her) (?:\w+ )?business(?:es)?(?! (?:logic|rules?|layer|objects?|cases?))|saunders|brevo|prospects?|emergency stop|stop everything)\b/i,
+  research: /\b(research|fact[- ]?check|(?:primary|reliable|credible) sources?|citations?|due diligence|market analysis|competitor analysis|literature review|how reliable)\b/i,
+  world: /\b(ask (?:chatgpt|claude)|second opinion|(?:generate|make|draw) (?:me )?an? (?:image|picture|logo)|wikipedia|(?:the|any|latest|today'?s) (?:news|headlines?)|exchange rate|who (?:is|was) [A-Z]?\w+)\b/i,
+  observe: /\b(observers?|watch[- ]only|instructure|homework|my (?:grades?|due dates?|canvas)|pairing code)\b/i,
+  delegation: /\b(sub-?agents?|delegat\w* (?:it|this|the)|team of|specialists?|deep (?:dive|research)|research|ultracode|in parallel)\b/i,
+  toolmaker: /\b(custom tool|your own tools?|run_tool|create_tool|(?:tool|script) for yourself|yourself (?:an? )?(?:new )?(?:tool|script))\b/i,
+  pet: /\b(desktop pet|(?:my|your|impex'?s?) pet)\b/i,
   // A timer, an alarm screen or an iPhone app is what the code is about; only a job for his own phone loads its tools (E-1190).
   iphone: /\b((?:on|from|to|with) my (?:i ?phone|phone|cell)|connect my i ?phone|do not disturb|flash ?light|low power|(?:set|start) (?:an? |the |my )?(?:alarm|timer) (?:for|at))\b(?!['’]s| app)/i,
   machines: /\b(cloud|computer use|which (machine|computer)|how much (ram|memory)|cpus?)\b/i,
@@ -93,7 +111,10 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   // everyday words must not load the data, lookup, goals, machines and browser tools on top of the coding ones: on the
   // coding evaluation (2026-12-09) that was half of every model call (about 33K of 70K characters) and the free models'
   // allowances ran out within one task (E-324). Such a group still loads when its own, specific words are there.
-  if (wanted.includes("code") && CODING_TASK.test(t)) {
+  const coding = CODING_TASK.test(t);
+  // A source file, a failing test or `npm test` says so as plainly as the word "code" does (E-1541).
+  if (coding && names.has("code") && !wanted.includes("code")) wanted.push("code");
+  if (coding && wanted.includes("code")) {
     for (let i = wanted.length - 1; i >= 0; i--) {
       const own = OWN_WORDS[wanted[i]!];
       if (own && !own.test(t)) wanted.splice(i, 1);
@@ -101,4 +122,14 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   }
   for (const g of [...wanted]) for (const also of NEEDS[g] ?? []) if (names.has(also) && !wanted.includes(also)) wanted.push(also);
   return wanted;
+}
+
+/**
+ * A request about code in the user's own folder, with no word that wants IMPEX's sandboxed project store (a document, a site, a
+ * sandbox, a workspace id). A model that loads the store anyway writes the program where the user does not find it, and then needs
+ * a shell command for every file it fetches back (E-1542, first seen as E-322).
+ */
+export function wantsOwnFolder(text: string): boolean {
+  const t = text.slice(0, 2000);
+  return CODING_TASK.test(t) && !OWN_WORDS.workspace!.test(t) && !OWN_WORDS.site!.test(t);
 }

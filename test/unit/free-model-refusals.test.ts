@@ -9,6 +9,9 @@ test("E-1282: 'come back in a second' said again after that second rests the mod
   let t = 1_000_000;
   const l = createLedger({ now: () => t });
   const refuse = () => { l.begin("kilo/x", 100); return l.limited("kilo/x", { retryAfterMs: 1000, message: "Provider returned error" }); };
+  l.begin("kilo/x", 100);
+  l.settled("kilo/x", { tokens: 10 }); // it answers now and then, as the model seen live did; one that never answered: model-ceilings-e1544.test.ts
+  t += 1000;
   assert.deepEqual(refuse(), { ms: 1000, hard: true, window: "minute" }, "the first time the provider's word counts");
   t += 200;
   assert.equal(refuse().ms, 1000, "a second request refused in the same second says nothing new");

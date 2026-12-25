@@ -1,8 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import os from "node:os";
+import path from "node:path";
 import { z } from "zod";
 import { runProcess } from "../../src/tools/builtin/pc.ts";
+import { createProcessManager } from "../../src/tools/builtin/processes.ts";
+import { NotAttempted } from "../../src/tools/outcome.ts";
 import { codeTools } from "../../src/tools/builtin/code.ts";
 import { serverShellTool } from "../../src/bridge.ts";
 
@@ -13,6 +16,24 @@ test("runProcess: a timeout kills the whole process group and settles at once, e
     (e: Error) => /timed out after 1s; last output:\nstarted/.test(e.message),
   );
   assert.ok(Date.now() - start < 5000);
+});
+
+test("E-1580: a program that waits for typed input gets none and goes on at once (it used to stand still until the time limit)", async () => {
+  const reads = "process.stdin.on('data', () => {}).on('end', () => console.log('no more input'));";
+  const r = await runProcess(process.execPath, ["-e", reads], { signal: new AbortController().signal, timeoutMs: 15_000 });
+  assert.equal(r.stdout.trim(), "no more input");
+  assert.equal(r.code, 0);
+});
+
+test("E-1640: a command for a folder that does not exist says so, instead of 'spawn bash ENOENT', and counts as not tried", async () => {
+  const gone = path.join(os.tmpdir(), "impex-no-such-folder-e1640"), signal = new AbortController().signal;
+  const says = (e: unknown) => e instanceof NotAttempted && e.message.includes(gone) && /no such folder/i.test(e.message);
+  await assert.rejects(runProcess(process.execPath, ["-e", "1"], { signal, timeoutMs: 15_000, cwd: gone }), says);
+  await assert.rejects(runProcess(process.execPath, ["-e", "1"], { signal, timeoutMs: 15_000, cwd: import.meta.filename }), NotAttempted, "a file is no folder to run in");
+  const pm = createProcessManager();
+  assert.throws(() => pm.start({ command: "echo hi", cwd: gone, owner: "a" }), says);
+  assert.equal(pm.list("a").length, 0, "nothing was started");
+  await assert.rejects(runProcess("impex-no-such-program", [], { signal, timeoutMs: 15_000, cwd: os.tmpdir() }), /ENOENT/); // a missing program is still named
 });
 
 test("runProcess: cancelling settles at once too", { skip: process.platform === "win32" && "process groups are a POSIX feature" }, async () => {

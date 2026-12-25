@@ -16,6 +16,7 @@ import { knownFolders, type KnownFolders } from "../../shared/known-folders.ts";
 import { holdOwn, ownsData, wroteOwn, type Change, type OwnPlace } from "../../shared/own-files.ts";
 import { PERMISSION_STATE, ownStateFiles, ownStateFolders } from "../../shared/own-state.ts";
 import { realish } from "../../shared/realpath.ts";
+import { lettersAway, splitCommand } from "../../shared/command-text.ts";
 import { settingsFiles } from "../../config/env-file.ts";
 import { fenceOn } from "../../shell/fence.ts";
 import { doorRefusal } from "./own-door.ts";
@@ -32,11 +33,11 @@ export const SAFETY_CODE: readonly string[] = [
   "src/directives/", "src/authz/", "src/pc-scopes.ts", "src/secrets/", "src/shell/",
   "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts",
   "src/tools/registry.ts", "src/tools/engine-folder.ts", "src/mcp/browser-target.ts", "src/mcp/tools.ts",
-  "src/tools/builtin/trust.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/fetch-url.ts",
+  "src/tools/builtin/trust.ts", "src/tools/builtin/scratch.ts", "src/tools/builtin/code-reach.ts", "src/tools/builtin/new-files.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/processes.ts", "src/tools/builtin/fetch-url.ts",
   "src/tools/builtin/hands.ts", "src/tools/builtin/own-door.ts", "src/config/own-secrets.ts", "src/config/env-file.ts",
-  "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/shared/own-files.ts", "src/shared/own-state.ts", "src/workspace/egress.ts", "src/pc-files.ts",
+  "src/shared/realpath.ts", "src/shared/read-start.ts", "src/shared/command-text.ts", "src/shared/command-parts.ts", "src/shared/command-marks.ts", "src/shared/powershell-text.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/shared/own-files.ts", "src/shared/own-state.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/server.ts", "src/http/login-guard.ts", "src/http/host-guard.ts", "src/http/who.ts", "src/chat/hub.ts", "src/shared/window-key.ts", "src/notify/approvals.ts", "src/desktop/electron/address.cjs", "src/desktop/electron/main.cjs", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
-  "src/config/paid.ts", "src/config/registry.ts", "src/override/",
+  "src/config/paid.ts", "src/config/registry.ts", "src/override/", "src/brain/initiative.ts", // the last one says whether full access is open
   "src/models/paid/", "src/models/providers/anthropic.ts", "src/brain/paid-help.ts", "src/brain/paid-words.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts", // what Michael's Claude credit may be spent on (ADR-0401)
 ];
 
@@ -69,6 +70,8 @@ export interface ProtectedOptions {
   selfRoot?: string | undefined;
   /** IMPEX's data folder, wherever IMPEX_DATA_DIR put it. */
   dataDir?: string | undefined;
+  /** Whose shell a command is written for: PowerShell on "win32", bash elsewhere. Default: this computer. */
+  platform?: NodeJS.Platform | undefined;
   /** This is the server that his computer writes to over ssh: what it brings is not put back. */
   linked?: boolean | undefined;
   /** Keeps a file of IMPEX's own program as it was before a change: as it is now, or `was` (null: it did not exist) when it changed already. */
@@ -257,10 +260,21 @@ function readsOnly(program: string, args: string[]): boolean {
  */
 export function commandWritesProtected(command: string, cwd: string, o: ProtectedOptions, depth = 0): string | undefined {
   if (!o.selfRoot) return undefined;
-  const dataDir = o.dataDir ?? path.join(o.selfRoot, "data");
+  // Read twice: as it is written, where every line of a text it carries counts as a command, and as the shell reads it,
+  // where an escaped quote (`it\'s; rm ...`) or a command inside double quotes ("$(rm ...)") hides nothing (E-1548).
+  const split = splitCommand(command, (o.platform ?? process.platform) === "win32");
+  for (const reading of new Set([command, ...[split.command, ...split.quoted].map(lettersAway)])) {
+    const refusal = segmentsWriteProtected(commandSegments(withoutLists(reading)), cwd, o, o.selfRoot, depth);
+    if (refusal) return refusal;
+  }
+  return undefined;
+}
+
+function segmentsWriteProtected(segments: string[][], cwd: string, o: ProtectedOptions, selfRoot: string, depth: number): string | undefined {
+  const dataDir = o.dataDir ?? path.join(selfRoot, "data");
   let dir = path.resolve(cwd);
   const named = new Map<string, string[]>(); // the shell's own names: for f in A B, X=A
-  for (const raw of commandSegments(withoutLists(command))) {
+  for (const raw of segments) {
     const words = raw.map(unquote);
     let start = 0;
     while (KEYWORDS.test(words[start] ?? "")) start++; // do cmd, then cmd

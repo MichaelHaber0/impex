@@ -2,7 +2,7 @@
 // Off unless IMPEX_PC_CONTROL=on. Everything that changes the computer asks first (governor); the shell
 // (PowerShell on Windows, bash on the Linux server) is the one way out of the process, injected as `exec` so
 // unit tests never start it. On Linux only the headless part exists: commands, files, system info.
-import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
+import { commandIsThirdParty, keepingScratch, thirdPartyIn, thirdPartyPlace, writingScratch } from "./trust.ts";
 import { fileWriteRefusal, keepFirst, runGuarded, type ProtectedOptions } from "./protected.ts";
 import { openForRead, readdirChecked, startChecked, writeChecked } from "../../shell/opened.ts";
 import { namesFolder } from "../../workspace/paths.ts";
@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { askExits, exitsNote } from "../../shared/exit-codes.ts";
 import { realish } from "../../shared/realpath.ts";
 import { fencedPlan } from "../../shell/fence.ts";
 import type { Risk, Tool, ToolContext, ToolOutput } from "../registry.ts";
@@ -59,6 +60,13 @@ export interface PcOptions {
 
 const MAX_CAPTURE = 200_000;
 
+/** Node names the program when the folder to run in is missing ("spawn bash ENOENT"), and a model then looks for bash (E-1640). */
+export function needFolder(dir: string): void {
+  let there = true;
+  try { there = fs.statSync(dir).isDirectory(); } catch (e) { there = !/^(?:ENOENT|ENOTDIR)$/.test((e as NodeJS.ErrnoException).code ?? ""); }
+  if (!there) throw new NotAttempted(`No such folder: ${dir}. Nothing was run. Name a folder that exists, or leave cwd out.`);
+}
+
 /** Run a program without a shell, capturing its output. Rejects on timeout or cancellation. */
 export function runProcess(
   file: string,
@@ -66,10 +74,12 @@ export function runProcess(
   { signal, timeoutMs, cwd, env }: { signal: AbortSignal; timeoutMs: number; cwd?: string; env?: Record<string, string> },
 ): Promise<PcExecResult> {
   return new Promise((resolve, reject) => {
+    if (cwd) needFolder(cwd);
     const windows = process.platform === "win32";
     // Its own process group off Windows, so a timeout can kill everything it started, not only the shell.
     const plan = fencedPlan(file, args); // on a fenced server the kernel keeps it from IMPEX's rules and keys (ADR-0091)
-    const child = spawn(plan.file, plan.args, { windowsHide: true, detached: !windows, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) });
+    // No input: nobody types here, and a program that waited for some stood still until the time limit (E-1580).
+    const child = spawn(plan.file, plan.args, { windowsHide: true, detached: !windows, stdio: ["ignore", "pipe", "pipe"], ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) });
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -290,13 +300,15 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: commandInput,
     async run({ command, cwd, timeout_s }, ctx) {
       // Safety code and permission state are never changed by a command (ADR-0281).
-      return runGuarded(command, cwd, guarded, async () => {
-        const r = await exec(command, { signal: ctx.signal, timeoutMs: (timeout_s ?? 60) * 1000, ...(cwd ? { cwd } : {}) });
-        const parts = [`exit code ${r.code}`];
-        if (r.stdout.trim()) parts.push(r.stdout.trim());
+      return runGuarded(command, cwd, guarded, () => keepingScratch(command, cwd, ctx, async () => {
+        const asked = askExits(command, desktop);
+        const r = await exec(asked.script, { signal: ctx.signal, timeoutMs: (timeout_s ?? 60) * 1000, ...(cwd ? { cwd } : {}) });
+        const { stdout, exits } = asked.read(r.stdout);
+        const parts = [`exit code ${r.code}${exitsNote(r.code, exits)}`];
+        if (stdout.trim()) parts.push(stdout.trim());
         if (r.stderr.trim()) parts.push(`stderr:\n${r.stderr.trim()}`);
-        return { text: parts.join("\n"), failed: r.code !== 0 };
-      }, { tainted: ctx.tainted });
+        return { text: parts.join("\n"), failed: r.code !== 0, ...(exits ? { exits } : {}) };
+      }, { platform }), { tainted: ctx.tainted });
     },
   };
 
@@ -339,8 +351,10 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
       const refusal = fileWriteRefusal(guarded, file);
       if (refusal) throw new Error(refusal);
       keepFirst(guarded, file);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      writeChecked(file, content, { append: Boolean(append) });
+      writingScratch(file, ctx, !append, () => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        writeChecked(file, content, { append: Boolean(append) });
+      });
       return `${append ? "Appended" : "Wrote"} ${content.length} characters to ${file}.`;
     },
   };

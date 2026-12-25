@@ -39,7 +39,7 @@ import { createExperience, type Experience } from "./memory/experience.ts";
 import { createInsightStore, insightTools, keywords, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
 import { recentTasks } from "./memory/tasks.ts";
 import { PROVIDER_NAMES, type TaskRecord } from "./brain/agent.ts";
-import { groupsFor } from "./brain/intent.ts";
+import { groupsFor, wantsOwnFolder } from "./brain/intent.ts";
 import { makerGroups } from "./brain/deliverables.ts";
 import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
@@ -628,8 +628,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       // Its free plan's 8,000 tokens a minute (console.groq.com/docs/rate-limits, read 2026-12-16) is not set here: the first
       // reply's headers say it, and the Groq adapter's own 15,000-character cap already sends the small-window form (ADR-0282).
       if (id === "groq") return { charsPerToken: 2.7, limits: { tpd: 200_000 } };
-      const limits = freeProvider(id)?.limits;
-      return limits ? { limits } : undefined;
+      const known = freeProvider(id);
+      return known?.limits || known?.ceiling ? { ...(known.limits ? { limits: known.limits } : {}), ...(known.ceiling ? { ceiling: known.ceiling } : {}) } : undefined;
     },
   });
   // Order: Configured providers in IMPEX_MODEL_ORDER. Each contributes every model it has for IMPEX
@@ -1367,7 +1367,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       token: process.env.IMPEX_PC_TOKEN.trim(), fetch: toPc,
       ...(pcControl ? { control: pcControl } : {}),
       // A question the PC's own rules put to Michael goes to his phone, never answered by a model.
-      ask: askMichael, saveDir: path.join(config.dataDir, "screenshots"), attended: () => !currentTaskOrigin()?.unattended,
+      ask: askMichael, saveDir: path.join(config.dataDir, "screenshots"), attended: () => !currentTaskOrigin()?.unattended, often: () => currentTaskOrigin()?.often,
       fullAccess: () => currentTaskOrigin()?.fullAccess, proof: safeword.proof,
       paid: () => handOn(currentTaskOrigin()),
     })] : []),
@@ -1667,6 +1667,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
 
   let inFlight = 0;
+  // IMPEX's own setting, never tool output; without it a model asked to work "in your workspace" guessed /home/impex/workspace,
+  // /workspace or a temp path (E-321). The coding prompt holds it; any other job that names the workspace is told as well (E-1641).
+  const workspaceLine = `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.`;
+  const workspaceFor = (objective: string) => hostOn && /\bworkspace\b/i.test(objective) && !groupsFor(objective, tools.groups()).some((g) => g === CODE_GROUP || g === SELF_GROUP) ? workspaceLine : "";
   const inner = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits, paid: claude.lane,
     tasksFile,
@@ -1754,14 +1758,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
     command: (text, { freeOnly }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) }),
-    // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
-    // guessed /home/impex/workspace or a temp path (E-321).
-    groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", selfOn ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
+    // "Your workspace" is his folder; the group of that name is a separate store (E-1542). Without his folder it is the right place.
+    groupMisfit: (group, objective) => group === WORKSPACE_GROUP && hostOn && wantsOwnFolder(objective)
+      ? `the "${WORKSPACE_GROUP}" tools are IMPEX's own separate sandbox; files made there do not land in the user's folder. His workspace folder is ${path.resolve("workspace")}: write there with write_code or edit_code and test with run_checks, which you already have. Load this group again only if the job needs a sandbox, a Word, Excel, PowerPoint, PDF or ZIP file, or a website.`
+      : undefined,
+    groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? workspaceLine : "", selfOn ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
     // Whether he refers back is read from his request alone: the prompt of a goal's session itself says "where you left off".
-    memoryBlock: (objective, sessionId, request = objective) => [clockLine(now()), elsewhere(sessionId, request), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
+    memoryBlock: (objective, sessionId, request = objective) => [clockLine(now()), workspaceFor(request), elsewhere(sessionId, request), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     // The small-window form (ADR-0282): the clock, fewer notes in less room, and every standing rule and constitution line.
-    compactMemoryBlock: (objective, sessionId) => [clockLine(now()), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
+    compactMemoryBlock: (objective, sessionId, request = objective) => [clockLine(now()), workspaceFor(request), memory.relevantBlock(objective, COMPACT_MEMORY_NOTES, COMPACT_MEMORY_CHARS, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(sessionHoldsPrivate(sessionId)), businessOs.constitution.promptBlock(sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n\n"),
     skillsBlock: (objective, sessionId) => [skills.relevantBlock(objective, 4, { includePrivate: sessionHoldsPrivate(sessionId) }), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {

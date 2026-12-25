@@ -4,8 +4,9 @@
 // of the answer and keeps the task from being recorded as done. Code that changed is done only after a passing
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
+import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenCheck, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
+import { doings, filesChangedBy, kindOf, objectsOf, onlyShows, pipeWorked, TRIED, type CommandKind } from "./command-kind.ts";
 import { askedFor, buildHolds, claimed, pageChange } from "./page-change.ts";
-import { CHANGES_CODE, COMMAND_TOOLS, deepCodeGate, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 import { inertCommand, lookedAfter } from "../shared/inert-command.ts";
 
@@ -54,14 +55,131 @@ const FAMILY: Record<string, string> = {
 };
 const familyOf = (tool: string) => FAMILY[tool] ?? tool;
 
+const CHANGING = /^(?:write|edit|editor|create|append|overwrite|replace|save|patch|update|insert|delete|remove|rename|move|copy|send|reply|publish|upload|schedule|book|pay|bash|shell|terminal|exec|execute|run)$/;
+/** A call of a tool that does not exist, by a name that says it changes something (`edit_file`, `Bash`): nothing was done (E-1643). */
+function invented(s: StepRecord): boolean {
+  if (s.ok || s.risk || !/^Unknown tool: /.test(s.output)) return false;
+  const words = s.tool.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase().split(/[^a-z]+/);
+  return !/^(?:get|list|read|find|search|show|check|view|fetch)$/.test(words[0]!) && words.some((w) => CHANGING.test(w));
+}
+
+/** The command line of a step, with what was meant as one: a refused sandbox run of "find" (E-1642). */
+function commandOf(s: StepRecord): string | undefined {
+  const i = inputOf(s);
+  if (COMMAND_TOOLS.has(s.tool) || invented(s)) return typeof i.command === "string" ? i.command : undefined;
+  if (s.tool === "git") return typeof i.args === "string" ? `git ${i.args.replace(/^\s*git\s+/, "")}` : undefined;
+  if (s.tool !== "workspace_run" || !s.rejected) return undefined;
+  return [i.entry, ...(Array.isArray(i.args) ? i.args : []).map((a) => `'${String(a).replaceAll("'", "")}'`)].join(" ");
+}
+const kinds = new WeakMap<StepRecord, CommandKind>();
+const kindOfStep = (s: StepRecord): CommandKind => {
+  let k = kinds.get(s);
+  // For the sandbox a model writes bash on every computer: in PowerShell's reading a backtick would hide the "rm" in `rm a.csv`.
+  if (!k) { const c = commandOf(s); kinds.set(s, k = c === undefined || (s.tool === "workspace_run" && c.includes("`")) ? { kind: "act" } : kindOf(c)); }
+  return k;
+};
+/**
+ * Whether a step worked, by the exit code of its programs where the shell told it (E-1643): `npm test | tail` and
+ * `git push | tail` end well whatever became of the tests and the push, a search behind them that finds nothing makes a line
+ * fail that did its work, and Windows PowerShell calls a line failed because its tests printed a warning.
+ */
+function worked(s: StepRecord): boolean {
+  const tests = s.exits && checkPassed(s), piped = pipeWorked(s);
+  return tests !== false && piped !== false && (s.ok || piped === true || (tests === true && kindOfStep(s).kind === "test"));
+}
+/** A step that worked and shows or did something, so that a look before it which failed was not the last word: not a mere `cd` or `echo`. */
+const shows = (s: StepRecord): boolean => worked(s) && (isCommand(s) ? kindOfStep(s).kind !== "talk" : s.risk !== undefined && s.risk !== "read_only");
+/** Whether a failed look leaves nothing undone: something worked after it, or it was a search that found nothing. */
+function lookIsOver(s: StepRecord, later: readonly StepRecord[]): boolean {
+  if (kindOfStep(s).search && /^exit code 1\b/.test(s.output) && !/\nstderr:/.test(s.output) && s.output.length < 500) return true;
+  const command = commandOf(s) ?? "";
+  // The same file read by a reading tool is that look, made another way.
+  return later.some((x) => shows(x) || (x.ok && x.risk === "read_only" && pathOf(x) !== undefined && command.toLowerCase().includes(baseOf(pathOf(x)!))));
+}
+const isCommand = (s: StepRecord): boolean => COMMAND_TOOLS.has(s.tool) || s.tool === "git";
+const changesFile = (s: StepRecord): boolean => /^(?:code|file)-change$/.test(familyOf(s.tool));
+/** A script or a build, of which the command line does not say what it does. */
+const SCRIPT = /^(?:(?:node|nodejs|python3?|py|ruby|perl|php|deno|bun|tsx|ts-node|bash|sh|zsh|pwsh|powershell) (?!-)|make\b|(?:npm|pnpm|yarn|bun) (?:run|start|exec)\b|npx |\.{0,2}[\\/]\S)/i;
+/** What git leaves behind for others to find: another git command does not stand for it. */
+const LASTS = /^git (?:commit|push|merge|rebase|tag|cherry-pick|revert|am)$/;
+/**
+ * Whether later steps made a failed command good: with the same tool any that did something (a build script that failed may be
+ * replaced by quite another one) and, where it is plain what the failed line was about, names that or runs a script; with another
+ * command tool only when all that the failed line does was done again; with a file tool when changing just that file is all that
+ * the line does.
+ * A look, an `echo` and a passed `test -f` settle nothing: `ls` does not make the archive that `tar` could not. Tests that
+ * pass settle a failed try of the code they test, not a push; tests that failed are settled by tests that pass (E-1643).
+ */
+function commandMadeGood(s: StepRecord, later: readonly StepRecord[]): boolean {
+  const command = commandOf(s), mine = command === undefined ? [] : doings(command);
+  const byTests = kindOfStep(s).kind === "test" || mine.every((d) => TRIED.test(d));
+  const looked = command !== undefined && onlyShows(command);
+  const did = later.filter((x) => worked(x) && isCommand(x) && /^(?:act|test)$/.test(kindOfStep(x).kind) && (looked || !onlyShows(commandOf(x)!)));
+  if (checkPassed(s) === false) return did.some((x) => checkPassed(x) === true);
+  if (hiddenCheck(s) !== undefined && kindOfStep(s).kind === "test") return did.some((x) => checkPassed(x) ?? kindOfStep(x).kind === "test"); // nothing shows how they ended
+  if (/\bnothing to commit, working tree clean\b/.test(s.output) && mine.every((d) => /^git (?:add|commit)$/.test(d))) return true; // it is committed
+  const lasts = mine.some((d) => LASTS.test(d)), about = command === undefined ? [] : objectsOf(command);
+  if (!lasts && did.some((x) => x.tool === s.tool && (byTests || kindOfStep(x).kind === "act") && (!about.length || kindOfStep(x).kind === "test" || about.some((w) => commandOf(x)!.toLowerCase().includes(w)) || doings(commandOf(x)!).some((d) => SCRIPT.test(d))))) return true;
+  if (s.denied) return false; // what was not allowed is not made good by another tool: it is said
+  if (command === undefined) return did.length > 0; // called with no command at all
+  const files = filesChangedBy(command);
+  if (files?.every((f) => later.some((x) => x.ok && changesFile(x) && pathOf(x) !== undefined && samePath(pathOf(x)!, f)))) return true;
+  const done = new Set(did.flatMap((x) => doings(commandOf(x)!)));
+  return mine.length > 0 && mine.every((d) => done.has(d));
+}
+
+/** A command that did something and names this file. */
+const actsOn = (x: StepRecord, file: string): boolean => COMMAND_TOOLS.has(x.tool) && worked(x) && kindOfStep(x).kind === "act" && commandOf(x)!.toLowerCase().includes(baseOf(file)) && !onlyShows(commandOf(x)!);
+/** An edit whose old and new text are the same, of a file that another step of the task did change: nothing is left to do. */
+function changesNothing(s: StepRecord, steps: readonly StepRecord[]): boolean {
+  const i = inputOf(s), file = pathOf(s);
+  return !s.denied && /^(?:edit_code|edit_file)$/.test(s.tool) && typeof i.old_text === "string" && i.old_text === i.new_text && file !== undefined
+    && steps.some((x) => ((x.ok || x.madeGood === true) && changesFile(x) && pathOf(x) !== undefined && samePath(pathOf(x)!, file)) || actsOn(x, file));
+}
+
 // Who or what an action acts on, as against where its result is put (a path, a file name, a title). A call refused for
 // its input did nothing, and its placement may be the very thing that was wrong ("slides" with no extension), so a
 // corrected call may put the result elsewhere; it must still act on whoever the refused call named (E-96).
-const IDENTITY_KEYS = TARGET_KEYS.filter((k) => !["path", "file", "name", "title"].includes(k));
-function identityMatches(failed: StepRecord, later: StepRecord): boolean {
-  const a = failed.input && typeof failed.input === "object" ? (failed.input as Record<string, unknown>) : {};
-  const b = later.input && typeof later.input === "object" ? (later.input as Record<string, unknown>) : {};
-  return IDENTITY_KEYS.every((k) => !(k in a) || JSON.stringify(sortKeys(a[k])) === JSON.stringify(sortKeys(b[k])));
+const NAME_KEYS = ["path", "file", "name", "title", "subject"];
+const IDENTITY_KEYS = TARGET_KEYS.filter((k) => !NAME_KEYS.includes(k));
+const PEOPLE_KEYS = ["to", "cc", "recipient", "recipients"];
+const equal = (a: unknown, b: unknown) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
+/** The name without its extension; "note.docx.md" is the text of "note.docx". */
+const stem = (name: string) => name.replace(/(?<=\.(?:docx|xlsx|pptx|pdf|html))\.(?:md|txt)$/, "").replace(/(?<=[^/])\.[a-z0-9]{1,5}$/, "");
+/** Whether two calls name the same thing: the same path (one may be written in full), or the same file name or title, whatever its extension. */
+function sameName(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const names = (i: Record<string, unknown>) => NAME_KEYS.flatMap((k) => (typeof i[k] === "string" && (i[k] as string).trim() ? [{ path: PATH_KEYS.has(k), text: stem(norm((i[k] as string).trim())) }] : []));
+  return names(a).some((x) => names(b).some((y) => (x.path && y.path ? samePath(x.text, y.text) : baseOf(x.text) === baseOf(y.text))));
+}
+/** The lines of all texts in a call, but for who it is for, where it goes and what it replaces. */
+function linesOf(input: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const take = (v: unknown): void => {
+    if (typeof v === "string") out.push(...v.split("\n").map((l) => l.trim()).filter((l) => l.length > 2));
+    else if (v && typeof v === "object") Object.values(v).forEach(take);
+  };
+  for (const [k, v] of Object.entries(input)) if (!NAME_KEYS.includes(k) && !IDENTITY_KEYS.includes(k) && k !== "old_text") take(v);
+  const old = new Set(typeof input.old_text === "string" ? input.old_text.split("\n").map((l) => l.trim()) : []);
+  return [...new Set(out)].filter((l) => !old.has(l));
+}
+/** Whether an edit, made in the text that another one was to replace, leaves what that one was to put there: "2.9%" to "3.3%" is "Square,2.9%" to "Square,3.3%" (E-1795). */
+const makes = (edit: Record<string, unknown>, other: Record<string, unknown>): boolean =>
+  edit.find !== "" && String(other.find).includes(String(edit.find)) && String(other.find).replace(String(edit.find), () => String(edit.replace ?? "")) === String(other.replace ?? "");
+/**
+ * Whether a later call does the job of one that was refused for its input (E-96, E-1643): it acts on whoever that one
+ * named, and is about the same thing: the same id, name or path, or the same content under another name. A second file that
+ * was written does not stand for a first that never was. A call that named nothing at all is any later one of its kind.
+ */
+function sameJob(refused: StepRecord, later: StepRecord): boolean {
+  const a = inputOf(refused), b = inputOf(later);
+  if (!IDENTITY_KEYS.every((k) => !(k in a) || equal(a[k], b[k]))) return false;
+  const named = NAME_KEYS.some((k) => typeof a[k] === "string" && (a[k] as string).trim() !== ""), edit = !named && typeof a.find === "string" && typeof b.find === "string";
+  const lines = linesOf(named || edit ? { ...a, workspace: undefined } : a); // the project is where it goes: every other file of it has that in common
+  if (a.id !== undefined || a.url !== undefined || (!named && (!lines.length || PEOPLE_KEYS.some((k) => k in a)))) return true;
+  if (named && sameName(a, b)) return true;
+  if (edit && (makes(b, a) || makes(a, b))) return true;
+  const there = new Set(linesOf(b)), found = lines.filter((l) => there.has(l)).length;
+  return found > 0 && (named ? found === lines.length : found * 2 >= lines.length);
 }
 
 /** The files a step made, by the names its call and its result give them. */
@@ -140,15 +258,17 @@ function byHandSettled(steps: readonly StepRecord[], i: number, said: { asked?: 
 /**
  * Actions (anything not read-only) that did not succeed and were not settled later in the task. Settled: the very
  * same call succeeded later, or (for a clear failure, not an unknown outcome) a later action of the same kind succeeded on
- * the same target, the model having corrected its input. A call refused for its input before it acted (`rejected`) is
- * also settled by a later success of the same kind that acts on everyone it named, wherever it puts the result: an
- * email_draft without `to` by the draft with `to`, a file name without an extension by the file under a proper one
- * (E-96). A read never settles an action; a refusal by the governor or Michael is never `rejected`.
+ * the same target, the model having corrected its input. A call refused for its input before it acted (`rejected`) is also
+ * settled by a later one of its kind that does the same job (`sameJob`): an email_draft without `to` by the draft with
+ * `to`, a file name without an extension by the file under a proper one (E-96). A failed change of a file is settled when
+ * the file holds it now, whoever wrote it (`madeGood`), a failed command by what `commandMadeGood` says (E-1643). A read
+ * never settles an action; a refusal by the governor or Michael is never `rejected`.
  */
 export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false, said: { asked?: string | undefined; answer?: string | undefined } = {}): Unsettled[] {
   const out = new Map<string, Unsettled>();
   steps.forEach((s, i) => {
-    if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps) || wasALook(s)) return;
+    const nothing = invented(s);
+    if (worked(s) || (!nothing && (!s.risk || s.risk === "read_only" || isCheckRun(s, i, steps) || wasALook(s)))) return;
     const sig = signature(s);
     const later = steps.slice(i + 1);
     // A failed site test is settled only by a test of the same site that looked at least as closely (E-1395).
@@ -157,7 +277,7 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
       out.set(`site_check ${siteKey(s)}`, { tool: s.tool, state: replanned(i) ? "replaced" : "failed", detail: reason(s) });
       return;
     }
-    if (later.some((x) => x.ok && signature(x) === sig) || needsNoDelivery(s, steps)) return;
+    if (later.some((x) => worked(x) && signature(x) === sig) || needsNoDelivery(s, steps)) return;
     // A command that only waits or looks left nothing behind: what was looked at after it settles it (E-888).
     if (s.tool === "run_command" && !s.denied && inertCommand(s.input) && lookedAfter(steps, i)) return;
     // A picture that did not come, for a site that passed its full test afterwards: that test fails on a missing picture, so the
@@ -167,15 +287,23 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     // nothing is left undone by it (E-1294).
     if (s.tool === "site_build" && !s.denied && !s.unknown && /nothing was written/i.test(s.output.split("\n")[0]!)
       && steps.some((x) => x.tool === "site_build" && x.ok && siteDirOf(x) === siteDirOf(s)) && later.some((x) => siteProved(x) && siteDirOf(x) === siteDirOf(s))) return;
+    // A command that only read did nothing, whatever became of it, also when it ran into its time limit (E-1642).
+    const look = !s.denied && s.approved !== false && kindOfStep(s).kind === "look";
+    if (look && lookIsOver(s, later)) return;
     if (byHandSettled(steps, i, said)) return;
     if (nothingLost(steps, i)) return;
     const prior = out.get(sig);
-    const unknown = Boolean(s.unknown) || prior?.state === "unknown";
-    if (!unknown) {
-      const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x.tool) === familyOf(s.tool);
-      if (later.some((x) => sameKind(x) && sameTarget(x, s))) return;
+    const unknown = !look && (Boolean(s.unknown) || prior?.state === "unknown");
+    if (!unknown && !look) {
+      const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && (nothing || familyOf(x.tool) === familyOf(s.tool));
+      const file = pathOf(s);
+      if (nothing && later.some((x) => sameKind(x) && (x.tool === "pc_do" || (isCommand(x) ? (file ? actsOn(x, file) : /^(?:act|test)$/.test(kindOfStep(x).kind)) : sameJob(s, x))))) return;
+      if (isCommand(s) ? commandMadeGood(s, later) : !nothing && later.some((x) => sameKind(x) && sameTarget(x, s))) return;
+      if (s.madeGood || changesNothing(s, steps)) return;
+      // What a refused change of a file was to write may also stand in a command ("cat > file").
+      const byCommand = (x: StepRecord) => changesFile(s) && COMMAND_TOOLS.has(x.tool) && worked(x) && kindOfStep(x).kind === "act";
       // An edit was meant for the file it names: only the same tool may put it right somewhere else (E-1422).
-      if (s.rejected && !s.denied && later.some((x) => sameKind(x) && (s.tool !== "workspace_edit" || x.tool === s.tool) && identityMatches(s, x))) return;
+      if (s.rejected && !s.denied && later.some((x) => (sameKind(x) || byCommand(x)) && (s.tool !== "workspace_edit" || x.tool === s.tool) && sameJob(s, x))) return;
     }
     // Only a clear failure can be replanned around: never an unknown outcome (it may have happened) and never a refusal
     // or a decline (a replan must not route around a permission).
@@ -516,15 +644,16 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
   if (lastChange < 0) return undefined;
   const runs = steps.map((s, i) => [s, i] as const).filter(([s]) => isCheckStep(s));
   const after = runs.filter(([, i]) => i > lastChange);
-  const passed = after.filter(([s]) => s.ok && (!/^(run_checks|self_check)$/.test(s.tool) || /^PASSED/.test(s.output)) && (!COMMAND_TOOLS.has(s.tool) || /^exit code 0\b/.test(s.output)));
+  const passed = after.filter(([s]) => checkPassed(s));
   if (passed.some(([, i]) => hollowCheck(steps, i) === undefined)) return undefined;
   const say = "The answer says the checks passed, but";
   if (passed.length) return `${say} ${hollowCheck(steps, passed[0]![1])}.`;
-  const failed = runs.filter(([s]) => !s.ok || (/^(run_checks|self_check)$/.test(s.tool) && !/^PASSED/.test(s.output)));
+  const failed = runs.filter(([s]) => !checkPassed(s));
+  if (!after.length && steps.slice(lastChange + 1).some((s) => hiddenCheck(s) !== undefined)) return `${say} nothing shows whether the last one passed.`;
   if (!failed.length) return `${say} no check ran after the last change.`;
   const counts = new Map<string, number>();
   for (const [s] of failed) counts.set(checkName(s), (counts.get(checkName(s)) ?? 0) + 1);
-  const ever = (name: string) => runs.some(([s]) => checkName(s) === name && s.ok);
+  const ever = (name: string) => runs.some(([s]) => checkName(s) === name && checkPassed(s));
   const parts = [...counts].slice(0, 3).map(([name, n]) => `${name} failed${n > 1 ? ` ${n} times` : ""}${ever(name) ? "" : " and never passed"}`);
   return `${say} ${parts.join("; ")}${after.length ? "" : ", and no check ran after the last change"}.`;
 }
@@ -535,6 +664,7 @@ export function taskEvidence(steps: readonly StepRecord[], answer?: string, repl
   const gate = codeGate(steps);
   // NARROWED first: the reason names the runs, and a filter may itself contain "failed" (review of PR 93).
   const why = gate.why?.startsWith(NARROWED) ? "only some of the tests ran after the last code change, never the whole check"
+    : gate.why?.startsWith(HIDDEN) ? "a test or typecheck ran after the last code change, but nothing shows whether it passed"
     : /never ran or loaded/.test(gate.why ?? "") ? gate.why!.split(HOLLOW_ADVICE)[0]!
     : /failed/.test(gate.why ?? "") ? "the last test or typecheck run after the last code change failed" : "no test or typecheck ran after the last code change";
   const site = contradictedSite(earlier.length ? [...earlier, ...steps] : steps, answer); // a site is as good as its last test, whichever run did it (E-1419)
