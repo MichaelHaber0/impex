@@ -69,3 +69,8 @@ test("E-2022: what he takes back or keeps for himself is held as well, and a mes
   playbookHold({ tool: "email_send", input: { to: "bob@example.com" }, risk: "consequential", earlier: [] }, { said: ["\n".repeat(20_000)] });
   assert.ok(performance.now() - from < 200);
 });
+
+test("E-2026: an ordered mail goes though what he dictates in it forbids mails until Monday", async () => {
+  for (const text of ['Email bob@example.com the quote and tell him "don\'t send anything until Monday".', "Email bob@example.com the quote and tell Jane don't send anything until Monday."]) assert.equal((await sent("full", [text])).mails, 1, text);
+  assert.equal((await sent("full", ["Email bob@example.com the quote. No, don't send any emails until Monday."])).mails, 0);
+});
