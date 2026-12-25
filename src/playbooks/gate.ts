@@ -43,6 +43,8 @@ export function wordsHoldBack(words: string): boolean {
 
 /** What "don't send" is about when it is all there is to send: "don't send it", "do not send", "don't mail it yet". */
 const ALL_OF_IT: ReadonlySet<string> = new Set(["it", "them", "this", "that", "these", "those", "any", "anything", "anyone", "anybody", "yet", "now", "today", "out", "off", "before", "until", "unless", "without", "and", "or", "but"]);
+/** Said before he takes it back, so "don't" still starts the clause: "actually dont send it", "on second thought don't" (E-2025). */
+const SECOND_THOUGHT = /^(?:actually|h+m+|u+[hm]+|a+h+|o+h+|well|wait|sorry|no|nah|nope|nvm|nevermind|please|pls|on|second|thoughts?)$/;
 /**
  * Whether these words keep every send of the task back (E-983). "Email Bob the report, but don't send the photos", "Tell Jane not to send
  * it" and "Email the draft to the client" still ask for a message: a step that sends it is done only when something went out.
@@ -56,7 +58,7 @@ export function holdsEverySend(words: string): boolean {
   /** Said to IMPEX: "but don't ...", "I don't want you to ..."; not "tell Jane not to ..." nor "that he should not ...". */
   const order = (n: number) => {
     let b = n - 1;
-    while (b >= 0 && ADVERBS.has(ws[b]!)) b--;
+    while (b >= 0 && (ADVERBS.has(ws[b]!) || SECOND_THOUGHT.test(ws[b]!))) b--;
     return b < 0 || BOUNDARY.test(ws[b]!) || STARTS.has(ws[b]!) || ws[b] === "you" || /^(?:want|need)$/.test(ws[n + 1] ?? "");
   };
   return ws.some((w, i) => (SEND_VERBS.has(w) || ADDRESSED.has(w)) && no.has(i) && order(no.get(i)!)
