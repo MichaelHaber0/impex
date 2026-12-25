@@ -38,12 +38,12 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   "Verified capabilities vs not" below and in `docs/evals/`.
 - `docs/capabilities.json`: 75 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
 
-## What runs where (2026-12-25 18:45 UTC, from the deploy reports; `HANDOFF.md`)
+## What runs where (2026-12-25 20:45 UTC, from the deploy reports; `HANDOFF.md`)
 | Where | Runs `main` | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 00857df | 2026-12-25 18:20 | quit the window, `git reset --hard b17560e6` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261225T181930Z` in the PC's backups folder |
-| Server, owner's agent (`impex.service`) | b3704c66 | 2026-12-25 18:18 | by itself (updater), or the release folder `owner-df7c43708f58` before it; `.env` stays as it is |
-| Server, public iMessage line and its broker | 8815500 | 2026-12-25 05:17 | `rollback.sh` in `pre-public-line-8815500c-20261225T051302Z` |
+| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 2ad3ae6 | 2026-12-25 20:13 | quit the window, `git reset --hard 00857dfe` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261225T201248Z` in the PC's backups folder |
+| Server, owner's agent (`impex.service`) | 7c54dac | 2026-12-25 20:12 | by itself (updater), or the release folder `owner-b3704c66dbb7` before it; `.env` stays as it is |
+| Server, public iMessage line and its broker | df7c437 | 2026-12-25 18:45 | `rollback.sh` in `pre-public-line-df7c4370-20261225T074614Z` |
 | Server, public website (`impex-public.service`) and its broker | 0cbd3cd | 2026-12-13 | public AI is off there |
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
@@ -84,6 +84,7 @@ Live-verified 2026-12-04/05 on keyless free models (S-01, `docs/evals/live-proof
 Live-verified on the PC 2026-12-22 with its own free keys (`npm run live:verify`, `docs/evals/live-verify-2026-12-22.md`): on 04699b3 the website test PASS in 793 s (2 builds, 2 site checks, $0) after three FAILs on older commits; on 5889026 the research test PASS (314 s); on c52ee8c node, doctor, health, sign-in and the notification row PASS, `owner-emails` FAIL (not set there), Groq's private form FAIL (empty reply). Each once: a pass, not a rate.
 Live in a cloud container 2026-12-24 on keyless free models, branch of PR 210 (`docs/evals/live-site-2026-12-24.md`): the website request PASS in 840 s and, on the newest code, 216 s; of eight small apps the newest is a full pass (27 min), two more worked but fell short. Not the PC, no rate.
 Live-verified on a real phone 2026-12-23 04:13-04:22Z, public iMessage line (`HANDOFF.md`, E-1304): "Read" shows (8 of 8 marks taken) and a reminder arrived 1.5 s after it was due. On the owner's line the mark is unproven, and some replies are never confirmed as delivered (E-1305).
+Live on the server 2026-12-25, public iMessage line on 8815500c and then df7c4370: made-up voice notes (15 s and 300 s), a 12-megapixel picture and a PDF went through its own ffmpeg and pdftotext under the 180 MB limit; three real answers delivered on the first of the two (3.3, 3.5 and 23.5 s). Not seen there with a real message yet: a voice note, a picture, a PDF, a call, the weather.
 Live-verified 2026-12-23/24 in a cloud container, public iMessage line with invented people on four keyless free models (PR 205, `npm run eval:talk:live`, `docs/evals/public-talk-2026-12-23.md`): 570 of 578 checks in seven runs, half of the answers within 6 to 8 s (37 s in one slow hour); reminders, files, jobs, weather, forgetting and a model limit judged by what was really there. A pretend phone stood in for Photon; the server's Groq and Gemini were not part of it.
 Not live-verified (owner access needed): Business OS with real Brevo/Gmail/web research, the paid help from Claude (ADR-0401: built, never
 used, waits for the owner's key; E-1892), studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, rollback after a failed self-restart,

@@ -17,12 +17,23 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-25: public iMessage line on the big release and on df7c4370, and scripts for its moves (Claude Code, branch claude/project-thread-m89wzj, PR #281; E-1306)
+- Changed: `deploy/public-line/` (prepare, try, switch, way back; `README.md`), and `src/public/index.ts`: the line ends when it is asked to stop (E-1306, not on the server yet).
+  On the server, on the owner's word each time: 58890260 to 8815500c at 05:17Z, then df7c4370 at 18:45Z. Both units, the broker first.
+- Verified on the server: stopped 8 s and 4 s, listening after at most 32 s and 28 s, every count equal, databases `quick_check` ok, 0 restarts, 0 errors, 0 out-of-memory
+  lines. After an hour on 8815500c: 3 of 3 real texts answered, line peak 140 of 180 MB, broker 107 of 130 MB. After 10 minutes on df7c4370: no fault, no text came in yet.
+- Verified before, simulated: `public-line-move.test.ts` (a made-up server that fails in five ways), rehearsals there and back, eleven load scenarios under 180 MB.
+- Not verified: a real voice note, picture, PDF, call or weather question on these versions.
+- Open: the owner's voice note from a phone. The restart needs the owner's own answer, in the thread that does it, to a question that names it. From now on the updater
+  moves the line (ADR-0409, PR 292): it keeps changing the same two drop-ins, `99-release-r202612250746-df7c4370.conf`; add no newer one beside them.
+
 ## 2026-12-25: deploys 21 and 22, the way to his PC is open, four pull requests joined (Claude Code, deploy thread, PR 308; E-2045..E-2047)
 - Live: 21 = df7c4370 (long goals 2) on the server 07:37Z, b17560e6 on the PC 07:39Z; 22 = b3704c66 (safeword, PRs 242 and 290) on the server 18:18Z by its own updater, 00857dfe on the PC 18:20Z. The bridge units went in by hand 18:39Z: a job from the server was answered by his PC.
-- Joined here: PRs 299, 291, 293, 207. Added: the fence lets Node read the package.json beside `data/` (E-2047); the bridge test waits until the way is open, because `systemctl` waits for IMPEX alone.
-- Verified: the fence test with a real kernel fence as an ordinary user, red without the cure. Not verified: this release on PC and server.
+- Joined here: PRs 299, 291, 293, 207; after them 309, 310, 280 (small). Added: the fence lets Node read the package.json beside `data/` (E-2047); the bridge test waits until the way is open, because `systemctl` waits for IMPEX alone.
+- Verified: the fence test with a real kernel fence as an ordinary user, red without the cure.
 - Learned: a program that runs "in the fence" in a test with a stand-in fence proves nothing about the fence; after each deploy run one workspace program on the server.
-- Open: `shut` in `src/app.ts` should cover every fenced server, also one with only the Business OS on.
+- Live as deploy 23: 7c54dacd on the server 20:12Z, 2ad3ae60 on the PC 20:13Z; a workspace program, a test run in the fence and a job for the PC worked there.
+- Not changed, looked at: `shut` in `src/app.ts` leaves out a Linux desktop with the Business OS on and no fence. There the Business OS already refuses to run, and his own shell must not stop.
 
 ## 2026-12-25: a long goal tried away from the owner's IMPEX, and four small faults (Claude Code, branch claude/project-thread-gamt8u, after PR 282; E-2145..E-2151)
 - Changed: `scripts/own-impex.ts`, `scripts/live-verify.ts` (`--own`),
@@ -58,6 +69,7 @@ Format:
 ## 2026-12-25: Clicks by place in his browser after outside text (Claude Code, branch claude/project-thread-4w5f33)
 - Changed: `src/mcp/browser-target.ts`, `src/mcp/tools.ts`, `scripts/browser-check.ts`; ADR-0087, E-1949. Right before a click by position the page is asked what lies there.
 - Checked: `browser-controls-e1754`; `check:browser` 15 of 15 and 274 places on made-up pages with the real browser server and headless Chromium, none pressed something harmful.
+- Then (PR 280, after its first part went to main with PR 282): the files that ask who is asking are protected (E-2078, `protected-writes`), and ADR-0408 and the ISSUES rows E-1946, E-2070 to E-2076 say what was wrong and what stays open.
 - Open: a real map site and his Chrome never tried; a frame of another site is not clicked by place.
 
 ## 2026-12-25: IMPEX knows who is asking (Claude Code, security thread; brought to main by branch claude/project-thread-4ky1uc; E-2075, E-2076, E-1905)

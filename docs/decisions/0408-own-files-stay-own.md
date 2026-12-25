@@ -1,6 +1,6 @@
 # ADR-0408: What IMPEX starts, types or clicks never speaks as Michael
 
-Status: accepted (2026-12-24). E-2070 to E-2073, E-2075, E-2076. Builds on ADR-0091 (the server's fence) and ADR-0281 (protected files).
+Status: accepted (2026-12-24). E-2070 to E-2073, E-2075 to E-2078. Builds on ADR-0091 (the server's fence) and ADR-0281 (protected files).
 
 ## Context
 IMPEX starts programs: commands, a project's checks, background processes, tools it wrote itself, install steps. They run as
@@ -83,3 +83,12 @@ command that names a protected file and undid changes to the safety code after s
   half second for ten seconds, every three seconds after that. No setting, no new host, no change of any file's form.
 - It undoes and it reads; it is not a wall. Only a boundary of the operating system is one: the fence on the server, or a
   second user for programs. What stays open is followed up in `docs/engineering/ISSUES.md`.
+
+## Known limits
+- A program of the same user has the same rights: what it does before IMPEX starts, after the last look, or to IMPEX's running
+  programs is not undone, and who is asking cannot be told from one that takes the window's place. The list of protected files is
+  never complete either; a test finds only those that ask who is asking (E-2078).
+- A second IMPEX on the same data folder (terminal chat, MCP server) that saves during a look is put back; its version lies in `data/set-aside`.
+- On a server without the fence, the files his computer writes there over ssh are guarded by name only.
+- A browser tab on his computer may only look and stop, so the three live rows of `live:verify` are skipped there.
+- Every program that runs text a model wrote starts through `fencedPlan`, also one with walls of its own (E-2077).
