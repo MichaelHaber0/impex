@@ -2,10 +2,14 @@
 // few hours of provider trouble; it is bounded by wall-clock time, and real progress starts every clock again.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { z } from "zod";
 import { loadConfig } from "../../src/config/index.ts";
 import { goalTools } from "../../src/goals/tools.ts";
-import { PASSING_OUTAGE_MS, runGoalRound } from "../../src/goals/worker.ts";
+import { createGoalStore } from "../../src/goals/store.ts";
+import { PASSING_OUTAGE_MS, runGoalRound, runGoals } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { testApp } from "./helpers.ts";
@@ -40,6 +44,33 @@ test("a goal past its wall-clock allowance pauses and says so; resume gives it a
   assert.equal(again.maxHours, 24, "its own hours are kept");
 });
 
+test("E-1792: hours in which IMPEX was off, or its computer slept, are not hours a goal worked", async () => {
+  // Live: a goal with twelve hours, on a machine that was off for four of them, would have been told "It worked for its 12-hour allowance".
+  const H = 3_600_000, file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-goals-off-")), "goals.json"), start = Date.now() - 30 * H;
+  let now = start;
+  const clock = () => now;
+  const first = createGoalStore(file, clock);
+  const { id } = first.add({ title: "Game", objective: "Build and finish a small game", maxRounds: 50, maxHours: 24 });
+  for (; now < start + 10 * H; now += 60_000) first.beat(); // ten hours of work, then the power is cut
+  assert.equal(first.get(id)!.offMs, undefined, "an hour with a sign of life counts");
+  now = start + 25 * H; // the next morning
+  const { app } = testApp({ gemini: [{ reply: "More done.\nGOAL: continue" }, { reply: "More done.\nGOAL: continue" }] });
+  const goals = createGoalStore(file, clock), stop = new AbortController();
+  (app as { goals: unknown }).goals = goals;
+  await runGoals(app, { signal: stop.signal, restMs: 0, now: clock, sleep: async () => { stop.abort(); } });
+  assert.deepEqual([goals.get(id)!.status, goals.get(id)!.rounds], ["active", 1], goals.get(id)!.needs);
+  assert.ok(Math.abs(goals.get(id)!.offMs! - 15 * H) < 5 * 60_000, String(goals.get(id)!.offMs));
+  // The lid is closed for eight hours: no restart, only a long gap between two signs of life.
+  now += 8 * H;
+  goals.beat();
+  assert.ok(Math.abs(goals.get(id)!.offMs! - 23 * H) < 5 * 60_000);
+  for (const end = now + 14 * H + 10 * 60_000; now < end; now += 60_000) goals.beat();
+  await runGoalRound(app, goals.get(id)!, { signal, restMs: 0, now: clock });
+  assert.deepEqual([goals.get(id)!.status, /24-hour allowance/.test(goals.get(id)!.needs ?? "")], ["blocked", true], "24 hours of work are the end all the same");
+  goals.resume(id);
+  assert.equal(goals.get(id)!.offMs, undefined);
+});
+
 test("start_goal takes its own hours, within the machine's limit", async () => {
   const { app } = testApp({ gemini: [] });
   const start = goalTools(app.goals, { maxRounds: 100, maxHours: 72 }).find((t) => t.name === "start_goal")!;
@@ -61,7 +92,8 @@ test("a session the watchdog stops after real work is a long session, not a hang
 
 test("an outage after real work restarts the outage clock; one with no work in it ends the goal after a day", async () => {
   const outage: FakeStep = { fail: { status: 503 } };
-  const { app } = testApp({ gemini: [toolCall("1", "build", {}), outage, outage, outage], groq: [outage, outage, outage, outage, outage] }, {}, { extraTools: [ok] });
+  const down = Array.from({ length: 20 }, () => outage); // a provider that is down is waited for and asked again (E-1709)
+  const { app } = testApp({ gemini: [toolCall("1", "build", {}), ...down], groq: down }, {}, { extraTools: [ok] });
   let now = Date.parse("2026-12-10T10:00:00Z");
   const goal = app.goals.add({ title: "Outage", objective: "Keep building through trouble with the models", maxRounds: 50 });
   await runGoalRound(app, goal, { signal, now: () => now });

@@ -11,6 +11,7 @@ import type { Risk, Tool } from "./registry.ts";
 const output = z.object({
   text: z.string().describe("What the tool found or did, in words, for the model to read."),
   urls: z.array(z.string()).optional().describe("Links the tool vouches for (search-engine result URLs), never scraped from text."),
+  links: z.array(z.string()).optional().describe("Links of the page this result shows, chosen by the page."),
   source: z.object({
     url: z.string(), retrievedAt: z.string(),
     publishedAt: z.string().optional(), lastModified: z.string().optional(), ageSeconds: z.number().optional(),
@@ -18,6 +19,10 @@ const output = z.object({
   artifact: z.object({ name: z.string(), path: z.string() }).optional().describe("A file the tool made."),
   images: z.array(z.object({ mediaType: z.string().regex(/^image\//), data: z.string() })).optional().describe("Pictures for the model to look at."),
   failed: z.boolean().optional().describe("The tool ran but what it was asked to do did not happen."),
+  answer: z.string().optional().describe("The finished reply, written by the tool from what it looked up."),
+  outside: z.boolean().optional().describe("The text shows lines of a file written after outside text was read."),
+  private: z.boolean().optional().describe("Whether this very result shows private data; left out, the tool's own mark decides."),
+  unsure: z.boolean().optional().describe("The answer is only likely: there may be a better one."),
 });
 
 /** The JSON Schema of a tool's structured output (a plain string is the same as `{ text }`). */
@@ -38,7 +43,7 @@ export const NO_OUTPUT = "(the tool returned no output)";
  * empty (a blank reads as a result to a model, and some providers refuse an empty tool message). Anything else throws
  * `MalformedOutput`, naming the tool and the first thing that is wrong.
  */
-export function checkToolOutput(tool: string, value: unknown): { text: string; urls?: string[]; source?: z.infer<typeof output>["source"]; artifact?: { name: string; path: string }; images?: Array<{ mediaType: string; data: string }>; failed?: boolean } {
+export function checkToolOutput(tool: string, value: unknown): { text: string; urls?: string[]; links?: string[]; source?: z.infer<typeof output>["source"]; artifact?: { name: string; path: string }; images?: Array<{ mediaType: string; data: string }>; failed?: boolean; answer?: string; unsure?: boolean; outside?: boolean; private?: boolean } {
   if (typeof value === "string") return { text: value === "" ? NO_OUTPUT : value };
   const parsed = output.safeParse(value);
   if (!parsed.success) {
@@ -106,7 +111,7 @@ export function manifestEntry(tool: Tool, c: ManifestContext): ToolManifestEntry
     permission: readOnly ? "runs" : tool.risk === "reversible" ? "asks-unless-granted" : "always-asks",
     sideEffects: readOnly ? "none" : tool.risk === "reversible" ? "internal" : "external",
     idempotency: readOnly ? "read-only" : tool.repeatSafe ? "repeat-safe" : tool.noReplay ? "no-replay" : "undeclared",
-    retry: readOnly ? { automatic: true, attempts: c.readRetries } : { automatic: false, attempts: 0 },
+    retry: readOnly && !tool.ownRetries ? { automatic: true, attempts: c.readRetries } : { automatic: false, attempts: 0 },
     timeoutMs: tool.timeoutMs === undefined ? c.defaultTimeoutMs : tool.timeoutMs === 0 ? null : tool.timeoutMs,
     cost: tool.paid ? `paid:${tool.paid}` : "free",
     available: c.paidRefusal ?? (c.held ? "held: failed several times in a row with temporary errors, left alone for a while" : "ok"),

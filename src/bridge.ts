@@ -7,7 +7,8 @@ import { z } from "zod";
 import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
 import { programEnv, runProcess } from "./tools/builtin/pc.ts";
-import { taskHoldsPrivate } from "./models/private-data.ts";
+import { holdPrivate, taskHoldsPrivate } from "./models/private-data.ts";
+import { marksFrom } from "./execution/handover.ts";
 import { commandIsThirdParty } from "./tools/builtin/trust.ts";
 import { runGuarded, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import fs from "node:fs";
@@ -115,13 +116,13 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         void (async () => {
           try {
             const r = await f(`${base}/v1/approvals`, { headers, signal: AbortSignal.timeout(5000) });
-            const list = ((await r.json()) as { pending?: Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown }> }).pending ?? [];
+            const list = ((await r.json()) as { pending?: Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown; about?: string; controls?: unknown }> }).pending ?? [];
             for (const p of list) {
               if (p.session !== sid || done.has(p.id) || signal.aborted) continue;
               done.add(p.id);
               approvals.asked++;
               const risk = p.risk === "read_only" || p.risk === "reversible" ? p.risk : "consequential";
-              const yes = await o.ask!({ tool: `${p.tool} on your PC`, input: p.input, risk, reason: p.reason }, "your PC").catch(() => false);
+              const yes = await o.ask!({ tool: `${p.tool} on your PC`, input: p.input, risk, reason: p.reason, ...(typeof p.about === "string" ? { about: p.about } : {}), ...(Array.isArray(p.controls) ? { controls: p.controls.map(String) } : {}) }, `the job on your PC: "${i.task.replace(/\s+/g, " ").slice(0, 80)}"`).catch(() => false);
               if (yes) approvals.approved++;
               await f(`${base}/v1/approvals`, { method: "POST", headers, body: JSON.stringify({ id: p.id, approve: yes }), signal: AbortSignal.timeout(5000) }).catch(() => {});
             }
@@ -135,21 +136,25 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
       };
       const text = `${PC_JOB_HEAD}\n\n${i.task}`;
       let outcome = "error";
-      let reply: { text?: string; status?: string; stopReason?: string; steps?: Array<{ tool: string; ok: boolean }> } | undefined;
+      let reply: { text?: string; status?: string; stopReason?: string; private?: boolean; steps?: Array<{ tool: string; ok: boolean }> } | undefined;
       let saved: string[] = [];
       try {
         const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
         let res: Response;
         try {
-          const job = { text, stream: true, interactive: true, via: "phone", ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
+          // The model wrote this text. It stands for Michael's own message only in a task he started himself that has read no
+          // outside text; otherwise the PC is told, and takes no rule, go-ahead or consent of his from it (E-1690, E-1691).
+          const notHis = { ...(o.attended?.() ?? true ? {} : { unattended: true }), ...marksFrom(ctx) };
+          const job = { text, stream: true, interactive: true, via: "phone", ...notHis, ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
           const paid = o.paid?.() ?? {};
           const unknown = async () => res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""));
           res = await send({ ...job, ...paid });
           // A PC without the paid models does not know these fields and has nothing to spend: it gets the job as before.
           if (Object.keys(paid).length && await unknown()) res = await send(job);
           // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
-          // unless Michael limited what a job may touch: that limit is never dropped.
+          // unless Michael limited what a job may touch, or the PC would take it for his own message: that is never dropped.
           if (await unknown()) {
+            if (Object.keys(notHis).length) { outcome = "refused: PC cannot tell whose words"; throw new NotAttempted("This job is not Michael's own message (it is background work, or this task has read outside text), and his PC needs updating before it can tell the two apart, so nothing was sent to it. Tell him so, and do what you can without the PC."); }
             if (narrowed) { outcome = "refused: PC cannot enforce scopes"; throw new NotAttempted("Michael limited what a job on his PC may touch, and the PC has not been updated to enforce that, so nothing was sent to it. Tell him the PC needs updating, or that he can say \"turn on computer control\" to allow everything."); }
             res = await send({ text });
           }
@@ -195,6 +200,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         }
         if (!res.ok || data.error) { outcome = "error"; throw new Error(`The PC answered with an error, so it did not do it: ${data.error ?? `HTTP ${res.status}`}`); }
         reply = data.reply;
+        if (reply?.private) holdPrivate(); // the PC read his mail or files for it: its report is private here too (E-93)
         const steps = reply?.steps ?? seenTools.map((tool) => ({ tool, ok: true }));
         const failedSteps = steps.filter((st) => !st.ok).length;
         const count = steps.length ? ` (${steps.length} step${steps.length === 1 ? "" : "s"}${failedSteps ? `, ${failedSteps} failed` : ""})` : "";

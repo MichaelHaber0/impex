@@ -177,3 +177,30 @@ test("two workspaces get separate profiles: a cookie set in one is not sent from
     assert.equal(browsers.liveCount(), 2, "the oldest browser was closed to stay within the limit");
   } finally { await browsers.closeAll(); srv.closeAllConnections(); srv.close(); }
 });
+
+test("E-2000: loading a page again never sends its form a second time", { skip, timeout: 90_000 }, async () => {
+  const hits: string[] = [];
+  const s = http.createServer((req, res) => {
+    if (req.url !== "/favicon.ico") hits.push(`${req.method} ${req.url}`);
+    res.writeHead(200, { "content-type": "text/html" }).end(req.method === "POST" ? "<!doctype html><title>Thanks</title><p>Order placed</p>" : '<!doctype html><title>Shop</title><form method="post" action="/order"><button>Go on</button></form>');
+  });
+  await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok));
+  const port = (s.address() as AddressInfo).port, url = `http://127.0.0.1:${port}/`;
+  const b = new WorkspaceBrowsers({ chrome: chrome!, policy: { localPorts: [port] } });
+  try {
+    const ws = store().forTenant("a").create({ title: "Shop" });
+    await b.navigate(ws, url);
+    assert.equal((await b.navigate(ws, "reload")).ok, true, "a page that was only fetched is loaded again");
+    await b.snapshot(ws);
+    await b.click(ws, "e1");
+    const again = await b.navigate(ws, "reload");
+    assert.equal(again.ok, false);
+    assert.match(again.detail, /could send the form a second time/);
+    await b.navigate(ws, "back");
+    await b.navigate(ws, "forward");
+    await b.navigate(ws, "reload");
+    assert.deepEqual(hits.filter((h) => h.startsWith("POST")), ["POST /order"]);
+    assert.equal((await b.navigate(ws, url)).ok, true);
+    assert.equal((await b.navigate(ws, "reload")).ok, true);
+  } finally { await b.closeAll(); s.closeAllConnections(); s.close(); }
+});

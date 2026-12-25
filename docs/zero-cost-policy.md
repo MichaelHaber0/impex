@@ -10,7 +10,7 @@ The platform's operating budget is **$0.00**. It is not a setting: no code path 
 4. The operator has not switched AI off or disabled that provider, and the provider's circuit breaker is closed.
 5. Atomic reservation, all or nothing: the user's daily requests and tokens, and the provider ACCOUNT's daily requests and tokens (kept at 90% of what the file says). Many models on one account share one pool.
 
-If nothing passes, the user gets a plain answer ("free capacity is used up, resets 00:00 UTC", "AI is paused"), the message stays saved, and a background task is retried later. Nothing falls back to a paid model.
+If nothing passes, the user gets a plain answer ("You've used up today's free allowance. It resets in 3 hours.", "My AI is paused right now."), the message stays saved, and a background task is retried later. Nothing falls back to a paid model.
 
 ## The reviewed provider file (`IMPEX_PUBLIC_PROVIDERS`)
 

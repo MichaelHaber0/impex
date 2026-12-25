@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
 import { localIso, localZone } from "../../scheduler/time.ts";
+import { zoneToShow } from "../../shared/zones.ts";
 
 const input = z
   .object({ timezone: z.string().optional().describe('IANA time zone, e.g. "Asia/Jerusalem". Defaults to the configured local zone.') })
@@ -13,17 +14,19 @@ export const getDatetime: Tool<z.infer<typeof input>> = {
   input,
   async run({ timezone }, ctx) {
     const now = new Date(ctx.now());
-    const zone = timezone ?? localZone(); // Michael's zone, also on the UTC server
-    let local: string;
-    try {
-      local = new Intl.DateTimeFormat("en-GB", {
-        timeZone: zone, weekday: "long", year: "numeric", month: "long", day: "numeric",
-        hour: "2-digit", minute: "2-digit", hour12: false,
-      }).format(now);
-    } catch {
-      throw new Error(`Unknown time zone: ${zone}`);
-    }
-    return `UTC: ${now.toISOString()}\nLocal (${zone}): ${local}\nLocal ISO: ${localIso(now.getTime(), zone)}`;
+    const zone = timezone === undefined ? localZone() : zoneToShow(timezone); // Michael's zone, also on the UTC server
+    const date = { weekday: "long", year: "numeric", month: "long", day: "numeric" } as const;
+    const local = new Intl.DateTimeFormat("en-GB", { ...date, timeZone: zone, hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
+    // His own date comes first and tomorrow is said: every evening in New York it is already the next day in UTC (E-1478).
+    const iso = localIso(now.getTime(), zone);
+    const next = new Date(Date.parse(`${iso.slice(0, 10)}T00:00:00.000Z`) + 86_400_000);
+    const utc = now.toISOString();
+    return [
+      `Local (${zone}): ${local}`,
+      `Local ISO: ${iso}`,
+      `Tomorrow there: ${new Intl.DateTimeFormat("en-GB", { ...date, timeZone: "UTC" }).format(next)} (${next.toISOString().slice(0, 10)})`,
+      `UTC: ${utc}${utc.slice(0, 10) === iso.slice(0, 10) ? "" : " (another date there: \"today\" and \"tomorrow\" go by the local date)"}`,
+    ].join("\n");
   },
 };
 
@@ -41,7 +44,7 @@ export const dateMath: Tool<z.infer<typeof mathInput>> = {
   input: mathInput,
   async run(i, ctx) {
     if (i.to !== undefined && i.add_days !== undefined) throw new Error("Specify either to or add_days.");
-    const from = i.from ?? localIso(ctx.now(), i.timezone ?? localZone()).slice(0, 10);
+    const from = i.from ?? localIso(ctx.now(), i.timezone === undefined ? localZone() : zoneToShow(i.timezone)).slice(0, 10);
     const day = (s: string) => {
       const ms = Date.parse(s + "T00:00:00.000Z");
       if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== s) throw new Error(`Invalid calendar date: ${s}`);

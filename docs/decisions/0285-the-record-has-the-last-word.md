@@ -13,8 +13,8 @@ Status: accepted (2026-12-16). Fixes E-99, E-325, E-374 (mocked tests only; noth
   straight to GAME OVER. The goal accepted "done" because nothing required the program to be exercised.
 
 ## Decision
-1. Routing, without a router change: once a task has a tool step, its later calls ask with `effort: "high"`, the flag the
-   router already reads to put small free models last (they stay the fallback). A request that sends, replies, forwards,
+1. Routing: once a task has a tool step, its later calls ask for the stronger models first (`effort: "high"` at first, since
+   E-950 `strongFirst`), which puts small free models last (they stay the fallback). A request that sends, replies, forwards,
    drafts, reminds, schedules, notifies, books, pays, publishes, deletes or cancels (`ACTS` in `agent.ts`), or opens with
    "email/text/message", is "high" from its first call.
 2. The final reply is built by `recordFirst` (`evidence.ts`) on every way out (normal end, limit, failed verification call):
@@ -31,8 +31,9 @@ Status: accepted (2026-12-16). Fixes E-99, E-325, E-374 (mocked tests only; noth
    advice (tests, or a headless self-test past the first screen), then the goal ends `blocked`, never `done`.
 
 ## Consequences and limits
-- `effort: "high"` also raises reasoning effort on free reasoning models (gpt-oss on Groq), which spends more of Groq's
-  8,000 tokens a minute. A router flag that only reorders (no reasoning change) is item 3's to add (E-950).
+- `effort: "high"` also raised reasoning effort on free reasoning models (gpt-oss on Groq), which spends more of Groq's
+  8,000 tokens a minute. Since 2026-12-23 (E-950) the calls after a tool step carry `strongFirst` instead: the router only
+  reorders, and the request keeps the effort its words ask for. A first call that sends or schedules is still "high".
 - A small model still writes the reply when no stronger free model answers; the reply then leads with the record.
 - `recordAccount` lists tool names and the target field as the model gave them; it never quotes third-party output.
 - The goal gate does not see source written by a shell command, and cannot tell whether a run's output was the expected one,

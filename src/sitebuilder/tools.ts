@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { noteWritten } from "../tools/builtin/trust.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { makeZip } from "../workspace/artifacts.ts";
 import type { CapabilityRegistry } from "../workspace/capabilities.ts";
@@ -87,8 +88,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   // The site each conversation built last in a folder (E-1286). A rebuild that leaves the workspace out and changes the
   // site's name opened a new, empty workspace: live one site ended up scattered over three of them, none complete.
   const lastBuilt = new Map<string, { id: string; name: string }>();
-  const siteDir = (dir: string): string => cleanRelative(dir);
-  const abs = (ws: Workspace, dir: string): string => path.join(ws.filesDir, ...siteDir(dir).split("/"));
+  const siteDir = (dir: string, ws?: Workspace): string => (ws ? ws.rel(dir) : cleanRelative(dir));
+  const abs = (ws: Workspace, dir: string): string => path.join(ws.filesDir, ...siteDir(dir, ws).split("/"));
 
   // ---------------------------------------------------------------- plan
   const plan: Tool<{ request: string }> = {
@@ -135,7 +136,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         return { text: `The spec is not valid, nothing was written:\n${lines.join("\n")}${shown.length ? `\n${FIELDS_HEAD}\n${shown.join("\n")}` : ""}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, failed: true };
       }
       const spec: Spec = parsed.data;
-      const dir = siteDir(i.dir);
+      const dir = siteDir(i.dir, i.workspace ? mine.get(i.workspace) : undefined);
       const here = `${ctx.sessionId ?? ""}\n${dir}`;
       const built = i.workspace ? undefined : lastBuilt.get(here);
       const prior = built && mine.get(built.id)?.meta.status === "active" ? built : undefined;
@@ -164,11 +165,12 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       let previous: string[] = [];
       try { previous = (JSON.parse(ws.read(`${dir}/.site/manifest.json`).toString("utf8")) as { files?: string[] }).files ?? []; } catch { /* first build */ }
       for (const old of previous) if (!out.files.has(old) && ws.exists(`${dir}/${old}`)) ws.remove(`${dir}/${old}`);
-      for (const [rel, content] of out.files) ws.write(`${dir}/${rel}`, content);
+      const put = (rel: string, content: string | Buffer) => { ws.write(`${dir}/${rel}`, content); ws.noteWritten(`${dir}/${rel}`, ctx.tainted); };
+      for (const [rel, content] of out.files) put(rel, content);
       const kept: string[] = [];
-      for (const [rel, content] of out.starters) { if (ws.exists(`${dir}/${rel}`)) kept.push(rel); else ws.write(`${dir}/${rel}`, content); }
+      for (const [rel, content] of out.starters) { if (ws.exists(`${dir}/${rel}`)) kept.push(rel); else put(rel, content); }
       ws.write(`${dir}/.site/manifest.json`, JSON.stringify({ files: [...out.files.keys()] }));
-      ws.write(`${dir}/.site/spec.json`, JSON.stringify(spec, null, 2));
+      put(".site/spec.json", JSON.stringify(spec, null, 2));
       // What this build lost that the last one had (E-881): said now, kept in .site/dropped.json, and failed by site_check until it is back.
       const nowFeatures = featuresOf(spec);
       let before: Features | undefined;
@@ -209,9 +211,9 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     async run(i): Promise<string> {
       const ws = mine.get(i.workspace);
       if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
-      const key = `${ws.dir}|${siteDir(i.dir)}`;
+      const key = `${ws.dir}|${siteDir(i.dir, ws)}`;
       const have = live.get(key);
-      if (i.action === "status") return have ? `Preview running: ${have.url}/ (serving ${siteDir(i.dir)}/).` : "No preview running.";
+      if (i.action === "status") return have ? `Preview running: ${have.url}/ (serving ${siteDir(i.dir, ws)}/).` : "No preview running.";
       if (i.action === "stop") {
         if (!have) return "No preview was running.";
         clearTimeout(timers.get(key)); timers.delete(key);
@@ -221,7 +223,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (have) return `Preview already running: ${have.url}/index.html`;
       if (live.size >= 3) throw new Error("Three previews are already running; stop one first.");
       const dirAbs = abs(ws, i.dir);
-      if (!scanSite(dirAbs).files.size) throw new Error(`There is nothing in ${siteDir(i.dir)}/ to show; run site_build first.`);
+      if (!scanSite(dirAbs).files.size) throw new Error(`There is nothing in ${siteDir(i.dir, ws)}/ to show; run site_build first.`);
       const p = await startPreview(dirAbs, { spa: scanSite(dirAbs).files.has("assets/app.js") });
       live.set(key, p); ports.push(p.port);
       const timer = setTimeout(() => { timers.delete(key); void p.close(); live.delete(key); const k = ports.indexOf(p.port); if (k >= 0) ports.splice(k, 1); }, 30 * 60_000);
@@ -255,7 +257,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     async run(i, ctx): Promise<ToolOutput> {
       const ws = mine.get(i.workspace);
       if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
-      const dir = siteDir(i.dir);
+      const dir = siteDir(i.dir, ws);
       const root = abs(ws, dir);
       if (!scanSite(root).files.size) throw new Error(`There is nothing in ${dir}/ to check; run site_build first or write the files.`);
       if (ctx?.signal?.aborted) return { text: "Stopped: the task was stopped before the site check began. Nothing was tested.", failed: true };
@@ -329,7 +331,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     async run(i): Promise<string> {
       const ws = mine.get(i.workspace);
       if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
-      const dir = siteDir(i.dir);
+      const dir = siteDir(i.dir, ws);
       let report: { ok?: boolean; verification?: string; dir?: string; complete?: boolean; publishReady?: boolean; counts?: { blocker: number; major: number } } | undefined;
       try { report = JSON.parse(ws.read("reports/site/site-report.json").toString("utf8")); } catch { /* none */ }
       if (!report) throw new Error("There is no test report: run site_check first. A site is not packaged untested.");
@@ -352,13 +354,16 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       let shotBytes = 0;
       for (const f of ws.list("reports/site")) if (/-(?:mobile|desktop)-\d+\.png$/.test(f.path) && shotBytes + f.bytes < 3_000_000) { shotBytes += f.bytes; files.push([`screenshots/${path.basename(f.path)}`, ws.read(f.path)]); }
       const zip = makeZip(files);
+      const outside = files.some(([rel]) => ws.isUntrusted(`${dir}/${rel}`));
       ws.write(`dist/${name}.zip`, zip);
+      ws.noteWritten(`dist/${name}.zip`, outside);
       let staged = "";
       if (i.stage) {
         if (!o.outputsDir) throw new Error("This setup has no outputs folder to stage into.");
         const target = path.join(o.outputsDir, `${(ws.meta.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "site").slice(0, 40)}-${ws.id.slice(2, 8)}`, `${name}-site`);
         fs.rmSync(target, { recursive: true, force: true });
         for (const [rel, bytes] of files) if (!/^(?:TEST-REPORT\.md|PUBLISHING\.md|screenshots\/)/.test(rel)) { const dest = path.join(target, ...rel.split("/")); fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, bytes); }
+        noteWritten(target, outside);
         const rootWs = path.dirname(path.resolve(o.outputsDir));
         staged = ` The tested files are also in ${target}; to publish for free, the owner can approve site_publish (IMPEX's own address) or cloudflare_pages_publish with folder "${path.relative(rootWs, target).split(path.sep).join("/")}". Nothing was published.`;
       }

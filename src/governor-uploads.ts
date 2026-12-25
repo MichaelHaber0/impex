@@ -5,7 +5,8 @@
 //   2. a file he names in anything he wants done with it but read, kept or made ("compress beach.jpg on tinypng.com"): that file;
 //   3. a file he calls by its kind as what a job takes along ("my resume", "the beach photo"): one with an ending of that kind.
 // This narrows; it does not prove intent. On auto a question still shows him which file it is.
-import { BOUNDARY, DETERMINER, ME, NOUN_NEXT, noun, REACH, requested, SELF, SENTENCE_END, sendRequestRecipients, sendWordAsked, SUBJECTS, tokens } from "./governor-asked.ts";
+import { DETERMINER, ME, NOUN_NEXT, noun, requested, sendRequestRecipients, sendWordAsked, SUBJECTS } from "./governor-asked.ts";
+import { BOUNDARY, REACH, SELF, SENTENCE_END, tokens } from "./shared/forbids.ts";
 
 /** Handing a file to a website. "send" too, unless he says to whom: to himself or to an address is a message. */
 const UPLOADS: ReadonlySet<string> = new Set(["upload", "attach", "submit", "send"]);

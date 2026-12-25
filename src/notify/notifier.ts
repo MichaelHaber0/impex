@@ -3,6 +3,7 @@
 // Interfaces register their channel when they start; nothing here knows how any of them works.
 import type { ApprovalRequest } from "../brain/agent.ts";
 import type { Logger } from "../shared/logger.ts";
+import { taskHoldsPrivate } from "../models/private-data.ts";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { defaultPriority, type Category, type ChannelRecord, type ChannelState, type Courier, type Entry, type Priority } from "./courier.ts";
 import type { Inbox, InboxKind } from "./inbox.ts";
@@ -40,6 +41,8 @@ export interface NotifyOptions {
   priority?: Priority;
   key?: string;
   missionId?: string;
+  /** Made with his private business data (his mail, his calendar, a business). What a private task or conversation tells is so without it (E-1498). */
+  private?: boolean;
 }
 
 export interface NotifyResult {
@@ -72,15 +75,30 @@ export interface Notifier {
   /** The courier: history, preferences, summaries (ADR-0240). Absent in a notifier made without one. */
   courier?: Courier;
   /** For a short reply from Michael: the note that ties it to the mission of the notification it answers, or undefined. */
-  followUp(text: string): string | undefined;
+  followUp(text: string, repliedTo?: readonly string[]): string | undefined;
 }
 
-interface Held { title?: string; text: string; files?: string[]; at: string; entry?: string }
+interface Held { title?: string; text: string; files?: string[]; at: string; entry?: string; private?: true }
 const MAX_HELD = 40;
 
-export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Quiet; heldFile?: string; now?: () => number; courier?: Courier }): Notifier {
+export interface NotifierOptions {
+  inbox: Inbox;
+  logger: Logger;
+  quiet?: Quiet;
+  heldFile?: string;
+  now?: () => number;
+  courier?: Courier;
+  /** Whether this conversation holds his private business data. */
+  sessionIsPrivate?: (id: string) => boolean;
+  /** Told the words of every private alert, so that a quote of one and its spoken form are recognised. */
+  onPrivate?: (text: string) => void;
+}
+
+export function createNotifier(opts: NotifierOptions): Notifier {
   let list: Channel[] = [];
   const now = opts.now ?? Date.now;
+  const privateMark = (o: NotifyOptions): { private?: true } =>
+    (o.private || taskHoldsPrivate() || (o.session !== undefined && opts.sessionIsPrivate?.(o.session)) ? { private: true } : {});
   const heldStore = opts.heldFile ? jsonFile<{ items: Held[] }>(opts.heldFile, {
     parse: (data) => { const d = objectOf(data).items; return { items: Array.isArray(d) ? d.filter((x): x is Held => !!x && typeof x.text === "string").slice(-MAX_HELD) : [] }; },
     empty: () => ({ items: [] }), holds: "held notifications",
@@ -122,17 +140,19 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Qui
       new Set(entry.channels.filter((c) => c.state !== "failed").map((c) => c.name)));
   });
   courier?.onSummary(async (kind, text, ids) => {
-    const r = await deliver(text, { title: kind === "daily" ? "Daily summary" : kind === "weekly" ? "Weekly summary" : "While things were busy", category: "summary", priority: "normal", key: `summary:${kind}:${new Date(now()).toISOString().slice(0, kind === "weekly" ? 10 : 13)}` });
+    const r = await deliver(text, { title: kind === "daily" ? "Daily summary" : kind === "weekly" ? "Weekly summary" : "While things were busy", category: "summary", priority: "normal", key: `summary:${kind}:${new Date(now()).toISOString().slice(0, kind === "weekly" ? 10 : 13)}`, private: ids.some((id) => courier.get(id)?.private) });
     if (r.delivered.length) courier.summarized(ids);
   });
 
   async function deliver(text: string, o: NotifyOptions = {}): Promise<NotifyResult> {
     const result: NotifyResult = { id: 0, delivered: [], failed: [] };
+    const mark = privateMark(o);
+    if (mark.private) try { opts.onPrivate?.(`${o.title ?? ""}\n${text}`); } catch (e) { opts.logger.warn("private_words_failed", { detail: e instanceof Error ? e.message : String(e) }); }
     const quiet = Boolean(o.deferrable && !o.urgent && opts.quiet?.isQuiet(now()));
     const admission = courier?.admit({
       text, ...(o.title ? { title: o.title } : {}), ...(o.category ? { category: o.category } : {}), ...(o.priority ? { priority: o.priority } : {}), ...(o.key ? { key: o.key } : {}),
       ...(o.missionId ? { missionId: o.missionId } : {}), ...(o.session ? { session: o.session } : {}), ...(o.files?.length ? { files: o.files } : {}),
-      ...(o.deferrable ? { deferrable: true } : {}), ...(o.urgent ? { urgent: true } : {}), ...(o.skipChannels?.length ? { skipChannels: o.skipChannels } : {}),
+      ...(o.deferrable ? { deferrable: true } : {}), ...(o.urgent ? { urgent: true } : {}), ...(o.skipChannels?.length ? { skipChannels: o.skipChannels } : {}), ...mark,
     }, { quiet });
     if (admission) result.entry = admission.entry.id;
     const priority = admission?.entry.priority ?? o.priority ?? defaultPriority(o);
@@ -142,7 +162,7 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Qui
     }
     if (admission?.action === "hold" || (!admission && quiet)) {
       // Quiet hours: kept (the inbox already has it) and sent as part of one summary when they end.
-      writeHeld([...readHeld(), { ...(o.title ? { title: o.title } : {}), text, ...(o.files?.length ? { files: o.files } : {}), at: new Date(now()).toISOString(), ...(admission ? { entry: admission.entry.id } : {}) }].slice(-MAX_HELD));
+      writeHeld([...readHeld(), { ...(o.title ? { title: o.title } : {}), text, ...(o.files?.length ? { files: o.files } : {}), at: new Date(now()).toISOString(), ...(admission ? { entry: admission.entry.id } : {}), ...mark }].slice(-MAX_HELD));
       result.delivered.push("held");
       return result;
     }
@@ -161,7 +181,7 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Qui
     async notify(text, o = {}) {
       let id = 0;
       try {
-        id = opts.inbox.add({ kind: o.kind ?? "message", text, ...(o.title ? { title: o.title } : {}), ...(o.session ? { session: o.session } : {}) }).id;
+        id = opts.inbox.add({ kind: o.kind ?? "message", text, ...(o.title ? { title: o.title } : {}), ...(o.session ? { session: o.session } : {}), ...privateMark(o) }).id;
       } catch (e) {
         opts.logger.error("inbox_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
@@ -171,11 +191,13 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Qui
     },
     async ask(req, context) {
       const c = ordered().find((x) => x.ask);
-      if (!c?.ask) return false;
+      if (!c?.ask) { req.unanswered = "silence"; return false; }
+      req.context ??= context; // he is not in the conversation that asks: the question says what it is for
       try {
         return await c.ask(req, context);
       } catch (e) {
         opts.logger.warn("ask_failed", { channel: c.name, detail: opts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300) });
+        req.unanswered = "silence"; // the question never reached him
         return false;
       }
     },
@@ -194,7 +216,7 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Qui
       const one = items.length === 1 ? items[0]! : undefined;
       const text = one ? one.text : `While you were resting (${items.length} updates):\n` +
         items.slice(-8).map((i) => `- ${(i.title ?? i.text).replace(/\s+/g, " ").slice(0, 110)}`).join("\n") + (items.length > 8 ? `\n(and ${items.length - 8} earlier ones, in the IMPEX window)` : "");
-      const sent = await deliver(text, { title: one?.title ?? "Overnight summary", category: "summary", key: `quiet-end:${items[0]!.at}:${items.length}`, ...(files.length ? { files } : {}) });
+      const sent = await deliver(text, { title: one?.title ?? "Overnight summary", category: "summary", key: `quiet-end:${items[0]!.at}:${items.length}`, ...(files.length ? { files } : {}), private: items.some((i) => i.private) });
       courier?.releaseHeld(items.flatMap((i) => (i.entry ? [i.entry] : [])), new Date(now()).toISOString());
       void sent;
       return items.length;
@@ -202,6 +224,6 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger; quiet?: Qui
     channels: () => ordered().map((c) => c.name),
     canAsk: () => list.some((c) => c.ask),
     ...(courier ? { courier } : {}),
-    followUp: (text: string) => courier?.followUp(text),
+    followUp: (text: string, repliedTo?: readonly string[]) => courier?.followUp(text, repliedTo),
   };
 }
