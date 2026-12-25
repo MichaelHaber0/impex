@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Config, Effort } from "./config/index.ts";
-import { paidAllowed as allowPaid, type PaidService } from "./config/paid.ts";
+import { isClaudeHelper, paidAllowed as allowPaid, type PaidService } from "./config/paid.ts";
 import { createSettings, type SettingsStore } from "./config/settings.ts";
 import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
@@ -21,6 +21,10 @@ import { createRegistry } from "./models/registry.ts";
 import { OPEN_MODELS } from "./models/open-models.ts";
 import { installedAt } from "./setup/installed.ts";
 import { namedTools } from "./shared/owner-name.ts";
+import { createPaidClaude, type PaidClaude } from "./models/paid/claude.ts";
+import { accountLock, linkLock } from "./models/paid/lock.ts";
+import { hideClaudeKeys } from "./models/paid/key.ts";
+import { keepClaudeKeysOut } from "./chat/claude-key.ts";
 import { createRouter, type ModelState, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
 import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Orchestrator } from "./orchestrator.ts";
@@ -148,6 +152,7 @@ import { createResearchCache } from "./research/cache.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin } from "./brain/initiative.ts";
+import { handOn } from "./brain/paid-words.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
@@ -236,6 +241,8 @@ export interface App {
    * `sweep` spends the larger test budgets (the one-time big sweep).
    */
   runModelScout(opts?: { sweep?: boolean; trial?: "skip" | "keep" }): Promise<ScoutReport & { summary: string }>;
+  /** The two paid Claude models on his organization's key (ADR-0401): the key, the switch, what was spent. Off until he enters a key. */
+  claude: PaidClaude;
   /** What IMPEX has learned about each model's allowance (data/model-limits.json). */
   ledger: Ledger;
   /** Every model in the rotation with its state, limits and use, in the order they are tried. */
@@ -339,6 +346,8 @@ export interface App {
 export interface AppOverrides {
   /** Tests: a stand-in for the Windows account sealer behind "remember this device". */
   vaultSeal?: Sealer;
+  /** Tests: a stand-in for the Windows account sealer around the Claude key; null: a computer that has none. */
+  claudeSeal?: Sealer | null;
   /** Tests: a stand-in for IMPEX's own browser. */
   browser?: InternalBrowser;
   /** Where delivered workspace files are also copied for the chat channels (default workspace/outputs). */
@@ -649,6 +658,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     usage,
     logger,
     ledger,
+    hide: hideClaudeKeys, // whatever printed one: a tool, a note, a file he sent (ADR-0401)
     switchAt: config.switchAt,
     codeScore: (k) => codeScores[k] ?? 0,
     taskScore: (k, category) => strategy.modelScore(k, category as Category),
@@ -920,6 +930,19 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     try { cloudRunner = sshCloudRunner(linkedServer); } catch (e) { logger.warn("cloud_link_unusable", { detail: (e as Error).message }); }
   }
   const pcLinkToken = onServerHere ? process.env.IMPEX_PC_TOKEN?.trim() : undefined;
+  // The one exception to $0 (ADR-0401): Claude Opus 5.6 and Sonnet 5.6 on the key of his organization. Only the task loop may
+  // ask for them; the router never sees them. A PC keeps a second copy of the count outside the project; the server may
+  // write only in its data folder. The key lies locked in both: on the PC by Windows, elsewhere and on the way between them by
+  // the password both have (the PC's API token).
+  const linkOfKey = linkLock(pcLinkToken ?? config.secrets.apiToken ?? path.resolve(config.dataDir));
+  const claudeSeal = overrides.claudeSeal === undefined ? windowsSealer() : overrides.claudeSeal;
+  const claude = createPaidClaude({
+    lock: claudeSeal ? accountLock(claudeSeal) : linkOfKey, link: linkOfKey,
+    dataDir: config.dataDir, role: linkedServer ? "pc" : "server", linked: Boolean(linkedServer || pcLinkToken),
+    ...(onServerHere ? {} : { copyDir: process.env.IMPEX_LOCK_DIR?.trim() || path.join(os.homedir(), ".impex") }),
+    usage, logger, now, ...(overrides.fetch ? { fetch: overrides.fetch } : {}), taskUsd: config.limits.maxCostUsd,
+    tell: (text) => void notifier.notify(text, { title: "IMPEX: Claude", kind: "alert", category: "problem" }).catch(() => {}),
+  });
   let hereSeen: { m: Machine; at: number } | undefined;
   const machines = overrides.machines ?? new Machines({
     here: () => {
@@ -1191,6 +1214,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(pcControl ? { control: pcControl } : {}),
       // A question the PC's own rules put to Michael goes to his phone, never answered by a model.
       ask: askMichael, saveDir: path.join(config.dataDir, "screenshots"), attended: () => !currentTaskOrigin()?.unattended,
+      paid: () => handOn(currentTaskOrigin()),
     })] : []),
     ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool(protect)] : []),
     // ask_chatgpt bills the OpenAI API per call: offered only when the paid rule allows it (E-85).
@@ -1472,7 +1496,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   let inFlight = 0;
   const inner = createOrchestrator({
-    router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
+    router, tools, logger, maxTokens: config.maxTokens, limits: config.limits, paid: claude.lane,
     tasksFile,
     ...(config.ownerName ? { ownerName: config.ownerName } : {}),
     standing: standingGate(standing, (mission, call) => repairSubject(mission, call)),
@@ -1499,15 +1523,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (config.selfImprove && previous && isCorrection(text)) corrected.set(sessionId, { record: previous, text });
     },
     onTaskRecord: (r) => {
-      strategy.record(r); // never throws
+      // Where a paid Claude model helped (ADR-0402), how it ended says nothing about the free models: none is rated by it.
+      const rated = r.models?.some(isClaudeHelper) ? [] : (r.models ?? []);
+      strategy.record({ ...r, models: rated }); // never throws
       try {
         hooks.taskEnded({ id: r.id, sessionId: r.sessionId, status: r.status, objective: r.objective, tools: r.steps.map((s) => s.tool) });
       } catch { /* a hook never fails a task */ }
-      if (r.models?.length && r.steps.some((s) => s.tool === "run_checks" || s.tool === "self_check" || s.tool === "edit_code")) {
+      if (rated.length && r.steps.some((s) => s.tool === "run_checks" || s.tool === "self_check" || s.tool === "edit_code")) {
         const passed = r.steps.some((s) => (s.tool === "run_checks" || s.tool === "self_check") && s.ok && /^PASSED/.test(s.output));
         const delta = r.status === "done" && passed ? 1 : r.status === "failed" || r.status === "limit" ? -1 : 0;
         if (delta) {
-          for (const m of r.models) codeScores[m] = Math.max(-20, Math.min(20, (codeScores[m] ?? 0) + delta));
+          for (const m of rated) codeScores[m] = Math.max(-20, Math.min(20, (codeScores[m] ?? 0) + delta));
           try {
             fs.writeFileSync(scoresFile, JSON.stringify(codeScores, null, 1), "utf8");
           } catch {
@@ -1564,13 +1590,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     personality: () => { const s = settings.get(); return { responseLength: s.responseLength, friendliness: s.friendliness, customPersonality: s.customPersonality }; },
     ...(overrides.now ? { now: overrides.now } : {}),
   });
+  const handle = keepClaudeKeysOut((s, text, h) => inner.handle(s, text, h), { save: (s) => sessions.save(redactValue(s, (t) => logger.redact(t))), logger, now, copy: Boolean(config.ownerName) });
   // Counted so a restart can wait for the task that asked for it to finish its reply.
   const orchestrator: Orchestrator = {
     createSession: () => inner.createSession(),
     async handle(session, text, h) {
       inFlight++;
       try {
-        return await inner.handle(session, text, h);
+        return await handle(session, text, h);
       } finally {
         inFlight--;
       }
@@ -1617,6 +1644,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       logger.info("image_provider_key_added", { provider: "pollinations" });
       return { ok: true, models: ["image generation"] };
     }
+    if (providerId === "anthropic" || providerId === "claude") return { ok: false, error: 'A Claude key costs money, so it has its own box: IMPEX window, Models page, "Paid help from Claude". There it is checked against the organization you name.' };
     const meta = freeProvider(providerId);
     const keyEnv = providerId === "groq" ? "GROQ_API_KEY" : meta?.keyEnv;
     if (!keyEnv || !KEY_NAMES.includes(keyEnv)) return { ok: false, error: "That provider takes no key here." };
@@ -1734,7 +1762,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       return account ? (account.calendar ? account.client.token : undefined) : legacyGmail ? (signal?: AbortSignal) => legacyGmail.token(signal) : undefined;
     },
     ...(customTools ? { customTools } : {}),
-    ledger,
+    ledger, claude,
     modelOf: (provider) =>
       provider === "groq" ? (groqChain[0]?.id ?? config.groq.model) : provider === "custom" ? (custom[0]?.id ?? "") : (freeChosen.get(provider)?.[0] ?? ""),
     async discoverModels() {
@@ -1870,7 +1898,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
   })]);
   tools.add(dashboardTools(app));
-  tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs }));
+  tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs, claude: () => claude.line() }));
   return app;
 }
 

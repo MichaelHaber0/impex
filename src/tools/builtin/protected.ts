@@ -36,6 +36,7 @@ export const SAFETY_CODE: readonly string[] = [
   "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/shared/own-files.ts", "src/shared/own-state.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/login-guard.ts", "src/http/host-guard.ts", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
   "src/config/paid.ts", "src/config/registry.ts",
+  "src/models/paid/", "src/models/providers/anthropic.ts", "src/brain/paid-help.ts", "src/brain/paid-words.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts", // what Michael's Claude credit may be spent on (ADR-0401)
 ];
 
 /** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks;
@@ -45,6 +46,8 @@ const PERMISSION_FILES = new Set(PERMISSION_STATE);
 /** What a program could change and nothing puts back whole: his conversations, the copies IMPEX heals itself from, the businesses, the inbox of his line. */
 const CLOSED_FOLDERS = ["sessions", "self-heal", "self-backups", "businesses"];
 const isClosed = (rel: string) => PERMISSION_FILES.has(rel) || rel.startsWith("photon-receipts.sqlite") || CLOSED_FOLDERS.some((d) => rel === d || rel.startsWith(`${d}/`));
+/** The key and the switch of the paid Claude models, and the count of what they cost (ADR-0401): by name, because a second copy of the count lies outside the data folder. */
+const CLAUDE_STATE = /(?:^|\/)(?:paid-claude|claude-spend)(?:\.peer)?\.jsonl?[^/]*$/;
 
 export interface ProtectedOptions {
   /** IMPEX's own folder. Without it nothing is protected (a tool built for another project). */
@@ -76,8 +79,9 @@ export function isSafetyCode(selfRoot: string | undefined, p: string): boolean {
   return Boolean(selfRoot) && relatives(selfRoot!, p).some(matches);
 }
 
-/** .env (not .env.example) in IMPEX's folder, or a permission file in its data folder. */
+/** .env (not .env.example) in IMPEX's folder, a permission file in its data folder, or the paid Claude models' key and count. */
 export function isPermissionState(o: ProtectedOptions, p: string): boolean {
+  if (CLAUDE_STATE.test(slashLower(p)) || CLAUDE_STATE.test(slashLower(realish(p)))) return true;
   const envName = (n: string) => /^\.env(\.|$)/.test(n) && n !== ".env.example";
   if (o.selfRoot && settingsFiles(o.selfRoot).some((f) => relatives(path.dirname(f), p).some((rel) => !rel.includes("/") && envName(rel)))) return true;
   const dataDir = o.dataDir ?? (o.selfRoot ? path.join(o.selfRoot, "data") : undefined);

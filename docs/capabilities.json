@@ -152,6 +152,49 @@
    "gaps": "Mocked only; no live run with a paid model, because the budget is $0."
   },
   {
+   "id": "paid-claude-lifetime-limit",
+   "area": "models",
+   "name": "Claude Opus 5.6 and Sonnet 5.6 on the owner's organization key: never $100 in total, asked only where the free models were seen to fail (ADR-0401, ADR-0402)",
+   "status": "partially-verified",
+   "paths": [
+    "src/models/paid/gate.ts",
+    "src/models/paid/spend.ts",
+    "src/models/paid/key.ts",
+    "src/models/paid/lock.ts",
+    "src/models/paid/lane.ts",
+    "src/models/paid/claude.ts",
+    "src/brain/paid-help.ts",
+    "src/brain/paid-words.ts",
+    "src/cli/sync-claude.ts",
+    "src/config/paid.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/paid-gate.test.ts",
+     "test/unit/paid-spend.test.ts",
+     "test/unit/paid-key.test.ts",
+     "test/unit/paid-words.test.ts",
+     "test/unit/paid-relay.test.ts",
+     "test/unit/paid-lane.test.ts",
+     "test/unit/paid-claude.test.ts",
+     "test/unit/paid-help.test.ts",
+     "test/unit/paid-loop.test.ts",
+     "test/unit/paid-app.test.ts",
+     "test/unit/paid-window.test.ts",
+     "test/unit/paid-card.test.ts",
+     "test/unit/paid-protected.test.ts",
+     "test/unit/sync-claude.test.ts"
+    ]
+   },
+   "gaps": "Mocked only: no key was ever used, so nothing ran against the real API.",
+   "issues": [
+    "E-1892",
+    "E-1893",
+    "E-1894",
+    "E-1895"
+   ]
+  },
+  {
    "id": "agent-loop-and-tools",
    "area": "agent",
    "name": "Agent loop: tool calls, parallel read-only calls, input validation, timeouts, safe retries, loop guard",

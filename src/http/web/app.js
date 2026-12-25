@@ -1565,6 +1565,104 @@ function updateVoiceOptions(select, selected) {
   for (const v of voices) select.appendChild(new Option(v.name, v.name, false, v.name === selected));
 }
 
+/** "Paid help from Claude" on the Models page (ADR-0401): where Michael enters the key of his organization, the switch, and
+    what it has cost. The chat sends him to a box of this name (src/chat/claude-key.ts). The key only ever goes out. */
+function claudeBox(page, c) {
+  const usd = (n) => "$" + n.toFixed(n > 0 && n < 0.01 ? 4 : 2);
+  const link = (p) => {
+    const a = el("a", "", "platform.claude.com/" + p);
+    a.href = "https://platform.claude.com/" + p;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    return a;
+  };
+  const refused = () => {
+    const words = el("div", "refused");
+    words.setAttribute("role", "alert");
+    return words;
+  };
+  const act = async (body, button, busy, words, done) => {
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = busy;
+    words.textContent = "";
+    try {
+      await api("/v1/models/claude", body);
+    } catch (e) {
+      words.textContent = e.message;
+      button.disabled = false;
+      button.textContent = label;
+      return;
+    }
+    toast(done, 5000);
+    renderView("models");
+  };
+  const form = () => {
+    const box = el("div", "tile claude");
+    const steps = el("ol");
+    const step = (...parts) => { const li = el("li"); li.append(...parts); steps.appendChild(li); };
+    step("In the Claude Console, choose your organization, not your personal account, and copy its Organization ID: ", link("settings/organization"));
+    step("Have an API key of that organization ready. To make one, press Create key there and choose one workspace as its scope: ", link("keys/api-keys"));
+    step("A small credit such as $20 is plenty, with auto-reload off. If you see “Promotional credits” there, they come from your own Claude plan: use another organization. ", link("spending/billing"));
+    const inputs = [["API key of your organization", "password"], ["Organization ID", "text"]].map(([label, type]) => {
+      const i = el("input");
+      i.type = type;
+      i.placeholder = label;
+      i.autocomplete = "off";
+      i.spellcheck = false;
+      i.setAttribute("aria-label", label);
+      return i;
+    });
+    const words = refused();
+    const go = el("button", "btn sm go", "Check and switch on");
+    go.type = "button";
+    go.onclick = () => {
+      const [key, organization] = inputs.map((i) => i.value.trim());
+      if (!key || !organization) { words.textContent = "Both are needed: the key and the Organization ID."; return; }
+      act({ action: "enter", key, organization }, go, "Checking…", words, "Opus 5.6 and Sonnet 5.6 can help now");
+    };
+    for (const i of inputs) i.onkeydown = (e) => { if (e.key === "Enter") go.click(); };
+    box.append(steps, ...inputs, words, go,
+      el("div", "small", "The check is free. IMPEX asks Claude whose key it is and refuses it when it is not this organization's. The key stays on your own computers and is never shown again."));
+    return box;
+  };
+
+  const s = c.spent;
+  page.append(el("h3", "", "Paid help from Claude"), el("p", "lead", "Claude Opus 5.6 and Sonnet 5.6, paid by your organization. IMPEX asks them only when coding goes wrong with the free models, for very hard tasks, or when you name one; everything else stays free. All together they can never cost more than " + usd(s.limitUsd) + ", ever."));
+  if (c.state === "none") {
+    if (s.totalUsd > 0) page.appendChild(el("p", "lead", "So far they have cost " + usd(s.totalUsd) + ". That keeps counting with a new key."));
+    page.appendChild(form());
+    return;
+  }
+  const words = refused();
+  const badge = { on: ["on", "ok"], off: ["off", ""], waiting: ["waiting", "warn"], resting: ["resting", "warn"], blocked: ["stopped", "bad"] }[c.state];
+  const row = item("Opus 5.6 and Sonnet 5.6", c.note || "", "Organization " + c.organization, badge, [
+    c.state === "off"
+      ? ["Switch on", "go", (_it, b) => act({ action: "on" }, b, "Checking…", words, "Opus 5.6 and Sonnet 5.6 can help again")]
+      : ["Switch off", "", (_it, b) => act({ action: "off" }, b, "Switch off", words, "Opus 5.6 and Sonnet 5.6 are off")],
+    ["Remove the key", "", (_it, b) => {
+      if (b.textContent === "Really remove it") return act({ action: "remove" }, b, b.textContent, words, "The key is gone from IMPEX");
+      b.textContent = "Really remove it";
+      b.disabled = true; // the second half of a double click is not an answer
+      setTimeout(() => { b.disabled = false; }, 700);
+    }],
+  ]);
+  row.classList.add("claude");
+  const grow_ = row.querySelector(".grow");
+  if (c.counted) {
+    const meter = el("div", "meter" + (s.totalUsd >= s.limitUsd * 0.8 ? " hot" : ""));
+    const fill = el("i");
+    fill.style.width = Math.min(100, Math.max(2, (s.totalUsd / s.limitUsd) * 100)) + "%";
+    meter.append(fill, el("span", "", usd(s.totalUsd) + " of at most " + usd(s.limitUsd) + ", ever"));
+    grow_.append(meter, el("div", "small", ["today " + usd(s.todayUsd) + " of " + usd(s.dayLimitUsd), "this computer " + usd(s.hereUsd) + " of " + usd(s.hereLimitUsd), s.otherUsd > 0 && "the other one " + usd(s.otherUsd), s.calls + (s.calls === 1 ? " call" : " calls"),
+      ...c.models.map((m) => m.name.replace("Claude ", "") + " " + usd(m.usd) + (m.usable ? "" : " (this key can't use it)"))].filter(Boolean).join(" · ")));
+  }
+  const other = el("details", "trace");
+  other.append(el("summary", "", "Enter another key"), form());
+  grow_.append(words, other);
+  page.appendChild(row);
+}
+
 async function renderView(view) {
   const root = $("view-" + view);
   if (view !== "settings") {
@@ -1852,7 +1950,8 @@ async function renderView(view) {
 
   if (view === "models") {
     let m;
-    try { m = await api("/v1/models"); } catch (e) { root.textContent = ""; root.appendChild(el("div", "page empty", e.message)); return; }
+    let claude;
+    try { [m, claude] = await Promise.all([api("/v1/models"), api("/v1/models/claude")]); } catch (e) { root.textContent = ""; root.appendChild(el("div", "page empty", e.message)); return; }
     if (S.view !== view) return;
     const page = pageHead(root, "Models", "See which models IMPEX can use and browse options for chat, coding, vision, speech, and media.");
     const short = (n) => (n >= 10000 ? Math.round(n / 1000) + "K" : String(n));
@@ -1864,6 +1963,7 @@ async function renderView(view) {
     const perHour = dayUsed / hoursIn;
     const left = dayCap - dayUsed;
     page.appendChild(el("p", "lead", "Today: " + short(dayUsed) + " tokens used" + (dayCap ? " of about " + short(dayCap) + " known daily allowance" : "") + (dayCap && perHour > 0 ? (left / perHour < 24 - hoursIn ? ". At this pace the known allowances run out in about " + Math.max(1, Math.round(left / perHour)) + " h." : ". At this pace they last the day.") : ".")));
+    if (claude.state !== "absent") claudeBox(page, claude);
     page.appendChild(el("h3", "", "In the rotation: " + ready + " of " + m.models.length + " ready"));
     const list = el("div", "list");
     m.models.forEach((x, n) => {

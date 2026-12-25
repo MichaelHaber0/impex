@@ -104,3 +104,12 @@ test("the fence's own proxy unit lets fenced processes reach package registries 
   assert.match(relay, /IMPEX_RELAY_PORT=3129 IMPEX_RELAY_SOCKET=\/run\/impex-egress-fence\.sock/);
   assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "..", "deploy", "impex.service.d", "97-fence-egress.conf"), "utf8"), /IMPEX_FENCE_PROXY=http:\/\/127\.0\.0\.1:3129/);
 });
+
+test("the server's own way out reaches Claude, whose spending has its own stop (ADR-0401); every other paid service stays refused by name", async () => {
+  const unit = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "deploy", "impex-egress.service"), "utf8");
+  const env: Record<string, string> = {};
+  for (const m of unit.matchAll(/^Environment=(\w+)=(.*)$/gm)) env[m[1]!] = m[2]!;
+  const lookup = async () => [{ address: "93.184.215.14" }];
+  for (const policy of [proxy.policyFrom(env), proxy.policyFrom({ ...env, IMPEX_EGRESS_PUBLIC: "0" })]) assert.ok((await proxy.decide("api.anthropic.com", 443, policy, lookup)).address, "named, so it also holds with the open web switched off");
+  for (const host of ["api.openai.com", "api.twilio.com", "api.elevenlabs.io", "api.stripe.com", "api.paypal.com", "api-m.paypal.com", "api.x.ai", "api.deepseek.com", "api.together.xyz", "api.fireworks.ai"]) assert.match((await proxy.decide(host, 443, proxy.policyFrom(env), lookup)).deny ?? "allowed", /paid or blocked/, host);
+});
