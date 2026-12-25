@@ -23,9 +23,6 @@ export function nameOwner(text: string, name: string | undefined): string {
   return text.replace(there, () => name).replace(/\bSaunders\b/g, "Acme").replace(/\bsaunders\b/g, "acme");
 }
 
-/** For what is written while a task runs and still says "Michael". */
-export const nameNote = (name: string | undefined): string => (name ? `You work for ${name}. Where a note from IMPEX itself says "Michael", it means ${name}: never call them Michael.` : "");
-
 /** One of IMPEX's own pages or scripts for this person: their name, and no address of the owner's server (E-2111). */
 export function pageFor(text: string, name: string | undefined): string {
   if (!name) return text;

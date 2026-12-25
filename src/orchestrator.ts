@@ -1,4 +1,4 @@
-import { nameNote, nameOwner } from "./shared/owner-name.ts";
+import { nameOwner } from "./shared/owner-name.ts";
 import { runWithOrigin, saidIn, type TaskOrigin } from "./brain/initiative.ts";
 import type { ClaudeHelper } from "./config/paid.ts";
 import { randomUUID } from "node:crypto";
@@ -503,9 +503,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         }
       }
       const groupPrompt = mine(opts.groupPrompt?.([...groups]) ?? "");
-      const system = [mine(base), mine(AUTONOMY_PROMPT[autonomy]), nameNote(opts.ownerName), groupPrompt, h.systemHint ?? "", ruleNote ?? "", personalityBlock, ultra ? mine(ULTRA_CODE_PROMPT) : "", deep ? mine(DEEP_CODE_PROMPT) : "", h.spoken ? mine(SPOKEN_PROMPT) : ""].filter(Boolean).join("\n\n");
+      const system = [mine(base), mine(AUTONOMY_PROMPT[autonomy]), groupPrompt, h.systemHint ?? "", ruleNote ?? "", personalityBlock, ultra ? mine(ULTRA_CODE_PROMPT) : "", deep ? mine(DEEP_CODE_PROMPT) : "", h.spoken ? mine(SPOKEN_PROMPT) : ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): the same blocks that carry rules, without the method and the personality.
-      const compactStatic = compactBase === undefined ? undefined : [mine(compactBase), mine(AUTONOMY_PROMPT[autonomy]), nameNote(opts.ownerName), groupPrompt, h.systemHint ?? "", ruleNote ?? "", ultra ? mine(ULTRA_CODE_PROMPT) : "", deep ? mine(DEEP_CODE_PROMPT) : "", h.spoken ? mine(SPOKEN_PROMPT) : ""].filter(Boolean).join("\n\n");
+      const compactStatic = compactBase === undefined ? undefined : [mine(compactBase), mine(AUTONOMY_PROMPT[autonomy]), groupPrompt, h.systemHint ?? "", ruleNote ?? "", ultra ? mine(ULTRA_CODE_PROMPT) : "", deep ? mine(DEEP_CODE_PROMPT) : "", h.spoken ? mine(SPOKEN_PROMPT) : ""].filter(Boolean).join("\n\n");
       // "That's wrong" as an inline reply to an older message is not about the last task.
       if (!h.carriedOn && !elsewhere) try {
         opts.onUserTurn?.(session.id, text, rejected);
