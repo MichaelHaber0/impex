@@ -269,6 +269,8 @@ test("E-93: what IMPEX keeps of a private task in its own data folder is private
   fs.mkdirSync(at("photon-files"), { recursive: true });
   fs.writeFileSync(at("photon-files/1-menu.md"), "Soup 6, bread 2.");
   assert.match(fs.readFileSync(at("tasks.jsonl"), "utf8"), /4411/, "this is about files that do hold it");
+  // Windows ends each line with \r\n. Every hit counts there, not only the last line, which happened to be one or the rest of a long one.
+  for (const end of ["\n", "\r\n"]) assert.equal(readsPrivateFile("run_command", { command: "grep -rn 4411 .", cwd: data }, ["exit code 0", "lists.json:4: Invoice 4411", "the rest of a long line"].join(end)), true, JSON.stringify(end));
   const command = (bash: string, powershell: string, cwd?: string) => ({ command: sh(bash, powershell), ...(cwd ? { cwd } : {}) });
   const cases: Array<[isPrivate: boolean, tool: string, input: Record<string, unknown>, shows: RegExp]> = [
     [true, "read_file", { path: at("tasks.jsonl") }, /4411/], [true, "read_file", { path: at("lists.json") }, /4411/], [true, "code_search", { pattern: "4411", path: data }, /4411/],

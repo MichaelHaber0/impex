@@ -179,7 +179,7 @@ export function readsPrivateFile(tool: string, input: unknown, result: string): 
   if (n.commands.some(opensPrivate)) return true;
   if (tool === "workspace_run" && n.workspace) return [...marks].some((m) => m.startsWith(`${n.workspace}/`));
   // What a search or a program tells about names each file it tells of, as seen from the folder it went through or from where it ran.
-  const text = result.replace(/\\/g, "/"), small = text.toLowerCase(), at = [...new Set(n.commands.flatMap((c) => [...c.folders]))];
+  const text = result.replace(/\r\n/g, "\n").replace(/\\/g, "/"), small = text.toLowerCase(), at = [...new Set(n.commands.flatMap((c) => [...c.folders]))];
   const folders = new Set([...(keys.length ? keys : n.workspace ? [n.workspace] : roots().map(keyOf)), ...at.map(keyOf)]);
   for (const m of marks) {
     const rest = below(m, folders);
