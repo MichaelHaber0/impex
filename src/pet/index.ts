@@ -34,6 +34,8 @@ export interface WirePetOptions extends Partial<Omit<PetDeps, "dataDir" | "platf
   /** IMPEX's local web server, which answers the pet's speech bubble. */
   port?: number;
   token?: string;
+  /** What shows that IMPEX's own part speaks (http/who.ts). */
+  headers?: Record<string, string>;
   fetch?: typeof globalThis.fetch;
 }
 
@@ -41,19 +43,21 @@ export interface WirePetOptions extends Partial<Omit<PetDeps, "dataDir" | "platf
 export function wirePet(a: PetHost, o: WirePetOptions): Pet | undefined {
   if (o.platform !== "win32") return undefined;
   const doFetch = o.fetch ?? globalThis.fetch;
-  const ask = o.ask ?? (o.port !== undefined && o.token
-    ? async (text: string) => {
-        const res = await doFetch(`http://127.0.0.1:${o.port}/v1/messages`, {
-          method: "POST",
-          headers: { "content-type": "application/json", authorization: `Bearer ${o.token}` },
-          body: JSON.stringify({ text, session: "desktop-pet" }),
-          signal: AbortSignal.timeout(180_000),
-        });
-        const data = (await res.json().catch(() => ({}))) as { reply?: unknown; error?: unknown };
-        if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : `HTTP ${res.status}`);
-        return typeof data.reply === "string" && data.reply.trim() ? data.reply : "(no reply)";
-      }
-    : undefined);
+  let session: string | undefined; // the pet's conversation, as long as IMPEX runs
+  const send = async (text: string): Promise<string> => {
+    const res = await doFetch(`http://127.0.0.1:${o.port}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${o.token}`, ...o.headers },
+      body: JSON.stringify({ text, ...(session ? { session } : {}) }),
+      signal: AbortSignal.timeout(180_000),
+    });
+    const data = (await res.json().catch(() => ({}))) as { session?: unknown; reply?: { text?: unknown }; error?: unknown };
+    if (res.status === 404 && session) { session = undefined; return send(text); } // he deleted that conversation
+    if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : `HTTP ${res.status}`);
+    if (typeof data.session === "string") session = data.session;
+    return typeof data.reply?.text === "string" && data.reply.text.trim() ? data.reply.text : "(no reply)";
+  };
+  const ask = o.ask ?? (o.port !== undefined && o.token ? send : undefined);
   const pet = startPet({
     ...o, dataDir: a.config.dataDir, platform: o.platform,
     ...(ask ? { ask } : {}),

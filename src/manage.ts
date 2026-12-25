@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { App } from "./app.ts";
 import { CATALOG } from "./connections/catalog.ts";
 import { nextCron } from "./scheduler/cron.ts";
-import { addGoal } from "./goals/tools.ts";
+import { addGoal, withoutPaid } from "./goals/tools.ts";
 import { inTaskScope } from "./models/private-data.ts";
 import { marksOf } from "./execution/handover.ts";
 
@@ -48,7 +48,8 @@ export function nextAt(hour: number, now: number): number {
   return d.getTime();
 }
 
-export async function manageAction(app: App, m: Manage, now: () => number = Date.now): Promise<{ status: number; data: unknown }> {
+/** `freeOnly`: a goal that is added gets no help from a paid model (ADR-0408). */
+export async function manageAction(app: App, m: Manage, now: () => number = Date.now, freeOnly = false): Promise<{ status: number; data: unknown }> {
   const need = (v: string | undefined, what: string): string => {
     if (!v) throw new Error(`${what} is required.`);
     return v;
@@ -59,11 +60,11 @@ export async function manageAction(app: App, m: Manage, now: () => number = Date
       // A goal handed over from the PC's start_goal (ADR-0100): the PC already checked that Michael asked for it.
       const title = need(m.title, "title").trim();
       const { task: objective, outside, said, private: held } = marksOf(need(m.prompt, "prompt").trim());
-      if (title.length < 3 || objective.length < 10 || objective.length > 2000) return { status: 400, data: { error: "A goal needs a title of 3+ characters and an objective of 10 to 2000." } };
+      if (title.length < 3 || objective.length < 10 || objective.length > 4000) return { status: 400, data: { error: "A goal needs a title of 3+ characters and an objective of 10 to 4000." } };
       const maxRounds = Math.min(m.sessions ?? app.config.goals.maxRounds, app.config.goals.maxRounds);
       const maxHours = m.hours ? Math.min(m.hours, 720) : undefined;
       const mine = m.private === true || held === true;
-      return { status: 200, data: { ok: true, text: inTaskScope(mine, () => addGoal(app.goals, { title: title.slice(0, 80), objective, maxRounds, ...(maxHours ? { maxHours } : {}), ...(outside ? { outside, ask: said ?? "" } : {}) })) } };
+      return { status: 200, data: { ok: true, text: inTaskScope(mine, () => addGoal(app.goals, { title: title.slice(0, 80), objective: freeOnly ? withoutPaid(objective) : objective, maxRounds, ...(maxHours ? { maxHours } : {}), ...(outside ? { outside, ask: said ?? "" } : {}) })) } };
     }
     if (m.kind === "goal") {
       const id = need(m.id, "id");

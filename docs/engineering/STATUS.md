@@ -50,7 +50,7 @@ PR 203 (the public line has it since 2026-12-25, see the table; for the PC and t
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
   `git merge-base --is-ancestor <commit> <what runs there>`. Deployed is not live-verified: see "Verified capabilities vs not".
-- **Deploys to the owner's agent on the server need no PC since 2026-12-24 (ADR-0409):** a pull request with `[live]` in its title that names a green commit in
+- **Deploys to the owner's agent on the server without the PC (ADR-0409): installed 2026-12-24, no release through it has succeeded yet** (E-2092; until then by hand). A pull request with `[live]` in its title that names a green commit in
   `deploy/live.json`, merged on the owner's yes. That file says what the server runs, not the table above. Releases made that way lie in `/opt/impex-releases`.
 - Server (956 MB of RAM): each release is a new folder, chosen by the systemd drop-in `impex.service.d/98-photon-release.conf`. `~/impex` holds
   only the shared `.env` and `data/`; copying code there changes nothing that runs. IMPEX is capped at 600 MB plus 256 MB of swap

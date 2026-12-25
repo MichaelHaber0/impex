@@ -211,7 +211,7 @@ export async function mcpTools(
         const door = cfg.uiControl ? browserAtOwnDoor(args) : undefined;
         if (door) throw new Error(door);
         const cwd = path.resolve(("cwd" in cfg && cfg.cwd) || ".");
-        const now = cfg.uiControl ? await snapshots.today(info.name, fixBrowserArgs(args, snapshots.text), (tool, look) => client.callTool(tool, look, ctx.signal)) : args;
+        const now = cfg.uiControl ? await snapshots.today(info.name, fixBrowserArgs(args, snapshots.text), (tool, look) => client.callTool(tool, look, ctx.signal), ctx.tainted !== false) : args;
         const { args: given, kept } = placeToSave(info.name, now, cwd);
         const r = await client.callTool(info.name, given, ctx.signal).catch((e: unknown) => { whereSaved(info.name, kept); throw e; });
         const saved = whereSaved(info.name, kept);

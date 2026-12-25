@@ -143,7 +143,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   an unfinished draft (E-124); a call refused for its input before it acted (a schema failure, or a tool's `NotAttempted`:
   no extension, wrong format, missing field) is settled by a later success of the same kind that acts on everyone it named,
   wherever it puts the result, so a deck made as `composting.pptx` after `slides` was refused is done (E-96); MCP actions
-  never replay; `npm run eval:reliability` (50 scenarios).
+  never replay; `npm run eval:reliability` (54 scenarios).
+- What he orders is held against the record (E-1877): "done" without the step goes back once. The fact he gives after IMPEX's question goes
+  on with the order, on both lines (`src/shared/his-answer.ts`); the public line sends a missing file back once (E-2017). Gap: of two orders in one message, one done passes.
 - Planning and execution engine (ADR-0125, `docs/decisions/0125-planning-and-execution-engine.md`): requirements `R1..Rn`
   from the objective's numbered list or one bulleted list of work (`src/brain/requirements.ts`; constraints and context are
   not requirements) live on the plan and are re-seeded by `restorePlan` after a restart (E-190, E-191); `update_plan` steps
@@ -271,6 +273,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   The scripts ran in PowerShell 7 against a stand-in for Windows; `hands-windows.test.ts` runs the look on GitHub's Windows.
 - IMPEX's own address (ADR-0408, `src/tools/builtin/own-door.ts`, `src/config/own-secrets.ts`): no program or browser tool of IMPEX
   speaks to it or starts a second IMPEX, and what stands in its settings never reaches a model. It reads text; it is not a wall.
+- Who is asking (ADR-0408, `src/http/who.ts`): once IMPEX knows its desktop window, only that window and his phone give orders and
+  say yes; the sign-in code alone looks and stops. Tried in the real Electron window on Linux with IMPEX killed, restarted and updated;
+  not yet on Windows, nor over a real link between his computer and the server.
 - The server's fence (ADR-0091, ADR-0408): on for every server that runs commands, and open for the workspace IMPEX works in. The
   file, code, document and program tools were tried behind the real kernel fence in the server's folder layout, on a copy.
 
@@ -369,16 +374,20 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `start_goal`; past it the goal pauses and `resume_goal` renews it), a 2-hour watchdog (`IMPEX_GOAL_SESSION_MIN`) that does
   not count a session which did real work, and passing outages waited out for 24 hours of wall clock (progress restarts it).
   $0 stays: the paid-model allowance per goal is unchanged.
-- Long goals seen live on free models that need no key (ADR-0363, 0364, 0365, 0390, 0391; E-1420 to E-1439, E-1560 to E-1579, E-1700 to E-1709, E-1755 to
-  E-1764, E-1790 to E-1795; record `docs/evals/live-goals-2026-12-22.md`; PR 200): three goals in a cloud container, two of them for hours, across SIGKILL, clean restarts,
-  power cuts and model limits, at $0. A goal keeps its own record (`src/goals/record.ts`: what its tools did, pages read, its plan, whether it read outside text) and every
-  session starts with it. "Done" is saved before it is checked; the final check works in a copy, goes on after a cut, speaks only about the checklist, owes one verdict per
-  item, and each fault it finds gets a second look by a fresh conversation. Words in quotation marks are looked up in what the goal's tools really read, and the
-  check is told which were found. A question nobody is there to answer is not waited for; hours in which IMPEX was off are not hours the goal worked. Models: a free one that is back
+- Long goals seen live on free models that need no key (ADR-0363, 0364, 0365, 0390 to 0392; E-1420 to E-1439, E-1560 to E-1579, E-1700 to E-1709, E-1755 to
+  E-1764, E-1790 to E-1799, E-1950 to E-1959, E-1995 to E-2008; record `docs/evals/live-goals-2026-12-22.md`; PR 200 and its follow-up): six goals finished in a cloud container, three of them after hours,
+  across SIGKILL, clean restarts, power cuts and model limits, at $0 (57, 838, 803 and 277 answered calls in the first four). A goal keeps its own record (`src/goals/record.ts`: what its tools did, pages read, its plan, whether it read outside text) and every
+  session starts with it. "Done" is saved before it is checked; the final check works in a copy, goes on after a cut, speaks only about the checklist and what of the request no line of it covers, owes one verdict per
+  item ("HOLDS" or "FAIL"), and each fault it finds gets a second look by a fresh conversation. Words in quotation marks are looked up in what the goal's tools really read, and the
+  check is told which were found. A question nobody is there to answer is not waited for; hours in which IMPEX was off or
+  stopped, or the goal paused, are not hours the goal worked. "Resume goal", "pause goal" and "cancel goal" are carried out without a model (`src/goals/words.ts`). Models: a free one that is back
   meanwhile is asked before a longer wait, a gateway back within a minute is waited for, a small one is sent the summary and the task itself. He gets the
   real report and the finished files (`src/workspace/deliver.ts`), also when it ends unfinished. Again, with one command against a running IMPEX:
   `npm run live:verify -- --only live-goal --limit-min 120`. Not verified: the owner's PC, Windows, his keys and phone; a goal that sleeps through a limit of
-  every model and wakes by itself (scripted models only); a rate (one run each). A goal without a checklist has no independent check.
+  every model, wakes and goes on (live it woke, and the limit was still there); a rate (one run each).
+  A goal of one or two sentences without a checklist has no independent check.
+  "Work on this in the background" in a chat starts a goal (E-2005), which holds his message word for word (E-1998); the check can read Word, Excel and PowerPoint files (E-1999). It
+  passed a budget for a year that was over and a wrong number in the closing message (E-2008, open).
 - `start_goal` `where: cloud` puts a goal on the server over the cloud link (`src/cli/cloud.ts goal`, `/v1/manage` goal add,
   `addGoal`) so it runs with the PC off (ADR-0100).
 - Restart journals (`<channel>-queue.json`, `data/tasks-open.jsonl`, task status `interrupted`, ADR-0086).
