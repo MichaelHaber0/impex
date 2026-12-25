@@ -162,7 +162,7 @@ function readMessage(text: string, reply: string, request: string, ordersFile: O
  */
 export function answersQuestion(text: string, reply: string, request: string, ordersFile: OrdersFile): "yes" | "maybe" | undefined {
   const read = readMessage(text, reply, request, ordersFile);
-  if (!read) return undefined;
+  if (!read || (REACHES_OUT.test(request.slice(0, READ)) && NOT_YET.test(text.slice(0, READ)))) return undefined;
   const has = (s: Says) => read.some((r) => r.says === s), count = (s: Says, of: RegExp) => read.filter((r) => r.says === s && of.test(r.piece)).length;
   const listed = count("words", /^\W*\S+(?:\s+\S+){0,2}\W*$/) + count("words", /^\W*\S+ (?:and|&) \S+\W*$/i); // "cakes, breads and offers" are three
   if (has("facts") || count("fact", /\d/) > 1 || listed > 2) return "yes"; // "cut 40, color 90"
@@ -170,6 +170,16 @@ export function answersQuestion(text: string, reply: string, request: string, or
   if (has("fact") || (count("words", /./) > 2 && !has("off") && !has("other") && !has("also"))) return "yes";
   return has("also") || (!has("other") && (has("unsure") || (has("words") && !has("off")))) ? "maybe" : undefined;
 }
+
+/** Not to do it, not yet, or not decided, whatever fact stands beside it (E-2019): "1850 but hold off", "dont delete the second one", "let me check with rita first". */
+const NOT_YET = new RegExp([
+  String.raw`\b(?:don['’]?t|do not|never)\s+(?:\w+\s+){0,2}?(?:send|e?mail|text|message|call|book|reserve|order|buy|pay|delete|remove|erase|touch|move|cancel|post|do it|do anything|go ahead)\b`,
+  String.raw`\bhold (?:on|off|it|that)\b|\b(?:on second thought|changed? my mind|scratch that|neither|none of (?:them|those)|already (?:has|have|got|did|sent|paid) (?:it|that|them)|not (?:final|sure|decided)|unsure|I might need|need to think)\b`,
+  String.raw`\blet me (?:\w+ ){1,5}?first\b|\b(?:want|have|need) to (?:look|check|ask|talk|call|see|think)\b[^.!?\n]{0,40}\bfirst\b`,
+  String.raw`^\W*(?:no\W+)?keep\b|\b(?:keep|leave|(?:still )?need) (?:\w+ ){0,3}?(?:both|all|them|it alone)\b|\bleave (?:\S+ ){1,4}alone\b`,
+].join("|"), "i");
+/** Work that cannot be taken back, or that reaches somebody: only a plain answer lets it go on. */
+const REACHES_OUT = /\b(?:send|e-?mail|text|message|tell|call|book|reserve|order|buy|pay|delete|remove|erase|cancel|post|forward|move|reply)\b/i;
 
 /** A chat, oldest message first, as his messages with what came back to each. */
 export function exchanges(chat: readonly { role: string; text: string }[]): { said: string; reply: string }[] {

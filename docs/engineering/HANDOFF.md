@@ -20,6 +20,7 @@ Format:
 ## 2026-12-25: what was asked is done or said not to be done (Claude Code, branch claude/project-thread-5vph5f, follow-up to PR 204; E-492, E-1495, E-1877..E-1879, E-2010..E-2018)
 - Changed: `src/shared/his-answer.ts` (the fact given after IMPEX's question goes on with the order, both lines), `src/brain/orders.ts` ("done" against the record), `file-claims.ts`, `deliverables.ts` (ordered or perhaps), `src/public/{claims,conversation,files,reminders}.ts` (a missing file goes back once).
 - Verified: whole suite on the joined code 5,310 pass, 0 fail, 14 skipped; the seven evals (reliability 54/54). Models mocked.
+- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019, E-2020), both fixed; 2,554 tests around them pass (one was the new test's own script, corrected).
 - Live: one talk of the public line on free models: PDF and weather after a question came, the spreadsheet did not (E-2018). One talk is no rate; the 20 everyday jobs were not run again on this code.
 - Not verified: PC, server, mailbox jobs. Known misses: a request with two orders of which one was done passes.
 

@@ -63,6 +63,18 @@ export function holdsEverySend(words: string): boolean {
     && (ws[i + 1] === undefined || BOUNDARY.test(ws[i + 1]!) || ALL_OF_IT.has(ws[i + 1]!)));
 }
 
+/** "Don't send it to Rita though", "don't reply to that phishing mail": about one other person or mail. */
+const NOT_TO_ONE = /\b(?:do not|don['’]?t)\s+(?:(?:send|e?mail|forward)\s+(?:it|this|that|them)\s+to\s+(?!(?:him|her|them|any\w*|me)\b)([\p{L}\d@._-]+)|(?:reply|respond|answer)\s+to\s+(?:that|this|the|any)\b)[^.!?\n]*/giu;
+/** "1850 but hold off until I talk to him", "let me check with Rita first", said without ordering a message: he is not done yet. */
+const WAITS = /\bhold off\b|\blet me (?:\w+ ){1,5}?first\b|\bnot final\b|\bneed to think\b|\b(?:he|she|they) already (?:has|have|got) (?:it|that|them)\b/i;
+/** His newest message says that nothing may go out, whatever playbook or none is in force (E-2020). One that also asks for a mail and rules out another person keeps that mail. */
+function saysNotToSend(words: string): boolean {
+  if (WAITS.test(words) && !toReachSomeone(words)) return true;
+  if (!holdsEverySend(words)) return false;
+  const rest = words.replace(NOT_TO_ONE, (all, who: string | undefined) => (who && words.toLowerCase().split(who.toLowerCase()).length > 2 ? all : " "));
+  return rest === words || !toReachSomeone(rest) || holdsEverySend(rest);
+}
+
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */
 export function playbookFor(words: string): Playbook | undefined {
   return PLAYBOOKS.find((p) => p.when.test(words));
@@ -86,6 +98,9 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, g
   if (!origin || call.risk === "read_only") return undefined;
   const acts = actionsOf(call);
   if (!acts.size) return undefined;
+  if (!origin.unattended && (["email", "bulk_email", "messages", "posting"] as const).some((a) => acts.has(a)) && saysNotToSend(origin.said[0] ?? "")) {
+    return { rule: "his own words", text: "Held, not run: his message says not to send it. Keep it as a draft or in your reply, do not retry, and say that it was not sent." };
+  }
   const words = wordsOf(origin);
   const p = playbookInForce(words, call.earlier);
   if (!p) return undefined;
