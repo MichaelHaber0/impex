@@ -3,7 +3,7 @@ import { connectMcp, createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { explainLines } from "../setup/friendly.ts";
 import { onlyStops } from "../chat/plain-ops.ts";
-import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
+import { ModelError, type ApprovalRequest, type HandleOptions } from "../orchestrator.ts";
 import { OPENED, questionOf } from "../shared/approval.ts";
 import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, notPaidHere, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 import { OWN_MARK } from "../shared/own-window.ts";
@@ -146,7 +146,24 @@ export async function repl(
           };
           ask();
         });
-      const next = await processLine(app, state, line, io, ac.signal, approve);
+      // A question of the task itself: there is no pop-up in a terminal (E-1410).
+      const ask: HandleOptions["ask"] = ({ question, kind }, signal) =>
+        new Promise((resolve) => {
+          if (closed || signal.aborted) return resolve(undefined);
+          io.out(`  ? ${question}`);
+          signal.addEventListener("abort", () => resolve(undefined), { once: true });
+          rl.once("close", () => resolve(undefined));
+          const put = (): void => rl.question(kind === "done" ? "    Press Enter when you did it: " : "    > ", { signal }, (said) => {
+            // His safeword goes out before a model reads the answer; alone it answers nothing, so the question stays (ADR-0404).
+            const heard = app.safeword.hear(said, terminal ? "terminal" : "elsewhere"), note = heard.act?.();
+            if (note) io.out(note);
+            const text = heard.text.trim() || (kind === "done" && !said.trim() ? "done" : "");
+            if (!text && said.trim()) return put();
+            resolve(text ? { text } : undefined);
+          });
+          put();
+        });
+      const next = await processLine(app, state, line, io, ac.signal, approve, ask);
       inFlight = null;
       if (next === "exit") break;
       if (!closed) prompt();

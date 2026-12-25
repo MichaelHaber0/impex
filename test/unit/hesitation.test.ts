@@ -22,7 +22,8 @@ function mailApp(steps: FakeStep[], autonomy = "full", yes = true, afterMail: Fa
   const popups: string[] = [];
   const session = t.app.orchestrator.createSession();
   const run = async (text: string) => {
-    // Every pop-up that reaches him is counted and answered.
+    // Every pop-up that reaches him is counted and answered: his window is open (a question nobody can see is not asked, E-1407).
+    t.app.windowSeen();
     const popper = setInterval(() => {
       for (const p of t.app.prompts.open()) {
         popups.push(p.question);

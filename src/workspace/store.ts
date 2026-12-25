@@ -73,6 +73,8 @@ export class ClaimError extends Error {}
 
 const TENANT = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ID = /^w-[a-z0-9]{12}$/;
+/** What can be the id of a workspace, or nothing: a name a model made up ("w-coffee-roaster") is none. */
+export const workspaceId = (v: unknown): string | undefined => (typeof v === "string" && ID.test(v.trim()) ? v.trim() : undefined);
 /** A copy of a project to try things in (`copyOf`): the tools open it by its id like any other; no list, search or clean-up by age knows it. */
 const COPY = /^w-copy[a-z0-9]{8}$/;
 const newId = (length: number) => randomBytes(9).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "0").slice(0, length);

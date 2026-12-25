@@ -6,7 +6,7 @@
 // Deterministic, no model call. What cannot be checked is said as not checked, never as checked (ADR-0094 transparency).
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE } from "./code-modes.ts";
-import { codeGate, filesMadeBy } from "./evidence.ts";
+import { changesSite, codeGate, filesMadeBy, workspaceOf } from "./evidence.ts";
 
 export type DeliverableKind = "document" | "spreadsheet" | "presentation" | "website" | "app";
 
@@ -708,53 +708,87 @@ const THIN = { document: 300, spreadsheet: 1, presentation: 3 } as const;
 function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: number): DeliverableStatus {
   const status: DeliverableStatus = { deliverable: d, made: true, checked: [], unchecked: [], problems: [], fixes: [] };
   const buildIn = inputOf(steps[build]!);
-  const dirOf = (i: Record<string, unknown>) => (typeof i.dir === "string" && i.dir ? i.dir.replace(/^\/+|\/+$/g, "") : "site");
+  const dirOf = (i: Record<string, unknown>) => (typeof i.dir === "string" && i.dir ? i.dir.replace(/\\/g, "/").replace(/^(?:\.?\/)+|\/+$/g, "") || "." : "site");
   // The workspace the build went into: the one it was given, else the one its own answer names (site_build creates one when none is given).
-  const wsOf = typeof buildIn.workspace === "string" ? buildIn.workspace : /workspace (w-[a-z0-9]{12})/.exec(steps[build]!.output)?.[1];
+  const wsOf = workspaceOf(steps[build]!);
   const dir = dirOf(buildIn);
   // A check counts only for the folder and workspace that were built.
-  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dir && inputOf(x.s).workspace === wsOf);
-  // Contact details say who gave them (E-897); made-up ones are named in the answer (E-898). The owner's own facts add no caveat line: a tested site needs none.
-  const contact = (buildIn.spec as { contact?: { email?: unknown; phone?: unknown; address?: unknown; hours?: unknown; source?: unknown } } | undefined)?.contact;
-  const given = contact ? (["email", "phone", "address", "hours"] as const).filter((f) => Array.isArray(contact[f]) ? contact[f].length > 0 : Boolean(contact[f])) : [];
-  if (contact && given.length) {
-    if (contact.source === "sample") status.unchecked.push(`the contact details (${given.join(", ")}) are made up as examples, not the business's real ones: they need the real facts before the site is published`);
-  }
-  if (/"sample"\s*:\s*true/.test(JSON.stringify(buildIn.spec ?? ""))) status.unchecked.push("sample content is still on it (it needs the real facts before it is published)");
+  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dir && workspaceOf(x.s) === wsOf);
+  // What the builder said about its own work (E-898, E-1413, E-1414): it decides what is an example, whatever the spec claimed. The
+  // owner's own facts add no caveat line: a tested site needs none.
+  const told = (s: StepRecord) => s.record ?? s.output; // the start of an answer does not hold all its warnings
+  const said = (re: RegExp) => re.exec(told(steps[build]!))?.[1];
+  const samples = (said(/^Sample content on: ([^\n]*?)\. The site is not publish-ready/m) ?? "").split("; ").filter(Boolean);
+  const details = samples.map((x) => /^Contact details \((.*) made up as an example\)$/.exec(x)?.[1]).find(Boolean), others = samples.filter((x) => !/^Contact details \(/.test(x));
+  const example = said(/^Example business: [^\n]*?("[^"\n]*")/m), unsaid = said(/^Not from the owner: ([^\n]*?)\. Where you made them up/m), nobody = said(/^Form not connected: ([^\n]*?)\. /m);
+  if (example) status.unchecked.push(`nobody named the business, so ${example} on it is an example: its name, people, story, products and prices need the real ones before it is published`);
+  if (details) status.unchecked.push(`the contact details (${details}) are made up as examples, not the business's real ones: they need the real facts before the site is published`);
+  if (others.length) status.unchecked.push(`sample content is still on it (${others.slice(0, 5).join("; ")}${others.length > 5 ? `; and ${others.length - 5} more` : ""}): it needs the real facts before it is published`);
+  if (unsaid) status.unchecked.push(`these facts on it are not in what you wrote: ${unsaid}: check them before it is published`);
+  if (nobody) status.unchecked.push(`the form on ${nobody} reaches nobody yet: it needs the email address or the form service its messages should go to`);
   const last = checks.at(-1);
   if (!last) {
     status.problems.push(`${d.label} was built but never tested (site_check opens it in a real browser at four widths and runs its behaviour)`);
     return status;
   }
-  const head = /^Result:\s*(PASS|FAIL)/m.exec(last.s.output)?.[1];
-  if (/^Stopped:/m.test(last.s.output)) { status.problems.push(`${d.label}'s last test was stopped before it finished, so nothing counts as tested: run site_check again`); return status; }
-  const lostNow = /WARNING: this build LOST what the last build had: ([^\n]*)/.exec(steps[build]!.output)?.[1];
-  if (lostNow) status.problems.push(`the last build lost what the build before it had (${lostNow.slice(0, 160)}): put it back before calling ${d.label} finished, and do not say it is there`);
+  const head = /^Result:\s*(PASS|FAIL)/m.exec(told(last.s))?.[1];
+  if (/^Stopped:/m.test(told(last.s))) { status.problems.push(`${d.label}'s last test was stopped before it finished, so nothing counts as tested: run site_check again`); return status; }
+  const lostNow = /WARNING: this build LOST what the last build had: ([^\n]*)/.exec(told(steps[build]!))?.[1];
+  if (lostNow) status.problems.push(`the last build lost what the build before it had (${lostNow.slice(0, 160)}). Before ${d.label} counts as finished: put it back if the owner asked for it, or let it go with a reason (site_build with nothing but removed). Do not say it is there`);
   if (!last.s.ok || head === "FAIL") {
     status.problems.push(`${d.label} still fails its own test (blocker or major findings): fix the cause, build and run site_check again`);
     return status;
   }
   const input = inputOf(last.s);
-  const partial = (Array.isArray(input.pages) && input.pages.length > 0) || (Array.isArray(input.viewports) && input.viewports.length > 0 && input.viewports.length < 4) || /PARTIAL/.test(last.s.output);
+  const partial = (Array.isArray(input.pages) && input.pages.length > 0) || (Array.isArray(input.viewports) && input.viewports.length > 0 && input.viewports.length < 4) || /PARTIAL/.test(told(last.s));
   // Later writes count only when they can touch the built folder (another workspace or another folder does not make this test stale).
-  const touchesSite = (s: StepRecord): boolean => {
-    const i = inputOf(s);
-    if (typeof i.workspace === "string" && wsOf && i.workspace !== wsOf) return false;
-    if (s.tool === "site_build") return dirOf(i) === dir;
-    const p = [i.path, i.dest, i.to].find((v): v is string => typeof v === "string");
-    if (p === undefined) return true;
-    const n = norm(p).replace(/^\.\//, "").replace(/^\/+/, "");
-    const d = norm(dir);
-    return n === d || n.startsWith(`${d}/`) || n === "" || n === ".";
-  };
-  const editedAfter = steps.slice(last.idx + 1).some((s) => s.ok && /^(?:workspace_write|workspace_edit|workspace_unzip|site_build|site_image)$/.test(s.tool) && touchesSite(s));
-  if (input.staticOnly === true || /NOT tested in a browser/.test(last.s.output)) status.unchecked.push("only the site's files were read: no browser ran, so layout, contrast, keyboard use and behaviour are unverified");
+  const editedAfter = steps.slice(last.idx + 1).some((s) => changesSite(s, wsOf, norm(dir)));
+  if (input.staticOnly === true || /NOT tested in a browser/.test(told(last.s))) status.unchecked.push("only the site's files were read: no browser ran, so layout, contrast, keyboard use and behaviour are unverified");
   else if (partial) status.unchecked.push("the last site_check covered only some pages or widths, so the rest was not tested");
   else if (editedAfter) status.unchecked.push("files were changed after the last site_check, so what was tested is not what was made");
   else if (head === "PASS") status.checked.push(`${d.label} was opened in a real browser at four widths (dark mode and keyboard too) and the test passed`);
-  if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
-  if (/Stock pictures:/.test(last.s.output)) status.unchecked.push("it carries stock pictures from Wikimedia Commons, not photographs of the business");
+  // Flows kept from an earlier check count as well (E-1399): the check names every flow it ran.
+  if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length) && !/^Flow "[^\n]*" \(\w+(?:, from an earlier check)?\): /m.test(told(last.s))) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
+  const elsewhere = /^Not tested: what the pages load from other sites \(([^)\n]*)\)/m.exec(told(last.s))?.[1];
+  if (elsewhere) status.unchecked.push(`what its pages load from other sites (${elsewhere}) was not tested: look at those pages once the site is online`);
+  if (/^form-delivery-unknown: /m.test(told(last.s))) status.unchecked.push("nobody has seen a message from its form arrive: send one yourself once the site is online");
+  // A picture for another site says nothing about this one (E-2136). One fetched with no workspace named is this conversation's site's,
+  // also when it waited in a workspace of its own for the first build (E-2165).
+  const pictures = steps.filter((s) => s.tool === "site_image" && (inputOf(s).workspace === undefined || [undefined, wsOf].includes(workspaceOf(s))) && dirOf(inputOf(s)) === dir);
+  if (pictures.length && !pictures.some((s) => s.ok)) status.unchecked.push("no pictures could be fetched for it, so it has none");
+  if (/Stock pictures:/.test(told(last.s))) status.unchecked.push("it carries stock pictures from Wikimedia Commons, not photographs of the business");
   return status;
+}
+
+/** A test or a note beside an app: changing one does not change what was tried. */
+const BESIDE_APP = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|\.md)$/i;
+/** The browser step at `idx` was on a page of this computer on one whose address the record does not show, or anywhere once the work was published: a visit to another website is no look at the app (E-2065). */
+function atHome(steps: readonly StepRecord[], idx: number): boolean {
+  const went = steps.slice(0, idx + 1).findLast((s) => s.ok && s.tool === "web_go" && typeof inputOf(s).url === "string");
+  return !went || steps.slice(0, idx).some((s) => s.ok && /publish|deploy/.test(s.tool)) || !/^https?:/i.test(inputOf(went).url as string) || /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/?#]|$)/i.test(inputOf(went).url as string);
+}
+
+/** A web app written by hand (E-2062): live its unit tests passed, nobody ever opened it, and it was not handed over. */
+function openedApp(status: DeliverableStatus, steps: readonly StepRecord[], made: readonly number[], canOpen: boolean): void {
+  const last = made.findLast((idx) => { const p = filesMadeBy(steps[idx]!); return !p.length || !p.every((x) => BESIDE_APP.test(x)); }) ?? -1;
+  const page = made.map((idx) => steps[idx]!).findLast((s) => filesMadeBy(s).some((p) => /\.html?$/i.test(p)) && workspaceOf(s));
+  const file = page && filesMadeBy(page).find((p) => /\.html?$/i.test(p))!, dir = file?.replace(/\\/g, "/").replace(/^(?:\.?\/)+/, "").split("/").slice(0, -1).join("/") || ".";
+  const told = (s: StepRecord): string => s.record ?? s.output;
+  // A check counts for this app only: its workspace, and a folder that holds the page or what a build made of it (E-2065).
+  const ofThis = (s: StepRecord): boolean => {
+    if (!page) return true;
+    const i = inputOf(s), at = (typeof i.dir === "string" && i.dir ? i.dir : "site").replace(/\\/g, "/").replace(/^(?:\.?\/)+|\/+$/g, "") || ".";
+    return workspaceOf(s) === workspaceOf(page) && (at === "." || `${dir}/`.startsWith(`${at}/`) || /(?:^|\/)(?:dist|build|out)$/.test(at));
+  };
+  const looks = (s: StepRecord, idx: number): boolean => s.ok && (s.tool === "site_check" ? ofThis(s) && inputOf(s).staticOnly !== true && !/NOT tested in a browser|^Stopped:/m.test(told(s)) : BROWSER_TOOLS.has(s.tool) && atHome(steps, idx));
+  const seen = steps.findLastIndex((s, idx) => idx > last && looks(s, idx));
+  if (seen >= 0) {
+    if (steps[seen]!.tool === "site_check" && /^Result:\s*FAIL/m.test(told(steps[seen]!))) status.problems.push("the app still fails its own test (blocker or major findings): fix the cause and run site_check again");
+    else status.checked.push("it was opened in a real browser");
+    return;
+  }
+  if (!canOpen || !page) { status.unchecked.push("it was not opened in a browser, so nobody has seen it work"); return; }
+  status.fixes.push(`it was never opened in a browser${steps.some(looks) ? " after its last change" : ""}: call site_check with workspace "${workspaceOf(page)}", dir "${dir.replace(/[^\w./-]/g, "").slice(0, 80)}" and flows that use it like a person (add something, see it in the list, load the page again), mend what it reports, then hand it over with site_package and workspace_deliver`);
 }
 
 /** Where his words speak of later or of work without him; a clause that points back ("work on it in the background") is about what stands before it. */
@@ -781,11 +815,11 @@ export const handedOn = (d: { kind: string }, objective: string, steps: readonly
   });
 };
 
-/** What the task's record shows about each requested deliverable; one he may not have wanted counts only once it was made. `canMake`: whether this setup has a tool that makes files. */
-export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true): DeliverableStatus[] {
+/** What the task's record shows about each requested deliverable; one he may not have wanted counts only once it was made. `canMake`: whether this setup has a tool that makes files; `canOpen`: one that tries a page in a browser. */
+export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true, canOpen: boolean = false): DeliverableStatus[] {
   return requestedDeliverables(objective).filter((d) => d.requiresFile).flatMap((d): DeliverableStatus | [] => {
     // An "app" that is a script, bot or command-line tool is not a site: the builder's record applies only to a web app.
-    const webApp = d.kind === "website" || (d.kind === "app" && (steps.some((s) => s.tool === "site_build" && (inputOf(s).spec as { kind?: unknown } | undefined)?.kind === "app") || /\b(?:web ?apps?|websites?|web ?pages?|browser|pwa)\b/i.test(objective)));
+    const webApp = d.kind === "website" || (d.kind === "app" && (steps.some((s) => s.tool === "site_build" && (/^Built the app of "/.test(s.output) || (inputOf(s).spec as { kind?: unknown } | undefined)?.kind === "app")) || /\b(?:web ?apps?|websites?|web ?pages?|browser|pwa)\b/i.test(objective)));
     const build = webApp ? steps.findLastIndex((s) => s.ok && s.tool === "site_build") : -1;
     if (build >= 0) return siteBuilderStatus(d, steps, build);
     const made = madeBy(d, steps);
@@ -816,7 +850,8 @@ export function deliverableStatus(objective: string, steps: readonly StepRecord[
       if (gate.ok && steps.slice(made[0]).some((s) => s.ok && /^(?:run_checks|self_check|workspace_run|shell|run_command)$/.test(s.tool))) status.checked.push("checks passed after the last code change");
       else if (!gate.ok) status.problems.push(gate.why ?? "the code was not checked after its last change");
       else status.unchecked.push("no check ran on it");
-      if (!steps.slice(last).some((s) => s.ok && s.tool === "workspace_run" && (inputOf(s).kind === "node"))) status.unchecked.push("it was not launched");
+      if (webApp) openedApp(status, steps, made, canOpen);
+      else if (!steps.slice(last).some((s) => s.ok && s.tool === "workspace_run" && (inputOf(s).kind === "node"))) status.unchecked.push("it was not launched");
       return status;
     }
     const checkedByTool = made.some((idx) => SELF_CHECKING.has(steps[idx]!.tool) && /\b(?:Check:|opens|valid|Wrote |Made |\]\(\/)/.test(steps[idx]!.output));

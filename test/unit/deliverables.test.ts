@@ -200,6 +200,37 @@ test("E-492: a request that names no artifact but asks for one by what it does g
   ]) assert.deepEqual(kinds(t), [], t);
 });
 
+test("E-2062, live 2026-12-24: a web app written by hand is opened in a browser before it counts as made", () => {
+  const ask = "Build me a small web app that keeps track of what is in my pantry", ws = "w-abcdefghijkl";
+  const wrote = (path: string) => step("workspace_write", { workspace: ws, path, content: path === "app.test.js" ? 'import { add } from "./app.js";\nimport test from "node:test";\ntest("add", () => add("rice"));' : path === "app.js" ? "export function add(x) { return x; }" : '<script type="module" src="app.js"></script>' }, `Created ${path} (1 bytes).`);
+  const made = [wrote("index.html"), wrote("app.js"), wrote("app.test.js"), step("workspace_run", { workspace: ws, kind: "test" }, "Ran tests (all): exit 0")];
+  const nudge = deliverableNudge(deliverableStatus(ask, made, true, true))!;
+  assert.match(nudge, /never opened in a browser[^\n]*site_check with workspace "w-abcdefghijkl", dir "\."[^\n]*flows[^\n]*site_package and workspace_deliver/);
+  // Without such a tool it is only said, as before.
+  const without = deliverableStatus(ask, made, true, false)[0]!;
+  assert.deepEqual(without.fixes, []); assert.match(without.unchecked.join("; "), /not opened in a browser/);
+  const check = (result: string, more: Record<string, unknown> = {}) => step("site_check", { workspace: ws, dir: ".", flows: [{ name: "add" }], ...more }, `${result}\nChecked: ./ in workspace ${ws}.`);
+  const passed = deliverableStatus(ask, [...made, check("Result: PASS (0 blocker, 0 major)")], true, true)[0]!;
+  assert.deepEqual([passed.fixes, passed.problems], [[], []]);
+  assert.match(passed.checked.join("; "), /opened in a real browser/);
+  assert.match(deliverableNudge(deliverableStatus(ask, [...made, check("Result: FAIL (0 blocker, 2 major)")], true, true))!, /still fails its own test/);
+  assert.match(deliverableNudge(deliverableStatus(ask, [...made, check("Result: PASS. NOT tested in a browser", { staticOnly: true })], true, true))!, /never opened in a browser/);
+  // Changed after it was opened: not the app that was tried. A test or a note beside it changes nothing.
+  assert.match(deliverableNudge(deliverableStatus(ask, [...made, check("Result: PASS"), wrote("app.js"), made[3]!], true, true))!, /after its last change/);
+  assert.equal(deliverableNudge(deliverableStatus(ask, [...made, check("Result: PASS"), wrote("app.test.js"), wrote("README.md"), made[3]!], true, true)), undefined);
+  assert.equal(deliverableNudge(deliverableStatus(ask, [...made, step("web_go", { url: "http://127.0.0.1:4100/" })], true, true)), undefined, "opened by another browser tool");
+  // E-2065: a test of something else, or a visit to another website, is not a look at this app.
+  const other = (input: Record<string, unknown>) => step("site_check", { workspace: ws, dir: ".", ...input }, "Result: PASS");
+  for (const x of [[other({ workspace: "w-zzzzzzzzzzzz" })], [other({ dir: "site" })], [step("web_go", { url: "https://example.com/recipes" })], [step("web_go", { url: "https://example.com/" }), step("web_read", {})]])
+    assert.match(deliverableNudge(deliverableStatus(ask, [...made, ...x], true, true)) ?? "", /never opened in a browser/, JSON.stringify(x.map((y) => y.input)));
+  assert.equal(deliverableNudge(deliverableStatus(ask, [...made, step("web_go", { url: "http://localhost:4100/" }), step("web_read", {})], true, true)), undefined);
+  // E-2137: a folder written the Windows way is the same folder.
+  const deep = [wrote("apps/pantry/index.html"), wrote("apps/pantry/app.js"), made[3]!];
+  for (const dir of ["apps\\pantry", ".\\apps\\pantry\\", "apps/pantry"]) assert.equal(deliverableNudge(deliverableStatus(ask, [...deep, other({ dir })], true, true)), undefined, dir);
+  // A script or a bot is no page.
+  assert.equal(deliverableNudge(deliverableStatus("Build me an app that renames my files", [wrote("rename.js"), made[3]!], true, true)), undefined);
+});
+
 // The words were written by somebody else (a free model that never saw the reader). Before: 25 of the first 60 requests seen, and 9 of 120
 // messages that only name such a thing ("an excel formula") taken for a request to make one. 2026-12-24, 80 new requests and 140 other
 // messages at first reading: 43 seen and none wrong; the reader before saw 28.

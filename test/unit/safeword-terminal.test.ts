@@ -72,6 +72,21 @@ test("typed at a question it is the yes, but a question about money asks again",
   assert.deepEqual(x.ran, ["delete_file", "pay_invoice"]);
 });
 
+test("E-2169: typed at a question of the task itself it reaches no model, and alone it answers nothing", async (t) => {
+  const asks = (id: string) => call(id, "ask_michael", { question: "Which colour do you want?", kind: "text" });
+  const x = prompt(t, [asks("a"), asks("b"), { reply: "Painted." }]);
+  await x.setWord();
+  await x.type("paint the door", /Which colour/);
+  await x.type(WORD, /Full access is open until/);
+  await x.type("blue", /Which colour/);
+  await x.type(`green ${WORD}`, /Painted\./);
+  await x.app.settled();
+  const seen = JSON.stringify(x.gemini.calls);
+  assert.match(seen, /Michael answered: blue/);
+  assert.match(seen, /Michael answered: green/);
+  assert.doesNotMatch(seen + saved(x.dir), secret);
+});
+
 test("on a command line it opens nothing, because the shell keeps what was typed there", async () => {
   const x = testApp({ gemini: [{ reply: "Sunny." }] });
   x.app.safeword.hear(`set my safeword to ${WORD}`, "window").act?.();

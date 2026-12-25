@@ -68,7 +68,7 @@ test("E-1394: a script that answers on the page, a form service on another site 
   const thanks = await run(site(own, on(`setTimeout(() => { document.querySelector("h1").textContent = "Thank you"; }, 900);`)),
     { name: "thanks", steps: [{ do: "type", target: "Name", text: "x" }, { do: "click", target: "Send order" }, { do: "expect", sent: true, text: "Thank you" }] });
   assert.deepEqual([thanks.ok, thanks.sent, thanks.answered], [true, ["/"], ["/"]], JSON.stringify(thanks.steps));
-  const away = await run(site(form(NAME, "Send order", "https://forms.example/x")));
+  const away = await run(site(form(NAME, "Send order", "https://forms.test/x")));
   assert.deepEqual([away.ok, away.sent, away.errors], [true, ["/index.html"], []], JSON.stringify(away.steps));
   const save = await run(site(`<form action="#">${NAME}<button type="button">Save</button></form><p id="o"></p>`, `document.querySelector("button").onclick = () => { document.getElementById("o").textContent = "Saved"; };`),
     { name: "own", steps: [{ do: "type", target: "Name", text: "x" }, { do: "click", target: "Save" }, { do: "expect", text: "Saved" }] });
@@ -117,7 +117,7 @@ test("E-1397: 'Thank you' from a script that swallowed the message is a lost mes
     ["plain button", form(NAME).replace(`type="submit"`, `type="button"`), `document.querySelector("form button").onclick = () => { ${say} };`],
   ] as const) { const c = await run(site(body + thanks, js), { name, steps }); assert.deepEqual([c.sent, c.unsent.length], [[], 1], name); assert.match(c.unsent[0]!.why, /nothing was sent to mailto:a@b\.test/, name); }
   // A script that sends the form's data itself may answer on the page.
-  const fetched = await run(site(form(NAME, "Send order", "https://forms.example/x") + thanks, on(`fetch("https://forms.example/x", { method: "POST" }).catch(() => {}).then(() => { ${say} });`)), { name: "fetched", steps: [...steps.slice(0, 2), { do: "wait", until: "Send order" }, { do: "wait", ms: 500 }, steps[2]!] });
+  const fetched = await run(site(form(NAME, "Send order", "https://forms.test/x") + thanks, on(`fetch("https://forms.test/x", { method: "POST" }).catch(() => {}).then(() => { ${say} });`)), { name: "fetched", steps: [...steps.slice(0, 2), { do: "wait", until: "Send order" }, { do: "wait", ms: 500 }, steps[2]!] });
   assert.deepEqual([fetched.ok, fetched.answered.length], [true, 1], JSON.stringify([fetched.steps, fetched.unsent]));
   // The live run of 2026-12-22: the form went, the flow waited for words such a form never shows.
   const plain = await run(site(form(NAME)), { name: "plain", steps });
@@ -215,4 +215,22 @@ test("E-1395: a reply that says nothing of the failed test is led by the record,
   assert.match(said("Your site is tested and verified. The search box was not tested on Safari."), /was taken out\.\n\nThe search box was not tested on Safari\.$/);
   assert.match(recordFirst("Good to go!", taskEvidence([built], "Good to go!"), [built]).text, /^IMPEX's record of this task: no full site_check in a real browser passed\./);
   assert.doesNotMatch(recordFirst("A beauty.", taskEvidence([built, passed], "A beauty."), [built, passed]).text, /record/);
+});
+
+test("E-2063, live 2026-12-24: a form that puts what was entered on the page and empties itself works; an error or a message form is still not proven", opts, async () => {
+  const report = async (fields: string, script: string) => (await checkSite({ root: site(`<form>${fields}<button type="submit">Add</button></form><ul id="o"></ul>`, `document.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); const v = document.getElementById("n").value; ${script} });`), viewports: DEFAULT_VIEWPORTS.filter((v) => v.name === "desktop"), flows: [{ name: "add", steps: [{ do: "type", target: "Name", text: "Pasta" }, { do: "click", target: "Add" }] }], crawl: false, a11yTree: false })).findings.filter((f) => f.id === "form-not-proven" || f.id === "form-not-sent").map((f) => f.id);
+  const name = `<label for="n">Name</label><input id="n">`, add = `const li = document.createElement("li"); li.textContent = v + " 2030-01-15"; document.getElementById("o").append(li);`;
+  assert.deepEqual(await report(name, `${add} e.target.reset();`), []);
+  assert.deepEqual(await report(name, `document.getElementById("o").textContent = v + " is not valid.";`), ["form-not-proven"], "the entry stands in the field still");
+  assert.deepEqual(await report(name, `document.getElementById("o").textContent = "Something went wrong."; e.target.reset();`), ["form-not-proven"]);
+  assert.deepEqual(await report(`${name}<label for="m">Email</label><input id="m" type="email">`, `document.getElementById("o").textContent = "Thanks " + v; e.target.reset();`), ["form-not-proven"], "somebody waits for that message");
+});
+
+test("E-2067, live 2026-12-24: an expectation gives the page a moment, as a visitor does; what never comes true still fails", opts, async () => {
+  // The app took the item off its list; the note "Added: Bread" was still fading, and the check called the button broken.
+  const flow = async (note: number, script: string, expect: Record<string, string>) => (await checkSite({ root: site(`<ul id="o"><li>Bread</li></ul><p id="t"></p><button type="button">Used</button>`, `document.querySelector("button").addEventListener("click", () => { const t = document.getElementById("t"); t.textContent = "Added: Bread"; setTimeout(() => { t.textContent = ""; }, ${note}); ${script} });`), viewports: DEFAULT_VIEWPORTS.filter((v) => v.name === "desktop"), flows: [{ name: "use", steps: [{ do: "click", target: "Used" }, { do: "expect", ...expect }] }], crawl: false, a11yTree: false })).flows[0]!.ok;
+  const gone = `document.querySelector("li").remove();`;
+  assert.equal(await flow(3000, gone, { absent: "Bread" }), true);
+  assert.equal(await flow(1500, `setTimeout(() => { document.getElementById("o").textContent = "All used"; }, 1500);`, { text: "All used" }), true);
+  assert.equal(await flow(500, "", { absent: "Bread" }), false, "the item is still listed");
 });
