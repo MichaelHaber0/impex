@@ -15,7 +15,8 @@ const START = Date.parse("2026-12-14T13:00:00Z"); // Monday, 8:00 AM in New York
 /**
  * The owner's sending code on a fresh ledger. `photon.says` is what Photon answers when asked about a message. With `takesBack`
  * Photon can take a text back like it does for the real line: `unsend` is what it answers, `gone` are the texts that are away.
- * `sealed`: the ledger seals each note for its own row, as the public line's does.
+ * `hiccups`: that many requests to take a text back fail before Photon does anything. `sealed`: the ledger seals each note for its
+ * own row, as the public line's does.
  */
 function sender(t: TestContext, o: { elsewhere?: boolean; takesBack?: boolean; sealed?: boolean } = {}) {
   const db = new DatabaseSync(":memory:");
@@ -25,8 +26,8 @@ function sender(t: TestContext, o: { elsewhere?: boolean; takesBack?: boolean; s
   const outbox = createPhotonOutbox(db, () => clock, o.sealed ? { notes } : {});
   const photon: {
     says: Record<string, SubmitResult>; down: boolean; refuses?: number; asked: string[]; sent: number; texts: string[]; keys: Set<string>;
-    slow: number; unsend: "works" | "accepted" | "refused" | "no answer" | "error 503" | "error 408"; takenBack: string[]; gone: Set<string>;
-  } = { says: {}, down: false, asked: [], sent: 0, texts: [], keys: new Set(), slow: 0, unsend: "works", takenBack: [], gone: new Set() };
+    slow: number; unsend: "works" | "accepted" | "refused" | "no answer" | "error 503" | "error 408"; takenBack: string[]; gone: Set<string>; hiccups: number;
+  } = { says: {}, down: false, asked: [], sent: 0, texts: [], keys: new Set(), slow: 0, unsend: "works", takenBack: [], gone: new Set(), hiccups: 0 };
   const warnings: string[] = [];
   const notices: DeliveryNotice[] = [];
   const start = () => createPhotonDelivery({
@@ -47,6 +48,7 @@ function sender(t: TestContext, o: { elsewhere?: boolean; takesBack?: boolean; s
     ...(o.takesBack ? { takeBack: async (_chat: string, id: string) => {
       photon.takenBack.push(id);
       clock += photon.slow;
+      if (photon.hiccups-- > 0) throw Object.assign(new Error("unavailable"), { status: 503 });
       if (photon.unsend === "refused") throw Object.assign(new Error("refused"), { status: 409 });
       if (photon.unsend !== "accepted") photon.gone.add(id);
       if (photon.unsend === "no answer") throw new Error("fetch failed");
@@ -566,6 +568,42 @@ test("a text that was taken back is sent again whatever happens in between: no a
   assert.equal(a.photon.texts.length, 2, "or his chat would show the answer without the question");
 });
 
+test("when Photon has a hiccup as it is asked to take a text back, it is asked once more while there is time", async (t) => {
+  const begin = async (hiccups: number) => {
+    const s = sender(t, { takesBack: true });
+    s.photon.hiccups = hiccups;
+    await s.send("Your report is ready.");
+    await s.pass(MIN);
+    assert.deepEqual([s.photon.takenBack, s.photon.sent], [["m1"], 1]);
+    return s;
+  };
+  const s = await begin(1);
+  await s.pass(MIN);
+  assert.deepEqual([s.photon.takenBack, s.photon.texts], [["m1", "m1"], ["Your report is ready.", "Your report is ready."]]);
+
+  const long = await begin(99);
+  await long.pass(HOUR);
+  assert.deepEqual([long.photon.takenBack, long.photon.sent], [["m1", "m1"], 1], "after two minutes it is not tried any more");
+
+  const confirmed = await begin(1);
+  confirmed.photon.says.m1 = DELIVERED;
+  await confirmed.pass(HOUR);
+  assert.deepEqual([confirmed.photon.takenBack, confirmed.photon.sent], [["m1"], 1]);
+
+  const answered = await begin(1);
+  answered.writes();
+  await answered.pass(HOUR);
+  assert.deepEqual([answered.photon.takenBack, answered.photon.sent], [["m1"], 1]);
+
+  const late = await begin(1);
+  late.photon.unsend = "refused"; // because the first request was done after all, and that shows only later
+  await late.pass(30_000);
+  assert.deepEqual([late.photon.takenBack, late.photon.sent], [["m1", "m1"], 1]);
+  late.photon.gone.add("m1");
+  await late.pass(5 * MIN);
+  assert.deepEqual([late.photon.takenBack.filter((id) => id === "m1").length, late.photon.sent], [2, 2]);
+});
+
 test("the ledger holds the words of a text only while it may have to send them again", async (t) => {
   const s = sender(t, { takesBack: true });
   await s.send("confirmed", DELIVERED);
@@ -718,6 +756,18 @@ test("on the real line a text he has answered is not taken back after a restart 
   await s.pass(MIN);
   await s.pass(0);
   assert.equal(s.paths.filter((p) => p.startsWith("DELETE")).length, 1, s.paths.join("\n"));
+});
+
+test("on the real line a read mark is no answer: a lost text still comes again when he reads an earlier one", async (t) => {
+  const s = await line(t);
+  s.unsend.works = true;
+  await s.tell("Your report is ready.");
+  t.mock.timers.tick(5_000);
+  s.ingest({ type: "message.read" }, { parentMessageId: "pho_msg_out1" });
+  await s.pass(MIN);
+  await s.pass(0);
+  assert.deepEqual(s.paths.filter((p) => p.startsWith("DELETE")), ["DELETE /v1/projects/pho_prj_local/messages/pho_msg_out2"]);
+  assert.deepEqual(s.texts().slice(1), ["Goal\n\nYour report is ready.", "Goal\n\nYour report is ready."]);
 });
 
 test("on the real line the words a shortcut on his phone reads are not sent twice", async (t) => {

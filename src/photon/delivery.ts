@@ -131,6 +131,8 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
   // When each open part was last asked about. In memory: after a restart every open part is asked about once.
   const asked = new Map<string, number>();
   let silent = false;
+  // Texts Photon was asked to take back without a clear answer; asked once more while there is time. In memory, like `asked`.
+  const unclear = new Set<string>();
   /** Asks Photon what became of these parts and writes down what is new; a text that is taken back by now goes out again. Returns how many had news. */
   async function ask(rows: readonly OutboxRow[]): Promise<number> {
     let news = 0;
@@ -260,7 +262,9 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
     async takeBackLost(): Promise<void> {
       if (!deps.takeBack) return;
       outbox.keepOld(TAKE_BACK_WITHIN_MS);
-      const rows = outbox.lost(LOST_AFTER_MS);
+      const retry = new Set(unclear);
+      unclear.clear();
+      const rows = [...[...retry].flatMap((key) => outbox.get(key) ?? []), ...outbox.lost(LOST_AFTER_MS)];
       if (rows.length) await ask(rows); // one last look
       for (const row of rows) {
         // He wrote after it: he has seen it and may have answered, or he asks again himself.
@@ -270,8 +274,9 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
         catch (error) {
           const status = (error as { status?: unknown } | null)?.status;
           deps.warn("photon_take_back_failed", typeof status === "number" ? { status } : {});
-          // Refused: it stays. Without a clear answer it may be gone, which the next look-ups show.
-          if (REFUSED.has(status)) outbox.keepFirst(row.key);
+          // Refused: it stays, unless an earlier request may have been done. Without a clear answer it may be gone, which the next look-ups show.
+          if (!REFUSED.has(status)) unclear.add(row.key);
+          else if (!retry.has(row.key)) outbox.keepFirst(row.key);
         }
       }
     },

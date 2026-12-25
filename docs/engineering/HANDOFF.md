@@ -20,7 +20,7 @@ Format:
 ## 2026-12-25: a text nobody confirms is taken back and sent once more (Claude Code, branch claude/project-thread-2zo8ew, draft PR 273; ADR-0383 decision 5, E-1305, E-1638)
 - Why: 37 of 219 texts on the owner's line were never confirmed; the owner looked for one of them (12-22 10:32 PM) and it was not on his phone. An earlier commit of this PR ended the notices about such texts; that is taken back.
 - Changed: `takeBackLost` in `src/photon/delivery.ts`, column `again` in `photon_outbox` (`outbox.ts`), `takeBack` in `signals.ts`, one more allowed route (`DELETE` of a message) in `capabilities.ts`, wired in `channel.ts`. The public line is unchanged.
-- Verified: see the PR; two points of OpenCode's review are fixed, two rejected (E-1638). All mocked: Photon is a stand-in; the SDK, ledger, channel and notifier are the real ones. Never live: Photon taking a text back.
+- Verified: see the PR; of OpenCode's two reviews four points are fixed, two rejected (E-1638). All mocked: Photon is a stand-in; the SDK, ledger, channel and notifier are the real ones. Never live: Photon taking a text back.
 - Joined with the big release (main 4c88a41c): a text that names something deleted (`unnoted`) is not kept for a second copy, and the second copy's note is sealed for its own row where the ledger seals notes; both have a test that failed before.
 - Deploy: the new column is added at the first start, an older version ignores it. Afterwards: log `photon_sent_again` / `photon_take_back_failed`, and the states of the rows with `again = 'second'`.
 - Open: E-1305 (the cause: the lost texts cluster between noon and 1 AM Eastern, only Photon can look it up; then live numbers), E-1637. Next free: E-1639.

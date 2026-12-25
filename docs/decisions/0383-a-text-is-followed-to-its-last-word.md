@@ -58,12 +58,13 @@ confirmation is there soon: 116 of 118 at IMPEX's first question, at most 32 sec
    seconds after it was written Photon is asked once more, and then to take the text back (`DELETE /messages/{id}`, possible for two
    minutes). Only when Photon's look-up shows that the first copy is gone (`deletedAt`) does the same text go out as a new message. The
    request is written down before it is made, so a lost answer or a restart in between ends the same way. Only a documented refusal (400,
-   401, 403, 404, 409, 410, 422) ends the attempt; after any other error the look-ups show whether the text is gone.
+   401, 403, 404, 409, 410, 422) ends the attempt; after any other error the look-ups show whether the text is gone, and Photon is asked
+   once more while there is time.
    - Once per text. A second copy that is not confirmed either is told like any other text (decision 3); one that Photon refuses is told
      at once.
    - Never for a file, for what a shortcut on the phone reads (the job would run twice), for a text that names what he had deleted (its words
-     are not to be kept), for a text he wrote something after (he has seen it, or asks again himself; read from the ledger, so a restart does
-     not forget it), for one Photon says it cannot confirm at all, and in a chat whose last second copy is still open while nothing arrived
+     are not to be kept), for a text he wrote something after (he has seen it, or asks again himself; a restart does not forget it, and a
+     read mark does not count), for one Photon says it cannot confirm at all, and in a chat whose last second copy is still open while nothing arrived
      after it: that phone is off, or never confirms anything.
    - A text Photon does not take back stays and is told as in decision 3. It is not repeated: he might have it twice.
    - A text that is gone always comes again, also when he read or answered it at the last moment: his chat would lack it otherwise.
@@ -82,7 +83,7 @@ confirmation is there soon: 116 of 118 at IMPEX's first question, at most 32 sec
 ## How it was checked
 Mocked: a stand-in for Photon that answers in the shape of its documentation, read by the real SDK, the real ledger, channel and notifier
 (`photon-confirmation.test.ts`, `photon-delivery.test.ts`, `public-line-load.test.ts`, `imessage-line-view.test.ts`). Each cause has a
-test that failed before; the second copy was also tested by breaking its code in 34 ways, each noticed. Live on the server since
+test that failed before; the second copy was also tested by breaking its code in 38 ways, each noticed. Live on the server since
 2026-12-24 22:40Z: the look-ups and Photon's reasons (the numbers above). Not live: the new notices, and taking a text back.
 
 ## Limits

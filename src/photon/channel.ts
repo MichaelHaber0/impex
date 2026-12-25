@@ -140,6 +140,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
 
   const outbox = createPhotonOutbox(receiptFile);
   trustPhotonInbox(receiptFile);
+  let wroteAt = lastPhotonReceivedAt(receiptFile); // when he last wrote; from the file, so it is known after a restart too
   const delivery = createPhotonDelivery({
     outbox,
     submit,
@@ -149,7 +150,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       return photonResult(await api.getMessage({ path: { id, messageId } }));
     },
     takeBack: (chat, messageId) => route(chat).signals.takeBack(messageId),
-    wroteAt: () => lastPhotonReceivedAt(receiptFile), // from the file, so it is known after a restart too; this line has one chat
+    wroteAt: () => wroteAt, // this line has one chat
     warn: (event, data) => app.logger.warn(event, data ?? {}),
   });
 
@@ -371,6 +372,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           ackPhotonWork(receiptFile, [rowId]);
           continue;
         }
+        wroteAt = Date.now(); // not for a read mark: a text that got lost is not there for him to read
         if (work.content.type === "unsupported") {
           // A kind of message this line cannot read (E-625); the webhook already left signals (typing, reactions) out.
           ackPhotonWork(receiptFile, [rowId]);

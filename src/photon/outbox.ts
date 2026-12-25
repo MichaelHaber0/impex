@@ -282,9 +282,9 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
           ORDER BY created_at, part LIMIT 10`).all(now() - minAgeMs) as Record<string, unknown>[]).map((r) => toRow(r)!));
     },
 
-    /** Notes that Photon is now asked to take this text back; false when it was confirmed meanwhile. Written first, so a crash in between is noticed. */
+    /** Notes that Photon is now asked (also a second time) to take this text back; false when it was confirmed or is gone. Written first, so a crash in between is noticed. */
     takeBack(key: string): boolean {
-      return use((db) => Number(db.prepare(`UPDATE photon_outbox SET again = 'asked', updated_at = ? WHERE key = ? AND again = 'may' AND (${OPEN})`).run(now(), key).changes) === 1);
+      return use((db) => Number(db.prepare(`UPDATE photon_outbox SET again = 'asked', updated_at = ? WHERE key = ? AND again IN ('may', 'asked') AND (${OPEN})`).run(now(), key).changes) === 1);
     },
 
     /** Photon refused to take this text back: it stays, is never sent again, and its words go. */
