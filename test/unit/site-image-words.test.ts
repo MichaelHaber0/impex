@@ -116,3 +116,12 @@ test("E-2136: a picture of another site neither gives this site one nor takes it
     assert.doesNotMatch(said({ ...refused("hero"), input: { ...(refused("hero").input as object), ...o } }), /no pictures could be fetched/, JSON.stringify(o));
   }
 });
+
+test("E-2165, live 2026-12-25: a picture fetched before the site had a workspace is this site's, so the answer does not say that it has none", () => {
+  // The picture went into a waiting workspace, the site took it along, and the answer said "it has none; it carries stock pictures".
+  const got = step("site_image", { query: "coffee beans", alt: "x", name: "beans", workspace: undefined }, "Saved site/assets/img/beans.jpg (1280x829, 175 KB, image/jpeg) in workspace w-0hwykmkqz6xb.");
+  const said = (check: StepRecord) => deliverableStatus("Build me a website for a coffee roaster", [got, refused("roaster"), build, check])[0]!.unchecked.join("; ");
+  const stock = { ...pass, output: `${pass.output}\nStock pictures: assets/img/beans.jpg come from Wikimedia Commons and are NOT photographs of the business; say so when you hand the site over.` };
+  for (const check of [pass, stock]) assert.doesNotMatch(said(check), /no pictures could be fetched/);
+  assert.match(said(stock), /carries stock pictures/);
+});

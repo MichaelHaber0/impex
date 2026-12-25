@@ -51,11 +51,11 @@ Format:
 - Not verified: a live model, a real phone.
 - Open: text made only of words with one beginning still takes about 2 s; 205-25's wider suggestion.
 
-## 2026-12-24: the website builder finishes a site on free models (Claude Code, branch claude/project-thread-715u7p, PR #210; ADR-0360..0362, E-1298, E-1392, E-1399..E-1419, E-1970..E-1989, E-2050..E-2069, E-2130..E-2139)
+## 2026-12-24: the website builder finishes a site on free models (Claude Code, branch claude/project-thread-715u7p, PR #210; ADR-0360..0362, E-1298, E-1392, E-1399..E-1419, E-1970..E-1989, E-2050..E-2069, E-2130..E-2139, E-2165, E-2166)
 - Why: on 04699b35 a free model needed 879 s for one site, had 5 of 6 descriptions refused, wrote the form by hand and found no pictures. Nearly every stop was IMPEX's own.
 - Changed: `src/sitebuilder/` (new: `spec-read`, `markup`, `fix`, `facts`, `owner-words`, `asked-forms`, `picture-words`, `unfinished`, `hand-edits`), what a passed check stands for in `src/brain/{evidence,deliverables,plan,step-work,carry-on}.ts`, questions nobody can answer in `src/notify/prompts.ts` + `src/chat/{hub,questions}.ts`, bracket repair in `src/models/providers/tool-args.ts`, message boxes in `src/workspace/browser.ts`.
 - Verified: every website-builder test file with real headless Chrome, the seven offline evals, CI on the PR. Independent reviewers ran attack scripts four times; every finding is a test or a row in `ISSUES.md`.
-- Live (keyless free models, cloud container, $0): seven website runs: PASS 879 s before this work, then 563 s, 840 s and 216 s (the newest); 1 FAIL, 2 not finished, 1 finished but poor. Eight app runs: one full pass, the newest (27 min). `docs/evals/live-site-2026-12-24.md`.
+- Live (keyless free models, cloud container, $0): eight website runs: PASS 879 s before this work, then 563 s, 840 s, 216 s and 330 s (the newest, on the joined version 192fe43b); 1 FAIL, 2 not finished, 1 finished but poor. Eight app runs: one full pass, the newest (27 min). `docs/evals/live-site-2026-12-24.md`.
 - Merged with the big release (8815500c): both sides kept in 28 files. `chat/hub.ts` has two open questions: `state.question` is a yes-or-no approval, `state.wants` is what a task asked. A correction of a site built from outside text keeps that mark (`outside` in `sitebuilder/tools.ts`).
 - Not verified: the owner's PC, a phone (E-1410), pictures at a busy time, anyone but a test looking at a finished site.
 - Open: E-1412 (half in PR 201), E-733 (a rate, not single runs), E-734, E-740. No free id left in the block. Small apps on free models: still slow (18 to 27 min) and one pass in eight; the faults seen are fixed (E-2067 to E-2069, E-2130 to E-2134), the rate afterwards is unknown.

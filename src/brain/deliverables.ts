@@ -752,8 +752,9 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   const elsewhere = /^Not tested: what the pages load from other sites \(([^)\n]*)\)/m.exec(told(last.s))?.[1];
   if (elsewhere) status.unchecked.push(`what its pages load from other sites (${elsewhere}) was not tested: look at those pages once the site is online`);
   if (/^form-delivery-unknown: /m.test(told(last.s))) status.unchecked.push("nobody has seen a message from its form arrive: send one yourself once the site is online");
-  // A picture for another site says nothing about this one (E-2136).
-  const pictures = steps.filter((s) => s.tool === "site_image" && [undefined, wsOf].includes(workspaceOf(s)) && dirOf(inputOf(s)) === dir);
+  // A picture for another site says nothing about this one (E-2136). One fetched with no workspace named is this conversation's site's,
+  // also when it waited in a workspace of its own for the first build (E-2165).
+  const pictures = steps.filter((s) => s.tool === "site_image" && (inputOf(s).workspace === undefined || [undefined, wsOf].includes(workspaceOf(s))) && dirOf(inputOf(s)) === dir);
   if (pictures.length && !pictures.some((s) => s.ok)) status.unchecked.push("no pictures could be fetched for it, so it has none");
   if (/Stock pictures:/.test(told(last.s))) status.unchecked.push("it carries stock pictures from Wikimedia Commons, not photographs of the business");
   return status;

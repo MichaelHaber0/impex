@@ -1156,6 +1156,15 @@ function onlyTheirs(k: NonNullable<Spec["contact"]>, owner: OwnersWords): string
   delete k.sourceUrl;
   return lost.length ? [`contact: ${lost.map((x) => `"${short(x, 60)}"`).join(", ")} ${lost.length > 1 ? "are" : "is"} not in the owner's words and ${lost.length > 1 ? "were" : "was"} left out; what the owner gave stays. If you read ${lost.length > 1 ? "them" : "it"} on this business's own page, give contact.source "research" and that page as contact.sourceUrl.`] : [];
 }
+/** A made-up address leaves every text and link of the site, with the others of its domain: beside the example it still wrote to a stranger (E-2166). */
+function onlyExample(v: unknown, email: string, owner: OwnersWords | undefined): void {
+  if (!v || typeof v !== "object") return;
+  const domain = email.split("@").at(-1)!.toLowerCase(), all = v as Record<string, unknown>;
+  for (const [k, x] of Object.entries(all)) {
+    if (typeof x === "string") all[k] = x.replace(/[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi, (a) => (a.toLowerCase().endsWith(`@${domain}`) && !owner?.email(a) ? EXAMPLE_EMAIL : a));
+    else onlyExample(x, email, owner);
+  }
+}
 /** Facts nobody vouches for are shown as examples (E-897, E-1403): a visible notice on the page, and never publish-ready. */
 function honest(spec: Spec, said: string): string[] {
   const out: string[] = [], k = spec.contact, owner = said.trim() ? ownersWords(said) : undefined;
@@ -1167,7 +1176,7 @@ function honest(spec: Spec, said: string): string[] {
     // The owner's own details are theirs, whatever the model wrote or forgot about their source.
     if (his) { k.source = "owner"; delete k.sourceUrl; }
     const vouched = k.source === "owner" || (k.source === "research" && k.sourceUrl !== undefined);
-    if (k.source === "sample") { if (real) { out.push(`contact.email "${k.email}" was replaced by ${EXAMPLE_EMAIL}: an example address on a real domain can reach a real company.`); k.email = EXAMPLE_EMAIL; } }
+    if (k.source === "sample") { if (real) { out.push(`contact.email "${k.email}" was replaced by ${EXAMPLE_EMAIL}: an example address on a real domain can reach a real company.`); onlyExample(spec, k.email!, owner); k.email = EXAMPLE_EMAIL; } }
     else if (vouched && (fake.length || (k.email !== undefined && nobodysEmail(k.email)))) {
       if (real) for (const f of fake) { out.push(`contact.${f} "${k[f]}" looks made up and was left out. Give the owner's real one, or none.`); delete k[f]; }
       else { out.push(`contact: ${fake.map((f) => `"${k[f]}"`).join(" and ") || `"${k.email}"`} looks made up, so all contact details are shown as sample content. Give the real ones with source "owner" or "research".`); k.source = "sample"; delete k.sourceUrl; }
