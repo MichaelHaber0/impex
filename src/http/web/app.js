@@ -1972,7 +1972,7 @@ async function renderView(view) {
     const perHour = dayUsed / hoursIn;
     const left = dayCap - dayUsed;
     page.appendChild(el("p", "lead", "Today: " + short(dayUsed) + " tokens used" + (dayCap ? " of about " + short(dayCap) + " known daily allowance" : "") + (dayCap && perHour > 0 ? (left / perHour < 24 - hoursIn ? ". At this pace the known allowances run out in about " + Math.max(1, Math.round(left / perHour)) + " h." : ". At this pace they last the day.") : ".")));
-    claudeBox(page, claude);
+    if (claude.state !== "absent") claudeBox(page, claude);
     page.appendChild(el("h3", "", "In the rotation: " + ready + " of " + m.models.length + " ready"));
     const list = el("div", "list");
     m.models.forEach((x, n) => {
@@ -2882,8 +2882,10 @@ renderView = async function (view) {
 // The fixed choices, set once on the server (they are remembered there).
 (async () => {
   try {
-    const s = (await api("/v1/settings")).settings || {};
-    const want = { autonomy: "full", alwaysListen: false, speakReplies: false, speakNotifications: false };
+    const now = await api("/v1/settings");
+    const s = now.settings || {};
+    // Full access is the owner's choice for his own IMPEX. In somebody else's copy (ADR-0412) the level is theirs to choose.
+    const want = { ...(now.ownChoice ? {} : { autonomy: "full" }), alwaysListen: false, speakReplies: false, speakNotifications: false };
     const missing = Object.fromEntries(Object.entries(want).filter(([k, v]) => JSON.stringify(s[k]) !== JSON.stringify(v)));
     if (Object.keys(missing).length) { await api("/v1/settings", missing); refreshState(); }
   } catch { /* the server will be asked again next time the window opens */ }

@@ -125,7 +125,6 @@ IMPEX never shows, logs or sends.
 | `IMPEX_SELF_IMPROVE` | `off` | on \| off | PC or server | yes | Reflection after tasks, the skill library, self-written tools and changes to IMPEX's own code (ADR-0019). |
 | `IMPEX_CLAUDE_FIX` | `off` | on \| off | PC or server | no | on: IMPEX may hand a fix to Claude Code on this machine, which uses Michael's Claude plan. |
 | `IMPEX_FENCE_PROXY` |  | off, or a proxy URL | server | no | Where commands and scripts IMPEX runs on the server may connect: off for nowhere, or a narrower proxy; unset, the service's egress proxy. |
-| `IMPEX_OWNER_NAME` | `Michael` | a name | PC or server | yes | Who this IMPEX works for, as its own instructions, tools and notes call them (an install for somebody else sets it by itself). |
 | `IMPEX_VAULT_CHAT_UNLOCK` | `on` | on \| off | PC or server | yes | off: Telegram's /vault create and /vault unlock are refused, so the passphrase is typed in the IMPEX window only (Settings, Vault). |
 | `IMPEX_VAULT_REMEMBER` |  | file | server | no | file: after a one-time remember, the server keeps the vault key in a 0600 file so connectors come back after a restart. |
 
@@ -147,6 +146,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_NODE` | `node` | a path to node | PC | no | The Node.js the desktop app starts IMPEX with. |
 | `IMPEX_WEB_PUBLISH_URL` |  | an HTTPS origin | PC | yes | The server address the desktop updater publishes the shared web app to; needs IMPEX_SYNC_HOST and IMPEX_SYNC_KEY. |
 | `IMPEX_WEB_PUBLISH_DIR` | `/home/ubuntu/impex` | a folder on the server | PC | no | Where IMPEX lives on that server. |
+| `IMPEX_OWNER_NAME` |  | a name | PC or server | yes | What IMPEX calls the person it works for, in a copy that is not Michael's (left out in his own): the downloaded Windows app and the device install set it. |
 
 ## Telegram, email, SMS and push
 
