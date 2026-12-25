@@ -128,7 +128,7 @@ const SUSPENDED = "This account is suspended. Contact support.";
 /** So much of one message is read. iMessage lets a person send 250,000 characters, and while one is read nobody else's is (E-1748). */
 const TYPED_CHARS = 40_000;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
-const TOOL_MS: Record<string, number> = { research: 130_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
+const TOOL_MS: Record<string, number> = { research: 130_000, forget_memory: 60_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600 };
 /** Chats whose last web pages are held in memory: a few hundred kilobytes at most. */
 const SHOWN_CHATS = 200;

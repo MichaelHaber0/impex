@@ -257,7 +257,7 @@ const siteProved = (s: StepRecord) => s.tool === "site_check" && s.ok && /^Resul
 /** The site a step is about: its workspace (given, or named in the answer of a build that made one) and folder. */
 const siteKey = (s: StepRecord) => `${typeof inputOf(s).workspace === "string" ? inputOf(s).workspace as string : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1] ?? ""}/${siteDirOf(s)}`;
 /** The verdict of a site check that ran to its end. */
-const siteVerdict = (s: StepRecord): "PASS" | "FAIL" | undefined => (s.tool === "site_check" ? /^Result: (PASS|FAIL)\b/.exec(s.output)?.[1] as "PASS" | "FAIL" | undefined : undefined);
+export const siteVerdict = (s: StepRecord): "PASS" | "FAIL" | undefined => (s.tool === "site_check" ? /^Result: (PASS|FAIL)\b/.exec(s.output)?.[1] as "PASS" | "FAIL" | undefined : undefined);
 /** How closely a site check looked: 0 only the files, 1 some pages or widths, 2 everything in a real browser. */
 const siteDepth = (s: StepRecord) => (!/^Result:[^\n]*Tested in headless Chrome/.test(s.output) ? 0 : /^Result: \w+ \(PARTIAL/.test(s.output) ? 1 : 2);
 const part = (s: StepRecord) => JSON.stringify([inputOf(s).pages, inputOf(s).viewports]);

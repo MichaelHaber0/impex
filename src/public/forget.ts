@@ -47,8 +47,25 @@ function same(a: string, b: string): boolean {
   return begins >= 6 && long.length - begins <= 2;
 }
 const alike = (a: string, b: string): boolean => like(a, b) || same(a, b);
+type Fits = (a: string, b: string) => boolean;
+/** A word and what is left without its last one to four letters: two that fit have one of these in common ("run", "running"). */
+const stems = (w: string): string[] => [0, 1, 2, 3, 4].filter((n) => !n || w.length - n >= 2).map((n) => w.slice(0, w.length - n));
+/** No text people write has as many words of one stem; one made to stop IMPEX has thousands. */
+const OF_ONE_STEM = 200;
+const looks = new WeakMap<readonly string[], { all: Set<string>; by: Map<string, string[]> }>();
+/** Whether one of `words` fits, without comparing each word of a long text with each of another (E-1751). */
+function oneOf(words: readonly string[], fit: Fits): (w: string) => boolean {
+  if (words.length < 40) return (w) => words.some((x) => fit(x, w));
+  let look = looks.get(words);
+  if (!look) {
+    looks.set(words, (look = { all: new Set(words), by: new Map() }));
+    for (const w of words) for (const k of stems(w)) { const has = look.by.get(k); if (!has) look.by.set(k, [w]); else if (has.length < OF_ONE_STEM) has.push(w); }
+  }
+  const { all, by } = look;
+  return (w) => all.has(w) || stems(w).some((k) => by.get(k)?.some((x) => fit(x, w)));
+}
 /** How much of `a` is said in `b`, from 0 to 1. */
-const within = (a: readonly string[], b: readonly string[]): number => (a.length ? a.filter((w) => b.some((x) => alike(x, w))).length / a.length : 0);
+const within = (a: readonly string[], b: readonly string[]): number => (a.length ? a.filter(oneOf(b, alike)).length / a.length : 0);
 const ENOUGH = 0.6, CLOSE = 0.5;
 
 /** One thing the person names: its words, and how they said it. */
@@ -66,7 +83,7 @@ function someoneElses(said: string, note: string): boolean {
     return at.length > 0 && at.every((i) => owner(words[i - 1]) || (owner(words[i - 2]) && !/^(?:my|our)$/.test(words[i - 1]!)));
   });
 }
-const inside = (a: readonly string[], b: readonly string[]): boolean => a.length > 0 && a.every((w) => b.some((v) => same(v, w)));
+const inside = (a: readonly string[], b: readonly string[]): boolean => a.length > 0 && a.every(oneOf(b, same));
 /** Every word they named is in it, and it is about the same one. */
 const fits = (x: Thing, text: string): boolean => inside(x.words, content(text)) && !someoneElses(x.said, text);
 /** Two things in one order: "my birthday and my locker code". */
@@ -253,7 +270,26 @@ export const onlyForgets = (text: string): boolean => text.length <= 160 && !/[?
 
 /** What goes: the notes, and `says` for the messages. `open`: what was named and is nowhere. */
 interface Found { notes: Memory[]; messages: StoredMessage[]; says: (text: string) => boolean; open: Thing[]; clear: boolean; orders: Order[] }
-const near = (n: readonly string[], last: readonly string[]): boolean => n.length > 0 && within(n, last) >= ENOUGH;
+/** What is said together: a short text as a whole, a longer one sentence by sentence. In a long answer the words of any note stand somewhere (E-1752). */
+const TOGETHER = 40;
+function together(texts: readonly string[]): string[][] {
+  const whole = named(texts.join("\n"));
+  if (whole.length <= TOGETHER) return whole.length ? [whole] : [];
+  if (texts.length > 1) return texts.flatMap((t) => together([t]));
+  return texts[0]!.split(/(?<=[.!?…])\s+|\n+/).flatMap((s) => { const n = named(s); return Array.from({ length: Math.ceil(n.length / TOGETHER) }, (_, i) => n.slice(i * TOGETHER, (i + 1) * TOGETHER)); });
+}
+/** Whether the talk just before says `text`. */
+function spokenOf(before: readonly (string | undefined)[]): (text: string) => boolean {
+  const texts = before.filter((t) => t !== undefined), last = together(texts), all = last.flat(), own = new Set(together(texts.slice(0, 1)).map((x) => x.join(" "))), long = last.length > 1;
+  // One word of a sentence in IMPEX's long answer does not make it about the note "i'm vegetarian"; their own message does.
+  const about = (x: string[], l: string[]) => within(x, l) >= ENOUGH && (!long || own.has(l.join(" ")) || within(l, x) >= 0.3);
+  return (text) => {
+    if (texts.includes(text)) return named(text).length > 0;
+    const parts = together([text]), size = parts.reduce((n, x) => n + x.length, 0);
+    const said = parts.filter((x) => within(x, all) >= ENOUGH && last.some((l) => about(x, l))).reduce((n, x) => n + x.length, 0);
+    return size > 0 && said >= size * ENOUGH;
+  };
+}
 /** Whether a message says what was in a note. One that says a note that stays, or the same of somebody else, does not. */
 function saying(note: string, stay: readonly string[][]): (t: string) => boolean {
   const f = named(note);
@@ -328,7 +364,7 @@ export function forgetTool(o: {
   };
   /** One thing or more by name. The person's own words choose the notes; `about`, the model's, only says which of several is meant, or what "that" is. */
   const part = (about: string | undefined, orders: Order[], notes: Memory[], by: Thing, some: boolean, dry: boolean): Found => {
-    const messages = tenant.allMessages().filter((m) => m.id !== forgot.mine), theirs = messages.filter((m) => m.role === "user"), last = named(o.before.join("\n"));
+    const messages = tenant.allMessages().filter((m) => m.id !== forgot.mine), theirs = messages.filter((m) => m.role === "user"), spoken = spokenOf(o.before);
     const word = (t: string) => notes.filter((m) => letters(m.text) === letters(t) || (/…$/.test(t) && letters(m.text).startsWith(letters(t))));
     const sure = (x: Thing) => { const same = word(x.said); return same.length ? same : notes.filter((m) => fits(x, m.text)); };
     const quoted = notes.filter((m) => about?.toLowerCase().includes(m.text.toLowerCase())), meant = quoted.length ? quoted : by.words.length ? sure(by) : [];
@@ -358,13 +394,13 @@ export function forgetTool(o: {
         }
       }
     } else if (by.words.length || quoted.length) {
-      take(which(some ? meant : meant.filter((m) => near(named(m.text), last)), false));
+      take(which(some ? meant : meant.filter((m) => spoken(m.text)), false));
       if (!hit.size && !meant.length) { if (theirs.some((m) => fits(by, m.text))) says.push((t) => fits(by, t)); }
       if (!hit.size && !says.length && !already(by)) open.push(by);
     } else if (POINTS.test(userText)) {
       if (OTHERS.test(o.before[0] ?? "")) throw no("“that” is most likely the reminder, job, file or mail they just wrote about, which have tools of their own (cancel_reminder, cancel_job, forget_file). If they mean something you know about them, call again with `about` set to it.");
-      take(notes.filter((m) => near(named(m.text), last)));
-      for (const m of theirs) { const n = named(m.text); if (n.length > 1 && near(n, last)) says.push(saying(m.text, [])); }
+      take(notes.filter((m) => spoken(m.text)));
+      for (const m of theirs) if (named(m.text).length > 1 && spoken(m.text)) says.push(saying(m.text, []));
     } else if (named(userText).length) open.push(thing(userText));
     else throw no("it is not clear what they mean. Ask them what to forget, or whether they mean everything.");
     if (!hit.size && !says.some((f) => theirs.some((m) => f(m.text)))) {

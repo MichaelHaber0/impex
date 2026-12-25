@@ -36,13 +36,18 @@ export function zipEntries(buf: Buffer, max = 64_000_000): Map<string, () => Buf
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 /** `max`: the most characters wanted; what comes after them is not looked at (E-1500: a million coded letters cost 300 MB at once). */
 export function decodeXml(s: string, max = Infinity): string {
-  let out = "", at = 0;
+  if (!s.includes("&")) return s.slice(0, max);
+  let out = "", at = 0, parts: string[] = [];
   for (const m of s.matchAll(/&(?:#(x[0-9a-f]+|\d+)|(\w+));/gi)) {
     const code = m[1] ? Number(/^x/i.test(m[1]) ? `0${m[1]}` : m[1]) : 0;
-    out += s.slice(at, m.index) + (m[2] ? ENTITIES[m[2].toLowerCase()] ?? m[0] : code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m[0]);
+    parts.push(s.slice(at, m.index), m[2] ? ENTITIES[m[2].toLowerCase()] ?? m[0] : code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m[0]);
     at = m.index + m[0].length;
+    if (parts.length < 5000) continue;
+    out += parts.join(""); // some thousands at a time: added one by one, ten million letters are a chain of 600 MB (E-2040)
+    parts = [];
     if (out.length >= max) break;
   }
+  out += parts.join("");
   return (out.length < max ? out + s.slice(at) : out).slice(0, max);
 }
 
@@ -141,18 +146,19 @@ function sheetText(bytes: Buffer, max: number, most: number): string {
   let n = 0, on = false;
   if (last >= 0) for (const [text, tag] of pieces("xl/sharedStrings.xml")) {
     const word = words.get(n) ?? "";
-    if (on && wanted.has(n) && word.length < most) words.set(n, word + decodeXml(text, most));
+    if (on && wanted.has(n) && word.length < most) words.set(n, word + decodeXml(text, most - word.length));
     const kind = kindOf(tag), empty = tag.endsWith("/");
     if (kind === "t" || kind === "/t") on = kind === "t" && !empty;
     else if ((kind === "/si" || (kind === "si" && empty)) && ++n > last) break;
   }
-  const out: string[] = [];
-  let size = 0;
-  for (const row of rows) {
-    out.push(Array.from(row, (c) => typeof c === "number" ? words.get(c) ?? "" : c ?? "").join(" | "));
-    if ((size += out.at(-1)!.length + 1) > most) break;
+  let out = "";
+  // Two hundred cells may name the same long word: a row is written only as far as it is shown (E-1753).
+  for (const [i, row] of rows.entries()) {
+    if (i) out += "\n";
+    for (let c = 0; c < row.length && out.length <= most; c++) { const cell = row[c]; out += (c ? " | " : "") + (typeof cell === "number" ? words.get(cell) ?? "" : cell ?? ""); }
+    if (out.length > most) break;
   }
-  return out.join("\n");
+  return out;
 }
 
 /** The words of an Office file for somebody who reads them: an Excel file by its rows, the others as `officeText` gives them. */

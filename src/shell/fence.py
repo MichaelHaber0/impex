@@ -87,7 +87,8 @@ def main():
     os.close(ruleset)
     # npm and git work in the workspace without making links.
     os.environ.update(npm_config_bin_links="false", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.symlinks", GIT_CONFIG_VALUE_0="false",
-                      npm_config_update_notifier="false")
+                      npm_config_update_notifier="false",
+                      GIT_CONFIG_GLOBAL="/dev/null")  # git stops altogether when it may not open ~/.gitconfig, which is shut like the rest of the home folder
     # npm's own folder (~/.npm) is shut, so its cache and logs go to a temporary folder of this user's own: used only
     # when it is a real folder that this user owns and no other account can read or write. If another account planted
     # that name, or it is unsafe, a fresh private folder is used instead, so npm still works and stays private.

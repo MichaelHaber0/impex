@@ -19,3 +19,9 @@ export function plainOpsCommand(text: string): "/halt" | "/unhalt" | "/ops" | un
   if (OPS.test(t)) return "/ops";
   return undefined;
 }
+
+/** "stop", "cancel that": ends what is running in this conversation. */
+export const STOP_WORDS = /^(?:\/stop|(?:stop|cancel)(?: (?:it|that|this|all|everything|now))?)\s*[!.]*$/i;
+
+/** Words that only ever end something: taken from anybody, at any time. */
+export const onlyStops = (text: string): boolean => STOP_WORDS.test(text.trim()) || plainOpsCommand(text) === "/halt";

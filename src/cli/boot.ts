@@ -18,8 +18,10 @@ import { startAgent, type AgentParts } from "./agent-runner.ts";
 import { autonomyNote } from "./commands.ts";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { takeData } from "../shared/own-files.ts";
 import { childEnv } from "../tools/builtin/pc.ts";
 import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
+import { shareClaude } from "./sync-claude.ts";
 import { startAutomations } from "../automations/index.ts";
 import { startBridge } from "../bridge.ts";
 import { SERVICE_RESTART_CODE, cleanEnv, installHelper, nextPort, relaunchNote, restartMode, startRelauncher, takeMarker, writeMarker, type UpdateMarker } from "../self/restart.ts";
@@ -291,6 +293,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
     let cutOff: HeldLock | undefined;
     const lastSign = lastSignOfLife(dataDir); // before this start writes to the log itself
     release = takeLock(dataDir, process.pid, "impex.lock", (held) => { cutOff = held; });
+    takeData(dataDir);
     process.once("exit", release); // also when a restart ends the process with process.exit
     // Before anything else: the window starts IMPEX again every minute while the port is taken, and each of those starts brought up the
     // tool servers, waited 15 s for them and took up tasks first (E-1716).
@@ -392,6 +395,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
     }
     // One memory with the server (ADR-0037): merge now and every 15 minutes, when IMPEX_SYNC_HOST is set.
     const target = syncTarget();
+    shareClaude(a, target); // one key and one count for the paid Claude models on both machines (ADR-0401)
     if (target) {
       const mergeAside = () => {
         try {

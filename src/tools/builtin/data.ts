@@ -93,16 +93,22 @@ function* inPieces(part: Buffer): Generator<string, void> {
 }
 /** A piece cut out of a text keeps that whole text in memory; this copy does not (up to 100 MB less for a large sheet). */
 const own = (s: string): string => (s.length < 13 ? s : Buffer.from(s, "utf8").toString("utf8"));
-/** `c r="B2" t="s"` is a "c". */
+/** `c r="B2" t="s"` is a "c", and so is `x:c r="B2"`: .NET programs write every name with a letter in front. */
 function tagName(tag: string): string {
-  for (let i = 1; i < tag.length; i++) if (tag.charCodeAt(i) <= 32 || tag[i] === "/") return tag.slice(0, i);
-  return tag;
+  let end = 1;
+  while (end < tag.length && tag.charCodeAt(end) > 32 && tag[end] !== "/") end++;
+  const name = tag.slice(0, end), at = name.indexOf(":");
+  return at < 0 ? name : (name[0] === "/" ? "/" : "") + name.slice(at + 1);
 }
 function attribute(tag: string, name: string): string | undefined {
-  const at = tag.indexOf(` ${name}="`), from = at + name.length + 3, to = at < 0 ? -1 : tag.indexOf('"', from);
+  let at = tag.indexOf(`${name}="`);
+  while (at >= 0 && tag.charCodeAt(at - 1) > 32) at = tag.indexOf(`${name}="`, at + 1); // the end of a longer name
+  const from = at + name.length + 2, to = at < 0 ? -1 : tag.indexOf('"', from);
   return to < 0 ? undefined : tag.slice(from, to);
 }
 const MAX_COLUMNS = 16_384; // Excel ends at column XFD
+const MAX_PIECES = 32_767; // Excel's most letters in one cell, so the most pieces a text can be written in
+const MAX_SHEETS = 10_000;
 /** The column of "B2", counted from 0. */
 function columnOf(ref: string): number {
   let n = 0;
@@ -124,7 +130,7 @@ export function readXlsx(buf: Buffer, sheet?: string): { table: Table; sheets: s
   const sheets: Array<{ name: string; rid: string }> = [];
   for (const [, tag] of tags("xl/workbook.xml")) {
     const name = tagName(tag) === "sheet" ? attribute(tag, "name") : undefined, rid = attribute(tag, "r:id");
-    if (name !== undefined && rid !== undefined) sheets.push({ name: decodeXml(name), rid });
+    if (name !== undefined && rid !== undefined && sheets.push({ name: decodeXml(name), rid }) > MAX_SHEETS) throw new Error(`Damaged .xlsx file (more than ${MAX_SHEETS} sheets).`);
   }
   const pick = sheet ? sheets.find((s) => s.name.toLowerCase() === sheet.toLowerCase()) : sheets[0];
   if (sheet && !pick) throw new Error(`No sheet "${sheet}". The sheets are: ${sheets.map((s) => s.name).join(", ")}.`);
@@ -136,18 +142,29 @@ export function readXlsx(buf: Buffer, sheet?: string): { table: Table; sheets: s
   if (!files.has(target)) throw new Error("That sheet could not be found inside the file.");
 
   const shared: string[] = [];
-  let word = "", on = false; // what stands in the open <t> or <v>
+  let word = "", pieces = 0, on = false; // what stands in the open <t> or <v>
+  const add = (text: string): void => {
+    word += text;
+    if (text && ++pieces > MAX_PIECES) throw new Error("Damaged .xlsx file (a text in too many pieces).");
+  };
+  let texts = 0;
   for (const [text, tag] of tags("xl/sharedStrings.xml")) {
-    if (on) word += text;
+    if (on) add(text);
     const name = tagName(tag);
     if (name === "t") on = !tag.endsWith("/");
     else if (name === "/t") on = false;
-    else if (name === "/si" || tag === "si/") { shared.push(own(decodeXml(word))); word = ""; on = false; }
+    else if (name === "/si" || (name === "si" && tag.endsWith("/"))) {
+      if (word) texts++;
+      if (weight(shared.push(own(decodeXml(word))), texts) > most) throw tooLarge(`it has more than ${shared.length} texts`);
+      word = "";
+      pieces = 0;
+      on = false;
+    }
   }
   const grid: Cell[][] = [];
   let cells: Cell[] = [], places = 0, values = 0, next = 0, at = 0, more = false, type: string | undefined;
   for (const [text, tag] of tags(target)) {
-    if (on) word += text;
+    if (on) add(text);
     const name = tagName(tag);
     if (name === "v" || name === "t") on = !tag.endsWith("/");
     else if (name === "/v" || name === "/t") on = false;
@@ -157,6 +174,7 @@ export function readXlsx(buf: Buffer, sheet?: string): { table: Table; sheets: s
       next = at + 1;
       type = attribute(tag, "t");
       word = "";
+      pieces = 0;
       on = false;
     } else if (name === "/c") {
       // A cell without a value has only a colour or a border: it does not make the row longer.
@@ -164,7 +182,7 @@ export function readXlsx(buf: Buffer, sheet?: string): { table: Table; sheets: s
         : type === "str" || type === "e" || !Number.isFinite(Number(word)) ? own(decodeXml(word)) : Number(word);
       if (cell === null) continue;
       places += Math.max(0, at + 1 - cells.length);
-      if (weight(places, ++values) > most) throw tooLarge(`it has more than ${places} cells`);
+      if (weight(places, ++values) > most) throw tooLarge(`it has more than ${Math.max(places, values)} cells`);
       while (cells.length < at) cells.push(null);
       cells[at] = cell;
     } else if (name === "/row") {

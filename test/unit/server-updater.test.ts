@@ -1,0 +1,351 @@
+// The server's updater (ADR-0409) with real git, real folders and a real HTTP health check. Pretended: systemctl (a script that notes which
+// release would run), npm, and GitHub's two API answers.
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const file = path.join(import.meta.dirname, "..", "..", "deploy", "updater", "impex-updater.mjs");
+interface Told { result: string; detail: string; commit: string }
+const u = await import(pathToFileURL(file).href) as {
+  update(cfg: unknown, o: unknown): Promise<{ problem: string; targets: Record<string, Told> }>;
+  parseLive(text: string, known: string[]): Record<string, { commit: string; hands?: string }>;
+  judgeRun(runs: unknown[], w: { file: string; always: boolean }, repository: string): unknown;
+  switchDropIn(text: string, pattern: string, next: string): { old: string; text: string };
+  main(file: string, o: unknown): Promise<void>;
+  readConfig(file: string): { targets: Record<string, unknown> };
+};
+const posix = { skip: process.platform === "win32" ? "runs on the Linux server only" : false };
+
+interface World {
+  dir: string; cfg: Record<string, unknown>; one: string; p(...x: string[]): string; git(...a: string[]): string;
+  approve(live: unknown): string; commit(files: Record<string, string>, note: string): string;
+  go(): Promise<{ problem: string; targets: Record<string, Told> }>;
+  get(url: string, o: RequestInit): Promise<Response>;
+  running(unit: string): string; calls(): string; at: { now: number };
+  github: { by: string; title: string; conclusion: string; event: string; merges: Set<string> };
+}
+
+async function world(t: TestContext, base = os.tmpdir()): Promise<World> {
+  const dir = fs.mkdtempSync(path.join(base, "impex-updater-"));
+  const p = (...x: string[]) => path.join(dir, ...x);
+  const src = p("src"), git = (...a: string[]) => execFileSync("git", ["-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" }).trim();
+  fs.mkdirSync(src);
+  git("init", "-q", "-b", "main");
+  const commit = (files: Record<string, string>, note: string) => {
+    for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), text); }
+    git("add", "-A"); git("commit", "-q", "-m", note);
+    return git("rev-parse", "HEAD");
+  };
+  const one = commit({ "app.txt": "one", "package-lock.json": "{}" }, "one");
+  for (const x of ["home", "rel/main-old/owner/node_modules/zod", "conf", "data", "units"]) fs.mkdirSync(p(x), { recursive: true });
+  execFileSync("git", ["init", "-q", "--bare", p("home/repo.git")]);
+  fs.writeFileSync(p("rel/main-old/owner/package-lock.json"), "{}");
+  fs.writeFileSync(p("rel/main-old/owner/node_modules/zod/x"), "x");
+  fs.writeFileSync(p("data/memory.json"), "[1]");
+  fs.mkdirSync(p("data/kokoro")); fs.writeFileSync(p("data/kokoro/big"), "big");
+  for (const unit of ["broker", "line"]) {
+    fs.writeFileSync(p("conf", unit), `[Service]\nExecStart=\nExecStart=/usr/bin/node ${p("rel/main-old/owner")}/src/x.ts\n`);
+    fs.writeFileSync(p("units", unit), `${p("rel/main-old/owner")} 1`);
+  }
+  // Stands in for systemd: a restart runs the release that the drop-in names; the "process number" counts the starts.
+  fs.writeFileSync(p("systemctl"), `#!/bin/sh
+echo "$@" >> "${p("calls")}"
+case "$1" in
+  restart) [ -e "${p("conf")}/$2" ] || exit 0
+    n=$(cut -d' ' -f2 "${p("units")}/$2"); r=$(sed -n 's/^ExecStart=.*node \\(.*\\)\\/src.*/\\1/p' "${p("conf")}/$2"); rm -f "${p("units")}/$2.down"; echo "$r $((n+1))" > "${p("units")}/$2";;
+  stop) : > "${p("units")}/$2.down";;
+  show) echo ActiveState=active; echo MainPID=$(cut -d' ' -f2 "${p("units")}/$2");;
+esac
+`, { mode: 0o755 });
+  // Stands in for npm: fetches what the lock file names.
+  fs.writeFileSync(p("npm"), "#!/bin/sh\nmkdir -p node_modules/zod; echo clean > node_modules/zod/x\n", { mode: 0o755 });
+  const running = (unit: string) => fs.readFileSync(p("units", unit), "utf8").split(" ")[0]!;
+  const server = http.createServer((req, res) => {
+    const broken = fs.existsSync(path.join(running(req.url!.slice(1)), "BROKEN")) || fs.existsSync(p("units", `${req.url!.slice(1)}.down`));
+    res.writeHead(broken ? 500 : 200).end();
+  }).listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  t.after(() => { server.close(); server.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const service = (unit: string, extra = {}) => ({ unit, dropIn: p("conf", unit), release: `${p("rel")}/main-[a-z0-9]+/owner|${p("opt")}/line-[0-9a-f]+`, healthSeconds: 0.2,
+    health: [{ name: "health", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/${unit}`, status: 200 }], ...extra });
+  const cfg = {
+    home: p("home"), repo: p("home/repo.git"), remote: src, repository: "o/r", releases: p("opt"), npm: p("npm"), approvers: ["boss"],
+    workflows: [{ file: "check.yml", always: true }, { file: "windows.yml", always: false }], minFreeMb: 1, settleSeconds: 0.05, pollMs: 20,
+    systemctl: p("systemctl"), statusFile: p("status.json"),
+    targets: { line: { data: { path: p("data"), skip: ["kokoro"] }, services: [service("broker"), service("line", { dataHere: true, after: ["relay"] })] } },
+  };
+  const github = { by: "boss", title: "Go live [live]", conclusion: "success", event: "pull_request", merges: new Set<string>() }, at = { now: Date.now() };
+  const get = async (url: string, o: RequestInit) => {
+    const api = "https://api.github.com/repos/o/r/";
+    if (!url.startsWith(api)) return fetch(url, o);
+    const [kind, a, b] = url.slice(api.length).split("/");
+    if (kind === "actions") return Response.json({ workflow_runs: url.includes("check.yml") ? [{ run_number: 1, event: github.event, status: "completed", conclusion: github.conclusion, head_repository: { full_name: "O/r" } }] : [] });
+    if (kind === "commits" && b === "pulls") return Response.json(github.merges.has(a!) ? [{ number: 7, merge_commit_sha: a }] : []);
+    return Response.json({ merged: true, merge_commit_sha: [...github.merges].at(-1), base: { ref: "main" }, merged_by: { login: github.by }, title: github.title });
+  };
+  return {
+    dir, cfg, one, p, git, get, commit, running, github, at,
+    approve: (live) => { const c = commit({ "deploy/live.json": JSON.stringify(live) }, "approve"); github.merges.add(c); return c; },
+    go: () => { const start = Date.now(); return u.update(cfg, { get, now: () => at.now + (Date.now() - start) }); },
+    calls: () => fs.existsSync(p("calls")) ? fs.readFileSync(p("calls"), "utf8") : "",
+  };
+}
+
+test("an approved commit goes live: exact files, packages reused, data copied, broker before line, and only once", posix, async (t) => {
+  const w = await world(t);
+  w.approve({ line: { commit: w.one } });
+  const s = await w.go();
+  assert.equal(s.targets.line!.result, "live", s.targets.line!.detail);
+  const dir = w.p("opt", `line-${w.one.slice(0, 12)}`);
+  assert.equal(w.running("line"), dir);
+  assert.equal(w.running("broker"), dir);
+  assert.equal(fs.readFileSync(path.join(dir, "app.txt"), "utf8"), "one");
+  assert.ok(fs.existsSync(path.join(dir, "node_modules/zod/x")));
+  assert.ok(w.calls().indexOf("restart broker") < w.calls().indexOf("stop line"));
+  assert.match(w.calls(), /restart line[\s\S]*restart relay/);
+  const saved = path.join(w.dir, "home/backups", fs.readdirSync(path.join(w.dir, "home/backups"))[0]!);
+  assert.equal(fs.readFileSync(path.join(saved, "data/memory.json"), "utf8"), "[1]");
+  assert.ok(!fs.existsSync(path.join(saved, "data/kokoro")));
+  assert.equal(fs.statSync(saved).mode & 0o777, 0o700);
+  const before = w.calls();
+  await w.go();
+  assert.equal(w.calls(), before);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(w.dir, "status.json"), "utf8")).targets.line.result, "live");
+});
+
+test("a release that is not healthy goes back by itself and is not tried again", posix, async (t) => {
+  const w = await world(t), old = w.running("line");
+  const bad = w.commit({ BROKEN: "" }, "bad");
+  w.approve({ line: { commit: bad } });
+  const s = await w.go();
+  assert.equal(s.targets.line!.result, "failed");
+  assert.match(s.targets.line!.detail, /answered 500.*the old release is back and healthy/);
+  assert.equal(w.running("line"), old);
+  assert.equal(w.running("broker"), old);
+  const before = w.calls();
+  await w.go();
+  assert.equal(w.calls(), before);
+});
+
+test("cut off in the middle of a switch: the next run puts the old release back first", posix, async (t) => {
+  const w = await world(t), old = w.running("line");
+  const saved = path.join(w.dir, "saved");
+  fs.copyFileSync(path.join(w.dir, "conf/line"), saved);
+  fs.writeFileSync(path.join(w.dir, "conf/line"), "ExecStart=/usr/bin/node /half/src/x.ts\n");
+  fs.writeFileSync(path.join(w.dir, "home/state.json"), JSON.stringify({ handled: {}, since: {}, switching: { target: "line", commit: w.one, services: [{ unit: "line", dropIn: path.join(w.dir, "conf/line"), saved }] } }));
+  w.approve({ line: { commit: w.one } });
+  const s = await w.go();
+  assert.match(s.targets.line!.detail, /the switch was not finished; the old release is back/);
+  assert.equal(w.running("line"), old);
+});
+
+test("a way back that is itself cut short is finished by the next run", posix, async (t) => {
+  const w = await world(t), old = w.running("line");
+  // The second daemon-reload is the one on the way back: it fails once.
+  fs.writeFileSync(w.p("systemctl"), fs.readFileSync(w.p("systemctl"), "utf8").replace("case ", `[ "$1" = daemon-reload ] && [ "$(grep -c daemon-reload "${w.p("calls")}")" = 2 ] && exit 1\ncase `));
+  w.approve({ line: { commit: w.commit({ BROKEN: "" }, "bad") } });
+  const s = await w.go();
+  assert.match(s.targets.line!.detail, /going back is NOT finished/);
+  assert.match((await w.go()).targets.line!.detail, /the old release is back and healthy/);
+  assert.equal(w.running("line"), old);
+  const calls = w.calls();
+  await w.go();
+  assert.equal(w.calls(), calls);
+});
+
+test("a helper that does not start is reported and does not make IMPEX restart in every run", posix, async (t) => {
+  const w = await world(t);
+  fs.writeFileSync(w.p("systemctl"), fs.readFileSync(w.p("systemctl"), "utf8").replace("case ", '[ "$1 $2" = "restart relay" ] && exit 1\ncase '));
+  w.approve({ line: { commit: w.one } });
+  assert.match((await w.go()).targets.line!.detail, /NOT healthy: .*restart relay/);
+  const calls = w.calls();
+  assert.ok(!(await w.go()).problem);
+  assert.equal(w.calls(), calls);
+});
+
+test("nothing goes live without a merge by an approver, a title that says so, a green check and a place in main", posix, async (t) => {
+  const w = await world(t);
+  w.approve({ line: { commit: w.one } });
+  w.github.conclusion = "cancelled";
+  assert.equal((await w.go()).targets.line!.result, "waiting"); // it can be run again
+  const next = () => w.approve({ line: { commit: w.commit({ a: String(Math.random()) }, "next") } });
+  next(); w.github.conclusion = "success"; w.github.by = "someone";
+  assert.match((await w.go()).targets.line!.detail, /not merged by an approver/);
+  next(); w.github.by = "boss"; w.github.title = "A big change";
+  assert.match((await w.go()).targets.line!.detail, /does not say \[live\]/);
+  w.github.title = "[live]"; w.commit({ "deploy/live.json": JSON.stringify({ line: { commit: w.one } }) }, "a plain push");
+  assert.match((await w.go()).targets.line!.detail, /not the merge of a pull request/);
+  w.approve({ line: { commit: "a".repeat(40) } });
+  assert.match((await w.go()).targets.line!.detail, /not part of main/);
+  w.approve({ line: { commit: w.one } });
+  assert.match((await w.go()).targets.line!.detail, /does not hold the main/);
+  assert.equal(w.calls(), "");
+});
+
+test("a plain push cannot bring an older approval back", posix, async (t) => {
+  const w = await world(t), old = w.approve({ line: { commit: w.one } });
+  await w.go();
+  const two = w.commit({ "app.txt": "two" }, "two");
+  w.approve({ line: { commit: two } });
+  assert.equal((await w.go()).targets.line!.commit, two);
+  const x = w.git("commit-tree", `${old}^{tree}`, "-p", old, "-p", w.git("rev-parse", "HEAD"), "-m", "pushed");
+  w.git("reset", "-q", "--hard", x);
+  assert.match((await w.go()).problem, /older approval/);
+  assert.match(w.running("line"), new RegExp(two.slice(0, 12)));
+});
+
+test("a commit that was live may come back; after a refusal the same commit can be approved again", posix, async (t) => {
+  const w = await world(t);
+  w.cfg.minFreeMb = 1e9; w.approve({ line: { commit: w.one } });
+  assert.match((await w.go()).targets.line!.detail, /disk/);
+  w.cfg.minFreeMb = 1;
+  const again = w.commit({ "deploy/live.json": JSON.stringify({ line: { commit: w.one } }, null, 1) }, "yes again"); w.github.merges.add(again);
+  assert.equal((await w.go()).targets.line!.result, "live");
+  w.approve({ line: { commit: w.commit({ "app.txt": "two" }, "two") } });
+  assert.equal((await w.go()).targets.line!.result, "live");
+  w.approve({ line: { commit: w.one } });
+  assert.equal((await w.go()).targets.line!.result, "live");
+  assert.match(w.running("line"), new RegExp(w.one.slice(0, 12)));
+});
+
+test("neither a folder that lies ready nor the packages of a release from elsewhere are believed", posix, async (t) => {
+  const w = await world(t), dir = w.p("opt", `line-${w.one.slice(0, 12)}`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, ".impex-release"), w.one); fs.writeFileSync(path.join(dir, "app.txt"), "NOT APPROVED");
+  fs.writeFileSync(w.p("rel/main-old/owner/node_modules/zod/x"), "NOT APPROVED");
+  w.approve({ line: { commit: w.one } });
+  assert.equal((await w.go()).targets.line!.result, "live");
+  assert.equal(fs.readFileSync(path.join(dir, "app.txt"), "utf8"), "one");
+  assert.equal(fs.readFileSync(path.join(dir, "node_modules/zod/x"), "utf8"), "clean\n");
+});
+
+const tmpfs = posix.skip || (process.getuid?.() === 0 && spawnSync("sh", ["-c", "d=$(mktemp -d) && mount -t tmpfs tmpfs $d && umount $d"]).status === 0 ? false : "needs root and mount");
+test("a disk that fills up during the data copy leaves the old release running, and no half copy", { skip: tmpfs }, async (t) => {
+  const small = fs.mkdtempSync(path.join(os.tmpdir(), "impex-updater-fs-"));
+  execFileSync("mount", ["-t", "tmpfs", "-o", "size=12m", "tmpfs", small]);
+  t.after(() => { execFileSync("umount", ["-l", small]); });
+  const w = await world(t, small);
+  // Refused before anything stops when the size is known...
+  for (let i = 0; i < 1800; i++) fs.writeFileSync(w.p(`data/f${i}`), Buffer.alloc(4000));
+  w.approve({ line: { commit: w.one } });
+  assert.match((await w.go()).targets.line!.detail, /disk/);
+  assert.equal(w.calls(), "");
+  // ...and when something else fills the disk at the stop itself, the old release still comes back.
+  for (let i = 300; i < 1800; i++) fs.rmSync(w.p(`data/f${i}`));
+  const stub = fs.readFileSync(w.p("systemctl"), "utf8").replace("stop) ", `stop) dd if=/dev/zero of=${small}/fill bs=1k count=20000 2>/dev/null; `);
+  fs.writeFileSync(w.p("systemctl"), stub);
+  w.github.merges.add(w.commit({ "deploy/live.json": JSON.stringify({ line: { commit: w.one } }, null, 1) }, "again"));
+  await assert.rejects(w.go(), /ENOSPC/); // not even its own state fits any more
+  assert.ok(!fs.existsSync(w.p("units/line.down")));
+  const restarts = w.calls().split("restart line").length;
+  await assert.rejects(w.go(), /ENOSPC/);
+  assert.equal(w.calls().split("restart line").length, restarts, "a healthy release is not restarted every three minutes");
+  fs.rmSync(path.join(small, "fill"));
+  assert.match((await w.go()).targets.line!.detail, /the old release is back and healthy/);
+  assert.match(w.running("line"), /main-old/);
+  assert.ok(!fs.existsSync(w.p("home/backups", fs.readdirSync(w.p("home/backups"))[0]!, "data")));
+});
+
+test("a pipe in the place of IMPEX's log holds nothing up", { ...posix, timeout: 30_000 }, async (t) => {
+  const w = await world(t);
+  execFileSync("mkfifo", [w.p("data/log.jsonl"), w.p("data/other")]);
+  w.approve({ line: { commit: w.one } });
+  assert.equal((await w.go()).targets.line!.result, "live");
+});
+
+test("a new updater that breaks, or that cannot read what is approved, is taken back by the launcher", posix, async (t) => {
+  for (const [bad, tries] of [["throw", 1], ["blind", 10]] as const) {
+    const w = await world(t), lib = w.p("lib"); fs.mkdirSync(lib);
+    const src = fs.readFileSync(file, "utf8"), change = JSON.stringify(w.p("change"));
+    // Only GitHub's answers are put in; program and launcher are the real ones.
+    const good = src.replace("{ now = () => Date.now(), get = fetch } = {}", `{ now = () => Date.now(), get = async (x) => { const c = (await import("node:fs")).readFileSync(${change}, "utf8"); return Response.json(x.includes("/actions/") ? { workflow_runs: x.includes("check.yml") ? [{ run_number: 1, event: "push", status: "completed", conclusion: "success", head_repository: { full_name: "o/r" } }] : [] } : x.endsWith("/pulls") ? [{ number: 1, merge_commit_sha: c }] : { merged: true, merge_commit_sha: c, base: { ref: "main" }, merged_by: { login: "boss" }, title: "[live]" }); } } = {}`);
+    assert.notEqual(good, src);
+    const cfg = { ...w.cfg, targets: { updater: { self: true, files: [{ from: "u.mjs", to: path.join(lib, "impex-updater.mjs") }, { from: "s.json", to: path.join(lib, "server.json") }] } } };
+    fs.writeFileSync(path.join(lib, "impex-updater.mjs"), good); fs.writeFileSync(path.join(lib, "server.json"), JSON.stringify(cfg));
+    const sh = w.p("run.sh");
+    fs.writeFileSync(sh, fs.readFileSync(path.join(path.dirname(file), "impex-updater.sh"), "utf8").replace(/^dir=.*/m, `dir=${lib}`).replace(/^home=.*/m, `home=${w.p("home")}`).replace("/usr/bin/node", process.execPath));
+    const next = bad === "throw" ? { "u.mjs": good.replace("const stateFile =", 'throw new Error("broken"); const stateFile ='), "s.json": JSON.stringify(cfg) }
+      : { "u.mjs": good, "s.json": JSON.stringify({ ...cfg, remote: "/nowhere" }) };
+    fs.writeFileSync(w.p("change"), w.approve({ updater: { commit: w.commit(next, bad) } }));
+    const start = () => spawnSync("sh", [sh], { encoding: "utf8" });
+    assert.equal(start().status, 0);
+    assert.equal(fs.readFileSync(path.join(lib, "server.json"), "utf8"), next["s.json"]);
+    for (let i = 1; i < tries; i++) assert.equal(start().status, 0);
+    assert.match(start().stderr, /the version before is back/);
+    assert.equal(start().status, 0);
+    assert.equal(fs.readFileSync(path.join(lib, "impex-updater.mjs"), "utf8"), good);
+    assert.equal(JSON.parse(fs.readFileSync(w.p("status.json"), "utf8")).targets.updater.result, "failed");
+  }
+});
+
+test("an updater installed by one on trial is on trial itself", posix, async (t) => {
+  const w = await world(t), mark = w.p("home/unproven"), conf = w.p("server.json");
+  const program = fs.readFileSync(file, "utf8");
+  w.cfg.targets = { updater: { self: true, files: [{ from: "u.mjs", to: w.p("lib.mjs") }, { from: "s.json", to: conf }] } };
+  fs.writeFileSync(conf, JSON.stringify(w.cfg)); fs.writeFileSync(mark, "x");
+  w.approve({ updater: { commit: w.commit({ "u.mjs": program, "s.json": JSON.stringify(w.cfg) }, "next") } });
+  await u.main(conf, { get: w.get });
+  assert.equal(fs.readFileSync(mark, "utf8"), "");
+  await u.main(conf, { get: w.get });
+  assert.ok(!fs.existsSync(mark));
+});
+
+test("a rewritten history of main, a broken file and a release that needs hands change nothing", posix, async (t) => {
+  const w = await world(t);
+  w.approve({ line: { commit: w.one, hands: "the vault gets a new form" } });
+  assert.equal((await w.go()).targets.line!.result, "by hand");
+  w.commit({ "deploy/live.json": '{"lin": {}}' }, "typo");
+  assert.match((await w.go()).problem, /unknown target/);
+  execFileSync("git", ["-C", path.join(w.dir, "src"), "reset", "-q", "--hard", w.one]);
+  w.approve({ line: { commit: w.one } });
+  assert.ok((await w.go()).problem);
+  assert.equal(w.calls(), "");
+});
+
+test("it waits for a call and for a while for a task, then goes on", posix, async (t) => {
+  const w = await world(t);
+  w.approve({ line: { commit: w.one } });
+  fs.writeFileSync(path.join(w.dir, "data/log.jsonl"), JSON.stringify({ ts: new Date(w.at.now).toISOString(), event: "call_started" }) + "\n");
+  assert.match((await w.go()).targets.line!.detail, /a call/);
+  fs.appendFileSync(path.join(w.dir, "data/log.jsonl"), JSON.stringify({ ts: new Date(w.at.now).toISOString(), event: "call_ended" }) + "\n");
+  fs.writeFileSync(path.join(w.dir, "data/tasks-open.jsonl"), '{"t":"start"}\n');
+  assert.match((await w.go()).targets.line!.detail, /a task/);
+  w.at.now += 31 * 60_000;
+  assert.equal((await w.go()).targets.line!.result, "live");
+});
+
+test("the updater replaces itself, and a new version that cannot start is refused", posix, async (t) => {
+  const w = await world(t), to = [path.join(w.dir, "lib.mjs"), path.join(w.dir, "server.json")];
+  const program = fs.readFileSync(file, "utf8"), config = fs.readFileSync(path.join(path.dirname(file), "server.json"), "utf8");
+  fs.writeFileSync(to[0]!, "old"); fs.writeFileSync(to[1]!, "old");
+  (w.cfg.targets as Record<string, unknown>).updater = { self: true, files: [{ from: "u.mjs", to: to[0] }, { from: "s.json", to: to[1] }] };
+  w.approve({ updater: { commit: w.commit({ "u.mjs": "syntax error here", "s.json": config }, "bad") } });
+  assert.match((await w.go()).targets.updater!.detail, /does not start/);
+  assert.equal(fs.readFileSync(to[0]!, "utf8"), "old");
+  w.approve({ updater: { commit: w.commit({ "u.mjs": program }, "good") } });
+  assert.equal((await w.go()).targets.updater!.result, "live");
+  assert.equal(fs.readFileSync(to[0]!, "utf8"), program);
+  assert.equal(fs.readFileSync(`${to[0]}.prev`, "utf8"), "old");
+  assert.ok(fs.existsSync(path.join(w.dir, "home/unproven")));
+});
+
+test("the parts: a typing error is no approval, only the newest run of this repository counts, a drop-in names one release", () => {
+  const sha = "b".repeat(40);
+  assert.throws(() => u.parseLive(`{"owner":{"commit":"${sha.slice(1)}"}}`, ["owner"]), /full commit id/);
+  assert.throws(() => u.parseLive(`{"owner":{"commit":"${sha}","hand":"x"}}`, ["owner"]), /unknown field/);
+  const run = (n: number, conclusion: string | null, full_name = "o/r") => ({ run_number: n, status: conclusion ? "completed" : "in_progress", conclusion, head_repository: { full_name } });
+  const always = { file: "check.yml", always: true };
+  u.judgeRun([run(1, "failure"), run(2, "success")], always, "o/r");
+  u.judgeRun([], { file: "windows.yml", always: false }, "o/r");
+  for (const bad of [[], [run(1, "success", "fork/r")], [run(1, "success"), run(2, "cancelled")], [run(1, "success"), run(2, null)]]) assert.throws(() => u.judgeRun(bad, always, "o/r"));
+  assert.throws(() => u.switchDropIn("a /r/main-1/owner b /r/main-2/owner", "/r/main-[0-9]+/owner", "x"), /2 release folders/);
+  const real = u.readConfig(path.join(path.dirname(file), "server.json"));
+  const live = fs.readFileSync(path.join(path.dirname(file), "..", "live.json"), "utf8");
+  u.parseLive(live, Object.keys(real.targets));
+});

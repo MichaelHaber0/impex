@@ -13,16 +13,22 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   a model may write up to its own full time while it is never silent for 10 seconds. The other providers answer whole, as before.
 - A gateway's list is read for more than the price: a model that stands on it under two names is in the rotation once (E-1731), and one whose own
   description says that it only calls tools and never writes is not in it (E-1732). The scout, the capacity probe and `npm run doctor` go by the same rules.
+- Paid help from Claude (ADR-0401, ADR-0402; mocked, no key was ever used): the one exception to $0. Claude Opus 5.6 and Sonnet 5.6 on the
+  key of the owner's organization, never $100 in total ($49 PC, $40 server, $2 a day on each, $1.60 a call, `IMPEX_TASK_BUDGET_USD` a task and
+  model). One door for every request (`src/models/paid/gate.ts`), a count that is written before a call is sent and only grows (`spend.ts`),
+  the organization read from every reply, one count for both machines (`src/cli/sync-claude.ts`), the key locked in its file (`lock.ts`). Asked only when the free models failed
+  the checks twice, a very hard task is stuck, no free model answers such work, or he names one (`src/brain/paid-help.ts`); never by
+  schedules, other programs or the public line. He enters the key in the window (Models page); one sent in a chat goes to no model.
 - Inside the free limits (ADR-0355, E-1360..E-1369, mocked with the refusals met live): loaded tool groups give way before a
   private request is refused for size; a reply cap (Groq's OTPM) is learned; a model that refuses for hours is asked once a day;
   unattended work leaves half of each small daily allowance to the owner; on the public line a model that refuses is left and the next answers.
 - `second_opinion` (ADR-0356): asks ChatGPT through the owner's own Codex sign-in on his PC, text only, 10 a day, never private
   data, unattended work or the public line. Its code answered live on the PC (2026-12-22); a model picking it in a real chat is mocked.
 - Cost (ADR-0211, ADR-0214, mocked): the router skips a paid model whose worst case exceeds the task's remaining budget; `cost_report` and `GET /v1/costs` read the usage ledger by day, model and session and flag a $0 breach; the rules and the free against paid list are in `docs/cost-architecture.md`.
-- Model router (`src/models/router.ts`): Claude → Groq, retries, rate-limit waits, budgets; model calls go through it only.
-- Credit-aware model choice (ADR-0015): Claude model and effort default to `auto` (Opus → Sonnet → Haiku → free Groq models
-  as today's budget is used; `app.modelPlan()`); Groq default `openai/gpt-oss-120b`, then the other free Groq models. Models
-  are added via `src/models/catalog.ts` (prices, optional long-prompt tier, `serverFallback`).
+- Model router (`src/models/router.ts`): free models take over from each other, retries, rate-limit waits, budgets; every free call goes
+  through it, and it never sees the paid Claude models.
+- Groq default `openai/gpt-oss-120b`, then the other free Groq models. Models are added via `src/models/catalog.ts` (prices, optional
+  long-prompt tier, `serverFallback`). The credit-aware choice of a Claude model (ADR-0015) is no longer in use.
 - A custom OpenAI-compatible provider (`IMPEX_CUSTOM_*`, ADR-0020 to 0026).
 - The local Ollama through its own API with a context sized to each request (ADR-0111, `src/models/providers/ollama.ts`,
   `IMPEX_OLLAMA_CONTEXT`: auto by this computer's memory, 0 for Ollama's own setting); mocked only, not yet live-checked.
@@ -258,6 +264,15 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `.env` and the grant/stop/rule files in `data/` too; a command that names one to write is refused, one that changes safety
   code anyway is undone and fails. `write_document`, `data_table` and `transcribe_audio` save only in the workspace or the
   user's Desktop/Documents/Downloads. Only the system's temp folders count as third-party (E-326). Mocked tests only.
+- What IMPEX keeps for itself (ADR-0408, `src/shared/own-files.ts`, `own-state.ts`): every tool that starts a program runs under
+  one guard; a change to IMPEX's own files is put back, kept in `data/set-aside` and told. Real programs on Linux, not tried on
+  Windows by hand.
+- IMPEX's own window (ADR-0408, `src/tools/builtin/hands.ts`): its keyboard and mouse look before every press and never operate it.
+  The scripts ran in PowerShell 7 against a stand-in for Windows; `hands-windows.test.ts` runs the look on GitHub's Windows.
+- IMPEX's own address (ADR-0408, `src/tools/builtin/own-door.ts`, `src/config/own-secrets.ts`): no program or browser tool of IMPEX
+  speaks to it or starts a second IMPEX, and what stands in its settings never reaches a model. It reads text; it is not a wall.
+- The server's fence (ADR-0091, ADR-0408): on for every server that runs commands, and open for the workspace IMPEX works in. The
+  file, code, document and program tools were tried behind the real kernel fence in the server's folder layout, on a copy.
 
 ## Memory and learning
 - Long-term memory, saved sessions and deterministic lessons; `recall_past` searches every past talk and task in one index that reads

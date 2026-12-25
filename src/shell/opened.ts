@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NO_WAIT, readStart } from "../shared/read-start.ts";
+import { isHeld, wroteOwn } from "../shared/own-files.ts";
 
 /** Whether this real path is off limits (true) for reading or writing. Set by the app when a fence is on. */
 export type OpenCheck = (realPath: string, write: boolean) => boolean;
@@ -105,6 +106,11 @@ export interface WriteOptions {
 
 /** Writes a file: the folder is opened and checked, the file is opened in it without following a link, checked, and only then truncated. */
 export function writeChecked(file: string, data: string | Uint8Array, o: WriteOptions = {}): void {
+  writeThere(file, data, o);
+  if (isHeld(file)) wroteOwn(file, fs.readFileSync(file)); // IMPEX's own edit, let through by its guard (ADR-0408)
+}
+
+function writeThere(file: string, data: string | Uint8Array, o: WriteOptions): void {
   if (!active()) {
     const flag = o.append ? "a" : o.exclusive ? "wx" : "w";
     fs.writeFileSync(file, data, { flag, ...(o.encoding ? { encoding: o.encoding } : {}) });
