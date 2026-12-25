@@ -40,7 +40,7 @@ in its file: it survives a restart and is gone with the thing (`src/models/priva
 | A run that a new mail starts, and what it tells him | always: sender, subject and first words are in it |
 | What a command showed that failed or was cut off | it read a private file. A read that threw (no such file) showed nothing |
 | A summary, an alert about a goal, "what else can you improve?", an idea IMPEX carried out by itself, a question that waits for his yes | it repeats or names something private |
-| A project folder (title, objective), the progress and checkpoints a model wrote there, a project's notes | a private task wrote them. What code records of itself is file names and counts, and stays ordinary |
+| A project folder (title, objective), the progress and checkpoints a model wrote there, a project's notes | a private task wrote them. What code records of itself is file names and counts, and stays ordinary. A copy of a project that IMPEX makes to try it keeps every mark, also those of its files, and they go with it |
 | What he is shown without a model: `/goals`, `/ops`, `/list`, `/today`, `/automations`, the question whether IMPEX may act, the step in "Still working on that" | it names a private thing: then his inline reply to it is private. Another request that starts beside a private task is not told the step |
 | One of his rules with an address or a phone number in it | always: listed, lifted or given as a reason in full, it makes the conversation private; without those, or in the prompt, it is ordinary |
 | The note to the model after "stop reminding me about ..." | never: it names a private reminder only by its number |

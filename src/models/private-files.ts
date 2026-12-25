@@ -221,6 +221,19 @@ function copiesOf(n: Named, changed: (p: string) => boolean): string[] {
   return made;
 }
 
+/** A copy of a project workspace keeps the marks of its files. */
+export function copyMarks(from: string, to: string): void {
+  const before = marks.size, at = `${keyOf(from)}/`;
+  for (const m of [...marks]) if (m.startsWith(at)) marks.add(`${keyOf(to)}/${m.slice(at.length)}`);
+  if (marks.size !== before) save();
+}
+/** A deleted copy needs none: its marks would push older ones out of the list (MAX_MARKS). */
+export function dropMarks(workspace: string): void {
+  const before = marks.size;
+  for (const m of [...marks]) if (m.startsWith(`${keyOf(workspace)}/`)) marks.delete(m);
+  if (marks.size !== before) save();
+}
+
 /**
  * After a call that changes something: the documents and data it wrote carry the mark when its task holds private data
  * (`since`: when the call began, so a file it only names is left alone), and a file it replaced in a task that holds none

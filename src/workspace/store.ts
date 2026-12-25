@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { keptPrivate } from "../models/private-data.ts";
+import { copyMarks, dropMarks } from "../models/private-files.ts";
 import { renameRetry } from "../shared/fs-retry.ts";
 import { cleanRelative, namesFolder, resolveInside, scanFiles, WorkspacePathError } from "./paths.ts";
 
@@ -429,6 +430,7 @@ export class TenantWorkspaces {
     if (outside.length) writeAtomic(path.join(dir, "untrusted.json"), JSON.stringify(outside));
     const { title, objective, private: isPrivate } = ws.meta;
     if (isPrivate) fs.writeFileSync(path.join(dir, PRIVATE_MARK), "");
+    copyMarks(ws.meta.id, id);
     const now = this.now();
     const meta: StoredMeta = { id, tenant: this.tenant, title: `Copy of ${title}`.slice(0, 120), objective, status: "active", createdAt: now, lastUsedAt: now };
     writeAtomic(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2)); // last: without it the folder is no workspace
@@ -439,7 +441,7 @@ export class TenantWorkspaces {
   dropCopies(keep: readonly string[] = []): void {
     if (!fs.existsSync(this.root)) return;
     for (const id of fs.readdirSync(this.root).filter((n) => COPY.test(n) && !keep.includes(n))) {
-      try { fs.rmSync(path.join(this.root, id), { recursive: true, force: true, maxRetries: 2 }); } catch { /* the next time */ }
+      try { fs.rmSync(path.join(this.root, id), { recursive: true, force: true, maxRetries: 2 }); dropMarks(id); } catch { /* the next time */ }
     }
   }
 

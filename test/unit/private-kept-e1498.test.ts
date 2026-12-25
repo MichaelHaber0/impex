@@ -15,6 +15,7 @@ import { cloudGoals } from "../../src/execution/tools.ts";
 import { runGoalRound } from "../../src/goals/worker.ts";
 import { manageAction } from "../../src/manage.ts";
 import { carriesPrivate, holdPrivate, inTaskScope, keptPrivate } from "../../src/models/private-data.ts";
+import { keepPrivateFilesIn, noteFiles, readsPrivateFile } from "../../src/models/private-files.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
 import type { ModelRequest } from "../../src/models/types.ts";
 import type { HandleOptions } from "../../src/orchestrator.ts";
@@ -554,5 +555,18 @@ test("E-1498: the copy a goal tries a private project in is private too", () => 
     const mine = new WorkspaceStore({ root: dir }).forTenant("owner");
     assert.equal(mine.copyOf(mine.create({ title: "Dana's bill", private: true })).meta.private, true);
     assert.equal(mine.copyOf(mine.create({ title: "Tulips" })).meta.private, undefined);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    // So are the files in it, which are marked one by one; they are unmarked again with the copy.
+    keepPrivateFilesIn(path.join(dir, "private-files.json"));
+    const garden = mine.create({ title: "Garden" }), shows = (ws: { id: string }, file: string) => readsPrivateFile("workspace_read", { workspace: ws.id, path: file }, "x");
+    for (const [file, holds] of [["bill.md", true], ["plan.md", false]] as const) {
+      const since = Date.now();
+      garden.write(file, "Words of its own.");
+      noteFiles("workspace_write", { workspace: garden.id, path: file, content: "Words of its own." }, `Wrote ${file}`, { holds, since });
+    }
+    const copy = mine.copyOf(garden);
+    assert.deepEqual([shows(garden, "bill.md"), shows(copy, "bill.md"), shows(copy, "plan.md")], [true, true, false]);
+    const { id } = copy;
+    mine.dropCopies();
+    assert.deepEqual([shows(garden, "bill.md"), shows({ id }, "bill.md")], [true, false]);
+  } finally { keepPrivateFilesIn(undefined); fs.rmSync(dir, { recursive: true, force: true }); }
 });
