@@ -9,11 +9,13 @@ import { createLedger } from "../../src/models/limits.ts";
 import { createRouter } from "../../src/models/router.ts";
 import { createRegistry } from "../../src/models/registry.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
+import { ProviderFailure } from "../../src/models/errors.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { createSchedule, repeatsOften, type Repeat } from "../../src/scheduler/store.ts";
 import { runDueJobs } from "../../src/scheduler/runner.ts";
 import type { AdapterResult, CatalogEntry, ModelRequest, ProviderAdapter, ProviderId } from "../../src/models/types.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { smallModelNote } from "../../src/brain/evidence.ts";
 import { testApp } from "./helpers.ts";
 
 const T0 = Date.parse("2026-12-25T16:00:00Z"), MIN = 60_000, HOUR = 60 * MIN;
@@ -21,10 +23,10 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-e2155-"));
 const free = (provider: ProviderId, id: string): CatalogEntry => ({ provider, id, maxOutputTokens: 8_192, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "test" });
 
 /** Models that take 10,000 tokens a request; the listed ones have a day of 200,000, as Groq's have. */
-function rig(entries: CatalogEntry[], daily: string[]) {
+function rig(entries: CatalogEntry[], daily: string[], refuses: ProviderId[] = []) {
   const dir = tmp(), clock = { t: T0 };
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
-  const adapter = (id: ProviderId): ProviderAdapter => ({ id, complete: async (r): Promise<AdapterResult> => ({ text: "ok", model: r.model.id, stopReason: "end", tokens: { input: 9_900, output: 100, cacheRead: 0, cacheWrite: 0 }, native: null }) });
+  const adapter = (id: ProviderId): ProviderAdapter => ({ id, complete: async (r): Promise<AdapterResult> => { if (refuses.includes(id)) throw new ProviderFailure("Provider returned error", { status: 400 }); return { text: "ok", model: r.model.id, stopReason: "end", tokens: { input: 9_900, output: 100, cacheRead: 0, cacheWrite: 0 }, native: null }; } });
   const ledger = createLedger({ now: () => clock.t });
   for (const k of daily) ledger.limited(k, { message: "Rate limit reached on tokens per day (TPD): Limit 200000, Used 199000, Requested 9000.", retryAfterMs: 1 });
   clock.t += 25 * HOUR; // a new day: the limit is known, nothing is used
@@ -37,14 +39,14 @@ function rig(entries: CatalogEntry[], daily: string[]) {
     }
     return by;
   };
-  return { ask, ledger };
+  return { ask, ledger, clock };
 }
 const count = (by: string[], who: string) => by.filter((b) => b === who).length;
 
 test("E-2155: background work leaves half of a day's TOKENS too, and still uses them when nothing else answers", async () => {
   const both = rig([free("groq", "g"), free("kilo", "k")], ["groq/g"]);
   assert.equal(both.ledger.limitsOf("groq/g").tpd, 200_000);
-  assert.equal(count(await both.ask(16, { background: true }), "groq"), 10, "100,000 of 200,000");
+  assert.equal(count(await both.ask(16, { background: true }), "groq"), 11, "100,000 of 200,000, and what came back meanwhile");
   assert.equal(count(await both.ask(3, {}), "groq"), 3, "his own messages still get it");
   const alone = rig([free("groq", "g")], ["groq/g"]);
   assert.ok(count(await alone.ask(18, { background: true }), "groq") > 15, "a goal is not stopped while an allowance is left");
@@ -53,7 +55,7 @@ test("E-2155: background work leaves half of a day's TOKENS too, and still uses 
 test("E-2155: a job that repeats often stops at three quarters of a day, and his own message is still answered", async () => {
   const a = rig([free("groq", "g")], ["groq/g"]);
   const by = await a.ask(20, { background: true, recurring: true });
-  assert.equal(count(by, "groq"), 15, "150,000 of 200,000");
+  assert.equal(count(by, "groq"), 16, "150,000 of 200,000, and what came back meanwhile");
   assert.deepEqual(await a.ask(3, {}), ["groq", "groq", "groq"]);
 });
 
@@ -70,6 +72,8 @@ test("E-2155: which jobs repeat often", () => {
   assert.equal(often({ cron: "*/30 9-17 * * 1-5" }), true);
   assert.equal(often({ cron: "0 7 * * *" }), false);
   assert.equal(often({ cron: "0 8,20 * * *" }), false);
+  assert.equal(often({ cron: "0 8,14,20 * * *" }), false);
+  for (let h = 0; h < 24; h++) assert.equal(repeatsOften({ repeat: "none", cron: "0 8,12,16,20 * * *" }, T0 + h * HOUR), true, "the same at every hour");
   assert.equal(often({ repeat: "daily" }), false);
   assert.equal(often({ repeat: "weekly" }), false);
   assert.equal(often({}), false);
@@ -78,7 +82,7 @@ test("E-2155: which jobs repeat often", () => {
 const loops = (n: number): FakeStep[] => Array.from({ length: n }, (_, i) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: `c${i}`, name: "recall", input: { query: `thing ${i}` } }] }));
 const quiet = { deliver: async () => {}, signal: new AbortController().signal, now: () => T0 };
 
-for (const [repeat, everyMs, continues] of [["hourly", undefined, 1], ["daily", undefined, 3]] as const) test(`E-2155: a ${repeat} job goes on after its step limit at most ${continues} times`, async () => {
+for (const [repeat, everyMs, continues] of [["hourly", undefined, 1], ["none", 4 * HOUR, 3], ["daily", undefined, 3]] as const) test(`E-2155: a job (${everyMs ? "every 4 hours" : repeat}) goes on after its step limit at most ${continues} times`, async () => {
   const t = testApp({ gemini: loops(60), groq: loops(60) }, { IMPEX_MAX_STEPS: "3", IMPEX_AUTO_CONTINUE: "3" });
   const s = createSchedule(path.join(tmp(), "schedule.json"), () => T0);
   s.add({ objective: "Look at what is new", at: T0 - 1000, repeat, ...(everyMs ? { everyMs } : {}) });
@@ -89,13 +93,66 @@ for (const [repeat, everyMs, continues] of [["hourly", undefined, 1], ["daily", 
 
 test("E-2155: a job that repeats often waits for its next turn after a failure; a daily one is tried again as before", async () => {
   const failing = Array.from({ length: 60 }, () => ({ fail: { status: 503, message: "fake outage" } }));
-  const run = async (repeat: "hourly" | "daily") => {
+  const run = async (repeat: Repeat, everyMs?: number) => {
     const { app } = testApp({ gemini: failing, groq: failing });
     const s = createSchedule(path.join(tmp(), "schedule.json"), () => T0);
-    const job = s.add({ objective: "Check the prices", at: T0 - 1000, repeat });
+    const job = s.add({ objective: "Check the prices", at: T0 - 1000, repeat, ...(everyMs ? { everyMs } : {}) });
     await runDueJobs(app, s, quiet as never);
     return { retryAt: s.list()[0]!.retryAt, failures: app.recovery.streak(`job:${job.id}`)?.failures };
   };
   assert.deepEqual(await run("hourly"), { retryAt: undefined, failures: 1 });
   assert.ok((await run("daily")).retryAt);
+  assert.ok((await run("none", 4 * HOUR)).retryAt, "four hours are too long to wait for a passing failure");
+});
+
+test("E-2156: two gateways that refuse in the same words do not end a request while a model held back for him can answer it", async () => {
+  const a = rig([free("groq", "g"), free("kilo", "k"), free("zen", "z")], ["groq/g"], ["kilo", "zen"]);
+  assert.equal(count(await a.ask(14, { background: true }), "groq"), 14);
+});
+
+/** The runner with the model's part replaced: what it is told about each run, and what he reads. */
+function scripted(text: string) {
+  const { app } = testApp({});
+  const often: unknown[] = [], told: string[] = [];
+  const handle = async (_s: unknown, _t: string, h: { often?: string }) => { often.push(h.often); return { text, steps: [], notices: [] }; };
+  let now = T0;
+  const s = createSchedule(path.join(tmp(), "schedule.json"), () => now);
+  const opts = { deliver: async (_j: unknown, t: string) => void told.push(t), signal: new AbortController().signal, now: () => now };
+  const turn = async () => { await runDueJobs({ ...app, orchestrator: { ...app.orchestrator, handle } } as never, s, opts as never); now += 31 * MIN; };
+  return { s, often, told, turn };
+}
+
+test("E-2157: a watch that fires at every look counts as a job that repeats often from the fourth look on, and one quiet look ends that", async () => {
+  let page = 0, still = false;
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(`<p>Visitors: ${still ? page : ++page}</p>`, { headers: { "content-type": "text/html" } })) as typeof fetch;
+  try {
+    const r = scripted("Something changed.");
+    r.s.add({ objective: "Tell me what changed", at: T0, repeat: "none", everyMs: 30 * MIN, trigger: { kind: "web", url: "https://93.184.216.34/" } as never });
+    for (let i = 0; i < 6; i++) await r.turn(); // the first look only takes the baseline
+    assert.deepEqual(r.often, [undefined, undefined, undefined, "soon", "soon"]);
+    still = true; await r.turn();
+    still = false; await r.turn();
+    assert.equal(r.often.length, 6);
+    assert.equal(r.often.at(-1), undefined);
+  } finally { globalThis.fetch = real; }
+});
+
+test("E-2158: 'nothing new' from a small model stays silent too", async () => {
+  const r = scripted(`NO_UPDATE${smallModelNote("groq/small")}`);
+  r.s.add({ objective: "Tell me only when there is news", at: T0, repeat: "none", everyMs: 30 * MIN, quiet: true });
+  await r.turn();
+  assert.deepEqual(r.told, []);
+});
+
+test("E-2159: a day's tokens come back steadily, and a refusal's own count is believed", async () => {
+  const a = rig([free("groq", "g")], ["groq/g"]);
+  assert.equal(count(await a.ask(19, {}), "groq"), 19);
+  assert.ok(a.ledger.waitMs("groq/g", 60_000) > 0);
+  a.clock.t += 8 * HOUR; // a third of 200,000 is back
+  assert.equal(a.ledger.waitMs("groq/g", 60_000), 0);
+  // Groq's own words: 193,487 used by everybody on this key, 7,464 asked: 410.832 s.
+  a.ledger.limited("groq/g", { message: "Rate limit reached on tokens per day (TPD): Limit 200000, Used 193487, Requested 7464. Please try again in 6m50.832s.", retryAfterMs: 1 });
+  a.clock.t += 1000;
+  assert.ok(Math.abs(a.ledger.waitMs("groq/g", 7_464) - 409_832) < 90_000, String(a.ledger.waitMs("groq/g", 7_464)));
 });

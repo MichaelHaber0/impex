@@ -275,13 +275,13 @@ const following = (job: Pick<Job, "repeat" | "everyMs" | "cron">, at: number): n
   job.cron ? nextCron(job.cron, at) : nextRun(at, job.repeat, at, job.everyMs);
 
 /**
- * A job with about four turns a day or more (four of its next turns within 18 hours): what one run leaves undone the next
- * takes up, so a run gets little room and none is started over (E-2155: such a job used up the day of every Groq model).
+ * A job with four turns a day or more, the last of them less than a day after the first: it leaves a share of each free
+ * model's day to Michael's own messages (E-2155: one used up the day of every Groq model).
  */
 export function repeatsOften(job: Pick<Job, "repeat" | "everyMs" | "cron">, now: number): boolean {
   const turns: number[] = [];
   for (let at: number | undefined = now; turns.length < 4; turns.push(at)) if ((at = following(job, at)) === undefined) return false;
-  return turns[3]! - turns[0]! <= 18 * 3_600_000;
+  return turns[3]! - turns[0]! < 24 * 3_600_000;
 }
 
 /** How a job repeats, in words. */

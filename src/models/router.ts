@@ -1037,7 +1037,12 @@ export function createRouter(opts: RouterOptions): Router {
       // Another model that could answer right now? Then this one gets the short limit and no second try.
       const others = queue.slice(queue.lastIndexOf(entry) + 1).some((c) => c !== entry && usable.includes(c) && !offWhy(c) && coolFor(c).until <= now());
       const quick = others ? quickFor(entry) : undefined;
-      let r = await attempt(entry, req, attempts, quick);
+      let r = await attempt(entry, req, attempts, quick).catch((e: unknown) => {
+        // Two gateways refusing in the same words blame the request, but one held back for his own messages may still answer it.
+        const held = queue.slice(queue.lastIndexOf(entry) + 1).some((c) => reserved.has(key(c)) && usable.includes(c) && !offWhy(c) && coolFor(c).until <= now());
+        if (held && e instanceof ModelError && e.kind === "BAD_REQUEST") return null;
+        throw e;
+      });
       const failed = () => attempts.at(-1)?.errorKind ?? "UNKNOWN";
       if (!r && (failed() === "TIMEOUT" || failed() === "TOO_LARGE" || failed() === "SERVER" || failed() === "OVERLOADED" || failed() === "NETWORK")) troubled.add(entry.provider);
       // Asked again below with the full time, unless it had all of its own time and said nothing in it.
