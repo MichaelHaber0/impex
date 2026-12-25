@@ -71,7 +71,7 @@ export function startEmailWatch(app: App, state: { seen: Record<string, string> 
         if (!j.important || !people.some((p) => p.id === j.id)) continue;
         const full = `${j.teaser ?? ""} ${j.full ?? ""}`.trim();
         app.logger.info("important_email", { title: j.title });
-        await app.notifier.notify(full || "An important email came in.", { title: j.title || "Important email", kind: "message" });
+        await app.notifier.notify(full || "An important email came in.", { title: j.title || "Important email", kind: "message", private: true });
       }
     } catch (e) {
       app.logger.warn("email_watch_failed", { detail: e instanceof Error ? e.message : String(e) });

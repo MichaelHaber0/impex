@@ -1,0 +1,85 @@
+# Long goals, live on free models, 2026-12-22 and 23
+
+Where: a cloud Linux container, Node 24.24, **no provider key at all** (only gateways that answer without one), `IMPEX_AUTONOMY=auto`, nobody
+there to answer a question, no notification channel, no mail account. A real IMPEX server (`src/cli/serve.ts`, started with an empty environment
+and its own data folder), real models, the real web, real headless Chrome, the real project sandbox. **Not** the owner's PC, not his keys, not
+Windows. The goals were started over the HTTP API and then left alone, except where it says "by hand". Cost: $0.
+
+| | 1. A course on roasting coffee | 2. A small expense program | 3. Six invoicing tools compared |
+|-|-|-|-|
+| Asked for | ten linked Markdown files, each with fixed parts | three modules, tests for each, a README whose every example is true | a note for each tool with its page's exact words, a CSV, a report, a list of sources; only the companies' own sites |
+| Code | main 5889026, without any of this work | this branch, newer after each clean restart | this branch, newer after each clean restart |
+| From, to (UTC) | 22:48:06 to 23:01:59 | 23:03:16 to 13:47:18, of which about 3 h 50 min running | 04:27:00 to (still running when this was committed) |
+| Work sessions, final checks | 2, none | 7, 4 | 5, 2 so far |
+| Answered model calls | 57 | 838, and 145 in a part taken back (see below) | 555 so far |
+| Tokens in, out | 367,105, 23,315 | 9,091,659, 272,184 | 9,125,261, 253,753 so far |
+| Failed calls | 56 | 454 | 317 so far |
+| Ended as | **finished** | **finished** | not ended yet |
+| Looked at afterwards | a script of mine: all ten files complete, every link works | its own 49 tests pass; 28 of 29 checks of mine pass | not yet |
+
+"Running" leaves out what the container was switched off for. The program of goal 2 has one fault my checks found: `help` for a command that does
+not exist ends in an error of the program. It also takes an impossible date (2026-02-30), which nobody had asked it to refuse.
+
+## What happened to goal 2 on the way
+| UTC | What | What IMPEX did |
+|-|-|-|
+| 23:08:01 | killed by hand with SIGKILL, started again 23:08:09 | went on by itself one second later, from the saved conversation |
+| 23:16 to 23:25 | models at their limit, one after the other | 16 waits of up to a minute inside the request, then went on with the next free model |
+| 23:25:02 | every free model at its limit | the goal went to sleep for 38 minutes although the model that did its work was free sooner (E-1433). **I moved its next start by hand** to 23:29:33, so a goal that gets over such a limit entirely by itself has not been seen live |
+| 23:34 to 23:57 | its tests started the program they test, which the sandbox refuses without a word | stuck for 23 minutes (E-1438) |
+| 00:21:49 | the container was cut off (nothing could say goodbye) | started again 03:45:28 and went on with its final check from the beginning (E-1562) |
+| 03:56 to 04:39 | three final checks, each refuting something else (E-1569) | what was really wrong was repaired; one fault came from a file IMPEX had shown cut (E-1568), and three of the last four were not there (E-1578) |
+| 05:01:34 | cut off again | started again 08:41:29; a small model that was sent only the word "continue" (E-1703, E-1704) made up five requirements, and the finished goal began to rebuild its program (E-1702) |
+| 09:03:42 | **stopped by hand, and the state of 04:52:07 put back** with that fixed | went on 09:25:49 from there |
+| 09:38:16 | the last free gateway was resting for 27 s more | the final check was given up and began again from nothing (E-1709) |
+| 09:56:20 | cut off a third time | started again 13:45:09, went on in the same check and gave its verdict, "0 failed of 7", two minutes later |
+| 13:47:18 | finished | handed over one archive, equal to the project file by file. The message with it was only "OK" (E-1757) |
+
+Clean stops by hand to put newer code under it: 23:29, 23:57, 00:05, 04:00, 04:25, 04:52. It went on by itself after each, a second or two after the start.
+
+## What happened to goal 3 on the way
+| UTC | What | What IMPEX did |
+|-|-|-|
+| 04:31, 04:50 | two harmless commands needed a yes, and nobody was there | waited ten minutes for each (E-1577); the second question was never announced (E-1700) |
+| 04:53 | asked to stop while that question was open | did not stop (E-1579). Killed by hand 04:55:13, started again, went on 04:55:17 |
+| 05:01 | the container was cut off | started again 08:41:28, waited five minutes in case it was the goal that takes IMPEX down, went on 08:46:29 |
+| 08:57 | the pages it had read no longer fitted a small model's request | the notes got quotes that stand on no page (E-1756) |
+| 09:29:59 | first final check | killed by hand in its middle 09:31:17, went on 09:31:24; 09:38 a gateway that was back in half a minute was waited for; about 09:50 "5 failed of 8", sent back for its plan "8 of 8" (E-1755) |
+| 09:56 | cut off again | started again 13:45:09 and took the verdict that was saved; the second look kept seven faults of eight |
+| 14:07:56 | the conversation was over its limit | summarised, the full text kept; from then on true quotes were "not found" (E-1762) |
+| 14:20:04 | second final check | 13 of its 44 calls went into its own plan (E-1761). Seven faults, and all seven stood: some true (an address missing from the list of sources), some that nothing could have ended, because the pages gave it only their menu now (E-1764) |
+| 14:49:27 | "done" after two edits it had already made before a restart | refused for them (E-1791) |
+| 14:50 | cut off a third time | started again 18:51:35. Its twelve hours were over at 16:27; the four without power are not counted now (E-1792), and it went on at once. Told which quoted words it had never read, it looked, found them nowhere and took them out (E-1764). Square's product page had been "no text" each time it was opened (E-1793) |
+| 19:09:19 | "done" after 18 minutes | refused for one edit of thirty that had come without a path, although the next one had it and worked (E-1795): a sixth session |
+
+Clean stops by hand to put newer code under it: 09:25, 14:06, 14:44, 19:15. Each took two to three seconds.
+
+## What stopped them
+Every one of these was IMPEX's own fault, not only a weak model's; each has a row in `docs/engineering/ISSUES.md` and a test that failed before the fix.
+
+| Where | What | Rows |
+|-|-|-|
+| What a goal knows of itself | the session that only checks the work was refused for saying what earlier sessions did; open boxes passed, or a checklist of somebody else held it back; "resume" left it with no check | E-1423, E-1425 to E-1427, E-1430, E-1432, E-1434 to E-1436, E-1570 |
+| The final check | not run, cut off or without a verdict counted as passed; it worked in the project itself; it found something new each time; it was made to say its verdict twice, and to keep a plan; it could not prove what a page said hours ago | E-1439, E-1562 to E-1566, E-1569, E-1572, E-1578, E-1702, E-1709, E-1755, E-1761, E-1764 |
+| Nobody is there | ten minutes for a question nobody answers, twice; the second question never announced; no stop while one is open | E-1577, E-1579, E-1700 |
+| Limits of free models | a free model not asked again, a goal asleep for the wrong one, a gateway given up half a minute too early | E-1431, E-1433, E-1709 |
+| Limits of time | hours without power counted as hours of work | E-1792 |
+| What a small model is sent | not the summary, not the task after "continue", half a file as if it were whole | E-1568, E-1703, E-1704 |
+| After a kill | code blacked out in the saved conversation, a browser or a program that runs on alone, an empty page without a word | E-1560, E-1567, E-1575, E-1576, E-1708 |
+| Its tools | refused calls that could mean only one thing, pages that broke each other, a project inside itself, sentences with holes, whole pages without text, tables without links, an edit that was made already | E-1420, E-1422, E-1429, E-1438, E-1561, E-1573, E-1574, E-1705 to E-1707, E-1758, E-1791, E-1793 to E-1795 |
+| What he gets | the name of a folder inside IMPEX, "OK", nothing when it ended unfinished, one folder without the report beside it; quotes no page holds | E-1424, E-1571, E-1756, E-1757, E-1762, E-1763, E-1790 |
+| Safety, found on the way | three ways out of the project sandbox, caution lost between sessions, a page that renames its own "Pay now" | E-1437, E-1701, E-1759, E-1760 |
+
+## Live or not
+- **Live** (real free models, real web, real processes): the three goals above; the kills, stops and cuts in them; the waits at a model limit within a
+  request; the final checks and the second looks; the hand-over of goal 2.
+- **Real but without a live model**: the sandbox and its doors (real Node processes and real listeners), the browser tests (real headless Chrome with pages
+  of our own), the kills in `test/unit` (real SIGKILL of child processes), the look-up of quotes played back over the saved conversation of goal 3.
+- **Scripted models only** (`FakeProvider`, stub `fetch`): every other test the rows name, among them the report at the end (E-1757), which went live only after goal 2.
+- Goals 2 and 3 ran with a local copy of the plan fix that belongs to PR 204 (E-1462, here E-1421 and E-1428).
+
+## What this does not show
+- Anything about the owner's PC, Windows, his own keys, his phone: `npm run live:verify` there after the deploy.
+- A goal that sleeps through "every model at its limit" and wakes by itself, live (tested with scripted models only).
+- A rate. Three goals, one run each; free models differ from hour to hour.
+- That a goal without a checklist is right: nobody checks it but the session that did the work (goal 1; the limit stands in ADR-0363).

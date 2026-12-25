@@ -73,7 +73,7 @@ test("the speech transport posts to Groq's fixed URL with the broker's key, and 
   }) as typeof fetch;
   const t = speechTransports({ IMPEX_BROKER_GROQ_API_KEY: "test-key" }, stub).get("groq")!;
   assert.equal(await t(Buffer.from("x"), "audio/ogg", AbortSignal.timeout(1000)), "hi");
-  assert.deepEqual(seen, [{ url: "https://api.groq.com/openai/v1/audio/transcriptions", auth: "Bearer test-key", model: "whisper-large-v3" }]);
+  assert.deepEqual(seen, [{ url: "https://api.groq.com/openai/v1/audio/transcriptions", auth: "Bearer test-key", model: "whisper-large-v3-turbo" }], "not the model the owner's own line uses: Groq counts each by itself (E-1512)");
   assert.equal(speechTransports({}).size, 0);
   const sent: unknown[] = [];
   const client = brokerSpeech({ fetch: (async (_u: unknown, init?: RequestInit) => { sent.push(await new Response(init!.body).json()); return new Response(JSON.stringify({ text: "words" }), { status: 200 }); }) as typeof fetch });
@@ -155,4 +155,38 @@ test("four recordings sent at once to the real broker server: two in memory at a
   assert.ok(most <= 2 && busy > 0);
   const refused = await fetch(`${url}/v1/speech/transcribe`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"provider":"groq"}' });
   assert.equal(refused.status, 400);
+});
+
+test("E-1512: recordings have a day of their own, take nothing from the chat's, and stop with their provider", async () => {
+  const speech = new Map<string, SpeechTransport>([["groq", async () => "hello"]]);
+  const pool = new ModelPool(new DatabaseSync(":memory:")), clock = { now: 1_800_000_000_000 };
+  const b = modelBroker({ policies: () => ({ policies: [policy("groq", { pool: { requestsPerDay: 10, tokensPerDay: 10_000 } })], candidates: [] }), transports: new Map(), pool, speech, now: () => clock.now });
+  const hear = () => b.transcribe({ provider: "groq", mime: "audio/wav", audio: "YWJj" });
+  for (let i = 0; i < 90; i++) assert.equal((await hear()).status, 200, `recording ${i + 1}`);
+  assert.deepEqual((await hear()).body, { error: "pool-limit", retryAfterMs: 86_400_000 - clock.now % 86_400_000 });
+  assert.equal(pool.usage(clock.now).find((r) => r.provider === "groq")?.requests ?? 0, 0, "the chat has its whole day");
+  clock.now += 86_400_000;
+  pool.stop("groq", "provider-reported-billing", clock.now);
+  assert.equal((await hear()).status, 503, "a billing complaint stops it for the day");
+  clock.now += 86_400_000;
+  assert.equal((await hear()).status, 200);
+  pool.halt("*", "owner", clock.now);
+  assert.equal((await hear()).status, 503, "the owner's stop holds it too");
+});
+
+test("E-1512: a recording Groq turned away does not count, and a full minute is waited for, a full day is not", async () => {
+  let answer = () => Response.json({ text: "hello" });
+  const speech = speechTransports({ IMPEX_BROKER_GROQ_API_KEY: "test-key" }, (async (_u: string, init: RequestInit) => { await new Response(init.body).arrayBuffer(); return answer(); }) as typeof fetch);
+  const b = modelBroker({ policies: () => ({ policies: [policy("groq")], candidates: [] }), transports: new Map(), pool: new ModelPool(new DatabaseSync(":memory:")), speech, now: () => 1_800_000_000_000 });
+  const hear = () => b.transcribe({ provider: "groq", mime: "audio/wav", audio: "YWJj" });
+  const full = (after?: string) => () => new Response("{}", { status: 429, ...(after ? { headers: { "retry-after": after } } : {}) });
+  answer = full("4");
+  for (let i = 0; i < 200; i++) assert.deepEqual(await hear(), { status: 429, body: { error: "busy", retryAfterMs: 4000 } });
+  answer = full("7000");
+  assert.deepEqual(await hear(), { status: 429, body: { error: "provider" } });
+  answer = full();
+  assert.deepEqual(await hear(), { status: 429, body: { error: "provider" } });
+  answer = () => Response.json({ text: "hello" });
+  for (let i = 0; i < 90; i++) assert.equal((await hear()).status, 200, `recording ${i + 1}`);
+  assert.equal((await hear()).status, 429);
 });

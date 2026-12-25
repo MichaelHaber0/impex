@@ -119,7 +119,7 @@ test("E-851: a columns map names headers the matching does not know; wrong maps 
   assert.throws(() => readTable("b.csv", csv, BANK_COLUMNS), /missing the column\(s\) date, description\. .*Give a columns map/);
   const t = readTable("b.csv", csv, BANK_COLUMNS, { columns: { date: "Booked On", description: "payee text" } });
   assert.deepEqual(t.rows[0]!.cells, Object.assign(Object.create(null), { date: "2026-12-01", description: "Rent", amount: "-900.00" }));
-  assert.throws(() => readTable("b.csv", csv, BANK_COLUMNS, { columns: { when: "Booked On" } }), /"when" is not a column this analysis reads; it reads date, amount, description, id, credit, debit/);
+  assert.throws(() => readTable("b.csv", csv, BANK_COLUMNS, { columns: { when: "Booked On" } }), /"when" is not a column this analysis reads; it reads date, amount, description, id, currency, credit, debit/);
   assert.throws(() => readTable("b.csv", csv, BANK_COLUMNS, { columns: { date: "Posted" } }), /missing the column\(s\) date \(no header "posted"\)/);
   // A map wins over the automatic match: here Posted Date instead of Transaction Date.
   const both = readTable("b.csv", "Transaction Date,Posted Date,Description,Amount\n2026-12-01,2026-12-03,x,1.00\n", BANK_COLUMNS, { columns: { date: "Posted Date" } });
@@ -242,4 +242,14 @@ test("E-970: a hostile page of unclosed tags is read in linear time (was a lazy 
   // Behaviour kept: scripts and the head are not text, headings and the title are read.
   const p = extractPage("<html><head><title>T &amp; C</title><style>h1{}</style></head><body><header><h2>Deals</h2></header><script>var x='<h1>no</h1> $1.00'</script><h1>Sale</h1><li>Cup $2.00</li></body></html>");
   assert.equal(p.title, "T & C"); assert.deepEqual(p.headlines, ["Deals", "Sale"]); assert.deepEqual(p.items.map((i) => [i.name, i.price]), [["Cup", 200]]);
+});
+
+test("a competitor's page with Turkish capital letters is read like any other: the letter whose small form is longer moves nothing (E-1461)", () => {
+  const capitals = "İNDİRİM İSTANBUL ".repeat(20);
+  const product = JSON.stringify({ "@type": "Product", name: "Glass Teapot", offers: { price: "24.50", priceCurrency: "USD" } });
+  const shop = (words: string) => `<html><head><title>Shop</title></head><body><p>${words}</p><h1>Sale</h1><script>var x = "<h1>no</h1>"</script><h2>Mugs</h2><script type="application/ld+json">${product}</script></body></html>`;
+  const page = extractPage(shop(capitals));
+  assert.deepEqual(page.items.map((i) => [i.name, i.price]), [["Glass Teapot", 2450]]);
+  assert.deepEqual(page.headlines, ["Sale", "Mugs"]);
+  assert.deepEqual(page, extractPage(shop("indirim")));
 });

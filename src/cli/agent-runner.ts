@@ -84,7 +84,7 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
     watch("scheduler", runScheduler(app, app.schedule, {
       signal: parts.signal, ...sched,
       deliver: async () => {}, // the runner itself sends to every notification channel
-      approve: (job, req) => app.askMichael(req, "scheduled task \"" + short(job.objective) + "\""),
+      approve: (job, req) => app.askMichael(req, "the scheduled task \"" + short(job.objective) + "\""),
     }));
     running.push("scheduled tasks (results in the IMPEX window)");
   } else {
@@ -95,7 +95,7 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
   watch("goals", runGoals(app, {
     signal: parts.signal,
     ...(parts.goalsEveryMs ? { everyMs: parts.goalsEveryMs } : {}),
-    approve: (goal, req) => app.askMichael(req, "goal \"" + short(goal.title) + "\""),
+    approve: (goal, req) => app.askMichael(req, "the background goal \"" + short(goal.title) + "\""),
   }));
   running.push("background goals");
   return { running, done: Promise.all(tasks).then(() => {}), ...(http ? { who: http.who } : {}) };

@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-295 settings in use, 19 retired. 133 are read once at start by `src/config/` (Loader: yes):
+299 settings in use, 19 retired. 136 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -84,6 +84,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_CUSTOM_PRICE_OUT` | `0` | USD per million output tokens (0 for free) | PC or server | yes | Its output price, so the daily budget counts it. |
 | `IMPEX_CUSTOM_MAX_OUTPUT` | `8192` | an integer from 256 to 128000 | PC or server | yes | The longest reply that model may write, in tokens. |
 | `IMPEX_CUSTOM_HISTORY_CHARS` | `200000` | an integer from 4000 to 4000000 | PC or server | yes | The most conversation that model is sent, in characters. |
+| `IMPEX_CUSTOM_PRIVATE` | `off` | on \| off | PC or server | yes | on when nobody but you sees what that provider is sent (a model on your own computer, not an address that passes requests on to a cloud model): it may then take your mail, contacts and customer records. |
 
 ## Money, time and size limits
 
@@ -98,7 +99,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_COMPACT_CHARS` | `120000` | an integer from 10000 to 2000000 | PC or server | yes | A conversation longer than this, in characters, has its older part summarized. |
 | `IMPEX_GOAL_ROUNDS` | `100` | an integer from 1 to 500 | PC or server | yes | Work sessions one background goal may use (ADR-0182: enough for a job of a day or more). |
 | `IMPEX_GOAL_HOURS` | `72` | an integer from 1 to 720 | PC or server | yes | Wall-clock hours one background goal may work before it pauses and asks to be resumed; sessions that wait for free models count. |
-| `IMPEX_GOAL_SESSION_MIN` | `120` | an integer from 10 to 720 | PC or server | yes | The longest one goal work session may run before the watchdog stops it and the next one carries on. |
+| `IMPEX_GOAL_SESSION_MIN` | `120` | an integer from 10 to 720 | PC or server | yes | The longest one goal work session may run before the watchdog stops it and the next one carries on; a scheduled task stops after the same time and reports what it has. |
 | `IMPEX_GOAL_PING_HOURS` | `6` | an integer from 1 to 168 | PC or server | yes | A long background goal sends one short progress text at most this often while it works (ADR-0222); its finish or a block is always sent. |
 | `IMPEX_GOAL_CONCURRENCY` | `1` | an integer from 1 to 4 | PC or server | yes | How many background goals may work at the same time (ADR-0241); each has its own conversation, so they never share context. 1 is right for a small server. |
 | `IMPEX_MAINTENANCE_MIN` | `15` | minutes, 5 to 1440 | PC or server | yes | Minutes between two health checks of a healthy watched product. |
@@ -124,6 +125,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_SELF_IMPROVE` | `off` | on \| off | PC or server | yes | Reflection after tasks, the skill library, self-written tools and changes to IMPEX's own code (ADR-0019). |
 | `IMPEX_CLAUDE_FIX` | `off` | on \| off | PC or server | no | on: IMPEX may hand a fix to Claude Code on this machine, which uses Michael's Claude plan. |
 | `IMPEX_FENCE_PROXY` |  | off, or a proxy URL | server | no | Where commands and scripts IMPEX runs on the server may connect: off for nowhere, or a narrower proxy; unset, the service's egress proxy. |
+| `IMPEX_VAULT_CHAT_UNLOCK` | `on` | on \| off | PC or server | yes | off: Telegram's /vault create and /vault unlock are refused, so the passphrase is typed in the IMPEX window only (Settings, Vault). |
 | `IMPEX_VAULT_REMEMBER` |  | file | server | no | file: after a one-time remember, the server keeps the vault key in a 0600 file so connectors come back after a restart. |
 
 ## Window, local API and sign-in
@@ -145,6 +147,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_NODE` | `node` | a path to node | PC | no | The Node.js the desktop app starts IMPEX with. |
 | `IMPEX_WEB_PUBLISH_URL` |  | an HTTPS origin | PC | yes | The server address the desktop updater publishes the shared web app to; needs IMPEX_SYNC_HOST and IMPEX_SYNC_KEY. |
 | `IMPEX_WEB_PUBLISH_DIR` | `/home/ubuntu/impex` | a folder on the server | PC | no | Where IMPEX lives on that server. |
+| `IMPEX_OWNER_NAME` |  | a name | PC or server | yes | What IMPEX calls the person it works for, in a copy that is not Michael's (left out in his own): the downloaded Windows app and the device install set it. |
 
 ## Telegram, email, SMS and push
 
@@ -190,7 +193,7 @@ IMPEX never shows, logs or sends.
 | `ELEVENLABS_API_KEY` (secret) |  | an API key | PC or server | yes | The ElevenLabs studio voice; it can bill beyond its free allowance, so it stays off unless IMPEX_PAID_SERVICES names elevenlabs. |
 | `ELEVENLABS_VOICE_ID` |  | a voice id | PC or server | yes | Which ElevenLabs voice. |
 | `IMPEX_KOKORO_PORT` | `7790` | a port number | PC or server | no | Local port of the Kokoro voice server, used when data/kokoro is installed. |
-| `IMPEX_EDGE_VOICE` | `en-US-AvaMultilingualNeural` | an Edge voice name | PC or server | no | The Edge voice scripts/speak.py uses. |
+| `IMPEX_EDGE_VOICE` | `en-US-AvaMultilingualNeural` | an Edge voice name, or off | PC or server | no | The online voice scripts/speak.py asks first, so Microsoft gets the words it speaks (private ones are kept back, E-1481). |
 | `IMPEX_MAGPIE_VOICE` |  | off | PC or server | no | off: scripts/speak.py never tries NVIDIA's Magpie voice, even with NVIDIA_API_KEY set. |
 
 ## Tools, automations and storage
@@ -367,6 +370,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_PET_PIPE` |  | a pipe path | IMPEX | no | The pipe the desktop pet talks to IMPEX through. |
 | `IMPEX_PET_KEY` (secret) |  | a random key | IMPEX | no | What the desktop pet shows on that pipe, so IMPEX listens to nobody else there (ADR-0408). |
 | `IMPEX_RELAUNCH` |  | JSON | IMPEX | no | The restart job the relaunch helper carries out. |
+| `IMPEX_SANDBOX_PARENT` |  | process number | IMPEX | no | The IMPEX that watches a sandboxed run; the run ends when that is gone. |
 | `IMPEX_SANDBOX_RSS_MB` |  | megabytes | IMPEX | no | The memory limit a sandboxed run's preload enforces. |
 | `IMPEX_SEAL_IN` |  | base64 | IMPEX | no | The input of the Windows sealer's child process. |
 | `IMPEX_STARTED_BY` |  | tool | IMPEX | no | Set for the programs IMPEX's tools start: an IMPEX that finds it takes no settings and no orders (ADR-0408). |

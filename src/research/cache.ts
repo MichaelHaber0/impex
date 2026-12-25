@@ -24,7 +24,7 @@ export interface ResearchCache {
   size(): number;
 }
 
-export const CACHE_LIMITS = { pages: 40, charsPerPage: 20_000, ttlMs: 12 * 3_600_000 };
+export const CACHE_LIMITS = { pages: 40, charsPerPage: 60_000, ttlMs: 12 * 3_600_000 };
 
 /** The cache key: the address without a fragment or a trailing slash, so the same page is one entry. */
 export const cacheKey = (url: string): string => {

@@ -44,6 +44,7 @@ import { allowedHosts, hostAllowed, hostName } from "./host-guard.ts";
 import { createWho, PROOF_NOTE, type Who } from "./who.ts";
 import os from "node:os";
 import type { App } from "../app.ts";
+import { pageFor } from "../shared/owner-name.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
 import { fixFromApp, runChecks, setupStatus } from "../setup/from-app.ts";
@@ -71,8 +72,10 @@ import { knowOwnDoor } from "../tools/builtin/own-door.ts";
 import { executionReport } from "../execution/tools.ts";
 import { manage, manageAction, nextAt } from "../manage.ts";
 import { SCOPES } from "../pc-scopes.ts";
+import { marksOf } from "../execution/handover.ts";
 import { inTaskScope } from "../models/private-data.ts";
 import { RESTARTING, stoppedByRestart } from "../shared/stopping.ts";
+import type { Quoted } from "../shared/quoted.ts";
 export { nextAt };
 
 const LOOPBACK_PEER = /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/;
@@ -105,6 +108,11 @@ const body = z
     scopes: z.array(z.enum(SCOPES)).max(SCOPES.length).optional(),
     /** The task that sent this job had read private data (S-02): this one holds it too, so its models and tools treat it so (E-1370). */
     private: z.literal(true).optional(),
+    /** A job from the server's scheduled or background work: nobody is waiting on it, and its text is not Michael's message (E-1690). */
+    unattended: z.literal(true).optional(),
+    /** The task that wrote this job had read outside text: only `said`, what he wrote himself there, counts as his words, and this task starts marked (E-1691, ADR-0377). */
+    outside: z.literal(true).optional(),
+    said: z.string().max(20_000).optional(),
     /** Never the paid Claude help, whatever the text asks for: a test run (npm run live:verify), or a job he wants free (ADR-0401). */
     freeOnly: z.literal(true).optional(),
     /** With `via`: the paid model he named in the task that sent this job. The job's own words are a model's, not his (ADR-0402). */
@@ -171,7 +179,7 @@ function readBody(req: http.IncomingMessage, max = MAX_BODY): Promise<Buffer> {
   });
 }
 
-const STATIC: Record<string, { file: string; type: string }> = {
+export const STATIC_PAGES: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
   "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
   "/aurora.css": { file: "aurora.css", type: "text/css; charset=utf-8" }, // the aurora glass look (2026-11-26)
@@ -258,7 +266,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
   const phoneFiles = createPhoneFiles({ ownDirs: ownDirSpellings(path.resolve(app.config.dataDir)) });
   const running = new Map<string, AbortController>(); // session -> the request working on it
-  const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
+  const reactions = new Map<string, Quoted[]>(); // session -> reactions not yet shown to IMPEX
   const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)
   const steerable = new Set<string>(); // sessions whose running task takes such messages (a Siri request does not)
   const endSteering = (sid: string): string[] => {
@@ -272,14 +280,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   // Size and change time of every file the app loads: cheap, and different after any edit or deploy.
   const webVersion = (): string => {
     const h = crypto.createHash("sha1");
-    for (const f of new Set(Object.values(STATIC).map((s) => s.file))) {
+    for (const f of new Set(Object.values(STATIC_PAGES).map((s) => s.file))) {
       try { const st = fs.statSync(new URL(f, web)); h.update(`${f}:${st.size}:${st.mtimeMs};`); } catch { h.update(`${f}:-;`); }
     }
     return h.digest("hex").slice(0, 12);
   };
   // Read on each request: the files are tiny and local, and an edit shows up on the next reload.
-  for (const f of Object.values(STATIC)) fs.accessSync(new URL(f.file, web));
-  const files = { get:(route: string) => (STATIC[route] ? { type: STATIC[route].type, data: fs.readFileSync(new URL(STATIC[route].file, web)) } : undefined) };
+  for (const f of Object.values(STATIC_PAGES)) fs.accessSync(new URL(f.file, web));
+  const files = { get:(route: string) => {
+    const known = STATIC_PAGES[route];
+    if (!known) return undefined;
+    const data = fs.readFileSync(new URL(known.file, web));
+    const named = app.config.ownerName && /^text\/(?:html|javascript)/.test(known.type);
+    return { type: known.type, data: named ? pageFor(data.toString("utf8"), app.config.ownerName) : data };
+  } };
   const now = () => Date.now();
   // A wrong token is answered slowly once there have been many: guessing over a tunnel gets nowhere.
   let failures: number[] = [];
@@ -351,6 +365,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       catalog: [{ ...GOOGLE_CONNECTOR, open: false }, ...CATALOG.map((c) => ({ id: c.id, title: c.title, about: c.about, open: Boolean(c.open), keySetup: Boolean(c.keySetup), url: c.url }))],
       tools: app.customTools?.list() ?? [],
       groups: app.tools.groups().map((g) => ({ name: g.name, description: g.description, tools: g.tools.length })),
+      folders: { workspace: path.resolve("workspace"), data: path.resolve(app.config.dataDir) }, // where a goal's file and the notification history are (E-1024)
       tasks: app.recentTasks(25).map((t) => ({ id: t.id, session: t.sessionId, objective: t.objective.slice(0, 200), status: t.status, at: t.startedAt, steps: t.steps.length, costUsd: t.costUsd, unfinished: isUnfinished(t) })),
     };
   }
@@ -713,7 +728,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const sid = String(b.session ?? ""), emoji = String(b.emoji ?? "").slice(0, 8), snippet = String(b.snippet ?? "").replace(/\s+/g, " ").slice(0, 160);
         if (!sid || !emoji) return send(res, 400, { error: "session and emoji are needed." });
         const list = reactions.get(sid) ?? [];
-        list.push(`[Michael reacted ${emoji} to: "${snippet}"]`);
+        list.push({ reaction: emoji, ...(snippet ? { said: snippet } : {}) });
         reactions.set(sid, list.slice(-5));
         return send(res, 200, { ok: true });
       }
@@ -803,7 +818,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { mode, here: app.machines.place(), machines: seen, report: executionReport(mode, app.machines.place(), seen) });
       }
       if (route === "/v1/settings") {
-        if (get) return send(res, 200, { settings: app.settings.get(), autonomy: app.autonomy(), levels: AUTONOMY_LEVELS });
+        if (get) return send(res, 200, { settings: app.settings.get(), autonomy: app.autonomy(), levels: AUTONOMY_LEVELS, ...(app.config.ownerName ? { ownChoice: true } : {}) });
         if (!post) return send(res, 405, { error: "Use GET or POST." });
         let patch: Record<string, unknown>;
         try {
@@ -829,7 +844,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           if (!body) return;
         }
         const r = await businessApi({
-          os: app.businessOs, providers: app.businessProviders,
+          os: app.businessOs, providers: app.businessProviders, copy: Boolean(app.config.ownerName),
           setSecret: (name, value) => { if (app.vault.state() !== "unlocked") throw new Error("Unlock the vault first (in the IMPEX window)."); app.vault.put(name, value); },
           ...(process.env.IMPEX_BUSINESS_OS === "on" ? { runNow: () => businessRuntime(app).tick() } : {}),
         }, route, req.method ?? "GET", body);
@@ -869,8 +884,23 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const r = await app.addKey(b.provider, b.key); // the key itself is never sent back or logged
         return send(res, r.ok ? 200 : 400, r.ok ? { ok: true, models: r.models } : { error: r.error });
       }
+      // The vault from the window (ADR-0374). No tool reaches this; the passphrase is neither logged nor sent back.
+      if (route === "/v1/vault") {
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const b = await json(z.object({ action: z.enum(["status", "create", "unlock", "lock", "remember", "forget"]), passphrase: z.string().max(500).default("") }).strict(), 'Body must be JSON: {"action": "unlock", "passphrase": "..."}.');
+        if (!b) return;
+        try {
+          if (b.action === "create") app.vault.create(b.passphrase);
+          else if (b.action === "unlock") { app.vault.unlock(b.passphrase); await app.activateVaultKeys(); }
+          else if (b.action === "lock") app.vault.lock();
+        } catch (e) { return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : String(e)) }); }
+        const r = await manageAction(app, { kind: "vault", action: b.action === "remember" || b.action === "forget" ? b.action : "status" }, now);
+        return send(res, r.status, r.data);
+      }
       if (route === "/v1/models/claude") {
         if (!get && !post) return send(res, 405, { error: "Use GET or POST." });
+        // The one exception to $0 is the owner's, with his limits (ADR-0401): a copy that belongs to somebody else does not have it (ADR-0412).
+        if (app.config.ownerName) return get ? send(res, 200, { state: "absent" }) : send(res, 403, { error: "This IMPEX works with free models only." });
         if (post) {
           const b = await json(claudeAct, 'Body must be JSON: {"action": "enter", "key": "...", "organization": "..."} or {"action": "on" | "off" | "remove"}.');
           if (!b) return;
@@ -936,7 +966,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           res.writeHead(200, { "content-type": out.mime, "cache-control": "no-store" });
           return void res.end(out.audio);
         } catch (e) {
-          return send(res, e instanceof VoiceError ? e.status : 502, { error: e instanceof Error ? e.message : String(e), problem: app.voice.speechProblem() ?? null });
+          return send(res, e instanceof VoiceError ? e.status : 502, { error: e instanceof Error ? e.message : String(e), problem: app.voice.speechProblem() ?? null, ...(e instanceof VoiceError && e.keepHome ? { private: true } : {}) });
         }
       }
       if (route === "/v1/proposals") {
@@ -989,7 +1019,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const previous = locks.get(sessionId) ?? Promise.resolve();
         const run: Promise<Reply> = previous.catch(() => {}).then(() => {
           const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
-          return app.orchestrator.handle(session, text, { signal: ac.signal, spoken: true, ...(who.money(req) ? { freeOnly: true } : {}), approve: (r) => app.askMichael(r, "you asked by Siri") });
+          return app.orchestrator.handle(session, text, { signal: ac.signal, spoken: true, ...(who.money(req) ? { freeOnly: true } : {}), approve: (r) => app.askMichael(r, "what you asked by Siri") });
         });
         locks.set(sessionId, run);
         void run.catch(() => {}).finally(() => {
@@ -1061,14 +1091,18 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         reactions.delete(sessionId);
         steerable.add(sessionId);
         app.pcScopes.set(sessionId, parsed.scopes);
-        return inTaskScope(parsed.private === true, () => app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
+        const marks = parsed.relayed ? marksOf(parsed.text) : parsed;
+        return inTaskScope(marks.private === true, () => app.orchestrator.handle(session, parsed.text, {
           signal: ac.signal,
+          ...(seen?.length ? { quoted: seen } : {}), // beside his words, never in them (E-930)
           // A job the phone sent to this PC has scopes that live only here, and the server is told its outcome is unknown.
           // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
           ...(parsed.scopes || parsed.via === "phone" || !parsed.stream || parsed.freeOnly ? { noResume: true } : {}),
           ...(parsed.freeOnly ? { freeOnly: true } : {}),
           ...(parsed.via === "phone" ? { handed: parsed.helper ? { helper: parsed.helper } : {} } : {}),
           ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
+          ...(parsed.unattended ? { unattended: "scheduled or background work on Michael's server", request: parsed.text } : {}),
+          ...(marks.outside ? { outside: true, request: marks.said ?? "", brief: "task" in marks ? marks.task : parsed.text, opens: parsed.text } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
           ...(parsed.spoken ? { spoken: true } : {}),

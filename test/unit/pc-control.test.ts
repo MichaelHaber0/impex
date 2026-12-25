@@ -10,10 +10,12 @@ import { test } from "node:test";
 import { pcBridgeTool } from "../../src/bridge.ts";
 import { createPcControl, CONSENT_BASIS } from "../../src/pc-control.ts";
 import { createPhoneFiles, forbiddenPcFile, ownDirSpellings, pcFilesIn } from "../../src/pc-files.ts";
+import { whatFor } from "../../src/shared/approval.ts";
 import { NotAttempted } from "../../src/tools/outcome.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-pc-control-"));
 const ctx = (signal: AbortSignal = new AbortController().signal) => ({ signal }) as never;
+const after = (tainted: boolean) => ({ signal: new AbortController().signal, tainted }) as never; // a task that has, or has not, read outside text
 const text = (o: string | { text: string }) => typeof o === "string" ? o : o.text;
 
 // ---- the switch ----------------------------------------------------------------------------------------------------
@@ -96,7 +98,7 @@ interface Pc { calls: string[]; bodies: Record<string, unknown[]>; fetch: typeof
 function fakePc(o: {
   events?: object[];
   hold?: Promise<void>;
-  pending?: () => Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown }>;
+  pending?: () => Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown; controls?: string[] }>;
   files?: Record<string, Buffer>;
   legacy?: boolean;
   reply?: object;
@@ -199,17 +201,17 @@ test("a question the PC asks goes to the phone, and the PC gets his answer", asy
   const hold = new Promise<void>((r) => { release = r; });
   const pc = fakePc({
     hold,
-    pending: () => answered ? [] : [{ id: "ap1", session: "pcs1", tool: "delete_file", risk: "consequential", reason: "delete a file", input: { path: "C:\\x\\a.txt" } },
+    pending: () => answered ? [] : [{ id: "ap1", session: "pcs1", tool: "web_act", risk: "consequential", reason: "press it", input: { action: "click", ref: "e5" }, controls: ["Pay now"] },
       { id: "other", session: "somebody-else", tool: "shell", risk: "consequential", reason: "x", input: {} }],
   });
-  const asked: Array<{ tool: string; ctx: string }> = [];
+  const asked: Array<{ question: string; ctx: string }> = [];
   const tool = pcBridgeTool({
     token: "t", fetch: pc.fetch, control, pollMs: 10,
-    ask: async (req, context) => { asked.push({ tool: req.tool, ctx: context }); answered = true; release(); return true; },
+    ask: async (req, context) => { asked.push({ question: whatFor(req), ctx: context }); answered = true; release(); return true; },
   });
   const out = await tool.run({ task: "delete a.txt from my desktop" }, ctx());
   assert.match(text(out), /finished/);
-  assert.deepEqual(asked, [{ tool: "delete_file on your PC", ctx: "your PC" }], "only this job's question, once");
+  assert.deepEqual(asked, [{ question: 'OK to click "Pay now" on the web page that is open on your PC?', ctx: 'the job on your PC: "delete a.txt from my desktop"' }], "only this job's question, once, and with the button's name (E-1997)");
   assert.deepEqual(pc.bodies["POST /v1/approvals"], [{ id: "ap1", approve: true }]);
   assert.deepEqual(control.recent(1)[0]!.approvals, { asked: 1, approved: 1 });
 });
@@ -252,6 +254,27 @@ test("a PC that has not been updated gets the plain request it always did", asyn
   const out = text(await pcBridgeTool({ token: "t", fetch: pc.fetch, control: createPcControl({ dataDir: tmp() }) }).run({ task: "open notepad" }, ctx()));
   assert.match(out, /Done on the old PC\./);
   assert.deepEqual(pc.bodies["POST /v1/messages"]!.map((b) => Object.keys(b as object).sort()), [["interactive", "stream", "text", "via"], ["text"]]);
+});
+
+test("E-1690, E-1691: background work and text written after outside text say so on the PC; a PC that cannot be told gets nothing", async () => {
+  const control = createPcControl({ dataDir: tmp() });
+  const marks = (b: unknown) => { const m = b as { unattended?: boolean; outside?: boolean; said?: string }; return [m.unattended, m.outside, m.said]; };
+  let attended = true;
+  const pc = fakePc({});
+  const tool = pcBridgeTool({ token: "t", fetch: pc.fetch, control, attended: () => attended });
+  await tool.run({ task: "open notepad" }, ctx());
+  await tool.run({ task: "open notepad" }, { ...(after(true) as object), said: "read that page, then open notepad on my pc" } as never);
+  attended = false;
+  await tool.run({ task: "open notepad" }, ctx());
+  assert.deepEqual(pc.bodies["POST /v1/messages"]!.map(marks), [[undefined, undefined, undefined], [undefined, true, "read that page, then open notepad on my pc"], [true, undefined, undefined]]);
+  // An older PC would take the plain request for his own message, so it is not sent one.
+  for (const [own, tainted] of [[false, false], [true, true]] as const) {
+    attended = own;
+    const old = fakePc({ legacy: true });
+    const job = pcBridgeTool({ token: "t", fetch: old.fetch, control, attended: () => attended }).run({ task: "open notepad" }, after(tainted));
+    await assert.rejects(job, (e: Error) => e instanceof NotAttempted && /needs updating/.test(e.message));
+    assert.equal(old.bodies["POST /v1/messages"]!.length, 1);
+  }
 });
 
 test("a link that drops mid-job is an unknown outcome, never a failure that says nothing happened", async () => {

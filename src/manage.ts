@@ -5,6 +5,8 @@ import type { App } from "./app.ts";
 import { CATALOG } from "./connections/catalog.ts";
 import { nextCron } from "./scheduler/cron.ts";
 import { addGoal, withoutPaid } from "./goals/tools.ts";
+import { inTaskScope } from "./models/private-data.ts";
+import { marksOf } from "./execution/handover.ts";
 
 export const manage = z
   .object({
@@ -21,6 +23,7 @@ export const manage = z
     prompt: z.string().min(1).max(10000).optional(),
     cron: z.string().min(1).max(100).optional(),
     enabled: z.boolean().optional(),
+    private: z.boolean().optional(), // a goal from the PC whose task there held business data (S-02)
   })
   .strict();
 export type Manage = z.infer<typeof manage>;
@@ -56,11 +59,12 @@ export async function manageAction(app: App, m: Manage, now: () => number = Date
     if (m.kind === "goal" && m.action === "add") {
       // A goal handed over from the PC's start_goal (ADR-0100): the PC already checked that Michael asked for it.
       const title = need(m.title, "title").trim();
-      const objective = need(m.prompt, "prompt").trim();
+      const { task: objective, outside, said, private: held } = marksOf(need(m.prompt, "prompt").trim());
       if (title.length < 3 || objective.length < 10 || objective.length > 2000) return { status: 400, data: { error: "A goal needs a title of 3+ characters and an objective of 10 to 2000." } };
       const maxRounds = Math.min(m.sessions ?? app.config.goals.maxRounds, app.config.goals.maxRounds);
       const maxHours = m.hours ? Math.min(m.hours, 720) : undefined;
-      return { status: 200, data: { ok: true, text: addGoal(app.goals, { title: title.slice(0, 80), objective: freeOnly ? withoutPaid(objective) : objective, maxRounds, ...(maxHours ? { maxHours } : {}) }) } };
+      const mine = m.private === true || held === true;
+      return { status: 200, data: { ok: true, text: inTaskScope(mine, () => addGoal(app.goals, { title: title.slice(0, 80), objective: freeOnly ? withoutPaid(objective) : objective, maxRounds, ...(maxHours ? { maxHours } : {}), ...(outside ? { outside, ask: said ?? "" } : {}) })) } };
     }
     if (m.kind === "goal") {
       const id = need(m.id, "id");
@@ -163,7 +167,7 @@ export async function manageAction(app: App, m: Manage, now: () => number = Date
         const enabled = m.enabled ?? current.enabled;
         const prompt = m.prompt ?? current.prompt;
         let replacement;
-        if (enabled) replacement = app.schedule.add({ objective: prompt, at: nextCron(cron, Date.now()), repeat: "none", cron });
+        if (enabled) replacement = app.schedule.add({ objective: prompt, at: nextCron(cron, Date.now()), repeat: "none", cron, ...(current.private ? { private: true } : {}) });
         try {
           const updated = app.workflows.update(id, {
             ...(m.title !== undefined ? { title: m.title } : {}), prompt, cron, enabled,

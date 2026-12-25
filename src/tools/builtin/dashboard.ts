@@ -15,6 +15,7 @@ import { CHORE_IDS } from "../../setup/chores.ts";
 import { AUTONOMY_LEVELS } from "../../governor.ts";
 import { exportMemory } from "../../memory/export.ts";
 import { costReport, formatCostReport, readUsage } from "../../models/cost-report.ts";
+import { showsKept } from "../../models/private-data.ts";
 
 export const DASHBOARD_GROUP = "dashboard";
 export const DASHBOARD_DESCRIPTION = "IMPEX's own settings and pages: settings, autonomy, setup status and fixes, logs, workflows, reconnecting a service, proposals, memory corrections";
@@ -64,7 +65,7 @@ export function dashboardTools(app: App): Tool<any>[] {
   const memoryCorrect: Tool<{ id: string; text: string }> = {
     name: "memory_correct",
     description: "Correct a remembered note by its id (from recall): replaces its text and marks it certain, because it is Michael's own correction.",
-    risk: "reversible", group: DASHBOARD_GROUP,
+    risk: "reversible", group: DASHBOARD_GROUP, keepsText: true,
     input: z.object({ id: z.string().min(1).max(100), text: z.string().min(3).max(500) }).strict(),
     async run({ id, text }) {
       const r = await manageAction(app, { kind: "memory", action: "update", id, prompt: text });
@@ -118,9 +119,10 @@ export function dashboardTools(app: App): Tool<any>[] {
     name: "workflow_manage",
     description: "The window's Workflows page: list, add, change or remove a workflow (a prompt IMPEX runs on a cron schedule).",
     risk: "reversible", group: DASHBOARD_GROUP, input: wfInput,
-    riskFor: (i) => (i.action === "remove" ? "consequential" : "reversible"),
+    riskFor: (i) => (i.action === "remove" ? "consequential" : i.action === "list" ? "read_only" : "reversible"),
+    askWhenTainted: (i) => i.action !== "list", // its prompt later runs as his own words (E-1696)
     async run(i) {
-      if (i.action === "list") return JSON.stringify(app.workflows.list());
+      if (i.action === "list") { showsKept(...app.workflows.list()); return JSON.stringify(app.workflows.list()); }
       const { action, ...rest } = i;
       const r = await manageAction(app, { kind: "workflow", action, ...rest } as z.infer<typeof manage>);
       if (r.status !== 200) throw new Error(String((r.data as { error?: string }).error ?? "Could not do that."));
@@ -162,7 +164,7 @@ export function dashboardTools(app: App): Tool<any>[] {
     name: "proposals_show",
     description: "Skills and lessons IMPEX proposes to keep, waiting for Michael's yes or no (the window's Proposals).",
     risk: "read_only", group: DASHBOARD_GROUP, input: none,
-    async run() { return JSON.stringify(app.proposals.list()); },
+    async run() { showsKept(...app.proposals.list()); return JSON.stringify(app.proposals.list()); },
   };
   const decideInput = z.object({ id: z.string().min(1).max(100), accept: z.boolean() }).strict();
   const proposalDecide: Tool<z.infer<typeof decideInput>> = {

@@ -4,7 +4,6 @@
 import { z } from "zod";
 import { buildReport, readiness } from "./report.ts";
 import { decideApproval, fingerprint, listApprovals, Marketing } from "./marketing.ts";
-import { setupSaunders } from "./saunders.ts";
 import { describePolicy } from "./constitution.ts";
 import { ACTION_KINDS, MODES, type OwnerProof } from "./registry.ts";
 import type { BusinessContext, BusinessOs } from "./index.ts";
@@ -16,6 +15,8 @@ export interface ApiDeps {
   /** Stores a business credential in the vault; throws while it is locked. */
   setSecret(name: string, value: string): void;
   runNow?: () => Promise<unknown>;
+  /** Somebody else's copy: the owner's own business is not in it (ADR-0412). */
+  copy?: boolean;
 }
 
 const OWNER: OwnerProof = { via: "dashboard" };
@@ -42,6 +43,7 @@ export function overview(d: ApiDeps): unknown {
   const { os } = d;
   const now = os.now();
   return {
+    copy: d.copy ?? false,
     stop: os.stop.state(),
     rules: os.constitution.list().filter((r) => r.status === "active").map((r) => ({ n: r.n, said: r.said, business: r.business, means: r.policies.map(describePolicy).join("; ") })),
     businesses: os.registry.list().map((p) => {
@@ -76,7 +78,7 @@ export async function businessApi(d: ApiDeps, route: string, method: string, bod
       const i = read(z.object({ business: z.string().max(40).optional() }).strict());
       return ok({ resumed: os.stop.resume({ ...(i.business ? { business: os.idOf(i.business) } : {}), owner: OWNER }) });
     }
-    if (a === "saunders" && !b) return ok(setupSaunders(os));
+    if (a === "saunders" && !b && !d.copy) return ok((await import("./saunders.ts")).setupSaunders(os));
     if (a === "create" && !b) {
       const i = read(z.object({ id: z.string().optional(), name: z.string(), website: z.string().optional() }).strict());
       return ok(os.registry.create({ id: i.id || os.registry.idFor(i.name), name: i.name, ...(i.website ? { website: i.website } : {}) }));

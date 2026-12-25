@@ -105,7 +105,7 @@ test("relay: what a task hands on is what he said in it, and never more", () => 
 test("relay: the task knows his own words: this message, the task it carries on, what he adds, and who gets free models only", async () => {
   const seen: Array<ReturnType<typeof handOn>> = [];
   const look: Tool<Record<string, never>> = { name: "look", description: "Look", risk: "read_only", input: z.object({}).strict(), run: async () => { seen.push(handOn(currentTaskOrigin())); return "Seen."; } };
-  const k = await impex({ free: Array.from({ length: 12 }, (_, i) => (i % 2 ? { reply: "Shall I use Opus 5.6 for the rest?" } : uses(call("look")))), claude: Array.from({ length: 4 }, (_, i) => (i % 2 ? { text: "Done." } : { toolCalls: [{ name: "look", input: {} }] })), tools: [look] });
+  const k = await impex({ free: Array.from({ length: 24 }, (_, i) => (i % 2 ? { reply: "Shall I use Opus 5.6 for the rest?" } : uses(call("look")))), claude: Array.from({ length: 4 }, (_, i) => (i % 2 ? { text: "Done." } : { toolCalls: [{ name: "look", input: {} }] })), tools: [look] });
   const s = k.app.orchestrator.createSession();
   const ask = async (text: string, h = {}) => { seen.length = 0; await k.app.orchestrator.handle(s, text, h); return seen.at(-1); };
   assert.deepEqual(await ask("Look at it"), {});
@@ -115,6 +115,10 @@ test("relay: the task knows his own words: this message, the task it carries on,
   const added = ["No paid models for this."];
   assert.deepEqual(await ask("Look again", { inbox: () => added.splice(0) }), { freeOnly: true });
   assert.deepEqual(await ask("Use Opus 5.6: look again"), { helper: "opus" });
+  // A job with text from outside in it (E-1691): a name there is a stranger's, and only what he wrote himself counts.
+  assert.deepEqual(await ask("Use Opus 5.6: look again", { outside: true, request: "Look at the page" }), {});
+  assert.deepEqual(await ask("Look again", { outside: true, request: "No paid models. Look at the page" }), { freeOnly: true });
+  assert.deepEqual(await ask("Use Opus 5.6: look again", { outside: true, handed: {} }), {}, "nothing of his came with it");
 });
 
 /** The server's tool on a stand-in for the PC that knows only the fields it is given. */
@@ -193,7 +197,7 @@ test("relay: such a task gets free models only even when IMPEX carries it on aft
 
 // --- goals ----------------------------------------------------------------------------------------------------------------
 const OBJECTIVE = "Fix the bug in a.ts in the background until the tests pass.";
-async function goalRun(g: { title?: string; objective: string; ask?: string }): Promise<number> {
+async function goalRun(g: { title?: string; objective: string; ask?: string; own?: true; outside?: boolean }): Promise<number> {
   const s = stuck();
   const k = await impex({ free: s.free, claude: s.claude, tools: s.tools });
   const goal = k.app.goals.add({ title: "Fix a.ts", maxRounds: 6, ...g });
@@ -206,6 +210,10 @@ test("relay: a goal whose request says no gets no help, and neither does a repai
   assert.equal(await goalRun({ objective: `${OBJECTIVE} Use free models only.` }), 0);
   assert.equal(await goalRun({ objective: OBJECTIVE, ask: `${OBJECTIVE} Don't use Claude.` }), 0);
   assert.equal(await goalRun({ title: "Repair Shop [maint p_1 o_1#1]", objective: OBJECTIVE, ask: "Repair Shop" }), 0, "a repair");
+  // Beside a brief written after outside text stand his own words: they need not hold the line that IMPEX put into the brief.
+  const read = { ask: OBJECTIVE, outside: true };
+  assert.ok(await goalRun({ objective: OBJECTIVE, ...read }) > 0, "he wants it done, and nothing says no");
+  assert.equal(await goalRun({ objective: `${OBJECTIVE}\n${FREE_ONLY}`, ...read }), 0, "the line in the brief counts");
 });
 
 test("relay: a goal takes his no along, here and on the server; IMPEX's own idea gets free models only", async () => {
