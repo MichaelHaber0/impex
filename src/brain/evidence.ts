@@ -496,7 +496,9 @@ export function withoutAccount(report: string): string {
   const from = report.indexOf(ACCOUNT_LEAD), label = report.indexOf(SMALL_WROTE, from);
   if (from < 0 || label < 0) return report;
   const model = /\(([^()]*)\)$/.exec(report.slice(from, label))?.[1];
-  return `${report.slice(0, from)}${report.slice(label + SMALL_WROTE.length).trimStart()}${model ? smallModelNote(model) : ""}`;
+  // The list alone, up to its first blank line: what the record says against the reply (a failed test of the website) stands after it and stays (E-2152).
+  const between = report.slice(from, label).split("\n\n").slice(1, -1);
+  return [`${report.slice(0, from)}${between[0] ?? ""}`, ...between.slice(1), report.slice(label + SMALL_WROTE.length).trimStart()].filter((x) => x.trim()).join("\n\n") + (model ? smallModelNote(model) : "");
 }
 
 const RECORD_COUNTS = "Where the reply below says otherwise, this counts.";

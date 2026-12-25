@@ -758,6 +758,17 @@ test("E-2149: the report of an accepted goal does not begin with the steps of it
   const clean = withoutAccount(reply);
   assert.match(clean, /^The game is finished: open index\.html\.\s+\(Answered by a small model \(tiny-4\)/);
   assert.equal(withoutAccount("The game is finished."), "The game is finished.");
+  // Only the list of steps goes: what the record says against the reply stays, ahead of it (E-2152).
+  const site = (tool: string, ok: boolean, output: string) => ({ tool, ok, input: { workspace: "w-abcdefghijkl", dir: "site" }, output, risk: "reversible" as const });
+  const failed = [site("site_build", true, "Built 5 pages"), site("site_check", false, "Result: FAIL (0 blocker, 1 major, 2 minor, 4 info). Tested in headless Chrome at mobile 360")] as never;
+  for (const [text, led] of [
+    ["Your site is a beauty.", /^IMPEX's record of this task: the last site_check failed \(0 blocker, 1 major\)\. Where the reply below says otherwise, this counts\.\n\nYour site is a beauty\.\s+\(Answered by a small model/],
+    ["It has five pages. All checks passed.", /^IMPEX's record of this task: the last site_check failed .*was taken out\.\n\nIt has five pages\.\s+\(Answered by a small model/],
+  ] as const) {
+    const whole = recordFirst(text, taskEvidence(failed, text), failed, "tiny-4").text;
+    assert.match(whole, /^What IMPEX's record of this task shows:\n- site_build/);
+    assert.match(withoutAccount(whole), led);
+  }
 
   const said: FakeStep = { reply: `${reply}\nGOAL: done` };
   const good = atItsEnd([look(), said, ...passed]);
