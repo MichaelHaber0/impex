@@ -121,3 +121,20 @@ test("live:verify runs the row only when it is named, and judges the files in IM
     Object.assign(process.env, keep.env);
   }
 });
+
+test("--own: the goal goes to the IMPEX of the check, its files are found there, and it is stopped at the end", async () => {
+  const keep = { cwd: process.cwd(), env: { ...process.env } }, folder = tmp();
+  let stopped = 0;
+  try {
+    await stub({ looks: 1, write: (name) => writeCourse(path.join(folder, "app/data/workspaces/owner/w-1/files", name)) }, async (url, asked) => {
+      const lines: string[] = [], own = async () => ({ api: { base: url, token: "own-token" }, folder, stop: async () => { stopped += 1; } });
+      assert.equal(await main(["--own", "--only", "live-goal"], { pollMs: 5, limitMs: 20_000, own, log: (l) => { lines.push(l); } }), 0, lines.join("\n"));
+      assert.match(lines.join("\n"), /^PASS +live: a long goal .*all ten files are complete/m);
+      assert.deepEqual([asked.length > 0, stopped], [true, 1]);
+    });
+  } finally {
+    process.chdir(keep.cwd);
+    for (const k of Object.keys(process.env)) if (!(k in keep.env)) delete process.env[k];
+    Object.assign(process.env, keep.env);
+  }
+});

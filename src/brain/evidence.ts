@@ -489,6 +489,16 @@ export function recordAccount(steps: readonly StepRecord[]): string[] {
 export const smallModelNote = (model: string) =>
   `\n\n(Answered by a small model (${model}) because no stronger model was available for this task: check names and numbers before relying on them.)`;
 
+const ACCOUNT_LEAD = "What IMPEX's record of this task shows:";
+const SMALL_WROTE = " because no stronger model was available for this task. Where it differs from the list above, the list is right:";
+/** The report of a goal whose result independent checks have accepted: without the list of its last session's steps ("workspace_write (path tmp/audit5.cjs): done"), which tells him nothing (E-2149). */
+export function withoutAccount(report: string): string {
+  const from = report.indexOf(ACCOUNT_LEAD), label = report.indexOf(SMALL_WROTE, from);
+  if (from < 0 || label < 0) return report;
+  const model = /\(([^()]*)\)$/.exec(report.slice(from, label))?.[1];
+  return `${report.slice(0, from)}${report.slice(label + SMALL_WROTE.length).trimStart()}${model ? smallModelNote(model) : ""}`;
+}
+
 const RECORD_COUNTS = "Where the reply below says otherwise, this counts.";
 
 /**
@@ -507,7 +517,7 @@ export function recordFirst(answer: string, e: Evidence, steps: readonly StepRec
   if (smallModel && steps.length) {
     const account = recordAccount(steps);
     small = account.length ? "acted" : "read";
-    if (account.length) leads.push(`What IMPEX's record of this task shows:\n${account.join("\n")}`);
+    if (account.length) leads.push(`${ACCOUNT_LEAD}\n${account.join("\n")}`);
   }
   if (e.falseClaim) {
     body = withoutPassClaims(body, e.siteClaim);
@@ -519,7 +529,7 @@ export function recordFirst(answer: string, e: Evidence, steps: readonly StepRec
   // The last test of a website is said by the record, whatever the reply says (E-1395), also that it was never tested in full: no list of wordings is ever complete.
   const site = e.falseClaim ? undefined : siteRecord(steps);
   if (site && answer.trim()) leads.push(`IMPEX's record of this task: ${site.say}. ${RECORD_COUNTS}`);
-  if (small === "acted" && body.trim()) body = `The reply below was written by a small model (${smallModel}) because no stronger model was available for this task. Where it differs from the list above, the list is right:\n\n${body}`;
+  if (small === "acted" && body.trim()) body = `The reply below was written by a small model (${smallModel})${SMALL_WROTE}\n\n${body}`;
   if (small === "read" && body.trim()) body += smallModelNote(smallModel!);
   const note = evidenceNote(shown) || (e.falseClaim ? "\n\nNot done: IMPEX's own record of this task does not back it (see the top of this reply)." : "");
   return { text: [...leads, body].filter((s) => s.trim()).join("\n\n"), note, ...(small ? { small } : {}) };

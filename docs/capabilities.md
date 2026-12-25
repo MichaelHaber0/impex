@@ -390,7 +390,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   stopped, or the goal paused, are not hours the goal worked. "Resume goal", "pause goal" and "cancel goal" are carried out without a model (`src/goals/words.ts`). Models: a free one that is back
   meanwhile is asked before a longer wait, a gateway back within a minute is waited for, a small one is sent the summary and the task itself. He gets the
   real report and the finished files (`src/workspace/deliver.ts`), also when it ends unfinished. Again, with one command against a running IMPEX:
-  `npm run live:verify -- --only live-goal --limit-min 120`. Not verified: the owner's PC, Windows, his keys and phone; a goal that sleeps through a limit of
+  `npm run live:verify -- --only live-goal --limit-min 120`, or with `--own` in an IMPEX of its own, since his takes orders only from him (ADR-0408). Not verified: the owner's PC, Windows, his keys and phone; a goal that sleeps through a limit of
   every model, wakes and goes on (live it woke, and the limit was still there); a rate (one run each).
   A goal of one or two sentences without a checklist has no independent check.
   "Work on this in the background" in a chat starts a goal (E-2005), which holds his message word for word (E-1998); the check can read Word, Excel and PowerPoint files (E-1999). It

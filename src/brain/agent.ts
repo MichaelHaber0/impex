@@ -621,13 +621,14 @@ const verdictText = (n: number) =>
   "If you have looked at every item you were given, give your verdict now, in the form you were asked for. If not, take one you have not looked at yet.";
 const NO_PLAN_NEEDED = " A check needs no plan: go on with the next item you were given, or give your verdict.";
 /** He wants it done while he does something else. The models had start_goal for it and did an hour's work in the chat instead, where a closed window or the limits of one answer end it (E-2005). */
-const WITHOUT_HIM = /\b(?:in the background(?! of\b)|overnight|while i(?:['’]?m| am) (?:away|asleep|sleeping|out|gone|driving|at (?:work|school|the \w+)|in (?:class|a meeting|meetings))|while i (?:sleep|work|drive))\b/i;
-const goesOnWithoutHim = (words: string): boolean => {
-  const at = WITHOUT_HIM.exec(words)?.index;
-  if (at === undefined) return false;
-  const before = words.slice(Math.max(0, at - 200), at).split(/[.!?\n]/).at(-1)!.trim();
-  return !/(?:\b(?:not|never|stop\w*)|n['’]t)\b/i.test(before.split(/[;,]/).at(-1)!) && !/^(?:what|which|who|when|where|why|how|is|are|was|did|does|has|have)\b/i.test(before);
-};
+const WITHOUT_HIM = /\b(?:in the background(?! of\b)|overnight|while i(?:['’]?m| am) (?:away|asleep|sleeping|out|gone|driving|at (?:work|school|the \w+)|in (?:class|a meeting|meetings))|while i (?:sleep|work|drive))\b/gi;
+/** What stands before it in the clause tells how something runs or ran, or is music: no order. */
+const TELLS_HOW = /(?:\b(?:runs|ran|running|works|worked|finishe[sd]|crashe[sd]|crashing|stays|stayed|happen(?:s|ed)|is|are|was|were)(?:\s+\w+){0,2}|\bplay\b.*)$/i;
+const goesOnWithoutHim = (words: string): boolean => [...words.matchAll(WITHOUT_HIM)].some(({ index: at }) => {
+  const sentence = words.slice(Math.max(0, at - 200), at).split(/[.!?;\n]/).at(-1)!.trim(), clause = sentence.split(",").at(-1)!.trim();
+  return !/(?:\b(?:not|never|stop\w*)|n['’]t)\b/i.test(clause) && !TELLS_HOW.test(clause)
+    && !/^(?:(?:what|which|who|when|where|why|how|is|are|was|did|does|has|have)\b|(?:should|can|could|may|shall|do|will) (?:i|it|the|this|that)\b)/i.test(sentence);
+});
 const START_A_GOAL = "[IMPEX - automatic, not a message from Michael] He asks for work that goes on without him. If it is more than a few steps, call start_goal now, with everything he wrote about it in the objective, then tell him it is running; do none of that work in this conversation. A single program or command he wants running in the background is no goal.";
 const PLAN_FIRST = "[IMPEX progress check - automatic, not a message from Michael] This task has taken several steps without a plan. Call update_plan first: what is already done as done with what its result showed, then the steps left. Then continue.";
 
@@ -1077,7 +1078,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   /** With full access: his rules he said yes to in this task (ADR-0404). */
   const agreed = new Set<string>();
   let userText = notHis ? typed : [...continuedTask.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => m.text), objective].map(withoutSteer).join("\n");
-  if (!opts.unattended && opts.tools.get("start_goal") && goesOnWithoutHim(userText)) newMessages.push({ role: "user", internal: true, text: START_A_GOAL });
+  if (!opts.unattended && opts.tools.get("start_goal") && goesOnWithoutHim(notHis ? typed : withoutSteer(objective))) newMessages.push({ role: "user", internal: true, text: START_A_GOAL });
   saidNow = () => userText;
   urlsNow = () => knownUrls;
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
@@ -1227,7 +1228,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const madeUpFiles = (text: string): string[] => {
     if (artifacts.size || actionReceipts.some((r) => r.changes !== false && r.tool !== "start_goal" && r.tool !== "schedule_task" && !opts.tools.get(r.tool)?.keepsText)) return []; // those two make no file themselves
     const asks = opts.unattended ? [] : requestedDeliverables(fileOrder).filter((d) => d.requiresFile);
-    if (asks.some((d) => !d.maybe && !handedOn(d, fileOrder, stepsForOrder()))) return [];
+    // The check on ordered files says it, but not of an answer that asks him something: that one goes out as it stands.
+    if (!needsFromHim(text, actionReceipts.some((r) => r.changes !== false)) && asks.some((d) => !d.maybe && !handedOn(d, fileOrder, stepsForOrder()))) return [];
     let named: string | undefined;
     // What IMPEX was told and what it read. The echo of its own plan, reminder or note is its own word again.
     const own = (m: ChatMessage) => { const call = newMessages.flatMap((x) => x.toolCalls ?? []).find((c) => c.id === m.toolCallId)?.name ?? ""; return call === PLAN_TOOL.name || call === LOAD_TOOLS || Boolean(opts.tools.get(call)?.keepsText); };
