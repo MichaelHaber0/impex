@@ -23,7 +23,7 @@ function sender(t: TestContext, o: { elsewhere?: boolean; takesBack?: boolean } 
   const outbox = createPhotonOutbox(db, () => clock);
   const photon: {
     says: Record<string, SubmitResult>; down: boolean; refuses?: number; asked: string[]; sent: number; texts: string[]; keys: Set<string>;
-    slow: number; unsend: "works" | "accepted" | "refused" | "no answer" | "error 503"; takenBack: string[]; gone: Set<string>;
+    slow: number; unsend: "works" | "accepted" | "refused" | "no answer" | "error 503" | "error 408"; takenBack: string[]; gone: Set<string>;
   } = { says: {}, down: false, asked: [], sent: 0, texts: [], keys: new Set(), slow: 0, unsend: "works", takenBack: [], gone: new Set() };
   const warnings: string[] = [];
   const notices: DeliveryNotice[] = [];
@@ -48,7 +48,7 @@ function sender(t: TestContext, o: { elsewhere?: boolean; takesBack?: boolean } 
       if (photon.unsend === "refused") throw Object.assign(new Error("refused"), { status: 409 });
       if (photon.unsend !== "accepted") photon.gone.add(id);
       if (photon.unsend === "no answer") throw new Error("fetch failed");
-      if (photon.unsend === "error 503") throw Object.assign(new Error("unavailable"), { status: 503 });
+      if (photon.unsend.startsWith("error")) throw Object.assign(new Error("unavailable"), { status: Number(photon.unsend.slice(6)) });
     } } : {}),
   });
   let delivery = start();
@@ -509,8 +509,8 @@ test("after two minutes a text cannot be taken back any more, so it is not tried
   assert.deepEqual(s.photon.takenBack, ["m2", "m3"], "the time was up before the third part");
 });
 
-test("a text that was taken back is sent again whatever happens in between: no answer, a restart, Photon down", async (t) => {
-  for (const unsend of ["no answer", "error 503"] as const) {
+test("a text that was taken back is sent again whatever happens in between: no answer, a restart, Photon down, his own answer", async (t) => {
+  for (const unsend of ["no answer", "error 503", "error 408"] as const) {
     const s = sender(t, { takesBack: true });
     s.photon.unsend = unsend; // Photon did it, but its answer got lost
     await s.send("Your report is ready.");
@@ -532,6 +532,16 @@ test("a text that was taken back is sent again whatever happens in between: no a
   r.photon.down = false;
   await r.pass(15 * MIN);
   assert.deepEqual([r.photon.takenBack, r.photon.texts], [["m1"], ["Your report is ready.", "Your report is ready."]]);
+
+  const a = sender(t, { takesBack: true });
+  a.photon.unsend = "accepted";
+  await a.send("Shall I book the table for 7 PM?");
+  await a.pass(MIN);
+  a.outbox.markRead("m1"); // it was there after all: he reads it and answers, and only then Photon takes it away
+  a.writes();
+  a.photon.gone.add("m1");
+  await a.pass(MIN);
+  assert.equal(a.photon.texts.length, 2, "or his chat would show the answer without the question");
 });
 
 test("the ledger holds the words of a text only while it may have to send them again", async (t) => {
@@ -657,10 +667,28 @@ test("on the real line a text he has answered is not taken back", async (t) => {
   const s = await line(t);
   s.unsend.works = true;
   await s.tell("Shall I book the table for 7 PM?");
+  t.mock.timers.tick(5_000);
   s.ingest({ type: "text", text: "yes" });
   await s.pass(MIN);
   await s.pass(0);
   assert.ok(!s.paths.includes("DELETE /v1/projects/pho_prj_local/messages/pho_msg_out2"), s.paths.join("\n"));
+});
+
+test("on the real line a text he has answered is not taken back after a restart either", async (t) => {
+  const s = await line(t);
+  s.unsend.works = true;
+  await s.tell("Shall I book the table for 7 PM?");
+  t.mock.timers.tick(5_000);
+  s.ingest({ type: "text", text: "yes" });
+  await s.pass(0);
+  s.restart();
+  await s.pass(MIN);
+  await s.pass(0);
+  assert.ok(!s.paths.includes("DELETE /v1/projects/pho_prj_local/messages/pho_msg_out2"), s.paths.join("\n"));
+  await s.tell("The table is booked."); // the line that started anew does take back what it should
+  await s.pass(MIN);
+  await s.pass(0);
+  assert.equal(s.paths.filter((p) => p.startsWith("DELETE")).length, 1, s.paths.join("\n"));
 });
 
 test("on the real line the words a shortcut on his phone reads are not sent twice", async (t) => {

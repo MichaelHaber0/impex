@@ -11,7 +11,7 @@ import { createChatHub, type Attachments } from "../chat/hub.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { createPhotonConnector } from "./connector.ts";
 import { readArtifact } from "../tools/builtin/artifacts.ts";
-import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork, trustPhotonInbox } from "./receipts.ts";
+import { ackPhotonWork, claimPhotonWork, lastPhotonReceivedAt, takeInterruptedPhotonWork, trustPhotonInbox } from "./receipts.ts";
 import { assertPhotonSendBody, photonCapabilityBrief, photonRequestAllowed } from "./capabilities.ts";
 import { createPhotonOutbox, photonResult, type OutboundContent, type SubmitResult } from "./outbox.ts";
 import { createPhotonDelivery } from "./delivery.ts";
@@ -137,7 +137,6 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
 
   const outbox = createPhotonOutbox(receiptFile);
   trustPhotonInbox(receiptFile);
-  const wroteAt = new Map<string, number>();
   const delivery = createPhotonDelivery({
     outbox,
     submit,
@@ -147,7 +146,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       return photonResult(await api.getMessage({ path: { id, messageId } }));
     },
     takeBack: (chat, messageId) => route(chat).signals.takeBack(messageId),
-    wroteAt: (chat) => wroteAt.get(chat),
+    wroteAt: () => lastPhotonReceivedAt(receiptFile), // from the file, so it is known after a restart too; this line has one chat
     warn: (event, data) => app.logger.warn(event, data ?? {}),
   });
 
@@ -395,7 +394,6 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           continue;
         }
         newest.set(chat, work.messageId);
-        wroteAt.set(chat, Date.now());
         let text = "";
         let attachments: Attachments | undefined;
         try {

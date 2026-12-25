@@ -19,7 +19,7 @@ export interface PhotonDeliveryDeps {
    * text that nobody confirms is sent once more (`takeBackLost`); absent: no text ever is.
    */
   takeBack?: (chat: string, providerId: string) => Promise<void>;
-  /** When the person last wrote in this chat, as far as this process knows. */
+  /** When the person last wrote in this chat. */
   wroteAt?: (chat: string) => number | undefined;
   warn: (event: string, data?: Record<string, unknown>) => void;
   /**
@@ -37,6 +37,8 @@ const RETRY_MS = [1_000, 3_000, 8_000, 15_000, 30_000, 60_000, 120_000, 300_000]
 const WAIT_HERE_MS = 10_000;
 /** A text is taken back between these two ages: nearly every confirmation comes within half a minute, and Photon can take a text back for two. */
 const LOST_AFTER_MS = 60_000, TAKE_BACK_WITHIN_MS = 110_000;
+/** The answers with which Photon refuses to take a text back. After any other error it may have done it. */
+const REFUSED = new Set<unknown>([400, 401, 403, 404, 409, 410, 422]);
 
 /** How every delivery notice begins (its title, which the channel sends before the text). Such a part is never reported itself: a stuck notice makes no other notice. */
 const NOTICE = "iMessage delivery:";
@@ -138,6 +140,7 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
         const result = await deps.lookup!(row.chat, row.providerId!);
         const state = stateFor(result), failure = result.failureCode ?? result.acceptanceCode;
         silent = false;
+        // Also when he read or answered it at the last moment: it is gone from his chat now, so it has to come again.
         if (result.deleted && row.again === "asked") { gone.push(row); news++; continue; }
         if ((state === "unknown" || state === row.state) && (!failure || failure === row.failure)) continue;
         outbox.mark(row.key, state, failure ? { failure } : {}); // "unknown" never undoes "dispatched": only its reason is kept
@@ -263,7 +266,7 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
           const status = (error as { status?: unknown } | null)?.status;
           deps.warn("photon_take_back_failed", typeof status === "number" ? { status } : {});
           // Refused: it stays. Without a clear answer it may be gone, which the next look-ups show.
-          if (typeof status === "number" && status < 500) outbox.keepFirst(row.key);
+          if (REFUSED.has(status)) outbox.keepFirst(row.key);
         }
       }
     },

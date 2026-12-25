@@ -76,8 +76,12 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
     if (asked) return Response.json(photonMessage(asked, states[asked] ?? {}));
     return Response.json({ id: "pho_msg_act" + ++n, status: "dispatched" }, { status: 202 });
   };
-  const channel = startPhotonChannel(app, connector, file, fetchStub as typeof fetch, { encodeVoice: async (wav) => Buffer.concat([Buffer.from("m4a:"), wav]), ...options });
-  t.after(() => { channel.close(); app.close(); });
+  const start = () => startPhotonChannel(app, connector, file, fetchStub as typeof fetch, { encodeVoice: async (wav) => Buffer.concat([Buffer.from("m4a:"), wav]), ...options });
+  const channel = start();
+  let running = channel;
+  t.after(() => { running.close(); app.close(); });
+  /** The line stops and starts anew on the same files, like after a restart of IMPEX. */
+  const restart = () => { running.close(); running = start(); };
   let seq = 0;
   const ingest = (content: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
     const id = `pho_evt_${++seq}`;
@@ -94,5 +98,5 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
     assert.equal(connector.ingest(body, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": "v1," + signature }), 204);
   };
   ingest({ type: "text", text: marker });
-  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, states, unsend };
+  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, states, unsend, restart };
 }

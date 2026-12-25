@@ -24,14 +24,20 @@ confirmation arises at Photon or Apple and does not say that the text is lost. T
 | E-1635 | left no trace of failed look-ups, and in an outage asked about each open text of the last ten minutes, up to 20 seconds each, before the next retry |
 | E-1636 | counted every unconfirmed text as a lost reply in the chat review (P1), and an unknown outcome as "never arrived" in `/ops` |
 
-**Live numbers** (server, 2026-12-24 22:42Z, two minutes after the update; states, times and codes only): 217 parts since 2026-12-10,
-180 confirmed, 37 not (17%), none failed. For 25 of them Photon's last word is `accepted` with `delivery_confirmation_timed_out`: it passed
-the text on and no receipt came in time. 12 stay `dispatched` without a reason, none of them newer than 2026-12-17.
+**Live numbers** (server, 2026-12-25 03:04Z; states, times, lengths and codes only): 219 parts since 2026-12-10, 182 confirmed, 37 not
+(17%), none failed. For 26 of them Photon's last word is `accepted` with `delivery_confirmation_timed_out`: it passed the text on and no
+receipt came in time. 11 stay `dispatched` without a reason, none of them newer than 2026-12-14.
+
+**What the 37 have in common**: not the words (the same text was confirmed at other times, one of them 20 times out of 23), not the length,
+links or lists, and not how long ago the owner wrote. They cluster in time: 33 of 134 texts between noon and 1 AM Eastern against 4 of 85
+in the other hours (chance gives so sharp a split in 1 of 100 shuffles), and a third of the texts of 12-14 and 12-23 against a tenth on the
+other days. IMPEX does the same work at all hours, so the cause is at Photon, Apple or the phone; only Photon can look it up.
 
 **The owner's look at his phone** (2026-12-24): one of the 37, the text of 2026-12-22 10:32 PM, is not there, although the line worked: the
-next text, ten minutes later, was confirmed. So a text without a confirmation can be lost (one look, at one text). It is lost by itself and
-not with its neighbours: of the 18 notices that followed such a text after about ten minutes 13 were confirmed. So a second try mostly
-helps. Nearly every confirmation is there soon: 116 of 118 at IMPEX's first question, at most 32 seconds after the text.
+next text, ten minutes later, was confirmed. So a text without a confirmation can be lost (one look, at one text). Its neighbours mostly
+arrive: the text after an unconfirmed one was confirmed in 26 of 37 cases, after a confirmed one in 155 of 181. So a second try should help
+in about 7 of 10 cases, which would leave 5 texts in 100 instead of 17 (an estimate until the first live numbers). Nearly every
+confirmation is there soon: 116 of 118 at IMPEX's first question, at most 32 seconds after the text.
 
 ## Decision
 1. **Photon is asked until its last word**: delivered, read, failed, or that it cannot confirm this text at all
@@ -51,13 +57,15 @@ helps. Nearly every confirmation is there soon: 116 of 118 at IMPEX's first ques
 5. **A text nobody confirms is taken back and sent once more, so nobody has it twice** (the owner's line; `takeBackLost`). 60 to 110
    seconds after it was written Photon is asked once more, and then to take the text back (`DELETE /messages/{id}`, possible for two
    minutes). Only when Photon's look-up shows that the first copy is gone (`deletedAt`) does the same text go out as a new message. The
-   request is written down before it is made, so a lost answer or a restart in between ends the same way.
+   request is written down before it is made, so a lost answer or a restart in between ends the same way. Only a documented refusal (400,
+   401, 403, 404, 409, 410, 422) ends the attempt; after any other error the look-ups show whether the text is gone.
    - Once per text. A second copy that is not confirmed either is told like any other text (decision 3); one that Photon refuses is told
      at once.
    - Never for a file, for what a shortcut on the phone reads (the job would run twice), for a text he wrote something after (he has seen
-     it, or asks again himself), for one Photon says it cannot confirm at all, and in a chat whose last second copy is still open while
+     it, or asks again himself; read from the ledger, so a restart does not forget it), for one Photon says it cannot confirm at all, and in a chat whose last second copy is still open while
      nothing arrived after it: that phone is off, or never confirms anything.
    - A text Photon does not take back stays and is told as in decision 3. It is not repeated: he might have it twice.
+   - A text that is gone always comes again, also when he read or answered it at the last moment: his chat would lack it otherwise.
    - For this the ledger keeps the words of a text until it is confirmed, sent again or too old to be taken back (12 hours at most, when
      Photon never says whether it is gone). It keeps the first 300 signs for 30 days anyway.
 6. **A send without a clear outcome** is repeated with the same Idempotency-Key, for which Photon gives the first message back.
@@ -72,7 +80,7 @@ helps. Nearly every confirmation is there soon: 116 of 118 at IMPEX's first ques
 ## How it was checked
 Mocked: a stand-in for Photon that answers in the shape of its documentation, read by the real SDK, the real ledger, channel and notifier
 (`photon-confirmation.test.ts`, `photon-delivery.test.ts`, `public-line-load.test.ts`, `imessage-line-view.test.ts`). Each cause has a
-test that failed before; the second copy was also tested by breaking its code in 29 ways, each noticed. Live on the server since
+test that failed before; the second copy was also tested by breaking its code in 32 ways, each noticed. Live on the server since
 2026-12-24 22:40Z: the look-ups and Photon's reasons (the numbers above). Not live: the new notices, and taking a text back.
 
 ## Limits
