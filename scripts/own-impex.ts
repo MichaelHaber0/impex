@@ -51,14 +51,20 @@ export async function startOwnImpex(root: string, waitMs = 120_000): Promise<Own
   let over = false;
   const ended = new Promise<void>((r) => { child.once("exit", () => { over = true; r(); }); child.once("error", () => { over = true; r(); }); });
   const kill = () => { if (!over) child.kill("SIGKILL"); };
-  process.once("exit", kill);
+  // The link alone: whoever removes this folder later must not reach the real packages through it. Also when the check itself is broken off.
+  const unlink = () => fs.rmSync(modules, { force: true });
+  const brokenOff = () => { kill(); try { unlink(); } catch { /* Windows may still hold it */ } };
+  const bySignal = () => process.exit(130);
+  process.once("exit", brokenOff);
+  for (const s of ["SIGINT", "SIGTERM"] as const) process.once(s, bySignal);
   const stop = async () => {
     if (!over) child.kill();
     const late = setTimeout(kill, 15_000);
     await ended;
     clearTimeout(late);
-    process.off("exit", kill);
-    fs.rmSync(modules, { force: true }); // the link alone: whoever removes this folder later must not reach the real packages through it
+    process.off("exit", brokenOff);
+    for (const s of ["SIGINT", "SIGTERM"] as const) process.off(s, bySignal);
+    unlink();
   };
   const until = Date.now() + waitMs;
   while (!over && Date.now() < until) {

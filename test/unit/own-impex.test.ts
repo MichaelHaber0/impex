@@ -1,10 +1,12 @@
 // The IMPEX a check starts for itself (scripts/own-impex.ts). A real child process, but a stand-in for IMPEX that says what it was given: nothing is asked of a model.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { ownEnv, startOwnImpex } from "../../scripts/own-impex.ts";
 import { parseArgs } from "../../scripts/live-verify.ts";
 
@@ -55,4 +57,15 @@ test("--own goes only with the long goal, and the environment passes only the wa
   for (const bad of [["--own"], ["--own", "--only", "live-site"], ["--own", "--only", "live-goal", "--url", "http://127.0.0.1:1"], ["--own", "--only", "live-goal", "--quick"]]) assert.throws(() => parseArgs(bad), /--own goes only with/);
   const env = ownEnv("/x", { Path: "p", HTTPS_PROXY: "http://proxy", GH_TOKEN: "t", IMPEX_DATA_DIR: "d", OneDrive: "o" });
   assert.deepEqual(Object.keys(env).filter((k) => !/HOME|USERPROFILE|APPDATA|TE?MP/.test(k)), ["Path", "HTTPS_PROXY"]);
+});
+
+test("a check that is broken off leaves neither the IMPEX running nor the link to the real packages", { skip: process.platform === "win32" && "Windows ends a program without a signal" }, async () => {
+  const root = checkout(SERVE), at = pathToFileURL(path.resolve(import.meta.dirname, "../../scripts/own-impex.ts")).href;
+  const run = spawn(process.execPath, ["--input-type=module", "-e", `const { startOwnImpex } = await import(${JSON.stringify(at)}); const own = await startOwnImpex(${JSON.stringify(root)}, 30000); console.log(JSON.stringify([own.folder, own.api.base])); setInterval(() => {}, 1000);`], { stdio: ["ignore", "pipe", "inherit"] });
+  const [folder, base] = JSON.parse(String((await once(run.stdout, "data"))[0])) as [string, string];
+  run.kill("SIGTERM");
+  await once(run, "exit");
+  assert.equal(fs.lstatSync(path.join(folder, "app/node_modules"), { throwIfNoEntry: false }), undefined);
+  assert.ok(fs.existsSync(path.join(root, "node_modules/kept")));
+  await assert.rejects(fetch(`${base}/health`));
 });
