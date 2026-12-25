@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { OUTCOME_UNKNOWN, runTask, urlsIn, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type CheckedAnswer, type EarlierWork, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { IncompleteReason } from "./brain/completion.ts";
 import type { Router } from "./models/router.ts";
+import { inTaskScope, taskHoldsPrivate } from "./models/private-data.ts";
 import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
 import type { ToolRegistry } from "./tools/registry.ts";
@@ -471,12 +472,12 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
     createSession: () => ({ id: randomUUID(), messages: [] }),
 
     async handle(session, rawText, h = {}) {
-      const told = h.unattended || h.carriedOn || h.images?.length ? undefined : opts.command?.(rawText, { freeOnly: Boolean(h.freeOnly || h.onlyProvider) });
+      const [told, holds] = inTaskScope(false, () => [h.unattended || h.carriedOn || h.images?.length ? undefined : opts.command?.(rawText, { freeOnly: Boolean(h.freeOnly || h.onlyProvider) }), taskHoldsPrivate()] as const);
       if (told !== undefined) {
         const at = new Date().toISOString();
-        session.messages.push({ role: "user", text: rawText, continuation: false, at }, { role: "assistant", text: told, at });
+        session.messages.push({ role: "user", text: rawText, continuation: false, at }, { role: "assistant", text: told, at, ...(holds ? { privateData: true } : {}) });
         opts.onSessionUpdated?.(session);
-        return { text: told, provider: "impex", model: "no model", stopReason: "end", status: "done", tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, latencyMs: 0, notices: [], steps: [] };
+        return { text: told, ...(holds ? { private: true as const } : {}), provider: "impex", model: "no model", stopReason: "end", status: "done", tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, latencyMs: 0, notices: [], steps: [] };
       }
       // "ultracode ..." / "deepcode ..." at the start of a message turn the modes on from any chat (Telegram too).
       const modes = codeModes(rawText);
