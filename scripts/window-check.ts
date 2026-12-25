@@ -60,10 +60,10 @@ const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `my o
 const electron = argument("electron") ?? (createRequire(import.meta.url)("electron") as string);
 
 let theWindow: ChildProcess | undefined;
-const hook = path.join(folder, "hook.cjs"); // loaded before the window's own program: remembers its menus, for `tray`
+const hook = path.join(folder, "hook.cjs"); // loaded before the window's own program: remembers Electron, and its menus for `tray`
 function openWindow(first: boolean): ChildProcess {
   const { ELECTRON_RUN_AS_NODE: _run, IMPEX_DATA_DIR: _data, ...env } = process.env;
-  if (first) fs.writeFileSync(hook, 'const { Menu } = require("electron"); const build = Menu.buildFromTemplate; globalThis.menus = []; Menu.buildFromTemplate = (t) => { const m = build(t); menus.push(m); return m; };\n');
+  if (first) fs.writeFileSync(hook, 'const { Menu } = (globalThis.itsElectron = require("electron")); const build = Menu.buildFromTemplate; globalThis.menus = []; Menu.buildFromTemplate = (t) => { const m = build(t); menus.push(m); return m; };\n');
   const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`, "-r", hook] : []), `--user-data-dir=${profile}`, ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
   return spawn(electron, [...flags, path.join(copy, "src", "desktop", "electron"), `--node=${process.execPath}`], { env, stdio: "ignore" });
 }
@@ -77,8 +77,9 @@ async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
       const [at] = (await (await fetch(`http://127.0.0.1:${inspect}/json/list`)).json()) as Array<{ webSocketDebuggerUrl: string }>;
       const line = (ws = new WebSocket(at!.webSocketDebuggerUrl));
       const program = await onLine(line);
-      // In the middle of its start the program does not know `require` yet, or has only the first pieces of Electron, and the line that asked then never gets to know more: the next try has its own.
-      await program('if (!electron.BrowserWindow || !electron.app) throw new Error("it is still starting"); return 1;');
+      // Electron is what the hook was given. A `require("electron")` from here, before Electron has set itself up, finds the npm package of
+      // that name, whose whole content is the path of the program, and from then on every later one in that process gets the same.
+      await program('if (!electron) throw new Error("it is still starting"); return 1;');
       letGo = () => { line.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
       return program;
     } catch (e) { why = e; ws?.close(); await sleep(500); }
@@ -92,7 +93,7 @@ async function onLine(ws: WebSocket): Promise<(code: string) => Promise<unknown>
   let id = 0;
   return (code) => new Promise((resolve, reject) => {
     waiting.set(++id, ({ result }) => (result?.exceptionDetails ? reject(new Error(result.exceptionDetails.exception?.description ?? "failed in the window")) : resolve(result?.result?.value)));
-    ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: `((electron) => { ${code} })(require("electron"))`, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
+    ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: `((electron) => { ${code} })(globalThis.itsElectron)`, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
   });
 }
 
