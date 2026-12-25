@@ -325,7 +325,7 @@ test("a job from his phone runs on his computer with the server's key, and not w
 });
 
 test("the pet's speech bubble gets its answer and stays in one conversation; nobody else can speak on its line", async (t) => {
-  const { app, dataDir, port, who } = await impex(t, { given: true, groq: [{ reply: "It is Thursday." }, { reply: "I said Thursday." }] });
+  const { app, dataDir, port, who } = await impex(t, { given: true, groq: [{ reply: "The meeting is in room four." }, { reply: "I said room four." }] });
   let env: Record<string, string> = {};
   const child = Object.assign(new (await import("node:events")).EventEmitter(), { kill() {} });
   const pet = wirePet({ tools: { add() {}, describeGroup() {} } as never, onClose: (fn) => t.after(fn), config: { dataDir }, logger: { info() {} } }, {
@@ -349,10 +349,10 @@ test("the pet's speech bubble gets its answer and stays in one conversation; nob
     assert.deepEqual(other.got, []);
   }
   assert.equal(app.sessions.list(9).length, 0);
-  real.say({ event: "ask", id: 1, text: "What day is it?" });
+  real.say({ event: "ask", id: 1, text: "Where is the meeting?" });
   await until("an answer", () => real.got.length === 1);
   real.say({ event: "ask", id: 2, text: "What did you say?" });
   await until("a second answer", () => real.got.length === 2);
-  assert.deepEqual(real.got.map((g) => (JSON.parse(g) as { text: string }).text), ["It is Thursday.", "I said Thursday."]);
+  assert.deepEqual(real.got.map((g) => (JSON.parse(g) as { text: string }).text), ["The meeting is in room four.", "I said room four."]);
   assert.equal(app.sessions.list(9).length, 1);
 });
