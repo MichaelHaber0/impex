@@ -259,9 +259,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - What became of a text (ADR-0383, `src/photon/delivery.ts`, `outbox.ts`; the look-ups are live on the owner's line since 2026-12-24, the notices are mocked): Photon is asked about every text it took, ever
   more rarely, until it says delivered or failed or that it cannot confirm it, and its reason is kept (both lines). "Dispatched" and
   "accepted" are not confirmations. The owner hears at once about a text that failed, and once, at most one notice a day, about texts that
-  may never have gone out; "no iMessage delivery notices" switches those off. A line on which nothing arrives any more is told on another
-  channel. Nothing is sent again on a guess. About one text in six on the owner's line is passed on by Photon and never confirmed (37 of 217,
-  E-1305): that makes no notice, `imessage_status` counts them with Photon's reason, and whether they arrived only the phone can show.
+  nobody could confirm; "no iMessage delivery notices" switches those off. A line on which nothing arrives any more is told on another
+  channel. `imessage_status` names Photon's reasons. About one text in six on the owner's line is never confirmed (37 of 217) and can be
+  lost (E-1305): such a text is taken back after a minute and sent once more, never while the first copy is still there (mocked; that Photon
+  takes a text back was never seen live). Not on the public line yet, where 91 of 92 texts were confirmed.
 - Conversation recorder and review (ADR-0185, `src/sessionlog/`, `npm run session:review`): every chat of the owner (Telegram, WhatsApp, iMessage) is recorded as events (credentials redacted, other people's emails and numbers masked, local, chat ids hashed), reviewed by rules when it ends (30 quiet minutes or `/new`: unanswered requests, failed or unknown-outcome tools, false "checks passed", undelivered replies, corrections, permission questions, "I can't"), findings merged by fingerprint into `findings.json` that the executive controller turns into `SR:` tasks (it finds the folder by `~/.impex/session-reports-dir`, or config `sessionReports`); the server posts its findings to the PC over the bridge (`POST /v1/session-findings`, outbox and retry). The public iMessage line records metadata only and only when its pilot passes `publicLineHook`. Mocked tests only; no live chat reviewed yet (E-380..E-383).
 - CLI, local HTTP API, Telegram bot, WhatsApp (ADR-0013), email (ADR-0010); `npm run agent` runs them all in one process
   (ADR-0012); IMPEX as an MCP server, `npm run mcp` (ADR-0016).

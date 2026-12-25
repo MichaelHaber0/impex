@@ -75,7 +75,7 @@ test("E-1305: a text without a confirmation is called that, not lost, and the re
   const text = view.describe();
   assert.match(text, /IMPEX's last reply part: dispatched \(Photon has it, no confirmation from the phone yet\), just now\./);
   assert.match(text, /by state: accepted 2, delivered 1, dispatched 1, failed 1\./);
-  assert.match(text, /Dispatched and accepted mean that Photon has the text but no confirmation came: it may well have arrived\./);
+  assert.match(text, /Dispatched and accepted mean that Photon has the text but no confirmation came: it may have arrived or be lost\./);
   assert.match(text, /Reasons noted for those that did not end as delivered: delivery confirmation timed out 2, recipient unreachable 1\./);
 });
 

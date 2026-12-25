@@ -63,7 +63,7 @@ export function createLineView(d: LineViewDeps) {
       const counts = d.outbox.counts();
       const total = Object.values(counts).reduce((a, b) => a + b, 0);
       if (total) lines.push(`Replies in the last 30 days by state: ${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(", ")}.`);
-      if (counts.dispatched || counts.accepted) lines.push("Dispatched and accepted mean that Photon has the text but no confirmation came: it may well have arrived.");
+      if (counts.dispatched || counts.accepted) lines.push("Dispatched and accepted mean that Photon has the text but no confirmation came: it may have arrived or be lost.");
       const reasons = d.outbox.reasons();
       if (reasons.length) lines.push(`Reasons noted for those that did not end as delivered: ${reasons.map((r) => `${r.code.replaceAll("_", " ")} ${r.n}`).join(", ")}.`);
       const words = ownerWords();

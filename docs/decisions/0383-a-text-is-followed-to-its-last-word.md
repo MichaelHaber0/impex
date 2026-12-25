@@ -1,7 +1,8 @@
 # ADR-0383: A text is followed to Photon's last word, and IMPEX says no more than it knows
 
-Status: accepted (2026-12-23); decisions 3 and 4 narrowed on 2026-12-24 after the first live numbers (E-1638). Builds on ADR-0145 (the ledger), ADR-0185 (chat review), ADR-0240 (notifications) and ADR-0305 (public
-line); replaces the ten-minute rule of E-356. Issues E-1305, E-1630..E-1638.
+Status: accepted (2026-12-23); decision 5 replaced on 2026-12-25, after the owner's look at his phone (E-1638). Builds on ADR-0145 (the
+ledger), ADR-0185 (chat review), ADR-0240 (notifications) and ADR-0305 (public line); replaces the ten-minute rule of E-356. Issues
+E-1305, E-1630..E-1638.
 
 ## Context
 Since 2026-12-10 the owner kept being told that a reply "never reached the phone". The server's ledger of his line, read on 2026-12-23
@@ -23,10 +24,14 @@ confirmation arises at Photon or Apple and does not say that the text is lost. T
 | E-1635 | left no trace of failed look-ups, and in an outage asked about each open text of the last ten minutes, up to 20 seconds each, before the next retry |
 | E-1636 | counted every unconfirmed text as a lost reply in the chat review (P1), and an unknown outcome as "never arrived" in `/ops` |
 
-**First live numbers** (server, 2026-12-24 22:42Z, two minutes after the update; states, times and codes only): 217 parts since 2026-12-10,
+**Live numbers** (server, 2026-12-24 22:42Z, two minutes after the update; states, times and codes only): 217 parts since 2026-12-10,
 180 confirmed, 37 not (17%), none failed. For 25 of them Photon's last word is `accepted` with `delivery_confirmation_timed_out`: it passed
-the text on and no receipt came in time. 12 stay `dispatched` without a reason, none of them newer than 2026-12-17. So on a line that works
-about one text in six ends like this, and a notice about each would come nearly every day.
+the text on and no receipt came in time. 12 stay `dispatched` without a reason, none of them newer than 2026-12-17.
+
+**The owner's look at his phone** (2026-12-24): one of the 37, the text of 2026-12-22 10:32 PM, is not there, although the line worked: the
+next text, ten minutes later, was confirmed. So a text without a confirmation can be lost (one look, at one text). It is lost by itself and
+not with its neighbours: of the 18 notices that followed such a text after about ten minutes 13 were confirmed. So a second try mostly
+helps. Nearly every confirmation is there soon: 116 of 118 at IMPEX's first question, at most 32 seconds after the text.
 
 ## Decision
 1. **Photon is asked until its last word**: delivered, read, failed, or that it cannot confirm this text at all
@@ -35,34 +40,47 @@ about one text in six ends like this, and a notice about each would come nearly 
    days the ledger keeps a text, at most 60 in one round. Look-ups cost nothing. One without an answer ends the round and is logged once
    per outage.
 2. **The reason stays with the state it came with**, in one spelling, read by one function on both lines (`photonResult`).
-   `imessage_status` names the reasons and says that "dispatched" and "accepted" may well have arrived.
-3. **A notice says what is known, and comes only when a text may never have gone out.** A failed text "did not reach you", told at once (at
-   most one notice an hour). "I don't know if this text reached you" is for a text Photon never took, or does not know itself whether it
-   sent (`message_submission_unknown`): with the time and the first words, after an hour, when a later text did arrive (before that the
-   phone may be off), each text once, at most one notice a day, never about a notice. It is a kind of its own, `delivery`, in
-   `notification_preferences`, and names the words that switch it off. Failed texts are a `problem` and stay on. A text that Photon passed
-   on without a confirmation makes no notice when a later one arrived (E-1638): `imessage_status` counts it, with Photon's reason.
+   `imessage_status` names the reasons and says that a "dispatched" or "accepted" text may have arrived or be lost.
+3. **A notice says what is known.** Only a failed text "did not reach you", told at once (at most one notice an hour). For the others it
+   says "I don't know if this text reached you", with the time and the first words: after an hour, when a later text did arrive (before
+   that the phone may be off), each text once, at most one notice a day, never about a notice. It is a kind of its own, `delivery`, in
+   `notification_preferences`, and names the words that switch it off. Failed texts are a `problem` and stay on.
 4. **A notice goes where it can arrive.** By a text on the line when a later text did arrive there. Otherwise through his other channels,
-   if there are any: at once for a failed text, and for all others when none of at least two replies has arrived for six hours: then the line
-   may be down, and what Photon passed on since is named as well. Without another channel a failed text is told on the line all the same
-   (the IMPEX window lists it too), and a line that may be down is not told.
-5. **Nothing is sent again.** Nobody knows that these texts were lost, and a second copy of a text that did arrive is worse than a
-   question. Only a send without a clear outcome is repeated, with the same Idempotency-Key, for which Photon gives the first message back.
+   if there are any: at once for a failed text, and for the others when none of at least two replies has arrived for six hours. Without
+   another channel a failed text is told on the line all the same (the IMPEX window lists it too), and the others wait until the line works again.
+5. **A text nobody confirms is taken back and sent once more, so nobody has it twice** (the owner's line; `takeBackLost`). 60 to 110
+   seconds after it was written Photon is asked once more, and then to take the text back (`DELETE /messages/{id}`, possible for two
+   minutes). Only when Photon's look-up shows that the first copy is gone (`deletedAt`) does the same text go out as a new message. The
+   request is written down before it is made, so a lost answer or a restart in between ends the same way.
+   - Once per text. A second copy that is not confirmed either is told like any other text (decision 3); one that Photon refuses is told
+     at once.
+   - Never for a file, for what a shortcut on the phone reads (the job would run twice), for a text he wrote something after (he has seen
+     it, or asks again himself), for one Photon says it cannot confirm at all, and in a chat whose last second copy is still open while
+     nothing arrived after it: that phone is off, or never confirms anything.
+   - A text Photon does not take back stays and is told as in decision 3. It is not repeated: he might have it twice.
+   - For this the ledger keeps the words of a text until it is confirmed, sent again or too old to be taken back (12 hours at most, when
+     Photon never says whether it is gone). It keeps the first 300 signs for 30 days anyway.
+6. **A send without a clear outcome** is repeated with the same Idempotency-Key, for which Photon gives the first message back.
 
 ## Not done on purpose
 - Delivery events by webhook (`message.delivered`, `message.accepted`): they need a changed subscription at Photon and tell nothing a free
   look-up does not.
 - A notice to people on the public line whose answer was given up (E-1637, open).
+- Taking back on the public line. 91 of 92 texts were confirmed there, and its ledger keeps no words. It is one function to pass in
+  (`takeBack`), once the owner's line has shown that Photon really does it.
 
 ## How it was checked
 Mocked: a stand-in for Photon that answers in the shape of its documentation, read by the real SDK, the real ledger, channel and notifier
 (`photon-confirmation.test.ts`, `photon-delivery.test.ts`, `public-line-load.test.ts`, `imessage-line-view.test.ts`). Each cause has a
-test that failed before. Live on the server since 2026-12-24 22:40Z: the look-ups and Photon's reasons (the numbers above). No notice of
-the new kind has been seen live.
+test that failed before; the second copy was also tested by breaking its code in 29 ways, each noticed. Live on the server since
+2026-12-24 22:40Z: the look-ups and Photon's reasons (the numbers above). Not live: the new notices, and taking a text back.
 
 ## Limits
-- Whether an unconfirmed text is on the phone can only be seen there; the owner was asked on 2026-12-24. Apple keeps a message for a phone
-  that is offline for up to 30 days, so it most likely arrives, maybe late. If the owner finds such texts missing, decision 3 is wrong and
-  they need a second way instead of a notice.
+- **Whether Photon takes a lost text back is not known.** Its documentation (read 2026-12-25) promises it for both kinds of line within two
+  minutes. If it refuses, all stays as before and the log says `photon_take_back_failed` with the status. To see after the deploy: the log's
+  `photon_sent_again`, and `SELECT state, COUNT(*) FROM photon_outbox WHERE again = 'second' GROUP BY state`.
+- The chat shows a line that a message was unsent. If most unconfirmed texts did arrive after all, that is one line in six texts, and no text
+  is lost by it. On iOS 15, macOS 12 and older Apple leaves the first copy where it is, so there the text stands twice.
+- A text of a longer reply that goes out again stands after the parts that arrived.
 - If Photon says "dispatched" for ever, IMPEX cannot know more than that.
 - That the words "no iMessage delivery notices" load the right tool is tested; what a live free model does with them is not.

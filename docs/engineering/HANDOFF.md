@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-25: a text nobody confirms is taken back and sent once more (Claude Code, branch claude/project-thread-2zo8ew, draft PR 273; ADR-0383 decision 5, E-1305, E-1638)
+- Why: 37 of 217 texts on the owner's line were never confirmed; the owner looked for one of them (12-22 10:32 PM) and it was not on his phone. An earlier commit of this PR ended the notices about such texts; that is taken back.
+- Changed: `takeBackLost` in `src/photon/delivery.ts`, column `again` in `photon_outbox` (`outbox.ts`), `takeBack` in `signals.ts`, one more allowed route (`DELETE` of a message) in `capabilities.ts`, wired in `channel.ts`. The public line is unchanged.
+- Verified: see the PR. All mocked: Photon is a stand-in; the SDK, ledger, channel and notifier are the real ones. Never live: Photon taking a text back.
+- For whoever joins it with the big release: a text sent with `unnoted` must not keep its words (pass `again: false` for it).
+- Deploy: the new column is added at the first start, an older version ignores it. Afterwards: log `photon_sent_again` / `photon_take_back_failed`, and the states of the rows with `again = 'second'`.
+- Open: E-1305 (live numbers), E-1637. Next free: E-1639.
+
 ## 2026-12-24: the paid Claude help after its independent review (Claude Code, branch claude/project-thread-4ky1uc, PR 253; E-1900..E-1909)
 - Why: the reviewer found rare cases in which the total could be passed, and unclear rules about whose words count and how the key is kept. No key was ever entered.
 - Changed: `src/models/paid/{spend,claude,key,lock}.ts` (pairs stay pairs, compare after every start, locked key), `src/brain/paid-words.ts` (his words, his no), `src/bridge.ts`, `src/goals/`, `src/maintenance/`, `src/cli/` (the no goes along).
