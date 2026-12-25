@@ -61,7 +61,7 @@ echo "$@" >> "${p("calls")}"
 case "$1" in
   restart) [ -e "${p("conf")}/$2" ] || exit 0
     n=$(cut -d' ' -f2 "${p("units")}/$2"); r=$(sed -n 's/^ExecStart=.*node \\(.*\\)\\/src.*/\\1/p' "${p("conf")}/$2"); rm -f "${p("units")}/$2.down"; echo "$r $((n+1))" > "${p("units")}/$2";;
-  start) shift; for x; do rm -f "${p("units")}/$x.down"; done;;
+  start) if [ -e "${p("stuck")}" ]; then echo "Address already in use" >&2; exit 1; fi; shift; for x; do rm -f "${p("units")}/$x.down"; done;;
   stop) shift
     case " $* " in *" door "*) ;; *" line "*) [ ! -e "${p("knock")}" ] || { echo "Job for line.service canceled." >&2; exit 1; };; esac
     for x; do : > "${p("units")}/$x.down"; done;;
@@ -143,6 +143,20 @@ test("a copy made while something started IMPEX again is not used, and the way b
   assert.equal(s.targets.line!.result, "failed");
   assert.match(s.targets.line!.detail, /line is active during the data copy; the old release is back and healthy/);
   assert.equal(w.running("line"), old);
+  assert.ok(!fs.existsSync(w.p("units/door.down")));
+});
+
+test("a socket that does not open keeps no old release from starting, and that one is started once only", posix, async (t) => {
+  const w = await world(t), old = w.running("line");
+  fs.writeFileSync(w.p("stuck"), "");
+  w.approve({ line: { commit: w.one } });
+  for (let i = 0; i < 3; i++) assert.match((await w.go()).targets.line!.detail, /going back is NOT finished.*Address already in use/);
+  assert.equal(w.running("line"), old);
+  const starts = () => w.calls().split("\n").filter((c) => c === "restart line").length;
+  assert.equal(starts(), 2, "the new release once, the old one once");
+  fs.rmSync(w.p("stuck"));
+  assert.match((await w.go()).targets.line!.detail, /the old release is back and healthy/);
+  assert.equal(starts(), 2);
   assert.ok(!fs.existsSync(w.p("units/door.down")));
 });
 

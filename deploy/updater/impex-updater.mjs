@@ -198,11 +198,16 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     for (const s of sw.services) await attempt(async () => {
       const service = cfg.targets[sw.target].services.find((x) => x.unit === s.unit);
       // Before the first look at its health: with the socket closed even a service that runs well gives no answer.
-      if (service.front) await ctl("start", ...service.front);
+      let shut = false;
+      if (service.front) await attempt(() => ctl("start", ...service.front).catch((e) => { shut = true; throw e; }), true);
+      // The old release was started by an earlier run: only the socket is still missing.
+      if (shut && s.started) return;
       // A disk so full that the end of this cannot be written down brings every run back here: what runs well is then left alone.
-      if (sw.half && !s.restart && !await healthy(service, 0)) return;
+      if ((s.started || (sw.half && !s.restart)) && !await healthy(service, 0)) return;
       await ctl("restart", s.unit);
-      const bad = await healthy(service, service.healthSeconds);
+      s.started = true;
+      if (service.front && !shut) await attempt(() => ctl("start", ...service.front), true);
+      const bad = shut ? "" : await healthy(service, service.healthSeconds);
       // A helper gets a second try and is then reported: it must not make every run restart IMPEX again.
       for (const u of service.after ?? []) await attempt(() => ctl("restart", u).catch(() => ctl("restart", u)));
       // Restarted on its own drop-in and still ill: another restart every three minutes would not help it.
