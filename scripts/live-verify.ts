@@ -14,6 +14,7 @@
 //   live-site      acceptance test 1 "one-shot website": builds, checks in a browser, keeps the wholesale form
 //   live-notify    acceptance test 2 "proactive notification": a background goal ends and the owner is told the truth
 //   live-goal      a long goal (ADR-0363): ten linked files over several work sessions. Only when it is named, it can take two hours
+//                  (`--own --only live-goal`: in an IMPEX of its own, own-impex.ts, when the owner's takes orders only from him)
 //
 // What it changes: the notification test starts ONE small background goal on the running IMPEX (it writes one text file in
 // IMPEX's workspace) and the owner's own channels get ONE notification. Nothing else is created, sent or paid; model calls
@@ -30,12 +31,13 @@ import {
   exitCode, fail, findFile, goalObjective, groqCheck, healthCheck, markdownTable, nodeCheck, ownerEmailsCheck, renderTable, scrub, skip,
   type Api, type ApiFacts, type DoctorRun, type GoalView, type NoteEntry, type Row, type Verdict,
 } from "./live-verify-lib.ts";
+import { startOwnImpex, type OwnImpex } from "./own-impex.ts";
 import { assessCourse, COURSE_TITLE, courseObjective, foldersNamed, runLongGoal } from "./live-goal.ts";
 
 export const CHECK_IDS = ["node-version", "owner-emails", "doctor", "health", "api", "groq-private", "live-research", "live-site", "live-notify", "live-goal"] as const;
 type Id = (typeof CHECK_IDS)[number];
 
-export interface Options { quick: boolean; only: Id[] | undefined; url: string | undefined; limitMin: number; report: boolean }
+export interface Options { quick: boolean; only: Id[] | undefined; url: string | undefined; limitMin: number; report: boolean; own: boolean }
 
 export function parseArgs(argv: string[]): Options {
   const at = (flag: string) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined);
@@ -48,9 +50,11 @@ export function parseArgs(argv: string[]): Options {
     const value = at(flag);
     if (argv.includes(flag) && (!value || value.startsWith("--"))) throw new Error(`${flag} needs a value.`); // else the default is used without a word: this computer's copy, not the server's
   }
+  const own = argv.includes("--own");
+  if (own && (only?.join() !== "live-goal" || argv.includes("--url") || argv.includes("--quick"))) throw new Error("--own goes only with --only live-goal, without --url and --quick: it starts an IMPEX of its own for the long goal.");
   const limit = Number(at("--limit-min") ?? 25);
   if (!Number.isFinite(limit) || limit < 1 || limit > 120) throw new Error("--limit-min takes a number of minutes from 1 to 120.");
-  return { quick: argv.includes("--quick"), only: only as Id[] | undefined, url: at("--url"), limitMin: limit, report: argv.includes("--report") };
+  return { quick: argv.includes("--quick"), only: only as Id[] | undefined, url: at("--url"), limitMin: limit, report: argv.includes("--report"), own };
 }
 
 /** `npm run doctor` as a child process, the way the owner would run it. */
@@ -89,7 +93,7 @@ export function withoutServer(text: string, base: string): string {
 }
 
 /** What a test replaces: the clock of the notification wait, and where the official Node schedule comes from. */
-export interface Deps { pollMs?: number; settleMs?: number; limitMs?: number; schedule?: () => Promise<unknown>; log?: (line: string) => void }
+export interface Deps { pollMs?: number; settleMs?: number; limitMs?: number; schedule?: () => Promise<unknown>; own?: (root: string) => Promise<OwnImpex>; log?: (line: string) => void }
 
 export async function main(argv: string[] = process.argv.slice(2), deps: Deps = {}): Promise<number> {
   const log = deps.log ?? ((line: string) => console.log(line));
@@ -103,8 +107,13 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
   let config: Config | undefined;
   let configProblem = "";
   try { config = loadConfig(process.env); } catch (e) { configProblem = e instanceof ConfigError ? e.message : String(e); }
-  const base = (opts.url ?? `http://127.0.0.1:${config?.apiPort ?? 7700}`).replace(/\/+$/, "");
-  const api: Api = { base, token: config?.secrets.apiToken ?? process.env.IMPEX_API_TOKEN };
+  let own: OwnImpex | undefined;
+  if (opts.own) {
+    log("... an IMPEX of its own starts: no account, no key, none of your data");
+    try { own = await (deps.own ?? startOwnImpex)(root); } catch (e) { console.error((e as Error).message); return 1; }
+  }
+  const base = own?.api.base ?? (opts.url ?? `http://127.0.0.1:${config?.apiPort ?? 7700}`).replace(/\/+$/, "");
+  const api: Api = own?.api ?? { base, token: config?.secrets.apiToken ?? process.env.IMPEX_API_TOKEN };
   const limitMs = deps.limitMs ?? opts.limitMin * 60_000;
   let facts: ApiFacts | undefined;
   const results = new Map<Id, Verdict>();
@@ -114,7 +123,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
     if (up && up.result !== "PASS") return skip("IMPEX is not answering (see health)");
     if (auth && auth.result !== "PASS") return skip("the running IMPEX did not take the token (see api)");
     if (!up || !auth) return skip(`needs the health and api checks (run with --only health,api,${id})`);
-    if (facts?.looksOnly) return skip("this IMPEX takes orders only from its own window and the phone, not from a script (ADR-0408). To run it: IMPEX_WINDOW_CHECK=off in .env and restart IMPEX, afterwards take the line out and restart again");
+    if (facts?.looksOnly) return skip("this IMPEX takes orders only from its own window and the phone, not from a script (ADR-0408). A long goal can run in an IMPEX of its own instead: --own --only live-goal. To run it here: IMPEX_WINDOW_CHECK=off in .env and restart IMPEX, afterwards take the line out and restart again");
     return undefined;
   };
 
@@ -190,10 +199,10 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
       run: async () => {
         const gate = live("live-goal"); if (gate) return gate;
         if (shownBase(base) !== base) return skip("run it on the computer that runs IMPEX: the files are read from its disk");
-        if (!config) return fail("the settings could not be read, so the files cannot be found");
+        if (!config && !own) return fail("the settings could not be read, so the files cannot be found");
         const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14), folder = `coffee-course-${stamp}`;
         const done = await runLongGoal(api, { title: `${COURSE_TITLE} ${stamp}`, prompt: courseObjective(folder), limitMs: Math.max(limitMs, deps.limitMs ? 0 : 60 * 60_000), ...(deps.pollMs ? { pollMs: deps.pollMs } : {}) });
-        return done.problem ? fail(done.problem) : assessCourse(done.goal, foldersNamed(folder, [...(done.roots ?? []), config.dataDir, path.join(root, "workspace")]));
+        return done.problem ? fail(done.problem) : assessCourse(done.goal, foldersNamed(folder, own ? ["data", "workspace"].map((d) => path.join(own.folder, "app", d)) : [...(done.roots ?? []), ...(config ? [config.dataDir] : []), path.join(root, "workspace")]));
       },
     },
   };
@@ -210,6 +219,10 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
     try { v = await checks[id].run(); } catch (e) { v = fail(`the check threw: ${clip(e instanceof Error ? e.message : String(e), 160)}`); }
     results.set(id, v);
     rows.push({ id, name: checks[id].name, result: v.result, evidence: clip(scrub(v.evidence), 400), seconds: Math.round((Date.now() - started) / 1000) });
+  }
+  if (own) {
+    await own.stop();
+    log(`... that IMPEX is stopped; its files and its log stay in ${own.folder}`);
   }
 
   log(`\nIMPEX live verification, ${new Date().toISOString()}, Node ${process.versions.node} (minimum ${MIN_NODE}), IMPEX at ${base}\n`);

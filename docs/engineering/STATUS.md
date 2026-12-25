@@ -38,17 +38,17 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   "Verified capabilities vs not" below and in `docs/evals/`.
 - `docs/capabilities.json`: 75 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
 
-## What runs where (2026-12-25 06:00 UTC, from the deploy reports; `HANDOFF.md`)
+## What runs where (2026-12-25 18:45 UTC, from the deploy reports; `HANDOFF.md`)
 | Where | Runs `main` | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 390de87 | 2026-12-25 05:48 | quit the window, `git reset --hard 8815500c` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261225T054745Z` in the PC's backups folder |
-| Server, owner's agent (`impex.service`) | 390de87 | 2026-12-25 05:42 | `rollback.sh` in the server's backup folder `pre-main-390de87e-20261225T054058Z` (leaves `.env` alone: the server has its own sign-in code since then) |
+| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 00857df | 2026-12-25 18:20 | quit the window, `git reset --hard b17560e6` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261225T181930Z` in the PC's backups folder |
+| Server, owner's agent (`impex.service`) | b3704c66 | 2026-12-25 18:18 | by itself (updater), or the release folder `owner-df7c43708f58` before it; `.env` stays as it is |
 | Server, public iMessage line and its broker | df7c437 | 2026-12-25 18:45 | `rollback.sh` in `pre-public-line-df7c4370-20261225T074614Z` back to 8815500c (the line first, then its broker) |
 | Server, public website (`impex-public.service`) and its broker | 0cbd3cd | 2026-12-13 | public AI is off there |
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
   `git merge-base --is-ancestor <commit> <what runs there>`. Deployed is not live-verified: see "Verified capabilities vs not".
-- **Deploys to the owner's agent on the server without the PC (ADR-0409): installed 2026-12-24, no release through it has succeeded yet** (E-2092; until then by hand). A pull request with `[live]` in its title that names a green commit in
+- **Deploys to the owner's agent on the server without the PC (ADR-0409): works since 2026-12-25** (first one: PR 282, df7c4370, live 07:39Z, away about 50 s). A pull request with `[live]` in its title that names a green commit in
   `deploy/live.json`, merged on the owner's yes. That file says what the server runs, not the table above. Releases made that way lie in `/opt/impex-releases`.
 - Server (956 MB of RAM): each release is a new folder, chosen by the systemd drop-in `impex.service.d/98-photon-release.conf`. `~/impex` holds
   only the shared `.env` and `data/`; copying code there changes nothing that runs. IMPEX is capped at 600 MB plus 256 MB of swap

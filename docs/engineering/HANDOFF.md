@@ -24,8 +24,22 @@ Format:
   lines. After an hour on 8815500c: 3 of 3 real texts answered, line peak 140 of 180 MB, broker 107 of 130 MB. After 10 minutes on df7c4370: no fault, no text came in yet.
 - Verified before, simulated: `public-line-move.test.ts` (a made-up server that fails in five ways), rehearsals there and back, eleven load scenarios under 180 MB.
 - Not verified: a real voice note, picture, PDF, call or weather question on these versions.
-- Open: the owner's voice note from a phone. The restart needs the owner's own answer, in the thread that does it, to a question that names it. The next move is the updater's
-  (ADR-0409, PR 292): it keeps changing the same two drop-ins, `99-release-r202612250746-df7c4370.conf`; add no newer one beside them.
+- Open: the owner's voice note from a phone. The restart needs the owner's own answer, in the thread that does it, to a question that names it. From now on the updater
+  moves the line (ADR-0409, PR 292): it keeps changing the same two drop-ins, `99-release-r202612250746-df7c4370.conf`; add no newer one beside them.
+
+## 2026-12-25: deploys 21 and 22, the way to his PC is open, four pull requests joined (Claude Code, deploy thread, PR 308; E-2045..E-2047)
+- Live: 21 = df7c4370 (long goals 2) on the server 07:37Z, b17560e6 on the PC 07:39Z; 22 = b3704c66 (safeword, PRs 242 and 290) on the server 18:18Z by its own updater, 00857dfe on the PC 18:20Z. The bridge units went in by hand 18:39Z: a job from the server was answered by his PC.
+- Joined here: PRs 299, 291, 293, 207. Added: the fence lets Node read the package.json beside `data/` (E-2047); the bridge test waits until the way is open, because `systemctl` waits for IMPEX alone.
+- Verified: the fence test with a real kernel fence as an ordinary user, red without the cure. Not verified: this release on PC and server.
+- Learned: a program that runs "in the fence" in a test with a stand-in fence proves nothing about the fence; after each deploy run one workspace program on the server.
+- Open: `shut` in `src/app.ts` should cover every fenced server, also one with only the Business OS on.
+
+## 2026-12-25: a long goal tried away from the owner's IMPEX, and four small faults (Claude Code, branch claude/project-thread-gamt8u, after PR 282; E-2145..E-2151)
+- Changed: `scripts/own-impex.ts`, `scripts/live-verify.ts` (`--own`),
+  `src/goals/{worker,acceptance}.ts`, `src/brain/evidence.ts` (a clean report, amounts counted in their part, no proof asked of IMPEX's own line), `src/brain/agent.ts` (the goal hint; a file claimed before a question), `src/brain/deliverables.ts` ("my daily expenses").
+- Verified: whole test run 5,191 tests, 0 fail, 12 skipped; the seven evals pass; types clean (all scripted models). Live, $0: the course goal twice through `--own`, first FAIL by 12 words in one lesson, then PASS (goals 7 and 8 in `docs/evals/live-goals-2026-12-22.md`); E-2151 was cured after them
+- Not verified: `--own` on Windows with a real model. `--own` starts nothing with his keys, accounts or data; a local Ollama on that computer may be asked.
+- Open: two wordings in E-2147; the test `program-guard` wants a fixed order of names (corrected with PR 290).
 
 ## 2026-12-24: the owner's safeword (Claude Code, branch claude/project-thread-lepn7v, draft PR 242; ADR-0404, E-1920..E-1939)
 - Why: the owner asked for a word that always gives him full access, IMPEX's own code included, and that IMPEX cannot give out.
@@ -66,7 +80,7 @@ Format:
 ## 2026-12-25: what was asked is done or said not to be done (Claude Code, branch claude/project-thread-5vph5f, follow-up to PR 204; E-492, E-1495, E-1877..E-1879, E-2010..E-2018)
 - Changed: `src/shared/his-answer.ts` (the fact given after IMPEX's question goes on with the order, both lines), `src/brain/orders.ts` ("done" against the record), `file-claims.ts`, `deliverables.ts` (ordered or perhaps), `src/public/{claims,conversation,files,reminders}.ts` (a missing file goes back once).
 - Verified: whole suite on the joined code (main 390de87e) 5,334 pass, 0 fail, 14 skipped; the seven evals (reliability 54/54). Models mocked.
-- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed.
+- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed. Merged 2026-12-25; E-2022 (three more wordings, a slow check) follows on the same branch: 2,224 tests around it pass.
 - Live: one talk of the public line on free models: PDF and weather after a question came, the spreadsheet did not (E-2018). One talk is no rate; the 20 everyday jobs were not run again on this code.
 - Not verified: PC, server, mailbox jobs. Known misses: a request with two orders of which one was done passes.
 
@@ -112,8 +126,8 @@ Format:
 - Changed: new `deploy/updater/` (program, launcher, timer, configuration), `deploy/live.json` (names the commit that shall run). No application code.
 - Verified: `test/unit/server-updater.test.ts`: real git, folders and HTTP health checks; pretended are systemctl, npm and GitHub's answers.
 - On the server since 23:02Z (from ff82fc41), timer on, four empty runs clean, IMPEX not restarted. How to deploy: ADR-0409.
-- First release (PR 272) failed safely 23:27Z: IMPEX could not be stopped (E-2092). npm inside its 400 MB worked. The fix goes out through the target `updater`.
-- Not verified: a release that goes live through it. Open: E-2091, E-2092; the public line as a further target. The PC updates itself in another thread (`deploy/live-pc.json`).
+- First release (PR 272) failed safely 23:27Z: IMPEX could not be stopped (E-2092). npm inside its 400 MB worked. The fix (PR 275) went out through the target `updater`.
+- 2026-12-25 07:39Z: PR 282 (df7c4370) is the first release that went live through it: away about 50 s, healthy, no restart after. Open: E-2091; the public line as a further target. The PC updates itself in another thread (`deploy/live-pc.json`).
 
 ## 2026-12-24: files that never end, what a web page could take through the browser tool, a window that restarted itself (Claude Code, branch claude/project-thread-t0uwg2, PR 211; E-1767..E-1769, E-1754, E-1940..E-1946, E-1960..E-1969, E-2040..E-2043)
 - Why: on 2026-12-23 at 06:02:16Z the server's memory limit ended IMPEX at 820 MB: a file under `/proc` reports 0 bytes and may never end, and `find_files` with words read "the whole file". On the PC, with full access, a web page could have `.env` and `data/` uploaded to itself through the browser tool, and `.env` overwritten (seen with the real `@playwright/mcp` 0.0.86 and made-up files). After its update the PC's window restarted itself once because its files had been read.

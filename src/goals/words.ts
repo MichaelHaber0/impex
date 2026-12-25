@@ -1,5 +1,6 @@
 import type { Goal, GoalStore } from "./store.ts";
 import { withoutPaid } from "./tools.ts";
+import { showsKept } from "../models/private-data.ts";
 
 // What IMPEX tells him to say about a goal ("resume goal g_1a2b3c4d", "cancel this goal"), carried out at once and without a model
 // (E-1799). It is said most when every free model is at its limit; and a model that was asked went on to do the goal's work in the chat.
@@ -22,6 +23,7 @@ export function goalCommand(store: GoalStore, text: string, o: { now?: () => num
   if (id && !named) return undefined; // it may be a goal of the other computer: a model looks there
   const meant = named ? [named] : store.list().filter(fits).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   if (!meant.length) return undefined;
+  showsKept(...meant); // every answer below names them
   if (meant.length > 1 && !m[2]) {
     return [`${meant.length} goals are ${verb === "resume" ? "waiting" : "open"}. Which one?`, ...meant.map((g) => `- "${g.title}": say "${verb} goal ${g.id}"`), `Or say "${verb} all goals".`].join("\n");
   }

@@ -25,7 +25,7 @@ function rig(opts: { dir?: string; start?: number; rate?: number; quiet?: string
     setTimer: (fn, ms) => { const h = { fn, ms, dead: false }; timers.push(h); return h; },
     clearTimer: (h) => { (h as { dead: boolean }).dead = true; },
     describeMission: (id) => (id === "g_gone" ? undefined : `title of ${id}`),
-    missionLines: () => ["Build the site: working"],
+    missionLines: () => [{ text: "Build the site: working" }],
   });
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "error", secrets: [] });
   const inbox = createInbox(path.join(dir, "inbox.json"), now);

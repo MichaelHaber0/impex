@@ -5,6 +5,7 @@
 import path from "node:path";
 import { z } from "zod";
 import { currentTaskOrigin } from "../brain/initiative.ts";
+import { keptPrivate, showsKept } from "../models/private-data.ts";
 import { officeWords } from "../shared/office-text.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
@@ -67,6 +68,7 @@ const tellsOutside = (ws: Workspace): boolean => { const t = told(ws); return [t
 function summary(ws: Workspace): string {
   const m = ws.meta;
   const { steps, checkpoints } = told(ws);
+  showsKept(m, ...steps.flatMap((s) => s.last), ...checkpoints);
   const files = ws.list();
   const lines = [
     `Workspace ${m.id}: "${m.title}" (${m.status})`,
@@ -124,6 +126,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       if (i.find) {
         const hits = mine.find(i.find);
         if (hits.length === 1) { const ws = get(hits[0]!.id); ws.touch(); return summary(ws); }
+        showsKept(...hits);
         if (hits.length > 1) return `Several workspaces match "${i.find}"; none was opened. Ask Michael which one:\n${hits.map((h) => `- ${h.id}: ${h.title} (last used ${new Date(h.lastUsedAt).toISOString().slice(0, 10)})`).join("\n")}`;
         if (!i.title) return `No workspace matches "${i.find}". Create one with a title and objective if this is new work.`;
       }
@@ -137,11 +140,12 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
           ws.touch();
           return `This conversation already has a project for this, so it is open again and no second one was made (different work needs a title that says what is different).\n${summary(ws)}`;
         }
-        const ws = mine.create({ title: i.title, ...(i.objective ? { objective: i.objective } : {}) });
+        const ws = mine.create({ title: i.title, ...(i.objective ? { objective: i.objective } : {}), ...keptPrivate(i.title, i.objective ?? i.title) });
         ws.record("planned", i.objective ?? i.title, { by: "model", outside: ctx.tainted, session: ctx.sessionId });
         return `Created workspace ${ws.id}: "${ws.meta.title}". It is empty; write files with workspace_write.`;
       }
       const all = mine.list();
+      showsKept(...all);
       return all.length ? `Workspaces:\n${all.map((m) => `- ${m.id}: ${m.title} (last used ${new Date(m.lastUsedAt).toISOString().slice(0, 10)})`).join("\n")}` : "No workspaces yet.";
     },
   };
@@ -416,7 +420,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     input: z.object({ workspace: id, action: z.enum(["save", "restore", "changes"]), id: z.string().max(60).optional(), label: z.string().max(200).optional() }).strict(),
     async run(i, ctx) {
       const ws = get(i.workspace);
-      if (i.action === "save") return `Saved checkpoint ${ws.checkpoint(i.label ?? "checkpoint", ctx.tainted)}.`;
+      if (i.action === "save") return `Saved checkpoint ${ws.checkpoint(i.label, ctx.tainted)}.`;
       const cp = i.id ?? ws.checkpoints().at(-1)?.id;
       if (!cp) return "No checkpoints yet.";
       if (i.action === "restore") { ws.restore(cp); ws.record("attempted", `Restored checkpoint ${cp}`, { by: "tool" }); return `Restored ${cp}.`; }

@@ -32,7 +32,8 @@ test("ledger: how much of a model's minute and day is used, from the provider's 
   assert.equal(ledger.usage("groq/a").minute, 0.375);
   clock.t += 30_000; // past the reset: the provider said it is full again
   assert.equal(ledger.usage("groq/a").minute, 0);
-  assert.equal(ledger.usage("groq/a").day, 0.03); // the day does not come back with the minute
+  // The day does not come back with the minute, but steadily: 52.5 seconds of 24 hours, as Groq counts it (E-2159).
+  assert.ok(Math.abs(ledger.usage("groq/a").day! - (0.03 - 52.5 / 86_400)) < 1e-9);
   // No gauge from the provider: IMPEX's own count against the known limit.
   const own = createLedger({ now: () => clock.t, defaults: () => ({ limits: { rpm: 2 } }) });
   own.begin("ovh/m", 50);

@@ -31,6 +31,19 @@ internet over HTTPS only. With the PC off, an approved security repair waited fo
 9. **The socket in front of a service (`front`) closes and opens with it.** The first release (0c52a9ce, 2026-12-24 23:27Z) failed safely here:
    `impex-ingress.socket` went on listening, a request started its forwarder, which is bound to `impex`, and systemd cancelled the stop.
    The data copy counts only when the service was stopped before and after it.
+10. **The public iMessage line is the target `line`** (only when `live.json` names one): its broker first, then the line, each with its own data
+    copied while it is stopped; the way back goes the other way round and never touches data.
+    - `quiet` waits, however long, until neither the journal nor the database (open texts, answers, jobs, a message in the last three minutes)
+      shows a conversation, and asks again right before the line stops. If somebody talks for ten minutes, the line is left alone, the broker goes
+      back, and the next try comes an hour later; after three tries a new yes is needed. A journal that knows nothing of the unit is a refusal.
+    - `counts` compares the rows of named tables before and right after the start. Fewer rows, or none that can be counted in ten looks, bring
+      the old release back.
+    - Closing the broker's socket also stops `impex-imessage-pilot-broker-relay`, and only a start of the line would start it again: it stands in
+      `after` (measured with real systemd, 2026-12-25).
+    - A change of `deploy/impex-public-memory.conf` or of the units says `hands`.
+
+11. **The drop-in must be the one that decides.** Before anything stops, systemd has to show the folder that the configured drop-in names. After a
+    move by hand with a later file name the updater refuses instead of editing a file without effect.
 
 ## How to deploy
 One pull request and one yes. When the release commit is reviewed and green, add a commit on top that names it in `deploy/live.json`, put `[live]` in

@@ -1,14 +1,16 @@
 // Runs due scheduled tasks through the normal engine (same governor, limits and budget).
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
-import { isTemporaryFailure, plainReason } from "../models/errors.ts";
+import { isTemporaryFailure, plainReason, shareUsedUp } from "../models/errors.ts";
 import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
+import { priorActions } from "../brain/carry-on.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { withLogContext } from "../shared/logger.ts";
 import { filesIn } from "../shared/reply-files.ts";
 import { pause } from "../shared/sleep.ts";
 import type { Job, Schedule } from "./store.ts";
+import { repeatsOften } from "./store.ts";
 import { checkTrigger, describeTrigger } from "./triggers.ts";
 import { own, ownerName } from "../shared/owner.ts";
 import { inTaskScope } from "../models/private-data.ts";
@@ -28,6 +30,8 @@ export interface RunnerOptions {
 
 /** A watch's reply meaning "nothing new": not delivered (ADR-0020). The marker must be the whole reply. */
 export const NO_UPDATE = /^\W*NO[_ ]UPDATE\W*$/i;
+/** The same with what IMPEX itself writes below a small model's answer. */
+const nothingNew = (text: string): boolean => NO_UPDATE.test(text.replace(/\n\n\(Answered by a small model [\s\S]*$/, ""));
 
 const short = (s: string) => (s.length > 70 ? `${s.slice(0, 67)}...` : s);
 
@@ -64,6 +68,10 @@ export function reminderText(job: Pick<Job, "message" | "objective" | "trigger">
 
 /** A one-off job that needs a model run is tried again after a temporary failure: this many tries, spaced like this. */
 const MAX_TRIES = 5;
+/** A next turn this near is the retry of a repeating job that failed, and takes the place of a longer run. */
+const SOON_MS = 3_600_000;
+/** So long after a run that broke off for want of its share the job begins only with room to finish, and turns left out are no failure (E-2160). */
+const SHARE_MS = 24 * 3_600_000;
 const RETRY_AFTER_MIN = [2, 10, 30, 60, 120];
 /** A plain one-off reminder is delivered at least once: if the process dies before it is confirmed it comes again this much later. */
 const REMINDER_RETRY_MS = 2 * 60_000;
@@ -122,8 +130,11 @@ async function pass(app: App, schedule: Schedule, opts: RunnerOptions, wanted: (
 
 async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted: (job: Job) => boolean, claim: (id: string) => boolean): Promise<number> {
   let ran = 0;
-  // Words before watches: a watch asks a website first.
-  for (const job of schedule.due().filter(wanted).sort((a, b) => Number(reminderText(a) === undefined) - Number(reminderText(b) === undefined))) {
+  const from = (opts.now ?? Date.now)();
+  const waitsSince = (job: Job) => !repeatsOften(job, from) ? 0 : Date.parse((job.brokeOffAt && app.recovery?.streak(`job:${job.id}`)?.firstAt) || "") || from;
+  // Words before watches: a watch asks a website first. Then his one-time orders and daily jobs; of the
+  // frequent ones that wait for room (E-2160) the one that has waited longest.
+  for (const job of schedule.due().filter(wanted).sort((a, b) => Number(reminderText(a) === undefined) - Number(reminderText(b) === undefined) || waitsSince(a) - waitsSince(b))) {
     if (opts.signal.aborted) break;
     // Michael's emergency stop (ADR-0200): a plain reminder is only a message and still goes out; anything that needs the
     // model, a trigger check or a tool waits, still due, and runs after the resume.
@@ -204,6 +215,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
     // Outside text in the prompt itself: anyone who can change a watched page or write that email wrote it (E-1698).
     const quotes = job.trigger ? job.trigger.kind !== "uptime" : job.quiet === true && job.lastOutside === true;
     let opens = job.objective;
+    let row = 0; // looks in a row at which a watch fired
     if (job.trigger) {
       let fired;
       try {
@@ -221,9 +233,11 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         app.logger.warn("trigger_check_failed", { job: job.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
         continue;
       }
-      schedule.setTriggerState(job.id, fired.state);
+      row = fired.fired ? (job.triggerState?.row ?? 0) + 1 : 0;
+      schedule.setTriggerState(job.id, { ...fired.state, row });
       if (!fired.fired) continue;
       app.logger.info("trigger_fired", { job: job.id, kind: job.trigger.kind });
+      if (job.trigger.kind === "email") isPrivate = true; // sender, subject and first words of his mail: in what he is told and in the run's prompt (S-02)
       if (job.trigger.notifyOnly) {
         await send(`${short(job.objective)}\n\n${fired.what}`, undefined, fired.what);
         continue;
@@ -232,6 +246,10 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       // The addresses a feed lists stood there before any model read them, like a search result's.
       opens += `\n${"url" in job.trigger ? job.trigger.url : ""}\n${job.trigger.kind === "feed" ? fired.what ?? "" : ""}`;
     }
+    // A watch that fired now and then is not a turn that comes every time.
+    const often = (!job.trigger || row > 3) && repeatsOften(job, (opts.now ?? Date.now)());
+    const nextTurn = () => Date.parse(schedule.list().find((j) => j.id === job.id)?.nextRunAt ?? ""); // moved on before the run
+    const soon = often && nextTurn() - (opts.now ?? Date.now)() <= SOON_MS;
     try {
       const reply = await inTaskScope(isPrivate || (job.quiet === true && job.resultPrivate === true), () => withLogContext({ job: job.id }, () => app.orchestrator.handle(session, carriedOn ? CARRY_ON : prompt, {
         signal: opts.signal,
@@ -241,21 +259,23 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         job: job.id,
         // Nobody watches it who could press Stop, and the jobs after it wait (E-412).
         maxTimeMs: app.config.goals.sessionMs,
+        ...(often ? { often: soon ? "soon" as const : "today" as const } : {}),
+        ...(often && (opts.now ?? Date.now)() - Date.parse(job.brokeOffAt ?? "") < SHARE_MS ? { roomFirst: true as const } : {}),
         ...(carriedOn ? { resume: true } : {}),
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
       })));
       isPrivate ||= reply.private === true;
       if (oneOffModelRun) schedule.complete(job.id); // it ran: the one-off is done
-      if (job.quiet && NO_UPDATE.test(reply.text)) {
+      // It failed before and he was told: tell him it works again (ADR-0243). A quiet failure that mended itself says nothing.
+      const mended = app.recovery?.ok(`job:${job.id}`);
+      if (mended?.recovered) { await send(`Back to normal: ${short(job.objective)} ran fine again after ${mended.failures} failed ${mended.failures === 1 ? "try" : "tries"}.`, undefined, undefined, undefined, "resolved"); app.recovery.clear(`job:${job.id}`); }
+      if (job.quiet && nothingNew(reply.text)) {
         app.logger.info("schedule_quiet", { job: job.id });
         continue;
       }
       // A regular task that still answered "nothing new" sends a plain sentence, never the code word.
-      if (!job.quiet && NO_UPDATE.test(reply.text)) reply.text = "Nothing new to report this time.";
+      if (!job.quiet && nothingNew(reply.text)) reply.text = "Nothing new to report this time.";
       schedule.setResult(job.id, reply.text, { private: isPrivate, outside: session.messages.some((m) => m.untrusted === true) });
-      // It failed before and he was told: tell him it works again (ADR-0243). A quiet failure that mended itself says nothing.
-      const mended = app.recovery?.ok(`job:${job.id}`);
-      if (mended?.recovered) { await send(`Back to normal: ${short(job.objective)} ran fine again after ${mended.failures} failed ${mended.failures === 1 ? "try" : "tries"}.`, undefined, undefined, undefined, "resolved"); app.recovery.clear(`job:${job.id}`); }
       // It messaged him itself during the run: sending the reply as well would tell him twice.
       if (reply.steps.some((s) => s.tool === "notify_michael" && s.ok)) continue;
       // Which model answered is noise in a message that arrives hours later; a real problem (an unfinished plan) is not.
@@ -276,10 +296,22 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         continue; // stays on the schedule, already moved to its next try
       }
       if (oneOffModelRun) schedule.complete(job.id);
+      // Its share of the free models is used up (E-2160). He hears once that turns are left out for it, and of a failure only when a day
+      // went by without a finished run.
+      const share = often && shareUsedUp(e), midway = share && session.messages.some((m) => m.role === "assistant");
+      if (midway && schedule.brokeOff(job.id)) await send(`${short(job.objective)}: I have to leave out some turns of this task from now on. The free models that may do it have only so much a day, and a part of that stays free for your own messages. If it runs less often, or has less to do each time, fewer turns are left out.`);
       // A repeating task (ADR-0243): a passing failure is waited out quietly a few times; he hears once, with the exact
       // blocker, when it gives up or cannot pass by itself. His own cancel is not a failure.
-      if (!oneOffModelRun && !job.trigger && app.recovery && !opts.signal.aborted) {
-        const d = app.recovery.fail(`job:${job.id}`, e, short(job.objective));
+      // A watch that already did something outside about this news (an email sent) says so at once: a second try could do it twice.
+      if (!oneOffModelRun && (!job.trigger || (often && !priorActions(session.messages, app.tools).length)) && app.recovery && !opts.signal.aborted) {
+        const d = app.recovery.fail(`job:${job.id}`, e, short(job.objective), midway || (share && job.brokeOffAt) ? SHARE_MS : 0);
+        // What this look found is not lost while a passing failure is waited out: the next look finds it again.
+        if (job.trigger && d.failure.temporary) schedule.setTriggerState(job.id, { ...job.triggerState, row });
+        // Its next turn comes soon and is the retry: started over in between, a failing job used up the free models (E-2155).
+        if (d.action === "retry" && often && nextTurn() - (opts.now ?? Date.now)() <= SOON_MS) {
+          app.logger.info("schedule_waits_for_next_turn", { job: job.id, attempt: d.attempt, kind: d.failure.kind });
+          continue;
+        }
         if (d.action === "retry") {
           schedule.retryLater(job.id, (opts.now ?? Date.now)() + d.retryInMs);
           app.logger.info("schedule_recovery_retry", { job: job.id, attempt: d.attempt, kind: d.failure.kind });

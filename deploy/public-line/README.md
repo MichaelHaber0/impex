@@ -2,7 +2,8 @@
 
 For `impex-imessage-pilot.service` (the line) and `impex-pilot-broker.service` (its broker). Real people use this line: nothing here prints
 a text, a name, a number or an id. Restarting either unit needs the owner's word.
-Once the server's updater moves this line (ADR-0409), don't use this beside it: it would add a newer drop-in, and the updater's would no longer count.
+Since 2026-12-25 the server's updater moves this line (ADR-0409, `deploy/live.json`). This is the way by hand, for when the updater is switched off:
+it adds a newer drop-in, and the updater refuses to work while systemd uses another one than its own.
 
 1. `git -c core.autocrlf=false archive --format=tgz <commit> -o release.tgz`, copy it and this folder to the server.
 2. `sudo bash prepare.sh <old> <new> release.tgz <fingerprint>`: two new folders beside the running ones, checked, and a backup folder with
