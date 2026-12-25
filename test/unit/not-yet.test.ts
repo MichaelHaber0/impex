@@ -49,6 +49,12 @@ test("E-2022: an ordered mail goes although what he dictates, or says of someone
     "Email bob@example.com the quote and tell Jane don't send anything back.", "Email bob@example.com the quote. I'll send it to Rita myself.", 'Email bob@example.com the quote and tell him "No, don\'t send it".']) assert.equal((await sent("full", [text])).mails, 1, text);
 });
 
+test("E-2027: a bare \"ok dont\" as his whole answer holds the mail", async () => {
+  const ORDER = "Email bob@example.com the quote for the towels.";
+  for (const text of ["ok dont", "okay, don't", "nvm dont", "never mind, don't do it", "uh dont", "yeah dont"]) assert.equal((await sent("full", [ORDER, text])).mails, 0, text);
+  for (const text of ["ok send it", "ok, dont worry, send it"]) assert.equal((await sent("full", [ORDER, text])).mails, 1, text);
+});
+
 test("E-2025: a mail ordered and taken back in the same message is held, whatever word he takes it back with", async () => {
   const ORDER = "Email bob@example.com the quote for the towels.";
   for (const back of ["actually dont send it", "hmm dont send it", "on second thought dont send it yet", "oh wait, please don't send it"]) assert.equal((await sent("full", [`${ORDER} ${back}`])).mails, 0, back);
