@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { answersQuestion } from "../../src/brain/question-back.ts";
+import { playbookHold } from "../../src/playbooks/gate.ts";
 import { fakeGmail } from "./fake-gmail.ts";
 import { testApp } from "./helpers.ts";
 
@@ -41,4 +42,24 @@ test("E-2020: what his newest message says not to send does not go out, whatever
 test("E-2021: a \"don't\" about something else leaves the mail he orders alone", async () => {
   const ORDER = "Email bob@example.com the quote for the towels.";
   for (const text of ["yes send it, and dont email anyone else", "reply yes, but dont send my address", "why dont you just send it", "tell the client we do not send parcels abroad", "email bob@example.com that we do not send parcels abroad"]) assert.equal((await sent("full", [ORDER, text])).mails, 1, text);
+});
+
+test("E-2022: an ordered mail goes although what he dictates, or says of someone else, speaks of not sending", async () => {
+  for (const text of ['Email bob@example.com the quote and tell him "don\'t send anything back".', "Email bob@example.com that we usually don't send anything out on Sundays.",
+    "Email bob@example.com the quote and tell Jane don't send anything back.", "Email bob@example.com the quote. I'll send it to Rita myself.", 'Email bob@example.com the quote and tell him "No, don\'t send it".']) assert.equal((await sent("full", [text])).mails, 1, text);
+});
+
+test("E-2025: a mail ordered and taken back in the same message is held, whatever word he takes it back with", async () => {
+  const ORDER = "Email bob@example.com the quote for the towels.";
+  for (const back of ["actually dont send it", "hmm dont send it", "on second thought dont send it yet", "oh wait, please don't send it"]) assert.equal((await sent("full", [`${ORDER} ${back}`])).mails, 0, back);
+  assert.equal((await sent("full", [`${ORDER} Tell him on Monday we actually dont send towels abroad.`])).mails, 1);
+});
+
+test("E-2022: what he takes back or keeps for himself is held as well, and a message full of empty lines costs no time", async () => {
+  const ORDER = "Email bob@example.com the quote for the towels.";
+  for (const text of ["send it? no dont", "send it? nah", "send it? nah not yet", "draft a mail to rita, ill send it later myself", "dont mail anything out today", "draft the email to tom, i will send it myself", "1850. no wait, don't", "actually dont", "hmm dont", "on second thought don't"]) assert.equal((await sent("full", [ORDER, text])).mails, 0, text);
+  for (const text of ["send it, dont email anyone else", "yes send it, dont send anything to rita", "send it, i can send the photos myself", "email jon that i dont send anything out on sundays"]) assert.equal((await sent("full", [ORDER, text])).mails, 1, text);
+  const from = performance.now();
+  playbookHold({ tool: "email_send", input: { to: "bob@example.com" }, risk: "consequential", earlier: [] }, { said: ["\n".repeat(20_000)] });
+  assert.ok(performance.now() - from < 200);
 });

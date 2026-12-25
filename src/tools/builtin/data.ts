@@ -558,7 +558,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
     csv: z.string().min(1).max(200_000).optional().describe("The table itself as CSV text with a header row, instead of a file: a list you put together (leads, prices, a plan). Save it with save_as."),
     sheet: z.string().max(100).optional().describe("Excel: which sheet (default the first)."),
     steps: z.array(step).max(30).optional().describe("Done in order, e.g. [{op:'clean'},{op:'dedupe',by:['email']},{op:'filter',column:'state',is:'=',value:'NY'},{op:'group',by:['city'],aggregates:[{fn:'count'},{fn:'sum',column:'revenue'}]},{op:'sort',by:'sum of revenue',desc:true}]."),
-    save_as: z.string().max(500).optional().describe("Save the result: .csv, .xlsx (a real Excel file) or .json."),
+    save_as: z.string().max(500).optional().describe("Save the result: .xlsx (a real Excel file: use it when a person asks for a spreadsheet), .csv (when CSV is asked for or a program reads it) or .json."),
     overwrite: z.boolean().optional().describe("Allow replacing an existing file at save_as."),
     show: z.number().int().min(0).max(50).optional().describe("How many rows to show (default 10)."),
     chart: z.object({

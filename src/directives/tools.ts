@@ -5,11 +5,19 @@
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
+import { holdPrivate } from "../models/private-data.ts";
+import { hideContacts } from "../shared/hide-contacts.ts";
 import { ACTIONS, describeRule, type DirectiveStore } from "./store.ts";
 import { liftsRule, setsRule } from "./owner.ts";
 
 export const RULES_GROUP = "rules";
 export const RULES_DESCRIPTION = "Michael's standing rules (\"don't ... until I say so\") and muted subjects (\"stop reminding me about ...\"): list, record, change, lift";
+
+/** His rules in his own words. One that names an address or a number makes the conversation private: it is told in full only there (E-93). */
+const inFull = (text: string): string => {
+  if (hideContacts(text) !== text) holdPrivate(text);
+  return text;
+};
 
 /** Michael's own message in the running task, or why there is none. */
 function ownerWords(): { said: string } | { refused: string } {
@@ -35,7 +43,7 @@ export function ruleTools(store: DirectiveStore, o: { now?: () => number } = {})
       const ended = all.filter((d) => d.status !== "active").sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? "")).slice(0, 5);
       const lines = [active.length ? "In force:" : "No standing rules are in force.", ...active.map((d) => `- ${describeRule(d)}`)];
       if (ended.length) lines.push("Ended recently:", ...ended.map((d) => `- rule ${d.n}: "${d.said}" (${d.status}${d.endedAt ? ` ${d.endedAt.slice(0, 10)}` : ""})`));
-      return lines.join("\n");
+      return inFull(lines.join("\n"));
     },
   };
 
@@ -85,10 +93,10 @@ export function ruleTools(store: DirectiveStore, o: { now?: () => number } = {})
       const d = store.get(rule);
       if (!d || d.status !== "active") throw new Error(`There is no rule ${rule} in force.`);
       if (!liftsRule(owner.said, d)) {
-        throw new Error(`Not lifted: Michael's own message does not lift rule ${d.n} ("${d.said}"). It stays in force until he says so himself, for example "lift rule ${d.n}".`);
+        throw new Error(inFull(`Not lifted: Michael's own message does not lift rule ${d.n} ("${d.said}"). It stays in force until he says so himself, for example "lift rule ${d.n}".`));
       }
       store.lift(d.id, owner.said);
-      return `Rule ${d.n} lifted ("${d.said}"). What it held back may go ahead now.`;
+      return inFull(`Rule ${d.n} lifted ("${d.said}"). What it held back may go ahead now.`);
     },
   };
   return [list, set, lift];

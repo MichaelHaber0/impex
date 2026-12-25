@@ -179,3 +179,10 @@ test("E-1410: the window can answer a chat's question as well, and a stop word i
   await other.hub.idle();
   assert.equal(s.gemini.calls.length, 1, "stopped: no further model call");
 });
+
+test("E-2169: what is taken in of a typed answer goes through `read` (his safeword goes out there)", async () => {
+  const prompts = createPrompts({ reach: async () => true, read: (text) => text.replace("secret", "").trim() });
+  const answer = prompts.ask({ question: "Which colour?", kind: "text" }, new AbortController().signal);
+  prompts.answer(prompts.open()[0]!.id, "blue secret");
+  assert.deepEqual(await answer, { text: "blue" });
+});

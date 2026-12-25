@@ -17,6 +17,29 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-25: a long goal tried away from the owner's IMPEX, and four small faults (Claude Code, branch claude/project-thread-gamt8u, after PR 282; E-2145..E-2151)
+- Changed: `scripts/own-impex.ts`, `scripts/live-verify.ts` (`--own`),
+  `src/goals/{worker,acceptance}.ts`, `src/brain/evidence.ts` (a clean report, amounts counted in their part, no proof asked of IMPEX's own line), `src/brain/agent.ts` (the goal hint; a file claimed before a question), `src/brain/deliverables.ts` ("my daily expenses").
+- Verified: whole test run 5,191 tests, 0 fail, 12 skipped; the seven evals pass; types clean (all scripted models). Live, $0: the course goal twice through `--own`, first FAIL by 12 words in one lesson, then PASS (goals 7 and 8 in `docs/evals/live-goals-2026-12-22.md`); E-2151 was cured after them
+- Not verified: `--own` on Windows with a real model. `--own` starts nothing with his keys, accounts or data; a local Ollama on that computer may be asked.
+- Open: two wordings in E-2147; the test `program-guard` wants a fixed order of names (corrected with PR 290).
+
+## 2026-12-24: the owner's safeword (Claude Code, branch claude/project-thread-lepn7v, draft PR 242; ADR-0404, E-1920..E-1939)
+- Why: the owner asked for a word that always gives him full access, IMPEX's own code included, and that IMPEX cannot give out.
+- Changed: new `src/override/` (`word`, `words`, `safeword`, `keeper`, `access`, `gate`, `sweep`, `says`) and `src/self/approved.ts`; its hooks in `src/governor*.ts`, `src/orchestrator.ts`, `src/brain/agent.ts`, `src/directives/store.ts`, `src/business-os/policy.ts`, `src/app.ts`, `src/bridge.ts`, `src/chat/hub.ts`, the four chat channels, `src/http/server.ts` and its page, `src/tools/registry.ts`, `src/tools/builtin/{code,pc,protected}.ts`, `src/models/router.ts`, `src/shared/logger.ts`, `src/self/{journal,claude}.ts`, `src/cli/{main,commands,sync,boot}.ts`. Without a safeword set nothing behaves differently.
+- For anyone who touches this: code hears the word before anything keeps the message. A new way in for texts calls `safeword.hear` (what he types himself) or `safeword.clean` (all else) first; a new place that saves or sends text goes through `safeword.hide`. Only a refusal with a `why` can become a question. Never write his word or its fingerprint anywhere; tests use a made-up one. `src/public/` must not import `src/override/`. A new file that holds a spending limit goes into `MONEY_CODE` (`protected.ts`), and a tool that changes a limit sets `guardsMoney`: then full access never answers its question.
+- An independent review found ten points (E-1930..E-1939); all are answered in the code, each with a test, and held in its second look (b2940b72). More ways of asking for a first word were added after it.
+- Joined with d19b5e51 on 2026-12-25 (main 55231de3 and PRs 282, 290). While full access is open, `watchProgram` looks after `MONEY_CODE` as well as `SAFETY_CODE`. A question with `hisOwn` (money, a stored secret, anything asked while full access is open) takes a yes only from his window or phone, also in an IMPEX that knows no window. The server's word about full access to the PC now carries the PC's key (`pcFetch`); without it "close full access" from the phone would not have arrived. Verified: typecheck clean; 5,632 tests in 521 files, 17 skipped; five failed in the full run and pass now: four stand-ins of the safeword tests that did not know the new `/health` question and the new check of orders, and one timing test of the public line that passes alone; all seven evals pass. All mocked, the window in a real headless Chrome.
+- Not verified: anything live, no real phone, PC or server (E-1920).
+- Open: merge and deploy on the owner's word; then he sets a new word himself, the first one stands in a chat. E-1921, E-1922 (the desktop pet never gets an answer, on main). Holds before the deploy: the reviewer's word on the joined commit. Next free: E-1924, ADR 0405.
+
+## 2026-12-25: The server reaches the owner's PC, and deploys 18 to 20 (Claude Code, deploy thread, branch claude/project-thread-t0uwg2; E-2045)
+- Changed: two units in `deploy/` that lead from IMPEX's own network to the tunnel's port, `src/bridge.ts` (real cause in the record), `src/shell/fence.ts` (a server without its fence starts no program, E-2046; workspace programs, product checks and ffmpeg run in it too, E-2077), two benchmark cases whose stand-in model said "done" without doing anything.
+- Verified: both ends with a real systemd on GitHub's machine, also after a restart of IMPEX; unit tests. Not verified yet: on the server (needs the owner's yes; what to prove: `docs/zero-cost-egress.md`).
+- Live: 18 = 1ef2dde8, 19 = 8815500c (big release, also the public line), 20 = 390de87e (who is asking) on the server 05:42Z and the PC 05:48Z. After 20: health, tokens, fence, `check:browser` 15 of 15 good; the sign-in code alone may give no orders on the PC.
+- Learned: port 7700 belongs to `impex-ingress.socket`: start it before waiting for health.
+- Open: cloud_do, a real call and a real text on this version; the paid models with a real key.
+
 ## 2026-12-25: long goals on free models, second part (Claude Code, branch claude/project-thread-gamt8u, follow-up to PR 200; ADR-0392, E-1796..E-1799, E-1950..E-1959, E-1995, E-1996, E-1998, E-1999, E-2005, E-2008, E-2009)
 - Changed: `src/goals/` (`asked.ts`: the check also judges the pieces of the request; `words.ts`: resume, pause, cancel without a model; `acceptance.ts`, `worker.ts`), `src/shared/office-text.ts` (Word, Excel,
   PowerPoint for project files), `src/workspace/browser.ts`, `deliver.ts`, `src/brain/{agent,intent}.ts` ("in the background" starts a goal). No new setting or dependency.
@@ -40,7 +63,7 @@ Format:
 ## 2026-12-25: what was asked is done or said not to be done (Claude Code, branch claude/project-thread-5vph5f, follow-up to PR 204; E-492, E-1495, E-1877..E-1879, E-2010..E-2018)
 - Changed: `src/shared/his-answer.ts` (the fact given after IMPEX's question goes on with the order, both lines), `src/brain/orders.ts` ("done" against the record), `file-claims.ts`, `deliverables.ts` (ordered or perhaps), `src/public/{claims,conversation,files,reminders}.ts` (a missing file goes back once).
 - Verified: whole suite on the joined code (main 390de87e) 5,334 pass, 0 fail, 14 skipped; the seven evals (reliability 54/54). Models mocked.
-- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed.
+- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed. Merged 2026-12-25; E-2022 (three more wordings, a slow check) follows on the same branch: 2,224 tests around it pass.
 - Live: one talk of the public line on free models: PDF and weather after a question came, the spreadsheet did not (E-2018). One talk is no rate; the 20 everyday jobs were not run again on this code.
 - Not verified: PC, server, mailbox jobs. Known misses: a request with two orders of which one was done passes.
 
@@ -51,7 +74,7 @@ Format:
 - Not verified: a live model, a real phone.
 - Open: text made only of words with one beginning still takes about 2 s; 205-25's wider suggestion.
 
-## 2026-12-24: the website builder finishes a site on free models (Claude Code, branch claude/project-thread-715u7p, PR #210; ADR-0360..0362, E-1298, E-1392, E-1399..E-1419, E-1970..E-1989, E-2050..E-2069, E-2130..E-2139, E-2165..E-2168)
+## 2026-12-24: the website builder finishes a site on free models (Claude Code, branch claude/project-thread-715u7p, PR #210; ADR-0360..0362, E-1298, E-1392, E-1399..E-1419, E-1970..E-1989, E-2050..E-2069, E-2130..E-2139, E-2165..E-2169)
 - Why: on 04699b35 a free model needed 879 s for one site, had 5 of 6 descriptions refused, wrote the form by hand and found no pictures. Nearly every stop was IMPEX's own.
 - Changed: `src/sitebuilder/` (new: `spec-read`, `markup`, `fix`, `facts`, `owner-words`, `asked-forms`, `picture-words`, `unfinished`, `hand-edits`), what a passed check stands for in `src/brain/{evidence,deliverables,plan,step-work,carry-on}.ts`, questions nobody can answer in `src/notify/prompts.ts` + `src/chat/{hub,questions}.ts`, bracket repair in `src/models/providers/tool-args.ts`, message boxes in `src/workspace/browser.ts`.
 - Verified: every website-builder test file with real headless Chrome, the seven offline evals, CI on the PR. Independent reviewers ran attack scripts four times; every finding is a test or a row in `ISSUES.md`.
@@ -83,6 +106,7 @@ Format:
 - Deploy: `deploy/impex-egress.service` lets `api.anthropic.com` through, a step as root on the server; `IMPEX_PC_TOKEN` must be set there, or the server does not know that the PC's count belongs to the total. Nothing is spent until the owner enters his key in the window.
 - For anyone who touches this: a new way to spend money goes through `gate.ts` or not at all. In Node 24 `fs.writeFileSync(path, text, { flush: true })` does not flush a string, so `spend.ts` opens, writes, syncs and closes by itself.
 - Open: E-1892 (one call by name after the deploy, against the Console's usage page), E-1893 (prices, before 2027-06-21), E-1894. Next free here: E-1896, ADR 0403.
+
 ## 2026-12-24: limits around the programs IMPEX starts, tables, uploads, the server's workspace (Claude Code, branch claude/project-thread-t0uwg2, PR 269; ADR-0408, E-2044, E-1754, E-2070..E-2074)
 - Changed: `src/shared/own-*.ts` (new), `src/tools/builtin/{protected,github,code,pc,data}.ts`, `src/shell/fence.ts`, `src/shared/office-text.ts`, browser upload rules, `scripts/window-check.ts`. Details of E-2070 to E-2072 follow after the deploy.
 - Verified: at f44978d all of GitHub's checks are green on Linux and Windows; two independent reviews approved that commit; rehearsed from the running release and back. Documents and `deploy/live.json` came on top.
@@ -179,14 +203,3 @@ Format:
 - Not verified: the server, the PC, a phone; whether the server reaches the three music services (public hosts are allowed there, no new line in `impex-egress.service`).
 - After PR 202, own pull request: E-1910 (`not` phrases in `playbooks/library.ts`, asked through `means`) and E-1919 (`asksWhatHeMeant` in `brain/hesitation.ts`).
 - Open: One song and one mistyped reminder on each line from a phone after the deploy. Tests whose old wording changed on purpose are listed in the PR. No setting, no data change; `src/public/` changes, so the public line needs its own release.
-
-## 2026-12-23 and 24: the rest of the open issue list (Claude Code, branch claude/project-thread-wplegv, draft PR #207; ADR-0372..0374, E-1480..E-1499)
-- Why: the owner wanted everything done. Each open row nobody held was reproduced on main 58890260 or later before it was touched; 37 rows are closed with their evidence, 31 of them fixed long ago or a decision already made.
-- Changed, by row: quoted words (E-930, E-1480), private data on other ways out, in voices and in what a private task leaves behind (E-93, E-1481, E-1482, E-1222, E-1498), vault (E-444), owner's name (E-301), web search from a server (E-95, E-1483, E-1484), recipients, phone numbers and pasted pictures (E-907, E-1205, E-1487, E-1488, E-1496, E-1497), the search in old talks (E-1499), learned style (E-211), scheduler lanes (E-1489, E-412), model record (E-775, E-1486), files by mail (E-307), restart at once (E-1492), "Done." (E-1493), requests for a file in other words and a formula taken for one (E-492, E-1494), and the small rows of `ISSUES.md` marked "fixed on the branch".
-- Reviewed three times by another Claude thread (`/mnt/project-files/qa/pr207-review/REVIEW.md`, scripts in `repro/`): 21 findings and some remarks, all confirmed. Fixed, each with a test that failed before, but for what the rows E-492 and E-1495 call open.
-- The unknown ffmpeg on the server (2026-12-16 entry below) was IMPEX's own nightly test run at 03:30, whose picture test needed 1.9 GB (E-1491; the server's log fits every night but one). The run is gone and the test needs 149 MB.
-- Old PRs 9, 29, 32, 40, 42, 83, 135 compared with main: none is needed any more, what was missing from 83 and 135 is here (E-16).
-- Verified: mocked, except `docs/evals/web-search-2026-12-22.md` (live from a container), headless Chrome for E-125 and E-872, and `live-verify.ps1` on GitHub's Windows runner. The full run is in the PR. Not verified: PC, server, phone, any keyed provider.
-- For the deploy: a vault opened with its passphrase on this version cannot be opened by an older one, so keep a copy of the file and update PC and server together. A Business OS that is switched on now really searches the web and opens shops' sites (E-1483); in dry run it still sends nothing.
-- For a branch that joins this one: `/mnt/project-files/qa/pr207-joins/README.md`. A new store that a model fills and another chat reads needs `keptPrivate` and `showsKept` (E-1498) and `keepsText` (E-907); IMPEX's own words shown again need `OWN_LINE` (E-1496).
-- Open for the owner or the PC: the rows whose status says so. This block is used up.

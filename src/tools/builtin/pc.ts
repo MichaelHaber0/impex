@@ -3,7 +3,7 @@
 // (PowerShell on Windows, bash on the Linux server) is the one way out of the process, injected as `exec` so
 // unit tests never start it. On Linux only the headless part exists: commands, files, system info.
 import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
-import { fileWriteRefusal, runGuarded } from "./protected.ts";
+import { fileWriteRefusal, keepFirst, runGuarded, type ProtectedOptions } from "./protected.ts";
 import { openForRead, readdirChecked, startChecked, writeChecked } from "../../shell/opened.ts";
 import { namesFolder } from "../../workspace/paths.ts";
 import { readStart } from "../../shared/read-start.ts";
@@ -49,6 +49,8 @@ export interface PcOptions {
   /** IMPEX's own folder and data folder: their safety code and state are never written by these tools (ADR-0281). */
   selfRoot?: string;
   dataDir?: string;
+  /** Keeps a file of IMPEX's program as it was before a change made with full access open (ADR-0404). */
+  keep?: ProtectedOptions["keep"];
   /** This is the server his computer writes to over ssh (ADR-0408). */
   linked?: boolean;
   /** Knows when IMPEX itself pressed a key or a button, for whoever takes messages from its window (ADR-0408). */
@@ -187,7 +189,7 @@ export function sendKeysLiteral(text: string): string {
 const SENSITIVE = /(^|[\\/])(\.env[^\\/]*|\.ssh|\.aws|\.gnupg|\.kube|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx)|login data[^\\/]*|web data[^\\/]*|local state|logins\.json|key[34]\.db|cookies[^\\/]*|credentials[^\\/]*|[^\\/]*wallet[^\\/]*|[^\\/]*password[^\\/]*|\.npmrc|\.netrc|\.git-credentials|\.pypirc|application_default_credentials[^\\/]*|client_secret[^\\/]*|service[-_]?account[^\\/]*\.json|\.credentials[^\\/]*|oauth_creds\.json|access_tokens\.db|msal_token_cache[^\\/]*|rclone\.conf|\.(bash|zsh|sh|python|psql|mysql|node_repl)_history|consolehost_history\.txt|token\.json)([\\/]|$)|[\\/]\.docker[\\/]config\.json$|[\\/]\.codex[\\/]auth\.json$|[\\/](\.config[\\/]gh|github cli)[\\/]hosts\.yml$/i;
 
 // IMPEX's own secret stores (keys, vault, OAuth tokens, push subscriptions, the sales mailbox login), found by name wherever the folder is.
-const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|paid-claude[^\\/]*\.json[^\\/]*|vault[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*|data[\\/](?:email|email-sent|hooks)\.json[^\\/]*)$|[\\/]data[\\/]sessions([\\/]|$)/i;
+const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|paid-claude[^\\/]*\.json[^\\/]*|vault[^\\/]*\.json[^\\/]*|safeword[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*|data[\\/](?:email|email-sent|hooks)\.json[^\\/]*)$|[\\/]data[\\/]sessions([\\/]|$)/i;
 
 /** A secret by its name, or because a link or junction leads to one (a third-party repository can ship `notes.txt -> ~/.env`). */
 export function isSensitivePath(p: string): boolean {
@@ -264,7 +266,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   const exec = opts.exec ?? hostExec(platform);
   const now = opts.now ?? Date.now;
   const where = desktop ? "the PC" : "this server";
-  const guarded = { selfRoot: opts.selfRoot, dataDir: opts.dataDir, linked: opts.linked };
+  const guarded: ProtectedOptions = { selfRoot: opts.selfRoot, dataDir: opts.dataDir, linked: opts.linked, keep: opts.keep };
   /** Opening something, and hands on the keyboard and the mouse, can start a program too. */
   const starts = (ctx: ToolContext, run: () => Promise<string>): Promise<ToolOutput> =>
     runGuarded("", undefined, guarded, async () => ({ text: await run(), failed: false }), { tainted: ctx.tainted, what: "What this started" });
@@ -331,11 +333,12 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     risk: "consequential",
     riskFor: (i): Risk => (isInside(opts.workspace, i.path) && !isSensitivePath(i.path) ? "reversible" : "consequential"),
     input: writeInput,
-    async run({ path: p, content, append }) {
+    async run({ path: p, content, append }, ctx) {
       const file = path.resolve(p);
       if (namesFolder(p)) throw new Error(`${p} names a folder: give the file a name too. Folders are made with the files in them.`);
       const refusal = fileWriteRefusal(guarded, file);
       if (refusal) throw new Error(refusal);
+      keepFirst(guarded, file);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       writeChecked(file, content, { append: Boolean(append) });
       return `${append ? "Appended" : "Wrote"} ${content.length} characters to ${file}.`;

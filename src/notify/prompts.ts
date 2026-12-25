@@ -31,6 +31,8 @@ export interface PromptsOptions {
   reach(p: Prompt): Promise<boolean>;
   /** How long a question waits for him (default 15 minutes). */
   waitMs?: number;
+  /** What is taken in of an answer he typed (his safeword goes out first, ADR-0404). */
+  read?(text: string): string;
 }
 
 export function createPrompts(o: PromptsOptions): Prompts {
@@ -65,7 +67,7 @@ export function createPrompts(o: PromptsOptions): Prompts {
     answer(id, text) {
       const x = pending.get(id);
       if (!x) return false;
-      x.resolve({ text });
+      x.resolve({ text: o.read ? o.read(text) : text });
       return true;
     },
   };

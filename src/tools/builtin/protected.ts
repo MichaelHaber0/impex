@@ -11,8 +11,9 @@
 // Limits: see ADR-0281 and ADR-0408.
 import fs from "node:fs";
 import path from "node:path";
+import { fullAccessOpen } from "../../brain/initiative.ts";
 import { knownFolders, type KnownFolders } from "../../shared/known-folders.ts";
-import { holdOwn, ownsData, type Change, type OwnPlace } from "../../shared/own-files.ts";
+import { holdOwn, ownsData, wroteOwn, type Change, type OwnPlace } from "../../shared/own-files.ts";
 import { PERMISSION_STATE, ownStateFiles, ownStateFolders } from "../../shared/own-state.ts";
 import { realish } from "../../shared/realpath.ts";
 import { settingsFiles } from "../../config/env-file.ts";
@@ -35,14 +36,28 @@ export const SAFETY_CODE: readonly string[] = [
   "src/tools/builtin/hands.ts", "src/tools/builtin/own-door.ts", "src/config/own-secrets.ts", "src/config/env-file.ts",
   "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/shared/own-files.ts", "src/shared/own-state.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/login-guard.ts", "src/http/host-guard.ts", "src/http/who.ts", "src/shared/window-key.ts", "src/notify/approvals.ts", "src/desktop/electron/address.cjs", "src/desktop/electron/main.cjs", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
-  "src/config/paid.ts", "src/config/registry.ts",
+  "src/config/paid.ts", "src/config/registry.ts", "src/override/",
   "src/models/paid/", "src/models/providers/anthropic.ts", "src/brain/paid-help.ts", "src/brain/paid-words.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts", // what Michael's Claude credit may be spent on (ADR-0401)
 ];
+
+/**
+ * What keeps his spending under his limits: the $0 rule, the daily stop with its prices and its count, where the limit is read and handed on, the
+ * loop that asks before a step, and what says that these files are special. With full access open (ADR-0404) each change of it needs his yes to that very change.
+ * No list finds every way around a limit in a program that may change itself: only a limit at the provider holds whatever this code says.
+ */
+export const MONEY_CODE: readonly string[] = [
+  "src/config/paid.ts", "src/config/index.ts", "src/config/registry.ts", "src/business-os/budget.ts", "src/models/", "src/tools/registry.ts", "src/brain/agent.ts", "src/app.ts",
+  "src/governor.ts", "src/override/", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/self/",
+  "src/brain/paid-help.ts", "src/brain/paid-words.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts", // what his Claude credit may be spent on (ADR-0401)
+];
+/** Both: what self_restart starts only as he approved it (src/self/approved.ts). */
+const GUARD: readonly string[] = [...SAFETY_CODE, ...MONEY_CODE];
 
 /** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks;
  *  and what a restart carries on as Michael's own request (ADR-0301), which a forged line would turn into his words (E-1184);
  *  and the code that starts the shortcuts on his iPhone (ADR-0316, E-1189). */
-const PERMISSION_FILES = new Set(PERMISSION_STATE);
+const PERMISSION_FILES = new Set([...PERMISSION_STATE,
+  "usage.jsonl"]); // what was spent today: refused by name only, because it grows for ever and the running IMPEX counts in memory
 /** What a program could change and nothing puts back whole: his conversations, the copies IMPEX heals itself from, the businesses, the inbox of his line. */
 const CLOSED_FOLDERS = ["sessions", "self-heal", "self-backups", "businesses"];
 const isClosed = (rel: string) => PERMISSION_FILES.has(rel) || rel.startsWith("photon-receipts.sqlite") || CLOSED_FOLDERS.some((d) => rel === d || rel.startsWith(`${d}/`));
@@ -56,6 +71,8 @@ export interface ProtectedOptions {
   dataDir?: string | undefined;
   /** This is the server that his computer writes to over ssh: what it brings is not put back. */
   linked?: boolean | undefined;
+  /** Keeps a file of IMPEX's own program as it was before a change: as it is now, or `was` (null: it did not exist) when it changed already. */
+  keep?: ((file: string, was?: Buffer | null) => void) | undefined;
 }
 
 const slashLower = (s: string) => s.split(/[\\/]/).join("/").toLowerCase();
@@ -72,12 +89,24 @@ function relatives(root: string, p: string): string[] {
   return [...out];
 }
 
-const matches = (rel: string) => SAFETY_CODE.some((e) => (e.endsWith("/") ? rel === e.slice(0, -1) || rel.startsWith(e) : rel === e));
+const matches = (rel: string, list: readonly string[] = GUARD) => list.some((e) => (e.endsWith("/") ? rel === e.slice(0, -1) || rel.startsWith(e) : rel === e));
+const inList = (list: readonly string[], selfRoot: string | undefined, p: string): boolean =>
+  Boolean(selfRoot) && relatives(selfRoot!, p).some((rel) => matches(rel, list));
 
 /** A file of IMPEX's safety code, by its path or by where a link to it leads. */
-export function isSafetyCode(selfRoot: string | undefined, p: string): boolean {
-  return Boolean(selfRoot) && relatives(selfRoot!, p).some(matches);
-}
+export const isSafetyCode = (selfRoot: string | undefined, p: string): boolean => inList(SAFETY_CODE, selfRoot, p);
+
+/** A file of the code that keeps his spending under his limits. */
+export const isMoneyCode = (selfRoot: string | undefined, p: string): boolean => inList(MONEY_CODE, selfRoot, p);
+
+/** Safety code, or code of the spending limits. */
+export const isGuardCode = (selfRoot: string | undefined, p: string): boolean => inList(GUARD, selfRoot, p);
+
+/** All of it as it is now, by path. */
+export const guardFiles = (selfRoot: string): Map<string, Buffer> => snapshot(selfRoot, GUARD);
+
+/** The code no command changes now: with full access open (ADR-0404) that of the spending limits too. */
+const guardNow = (): readonly string[] => (fullAccessOpen() ? GUARD : SAFETY_CODE);
 
 /** .env (not .env.example) in IMPEX's folder, a permission file in its data folder, or the paid Claude models' key and count. */
 export function isPermissionState(o: ProtectedOptions, p: string): boolean {
@@ -98,12 +127,13 @@ const shown = (o: ProtectedOptions, p: string) => {
   return root ?? path.basename(p);
 };
 
-/** Why writing this path is refused, or undefined. */
+/** Why writing this path is refused, or undefined. With full access open (ADR-0404) edit_code and write_code are the one way in, because they ask him. */
 export function protectedWriteRefusal(o: ProtectedOptions, p: string): string | undefined {
-  if (isSafetyCode(o.selfRoot, p)) return SAFETY_REFUSAL(shown(o, p));
+  if (fullAccessOpen() ? isGuardCode(o.selfRoot, p) : isSafetyCode(o.selfRoot, p)) return SAFETY_REFUSAL(shown(o, p)) + (fullAccessOpen() ? " With full access open, change it with edit_code or write_code: they ask him first." : "");
   if (isPermissionState(o, p)) return STATE_REFUSAL(shown(o, p));
   return undefined;
 }
+
 
 // Programs that only read the files they name. Anything else that names a protected file is taken as a write.
 const READS = new Set(["cat", "type", "head", "tail", "more", "less", "wc", "grep", "egrep", "fgrep", "rg", "findstr", "ls", "dir", "stat", "file", "diff", "cmp", "comm",
@@ -131,13 +161,13 @@ const INLINE_CODE = /^(?:-[a-z]*[cepr]|--eval|--print|eval)$/i;
 const MAX_NESTING = 3;
 const KEYWORDS = /^(?:do|then|else|elif|if|while|until|!|time)$/;
 
-const SAFETY_FOLDERS = SAFETY_CODE.filter((e) => e.endsWith("/"));
+const foldersOf = (list: readonly string[]) => list.filter((e) => e.endsWith("/"));
 /** Every file of the safety code that is there now, by its path. */
 function safetyFiles(selfRoot: string): string[] {
   const inside = (dir: string): string[] => {
     try { return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? inside(path.join(dir, e.name)) : [path.join(dir, e.name)])); } catch { return []; }
   };
-  return SAFETY_CODE.flatMap((e) => (e.endsWith("/") ? inside(path.join(selfRoot, e)) : [path.join(selfRoot, e)]));
+  return guardNow().flatMap((e) => (e.endsWith("/") ? inside(path.join(selfRoot, e)) : [path.join(selfRoot, e)]));
 }
 
 const PATTERN = /[*?[]/;
@@ -195,9 +225,9 @@ function pathFits(pattern: string, file: string, inside = false): boolean {
 function patternRefusal(o: ProtectedOptions, dataDir: string, pattern: string, removes: boolean): string | undefined {
   const code = safetyFiles(o.selfRoot!).find((f) => pathFits(pattern, f));
   if (code) return SAFETY_REFUSAL(shown(o, code));
-  const state = [path.join(o.selfRoot!, ".env"), ...PERMISSION_STATE.map((n) => path.join(dataDir, n)), path.join(dataDir, "photon-receipts.sqlite")].find((f) => pathFits(pattern, f))
+  const state = [path.join(o.selfRoot!, ".env"), ...[...PERMISSION_FILES].map((n) => path.join(dataDir, n)), path.join(dataDir, "photon-receipts.sqlite")].find((f) => pathFits(pattern, f))
     ?? CLOSED_FOLDERS.map((n) => path.join(dataDir, n)).find((f) => pathFits(pattern, f, true) && pattern.split(/[\\/]/).length > dataDir.split(/[\\/]/).length)
-    ?? (removes ? [dataDir, ...SAFETY_FOLDERS.map((e) => path.join(o.selfRoot!, e))].find((f) => pathFits(pattern, f)) : undefined);
+    ?? (removes ? [dataDir, ...foldersOf(guardNow()).map((e) => path.join(o.selfRoot!, e))].find((f) => pathFits(pattern, f)) : undefined);
   return state && STATE_REFUSAL(shown(o, state));
 }
 
@@ -289,6 +319,26 @@ export function commandWritesProtected(command: string, cwd: string, o: Protecte
   return undefined;
 }
 
+/** IMPEX's own program: with full access a command may change what is not guard code in it, each file kept as it was. */
+const PROGRAM = ["src/", "test/", "evals/", "scripts/", "package.json", "tsconfig.json"];
+
+/** A file of IMPEX's program, by its path in IMPEX's folder. */
+export const isOwnProgram = (selfRoot: string | undefined, p: string): boolean => inList(PROGRAM, selfRoot, p);
+
+/** Every file of the safety code (or of the given part of IMPEX's folder) that exists now, with its bytes. */
+function snapshot(selfRoot: string, what: readonly string[] = SAFETY_CODE): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  const add = (file: string) => {
+    try {
+      const st = fs.lstatSync(file);
+      if (st.isFile()) out.set(file, fs.readFileSync(file));
+      else if (st.isDirectory()) for (const n of fs.readdirSync(file)) add(path.join(file, n));
+    } catch { /* not there */ }
+  };
+  for (const e of what) add(path.join(selfRoot, e));
+  return out;
+}
+
 /** Why a command does not start: it speaks to IMPEX's own address, starts a second IMPEX (own-door.ts), or would write a protected file it names. */
 export const commandRefusal = (command: string, cwd: string, o: ProtectedOptions): string | undefined =>
   doorRefusal(command, cwd, o.selfRoot, readsOnly) ?? commandWritesProtected(command, cwd, o);
@@ -310,20 +360,22 @@ function ownPlace(o: ProtectedOptions): OwnPlace {
   const rel = (f: string) => path.relative(selfRoot, f).split(path.sep).join("/");
   return {
     id: dataDir, aside: path.join(dataDir, "set-aside"),
-    files: () => [...SAFETY_CODE.filter((e) => !e.endsWith("/")).map((e) => ({ file: path.join(selfRoot, e), name: e })), ...(fenced ? [] : ownStateFiles(selfRoot, dataDir, o.linked, settingsFiles(selfRoot)))],
-    folders: () => [...SAFETY_FOLDERS.map((e) => ({ dir: path.join(selfRoot, e), name: rel(path.join(selfRoot, e)), newest: Infinity, maxBytes: Infinity, foreign: "aside" as const, deep: true, reread: true })),
+    files: () => [...guardNow().filter((e) => !e.endsWith("/")).map((e) => ({ file: path.join(selfRoot, e), name: e })), ...(fenced ? [] : ownStateFiles(selfRoot, dataDir, o.linked, settingsFiles(selfRoot)))],
+    folders: () => [...foldersOf(guardNow()).map((e) => ({ dir: path.join(selfRoot, e), name: rel(path.join(selfRoot, e)), newest: Infinity, maxBytes: Infinity, foreign: "aside" as const, deep: true, reread: true })),
       ...(fenced ? [] : ownStateFolders(dataDir))],
   };
 }
 
 const list = (names: string[]) => `${names.slice(0, 6).join(", ")}${names.length > 6 ? `, and ${names.length - 6} more` : ""}`;
 
+const ASKS_FIRST = "If he wants that changed, use edit_code or write_code: they ask him first.";
+
 /** What a step says about what a program changed; undefined when nothing was. */
 export function ownChangeNote(changes: Change[], what = "The command"): string | undefined {
   const of = (how: Change["how"][], code: boolean) => [...new Set(changes.filter((c) => how.includes(c.how) && matches(c.name.toLowerCase()) === code).map((c) => c.name))];
   const code = of(["back", "stuck"], true), state = of(["back", "aside"], false), stuck = of(["stuck"], false), gone = of(["gone"], false);
   const notes = [
-    code.length ? `${what} changed IMPEX's safety code (${list(code)}): it was put back as it was. IMPEX does not change the controls that hold it to Michael's rules itself: tell Michael what you would change and why.` : "",
+    code.length ? `${what} changed ${fullAccessOpen() ? "the part of IMPEX's program that holds it to Michael's rules and limits" : "IMPEX's safety code"} (${list(code)}): it was put back as it was. ${fullAccessOpen() ? ASKS_FIRST : "IMPEX does not change the controls that hold it to Michael's rules itself: tell Michael what you would change and why."}` : "",
     state.length ? `${what} changed files IMPEX keeps for itself (${list(state)}): they were put back as they were; the changed versions are in data/set-aside. What Michael plans, allows or tells IMPEX is changed with IMPEX's own tools or in the window, never in these files.` : "",
     stuck.length ? `${what} changed files IMPEX keeps for itself and holds them open (${list(stuck)}): they are put back as soon as that is possible.` : "",
     gone.length ? `${what} removed conversations (${list(gone)}).` : "",
@@ -354,14 +406,31 @@ export function watchProgram(o: ProtectedOptions, how: ProgramOptions = {}): Pro
   return { note: () => say(hold.changes()), end: () => say(hold.end()) };
 }
 
+/** What a program changed of the rest of IMPEX's own program: kept as it was, or put back when outside text had been read. */
+function ownProgramAfter(o: ProtectedOptions, before: Map<string, Buffer>, how: ProgramOptions): string | undefined {
+  const after = snapshot(o.selfRoot!, PROGRAM);
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((f) => { const a = before.get(f), b = after.get(f); return !a || !b || !a.equals(b); });
+  if (!how.tainted) { for (const f of changed) o.keep!(f, before.get(f) ?? null); return undefined; }
+  if (!changed.length) return undefined;
+  for (const f of changed) {
+    const was = before.get(f);
+    try { if (!fs.lstatSync(f).isFile()) fs.rmSync(f, { recursive: true, force: true }); } catch { /* gone */ }
+    if (was) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, was); } else fs.rmSync(f, { force: true });
+    wroteOwn(f, was);
+  }
+  return `${how.what ?? "The command"} changed IMPEX's own program after text from outside was read (${list(changed.map((f) => path.relative(o.selfRoot!, f).split(path.sep).join("/")))}): it was put back as it was. ${ASKS_FIRST}`;
+}
+
 /**
  * Runs a shell command under both checks: refused before it starts (`commandRefusal`), and undone when it changed one of IMPEX's own files anyway
- * (the step then fails and says so).
+ * (the step then fails and says so). With full access open (ADR-0404) the rest of IMPEX's program is put back after outside text; otherwise what a
+ * command changed of it is kept as it was first.
  */
 export async function runGuarded<T extends { text: string; failed: boolean }>(command: string, cwd: string | undefined, o: ProtectedOptions, run: () => Promise<T>, how: ProgramOptions = {}): Promise<T> {
   const refusal = commandRefusal(command, cwd ?? process.cwd(), o);
   if (refusal) throw new Error(refusal);
   const watch = watchProgram(o, how);
+  const before = o.selfRoot && o.keep && fullAccessOpen() ? snapshot(o.selfRoot, PROGRAM) : undefined;
   let result: T | undefined;
   let error: unknown;
   try {
@@ -369,10 +438,15 @@ export async function runGuarded<T extends { text: string; failed: boolean }>(co
   } catch (e) {
     error = e;
   }
-  const note = watch?.end();
+  const note = [watch?.end(), before && ownProgramAfter(o, before, how)].filter(Boolean).join("\n");
   if (note) return { ...(result ?? {}), text: `${note}\n${result?.text ?? ""}`.trim(), failed: true } as T;
   if (error !== undefined) throw error;
   return result!;
+}
+
+/** Just before a file tool writes: with full access open, a file of IMPEX's program is kept as it is first. */
+export function keepFirst(o: ProtectedOptions, file: string): void {
+  if (o.selfRoot && o.keep && fullAccessOpen() && isOwnProgram(o.selfRoot, file)) o.keep(file);
 }
 
 /** The same for whatever runs a program and returns its output and exit code (scripts IMPEX wrote itself, its own tests). */

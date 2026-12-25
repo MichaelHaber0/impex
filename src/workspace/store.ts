@@ -2,6 +2,7 @@
 //   files/          the work itself (what the tools and the sandbox see)
 //   checkpoints/    copies of files/ taken before risky steps, restorable
 //   meta.json       title, objective, status, times
+//   private         there when the title and objective come from his private data
 //   progress.jsonl  what was planned, attempted, completed, verified, failed or blocked, with evidence
 // A tenant's store object only ever opens that tenant's folder; nothing in it takes a tenant or an absolute path from
 // its caller after construction. Quotas are checked before a write and after a sandbox run.
@@ -9,6 +10,8 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { keptPrivate } from "../models/private-data.ts";
+import { copyMarks, dropMarks } from "../models/private-files.ts";
 import { renameRetry } from "../shared/fs-retry.ts";
 import { cleanRelative, namesFolder, resolveInside, scanFiles, WorkspacePathError } from "./paths.ts";
 
@@ -37,9 +40,10 @@ export const DEFAULT_QUOTAS: WorkspaceQuotas = {
 
 export const PROGRESS_STATES = ["planned", "attempted", "completed", "verified", "failed", "blocked"] as const;
 export type ProgressState = (typeof PROGRESS_STATES)[number];
+/** `private`: it may repeat his private business data (E-1498). What a tool records of itself is made of file names and counts and is not. */
 /** `outside`: written by a task that had read outside text, so it may repeat what that said (E-1701). `session`: the conversation that made the project, in its first entry (E-1995). */
-export interface ProgressEntry { at: number; state: ProgressState; text: string; evidence?: string; by?: "tool" | "model"; outside?: boolean; session?: string }
-export interface Checkpoint { id: string; label: string; at: number; outside?: boolean }
+export interface ProgressEntry { at: number; state: ProgressState; text: string; evidence?: string; by?: "tool" | "model"; outside?: boolean; private?: true; session?: string }
+export interface Checkpoint { id: string; label: string; at: number; outside?: boolean; private?: true }
 
 const metaSchema = z.object({
   id: z.string(),
@@ -53,7 +57,14 @@ const metaSchema = z.object({
   /** Set when a run or write found the workspace over its quota; writes stay refused until it is back under. */
   overQuota: z.boolean().optional(),
 }).strict();
-export type WorkspaceMeta = z.infer<typeof metaSchema>;
+type StoredMeta = z.infer<typeof metaSchema>;
+/**
+ * `private`: its title and objective were written while his private business data was held (E-1498). The mark is an empty file
+ * beside meta.json, not a field in it: a version of IMPEX that does not know the field refuses the whole file, and after a deploy
+ * is taken back the project could not be opened any more.
+ */
+export type WorkspaceMeta = StoredMeta & { private?: true };
+const PRIVATE_MARK = "private";
 
 /** So many characters of a new text say that an edit was made. */
 const TELLS = 30;
@@ -112,15 +123,18 @@ export class Workspace {
     return m;
   }
 
-  get meta(): WorkspaceMeta {
+  private stored(): StoredMeta {
     return metaSchema.parse(JSON.parse(fs.readFileSync(path.join(this.dir, "meta.json"), "utf8")));
+  }
+  get meta(): WorkspaceMeta {
+    return { ...this.stored(), ...(fs.existsSync(path.join(this.dir, PRIVATE_MARK)) ? { private: true as const } : {}) };
   }
   /** The folder name: fixed for the object's life, readable even after the workspace was deleted. */
   get id(): string { return path.basename(this.dir); }
   get quotas(): WorkspaceQuotas { return this.owner.quotas; }
 
-  saveMeta(change: Partial<WorkspaceMeta>): WorkspaceMeta {
-    const next = metaSchema.parse({ ...this.meta, ...change });
+  saveMeta(change: Partial<StoredMeta>): StoredMeta {
+    const next = metaSchema.parse({ ...this.stored(), ...change });
     writeAtomic(path.join(this.dir, "meta.json"), JSON.stringify(next, null, 2));
     return next;
   }
@@ -305,7 +319,7 @@ export class Workspace {
       .sort((x, y) => x.at - y.at || (x.id < y.id ? -1 : 1));
   }
 
-  checkpoint(label: string, outside = false): string {
+  checkpoint(label = "", outside = false): string {
     const id = `c-${this.owner.now()}-${randomBytes(3).toString("hex")}`;
     const dir = path.join(this.dir, "checkpoints", id);
     const bytes = this.usage().bytes;
@@ -313,7 +327,7 @@ export class Workspace {
     fs.mkdirSync(dir, { recursive: true });
     if (fs.existsSync(this.filesDir)) fs.cpSync(this.filesDir, path.join(dir, "files"), { recursive: true, verbatimSymlinks: true });
     else fs.mkdirSync(path.join(dir, "files"));
-    fs.writeFileSync(path.join(dir, "checkpoint.json"), JSON.stringify({ label: label.slice(0, 200), at: this.owner.now(), untrusted: [...this.untrusted()], ...(outside ? { outside } : {}) }));
+    fs.writeFileSync(path.join(dir, "checkpoint.json"), JSON.stringify({ label: (label || "checkpoint").slice(0, 200), at: this.owner.now(), untrusted: [...this.untrusted()], ...(outside ? { outside } : {}), ...(label ? keptPrivate(label) : {}) }));
     const all = this.checkpoints();
     for (const old of all.slice(0, Math.max(0, all.length - this.owner.quotas.checkpoints))) {
       fs.rmSync(path.join(this.dir, "checkpoints", old.id), { recursive: true, force: true });
@@ -347,8 +361,8 @@ export class Workspace {
   }
 
   // ------------------------------------------------------------------ progress
-  record(state: ProgressState, text: string, o: Pick<ProgressEntry, "evidence" | "by" | "outside" | "session"> = {}): ProgressEntry {
-    const entry: ProgressEntry = { at: this.owner.now(), state, text: text.slice(0, 600), ...(o.evidence ? { evidence: o.evidence.slice(0, 600) } : {}), by: o.by ?? "tool", ...(o.outside ? { outside: true } : {}), ...(o.session ? { session: o.session } : {}) };
+  record(state: ProgressState, text: string, o: Pick<ProgressEntry, "evidence" | "by" | "outside" | "private" | "session"> = {}): ProgressEntry {
+    const entry: ProgressEntry = { at: this.owner.now(), state, text: text.slice(0, 600), ...(o.evidence ? { evidence: o.evidence.slice(0, 600) } : {}), by: o.by ?? "tool", ...(o.outside ? { outside: true } : {}), ...(o.private ? { private: true } : o.by === "model" ? keptPrivate(text) : {}), ...(o.session ? { session: o.session } : {}) };
     fs.appendFileSync(path.join(this.dir, "progress.jsonl"), JSON.stringify(entry) + "\n");
     this.touch();
     return entry;
@@ -392,7 +406,7 @@ export class TenantWorkspaces {
     }
   }
 
-  create(o: { title: string; objective?: string }): Workspace {
+  create(o: { title: string; objective?: string; private?: true }): Workspace {
     const title = o.title.trim().slice(0, 120);
     if (!title) throw new Error("Give the workspace a title.");
     const active = this.list().length;
@@ -401,7 +415,8 @@ export class TenantWorkspaces {
     const dir = path.join(this.root, id);
     fs.mkdirSync(path.join(dir, "files"), { recursive: true, mode: 0o700 });
     const now = this.now();
-    const meta: WorkspaceMeta = { id, tenant: this.tenant, title, objective: (o.objective ?? title).slice(0, 2000), status: "active", createdAt: now, lastUsedAt: now };
+    const meta: StoredMeta = { id, tenant: this.tenant, title, objective: (o.objective ?? title).slice(0, 2000), status: "active", createdAt: now, lastUsedAt: now };
+    if (o.private) fs.writeFileSync(path.join(dir, PRIVATE_MARK), "");
     writeAtomic(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2));
     return new Workspace(this, dir);
   }
@@ -416,9 +431,11 @@ export class TenantWorkspaces {
     fs.cpSync(ws.filesDir, path.join(dir, "files"), { recursive: true, verbatimSymlinks: true });
     const outside = [...ws.untrusted()];
     if (outside.length) writeAtomic(path.join(dir, "untrusted.json"), JSON.stringify(outside));
-    const { title, objective } = ws.meta;
+    const { title, objective, private: isPrivate } = ws.meta;
+    if (isPrivate) fs.writeFileSync(path.join(dir, PRIVATE_MARK), "");
+    copyMarks(ws.meta.id, id);
     const now = this.now();
-    const meta: WorkspaceMeta = { id, tenant: this.tenant, title: `Copy of ${title}`.slice(0, 120), objective, status: "active", createdAt: now, lastUsedAt: now };
+    const meta: StoredMeta = { id, tenant: this.tenant, title: `Copy of ${title}`.slice(0, 120), objective, status: "active", createdAt: now, lastUsedAt: now };
     writeAtomic(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2)); // last: without it the folder is no workspace
     return new Workspace(this, dir);
   }
@@ -427,7 +444,7 @@ export class TenantWorkspaces {
   dropCopies(keep: readonly string[] = []): void {
     if (!fs.existsSync(this.root)) return;
     for (const id of fs.readdirSync(this.root).filter((n) => COPY.test(n) && !keep.includes(n))) {
-      try { fs.rmSync(path.join(this.root, id), { recursive: true, force: true, maxRetries: 2 }); } catch { /* the next time */ }
+      try { fs.rmSync(path.join(this.root, id), { recursive: true, force: true, maxRetries: 2 }); dropMarks(id); } catch { /* the next time */ }
     }
   }
 

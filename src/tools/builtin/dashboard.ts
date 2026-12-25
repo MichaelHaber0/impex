@@ -44,6 +44,7 @@ export function dashboardTools(app: App): Tool<any>[] {
     risk: "reversible", group: DASHBOARD_GROUP, input: changeInput,
     riskFor: (i) => (Object.keys(i.changes).some((k) => SENSITIVE_SETTINGS.includes(k)) ? "consequential" : "reversible"),
     mustAsk: (i) => (Object.keys(i.changes).some((k) => SENSITIVE_SETTINGS.includes(k)) ? "This changes what IMPEX may do on its own." : undefined),
+    fullAccessIsYes: true,
     askWhenTainted: () => true,
     async run({ changes }) {
       const settings = app.settings.set(changes);
@@ -183,7 +184,11 @@ export function dashboardTools(app: App): Tool<any>[] {
     name: "approvals_show",
     description: "Questions waiting for Michael's yes or no. He answers them himself with /approve or /deny in the chat; you cannot answer for him.",
     risk: "read_only", group: DASHBOARD_GROUP, input: none,
-    async run() { return JSON.stringify(app.approvals.list().map((a) => ({ id: a.id, tool: a.tool, reason: a.reason, context: a.context }))); },
+    async run() {
+      const waiting = app.approvals.list();
+      showsKept(...waiting);
+      return JSON.stringify(waiting.map((a) => ({ id: a.id, tool: a.tool, reason: a.reason, context: a.context })));
+    },
   };
 
   const statusInput = z.object({ recheck: z.boolean().optional().describe("Run the live checks first (one small call per key).") }).strict();

@@ -10,6 +10,8 @@ import { describeRepeat } from "../scheduler/store.ts";
 import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type HandleOptions, type Plan, type PlanStep } from "../orchestrator.ts";
 
 export interface CliState {
+  /** The lines come from a pipe or a file, so nobody types them: his safeword opens nothing (ADR-0404). */
+  piped?: boolean;
   session: Session;
   only?: ProviderId;
 }
@@ -387,8 +389,13 @@ export async function processLine(
   const input = parseInput(line);
   if (input.type === "empty") return "continue";
   if (input.type === "command") return runCommand(app, state, input, io);
+  const heard = app.safeword.hear(input.text, state.piped ? "elsewhere" : "terminal"); // his safeword counts here (ADR-0404)
+  const note = heard.act?.();
+  if (note) io.out(note);
+  if (heard.act && !heard.text) return "continue";
   try {
-    const r = await app.orchestrator.handle(state.session, input.text, {
+    const r = await app.orchestrator.handle(state.session, heard.text, {
+      ...(state.piped ? {} : { fullAccess: app.safeword.access.forTask("terminal") }),
       ...(signal ? { signal } : {}),
       freeOnly: true,
       ...(state.only ? { onlyProvider: state.only } : {}),

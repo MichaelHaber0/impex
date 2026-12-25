@@ -36,17 +36,15 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   live-verified; live "partial": website (1), notification (2), memory (10). `docs/acceptance/RESULTS.md`.
 - Live verification of a deploy (ADR-0288): `npm run live:verify` (`docs/live-verification.md`) runs on the PC after a deploy; results in
   "Verified capabilities vs not" below and in `docs/evals/`.
-- `docs/capabilities.json`: 74 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
+- `docs/capabilities.json`: 75 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
 
-## What runs where (2026-12-24, from the deploy reports; `HANDOFF.md`)
+## What runs where (2026-12-25 06:00 UTC, from the deploy reports; `HANDOFF.md`)
 | Where | Runs `main` | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 1c32542 | 2026-12-24 00:10 | quit the window, `git reset --hard 04699b35` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261224T000807Z` in the PC's backups folder |
-| Server, owner's agent (`impex.service`) | 04699b3 | 2026-12-22 23:09 | `rollback.sh` in the server's backup folder `pre-main-04699b35-20261222T230928Z` |
-| Server, public iMessage line and its broker | 5889026 | 2026-12-22 13:34 | `rollback.sh` in `pre-public-line-58890260-20261222T130735Z` |
+| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 390de87 | 2026-12-25 05:48 | quit the window, `git reset --hard 8815500c` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261225T054745Z` in the PC's backups folder |
+| Server, owner's agent (`impex.service`) | 390de87 | 2026-12-25 05:42 | `rollback.sh` in the server's backup folder `pre-main-390de87e-20261225T054058Z` (leaves `.env` alone: the server has its own sign-in code since then) |
+| Server, public iMessage line and its broker | 8815500 | 2026-12-25 05:17 | `rollback.sh` in `pre-public-line-8815500c-20261225T051302Z` |
 | Server, public website (`impex-public.service`) and its broker | 0cbd3cd | 2026-12-13 | public AI is off there |
-
-Not deployed yet (PR 203, 2026-12-23): until then a watched page, feed or mail can still make its job act (E-1698), "don't reply, forward or delete anything" still counts as a wish to forward and delete after outside text (E-1745), one oddly formatted answer can stop an iMessage line for half a minute (E-1749), and the public line has neither the limits of ADR-0375 nor the fair shares of ADR-0376.
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
   `git merge-base --is-ancestor <commit> <what runs there>`. Deployed is not live-verified: see "Verified capabilities vs not".

@@ -24,6 +24,8 @@ export interface TriggerState {
   reported?: boolean;
   /** The baseline is taken. */
   ready?: boolean;
+  /** Looks in a row that fired: a page that changes every time is a job that runs every time (E-2155). */
+  row?: number;
 }
 
 export interface TriggerResult { fired: boolean; what?: string; state: TriggerState }

@@ -299,7 +299,7 @@ export class PolicyEngine {
     const outbound = Boolean(kind && OUTBOUND.has(kind)) || call.content !== undefined;
     if (outbound) {
       const content = call.content ?? textOf(call.input);
-      if (SECRET.test(content)) return out({ decision: "deny", reason: "The message contains what looks like a password or key. Credentials are never sent out." });
+      if (SECRET.test(content)) return out({ decision: "deny", reason: "The message contains what looks like a password or key. Credentials are never sent out.", rule: "credentials" });
       const profiles: BusinessProfile[] = business ? [this.d.registry.get(business)].filter((p): p is BusinessProfile => Boolean(p)) : this.d.registry.list();
       const term = profiles.flatMap((p) => p.knowledge.confidentialTerms).find((x) => content.toLowerCase().includes(x.toLowerCase()));
       if (term) return out({ decision: "deny", reason: "The message names something the business marked confidential." });
@@ -340,15 +340,20 @@ const toPolicy = (call: ActionCall, origin: Origin): PolicyCall => ({
   ...(call.business ? { business: call.business } : {}), ...(call.kind ? { kind: KIND_OF[call.kind] } : {}),
 });
 
+/** What even his full access leaves shut (ADR-0404): the stop, these controls, a password in a message. So does every step that spends. */
+const SHUT = /^(?:stop|controls|unsafe|credentials)$/;
+
 /** The gate the agent loop and the sales engines use: the owner's directives answer first, then the policy engine. */
 export function policyGate(engine: PolicyEngine, directives: DirectiveGate, origin: () => Origin): DirectiveGate {
   return {
     check(call): Hold | undefined {
       const held = directives.check(call);
       if (held) return held;
-      const d = engine.decide(toPolicy(call, origin()), "deny");
+      const asked = toPolicy(call, origin());
+      const d = engine.decide(asked, "deny");
       if (d.decision !== "deny") return undefined;
-      return { ...(d.rule ? { rule: d.rule } : {}), text: `Not run: ${d.reason} Do not try another way to do the same thing. Tell Michael what is waiting for him.` };
+      const shut = SHUT.test(d.rule ?? "") || (asked.kind ?? engine.inferKind(asked)) === "spend";
+      return { ...(d.rule ? { rule: d.rule } : {}), ...(shut ? {} : { his: d.reason }), text: `Not run: ${d.reason} Do not try another way to do the same thing. Tell Michael what is waiting for him.` };
     },
     review(call): string | undefined {
       const d = engine.decide(toPolicy(call, origin()), "ask");

@@ -8,12 +8,14 @@
 // are never written by these tools at all.
 import { knownFolders, knownFoldersNote, type KnownFolders } from "../../shared/known-folders.ts";
 import { carriesOutsideText, commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
-import { isPermissionState, isSafetyCode, runGuarded } from "./protected.ts";
+import { isGuardCode, isMoneyCode, isOwnProgram, isPermissionState, isSafetyCode, runGuarded, type ProtectedOptions } from "./protected.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { isPrivateFile } from "../../models/private-files.ts";
 import { NotAttempted } from "../outcome.ts";
-import type { Risk, Tool } from "../registry.ts";
+import type { Risk, Tool, ToolContext } from "../registry.ts";
+import { fullAccessOpen } from "../../brain/initiative.ts";
 import { realish } from "../../shared/realpath.ts";
 import { openForRead, readChecked, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { namesFolder } from "../../workspace/paths.ts";
@@ -48,6 +50,10 @@ export interface CodeOptions {
   git?: GitRunner;
   /** Called with the absolute path just before a file of IMPEX's own source is changed (the undo journal). */
   onBeforeWrite?: (file: string) => void;
+  /** Keeps a file of IMPEX's program that a command changed with full access open (ADR-0404). */
+  keep?: ProtectedOptions["keep"];
+  /** Called with the absolute path after edit_code or write_code wrote it. */
+  onWritten?: (file: string) => void;
 }
 
 const OWN_DIRS = new Set(["src", "test", "docs", "evals"]);
@@ -398,10 +404,23 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const guardWrite = (file: string) => {
     const inData = opts.dataDir !== undefined && (path.resolve(file) === path.resolve(opts.dataDir) || isInside(opts.dataDir, file));
     if (inData || isOwnState(opts.selfRoot, file) || isPermissionState({ selfRoot: opts.selfRoot, dataDir: opts.dataDir }, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
-    if (isProtectedControl(opts.selfRoot, file)) throw new Error("That file is one of the controls that hold IMPEX to Michael's rules (its safety code: the governor, his standing rules and grants, the business policy engine, the injection guard, the fence, secrets, the logger, the $0 rule). IMPEX does not change them itself: tell Michael what you would change and why.");
+    // Without the undo journal nothing of it is changed, whoever asks (ADR-0404: with full access open a copy is kept first).
+    if (isProtectedControl(opts.selfRoot, file) && !(opts.onBeforeWrite && fullAccessOpen())) throw new Error("That file is one of the controls that hold IMPEX to Michael's rules (its safety code: the governor, his standing rules and grants, the business policy engine, the injection guard, the fence, secrets, the logger, the $0 rule). IMPEX does not change them itself: tell Michael what you would change and why.");
     guardTopFolder(file);
     if (own(file)) opts.onBeforeWrite?.(file);
   };
+
+  const limitsMoney = (p: string) => isMoneyCode(opts.selfRoot, path.resolve(p));
+  // While full access is open (ADR-0404) a change of what keeps his spending under his limits is asked about each time; for the rest of
+  // IMPEX's own program src/override/gate.ts decides from `ownPart`.
+  const moneyAsk = (p: string) => (fullAccessOpen() && limitsMoney(p) ? `it changes ${ownName(p)}, a part of my own program that keeps your spending under your limits.` : undefined);
+  const ownName = (p: string) => path.relative(path.resolve(opts.selfRoot!), path.resolve(p)).split(path.sep).join("/");
+  const ownPart = (p: string) => (isGuardCode(opts.selfRoot, path.resolve(p)) ? { guard: ownName(p) } : isOwnProgram(opts.selfRoot, path.resolve(p)) ? { program: ownName(p) } : undefined);
+  const write = (file: string, text: string, o?: Parameters<typeof writeChecked>[2]) => {
+    writeChecked(file, text, o);
+    opts.onWritten?.(file);
+  };
+  const guarded: ProtectedOptions = { selfRoot: opts.selfRoot, dataDir: opts.dataDir, linked: opts.linked, keep: opts.keep };
 
   const searchInput = z.object({
     pattern: z.string().min(1).max(300).describe("Text or a regular expression."),
@@ -568,6 +587,9 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     description: "Change a file by replacing an exact piece of its text. Read the lines first; the old text must match exactly once. Make small edits, one at a time. A relative path is inside IMPEX's own folder; a file of a project workspace is changed with workspace_write. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
     risk: "consequential",
     riskFor: (i): Risk => writeRisk(i.path),
+    mustAsk: (i) => moneyAsk(i.path),
+    guardsMoney: (i) => limitsMoney(i.path),
+    ownPart: (i) => ownPart(i.path),
     group: CODE_GROUP,
     input: editInput,
     async run(i) {
@@ -600,7 +622,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
           const theirIndent = /^\s*/.exec(newLines.find((l) => l.trim()) ?? "")![0];
           const fixed = newText ? newLines.map((l) => (l.startsWith(theirIndent) ? fileIndent + l.slice(theirIndent.length) : l)) : [];
           lines.splice(s, want.length, ...fixed);
-          writeChecked(file, lines.join(eol));
+          write(file, lines.join(eol));
           return `Edited ${file} at line ${s + 1} (matched ignoring indentation).\n${lines.slice(Math.max(0, s - 1), s + Math.min(fixed.length, 10) + 1).map((l, k) => `${Math.max(1, s) + k}| ${l.slice(0, 200)}`).join("\n")}`;
         }
       }
@@ -616,7 +638,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       }
       guardWrite(file);
       const at = text.indexOf(oldText);
-      writeChecked(file, i.replace_all ? text.split(oldText).join(newText) : text.slice(0, at) + newText + text.slice(at + oldText.length));
+      write(file, i.replace_all ? text.split(oldText).join(newText) : text.slice(0, at) + newText + text.slice(at + oldText.length));
       const line = text.slice(0, at).split("\n").length;
       const after = readChecked(file, "utf8").split(/\r?\n/);
       const span = newText ? newText.split(/\r?\n/).length : 0;
@@ -631,6 +653,9 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     description: "Create a new source file (folders are created). To change an existing file use edit_code; replacing a whole file needs overwrite. A relative path is inside IMPEX's own folder; a task's files go to workspace_write. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
     risk: "consequential",
     riskFor: (i): Risk => writeRisk(i.path),
+    mustAsk: (i) => moneyAsk(i.path),
+    guardsMoney: (i) => limitsMoney(i.path),
+    ownPart: (i) => ownPart(i.path),
     group: CODE_GROUP,
     input: writeInput,
     async run(i) {
@@ -640,7 +665,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       if (exists && !i.overwrite) throw new Error(`${file} already exists. Change it with edit_code, or pass overwrite: true to replace all of it.`);
       guardWrite(file);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      writeChecked(file, i.content, { exclusive: !i.overwrite });
+      write(file, i.content, { exclusive: !i.overwrite });
       return `${exists ? "Replaced" : "Created"} ${file} (${i.content.split("\n").length} lines).`;
     },
   };
@@ -695,7 +720,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: shellInput,
     async run(i, ctx) {
       // Safety code and permission state are never changed by a command (ADR-0281).
-      return runGuarded(i.command, i.cwd, { selfRoot: opts.selfRoot, dataDir: opts.dataDir, linked: opts.linked }, async () => {
+      return runGuarded(i.command, i.cwd, guarded, async () => {
         const r = await exec(i.command, { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 120) * 1000, ...(i.cwd ? { cwd: path.resolve(i.cwd) } : {}) });
         const parts = [`exit code ${r.code}`];
         if (r.stdout.trim()) parts.push(clip(plain(r.stdout).trim(), 7_000));
@@ -730,7 +755,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       if (discard) throw new Error(`Refused: ${discard}. Other work (Michael's, Claude's) may be uncommitted in this checkout. To undo your own change, use self_undo, or git checkout/restore naming only the files you changed.`);
       const cwd = path.resolve(i.cwd ?? ".");
       // A checkout, merge, apply or stash in IMPEX's own folder changes files as surely as a shell command (ADR-0281).
-      return runGuarded(["git", ...args].join(" "), cwd, { selfRoot: opts.selfRoot, dataDir: opts.dataDir, linked: opts.linked }, async () => {
+      return runGuarded(["git", ...args].join(" "), cwd, guarded, async () => {
         const r = await git(["--no-pager", ...args], { cwd, signal: ctx.signal, timeoutMs: 120_000 });
         const out = plain([r.stdout, r.stderr].filter((s) => s.trim()).join("\n")).trim();
         return { text: `${r.code === 0 ? "" : `exit code ${r.code}\n`}${clip(out, 8_000, 0.7) || "(no output)"}`, failed: r.code !== 0 };
@@ -753,6 +778,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     group: CODE_GROUP,
     untrustedOutput: true,
     untrustedFor: (i) => !ownFolder(path.resolve(i.path)) && thirdPartyPlace(path.resolve(i.path)),
+    privateResult: (text) => isPrivateFile(text.split("\n", 1)[0]!), // the notes come below the file's own path (E-1498)
     input: memoryInput,
     async run(i, ctx) {
       const dir = path.resolve(i.path);

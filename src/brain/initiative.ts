@@ -19,6 +19,7 @@ import { ownWords } from "../shared/bare-words.ts";
 import { renameRetry } from "../shared/fs-retry.ts";
 import { quotedFrom } from "../shared/quoted.ts";
 import { z } from "zod";
+import type { FullAccessTask } from "../override/gate.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export type InitiativeKind = "schedule" | "goal" | "list";
@@ -43,6 +44,10 @@ export interface TaskOrigin {
   /** The mission (goal id) or scheduled task (job id) this run works for: what a standing authorization is matched to (ADR-0244). */
   mission?: string;
   job?: string;
+  /** He said his safeword (ADR-0404): set by the code that heard it, for a task he started himself. */
+  fullAccess?: FullAccessTask;
+  /** That scheduled task has another turn soon: this run gets little room and leaves a share of each model's day (E-2155). */
+  often?: "soon" | "today";
   /** What Michael wrote in this very task, also while it ran: never an older message or an offer of IMPEX's (ADR-0402). */
   wrote?: string[];
   /** This task gets free models only, and so does what it hands on. */
@@ -52,6 +57,8 @@ export interface TaskOrigin {
 const store = new AsyncLocalStorage<TaskOrigin>();
 export const runWithOrigin = <T>(origin: TaskOrigin, fn: () => T): T => store.run(origin, fn);
 export const currentTaskOrigin = (): TaskOrigin | undefined => store.getStore();
+/** He has full access open for the task that is running now (ADR-0404). */
+export const fullAccessOpen = (): boolean => currentTaskOrigin()?.fullAccess?.open() === true;
 
 /** The words of his own request for the task that runs now, for a check that lets only those leave; "" when nobody knows them. */
 export const requestWords = (): string => (currentTaskOrigin()?.request?.() ?? []).map(ownWords).join("\n");

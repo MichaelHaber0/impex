@@ -730,6 +730,46 @@
    "gaps": "Mocked only (scripted shell and git, temporary folders); not yet run on the PC or the server. Not caught: a detached process that writes after its command returned, a script that writes .env or a permission file without naming it, Makefile recipes (E-912)."
   },
   {
+   "id": "owner-safeword",
+   "area": "security",
+   "name": "The owner's safeword: full access for an hour, and a word that no model, log or file ever holds (ADR-0404)",
+   "status": "partially-verified",
+   "paths": [
+    "src/override/safeword.ts",
+    "src/override/word.ts",
+    "src/override/words.ts",
+    "src/override/gate.ts",
+    "src/override/sweep.ts",
+    "src/override/keeper.ts",
+    "src/self/approved.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/safeword-access.test.ts",
+     "test/unit/safeword-app.test.ts",
+     "test/unit/safeword-attack.test.ts",
+     "test/unit/safeword-elsewhere.test.ts",
+     "test/unit/safeword-gate.test.ts",
+     "test/unit/safeword-imessage.test.ts",
+     "test/unit/safeword-own-code.test.ts",
+     "test/unit/safeword-page.test.ts",
+     "test/unit/safeword-pc.test.ts",
+     "test/unit/safeword-sweep.test.ts",
+     "test/unit/safeword-terminal.test.ts",
+     "test/unit/safeword-window.test.ts",
+     "test/unit/safeword-word.test.ts",
+     "test/unit/safeword.test.ts",
+     "test/unit/safeword-keeper.test.ts",
+     "test/unit/self-approved.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1920",
+    "E-1921"
+   ],
+   "gaps": "Mocked only (scripted models, a stand-in for Photon, two local servers as phone and PC; the window in a real headless Chrome); never tried on a real phone, the PC or the server (E-1920). A command that packs the whole data folder could carry the fingerprint away, never the word (E-1921)."
+  },
+  {
    "id": "emergency-stop",
    "area": "security",
    "name": "Emergency stop: one switch that halts tools, background goals and scheduled runs (ADR-0200)",

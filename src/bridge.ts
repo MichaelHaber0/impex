@@ -18,6 +18,8 @@ import { NotAttempted } from "./tools/outcome.ts";
 import { fingerprint, type PcControl } from "./pc-control.ts";
 import { pcFilesIn, savedName } from "./pc-files.ts";
 import { allScopes } from "./pc-scopes.ts";
+import type { FullAccessTask } from "./override/gate.ts";
+import { PC_CLOSED, PC_SILENT } from "./override/says.ts";
 import type { ClaudeHelper } from "./config/paid.ts";
 import { PROOF, PROOF_NOTE, type Who } from "./http/who.ts";
 import { pause } from "./shared/sleep.ts";
@@ -119,8 +121,68 @@ export interface PcBridgeOptions {
   pollMs?: number;
   /** The running task was started by Michael himself, not by a schedule or a goal (those never ride his consent). */
   attended?: () => boolean;
+  /** He said his safeword for the running task (ADR-0404), and the proof of it the PC takes for one job, made with the number it gives out. */
+  fullAccess?: () => FullAccessTask | undefined;
+  proof?: (job: string, nonce: string) => string | undefined;
   /** What he said about the paid Claude models in the running task; it goes along with the job, whose text a model wrote (ADR-0402). */
   paid?: () => { freeOnly?: true; helper?: ClaudeHelper };
+}
+
+const FULL_ACCESS = `http://127.0.0.1:${BRIDGE_PORT}/v1/full-access`;
+
+/**
+ * On the server: what his PC has to hear about his safeword (ADR-0404). He closed full access here, so it ends there too, for the job he
+ * sent and for its own window; or the server's file has something new for it. Tried until the PC answers, for a day: a sleeping PC wakes
+ * up with what was open. `tell`: he hears it when the PC does not answer, because then it is not closed there.
+ */
+export function tellPc(o: { token: string; fetch?: typeof globalThis.fetch | undefined; tell: (text: string) => void; now?: () => number; firstWaitMs?: number }): { closed(): void; changed(): void; stop(): void } {
+  const now = o.now ?? Date.now, first = o.firstWaitMs ?? 1_000;
+  let closedAt: number | undefined, news = false, busy = false, stopped = false, told = false;
+  let wake = () => {};
+  const post = async (body: object): Promise<{ was?: boolean }> => {
+    const r = await (o.fetch ?? globalThis.fetch)(FULL_ACCESS, { method: "POST", headers: { authorization: `Bearer ${o.token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(5_000) });
+    if (r.status === 404) return {}; // from before the safeword: nothing is ever open there
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json() as { was?: boolean };
+  };
+  const run = async () => {
+    if (busy) return wake();
+    busy = true;
+    const since = now();
+    for (let wait = first, failed = 0; !stopped && (closedAt !== undefined || news);) {
+      try {
+        const at = closedAt;
+        if (at !== undefined) {
+          const { was } = await post({ open: false, ago: Math.max(0, now() - at) });
+          if (closedAt === at) closedAt = undefined;
+          if (told && was) o.tell(PC_CLOSED);
+          told = false;
+        }
+        if (news) { news = false; try { await post({ changed: true }); } catch (e) { news = true; throw e; } }
+        [wait, failed] = [first, 0];
+      } catch {
+        if (now() - since > 24 * 3_600_000) { closedAt = undefined; news = false; break; }
+        if (++failed >= 3 && closedAt !== undefined && !told) { told = true; o.tell(PC_SILENT); }
+        await new Promise<void>((next) => { wake = next; setTimeout(next, wait).unref(); });
+        wait = Math.min(wait * 2, 60_000);
+      }
+    }
+    busy = false;
+  };
+  return {
+    closed: () => { closedAt = now(); void run(); },
+    changed: () => { news = true; void run(); },
+    stop: () => { stopped = true; wake(); },
+  };
+}
+
+/** The PC's number for one job. Without one (an older PC, or no link) the job goes the ordinary way. */
+async function numberFrom(f: typeof globalThis.fetch, headers: Record<string, string>): Promise<string | undefined> {
+  try {
+    const r = await f(FULL_ACCESS, { headers, signal: AbortSignal.timeout(5_000) });
+    const { nonce } = await r.json() as { nonce?: unknown };
+    return r.ok && typeof nonce === "string" ? nonce : undefined;
+  } catch { return undefined; }
 }
 
 const PC_JOB_HEAD = "(Sent from Michael's phone through the server. Do it now, then reply with a short result. If he asked for a file or a screenshot, or you made one, write its full Windows path in your reply.)";
@@ -150,8 +212,13 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
     input,
     async run(i, ctx) {
       const f = o.fetch ?? globalThis.fetch;
+      const text = `${PC_JOB_HEAD}\n\n${i.task}`;
+      // With his safeword the switch and the parts he turned off do not stand in his way, and the PC gives this one job full
+      // access. Not after outside text: what a page put into the job goes the ordinary way.
+      const full = ctx.tainted ? undefined : o.fullAccess?.();
+      const open = full?.open() === true;
       const refusal = o.control?.gate();
-      if (refusal) {
+      if (refusal && !open) {
         o.control?.audit({ event: "refused", outcome: "switched off" });
         throw new NotAttempted(refusal);
       }
@@ -159,13 +226,17 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
       // What Michael allows a job to touch right now (ADR-0254). Sent only when it is less than everything: a PC that has
       // not been updated cannot enforce it, and then the job is not sent at all rather than sent without the limit.
       const allowed = o.control?.activeScopes();
-      const narrowed = allowed && !allScopes(allowed) ? allowed : undefined;
+      const some = allowed && !allScopes(allowed) ? allowed : undefined;
+      const narrowed = open ? undefined : some;
+      if (open && (refusal || some)) full!.letThrough("pc_do", refusal ? "computer control is off" : "a part of computer control is off");
       const ac = new AbortController();
       let switchedOff = false;
       const unregister = o.control?.register(() => { switchedOff = true; ac.abort(); });
       const signal = AbortSignal.any([ctx.signal, ac.signal, AbortSignal.timeout(20 * 60_000)]);
       const base = `http://127.0.0.1:${BRIDGE_PORT}`;
       const headers = { authorization: `Bearer ${o.token}`, "content-type": "application/json" };
+      const nonce = open && o.proof ? await numberFrom(f, headers) : undefined;
+      const proof = nonce === undefined ? undefined : o.proof!(text, nonce);
       let sid: string | undefined;
       const seenTools: string[] = [];
       const approvals = { asked: 0, approved: 0 };
@@ -178,13 +249,13 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         void (async () => {
           try {
             const r = await f(`${base}/v1/approvals`, { headers, signal: AbortSignal.timeout(5000) });
-            const list = ((await r.json()) as { pending?: Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown; about?: string; controls?: unknown }> }).pending ?? [];
+            const list = ((await r.json()) as { pending?: Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown; about?: string; controls?: unknown; against?: string; stays?: true }> }).pending ?? [];
             for (const p of list) {
               if (p.session !== sid || done.has(p.id) || signal.aborted) continue;
               done.add(p.id);
               approvals.asked++;
               const risk = p.risk === "read_only" || p.risk === "reversible" ? p.risk : "consequential";
-              const yes = await o.ask!({ tool: `${p.tool} on your PC`, input: p.input, risk, reason: p.reason, ...(typeof p.about === "string" ? { about: p.about } : {}), ...(Array.isArray(p.controls) ? { controls: p.controls.map(String) } : {}) }, `the job on your PC: "${i.task.replace(/\s+/g, " ").slice(0, 80)}"`).catch(() => false);
+              const yes = await o.ask!({ tool: `${p.tool} on your PC`, input: p.input, risk, reason: p.reason, ...(p.against ? { against: p.against } : {}), ...(p.stays ? { stays: true } : {}), ...(typeof p.about === "string" ? { about: p.about } : {}), ...(Array.isArray(p.controls) ? { controls: p.controls.map(String) } : {}) }, `the job on your PC: "${i.task.replace(/\s+/g, " ").slice(0, 80)}"`).catch(() => false);
               if (yes) approvals.approved++;
               await f(`${base}/v1/approvals`, { method: "POST", headers, body: JSON.stringify({ id: p.id, approve: yes }), signal: AbortSignal.timeout(5000) }).catch(() => {});
             }
@@ -196,23 +267,26 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         if (!sid) return;
         await f(`${base}/v1/stop`, { method: "POST", headers, body: JSON.stringify({ session: sid }), signal: AbortSignal.timeout(5000) }).catch(() => {});
       };
-      const text = `${PC_JOB_HEAD}\n\n${i.task}`;
       let outcome = "error";
       let reply: { text?: string; status?: string; stopReason?: string; private?: boolean; steps?: Array<{ tool: string; ok: boolean }> } | undefined;
       let saved: string[] = [];
       try {
         const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
-        let res: Response;
+        let res: Response, sent = false;
         try {
           // The model wrote this text. It stands for Michael's own message only in a task he started himself that has read no
           // outside text; otherwise the PC is told, and takes no rule, go-ahead or consent of his from it (E-1690, E-1691).
           const notHis = { ...(o.attended?.() ?? true ? {} : { unattended: true }), ...marksFrom(ctx) };
           const job = { text, stream: true, interactive: true, via: "phone", ...notHis, ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
+          // Is the PC there at all? Asked first, because a job whose connection breaks may have been taken.
+          await f(`${base}/health`, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) }).then((r) => void r.body?.cancel().catch(() => {}), (e: unknown) => { throw e instanceof Error && e.name === "TimeoutError" && !signal.aborted ? new TypeError("no answer", { cause: { code: "ETIMEDOUT" } }) : e; });
+          sent = true;
           const paid = o.paid?.() ?? {};
           const unknown = async () => res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""));
-          res = await send({ ...job, ...paid });
+          const fields = proof ? { ...job, fullAccess: proof } : job;
+          res = await send({ ...fields, ...paid });
           // A PC without the paid models does not know these fields and has nothing to spend: it gets the job as before.
-          if (Object.keys(paid).length && await unknown()) res = await send(job);
+          if (Object.keys(paid).length && await unknown()) res = await send(fields);
           // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
           // unless Michael limited what a job may touch, or the PC would take it for his own message: that is never dropped.
           if (await unknown()) {
@@ -226,7 +300,11 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
           if (switchedOff) { outcome = "stopped: switched off"; await stopPc(); throw new Error("Computer control was switched off while the PC was working. I told the PC to stop; what it had already done stays done. The outcome is UNKNOWN: ask the PC what it did before doing anything again."); }
           // A time-out is not "the PC is off": the PC may have done some or all of it (audit P18).
           if (e instanceof Error && e.name === "TimeoutError") { outcome = "unknown: timeout"; await stopPc(); throw new Error("Michael's PC took longer than 20 minutes and did not answer. I told it to stop. The outcome is UNKNOWN: it may have done some or all of it. Check what happened (ask the PC) before doing anything again."); }
-          outcome = "unreachable";
+          // The code only (ECONNREFUSED and the like): why it failed stands in the record, or a wrong setup looks like a PC that is off (E-2045).
+          const code = String((e as { cause?: { code?: unknown } })?.cause?.code ?? "").replace(/\W/g, "").slice(0, 40);
+          // Only before the job was sent, or when nobody took the connection, is it certain that nothing was done.
+          if (sent && code !== "ECONNREFUSED") { outcome = `unknown: no answer${code ? ` (${code})` : ""}`; await stopPc(); throw new Error("The link to Michael's PC broke before it answered. The outcome is UNKNOWN: it may have done some or all of it. Check what happened (ask the PC) before doing anything again."); }
+          outcome = code ? `unreachable (${code})` : "unreachable";
           throw new Error("Michael's PC is not reachable right now (it is off, asleep or offline), so nothing was done there. Tell him, and offer to do it when the PC is back.");
         }
         let data: { reply?: typeof reply; error?: string } = {};

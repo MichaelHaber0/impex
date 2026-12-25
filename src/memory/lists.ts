@@ -87,6 +87,7 @@ export function createLists(file: string, warn?: (detail: string) => void) {
       const k = key(name);
       return lists[k] ?? [];
     },
+    all: (): ListItem[] => Object.values(lists).flat(),
   };
 }
 export type ListStore = ReturnType<typeof createLists>;

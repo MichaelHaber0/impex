@@ -8,6 +8,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
 import { afterRestartNote, earlierSteps, mayRepeat, priorActions, REPEAT_REFUSED, sameActionAgain } from "./carry-on.ts";
+import { hideContacts } from "../shared/hide-contacts.ts";
 import { onlyStartNote, startOf } from "../shared/only-start.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import { isSmallTalk } from "../shared/small-talk.ts";
@@ -50,6 +51,7 @@ import { ARTIFACT_PATH } from "../tools/builtin/artifacts.ts";
 import { createPaidHelp, type PaidHelpFor } from "./paid-help.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
+import { staysShut, withFullAccess, type FullAccessTask } from "../override/gate.ts";
 import type { StandingGate } from "../authz/gate.ts";
 import { quotedNote, repliedTo, type Quoted } from "../shared/quoted.ts";
 import { IMAGE_GONE } from "../shared/pictures.ts";
@@ -65,6 +67,8 @@ export const PROVIDER_NAMES: Record<ProviderId, string> = {
 
 // Max number of automatic step‑budget extensions before we finally stop and tell Michael.
 export const AUTO_CONTINUE_MAX = 2; // the default; IMPEX itself runs with limits.autoContinueMax (25: until the time or cost limit)
+/** A scheduled job that has its next turn within the hour: that one takes up what this one leaves (E-2155). */
+const OFTEN_CONTINUE_MAX = 1;
 
 export interface TaskLimits {
   maxSteps: number; // model calls per task
@@ -79,6 +83,12 @@ export interface ApprovalRequest {
   input: unknown;
   risk: Risk;
   reason: string;
+  /** What speaks against it, for him to read before he answers: his own rule, a made-up address, outside text (ADR-0404). */
+  against?: string;
+  /** His safeword alone does not answer it: it moves money, touches a stored secret, or outside text was read for it (ADR-0404). */
+  stays?: true;
+  /** It moves money, touches a stored secret, or runs only because full access is open: the yes counts from his window or his phone alone (ADR-0404, ADR-0408). */
+  hisOwn?: true;
   /** What the tool says it does, for the words of the question. */
   about?: string;
   /** What a page calls the controls this would press, "" for one without a name: a ref says nothing to him (E-1997). */
@@ -211,6 +221,8 @@ export interface TaskOptions {
   autonomy?: Autonomy; // Michael's setting: ask (default) | auto | full
   approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
   ask?: AskHim; // the interface puts a question of the task to him itself (E-1410)
+  /** Full access he opened himself (ADR-0404), for this task only: a sub-agent does not get it. */
+  fullAccess?: FullAccessTask;
   onStep?: (step: StepRecord) => void;
   /** Michael's standing rules (ADR-0090): checked by code before every tool call, at every autonomy level. */
   directives?: DirectiveGate;
@@ -616,13 +628,14 @@ const verdictText = (n: number) =>
   "If you have looked at every item you were given, give your verdict now, in the form you were asked for. If not, take one you have not looked at yet.";
 const NO_PLAN_NEEDED = " A check needs no plan: go on with the next item you were given, or give your verdict.";
 /** He wants it done while he does something else. The models had start_goal for it and did an hour's work in the chat instead, where a closed window or the limits of one answer end it (E-2005). */
-const WITHOUT_HIM = /\b(?:in the background(?! of\b)|overnight|while i(?:['’]?m| am) (?:away|asleep|sleeping|out|gone|driving|at (?:work|school|the \w+)|in (?:class|a meeting|meetings))|while i (?:sleep|work|drive))\b/i;
-const goesOnWithoutHim = (words: string): boolean => {
-  const at = WITHOUT_HIM.exec(words)?.index;
-  if (at === undefined) return false;
-  const before = words.slice(Math.max(0, at - 200), at).split(/[.!?\n]/).at(-1)!.trim();
-  return !/(?:\b(?:not|never|stop\w*)|n['’]t)\b/i.test(before.split(/[;,]/).at(-1)!) && !/^(?:what|which|who|when|where|why|how|is|are|was|did|does|has|have)\b/i.test(before);
-};
+const WITHOUT_HIM = /\b(?:in the background(?! of\b)|overnight|while i(?:['’]?m| am) (?:away|asleep|sleeping|out|gone|driving|at (?:work|school|the \w+)|in (?:class|a meeting|meetings))|while i (?:sleep|work|drive))\b/gi;
+/** What stands before it in the clause tells how something runs or ran, or is music: no order. */
+const TELLS_HOW = /(?:\b(?:runs|ran|running|works|worked|finishe[sd]|crashe[sd]|crashing|stays|stayed|happen(?:s|ed)|is|are|was|were)(?:\s+\w+){0,2}|\bplay\b.*)$/i;
+const goesOnWithoutHim = (words: string): boolean => [...words.matchAll(WITHOUT_HIM)].some(({ index: at }) => {
+  const sentence = words.slice(Math.max(0, at - 200), at).split(/[.!?;\n]/).at(-1)!.trim(), clause = sentence.split(",").at(-1)!.trim();
+  return !/(?:\b(?:not|never|stop\w*)|n['’]t)\b/i.test(clause) && !TELLS_HOW.test(clause)
+    && !/^(?:(?:what|which|who|when|where|why|how|is|are|was|did|does|has|have)\b|(?:should|can|could|may|shall|do|will) (?:i|it|the|this|that)\b)/i.test(sentence);
+});
 const START_A_GOAL = "[IMPEX - automatic, not a message from Michael] He asks for work that goes on without him. If it is more than a few steps, call start_goal now, with everything he wrote about it in the objective, then tell him it is running; do none of that work in this conversation. A single program or command he wants running in the background is no goal.";
 const PLAN_FIRST = "[IMPEX progress check - automatic, not a message from Michael] This task has taken several steps without a plan. Call update_plan first: what is already done as done with what its result showed, then the steps left. Then continue.";
 
@@ -779,6 +792,9 @@ export const BASICS_GROUP = "basics";
 /** How long a group's line is in the small-window form's load_tools listing. */
 const SMALL_GROUP_LINE = 44;
 
+/** A rule's own words, for the model: whom it is about is left out where any model may answer, as in the list of rules it always gets (E-93). */
+const ruleWords = (text: string): string => (taskHoldsPrivate() ? text : hideContacts(text));
+
 /**
  * One task. It runs in a scope that remembers whether it has read Michael's private business data (S-02): a
  * conversation that already holds such data starts with it, and every model call of the task, its sub-agents and its
@@ -799,6 +815,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const now = opts.now ?? Date.now;
   const started = now();
   const signal = opts.signal ?? NEVER;
+  /** For the event log, which any conversation may read: the reason, but of a private task only what kind of failure it was (E-93). */
+  const whyFailed = (text: string, kind = "failed", isPrivate = false): string => (isPrivate || taskHoldsPrivate() ? kind : opts.logger.redact(text.slice(0, 200)));
   // His own words (E-1425): an unattended run's objective also holds text a model or a stranger wrote (a goal's notes and file
   // names, a trigger's evidence). A list in it is not his requirement, a verb or an address in it is not his permission.
   const typed = opts.unattended || opts.outside ? opts.traceWords ?? "" : objective;
@@ -1051,6 +1069,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     || (Boolean(opts.continues) && history.some((m) => m.role === "user" && m.internal === true && m.untrusted === true));
   if (tainted) record.tainted = true;
   taintedNow = () => tainted;
+  const heardOutside = history.some((m) => m.untrusted === true); // from an earlier request of this conversation (ADR-0404)
   // Every email address the task can trace (E-256, ADR-0280), read in order: his messages, the results of tools that ran
   // (whole, from the saved conversation, not the shortened copy the model sees), the system prompt (his memory and rules, not
   // what IMPEX said in his other conversations), and his request. What the model wrote first (an answer, a call, a plan, a
@@ -1084,8 +1103,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const knownUrls = new Set([...urlsIn(typed), ...(opts.earlier?.read ?? []), ...(opts.knownUrls ?? [])]);
   const shownLinks = new Set<string>(); // links listed from the pages this task read: for readers without cookies only (E-1469)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
+  /** With full access: his rules he said yes to in this task (ADR-0404). */
+  const agreed = new Set<string>();
   let userText = notHis ? typed : [...continuedTask.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => m.text), objective].map(withoutSteer).join("\n");
-  if (!opts.unattended && opts.tools.get("start_goal") && goesOnWithoutHim(userText)) newMessages.push({ role: "user", internal: true, text: START_A_GOAL });
+  if (!opts.unattended && opts.tools.get("start_goal") && goesOnWithoutHim(notHis ? typed : withoutSteer(objective))) newMessages.push({ role: "user", internal: true, text: START_A_GOAL });
   saidNow = () => userText;
   urlsNow = () => knownUrls;
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
@@ -1235,7 +1256,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const madeUpFiles = (text: string): string[] => {
     if (artifacts.size || actionReceipts.some((r) => r.changes !== false && r.tool !== "start_goal" && r.tool !== "schedule_task" && !opts.tools.get(r.tool)?.keepsText)) return []; // those two make no file themselves
     const asks = opts.unattended ? [] : requestedDeliverables(fileOrder).filter((d) => d.requiresFile);
-    if (asks.some((d) => !d.maybe && !handedOn(d, fileOrder, wholeRecord()))) return [];
+    // The check on ordered files says it, but not of an answer that asks him something: that one goes out as it stands.
+    if (!needsFromHim(text, actionReceipts.some((r) => r.changes !== false)) && asks.some((d) => !d.maybe && !handedOn(d, fileOrder, wholeRecord()))) return [];
     let named: string | undefined;
     // What IMPEX was told and what it read. The echo of its own plan, reminder or note is its own word again.
     const own = (m: ChatMessage) => { const call = newMessages.flatMap((x) => x.toolCalls ?? []).find((c) => c.id === m.toolCallId)?.name ?? ""; return call === PLAN_TOOL.name || call === LOAD_TOOLS || Boolean(opts.tools.get(call)?.keepsText); };
@@ -1555,7 +1577,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       if (limitHit && last) {
         // Michael does not want to be asked to continue: when the step budget runs out mid-task,
         // extend it a few times and keep working; only after that, or on an unextended hard limit, stop.
-        if (!stalled && limitHit.startsWith("step limit") && autoContinues < (opts.limits.autoContinueMax ?? AUTO_CONTINUE_MAX)) {
+        if (!stalled && limitHit.startsWith("step limit") && autoContinues < Math.min(opts.limits.autoContinueMax ?? AUTO_CONTINUE_MAX, currentTaskOrigin()?.often === "soon" ? OFTEN_CONTINUE_MAX : Infinity)) {
           autoContinues += 1;
           stepBudget += opts.limits.maxSteps;
           record.autoContinues = autoContinues;
@@ -1917,7 +1939,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           addStep(step);
           sincePlan += 1;
           window += 1;
-          opts.logger.info("tool_call", { tool: call.name, ok: false, latencyMs: 0, error: opts.logger.redact(text.slice(0, 200)) });
+          opts.logger.info("tool_call", { tool: call.name, ok: false, latencyMs: 0, error: whyFailed(text, "invalid") });
           opts.onStep?.(step);
           newMessages.push({ role: "tool", text, toolCallId: call.id, isError: true });
           continue;
@@ -1994,13 +2016,19 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // approval prompt reaches past one (ADR-0090).
         let risk: Risk = tool?.risk ?? "consequential";
         try { if (tool?.riskFor && valid.ok) risk = tool.riskFor(valid.input); } catch { risk = "consequential"; }
-        const held = !started && tool && valid.ok && opts.directives ? opts.directives.check({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
+        // Full access he opened himself (ADR-0404). It changes nothing for a step that moves money or touches stored secrets.
+        const free = !started && tool && valid.ok && opts.fullAccess?.open() === true && !staysShut(tool, valid.input, risk, userText);
+        const autonomy: Autonomy | undefined = free ? "full" : opts.autonomy;
+        let held = !started && tool && valid.ok && opts.directives ? opts.directives.check({ tool: call.name, input: valid.input, risk, earlier: record.steps, ...(free ? { his: true as const } : {}) }) : undefined;
         // A control that needs Michael's own yes for this call (a business rule, approval mode: ADR-0091) asks at every autonomy level.
         const review = !held && !started && tool && valid.ok ? opts.directives?.review?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
-        let verdict: Verdict = review ? { decision: "ask", reason: review }
-          : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, shownLinks, userText, said: currentTaskOrigin()?.said ?? [], ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
+        let verdict: Verdict = review && !free ? { decision: "ask", reason: review }
+          : (!held || free) && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, shownLinks, userText, said: currentTaskOrigin()?.said ?? [], ...(risk !== "read_only" ? { knownAddresses: addressesNow() } : {}), ...(opts.people ? { people: opts.people } : {}), ...(autonomy ? { autonomy } : {}) }) : { decision: "allow" };
         // A telephone number nobody gave is not kept for later (E-1205). To keep one, a sub-agent's report is source enough.
-        if (tool?.keepsText && valid.ok && !held && !started && verdict.decision !== "deny") verdict = inventedNumber(tool, valid.input, (n) => numberGuessed(n, () => true, true), addressesNow().pictured) ?? verdict;
+        const madeUp = tool?.keepsText && valid.ok && (!held || free) && !started && verdict.decision !== "deny" ? inventedNumber(tool, valid.input, (n) => numberGuessed(n, () => true, true), addressesNow().pictured) : undefined;
+        if (madeUp) verdict = madeUp.decision === "deny" ? { ...madeUp, why: "a telephone number in it stands neither in your words nor in anything I read for this, so I may have made it up." } : madeUp;
+        let aside: readonly string[] = [];
+        if (free) ({ held, verdict, aside } = { held: undefined, aside: [], ...withFullAccess({ tool, input: valid.input, tainted, heardOutside, userText, ...(held ? { held } : {}), ...(review ? { review } : {}), verdict, agreed }) });
         // What Michael allowed in advance (ADR-0244): only where the call would otherwise ask, never after a review that
         // needs his own yes; in a task that read outside text only a repair's own edits (the gate decides). The use is counted before it runs.
         if (verdict.decision === "ask" && !review && !held && !started && tool && valid.ok && opts.standing) {
@@ -2061,19 +2089,22 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           result = { text: MEANING_SENT_BACK, isError: true };
           opts.logger.info("meaning_sent_back", { taskId: record.id, tool: call.name });
         } else if (held) {
-          result = { text: held.text, isError: true };
+          result = { text: ruleWords(held.text), isError: true };
           opts.logger.info("directive_held", { taskId: record.id, tool: call.name, rule: held.directive?.n ?? held.rule });
         } else if (verdict.decision === "deny") {
           result = { text: verdict.reason, isError: true };
           opts.logger.info("governor_refused", { taskId: record.id, tool: call.name });
         } else if (verdict.decision === "ask" && tool) {
-          if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
+          if (!opts.approve) result = { text: `Denied: ${review ? ruleWords(verdict.reason) : verdict.reason} No approval channel is available here.`, isError: true };
           else {
             const pressed = () => controlsOf(tool, valid.input, true), controls = pressed();
-            const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, about: tool.description, ...(controls?.length ? { controls } : {}), signal };
+            const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, about: tool.description, ...(controls?.length ? { controls } : {}), signal,
+              ...(verdict.why ? { against: verdict.why } : {}), ...(!valid.ok || tainted || staysShut(tool, valid.input, risk, userText) ? { stays: true } : {}),
+              ...(!valid.ok || opts.fullAccess?.open() === true || staysShut(tool, valid.input, risk, userText) ? { hisOwn: true } : {}) };
             // A stop does not wait for his answer: a goal's question may stay open for ten minutes (E-1579).
             approved = await unlessStopped(opts.approve(question), signal);
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
+            if (approved && !tainted) for (const a of aside) agreed.add(a);
             if (!approved) unanswered = question.unanswered;
             if (!approved) result = { text: unanswered ? UNANSWERED[unanswered] : "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
@@ -2129,6 +2160,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           ...(result.isError && result.rejected && !denied ? { rejected: true } : {}),
           ...(result.isError && ran && tool?.untrustedOutput ? { untrusted: true } : {}),
         };
+        if (ran && aside.length) opts.fullAccess?.letThrough(call.name, aside.join(", "));
         if (ran && call.name === "web_search") ranSearch = true;
         if (ran && (call.name === "web_search" || call.name === "fetch_url" || call.name === "research_read")) researched = true;
         if (step.source) {
@@ -2193,15 +2225,19 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // Mail, contacts, customer records (S-02): this task's model calls from now on go only to providers that keep them private.
         // A result made while the task holds them is private too: a sub-agent's report can carry mail it read itself, and only
         // this message is saved in the conversation.
-        // So is a page of his own in the browser, and a file that such a task wrote (E-93).
-        const shows = ran && !result.isError;
+        // So is a page of his own in the browser, and a file that such a task wrote (E-93), shown by a call that failed too: `diff` of two
+        // files that differ and `cat notes.md && npm test` end with an error, and a command cut off comes back with its last lines. A
+        // read that threw (no such file) showed nothing.
+        const shows = !result.isError || result.errorClass === undefined
+          || (!result.rejected && isPlainObject(call.input) && ["command", "script", "args"].some((k) => k in (call.input as object)));
         const privateResult = ran && ((result.private ?? resultIsPrivate(tool, valid.ok ? valid.input : call.input)) || taskHoldsPrivate()
-          || (shows && (readsPrivateFile(call.name, call.input, result.text) || Boolean(tool?.privateResult && safeBool(() => tool.privateResult!(result.text))))));
+          || Boolean(tool?.privateResult && safeBool(() => tool.privateResult!(result.text)))
+          || (shows && readsPrivateFile(call.name, call.input, result.text)));
         if (privateResult) holdPrivate(result.text);
         if (ran && risk !== "read_only") noteFiles(call.name, call.input, result.text, { holds: taskHoldsPrivate(), since: t0 });
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         if (tool?.listsLinks && !result.isError) for (const u of result.links ?? []) shownLinks.add(u);
-        opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
+        opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: whyFailed(result.text, result.errorClass, privateResult) }) });
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text + project.noteFor(call.id) + (step.ok && !priorAttempt ? quotesNote(call.input) : ""), toolCallId: call.id, ...(saidYesTo.length ? { addresses: saidYesTo } : {}), untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && ((tool?.noReplay && settledAttempt) || lost) ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         if (ran && risk !== "read_only") unsaved = true;

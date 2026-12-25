@@ -8,7 +8,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { browserNeeds, fencedPlan, fenceSpec, linuxFence, setFence, type Fence } from "../../../src/shell/fence.ts";
+import { browserNeeds, fencedPlan, fenceOn, fenceSpec, linuxFence, programsOff, setFence, type Fence } from "../../../src/shell/fence.ts";
 import { hiddenInput, hiddenPath } from "../../../src/shell/hidden.ts";
 import { setOpenCheck } from "../../../src/shell/opened.ts";
 import { runProcess, childEnv } from "../../../src/tools/builtin/pc.ts";
@@ -190,6 +190,36 @@ test("on a fenced server the tools inside IMPEX refuse its secrets, whoever call
   }
 });
 
+test("a server whose fence does not come on starts no program at all, keeps its files shut and says so once (E-2046)", { skip: process.platform !== "linux" ? "Linux only" : false }, async () => {
+  const before = process.env.IMPEX_SERVER_CONTROL;
+  process.env.IMPEX_SERVER_CONTROL = "on";
+  try {
+    const { app } = testApp({}, { IMPEX_PC_CONTROL: "on", IMPEX_AUTONOMY: "full" }, { platform: "linux", fence: { error: "the fence did not start: no time" } });
+    const run = (name: string, input: unknown) => app.tools.execute({ id: name, name, input }, { signal: new AbortController().signal, now: () => Date.now(), fetch });
+    const ran = path.join(os.tmpdir(), `impex-ran-${process.pid}`);
+    for (const [name, input] of [["shell", { command: `touch ${ran}` }], ["run_command", { command: `touch ${ran}` }], ["process_start", { command: `touch ${ran}` }]] as const) {
+      if (!app.tools.get(name)) continue;
+      const r = await run(name, input);
+      assert.deepEqual([r.isError, /starts no programs/.test(r.text)], [true, true], `${name}: ${r.text}`);
+    }
+    assert.throws(() => fencedPlan("chrome", []), /starts no programs/, "browsers and connectors neither");
+    assert.equal(fs.existsSync(ran), false);
+    fs.mkdirSync(app.config.dataDir, { recursive: true });
+    fs.writeFileSync(path.join(app.config.dataDir, "pc-bridge.key"), "canary-key");
+    const read = await run("read_file", { path: path.join(app.config.dataDir, "pc-bridge.key") });
+    assert.deepEqual([read.isError, read.text.includes("canary")], [true, false], read.text);
+    assert.equal(fenceOn(), false, "nothing may take it for fenced");
+    assert.match(app.businessOs.unsafe() ?? "", /without asking/);
+    assert.match(programsOff() ?? "", /did not start: no time/);
+    assert.match(fs.readFileSync(path.join(app.config.dataDir, "log.jsonl"), "utf8"), /"fence_unavailable"/);
+  } finally {
+    if (before === undefined) delete process.env.IMPEX_SERVER_CONTROL; else process.env.IMPEX_SERVER_CONTROL = before;
+    setFence(undefined);
+    setOpenCheck(undefined);
+  }
+  assert.deepEqual(fencedPlan("x", ["y"]), { file: "x", args: ["y"] });
+});
+
 const RULE = "Never send emails to an email with @mustanggrp. Dont spend money unless i say u can.";
 
 test("the fence belongs to the server that runs commands, with or without the Business OS; a Linux desktop has none", { skip: process.platform !== "linux" ? "Linux only" : false }, () => {
@@ -249,6 +279,21 @@ const probed = process.platform === "linux" ? onLinux() : undefined;
 const kernel = probed ? linuxFence(probed) : undefined;
 if (probed) fs.rmSync(probed.home, { recursive: true, force: true });
 const skip = !kernel ? "needs Linux with Landlock" : "error" in kernel ? kernel.error : false;
+
+test("a fence that fails on a busy moment is tried again before IMPEX goes without (E-2046)", { skip }, () => {
+  const s = onLinux();
+  try {
+    const count = path.join(s.home, "count"), python = path.join(s.home, "python");
+    fs.writeFileSync(python, `#!/bin/sh\necho x >> ${count}\n[ $(wc -l < ${count}) -ge 3 ] || exit 1\nexec python3 "$@"\n`, { mode: 0o755 });
+    assert.equal("error" in linuxFence(s, python), false);
+    fs.writeFileSync(python, `#!/bin/sh\necho x >> ${count}\nexit 1\n`);
+    fs.writeFileSync(count, "");
+    assert.equal("error" in linuxFence(s, python), true);
+    assert.equal(fs.readFileSync(count, "utf8"), "x\nx\nx\n");
+  } finally {
+    fs.rmSync(s.home, { recursive: true, force: true });
+  }
+});
 
 test("as root there is no fence: root keeps capabilities that step around Landlock", { skip: process.platform !== "linux" || process.getuid?.() !== 0 ? "Linux as root only" : false }, () => {
   const s = onLinux();
