@@ -226,7 +226,10 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
           if (switchedOff) { outcome = "stopped: switched off"; await stopPc(); throw new Error("Computer control was switched off while the PC was working. I told the PC to stop; what it had already done stays done. The outcome is UNKNOWN: ask the PC what it did before doing anything again."); }
           // A time-out is not "the PC is off": the PC may have done some or all of it (audit P18).
           if (e instanceof Error && e.name === "TimeoutError") { outcome = "unknown: timeout"; await stopPc(); throw new Error("Michael's PC took longer than 20 minutes and did not answer. I told it to stop. The outcome is UNKNOWN: it may have done some or all of it. Check what happened (ask the PC) before doing anything again."); }
-          outcome = "unreachable";
+          // The code only (ECONNREFUSED and the like): why it failed stands in the record, or a wrong setup looks like a PC that is off (E-2045).
+          const code = String((e as { cause?: { code?: unknown } })?.cause?.code ?? "").replace(/\W/g, "").slice(0, 40);
+          if (code === "UND_ERR_HEADERS_TIMEOUT") { outcome = `unknown: no answer (${code})`; await stopPc(); throw new Error("Michael's PC took the job and did not answer. The outcome is UNKNOWN: it may have done some or all of it. Check what happened (ask the PC) before doing anything again."); }
+          outcome = code ? `unreachable (${code})` : "unreachable";
           throw new Error("Michael's PC is not reachable right now (it is off, asleep or offline), so nothing was done there. Tell him, and offer to do it when the PC is back.");
         }
         let data: { reply?: typeof reply; error?: string } = {};

@@ -363,3 +363,15 @@ test("his consent lets a PC job run without a question only in a task he started
   assert.equal(checkTool(tool, new Set(), { autonomy: "ask", input: { task: "x" } }).decision, "ask", "a schedule or goal does not ride his consent");
   assert.equal(checkTool(pcBridgeTool({ token: "t" }), new Set(), { autonomy: "ask", input: { task: "x" } }).decision, "ask", "without the control file nothing changes");
 });
+
+test("a job that never reached the PC keeps the real cause in the record, not only 'not reachable' (E-2045)", async () => {
+  const control = createPcControl({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "impex-pc-cause-")) });
+  const fails = (e: Error) => pcBridgeTool({ token: "t", control, fetch: (async () => { throw e; }) as typeof fetch }).run({ task: "x" }, { signal: new AbortController().signal } as never);
+  await assert.rejects(fails(new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) })), /not reachable/);
+  assert.equal(control.recent(1)[0]!.outcome, "unreachable (ECONNREFUSED)");
+  await assert.rejects(fails(new TypeError("fetch failed")), /not reachable/);
+  assert.equal(control.recent(1)[0]!.outcome, "unreachable");
+  // The PC took the job and said nothing for minutes: it may be working on it.
+  await assert.rejects(fails(new TypeError("fetch failed", { cause: Object.assign(new Error("Headers Timeout Error"), { code: "UND_ERR_HEADERS_TIMEOUT" }) })), /outcome is UNKNOWN/);
+  assert.equal(control.recent(1)[0]!.outcome, "unknown: no answer (UND_ERR_HEADERS_TIMEOUT)");
+});
