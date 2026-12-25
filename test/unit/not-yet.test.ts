@@ -29,10 +29,16 @@ test("E-2020: what his newest message says not to send does not go out, whatever
     ["Draft an email to bob@example.com with the quote, total 1850.", "looks good but dont send it yet"], ["Email bob@example.com the quote for the towels.", "wait, don't send it"],
     ["Email bob@example.com the quote for the towels.", "don't send it to bob"],
     ["Email bob@example.com the quote for the towels.", "1850 but hold off until i talk to him"], ["Email bob@example.com the quote for the towels.", "1850, but let me check with rita first"],
+    ["Email bob@example.com the quote for the towels.", "1850 but dont mail that yet"], ["Email bob@example.com the quote for the towels.", "please dont text her"], ["Email bob@example.com the quote for the towels.", "1850, hold the email"], ["Email bob@example.com the quote, total 1850, dont send it to rita and dont send it yet"],
   ]) assert.equal((await sent(mode, talk)).mails, 0, `${mode}: ${talk.join(" / ")}`);
   for (const talk of [
     ["Email bob@example.com the quote for the towels.", "1850"], ["Email bob@example.com that he should let me check with rita first, total 1850"],
     ["Email bob@example.com the quote, total 1850. dont send it to rita though"], ["Email bob@example.com: do not reply to that phishing mail"],
     ["Write an email to bob@example.com with the quote, total 1850. Don't send it yet.", "ok, send it to bob@example.com now"],
   ]) assert.equal((await sent("full", talk)).mails, 1, talk.join(" / "));
+});
+
+test("E-2021: a \"don't\" about something else leaves the mail he orders alone", async () => {
+  const ORDER = "Email bob@example.com the quote for the towels.";
+  for (const text of ["yes send it, and dont email anyone else", "reply yes, but dont send my address", "why dont you just send it", "tell the client we do not send parcels abroad", "email bob@example.com that we do not send parcels abroad"]) assert.equal((await sent("full", [ORDER, text])).mails, 1, text);
 });
