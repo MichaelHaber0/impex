@@ -273,6 +273,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   The scripts ran in PowerShell 7 against a stand-in for Windows; `hands-windows.test.ts` runs the look on GitHub's Windows.
 - IMPEX's own address (ADR-0408, `src/tools/builtin/own-door.ts`, `src/config/own-secrets.ts`): no program or browser tool of IMPEX
   speaks to it or starts a second IMPEX, and what stands in its settings never reaches a model. It reads text; it is not a wall.
+- Who is asking (ADR-0408, `src/http/who.ts`): once IMPEX knows its desktop window, only that window and his phone give orders and
+  say yes; the sign-in code alone looks and stops. Tried in the real Electron window on Linux with IMPEX killed, restarted and updated;
+  not yet on Windows, nor over a real link between his computer and the server.
 - The server's fence (ADR-0091, ADR-0408): on for every server that runs commands, and open for the workspace IMPEX works in. The
   file, code, document and program tools were tried behind the real kernel fence in the server's folder layout, on a copy.
 
