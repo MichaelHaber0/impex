@@ -9,6 +9,7 @@ import net from "node:net";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 const file = path.join(import.meta.dirname, "..", "..", "deploy", "updater", "impex-updater.mjs");
@@ -169,6 +170,60 @@ test("a refused release that answers well does not stay when the old drop-in cou
   assert.match((await w.go()).targets.line!.detail, /started again by itself; going back is NOT finished.*reload failed/);
   assert.match((await w.go()).targets.line!.detail, /the old release is back and healthy/);
   assert.equal(w.running("line"), old);
+});
+
+interface Service { data?: unknown; front?: string[]; health: unknown[] }
+/** The public line: two services with data of their own, one of them asked through a Unix socket. */
+async function people(t: TestContext) {
+  const w = await world(t), target = (w.cfg.targets as { line: { data?: unknown; quiet?: unknown; services: [Service, Service] } }).line;
+  fs.mkdirSync(w.p("bills")); fs.writeFileSync(w.p("bills/b"), "b");
+  const db = new DatabaseSync(w.p("data/a.sqlite"));
+  db.exec("PRAGMA journal_mode = WAL; CREATE TABLE accounts (x); INSERT INTO accounts VALUES (1), (2)");
+  const broker = http.createServer((_q, r) => r.writeHead(404).end()).listen(w.p("sock"));
+  t.after(() => { broker.close(); broker.closeAllConnections(); if (db.isOpen) db.close(); });
+  target.services[0].data = { path: w.p("bills") };
+  target.services[0].health = [{ name: "broker", socket: w.p("sock"), url: "/", status: 404 }];
+  target.services[1].data = { path: w.p("data"), counts: { file: "a.sqlite", tables: ["accounts"] } };
+  delete target.data;
+  target.quiet = { unit: "line", words: "typing_status", seconds: 60 };
+  w.cfg.journalctl = w.p("journalctl");
+  const says = (x: string) => fs.writeFileSync(w.p("journalctl"), `#!/bin/sh\necho "$@" > "${w.p("asked")}"\necho '${x}'\n`, { mode: 0o755 });
+  says("quiet");
+  return { ...w, db, says };
+}
+
+test("the public line: waits while somebody is in a conversation, then goes live with a copy of each service's data", posix, async (t) => {
+  const w = await people(t);
+  w.says('{"event":"typing_status"}');
+  w.approve({ line: { commit: w.one } });
+  for (const hours of [0, 30]) {
+    w.at.now += hours * 3_600_000;
+    const s = await w.go();
+    assert.deepEqual([s.targets.line!.result, s.targets.line!.detail], ["waiting", "waiting for a conversation to end"]);
+  }
+  assert.equal(w.calls(), "", "nothing was stopped");
+  assert.match(fs.readFileSync(w.p("asked"), "utf8"), /^-u line --since @\d+ /);
+  w.says("quiet");
+  const s = await w.go();
+  assert.equal(s.targets.line!.result, "live", s.targets.line!.detail);
+  const saved = w.p("home/backups", fs.readdirSync(w.p("home/backups"))[0]!);
+  assert.equal(fs.readFileSync(path.join(saved, "data-broker/b"), "utf8"), "b");
+  assert.ok(fs.existsSync(path.join(saved, "data-line/a.sqlite")));
+  assert.ok(w.calls().indexOf("stop broker") < w.calls().indexOf("stop door line"));
+  assert.ok(!fs.existsSync(w.p("home/count")));
+});
+
+test("a release that loses people's rows goes back, the line before the broker", posix, async (t) => {
+  const w = await people(t), old = w.running("line");
+  // The new release empties the table when it starts: seen through a second systemctl around the first.
+  fs.renameSync(w.p("systemctl"), w.p("real"));
+  fs.writeFileSync(w.p("systemctl"), `#!/bin/sh\n"${w.p("real")}" "$@" || exit 1\n[ "$1 $2" != "restart line" ] || [ -e "${w.p("once")}" ] || { : > "${w.p("once")}"; "${process.execPath}" -e 'const { DatabaseSync } = require("node:sqlite"); const d = new DatabaseSync(process.argv[1]); d.exec("DELETE FROM accounts WHERE x = 1"); d.close()' "${w.p("data/a.sqlite")}"; }\n`, { mode: 0o755 });
+  w.approve({ line: { commit: w.one } });
+  const s = await w.go();
+  assert.equal(s.targets.line!.result, "failed");
+  assert.match(s.targets.line!.detail, /line has fewer rows than before in accounts; the old release is back and healthy/);
+  assert.equal(w.running("line"), old);
+  assert.ok(w.calls().lastIndexOf("restart line") < w.calls().lastIndexOf("restart broker"));
 });
 
 test("the file for everybody holds version, result and time, never a reason or an error text", posix, async (t) => {

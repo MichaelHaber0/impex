@@ -8,7 +8,9 @@
 // Installed outside every folder IMPEX can write (/usr/local/lib/impex-updater); node's own modules only.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -123,6 +125,39 @@ function sizeOf(data) {
   walk(data.path);
   return sum;
 }
+/** Every data folder of a target: its own (copied while the service with `dataHere` is stopped) and those of single services. */
+const folders = (target) => [target.data, ...target.services.map((s) => s.data)].filter(Boolean);
+const dataOf = (target, service) => service.data ?? (service.dataHere ? target.data : undefined);
+
+/** Rows per table, read from a copy: a database opened where it lies could leave a file there that its own service cannot write. */
+function rows(from, file, tables, scratch) {
+  fs.rmSync(scratch, { recursive: true, force: true });
+  fs.mkdirSync(scratch, { recursive: true, mode: 0o700 });
+  try {
+    for (const end of ["", "-wal"]) if (fs.existsSync(path.join(from, file + end))) fs.copyFileSync(path.join(from, file + end), path.join(scratch, `db${end}`));
+    const db = new DatabaseSync(path.join(scratch, "db"));
+    try { return Object.fromEntries(tables.map((t) => [t, Number(db.prepare(`SELECT COUNT(*) AS n FROM "${t}"`).get().n)])); } finally { db.close(); }
+  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+}
+
+/** The same while the service runs. A copy taken in the middle of a write may not open; that alone says nothing about the release. */
+function rowsNow(data, scratch) {
+  let why;
+  for (let i = 0; i < 3; i++) try { return rows(data.path, data.counts.file, data.counts.tables, scratch); } catch (e) { why = e; }
+  console.log(`rows not counted: ${why.message}`);
+}
+
+/** One health question. `socket`: the path of a Unix socket to ask instead of an address. Resolves to the status code. */
+async function ask(get, h) {
+  const signal = AbortSignal.timeout(20_000);
+  if (!h.socket) {
+    const r = await get(h.url, { method: h.method ?? "GET", headers: h.headers, body: h.body, redirect: "manual", signal });
+    await r.arrayBuffer();
+    return r.status;
+  }
+  return new Promise((ok, no) => http.request({ socketPath: h.socket, path: h.url, method: h.method ?? "GET", signal }, (r) => { r.resume(); r.on("end", () => ok(r.statusCode)); r.on("error", no); }).on("error", no).end(h.body));
+}
+
 const freeBytes = (dir) => { const { bavail, bsize } = fs.statfsSync(dir); return bavail * bsize; };
 
 const ACTIVE = /^ActiveState=(.*)$/m;
@@ -169,10 +204,9 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
       last = "";
       for (const h of service.health) {
         try {
-          const r = await get(h.url, { method: h.method ?? "GET", headers: h.headers, body: h.body, redirect: "manual", signal: AbortSignal.timeout(20_000) });
-          await r.arrayBuffer();
-          if (r.status !== h.status) last = `${h.name} answered ${r.status}, expected ${h.status}`;
-        } catch (e) { last = `${h.name} did not answer (${e.cause?.code ?? e.name})`; }
+          const code = await ask(get, h);
+          if (code !== h.status) last = `${h.name} answered ${code}, expected ${h.status}`;
+        } catch (e) { last = `${h.name} did not answer (${e.cause?.code ?? e.code ?? e.name})`; }
         if (last) break;
       }
       if (!last) return "";
@@ -196,7 +230,8 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     }, true);
     await attempt(() => ctl("daemon-reload"), true);
     const loaded = !open; // only then does a restart bring the old release
-    for (const s of sw.services) await attempt(async () => {
+    // The other way round than there: the last one switched goes back first.
+    for (const s of [...sw.services].reverse()) await attempt(async () => {
       const service = cfg.targets[sw.target].services.find((x) => x.unit === s.unit);
       // Before the first look at its health: with the socket closed even a service that runs well gives no answer.
       let shut = false;
@@ -288,8 +323,8 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
         const busy = busyWith(tail(path.join(target.data.path, "log.jsonl"), 2_000_000), tail(path.join(target.data.path, "tasks-open.jsonl"), 100_000), now());
         const since = (state.since[name] ??= now());
         if (busy && now() - since < (busy === "a call" ? 7_200_000 : 1_800_000)) throw new NotYet(`waiting for ${busy} to end`);
-        need += sizeOf(target.data);
       }
+      for (const d of folders(target)) need += sizeOf(d);
       if (freeBytes(cfg.home) < need) throw new Error("not enough free disk space");
       done(...await replace(name, target, commit));
     } catch (e) {
@@ -311,24 +346,34 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
       services.push({ unit: s.unit, dropIn: s.dropIn, old, dir, text: switchDropIn(text, s.release, dir).text });
     }
     if (services.every((s) => s.old === s.dir)) return ["live", "was running already"];
+    // Asked last, with the release built: people who are talking to the service right now are never cut off, however long that takes.
+    if (target.quiet) {
+      const { unit, words, seconds } = target.quiet;
+      const lines = await run(cfg.journalctl ?? "journalctl", ["-u", unit, "--since", `@${Math.floor(now() / 1000) - seconds}`, "-o", "cat", "--no-pager"]);
+      if (lines.includes(words)) throw new NotYet("waiting for a conversation to end");
+    }
     const stamp = new Date(now()).toISOString().replace(/[-:]|\.\d+/g, "");
     const saved = path.join(cfg.home, "backups", `${name}-${commit.slice(0, 8)}-${stamp}`);
     fs.mkdirSync(saved, { recursive: true, mode: 0o700 });
     for (const s of services) { s.saved = path.join(saved, `${s.unit}.conf`); fs.copyFileSync(s.dropIn, s.saved); }
     for (const f of target.data?.keep ?? []) if (fs.existsSync(f)) fs.copyFileSync(f, path.join(saved, path.basename(f)));
 
-    state.switching = { target: name, commit, change, half: path.join(saved, "data"), services: services.map(({ unit, dropIn, saved: file }) => ({ unit, dropIn, saved: file })) };
+    state.switching = { target: name, commit, change, services: services.map(({ unit, dropIn, saved: file }) => ({ unit, dropIn, saved: file })) };
     save();
     try {
       for (const s of services) {
         const service = target.services.find((x) => x.unit === s.unit);
-        if (service.dataHere) {
+        const data = dataOf(target, service);
+        if (data) {
+          const copy = path.join(saved, service.data ? `data-${s.unit}` : "data");
+          state.switching.half = copy; save();
           // Stopped while it is copied: a database copied under a running program can be torn.
           await stopWhole(ctl, service);
-          fs.cpSync(target.data.path, path.join(saved, "data"), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: copied(target.data) });
+          fs.cpSync(data.path, copy, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: copied(data) });
           await isStopped(ctl, service);
           // From here on the copy is whole and stays, whatever comes next.
           delete state.switching.half; save();
+          if (data.counts) s.rows = rows(copy, data.counts.file, data.counts.tables, path.join(cfg.home, "count"));
         }
         writeWhole(s.dropIn, s.text);
         await ctl("daemon-reload");
@@ -336,6 +381,10 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
         if (service.front) await ctl("start", ...service.front);
         const bad = await healthy(service, service.healthSeconds);
         if (bad) throw new Error(`${s.unit}: ${bad}`);
+        // At once, not after the two minutes: people may take things back themselves.
+        const left = data?.counts && rowsNow(data, path.join(cfg.home, "count"));
+        const fewer = left ? data.counts.tables.filter((t) => left[t] < s.rows[t]) : [];
+        if (fewer.length) throw new Error(`${s.unit} has fewer rows than before in ${fewer.join(", ")}`);
         for (const u of service.after ?? []) await ctl("restart", u);
       }
       const before = await Promise.all(services.map((s) => show(s.unit)));
@@ -406,7 +455,7 @@ export function readConfig(file) {
   for (const k of ["home", "repo", "remote", "repository", "releases", "approvers", "workflows", "targets"]) if (!cfg[k]) throw new Error(`configuration without ${k}`);
   for (const [name, t] of Object.entries(cfg.targets)) {
     for (const x of t.services ?? []) new RegExp(x.release);
-    if (t.self ? !t.files?.length : !t.services?.every((s) => s.unit && s.dropIn && s.release && s.health?.length && s.healthSeconds)) throw new Error(`target ${name} is incomplete`);
+    if (t.self ? !t.files?.length : !t.services?.every((s) => s.unit && s.dropIn && s.release && s.health?.length && s.healthSeconds && (s.data?.counts?.tables ?? []).every((x) => /^\w+$/.test(x)))) throw new Error(`target ${name} is incomplete`);
   }
   return cfg;
 }

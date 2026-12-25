@@ -31,6 +31,9 @@ internet over HTTPS only. With the PC off, an approved security repair waited fo
 9. **The socket in front of a service (`front`) closes and opens with it.** The first release (0c52a9ce, 2026-12-24 23:27Z) failed safely here:
    `impex-ingress.socket` went on listening, a request started its forwarder, which is bound to `impex`, and systemd cancelled the stop.
    The data copy counts only when the service was stopped before and after it.
+10. **For the public iMessage line** (not switched on yet): a service can have its own data folder, copied while that service is stopped, broker
+   first, and the way back goes the other way round. `quiet` waits, however long, until the journal shows no conversation. `counts` compares the
+   rows of named tables before and right after the start; fewer rows bring the old release back. The data stays, its copy lies in the backup.
 
 ## How to deploy
 One pull request and one yes. When the release commit is reviewed and green, add a commit on top that names it in `deploy/live.json`, put `[live]` in
