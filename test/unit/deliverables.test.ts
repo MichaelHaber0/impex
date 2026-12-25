@@ -222,6 +222,9 @@ test("E-2062, live 2026-12-24: a web app written by hand is opened in a browser 
   for (const x of [[other({ workspace: "w-zzzzzzzzzzzz" })], [other({ dir: "site" })], [step("web_go", { url: "https://example.com/recipes" })], [step("web_go", { url: "https://example.com/" }), step("web_read", {})]])
     assert.match(deliverableNudge(deliverableStatus(ask, [...made, ...x], true, true)) ?? "", /never opened in a browser/, JSON.stringify(x.map((y) => y.input)));
   assert.equal(deliverableNudge(deliverableStatus(ask, [...made, step("web_go", { url: "http://localhost:4100/" }), step("web_read", {})], true, true)), undefined);
+  // E-2137: a folder written the Windows way is the same folder.
+  const deep = [wrote("apps/pantry/index.html"), wrote("apps/pantry/app.js"), made[3]!];
+  for (const dir of ["apps\\pantry", ".\\apps\\pantry\\", "apps/pantry"]) assert.equal(deliverableNudge(deliverableStatus(ask, [...deep, other({ dir })], true, true)), undefined, dir);
   // A script or a bot is no page.
   assert.equal(deliverableNudge(deliverableStatus("Build me an app that renames my files", [wrote("rename.js"), made[3]!], true, true)), undefined);
 });

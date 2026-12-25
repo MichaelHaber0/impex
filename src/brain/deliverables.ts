@@ -232,7 +232,7 @@ const THIN = { document: 300, spreadsheet: 1, presentation: 3 } as const;
 function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: number): DeliverableStatus {
   const status: DeliverableStatus = { deliverable: d, made: true, checked: [], unchecked: [], problems: [], fixes: [] };
   const buildIn = inputOf(steps[build]!);
-  const dirOf = (i: Record<string, unknown>) => (typeof i.dir === "string" && i.dir ? i.dir.replace(/^\/+|\/+$/g, "") : "site");
+  const dirOf = (i: Record<string, unknown>) => (typeof i.dir === "string" && i.dir ? i.dir.replace(/\\/g, "/").replace(/^(?:\.?\/)+|\/+$/g, "") || "." : "site");
   // The workspace the build went into: the one it was given, else the one its own answer names (site_build creates one when none is given).
   const wsOf = workspaceOf(steps[build]!);
   const dir = dirOf(buildIn);
@@ -276,7 +276,8 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   const elsewhere = /^Not tested: what the pages load from other sites \(([^)\n]*)\)/m.exec(told(last.s))?.[1];
   if (elsewhere) status.unchecked.push(`what its pages load from other sites (${elsewhere}) was not tested: look at those pages once the site is online`);
   if (/^form-delivery-unknown: /m.test(told(last.s))) status.unchecked.push("nobody has seen a message from its form arrive: send one yourself once the site is online");
-  const pictures = steps.filter((s) => s.tool === "site_image");
+  // A picture for another site says nothing about this one (E-2136).
+  const pictures = steps.filter((s) => s.tool === "site_image" && [undefined, wsOf].includes(workspaceOf(s)) && dirOf(inputOf(s)) === dir);
   if (pictures.length && !pictures.some((s) => s.ok)) status.unchecked.push("no pictures could be fetched for it, so it has none");
   if (/Stock pictures:/.test(told(last.s))) status.unchecked.push("it carries stock pictures from Wikimedia Commons, not photographs of the business");
   return status;
@@ -294,12 +295,12 @@ function atHome(steps: readonly StepRecord[], idx: number): boolean {
 function openedApp(status: DeliverableStatus, steps: readonly StepRecord[], made: readonly number[], canOpen: boolean): void {
   const last = made.findLast((idx) => { const p = pathsOf(steps[idx]!); return !p.length || !p.every((x) => BESIDE_APP.test(x)); }) ?? -1;
   const page = made.map((idx) => steps[idx]!).findLast((s) => pathsOf(s).some((p) => /\.html?$/i.test(p)) && workspaceOf(s));
-  const file = page && pathsOf(page).find((p) => /\.html?$/i.test(p))!, dir = file?.replace(/^(?:\.?\/)+/, "").split("/").slice(0, -1).join("/") || ".";
+  const file = page && pathsOf(page).find((p) => /\.html?$/i.test(p))!, dir = file?.replace(/\\/g, "/").replace(/^(?:\.?\/)+/, "").split("/").slice(0, -1).join("/") || ".";
   const told = (s: StepRecord): string => s.record ?? s.output;
   // A check counts for this app only: its workspace, and a folder that holds the page or what a build made of it (E-2065).
   const ofThis = (s: StepRecord): boolean => {
     if (!page) return true;
-    const i = inputOf(s), at = (typeof i.dir === "string" && i.dir ? i.dir : "site").replace(/^(?:\.?\/)+|\/+$/g, "") || ".";
+    const i = inputOf(s), at = (typeof i.dir === "string" && i.dir ? i.dir : "site").replace(/\\/g, "/").replace(/^(?:\.?\/)+|\/+$/g, "") || ".";
     return workspaceOf(s) === workspaceOf(page) && (at === "." || `${dir}/`.startsWith(`${at}/`) || /(?:^|\/)(?:dist|build|out)$/.test(at));
   };
   const looks = (s: StepRecord, idx: number): boolean => s.ok && (s.tool === "site_check" ? ofThis(s) && inputOf(s).staticOnly !== true && !/NOT tested in a browser|^Stopped:/m.test(told(s)) : BROWSER_TOOLS.has(s.tool) && atHome(steps, idx));

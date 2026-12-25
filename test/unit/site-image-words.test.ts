@@ -107,3 +107,12 @@ test("E-1298: a picture that could not be had is no unfinished work once the sit
   const got = step("site_image", { query: "coffee beans", alt: "x", name: "beans" }, "Saved site/assets/img/beans.jpg");
   assert.doesNotMatch(deliverableStatus("Build me a website for a coffee roaster", [refused("hero"), got, build, pass])[0]!.unchecked.join("; "), /no pictures could be fetched/);
 });
+
+test("E-2136: a picture of another site neither gives this site one nor takes its own away", () => {
+  const got = (o: object) => step("site_image", { query: "coffee beans", alt: "x", name: "beans", ...o }, "Saved assets/img/beans.jpg");
+  const said = (...first: StepRecord[]) => deliverableStatus("Build me a website for a coffee roaster", [...first, build, pass])[0]!.unchecked.join("; ");
+  for (const o of [{ workspace: "w-zzzzzzzzzzzz" }, { dir: "bakery" }]) {
+    assert.match(said(refused("hero"), got(o)), /no pictures could be fetched for it/, JSON.stringify(o));
+    assert.doesNotMatch(said({ ...refused("hero"), input: { ...(refused("hero").input as object), ...o } }), /no pictures could be fetched/, JSON.stringify(o));
+  }
+});
