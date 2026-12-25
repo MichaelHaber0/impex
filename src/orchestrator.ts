@@ -1,6 +1,8 @@
 import { nameOwner } from "./shared/owner-name.ts";
 import { runWithOrigin, saidIn, type TaskOrigin } from "./brain/initiative.ts";
 import type { ClaudeHelper } from "./config/paid.ts";
+import { answersQuestion, asksBefore } from "./brain/question-back.ts";
+import { exchanges } from "./shared/his-answer.ts";
 import { randomUUID } from "node:crypto";
 import { OUTCOME_UNKNOWN, runTask, urlsIn, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type CheckedAnswer, type EarlierWork, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { IncompleteReason } from "./brain/completion.ts";
@@ -414,13 +416,16 @@ export function personalityPrompt(settings: PersonalitySettings): string {
 
 // Goes after the memory in the system prompt, so the cached prefix is unchanged. Open steps by number and
 // status only: plan titles are model-written and may repeat text from a web page.
-function continuingNote(objective: string, plan: Plan | undefined, afterStop = false): string {
+function continuingNote(objective: string, plan: Plan | undefined, afterStop = false, answers = false): string {
   const c = checkCompletion(plan);
   const open = plan && !c.ok ? ` Open plan steps: ${describeOpen(c.open, plan)}.` : "";
   return afterStop
     ? `Continuing after IMPEX stopped in the middle of this task: ${objective.slice(0, 300)}.${open} Everything above already happened.`
-    : `Continuing: ${objective.slice(0, 300)}.${open} ${ownerName()}'s message below says to carry on with that task.`;
+    : `Continuing: ${objective.slice(0, 300)}.${open} ${ownerName()}'s message below ${answers ? "answers what you asked about it. Go on with that task now and finish it; ask only for what is still missing" : "says to carry on with that task"}.`;
 }
+
+/** Words that may be the answer to IMPEX's question, or about something else (E-2012): the model is told both ways. */
+const mayAnswerNote = (objective: string) => `${ownerName()}'s message below may be the answer to what you asked about this: ${objective.slice(0, 300)}. If it is, go on with that and finish it with your tools; ask only for what is still missing. If it is about something else, answer that.`;
 
 /**
  * Small talk, a reaction or just his name: answered by the fastest models. Every other short message is a question or a request
@@ -478,7 +483,10 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const firstCall = h.unattended || h.outside || h.carriedOn || h.resume || h.images?.length || ultra || deep || elsewhere ? undefined : firstCallFor(session, text, h.talk);
       const last = session.messages.at(-1);
       const unanswered = last?.internal === true && (last.text === GOT_NOTHING || last.text === STOPPED_BEFORE); // kept by the task that got no answer (E-1532)
-      const continuing = !firstCall && taskStart >= 0 && (h.resume === true || (isContinuation(text, previous, unanswered) && !elsewhere));
+      // The fact IMPEX asked for goes on with what he ordered: its tools, its plan and its check of what was made (E-2012).
+      const given = !firstCall && taskStart >= 0 && !elsewhere && !h.unattended && !h.outside && !h.carriedOn && !h.resume && !session.messages[taskStart]!.untrusted && last?.role === "assistant" && !last.internal && answersQuestion(text, last.text, session.messages[taskStart]!.text) || undefined;
+      const answers = given === "yes", mayAnswer = given === "maybe" ? session.messages[taskStart]!.text : undefined;
+      const continuing = !firstCall && taskStart >= 0 && (h.resume === true || ((isContinuation(text, previous, unanswered) || answers) && !elsewhere));
       // For a continuation, recall and preload work from what is being continued, not from the word "continue".
       const objective = continuing ? session.messages[taskStart]!.text : text;
       const quoted = continuing && session.messages[taskStart]!.untrusted ? "the job above" : objective; // the instructions quote only what he wrote (ADR-0377)
@@ -487,7 +495,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // "No", "that's not it", "no i meant ...": about the question before it, so it gets that question's notes and tools (ADR-0379).
       const rejected = !continuing && !firstCall && !elsewhere && !h.unattended && !h.outside && !h.carriedOn && Boolean(answered) && rejectsAnswer(text) && !askedSomething(answered);
       const pointsAt = (h.quoted ?? []).flatMap((q) => q.said ?? []).join("\n").slice(0, 500); // which notes and tools may matter, no more
-      const query = continuing ? `${objective}\n${answered.slice(0, 500)}` : rejected ? `${askedBefore(saidBefore)}\n${text}`.trim() : pointsAt ? `${text}\n${pointsAt}` : text;
+      // The same for a question of his: "which airport?", "JFK, from Stamford" is still about the drive (E-2015).
+      const backTo = continuing || mayAnswer || rejected || firstCall || elsewhere || h.unattended || h.outside || h.carriedOn ? [] : asksBefore(text, exchanges(session.messages.slice(-RECENT_SAID).filter((m) => !m.internal && !m.untrusted).map((m) => ({ role: m.role, text: m.role === "user" ? withoutSteer(m.text) : m.text }))));
+      const query = continuing ? `${objective}\n${(answers ? text : answered).slice(0, 500)}` : mayAnswer ? `${mayAnswer}\n${text}` : rejected ? `${askedBefore(saidBefore)}\n${text}`.trim() : backTo.length ? [...backTo, text].join("\n") : pointsAt ? `${text}\n${pointsAt}` : text;
       // An unattended run's requirements are the request's own (E-1425): the text it was started with also holds a goal's notes.
       const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart), h.unattended ? h.brief ?? h.request ?? "" : objective, h.earlier?.plan) : h.earlier?.plan;
       const carried = plan && (h.unattended || !checkCompletion(plan).ok) ? plan : undefined;
@@ -501,7 +511,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         if (g) groups.add(g);
       }
       // Not in a coding conversation: there a short "try again" is work, and the fast lane would think at low effort.
-      const chit = Boolean(opts.preload) && !ultra && !deep && !continuing && !h.images?.length && !h.quoted?.length && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
+      const chit = Boolean(opts.preload) && !ultra && !deep && !continuing && !mayAnswer && !backTo.length && !h.images?.length && !h.quoted?.length && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
       const personalitySettings = h.personality ?? (typeof opts.personality === "function" ? opts.personality() : opts.personality);
       const personalityBlock = personalitySettings ? personalityPrompt(personalitySettings) : "";
       // His own message only: a scheduled job, a background goal or anything it read can never set or lift a rule.
@@ -567,13 +577,14 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         }
       });
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
-      // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run.
+      // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run. When he goes on with a task himself
+      // ("continue", the fact IMPEX asked for), the order is among his words however many questions came between (E-2014); his newest message stands first.
       const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text));
       const origin: TaskOrigin = {
         // Of a job that holds outside text only what he wrote himself may name a paid model or refuse one (ADR-0377, ADR-0402).
         wrote: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text])],
         ...(h.freeOnly || h.onlyProvider ? { freeOnly: true as const } : {}),
-        said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages, replied.at(-1)), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
+        said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : [...new Set([...saidIn(text, session.messages, replied.at(-1)), ...(continuing ? hisWords() : [])])], ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
@@ -581,7 +592,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         const s = await settleActions(task, opts.tools, { signal: h.signal ?? new AbortController().signal, now: opts.now ?? Date.now, fetch: globalThis.fetch, sessionId: session.id });
         if (s.settled) { opts.logger.info("actions_settled", { sessionId: session.id, settled: s.settled, unknown: s.unknown.length }); save(); }
       }
-      const turnNote = continuing ? continuingNote(quoted, carried, h.resume === true) : rejected ? LAST_ANSWER_WRONG : "";
+      const turnNote = continuing ? continuingNote(quoted, carried, h.resume === true, answers) : mayAnswer ? mayAnswerNote(mayAnswer) : rejected ? LAST_ANSWER_WRONG : "";
       // A report made from his mail that he answers inline is private in this conversation too (E-1498). What stands in this one
       // already needs no comparing: the conversation has the mark or it was made without such data.
       const privateQuote = (h.quoted ?? []).some(({ said }) => {
@@ -603,7 +614,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.quoted?.length ? { quoted: h.quoted } : {}),
           ...(privateQuote ? { privateQuote } : {}),
           ...(carried ? { initialPlan: carried } : {}),
-          ...(continuing ? { continues: true, askedFor: objective } : {}),
+          ...(continuing ? { continues: true, askedFor: objective, ...(answers ? { answers: true } : {}) } : mayAnswer ? { mayAnswer } : {}),
           ...(firstCall ? { firstCall } : {}),
           ...(opts.checkAnswer ? { checkAnswer: (answer: string) => opts.checkAnswer!({ sessionId: h.talk ?? session.id, asked: continuing ? `${objective}\n${text}` : text, answer, since, said: saidBefore, answered: lastAnswer }) } : {}),
           ...(afterStop ? { afterStop: true } : {}),

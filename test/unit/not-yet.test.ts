@@ -1,0 +1,38 @@
+// His answer to IMPEX's question also says not to do it, or not yet (E-2019), and his newest message says not to send (E-2020). All models and mail are pretend.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { answersQuestion } from "../../src/brain/question-back.ts";
+import { fakeGmail } from "./fake-gmail.ts";
+import { testApp } from "./helpers.ts";
+
+const mail = (to = "bob@example.com") => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "1", name: "email_send", input: { to, subject: "Quote for the towels", body: "The total is $1,850." } }] });
+/** What went out when the model sends in answer to the last of these messages. */
+async function sent(mode: string, talk: readonly string[], to?: string) {
+  const g = fakeGmail(), said = talk.slice(0, -1).flatMap((x) => (/^(?:Email|Write)/.test(x) ? [1, 2] : [1]).map(() => ({ reply: "What should the total be?" }))), after = [1, 2, 3].map(() => ({ reply: "Okay." }));
+  const t = testApp({ gemini: [...said, mail(to), ...after], groq: after }, { IMPEX_AUTONOMY: mode }, { gmail: g.gmail }), s = t.app.orchestrator.createSession();
+  for (const text of talk) await t.app.orchestrator.handle(s, text, { approve: async () => true });
+  return { mails: g.calls.sent.length, told: JSON.stringify([...t.gemini.calls, ...t.groq.calls].map((c) => c.messages)) };
+}
+
+test("E-2019: a fact beside \"not yet\" does not let a mail or a deletion go on", async () => {
+  const ORDER = "Email bob@example.com the quote for the towels.", ASKED = "What should the total be?";
+  for (const text of ["1850 but hold off until i talk to him", "1850, dont send yet", "dont send it, its 1850 but not final", "wait, he already has it, 1850", "1850, but let me check with rita first", "not sure, between 1800 and 1900"]) assert.equal(answersQuestion(text, ASKED, ORDER), undefined, text);
+  for (const text of ["dont delete report-2024.docx", "leave the 2024 one alone", "keep a.docx and b.docx", "i might need the second one"]) assert.equal(answersQuestion(text, "Which one should I delete?", "delete the old report file"), undefined, text);
+  assert.equal(answersQuestion("1850", ASKED, ORDER), "yes");
+  assert.equal(answersQuestion("cut 40, color 90, not sure about highlights yet", "Which prices?", "Make a Word document with my prices"), "yes", "a file harms nobody");
+  assert.doesNotMatch((await sent("full", [ORDER, "1850 but hold off until i talk to him"])).told, /Go on with that task now and finish it/);
+});
+
+test("E-2020: what his newest message says not to send does not go out, whatever the setting; what he orders beside it does", async () => {
+  for (const mode of ["full", "auto"]) for (const talk of [
+    ["Write an email to bob@example.com with the quote, total 1850. Don't send it yet."], ["email to bob@example.com about the quote, 1850, dont send yet"],
+    ["Draft an email to bob@example.com with the quote, total 1850.", "looks good but dont send it yet"], ["Email bob@example.com the quote for the towels.", "wait, don't send it"],
+    ["Email bob@example.com the quote for the towels.", "don't send it to bob"],
+    ["Email bob@example.com the quote for the towels.", "1850 but hold off until i talk to him"], ["Email bob@example.com the quote for the towels.", "1850, but let me check with rita first"],
+  ]) assert.equal((await sent(mode, talk)).mails, 0, `${mode}: ${talk.join(" / ")}`);
+  for (const talk of [
+    ["Email bob@example.com the quote for the towels.", "1850"], ["Email bob@example.com that he should let me check with rita first, total 1850"],
+    ["Email bob@example.com the quote, total 1850. dont send it to rita though"], ["Email bob@example.com: do not reply to that phishing mail"],
+    ["Write an email to bob@example.com with the quote, total 1850. Don't send it yet.", "ok, send it to bob@example.com now"],
+  ]) assert.equal((await sent("full", talk)).mails, 1, talk.join(" / "));
+});

@@ -143,7 +143,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   an unfinished draft (E-124); a call refused for its input before it acted (a schema failure, or a tool's `NotAttempted`:
   no extension, wrong format, missing field) is settled by a later success of the same kind that acts on everyone it named,
   wherever it puts the result, so a deck made as `composting.pptx` after `slides` was refused is done (E-96); MCP actions
-  never replay; `npm run eval:reliability` (50 scenarios).
+  never replay; `npm run eval:reliability` (54 scenarios).
+- What he orders is held against the record (E-1877): "done" without the step goes back once. The fact he gives after IMPEX's question goes
+  on with the order, on both lines (`src/shared/his-answer.ts`); the public line sends a missing file back once (E-2017). Gap: of two orders in one message, one done passes.
 - Planning and execution engine (ADR-0125, `docs/decisions/0125-planning-and-execution-engine.md`): requirements `R1..Rn`
   from the objective's numbered list or one bulleted list of work (`src/brain/requirements.ts`; constraints and context are
   not requirements) live on the plan and are re-seeded by `restorePlan` after a restart (E-190, E-191); `update_plan` steps

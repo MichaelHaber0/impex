@@ -51,7 +51,8 @@ test("E-1597: a file link the model wrote under another address is the file's ow
   ] as const) {
     let folder = "";
     const id = () => fs.readdirSync(path.join(folder, "chat-artifacts"))[0]!;
-    const { r } = await job("Make me a monthly budget as a spreadsheet file.", (dir) => [createArtifactTool(folder = dir)], [
+    // A request that orders no file by name, so that nothing about what was checked stands behind the answer (E-492).
+    const { r } = await job("My monthly budget: rent 1200.", (dir) => [createArtifactTool(folder = dir)], [
       uses("a", "create_artifact", { name: "monthly-budget.csv", format: "csv", rows: [["Item", "Amount"], ["Rent", "1200"]] }),
       { get reply() { return wrote.replaceAll("ID", id()); } },
     ]);

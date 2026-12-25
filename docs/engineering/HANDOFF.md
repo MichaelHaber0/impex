@@ -36,6 +36,13 @@ Format:
 - Deploy: PC and server together, no setting. A browser tab on the PC may only look and stop afterwards.
 - Open: E-1892 (first real call), after the reviewer's word on the deployed version.
 
+## 2026-12-25: what was asked is done or said not to be done (Claude Code, branch claude/project-thread-5vph5f, follow-up to PR 204; E-492, E-1495, E-1877..E-1879, E-2010..E-2018)
+- Changed: `src/shared/his-answer.ts` (the fact given after IMPEX's question goes on with the order, both lines), `src/brain/orders.ts` ("done" against the record), `file-claims.ts`, `deliverables.ts` (ordered or perhaps), `src/public/{claims,conversation,files,reminders}.ts` (a missing file goes back once).
+- Verified: whole suite on the joined code 5,310 pass, 0 fail, 14 skipped; the seven evals (reliability 54/54). Models mocked.
+- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019, E-2020), both fixed; 2,554 tests around them pass (one was the new test's own script, corrected).
+- Live: one talk of the public line on free models: PDF and weather after a question came, the spreadsheet did not (E-2018). One talk is no rate; the 20 everyday jobs were not run again on this code.
+- Not verified: PC, server, mailbox jobs. Known misses: a request with two orders of which one was done passes.
+
 ## 2026-12-24: IMPEX for Windows, a download that updates itself (Claude Code, branch claude/project-thread-1og5wy, PR 270; ADR-0412, E-2110, E-2111)
 - Why: the owner wants a download on the site, always the latest version, that updates when it is started.
 - Changed: `src/desktop/app/` (installer and updater, C#), `scripts/build-pc-app.ts`, `scripts/check-pc-app.ts`, `.github/workflows/pc-app.yml`, `deploy/live-pc.json`, installed mode in `main.cjs`, `IMPEX_OWNER_NAME` (`src/shared/owner-name.ts`), the button on the public page.

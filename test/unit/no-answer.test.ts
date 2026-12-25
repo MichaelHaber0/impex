@@ -137,3 +137,11 @@ test("an answer held back for claiming what nobody did comes without IMPEX's inn
   assert.match(reply, /^That is not done: nothing was sent, saved or changed for this\./);
   assert.doesNotMatch(reply, INNER);
 });
+
+test("an order that nothing carried out, and a promise nothing will keep, are told once and in plain words (E-1877)", async () => {
+  const { say } = chat();
+  const order = await say("remind me on monday at 8 to call the dentist", "I'll remind you on Monday at 8.");
+  assert.equal(order, "That is not done: no reminder is set. Say \"try again\" and I'll do it.");
+  const promise = await say("i have an interview tomorrow", "Good luck! I'll check in with you tomorrow evening.");
+  assert.equal(promise, "Good luck!\n\nNothing is set up to do that later. Say \"set it up\" and I will.");
+});
