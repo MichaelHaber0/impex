@@ -142,7 +142,7 @@ export const PLAYBOOKS: readonly Playbook[] = [
     name: "business-document",
     description: "When Michael asks to write a quote, proposal, invoice, estimate, price list, contract draft, letter, one-pager or business plan as a Word or PDF document.",
     // A letter is written in the answer (ADR-0206) unless he names a file or it goes to somebody the business deals with.
-    when: /\b(write|draft|make|create|prepare|put together|do(?! (?:you|u|we|i|they)\b))\b[\w\s',-]{0,30}\b(quotes?|quotations?|proposals?|invoices?|estimates?|price ?lists?|contracts?|letters?(?=[^.!?\n]{0,80}\b(?:word|docx|pdf|document|file|letterhead|customers?|clients?|suppliers?|vendors?)\b)|one-?pagers?|business plans?|statements? of work|sow)\b/i,
+    when: /\b(write|draft|make|create|prepare|put together|do(?! (?:you|u|we|i|they)\b))\b[\w\s',-]{0,30}\b(quotes?|quotations?|proposals?|invoices?|estimates?|price ?lists?|contracts?|letters?(?=[^\n]{0,80}\b(?:word|docx|pdf|document|file|letterhead|customers?|clients?|suppliers?|vendors?)\b)|one-?pagers?|business plans?|statements? of work|sow)\b/i,
     not: new RegExp([HOW_TO,
       String.raw`\bquotes? (?:about|by)\b(?! \d)|\bquotes? from (?!the\b|my\b|our\b|this\b|these\b|that\b|his\b|her\b|their\b|\d)|\bquotes? (?:to live by|of the (?:day|week|month))\b`,
       String.raw`\b(?:inspir\w+|motivational|famous|funny|love|movie|film|book|bible|birthday|yearbook|friendship|life|sad|cute|deep|positive|stoic) quotes?\b`,
