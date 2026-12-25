@@ -22,7 +22,7 @@ start() { d=$(folder "$1"); echo "start $1 $(basename "$d")" >>"$R/calls"
   case "$d" in *${NEW}) [ -z "$LOSES" ] || "$MOVE_NODE" -e 'new (require("node:sqlite").DatabaseSync)(process.argv[1]).exec("DELETE FROM messages WHERE rowid = 1")' "$R/var/lib/line/accounts.sqlite";; esac; }
 stop() { echo "stop $1" >>"$R/calls"; [ -f "$R/pid.$1" ] && kill "$(cat "$R/pid.$1")"; rm -f "$R/pid.$1"; [ "$1" != ${LINE} ] || : >"$R/journal"; }
 case $1 in
-  show) case "$*" in *StateDirectory*) echo line;; *) cat "$R/pid.$(units "$@")" 2>/dev/null || echo 0;; esac;;
+  show) case "$*" in *StateDirectory*) case "$*" in *${BROKER}*) echo broker;; *) echo line;; esac;; *) cat "$R/pid.$(units "$@")" 2>/dev/null || echo 0;; esac;;
   is-active) for u in $(units "$@"); do kill -0 "$(cat "$R/pid.$u" 2>/dev/null || echo x)" 2>/dev/null || exit 3; done;;
   start) start "$(units "$@")";; stop) stop "$(units "$@")";; restart) stop "$(units "$@")"; start "$(units "$@")";;
 esac
@@ -31,13 +31,14 @@ true
 
 function server(env: Record<string, string> = {}, talking = false) {
   const root = mkdtempSync(join(tmpdir(), "impex-move-")), at = (...p: string[]) => join(root, ...p);
-  for (const d of ["bin", "var/lib/line", "home/ubuntu/impex-backups", "opt", `etc/systemd/system/${LINE}.d`, `etc/systemd/system/${BROKER}.d`, "release/src", "release/deploy"]) mkdirSync(at(d), { recursive: true });
+  for (const d of ["bin", "var/lib/line", "var/lib/broker", "home/ubuntu/impex-backups", "opt", `etc/systemd/system/${LINE}.d`, `etc/systemd/system/${BROKER}.d`, "release/src", "release/deploy"]) mkdirSync(at(d), { recursive: true });
   for (const [name, text] of [["systemctl", SYSTEMCTL], ["journalctl", '#!/bin/bash\ncat "$MOVE_ROOT/journal"\n'], ["sleep", "#!/bin/bash\nexec /usr/bin/sleep 0.03\n"]] as const) { writeFileSync(at("bin", name), text); chmodSync(at("bin", name), 0o755); }
   const main = new DatabaseSync(at("var/lib/line/accounts.sqlite")), os = new DatabaseSync(at("var/lib/line/imessage-os.sqlite"));
   main.exec("CREATE TABLE accounts(id); CREATE TABLE conversations(id); CREATE TABLE messages(at INTEGER); CREATE TABLE memories(id); CREATE TABLE jobs(kind, status, run_at INTEGER); CREATE TABLE imessage_lines(state); INSERT INTO accounts VALUES (1); INSERT INTO imessage_lines VALUES ('active')");
   os.exec("CREATE TABLE photon_inbox(id); CREATE TABLE photon_outbox(state); INSERT INTO photon_outbox VALUES ('delivered')");
   for (const ago of [9e6, talking ? -1e8 : 8e6]) main.prepare("INSERT INTO messages VALUES (?)").run(Date.now() - ago);
   main.close(); os.close();
+  const billing = new DatabaseSync(at("var/lib/broker/billing.sqlite")); billing.exec("PRAGMA journal_mode = WAL; CREATE TABLE used(n); INSERT INTO used VALUES (7)"); billing.close();
   writeFileSync(at("var/lib/line/accounts.sqlite.billing"), "x"); writeFileSync(at("journal"), "");
   writeFileSync(at("release/src/index.ts"), "// new"); writeFileSync(at("release/package-lock.json"), "{}"); writeFileSync(at("release/deploy/impex-public-memory.conf"), "[Service]\nOOMPolicy=continue\n");
   execFileSync("tar", ["-czf", at("release.tgz"), "-C", at("release"), "."]);
@@ -73,6 +74,7 @@ test("the line and its broker move to the release, the broker first, and back, t
     assert.deepEqual(s.switchOver(), { code: 0, result: `done: line and broker run ${NEW}` });
     assert.deepEqual(s.runs(), [NEW, NEW]);
     assert.deepEqual(readdirSync(join(s.backup(), "data")).sort(), ["accounts.sqlite", "accounts.sqlite.billing", "imessage-os.sqlite"]);
+    const kept = new DatabaseSync(join(s.backup(), "broker.sqlite")); assert.equal(kept.prepare("SELECT n FROM used").get()!.n, 7); kept.close();
     assert.ok(existsSync(s.at(`etc/systemd/system/${LINE}.d/90-memory.conf`)));
     const order = s.calls().filter((c) => c.includes(NEW));
     assert.match(order[0]!, /broker/); assert.match(order[1]!, /line/);
@@ -97,6 +99,11 @@ for (const [what, env, code] of [
 ] as [string, Record<string, string>, number][]) test(`it goes back by itself: ${what}`, { skip }, () => {
   const s = server(env);
   try { assert.equal(moved(s).code, code); assert.deepEqual(s.runs(), [OLD, OLD]); } finally { s.end(); }
+});
+
+test("nothing is touched when the broker's database cannot be copied", { skip }, () => {
+  const s = server();
+  try { rmSync(s.at("var/lib/broker/billing.sqlite")); assert.equal(moved(s).code, 1); assert.deepEqual(s.runs(), [OLD, OLD]); assert.equal(s.calls().length, 2); } finally { s.end(); }
 });
 
 test("nothing is touched while somebody is talking", { skip }, () => {

@@ -43,6 +43,10 @@ wait_quiet 20 || end "stopped before any change: somebody was talking for 4 minu
 # 1. The broker: the old line works with the new broker, not every job of the new line with the old one.
 if [ $moved = no ]; then
   say "broker: switching"
+  # Its database is copied while it runs (SQLite's own way); it has a socket in front, so a request would start it again during a stop.
+  rm -f "$HERE/broker.sqlite"
+  "$NODE" -e 'const { DatabaseSync, backup } = require("node:sqlite"); backup(new DatabaseSync(process.argv[1], { readOnly: true }), process.argv[2]).then(() => { const ok = new DatabaseSync(process.argv[2]).prepare("PRAGMA quick_check").get(); if (ok.quick_check !== "ok") process.exit(1); }, () => process.exit(1))' \
+    "$R/var/lib/$(systemctl show -p StateDirectory --value $BROKER)/billing.sqlite" "$HERE/broker.sqlite" 2>/dev/null || end "stopped before any change: the broker's database could not be copied" 1
   cp "$HERE/broker-99.conf" "$(drop $BROKER $DROPIN)" && systemctl daemon-reload && systemctl restart $BROKER
   if ! steady $BROKER "$R/opt/impex-imessage-broker-main-$SHA"; then
     rm -f "$(drop $BROKER $DROPIN)"; systemctl daemon-reload; systemctl restart $BROKER
