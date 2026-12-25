@@ -251,6 +251,24 @@ test("E-1498: a daily summary that names a private goal as running is private; o
   }
 });
 
+test("E-1498: an answer that code gives without a model is private when it names a private goal, not when it names another", async (t) => {
+  for (const isPrivate of [true, false]) {
+    for (const [words, second] of [["pause goal", false], ["cancel goal", false], ["pause goal", true]] as const) { // with a second goal it asks which one
+      const w = world(t);
+      await inTaskScope(isPrivate, () => w.app.goals.add({ title: "Pay the 1,840 dollars", objective: "Pay it", maxRounds: 3 }));
+      if (second) w.app.goals.add({ title: "Garden", objective: "Plan the garden", maxRounds: 3 });
+      const chat = w.app.orchestrator.createSession(), what = `${words}, private ${isPrivate}, second ${second}`;
+      const told = await w.app.orchestrator.handle(chat, words);
+      assert.match(told.text, /1,840/, what);
+      assert.deepEqual([w.calls.length, told.private === true], [0, isPrivate], what);
+      await w.app.orchestrator.handle(chat, "What is 12 times 12?");
+      await w.app.orchestrator.handle(w.app.orchestrator.createSession(), "What does this mean?", { quoted: [{ said: told.text }] });
+      const gemini = w.calls.filter((c) => c.id === "gemini");
+      assert.equal(gemini.some((c) => SECRET.test(JSON.stringify(c.req.messages))), !isPrivate, what);
+    }
+  }
+});
+
 test("E-1498: an alert about his mail or calendar is private: read back, quoted, after a restart", async (t) => {
   const w = world(t);
   await w.app.notifier.notify(`${WORDS}.`, { title: "Important email", kind: "message", private: true });

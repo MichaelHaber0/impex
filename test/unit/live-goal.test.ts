@@ -9,6 +9,7 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { assessCourse, courseObjective, courseProblems, foldersNamed, runLongGoal, type LongGoal } from "../../scripts/live-goal.ts";
 import { main } from "../../scripts/live-verify.ts";
+import { loadConfig } from "../../src/config/index.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "live-goal-"));
 const TERMS = ["bean", "roast", "crack", "chaff", "drum", "heat", "airflow", "charge", "drop", "cooling", "resting", "body", "acidity", "aroma", "moisture", "density", "browning", "development", "smoke", "storage"];
@@ -122,10 +123,12 @@ test("live:verify runs the row only when it is named, and judges the files in IM
   }
 });
 
-test("--own: the goal goes to the IMPEX of the check, its files are found there, and it is stopped at the end", async () => {
+test("--own: the goal goes to the IMPEX of the check, its files are found there, and it is stopped at the end, also when the settings of this computer cannot be read", async () => {
   const keep = { cwd: process.cwd(), env: { ...process.env } }, folder = tmp();
   let stopped = 0;
+  process.env.IMPEX_API_PORT = "not a port"; // his .env, broken: this IMPEX has its own
   try {
+    assert.throws(() => loadConfig(process.env));
     await stub({ looks: 1, write: (name) => writeCourse(path.join(folder, "app/data/workspaces/owner/w-1/files", name)) }, async (url, asked) => {
       const lines: string[] = [], own = async () => ({ api: { base: url, token: "own-token" }, folder, stop: async () => { stopped += 1; } });
       assert.equal(await main(["--own", "--only", "live-goal"], { pollMs: 5, limitMs: 20_000, own, log: (l) => { lines.push(l); } }), 0, lines.join("\n"));

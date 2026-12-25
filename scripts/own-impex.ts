@@ -64,7 +64,14 @@ export async function startOwnImpex(root: string, waitMs = 120_000): Promise<Own
     clearTimeout(late);
     process.off("exit", brokenOff);
     for (const s of ["SIGINT", "SIGTERM"] as const) process.off(s, bySignal);
-    unlink();
+    // Windows may hold it a moment longer. A link that stays costs a line, never the result of an hour's goal.
+    for (let left = 10; ; left -= 1) {
+      try { unlink(); return; }
+      catch (e) {
+        if (!left) return console.error(`the link ${modules} to the real packages could not be removed (${(e as Error).message}): remove the link alone before you delete that folder`);
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
   };
   const until = Date.now() + waitMs;
   while (!over && Date.now() < until) {

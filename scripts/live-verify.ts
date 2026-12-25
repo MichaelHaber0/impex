@@ -199,10 +199,10 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
       run: async () => {
         const gate = live("live-goal"); if (gate) return gate;
         if (shownBase(base) !== base) return skip("run it on the computer that runs IMPEX: the files are read from its disk");
-        if (!config) return fail("the settings could not be read, so the files cannot be found");
+        if (!config && !own) return fail("the settings could not be read, so the files cannot be found");
         const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14), folder = `coffee-course-${stamp}`;
         const done = await runLongGoal(api, { title: `${COURSE_TITLE} ${stamp}`, prompt: courseObjective(folder), limitMs: Math.max(limitMs, deps.limitMs ? 0 : 60 * 60_000), ...(deps.pollMs ? { pollMs: deps.pollMs } : {}) });
-        return done.problem ? fail(done.problem) : assessCourse(done.goal, foldersNamed(folder, own ? ["data", "workspace"].map((d) => path.join(own.folder, "app", d)) : [...(done.roots ?? []), config.dataDir, path.join(root, "workspace")]));
+        return done.problem ? fail(done.problem) : assessCourse(done.goal, foldersNamed(folder, own ? ["data", "workspace"].map((d) => path.join(own.folder, "app", d)) : [...(done.roots ?? []), ...(config ? [config.dataDir] : []), path.join(root, "workspace")]));
       },
     },
   };

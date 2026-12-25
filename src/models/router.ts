@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { FREE_PROVIDERS, freeProvider, isWeakModel, keepsDataPrivate } from "./free-providers.ts";
 import { carriesPrivate } from "./private-data.ts";
-import { classifyError, cooldownMs, ModelError, routerAction, TASK_CAP, type ErrorKind } from "./errors.ts";
+import { classifyError, cooldownMs, KEPT_FOR_HIM, ModelError, routerAction, TASK_CAP, type ErrorKind } from "./errors.ts";
 import { computeCost, type UsageTracker } from "./usage.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
@@ -66,8 +66,11 @@ export interface RouterOptions {
   effort?: () => Effort | undefined;
   /** A reason to leave paid models alone although budget remains (ignored when no free model is enabled). */
   holdPaid?: () => string | undefined;
-  /** What the running task is, for every call made inside it: work nobody waits for, and a job that repeats often. */
-  runKind?: () => Pick<ModelRequest, "background" | "recurring">;
+  /**
+   * What the running task is, for every call made inside it: work nobody waits for, and a job that repeats often. `run` (the same
+   * object for every call of one run): it begins only with room to finish, because an earlier one broke off in the middle.
+   */
+  runKind?: () => Pick<ModelRequest, "background" | "recurring"> & { run?: object };
   /**
    * Michael's setting for private business data (S-02): "strict" (the default) sends a request that carries it only to
    * providers whose terms rule out training and human review; "off" lets it go to every model.
@@ -132,7 +135,12 @@ const OVER_ALLOWANCE = "the request is larger than this model's allowance";
 const SMALL_DAY = 100;
 /** How much of it background work may use before it turns to other models. */
 const BACKGROUND_SHARE = 0.5;
-/** Where a job that repeats often stops altogether: its next turn comes soon, his next message must find a model (E-2155). */
+/**
+ * Where a job that repeats often stops altogether: its next turn comes soon, his next message must find a model (E-2155). A run that
+ * begins on the little that came back since the last turn breaks off here in the middle, and so does the next: a job on his private
+ * data finished none from the second day on and used its whole share for that. After such a break its runs begin only while a model
+ * is under BACKGROUND_SHARE (E-2160).
+ */
 const RECURRING_SHARE = 0.75;
 const RETRYABLE: ReadonlySet<ErrorKind> = new Set(["OVERLOADED", "SERVER", "NETWORK", "BAD_OUTPUT"]);
 /**
@@ -473,9 +481,12 @@ export function createRouter(opts: RouterOptions): Router {
     refusedSize: Map<string, number>;
     /** Models that would have told of every word they write, and told of none before their time was up. */
     mute: Set<string>;
+    /** The run this request belongs to, when it may begin only with room to finish. */
+    run?: object;
   }
   let requestIds = 0;
   const perRequest = new WeakMap<object, PerRequest>();
+  const begun = new WeakSet<object>(); // such runs that a model with a daily allowance has answered
   const forRequest = (req: ModelRequest): PerRequest => {
     let p = perRequest.get(req);
     if (!p) perRequest.set(req, (p = { id: ++requestIds, refused: [], tooBig: new Set(), refusedSize: new Map(), mute: new Set() }));
@@ -802,6 +813,8 @@ export function createRouter(opts: RouterOptions): Router {
         ...(result.rate ? { rate: result.rate } : {}),
       }),
     );
+    const { run } = forRequest(req);
+    if (run && (freeProvider(entry.provider)?.sharedDay || ledger.usage(k).day !== undefined)) begun.add(run);
     const latencyMs = now() - start;
     const price = usage.price(model, entry);
     const response: ModelResponse = {
@@ -839,7 +852,8 @@ export function createRouter(opts: RouterOptions): Router {
 
   async function complete(asked: ModelRequest): Promise<ModelResponse> {
     // Every call of a run nobody watches counts as such, also its summaries and reviews (E-2155).
-    let req: ModelRequest = { ...opts.runKind?.(), ...asked };
+    const { run, ...kind } = opts.runKind?.() ?? {};
+    let req: ModelRequest = { ...kind, ...asked };
     if (opts.hide) req = withHidden(req, opts.hide);
     if (opts.dailyBudgetUsd === 0 && !req.freeOnly) req = { ...req, freeOnly: true };
     let candidates = listCandidates().filter((c) => opts.registry.has(c.provider));
@@ -892,7 +906,9 @@ export function createRouter(opts: RouterOptions): Router {
       throw new ModelError("NO_PROVIDER", which);
     }
     const daySpent = req.background ? new Map(ledger.snapshot().map((s) => [s.key, s.day.requests])) : new Map<string, number>();
-    const kept = new Set(req.recurring ? free.filter((c) => dayUsed(c, daySpent) >= RECURRING_SHARE) : []);
+    if (run) forRequest(req).run = run;
+    const share = run && !begun.has(run) ? BACKGROUND_SHARE : RECURRING_SHARE;
+    const kept = new Set(req.recurring ? free.filter((c) => dayUsed(c, daySpent) >= share) : []);
     const usable = (hold ? free : candidates).filter((c) => !broke(c, req) && !kept.has(c));
     const coolFor = (c: CatalogEntry) => cool(c, weight(c, req).tokens);
     // Usage-based switching (ADR-0031): a model this request would take past the switching point is tried after
@@ -1015,7 +1031,7 @@ export function createRouter(opts: RouterOptions): Router {
         continue;
       }
       if (kept.has(entry)) {
-        attempts.push({ ...base, outcome: "skipped", detail: "the rest of its day is kept for Michael's own messages", latencyMs: 0 });
+        attempts.push({ ...base, outcome: "skipped", detail: KEPT_FOR_HIM, latencyMs: 0 });
         continue;
       }
       const credit = broke(entry, req);

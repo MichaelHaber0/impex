@@ -48,6 +48,8 @@ export interface TaskOrigin {
   fullAccess?: FullAccessTask;
   /** That scheduled task has another turn soon: this run gets little room and leaves a share of each model's day (E-2155). */
   often?: "soon" | "today";
+  /** An earlier run of it broke off in the middle, its share used up: this one begins only with room to finish (E-2160). */
+  roomFirst?: true;
   /** What Michael wrote in this very task, also while it ran: never an older message or an offer of IMPEX's (ADR-0402). */
   wrote?: string[];
   /** This task gets free models only, and so does what it hands on. */

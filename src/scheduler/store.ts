@@ -40,6 +40,8 @@ export interface Job {
   sessionId?: string;
   /** A repeating job that failed for a passing reason is tried again at this time, without moving its schedule (ADR-0243). */
   retryAt?: string;
+  /** When a run of it last broke off in the middle because its share of the free models was used up (E-2160). */
+  brokeOffAt?: string;
   /** Only on the copies `due()` returns: the job is due for its retry, not for its next occurrence. */
   retryOnly?: boolean;
   /** Written while a task held Michael's business data: its runs, its reports and any list that shows it are private (S-02). */
@@ -97,6 +99,8 @@ export interface Schedule {
   setResult(id: string, text: string, marks?: { private?: boolean; outside?: boolean }): void;
   /** What a trigger saw on its last check. */
   setTriggerState(id: string, state: TriggerState): void;
+  /** A run broke off in the middle, its share of the free models used up (E-2160): true the first time, when he is to be told. */
+  brokeOff(id: string): boolean;
   /** Take in jobs made elsewhere (the PC's, moved to the server), keeping their ids; a job already here is not
    * added twice, so sending the same jobs again is safe. Returns the ids now held. */
   importJobs(jobs: Job[]): string[];
@@ -244,6 +248,15 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       if (!job) return;
       job.triggerState = state;
       save();
+    },
+    brokeOff(id) {
+      load();
+      const job = jobs.find((j) => j.id === id);
+      if (!job) return false;
+      const first = job.brokeOffAt === undefined;
+      job.brokeOffAt = new Date(now()).toISOString();
+      save();
+      return first;
     },
     importJobs(incoming) {
       load();
