@@ -31,12 +31,16 @@ internet over HTTPS only. With the PC off, an approved security repair waited fo
 9. **The socket in front of a service (`front`) closes and opens with it.** The first release (0c52a9ce, 2026-12-24 23:27Z) failed safely here:
    `impex-ingress.socket` went on listening, a request started its forwarder, which is bound to `impex`, and systemd cancelled the stop.
    The data copy counts only when the service was stopped before and after it.
-10. **For the public iMessage line** (not switched on yet): a service can have its own data folder, copied while that service is stopped, broker
-   first, and the way back goes the other way round. `quiet` waits, however long, until neither the journal nor the
-   database (open texts, answers and jobs) shows a conversation, and asks again right before the line stops: after a bounded wait the line is left
-   alone, the broker goes back, and the next try comes an hour later (three tries, then a new yes is needed). A journal that knows nothing of the unit
-   is a refusal, not silence. `counts` compares the
-   rows of named tables before and right after the start; fewer rows, or rows that cannot be counted in ten looks, bring the old release back. The data stays, its copy lies in the backup.
+10. **The public iMessage line is the target `line`** (only when `live.json` names one): its broker first, then the line, each with its own data
+    copied while it is stopped; the way back goes the other way round and never touches data.
+    - `quiet` waits, however long, until neither the journal nor the database (open texts, answers, jobs, a message in the last three minutes)
+      shows a conversation, and asks again right before the line stops. If somebody talks for ten minutes, the line is left alone, the broker goes
+      back, and the next try comes an hour later; after three tries a new yes is needed. A journal that knows nothing of the unit is a refusal.
+    - `counts` compares the rows of named tables before and right after the start. Fewer rows, or none that can be counted in ten looks, bring
+      the old release back.
+    - Closing the broker's socket also stops `impex-imessage-pilot-broker-relay`, and only a start of the line would start it again: it stands in
+      `after` (measured with real systemd, 2026-12-25).
+    - A change of `deploy/impex-public-memory.conf` or of the units says `hands`.
 
 ## How to deploy
 One pull request and one yes. When the release commit is reviewed and green, add a commit on top that names it in `deploy/live.json`, put `[live]` in

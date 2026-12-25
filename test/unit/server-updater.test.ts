@@ -334,6 +334,28 @@ test("the public line: two targets that wait for different commits do not ask Gi
   assert.equal(n, 4, "two workflows for each of two commits, once");
 });
 
+test("the public line's own configuration fits the line: its tables, its journal and its drop-ins", posix, async (t) => {
+  const { alice, setup } = await import("./public-line-helper.ts");
+  const real = u.readConfig(path.join(path.dirname(file), "server.json")) as unknown as { targets: { line: { quiet: { words: string; zero: { file: string; sql: string }[] }; services: { unit: string; release: string; front: string[]; after?: string[]; data: { counts?: { file: string; tables: string[] } } }[] } } };
+  const { quiet, services } = real.targets.line, [broker, line] = services;
+  const s = await setup(t, () => ({ text: "Hello." }));
+  await s.pair(alice);
+  await s.say(alice, "hi");
+  const ask = (now: number) => quiet.zero.map(({ file: f, sql }) => { const db = new DatabaseSync(path.join(s.dir, f), { readOnly: true }); try { return Object.values(db.prepare(sql.replaceAll("NOW", String(now))).get()!)[0]; } finally { db.close(); } });
+  assert.ok(Number(ask(s.now()).at(-1)) > 0, "somebody has just written");
+  assert.deepEqual(ask(s.now() + 600_000).slice(0, 3), [0, 0, 0]);
+  assert.equal(ask(s.now() + 600_000).at(-1), 0, "ten minutes later nobody has");
+  const db = new DatabaseSync(path.join(s.dir, line!.data.counts!.file), { readOnly: true });
+  for (const table of line!.data.counts!.tables) db.prepare(`SELECT COUNT(*) FROM "${table}"`).get();
+  db.close();
+  // The broker first, and its helper after it: closing the broker's socket stops that helper too, and nothing else starts it again.
+  assert.deepEqual([broker!.unit, broker!.front, broker!.after, line!.unit], ["impex-pilot-broker", ["impex-pilot-broker.socket"], ["impex-imessage-pilot-broker-relay"], "impex-imessage-pilot"]);
+  for (const [k, x] of [["broker", broker!], ["line", line!]] as const) for (const old of [`/opt/impex-imessage-${k}-main-df7c4370`, "/opt/impex-releases/line-0123456789ab"]) {
+    const text = `[Service]\nWorkingDirectory=${old}\nExecStart=\nExecStart=/usr/bin/node ${old}/src/x.ts\n`;
+    assert.equal(u.switchDropIn(text, x.release, "/new").text, text.replaceAll(old, "/new"));
+  }
+});
+
 test("the file for everybody holds version, result and time, never a reason or an error text", posix, async (t) => {
   const w = await world(t);
   w.approve({ line: { commit: w.commit({ BROKEN: "" }, "bad") } });
