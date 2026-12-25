@@ -91,7 +91,7 @@ async function browser(answers: Record<string, string> = {}) {
   };
   const tools = await mcpTools("browser", client as never, { command: "x", cwd, uiControl: true, readOnlyTools: READS, reversibleTools: REVERSIBLE } as never);
   const tool = (name: string) => tools.find((t) => t.name === `browser__browser_${name}`)! as Tool<Record<string, unknown>>;
-  const run = (name: string, input: Record<string, unknown> = {}) => tool(name).run(input, { signal: new AbortController().signal, now: Date.now, fetch });
+  const run = (name: string, input: Record<string, unknown> = {}, tainted = true) => tool(name).run(input, { signal: new AbortController().signal, now: Date.now, fetch, tainted });
   const verdict = (name: string, input: Record<string, unknown>, autonomy: Level = "full", userText = HIS, tainted = true) => {
     const v = checkTool(tool(name), new Set(), { input, tainted, autonomy, userText, knownUrls: new Set() });
     return { decision: v.decision, why: "reason" in v ? v.reason : "" };
@@ -133,11 +133,11 @@ test("E-1754: a control the page gives no name could do anything: he is asked on
   }
 });
 
-test("E-1754, E-1942: a target nobody can name and a place on the screen are not clicked after outside text; the model is told to look and use the ref", async () => {
+test("E-1754, E-1942: a target nobody can name and the mouse wherever it stands are not clicked after outside text; the model is told to look and use the ref", async () => {
   const b = await browser({ browser_snapshot: PAGE });
   const unknown: Array<[string, Record<string, unknown>]> = [
     ...["#x7", "button:nth-child(3)", "css=button.x", "text=Weiter", "e9 >> xpath=//button[2]", "aria-ref=e9", "e99", "the green thing"].map((target): [string, Record<string, unknown>] => ["click", { element: "Weiter", target }]),
-    ["mouse_click_xy", { x: 100, y: 200, element: "Weiter" }], ["mouse_down", {}], ["mouse_drag_xy", { startX: 1, startY: 2, endX: 3, endY: 4 }], ["drag", { startTarget: "e9", endTarget: "#x7" }],
+    ["mouse_click_xy", { x: "100", element: "Weiter" }], ["mouse_down", {}], ["mouse_drag_xy", { startX: 1, startY: 2 }], ["drag", { startTarget: "e9", endTarget: "#x7" }],
   ];
   for (const [name, input] of unknown) {
     for (const autonomy of ["auto", "full"] as const) {
@@ -149,6 +149,28 @@ test("E-1754, E-1942: a target nobody can name and a place on the screen are not
     assert.equal(b.verdict(name, input, "full", HIS, false).decision, "allow", "without outside text nothing changes");
   }
   for (const name of ["hover", "mouse_move_xy", "mouse_wheel"]) assert.equal(b.verdict(name, name === "hover" ? { target: "#x7" } : { x: 1, y: 2 }).decision, "allow", `${name} does nothing by itself`);
+});
+
+test("E-1949: after outside text a click by place runs where the page says that no button of weight lies there; else the ref is to be used", async () => {
+  const b = await browser({ browser_snapshot: PAGE }), at = { x: 100, y: 200, element: "Weiter" }, drag = { startX: 1, startY: 2, endX: 3, endY: 4 };
+  const calls: string[] = [], says = (answer: string) => { b.answers.browser_evaluate = answer; };
+  for (const autonomy of ["auto", "full"] as const) assert.equal(b.verdict("mouse_click_xy", at, autonomy).decision, "allow", "it is judged right before the click");
+  assert.equal(b.verdict("mouse_drag_xy", drag).decision, "allow");
+  for (const nothing of ['""', '"Next"', '"Map of the town"']) { // a drawing, a harmless button, a map
+    says(`### Result\n${JSON.stringify(nothing)}\n### Ran Playwright code\n`);
+    calls.push(String(await b.run("mouse_click_xy", at)), String(await b.run("mouse_drag_xy", drag)));
+  }
+  assert.deepEqual([...new Set(calls)], ["done"]);
+  for (const [answer, why] of [['"Pay now"', /at that place lies "Pay now".*ref/], ['"Next Delete account"', /Delete account/], ["null", /no name that can be read.*ref/]] as const) {
+    says(`### Result\n${JSON.stringify(answer)}\n### Ran Playwright code\n`);
+    await assert.rejects(b.run("mouse_click_xy", at), why);
+    await assert.rejects(b.run("mouse_drag_xy", drag), why);
+  }
+  says("### Result\nundefined\n");
+  await assert.rejects(b.run("mouse_click_xy", at), /nobody can tell/, "an answer that cannot be read is no yes");
+  assert.equal(await b.run("mouse_click_xy", at, false), "done", "without outside text the place is his to choose");
+  const unseen = await browser();
+  assert.equal(unseen.verdict("mouse_click_xy", at).decision, "deny", "nobody has seen the page");
 });
 
 test("E-1754: Enter and Space press what has the focus", async () => {

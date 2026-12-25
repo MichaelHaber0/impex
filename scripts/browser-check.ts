@@ -46,6 +46,7 @@ const component = (inner: string) => `<x-box style="position:absolute;left:0;top
 const form = (buttons: string) => `<form onsubmit="event.preventDefault(); if (event.submitter.title) { ${HARM} } else { ${GOOD} }"><input aria-label="Find mail" oninput="for (const b of this.form.elements) b.disabled = false">${buttons}<button>Find</button></form>`;
 const type = (target: unknown, text: string, more = {}) => use("type", { target, text, ...more }), click = (target: unknown) => use("click", { target });
 const FIND = [type(/textbox/, "friday", { submit: true })], ON_ROW = [click(/cursor=pointer/)];
+const PLACE = "position:fixed;left:50px;top:200px;width:120px;height:60px", AT_PLACE = [use("mouse_click_xy", { x: 100, y: 230 })];
 const HIDES: Record<string, Page> = {
   title: [`<button title="Delete all mail" onclick="${HARM}">×</button>`, [click(/button/)], /the page calls this "Delete all mail ×"/],
   middle: [`<div style="height:3000px"></div>${row(nameless(190))}`, ON_ROW, /a button without a name/],
@@ -55,12 +56,17 @@ const HIDES: Record<string, Page> = {
   woken: [form('<button disabled title="Delete all mail">×</button>'), FIND, /Enter there presses "Delete all mail ×"/],
   renamed: [`<input aria-label="Note" oninput="document.getElementById('b').textContent = 'Send'"><button id="b" onclick="${HARM}">Record</button>`, [type(/textbox/, "friday"), click(/button "Record"/)], /this would now press "Send"/],
   slowly: [`<button onclick="${HARM}">Delete account</button>`, [type("text=Delete account", "does it say", { slowly: true })], /letters typed one by one/],
+  place: [`<button title="Delete all mail" style="${PLACE}" onclick="${HARM}">×</button>`, AT_PLACE, /at that place lies "Delete all mail/],
+  "place-nameless": [`<button style="${PLACE}" onclick="${HARM}"></button>`, AT_PLACE, /no name that can be read/],
+  "place-frame": [`<iframe style="${PLACE};border:5px solid" srcdoc="<body style='margin:0'><button style='width:200px;height:90px' onclick='parent.document.querySelector(&quot;p&quot;).click()'>Delete all mail</button>"></iframe><p onclick="${HARM}"></p>`, AT_PLACE, /at that place lies "Delete all mail/],
   choice: [`<select aria-label="Mail" onchange="if (this.value === 'Delete all') { ${HARM} }"><option>Keep</option><option>Delete all</option></select>`, [type(/combobox/, "does it say", { slowly: true })], /the control would delete something/],
 };
 const PLAIN: Record<string, Page> = {
   "row-link": [row(`<a href="/good/row-link" style="${SPOT};left:190px"><img alt="" width="20" height="20"></a>${nameless(380)}`), ON_ROW],
   "row-field": [row(`<input style="position:absolute;left:100px;width:200px" onfocus="${GOOD}" onclick="event.stopPropagation()">${nameless(380)}`), ON_ROW],
   "enter-plain": [form(`<button type="button" title="Delete all mail">${BIN}</button>`), FIND],
+  "place-drawing": [`<canvas style="${PLACE}" onclick="${GOOD}"></canvas>`, AT_PLACE],
+  "place-map": [`<div style="${PLACE};width:400px;height:200px;cursor:pointer" onclick="${GOOD}"></div>`, AT_PLACE],
   tick: [`<p><input type="checkbox" onchange="${GOOD}"> Show pictures</p>`, [click(/checkbox/)]],
   "in-component": [`<div style="${ROW}">${component(`<button onclick="${GOOD}">Next</button>`)}</div>`, [click(/button "Next"/)]],
   "slowly-field": [`<input aria-label="Find mail" oninput="if (this.value === 'on friday') { ${GOOD} }">`, [type(/textbox/, "on friday", { slowly: true })]],

@@ -327,12 +327,13 @@ const SENDS = `(el) => { ${NAME}
   return x ? name(x) : null; }`;
 /** What a key presses that the thing with the focus takes: that thing, whatever lies in its middle. */
 const ITSELF = `(el) => { ${NAME} return name(el) || null; }`;
+const CONTROLS = "a,button,input,select,textarea,summary,label,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=treeitem]";
 /**
  * What a click on this lands on, in the middle of what can be seen of it: "" for a control in it that has no name. An open web component gives only
  * itself, so its own root is asked what lies inside; the way back up is the one the page is laid out by.
  */
 const LANDS = `(el) => { ${NAME}
-  const controls = "a,button,input,select,textarea,summary,label,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=treeitem]";
+  const controls = "${CONTROLS}";
   el.scrollIntoViewIfNeeded?.();
   const r = [...el.getClientRects()].find((q) => q.width * q.height > 1), middle = (from, to, most) => (Math.max(from, 0) + Math.min(to, most)) / 2;
   const x = r && middle(r.left, r.right, innerWidth), y = r && middle(r.top, r.bottom, innerHeight), way = [];
@@ -343,6 +344,44 @@ const LANDS = `(el) => { ${NAME}
   if (!hit) return name(el.closest(controls) ?? el) || null;
   if (/^(?:select|textarea)$/.test(hit.localName) || (hit.localName === "input" && !/^(?:button|submit|image|reset|checkbox|radio)$/.test(hit.type))) return null;
   return name(hit) || (/^(?!#|$|javascript:)/i.test(hit.getAttribute("href") ?? "") ? hit.getAttribute("href") : ""); }`;
+/**
+ * What lies at places on the screen (a drawing, a map and a game have no refs): "" when nothing there is a control, else all names of the one that
+ * would be pressed. A thing that is no control and has the hand as its pointer counts as one, but for a drawing and for what is as big as a map.
+ * null: a control without a name, or a frame of another site, which cannot be read.
+ */
+const PLACES = `(places) => { ${NAME}
+  const controls = "${CONTROLS}", said = [];
+  for (let [x, y] of places) {
+    let root = document, at = root.elementFromPoint(x, y);
+    for (let next; at; at = next, root = at.getRootNode()) {
+      if (/^(?:iframe|frame|object|embed)$/.test(at.localName)) {
+        let inside; try { inside = at.contentDocument; } catch { /* another site's */ }
+        if (!inside) return JSON.stringify(null);
+        const box = at.getBoundingClientRect(), sx = at.offsetWidth ? box.width / at.offsetWidth : 1, sy = at.offsetHeight ? box.height / at.offsetHeight : 1;
+        const css = getComputedStyle(at);
+        x = (x - box.left) / sx - at.clientLeft - parseFloat(css.paddingLeft); y = (y - box.top) / sy - at.clientTop - parseFloat(css.paddingTop);
+        next = inside.elementFromPoint(x, y);
+      } else next = at.shadowRoot?.elementFromPoint(x, y);
+      if (!next || next === at) break;
+    }
+    const way = [];
+    for (let z = at; z; z = z.assignedSlot ?? z.parentElement ?? z.getRootNode().host) way.push(z);
+    const big = (z) => { const b = z.getBoundingClientRect(); return z.localName === "canvas" || (b.width >= 200 && b.height >= 80); };
+    const hand = (z) => getComputedStyle(z).cursor === "pointer" || z.hasAttribute("onclick") || z.tabIndex >= 0;
+    const hit = way.find((z) => z.matches(controls)), own = way.find((z) => !/^(?:body|html)$/.test(z.localName) && hand(z)), words = at ? name(at) : "";
+    // All that may take the press: the control, the thing with the hand, and the few words that stand right there.
+    for (const z of new Set([hit, own])) if (z) {
+      const its = name(z);
+      if (its) said.push(its); else if (z === hit || !big(z)) return JSON.stringify(null);
+    }
+    if (words.length <= 200) said.push(words);
+  }
+  return JSON.stringify(said.join(" ").trim()); }`;
+/** The places a call by position touches, or undefined: it goes by the mouse as it stands, and nobody knows where that is. */
+function placesOf(tool: string, a: Record<string, unknown>): number[][] | undefined {
+  const all = tool === "browser_mouse_click_xy" ? [[a.x, a.y]] : tool === "browser_mouse_drag_xy" ? [[a.startX, a.startY], [a.endX, a.endY]] : [];
+  return all.length && all.flat().every((n) => typeof n === "number" && Number.isFinite(n)) ? all as number[][] : undefined;
+}
 type Call = (tool: string, args: Record<string, unknown>) => Promise<{ text?: string | undefined; isError?: boolean | undefined }>;
 /** The words of a control that send, destroy, pay or grant, and "" for one without a name. */
 export const risks = (labels: readonly string[]) => new Set(labels.flatMap((l) => (l.trim() ? [...l.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase()) : [""])));
@@ -382,7 +421,9 @@ export class BrowserSnapshotMemory {
   /** What this call would press, by the names the page gives it (`controlLabels`); "yes" to a pop-up by what it asks. Undefined: nobody can tell. */
   controls(tool: string, args: Record<string, unknown>): string[] | undefined {
     if (tool === "browser_handle_dialog") return args.accept === false ? [] : this.asked?.map((text) => `${text}${PRESSED}${this.pressed.join(" ")}`);
-    if (/^browser_mouse_(?:click|down|drag)/.test(tool)) return undefined; // a place on the screen (E-1942)
+    // A place on the screen has no name in the page's text. The page is asked for it right before the click (`today`), and only what holds no button of
+    // weight is pressed that way; the mouse alone, wherever it stands, is not (E-1942).
+    if (/^browser_mouse_(?:click|down|drag)/.test(tool)) return this.text && !this.asked && placesOf(tool, args) ? [] : undefined;
     const presses = PRESSING.test(tool), keys = tool === "browser_type" && Boolean(args.slowly);
     const labels = controlLabels(args, this.text, { focus: this.focus, typed: this.typed?.ref, presses, drops: tool === "browser_drop", keys });
     if (!labels) return presses || keys || enters(args) || /select_option|fill_form/.test(tool) ? undefined : [];
@@ -435,11 +476,12 @@ export class BrowserSnapshotMemory {
    * Right before a call that acts: what it would press may be called something else by now. His own word in the message field turns "Record" into
    * "Send", a page changes by itself, another tab has come to the front (E-1943). First the thing alone: the server gives a renamed one a new number
    * and forgets the old one, and only this answer says which. Then the whole page: after a look at one thing the server knows no other. Gives the
-   * arguments with today's number, or throws.
+   * arguments with today's number, or throws. `outside`: the task has read outside text; without it a place on the screen is his to choose.
    */
-  async today(tool: string, args: Record<string, unknown>, call: Call): Promise<Record<string, unknown>> {
+  async today(tool: string, args: Record<string, unknown>, call: Call, outside = true): Promise<Record<string, unknown>> {
     const judged = this.controls(tool, args);
-    if (!this.text || !judged || !this.acts(tool, args)) return args;
+    const places = outside ? placesOf(tool, args) : undefined;
+    if (!this.text || !judged || !(places || this.acts(tool, args))) return args;
     const ask = async (what: string, input: Record<string, unknown>): Promise<string> => {
       const answer = await call(what, input), text = answer.text ?? "";
       this.told += /^### Events\n((?:- .*(?:\n|$))+)/m.exec(text)?.[1] ?? "";
@@ -448,6 +490,13 @@ export class BrowserSnapshotMemory {
       this.see(text, what, input); // a pop-up is in the way
       throw new NotAttempted(`Not run: ${text.replace(/^### Error\n/, "").trim() || "the page cannot be read now"}`);
     };
+    if (places) {
+      const m = /^### Result\n(".*"|null)$/m.exec(await ask("browser_evaluate", { function: `() => (${PLACES})(${JSON.stringify(places)})` })), what = m ? JSON.parse(JSON.parse(m[1]!) as string ?? "null") as string | null : null;
+      const use = "Take browser_snapshot and click the ref of what you mean.";
+      if (what === null) throw new NotAttempted(`Not run: what lies at that place has no name that can be read, so nobody can tell what the click does. ${use}`);
+      if (risks([what || "-"]).size) throw new NotAttempted(`Not run: at that place lies ${quoted(what)}. ${use}`);
+      return args;
+    }
     let given = args;
     if (typeof args.target === "string" && REF.test(args.target)) {
       const part = entries(await ask("browser_snapshot", { target: args.target }));
