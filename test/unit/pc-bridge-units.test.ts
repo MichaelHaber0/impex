@@ -41,15 +41,22 @@ test("real systemd: IMPEX in its own network reaches the tunnel, also after a re
     const pid = (await sys("show", "impex.service", "-p", "MainPID", "--value")).trim();
     return run("nsenter", "-t", pid, "-n", "curl", "-sS", "-m", "5", "-X", "POST", "-H", "x-impex-proof: server k", "-d", "{}", `http://127.0.0.1:${BRIDGE_PORT}/v1/messages`);
   };
+  /** systemctl waits for IMPEX alone; the way opens a moment after it (After=impex.service). Then it must work at the first try. */
+  const open = async () => {
+    for (let i = 0; i < 100 && !/=active/.test(await sys("show", "impex-pc-bridge.socket", "-p", "ActiveState")); i += 1) await new Promise((r) => setTimeout(r, 50));
+    assert.match(await sys("show", "impex-pc-bridge.socket", "-p", "ActiveState"), /=active/, "the way opens with IMPEX");
+  };
   await sys("start", "impex.service");
   await assert.rejects(fromInside(), /connect/i, "without the units there is no way, as on the server until now");
   await sys("enable", "--runtime", "--now", "impex-pc-bridge.socket");
   assert.equal(await fromInside(), "his PC: POST server k");
   await sys("restart", "impex.service");
+  await open();
   assert.equal(await fromInside(), "his PC: POST server k");
   await sys("stop", "impex.service");
   assert.match(await sys("show", "impex-pc-bridge.socket", "-p", "ActiveState"), /=inactive/);
   await sys("start", "impex.service");
+  await open();
   assert.equal(await fromInside(), "his PC: POST server k");
   pc.closeAllConnections(); pc.close(); // the PC is off
   await assert.rejects(fromInside(), /reply|reset|connect/i);
