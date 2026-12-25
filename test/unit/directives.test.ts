@@ -223,10 +223,12 @@ test("E-2026: what he dictates to somebody is no rule for IMPEX, and what he say
     "never text or email my clients", "Tell me first and don't email anyone until Monday", 'My rule: "no emails until Monday"', "Email Bob the quote. No more emails after that until Monday.",
     // Lost by the first version of this rule: words to a part of IMPEX, and orders beside something dictated.
     "tell the system no emails until monday", "tell all your jobs to stop texting customers until i say so", "Tell Bob I'm away - no emails to anyone until Monday", "Tell Bob yes. No emails until Monday.", 'write this down: "no emails until Monday"',
+    "Tell Saunders to stop emailing customers until I say so", "Tell Outreach to stop emailing until Monday", "Tell them no emails until Monday", "Tell Bob I'm away stop emailing people until Monday",
     "stop the text messages that we send to clients until monday", "Tell Impex no emails until Monday", "Tell Bob I'm away no emails until Monday", "Tell My Scheduler don't email anyone until Monday", "Tell him we're closed so don't email anyone until Monday",
   ]) {
     assert.equal(applyOwnerMessage(fresh(), text, o)?.kind, "set", text);
   }
+  assert.equal(setsRule("Tell Saunders to stop emailing customers until I say so", "saunders"), true, "words to his business are for IMPEX");
   const store = fresh();
   applyOwnerMessage(store, "Don't email anyone until I say so", o);
   for (const text of ['Tell Bob "you can email me again"', "tell bob you can email me again", "let jane know that she can resume emailing clients", "ask bob to resume his emails"]) assert.equal(applyOwnerMessage(store, text, o), undefined, text);
