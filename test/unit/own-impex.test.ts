@@ -48,6 +48,16 @@ test("it gets nothing of the owner's: no key, no setting, no file git does not k
   }
 });
 
+test("a link that cannot be removed is said, and what the check found is not lost", async (t) => {
+  const own = await startOwnImpex(checkout(SERVE), 30_000), link = path.join(own.folder, "app/node_modules");
+  fs.rmSync(link);
+  fs.mkdirSync(path.join(link, "held"), { recursive: true }); // the way a held link looks to the code: it does not go
+  const said = t.mock.method(console, "error", () => {});
+  await own.stop();
+  assert.match(String(said.mock.calls[0]?.arguments[0]), /could not be removed .*remove the link alone/);
+  await assert.rejects(fetch(`${own.api.base}/health`));
+});
+
 test("one that ends at once says where its output is", async () => {
   await assert.rejects(startOwnImpex(checkout('console.log("no"); process.exit(3);'), 30_000), /did not start \(it ended at once\).*output\.log/);
 });
