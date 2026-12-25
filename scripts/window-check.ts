@@ -114,12 +114,14 @@ function impex(): number | undefined {
   try { return (JSON.parse(fs.readFileSync(path.join(data, "impex.lock"), "utf8")) as { pid: number }).pid; } catch { return undefined; }
 }
 const running = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** Which start of IMPEX this is: its number and when it began. Windows gives the number of a program that ended to the next one, now and then to the new IMPEX. */
+const whichStart = (): string => { try { return fs.readFileSync(path.join(data, "impex.lock"), "utf8"); } catch { return ""; } };
 /** As Task Manager or `taskkill /F` ends a program: no chance to clean up. */
-function kill(): number {
-  const pid = impex();
+function kill(): string {
+  const [pid, old] = [impex(), whichStart()];
   if (!pid) throw new Error("no IMPEX to kill");
   if (WINDOWS) execFileSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "ignore" }); else process.kill(pid, "SIGKILL");
-  return pid;
+  return old;
 }
 const events = () => { try { return fs.readFileSync(path.join(data, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { event: string; detail?: string; error?: string }); } catch { return []; } };
 const count = (event: string) => events().filter((e) => e.event === event).length;
@@ -134,7 +136,7 @@ async function until(what: string, seconds: number, ok: () => Promise<boolean> |
   return Math.round((Date.now() - began) / 1000);
 }
 /** The app is on the screen again, with another IMPEX behind it. */
-const back = (seconds: number, not?: number) => until("IMPEX is back", seconds, async () => (await healthy()) && impex() !== not && (await screen()) === "app");
+const back = (seconds: number, not?: string) => until("IMPEX is back", seconds, async () => (await healthy()) && whichStart() !== not && (await screen()) === "app");
 function expect(ok: boolean, what: string): void { if (!ok) throw new Error(what); }
 
 const LAST_WEEK = new Date(Math.floor(Date.now() / 1000) * 1000 - 7 * 86_400_000);
@@ -212,7 +214,7 @@ const steps: Array<[string, () => Promise<string>]> = [
     return `the update stayed, up ${await back(100)} s after the port was free`;
   }],
   ["\"Restart IMPEX\" in the tray", async () => {
-    const [old, starts, refused] = [impex(), startedByWindow(), count("start_refused")];
+    const [old, starts, refused] = [whichStart(), startedByWindow(), count("start_refused")];
     await tray("Restart IMPEX");
     const s = await back(100, old);
     await until("the restart helper is done", 60, () => /restart over: up/.test(fs.readFileSync(path.join(data, "relaunch-last.log"), "utf8")));
@@ -230,7 +232,7 @@ const steps: Array<[string, () => Promise<string>]> = [
     return `back after ${s} s, the window stayed closed until "Open IMPEX"`;
   }],
   ["another port and another sign-in code in .env, then \"Restart IMPEX\"", async () => {
-    const [old, page] = [impex(), `${await screen()}, ${await signedIn()}`];
+    const [old, page] = [whichStart(), `${await screen()}, ${await signedIn()}`];
     expect(page === "app, true", `before that: ${page}`);
     [port, token] = [await freePort(), newCode()];
     settings();
@@ -247,8 +249,8 @@ const steps: Array<[string, () => Promise<string>]> = [
     return `back after ${s} s with a code of its own making, signed in ${await until("the page is signed in", 30, signedIn)} s later`;
   }],
   ...(WINDOWS ? [] : [["it hangs, then \"Restart IMPEX\"", async () => { // a program cannot be stopped in its tracks like this on Windows
-    const old = impex()!;
-    process.kill(old, "SIGSTOP");
+    const old = whichStart();
+    process.kill(impex()!, "SIGSTOP");
     await tray("Restart IMPEX");
     return `back after ${await back(60, old)} s`;
   }] as [string, () => Promise<string>]]),
@@ -283,7 +285,8 @@ const steps: Array<[string, () => Promise<string>]> = [
     await until("the window's program is over", 30, async () => { try { await fetch(`http://127.0.0.1:${inspect}/json/list`); return false; } catch { return true; } });
     await sleep(5000);
     expect(await healthy(), "IMPEX ended with its window");
-    const pid = kill();
+    const pid = impex()!;
+    kill();
     await sleep(75_000);
     expect(!(await healthy()) && !running(pid), "IMPEX was started again without a window");
     return "IMPEX ran on without it; killed then, it stayed stopped";

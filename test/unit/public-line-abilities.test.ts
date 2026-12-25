@@ -868,7 +868,8 @@ test("E-1748: what one person wrote earlier does not hold up everybody's next me
   const s = await setup(t, () => ({ text: "ok" }));
   const a = await s.pair(alice), tenant = s.platform.store.tenant(a);
   tenant.addMessage(tenant.conversations()[0]!.id, "user", "[file ".repeat(40_000));
-  const from = performance.now();
+  const from = process.cpuUsage(); // the work itself: a busy computer (GitHub's Windows) takes longer by the clock
   await s.say(alice, "hi");
-  assert.ok(performance.now() - from < 1_500, `took ${Math.round(performance.now() - from)} ms`);
+  const used = process.cpuUsage(from), ms = Math.round((used.user + used.system) / 1000);
+  assert.ok(ms < 1_500, `took ${ms} ms of work`);
 });
