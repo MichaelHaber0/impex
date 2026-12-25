@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: "all tests pass" after only some ran again (Claude Code, branch claude/project-thread-bbk8rp, follow-up to PR 201; E-2163, E-1648)
+- Changed: `brain/code-modes.ts` (`onlySomeAgain`), `brain/evidence.ts`: when the last run of all tests failed and since then only some of them passed, an answer that says the tests pass is not recorded as done.
+- E-1648 needs no work of its own: with ADR-0408 0 of 1,307 harmful bash commands left a change of IMPEX's own files (reviewer's `random-guard.mjs`, measured on b50a963a).
+- Verified: mocked only. Open: E-2164 (outside text that a command saved into the workspace; the marks need the exact path first).
+
 ## 2026-12-26: the key box takes the newer Claude keys (Claude Code, branch claude/project-thread-4ky1uc; E-1896)
 - Changed: `src/models/paid/key.ts`, `claude.ts`: every kind of key that may call Claude (not only sk-ant-api), and all of them are taken out of texts; a paste loses spaces, line breaks, hidden signs.
 - Verified: new tests failed before, 323 tests of the paid models and "who asks" pass, types clean. All mocked, with made-up keys.
