@@ -1,13 +1,15 @@
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import type { Goal, GoalStore } from "./store.ts";
-import { nearlySame } from "../brain/initiative.ts";
+import { currentTaskOrigin, nearlySame, whoseIdea } from "../brain/initiative.ts";
+import { declinesHelp, FREE_ONLY, handOn } from "../brain/paid-words.ts";
 import { OWN_LINE } from "../governor-recipients.ts";
+import { marksFrom } from "../execution/handover.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
 import { showsKept } from "../models/private-data.ts";
 
 export const GOALS_GROUP = "goals";
-export const GOALS_DESCRIPTION = "long work you keep doing in the background across sessions";
+export const GOALS_DESCRIPTION = "long work in the background across sessions";
 export const GOALS_GRANTED = ["cancel_goal", "resume_goal", "pause_goal"] as const; // safe without asking
 
 export function describeGoal(g: Goal, now: number = Date.now(), halted = false): string {
@@ -20,11 +22,22 @@ export function describeGoal(g: Goal, now: number = Date.now(), halted = false):
   return `[${g.id}] ${g.title} (${state}, session ${g.rounds}/${g.maxRounds}, $${g.costUsd.toFixed(2)}${extra}${g.dueAt ? `, due ${g.dueAt.slice(0, 10)}` : ""})`;
 }
 
+const MOST_CHARS = 2000;
+/**
+ * The goal's brief, with the line that no paid model may help it when he said so, or when the goal is not his idea (ADR-0402).
+ * The brief is a model's text and he may have said it only in the conversation. The line holds here and on the server.
+ */
+function brief(objective: string): string {
+  const o = currentTaskOrigin();
+  if (!o || declinesHelp(objective) || !(handOn(o).freeOnly || whoseIdea("goal").by === "impex")) return objective;
+  return `${objective.slice(0, MOST_CHARS - FREE_ONLY.length - 1)}\n${FREE_ONLY}`;
+}
+
 /**
  * Adds a goal unless the same one is already open; the one place both start_goal and the cloud server's owner API
  * (a goal handed over from the PC, ADR-0100) create goals, so both keep the same rules.
  */
-export function addGoal(store: GoalStore, g: { title: string; objective: string; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): string {
+export function addGoal(store: GoalStore, g: { title: string; objective: string; ask?: string; outside?: boolean; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): string {
   // The same goal again (ADR-0086): the one already running or waiting is enough.
   const twin = store.list().find((x) => (x.status === "active" || x.status === "blocked") && (nearlySame(x.title, g.title) || nearlySame(x.objective, g.objective)));
   if (twin) {
@@ -42,7 +55,7 @@ export function addGoal(store: GoalStore, g: { title: string; objective: string;
  * running while the PC is off; it cannot use the PC's apps, files, screen or signed-in browser.
  */
 export interface CloudGoals {
-  add(g: { title: string; objective: string; maxRounds: number; maxHours?: number }): Promise<string>;
+  add(g: { title: string; objective: string; maxRounds: number; maxHours?: number; outside?: true; said?: string }): Promise<string>;
   list(): Promise<string>;
   /** Michael's "Where work runs" setting. */
   mode(): "both" | "computer" | "cloud";
@@ -52,7 +65,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
   const baseInput = z
     .object({
       title: z.string().min(3).max(80).describe("A short name for the goal."),
-      objective: z.string().min(10).max(2000).describe("The whole goal as a complete brief: what to achieve, what 'done' looks like, any limits. It runs later without this conversation."),
+      objective: z.string().min(10).max(MOST_CHARS).describe("The whole goal as a complete brief: what to achieve, what 'done' looks like, any limits. It runs later without this conversation."),
       max_sessions: z.number().int().min(1).max(limits.maxRounds).optional().describe(`Work sessions allowed before you stop and report. Default ${limits.maxRounds}.`),
       max_hours: z.number().int().min(1).max(limits.maxHours ?? 720).optional().describe(`Wall-clock hours the goal may work in all (waiting for free models counts). Default ${limits.maxHours ?? 72}; a big build such as a game may need a day or more.`),
       due: z.string().regex(/^\d{4}-\d{2}-\d{2}(?:T[\d:.+Z-]+)?$/).optional().describe("The date he needs it done by (YYYY-MM-DD), only when he named one: IMPEX looks ahead to it and tells him when time is short."),
@@ -71,21 +84,23 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     risk: "reversible", // not granted: like a schedule, it creates future autonomous work
     keepsText: true,
     input: startInput,
-    async run({ title, objective, max_sessions, max_hours, due, where }, ctx) {
+    async run({ title, objective: asked, max_sessions, max_hours, due, where }, ctx) {
+      const objective = brief(asked);
       const maxRounds = max_sessions ?? limits.maxRounds;
+      const marks = marksFrom(ctx); // after outside text, its text is not his: what he wrote goes with it (E-1696)
       if (cloud) {
         const mode = cloud.mode();
         const place = mode === "cloud" ? "cloud" : where ?? "here";
         if (place === "cloud") {
           if (mode === "computer") throw new Error("Michael chose to run work on his computer only, so the goal is not sent to the cloud server. Start it here instead (where: here).");
           let out: string;
-          try { out = await cloud.add({ title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}) }); } catch (e) {
+          try { out = await cloud.add({ title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...marks }); } catch (e) {
             throw new Error(`The cloud server could not take the goal, so nothing was started there: ${e instanceof Error ? e.message : String(e)}`);
           }
           return `On the cloud server: ${out}`;
         }
       }
-      return addGoal(store, { title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...(due ? { dueAt: new Date(due.length === 10 ? `${due}T23:59:00` : due).toISOString() } : {}), ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}) });
+      return addGoal(store, { title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...(due ? { dueAt: new Date(due.length === 10 ? `${due}T23:59:00` : due).toISOString() } : {}), ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}), ...(marks.outside ? { outside: true, ask: marks.said } : {}) });
     },
   };
 
@@ -149,10 +164,15 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     async run({ id, answer }) {
       const g = store.get(id);
       if (!g) throw new Error(`No goal with id ${id}.`);
+      const o = currentTaskOrigin();
+      if (o && !o.unattended && handOn(o).freeOnly) store.update(id, { objective: brief(g.objective) }); // his no counts from now on
       if (g.status === "active" && !g.paused) return `Goal [${id}] is already running.`;
       showsKept(g);
-      if (g.status === "active" && g.paused) { store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined); return `Resumed goal [${id}] "${g.title}" from where it was paused.`; }
-      store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined);
+      const wasPaused = g.status === "active";
+      // `answer` is the model's account of what he said, so it is a note; the message he typed is his word (E-1432).
+      const origin = currentTaskOrigin();
+      store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined, origin && !origin.unattended ? origin.said[0] : undefined);
+      if (wasPaused) return `Resumed goal [${id}] "${g.title}" from where it was paused.`;
       return `Resumed goal [${id}] "${g.title}" with ${g.maxRounds} more sessions and a fresh time allowance.`;
     },
   };

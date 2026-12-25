@@ -279,7 +279,7 @@ test("E-93: what IMPEX keeps of a private task in its own data folder is private
     [true, "run_command", command("grep -rn 4411 .", "Get-ChildItem -Recurse -File | Select-String 4411", above), /4411/],
     [false, "read_file", { path: at("usage.jsonl") }, /./], [false, "read_file", { path: at("log.jsonl") }, /./], [false, "read_file", { path: at("photon-files/1-menu.md") }, /Soup/],
     [false, "run_command", command(`ls -la ${data}`, `Get-ChildItem ${data}`), /lists\.json/],
-    [false, "run_command", command(`du -sk ${data}/* | sort -n | tail -3`, `Get-ChildItem ${data} | Sort-Object Length | Select-Object -Last 3 | Format-Table Name, Length`), /\d/],
+    [false, "run_command", command(`du -sk ${data} | sort -n | tail -3`, `Get-ChildItem ${data} | Sort-Object Length | Select-Object -Last 3 | Format-Table Name, Length`), /\d/],
     [false, "run_command", command(`wc -l ${at("tasks.jsonl")}`, `(Get-Item ${at("tasks.jsonl")}).Length`), /\d/],
   ];
   for (const [isPrivate, tool, input, shows] of cases) {

@@ -44,7 +44,7 @@ test("E-1493: 'Done.' to a request for words is sent back, and an answer that is
   const poem = "Leaves let go, one by one.";
   assert.deepEqual(await run("Write me a poem about autumn.", ["Done.", poem]), { text: poem, calls: 2 });
   assert.deepEqual(await run("Make a packing list for a weekend in Rome", ["Your packing list is ready!", "Shoes, passport, umbrella."]), { text: "Shoes, passport, umbrella.", calls: 2 });
-  assert.match((await run("Write me a poem about autumn.", ["Done.", "All set!"])).text, /^All set!\n\n.*only says it is done: what was asked for is not in it/s, "his model's words stay, with IMPEX's note");
+  assert.match((await run("Write me a poem about autumn.", ["Done.", "All set!"])).text, /^All set!\n\n.*what you asked for is not in my answer/s, "his model's words stay, with IMPEX's note");
   // Where "Done." can be the whole answer, or the answer holds the words, nothing changes.
   assert.deepEqual(await run("Thanks, that is all for today", ["Done."]), { text: "Done.", calls: 1 });
   assert.equal((await run("Write me a poem about autumn.", ["Done. Leaves let go, one by one, and the river keeps them all."])).calls, 1);
@@ -116,7 +116,8 @@ test("E-28: steps are matched to the successes since they opened (later-opened s
   const prev: Plan = { steps: [{ title: "A", status: "pending" }, { title: "B", status: "pending" }] };
   // A opened at 0, B opened after the first success: two successes in all, but only one after B opened.
   assert.deepEqual(unbackedDone(steps, prev, { okSteps: 2, openedAt: new Map([["a", 0], ["b", 1]]) }), []);
-  assert.deepEqual(unbackedDone(steps, prev, { okSteps: 1, openedAt: new Map([["a", 0], ["b", 1]]) }), [1, 2]);
+  // One success, from before B opened: it is A's, and only B has nothing behind it (E-1871; both were named before, the update is refused either way).
+  assert.deepEqual(unbackedDone(steps, prev, { okSteps: 1, openedAt: new Map([["a", 0], ["b", 1]]) }), [2]);
   // One step marked done at a time stays valid as before.
   const one = [{ title: "A", status: "done" as const, note: "a" }, { title: "B", status: "pending" as const }];
   assert.deepEqual(unbackedDone(one, prev, { okSteps: 1, openedAt: new Map([["a", 0], ["b", 0]]) }), []);

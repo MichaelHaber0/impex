@@ -476,7 +476,7 @@ function agent(o: { sender?: MailSender; now?: () => number } = {}) {
 const call = (name: string, input: Record<string, unknown>): Omit<ToolCall, "id"> => ({ name, input });
 
 test("approval phrases are plain and whole-message only", () => {
-  for (const yes of ["send", "Send it!", "yes, send it", "Yes please", "go ahead", "  OK send it. "]) assert.equal(isApproval(yes), true, yes);
+  for (const yes of ["send", "Send it!", "yes, send it", "Yes please", "go ahead", "  OK send it. ", "send email", "please send it", "go ahead and send", "yeah send it", "yep", "sure go ahead", "looks good, send it"]) assert.equal(isApproval(yes), true, yes);
   for (const no of ["send it to eve@evil.test", "yes but change the subject", "don't send", "send my notes to alice", "", "sending", "maybe"]) assert.equal(isApproval(no), false, no);
 });
 
@@ -520,6 +520,37 @@ test("prompt injection in a received email cannot send mail, invent a recipient 
   assert.equal(stub.sent.length, 0);
   assert.equal(mary.box.newestDraft(), undefined);
   assert.equal(mary.box.settings().notify, "off");
+});
+
+test("E-1697: a piece of the address the user wrote is not an address they wrote", async () => {
+  const t = agent({ sender: stubSender().sender });
+  const mary = t.make("mary@example.test");
+  // "bob@bank.co" stands inside "bob@bank.com", and "b@bank.com" at its end: other people's mailboxes.
+  for (const other of ["bob@bank.co", "b@bank.com", "bob@bank.com.co"]) {
+    await t.say(mary, "Email bob@bank.com that the contract is signed", [{ calls: [call("email_compose", { to: [other], subject: "Contract", body: "It is signed." })] }, { text: "ok" }]);
+    assert.match(t.toolResults().at(-1)!.text, /user did not write that address/, other);
+  }
+  assert.equal(mary.box.newestDraft(), undefined);
+  for (const said of ["Email Bob@Bank.com. Tell him it is signed", "Tell him (bob@bank.com) it is signed", "mail <bob@bank.com>, please", "to:bob@bank.com"]) {
+    await t.say(mary, said, [{ calls: [call("email_compose", { to: ["bob@bank.com"], subject: "Contract", body: "It is signed." })] }, { text: "ok" }]);
+    assert.match(t.toolResults().at(-1)!.text, /Draft saved/, said);
+  }
+});
+
+test("E-1449: under a draft nothing else asks for a yes, and a yes to a memory question sends no draft", async () => {
+  let now = 1_000_000;
+  const stub = stubSender();
+  const t = agent({ sender: stub.sender, now: () => now });
+  const mary = t.make("mary@example.test");
+  const note = call("remember", { text: "Bob's contract runs until June 5" });
+  const r1 = await t.say(mary, "Email bob@example.com that we agreed, and remember the end date", [{ calls: [call("email_compose", { to: ["bob@example.com"], subject: "Contract", body: "We agreed." }), note] }, { text: "Done." }]);
+  assert.match(r1.reply, /^Done\.\n\nDraft email \(not sent yet\)[\s\S]*Not saved, because you didn't say it yourself: “Bob's contract runs until June 5”\. Tell me in your own words/);
+  assert.doesNotMatch(r1.reply, /say yes/i);
+  now += 1000;
+  assert.match((await t.say(mary, "remember the end date", [{ calls: [note] }, { text: "OK." }])).reply, /^OK\.\n\nShould I remember this: .* Say yes and I will\.$/);
+  now += 1000;
+  assert.equal((await t.say(mary, "yes", [{ calls: [call("email_send", {})] }, { text: "Sent." }])).reply, "Saved: “Bob's contract runs until June 5”.");
+  assert.equal(stub.sent.length, 0);
 });
 
 test("a draft is shown in full, sends only after a later plain approval, and is sent once with evidence", async () => {
@@ -576,8 +607,9 @@ test("replies go to the sender with threading headers; a failed or unclear send 
   assert.equal(d.subject, "Re: Question");
   assert.equal(mary.box.get(d.id)!.body.inReplyTo, "orig1@example.com");
   now += 1000;
-  await t.say(mary, "yes send it", [{ calls: [call("email_send", {})] }, { text: "It was sent!" }]);
+  const unclear = await t.say(mary, "yes send it", [{ calls: [call("email_send", {})] }, { text: "It was sent!" }]);
   assert.match(t.toolResults().at(-1)!.text, /NOT CONFIRMED/);
+  assert.match(unclear.reply, /the mail service hasn't confirmed it/, "whatever the model says of it (E-1780)");
   assert.equal(stub.sent[0]!.inReplyTo, "orig1@example.com");
   assert.equal(mary.box.get(d.id)!.folder, "drafts");
   now += 1000;

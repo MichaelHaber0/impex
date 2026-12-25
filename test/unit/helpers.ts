@@ -26,6 +26,6 @@ export function testApp(scripts: { gemini?: FakeStep[]; groq?: FakeStep[] }, env
   const gemini = new FakeProvider("gemini", scripts.gemini ?? []);
   const groq = new FakeProvider("groq", scripts.groq ?? []);
   const stderr: string[] = [];
-  const app = createApp(config, { adapters: [...(config.freeProviders.some((provider) => provider.id === "gemini") ? [gemini] : []), groq], stderr: { write: (s) => stderr.push(s) }, sleep: async () => {}, ...extra });
+  const app = createApp(config, { claudeSeal: null, adapters: [...(config.freeProviders.some((provider) => provider.id === "gemini") ? [gemini] : []), groq], stderr: { write: (s) => stderr.push(s) }, sleep: async () => {}, workspaceOutputs: path.join(config.dataDir, "outputs"), ...extra });
   return { app, gemini, groq, stderr, dataDir: config.dataDir };
 }

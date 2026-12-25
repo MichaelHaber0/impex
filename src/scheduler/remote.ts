@@ -133,6 +133,23 @@ export function remoteScheduleService(o: RemoteOptions): ScheduleService {
     if (!r.ok) throw new Error(r.error);
     return r;
   };
+  const migrate = async (): Promise<number> => {
+    if (now() < downUntil) return 0;
+    const moving = o.local.list().filter((j) => !keep(j));
+    if (!moving.length) return 0;
+    try {
+      const r = await call({ op: "import", jobs: moving });
+      const held = new Set(r.ids ?? []);
+      let moved = 0;
+      for (const j of moving) if (held.has(j.id) && o.local.cancel(j.id)) moved++;
+      if (moved) o.logger?.info("schedule_moved_to_server", { moved });
+      return moved;
+    } catch (e) {
+      downUntil = now() + (o.retryMs ?? 120_000);
+      o.logger?.warn("schedule_move_failed", { detail: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+      return 0;
+    }
+  };
   return {
     remote: true,
     async tool(name, input, ctx) {
@@ -146,6 +163,16 @@ export function remoteScheduleService(o: RemoteOptions): ScheduleService {
       const id = name === "schedule_task" ? newJobId() : undefined;
       const asked = input as { message?: unknown; objective?: unknown } | undefined;
       try {
+        // Set up after outside text: the server's script knows no mark beside the tool's own input, but it takes a whole job
+        // over with everything it holds. So the job is written here, with the server's list in view, and moved (E-1696).
+        if (id && ctx.tainted) {
+          const there = (await call({ op: "list" })).jobs;
+          const both: Schedule = { ...withId(o.local, id), list: () => [...there, ...o.local.list()] };
+          const text = await localScheduleService(both).tool(name, input, ctx);
+          if (!o.local.list().some((j) => j.id === id)) return text; // the same one is already there
+          await migrate();
+          return `${text} (${o.local.list().some((j) => j.id === id) ? "This PC keeps it for now and moves it to the IMPEX server when it can; until then it runs only while the PC is on." : "Kept on the IMPEX server, so it runs even while the PC is off."})`;
+        }
         const r = await call({ op: "tool", name, input, ...(id ? { id } : {}), ...keptPrivate(String(asked?.message ?? asked?.objective ?? "")) });
         const here = o.local.list();
         if (name === "list_schedules") showsKept(...r.jobs, ...here);
@@ -175,23 +202,7 @@ export function remoteScheduleService(o: RemoteOptions): ScheduleService {
         return { jobs: here, server: "unreachable" };
       }
     },
-    async migrate() {
-      if (now() < downUntil) return 0;
-      const moving = o.local.list().filter((j) => !keep(j));
-      if (!moving.length) return 0;
-      try {
-        const r = await call({ op: "import", jobs: moving });
-        const held = new Set(r.ids ?? []);
-        let moved = 0;
-        for (const j of moving) if (held.has(j.id) && o.local.cancel(j.id)) moved++;
-        if (moved) o.logger?.info("schedule_moved_to_server", { moved });
-        return moved;
-      } catch (e) {
-        downUntil = now() + (o.retryMs ?? 120_000);
-        o.logger?.warn("schedule_move_failed", { detail: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
-        return 0;
-      }
-    },
+    migrate,
   };
 }
 

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { z } from "zod";
-import { aboutTheQuestion, createWebSearch, parseSearchService, searchTiming, searchUrls, webSearch, type SearchResult } from "../../src/tools/builtin/web-search.ts";
+import { createWebSearch, fitsQuestion as aboutTheQuestion, parseSearchService, searchTiming, searchUrls, webSearch, type SearchResult } from "../../src/tools/builtin/web-search.ts";
 import { connectedSearch } from "../../src/connections/search.ts";
 import { findInCatalog } from "../../src/connections/catalog.ts";
 import { inTaskScope } from "../../src/models/private-data.ts";
@@ -15,6 +15,7 @@ import { testApp } from "./helpers.ts";
 
 searchTiming.gapMs = 0;
 searchTiming.retryDelayMs = 0;
+searchTiming.restMs = 0;
 
 const sample = JSON.parse(fs.readFileSync(new URL("../fixtures/bing-from-a-datacenter.json", import.meta.url), "utf8")) as { query: string; answers: boolean; results: SearchResult[] }[];
 const recorded = (query: string) => sample.find((s) => s.query === query)!.results;
@@ -108,6 +109,15 @@ test("a search service Michael connected answers when DuckDuckGo refuses, before
   assert.deepEqual(seen, []);
 });
 
+test("E-1460: a task that holds private data does not ask the connected service either: another company would keep the question", async () => {
+  const seen: unknown[] = [];
+  const tool = exaTool(async (input) => { seen.push(input); return EXA; });
+  const search = createWebSearch({ connected: () => connectedSearch({ get: () => tool }) }), w = web(bingPage(recorded("how to repot a snake plant")));
+  const r = out(await inTaskScope(true, () => search.run({ query: "how to repot a snake plant" }, w.ctx)));
+  assert.deepEqual([seen, w.asked], [[], ["duckduckgo.com GET", "duckduckgo.com POST", "bing.com GET"]]);
+  assert.equal(r.urls!.length, 5);
+});
+
 test("a connected service that fails leaves the other two and the plain words", async () => {
   const tool = exaTool(async () => { throw new Error("429 free rate limit"); });
   const search = createWebSearch({ connected: () => connectedSearch({ get: () => tool }) });
@@ -131,7 +141,7 @@ test("in the app: without a connected search the failure tells the way to one, w
   const down = await call();
   assert.equal(down.isError, true);
   assert.match(down.text, /tell Michael plainly that web search is not working.*offer Michael once to connect Exa.*connect_service \{"name":"exa"\}/s);
-  assert.deepEqual(asked, ["duckduckgo.com GET", "duckduckgo.com POST", "bing.com GET"], "a refused search is not made three times over (it was 9 requests)");
+  assert.deepEqual(asked, ["duckduckgo.com GET", "mcp.parallel.ai POST", "bing.com GET", "mwmbl.org GET", "en.wikipedia.org GET"], "a refused search is not made three times over (it was 9 requests)"); // Mwmbl: the small free engine asked beside Wikipedia (E-1622)
   setOwnerName("Dana"); // an install for somebody else (E-301): IMPEX's own words in a failure say that name too
   const forDana = await call();
   assert.match(forDana.text, /tell Dana plainly/);

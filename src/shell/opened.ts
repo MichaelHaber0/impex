@@ -7,6 +7,8 @@
 // is created or truncated before the check. With no check set (not on a fenced server) these are plain file calls.
 import fs from "node:fs";
 import path from "node:path";
+import { NO_WAIT, readStart } from "../shared/read-start.ts";
+import { isHeld, wroteOwn } from "../shared/own-files.ts";
 
 /** Whether this real path is off limits (true) for reading or writing. Set by the app when a fence is on. */
 export type OpenCheck = (realPath: string, write: boolean) => boolean;
@@ -46,7 +48,7 @@ const active = (): boolean => Boolean(check) && procWorks();
 
 /** Opens a file for reading and checks what was opened. */
 export function openForRead(file: string): number {
-  const fd = fs.openSync(file, "r");
+  const fd = fs.openSync(file, NO_WAIT);
   try {
     if (active()) verify(fd, file, false);
   } catch (e) {
@@ -56,15 +58,28 @@ export function openForRead(file: string): number {
   return fd;
 }
 
-/** Reads a whole file, checking the file that was opened. */
+/** A file that is being written grows a little while it is read; one that the system makes up may never end (E-1767). */
+const MAY_GROW = 8 * 1024 * 1024;
+
+/** Reads a whole file, checking the file that was opened. The caller has looked at its size. */
 export function readChecked(file: string): Buffer;
 export function readChecked(file: string, encoding: BufferEncoding): string;
 export function readChecked(file: string, encoding?: BufferEncoding): Buffer | string {
-  if (!active()) return encoding ? fs.readFileSync(file, encoding) : fs.readFileSync(file);
   const fd = openForRead(file);
   try {
-    const buf = fs.readFileSync(fd);
-    return encoding ? buf.toString(encoding) : buf;
+    const { data, more } = readStart(fd, fs.fstatSync(fd).size + MAY_GROW);
+    if (more) throw new Error(`${file} holds far more than it says it does: it is not a file that can be read whole.`);
+    return encoding ? data.toString(encoding) : data;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** The start of a file, checking the file that was opened. */
+export function startChecked(file: string, max: number): { data: Buffer; more: boolean } {
+  const fd = openForRead(file);
+  try {
+    return readStart(fd, max);
   } finally {
     fs.closeSync(fd);
   }
@@ -91,6 +106,11 @@ export interface WriteOptions {
 
 /** Writes a file: the folder is opened and checked, the file is opened in it without following a link, checked, and only then truncated. */
 export function writeChecked(file: string, data: string | Uint8Array, o: WriteOptions = {}): void {
+  writeThere(file, data, o);
+  if (isHeld(file)) wroteOwn(file, fs.readFileSync(file)); // IMPEX's own edit, let through by its guard (ADR-0408)
+}
+
+function writeThere(file: string, data: string | Uint8Array, o: WriteOptions): void {
   if (!active()) {
     const flag = o.append ? "a" : o.exclusive ? "wx" : "w";
     fs.writeFileSync(file, data, { flag, ...(o.encoding ? { encoding: o.encoding } : {}) });

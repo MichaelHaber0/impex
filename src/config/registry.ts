@@ -131,7 +131,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_CUSTOM_PRIVATE", section: "models", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on when nobody but you sees what that provider is sent (a model on your own computer, not an address that passes requests on to a cloud model): it may then take your mail, contacts and customer records." },
 
   // ---- Money, time and size limits
-  { name: "IMPEX_DAILY_BUDGET_USD", section: "limits", where: "any", type: "number", values: "a number greater than or equal to 0", default: "0", about: "What IMPEX may spend on paid models in a day; 0 keeps it free." },
+  { name: "IMPEX_DAILY_BUDGET_USD", section: "limits", where: "any", type: "number", values: "a number greater than or equal to 0", default: "0", about: "What IMPEX may spend on paid models in a day, apart from Claude Opus 5.6 and Sonnet 5.6, whose limits are fixed (ADR-0401); 0 keeps it free." },
   { name: "IMPEX_PAID_SERVICES", section: "limits", where: "any", type: "list", values: "comma-separated: sms, elevenlabs, openai", about: "Services billed per use that may run (ADR-0094, E-85); none by default, and a daily budget above 0 does not switch them on." },
   { name: "IMPEX_TASK_BUDGET_USD", section: "limits", where: "any", type: "number", values: "a number greater than 0", default: "0.5", about: "The most one task may spend on paid models." },
   { name: "IMPEX_TASK_TIMEOUT_MS", section: "limits", where: "any", type: "number", values: "0 (no limit) or an integer from 5000 to 86400000", default: "0", about: "How long one task may run, in milliseconds; 0 means no limit and Michael stops it himself." },
@@ -169,7 +169,6 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_SELF_IMPROVE", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "Reflection after tasks, the skill library, self-written tools and changes to IMPEX's own code (ADR-0019)." },
   { name: "IMPEX_CLAUDE_FIX", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: IMPEX may hand a fix to Claude Code on this machine, which uses Michael's Claude plan." },
   { name: "IMPEX_FENCE_PROXY", section: "safety", where: "server", type: "url", values: "off, or a proxy URL", about: "Where commands and scripts IMPEX runs on the server may connect: off for nowhere, or a narrower proxy; unset, the service's egress proxy." },
-  { name: "IMPEX_OWNER_NAME", section: "safety", where: "any", type: "text", values: "a name", default: "Michael", about: "Who this IMPEX works for, as its own instructions, tools and notes call them (an install for somebody else sets it by itself)." },
   { name: "IMPEX_VAULT_CHAT_UNLOCK", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "on", about: "off: Telegram's /vault create and /vault unlock are refused, so the passphrase is typed in the IMPEX window only (Settings, Vault)." },
   { name: "IMPEX_VAULT_REMEMBER", section: "safety", where: "server", type: "choice", values: "file", about: "file: after a one-time remember, the server keeps the vault key in a 0600 file so connectors come back after a restart." },
 
@@ -194,7 +193,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_TELEGRAM_CHAT_IDS", section: "channels", where: "any", type: "list", values: "comma-separated numeric chat ids", secret: true, about: "The chats the bot answers; empty, it only tells each sender their own id (ADR-0103)." },
   { name: "IMPEX_TELEGRAM_ROLE", section: "channels", where: "any", type: "choice", values: "primary | standby", about: "Two copies with one bot (ADR-0086): unset, the server answers and a PC with IMPEX_SYNC_HOST stands by." },
   { name: "IMPEX_SCHEDULE_TO_TELEGRAM", section: "channels", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: every scheduled result goes to Telegram too, not only reminders." },
-  { name: "IMPEX_LOCK_DIR", section: "channels", where: "any", type: "path", values: "a folder", default: "~/.impex", about: "Folder of the lock that keeps one Telegram listener per bot on this machine." },
+  { name: "IMPEX_LOCK_DIR", section: "channels", where: "any", type: "path", values: "a folder", default: "~/.impex", about: "Folder outside the project for the lock that keeps one Telegram listener per bot on this machine and, on the PC, a second copy of what the paid Claude models have cost." },
   { name: "GMAIL_CLIENT_ID", section: "channels", where: "any", type: "text", values: "an OAuth client id", secret: true, about: "Gmail tools: a Google Cloud OAuth client of type Desktop app; then run npm run gmail:auth." },
   { name: "GMAIL_CLIENT_SECRET", section: "channels", where: "any", type: "text", values: "an OAuth client secret", secret: true, about: "Gmail tools: that client's secret." },
   { name: "GMAIL_REFRESH_TOKEN", section: "channels", where: "any", type: "text", values: "a refresh token", secret: true, about: "Gmail tools: the token npm run gmail:auth prints." },
@@ -202,6 +201,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_GOOGLE_CLIENT_SECRET", section: "channels", where: "any", type: "text", values: "an OAuth client secret", secret: true, about: "Browser sign-in for Google Account: that client's secret." },
   { name: "IMPEX_EMAIL_ADDRESS", section: "channels", where: "any", type: "text", values: "an email address", secret: true, about: "IMPEX's own address for the email interface; unset, <account>+impex@<domain>." },
   { name: "IMPEX_EMAIL_ALLOW", section: "channels", where: "any", type: "list", values: "comma-separated email addresses", secret: true, about: "Who may give IMPEX work by email; unset, only the Gmail account itself." },
+  { name: "IMPEX_OWNER_NAME", section: "window", where: "any", type: "text", values: "a name", about: "What IMPEX calls the person it works for, in a copy that is not Michael's (left out in his own): the downloaded Windows app and the device install set it." },
   { name: "IMPEX_OWNER_EMAILS", section: "channels", where: "any", type: "list", values: "comma-separated email addresses", secret: true, about: "Michael's own email addresses: \"send me\", \"email me\" and \"cc me\" after IMPEX read outside text go only to these or a connected Gmail account (E-131); unset, only the connected Gmail accounts." },
   { name: "IMPEX_FEEDBACK_EMAIL", section: "channels", where: "any", type: "text", values: "an email address", secret: true, about: "Where `npm run feedback:mail` sends the digests of wishes people texted the public IMPEX (ADR-0172), from the Gmail account; unset, nothing is sent and the digests wait." },
   { name: "IMPEX_FEEDBACK_SPOOL", section: "channels", where: "any", type: "path", values: "a folder", default: "<IMPEX_DATA_DIR>/public/feedback-spool", about: "The folder the public service writes feedback digests into (its IMPEX_PUBLIC_FEEDBACK_SPOOL); `npm run feedback:mail` reads it." },
@@ -372,17 +372,19 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_PET_PARENT", section: "internal", where: "internal", type: "number", values: "a process id", about: "The desktop pet's parent process, so it closes with IMPEX." },
   { name: "IMPEX_PET_PIPE", section: "internal", where: "internal", type: "path", values: "a pipe path", about: "The pipe the desktop pet talks to IMPEX through." },
   { name: "IMPEX_RELAUNCH", section: "internal", where: "internal", type: "text", values: "JSON", about: "The restart job the relaunch helper carries out." },
+  { name: "IMPEX_SANDBOX_PARENT", section: "internal", where: "internal", type: "number", values: "process number", about: "The IMPEX that watches a sandboxed run; the run ends when that is gone." },
   { name: "IMPEX_SANDBOX_RSS_MB", section: "internal", where: "internal", type: "number", values: "megabytes", about: "The memory limit a sandboxed run's preload enforces." },
   { name: "IMPEX_SEAL_IN", section: "internal", where: "internal", type: "text", values: "base64", about: "The input of the Windows sealer's child process." },
+  { name: "IMPEX_STARTED_BY", section: "internal", where: "internal", type: "text", values: "tool", about: "Set for the programs IMPEX's tools start: an IMPEX that finds it takes no settings and no orders (ADR-0408)." },
   { name: "IMPEX_NO_WINDOW", section: "internal", where: "internal", type: "switch", values: "1", about: "1: start without opening the window; the desktop app and the self-check set it." },
 
   // ---- Development and evaluations
   { name: "IMPEX_LIVE_LIMIT_MS", section: "dev", where: "dev", type: "number", values: "milliseconds", default: "360000", about: "Time limit of each scenario in npm run eval:playbooks:live." },
 
   // ---- Retired: nothing uses these any more
-  { name: "IMPEX_CLAUDE_MODEL", section: "models", where: "any", type: "text", values: "a model id", about: "Which Claude model to use.", retired: "The Claude API is no longer called (src/app.ts leaves the anthropic adapter out); only comments name it." },
-  { name: "IMPEX_CLAUDE_EFFORT", section: "models", where: "any", type: "text", values: "an effort", about: "Claude's effort.", retired: "The Claude API is no longer called; only comments name it." },
-  { name: "ANTHROPIC_API_KEY", section: "models", where: "any", type: "text", values: "an API key", secret: true, about: "Claude API key.", retired: "No model uses it; npm start reads it only to keep it out of a start-up error." },
+  { name: "IMPEX_CLAUDE_MODEL", section: "models", where: "any", type: "text", values: "a model id", about: "Which Claude model to use.", retired: "Never read: the paid help from Claude (ADR-0401) is Opus 5.6 and Sonnet 5.6, and nothing else can be set." },
+  { name: "IMPEX_CLAUDE_EFFORT", section: "models", where: "any", type: "text", values: "an effort", about: "Claude's effort.", retired: "Never read: how hard the paid help from Claude thinks is fixed in the code (ADR-0402)." },
+  { name: "ANTHROPIC_API_KEY", section: "models", where: "any", type: "text", values: "an API key", secret: true, about: "Claude API key.", retired: "No model uses it: Opus 5.6 and Sonnet 5.6 take only the key entered on the Models page (ADR-0401). npm start reads it only to keep it out of a start-up error." },
   { name: "IMPEX_LOCAL_IMAGE_URL", section: "models", where: "any", type: "url", values: "a URL", about: "A local image server.", retired: "Listed in the old .env.example but never read: the image tool's local option is not connected to any setting." },
   { name: "IMPEX_LOCAL_IMAGE_MODEL", section: "models", where: "any", type: "text", values: "a model name", about: "A local image model.", retired: "Listed in the old .env.example but never read." },
   { name: "WHATSAPP_TOKEN", section: "channels", where: "any", type: "text", values: "a token", secret: true, about: "WhatsApp token.", retired: WHATSAPP_RETIRED },

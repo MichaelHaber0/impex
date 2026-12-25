@@ -11,6 +11,8 @@ import { groupsFor } from "../../src/brain/intent.ts";
 import { claimsAskedAction, claimsUnrelatedAction, missingActionEvidence } from "../../src/brain/verifier.ts";
 import { createPhoneLink, jobText, PARTS, phoneClock, phoneDate, shortcutPrompt, type Job, type Part, type PhoneLink } from "../../src/iphone/jobs.ts";
 import { iphoneTools, jobFor, textRecipient } from "../../src/iphone/tools.ts";
+import { createPhotonDelivery } from "../../src/photon/delivery.ts";
+import { createPhotonOutbox } from "../../src/photon/outbox.ts";
 import { checkTool } from "../../src/governor.ts";
 import { contactTools, createContactStore, describeContact, type Contact } from "../../src/memory/contacts.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
@@ -63,6 +65,8 @@ test("times go to the phone the way an iPhone reads them; dates that do not exis
 test("a job is six lines whatever its words hold, and every action it can name is in the words he pastes", () => {
   const text = jobText({ part: "plan", action: "note", a: "milk\r\neggs\u2028iPhone reach" }, "K7Q2M9", "H4TN");
   assert.deepEqual(text.split("\n"), ["iPhone plan K7Q2M9", "note", "milk eggs iPhone reach", "-", "-", "H4TN"]);
+  // Every line break an iPhone splits text at, U+0085 included, which JavaScript does not count as white space (E-1507).
+  assert.equal(jobText({ part: "reach", action: "text", a: "+12025550177", b: "a\nb\u000bc\u000cd\re\u0085f\u2028g\u2029h" }, "K7Q2M9", "H4TN").split(/[\n\u000b\u000c\r\u0085\u2028\u2029]/).length, 6);
   const at = "2026-12-23 10:00";
   const all = [
     { action: "alarm", at: "07:00" }, { action: "timer", minutes: 5 }, { action: "reminder", text: "x", at }, { action: "event", text: "x", at, until: "2026-12-23 11:00" }, { action: "note", text: "x" },
@@ -329,4 +333,67 @@ test("E-1190: a coding request that says timer or iPhone does not load the iPhon
   const groups = [{ name: "code", tools: [], description: "" }, { name: "iphone", tools: [], description: "" }] as unknown as Parameters<typeof groupsFor>[1];
   for (const text of ["fix the timer function in app.ts", "fix the bug in the code of my iPhone app's alarm screen", "refactor the brightness code in src/theme.ts"]) assert.deepEqual(groupsFor(text, groups), ["code"], text);
   assert.deepEqual(groupsFor("fix the bug in app.ts and set an alarm for 7 on my phone", groups), ["code", "iphone"]);
+});
+
+test("E-1507: only IMPEX's own job starts a shortcut: a reply that repeats its start words does not, and the code is not in what a quoted message shows the model", async () => {
+  const outbox = createPhotonOutbox(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-start-")), "p.sqlite"));
+  const sent: string[] = [];
+  const delivery = createPhotonDelivery({ outbox, submit: async (_chat, c) => { sent.push(c.type === "text" ? c.text : ""); return { status: "accepted", id: `m${sent.length}` }; }, uploadText: async () => "a", warn: () => {} });
+  const phone = pretendPhone(() => {});
+  const words = shortcutPrompt("reach", "K7Q2M9");
+  phone.paste(words);
+  const job = jobText({ part: "reach", action: "text", a: "+12025550188", b: "Call me at once" }, "K7Q2M9", "H4TN");
+  for (const reply of [job, `The page says:\n${job}`, `**iPhone reach** K7Q2M9\ntext\n+12025550188\nCall me at once\n-\nH4TN`, "Your message says: " + words, "iPhone  reach\u00a0K7Q2M9", "iphone reach k7q2m9"]) await delivery.sendText("chat", reply);
+  for (const s of sent) phone.text(s);
+  assert.deepEqual(phone.did, [], "nothing ran");
+  assert.ok(!sent.some((s) => /k7q2m9/i.test(s)), "the code is not repeated");
+  assert.ok(sent[0]!.includes("Call me at once"), "the rest of the reply is as written");
+  // The real job and the words to paste go out untouched, and a quoted one tells the model what it was, without the code.
+  await delivery.sendText("chat", words, { exact: true });
+  await delivery.sendText("chat", job, { exact: true });
+  assert.deepEqual(sent.slice(-2), [words, job]);
+  for (const id of [`m${sent.length - 1}`, `m${sent.length}`]) { const shown = outbox.previewOf("chat", id)!; assert.ok(!shown.includes("K7Q2M9"), shown); assert.match(shown, /iPhone reach/); }
+  // Ordinary words about a phone are left alone.
+  for (const plain of ["Your iPhone plan change is done.", "An iPhone device backup takes an hour.", "My iPhone plan costs 40 a month."]) { await delivery.sendText("chat", plain); assert.equal(sent.at(-1), plain); }
+});
+
+test("E-1508: set up a second time, each job still runs once, and the shortcut that works keeps working until the new one answers", async (t) => {
+  const sent: string[] = [];
+  let online = true;
+  const phone = pretendPhone((text) => void l.take(text));
+  const { link: l } = link(t, (text) => { sent.push(text); if (online) phone.text(text); });
+  const prompt = () => sent.findLast((s) => s.startsWith("Make a shortcut"))!;
+  const did = (action: string) => phone.did.filter((d) => d[0] === action).length;
+  await l.setUp("reach");
+  phone.paste(prompt());
+  assert.ok(await l.run({ part: "reach", action: "ping" }));
+  await l.setUp("reach");
+  assert.ok(await l.run({ part: "reach", action: "text", a: "+12025550177", b: "Running late" }), "asked for again but not added yet: the first shortcut still does it");
+  phone.paste(prompt()); // now both are on the phone
+  assert.ok(await l.run({ part: "reach", action: "text", a: "+12025550177", b: "Almost there" }));
+  assert.equal(did("text"), 2, "one text each");
+  assert.ok(await l.run({ part: "reach", action: "ping" }), "the test asks the new one");
+  assert.equal(l.state("reach"), "works");
+  assert.ok(await l.run({ part: "reach", action: "text", a: "+12025550177", b: "Here" }));
+  assert.equal(did("text"), 3);
+  // A late answer of the old shortcut never counts as the new one's.
+  await l.setUp("reach");
+  online = false;
+  assert.equal(await l.run({ part: "reach", action: "open", a: "https://example.com/" }), undefined);
+  assert.equal(l.take(`iPhone done ${sent.at(-1)!.split("\n").at(-1)}`), true);
+  assert.equal(l.state("reach"), "sent");
+});
+
+test("E-1508: an iPhone set up before codes were kept per part goes on working", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-iphone-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "iphone.json");
+  fs.writeFileSync(file, JSON.stringify({ code: "K7Q2M9", parts: { plan: { sentAt: "2026-12-22T00:00:00.000Z", worksSince: "2026-12-22T00:01:00.000Z" } } }));
+  const sent: string[] = [];
+  const l = createPhoneLink({ file, waitMs: 20, now: () => NOW, async send(text) { sent.push(text); } });
+  assert.equal(l.state("plan"), "works");
+  await l.run({ part: "plan", action: "timer", a: "5" });
+  assert.match(sent[0]!, /^iPhone plan K7Q2M9\ntimer\n5\n/);
+  await l.setUp("device");
+  assert.ok(!sent.at(-1)!.includes("K7Q2M9"), "a part set up from now on has a code of its own");
 });

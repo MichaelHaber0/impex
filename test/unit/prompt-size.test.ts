@@ -24,7 +24,11 @@ test("a plain question's tool specs carry no long regex patterns and stay inside
   assert.deepEqual(long, [], "a date-time regex is validated by the server; the model needs only its format");
   const chars = JSON.stringify(req.tools ?? []).length;
   assert.ok(chars <= 14_400, `the tool specs are ${chars} characters (budget 14,400, up 100 for the two groups of ADR-0270 and ADR-0273; was 18,070)`);
-  assert.ok(req.system.length <= 4_800, `the system prompt is ${req.system.length} characters`);
+  // Up 470 for the common sense rule the owner asked for on 2026-12-22 (ADR-0379): it has to go with every request.
+  // Measured with the longest date there is: the same prompt was 5,264 characters in the morning and 5,271 before midnight.
+  const longest = req.system.replace(/(?<=\nRight now it is )\w+, \w+ \d+, \d+ at [\d:]+ [AP]M/, "Wednesday, September 23, 2026 at 11:50 PM");
+  assert.match(longest, /Right now it is Wednesday, September 23, 2026 at 11:50 PM \(/);
+  assert.ok(longest.length <= 5_270, `the system prompt is ${longest.length} characters`);
 });
 
 test("over the real server the request is no larger, and the reply's token count adds up every call of the task (E-419)", async () => {

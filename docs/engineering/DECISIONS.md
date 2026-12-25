@@ -14,6 +14,7 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 ## Decisions about how we work (not product ADRs)
 | Date | Decision | Why |
 |-|-|-|
+| 2026-12-23 | **One exception to $0** (owner): IMPEX may use Claude Opus 5.6 and Claude Sonnet 5.6 on his organization's API key, never $100 in total, ever, as little as possible, mainly for coding and very hard tasks. Everything else stays at $0 ([ADR-0401](../decisions/0401-paid-claude-under-a-lifetime-limit.md), [ADR-0402](../decisions/0402-when-a-paid-model-helps.md)) | His words are quoted in ADR-0401 |
 | 2026-12-06 | Owner exception: Codex may implement the public landing page, its sample workflow preview, and related documentation. Existing enrollment and approval behavior applies. | Owner requested a marketing page for IMPEX |
 | 2026-12-07 | **Owner's exception for this branch:** Michael asked OpenCode in writing in the live session ("fix them and merge when your done") to fix the defects in `docs/audit/2026-12-07-impex-build-exercise.md` and merge. Scope: the one application-code defect that exercise found — the code tools' workspace containment (`src/tools/builtin/code.ts`) and its test — plus the report, an `ISSUES.md` row and this entry; the three built artifacts live under `data/` and are not changed. Branch `opencode-qa-build-containment` | The verifier boundary must stay auditable; a named, dated, owner-requested exception keeps it so without weakening the rule for the next change |
 | 2026-12-07 | Owner exception for Codex to enable Photon Beta owner messaging, remove its billing gate, and prepare the public landing split. [ADR-0146](../decisions/0146-photon-beta-inbound-contract.md) | Owner requested Photon replies and an owner-only web dashboard |
@@ -94,6 +95,11 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 | [0108](../decisions/0108-retire-old-outreach-engines.md) | The two older Saunders outreach engines are retired; the Business OS is the one business system |
 | [0184](../decisions/0184-backlog-sweep-2026-12-11.md) | Backlog sweep: start with Windows, private memory notes, old opt-outs carried over, hermetic git tests, iMessage status in the web chat |
 | [0190](../decisions/0190-benchmark-and-inventory.md) | The IMPEX benchmark: 12 weighted categories, unmeasured counts as unverified, mocked and live kept apart, a capability inventory by evidence |
+| [0366](../decisions/0366-conversations-a-new-user-would-call-good.md) | The public number is judged by the conversation a new person has with it: what a turn must end with, keep, delete and be able to prove |
+| [0367](../decisions/0367-the-weather-from-met-norway.md) | The public number's weather comes from MET Norway, its towns from a list of its own |
+| [0368](../decisions/0368-a-free-search-engine-behind-the-big-ones.md) | Mwmbl, a small non-profit search engine, is asked when the big ones refuse (both lines) |
 | [0372](../decisions/0372-what-a-message-points-at-is-not-his-words.md) | A quoted or reacted-to message travels beside the owner's words, never inside them; a "yes" to one message approves nothing else |
 | [0373](../decisions/0373-the-other-ways-private-data-left.md) | Connected services, webmail in the browser, files of private tasks and jobs on the PC carry the private mark; spoken words too |
 | [0374](../decisions/0374-the-vault-is-harder-to-guess.md) | Vault: a random key opened by a stretched passphrase, upgraded when it is typed, and a field for it in the window |
+| [0401](../decisions/0401-paid-claude-under-a-lifetime-limit.md) | Claude Opus 5.6 and Sonnet 5.6 on the owner's organization key: one door, counted before sending, never $100 in total |
+| [0402](../decisions/0402-when-a-paid-model-helps.md) | When a paid model helps: read from the task's record, never a model's opinion; how little it is sent |

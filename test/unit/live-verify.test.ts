@@ -284,7 +284,7 @@ test("args: flags are parsed, an unknown check or a bad limit is refused with th
   // A forgotten value would check this computer's copy while the owner believes the server was checked.
   for (const none of [["--url"], ["--url", "--report"], ["--url", ""]]) assert.throws(() => parseArgs(none), /--url needs a value/);
   for (const none of [["--limit-min"], ["--limit-min", "--quick"]]) assert.throws(() => parseArgs(none), /--limit-min needs a value/);
-  assert.equal(CHECK_IDS.length, 9);
+  assert.equal(CHECK_IDS.length, 10);
 });
 
 test("ask: reads the last reply of a streamed answer and reports an error line or a stream that ends empty", async () => {
@@ -355,6 +355,15 @@ async function runMain(argv: string[], dataDir: string, env: Record<string, stri
     Object.assign(process.env, keep.env);
   }
 }
+
+test("ask: a test run never spends the owner's Claude credit, and does not rate the free models by work they did not do (ADR-0401)", async () => {
+  let body: Record<string, unknown> = {};
+  await ask({ base: "http://x", token: "t" }, "Use Opus 5.6 and build me a website", 5000, (async (_url: string, init: RequestInit) => {
+    body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    return new Response(`${JSON.stringify({ type: "reply", reply: { text: "Done." } })}\n`);
+  }) as unknown as typeof fetch);
+  assert.equal(body.freeOnly, true);
+});
 
 test("ask: a character split across two chunks of the stream arrives whole (E-1186)", async () => {
   const line = Buffer.from(`${JSON.stringify({ type: "reply", reply: { status: "done", text: "Café 24 \u20ac", steps: [] } })}\n`);

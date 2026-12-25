@@ -19,6 +19,7 @@
 //   GET  /v1/status               what works, what is missing, verified or assumed; POST also runs the live checks
 //   POST /v1/status/fix {id, apply}   a setup chore IMPEX does itself (S-06); without apply only what it would do
 //   GET  /v1/models                the rotation and providers; POST /v1/models/key {provider, key}; POST /v1/models/refresh
+//   GET  /v1/models/claude         the paid Claude help (ADR-0401), never its key; POST {action: "enter", key, organization} | {action: "on" | "off" | "remove"}
 //   GET  /v1/machine (this machine's specs)   GET /v1/execution[?recheck=1] (both machines, advice, setting)
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
@@ -42,6 +43,7 @@ import { clientKey, createLoginGuard, trustedProxy, type LoginGuardOptions, type
 import { allowedHosts, hostAllowed, hostName } from "./host-guard.ts";
 import os from "node:os";
 import type { App } from "../app.ts";
+import { pageFor } from "../shared/owner-name.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
 import { fixFromApp, runChecks, setupStatus } from "../setup/from-app.ts";
@@ -63,9 +65,13 @@ import { AUTONOMY_LEVELS } from "../governor.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
 import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
+import { onlyStops } from "../chat/plain-ops.ts";
+import { TYPED_MYSELF } from "../tools/builtin/hands.ts";
+import { knowOwnDoor } from "../tools/builtin/own-door.ts";
 import { executionReport } from "../execution/tools.ts";
 import { manage, manageAction, nextAt } from "../manage.ts";
 import { SCOPES } from "../pc-scopes.ts";
+import { marksOf } from "../execution/handover.ts";
 import { inTaskScope } from "../models/private-data.ts";
 import { RESTARTING, stoppedByRestart } from "../shared/stopping.ts";
 import type { Quoted } from "../shared/quoted.ts";
@@ -100,8 +106,22 @@ const body = z
     scopes: z.array(z.enum(SCOPES)).max(SCOPES.length).optional(),
     /** The task that sent this job had read private data (S-02): this one holds it too, so its models and tools treat it so (E-1370). */
     private: z.literal(true).optional(),
+    /** A job from the server's scheduled or background work: nobody is waiting on it, and its text is not Michael's message (E-1690). */
+    unattended: z.literal(true).optional(),
+    /** The task that wrote this job had read outside text: only `said`, what he wrote himself there, counts as his words, and this task starts marked (E-1691, ADR-0377). */
+    outside: z.literal(true).optional(),
+    said: z.string().max(20_000).optional(),
+    /** Never the paid Claude help, whatever the text asks for: a test run (npm run live:verify), or a job he wants free (ADR-0401). */
+    freeOnly: z.literal(true).optional(),
+    /** With `via`: the paid model he named in the task that sent this job. The job's own words are a model's, not his (ADR-0402). */
+    helper: z.enum(["opus", "sonnet"]).optional(),
   })
   .strict();
+// His key of the Claude Console and its switch (ADR-0401). No limit can be sent along: the limits are code.
+const claudeAct = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("enter"), key: z.string().min(1).max(600), organization: z.string().max(100) }).strict(),
+  z.object({ action: z.enum(["on", "off", "remove"]) }).strict(),
+]);
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
 const scheduleAdd = z.object({
   message: z.string().trim().min(1).max(1000).optional(),
@@ -157,7 +177,7 @@ function readBody(req: http.IncomingMessage, max = MAX_BODY): Promise<Buffer> {
   });
 }
 
-const STATIC: Record<string, { file: string; type: string }> = {
+export const STATIC_PAGES: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
   "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
   "/aurora.css": { file: "aurora.css", type: "text/css; charset=utf-8" }, // the aurora glass look (2026-11-26)
@@ -254,14 +274,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   // Size and change time of every file the app loads: cheap, and different after any edit or deploy.
   const webVersion = (): string => {
     const h = crypto.createHash("sha1");
-    for (const f of new Set(Object.values(STATIC).map((s) => s.file))) {
+    for (const f of new Set(Object.values(STATIC_PAGES).map((s) => s.file))) {
       try { const st = fs.statSync(new URL(f, web)); h.update(`${f}:${st.size}:${st.mtimeMs};`); } catch { h.update(`${f}:-;`); }
     }
     return h.digest("hex").slice(0, 12);
   };
   // Read on each request: the files are tiny and local, and an edit shows up on the next reload.
-  for (const f of Object.values(STATIC)) fs.accessSync(new URL(f.file, web));
-  const files = { get:(route: string) => (STATIC[route] ? { type: STATIC[route].type, data: fs.readFileSync(new URL(STATIC[route].file, web)) } : undefined) };
+  for (const f of Object.values(STATIC_PAGES)) fs.accessSync(new URL(f.file, web));
+  const files = { get:(route: string) => {
+    const known = STATIC_PAGES[route];
+    if (!known) return undefined;
+    const data = fs.readFileSync(new URL(known.file, web));
+    const named = app.config.ownerName && /^text\/(?:html|javascript)/.test(known.type);
+    return { type: known.type, data: named ? pageFor(data.toString("utf8"), app.config.ownerName) : data };
+  } };
   const now = () => Date.now();
   // A wrong token is answered slowly once there have been many: guessing over a tunnel gets nowhere.
   let failures: number[] = [];
@@ -545,7 +571,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (route === "/v1/costs" && get) {
         const asked = Number(url.searchParams.get("days"));
         const days = Number.isInteger(asked) && asked >= 1 && asked <= 90 ? asked : 7;
-        return send(res, 200, costReport(readUsage(path.join(app.config.dataDir, "usage.jsonl")), { now: Date.now(), days, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices }));
+        return send(res, 200, costReport(readUsage(path.join(app.config.dataDir, "usage.jsonl")), { now: Date.now(), days, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices, claude: app.claude.line() }));
       }
       // Everything the owner's memory holds, notes the model no longer sees included, as a file to keep (ADR-0212).
       if (route === "/v1/memory/export" && get) {
@@ -743,6 +769,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { b = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")) as typeof b; } catch { /* empty */ }
         const sid = String(b.session ?? ""), text = String(b.text ?? "").trim().slice(0, 20_000);
         if (!sid || !text) return send(res, 400, { error: "session and text are needed." });
+        if (!onlyStops(text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
         if (!steerable.has(sid)) return send(res, 200, { steered: false }); // nothing running that would read it: the window sends it as a message
         const list = steering.get(sid) ?? [];
         if (list.length >= 20) return send(res, 429, { error: "Too many messages are waiting for this task." });
@@ -771,7 +798,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { mode, here: app.machines.place(), machines: seen, report: executionReport(mode, app.machines.place(), seen) });
       }
       if (route === "/v1/settings") {
-        if (get) return send(res, 200, { settings: app.settings.get(), autonomy: app.autonomy(), levels: AUTONOMY_LEVELS });
+        if (get) return send(res, 200, { settings: app.settings.get(), autonomy: app.autonomy(), levels: AUTONOMY_LEVELS, ...(app.config.ownerName ? { ownChoice: true } : {}) });
         if (!post) return send(res, 405, { error: "Use GET or POST." });
         let patch: Record<string, unknown>;
         try {
@@ -797,7 +824,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           if (!body) return;
         }
         const r = await businessApi({
-          os: app.businessOs, providers: app.businessProviders,
+          os: app.businessOs, providers: app.businessProviders, copy: Boolean(app.config.ownerName),
           setSecret: (name, value) => { if (app.vault.state() !== "unlocked") throw new Error("Unlock the vault first (in the IMPEX window)."); app.vault.put(name, value); },
           ...(process.env.IMPEX_BUSINESS_OS === "on" ? { runNow: () => businessRuntime(app).tick() } : {}),
         }, route, req.method ?? "GET", body);
@@ -849,6 +876,22 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         } catch (e) { return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : String(e)) }); }
         const r = await manageAction(app, { kind: "vault", action: b.action === "remember" || b.action === "forget" ? b.action : "status" }, now);
         return send(res, r.status, r.data);
+      }
+      if (route === "/v1/models/claude") {
+        if (!get && !post) return send(res, 405, { error: "Use GET or POST." });
+        // The one exception to $0 is the owner's, with his limits (ADR-0401): a copy that belongs to somebody else does not have it (ADR-0412).
+        if (app.config.ownerName) return get ? send(res, 200, { state: "absent" }) : send(res, 403, { error: "This IMPEX works with free models only." });
+        if (post) {
+          const b = await json(claudeAct, 'Body must be JSON: {"action": "enter", "key": "...", "organization": "..."} or {"action": "on" | "off" | "remove"}.');
+          if (!b) return;
+          if (b.action === "off") app.claude.turnOff();
+          else if (b.action === "remove") app.claude.remove();
+          else {
+            const r = b.action === "enter" ? await app.claude.enter(b.key, b.organization) : await app.claude.turnOn();
+            if (!r.ok) return send(res, 400, { error: r.error });
+          }
+        }
+        return send(res, 200, app.claude.status());
       }
       if (route === "/v1/manage") {
         if (!post) return send(res, 405, { error: "Use POST." });
@@ -952,7 +995,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const previous = locks.get(sessionId) ?? Promise.resolve();
         const run: Promise<Reply> = previous.catch(() => {}).then(() => {
           const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
-          return app.orchestrator.handle(session, text, { signal: ac.signal, spoken: true, approve: (r) => app.askMichael(r, "you asked by Siri") });
+          return app.orchestrator.handle(session, text, { signal: ac.signal, spoken: true, approve: (r) => app.askMichael(r, "what you asked by Siri") });
         });
         locks.set(sessionId, run);
         void run.catch(() => {}).finally(() => {
@@ -996,6 +1039,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (length > MAX_BODY) return send(res, 413, { error: `Body larger than ${MAX_BODY} bytes.` });
         return send(res, 400, { error: 'Body must be JSON: {"text": "...", "session"?: "..."}.' });
       }
+      if (!parsed.relayed && !parsed.via && !parsed.spoken && !onlyStops(parsed.text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
       const fresh = parsed.session ? undefined : app.orchestrator.createSession();
       if (parsed.session && !app.sessions.load(parsed.session)) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
       const sessionId = parsed.session ?? fresh!.id;
@@ -1022,13 +1066,18 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         reactions.delete(sessionId);
         steerable.add(sessionId);
         app.pcScopes.set(sessionId, parsed.scopes);
-        return inTaskScope(parsed.private === true, () => app.orchestrator.handle(session, parsed.text, {
+        const marks = parsed.relayed ? marksOf(parsed.text) : parsed;
+        return inTaskScope(marks.private === true, () => app.orchestrator.handle(session, parsed.text, {
           signal: ac.signal,
           ...(seen?.length ? { quoted: seen } : {}), // beside his words, never in them (E-930)
           // A job the phone sent to this PC has scopes that live only here, and the server is told its outcome is unknown.
           // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
-          ...(parsed.scopes || parsed.via === "phone" || !parsed.stream ? { noResume: true } : {}),
+          ...(parsed.scopes || parsed.via === "phone" || !parsed.stream || parsed.freeOnly ? { noResume: true } : {}),
+          ...(parsed.freeOnly ? { freeOnly: true } : {}),
+          ...(parsed.via === "phone" ? { handed: parsed.helper ? { helper: parsed.helper } : {} } : {}),
           ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
+          ...(parsed.unattended ? { unattended: "scheduled or background work on Michael's server", request: parsed.text } : {}),
+          ...(marks.outside ? { outside: true, request: marks.said ?? "", brief: "task" in marks ? marks.task : parsed.text, opens: parsed.text } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
           ...(parsed.spoken ? { spoken: true } : {}),
@@ -1106,6 +1155,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const port = (server.address() as AddressInfo).port;
   app.setLocalUrl(process.env.IMPEX_PUBLIC_URL?.trim().replace(/\/+$/, "") || `http://127.0.0.1:${port}`);
   app.logger.info("http_started", { port });
+  const forgetDoor = knowOwnDoor({ port, names: hosts.names });
   // Work that does not come in through a request (a task carried on after a restart) takes its turn in the
   // conversation like a message does: one at a time, shown as busy, and ended by Stop (review finding 5).
   const runner = <T,>(sessionId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
@@ -1127,6 +1177,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       new Promise((resolve) => {
         for (const ac of running.values()) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
         photonChannel.close();
+        forgetDoor();
         app.setLocalUrl(undefined);
         if (app.sessionRunner === runner) delete app.sessionRunner;
         server.close(() => resolve());

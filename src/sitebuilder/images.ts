@@ -9,7 +9,6 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Tool, ToolContext } from "../tools/registry.ts";
 import type { TenantWorkspaces, Workspace } from "../workspace/store.ts";
-import { cleanRelative } from "../workspace/paths.ts";
 import { placeholderIn } from "./spec.ts";
 
 export const COMMONS_API = "https://commons.wikimedia.org/w/api.php";
@@ -126,7 +125,7 @@ export function classifyLicence(meta: { License?: string | undefined; LicenseSho
 
 /** Plain text from a Commons metadata value (HTML), bounded. */
 export function plainText(html: string | undefined, max = 200): string {
-  const t = (html ?? "").replace(/<[^>]*>/g, " ").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+  const t = (html ?? "").replace(/<[^<>]*>/g, " ").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
     if (e[0] === "#") { const n = e[1]!.toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(n) && n > 31 && n < 0x110000 ? String.fromCodePoint(n) : " "; }
     return ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " } as Record<string, string>)[e.toLowerCase()] ?? " ";
   }).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
@@ -344,7 +343,7 @@ export function siteImageTool(o: { mine: TenantWorkspaces; group: string; now?: 
     async run(i, ctx: ToolContext): Promise<string> {
       const ws: Workspace | undefined = o.mine.get(i.workspace);
       if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
-      const dir = cleanRelative(i.dir);
+      const dir = ws.rel(i.dir);
       if (GENERIC_ALT.test(i.alt) || placeholderIn(i.alt)) throw new Error(`The alt text "${i.alt}" does not say what the picture shows. Describe it, e.g. "A sourdough loaf on a wooden board".`);
       const width = i.width ?? 1200;
       const once = now().getTime() < askOnceUntil;

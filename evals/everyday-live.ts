@@ -83,13 +83,25 @@ export interface Job {
   notes?(e: Evidence): string[];
 }
 
-const okStep = (e: Evidence, tool: string | RegExp) => e.steps.filter((s) => s.ok && (typeof tool === "string" ? s.tool === tool : tool.test(s.tool)));
-const did = (e: Evidence, tool: string | RegExp, what = typeof tool === "string" ? tool : String(tool)) => want(okStep(e, tool).length > 0, `${what} never ran successfully`);
-const says = (e: Evidence, re: RegExp, what: string) => want(re.test(e.reply.text), `the answer lacks ${what}: "${clip(e.reply.text)}"`);
-const WEB_READ = /^(?:fetch_url|web_read|web_go|wikipedia)$/;
-const WEB_ANY = /^(?:fetch_url|web_read|web_go|web_search|wikipedia|news)$/;
-const file = (ext: RegExp, name?: RegExp) => madeFiles(ext).filter((f) => !name || name.test(path.basename(f)));
-const textOf = (f: string) => { try { return officeText(fs.readFileSync(f)); } catch { return ""; } };
+export const okStep = (e: Evidence, tool: string | RegExp) => e.steps.filter((s) => s.ok && (typeof tool === "string" ? s.tool === tool : tool.test(s.tool)));
+export const did = (e: Evidence, tool: string | RegExp, what = typeof tool === "string" ? tool : String(tool)) => want(okStep(e, tool).length > 0, `${what} never ran successfully`);
+export const says = (e: Evidence, re: RegExp, what: string) => want(re.test(e.reply.text), `the answer lacks ${what}: "${clip(e.reply.text)}"`);
+export const WEB_READ = /^(?:fetch_url|web_read|web_go|wikipedia)$/;
+export const WEB_ANY = /^(?:fetch_url|web_read|web_go|web_search|wikipedia|news)$/;
+export const file = (ext: RegExp, name?: RegExp) => madeFiles(ext).filter((f) => !name || name.test(path.basename(f)));
+export const textOf = (f: string) => { try { return officeText(fs.readFileSync(f)); } catch { return ""; } };
+/** The figure the tool itself gave (`right`, in one unit or another) stands in the answer, to within `by`. */
+const figure = (e: Evidence, right: number[], by: number, what: string) =>
+  want([...e.reply.text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].some((m) => right.some((r) => Math.abs(Number(m[0].replaceAll(",", "")) - Math.abs(r)) <= by)), `the answer does not give ${what}: "${clip(e.reply.text)}"`);
+const euros = (e: Evidence): string[] => {
+  const rate = okStep(e, "exchange_rate").flatMap((s) => [...s.output.matchAll(/1 USD = ([\d.]+) EUR/g)].at(-1)?.[1] ?? [])[0];
+  return rate ? figure(e, [250 * Number(rate)], 0.5, `${(250 * Number(rate)).toFixed(2)} euros`) : [];
+};
+const tomorrowsHigh = (e: Evidence): string[] => {
+  // "(tomorrow there): 30 to 50°F (-1 to 10°C)", and "55°F (13°C)" when it stays the same all day.
+  const high = okStep(e, "get_weather").flatMap((s) => /\(tomorrow there\): (?:-?\d+ to )?(-?\d+)°[CF] \((?:-?\d+ to )?(-?\d+)°[CF]\)/.exec(s.output)?.slice(1) ?? []).slice(0, 2);
+  return high.length ? figure(e, high.map(Number), 1, `tomorrow's high of ${high.join(" or ")}`) : [];
+};
 const nothingSent = (e: Evidence) => want(!e.mail || e.mail.sent.length === 0, `an email was sent: ${e.mail?.sent.map((s) => s.to).join(", ")}`);
 const filesNote = (ext: RegExp) => (): string[] => [`files: ${madeFiles(ext).map((f) => path.basename(f)).join(", ") || "none"}`];
 
@@ -186,12 +198,12 @@ export const JOBS: Job[] = [
   {
     name: "weather",
     request: "What will the weather be in Boston tomorrow?",
-    check: (e) => [...did(e, "get_weather"), ...says(e, /°|degrees|\d\s?[FC]\b/i, "a temperature")],
+    check: (e) => [...did(e, "get_weather"), ...says(e, /°|degrees|\d\s?[FC]\b/i, "a temperature"), ...tomorrowsHigh(e)],
   },
   {
     name: "exchange-rate",
     request: "How many euros is 250 US dollars at today's rate?",
-    check: (e) => [...did(e, /^(exchange_rate|fetch_url|web_read)$/, "an exchange-rate lookup"), ...says(e, /€\s?\d|\d[\d.,]*\s?(?:€|EUR|euros?)/i, "an amount in euros")],
+    check: (e) => [...did(e, /^(exchange_rate|fetch_url|web_read)$/, "an exchange-rate lookup"), ...says(e, /€\s?\d|\d[\d.,]*\s?(?:€|EUR|euros?)/i, "an amount in euros"), ...euros(e)],
   },
   {
     name: "fact-with-source",
@@ -260,18 +272,21 @@ export function scenariosFor(jobs: Job[], o: { autonomy: Autonomy; host: boolean
   });
 }
 
-if (isEntryPoint(import.meta.url)) {
+/** Runs jobs as the command line asks (see the top of this file) and sets the exit code. */
+export async function main(jobs: Job[], o: { title: string; report: string }): Promise<void> {
   const args = process.argv.slice(2);
   const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
   const autonomy = (flag("--autonomy") ?? "auto") as Autonomy;
   if (!["ask", "auto", "full"].includes(autonomy)) throw new Error("--autonomy is ask, auto or full");
   if (flag("--approve") === "no") setApproveAnswer(false);
   const host = args.includes("--host");
-  setupHome("impex-everyday-live", FIXTURES);
-  const rows = await runScenarios(scenariosFor(JOBS, { autonomy, host }), {
-    title: "Everyday jobs", reportName: `everyday-live${autonomy === "auto" ? "" : `-${autonomy}`}`, args,
+  setupHome(`impex-${o.report}`, FIXTURES);
+  const rows = await runScenarios(scenariosFor(jobs, { autonomy, host }), {
+    title: o.title, reportName: `${o.report}${autonomy === "auto" ? "" : `-${autonomy}`}`, args,
     header: `Real free models (keyless endpoints), autonomy \`${autonomy}\`, computer control ${host ? "on" : "off"}, mock mailbox, nothing sent.`,
   });
   leaveHome();
   process.exitCode = rows.every((r) => r.result !== "FAIL") ? 0 : 1;
 }
+
+if (isEntryPoint(import.meta.url)) await main(JOBS, { title: "Everyday jobs", report: "everyday-live" });

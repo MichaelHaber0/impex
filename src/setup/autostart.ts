@@ -5,8 +5,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { desktopCommand } from "../desktop/launch.ts";
-import { powershell, psQuote } from "../tools/builtin/pc.ts";
+import { type PcExec, powershell, psQuote } from "../tools/builtin/pc.ts";
 import type { Where } from "./data-folder.ts";
+import { installedAt } from "./installed.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
@@ -23,7 +24,9 @@ export interface Shortcut {
 }
 
 /** The IMPEX desktop app (src/desktop/electron) when Electron is installed, else node running the old launcher. */
-export function impexTarget(): { file: string; args: string; icon: string } {
+export function impexTarget(folder?: Shortcut["folder"]): { file: string; args: string; icon: string } {
+  const installed = installedAt(root); // its launcher looks for a newer version first (ADR-0412)
+  if (installed) return { file: installed.launcher, args: folder === "Startup" ? "--hidden" : "", icon: installed.launcher };
   const app = desktopCommand({ node: process.execPath });
   const icon = path.join(root, "src", "desktop", "electron", "shortcut.ico");
   if (app) return { file: app.file, args: app.args.map((a) => `"${a}"`).join(" "), icon };
@@ -31,7 +34,7 @@ export function impexTarget(): { file: string; args: string; icon: string } {
 }
 
 export function impexShortcut(folder: Shortcut["folder"]): Shortcut {
-  const t = impexTarget();
+  const t = impexTarget(folder);
   return { folder, name: "IMPEX", file: t.file, args: t.args, icon: t.icon, workDir: root, style: 1, description: "IMPEX - You dream. IMPEX builds." };
 }
 
@@ -48,12 +51,15 @@ export function shortcutScript(s: Shortcut): string {
 
 export type RunShell = (script: string) => Promise<string>;
 
-/** Runs a PowerShell script on this machine (Windows). */
-export const runShell: RunShell = async (script) => {
-  const r = await powershell(script, { signal: new AbortController().signal, timeoutMs: 30_000 });
+/** Two minutes, only so that nothing waits for ever: the first PowerShell on a busy machine can need more than 30 s before it does anything (E-1768). */
+export const shellOn = (exec: PcExec): RunShell => async (script) => {
+  const r = await exec(script, { signal: new AbortController().signal, timeoutMs: 120_000 });
   if (r.code !== 0) throw new Error(r.stderr.trim() || `PowerShell exit code ${r.code}`);
   return r.stdout.trim();
 };
+
+/** Runs a PowerShell script on this machine (Windows). */
+export const runShell: RunShell = shellOn(powershell);
 
 export interface AutostartWhere extends Where {
   exists?: (p: string) => boolean;

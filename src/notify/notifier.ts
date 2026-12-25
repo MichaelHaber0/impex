@@ -191,11 +191,13 @@ export function createNotifier(opts: NotifierOptions): Notifier {
     },
     async ask(req, context) {
       const c = ordered().find((x) => x.ask);
-      if (!c?.ask) return false;
+      if (!c?.ask) { req.unanswered = "silence"; return false; }
+      req.context ??= context; // he is not in the conversation that asks: the question says what it is for
       try {
         return await c.ask(req, context);
       } catch (e) {
         opts.logger.warn("ask_failed", { channel: c.name, detail: opts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300) });
+        req.unanswered = "silence"; // the question never reached him
         return false;
       }
     },

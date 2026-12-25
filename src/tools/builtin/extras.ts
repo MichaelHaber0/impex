@@ -4,6 +4,8 @@ import { z } from "zod";
 import fs from "node:fs";
 import { asVaultFile } from "../../secrets/vault.ts";
 import type { Tool } from "../registry.ts";
+import { localZone } from "../../scheduler/time.ts";
+import { readCapped } from "./fetch-url.ts";
 import { psQuote, type PcExec } from "./pc.ts";
 
 // ---- Spotify: the Windows media keys reach the Spotify app (and any player); search opens Spotify's own results.
@@ -79,7 +81,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
         ? `https://www.googleapis.com/drive/v3/files/${i.id}/export?mimeType=${encodeURIComponent(exportAs[meta.mimeType]!)}`
         : /^text\/|json|xml|csv/.test(meta.mimeType) ? `https://www.googleapis.com/drive/v3/files/${i.id}?alt=media` : undefined;
       if (!url) return `${meta.name} is a ${meta.mimeType} file; it cannot be read as text here.`;
-      const text = await (await api(url, ctx.signal)).text();
+      const { text } = await readCapped(await api(url, ctx.signal));
       return `${meta.name}\n${text.length > 18_000 ? `${text.slice(0, 18_000)}\n[truncated]` : text}`;
     },
   };
@@ -227,7 +229,7 @@ export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<str
       const allDay = /^\d{4}-\d{2}-\d{2}$/.test(i.start);
       const addMin = (v: string, min: number) => { const [d, t] = v.split("T"); const [h, mi] = t!.split(":").map(Number); const total = h! * 60 + mi! + min; const day = new Date(`${d}T12:00:00Z`); day.setUTCDate(day.getUTCDate() + Math.floor(total / 1440)); const r = ((total % 1440) + 1440) % 1440; return `${day.toISOString().slice(0, 10)}T${String(Math.floor(r / 60)).padStart(2, "0")}:${String(r % 60).padStart(2, "0")}:00`; };
       const end = i.end ?? (allDay ? i.start : addMin(i.start, i.minutes ?? 60));
-      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const zone = localZone(); // the machine's is UTC on the server: dinner at seven went in as seven UTC (E-1737)
       // A time without an offset is Michael's local time; Google needs the zone for that (and for a repeating event).
       const when = (v: string) => (allDay ? { date: v } : { dateTime: v, timeZone: zone });
       const rrule = i.repeat_weekly_on?.length ? [`RRULE:FREQ=WEEKLY;BYDAY=${i.repeat_weekly_on.join(",")}${i.repeat_until ? `;UNTIL=${i.repeat_until.replace(/-/g, "")}T235959Z` : ""}`] : undefined;

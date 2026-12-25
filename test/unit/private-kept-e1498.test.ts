@@ -22,6 +22,7 @@ import { handleScheduleCommand } from "../../src/scheduler/remote.ts";
 import { runDueJobs } from "../../src/scheduler/runner.ts";
 import { approvalQuestion } from "../../src/shared/approval.ts";
 import { runTelegramBot, type TgUpdate } from "../../src/telegram/bot.ts";
+import { WorkspaceStore } from "../../src/workspace/store.ts";
 import { step } from "./mailing-kit.ts";
 import { testApp } from "./helpers.ts";
 
@@ -545,4 +546,13 @@ test("E-1498: wherever a private task kept something, every tool that shows it a
     assert.deepEqual(told.filter((i) => (i.private === true) !== isPrivate).map((i) => i.text), [], `${from}: told with the wrong mark`);
     if (isPrivate) assert.deepEqual(fs.readFileSync(path.join(w.dataDir, "log.jsonl"), "utf8").split("\n").filter((l) => SECRET.test(l)), [], "the event log, which counts as harmless, holds none of it");
   }
+});
+
+test("E-1498: the copy a goal tries a private project in is private too", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-copy-"));
+  try {
+    const mine = new WorkspaceStore({ root: dir }).forTenant("owner");
+    assert.equal(mine.copyOf(mine.create({ title: "Dana's bill", private: true })).meta.private, true);
+    assert.equal(mine.copyOf(mine.create({ title: "Tulips" })).meta.private, undefined);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

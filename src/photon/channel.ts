@@ -1,3 +1,4 @@
+import { readStart } from "../shared/read-start.ts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fsSync from "node:fs";
@@ -10,7 +11,7 @@ import { createChatHub, type Attachments } from "../chat/hub.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { createPhotonConnector } from "./connector.ts";
 import { readArtifact } from "../tools/builtin/artifacts.ts";
-import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork } from "./receipts.ts";
+import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork, trustPhotonInbox } from "./receipts.ts";
 import { assertPhotonSendBody, photonCapabilityBrief, photonRequestAllowed } from "./capabilities.ts";
 import { createPhotonOutbox, photonResult, type OutboundContent, type SubmitResult } from "./outbox.ts";
 import { createPhotonDelivery } from "./delivery.ts";
@@ -135,6 +136,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
   }
 
   const outbox = createPhotonOutbox(receiptFile);
+  trustPhotonInbox(receiptFile);
   const delivery = createPhotonDelivery({
     outbox,
     submit,
@@ -187,8 +189,10 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     }
     const stat = await fs.stat(resolved);
     if (!stat.isFile() || stat.size > MAX_FILE) throw new Error("The file is too large for iMessage.");
+    const { data, more } = readStart(resolved, MAX_FILE);
+    if (more) throw new Error("The file is too large for iMessage.");
     const ext = path.extname(resolved).toLowerCase();
-    await upload(chat, await fs.readFile(resolved), path.basename(resolved), mediaTypes[ext] ?? "application/octet-stream");
+    await upload(chat, data, path.basename(resolved), mediaTypes[ext] ?? "application/octet-stream");
   }
   // Requests to be answered out loud (ADR-0321), by request number; the standing wish is in its own file.
   const voiceMode = createVoiceMode(path.join(app.config.dataDir, "voice-replies.json"));
@@ -259,7 +263,9 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       },
       async ask(req) {
         const chat = connector.currentChat();
-        return chat ? hub.askApproval(chat, req, stop.signal) : false;
+        if (chat) return hub.askApproval(chat, req, stop.signal);
+        req.unanswered = "silence";
+        return false;
       },
     });
   };
@@ -346,7 +352,10 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         }
         const notice = app.pcControl?.takeNotice();
         if (notice) void hub.send(chat, notice).catch(() => {});
-        const claimed = claimPhotonWork(receiptFile, chat);
+        const claimed = claimPhotonWork(receiptFile, chat, undefined, () => {
+          app.logger.warn("photon_inbox_foreign", {});
+          void hub.send(chat, "A message stood in my inbox that did not come from your phone. I did not act on it.").catch(() => {});
+        });
         if (!claimed) break;
         const { id: rowId, work } = claimed;
         if (work.content.type === "message.read") {

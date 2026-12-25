@@ -5,6 +5,8 @@
 // loosens anything: it is checked after his standing rules and the Business OS, and only adds holds.
 import type { TaskOrigin } from "../brain/initiative.ts";
 import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
+import { requested, toReachSomeone } from "../governor-asked.ts";
+import { ADDRESSED, ADVERBS, BOUNDARY, forbidden, heForbidsOne, SELF, SEND_VERBS, STARTS, tokens, wordsHeAllows } from "../shared/forbids.ts";
 import { PLAYBOOKS, type Playbook } from "./library.ts";
 import type { GoAheadStore } from "./standing.ts";
 
@@ -27,15 +29,38 @@ const VERB: Record<DirectiveAction, string> = {
 /** Whether these words ask for this kind of action. */
 export function wordsAskFor(action: DirectiveAction, words: string): boolean {
   const w = words.toLowerCase().replace(/[’']/g, "'");
+  const asks = wordsHeAllows(words); // a list of things not to do lifts no hold (E-1745)
   if (NOT.test(w)) return false;
-  if ((action === "email" || action === "bulk_email" || action === "messages") && DRAFT_ONLY.test(w) && !/\bsend\b/.test(w)) return false;
-  return GO[action].test(w);
+  if ((action === "email" || action === "bulk_email" || action === "messages") && DRAFT_ONLY.test(w) && !/\bsend\b/.test(asks)) return false;
+  return GO[action].test(asks);
 }
 
 /** These words keep this task's sends back: "drafts only", "don't send them yet". Not just silence about sending. */
 export function wordsHoldBack(words: string): boolean {
   const w = words.toLowerCase().replace(/[’']/g, "'");
-  return NOT.test(w) || (DRAFT_ONLY.test(w) && !/\b(send|post|publish)\b/.test(w));
+  return NOT.test(w) || heForbidsOne(words, SEND_VERBS) || (DRAFT_ONLY.test(w) && !/\b(send|post|publish)\b/.test(w));
+}
+
+/** What "don't send" is about when it is all there is to send: "don't send it", "do not send", "don't mail it yet". */
+const ALL_OF_IT: ReadonlySet<string> = new Set(["it", "them", "this", "that", "these", "those", "any", "anything", "anyone", "anybody", "yet", "now", "today", "out", "off", "before", "until", "unless", "without", "and", "or", "but"]);
+/**
+ * Whether these words keep every send of the task back (E-983). "Email Bob the report, but don't send the photos", "Tell Jane not to send
+ * it" and "Email the draft to the client" still ask for a message: a step that sends it is done only when something went out.
+ */
+export function holdsEverySend(words: string): boolean {
+  if (!wordsHoldBack(words)) return false;
+  const ws = tokens(words), no = forbidden(ws);
+  // "Email HR ...", "Write to the school ...": a request to write to somebody, whoever that is.
+  const asked = toReachSomeone(words) || ws.some((w, i) => (ADDRESSED.has(w) || (w === "write" && ws[i + 1] === "to")) && !SELF.has(ws[i + 1] ?? "") && requested(ws, i));
+  if (!asked || /\b(?:just|only)\s+(?:as\s+)?a\s+draft\b(?!\s+of)|\bdrafts?\s+only\b/i.test(words)) return true;
+  /** Said to IMPEX: "but don't ...", "I don't want you to ..."; not "tell Jane not to ..." nor "that he should not ...". */
+  const order = (n: number) => {
+    let b = n - 1;
+    while (b >= 0 && ADVERBS.has(ws[b]!)) b--;
+    return b < 0 || BOUNDARY.test(ws[b]!) || STARTS.has(ws[b]!) || ws[b] === "you" || /^(?:want|need)$/.test(ws[n + 1] ?? "");
+  };
+  return ws.some((w, i) => (SEND_VERBS.has(w) || ADDRESSED.has(w)) && no.has(i) && order(no.get(i)!)
+    && (ws[i + 1] === undefined || BOUNDARY.test(ws[i + 1]!) || ALL_OF_IT.has(ws[i + 1]!)));
 }
 
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */
@@ -130,6 +155,9 @@ function otherFileAsked(words: string): boolean {
   const m = FIRST_WRITTEN.exec(said);
   return !!m && (NAMES_OTHER.test(m[1]!) || AS_OTHER.test(said.slice(m.index + m[0].length)));
 }
+/** The same document made with the project tools, which check that it opens (E-1730: a delivered Word file was asked for again). */
+const madeInProject = (s: { tool: string; input: unknown }): boolean =>
+  s.tool === "workspace_make" && /\.(?:docx|pdf|html)$/i.test(String((s.input as { path?: unknown } | undefined)?.path ?? ""));
 
 /**
  * The result check (seen live on free models, 2026-12-03): the task is about to end while the playbook in force names
@@ -148,6 +176,7 @@ export function playbookResultMissing(words: string, steps: ReadonlyArray<{ tool
     return (typeof i.save_as === "string" && i.save_as.trim() !== "") || (typeof i.path === "string" && i.path.trim() !== "");
   };
   if (steps.some((s) => want.tools.includes(s.tool) && (!want.saved || named(s.input)))) return undefined;
+  if (want.tools.includes("write_document") && steps.some(madeInProject)) return undefined;
   return `[IMPEX verifier - automatic check, not a message from Michael] The ${p.name} playbook is not finished: its result is ${want.what}, ` +
     "and no step has made it yet. Make it now with that tool, then give the answer again with the real figures and file name. " +
     "If it cannot be made (no data file, a tool missing), say plainly what is missing instead.";
@@ -179,6 +208,15 @@ export function playbookResearch(words: string, steps: ReadonlyArray<{ tool: str
 }
 
 /**
+ * What a task without a playbook is told at the same budget, and again after as many reads more (E-1592, seen live 2026-12-23:
+ * 25 and 27 web reads to compare one price at three shops, and no answer when the time was up). Nothing is closed, because a
+ * request can have many parts.
+ */
+export const enoughRead = (reads: number): string =>
+  `[IMPEX progress check - automatic, not a message from Michael] ${reads} web reads so far. If they answer the request, write the answer now from what you read: ` +
+  "each figure with the page it is on, and what you could not find said as such. Read on only for a part of the request you have nothing for yet.";
+
+/**
  * His own file is not overwritten unless his words ask for it (E-46, seen live 2026-12-03: asked to clean customers.csv, a
  * free model saved over it with overwrite:true, though the playbook says to save next to it). While a playbook is in
  * force, a save with `overwrite` onto a file this task read as its input is held; the result goes to a new name.
@@ -193,8 +231,12 @@ export function overwriteHold(call: ActionCall, origin: TaskOrigin | undefined):
   if (!playbookInForce(words, call.earlier)) return undefined;
   if (/\b(overwrite|replace (it|the (file|original))|in place|same file|save over)\b/i.test(words)) return undefined;
   const norm = (f: string) => f.trim().replace(/\\/g, "/").replace(/^(\.\/|\/?workspace\/)/i, "").toLowerCase();
-  const inputs = [i.file, ...(call.earlier ?? []).map((s) => (s.input as { file?: unknown } | undefined)?.file)].filter((f): f is string => typeof f === "string");
-  if (!inputs.some((f) => norm(f) === norm(target))) return undefined;
+  const same = (f: unknown) => typeof f === "string" && norm(f) === norm(target);
+  const steps = [...(call.earlier ?? []), { ok: false, input: i }].map((s) => ({ ok: s.ok, input: (s.input ?? {}) as { file?: unknown; save_as?: unknown; path?: unknown } }));
+  const read = steps.findIndex((s) => same(s.input.file));
+  if (read < 0) return undefined;
+  // A file this task wrote before it first read it is IMPEX's own result, read back to check it (E-1475).
+  if (steps.slice(0, read).some((s) => s.ok && (same(s.input.save_as) || same(s.input.path)))) return undefined;
   return {
     rule: "playbook: keep his file",
     text: `Held, not run: ${target} is Michael's own file and his words did not ask to replace it. Save the result next to it under a new name ` +

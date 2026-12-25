@@ -6,8 +6,9 @@ import { spawn } from "node:child_process";
 import { z } from "zod";
 import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
-import { childEnv, runProcess } from "./tools/builtin/pc.ts";
+import { programEnv, runProcess } from "./tools/builtin/pc.ts";
 import { holdPrivate, taskHoldsPrivate } from "./models/private-data.ts";
+import { marksFrom } from "./execution/handover.ts";
 import { commandIsThirdParty } from "./tools/builtin/trust.ts";
 import { runGuarded, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import fs from "node:fs";
@@ -17,6 +18,7 @@ import { NotAttempted } from "./tools/outcome.ts";
 import { fingerprint, type PcControl } from "./pc-control.ts";
 import { pcFilesIn, savedName } from "./pc-files.ts";
 import { allScopes } from "./pc-scopes.ts";
+import type { ClaudeHelper } from "./config/paid.ts";
 
 export const BRIDGE_PORT = 17700;
 
@@ -55,6 +57,8 @@ export interface PcBridgeOptions {
   pollMs?: number;
   /** The running task was started by Michael himself, not by a schedule or a goal (those never ride his consent). */
   attended?: () => boolean;
+  /** What he said about the paid Claude models in the running task; it goes along with the job, whose text a model wrote (ADR-0402). */
+  paid?: () => { freeOnly?: true; helper?: ClaudeHelper };
 }
 
 const PC_JOB_HEAD = "(Sent from Michael's phone through the server. Do it now, then reply with a short result. If he asked for a file or a screenshot, or you made one, write its full Windows path in your reply.)";
@@ -112,13 +116,13 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         void (async () => {
           try {
             const r = await f(`${base}/v1/approvals`, { headers, signal: AbortSignal.timeout(5000) });
-            const list = ((await r.json()) as { pending?: Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown }> }).pending ?? [];
+            const list = ((await r.json()) as { pending?: Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown; about?: string; controls?: unknown }> }).pending ?? [];
             for (const p of list) {
               if (p.session !== sid || done.has(p.id) || signal.aborted) continue;
               done.add(p.id);
               approvals.asked++;
               const risk = p.risk === "read_only" || p.risk === "reversible" ? p.risk : "consequential";
-              const yes = await o.ask!({ tool: `${p.tool} on your PC`, input: p.input, risk, reason: p.reason }, "your PC").catch(() => false);
+              const yes = await o.ask!({ tool: `${p.tool} on your PC`, input: p.input, risk, reason: p.reason, ...(typeof p.about === "string" ? { about: p.about } : {}), ...(Array.isArray(p.controls) ? { controls: p.controls.map(String) } : {}) }, `the job on your PC: "${i.task.replace(/\s+/g, " ").slice(0, 80)}"`).catch(() => false);
               if (yes) approvals.approved++;
               await f(`${base}/v1/approvals`, { method: "POST", headers, body: JSON.stringify({ id: p.id, approve: yes }), signal: AbortSignal.timeout(5000) }).catch(() => {});
             }
@@ -138,10 +142,19 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
         let res: Response;
         try {
-          res = await send({ text, stream: true, interactive: true, via: "phone", ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) });
+          // The model wrote this text. It stands for Michael's own message only in a task he started himself that has read no
+          // outside text; otherwise the PC is told, and takes no rule, go-ahead or consent of his from it (E-1690, E-1691).
+          const notHis = { ...(o.attended?.() ?? true ? {} : { unattended: true }), ...marksFrom(ctx) };
+          const job = { text, stream: true, interactive: true, via: "phone", ...notHis, ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
+          const paid = o.paid?.() ?? {};
+          const unknown = async () => res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""));
+          res = await send({ ...job, ...paid });
+          // A PC without the paid models does not know these fields and has nothing to spend: it gets the job as before.
+          if (Object.keys(paid).length && await unknown()) res = await send(job);
           // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
-          // unless Michael limited what a job may touch: that limit is never dropped.
-          if (res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""))) {
+          // unless Michael limited what a job may touch, or the PC would take it for his own message: that is never dropped.
+          if (await unknown()) {
+            if (Object.keys(notHis).length) { outcome = "refused: PC cannot tell whose words"; throw new NotAttempted("This job is not Michael's own message (it is background work, or this task has read outside text), and his PC needs updating before it can tell the two apart, so nothing was sent to it. Tell him so, and do what you can without the PC."); }
             if (narrowed) { outcome = "refused: PC cannot enforce scopes"; throw new NotAttempted("Michael limited what a job on his PC may touch, and the PC has not been updated to enforce that, so nothing was sent to it. Tell him the PC needs updating, or that he can say \"turn on computer control\" to allow everything."); }
             res = await send({ text });
           }
@@ -288,10 +301,10 @@ export function serverShellTool(guard: ProtectedOptions = {}): Tool<any> {
     async run(i, ctx) {
       if (editsOwnCode(i.command)) throw new Error(OWN_CODE_REFUSAL);
       return runGuarded(i.command, undefined, guard, async () => {
-        const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: childEnv() });
+        const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: programEnv() });
         const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
         return { text: `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`, failed: r.code !== 0 };
-      });
+      }, { tainted: ctx.tainted });
     },
   };
 }

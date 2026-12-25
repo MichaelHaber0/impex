@@ -11,9 +11,12 @@ import { inertCommand, lookedAfter } from "../shared/inert-command.ts";
 export interface Unsettled {
   tool: string;
   /** replaced: it failed, and the plan was then changed to do that step another way (ADR-0125); said, not held against "done". */
-  state: "failed" | "refused" | "declined" | "unknown" | "replaced";
+  state: "failed" | "refused" | "declined" | "unanswered" | "unknown" | "replaced";
   detail: string;
 }
+
+/** He was asked and gave no yes or no: that is not his decision, so it is never told as one (E-1527). */
+const notSaid = (s: StepRecord) => (s.unanswered === "silence" ? "Michael did not answer in time" : "Michael wrote something else instead of a yes");
 
 const sortKeys = (v: unknown): unknown =>
   v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys((v as Record<string, unknown>)[k])])) : v;
@@ -43,10 +46,10 @@ function sameTarget(a: StepRecord, b: StepRecord): boolean {
 }
 // Tools that do the same kind of change, so one may correct another: a write_code that failed because the file
 // existed is settled by an edit_code of the same file; a document create_artifact could not make is settled by the
-// same document made with workspace_make (E-96).
+// same document made with workspace_make (E-96); a workspace_edit that found no match by the file written whole (E-1422).
 const FAMILY: Record<string, string> = {
   write_code: "code-change", edit_code: "code-change", write_file: "file-change", edit_file: "file-change",
-  create_artifact: "document", workspace_make: "document", workspace_write: "document", write_document: "document",
+  create_artifact: "document", workspace_make: "document", workspace_write: "document", workspace_edit: "document", write_document: "document",
 };
 const familyOf = (tool: string) => FAMILY[tool] ?? tool;
 
@@ -58,6 +61,34 @@ function identityMatches(failed: StepRecord, later: StepRecord): boolean {
   const a = failed.input && typeof failed.input === "object" ? (failed.input as Record<string, unknown>) : {};
   const b = later.input && typeof later.input === "object" ? (later.input as Record<string, unknown>) : {};
   return IDENTITY_KEYS.every((k) => !(k in a) || JSON.stringify(sortKeys(a[k])) === JSON.stringify(sortKeys(b[k])));
+}
+
+/** The files a step made, by the names its call and its result give them. */
+export function filesMadeBy(s: Pick<StepRecord, "tool" | "input" | "output">): string[] {
+  const i = s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {};
+  // data_table makes a file only through save_as (its `file` is the table it read; a chart's own save_as is a page or image). E-421:
+  // a budget made with data_table alone was sent back as "no tool made a spreadsheet", and the call that did so failed.
+  if (s.tool === "data_table") return typeof i.save_as === "string" ? [i.save_as] : [];
+  const named = [i.path, i.name, i.file].filter((v): v is string => typeof v === "string");
+  const wrote = /\b(?:Wrote|Made|Saved)\s+(\S+\.[a-z0-9]{2,5})\b/i.exec(s.output)?.[1]; // write_document may rename .md to .docx
+  return wrote ? [...named, wrote] : named;
+}
+
+/** Tools whose file lies in no project workspace: its path or link in the answer hands it over, no delivery does. */
+const OUTSIDE_WORKSPACES = new Set(["write_document", "data_table", "create_artifact"]);
+/** A delivery that was refused for such a file: the file is there and nothing is left undone (E-1605). */
+function needsNoDelivery(s: StepRecord, steps: readonly StepRecord[]): boolean {
+  if (s.tool !== "workspace_deliver" || !s.rejected || s.denied) return false;
+  const bare = (v: unknown) => (typeof v === "string" ? v.trim().replace(/\\/g, "/").split("/").at(-1)!.toLowerCase() : "");
+  const file = bare((s.input as { path?: unknown } | undefined)?.path);
+  return file !== "" && steps.some((x) => x.ok && OUTSIDE_WORKSPACES.has(x.tool) && filesMadeBy(x).some((f) => bare(f) === file));
+}
+
+const READING = /^\s*(?:cat|type|head|tail|ls|dir|wc|pwd)(?:\s[^|;&<>`$\r\n]*)?$/i;
+/** A sandbox run that was refused because its "program" was a reading command ("cat products.csv"): a look, and a look leaves nothing undone (E-1735). */
+function wasALook(s: StepRecord): boolean {
+  const entry = s.input && typeof s.input === "object" ? (s.input as { entry?: unknown }).entry : undefined;
+  return s.tool === "workspace_run" && s.rejected === true && !s.denied && typeof entry === "string" && READING.test(entry);
 }
 
 const CLASS_WORDS: Record<ErrorClass, string> = {
@@ -91,7 +122,7 @@ const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
 export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false): Unsettled[] {
   const out = new Map<string, Unsettled>();
   steps.forEach((s, i) => {
-    if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
+    if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps) || wasALook(s)) return;
     const sig = signature(s);
     const later = steps.slice(i + 1);
     // A failed site test is settled only by a test of the same site that looked at least as closely (E-1395).
@@ -100,7 +131,7 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
       out.set(`site_check ${siteKey(s)}`, { tool: s.tool, state: replanned(i) ? "replaced" : "failed", detail: reason(s) });
       return;
     }
-    if (later.some((x) => x.ok && signature(x) === sig)) return;
+    if (later.some((x) => x.ok && signature(x) === sig) || needsNoDelivery(s, steps)) return;
     // A command that only waits or looks left nothing behind: what was looked at after it settles it (E-888).
     if (s.tool === "run_command" && !s.denied && inertCommand(s.input) && lookedAfter(steps, i)) return;
     // A site spec that was refused before anything was written, for a site that was built and later passed its full check:
@@ -112,12 +143,13 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     if (!unknown) {
       const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x.tool) === familyOf(s.tool);
       if (later.some((x) => sameKind(x) && sameTarget(x, s))) return;
-      if (s.rejected && !s.denied && later.some((x) => sameKind(x) && identityMatches(s, x))) return;
+      // An edit was meant for the file it names: only the same tool may put it right somewhere else (E-1422).
+      if (s.rejected && !s.denied && later.some((x) => sameKind(x) && (s.tool !== "workspace_edit" || x.tool === s.tool) && identityMatches(s, x))) return;
     }
     // Only a clear failure can be replanned around: never an unknown outcome (it may have happened) and never a refusal
     // or a decline (a replan must not route around a permission).
-    const state: Unsettled["state"] = unknown ? "unknown" : s.approved === false ? "declined" : s.denied ? "refused" : replanned(i) ? "replaced" : "failed";
-    out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : reason(s) });
+    const state: Unsettled["state"] = unknown ? "unknown" : s.unanswered ? "unanswered" : s.approved === false ? "declined" : s.denied ? "refused" : replanned(i) ? "replaced" : "failed";
+    out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : s.unanswered ? notSaid(s) : reason(s) });
   });
   return [...out.values()];
 }
@@ -225,7 +257,7 @@ const siteProved = (s: StepRecord) => s.tool === "site_check" && s.ok && /^Resul
 /** The site a step is about: its workspace (given, or named in the answer of a build that made one) and folder. */
 const siteKey = (s: StepRecord) => `${typeof inputOf(s).workspace === "string" ? inputOf(s).workspace as string : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1] ?? ""}/${siteDirOf(s)}`;
 /** The verdict of a site check that ran to its end. */
-const siteVerdict = (s: StepRecord): "PASS" | "FAIL" | undefined => (s.tool === "site_check" ? /^Result: (PASS|FAIL)\b/.exec(s.output)?.[1] as "PASS" | "FAIL" | undefined : undefined);
+export const siteVerdict = (s: StepRecord): "PASS" | "FAIL" | undefined => (s.tool === "site_check" ? /^Result: (PASS|FAIL)\b/.exec(s.output)?.[1] as "PASS" | "FAIL" | undefined : undefined);
 /** How closely a site check looked: 0 only the files, 1 some pages or widths, 2 everything in a real browser. */
 const siteDepth = (s: StepRecord) => (!/^Result:[^\n]*Tested in headless Chrome/.test(s.output) ? 0 : /^Result: \w+ \(PARTIAL/.test(s.output) ? 1 : 2);
 const part = (s: StepRecord) => JSON.stringify([inputOf(s).pages, inputOf(s).viewports]);
@@ -392,7 +424,7 @@ export function taskEvidence(steps: readonly StepRecord[], answer?: string, repl
 
 const line = (u: Unsettled) =>
   u.state === "unknown" ? `- ${u.tool}: outcome unknown (${u.detail}). It may or may not have happened; check before doing it again.`
-  : u.state === "refused" ? `- ${u.tool} was not run: ${u.detail}`
+  : u.state === "refused" || u.state === "unanswered" ? `- ${u.tool} was not run: ${u.detail}`
   : u.state === "declined" ? `- ${u.tool} was not run: Michael declined it.`
   : u.state === "replaced" ? `- ${u.tool} failed (${u.detail}); the plan was changed to do that step another way.`
   : `- ${u.tool} failed: ${u.detail}`;
@@ -448,7 +480,7 @@ export function recordAccount(steps: readonly StepRecord[]): string[] {
     latest.set(key, { s, at: prior?.at ?? i });
   });
   return [...latest.entries()].sort((a, b) => a[1].at - b[1].at).map(([key, { s }]) => {
-    const outcome = s.ok ? "done" : s.unknown ? "outcome unknown" : s.approved === false ? "not run (Michael declined it)" : s.denied ? `not run (${reason(s)})` : `failed (${reason(s)})`;
+    const outcome = s.ok ? "done" : s.unknown ? "outcome unknown" : s.unanswered ? `not run (${notSaid(s)})` : s.approved === false ? "not run (Michael declined it)" : s.denied ? `not run (${reason(s)})` : `failed (${reason(s)})`;
     return `- ${key}: ${outcome}`;
   });
 }

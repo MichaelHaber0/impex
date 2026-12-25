@@ -72,6 +72,14 @@ export function answersQuestion(quotes: readonly Quoted[], open: string, askedAt
   return each.includes("yes") ? "yes" : each.includes("unclear") ? "unclear" : "no";
 }
 
+/** What IMPEX said, out of the line `replyContextLine` made of it. */
+function saidIn(line: string): string {
+  try { return String(JSON.parse(line.slice(line.indexOf('"'), line.lastIndexOf('"') + 1))); } catch { return line; }
+}
+
+/** These inline replies are all to this text, or there is none: "no" and "continue" are then about it, as without a reply. */
+export const repliesTo = (text: string, lines: readonly string[] | undefined): boolean => (lines ?? []).every((l) => quotedFrom(saidIn(l), text));
+
 /** The quote is this whole message or its start: a few letters ("Done.") must be all of it, not a word somewhere inside. */
 export function quotesMessage(quote: string, text: string): boolean {
   const q = plain(quote);

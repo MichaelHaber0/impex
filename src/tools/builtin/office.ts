@@ -11,7 +11,7 @@ import { z } from "zod";
 import { officeText } from "../../shared/office-text.ts";
 export { officeText, zipEntries } from "../../shared/office-text.ts";
 import type { Risk, Tool } from "../registry.ts";
-import { isSensitivePath, psQuote, type PcExec } from "./pc.ts";
+import { isSensitivePath, mustBeFile, psQuote, type PcExec } from "./pc.ts";
 
 const DOC_SCRIPT = (file: string) => `
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -92,6 +92,7 @@ export function officeTools(opts: { exec?: PcExec; calendarIcs?: string; platfor
       async run(i, ctx) {
         const file = path.resolve(i.path);
         if (!/\.(docx|xlsx|pptx|pdf)$/i.test(file)) throw new Error("read_document reads .docx, .xlsx, .pptx and .pdf files; use read_file for text files.");
+        mustBeFile(file, { marked: true });
         if (!windows) return clipDoc(await readDocHere(file, exec, ctx.signal));
         const r = await exec(DOC_SCRIPT(file), { signal: ctx.signal, timeoutMs: 90_000 });
         const text = r.stdout.replace(/\n{3,}/g, "\n\n").trim();

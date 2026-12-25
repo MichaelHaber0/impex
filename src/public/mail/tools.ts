@@ -13,21 +13,15 @@ import type { JobQueue } from "../jobs.ts";
 import { documentText } from "../media.ts";
 import { REMINDER_KIND, type ReminderPayload } from "../reminders.ts";
 import type { WebTurn } from "../web.ts";
+import { yesOrNo } from "../../shared/yes-no.ts";
 import type { MailMessage } from "./store.ts";
 import { oneLine, type MailService } from "./service.ts";
 
 /** What each mail tool may do and how often an account may use it a day (declared in conversation.ts through `declare`). */
 export const MAIL_ALLOWANCES = { email_address: 50, email_list: 200, email_search: 200, email_read: 300, email_thread: 100, email_attachment_text: 50, email_compose: 30, email_send: 15, email_organize: 300, email_settings: 20, email_follow_up: 20, email_status: 100 } as const;
 
-const APPROVAL = new Set([
-  "send", "send it", "send it now", "send that", "send this", "send the email", "send the draft", "send the reply", "send the message", "send email",
-  "yes", "yes send", "yes send it", "yes please", "yes please send it", "yes please send", "ok send it", "okay send it", "go ahead", "go ahead and send", "go ahead and send it",
-  "confirm", "confirmed", "approve", "approved", "yep send it", "sure send it", "do it", "send it please", "please send", "please send it", "yes go ahead", "yes do it", "yes confirm",
-]);
-/** True when a whole message is a plain approval ("yes send it"); anything longer or different is not. */
-export function isApproval(text: string): boolean {
-  return APPROVAL.has(text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, " ").replace(/\s+/g, " ").trim());
-}
+/** True when a whole message is a plain approval ("yes send it", "yeah go ahead"); anything longer or different is not (E-1526). */
+export const isApproval = (text: string): boolean => yesOrNo(text, "email_send") === "yes";
 
 const folderEnum = z.enum(["inbox", "sent", "drafts", "trash", "spam", "archive"]);
 const listInput = z.object({ folder: folderEnum.default("inbox"), unread_only: z.boolean().optional(), since_hours: z.number().int().min(1).max(24 * 60).optional(), limit: z.number().int().min(1).max(15).default(10) }).strict();
@@ -56,6 +50,8 @@ const statusInput = z.object({ limit: z.number().int().min(1).max(10).default(5)
 const followInput = z.object({ id: z.string().trim().min(6).max(40), in_days: z.number().int().min(1).max(60) }).strict();
 
 const EMAIL = /^[a-z0-9._%+'-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+/** The addresses in the user's words, each one whole: "bob@bank.co" is not there when they wrote "bob@bank.com" (E-1697). */
+const addressesIn = (text: string) => new Set((text.toLowerCase().match(/(?<![a-z0-9._%+'-])[a-z0-9._%+'-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []).map((x) => x.replace(/^[^a-z0-9_]+/, "")));
 
 export interface MailToolsOptions {
   account: string;
@@ -222,10 +218,10 @@ export function mailTools(o: MailToolsOptions) {
           subj = /^fwd?:/i.test(m.subject) ? m.subject : `Fwd: ${m.subject || subject}`.slice(0, 200);
         }
         recipients = [...new Set(to.map((a) => a.toLowerCase()))];
+        const written = addressesIn(o.userText);
         for (const a of recipients) {
           if (!EMAIL.test(a)) throw new Error(`“${oneLine(a, 60)}” is not a valid email address.`);
-          const said = o.userText.toLowerCase().includes(a);
-          if (!said && !box.hasMailed(a)) throw new Error(`I can't use ${a}: the user did not write that address and has never emailed it. Ask the user for the address.`);
+          if (!written.has(a) && !box.hasMailed(a)) throw new Error(`I can't use ${a}: the user did not write that address and has never emailed it. Ask the user for the address.`);
         }
       }
       for (const a of recipients) if (a === box.address()) throw new Error("That is the user's own address.");
@@ -258,7 +254,7 @@ export function mailTools(o: MailToolsOptions) {
       }
       const r = await o.service.send(o.account, draft.id);
       if (r.ok) return `Sent to ${r.to.join(", ")}. The provider (${r.provider}) accepted it with message id ${r.id.slice(0, 40)}. This confirms the provider took the message, not that the recipient read it.`;
-      if (r.state === "unknown") throw new Error(`NOT CONFIRMED: ${r.reason} Do not tell the user it was sent, and do not try again.`);
+      if (r.state === "unknown") throw new Error(`NOT CONFIRMED, outcome unknown: ${r.reason} Do not tell the user it was sent, and do not try again.`); // these words make it an action that may have happened (E-1780)
       throw new Error(`Not sent: ${r.reason}`);
     },
   };

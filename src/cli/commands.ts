@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
+import { namedHelper } from "../brain/paid-words.ts";
 import { describeConnection } from "../connections/tools.ts";
 import { describeGoal } from "../goals/tools.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
@@ -104,7 +105,7 @@ export function planPrinter(print: (line: string) => void): (plan: Plan) => void
 export function formatStep(s: StepRecord): string {
   const input = JSON.stringify(s.input) ?? "";
   const shown = input.length > 80 ? `${input.slice(0, 77)}...` : input;
-  const outcome = s.denied ? (s.approved === false ? "declined" : "denied") : s.approved ? "approved" : s.ok ? "ok" : `error: ${s.output.split("\n")[0]?.slice(0, 100)}`;
+  const outcome = s.denied ? (s.unanswered ? "no yes" : s.approved === false ? "declined" : "denied") : s.approved ? "approved" : s.ok ? "ok" : `error: ${s.output.split("\n")[0]?.slice(0, 100)}`;
   return `  > ${s.tool} ${shown} ${outcome} ${(s.latencyMs / 1000).toFixed(1)}s`;
 }
 
@@ -128,9 +129,13 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+/** What the paid Claude models cost, apart from the free models' budget (ADR-0401); nothing while there is no key. */
+const claudeLine = (app: App): string[] => [app.claude.line()].filter((l) => l !== undefined);
+
 function usageReport(app: App, state: CliState): string {
   const s = app.usage.session(state.session.id);
-  const t = app.usage.today();
+  const spent = app.usage.todaySpentUsd();
+  const t = { ...app.usage.today(), costUsd: spent };
   const budget = app.config.dailyBudgetUsd;
   const line = (x: typeof s) => `${plural(x.calls, "call")} | ${x.inputTokens} in / ${x.outputTokens} out tokens | $${x.costUsd.toFixed(4)}`;
   const health = Object.entries(app.router.providerStatus())
@@ -138,7 +143,8 @@ function usageReport(app: App, state: CliState): string {
     .join(", ");
   return [
     `Session: ${line(s)}`,
-    `Today: ${line(t)} of $${budget.toFixed(2)} budget ($${Math.max(0, budget - t.costUsd).toFixed(4)} left)`,
+    `Today: ${line(t)} of $${budget.toFixed(2)} budget ($${Math.max(0, budget - spent).toFixed(4)} left)`,
+    ...claudeLine(app),
     `Providers: ${health}`,
     `Mode: ${state.only ? `${PROVIDER_NAMES[state.only]} only` : "auto (configured providers)"}`,
   ].join("\n");
@@ -158,6 +164,7 @@ export function statusReport(app: App): string {
     `Providers: ${providers.join(", ") || "none"}`,
     `Effort: ${plan.effort}`,
     `Budget: $${spent.toFixed(4)} of $${config.dailyBudgetUsd.toFixed(2)} spent today (${Math.round(plan.budgetLeft * 100)}% left); $${config.limits.maxCostUsd.toFixed(2)} per task`,
+    ...claudeLine(app),
     `Autonomy: ${app.autonomy()}${app.autonomy() !== config.autonomy ? " (set in the IMPEX window)" : ""}`,
     `Interfaces: Telegram ${onOff(Boolean(config.secrets.telegramToken))}, Email ${onOff(Boolean(app.gmail))}, HTTP API ${onOff(Boolean(config.secrets.apiToken))}`,
     `Tools: ${specs.length}${mcpTools ? ` (${mcpTools} from MCP servers)` : ""}`,
@@ -363,6 +370,10 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
   }
 }
 
+/** Any program can start a command line, so what is typed there spends nothing (ADR-0402). Said when it names a paid model. */
+export const notPaidHere = (app: App, text: string): string[] =>
+  namedHelper(text) && app.claude.status().state === "on" ? ["Claude answers only in the IMPEX window and on your phone, not in a terminal: a free model did this."] : [];
+
 /** Handle one REPL line. Never throws for model failures; prints them instead. */
 export async function processLine(
   app: App,
@@ -378,6 +389,7 @@ export async function processLine(
   try {
     const r = await app.orchestrator.handle(state.session, input.text, {
       ...(signal ? { signal } : {}),
+      freeOnly: true,
       ...(state.only ? { onlyProvider: state.only } : {}),
       onStep: (s) => io.out(formatStep(s)),
       onPlan: planPrinter(io.out),
@@ -385,7 +397,7 @@ export async function processLine(
       ...(approve ? { approve } : {}),
     });
     if (r.text) io.out(r.text);
-    for (const n of r.notices) io.out(`! ${n}`);
+    for (const n of [...r.notices, ...notPaidHere(app, input.text)]) io.out(`! ${n}`);
     io.out(formatFooter(r));
   } catch (e) {
     if (e instanceof ModelError && e.kind === "CANCELLED") io.err("Cancelled.");

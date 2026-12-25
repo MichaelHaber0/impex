@@ -13,8 +13,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { jsonFile, type JsonFile } from "../../shared/json-store.ts";
+import { readStart } from "../../shared/read-start.ts";
 
-const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|attachments?|screenshots)(?:\/|$)/i;
+const LANDS_HERE = /(?:^|\/)(?:downloads?|node_modules|site-packages|\.git|\.playwright-mcp|attachments?|screenshots)(?:\/|$)/i;
 const CLONES = /(?:^|\/)workspace\/repos(?:\/|$)/i;
 // The system's temporary folders, where browsers, mail and installers put what they fetch (E-326). A folder that is
 // merely named tmp or temp inside a project is the project's own.
@@ -61,7 +62,7 @@ export function keepCarriersIn(file: string | undefined): void {
   carriers = new Set(carriersFile?.read() ?? []);
 }
 
-/** A tool wrote this file: marked when the task had read outside text, unmarked when a clean task wrote it anew. */
+/** A tool wrote this file (or a folder with everything in it): marked when the task had read outside text, unmarked when a clean task wrote it anew. */
 export function noteWritten(file: string, tainted: boolean | undefined): void {
   const k = carrierKey(file);
   if (tainted ? carriers.has(k) : !carriers.has(k)) return;
@@ -70,17 +71,47 @@ export function noteWritten(file: string, tainted: boolean | undefined): void {
   try { carriersFile?.write([...carriers]); } catch { /* the mark holds in this process, and the next write saves it */ }
 }
 
-/** A command that names one of those files, by its path or its bare name. */
-function namesCarrier(command: string): boolean {
+/** Whether IMPEX wrote this file, or the folder it lies in, in a task that had read outside text. */
+export function carriesOutsideText(file: string): boolean {
+  if (carriers.size) for (let k = carrierKey(file), up; ; k = up) { if (carriers.has(k)) return true; if ((up = path.posix.dirname(k)) === k) break; }
+  return false;
+}
+
+/** Only the names of files are shown. */
+const LISTS = /^\s*(?:ls|dir|gci|get-childitem)\b[^|;&\n]*$/i;
+/** Every file below a folder is read: `grep -r x .`, `rg x`, `Get-ChildItem -Recurse | Select-String x`, `find . -exec cat {} +`. */
+const READS_BELOW = /\brg\b|\b[ef]?grep\b[^|;&]*\s(?:-\w*r\w*|--(?:dereference-)?recursive)\b|\b(?:gci|get-childitem|dir|ls)\b[^|;&]*\s-r\w*\b|\bfindstr\b[^|;&]*\s\/s\b|\bfind\b.*(?:\s-exec\b|\bxargs\b)/i;
+const wildcard = (name: string): RegExp => new RegExp(`^${name.toLowerCase().replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*+/g, ".*").replace(/\?/g, ".")}$`);
+const isFolder = (p: string): boolean => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+
+/** A command that names one of those files: by its path, its bare name, a wildcard, or the folder it reads as a whole (E-1518). */
+function namesCarrier(command: string, dir: string): boolean {
   if (!carriers.size) return false;
   const c = command.toLowerCase();
-  return [...carriers].some((k) => c.includes(path.posix.basename(k)));
+  const words = [...new Set([...command.matchAll(/[^\s"'`;|&<>()=,]+/g)].map((m) => slashed(m[0])))];
+  const names = [...carriers].map((k) => path.posix.basename(k)).filter((name) => c.includes(name));
+  const below = READS_BELOW.test(command);
+  const wild = words.filter((w) => /[*?]/.test(w)).map((w) => {
+    const at = w.slice(0, w.search(/[*?]/)).lastIndexOf("/") + 1;
+    return { folder: w.slice(0, at), deep: w.slice(at).includes("/"), name: wildcard(w.slice(w.lastIndexOf("/") + 1)) };
+  });
+  if (!names.length && (LISTS.test(command) || (!below && !wild.length))) return false;
+  const named = words.filter((w) => !/^-|[*?]/.test(w)).map((w) => path.resolve(dir, w)).filter(isFolder);
+  // The name of one, unless another file is there under it: "index.html" is not always the page that was marked.
+  const another = (w: string) => { const at = [dir, ...named].map((f) => path.resolve(f, w)); return !at.some(carriesOutsideText) && at.some((f) => fs.existsSync(f)); };
+  if (names.some((name) => { const uses = words.filter((w) => w.toLowerCase().includes(name)); return !uses.length || !uses.every(another); })) return true;
+  if (LISTS.test(command) || (!below && !wild.length)) return false;
+  const inside = (k: string, folder: string, deep: boolean) => (deep ? k.startsWith(`${carrierKey(folder)}/`) : path.posix.dirname(k) === carrierKey(folder));
+  // A Word, Excel or PDF file shows nothing of its text in a command.
+  return [...carriers].filter((k) => !/\.(?:docx|xlsx|pdf)$/.test(k)).some((k) => below
+    ? (named.length ? named : [dir]).some((f) => inside(k, f, true)) && (!wild.length || wild.some((w) => w.name.test(path.posix.basename(k))))
+    : wild.some((w) => w.name.test(path.posix.basename(k)) && [dir, ...named].some((f) => inside(k, path.resolve(f, w.folder), w.deep))));
 }
 
 /** A path where text written by others lands: downloads, dependencies, cloned repositories, the system's temporary folders, attachments. */
 export function thirdPartyPath(p: string): boolean {
   const s = slashed(p);
-  if (CLONES.test(s) || (carriers.size > 0 && carriers.has(carrierKey(p)))) return true;
+  if (CLONES.test(s) || carriesOutsideText(p)) return true;
   const rest = insideOwnPlace(s);
   if (rest !== undefined) return LANDS_HERE.test(rest);
   return LANDS_HERE.test(s) || inSystemTemp(s);
@@ -189,7 +220,8 @@ const readSmall = (file: string): string | undefined => {
   try {
     const st = fs.statSync(file);
     if (!st.isFile() || st.size > 512_000) return undefined;
-    return fs.readFileSync(file, "utf8");
+    const { data, more } = readStart(file, 512_000); // it may hold more than it says (E-1767)
+    return more ? undefined : data.toString("utf8");
   } catch {
     return undefined;
   }
@@ -267,7 +299,7 @@ export function thirdPartyIn(root: string, p: string, o: TrustOptions = {}): boo
   if (rel === "") return inForeignRepo(abs, o); // the root itself: where it sits says nothing about its files
   if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return thirdPartyPlace(abs, o);
   // `repos/` in the workspace holds cloned projects, and a clone anywhere in it is its author's text (E-1182).
-  return carriers.has(carrierKey(abs)) || thirdPartyPath(rel) || /^repos(?:[\\/]|$)/i.test(rel) || inForeignRepo(abs, o);
+  return carriesOutsideText(abs) || thirdPartyPath(rel) || /^repos(?:[\\/]|$)/i.test(rel) || inForeignRepo(abs, o);
 }
 
 /** A place where others' text lands, or a repository cloned from someone else. */
@@ -635,6 +667,6 @@ function judge(command: string, ctx: Ctx): boolean {
  */
 export function commandIsThirdParty(command: string, cwd?: string, o: TrustOptions = {}): boolean {
   const dir = path.resolve(cwd ?? process.cwd());
-  if ((cwd && thirdPartyPlace(dir, o)) || namesCarrier(command)) return true;
+  if ((cwd && thirdPartyPlace(dir, o)) || namesCarrier(command, dir)) return true;
   return judge(command, { cwd: dir, depth: 0, o, read: o.read ?? readSmall });
 }

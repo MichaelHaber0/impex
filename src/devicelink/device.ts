@@ -5,7 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ApprovalRequest, Reply, Session } from "../orchestrator.ts";
-import { approvalQuestion } from "../shared/approval.ts";
+import { asText, questionOf } from "../shared/approval.ts";
+import { plainNotes } from "../shared/plain-notes.ts";
 import { OWNER_NAME } from "../config/index.ts";
 
 /** What the installer's consent screen wrote (`device.json` in the app folder). */
@@ -117,8 +118,8 @@ export function askScript(title: string, question: string): string {
 
 /** Clips an approval to what fits a dialog; the request's own text is data shown to the person, never run. */
 export function approvalText(req: ApprovalRequest, name: string): string {
-  const q = approvalQuestion(req).replace(/\bMichael\b/g, name).replace(/Reply yes or no\.?/i, "").trim();
-  return `${q.length > 900 ? `${q.slice(0, 900)}…` : q}\n\nIMPEX asks because this was requested by iMessage. Allow it?`;
+  const q = asText(questionOf(req, 500));
+  return `${q.length > 900 ? `${q.slice(0, 900).toWellFormed()}… (there is more that does not fit here)` : q}\n\nIMPEX asks because this was requested by iMessage, ${name}. Allow it?`;
 }
 
 export interface DeviceRunnerOptions {
@@ -168,7 +169,7 @@ export function createDeviceRunner(o: DeviceRunnerOptions) {
       throw e;
     }
     o.audit("done", { status: reply.status, tools: reply.steps.map((s) => `${s.tool}:${s.ok ? "ok" : s.denied ? "denied" : "failed"}`) });
-    const notices = reply.notices.map((n) => `! ${n}`).join("\n");
+    const notices = plainNotes(reply.notices);
     // A slip in the model's own words is put right; a Michael in the request, a calendar or a mail is somebody else.
     const theirs = [text, ...reply.steps.map((s) => s.output)].some((t) => /\bMichael\b/.test(t));
     return [theirs ? reply.text : reply.text.replace(/\bMichael\b/g, o.name), notices].filter(Boolean).join("\n\n") || "Done.";

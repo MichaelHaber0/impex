@@ -10,6 +10,8 @@
 // - A run nobody is watching (a scheduled job, a background goal session) cannot create new ones at all.
 // - Where its own ideas are allowed (ask, allow): at most a few a day, each written down with its reason and told.
 import { withoutSteer } from "./steer.ts";
+import { rejectsAnswer } from "../shared/common-sense.ts";
+import { says } from "../shared/typos.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
@@ -36,6 +38,10 @@ export interface TaskOrigin {
   /** The mission (goal id) or scheduled task (job id) this run works for: what a standing authorization is matched to (ADR-0244). */
   mission?: string;
   job?: string;
+  /** What Michael wrote in this very task, also while it ran: never an older message or an offer of IMPEX's (ADR-0402). */
+  wrote?: string[];
+  /** This task gets free models only, and so does what it hands on. */
+  freeOnly?: true;
 }
 
 const store = new AsyncLocalStorage<TaskOrigin>();
@@ -58,7 +64,7 @@ const YES = /^\s*(?:y|yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|go f
 
 /** Whether Michael's own words ask for this kind of thing. Read by plain code, so a model cannot talk its way past it. */
 export function askedFor(kind: InitiativeKind, said: readonly string[]): boolean {
-  return said.some((text) => ASKS[kind].test(text) || (kind === "schedule" && WHEN.test(text) && !QUESTION.test(text)));
+  return said.some((text) => says(text, ASKS[kind]) || (kind === "schedule" && says(text, WHEN) && !QUESTION.test(text)));
 }
 
 const NOUN: Record<InitiativeKind, string> = { schedule: "a reminder or scheduled task", goal: "a background goal", list: "a list item" };
@@ -75,20 +81,22 @@ export function whoseIdea(kind: InitiativeKind): { by: "michael" } | { by: "impe
  * What to put in a task's origin: Michael's message, the one IMPEX's follow-up question answered, and IMPEX's last offer when
  * he just said yes. `repliedTo`: the IMPEX message he replied to inline: that is the offer he answers, not the last one.
  */
-export function saidIn(text: string, history: ReadonlyArray<{ role: string; text: string; internal?: boolean }>, repliedTo?: string): string[] {
-  const said = [text];
-  const earlier = history.filter((m) => !m.internal && m.text.trim());
+export function saidIn(text: string, history: ReadonlyArray<{ role: string; text: string; internal?: boolean; untrusted?: boolean }>, repliedTo?: string): string[] {
+  const his = withoutSteer(text);
+  const said = [his];
+  const earlier = history.filter((m) => !m.internal && !(m.role === "user" && m.untrusted) && m.text.trim()); // a handed-over job is not his message (ADR-0377)
   const offer = repliedTo === undefined ? earlier.findLast((m) => m.role === "assistant")
     : earlier.findLast((m) => m.role === "assistant" && quotedFrom(repliedTo, m.text)) ?? { role: "assistant", text: repliedTo };
   // An answer to IMPEX's follow-up question ("Remind you of what?", "At what time?") continues the request before it,
   // so that one message counts too. Older ones do not: a reminder asked for three messages ago licensed a different
   // one now (B-32).
-  if (offer && /\?\s*$/.test(offer.text.trim())) {
+  // So does a correction: "no i said 5 pm" is still about the reminder he asked for (ADR-0379).
+  if (offer && (/\?\s*$/.test(offer.text.trim()) || rejectsAnswer(text))) {
     const before = earlier.slice(0, Math.max(0, earlier.lastIndexOf(offer))).findLast((m) => m.role === "user");
     if (before) said.push(withoutSteer(before.text));
   }
   // "yes" to "Want me to remind you tomorrow?" is asking for the reminder.
-  if (offer && YES.test(text)) said.push(offer.text.slice(-600));
+  if (offer && YES.test(his)) said.push(offer.text.slice(-600));
   return said;
 }
 

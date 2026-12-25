@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-294 settings in use, 19 retired. 135 are read once at start by `src/config/` (Loader: yes):
+296 settings in use, 19 retired. 135 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -90,7 +90,7 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
-| `IMPEX_DAILY_BUDGET_USD` | `0` | a number greater than or equal to 0 | PC or server | yes | What IMPEX may spend on paid models in a day; 0 keeps it free. |
+| `IMPEX_DAILY_BUDGET_USD` | `0` | a number greater than or equal to 0 | PC or server | yes | What IMPEX may spend on paid models in a day, apart from Claude Opus 5.6 and Sonnet 5.6, whose limits are fixed (ADR-0401); 0 keeps it free. |
 | `IMPEX_PAID_SERVICES` |  | comma-separated: sms, elevenlabs, openai | PC or server | yes | Services billed per use that may run (ADR-0094, E-85); none by default, and a daily budget above 0 does not switch them on. |
 | `IMPEX_TASK_BUDGET_USD` | `0.5` | a number greater than 0 | PC or server | yes | The most one task may spend on paid models. |
 | `IMPEX_TASK_TIMEOUT_MS` | `0` | 0 (no limit) or an integer from 5000 to 86400000 | PC or server | yes | How long one task may run, in milliseconds; 0 means no limit and Michael stops it himself. |
@@ -125,7 +125,6 @@ IMPEX never shows, logs or sends.
 | `IMPEX_SELF_IMPROVE` | `off` | on \| off | PC or server | yes | Reflection after tasks, the skill library, self-written tools and changes to IMPEX's own code (ADR-0019). |
 | `IMPEX_CLAUDE_FIX` | `off` | on \| off | PC or server | no | on: IMPEX may hand a fix to Claude Code on this machine, which uses Michael's Claude plan. |
 | `IMPEX_FENCE_PROXY` |  | off, or a proxy URL | server | no | Where commands and scripts IMPEX runs on the server may connect: off for nowhere, or a narrower proxy; unset, the service's egress proxy. |
-| `IMPEX_OWNER_NAME` | `Michael` | a name | PC or server | yes | Who this IMPEX works for, as its own instructions, tools and notes call them (an install for somebody else sets it by itself). |
 | `IMPEX_VAULT_CHAT_UNLOCK` | `on` | on \| off | PC or server | yes | off: Telegram's /vault create and /vault unlock are refused, so the passphrase is typed in the IMPEX window only (Settings, Vault). |
 | `IMPEX_VAULT_REMEMBER` |  | file | server | no | file: after a one-time remember, the server keeps the vault key in a 0600 file so connectors come back after a restart. |
 
@@ -147,6 +146,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_NODE` | `node` | a path to node | PC | no | The Node.js the desktop app starts IMPEX with. |
 | `IMPEX_WEB_PUBLISH_URL` |  | an HTTPS origin | PC | yes | The server address the desktop updater publishes the shared web app to; needs IMPEX_SYNC_HOST and IMPEX_SYNC_KEY. |
 | `IMPEX_WEB_PUBLISH_DIR` | `/home/ubuntu/impex` | a folder on the server | PC | no | Where IMPEX lives on that server. |
+| `IMPEX_OWNER_NAME` |  | a name | PC or server | yes | What IMPEX calls the person it works for, in a copy that is not Michael's (left out in his own): the downloaded Windows app and the device install set it. |
 
 ## Telegram, email, SMS and push
 
@@ -159,7 +159,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_TELEGRAM_CHAT_IDS` (secret) |  | comma-separated numeric chat ids | PC or server | yes | The chats the bot answers; empty, it only tells each sender their own id (ADR-0103). |
 | `IMPEX_TELEGRAM_ROLE` |  | primary \| standby | PC or server | no | Two copies with one bot (ADR-0086): unset, the server answers and a PC with IMPEX_SYNC_HOST stands by. |
 | `IMPEX_SCHEDULE_TO_TELEGRAM` | `off` | on \| off | PC or server | no | on: every scheduled result goes to Telegram too, not only reminders. |
-| `IMPEX_LOCK_DIR` | `~/.impex` | a folder | PC or server | no | Folder of the lock that keeps one Telegram listener per bot on this machine. |
+| `IMPEX_LOCK_DIR` | `~/.impex` | a folder | PC or server | no | Folder outside the project for the lock that keeps one Telegram listener per bot on this machine and, on the PC, a second copy of what the paid Claude models have cost. |
 | `GMAIL_CLIENT_ID` (secret) |  | an OAuth client id | PC or server | yes | Gmail tools: a Google Cloud OAuth client of type Desktop app; then run npm run gmail:auth. |
 | `GMAIL_CLIENT_SECRET` (secret) |  | an OAuth client secret | PC or server | yes | Gmail tools: that client's secret. |
 | `GMAIL_REFRESH_TOKEN` (secret) |  | a refresh token | PC or server | yes | Gmail tools: the token npm run gmail:auth prints. |
@@ -368,8 +368,10 @@ IMPEX never shows, logs or sends.
 | `IMPEX_PET_PARENT` |  | a process id | IMPEX | no | The desktop pet's parent process, so it closes with IMPEX. |
 | `IMPEX_PET_PIPE` |  | a pipe path | IMPEX | no | The pipe the desktop pet talks to IMPEX through. |
 | `IMPEX_RELAUNCH` |  | JSON | IMPEX | no | The restart job the relaunch helper carries out. |
+| `IMPEX_SANDBOX_PARENT` |  | process number | IMPEX | no | The IMPEX that watches a sandboxed run; the run ends when that is gone. |
 | `IMPEX_SANDBOX_RSS_MB` |  | megabytes | IMPEX | no | The memory limit a sandboxed run's preload enforces. |
 | `IMPEX_SEAL_IN` |  | base64 | IMPEX | no | The input of the Windows sealer's child process. |
+| `IMPEX_STARTED_BY` |  | tool | IMPEX | no | Set for the programs IMPEX's tools start: an IMPEX that finds it takes no settings and no orders (ADR-0408). |
 | `IMPEX_NO_WINDOW` |  | 1 | IMPEX | no | 1: start without opening the window; the desktop app and the self-check set it. |
 
 ## Development and evaluations
@@ -393,9 +395,9 @@ Left in the table so an old `.env` line is explained. Nothing needs them; delete
 | `IMPEX_SALES_ORDERING_TOKEN` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
 | `BREVO_API_KEY` | Read only by the two older Saunders outreach engines, retired by ADR-0108; the Business OS uses each business's own connected key. |
 | `BRAVE_SEARCH_API_KEY` | Read only by the two older Saunders outreach engines, retired by ADR-0108; the Business OS uses each business's own connected key. |
-| `IMPEX_CLAUDE_MODEL` | The Claude API is no longer called (src/app.ts leaves the anthropic adapter out); only comments name it. |
-| `IMPEX_CLAUDE_EFFORT` | The Claude API is no longer called; only comments name it. |
-| `ANTHROPIC_API_KEY` | No model uses it; npm start reads it only to keep it out of a start-up error. |
+| `IMPEX_CLAUDE_MODEL` | Never read: the paid help from Claude (ADR-0401) is Opus 5.6 and Sonnet 5.6, and nothing else can be set. |
+| `IMPEX_CLAUDE_EFFORT` | Never read: how hard the paid help from Claude thinks is fixed in the code (ADR-0402). |
+| `ANTHROPIC_API_KEY` | No model uses it: Opus 5.6 and Sonnet 5.6 take only the key entered on the Models page (ADR-0401). npm start reads it only to keep it out of a start-up error. |
 | `IMPEX_LOCAL_IMAGE_URL` | Listed in the old .env.example but never read: the image tool's local option is not connected to any setting. |
 | `IMPEX_LOCAL_IMAGE_MODEL` | Listed in the old .env.example but never read. |
 | `WHATSAPP_TOKEN` | The WhatsApp integration was retired; start-up says the old value is ignored and logs still hide it. |

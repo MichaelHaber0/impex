@@ -37,6 +37,18 @@ test("E-38: a playbook's result that no step tried sends the model back; a tried
   assert.match(playbookResultMissing("do it", [step("use_skill", { name: "chase-invoices" })]) ?? "", /receivables_aging/);
 });
 
+test("E-1730: a Word or PDF file made with the project tools is the playbook's document, and is not asked for a second time", () => {
+  const letter = "Write a letter to Ms. Lopez and save it as note-es.docx";
+  const step = (tool: string, input: unknown, ok = true) => ({ tool, ok, input });
+  assert.equal(playbookResultMissing(letter, [step("workspace_make", { workspace: "w-tt8r0u5vwpt9", path: "note-es.docx", markdown: "Estimada Sra. López" })]), undefined);
+  assert.equal(playbookResultMissing("give me a weekly report on the business", [step("workspace_make", { path: "report-2026-12-21.pdf", markdown: "# Report" })]), undefined);
+  // The text alone is no document, and neither is another kind of file.
+  assert.match(playbookResultMissing(letter, [step("workspace_write", { path: "note-es.md", content: "Estimada Sra. López" })]) ?? "", /write_document/);
+  assert.match(playbookResultMissing(letter, [step("workspace_make", { path: "prices.xlsx", table: { columns: ["a"], rows: [] } })]) ?? "", /write_document/);
+  // A cleaned table stays the table tool's work: it counts and changes the rows itself, nobody types them again.
+  assert.match(playbookResultMissing("clean up customers.csv: remove duplicate customers", [step("workspace_make", { path: "customers-clean.xlsx" })]) ?? "", /data_table/);
+});
+
 test("E-39: write_document saves a report named .md or .txt as a real Word file instead of failing", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-docs-md-"));
   const [tool] = documentTools({ workspace: dir });
@@ -136,6 +148,19 @@ test("E-46: while a playbook runs, saving over the file it read is held unless h
   assert.equal(overwriteHold({ ...over, input: { file: "customers.csv", save_as: "customers-clean.xlsx", overwrite: true } }, said(ask)), undefined, "a new name");
   assert.equal(overwriteHold({ ...over, input: { file: "customers.csv", save_as: "customers.csv" } }, said(ask)), undefined, "no overwrite: the tool itself refuses");
   assert.equal(overwriteHold(over, said("what's the weather")), undefined, "no playbook in force");
+});
+
+test("E-1475: a file this task made itself is not his own file: saving it again after reading it back is not held", async () => {
+  const { overwriteHold } = await import("../../src/playbooks/gate.ts");
+  const said = { said: ["Clean up products.csv: remove the empty rows and the duplicate SKUs, and save the result as products-clean.xlsx."] } as never;
+  const step = (input: Record<string, unknown>, ok = true) => ({ tool: "data_table", ok, input });
+  const made = step({ file: "products.csv", save_as: "products-clean.xlsx" }), readBack = step({ file: "products-clean.xlsx" });
+  const again = (earlier: unknown[], save_as = "products-clean.xlsx") => overwriteHold({ tool: "data_table", risk: "reversible", input: { file: "products.csv", save_as, overwrite: true }, earlier } as never, said);
+  assert.equal(again([made, readBack]), undefined);
+  assert.equal(again([made, readBack], "/workspace/products-clean.xlsx"), undefined, "the same file under another spelling");
+  assert.ok(again([readBack, made]), "it was there before this task wrote it");
+  assert.ok(again([step({ file: "products.csv", save_as: "products-clean.xlsx" }, false), readBack]), "the save failed, so what was read is his");
+  assert.ok(again([made, readBack], "products.csv"), "the file he sent stays his");
 });
 
 test("E-47: '/workspace/...' in a data or document tool means IMPEX's workspace, not the machine's root", async () => {

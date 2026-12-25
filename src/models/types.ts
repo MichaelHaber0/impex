@@ -44,7 +44,7 @@ export interface ChatMessage {
   toolCallId?: string; // tool: which call this result answers
   isError?: boolean; // tool: the call failed
   actionAttempted?: boolean; // tool: a non-replayable action was sent to its executor, or any action was cut short while it ran
-  untrusted?: boolean; // tool: external output that affected this task's approval rules; a compaction summary: it condensed such output (audit E-31)
+  untrusted?: boolean; // tool: external output that affected this task's approval rules; a compaction summary: it condensed such output (audit E-31); a user message: not Michael's, but a text handed over after outside text was read (ADR-0377)
   /** tool: Michael's private business data (mail, contacts, customer records); a compaction summary: it condensed
    *  such data. Every model request that carries it goes only to providers that do not train on it (S-02). */
   privateData?: boolean;
@@ -93,9 +93,13 @@ export interface CatalogEntry {
 export interface ModelRequest {
   /** How hard to think for this request (ADR-0061); falls back to the global policy. */
   effort?: import("../config/index.ts").Effort;
-  /** Michael is waiting on a spoken answer: the fastest free models first (2026-11-19). */
+  /** Michael is waiting on a spoken answer, or only said hello: the fastest free models first (2026-11-19). */
   fast?: boolean;
-  /** The small free models last, as for hard work, without asking for more reasoning (E-950): who answers, not how long it thinks. */
+  /**
+   * The small free models last, as for hard work, without asking for more reasoning: who answers, not how long it thinks. For
+   * the rest of a task that has already worked (E-950), and for a message a person typed and waits for (E-1521): small models
+   * misread a mistyped or half-said message, and made up an answer to a question they did not know.
+   */
   strongFirst?: boolean;
   system: string;
   messages: ChatMessage[];
@@ -166,6 +170,10 @@ export interface AdapterRequest {
   effort?: Effort;
   /** The most this request should weigh for this model, from what the ledger learned about its allowance (ADR-0028). */
   budgetChars?: number;
+  /** Nobody is waiting for this answer (a step of a background job): the model broker lets the model take longer (E-1617). */
+  patient?: true;
+  /** To be called for every piece of the answer as the model writes it (ADR-0370), so that one at work is not taken for hung. */
+  alive?: () => void;
 }
 
 export interface AdapterResult {
@@ -186,6 +194,8 @@ export interface ProviderAdapter {
   readonly id: ProviderId;
   /** The most one request to this provider is made to weigh when nothing better is known. */
   readonly maxRequestChars?: number;
+  /** Its answers come in pieces, each told to `alive`: a silence is the model's own, not the wait for a whole answer. */
+  readonly streams?: boolean;
   complete(req: AdapterRequest): Promise<AdapterResult>;
 }
 

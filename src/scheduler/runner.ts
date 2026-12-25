@@ -1,7 +1,8 @@
 // Runs due scheduled tasks through the normal engine (same governor, limits and budget).
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
-import { isTemporaryFailure } from "../models/errors.ts";
+import { isTemporaryFailure, plainReason } from "../models/errors.ts";
+import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { withLogContext } from "../shared/logger.ts";
@@ -200,6 +201,9 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
     }
     // A trigger (ADR-0066): plain code checks it; the model runs only when it fires.
     let prompt = jobPrompt(job);
+    // Outside text in the prompt itself: anyone who can change a watched page or write that email wrote it (E-1698).
+    const quotes = job.trigger ? job.trigger.kind !== "uptime" : job.quiet === true && job.lastOutside === true;
+    let opens = job.objective;
     if (job.trigger) {
       let fired;
       try {
@@ -226,12 +230,15 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         continue;
       }
       prompt = triggerPrompt(job, fired.what ?? "");
+      // The addresses a feed lists stood there before any model read them, like a search result's.
+      opens += `\n${"url" in job.trigger ? job.trigger.url : ""}\n${job.trigger.kind === "feed" ? fired.what ?? "" : ""}`;
     }
     try {
       const reply = await inTaskScope(isPrivate || (job.quiet === true && job.resultPrivate === true), () => withLogContext({ job: job.id }, () => app.orchestrator.handle(session, carriedOn ? CARRY_ON : prompt, {
         signal: opts.signal,
         unattended: "a scheduled task",
-        request: job.objective,
+        request: job.outside ? job.said ?? "" : job.objective,
+        ...(job.outside || quotes ? { outside: true, opens, ...(job.outside ? { brief: job.objective } : {}) } : {}),
         job: job.id,
         // Nobody watches it who could press Stop, and the jobs after it wait (E-412).
         maxTimeMs: app.config.goals.sessionMs,
@@ -246,14 +253,14 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       }
       // A regular task that still answered "nothing new" sends a plain sentence, never the code word.
       if (!job.quiet && NO_UPDATE.test(reply.text)) reply.text = "Nothing new to report this time.";
-      schedule.setResult(job.id, reply.text, isPrivate);
+      schedule.setResult(job.id, reply.text, { private: isPrivate, outside: session.messages.some((m) => m.untrusted === true) });
       // It failed before and he was told: tell him it works again (ADR-0243). A quiet failure that mended itself says nothing.
       const mended = app.recovery?.ok(`job:${job.id}`);
       if (mended?.recovered) { await send(`Back to normal: ${short(job.objective)} ran fine again after ${mended.failures} failed ${mended.failures === 1 ? "try" : "tries"}.`, undefined, undefined, undefined, "resolved"); app.recovery.clear(`job:${job.id}`); }
       // It messaged him itself during the run: sending the reply as well would tell him twice.
       if (reply.steps.some((s) => s.tool === "notify_michael" && s.ok)) continue;
       // Which model answered is noise in a message that arrives hours later; a real problem (an unfinished plan) is not.
-      const notices = reply.notices.filter((n) => !/ unavailable \(|^Switched to /.test(n)).map((n) => `! ${n}`).join("\n");
+      const notices = plainNotes(reply.notices.filter((n) => !/ unavailable \(|^Switched to /.test(n)));
       const body = [reply.text, notices].filter(Boolean).join("\n\n");
       // A short heading only: the reply is the message itself, the task's full instructions are not repeated.
       await send(`Scheduled: ${short(job.objective)}\n\n${body}`, session.id, body);
@@ -283,7 +290,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         else app.logger.info("schedule_failed_again", { job: job.id, kind: d.failure.kind });
         continue;
       }
-      await send(`Scheduled task failed: ${job.objective}\n${app.logger.redact(formatError(e))}`);
+      await send(`Scheduled task failed: ${job.objective}\n${app.logger.redact(plainReason(e))}`);
     }
   }
   return ran;
