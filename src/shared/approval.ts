@@ -71,6 +71,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   write_file: ["write the file {path}", "content"],
   write_code: ["write the file {path}", "content"],
   edit_code: ["change the file {path}"],
+  workspace_edit: ["change the file {path} in this project"],
   read_file: ["read the file {path}"],
   read_code: ["read the file {path}"],
   write_document: ["write the document {path}", "content"],
@@ -110,6 +111,9 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   cloudflare_pages_publish: ["put the website {name} online at Cloudflare, where anyone with the link can see it"],
   maintenance_watch: ["change what IMPEX watches and keeps working"],
 };
+
+/** What he is told about the question that waits when he opens full access (ADR-0404). */
+export const OPENED = { answered: "I took it as your yes.", stays: "My question above still needs your own yes or no." } as const;
 
 const LABELS: Record<string, string> = { cwd: "Folder", timeout_s: "Time limit in seconds", replyto: "Answers the message", args: "With" };
 /** What the server puts behind the name of a tool that his PC asks about. */
@@ -249,9 +253,9 @@ export interface Question {
 /** `most`: characters of one value that are shown. */
 export function questionOf(req: ApprovalRequest, most = SHOWN): Question {
   const { head, rest, text } = put(req, most);
-  return { head, details: [...rest, text].filter(Boolean).join("\n"), why: why(req.reason), context: req.context ? `This is for: ${oneLine(req.context)}` : "" };
+  return { head, details: [...rest, text].filter(Boolean).join("\n"), why: req.against ? `Before I do this: ${toYou(visible(req.against))}` : why(req.reason), context: req.context ? `This is for: ${oneLine(req.context)}` : "" };
 }
 
 /** The question as one message. `end`: how he answers. */
 export const asText = (q: Question, end = ""): string => [q.head, q.details, q.why, q.context, end].filter(Boolean).join("\n\n");
-export const approvalQuestion = (req: ApprovalRequest): string => asText(questionOf(req), "Reply yes or no.");
+export const approvalQuestion = (req: ApprovalRequest): string => asText(questionOf(req), req.against ? "Reply yes to do it anyway, or no." : "Reply yes or no.");

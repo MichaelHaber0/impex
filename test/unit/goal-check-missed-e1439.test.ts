@@ -9,9 +9,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Goal } from "../../src/goals/store.ts";
-import { auditVerdict } from "../../src/goals/acceptance.ts";
+import { auditGoesOn, auditPrompt, auditVerdict, secondLookPrompt } from "../../src/goals/acceptance.ts";
 import { MAX_AUDIT_MISSES, recoverGoals, runGoalRound } from "../../src/goals/worker.ts";
+import { missionState } from "../../src/missions/state.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
+import type { ToolCall } from "../../src/models/types.ts";
 import { testApp } from "./helpers.ts";
 
 const min = 60_000;
@@ -36,11 +38,11 @@ function drive(t: Kit, id: () => string) {
   return { ...t, goal, round, told, stop, asked };
 }
 /** A goal whose checklist is ticked, at its last session: what the script says comes after "GOAL: done" is its check. */
-function atItsEnd(gemini: FakeStep[] | ((t: () => Kit, id: () => string) => FakeStep[]), patch: Partial<Goal> = {}, groq = limits) {
+function atItsEnd(gemini: FakeStep[] | ((t: () => Kit, id: () => string) => FakeStep[]), patch: Partial<Goal> = {}, groq = limits, extra: Parameters<typeof testApp>[2] = {}) {
   const doc = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-check-")), "acceptance.md");
   fs.writeFileSync(doc, "## Acceptance\n- [x] Pause menu\n");
   let [t, id] = [undefined as unknown as Kit, ""];
-  t = testApp({ gemini: typeof gemini === "function" ? gemini(() => t, () => id) : gemini, groq });
+  t = testApp({ gemini: typeof gemini === "function" ? gemini(() => t, () => id) : gemini, groq }, {}, extra);
   id = t.app.goals.add({ title: "The game", objective: "Build a small game", maxRounds: 9 }).id;
   t.app.goals.update(id, { docs: [doc], ...patch });
   return { ...drive(t, () => id), doc, id };
@@ -204,6 +206,39 @@ test("E-1563: a check that ends without a verdict has cleared nothing; it goes o
   assert.equal(fs.readFileSync(k.doc, "utf8"), "## Acceptance\n- [ ] Pause menu\n");
 });
 
+test("E-1957: a check that always finds one more thing to look at is asked for its verdict before its time is up", async () => {
+  // Live, the fourth goal: a check knew the answer to all sixteen items, looked on, and was cut off after 30 minutes without a verdict.
+  let shift = 0;
+  /** Looks at something new as long as it has tools, `minutes` each time; `verdict` is what it says without them. */
+  const looking = (t: () => Kit, minutes: number, verdict: (secondLook: boolean) => string): FakeStep => {
+    const request = () => t().gemini.calls.at(-1)!, tools = () => Boolean(request().tools?.length);
+    let calls: ToolCall[] | undefined;
+    return {
+      get reply() { return tools() ? "" : verdict(request().messages.some((m) => m.role === "user" && m.text.includes("second look"))); },
+      get stopReason() { return tools() ? "tool_use" : "end"; },
+      get toolCalls() {
+        if (!tools()) return undefined;
+        if (!calls) { shift += minutes * min; calls = [{ id: `c-${shift}`, name: "calculate", input: { expression: `${shift}+1` } }]; }
+        return calls;
+      },
+    } as FakeStep;
+  };
+  const endless = (verdict: (secondLook: boolean) => string) => atItsEnd((t) => [look(), done, ...Array.from({ length: 12 }, () => looking(t, 7, verdict))], {}, limits, { now: () => Date.now() + shift });
+  const k = endless(() => "HOLDS: 1. Pause menu - P opens it\nAUDIT: 0 failed of 1");
+  let g = await k.round();
+  assert.deepEqual([g.status, g.audits, g.auditMisses ?? 0], ["done", 1, 0], g.notes);
+  const check = k.gemini.calls.slice(2);
+  assert.equal(check.length, 5, "four looks of seven minutes, then the verdict");
+  assert.match(check.at(-1)!.messages.at(-1)!.text, /give your verdict now/);
+  assert.match(auditGoesOn([{ item: "Pause menu", found: "" }]), /When the results above answer them all, give your verdict at once/, "one that was cut off all the same");
+
+  // The second look at what it refutes has less time, and is asked too: what it clears is cleared.
+  const cleared = endless((second) => (second ? "HOLDS: 1. Pause menu - main.js opens it on P\nAUDIT: 0 failed of 1" : "FAIL: 1. Pause menu - no key opens it\nAUDIT: 1 failed of 1"));
+  g = await cleared.round();
+  assert.deepEqual([g.status, g.audits], ["done", 1], g.notes);
+  assert.equal(cleared.gemini.calls.length, 2 + 5 + 3, "two looks of seven minutes, then its verdict");
+});
+
 test("E-1563: a check that settled only some of the items goes on with the rest", async () => {
   const k = atItsEnd([look(), done, look(), look(), look(), { reply: "AUDIT: 0 failed of 1" }, { reply: "AUDIT: 0 failed of 3" }]);
   fs.writeFileSync(k.doc, "## Acceptance\n- [x] Pause menu\n- [x] Sound\n- [x] High scores\n");
@@ -221,7 +256,7 @@ test("E-1563: a check that counts failures it does not name never ends as a fini
   assert.deepEqual([g.status, g.auditMisses], ["active", MAX_AUDIT_MISSES - 1], g.notes);
   g = await k.round();
   assert.equal(g.status, "blocked", g.notes);
-  assert.match(g.needs ?? "", /2 item\(s\) it did not name/);
+  assert.match(g.needs ?? "", /my final check counted 2 faults and did not say which/);
 });
 
 test("E-1563: the forms small models write a verdict in", () => {
@@ -637,4 +672,78 @@ test("E-1764: a goal that asks for nobody's exact words has nothing looked up", 
   k.ws.write("notes.md", "He said \"nothing that anybody ever read here\".\n");
   await k.round();
   assert.doesNotMatch(k.gemini.calls.flatMap((c) => c.messages).filter((m) => m.role === "user").map((m) => m.text).join("\n"), /looked up/);
+});
+
+// ---------------------------------------------------------------- E-1797: a word for what holds
+
+test("E-1797: a verdict has a line for every item, with a word for what holds; the lines count before the sum below them", () => {
+  const items = ["Settings menu with volume", "Fullscreen toggle", "Export - CSV and PDF"];
+  const read = (text: string) => auditVerdict(text, items);
+  const clean = { failed: [], unnamed: 0, checked: 3 };
+  assert.deepEqual(read("HOLDS: 1. Settings menu - settings.js:12\nFAIL: 2. Fullscreen - no key opens it\nHOLDS: 3. Export - CSV and PDF - export.js writes both\nAUDIT: 1 failed of 3"),
+    { failed: [{ item: items[1], found: "no key opens it" }], unnamed: 0, checked: 3 });
+  // Live the last line said "7 failed of 7" from habit. A sum is no fault: every item has its own word.
+  assert.deepEqual(read("- **HOLDS:** 1 - settings.js:12\n- **HOLDS:** 2. Fullscreen toggle - F opens it\n- PASS: 3. Export - both are written\n\n**AUDIT: 3 failed of 3**"), clean);
+  assert.deepEqual(read("HOLDS: 1. Settings menu\nHOLDS: 2. Fullscreen toggle\nHOLDS: 3. Export"), clean, "cut off before the last line: everything is said");
+  assert.deepEqual(read("HOLDS: 1. Settings menu\nHOLDS: 2. Fullscreen toggle\nHOLDS: 3. Export\nFAIL: Loading screen - none\nAUDIT: 1 failed of 4"), { ...clean, checked: 4 }, "what is on no list is no fault beside a word for every item");
+  assert.deepEqual(read("HOLDS: 1. Settings menu\nHOLDS: 2. Fullscreen toggle - F opens it\nHOLDS: 3. Export\nFAIL: 2. Fullscreen toggle - and nothing closes it\nAUDIT: 1 failed of 3")!.failed, [{ item: items[1], found: "and nothing closes it" }], "both words: it failed");
+  // Not every item has its line: the sum counts as it did, and without one the check has said only so much.
+  assert.deepEqual(read("HOLDS: 1. Settings menu\nAUDIT: 0 failed of 3"), clean);
+  assert.deepEqual(read("HOLDS: 1. Settings menu\nAUDIT: 2 failed of 3"), { failed: [], unnamed: 2, checked: 3 });
+  assert.deepEqual(read("HOLDS: 1. Settings menu - settings.js:12\nHOLDS: 2. Fullscreen"), { failed: [], unnamed: 0, checked: 2 });
+  assert.equal(read("Passed: 44 tests\nIt holds: everything is there. OK: next I look at the export."), undefined, "prose is no verdict");
+  // The number comes before words that several items begin with.
+  assert.deepEqual(auditVerdict("FAIL: 2. Tests - exit 1\nAUDIT: 1 failed of 3", ["Tests for the store", "Tests for the commands", "Tests for the report"])!.failed, [{ item: "Tests for the commands", found: "exit 1" }]);
+});
+
+test("E-1797: every form of the check asks for a word on each item, and what an earlier check said is a question", () => {
+  const [list, copy] = [["acceptance.md in the workspace w-copy1"], ["w-copy1"]], open = [{ item: "Pause menu", found: "no key handler reads P" }, { item: "Sound", found: "" }];
+  const [first, later, second, onward] = [auditPrompt("The game", list, copy, open.map((o) => ({ ...o, found: "" })), false), auditPrompt("The game", list, copy, open, true), secondLookPrompt("The game", list, copy, open), auditGoesOn(open)];
+  for (const p of [first, later, second, onward]) {
+    assert.match(p, /one line for every (?:item|claim)[^\n]*\nHOLDS: <its number and first words> - <[^\n]*>\nFAIL: <its number and first words> - <[^\n]*>\nThen one last line[^\n]*AUDIT: <failed> failed of (?:<checked>|2)$/);
+    assert.doesNotMatch(p, /none for/);
+  }
+  // Live: the third check gave back what the second had found, nearly word for word, though it had read the repaired files itself.
+  assert.match(later, /1\. Pause menu \([^\n]*an earlier audit said[^\n]*"""no key handler reads P"""\)/);
+  assert.match(later, /may be out of date[^\n]*not so[^\n]*the item holds/i);
+  assert.doesNotMatch(first, /earlier audit/);
+  assert.match(second, /what the checker found is not so[^\n]*the claim holds/i);
+});
+
+test("E-1797: a second look that finds every fault untrue ends the matter, whatever its sum says", async () => {
+  // Live: it read every file, disproved all seven faults, and wrote "FAIL: <claim> - <why the finding is wrong>" seven times, because the
+  // form had a word for a failure only. The finished goal went back to work and could then only end "needs you".
+  const wrong = "FAIL: 1. Pause menu - no key handler reads P\nHOLDS: 2. Sound - sound.js:3\nHOLDS: 3. High scores - scores.js:20\nAUDIT: 1 failed of 3";
+  const k = await audited(() => [look(), done, look(), look(), look(), { reply: wrong }, look(), { reply: "HOLDS: 1. Pause menu - what the checker found is not so: game.js:14 reads P\nAUDIT: 1 failed of 1" }], 1);
+  assert.deepEqual([k.g.status, k.g.audits, k.g.rounds], ["done", 1, 1], k.g.notes);
+  assert.equal(fs.readFileSync(k.doc, "utf8"), threeItems, "no box was opened");
+});
+
+// ---------------------------------------------------------------- E-1798: what he reads when the check and the work disagree
+
+test("E-1798: what the final check still doubts is told him in plain words, a line for each point, cut where a word ends", async () => {
+  // Live, the first words of "Goal needs you": "7 claim(s) the independent audit refuted were ticked again without a passing audit (Create
+  // notes/<tool>.md for each of the six tools (Wave, Zoho: notes/zoho-invoice.md line 5 labels the India page a ...".
+  const points = [
+    ["Create notes/<tool>.md for each of the six tools (Wave, Zoho Invoice, Invoice Ninja, Square Invoices, Stripe Invoicing, PayPal invoicing)", "notes/zoho-invoice.md line 5 labels the India page a \"Second page checked\" and lines 22-25 place three limits of a login session in a section of their own, while the US page shows only \"Not stated\", so nothing under the US heading says how many hours a session lasts"],
+    ["Create sources.md with every address opened and what came back", "the India page is not in it"],
+    ["Write \"not stated\" where a page does not say it", ""], ["Create data.csv with one row per tool", "line 8 is empty"], ["Create report.md", "one row only"], ["Check that every file exists", "nothing did"],
+  ].map(([item, found]) => ({ item: item!, found: found! }));
+  const k = atItsEnd([look(), done], { disputes: 3, unproven: points });
+  let g = await k.round();
+  assert.equal(g.status, "blocked", g.notes);
+  assert.equal(k.told[0]!.title, "Goal needs you: The game");
+  const [first, ...rest] = k.told[0]!.text.split("\n\n"), lines = first!.split("\n");
+  assert.equal(lines[0], "The work is finished, but my final check doubted 6 points of it and has not cleared them since. Please look at them yourself:");
+  assert.deepEqual(lines.slice(2), ["- Create sources.md with every address opened and what came back: the India page is not in it", "- Write \"not stated\" where a page does not say it", "- Create data.csv with one row per tool: line 8 is empty", "- and 2 more"]);
+  const cut = /^- (.+)…: (.+)…$/.exec(lines[1]!)!;
+  for (const [n, whole] of [points[0]!.item, points[0]!.found].entries()) assert.ok(cut[n + 1]!.length > 60 && whole.startsWith(cut[n + 1]!) && /\s/.test(whole[cut[n + 1]!.length]!), cut[n + 1]);
+  assert.match(rest.join("\n\n"), /^The game is finished\.[\s\S]*Say "resume goal /);
+  assert.doesNotMatch(k.told[0]!.text, /claim|audit|refuted|ticked/);
+  // The list of goals has one line for it, and words of the checklist ("session", "hours") do not make it a goal that ran out of its allowance.
+  assert.match(g.needs!, /^The work is finished, but my final check doubted 6 points of it and has not cleared them since: Create notes[^\n]*; and 2 more$/);
+  assert.equal(missionState(g, { now: Date.now() }).state, "waiting_for_authorization");
+  const one = atItsEnd([look(), done], { disputes: 3, unproven: [{ item: "Pause menu", found: "P opens it and nothing closes it" }] });
+  g = await one.round();
+  assert.match(one.told[0]!.text, /^The work is finished, but my final check doubted 1 point of it and has not cleared it since\. Please look at it yourself:\n- Pause menu: P opens it and nothing closes it\n\n/);
 });

@@ -5,8 +5,11 @@ import { currentTaskOrigin, nearlySame, whoseIdea } from "../brain/initiative.ts
 import { declinesHelp, FREE_ONLY, handOn } from "../brain/paid-words.ts";
 import { OWN_LINE } from "../governor-recipients.ts";
 import { marksFrom } from "../execution/handover.ts";
+import { NotAttempted } from "../tools/outcome.ts";
+import { notInBrief, piecesOf } from "./asked.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
 import { showsKept } from "../models/private-data.ts";
+import { own } from "../shared/owner.ts";
 
 export const GOALS_GROUP = "goals";
 export const GOALS_DESCRIPTION = "long work in the background across sessions";
@@ -22,7 +25,12 @@ export function describeGoal(g: Goal, now: number = Date.now(), halted = false):
   return `[${g.id}] ${g.title} (${state}, session ${g.rounds}/${g.maxRounds}, $${g.costUsd.toFixed(2)}${extra}${g.dueAt ? `, due ${g.dueAt.slice(0, 10)}` : ""})`;
 }
 
-const MOST_CHARS = 2000;
+/** What the model that starts or resumes a goal must know: told only "Resumed goal", it went on to do the goal's work in the chat, beside the goal's own session (E-1799). */
+const ALONE = "Its own work session begins within a minute and it goes on by itself; Michael is told when it is done or needs him. Say only that to him: nothing of its work is to be done in this conversation.";
+
+/** A message this long says more than a brief written from memory keeps; a shorter one is not looked at. */
+const LONG_ASK = 300;
+const MOST_CHARS = 4000;
 /**
  * The goal's brief, with the line that no paid model may help it when he said so, or when the goal is not his idea (ADR-0402).
  * The brief is a model's text and he may have said it only in the conversation. The line holds here and on the server.
@@ -48,7 +56,7 @@ export function addGoal(store: GoalStore, g: { title: string; objective: string;
   const open = store.list().filter((x) => x.status === "active").length;
   if (open >= 5) throw new Error("Five goals are already running. Finish or cancel one first (list_goals).");
   const goal = store.add(g);
-  return `Started goal [${goal.id}] "${goal.title}". The first work session begins within a minute; Michael is told when it is done or blocked.`;
+  return `Started goal [${goal.id}] "${goal.title}". ${own(ALONE)}`;
 }
 
 /**
@@ -77,6 +85,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
   });
   // `where` is offered only when a cloud server is linked: naming an absent choice made models use it.
   const startInput = (cloud ? placedInput : baseInput) as z.ZodType<z.infer<typeof placedInput>>;
+  let named: string | undefined; // the message whose left-out parts were named last
   const start: Tool<z.infer<typeof placedInput>> = {
     name: "start_goal",
     description:
@@ -89,6 +98,11 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
       const objective = brief(asked);
       const maxRounds = max_sessions ?? limits.maxRounds;
       const marks = marksFrom(ctx); // after outside text, its text is not his: what he wrote goes with it (E-1696)
+      // The brief is all the goal and its final check ever see of the request. What it leaves out of his message is named, once: the model knows what belongs to the goal (E-1998).
+      const his = marks.outside ? "" : ctx?.said ?? "", key = `${ctx?.sessionId ?? ""} ${his}`;
+      const missing = named !== key && his.length > LONG_ASK ? notInBrief(piecesOf(his), `${title}\n${objective}`) : [];
+      named = key;
+      if (missing.length) throw new NotAttempted(`Not started yet. The goal sees only its objective, and this one leaves out what he wrote:\n${missing.map((m) => `- ${m}`).join("\n")}\nCall start_goal again with what of this belongs to the goal in the objective, in his words. What does not belong to it stays out.`);
       if (cloud) {
         const mode = cloud.mode();
         const place = mode === "cloud" ? "cloud" : where ?? "here";
@@ -167,14 +181,13 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
       if (!g) throw new Error(`No goal with id ${id}.`);
       const o = currentTaskOrigin();
       if (o && !o.unattended && handOn(o).freeOnly) store.update(id, { objective: brief(g.objective) }); // his no counts from now on
-      if (g.status === "active" && !g.paused) return `Goal [${id}] is already running.`;
+      if (g.status === "active" && !g.paused) return `Goal [${id}] is already running. ${own(ALONE)}`;
       showsKept(g);
       const wasPaused = g.status === "active";
       // `answer` is the model's account of what he said, so it is a note; the message he typed is his word (E-1432).
       const origin = currentTaskOrigin();
       store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined, origin && !origin.unattended ? origin.said[0] : undefined);
-      if (wasPaused) return `Resumed goal [${id}] "${g.title}" from where it was paused.`;
-      return `Resumed goal [${id}] "${g.title}" with ${g.maxRounds} more sessions and a fresh time allowance.`;
+      return `Resumed goal [${id}] "${g.title}" ${wasPaused ? "from where it was paused" : `with ${g.maxRounds} more sessions and a fresh time allowance`}. ${own(ALONE)}`;
     },
   };
 

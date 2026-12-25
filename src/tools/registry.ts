@@ -74,6 +74,12 @@ export interface Tool<I = unknown> {
    * goal he did not ask for. Undefined: the usual rules decide.
    */
   mustAsk?(input: I): string | undefined;
+  /** With full access open (ADR-0404) his request is the yes `mustAsk` wants, while the task has read no outside text. */
+  fullAccessIsYes?: boolean;
+  /** This call changes what keeps his spending under his limits: full access changes nothing about its question (ADR-0404). */
+  guardsMoney?(input: I): boolean;
+  /** This call changes IMPEX's own program (ADR-0404): `guard`, a file that holds IMPEX to his rules and limits, or any other file of it. */
+  ownPart?(input: I): { guard: string } | { program: string } | undefined;
   /**
    * Michael's recorded, revocable written consent covers this whole tool for a task he started himself (ADR-0181: his PC
    * from his phone): it runs without a question while the task has read no outside text, at every autonomy level. After
@@ -457,7 +463,7 @@ function withoutNulls(input: Record<string, unknown>, issues: z.core.$ZodIssue[]
 
 const SAFE = Number.MAX_SAFE_INTEGER;
 
-/** One round of repair for a read-only tool: clamp numbers to their bounds, drop keys the schema does not know. */
+/** One round of repair for a read-only tool: read a list, record, number or yes/no that came as text, clamp numbers to their bounds, drop keys the schema does not know. */
 function repair(input: Record<string, unknown>, issues: z.core.$ZodIssue[], notes: string[]): Record<string, unknown> | undefined {
   const out = structuredClone(input);
   let changed = false;
@@ -479,6 +485,16 @@ function repair(input: Record<string, unknown>, issues: z.core.$ZodIssue[], note
       if (i.expected === "array" ? !Array.isArray(v) : !isPlainObject(v)) continue;
       o[key] = v;
       notes.push(`${i.path.join(".")} was text, read it as a ${i.expected === "array" ? "list" : "record"}`);
+      changed = true;
+    } else if (i.code === "invalid_type" && (i.expected === "number" || i.expected === "boolean") && i.path.length) {
+      // "8000" where a number belongs, "true" where a yes or no does (E-1996): only what can be read in one way.
+      const o = parentOf(i.path.slice(0, -1));
+      const key = i.path.at(-1) as string;
+      const text = typeof o?.[key] === "string" ? (o[key] as string).trim() : "";
+      const v = i.expected === "number" ? (/^-?\d{1,15}(\.\d{1,15})?$/.test(text) ? Number(text) : undefined) : /^true$/i.test(text) ? true : /^false$/i.test(text) ? false : undefined;
+      if (!o || v === undefined) continue;
+      o[key] = v;
+      notes.push(`${i.path.join(".")} was text, read it as ${i.expected === "number" ? "a number" : v}`);
       changed = true;
     } else if (i.code === "unrecognized_keys") {
       const o = parentOf(i.path);
