@@ -490,6 +490,49 @@ test("E-1752: after a long answer, \"forget that\" does not take the notes and m
   assert.deepEqual(notes(s, a).sort(), [...kept].sort());
 });
 
+/** A long answer that uses their note in the middle of a sentence, and says much else. */
+const COOKING = ["Here is a plan for the week that keeps the shopping short.", ...Array.from({ length: 12 }, (_, i) => `On evening ${i + 1} roast tray ${i + 1} with squash, herbs and oil until the edges turn brown.`),
+  "I left the nuts out because you're allergic to peanuts, and the yogurt can be swapped for a coconut one if the shop near the station has run out again.", "On work days start the rice first, three cups of it, and let the week settle."].join(" ");
+async function afterCooking(t: TestContext, about: string, facts = ["i'm allergic to peanuts", "my cousin is called abigail"]) {
+  const s = await setup(t, (req, last) => (req.messages.at(-1)!.role === "tool" ? { text: "Okay." } : /^forget/.test(last) ? { tools: [["forget_memory", { about }]] } : { text: /cook/.test(last) ? COOKING : "Okay." }));
+  const a = await s.pair(alice), tenant = s.platform.store.tenant(a);
+  for (const text of facts) tenant.remember({ layer: "fact", text, source: "user" });
+  await s.say(alice, "what can i cook this week");
+  return { s, a };
+}
+
+test("E-2140: a note that IMPEX's long answer names inside a sentence is deleted when the model names it, and asked about when nobody does", async (t) => {
+  const named = await afterCooking(t, "i'm allergic to peanuts");
+  assert.match((await named.s.say(alice, "forget that")).join("\n"), /^Deleted: “i'm allergic to peanuts”/);
+  assert.deepEqual(notes(named.s, named.a), ["my cousin is called abigail"]);
+  const open = await afterCooking(t, "that"), said = (await open.s.say(alice, "forget that")).join("\n");
+  assert.match(said, /Do you want me to delete “i'm allergic to peanuts”\?/, "not \"I had no note of it\" while it is there");
+  assert.equal(notes(open.s, open.a).length, 2, "and nothing goes before the yes");
+  await open.s.say(alice, "yes");
+  assert.deepEqual(notes(open.s, open.a), ["my cousin is called abigail"], "a yes deletes that one and no other");
+  const two = await afterCooking(t, "that", ["i'm allergic to peanuts", "i work three days a week"]);
+  assert.match((await two.s.say(alice, "forget that")).join("\n"), /not sure which note you mean: “.*peanuts”, “.*week”|not sure which note you mean: “.*week”, “.*peanuts”/);
+  assert.equal(notes(two.s, two.a).length, 2);
+});
+
+test("E-2141: many long messages of common words are searched without holding everybody up", async (t) => {
+  const s = await setup(t, helper(() => ({ about: "that" })));
+  const a = await s.pair(alice), tenant = s.platform.store.tenant(a), chat = tenant.conversations()[0]!.id;
+  const V = Array.from({ length: 1_500 }, (_, i) => ((i + 1) * 7919 + 1_000_000).toString(36));
+  let n = 7;
+  const word = () => V[Math.floor(((n = (n * 48_271) % 2_147_483_647) / 2_147_483_647) ** 2 * V.length)]!;
+  const long = () => Array.from({ length: 250 }, () => `${Array.from({ length: 12 }, word).join(" ")}.`).join(" ");
+  for (let i = 0; i < 12; i++) tenant.addMessage(chat, "user", long());
+  const last = long();
+  await s.say(alice, last);
+  let stop = 0, seen = performance.now();
+  const beat = setInterval(() => { const now = performance.now(); stop = Math.max(stop, now - seen); seen = now; }, 5).unref();
+  await s.say(alice, "forget that");
+  clearInterval(beat);
+  assert.ok(!stored(s, a).includes(last), "the long message is gone");
+  assert.ok(stop < 1_000, `nobody else was answered for ${Math.round(stop)} ms`);
+});
+
 test("E-1611: deleting a note deletes its older wordings too, and gives the storage back", () => {
   const accounts = new Accounts(":memory:", randomBytes(32));
   const store = accounts.attach((db, key) => new TenantStore(db, key));
