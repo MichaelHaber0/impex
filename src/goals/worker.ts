@@ -7,6 +7,7 @@
 // same task, from what the conversation saved as it went: an action that ran, or may have run, is not run again.
 // A goal that keeps dying with IMPEX stops after three in a row; one session never runs longer than the watchdog
 // allows; a session that cannot run waits longer each time, and longer still before giving up on a passing outage.
+import { withoutAccount } from "../brain/evidence.ts";
 import { declinesHelp } from "../brain/paid-words.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -742,7 +743,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
   if (out.state === "done") {
     // "The course is in the folder coffee-course" is nothing he can open: what the goal made goes with the message (E-1424).
     const handed = filesOf(app, goal, nowRecord.did, out.report ?? "");
-    const report = withoutProjectIds(said(out.report || "Done.", unchecked, handed.note));
+    const report = withoutProjectIds(said((audits > 0 && !unchecked ? withoutAccount(out.report ?? "") : out.report) || "Done.", unchecked, handed.note));
     // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
     const told = tell(`Goal finished: ${goal.title}`, report, session.id, [...new Set([...filesIn(out.report ?? ""), ...handed.files])], { category: "mission", priority: "normal" });
     app.goals.update(goal.id, { ...base, notes: clipEnd(report, MAX_NOTES), did: undefined, read: undefined, plan: undefined, confirmed: undefined, status: "done" }); // finished: its record is the conversation

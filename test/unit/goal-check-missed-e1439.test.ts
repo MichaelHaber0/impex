@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { recordFirst, taskEvidence, withoutAccount } from "../../src/brain/evidence.ts";
 import type { Goal } from "../../src/goals/store.ts";
 import { auditGoesOn, auditPrompt, auditVerdict, secondLookPrompt } from "../../src/goals/acceptance.ts";
 import { MAX_AUDIT_MISSES, recoverGoals, runGoalRound } from "../../src/goals/worker.ts";
@@ -746,4 +747,23 @@ test("E-1798: what the final check still doubts is told him in plain words, a li
   const one = atItsEnd([look(), done], { disputes: 3, unproven: [{ item: "Pause menu", found: "P opens it and nothing closes it" }] });
   g = await one.round();
   assert.match(one.told[0]!.text, /^The work is finished, but my final check doubted 1 point of it and has not cleared it since\. Please look at it yourself:\n- Pause menu: P opens it and nothing closes it\n\n/);
+});
+
+test("E-2149: the report of an accepted goal does not begin with the steps of its last session; an unchecked one keeps them", async () => {
+  // Live, 2026-12-25: "...e (path coffee-course/tmp/audit4.cjs): done - workspace_write (path ...): done", then the report.
+  const steps = [{ tool: "workspace_write", ok: true, input: { path: "tmp/audit4.cjs" }, output: "ok", risk: "reversible" as const }] as never;
+  const reply = recordFirst("The game is finished: open index.html.", taskEvidence(steps, "The game is finished: open index.html."), steps, "tiny-4").text;
+  assert.match(reply, /^What IMPEX's record of this task shows:\n- workspace_write/);
+  const clean = withoutAccount(reply);
+  assert.match(clean, /^The game is finished: open index\.html\.\s+\(Answered by a small model \(tiny-4\)/);
+  assert.equal(withoutAccount("The game is finished."), "The game is finished.");
+
+  const said: FakeStep = { reply: `${reply}\nGOAL: done` };
+  const good = atItsEnd([look(), said, ...passed]);
+  assert.equal((await good.round()).status, "done");
+  assert.doesNotMatch(good.told[0]!.text, /audit4|record of this task/);
+  assert.match(good.told[0]!.text, /The game is finished: open index\.html/);
+  const unchecked = atItsEnd([look(), said, ...limits], { auditMisses: MAX_AUDIT_MISSES - 1 });
+  assert.equal((await unchecked.round()).status, "done");
+  assert.match(unchecked.told[0]!.text, /audit4/);
 });
