@@ -948,7 +948,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   /** An answer whose only fault is an address this task never opened: the words stay, the address goes (E-1291). */
   /** "https://v1/artifacts/...": a model made a web address of a download's path, which then opens nothing (E-2133). Only for a file of this task. */
-  const ownLinks = (text: string): string => text.replace(/\b(?:https?|sandbox):\/{0,3}(v1\/artifacts\/[a-z0-9-]+)/gi, (whole, at: string) => (artifacts.has(`/${at}`) ? `/${at}` : whole));
+  const ownLinks = (text: string): string => text.replace(/\b(?:https?|sandbox):\/{0,3}v1[./]artifacts\/([a-z0-9-]+)/gi, (whole, id: string) => (artifacts.has(`/v1/artifacts/${id}`) ? `/v1/artifacts/${id}` : whole));
   const unopenedOut = (said: string): string => {
     const text = ownLinks(said);
     if (sources.size === 0 || evidenceProblem(text) !== UNFETCHED) return text;
