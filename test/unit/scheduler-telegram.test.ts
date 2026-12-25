@@ -167,8 +167,12 @@ test("Telegram: Michael's reaction to a reply is told to IMPEX with his next mes
   const stranger: TgUpdate = { update_id: 3, message_reaction: { chat: { id: ME }, message_id: 501, user: { id: 999 }, new_reaction: [{ type: "emoji", emoji: "👎" }] } };
   const t = api([[msg(1, 10, "plan my day")], [reaction, stranger], [msg(4, 11, "next")]]);
   await runTelegramBot(app, { api: t.tg, allowedChats: new Set([ME]), signal: t.signal });
-  const last = gemini.calls[1]?.messages.at(-1)?.text ?? "";
-  assert.match(last, /^\[Michael reacted 👍 to: "Here is the plan\."\]\n\nnext$/);
+  // Beside his words, never in them (E-930): his message is exactly "next", the reaction is IMPEX's own note after it.
+  const [his, note] = gemini.calls[1]?.messages.slice(-2) ?? [];
+  assert.equal(his?.text, "next");
+  assert.ok(!his?.internal);
+  assert.match(note?.text ?? "", /\n\[Michael reacted 👍 to: "Here is the plan\."\]$/);
+  assert.equal(note?.internal, true);
 });
 
 test("Telegram: a Conflict from another bot copy is logged as telegram_conflict, told once, and backs off", async () => {

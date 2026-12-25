@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { hideContacts } from "../shared/hide-contacts.ts";
 import { readOwn } from "../shared/own-files.ts";
 import type { ActionKind, OwnerProof } from "./registry.ts";
 
@@ -289,14 +290,19 @@ export class Constitution {
     return { spend, ...(maxDiscountPct !== undefined ? { maxDiscountPct } : {}), forbids, requireOwner, confidential, professional, keywords };
   }
 
-  promptBlock(): string {
+  /** `full`: with the names and addresses the rules are about, for a conversation that holds private data already (E-93). */
+  promptBlock(full = true): string {
     let act: Rule[];
     try { act = this.active(); } catch {
       return "The owner's business constitution cannot be read right now, so code holds every external business action. Tell Michael: data/businesses/constitution.json needs restoring from a backup.";
     }
     if (!act.length) return "";
     return ["The owner's business constitution. Code enforces it before every action; only his own message changes it:",
-      ...act.map((r) => `- rule B${r.n}${r.business ? ` (${r.business})` : ""}: "${r.said}" → ${r.policies.map(describePolicy).join("; ")}`)].join("\n");
+      ...act.map((r) => {
+        const names = r.policies.flatMap((p) => (p.kind === "no_contact" ? p.domains : p.kind === "no_mention" ? p.phrases : []));
+        const show = (t: string) => (full ? t : hideContacts(t, names));
+        return `- rule B${r.n}${r.business ? ` (${r.business})` : ""}: "${show(r.said)}" → ${r.policies.map((p) => show(describePolicy(p))).join("; ")}`;
+      })].join("\n");
   }
 }
 

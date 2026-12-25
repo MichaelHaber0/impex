@@ -180,6 +180,16 @@ test("one site check at a time, and previews are capped, stop on request and on 
   assert.equal(k.ports.length, 0);
 });
 
+test("E-1705: a site folder named with the workspace's own id in front is the folder in that workspace", async () => {
+  const k = kit(), wid = wsOf((await k.call("site_build", { spec: bistro() })).text);
+  await k.call("site_build", { workspace: wid, spec: bistro(), dir: `${wid}/site` });
+  const files = k.store.forTenant("owner").get(wid)!.list().map((f) => f.path);
+  assert.ok(files.includes("site/index.html") && !files.some((f) => f.startsWith("w-")), files.join(", "));
+  assert.match((await k.call("site_preview", { workspace: wid, dir: `${wid}/site` })).text, /http:\/\/127\.0\.0\.1/);
+  assert.match((await k.call("site_preview", { workspace: wid, dir: "site", action: "status" })).text, /Preview running/);
+  for (const c of k.closers) c();
+});
+
 test("a preview of an empty folder is refused", async () => {
   const k = kit();
   const built = await k.call("site_build", { spec: bistro() });

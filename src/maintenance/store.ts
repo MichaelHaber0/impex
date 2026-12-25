@@ -8,6 +8,7 @@ import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { tenantKey } from "../workspace/store.ts";
 import { checkSchema, type CheckResult } from "./checks.ts";
 import type { Diff, Manifest } from "./files.ts";
+import type { Look } from "./site-browser.ts";
 
 /** Scopes a repair may use. `deploy` is never one of them: it is checked on its own, after a repair passed (ADR-0273). */
 export const REPAIR_SCOPES = ["edit_files", "run_code"] as const;
@@ -94,6 +95,8 @@ export interface ProductState {
   failStreak: number;
   history: Array<{ at: string; ok: boolean; transient?: boolean }>;
   last: CheckResult[];
+  /** The last look at a site in the browser, by check name (E-872). */
+  looks?: Record<string, Look>;
   green?: { at: string; checks: string[]; manifest: Manifest; snapshot: boolean };
   outage?: Outage;
   flapping?: { since: string; told?: string };

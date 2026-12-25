@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { noteWritten } from "../tools/builtin/trust.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { makeZip } from "../workspace/artifacts.ts";
 import type { CapabilityRegistry } from "../workspace/capabilities.ts";
@@ -134,7 +135,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   // site's name opened a new, empty workspace: live one site ended up scattered over three of them, none complete.
   const lastBuilt = new Map<string, { id: string; name: string }>();
   /** The folder of a site. "." is the workspace itself, where an app written by hand mostly stands (E-2062). */
-  const siteDir = (dir: string): string => (/^\s*(?:\.?\/)*\.?\s*$/.test(dir) ? "." : cleanRelative(dir));
+  const siteDir = (dir: string, ws?: Workspace): string => (/^\s*(?:\.?\/)*\.?\s*$/.test(dir) ? "." : ws ? ws.rel(dir) : cleanRelative(dir));
   /** The workspace a call means: the one it names, else the one this conversation built its last site in (E-1405). */
   const siteAt = (wid: string | undefined, dir: string, sessionId: string | undefined): Workspace => {
     const id = wid ?? lastBuilt.get(`${sessionId ?? ""}\n${dir}`)?.id, ws = id ? mine.get(id) : undefined;
@@ -152,10 +153,10 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     if (first) { pictured.delete(here); pictured.set(here, ws.id); if (pictured.size > 200) pictured.delete(pictured.keys().next().value as string); }
     return ws;
   };
-  const abs = (ws: Workspace, dir: string): string => path.join(ws.filesDir, ...siteDir(dir).split("/"));
+  const abs = (ws: Workspace, dir: string): string => path.join(ws.filesDir, ...siteDir(dir, ws).split("/"));
   // The description a conversation sent last and had refused (E-1406): the next call corrects it instead of sending all of it again.
   // It never stands for another site (E-1418): `site` is the workspace it was sent for, `named` says that only its name was refused.
-  interface Draft { value: unknown; site?: string | undefined; named?: boolean; stage?: "schema" | "rules"; open?: string[] }
+  interface Draft { value: unknown; site?: string | undefined; named?: boolean; stage?: "schema" | "rules"; open?: string[]; outside?: boolean | undefined }
   const drafts = new Map<string, Draft>();
   const keep = (here: string, draft: Draft): boolean => {
     // Without a page there is nothing to correct: a description that was cut off must not take the place of a whole one.
@@ -166,11 +167,11 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     if (drafts.size > 30) drafts.delete(drafts.keys().next().value as string);
     return true;
   };
-  const refuse = (here: string, sent: Sent, read: Reading, text: string, stage: "schema" | "rules", problems: ReadonlyArray<{ at: string }>): ToolOutput => {
+  const refuse = (here: string, outside: boolean, sent: Sent, read: Reading, text: string, stage: "schema" | "rules", problems: ReadonlyArray<{ at: string }>): ToolOutput => {
     const open = problems.map((p) => p.at.replace(/\[(\d+)\]/g, ".$1")), before = sent.from;
     // Corrections are kept when they bring a refused description forward. Ones that bring a new fault are not: every later one would fail with them.
     const forward = !sent.fixed || (before !== undefined && ((before.stage === "schema" && stage === "rules") || (before.stage === stage && open.every((at) => before.open?.includes(at)))));
-    const kept = forward && keep(here, { value: read.value, site: sent.workspace ?? sameSite(here, read.value), stage, open });
+    const kept = forward && keep(here, { value: read.value, site: sent.workspace ?? sameSite(here, read.value), stage, open, outside });
     const call = `"fix": [{ "at": "${open.find(Boolean) ?? "pages.0.sections.0.title"}", "value": ... }] (one entry for each place; without a value the place is removed)`;
     const inside = open.map((at) => inValueOf(sent.given, sent.parts ?? new Map(), at)), wrong = inside[0];
     const next = kept ? [`What you sent is kept: do not send it again. Call site_build with the corrections only, no spec: ${call}. site_plan lists the fields of every section type.`]
@@ -206,8 +207,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   };
 
   // ---------------------------------------------------------------- build
-  /** What a call describes, and from what: `from` is the refused description it corrects, `fixed` that it holds corrections. */
-  interface Sent { given: unknown; workspace: string | undefined; fixed?: boolean; parts?: ReadonlyMap<object, string>; from?: Draft | undefined; notes: string[] }
+  /** What a call describes, and from what: `from` is the refused description it corrects, `fixed` that it holds corrections, `outside` that a part of it was written after outside text was read. */
+  interface Sent { outside?: boolean; given: unknown; workspace: string | undefined; fixed?: boolean; parts?: ReadonlyMap<object, string>; from?: Draft | undefined; notes: string[] }
   /** A whole spec, or corrections of the one sent before or of the site that was built. A text says why it describes nothing. */
   const described = (i: { workspace?: string | undefined; spec?: unknown; fix?: unknown; removed?: string | undefined }, dir: string, here: string, sessionId: string | undefined): Sent | string => {
     // Small models fill in every field they are shown: an empty one says nothing.
@@ -228,7 +229,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     // A description without any page can only mean the rest of the one at hand: its contact, its design, its tagline.
     const some = typeof given === "object" && given !== null && !Array.isArray(given) ? given as Record<string, unknown> : undefined;
     const partly = some !== undefined && !holdsPages(some);
-    let base: unknown = partly ? undefined : given, from: Draft | undefined;
+    let base: unknown = partly ? undefined : given, from: Draft | undefined, outside = false;
+    const marked = (ws: Workspace) => ws.isUntrusted(`${dir}/.site/spec.json`);
     if (base === undefined) {
       const at = workspace ?? lastBuilt.get(here)?.id, built = at !== undefined && mine.get(at)?.exists(`${dir}/.site/spec.json`) === true, nothingElse = !fixes && !some;
       let draft = drafts.get(here);
@@ -240,7 +242,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         : nothingElse ? i.workspace !== undefined && !i.removed && (draft.site ?? i.workspace) === i.workspace
           : draft.named ? fixes?.some((f) => /^\W*(?:spec\.)?name$/i.test(f.at.trim())) === true
             : i.workspace === undefined || draft.site === i.workspace);
-      if (draft && theirs) { base = draft.value; workspace ??= draft.site; from = draft; }
+      if (draft && theirs) { base = draft.value; workspace ??= draft.site; from = draft; outside = draft.outside === true; }
       else if (fixes || (nothingElse && i.removed && built) || (partly && at)) {
         const ws = siteAt(workspace, dir, sessionId);
         let site: Record<string, unknown>;
@@ -249,12 +251,14 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         if (!fixes && some?.name !== undefined && some.name !== site.name) return { given, workspace, notes };
         base = site;
         workspace = ws.id;
+        outside = marked(ws);
       } else if (!partly) {
         // Pages somebody changed since are written anew from the description, which is what the answers about them say (E-1978).
         const ws = built ? siteAt(at, dir, sessionId) : undefined, other = ws ? changedSince(ws, dir) : [];
         if (!ws || !other.length) return "Nothing was sent: send spec (the whole description), or fix to change the site built last.";
         try { base = JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")); } catch { return `There is no description of a site in ${dir}/ of workspace ${ws.id}: send spec, the whole one.`; }
         workspace = ws.id;
+        outside = marked(ws);
         notes.push(`Nothing new was sent: the site was written anew from its description as it stands (${other.slice(0, 8).join(", ")} had been changed or taken away since).`);
       }
       if (partly && base !== undefined) {
@@ -264,9 +268,9 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         base = more.value;
       } else if (partly) base = given;
     }
-    if (!fixes) return { given: base, workspace, from, notes };
+    if (!fixes) return { given: base, workspace, from, notes, outside };
     const done = applyFixes(base, fixes, { gone: i.removed !== undefined });
-    return "problems" in done ? `Nothing was changed:\n${done.problems.slice(0, 12).map((p) => `- ${p}`).join("\n")}` : { given: done.value, workspace, fixed: true, parts: done.parts, from, notes: done.notes };
+    return "problems" in done ? `Nothing was changed:\n${done.problems.slice(0, 12).map((p) => `- ${p}`).join("\n")}` : { given: done.value, workspace, fixed: true, parts: done.parts, from, notes: done.notes, outside };
   };
   const live = new Map<string, Preview>();
   const timers = new Map<string, NodeJS.Timeout>();
@@ -281,7 +285,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const dir = siteDir(i.dir), here = `${ctx.sessionId ?? ""}\n${dir}`;
       const sent = described(i, dir, here, ctx.sessionId);
       if (typeof sent === "string") return { text: sent, failed: true };
-      const { given, workspace } = sent;
+      const { given, workspace } = sent, outside = ctx.tainted === true || sent.outside === true;
       const theirs = o.ownerWords?.(), waiting = pictured.get(here), pictures = waiting && mine.get(waiting)?.meta.status === "active" ? waiting : undefined;
       const siteId = (site: string): string | undefined => workspace ?? lastBuilt.get(here)?.id ?? named(titleOf(site));
       const read = readSpec(given, theirs ? `${theirs.said}\n${theirs.noted ?? ""}` : "", (src, site) => {
@@ -300,7 +304,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         }
         const fields = wrong.size ? sectionFields(wrong) : [];
         const shown = wrong.size > fields.length ? sectionFields() : fields;
-        return refuse(here, sent, read, `The spec is not valid, nothing was written:\n${lines.join("\n")}${shown.length ? `\n${FIELDS_HEAD}\n${shown.join("\n")}` : ""}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, "schema", read.problems);
+        return refuse(here, outside, sent, read, `The spec is not valid, nothing was written:\n${lines.join("\n")}${shown.length ? `\n${FIELDS_HEAD}\n${shown.join("\n")}` : ""}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, "schema", read.problems);
       }
       const spec: Spec = read.spec;
       // No look named: the one that suits the request, kept with the description, so that later builds do not change it (E-1977).
@@ -313,7 +317,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const prior = built && mine.get(built.id)?.meta.status === "active" ? built : undefined;
       if (prior && prior.name !== spec.name) {
         const other = ["site2", "site3", "site4", "site5"].find((d) => d !== dir && !lastBuilt.has(`${ctx.sessionId ?? ""}\n${d}`)) ?? "another-site";
-        const kept = keep(here, { value: read.value, named: true });
+        const kept = keep(here, { value: read.value, named: true, outside });
         return { text: `Nothing was written: this conversation already built "${prior.name}" in ${dir} of workspace ${prior.id}, and what you sent is called "${spec.name}". ${kept ? `It is kept, do not send it again. If "${spec.name}" is another site, call site_build with dir "${other}" and nothing else. If it is the same site under a new name, call site_build with workspace "${prior.id}" and nothing else.` : `For another site send it with dir "${other}"; for the same site under a new name with workspace "${prior.id}".`}`, failed: true };
       }
       const siteTitle = titleOf(spec.name);
@@ -322,7 +326,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const ready = from && readyFor(from, dir);
       let credits = [...creditsOf(ws, dir), ...(ready ? [...ready.values()].filter((c) => c !== undefined) : [])];
       const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`) || ready?.has(rel) === true, stock: new Set(credits.map((c) => c.file)), ...(theirs ? { said: `${theirs.said}\n${theirs.noted ?? ""}` } : {}) });
-      if (problems.length) return refuse(here, sent, read, `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}${missingPages(problems)}`, "rules", problems);
+      if (problems.length) return refuse(here, outside, sent, read, `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}${problems.some((p) => /html section|view/i.test(p.message)) ? "\nFix the markup; do not delete the section or its form to get past a rule. For a message form use a contact section (it renders a real labelled form), and put code in assets/main.js." : ""}${missingPages(problems)}`, "rules", problems);
       // A workspace goes by the name of its site: under the old one another site of that name would be built over it (E-1418).
       let was: Spec | undefined;
       try { was = JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")) as Spec; } catch { /* the first build */ }
@@ -358,13 +362,14 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       // A generated file somebody has changed since is kept aside before it is written anew (E-1418): a model that had rewritten
       // its pages by hand lost all of it to one small correction, without a word.
       const byHand: string[] = [];
-      for (const rel of changedSince(ws, dir)) if (ws.exists(`${dir}/${rel}`)) { const now = ws.read(`${dir}/${rel}`); if (out.files.get(rel) !== now.toString("utf8")) { ws.write(`${dir}/.site/edited/${rel}`, now); byHand.push(rel); } }
+      for (const rel of changedSince(ws, dir)) if (ws.exists(`${dir}/${rel}`)) { const now = ws.read(`${dir}/${rel}`); if (out.files.get(rel) !== now.toString("utf8")) { ws.write(`${dir}/.site/edited/${rel}`, now); ws.noteWritten(`${dir}/.site/edited/${rel}`, ws.isUntrusted(`${dir}/${rel}`)); byHand.push(rel); } }
       for (const old of previous) if (!out.files.has(old) && ws.exists(`${dir}/${old}`)) ws.remove(`${dir}/${old}`);
-      for (const [rel, content] of out.files) ws.write(`${dir}/${rel}`, content);
+      const put = (rel: string, content: string | Buffer) => { ws.write(`${dir}/${rel}`, content); ws.noteWritten(`${dir}/${rel}`, outside); };
+      for (const [rel, content] of out.files) put(rel, content);
       const kept: string[] = [];
-      for (const [rel, content] of out.starters) { if (ws.exists(`${dir}/${rel}`)) kept.push(rel); else ws.write(`${dir}/${rel}`, content); }
+      for (const [rel, content] of out.starters) { if (ws.exists(`${dir}/${rel}`)) kept.push(rel); else put(rel, content); }
       ws.write(`${dir}/.site/manifest.json`, JSON.stringify(manifestOf(out.files)));
-      ws.write(`${dir}/.site/spec.json`, JSON.stringify(read.value, null, 2));
+      put(".site/spec.json", JSON.stringify(read.value, null, 2));
       if (theirs) ws.write(`${dir}/${FACTS_FILE}`, JSON.stringify({ ...(facts.named ? { named: spec.name } : {}), unsaid: facts.unsaid }));
       // The owner asked for a form that is not there: said with a correction that works as it stands (E-1416).
       const owed = theirs ? owedForm(spec, theirs.said) : undefined;
@@ -436,9 +441,9 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     input: z.object({ workspace: wsLast, dir: dirIn, action: z.enum(["start", "stop", "status"]).default("start") }).strict(),
     async run(i, ctx): Promise<string> {
       const ws = siteAt(i.workspace, siteDir(i.dir), ctx?.sessionId);
-      const key = `${ws.dir}|${siteDir(i.dir)}`;
+      const key = `${ws.dir}|${siteDir(i.dir, ws)}`;
       const have = live.get(key);
-      if (i.action === "status") return have ? `Preview running: ${have.url}/ (serving ${siteDir(i.dir)}/).` : "No preview running.";
+      if (i.action === "status") return have ? `Preview running: ${have.url}/ (serving ${siteDir(i.dir, ws)}/).` : "No preview running.";
       if (i.action === "stop") {
         if (!have) return "No preview was running.";
         clearTimeout(timers.get(key)); timers.delete(key);
@@ -448,7 +453,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (have) return `Preview already running: ${have.url}/index.html`;
       if (live.size >= 3) throw new Error("Three previews are already running; stop one first.");
       const dirAbs = abs(ws, i.dir);
-      if (!scanSite(dirAbs).files.size) throw new Error(`There is nothing in ${siteDir(i.dir)}/ to show; run site_build first.`);
+      if (!scanSite(dirAbs).files.size) throw new Error(`There is nothing in ${siteDir(i.dir, ws)}/ to show; run site_build first.`);
       const p = await startPreview(dirAbs, { spa: scanSite(dirAbs).files.has("assets/app.js") });
       live.set(key, p); ports.push(p.port);
       const timer = setTimeout(() => { timers.delete(key); void p.close(); live.delete(key); const k = ports.indexOf(p.port); if (k >= 0) ports.splice(k, 1); }, 30 * 60_000);
@@ -486,8 +491,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       viewports: z.array(z.enum(["mobile", "tablet", "desktop", "wide"])).optional(),
     }).strict(),
     async run(i, ctx): Promise<ToolOutput> {
-      const dir = siteDir(i.dir);
-      const ws = siteAt(i.workspace, dir, ctx?.sessionId);
+      const ws = siteAt(i.workspace, siteDir(i.dir), ctx?.sessionId), dir = siteDir(i.dir, ws);
       const root = abs(ws, dir);
       if (!scanSite(root).files.size) throw new Error(`There is nothing in ${dir}/ to check; ${ws.exists("index.html") ? 'index.html stands in the workspace itself: call it with dir ".".' : "run site_build first or write the files."}`);
       if (ctx?.signal?.aborted) return { text: "Stopped: the task was stopped before the site check began. Nothing was tested.", failed: true };
@@ -577,8 +581,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     group: SITE_GROUP,
     input: z.object({ workspace: wsLast, dir: dirIn, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/).optional(), stage: z.boolean().optional() }).strict(),
     async run(i, ctx): Promise<string> {
-      const dir = siteDir(i.dir);
-      const ws = siteAt(i.workspace, dir, ctx?.sessionId);
+      const ws = siteAt(i.workspace, siteDir(i.dir), ctx?.sessionId), dir = siteDir(i.dir, ws);
       let report: { ok?: boolean; verification?: string; dir?: string; complete?: boolean; publishReady?: boolean; digest?: string; counts?: { blocker: number; major: number }; findings?: Array<{ id: string; where?: string }> } | undefined;
       try { report = JSON.parse(ws.read("reports/site/site-report.json").toString("utf8")); } catch { /* none */ }
       if (!report) throw new Error("There is no test report: run site_check first. A site is not packaged untested.");
@@ -601,13 +604,16 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       let shotBytes = 0;
       for (const f of ws.list("reports/site")) if (/-(?:mobile|desktop)-\d+\.png$/.test(f.path) && shotBytes + f.bytes < 3_000_000) { shotBytes += f.bytes; files.push([`screenshots/${path.basename(f.path)}`, ws.read(f.path)]); }
       const zip = makeZip(files);
+      const outside = files.some(([rel]) => ws.isUntrusted(`${dir}/${rel}`));
       ws.write(`dist/${name}.zip`, zip);
+      ws.noteWritten(`dist/${name}.zip`, outside);
       let staged = "";
       if (i.stage) {
         if (!o.outputsDir) throw new Error("This setup has no outputs folder to stage into.");
         const target = path.join(o.outputsDir, `${(ws.meta.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "site").slice(0, 40)}-${ws.id.slice(2, 8)}`, `${name}-site`);
         fs.rmSync(target, { recursive: true, force: true });
         for (const [rel, bytes] of files) if (!/^(?:TEST-REPORT\.md|PUBLISHING\.md|screenshots\/)/.test(rel)) { const dest = path.join(target, ...rel.split("/")); fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, bytes); }
+        noteWritten(target, outside);
         const rootWs = path.dirname(path.resolve(o.outputsDir));
         staged = ` The tested files are also in ${target}; to publish for free, the owner can approve site_publish (IMPEX's own address) or cloudflare_pages_publish with folder "${path.relative(rootWs, target).split(path.sep).join("/")}". Nothing was published.`;
       }

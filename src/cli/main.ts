@@ -4,6 +4,7 @@ import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { explainLines } from "../setup/friendly.ts";
 import { onlyStops } from "../chat/plain-ops.ts";
 import { ModelError, type ApprovalRequest, type HandleOptions } from "../orchestrator.ts";
+import { questionOf } from "../shared/approval.ts";
 import { OWN_MARK } from "../shared/own-window.ts";
 import { TYPED_MYSELF } from "../tools/builtin/hands.ts";
 import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, notPaidHere, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
@@ -123,6 +124,8 @@ export async function repl(
         new Promise<boolean>((resolve) => {
           if (closed || ac.signal.aborted) return resolve(false);
           io.out(`  ? IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}): ${JSON.stringify(req.input)}`);
+          const { why } = questionOf(req);
+          if (why) io.out(`    ${why}`);
           ac.signal.addEventListener("abort", () => resolve(false), { once: true });
           rl.once("close", () => resolve(false)); // Ctrl+D / end of input = no
           rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => resolve(/^\s*y(es)?\s*$/i.test(answer) && !app.hands.lately()));

@@ -3,11 +3,8 @@
 // needs them gone ("no" as an inline reply to "please sign in" came back as "Michael did it", E-1410).
 
 import { answers, forwards, othersMail } from "./others-mail.ts";
+export { replyContextLine } from "./quoted.ts";
 
-/** The line that tells the model which earlier IMPEX message a person's inline reply answers ("make it darker"). */
-export function replyContextLine(said: string): string {
-  return `[This message is an inline reply to IMPEX's earlier message: ${JSON.stringify(said)}]`;
-}
 const REPLY_LINE = /^\[This message is an inline reply to IMPEX's earlier message: ("(?:[^"\\]|\\.)*")\][ \t]*\n?/;
 
 /** Before the words of a voice note: quoted as data, so that a misheard slash command cannot run. */

@@ -47,6 +47,14 @@ function fenced(s: string): string | undefined {
 }
 
 /**
+ * The name of the tool a model called. gpt-oss puts its own control words behind it now and then
+ * ("list_skills<|channel|>commentary"): refused as an unknown tool, and sent back with the conversation ever after (E-1734).
+ */
+export function toolCallName(raw: string): string {
+  return raw.replace(/<\|[\s\S]*$/, "").trim() || raw;
+}
+
+/**
  * The arguments a model sent, parsed. Lenient JSON is repaired first; what still cannot be read comes back as
  * the raw string, which the tool layer rejects and explains to the model.
  */
@@ -142,15 +150,17 @@ function bracketed(text: string, closing: boolean): { out: string; open: string[
  * where they have one clear meaning (live, two complete website specs were refused for one brace too many, E-1287, and one for a
  * brace left out, E-1973). With `ends`, text that stops right behind a closing bracket gets those it still owes, and `added` says
  * how many, for the answer to name; `early` says that it went on behind its own end. Text that stops inside a word or a value was cut off and stays refused. Not for tool
+ * With `close` the caller would notice what is missing (a plan, E-1462): whatever is open is closed.
  * arguments in general: there a moved bracket could give a value to another field unseen.
  */
-export function parseLooseJson(text: string, how: { ends?: boolean } = {}): { ok: true; value: unknown; added?: number; early?: boolean } | { ok: false; why: string } {
+export function parseLooseJson(text: string, how: { ends?: boolean; close?: boolean } = {}): { ok: true; value: unknown; added?: number; early?: boolean } | { ok: false; why: string } {
   const first = parseToolArgs(text);
   if (typeof first !== "string") return { ok: true, value: first };
   const mended = mend(text.trim()), readings = [bracketed(mended, false), bracketed(mended, true)];
   const told = (r: { early: boolean }) => (r.early ? { early: true } : {});
   for (const r of readings) if (!r.cut && !r.open.length) { const got = tryParse(r.out); if (got.ok) return { ...got, ...told(r) }; }
   if (how.ends) for (const r of readings) if (!r.cut && /[}\]]\s*$/.test(r.out)) { const got = tryParse(r.out + r.open.join("")); if (got.ok) return { ...got, added: r.open.length, ...told(r) }; }
+  if (how.close) for (const r of readings) if (!r.cut) { const got = tryParse(mend(r.out + r.open.join(""))); if (got.ok) return { ...got, ...told(r) }; }
   try { JSON.parse(text); } catch (e) { return { ok: false, why: (e as Error).message }; }
   return { ok: false, why: "it is text" };
 }

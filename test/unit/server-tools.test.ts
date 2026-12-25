@@ -180,6 +180,7 @@ test("read_document on Linux reads Word files in Node and PDFs with pdftotext", 
   assert.match(tool.description, /on this server/);
   assert.equal(await tool.run({ path: file }, ctx()), "== word/document.xml\nInvoice & terms\nTotal: €12");
   assert.equal(scripts.length, 0); // no shell for Office files
+  fs.writeFileSync(path.join(dir, "it's.pdf"), "%PDF"); // a file that is not there is said to be missing before anything runs (E-1538)
   assert.equal(await tool.run({ path: path.join(dir, "it's.pdf") }, ctx()), "PDF text here");
   assert.match(scripts[0]!, /pdftotext -layout -- '.*it'\\''s\.pdf' -$/);
   fs.writeFileSync(path.join(dir, "bad.docx"), "not a zip");

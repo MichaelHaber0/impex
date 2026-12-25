@@ -7,7 +7,7 @@ import path from "node:path";
 import { createChatHub, type Attachments } from "../../src/chat/hub.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { ApprovalRequest } from "../../src/orchestrator.ts";
-import { replyContextLine } from "../../src/photon/aggregate.ts";
+import { replyContextLine } from "../../src/shared/quoted.ts";
 import { createPrompts, promptTool } from "../../src/notify/prompts.ts";
 import { runTelegramBot, type TelegramApi, type TgUpdate } from "../../src/telegram/bot.ts";
 import type { ToolContext } from "../../src/tools/registry.ts";
@@ -76,7 +76,7 @@ test("pause holds the task, and a command that ends the talk ends the question: 
     x.say(word);
     await x.over();
     assert.doesNotMatch(x.told()!.text, /Michael answered/, word);
-    assert.match(x.sent.at(-1)!, done, word);
+    assert.ok(x.sent.some((said) => done.test(said)), `${word}: ${x.sent.join(" | ")}`); // a restart is said at once, before the task it cuts short is done (E-1492)
     assert.equal(x.restarts(), word === "/reset" ? 1 : 0);
     x.end();
   }
@@ -141,9 +141,9 @@ test("a yes he wrote before the next question was shown approves nothing: he is 
   let got: boolean | undefined;
   const approval = x.hub.askApproval(1, req).then((v) => { got = v; });
   x.say("yes");
-  await until(() => x.sent.some((s) => /send_email/.test(s)), "the approval question");
+  await until(() => x.sent.some((s) => /send email/.test(s)), "the approval question");
   x.say("ok");
-  await until(() => /yes or no/i.test(x.sent.at(-1)!) && !/send_email/.test(x.sent.at(-1)!), "being asked again");
+  await until(() => /yes or no/i.test(x.sent.at(-1)!) && !/send email/.test(x.sent.at(-1)!), "being asked again");
   assert.equal(got, undefined, "still open");
   x.say("no");
   await approval;

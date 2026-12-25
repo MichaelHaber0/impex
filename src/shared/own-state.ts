@@ -37,7 +37,7 @@ export const OWN_STATE: readonly string[] = [
   "inbox.json", "quiet-held.json", "quiet-hours.json", "notify-prefs.json", "push.json", "email-sent.json", // what reaches him, and what was sent
   "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", // what IMPEX is connected to
   "paid-claude.json", // the locked key and the switch of the paid Claude models
-  "outside-text.json", // which files hold text from outside
+  "outside-text.json", "private-files.json", // which files hold text from outside, and which hold something private
   "maintenance/products.json", "adapters/index.json", "tools/index.json", "businesses/stop.json", "businesses/constitution.json",
   "self-heal/last-good.stamp", // the fingerprint that says which copy of IMPEX's source may be put back
 ];

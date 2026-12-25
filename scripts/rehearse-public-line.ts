@@ -42,12 +42,12 @@ function model(raw: string) {
   const req = JSON.parse(raw) as { system?: string; messages: { role: string; text: string }[] };
   const last = req.messages.at(-1)!;
   const base = { model: "m", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 } };
-  if (last.role === "tool") return { ...base, text: /set for|remember|saved/i.test(last.text) ? "Saved." : `Refused: ${last.text}`, stopReason: "end" };
+  if (last.role === "tool") return { ...base, text: /reminder set|remember|saved/i.test(last.text) ? "Saved." : `Refused: ${last.text}`, stopReason: "end" };
   asked.push(last.text);
   const mark = last.text.match(MARK)?.at(-1) ?? "none";
   if (/remember/.test(last.text)) return { ...base, text: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "remember", input: { text: `The code word is ${mark}` } }] };
-  const at = /remind me at (\S+)/.exec(last.text)?.[1];
-  if (at) return { ...base, text: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "set_reminder", input: { text: `Reminder ${mark}`, at } }] };
+  // In minutes: a clock time is refused until the person's time zone is known (E-1446).
+  if (/remind me in a minute/.test(last.text)) return { ...base, text: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "set_reminder", input: { text: `Reminder ${mark}`, in_minutes: 1 } }] };
   const seen = [...new Set([req.system ?? "", ...req.messages.map((m) => m.text)].join("\n").match(MARK) ?? [])].sort();
   return { ...base, text: `re:${(last.text.match(MARK) ?? []).join(",")} seen:${seen.join(",")}.`, stopReason: "end" };
 }
@@ -222,7 +222,7 @@ try {
   check("five people signed up", await until(() => [p1, p2, p3, p4, p5].every((p) => welcomes(p) > 0), 30_000));
   text(p1, "please remember my code word p1mem");
   await until(() => p1.bubbles.some((b) => /Saved/.test(b.text)), 30_000); // two quick texts would be one request
-  const reminder = (mark: string) => text(p3, `please remind me at ${new Date(Date.now() + 40_000).toISOString()} about ${mark}`);
+  const reminder = (mark: string) => text(p3, `please remind me in a minute about ${mark}`);
   const came = (mark: string) => p3.bubbles.filter((b) => b.text.includes(`Reminder ${mark}`)).length;
   reminder("p3rem");
   for (const p of [p1, p2, p5]) { await p.tail; await sleep(200); text(p, `hello p${p.n}hist`); }

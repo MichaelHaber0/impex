@@ -32,6 +32,17 @@ test("the validator rejects a flattering entry", () => {
   assert.match(validateTests([{ ...loadTests()[7]!, live: "verified" }]).join("\n"), /live is "verified"/);
 });
 
+test("E-1021: one good live run is a sample, not a rate: \"verified\" needs passes on three different days", () => {
+  const t = { ...loadTests()[9]!, live: "verified" as const };
+  const id = t.liveCases[0]!;
+  const said = (days: string[] | undefined) => validateTests([t], Object.fromEntries(t.liveCases.map((c) => [c, { pass: true, ...(c === id ? (days ? { passedOn: days } : {}) : { passedOn: ["2026-12-13", "2026-12-20", "2026-12-23"] }) }]))).filter((p) => p.includes("live is"));
+  assert.match(said(undefined).join("\n"), /three different days/);
+  assert.match(said(["2026-12-13"]).join("\n"), /three different days/);
+  assert.match(said(["2026-12-13", "2026-12-13", "2026-12-13", "2026-12-23"]).join("\n"), /three different days/);
+  assert.match(said(["2026-12-13", "yesterday", "2026-12-23"]).join("\n"), /three different days/);
+  assert.deepEqual(said(["2026-12-13", "2026-12-20", "2026-12-23"]), []);
+});
+
 test("every benchmark case written for the acceptance tests is named by the manifest, and every named case exists", () => {
   const named = new Set(loadTests().flatMap((t) => [...t.cases, ...t.liveCases]));
   const orphans = cases.map((c) => c.id).filter((id) => !named.has(id) && !/idle-app/.test(id));

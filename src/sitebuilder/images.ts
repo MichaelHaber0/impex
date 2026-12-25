@@ -393,8 +393,7 @@ export function siteImageTool(o: { /** The workspace a call means (E-1405). */ a
       width: z.number().int().min(480).max(1600).optional().describe("960 for a small place, 1280 (default) for a wide one."),
     }).strict(),
     async run(i, ctx: ToolContext): Promise<string> {
-      const dir = cleanRelative(i.dir);
-      const ws = o.at(i.workspace, dir, ctx.sessionId);
+      const at = cleanRelative(i.dir), ws = o.at(i.workspace, at, ctx.sessionId), dir = ws.rel(at);
       if (GENERIC_ALT.test(i.alt) || placeholderIn(i.alt)) throw new Error(`The alt text "${i.alt}" does not say what the picture shows. Describe it, e.g. "A sourdough loaf on a wooden board".`);
       const width = (i.width ?? SIZES.page) <= 1000 ? SIZES.small : SIZES.page;
       const once = now().getTime() < askOnceUntil;

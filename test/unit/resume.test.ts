@@ -3,7 +3,10 @@
 // services throughout; the same with processes really killed is in failure-injection.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { z } from "zod";
 import type { App } from "../../src/app.ts";
@@ -17,7 +20,7 @@ import type { Mail } from "../../src/email/gmail.ts";
 import { startHttpServer } from "../../src/http/server.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { ChatMessage } from "../../src/models/types.ts";
-import { RESTARTING } from "../../src/shared/stopping.ts";
+import { RESTARTING, stoppedByRestart } from "../../src/shared/stopping.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { fakeGmail } from "./fake-gmail.ts";
 import { testApp } from "./helpers.ts";
@@ -449,4 +452,18 @@ test("an action nobody can settle is named to him in one plain line, even when t
   await settled(desk);
   assert.match(told[0] ?? "", /place_order/);
   assert.deepEqual(act.ran, []);
+});
+
+test("E-1567: a request that a restart cuts off ends as the abort it is", async () => {
+  // Live, at every clean stop: "Cannot define property stack, object is not extensible". `fetch` writes a stack on the reason it is
+  // given, and the reason was frozen: what was cut off ended with that TypeError instead.
+  const server = http.createServer(() => {}).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const stop = new AbortController();
+    const asked = fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, { signal: AbortSignal.any([stop.signal, new AbortController().signal]) });
+    setTimeout(() => stop.abort(RESTARTING), 20);
+    await assert.rejects(asked, (e) => e === RESTARTING && e instanceof Error && e.name === "AbortError" && /restarting/.test(e.message));
+    assert.equal(stoppedByRestart(stop.signal), true);
+  } finally { server.closeAllConnections(); server.close(); }
 });

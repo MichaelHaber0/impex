@@ -3,6 +3,7 @@
 // step lists. These are MOCKED tests of the runner itself; they prove the table reports what it is given, not that the PC passes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -316,7 +317,7 @@ test("args: flags are parsed, an unknown check or a bad limit is refused with th
   // A forgotten value would check this computer's copy while the owner believes the server was checked.
   for (const none of [["--url"], ["--url", "--report"], ["--url", ""]]) assert.throws(() => parseArgs(none), /--url needs a value/);
   for (const none of [["--limit-min"], ["--limit-min", "--quick"]]) assert.throws(() => parseArgs(none), /--limit-min needs a value/);
-  assert.equal(CHECK_IDS.length, 9);
+  assert.equal(CHECK_IDS.length, 10);
 });
 
 test("ask: reads the last reply of a streamed answer and reports an error line or a stream that ends empty", async () => {
@@ -331,7 +332,11 @@ test("ask: reads the last reply of a streamed answer and reports an error line o
 
 // ------------------------------------------------------------------------------------------------ the whole run against a stub IMPEX
 
-interface Stub { site: "good" | "formDropped"; headers: string[]; goal?: string; managed?: Array<{ action?: string; id?: string }> }
+interface Stub {
+  site: "good" | "formDropped"; headers: string[]; goal?: string; managed?: Array<{ action?: string; id?: string }>;
+  /** Where the running IMPEX keeps its things, when that is not where this check would look. */
+  folders?: { workspace: string; data: string };
+}
 async function withStubImpex(stub: Stub, run: (url: string, dataDir: string) => Promise<void>): Promise<void> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "live-verify-data-"));
   const server = http.createServer((req, res) => {
@@ -357,11 +362,11 @@ async function withStubImpex(stub: Stub, run: (url: string, dataDir: string) => 
         stub.managed?.push(asked);
         if (asked.action === "cancel") return send({ ok: true });
         const file = /impex-live-verify-\d+\.txt/.exec(body)?.[0] ?? "";
-        fs.writeFileSync(path.join(dataDir, file), "IMPEX-LIVE-VERIFY\n");
-        fs.writeFileSync(path.join(dataDir, "notify-history.json"), JSON.stringify({ entries: [entry()] }));
+        fs.writeFileSync(path.join(stub.folders?.workspace ?? dataDir, file), "IMPEX-LIVE-VERIFY\n");
+        fs.writeFileSync(path.join(stub.folders?.data ?? dataDir, "notify-history.json"), JSON.stringify({ entries: [entry()] }));
         return send({ ok: true, text: 'Started goal [g_1] "Live verification". The first work session begins within a minute.' });
       }
-      if (req.url === "/v1/overview") return send({ goals: stub.goal === "unlisted" ? [] : [{ id: "g_1", status: stub.goal ?? "done", notes: "done" }] });
+      if (req.url === "/v1/overview") return send({ goals: stub.goal === "unlisted" ? [] : [{ id: "g_1", status: stub.goal ?? "done", notes: "done" }], ...(stub.folders ? { folders: stub.folders } : {}) });
       return send({ error: "Not found." }, 404);
     });
   });
@@ -451,6 +456,18 @@ test("run: against a stub IMPEX the live tests pass end to end and the table say
   });
 });
 
+test("run: the goal's file and notice are looked for where the running IMPEX says it keeps them (E-1024)", async () => {
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "live-verify-release-"));
+  const folders = { workspace: path.join(elsewhere, "workspace"), data: path.join(elsewhere, "data") };
+  for (const f of Object.values(folders)) fs.mkdirSync(f);
+  await withStubImpex({ site: "good", headers: [], folders }, async (url, dataDir) => {
+    const { code, out } = await runMain(["--only", "live-notify", "--url", url], dataDir, {});
+    assert.match(out, /^PASS +live: notification .*delivered via/m);
+    assert.equal(code, 0);
+    assert.ok(!out.includes(elsewhere), "a folder of this computer is not printed");
+  });
+});
+
 test("run: for an address other than this computer the notification test is skipped and starts no goal there (E-1188)", async () => {
   const stub: Stub = { site: "good", headers: [], managed: [] };
   await withStubImpex(stub, async (url, dataDir) => {
@@ -483,4 +500,18 @@ test("run: with nothing running the live tests are SKIP with the reason, not a h
   assert.match(out, /^FAIL +health +\d+ s +http:\/\/127\.0\.0\.1:9\/health did not answer/m);
   assert.match(out, /^SKIP +live: one-shot website +\d+ s +IMPEX is not answering/m);
   assert.equal(code, 1);
+});
+
+test("live-verify.ps1 prints the same table in Windows PowerShell and hands back its exit code (E-1025)", { skip: process.platform === "win32" ? false : "needs Windows PowerShell" }, (t) => {
+  const run = (...args: string[]) => {
+    const r = spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\live-verify.ps1", ...args], { encoding: "utf8", timeout: 100_000 });
+    t.diagnostic(`exit ${r.status}: ${r.stdout.trim().split(/\r?\n/).slice(-3).join(" / ")}`);
+    return r;
+  };
+  const good = run("-Only", "node-version");
+  assert.match(good.stdout, /^PASS +node-version/m, good.stderr);
+  assert.equal(good.status, 0);
+  const bad = run("-Only", "node-version,health", "-Url", "http://127.0.0.1:9", "-LimitMin", "30");
+  assert.match(bad.stdout, /^FAIL +health/m, bad.stderr);
+  assert.equal(bad.status, 1);
 });

@@ -1,6 +1,8 @@
 // ADR-0206: what a request for a finished thing needs, and what the task's own record shows was made.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { testApp } from "./helpers.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, requestedDeliverables } from "../../src/brain/deliverables.ts";
 import type { StepRecord } from "../../src/brain/agent.ts";
 
@@ -227,4 +229,207 @@ test("E-2062, live 2026-12-24: a web app written by hand is opened in a browser 
   for (const dir of ["apps\\pantry", ".\\apps\\pantry\\", "apps/pantry"]) assert.equal(deliverableNudge(deliverableStatus(ask, [...deep, other({ dir })], true, true)), undefined, dir);
   // A script or a bot is no page.
   assert.equal(deliverableNudge(deliverableStatus("Build me an app that renames my files", [wrote("rename.js"), made[3]!], true, true)), undefined);
+});
+
+// The words were written by somebody else (a free model that never saw the reader). Before: 25 of the first 60 requests seen, and 9 of 120
+// messages that only name such a thing ("an excel formula") taken for a request to make one.
+test("E-492, E-1494: requests for a file worded by somebody else are seen; a formula, a job application or a look at a file is not one", () => {
+  const rows = fs.readFileSync(new URL("../../evals/requests-heldout.txt", import.meta.url), "utf8").split("\n").filter((l) => l && !l.startsWith("#")).map((l) => { const at = l.indexOf(" | "); return [l.slice(0, at), l.slice(at + 3)] as const; });
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => d.kind as string);
+  const asked = rows.filter(([want]) => want !== "-"), other = rows.filter(([want]) => want === "-");
+  assert.ok(asked.length >= 130 && other.length >= 350, `${asked.length} requests, ${other.length} other messages`);
+  const seen = asked.filter(([want, t]) => files(t).includes(want)).length;
+  assert.ok(seen / asked.length >= 0.8, `seen ${seen} of ${asked.length}`);
+  // A wrong reading sends a right answer back twice and calls the task unfinished, so it costs more than a missed one.
+  const wrong = other.filter(([, t]) => files(t).length).map(([, t]) => `${t} -> ${files(t).join(",")}`);
+  assert.ok(wrong.length / other.length <= 0.01, wrong.join("\n"));
+});
+
+test("E-1494: an Excel formula is an answer: one model call, and nothing about a spreadsheet nobody made", async () => {
+  const { app, gemini } = testApp({ gemini: [{ reply: 'Use =SUMIF(C2:C200,"paid",B2:B200): it adds what is in B where C says paid.' }] });
+  try {
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), "write me an excel formula to sum only paid invoices");
+    assert.equal(gemini.calls.length, 1);
+    assert.equal(app.recentTasks(1)[0]!.status, "done");
+    assert.doesNotMatch(r.text, /not finished|spreadsheet/i);
+  } finally {
+    app.close();
+  }
+});
+
+test("E-492: what a thing is opened with, printed for or meant for names the file; a deck in the garden and a game plan do not", () => {
+  for (const [t, want] of [
+    ["something I can open in Excel for my rent split please", ["spreadsheet"]],
+    ["can you turn these gas receipts into a spreadsheet for my taxes", ["spreadsheet"]],
+    ["make a budget table for the cafe with rent and wages, in excel format", ["spreadsheet"]],
+    ["make a macro line to delete blank rows in excel", []],
+    ["my teacher wants science fair slides by friday", ["presentation"]],
+    ["my son wants a game for his birthday", []],
+    ["can you make me something i can open in excel for my rent split", ["spreadsheet"]],
+    ["give me a version we can edit in Google Docs", ["document"]],
+    ["need something i can print for the class syllabus", ["document"]],
+    ["slides for monday's pitch, 6 max", ["presentation"]],
+    ["page for our bakery with menu, hours and a map", ["website"]],
+    ["little app for my shop that scans barcodes", ["app"]],
+    ["can u do slides for the safety training", ["presentation"]],
+    ["write a script that renames my photos by date", ["app"]],
+    ["write a script that opens our podcast", []],
+    ["slides for monday are missing page 4", []],
+    ["build a deck in the back yard", []],
+    ["make a game plan for saturday", []],
+    ["write a job application for the barista position", []],
+    ["set up my bank app", []],
+    ["I need a website that sells cheap tires", []],
+    ["I need the pdf contract on my desktop summarized", []],
+    ["make a page for our team in notion", []],
+    ["need a site for my dog walking", ["website"]],
+    ["need a site for cheap flights", []],
+  ] as const) assert.deepEqual(requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => d.kind), want, t);
+});
+
+// E-1779: "a price list, as a Word file" was finished in 128 of 1,500 made-up jobs and called unfinished in each of them,
+// because a price list is usually a spreadsheet. The format he names decides which kind of file a thing is.
+test("E-1779: the format he names decides the kind of file, not what such a thing usually is", () => {
+  const needs = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.kind}: ${d.exts[0]}`);
+  const made: Array<[string, string]> = [["Word", "docx"], ["PDF", "pdf"], ["Excel", "xlsx"], ["CSV", "csv"], ["PowerPoint", "pptx"]];
+  const says: Array<(thing: string, format: string) => string> = [
+    (t, f) => `Write a ${t} for Dan as a ${f} file.`, (t, f) => `Create a ${t} for the bakery, in ${f}.`, (t, f) => `Make me a ${f} ${t}.`,
+    (t, f) => `Please prepare a ${t} (${f}) for Friday.`, (t, f) => `Write a ${t} for Dan and a letter for Bob, each as its own ${f} file.`,
+    (t, f) => `I need a ${t} for the shop as ${f}.`, (t, f) => `Can you make a ${t} and save it as a ${f}?`, (t, f) => `Make a ${t} for the shop. Save it as a ${f} file, please.`,
+  ];
+  for (const thing of ["price list", "report", "invoice", "contract", "presentation", "slide deck", "newsletter"]) {
+    for (const [format, ext] of made) for (const say of says) {
+      const text = say(thing, format);
+      for (const d of requestedDeliverables(text).filter((x) => x.requiresFile)) assert.ok(d.exts.includes(ext), `${text} -> ${d.label} [${d.exts}]`);
+    }
+  }
+  const done = step("write_document", { path: "price-list-dan.docx", content: "# Price list for Dan\n\n" + "Five towels, $60, ready on Friday. ".repeat(12) }, "Wrote price-list-dan.docx (2 KB: 1 heading, 2 paras).");
+  assert.equal(deliverableNudge(deliverableStatus("Write a price list for Dan, as a Word file.", [done])), undefined);
+  assert.match(deliverableNudge(deliverableStatus("Write a price list for Dan, as a Word file.", [step("data_table", { save_as: "prices.xlsx" }, "Saved prices.xlsx")])) ?? "", /no tool made a document/);
+  // Without a format, or with one that belongs to something else, it stays what it was.
+  assert.deepEqual(needs("Make a price list for the bakery."), ["spreadsheet: xlsx"]);
+  assert.deepEqual(needs("Make a price list for the bakery as an Excel file."), ["spreadsheet: xlsx"]);
+  assert.deepEqual(needs("Make a price list and write a letter to Bob as a Word file."), ["spreadsheet: xlsx", "document: docx"]);
+  assert.deepEqual(needs("Create a presentation about our prices. The old one was sent as a PDF."), ["presentation: pptx"]);
+  assert.deepEqual(needs("Make a price list from the prices in the PDF."), ["spreadsheet: xlsx"]);
+  assert.deepEqual(needs("Create a price list as PDF and Excel."), ["spreadsheet: xlsx", "document: pdf"]);
+  // What a thing is about is not its format.
+  assert.deepEqual(needs("Make a presentation on how to convert Word to PDF."), ["presentation: pptx"]);
+  assert.deepEqual(needs("Create a presentation about what is new in Excel."), ["presentation: pptx"]);
+  assert.deepEqual(needs("Create a presentation about our prices as a PDF."), ["document: pdf"]);
+  assert.deepEqual(needs("Make a price list and export it to PDF."), ["document: pdf"]);
+  assert.deepEqual(needs("Write a price list for Mrs. Lee and a menu for Dr. Dan, each as its own Word file."), ["document: docx"]);
+});
+
+// E-1873: "Make a packing list as a PDF" named no kind of file this check knew ("list", "summary", "poem", "results"): no word to the
+// model that a file was wanted, no tool loaded for it, and an answer in text alone ended as done.
+test("E-1873: a file format he names for what is to be made or saved asks for that file, whatever the thing is", () => {
+  const needs = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.kind}: ${d.exts[0]}`).sort();
+  const wanted: Array<[string, ...string[]]> = [
+    ["Make a packing list as a PDF.", "document: pdf"], ["Write a summary of this article as a PDF.", "document: pdf"], ["Write a recipe for pancakes as a PDF, please.", "document: pdf"],
+    ["Write a summary for the school, as a Word file. Add coffee to my shopping list.", "document: docx"], ["Write me a poem as a Word file.", "document: docx"], ["Plan my week as a Word document.", "document: docx"],
+    ["Translate this into French and give it to me as a Word document.", "document: docx"], ["Can you make a checklist for the move as a PDF?", "document: pdf"], ["Make a meal plan for the week. Save it as a PDF.", "document: pdf"],
+    ["Put the results in an Excel file.", "spreadsheet: xlsx"], ["List the 50 states with their capitals in an Excel sheet.", "spreadsheet: xlsx"], ["Save the list as a CSV.", "spreadsheet: csv"], ["Compare three phones and save the table as an Excel file.", "spreadsheet: xlsx"],
+    ["Clean this list, remove duplicates, and export it to CSV.", "spreadsheet: csv"], ["Research the best laptops and send me the results as a PDF.", "document: pdf"], ["Write a haiku that says I moved, as a Word file.", "document: docx"],
+    ["Make a budget for March as an Excel file and a short summary as a PDF.", "document: pdf", "spreadsheet: xlsx"], ["Write a checklist for Alice and a menu for Bob, each as its own Word file.", "document: docx"],
+  ];
+  for (const [text, ...files] of wanted) assert.deepEqual(needs(text), files, text);
+  for (const text of ["What is a PDF?", "Summarize the attached PDF.", "Summarize the article that Dana sent as a PDF.", "Translate the letter I got as a PDF.", "I have my resume as a PDF. Make it better.", "Explain how to save a page as a PDF.", "Write instructions on how to save a page as a PDF.",
+    "Is it better to send my resume as a PDF or as a Word file?", "Can I open a PDF as a Word file?", "Email Bob the offer as a PDF.", "Write Bob that I will send the contract as a PDF.", "Write an email to Bob asking for the contract as a PDF.",
+    "Remind me to save the slides as a PDF.", "Create a task to export the numbers to Excel.", "Find the total in an Excel file.", "Make a list of what is in an Excel file I uploaded.", "Don't save it as a PDF.", "Make a list of the best PDF readers.", "Write a poem about a man who lives in a PDF.",
+    'Answer this mail: "Hi, can you save the list as a PDF?"', "Make the list shorter, it was too long as a Word file."]) assert.deepEqual(needs(text), [], text);
+});
+
+test("E-1873: as many files as he asks for", () => {
+  const made = (...names: string[]) => names.map((name) => ({ tool: "write_document", ok: true, input: { path: name, content: "# A thing\n\nIts text." }, output: `Wrote /home/m/workspace/${name} (12 KB: 1 heading, 2 paras).` }) as never);
+  const open = (text: string, ...names: string[]) => deliverableStatus(text, made(...names)).flatMap((s) => s.problems);
+  const three = "Write a report for Acme, an agenda for Acme and a thank-you letter for Acme, each as its own Word file.";
+  assert.deepEqual(open(three, "agenda.docx", "letter.docx"), ["2 of 3 files were made: agenda.docx, letter.docx"]);
+  assert.deepEqual(open(three, "agenda.docx", "agenda.docx", "letter.docx"), ["2 of 3 files were made: agenda.docx, letter.docx"]);
+  assert.deepEqual(open(three, "report.docx", "agenda.docx", "letter.docx"), []);
+  assert.deepEqual(open("Write a cover letter for Carol and a summary for Dan, each as a separate PDF.", "letter.pdf"), ["1 of 2 files were made: letter.pdf"]);
+  // One file for several things, or a number that is not said: one will do.
+  for (const text of ["Write a letter for the bank and the landlord, each on its own page, as a Word file.", "Write a report with an intro and an outlook as a Word file.", "Write a letter for each customer as a Word file."]) assert.deepEqual(open(text, "all.docx"), [], text);
+});
+
+// E-1874: "I don't need a spreadsheet, just the total" told the model to make the real file, and the job ended unfinished without one.
+test("E-1874: a file he says he does not want is not asked for", () => {
+  const needs = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.kind}: ${d.exts}`);
+  for (const text of ["I don't need a spreadsheet, just the total.", "I don’t want a PDF, just tell me here.", "Don't make a spreadsheet, just tell me the three cheapest.", "Do not create a presentation, only the outline here.",
+    "Tell me the cost, no need to make a presentation.", "Write the letter here in the chat, I don't need a Word document.", "Give me a list of the ten largest lakes, not as a PDF.", "Make a list here in the chat, I do not want it as a PDF.",
+    "Compare the phones without making a spreadsheet.", "Plan my week. Please don't put it in an Excel file.", "I do not need an app, just tell me how many days are left."]) assert.deepEqual(needs(text), [], text);
+  // What he wants instead is.
+  assert.deepEqual(needs("Do not make a PDF, make a Word document with the plan."), ["document: docx,doc"]);
+  assert.deepEqual(needs("Write the offer as a Word file instead of a PDF."), ["document: docx,doc"]);
+  assert.deepEqual(needs("I don't need a fancy website, just build a simple landing page for my bakery."), ["website: html,htm"]);
+  // A "not" that is about something else takes nothing away.
+  for (const text of ["Write a letter that doesn't sound angry as a PDF.", "Make a report as a PDF, and don't forget the chart.", "I can't open a PDF of this size, make a smaller one as a PDF.", "I don't have a resume yet, make one as a PDF."]) assert.deepEqual(needs(text), ["document: pdf"], text);
+});
+
+// E-1875: "Write a packing list, as a Word file. Write a speech, as a Word file." ended as done with one of the two (the reviewer's random jobs).
+test("E-1875: two things ordered one by one, each with its format, are two files", () => {
+  const made = (...names: string[]) => names.map((name) => ({ tool: "write_document", ok: true, input: { path: name, content: "# A thing\n\nIts text." }, output: `Wrote /home/m/workspace/${name} (12 KB: 1 heading, 2 paras).` }) as never);
+  const open = (text: string, ...names: string[]) => deliverableStatus(text, made(...names)).flatMap((s) => s.problems);
+  for (const text of ["Write a packing list for Norway, as a Word file. Write a speech for my sister's wedding, as a Word file.", "Write a letter to Bob as a Word file and then write a letter to Eva as a Word file.", "I need a menu as a Word file and a flyer as a Word file.", "Write the offer and save it as a Word file and as a PDF."]) {
+    assert.deepEqual(open(text, "one.docx"), ["1 of 2 files were made: one.docx"], text);
+    assert.deepEqual(open(text, "one.docx", "two.docx"), [], text);
+  }
+  assert.deepEqual(open("Write a cover letter as a Word file. Write a price overview as a PDF.", "letter.docx", "prices.pdf"), []);
+  assert.deepEqual(open("Write a cover letter as a Word file. Write a price overview as a PDF.", "letter.docx"), ["1 of 2 files were made: letter.docx"]);
+  assert.deepEqual(open("Write a report for Acme and an agenda for Acme, each as its own Word file. Then write a thank-you note as a Word file.", "a.docx", "b.docx"), ["2 of 3 files were made: a.docx, b.docx"]);
+  assert.deepEqual(open("Write a poem for Nora. Save it as a Word file and a PDF.", "poem.docx", "poem.pdf"), []);
+  // The same thing said again, one more word about it, or a place for what was made is no second file; a workbook holds several tables.
+  for (const text of ["Write a report on Acme as a Word file. I want a report as a Word file, two pages long.", "Write the offer as a Word file. Make it short and save it as a Word file.", "Write a letter to my landlord as a Word file. Put the letter in a Word file I can edit.",
+    "Write a poem for Nora as a Word file, or if that does not work, as a PDF.", "Write a poem for Nora as a Word file or a PDF.", "Write a speech as a Word file and then tell me how long a speech as a Word file usually is."]) assert.deepEqual(open(text, "one.docx"), [], text);
+  const book = [{ tool: "data_table", ok: true, input: { save_as: "costs.xlsx" }, output: "Saved 4 rows to /home/m/workspace/costs.xlsx." }] as never;
+  assert.deepEqual(deliverableStatus("Make a table of my costs as an Excel file. Make a table of my income as an Excel file.", book).flatMap((s) => s.problems), []);
+});
+
+test("E-1875: how something is saved as a PDF is what the slides are about, not what they are", () => {
+  const kinds = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => d.kind);
+  for (const text of ["Make a presentation on how to save a file as PDF", "Create slides about how you export a chart as a PDF.", "Make a presentation explaining how to turn a table into a PDF"]) assert.deepEqual(kinds(text), ["presentation"], text);
+  for (const text of ["Make a presentation about our prices as a PDF.", "Create slides on how we work, as a PDF."]) assert.deepEqual(kinds(text), ["document"], text);
+  assert.deepEqual(kinds("Create a presentation comparing PDF and Word"), ["presentation"]);
+  assert.deepEqual(kinds("Make a price list, I will turn it into a PDF myself."), ["spreadsheet"]);
+  assert.deepEqual(kinds("Make slides about the company and also a one-page summary as a Word file."), ["presentation", "document"]);
+  assert.deepEqual(kinds("Make a slideshow for grandpa's birthday, PowerPoint please."), ["presentation"]);
+});
+
+test("E-1873 with E-492: a program named behind a comma is the format; quotes that are in a PDF are only to be compared; what a program is to make is not a file he asks for", () => {
+  const kinds = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => d.kind);
+  for (const [text, want] of [
+    ["make a rent roll with unit, tenant and due date, excel please", ["spreadsheet"]], ["our coach wants an attendance tracker by player and date, excel", ["spreadsheet"]], ["make me a mileage log with date, start and end, excel style", ["spreadsheet"]],
+    ["make five pages about our bakery, powerpoint please", ["presentation"]], ["List my subscriptions in an Excel file.", ["spreadsheet"]], ["Compare three phones in an Excel sheet.", ["spreadsheet"]],
+    ["Can you compare the two car repair quotes in pdf?", []], ["Compare the two offers in PDF", []], ["Summarize the minutes in Word", []], ["Write down three tips for working in Excel.", []], ["Write a formula that adds column B, excel please", []],
+    ["Make a tool to turn photos into a PDF.", ["app"]], ["Turn my app idea into a PDF.", ["document"]], ["Turn the photos I sent you into a PDF", ["document"]],
+  ] as const) assert.deepEqual(kinds(text), want, text);
+});
+
+// ---------------------------------------------------------------- E-1876: "word" was read as Microsoft Word wherever it stood
+
+test("E-1876: a 200-word letter, an answer in one word and a number in word form are no Word files", () => {
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.kind} ${d.exts.join("/")}`);
+  for (const text of [
+    "Write a 200-word letter to my neighbour about the fence", "Write a 200 word report on bees", "Write a two word letter", "Write a thank-you letter that uses the word grateful", "Draft a contract. Do not use the word liability.", "Write a letter to Bob, and word it politely",
+    "Write a short report on the word order of German", "Summarize the plot of Hamlet in one word", "Write a slogan for my bakery in a word or two", "Translate \"good morning\" into Hawaiian as one word", "Write the number 14 in word form", "Write names for my cat, each as one word",
+    "Write a proposal for a word game", "Write me a letter, in a word: polite", "Write a report. Word count: 300", "Write a letter to the editor about the word of the year", "Give me a summary in one word", "Make a list of synonyms, each as a single word", "Translate the letter word for word",
+  ]) assert.deepEqual(files(text), [], text);
+  for (const text of [
+    "Write the minutes in Word", "write the minutes in word", "Write a poem as a Word file", "Make a list of vets as a Word document", "Write the offer in a Word doc", "write a letter to my landlord, word please", "Write a letter to my landlord (Word)", "Make a Word letter for the landlord",
+    "make a one page word document about bees", "Write a 200-word letter as a Word file", "Write the letter in Microsoft Word", "Create a Word cover letter template with fields", "I need a contract in Word format", "make a report in word with a title page",
+  ]) assert.deepEqual(files(text), ["document docx/doc"], text);
+  for (const text of ["Make the letter in Word or PDF", "Write the letter as a pdf and word file"]) assert.deepEqual(files(text), ["document docx/doc/pdf"], text);
+  assert.deepEqual(files("Write a 300-word letter as a PDF"), ["document pdf"], "only the PDF will do");
+});
+
+test("E-1876: whoever asks for a 200-word report or for one word gets it in one call, and it is done", async () => {
+  for (const [asked, answer] of [["Write a 200 word report on how bees find their way", "Bees find their way by the sun, by what they have seen before and by the smell of their hive."], ["Summarize the plot of Hamlet in one word", "Revenge."]] as const) {
+    const { app, gemini } = testApp({ gemini: [{ reply: answer }] });
+    try {
+      const r = await app.orchestrator.handle(app.orchestrator.createSession(), asked);
+      assert.deepEqual([gemini.calls.length, app.recentTasks(1)[0]!.status, r.text], [1, "done", answer], asked);
+    } finally {
+      app.close();
+    }
+  }
 });
