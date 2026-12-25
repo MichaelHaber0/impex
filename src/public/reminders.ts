@@ -53,8 +53,11 @@ export function timerFor(text: string): { minutes: number; what?: string } | und
   return { minutes, ...(what ? { what } : {}) };
 }
 
-/** `sentAt`: the message waited for a free model since then, so "in 20 minutes" counts from there (E-1443). */
-export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined }) {
+/**
+ * `sentAt`: the message waited for a free model since then, so "in 20 minutes" counts from there (E-1443). `request`: all they said of it, when IMPEX had asked
+ * for something in between (E-2016).
+ */
+export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; request?: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined }) {
   // The first line of each result can be read by the person as it is (closing.ts); the id is for the model alone.
   const say = (at: number) => sayWhen(at, o.now(), o.zone?.());
   const idNote = (id: string) => aside(`id ${id.slice(0, 8)}, for cancel_reminder.`);
@@ -64,7 +67,7 @@ export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<
     description: "Remind the user at a time: the reminder is sent to them in this chat. Use the current time in the system prompt to work out `at`.",
     risk: "reversible", noReplay: true, input: setInput,
     async run({ text, at, in_minutes }) {
-      if (o.tainted() && !inUsersWords(text, o.userText)) throw new Error("Not set: after reading web pages or a picture, I only set reminders in the user's own words.");
+      if (o.tainted() && !inUsersWords(text, o.request ?? o.userText)) throw new Error("Not set: after reading web pages or a picture, I only set reminders in the user's own words.");
       const now = o.now();
       const when = at ? momentOf(at, o.userText, o.zone?.()) : in_minutes ? (o.sentAt ?? now) + in_minutes * 60_000 : NaN;
       if (!Number.isFinite(when)) throw new Error("Give a time: `at` (ISO with offset) or `in_minutes`.");

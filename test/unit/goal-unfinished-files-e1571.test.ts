@@ -9,6 +9,7 @@ import { type GoalRunOptions, recoverGoals, runGoalRound } from "../../src/goals
 import type { Goal } from "../../src/goals/store.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { readArtifact } from "../../src/tools/builtin/artifacts.ts";
+import { readZip } from "../../src/workspace/artifacts.ts";
 import { testApp } from "./helpers.ts";
 
 const signal = new AbortController().signal;
@@ -90,4 +91,34 @@ test("E-1571: a goal's own question to him comes without the half-made files", a
   assert.equal(r.end.title, "Goal needs you: Coffee course");
   assert.match(r.end.text, /^Should the course be for beginners\?/);
   assert.deepEqual([r.links, r.end.files], [[], []], r.end.text);
+});
+
+test("E-1952: a goal that he resumed hands over everything it made, not only what changed since then", async () => {
+  // The third live goal: "Goal finished: Compare free invoicing tools ... Files: data.csv (3 KB)", without the report and the six notes.
+  const objective = "Compare two tools: notes/<tool>.md for each, data.csv and report.md in the folder comparison.";
+  const at = { dataDir: "" };
+  const ws = () => fs.readdirSync(path.join(at.dataDir, "workspaces", "owner")).find((n) => n.startsWith("w-"))!;
+  const read1 = () => ["notes/wave.md", "notes/zoho.md", "report.md", "data.csv"].map((f) => read(ws, f));
+  const t = testApp({ gemini: [
+    open, write(ws, "notes/wave.md"), write(ws, "notes/zoho.md"), write(ws, "report.md"), write(ws, "data.csv", "tool\nWave\n"), { reply: "Zoho's page did not open.\nGOAL: blocked - Zoho's price" },
+    write(ws, "data.csv", "tool\nWave\nZoho\n"), ...read1(), { reply: "All is there: two notes, data.csv and report.md.\nGOAL: done" },
+  ] }, { IMPEX_MODEL_ORDER: "gemini" });
+  at.dataDir = t.dataDir;
+  const told: Array<{ text: string; title: string }> = [];
+  t.app.notifier.addChannel({ name: "phone", kind: "push", priority: 1, async send(text, m) { told.push({ text, title: m.title ?? "" }); } });
+  const goal = t.app.goals.add({ title: "Compare tools", objective, maxRounds: 5 });
+  await runGoalRound(t.app, goal, { signal, restMs: 0 });
+  assert.equal(t.app.goals.get(goal.id)?.status, "blocked");
+  // It is the next morning.
+  const dir = path.join(at.dataDir, "workspaces", "owner", ws(), "files"), night = new Date(Date.now() - 10 * 3_600_000);
+  for (const f of ["notes/wave.md", "notes/zoho.md", "report.md", "data.csv"]) fs.utimesSync(path.join(dir, f), night, night);
+  Object.assign(t.app.goals.get(goal.id)!, { createdAt: new Date(night.getTime() - 60_000).toISOString() });
+  t.app.goals.resume(goal.id, undefined, "Zoho is free");
+  for (let i = 0; i < 4 && t.app.goals.get(goal.id)!.status === "active"; i++) await runGoalRound(t.app, t.app.goals.get(goal.id)!, { signal, restMs: 0 });
+  const end = told.at(-1)!;
+  assert.equal(end.title, "Goal finished: Compare tools", end.text);
+  const link = end.text.match(/\[([^\]]+\.zip)\]\(\/v1\/artifacts\/([a-f0-9-]{36})\)/);
+  assert.ok(link, end.text);
+  assert.deepEqual([...readZip(readArtifact(t.dataDir, link[2]!)!.bytes)].map(([f]) => f).sort(), ["data.csv", "notes/wave.md", "notes/zoho.md", "report.md"]);
+  t.app.close();
 });

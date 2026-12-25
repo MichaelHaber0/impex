@@ -11,6 +11,7 @@ import { goalTools } from "../../src/goals/tools.ts";
 import { createGoalStore } from "../../src/goals/store.ts";
 import { PASSING_OUTAGE_MS, runGoalRound, runGoals } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { missionRow } from "../../src/ops/snapshot.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { testApp } from "./helpers.ts";
 
@@ -69,6 +70,71 @@ test("E-1792: hours in which IMPEX was off, or its computer slept, are not hours
   assert.deepEqual([goals.get(id)!.status, /24-hour allowance/.test(goals.get(id)!.needs ?? "")], ["blocked", true], "24 hours of work are the end all the same");
   goals.resume(id);
   assert.equal(goals.get(id)!.offMs, undefined);
+});
+
+test("E-1796: hours a goal stood still because he paused it, or stopped everything, are not hours it worked either", async () => {
+  // "pause goal" on Friday and "resume goal" on Tuesday: "It worked for its 72-hour allowance without finishing."
+  const H = 3_600_000, file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-goals-still-")), "goals.json"), start = Date.now() - 200 * H;
+  let now = start;
+  const clock = () => now;
+  const { app } = testApp({ gemini: Array.from({ length: 4 }, () => ({ reply: "More done.\nGOAL: continue" })) });
+  const goals = createGoalStore(file, clock);
+  (app as { goals: unknown }).goals = goals;
+  const { id } = goals.add({ title: "Game", objective: "Build and finish a small game", maxRounds: 50, maxHours: 24 });
+  const worked = (hours: number) => { for (const end = now + hours * H; now < end; now += 60_000) goals.beat(); };
+  const off = () => Math.round((goals.get(id)!.offMs ?? 0) / H);
+  worked(2);
+  // Paused for 30 hours, in ten of which the computer was off as well: no hour is taken off twice.
+  goals.pause(id);
+  worked(10);
+  now += 10 * H;
+  worked(10);
+  goals.resume(id);
+  assert.equal(off(), 30);
+  await runGoalRound(app, goals.get(id)!, { signal, restMs: 0, now: clock });
+  assert.deepEqual([goals.get(id)!.status, goals.get(id)!.rounds], ["active", 1], goals.get(id)!.needs);
+  // The emergency stop for 30 hours, with IMPEX running: the first look after it takes them off before any goal is measured.
+  app.halt.halt("stop", "test");
+  const stop = new AbortController();
+  let naps = 0;
+  await runGoals(app, { signal: stop.signal, restMs: 0, now: clock, sleep: async () => {
+    if (++naps < 30) now += H;
+    else if (naps === 30) { now += H; app.halt.resume("test"); } else stop.abort();
+  } });
+  assert.equal(off(), 60);
+  assert.deepEqual([goals.get(id)!.status, goals.get(id)!.rounds], ["active", 2], goals.get(id)!.needs);
+  // What it shows him counts the same hours.
+  assert.equal(missionRow(goals.get(id)!, now, 72).hoursUsed, 2);
+  worked(23);
+  await runGoalRound(app, goals.get(id)!, { signal, restMs: 0, now: clock });
+  assert.deepEqual([goals.get(id)!.status, /24-hour allowance/.test(goals.get(id)!.needs ?? "")], ["blocked", true], "24 hours of work are the end all the same");
+  app.close();
+});
+
+test("E-1796: an outage is not a day old because the computer was off for a day", async () => {
+  // The last thing before the lid was closed was a failed call, the first thing after the weekend another one (the network was not up yet): "Goal stopped".
+  const H = 3_600_000, file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-goals-outage-")), "goals.json"), start = Date.now() - 100 * H;
+  let now = start;
+  const clock = () => now;
+  const down = Array.from({ length: 30 }, (): FakeStep => ({ fail: { status: 503 } }));
+  const { app } = testApp({ gemini: down, groq: down });
+  const goals = createGoalStore(file, clock);
+  (app as { goals: unknown }).goals = goals;
+  const { id } = goals.add({ title: "Outage", objective: "Keep building through trouble with the models", maxRounds: 50 });
+  const session = () => runGoalRound(app, goals.get(id)!, { signal, now: clock });
+  goals.beat();
+  await session();
+  now += H;
+  goals.beat(); // an hour without a sign of life
+  now += 60 * H; // the weekend
+  goals.beat();
+  await session();
+  assert.equal(goals.get(id)!.status, "active", goals.get(id)!.needs);
+  assert.ok(now - Date.parse(goals.get(id)!.faultSince!) < 60_000, "neither hour was one in which a model was asked");
+  for (const end = now + PASSING_OUTAGE_MS; now < end; now += 60_000) goals.beat();
+  await session();
+  assert.equal(goals.get(id)!.status, "failed", "a day of real trouble is the end all the same");
+  app.close();
 });
 
 test("start_goal takes its own hours, within the machine's limit", async () => {

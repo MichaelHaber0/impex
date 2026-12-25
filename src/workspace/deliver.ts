@@ -38,6 +38,26 @@ export function deliverFile(o: HandOver, ws: Workspace, file: string, bytes: Buf
   return { name, link: stored.path, detail, bytes: bytes.length, ...(saved ? { saved } : {}) };
 }
 
+const PROJECT = String.raw`(?<![\\/\w-])w-[a-z0-9]{12}(?![\w-])`;
+const CALLED = String.raw`(?:(?:the |this )?(?:project |sandbox )?(?:workspace|project)(?: copy| id)?:? )?(["'\x60]?)`; // "workspace `"
+/**
+ * What he is told, without IMPEX's own number of a project (E-1953): "Final state (workspace `w-s7tgiqkkrovj` / `invoicing`)" means nothing
+ * to him, and no page takes it. The folder that is named with it stays, and so does a path on his computer that runs through it.
+ */
+export function withoutProjectIds(text: string): string {
+  const only = new RegExp(`^${CALLED}${PROJECT}\\1$`, "i");
+  const plain = (m: string) => (/^["'`]?[A-Z]/.test(m) ? "The project" : "the project");
+  return text
+    .replace(new RegExp(`${PROJECT}/(?=[\\w.])`, "g"), "") // `w-…/notes/a.md` is notes/a.md
+    .replace(new RegExp(`${CALLED}${PROJECT}\\1\\s*/\\s*(?=["'\x60\\w])`, "gi"), "") // workspace `w-…` / `folder`
+    .replace(new RegExp(`^[ \\t]*(?:[-*+][ \\t]+)?${CALLED}${PROJECT}\\1[ \\t]*(?:\\n|$)`, "gim"), "") // a line that says nothing else
+    .replace(/ ?\(([^()\n]*)\)/g, (all, inside: string) => {
+      const parts = inside.split(/,\s+/), kept = parts.filter((p) => !only.test(p.trim()));
+      return kept.length === parts.length ? all : kept.length ? `${all.startsWith(" ") ? " " : ""}(${kept.join(", ")})` : "";
+    })
+    .replace(new RegExp(`${CALLED}${PROJECT}\\1`, "gi"), plain);
+}
+
 /** Never handed over by itself: hidden and scratch folders, installed packages. */
 export const SCRATCH = /(?:^|\/)(?:\.[^/]+|node_modules|te?mp)(?:\/|$)/i;
 /** What a person opens as it is; a page or a program needs the files around it. */
@@ -65,6 +85,12 @@ function carriedBy(o: HandOver, answer: string): Set<string> {
   return out;
 }
 
+/** The list of requirements a goal kept for itself, by its name and its boxes (E-1955). When he asked for a checklist, or the answer names the file, it is part of the result. */
+const OWN_LIST = /(?:^|[-_. ])(?:acceptance|checklist|criteria)/i;
+const BOXES = /^\s*[-*+]\s+\[[ xX]\]\s/m;
+const ownList = (ws: Workspace, f: string, asked: string, answer: string): boolean =>
+  OWN_LIST.test(path.posix.basename(f)) && /\.(?:md|txt)$/i.test(f) && !/check ?list|criteria/i.test(asked) && !named(`${asked}\n${answer}`, path.posix.basename(f)) && BOXES.test(ws.read(f).toString("utf8"));
+
 /**
  * What the goal made in this project: the folders it changed something in, whole (a site with two changed pages is still one
  * site), and the loose files it changed. When the request names one of the folders, that folder is the result and the rest
@@ -77,7 +103,7 @@ function madeIn(ws: Workspace, goal: { objective: string; since: number }, answe
   const folders = new Set([...changed].map(topOf).filter(Boolean));
   const asked = [...folders].filter((d) => named(goal.objective, d));
   const whole = asked.length ? new Set(asked) : folders;
-  return all.filter((f) => (topOf(f) ? whole.has(topOf(f)) : changed.has(f) && (!asked.length || named(goal.objective, f) || named(answer, f))));
+  return all.filter((f) => (topOf(f) ? whole.has(topOf(f)) : changed.has(f) && (!asked.length || named(goal.objective, f) || named(answer, f))) && !ownList(ws, f, goal.objective, answer));
 }
 
 /**
