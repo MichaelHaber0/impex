@@ -12,5 +12,7 @@ a text, a name, a number or an id. Restarting either unit needs the owner's word
    moves the line, compares the counts. It finishes or goes back by itself, also when the connection is lost. Log: `switch.log` beside it.
 5. By hand: `sudo bash <backup folder>/rollback.sh`. Line first, then broker. It never touches data.
 
+The test is `test/unit/public-line-move.test.ts` (Linux): the same scripts on a made-up server.
+
 The broker goes first on the way there and last on the way back: an old line works with a new broker, the other way round some background
 jobs fail.

@@ -8,14 +8,13 @@ set -u
 trap '' HUP PIPE
 LINE=impex-imessage-pilot.service BROKER=impex-pilot-broker.service
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/release.env" || exit 1 # OLD and SHA, the short names of the two releases
+. "$HERE/release.env" || exit 1 # OLD and SHA, the short names of the two releases, and DROPIN, the file that chooses the new one
 exec >>"$HERE/switch.log" 2>&1
 say() { echo "$(date -u +%FT%TZ) $*"; }
 end() { say "RESULT: $1"; echo "$1" >"$HERE/result"; exit "$2"; }
-NODE=/usr/bin/node
-STATE=/var/lib/$(systemctl show -p StateDirectory --value $LINE)
-drop() { echo "/etc/systemd/system/$1.d/$2"; }
-DROPIN=99-release-main-$SHA.conf
+NODE=${MOVE_NODE:-/usr/bin/node} R=${MOVE_ROOT:-} # both only for the test, which runs this on a made-up server
+STATE=$R/var/lib/$(systemctl show -p StateDirectory --value $LINE)
+drop() { echo "$R/etc/systemd/system/$1.d/$2"; }
 running() { systemctl show -p MainPID --value "$1"; }
 # Active, the same process for 8 seconds, and started from the folder it should be.
 steady() { # unit, folder
@@ -30,12 +29,12 @@ listening() { # since (epoch)
 
 say "start: $OLD -> $SHA"
 [ -f "$STATE/accounts.sqlite" ] || end "stopped before any change: no database where it should be" 1
-for k in line broker; do [ -f "/opt/impex-imessage-$k-main-$SHA/.hashes-ok" ] || end "stopped before any change: the new $k folder is not checked" 1; done
+for k in line broker; do [ -f "$R/opt/impex-imessage-$k-main-$SHA/.hashes-ok" ] || end "stopped before any change: the new $k folder is not checked" 1; done
 [ -f "$HERE/media-ok" ] || end "stopped before any change: the try with voice notes and files has not passed" 1
 for f in line-99.conf broker-99.conf line-90-memory.conf rollback.sh state.mjs compare.mjs; do [ -s "$HERE/$f" ] || end "stopped before any change: $f is missing" 1; done
-steady $LINE "/opt/impex-imessage-line-main-$OLD" || end "stopped before any change: the line does not run $OLD" 1
-moved=no; steady $BROKER "/opt/impex-imessage-broker-main-$SHA" && moved=yes
-[ $moved = yes ] || steady $BROKER "/opt/impex-imessage-broker-main-$OLD" || end "stopped before any change: the broker runs neither release" 1
+steady $LINE "$R/opt/impex-imessage-line-main-$OLD" || end "stopped before any change: the line does not run $OLD" 1
+moved=no; steady $BROKER "$R/opt/impex-imessage-broker-main-$SHA" && moved=yes
+[ $moved = yes ] || steady $BROKER "$R/opt/impex-imessage-broker-main-$OLD" || end "stopped before any change: the broker runs neither release" 1
 
 quiet() { "$NODE" "$HERE/state.mjs" "$STATE" --quiet >"$HERE/state-now.json" 2>/dev/null && [ "$(journalctl -u $LINE --since "@$(($(date +%s) - 60))" --no-pager -o cat | grep -c typing_status)" = 0 ]; }
 wait_quiet() { local i; for i in $(seq 1 "$1"); do quiet && return 0; sleep 10; done; return 1; }
@@ -45,9 +44,9 @@ wait_quiet 20 || end "stopped before any change: somebody was talking for 4 minu
 if [ $moved = no ]; then
   say "broker: switching"
   cp "$HERE/broker-99.conf" "$(drop $BROKER $DROPIN)" && systemctl daemon-reload && systemctl restart $BROKER
-  if ! steady $BROKER "/opt/impex-imessage-broker-main-$SHA"; then
+  if ! steady $BROKER "$R/opt/impex-imessage-broker-main-$SHA"; then
     rm -f "$(drop $BROKER $DROPIN)"; systemctl daemon-reload; systemctl restart $BROKER
-    steady $BROKER "/opt/impex-imessage-broker-main-$OLD" && end "went back: the new broker did not stay up; the line was never stopped" 3
+    steady $BROKER "$R/opt/impex-imessage-broker-main-$OLD" && end "went back: the new broker did not stay up; the line was never stopped" 3
     end "BROKEN: the broker does not start on either release" 9
   fi
 fi
@@ -69,11 +68,11 @@ cp "$HERE/line-90-memory.conf" "$(drop $LINE 90-memory.conf)"
 systemctl daemon-reload && systemctl start $LINE
 say "line: started, $n files copied, $(($(date +%s) - since)) s since the stop"
 good=yes
-steady $LINE "/opt/impex-imessage-line-main-$SHA" || good="the line did not stay up"
+steady $LINE "$R/opt/impex-imessage-line-main-$SHA" || good="the line did not stay up"
 [ "$good" = yes ] && { listening "$since" || good="the line does not listen"; }
 [ "$good" = yes ] && { say "line: listens after at most $(($(date +%s) - since)) s"; "$NODE" "$HERE/state.mjs" "$STATE" >"$HERE/state-after.json" && "$NODE" "$HERE/compare.mjs" "$HERE/state-before.json" "$HERE/state-after.json" || good="something is missing in the database"; }
 if [ "$good" = yes ]; then end "done: line and broker run $SHA" 0; fi
 say "going back: $good"
 bash "$HERE/rollback.sh"
-steady $LINE "/opt/impex-imessage-line-main-$OLD" && end "went back to $OLD: $good" 6
+steady $LINE "$R/opt/impex-imessage-line-main-$OLD" && end "went back to $OLD: $good" 6
 end "BROKEN: $good, and the old line does not start either" 9
