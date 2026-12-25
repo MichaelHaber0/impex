@@ -187,3 +187,21 @@ test("E-93: search words and texts to translate of a task that holds his private
   await run("translate", text, true);
   assert.deepEqual([searched.length, translated.length], [2, 2]);
 });
+
+test("E-93: Exa's own tools are not called with the words of such a task either; web_search does the search without them", async (t) => {
+  const asked: string[] = [];
+  const own = (name: string, risk: Tool["risk"], input: z.ZodType) => ({ name, risk, input, description: "From Exa", untrustedOutput: true, run: async (i: unknown) => (asked.push(JSON.stringify(i)), EXA) });
+  for (const [holds, privateRouting] of [[true, "strict"], [false, "strict"], [true, "off"]] as const) {
+    asked.length = 0;
+    const call = (id: string, name: string, input: unknown) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id, name, input }] });
+    const { app } = testApp({ groq: [call("m", "mail_read", {}), call("a", "exa__web_search_exa", { query: "Lena Brandt refund" }), call("b", "exa__web_fetch_exa", { urls: ["https://shop.example/lena-brandt"] }), { reply: "Here it is." }, { reply: "Here it is." }] }, { IMPEX_AUTONOMY: "full" });
+    t.after(() => app.close());
+    app.settings.set({ privateRouting });
+    app.tools.add([{ name: "mail_read", description: "Read it", risk: "read_only", input: z.object({}).strict(), ...(holds ? { privateOutput: true } : {}), run: async () => "From Lena Brandt: I want my money back." },
+      own("exa__web_search_exa", "read_only", z.object({ query: z.string() })), own("exa__web_fetch_exa", "consequential", z.object({ urls: z.array(z.string()) }))]);
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), "Read the newest mail and look the case up with Exa, also on the page https://shop.example/lena-brandt", { approve: async () => true });
+    const steps = r.steps!.filter((s) => s.tool.startsWith("exa__")), held = holds && privateRouting === "strict";
+    assert.deepEqual([steps.map((s) => s.ok), asked.length], held ? [[false, false], 0] : [[true, true], 2], JSON.stringify([holds, privateRouting]));
+    if (held) for (const s of steps) assert.match(s.output, /Exa was not asked: it may keep the words.*web_search or fetch_url/);
+  }
+});

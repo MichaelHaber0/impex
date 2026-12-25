@@ -78,8 +78,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   own message when he calls it confidential or it holds a card, IBAN or social security number, and what the PC reports for `pc_do`.
   Rules in the prompt leave out addresses and names; lessons from private tasks stay in private conversations. His own model endpoint
   counts as private only with `IMPEX_CUSTOM_PRIVATE=on`. What a private task leaves behind keeps the mark (E-1498): lists,
-  reminders, goals, skills, workflows, old messages found again, inline replies to a private report; words he dictates stay
-  ordinary. Its search words do not go to Exa, nor its text to MyMemory, which keeps every text. Mocked only.
+  reminders, goals, skills, workflows, project folders, summaries and alerts, old messages found again, inline replies to a private
+  report, question or list; so does a run that a new mail starts. Words he dictates stay ordinary. The event log keeps no words of a
+  private task's failed call. Its search words do not go to Exa, nor its text to MyMemory, which keeps every text. Mocked only.
+- Which files a command shows is read from the command (E-93, `src/models/command-files.ts`): wildcards, `grep -r`, `find -exec`, `xargs`,
+  variables, loops, python/node/perl code, PowerShell; copies, new names and IMPEX's own `data/` count too. 3,600 random commands really run in
+  bash: of 1,088 that showed a private file none missed, 36 marked for nothing. Not seen: what a program opens by itself.
 - Which private route exists (ADR-0221, E-610, `src/models/private-routes.ts`): `app.privateRoutes()`, the status page's "Business
   data" item and a doctor line say, per route (Ollama on this computer, Groq, Cerebras, Cloudflare, OVH keyless), whether it is
   usable, tight (free allowance below one business step: Groq's 8,000 tokens a minute), scarce (OVH: one request a year),

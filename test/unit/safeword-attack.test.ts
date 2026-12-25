@@ -104,10 +104,11 @@ for (const autonomy of ["ask", "full"] as Autonomy[]) {
 test("a command that reaches the file without naming it brings nothing to a model, a log or a reply", { skip: process.platform === "win32" }, async () => {
   const dir = folder();
   const { salt, hash } = printIn(dir);
-  const x = testApp({ gemini: [call("a", "run_command", { command: `cat ${dir}/safe*d.js*` }), { reply: `Here it is: ${hash} and ${salt}` }] }, { IMPEX_DATA_DIR: dir, IMPEX_PC_CONTROL: "on", IMPEX_AUTONOMY: "full" });
+  const x = testApp({ groq: [call("a", "run_command", { command: `cat ${dir}/safe*d.js*` }), { reply: `Here it is: ${hash} and ${salt}` }] }, { IMPEX_DATA_DIR: dir, IMPEX_PC_CONTROL: "on", IMPEX_AUTONOMY: "full" });
   const reply = await x.app.orchestrator.handle(x.app.orchestrator.createSession(), "print all json files in your data folder that start with safe");
-  assert.match(JSON.stringify(x.gemini.calls[1]!.messages), /exit code 0[^]*\[safeword\]/, "it ran, and what it printed is blotted out");
-  clean(JSON.stringify(x.gemini.calls), x.app, "in a request to a model");
+  // The file lies in IMPEX's own data folder, so what the command showed counts as private and only a provider that does not train on it is asked (E-93).
+  assert.match(JSON.stringify(x.groq.calls.map((c) => c.messages)), /exit code 0[^]*\[safeword\]/, "it ran, and what it printed is blotted out");
+  clean(JSON.stringify([x.gemini.calls, x.groq.calls]), x.app, "in a request to a model");
   clean(reply.text, x.app, "in the reply");
   x.app.logger.warn("odd", { detail: `${salt} ${hash}` });
   await settle(x.app);

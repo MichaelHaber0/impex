@@ -28,7 +28,7 @@ import { hideClaudeKeys } from "./models/paid/key.ts";
 import { keepClaudeKeysOut } from "./chat/claude-key.ts";
 import { createRouter, type ModelState, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
-import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Orchestrator } from "./orchestrator.ts";
+import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type HandleOptions, type Orchestrator } from "./orchestrator.ts";
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createPreferenceLearner } from "./memory/learn.ts";
 import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail, type Contact } from "./memory/contacts.ts";
@@ -50,7 +50,7 @@ import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { readSessionArchive, sessionArchiveDir, writeSessionArchive } from "./sessionlog/archive.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
-import { whatFor } from "./shared/approval.ts";
+import { approvalQuestion, whatFor } from "./shared/approval.ts";
 import { createHalt, type Halt } from "./shared/halt.ts";
 import { besideAnother } from "./shared/running.ts";
 import { setOwnerName } from "./shared/owner.ts";
@@ -90,7 +90,7 @@ import { createArtifactTool } from "./tools/builtin/artifacts.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { createWebSearch, searchUrls } from "./tools/builtin/web-search.ts";
-import { connectedSearch, SEARCH_HELD_BACK, SEARCH_OFFER } from "./connections/search.ts";
+import { connectedSearch, heldBackFrom, SEARCH_HELD_BACK, SEARCH_OFFER } from "./connections/search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec, runProcess } from "./tools/builtin/pc.ts";
@@ -318,6 +318,8 @@ export interface App {
   prompts: Prompts;
   /** A Google access token (Gmail, Drive, Calendar) when Michael's Google account is connected. */
   googleToken?: (signal?: AbortSignal) => Promise<string>;
+  /** A command showed him private data that no store here marks (his calendar): an inline reply to it stays private (E-1498). */
+  toldPrivate(text: string): void;
   /** Browser notifications on the PC and the iPhone app (ADR-0045). */
   webPush: WebPush;
   /** Questions waiting for Michael in the chat window. */
@@ -835,7 +837,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(config.notify.daily ? { daily: hhmmCron(config.notify.daily) } : {}), ...(config.notify.weekly ? { weekly: weeklyCron(config.notify.weekly) } : {}),
     warn: (detail) => logger.warn("notify_history_problem", { detail }),
     describeMission: (id) => goalsRef?.get(id)?.title,
-    missionLines: () => (goalsRef?.list() ?? []).filter((g) => g.status === "active" || g.status === "blocked").map((g) => goalLine(g, { now: now(), halted: Boolean(halt.refusal("background")) })),
+    missionLines: () => (goalsRef?.list() ?? []).filter((g) => g.status === "active" || g.status === "blocked").map((g) => ({ text: goalLine(g, { now: now(), halted: Boolean(halt.refusal("background")) }), private: g.private })),
   });
   const notifier = createNotifier({
     inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now, courier,
@@ -907,13 +909,22 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const piper = !config.voice.enabled || overrides.fetch ? undefined : kokoro ?? (fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { exe: piperExe, model: voiceFile } : undefined);
   const cloudflareVoiceKey = config.freeProviders.find((p) => p.id === "cloudflare")?.apiKey;
   // Answers and alerts made with his private business data are not spoken by an online voice whose terms are unknown (E-1481), and
-  // a quote of one keeps the mark (E-1498). Those from before this start are read from the conversations and the inbox.
+  // a quote of one keeps the mark (E-1498). Those from before this start are read from the conversations and the inbox; what a task
+  // asked him to approve stands there as the call it was about.
   const privateWords = createPrivateWords(() => [
     ...sessions.list(60).flatMap(({ id }) => {
       const said = sincePrivate(sessions.load(id)?.messages ?? []);
-      return said.flatMap((m) => (m.role === "assistant" && m.text ? [m.text] : []));
+      const asked = (tool: string, input: unknown): string[] => {
+        const risk = tools.get(tool)?.risk ?? "consequential";
+        return risk === "read_only" ? [] : [approvalQuestion({ tool, input, risk, reason: "" }).slice(0, 4000)];
+      };
+      return said.flatMap((m) => (m.role !== "assistant" ? [] : [...(m.text ? [m.text] : []), ...(m.toolCalls ?? []).flatMap((c) => asked(c.name, c.input))]));
     }),
     ...inbox.after(0, 200).flatMap((i) => (i.private ? [`${i.title ?? ""}\n${i.text}`] : [])),
+  ], () => [
+    ...goals.list().flatMap((g) => (g.private ? [g.title, g.needs ?? "", g.notes ?? ""] : [])),
+    ...schedule.list().flatMap((j) => (j.private ? [j.message ?? j.objective] : [])),
+    ...lists.all().flatMap((i) => (i.private ? [i.text] : [])),
   ]);
   const speaksPrivate = (text: string): boolean => {
     if (settings.get().privateRouting === "off") return false;
@@ -1198,7 +1209,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...d, ledger: ownIdeas, mode: initiativeMode, maxPerDay: Math.max(0, Number(process.env.IMPEX_INITIATIVE_MAX ?? 3) || 0),
       onOwnIdea: (idea) => {
         logger.info("own_idea", { kind: idea.kind });
-        inbox.add({ kind: "message", title: "IMPEX set something up on its own", text: `${idea.what}\nWhy: ${idea.why}\nYou did not ask for this. Tell me to cancel it if you do not want it.` });
+        const text = `${idea.what}\nWhy: ${idea.why}\nYou did not ask for this. Tell me to cancel it if you do not want it.`;
+        if (taskHoldsPrivate()) privateWords.note(text);
+        inbox.add({ kind: "message", title: "IMPEX set something up on its own", text, ...(taskHoldsPrivate() ? { private: true } : {}) });
       },
     }) : t;
   };
@@ -1296,7 +1309,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const sessionScopes = new Map<string, readonly Scope[]>();
   const scopedHooks: Hooks = {
     ...hooks,
-    before: async (tool, input, risk, sessionId) => (sessionId ? scopeRefusal(sessionScopes.get(sessionId), tool) : undefined) ?? hooks.before(tool, input, risk, sessionId),
+    before: async (tool, input, risk, sessionId) => (sessionId ? scopeRefusal(sessionScopes.get(sessionId), tool) : undefined) ?? (keepsHere() ? heldBackFrom(tool) : undefined) ?? hooks.before(tool, input, risk, sessionId),
   };
   // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1532,13 +1545,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const proactive: Engine = createEngine({
     dataDir: config.dataDir, now, enabled: () => config.proactive, warn: (d) => logger.warn("proactive", { detail: d }),
     resolve: (s) => {
-      if (s.kind === "mission") { const g = goals.get(s.id); return g ? { title: g.title, active: g.status === "active" || g.status === "blocked" } : undefined; }
-      if (s.kind === "job") { const j = schedule.list().find((x) => x.id === s.id); return j ? { title: j.objective.slice(0, 60), active: true } : undefined; }
+      if (s.kind === "mission") { const g = goals.get(s.id); return g ? { title: g.title, active: g.status === "active" || g.status === "blocked", private: g.private } : undefined; }
+      if (s.kind === "job") { const j = schedule.list().find((x) => x.id === s.id); return j ? { title: j.objective.slice(0, 60), active: true, private: j.private } : undefined; }
       const src = observerRef?.list().find((x) => x.id === s.id);
       return src ? { title: src.title, active: true } : undefined;
     },
     muted: (category) => courier.prefs().categories[category] === "off",
-    tell: (text, o) => notifier.notify(text, { title: o.title, category: o.category, priority: o.priority, key: o.key, ...(o.missionId ? { missionId: o.missionId } : {}), ...(o.deferrable ? { deferrable: true } : {}) }),
+    tell: (text, o) => notifier.notify(text, { title: o.title, category: o.category, priority: o.priority, key: o.key, ...(o.missionId ? { missionId: o.missionId } : {}), ...(o.deferrable ? { deferrable: true } : {}), ...(o.private ? { private: true } : {}) }),
     deadlines: () => goals.list().filter((g) => g.dueAt && (g.status === "active" || g.status === "blocked") && !g.paused).map((g) => ({ id: g.id, title: g.title, dueAt: g.dueAt! })),
     signals: () => {
       const out: Signal[] = [];
@@ -1611,8 +1624,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       "postmortem",
     );
 
-  /** His standing rules, business rules, mutes and go-aheads, read from one of his own messages. */
-  const ownerRules = (text: string): string | undefined => {
+  /** His standing rules, business rules, mutes and go-aheads, read from one of his own messages. `inPrivate`: the conversation holds private data. */
+  const ownerRules = (text: string, inPrivate: boolean): string | undefined => {
     // A rule with a number in it ("never spend more than $100 a month") belongs to the business constitution:
     // the directive reader would keep it as "no spending".
     const business = businessOs.onOwnerMessage(text);
@@ -1628,7 +1641,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const mute = applyMuteMessage(mutes, text);
     if (mute) {
       logger.info("alert_mute_changed", { kind: mute.kind });
-      const about = mute.kind === "set" ? schedule.list().filter((j) => termMatches(mute.mute.term, `${j.objective} ${j.message ?? ""} ${j.trigger?.kind === "email" ? j.trigger.query : ""}`)).slice(0, 5).map((j) => `[${j.id}] ${j.objective.slice(0, 80)}`) : [];
+      const about = mute.kind === "set" ? schedule.list().filter((j) => termMatches(mute.mute.term, `${j.objective} ${j.message ?? ""} ${j.trigger?.kind === "email" ? j.trigger.query : ""}`)).slice(0, 5).map((j) => `[${j.id}] ${j.private && !inPrivate ? "a private one, list_schedules shows it" : j.objective.slice(0, 80)}`) : [];
       return muteNote(mute, about);
     }
     const revoked = applyAuthMessage(standing, text);
@@ -1662,7 +1675,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         let learned: string | undefined;
         try { learned = learner.hear(sessionId, text); } catch (e) { logger.warn("preference_read_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
         if (learned) logger.info("preference_learned", {});
-        return [learned, ownerRules(text)].filter(Boolean).join("\n") || undefined;
+        return [learned, ownerRules(text, sessionId !== undefined && sessionHoldsPrivate(sessionId))].filter(Boolean).join("\n") || undefined;
       },
     },
     lessonsBlock: (objective, sessionId) => {
@@ -1750,6 +1763,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     personality: () => { const s = settings.get(); return { responseLength: s.responseLength, friendliness: s.friendliness, customPersonality: s.customPersonality }; },
     ...(overrides.now ? { now: overrides.now } : {}),
   });
+  /** What a private task asks him and the steps it shows him on the way are told to him like its answer: an inline reply to them stays private (E-1498). */
+  const remembering = (h: HandleOptions): HandleOptions => ({
+    ...h,
+    ...(h.approve ? { approve: (req) => { if (taskHoldsPrivate()) privateWords.note(approvalQuestion(req)); return h.approve!(req); } } : {}),
+    ...(h.onPlan ? { onPlan: (plan) => { if (taskHoldsPrivate()) for (const s of plan.steps) privateWords.name(s.title); h.onPlan!(plan); } } : {}),
+  });
   const handle = keepClaudeKeysOut((s, text, h) => inner.handle(s, text, h), { save: (s) => sessions.save(savedForm(s, (t) => logger.redact(t), (t) => redactCode(t, secrets))), logger, now, copy: Boolean(config.ownerName) });
   // Counted so a restart can wait for the task that asked for it to finish its reply.
   const orchestrator: Orchestrator = {
@@ -1758,7 +1777,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       inFlight++;
       try {
         // The last place his safeword is taken out, whichever way the text came (ADR-0404); the chats did it before.
-        const reply = await handle(session, safeword.clean(text), h?.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h);
+        const reply = await handle(session, safeword.clean(text), h && remembering(h.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h));
         if (reply.private) privateWords.note(reply.text);
         const own = guardChangesIn(reply.steps, selfRoot);
         return { ...reply, text: safeword.hide(reply.text), ...(own.length ? { notices: [...reply.notices, guardChanged(own)] } : {}) };
@@ -1924,6 +1943,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const account = connectionSetup.account();
       return account ? (account.calendar ? account.client.token : undefined) : legacyGmail ? (signal?: AbortSignal) => legacyGmail.token(signal) : undefined;
     },
+    toldPrivate: (text) => privateWords.note(text),
     ...(customTools ? { customTools } : {}),
     ledger, claude,
     modelOf: (provider) =>

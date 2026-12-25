@@ -139,9 +139,9 @@ export function createNotifier(opts: NotifierOptions): Notifier {
     return sendThrough(p.text, { ...(p.title ? { title: p.title } : {}), ...(p.files ? { files: p.files } : {}), ...(p.skip ? { skipChannels: p.skip } : {}), ...(p.urgent ? { urgent: true } : {}), key: entry.id },
       new Set(entry.channels.filter((c) => c.state !== "failed").map((c) => c.name)));
   });
-  courier?.onSummary(async (kind, text, ids) => {
-    const r = await deliver(text, { title: kind === "daily" ? "Daily summary" : kind === "weekly" ? "Weekly summary" : "While things were busy", category: "summary", priority: "normal", key: `summary:${kind}:${new Date(now()).toISOString().slice(0, kind === "weekly" ? 10 : 13)}`, private: ids.some((id) => courier.get(id)?.private) });
-    if (r.delivered.length) courier.summarized(ids);
+  courier?.onSummary(async (kind, s) => {
+    const r = await deliver(s.text, { title: kind === "daily" ? "Daily summary" : kind === "weekly" ? "Weekly summary" : "While things were busy", category: "summary", priority: "normal", key: `summary:${kind}:${new Date(now()).toISOString().slice(0, kind === "weekly" ? 10 : 13)}`, private: s.private });
+    if (r.delivered.length) courier.summarized(s.ids);
   });
 
   async function deliver(text: string, o: NotifyOptions = {}): Promise<NotifyResult> {
