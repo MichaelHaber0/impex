@@ -39,7 +39,7 @@ import { asksForNow, askToRemember, inUsersWords, notRemembered, ownSentence, pl
 import { QuotaError, START_WORDS, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { calendarSays, wrongWeekday } from "../shared/weekdays.ts";
 import { askedBefore, askedSomething, COMMON_SENSE, LAST_ANSWER_WRONG, needsTalk, rejectsAnswer } from "../shared/common-sense.ts";
-import { answersQuestion, exchanges, goesBackTo, needsFromHim } from "../shared/his-answer.ts";
+import { answersQuestion, exchanges, goesBackTo, asksOnlyLooks, needsFromHim } from "../shared/his-answer.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
 import { quoteLines, repliesTo } from "../shared/quoted.ts";
@@ -705,7 +705,8 @@ export class PlatformChat {
       const madeNone = () => (files.files.length ? undefined : wants);
       /** A question back or a sentence is no document; what has a title or a table is one, and IMPEX makes the file of it. */
       const isWhole = (answer: string) => answer.length >= (closing ? 200 : /^(?:#{1,3} |\|)/m.test(answer) ? 300 : 700);
-      const fileMissing = (answer: string) => { const kind = bg || did.has("start_job") || did.has("schedule_job") || this.work?.working(account) ? undefined : madeNone(); return kind && !isWhole(answer) && !needsFromHim(answer) ? kind : undefined; };
+      const hasFigures = (text.match(/\d[\d.,]*/g) ?? []).length > 1; // what goes in is in his message: how it looks is no question for him (E-2018)
+      const fileMissing = (answer: string) => { const kind = bg || did.has("start_job") || did.has("schedule_job") || this.work?.working(account) ? undefined : madeNone(); return kind && !isWhole(answer) && (!needsFromHim(answer) || (hasFigures && asksOnlyLooks(answer))) ? kind : undefined; };
       const long = !bg && !o.voice && wantsLongText(request); // it takes a free model longer than an answer does (E-1628)
       if (long) o.onStep?.("writing");
       /** What was done that is worth an answer when no model is left: not a note alone while the file or the text is missing (E-1786). */

@@ -8,7 +8,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../../src/tools/registry.ts";
 import { createDirectiveStore, actionsOf } from "../../src/directives/store.ts";
-import { applyOwnerMessage, liftsRule, untilIn } from "../../src/directives/owner.ts";
+import { applyOwnerMessage, liftsRule, setsRule, untilIn } from "../../src/directives/owner.ts";
 import { ruleTools } from "../../src/directives/tools.ts";
 import { runWithOrigin } from "../../src/brain/initiative.ts";
 import { mergeDocs } from "../../src/cli/sync.ts";
@@ -209,3 +209,29 @@ test("the PC/server sync: a rule set on one side holds on the other; a lift is n
   assert.equal((merged.directives as Array<{ status: string }>)[0]!.status, "lifted");
 });
 
+test("E-2026: what he dictates to somebody is no rule for IMPEX, and what he says to IMPEX still is", () => {
+  const fresh = () => createDirectiveStore({ dataDir: tmp(), now: () => T0 }), o = { businesses: ["saunders"], now: T0 };
+  for (const text of [
+    'Email bob@example.com the quote and tell him "don\'t send anything until Monday, no emails".', "Tell Jane not to email anyone until Friday.", "Email Bob that we don't mail orders until Monday.",
+    "tell my brother no texts until tomorrow", "Text Ana: “stop posting the photos for now”", "Ask Rita to stop emailing the clients for now, and send me her reply.",
+  ]) {
+    assert.equal(applyOwnerMessage(fresh(), text, o), undefined, text);
+  }
+  assert.equal(setsRule("Tell Jane not to email anyone until Friday."), false, "nor with the model's tool");
+  for (const text of [
+    "Don't send any emails until Monday.", "tell Bob I'm away, and no emails to anyone until Monday", "Don't tell Bob or email anyone until Monday", "Don't email customers until I say so", "I told you, no emails until Monday",
+    "never text or email my clients", "Tell me first and don't email anyone until Monday", 'My rule: "no emails until Monday"', "Email Bob the quote. No more emails after that until Monday.",
+    // Lost by the first version of this rule: words to a part of IMPEX, and orders beside something dictated.
+    "tell the system no emails until monday", "tell all your jobs to stop texting customers until i say so", "Tell Bob I'm away - no emails to anyone until Monday", "Tell Bob yes. No emails until Monday.", 'write this down: "no emails until Monday"',
+    "Tell Saunders to stop emailing customers until I say so", "Tell Outreach to stop emailing until Monday", "Tell them no emails until Monday", "Tell Bob I'm away stop emailing people until Monday",
+    "stop the text messages that we send to clients until monday", "Tell Impex no emails until Monday", "Tell Bob I'm away no emails until Monday", "Tell My Scheduler don't email anyone until Monday", "Tell him we're closed so don't email anyone until Monday",
+  ]) {
+    assert.equal(applyOwnerMessage(fresh(), text, o)?.kind, "set", text);
+  }
+  assert.equal(setsRule("Tell Saunders to stop emailing customers until I say so", "saunders"), true, "words to his business are for IMPEX");
+  const store = fresh();
+  applyOwnerMessage(store, "Don't email anyone until I say so", o);
+  for (const text of ['Tell Bob "you can email me again"', "tell bob you can email me again", "let jane know that she can resume emailing clients", "ask bob to resume his emails"]) assert.equal(applyOwnerMessage(store, text, o), undefined, text);
+  assert.equal(applyOwnerMessage(store, "You can email people again", o)?.kind, "lift");
+  for (const u of ["tell a ", "tell bob ", 'email "', "email bob that we ", "a "]) { const from = performance.now(); setsRule(u.repeat(4000)); assert.ok(performance.now() - from < 300, u); }
+});

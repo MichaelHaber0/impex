@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { extractRequirements } from "../../src/brain/requirements.ts";
 import { applyPlanUpdate, criticalPath, findCycle, planFromObjective, planLevel, readySteps, renderPlan, uncoveredRequirements, type Plan } from "../../src/brain/plan.ts";
-import { decideCompletion } from "../../src/brain/completion.ts";
+import { enoughPlaces, decideCompletion } from "../../src/brain/completion.ts";
 import { type ActionReceipt, dictatedActionDone } from "../../src/brain/verifier.ts";
 import { evidenceNote, taskEvidence } from "../../src/brain/evidence.ts";
 import { bounded } from "../../src/brain/agent.ts";
@@ -392,4 +392,30 @@ test("a list inside a quoted, forwarded or pasted email is never a requirement (
   // His own list still works, also when an email follows it.
   assert.equal(extractRequirements(`Please do all of this:\n- Summarise the email below\n- Draft a reply\n\nFrom: x@example.com\nPlease do the following:\n${list}`).length, 2);
   assert.equal(extractRequirements("Do the following:\n- Send the invoice\n- Post the update\n---\nthanks").length, 2);
+});
+
+test("E-2024: a shop only the model had picked may be swapped once the answer gives as many read shops as he asked for", () => {
+  const ASK = "Compare the price of a Raspberry Pi 5 with 8GB at three online shops and tell me which is cheapest, with links.";
+  const read = (...hosts: string[]) => hosts.map((h) => ({ tool: "fetch_url", ok: true, input: { url: `https://www.${h}/item` } }));
+  const row = (shop: string, price: string) => `| ${shop} | ${price} | https://www.${shop}/item |`;
+  const answer = [row("canakit.com", "$175.00"), row("sparkfun.com", "$180.00"), row("adafruit.com", "$200.00")].join("\n");
+  const three = read("canakit.com", "sparkfun.com", "adafruit.com");
+  assert.equal(enoughPlaces(ASK, three, answer), true);
+  assert.equal(enoughPlaces(ASK, three.slice(0, 2), answer), false, "one of the three was never read");
+  assert.equal(enoughPlaces(ASK, [...three.slice(0, 2), { ...three[2]!, ok: false }], answer), false, "one could not be read");
+  assert.equal(enoughPlaces(ASK, three, answer.split("\n").slice(0, 2).join("\n")), false, "two are not three");
+  assert.equal(enoughPlaces(ASK, three, answer.replace("$200.00", "no price")), false, "a shop without a figure");
+  assert.equal(enoughPlaces(ASK, read("canakit.com"), [1, 2, 3].map(() => row("canakit.com", "$175")).join("\n")), false, "one shop three times");
+  for (const bad of ["Pi 5 8GB: price not shown", "blocked, error 403", "no price found on 12/25"]) assert.equal(enoughPlaces(ASK, three, answer.replace("$200.00", bad)), false, bad);
+  assert.equal(enoughPlaces(ASK, read("canakit.com", "sparkfun.com", "shop.sparkfun.com"), [row("canakit.com", "$175"), row("sparkfun.com", "$180"), row("shop.sparkfun.com", "$181")].join("\n")), false, "one shop under two names");
+  assert.equal(enoughPlaces(ASK, read("canakit.com", "sparkfun.com", "duckduckgo.com"), [row("canakit.com", "$175"), row("sparkfun.com", "$180"), row("duckduckgo.com", "$170")].join("\n")), false, "a search page is no shop");
+  assert.equal(enoughPlaces("Compare prices at some shops.", three, answer), false, "no number to count against");
+  const reasons = (title: string, objective = ASK, more: object = {}, placesDone = true) =>
+    decideCompletion({ ...facts, objective, placesDone, plan: { steps: [{ title: "Get price at CanaKit (done)", status: "done", note: "$175" }, { title, status: "skipped", note: "403", ...more }] } }).reasons;
+  const open = ["steps_failed_or_skipped"];
+  assert.deepEqual(reasons("Get price at Micro Center"), []);
+  assert.deepEqual(reasons("Get price at Micro Center", ASK, {}, false), open);
+  assert.deepEqual(reasons("Get price at Micro Center", `${ASK} One of them must be Micro Center.`), open, "a shop he named");
+  assert.deepEqual(reasons("Get price at Micro Center", ASK, { req: ["R1"] }), open);
+  for (const title of ["Look up the exchange rate on XE", "Find the opening hours at Micro Center", "Send the result to Dana at Micro Center", "Write the comparison", "Compare the prices"]) assert.deepEqual(reasons(title), open, title);
 });
