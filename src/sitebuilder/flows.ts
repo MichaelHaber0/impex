@@ -3,7 +3,7 @@
 // "the add button works" is shown, not claimed. Targets are plain words (a button's text, a field's label) or a CSS
 // selector; a flow stops at its first failed step and keeps a screenshot of that moment.
 import { z } from "zod";
-import type { PageSession, Viewport } from "./runner.ts";
+import type { Box, PageSession, Viewport } from "./runner.ts";
 import { DEFAULT_VIEWPORTS } from "./runner.ts";
 
 const target = z.string().min(1).max(200).describe("Visible text of a button or link, a field's label or placeholder, or a CSS selector starting with # . or [ (or css:...).");
@@ -36,13 +36,25 @@ export type Flow = z.infer<typeof flowSchema>;
 
 export interface StepResult { index: number; do: string; ok: boolean; detail: string }
 export interface FlowResult { name: string; viewport: string; ok: boolean; steps: StepResult[]; errors: string[]; failShot?: Buffer;
+  /** Why it failed, when that may speak against the flow and not against the site. */
+  fault?: Fault;
+  /** How often it tried to send a form. */
+  tries: number;
   /** Paths of the pages whose form this flow filled in, really sent, and then looked at the result of (E-1394). */
   sent: string[];
   /** Those of `sent` that a script on the page answered: the flow saw what it expected, where the message went is not known. */
   answered: string[];
   /** Forms it filled in and tried to send that did not go, and why. `unproven`: a script did something with it, and no step says that this was right. */
-  unsent: Array<{ page: string; why: string; unproven?: true }>;
+  unsent: Array<{ page: string; why: string; unproven?: true; /** The first new words the page showed. */ shows?: string }>;
 }
+
+/**
+ * What a flow, and not the site, may be to blame for: "missing" = it looks for a control or a page the site does not have,
+ * "hidden" = the control is there and not shown at this width, "words" = it expects words after a form that the browser
+ * really sent away.
+ */
+export type Fault = "missing" | "hidden" | "words";
+class FlowFault extends Error { readonly fault: Fault; constructor(fault: Fault, message: string) { super(message); this.fault = fault; } }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -73,7 +85,7 @@ const FIND = String.raw`(kind, t) => {
  * What the page really has, said with a target that was not found (E-1299): on the owner's PC the model guessed a button's
  * name eight times, at 80 seconds a check, because the refusal never said which names exist.
  */
-async function namesHere(p: PageSession, kind: "click" | "field", wanted: string): Promise<string> {
+async function notHere(p: PageSession, kind: "click" | "field", wanted: string, said: string): Promise<Error> {
   const r = await p.evaluate<{ at: string; names: string[]; more: number; hidden: boolean; width: number }>(`(() => {
     const vis = (e) => { const r = e.getBoundingClientRect(); return r.width >= 1 && r.height >= 1 && getComputedStyle(e).visibility !== 'hidden'; };
     const say = (s) => (s || '').toString().replace(/\\s+/g, ' ').trim().slice(0, 50);
@@ -86,11 +98,12 @@ async function namesHere(p: PageSession, kind: "click" | "field", wanted: string
     const hidden = Array.from(document.querySelectorAll('button,a[href],[role=button],input,textarea,select')).some((e) => !vis(e) && [e.textContent, e.getAttribute('aria-label'), e.labels && e.labels[0] && e.labels[0].textContent].some((x) => say(x).toLowerCase() === want));
     return { at: location.pathname + location.hash, names: names.slice(0, 12), more: Math.max(0, names.length - 12), hidden, width: innerWidth };
   })()`).catch(() => undefined);
-  if (!r) return "";
+  if (!r) return new Error(said);
   const what = kind === "field" ? "fields" : "buttons and links";
   // The menu button of a phone, looked for at desktop width: the control is there, the flow runs at the wrong width.
   const why = r.hidden ? ` It is on the page but hidden at this width (${r.width}px)${r.width > 700 ? ': if it is the menu button of small screens, give this flow viewport: "mobile"' : ""}.` : "";
-  return why + (r.names.length ? ` The ${what} on ${r.at} are: ${r.names.map((n) => `"${n}"`).join(", ")}${r.more ? ` and ${r.more} more` : ""}.` : ` ${r.at} has no visible ${what}.`);
+  const text = said + why + (r.names.length ? ` The ${what} on ${r.at} are: ${r.names.map((n) => `"${n}"`).join(", ")}${r.more ? ` and ${r.more} more` : ""}.` : ` ${r.at} has no visible ${what}.`);
+  return new FlowFault(r.hidden ? "hidden" : "missing", text);
 }
 
 async function locate(p: PageSession, kind: "click" | "field", t: string): Promise<{ x: number; y: number; covered: boolean; name: string; nav: boolean; sends: boolean } | undefined> {
@@ -117,9 +130,9 @@ async function quiet(p: PageSession, mark: number, expectNav = false): Promise<v
  * outside service as its address, whose sending a script cancelled without any request of its own, lost the message, also
  * when the page then says thank you (E-1397).
  */
-interface Forms { filled: boolean; /** The last try to send a form. */ last?: Attempt | undefined; /** The steps after the one that runs now. */ next: Step[]; /** Expect steps after a reload that held before anything was filled in. */ atOpen: Set<Step> }
-interface Attempt { page: string; before: string; from: number; wentOut: number; refusals: number; scriptCalls: number; /** The form's own address, when that is a mail address or another site. */ away?: string; /** Expect steps that held already before sending. */ held: Set<Step>; reloaded?: true; sent?: "browser" | "words" }
-type Outcome = { sent: true } | { sent: false; why: string; unproven?: true };
+interface Forms { filled: boolean; tries: number; /** The last try to send a form. */ last?: Attempt | undefined; /** The steps after the one that runs now. */ next: Step[]; /** Expect steps after a reload that held before anything was filled in. */ atOpen: Set<Step>; /** How many message boxes the page had opened before the last step that did something: what those since then said was read by a visitor (E-1399). */ boxes: number }
+interface Attempt { page: string; before: string; from: number; wentOut: number; refusals: number; scriptCalls: number; boxes: number; /** The form's own address, when that is a mail address or another site. */ away?: string; /** Expect steps that held already before sending. */ held: Set<Step>; reloaded?: true; sent?: "browser" | "words" }
+type Outcome = { sent: true } | { sent: false; why: string; unproven?: true; shows?: string };
 // The words on a button made with <input> are read by a visitor like any others.
 const PAGE_TEXT = "((document.body ? document.body.innerText : '') + Array.from(document.querySelectorAll('input[type=submit],input[type=button]')).filter((e) => e.offsetParent).map((e) => '\\n' + e.value).join(''))";
 const pageNow = (p: PageSession) => p.evaluate<{ page: string; text: string }>(`({ page: location.pathname, text: ${PAGE_TEXT} })`);
@@ -132,11 +145,22 @@ async function holding(p: PageSession, steps: Step[]): Promise<Set<Step>> {
 }
 const looksOnly = (s: Step) => s.do === "expect" || s.do === "wait" || s.do === "reload";
 
+/** What stands in the text fields of the form about to be sent; nothing where it asks who is writing: such a message has to reach somebody. */
+const ENTERED = `(() => { const t = window.__impexTarget, f = (t && t.isConnected && t.form) || (document.activeElement && document.activeElement.form); const all = f ? Array.from(f.elements) : [];
+  window.__impexEntered = all.some((e) => e.type === 'email' || e.type === 'tel' || e.tagName === 'TEXTAREA') ? [] : all.filter((e) => e.type === 'text' || e.type === 'search').map((e) => [e, e.value.trim()]).filter((x) => x[1].length > 2); })()`;
+/** A list a page keeps itself (E-2063): what was entered now stands in new words on the page, and its field is empty again. An error leaves the entry in the field. */
+async function tookIn(p: PageSession, fresh: string[]): Promise<boolean> {
+  const taken = await p.evaluate<string[]>("(window.__impexEntered || []).filter((x) => !x[0].isConnected || x[0].value === '').map((x) => x[1])").catch(() => []);
+  return taken.some((v) => fresh.some((l) => l.includes(v)));
+}
+
 /** Just before a step that sends a form: remember what the page shows. */
 async function sending(p: PageSession, forms: Forms): Promise<void> {
+  forms.tries++;
   const now = await pageNow(p), end = forms.next.findIndex((s) => !looksOnly(s));
   const away = await p.evaluate<string>("(() => { const t = window.__impexTarget, f = (t && t.isConnected && t.form) || (document.activeElement && document.activeElement.form); return (f && f.getAttribute('action')) || ''; })()").catch(() => "");
-  forms.last = { page: now.page, before: now.text, ...(/^\s*(?:mailto:|(?:https?:)?\/\/)/i.test(away) ? { away: away.trim().split("?")[0]!.slice(0, 80) } : {}), scriptCalls: p.scriptCalls, from: p.submissions.length, wentOut: p.wentOut, refusals: p.refusals, held: await holding(p, end < 0 ? forms.next : forms.next.slice(0, end)) };
+  await p.evaluate(ENTERED).catch(() => undefined);
+  forms.last = { page: now.page, before: now.text, ...(/^\s*(?:mailto:|(?:https?:)?\/\/)/i.test(away) ? { away: away.trim().split("?")[0]!.slice(0, 80) } : {}), scriptCalls: p.scriptCalls, from: p.submissions.length, wentOut: p.wentOut, refusals: p.refusals, boxes: p.boxes.length, held: await holding(p, end < 0 ? forms.next : forms.next.slice(0, end)) };
 }
 
 /** Whether the browser itself carried the form away. */
@@ -162,21 +186,26 @@ async function outcome(p: PageSession, a: Attempt): Promise<Outcome> {
   }
   const by = p.submissions.length > a.from ? "a script on the page cancelled the sending (preventDefault)" : "the browser sent nothing";
   const lines = (t: string) => t.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
-  const had = new Set(lines(a.before)), now = await pageNow(p).catch(() => undefined), fresh = now && lines(now.text).filter((l) => !had.has(l));
-  if (!fresh?.length) return { sent: false, why: `${by} and the page shows nothing new, so a visitor cannot tell that anything was sent` };
+  const had = new Set(lines(a.before)), now = await pageNow(p).catch(() => undefined);
+  const fresh = [...p.boxes.slice(a.boxes).map((b) => b.text).filter(Boolean), ...(now ? lines(now.text).filter((l) => !had.has(l)) : [])];
+  if (!fresh.length) return { sent: false, why: `${by} and the page shows nothing new, so a visitor cannot tell that anything was sent` };
   const shows = fresh.join(" / ").slice(0, 200);
   if (lost(p, a)) return { sent: false, why: `${by}; the page then shows "${shows}", but nothing was sent to ${a.away}, so the visitor's message is lost` };
-  return { sent: false, unproven: true, why: `${by} and the page then shows "${shows}"` };
+  if (!a.away && await tookIn(p, fresh)) return { sent: true };
+  return { sent: false, unproven: true, why: `${by} and the page then shows "${shows}"`, shows: fresh[0]!.slice(0, 120) };
 }
 export const UNPROVEN = "If that is what a visitor should read after sending, expect those words with { do: \"expect\", text } right after the step that sends. If it is an error, repair the form.";
 
+/** What message boxes said, in one line. */
+const boxWords = (list: readonly Box[]): string => list.slice(0, 3).map((b) => (b.kind === "alert" ? `a message box said "${b.text}"` : `a box asked "${b.text}" and was answered ${b.typed !== undefined ? `"${b.typed}"` : "OK"}`)).join("; ") + (list.length > 3 ? `; and ${list.length - 3} more` : "");
+
 const checksPage = (s: Extract<Step, { do: "expect" }>) => s.text !== undefined || s.absent !== undefined || s.url !== undefined || s.title !== undefined || s.selector !== undefined || s.value !== undefined;
-/** What of an expect step does not hold on the page now. */
-async function misses(p: PageSession, s: Extract<Step, { do: "expect" }>): Promise<string[]> {
-  const bad: string[] = [];
+/** What of an expect step does not hold on the page now. A `text` also holds when a message box opened since `boxes` said it; "absent" is about the page alone ("Delete Buy milk?" names what is then gone). */
+async function misses(p: PageSession, s: Extract<Step, { do: "expect" }>, boxes = p.boxes.length): Promise<string[]> {
+  const bad: string[] = [], said = p.boxes.slice(boxes);
   const page = await p.evaluate<{ text: string; url: string; title: string }>(`({ text: ${PAGE_TEXT}, url: location.href, title: document.title })`);
   const low = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
-  if (s.text !== undefined && !low(page.text).includes(low(s.text))) bad.push(`the text "${s.text}" is not on the page`);
+  if (s.text !== undefined && ![page.text, ...said.map((b) => b.text)].some((t) => low(t).includes(low(s.text!)))) bad.push(`the text "${s.text}" is not on the page${said.length ? ` and no message box said it (${boxWords(said)})` : ""}`);
   if (s.absent !== undefined && low(page.text).includes(low(s.absent))) bad.push(`the text "${s.absent}" is still on the page`);
   if (s.url !== undefined && !page.url.includes(s.url)) bad.push(`the address ${page.url.replace(/^https?:\/\/[^/]+/, "")} does not contain "${s.url}"`);
   if (s.title !== undefined && !low(page.title).includes(low(s.title))) bad.push(`the title "${page.title}" does not contain "${s.title}"`);
@@ -219,13 +248,13 @@ async function runStep(p: PageSession, base: string, s: Step, forms: Forms): Pro
       if (!same) throw new Error("A flow may only open pages of the site under test.");
       const r = await p.navigate(url);
       if (r.error && !r.status) throw new Error(r.error);
-      if (r.status >= 400) throw new Error(`The page answered ${r.status}.`);
+      if (r.status >= 400) throw new FlowFault("missing", `The page answered ${r.status}.`);
       return `Opened ${s.path} (${r.status || 200}).`;
     }
     case "reload": { await p.reload(); return "Reloaded."; }
     case "click": {
       const at = await locate(p, "click", s.target);
-      if (!at) throw new Error(`No visible control named "${s.target}".${await namesHere(p, "click", s.target)}`);
+      if (!at) throw await notHere(p, "click", s.target, `No visible control named "${s.target}".`);
       if (at.covered) throw new Error(`Something covers "${at.name}" (an overlay or a layout bug): a visitor could not click it.`);
       if (at.sends && forms.filled) await sending(p, forms);
       await click(p, at.x, at.y); await quiet(p, mark, at.nav);
@@ -233,7 +262,7 @@ async function runStep(p: PageSession, base: string, s: Step, forms: Forms): Pro
     }
     case "type": {
       const at = await locate(p, "field", s.target);
-      if (!at) throw new Error(`No visible field named "${s.target}" (its label, placeholder or name).${await namesHere(p, "field", s.target)}`);
+      if (!at) throw await notHere(p, "field", s.target, `No visible field named "${s.target}" (its label, placeholder or name).`);
       if (at.covered) throw new Error(`Something covers the field "${s.target}".`);
       const picked = await p.evaluate<{ type: string; ok: boolean } | null>(`(() => { const el = window.__impexTarget; if (el.tagName !== 'INPUT' || !${JSON.stringify(Object.keys(PICKED))}.includes(el.type)) return null; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, ${JSON.stringify(s.text)}); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return { type: el.type, ok: el.value !== '' || ${s.text === ""} }; })()`);
       if (picked) {
@@ -251,12 +280,12 @@ async function runStep(p: PageSession, base: string, s: Step, forms: Forms): Pro
     }
     case "select": {
       const ok = await p.evaluate<string>(`(() => { const find = ${FIND}; const el = find('field', ${JSON.stringify(s.target)}); if (!el || el.tagName !== 'SELECT') return 'No list named "' + ${JSON.stringify(s.target)} + '".'; const want = ${JSON.stringify(s.option.toLowerCase())}; const o = Array.from(el.options).find((o) => o.text.trim().toLowerCase() === want || o.value.toLowerCase() === want) || Array.from(el.options).find((o) => o.text.toLowerCase().includes(want)); if (!o) return 'No option "' + ${JSON.stringify(s.option)} + '". The options are: ' + Array.from(el.options).slice(0, 12).map((x) => '"' + x.text.trim().slice(0, 50) + '"').join(', ') + '.'; el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return ''; })()`);
-      if (ok) throw new Error(ok.startsWith("No list") ? ok + await namesHere(p, "field", s.target) : ok);
+      if (ok) throw ok.startsWith("No list") ? await notHere(p, "field", s.target, ok) : new FlowFault("missing", ok);
       await quiet(p, mark); return `Chose "${s.option}" in "${s.target}".`;
     }
     case "check": {
       const at = await locate(p, "field", s.target) ?? await locate(p, "click", s.target);
-      if (!at) throw new Error(`No checkbox named "${s.target}".${await namesHere(p, "field", s.target)}`);
+      if (!at) throw await notHere(p, "field", s.target, `No checkbox named "${s.target}".`);
       const now = await p.evaluate<boolean>(`!!(window.__impexTarget && (window.__impexTarget.checked || (window.__impexTarget.control && window.__impexTarget.control.checked)))`);
       if (now !== (s.on ?? true)) { await click(p, at.x, at.y); await quiet(p, mark, at.nav); }
       return `${s.on === false ? "Unchecked" : "Checked"} "${s.target}".`;
@@ -281,15 +310,18 @@ async function runStep(p: PageSession, base: string, s: Step, forms: Forms): Pro
         if (!a) throw new Error("No form was filled in and sent just before this step: type into its fields, click its button, then expect sent.");
         const until = Date.now() + 4000; // a script may take a moment to answer
         while (!a.sent && !await carried(p, a)) {
-          if (checksPage(s) && !a.held.has(s) && mayAnswer(p, a) && !(await misses(p, s)).length) break; // its own words show it
+          if (checksPage(s) && !a.held.has(s) && mayAnswer(p, a) && !(await misses(p, s, forms.boxes)).length) break; // its own words show it
           if (Date.now() > until) { const o = await outcome(p, a); if (!o.sent) throw new Error(o.unproven ? `Not proven that the form was sent: ${o.why}. ${UNPROVEN}` : `The form was not sent: ${o.why}.`); }
           await sleep(150);
         }
         if (!checksPage(s)) return "The form was sent.";
       }
-      const bad = await misses(p, s);
+      let bad = await misses(p, s, forms.boxes);
       // The model once wrote a script that said "Thank you" and swallowed the message, because nothing told it this (E-1397).
-      if (bad.length && forms.last?.away && await carried(p, forms.last)) throw new Error(`Expected: ${bad.join("; ")}. The form itself works: the browser sent it to ${forms.last.away}. Such a form shows nothing on this page afterwards, so end the flow with { do: "expect", sent: true } and change nothing on the form (a script that says thank you would only hide whether it was sent).`);
+      // After a reload it is no answer of the form that is missing, but something the page should have kept.
+      if (bad.length && forms.last?.away && !forms.last.reloaded && await carried(p, forms.last)) throw new FlowFault("words", `Expected: ${bad.join("; ")}. The form itself works: the browser sent it to ${forms.last.away}. Such a form shows nothing on this page afterwards, so end the flow with { do: "expect", sent: true } and change nothing on the form (a script that says thank you would only hide whether it was sent).`);
+      // A note such as "Added: Bread" fades after some seconds, and a script may answer late: look again before calling it broken (E-2067).
+      for (const until = Date.now() + 6000; bad.length && Date.now() < until;) { await sleep(200); bad = await misses(p, s, forms.boxes); }
       if (bad.length) throw new Error(`Expected: ${bad.join("; ")}.`);
       return "As expected.";
     }
@@ -299,12 +331,12 @@ async function runStep(p: PageSession, base: string, s: Step, forms: Forms): Pro
 /** Run one flow from the site's home page. */
 export async function runFlow(p: PageSession, base: string, flow: Flow, viewports = DEFAULT_VIEWPORTS): Promise<FlowResult> {
   const vp: Viewport = viewports.find((v) => v.name === (flow.viewport ?? "desktop")) ?? viewports[0]!;
-  const result: FlowResult = { name: flow.name, viewport: vp.name, ok: true, steps: [], errors: [], sent: [], answered: [], unsent: [] };
+  const result: FlowResult = { name: flow.name, viewport: vp.name, ok: true, steps: [], errors: [], tries: 0, sent: [], answered: [], unsent: [] };
   await p.emulate(vp);
   const start = flow.steps[0]?.do === "goto" ? undefined : await p.navigate(base + "/");
   if (start && (start.error || start.status >= 400)) { result.ok = false; result.steps.push({ index: 0, do: "start", ok: false, detail: start.error ?? `The home page answered ${start.status}.` }); return result; }
-  const forms: Forms = { filled: false, next: [], atOpen: new Set() };
-  const done = async (a: Attempt): Promise<void> => { const o = await outcome(p, a); if (!o.sent) result.unsent.push({ page: a.page, why: o.why, ...(o.unproven ? { unproven: true as const } : {}) }); };
+  const forms: Forms = { filled: false, tries: 0, next: [], atOpen: new Set(), boxes: 0 };
+  const done = async (a: Attempt): Promise<void> => { const o = await outcome(p, a); if (!o.sent) result.unsent.push({ page: a.page, why: o.why, ...(o.unproven ? { unproven: true as const } : {}), ...(o.shows ? { shows: o.shows } : {}) }); };
   for (let i = 0; i < flow.steps.length; i++) {
     const s = flow.steps[i]!, before = forms.last;
     forms.next = flow.steps.slice(i + 1);
@@ -314,7 +346,10 @@ export async function runFlow(p: PageSession, base: string, flow: Flow, viewport
     try {
       // What a reload shows later is news only if the page did not show it before anything was filled in.
       if (fills && !forms.filled && reload >= 0) forms.atOpen = await holding(p, forms.next.slice(reload + 1));
-      result.steps.push({ index: i + 1, do: s.do, ok: true, detail: await runStep(p, base, s, forms) });
+      const boxes = p.boxes.length;
+      if (s.do !== "expect" && s.do !== "wait") forms.boxes = boxes;
+      const detail = await runStep(p, base, s, forms), said = p.boxes.slice(boxes);
+      result.steps.push({ index: i + 1, do: s.do, ok: true, detail: said.length ? `${detail.replace(/\.$/, "")}: ${boxWords(said)}.` : detail });
       if (s.do === "goto" || s.do === "reload") forms.filled = false;
       if (fills) forms.filled = true;
       const a = forms.last;
@@ -327,25 +362,102 @@ export async function runFlow(p: PageSession, base: string, flow: Flow, viewport
     }
     catch (e) {
       result.ok = false;
+      if (e instanceof FlowFault) result.fault = e.fault;
       result.steps.push({ index: i + 1, do: s.do, ok: false, detail: (e as Error).message.slice(0, 900) });
       result.failShot = await p.screenshot().catch(() => undefined) as Buffer | undefined;
       break;
     }
   }
-  if (forms.last && result.ok) await done(forms.last);
+  // Also when the flow ended because the form's answer was not the expected one: what became of the form is known either way.
+  if (forms.last && (result.ok || result.steps.at(-1)?.do === "expect")) await done(forms.last);
   result.errors = [...p.capture.errors];
+  result.tries = forms.tries;
   return result;
 }
 
+/** Whether a flow fills in something on that page, as far as its steps say. */
+export function fillsOn(flow: Flow, page: string): boolean {
+  if (!flow.steps.some((s) => s.do === "type" || s.do === "select" || s.do === "check")) return false;
+  const gotos = flow.steps.filter((s): s is Extract<Step, { do: "goto" }> => s.do === "goto").map((s) => s.path.toLowerCase());
+  if (!gotos.length) return true; // starts where the site opens
+  const base = page.toLowerCase().replace(/\.html?$/, "");
+  return gotos.some((g) => g === "/" || g === "" || g.replace(/^[/#]+/, "").replace(/\.html?$/, "").replace(/^\/+/, "") === base || g.includes(base) || (base === "index" && /^[/#]*$/.test(g)));
+}
 /** Whether a flow is written to fill in and submit a form of that page and then expect something. Whether the form really went is `FlowResult.sent`. */
 export function exercisesForm(flow: Flow, page: string): boolean {
   const steps = flow.steps;
   const fill = steps.findIndex((s) => s.do === "type" || s.do === "select" || s.do === "check");
-  if (fill < 0) return false;
   const submit = steps.findIndex((s, i) => i >= fill && ((s.do === "type" && s.submit === true) || (s.do === "click" && i > fill) || (s.do === "press" && s.key === "Enter")));
-  if (submit < 0 || !steps.slice(submit + 1).some((s) => s.do === "expect")) return false;
-  const gotos = steps.filter((s): s is Extract<Step, { do: "goto" }> => s.do === "goto").map((s) => s.path.toLowerCase());
-  if (!gotos.length) return true; // starts where the site opens
-  const base = page.toLowerCase().replace(/\.html?$/, "");
-  return gotos.some((g) => g === "/" || g === "" || g.replace(/^[/#]+/, "").replace(/\.html?$/, "").replace(/^\/+/, "") === base || g.includes(base) || (base === "index" && /^[/#]*$/.test(g)));
+  return fill >= 0 && submit >= 0 && steps.slice(submit + 1).some((s) => s.do === "expect") && fillsOn(flow, page);
+}
+
+/** A flow as a model sends it: a name may be missing or too long. */
+export const givenFlow = flowSchema.extend({ name: z.string().max(400).optional().describe("Short; the same name at the next check replaces this flow.") });
+/** The name of a flow that has none: what it does, so that it stays the same from check to check. */
+export function namedFlow(f: z.infer<typeof givenFlow>): Flow {
+  const does = f.steps.filter((s) => s.do !== "wait" && s.do !== "expect");
+  const told = (does.some((s) => s.do !== "goto" && s.do !== "reload") ? does : f.steps).map((s) => {
+    const about = s.do === "goto" ? s.path : s.do === "press" ? s.key : s.do === "expect" ? s.text ?? s.absent ?? s.url ?? s.title ?? s.selector : "target" in s ? s.target : undefined;
+    return about ? `${s.do} ${about}` : s.do;
+  });
+  return { ...f, name: (f.name?.replace(/\s+/g, " ").trim() || told.join(", ")).slice(0, 60).trim() };
+}
+
+const isFill = (s: Step): s is Extract<Step, { do: "type" | "select" | "check" }> => s.do === "type" || s.do === "select" || s.do === "check";
+/** A field's name without its spelling: "E-mail address", input[name="email"] and "Email" are one field. */
+const fieldName = (t: string): string => t.replace(/^(?:css|label|text):/i, "").replace(/^(?:input|textarea|select)?\[[\w-]+[*^$~|]?=["']?([^"'\]]*)["']?\]$/i, "$1").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().replace(/e-?mail/g, "email").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const FIELD_KINDS = [/\bemail\b/, /\b(?:phone|tel|telephone|mobile|cell)\b/, /\bname\b/, /\b(?:message|comments?|enquiry|inquiry|questions?|notes?)\b/];
+const sameField = (a: string, b: string): boolean => {
+  const x = fieldName(a), y = fieldName(b), [short, long] = x.length < y.length ? [x, y] : [y, x];
+  return (short !== "" && ` ${long} `.includes(` ${short} `)) || FIELD_KINDS.some((k) => k.test(x) && k.test(y));
+};
+/** Words on a button that write to somebody, as a contact form does, and those that send whatever was filled in. "Subscribe", "Add to cart" and "Book a table" do something of their own. */
+const WRITES = /\b(?:enquir\w*|inquir\w*|contact\w*|message|ask|touch|anfrage\w*|kontakt\w*|contatt\w*)(?!\p{L})/iu;
+const SENDS = /\b(?:send|submit|request|env[ií][ae]\w*|envoyer|envoi|senden|absenden|abschicken|invia\w*|verzend\w*|verstuur\w*|versturen|wy[sś]lij|skicka)(?!\p{L})/iu;
+const SAYS_NOTHING = /^(?:your|this|that|form|page|here|with|please|button|html|index)$/;
+const shareWord = (a: string, b: string): boolean => {
+  const words = (t: string) => (fieldName(t).match(/\p{L}{4,}/gu) ?? []).filter((w) => !SAYS_NOTHING.test(w)).map((w) => w.slice(0, 5));
+  const have = new Set(words(b));
+  return words(a).some((w) => have.has(w));
+};
+/**
+ * Whether a flow that looked for something the site does not have was about the form `own` fills in, and only had a name of it
+ * wrong (E-1400): it had sent nothing yet, it names a field of that form or writes to somebody, and what it could not find lies on
+ * the way to that form (`page`: its file and title) or is a field or the button that would have sent it. Whatever else it looks
+ * for, a cart or a search box, is missing on the site, however well the form works.
+ */
+export function misnames(flow: Flow, r: FlowResult, own: Flow, page: string): boolean {
+  const at = (r.steps.find((s) => !s.ok)?.index ?? 0) - 1, step = flow.steps[at], fills = flow.steps.filter(isFill);
+  if (r.tries || !step || !fills.length) return false;
+  // An address or a click before anything is filled in was to lead to the form.
+  const lead = step.do === "goto" ? step.path : step.do === "click" && !flow.steps.slice(0, at).some(isFill) ? step.target : undefined;
+  if (lead !== undefined && !WRITES.test(lead) && !shareWord(lead, page)) return false;
+  const sends = flow.steps.slice(lead === undefined ? at : at + 1).find((s) => s.do === "click" || (s.do === "type" && s.submit === true) || (s.do === "press" && s.key === "Enter"));
+  const itsField = own.steps.filter(isFill).some((f) => fills.some((s) => sameField(s.target, f.target)));
+  if (sends?.do !== "click") return itsField;
+  const button = own.steps.findLast((s) => s.do === "click");
+  return WRITES.test(sends.target) || (itsField && (SENDS.test(sends.target) || (button?.do === "click" && shareWord(sends.target, button.target))));
+}
+
+const plain = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase();
+/** Two flows of the same name are the same test, whatever is in them. */
+export const sameName = (a: Flow, b: Flow): boolean => plain(a.name) === plain(b.name);
+/** What a step does, in the same words however it is written; undefined for one that only looks. */
+function doing(s: Step): string | undefined {
+  if (looksOnly(s)) return s.do === "reload" ? "reload" : undefined;
+  if (s.do === "goto") return `goto ${plain(s.path).replace(/^\/+/, "").replace(/(?:^|\/)index\.html?$/, "").replace(/\.html?$/, "")}`;
+  return plain(JSON.stringify(Object.entries(s).sort(([x], [y]) => (x < y ? -1 : 1))));
+}
+/**
+ * Whether flow `a` does all that `b` does, in the same order and at the same width (or `anyWidth`), and looks at something
+ * afterwards: it may then take the place of `b`. A flow that only opens pages and looks is replaced under its own name
+ * alone: what it expects is all there is of it.
+ */
+export function covers(a: Flow, b: Flow, anyWidth = false): boolean {
+  if (!anyWidth && (a.viewport ?? "desktop") !== (b.viewport ?? "desktop")) return false;
+  const wanted = b.steps.flatMap((s) => doing(s) ?? []);
+  if (!wanted.some((d) => !/^(?:goto |reload$)/.test(d))) return false;
+  let at = 0, last = -1;
+  a.steps.forEach((s, i) => { if (at < wanted.length && doing(s) === wanted[at]) { at++; last = i; } });
+  return at === wanted.length && a.steps.slice(last + 1).some((s) => s.do === "expect");
 }

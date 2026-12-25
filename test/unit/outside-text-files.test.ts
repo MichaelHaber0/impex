@@ -155,6 +155,30 @@ test("E-1518: a site built after reading outside text is outside text when a lat
 const place = (workspace: string) => ({ workspace, folders: {} }) as unknown as Parameters<typeof documentTools>[0];
 const table = (workspace: string) => (dataTools(place(workspace) as never) as Tool<any>[]).find((t) => t.name === "data_table")!; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+test("E-1518: a correction made in a clean task does not make a site that was built from outside text the owner's own", async () => {
+  const dir = folder(), store = new WorkspaceStore({ root: path.join(dir, "store") });
+  const tools = siteTools({ store, tenant: "owner", outputsDir: path.join(dir, "out") });
+  const run = (name: string, input: unknown, c: ToolContext) => { const t = named(tools)(name); return t.run(t.input.parse(input), c); };
+  const pageOf = async (steps: Array<[Record<string, unknown>, boolean]>, sessionId: string) => {
+    let out = "";
+    for (const [input, tainted] of steps) out = text(await run("site_build", { dir: "site", ...input }, { ...ctx(tainted), sessionId }));
+    const id = /w-[a-z0-9]{12}/.exec(out)?.[0];
+    assert.ok(id, out);
+    return store.forTenant("owner").get(id)!;
+  };
+  const fix = [{ at: "tagline", value: "Open every day" }], good = { ...bistro(), tagline: "Fresh food" }, bad = { pages: [{ slug: "", title: "Home", sections: [{ type: "text" }] }] };
+  const built = await pageOf([[{ spec: { ...good, name: "Outside One" } }, true], [{ fix }, false]], "a");
+  assert.match(built.read("site/index.html").toString("utf8"), /Open every day/);
+  assert.equal(built.isUntrusted("site/index.html"), true, "the rest of the page is still what came from outside");
+  assert.equal(built.isUntrusted("site/.site/spec.json"), true);
+  const draft = await pageOf([[{ spec: { ...bad, name: "Outside Two" } }, true], [{ fix: [{ at: "pages.0.sections.0", value: { type: "text", title: "Story", body: "Two people." } }] }, false]], "b");
+  assert.equal(draft.isUntrusted("site/index.html"), true, "a refused description that is corrected");
+  const own = await pageOf([[{ spec: { ...good, name: "Own One" } }, false], [{ fix }, false]], "c");
+  assert.equal(own.isUntrusted("site/index.html"), false);
+  const anew = await pageOf([[{ spec: { ...good, name: "Outside Three" } }, true], [{ spec: { ...good, name: "Outside Three" } }, false]], "d");
+  assert.equal(anew.isUntrusted("site/index.html"), false, "a whole new description holds nothing of the old one");
+});
+
 test("E-1519: after outside text a new file in a finished site or a program's folder is a question, on auto too", () => {
   const workspace = folder();
   for (const f of ["outputs/shop-1a2b3c/shop-site/index.html", "app/package.json", "tool/pyproject.toml"]) {

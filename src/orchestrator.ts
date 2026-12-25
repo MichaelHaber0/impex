@@ -10,7 +10,7 @@ import type { Router } from "./models/router.ts";
 import { inTaskScope, taskHoldsPrivate } from "./models/private-data.ts";
 import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
-import type { ToolRegistry } from "./tools/registry.ts";
+import type { AskHim, ToolRegistry } from "./tools/registry.ts";
 import type { Autonomy } from "./governor.ts";
 import { clearOldResults, compactHistory, goesOn, historyChars, lastTaskStart, recentFrom, saysRetry } from "./brain/compact.ts";
 
@@ -193,6 +193,8 @@ export interface HandleOptions {
   onStep?: (step: StepRecord) => void;
   onPlan?: (plan: Plan) => void;
   approve?: (req: ApprovalRequest) => Promise<boolean>;
+  /** A chat that asks him itself and takes his next message as the answer (E-1410). Without it a question is a pop-up in the window. */
+  ask?: AskHim;
   /** Full access he opened with his safeword (ADR-0404). Only his own chat, window and terminal pass it; never for an unattended run. */
   fullAccess?: FullAccessTask;
   onWait?: (provider: ProviderId, ms: number) => void;
@@ -583,6 +585,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const steered = (texts: string[]): string[] => texts.map((t) => {
         if (h.unattended) return t;
         origin.said.push(t); // a reminder he asks for mid-task is his own idea (ADR-0086)
+        added.push(t);
         origin.wrote!.push(t);
         try {
           const note = opts.directives?.onOwnerMessage?.(t, session.id);
@@ -600,7 +603,12 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         // Of a job that holds outside text only what he wrote himself may name a paid model or refuse one (ADR-0377, ADR-0402).
         wrote: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text])],
         ...(h.freeOnly || h.onlyProvider ? { freeOnly: true as const } : {}),
-        said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : [...new Set([...saidIn(text, session.messages, replied.at(-1)), ...(continuing ? hisWords() : [])])], ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(access ? { fullAccess: access } : {}), ...(h.often ? { often: h.often } : {}), ...(h.roomFirst ? { roomFirst: true as const } : {}) };
+        said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : [...new Set([...saidIn(text, session.messages, replied.at(-1)), ...(continuing ? hisWords() : [])])], ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(access ? { fullAccess: access } : {}), ...(h.often ? { often: h.often } : {}), ...(h.roomFirst ? { roomFirst: true as const } : {}),
+        ...(h.unattended ? {} : { everWrote: () => [...session.messages.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text)), ...origin.said] }),
+      };
+      // The request itself, for what may leave after outside text (E-1298). Without anything he said, none of this text is his.
+      const added: string[] = [];
+      origin.request = () => (h.unattended || h.outside ? [h.request ?? ""] : origin.said.length ? [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text]), ...added] : []);
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
@@ -665,6 +673,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           },
           ...(h.onPlan ? { onPlan: h.onPlan } : {}),
           ...(h.approve ? { approve: h.approve } : {}),
+          ...(h.ask ? { ask: h.ask } : {}),
           ...(access ? { fullAccess: access } : {}),
           ...(h.onWait ? { onWait: h.onWait } : {}),
           onRecord: (record) => {

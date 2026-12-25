@@ -59,10 +59,12 @@ test("a question in a chat says why it is asked, unless the risk it shows is the
     const v = checkTool({ name: "pay_bill", risk: "consequential", ...more }, new Set(), { input: { to: "x" }, ...ctx });
     return v.decision === "ask" ? v.reason : assert.fail("it should ask");
   };
+  let asked = 0;
   const ask = async (reason: string) => {
-    const answer = hub.askApproval(1, { ...req("pay_bill"), input: { to: "x" }, reason });
+    const chat = ++asked; // a chat of its own: a yes within seconds of another answer is asked once more
+    const answer = hub.askApproval(chat, { ...req("pay_bill"), input: { to: "x" }, reason });
     await tick();
-    hub.onMessage(1, "yes");
+    hub.onMessage(chat, "yes");
     await answer;
     return sent.at(-1)!;
   };

@@ -123,6 +123,7 @@ import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner }
 import { createProcessManager, processTools, type ProcessManager } from "./tools/builtin/processes.ts";
 import { createHooks, type Hooks } from "./hooks/hooks.ts";
 import { SITE_DESCRIPTION, SITE_GROUP, SITE_PROMPT, siteTools } from "./sitebuilder/tools.ts";
+import { inItsDescription } from "./sitebuilder/hand-edits.ts";
 import { BIZOPS_DESCRIPTION, BIZOPS_GROUP, BIZOPS_PROMPT, bizopsTools } from "./bizops/tools.ts";
 import { repairCover } from "./maintenance/grant.ts";
 import type { ActionCall } from "./directives/store.ts";
@@ -167,7 +168,7 @@ import { RESEARCH_GROUP, researchTools } from "./research/tools.ts";
 import { createResearchCache } from "./research/cache.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
-import { currentTaskOrigin, fullAccessOpen } from "./brain/initiative.ts";
+import { currentTaskOrigin, fullAccessOpen, requestWords } from "./brain/initiative.ts";
 import { handOn } from "./brain/paid-words.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
@@ -847,8 +848,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // What quiet hours held back goes out as one summary once they end (ADR-0223); checked every minute.
   const quietTimer = setInterval(() => void notifier.flushHeld().catch(() => {}), 60_000);
   quietTimer.unref();
-  // A task waiting on Michael also reaches his phone, so he knows to open IMPEX.
-  const prompts = createPrompts((p) => void notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you" }).catch(() => {}), (text) => safeword.clean(text));
+  // A task waiting on Michael also reaches his phone, so he knows to open IMPEX. Neither told nor at an open window: the task
+  // does not wait for him (E-1407). A window in a background tab shows life about once a minute, hence the 90 seconds.
+  const prompts = createPrompts({
+    reach: async (p) => {
+      const r = await notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you", category: "approval" })
+        .catch((e: unknown) => { logger.warn("question_not_told", { error: e instanceof Error ? e.name : "unknown" }); return undefined; });
+      return (r?.delivered.length ?? 0) > 0 || now() - windowSeenAt < 90_000;
+    },
+    read: (text) => safeword.clean(text),
+  });
   // Per-use paid services stay off unless Michael named them, whatever the budget (ADR-0094, E-85, E-89; src/config/paid.ts):
   // channels are wired only when allowed, and the tool registry refuses any paid tool call the same rule holds back.
   const paidAllowed = (service: PaidService) => allowPaid(config, service);
@@ -1275,7 +1284,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
   void workspaceBrowsers.closeLeftovers(path.join(config.dataDir, "workspaces", "owner"));
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
-  const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: workspaceOutputs, now: () => new Date(now()) });
+  const siteBuilder = siteTools({ store: workspaceStore, tenant: "owner", previewPorts, registry: workspaceCapabilities, closers: siteClosers, outputsDir: workspaceOutputs, now: () => new Date(now()),
+    // Which facts on a site are his (E-1414): what he wrote in this conversation or asked an unattended run for, and IMPEX's notes about him.
+    ownerWords: () => { const t = currentTaskOrigin(); return t && { said: [...(t.everWrote?.() ?? t.said), t.objective ?? ""].join("\n"), noted: memory.current().map((m) => m.text).join("\n") }; }, requestWords });
   // Business analyses that only read files in a workspace and write a report (ADR-0270): nothing is sent, paid or changed outside.
   const bizops = bizopsTools({ store: workspaceStore, tenant: "owner", now: () => new Date(now()) });
   // Watched products (ADR-0273): a health cycle, a repair goal under his standing permission, his own re-check, one message.
@@ -1368,7 +1379,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // ChatGPT through his own official sign-in on this PC (ADR-0356): only where that program is installed.
     ...(opinionSource ? [secondOpinionTool({ source: opinionSource, file: path.join(config.dataDir, "second-opinion.json"), unattended: () => Boolean(currentTaskOrigin()?.unattended) })] : []),
     ...pc.map(guardFolder), ...code.map(guardFolder), ...(selfOn ? selfEdit : []), ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
-    ...workspace, ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
+    ...workspace.map((t) => inItsDescription(t, (id) => workspaceStore.forTenant("owner").get(id))), ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
   ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect) });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);

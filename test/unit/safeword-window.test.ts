@@ -178,6 +178,7 @@ test("typed into any other box of the window it is kept nowhere", async (t) => {
   const x = await server(t, [{ reply: "Hello." }]);
   await x.setWord();
   const { session } = await x.say("hello");
+  x.app.windowSeen(); // without an open window nobody can answer (E-1407)
   const asked = x.app.prompts.ask({ question: "Which colour?", kind: "text" }, new AbortController().signal);
   await x.post("/v1/prompts", { id: x.app.prompts.open()[0]!.id, answer: `red ${WORD}` });
   assert.doesNotMatch(JSON.stringify(await asked), secret);

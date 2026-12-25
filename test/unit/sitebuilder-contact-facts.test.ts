@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { renderSite } from "../../src/sitebuilder/render.ts";
 import { checkStatic } from "../../src/sitebuilder/check-static.ts";
 import { Findings } from "../../src/sitebuilder/findings.ts";
+import { readSpec } from "../../src/sitebuilder/spec-read.ts";
 import { specProblems, specSchema, type Spec } from "../../src/sitebuilder/spec.ts";
 import fs from "node:fs";
 import os from "node:os";
@@ -105,4 +106,18 @@ test("E-1398: a section the builder accepted as 'sample: true' is not reported a
   assert.ok(!found(spec(true)).includes("placeholder-text"));
   assert.ok(found(spec(true)).includes("sample-content"), "it still keeps the site from being publish-ready");
   assert.ok(found(spec(false)).includes("placeholder-text"));
+});
+
+test("E-2166, live 2026-12-25: a made-up address goes from every text of the site, not only from the contact details", () => {
+  const spec = (contact: object) => ({
+    name: "Tiny Roaster Co.", contact,
+    pages: [{ slug: "", title: "Home", sections: [{ type: "text", title: "Contact", body: "Email hello@tinyroaster.com or Wholesale@TinyRoaster.com. Our supplier: beans@supplier.example.org." }, { type: "cta", title: "Write to us", text: "Any time.", action: { label: "Write", href: "mailto:hello@tinyroaster.com" } }] }],
+  });
+  const made = readSpec(spec({ email: "hello@tinyroaster.com", phone: "(555) 000-0000", source: "sample" }), "Build a site for a coffee roaster.");
+  const text = JSON.stringify(made.spec);
+  assert.doesNotMatch(text, /tinyroaster\.com/i, text);
+  assert.match(text, /beans@supplier\.example\.org/);
+  // What the owner gave stays everywhere.
+  const his = readSpec(spec({ email: "hello@tinyroaster.com" }), "Build a site for a coffee roaster. Our mail is hello@tinyroaster.com.");
+  assert.match(JSON.stringify(his.spec), /Email hello@tinyroaster\.com/);
 });

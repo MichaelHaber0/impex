@@ -194,20 +194,32 @@ export const AUDIT = String.raw`(() => {
   for (const [t, b] of boxes) { if (reach && t - reach > biggest.h) biggest = { h: Math.round(t - reach), at: Math.round(reach) }; reach = Math.max(reach, b); }
   const gaps = { biggest, pageH: Math.max(doc.scrollHeight, document.body ? document.body.scrollHeight : 0) };
 
-  // 8. text over text
+  // 8. text over text, line by line: a text that wraps has one frame around all its lines, as wide as the paragraph, and
+  // the text next to it lies inside that frame (E-1417). A line counts as high as its letters, not as its font's full box.
   const overlaps = [];
   const cand = textEls.filter((t) => cs(t.el).position !== 'fixed' && cs(t.el).position !== 'sticky' && !t.el.closest('header[style*=fixed],[hidden]')).slice(0, 400);
   const rects = cand.map((t) => rectOf(t.el));
+  const lines = new Map();
+  const linesOf = (el) => {
+    if (lines.has(el)) return lines.get(el);
+    const out = [], em = parseFloat(cs(el).fontSize) || 16;
+    for (const n of el.childNodes) {
+      if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+      const range = document.createRange(); range.selectNodeContents(n);
+      for (const r of Array.from(range.getClientRects()).slice(0, 200)) { const cut = Math.max(0, (r.height - em) / 2); if (r.width > 1) out.push({ left: r.left, right: r.right, top: r.top + cut, bottom: r.bottom - cut }); }
+    }
+    lines.set(el, out); return out;
+  };
+  const shared = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+  const size = (ls) => ls.reduce((n, r) => n + (r.right - r.left) * (r.bottom - r.top), 0);
   for (let i = 0; i < cand.length && overlaps.length < 5; i++) {
     for (let j = i + 1; j < cand.length; j++) {
       const a = cand[i].el, b = cand[j].el;
-      if (a.contains(b) || b.contains(a)) continue;
-      const ra = rects[i], rb = rects[j];
-      const w = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left), h = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
-      if (w > 4 && h > 4) {
-        const area = w * h, small = Math.min(ra.width * ra.height, rb.width * rb.height);
-        if (small > 0 && area / small > 0.35) { overlaps.push({ a: sel(a), b: sel(b), at: clip(cand[i].text, 20) + ' / ' + clip(cand[j].text, 20) }); break; }
-      }
+      if (a.contains(b) || b.contains(a) || shared(rects[i], rects[j]) < 16) continue;
+      const la = linesOf(a), lb = linesOf(b), small = Math.min(size(la), size(lb));
+      let area = 0;
+      for (const x of la) for (const y of lb) area += shared(x, y);
+      if (small > 0 && area / small > 0.35) { overlaps.push({ a: sel(a), b: sel(b), at: clip(cand[i].text, 20) + ' / ' + clip(cand[j].text, 20) }); break; }
     }
   }
 
@@ -230,7 +242,20 @@ export const AUDIT = String.raw`(() => {
   const text = document.body ? clip(document.body.innerText, 100000).length : 0;
   const perf = window.__impexPerf || { lcp: 0, cls: 0, lcpTag: '' };
   const lang = { dir: doc.dir, lang: doc.lang };
-  return { vw, vh, pageH: gaps.pageH, text, overflow, contrast, images, targets, tiny, headings, ctaAboveFold, ctaAny, gaps, overlaps, clipped, consistency, perf, lang, scheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' };
+  // The notes that say what is not real yet, as a visitor reads them: painted, on the page and not cut away (review of E-1980).
+  const legible = (el) => {
+    if (!visible(el)) return false;
+    const r = rectOf(el);
+    if (r.right <= 0 || r.left >= Math.max(vw, doc.scrollWidth) || r.bottom + window.scrollY <= 0) return false;
+    for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      const s = cs(n), b = rectOf(n);
+      if (/hidden|clip/.test(s.overflowX + s.overflowY) && (b.height < 2 || b.width < 2 || r.top >= b.bottom || r.bottom <= b.top || r.left >= b.right || r.right <= b.left)) return false;
+    }
+    return true;
+  };
+  const notes = all.filter((el) => el.tagName === 'STRONG' && /^(?:Sample content\.|This form is not connected yet:)$/.test(clip(el.textContent, 60)) && legible(el)).length;
+
+  return { vw, vh, notes, pageH: gaps.pageH, text, overflow, contrast, images, targets, tiny, headings, ctaAboveFold, ctaAny, gaps, overlaps, clipped, consistency, perf, lang, scheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' };
 })()`;
 
 /** Before and after a Tab key press: what the focused control looks like, to see whether a keyboard user can tell where they are. */
@@ -253,5 +278,7 @@ export const FOCUS_NOW = String.raw`(() => {
   const r = el.getBoundingClientRect();
   const name = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('name') || el.id || '').replace(/\s+/g, ' ').trim().slice(0, 30);
   const parts = []; for (let n = el, i = 0; n && n.nodeType === 1 && i < 2; n = n.parentElement, i++) { let t = n.tagName.toLowerCase(); if (n.id) { parts.unshift(t + '#' + n.id); break; } const c = (typeof n.className === 'string' ? n.className : '').trim().split(/\s+/)[0]; if (c) t += '.' + c; parts.unshift(t); }
-  return { id, sel: parts.join(' > '), name, visibleIndicator: outline || was !== now, focusVisible: el.matches(':focus-visible'), inView: r.bottom > 0 && r.top < innerHeight, tag: el.tagName };
+  // Parts inside it that Tab visits one after the other while the page still names this one element (E-1415).
+  const inner = el.tagName === 'IFRAME' || el.tagName.includes('-') || el.shadowRoot ? 30 : /^(?:VIDEO|AUDIO)$/.test(el.tagName) ? 12 : el.tagName === 'INPUT' && /^(?:date|time|datetime-local|month|week)$/.test(el.type) ? 8 : 0;
+  return { id, sel: parts.join(' > '), name, visibleIndicator: outline || was !== now, focusVisible: el.matches(':focus-visible'), inView: r.bottom > 0 && r.top < innerHeight, tag: el.tagName, inner, extra: was === undefined };
 })()`;

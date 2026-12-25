@@ -12,6 +12,8 @@ import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import type { FullAccessTask } from "../override/gate.ts";
 import { almostAnswers, answersWithMore, approvalQuestion, asText, yesOrNo } from "../shared/approval.ts";
+import { answerOf, duringQuestion, filesNote } from "./questions.ts";
+import type { HisAnswer } from "../tools/registry.ts";
 import { runFromChat } from "../scheduler/origin.ts";
 import type { SessionLog } from "../sessionlog/index.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
@@ -25,7 +27,7 @@ import { asksStatus, changesPlan, letsGo, saysPause, saysResume, saysStop } from
 import { asksMore, needsTalk } from "../shared/common-sense.ts";
 import { withoutSteer } from "../brain/steer.ts";
 import { saysPrivate } from "../models/private-data.ts";
-import { answersQuestion, quotedOf, repliedTo, type Quoted } from "../shared/quoted.ts";
+import { answersQuestion, quotedOf, repliedTo, replyContextLine, type Quoted } from "../shared/quoted.ts";
 
 export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
@@ -151,6 +153,9 @@ export interface ChatHub<K extends string | number> {
 }
 
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
+const QUESTION_TIMEOUT_MS = 15 * 60_000;
+/** A yes this soon after his last answer was written before he could read a question shown in between. */
+const READ_MS = 3_000;
 
 /** The finished answer to a message whose work began at `at`, as the conversation holds it; undefined when it was not finished. */
 function answered(messages: ChatMessage[], at: string): string | undefined {
@@ -241,7 +246,11 @@ interface ChatState {
   /** The yes or no question that is open: how it is answered, which tool it is about, and the request that asked. */
   waiter: { done: (said: "yes" | "no" | "other") => void; tool: string; item?: Item | undefined; again?: boolean } | undefined;
   /** That question as it was sent and when, so an inline reply to another message is not taken for its answer. */
-  question?: { text: string; at: number } | undefined;
+  question?: { text: string; at: number; pointed?: boolean } | undefined;
+  /** What a task of this chat asked him (E-1410): his next message answers it, unless it is a command. */
+  wants?: { text: string; answer(a: HisAnswer): void; end(): void; longer(): void } | undefined;
+  /** When his last answer to an approval or a question came. */
+  answeredAt?: number;
   /** What it is about (ADR-0404). */
   asked?: { stays: boolean; at: number } | undefined;
   running: Promise<void> | undefined;
@@ -334,23 +343,27 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     return s;
   };
 
-  /** `answers`: the messageId of the message this reply answers (an interface may reply to it natively). */
-  const sendChat = async (chat: K, text: string, answers?: number) => {
+  /** `answers`: the messageId of the message this reply answers (an interface may reply to it natively). False: some of it did not go out. */
+  const post = async (chat: K, text: string, answers?: number): Promise<boolean> => {
     text = takeReaction(text).text;
-    if (!text) return;
+    if (!text) return true;
     if (opts.sendText) {
-      try { await opts.sendText(chat, text, answers); } catch (e) { logErr("send_failed", e); opts.sessionLog?.note(rec(chat), { t: "send_failed", detail: sendError(e) }); }
-      return;
+      try { await opts.sendText(chat, text, answers); return true; } catch (e) { logErr("send_failed", e); opts.sessionLog?.note(rec(chat), { t: "send_failed", detail: sendError(e) }); }
+      return false;
     }
+    let whole = true;
     for (const part of splitMessage(text, opts.maxLength)) {
       try {
         await opts.sendOne(chat, part);
       } catch (e) {
+        whole = false;
         logErr("send_failed", e);
         opts.sessionLog?.note(rec(chat), { t: "send_failed", detail: sendError(e) });
       }
     }
+    return whole;
   };
+  const sendChat = async (chat: K, text: string, answers?: number): Promise<void> => { await post(chat, text, answers); };
   const sendError = (e: unknown) => app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200);
 
   /** What the next message from this chat that arrives AFTER now says to the question. Queued messages are never answers. */
@@ -376,16 +389,48 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const answer = state.approvals.then(async () => {
       if (signal.aborted) return false;
       state.call?.say("I need a yes or no from you for that. I texted you the question.", "command");
-      const question = { text: approvalQuestion(req), at: Date.now() };
+      const before = state.answeredAt ?? -Infinity;
+      const question: { text: string; at: number; pointed?: boolean } = { text: approvalQuestion(req), at: Date.now() };
       await sendChat(chat, question.text);
       state.question = question;
       state.asked = { stays: item === undefined || Boolean(req.stays), at: question.at };
-      const said = await nextReply(state, req.tool, item, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
+      let said = await nextReply(state, req.tool, item, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
+      for (let told = false; said === "yes" && !question.pointed && Date.now() - before < READ_MS; told = true) {
+        if (!told) await sendChat(chat, "That yes came before you could read this question. If it is meant for it, reply yes once more, else no: yes or no?");
+        said = await nextReply(state, req.tool, item, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
+      }
       state.question = undefined;
       state.asked = undefined;
       if (said === "" || said === "other") req.unanswered = said || "silence";
       if (!signal.aborted) opts.sessionLog?.note(rec(chat), { t: "approval", tool: req.tool, outcome: said === "" ? "timeout" : said === "yes" ? "yes" : "no" });
       return said === "yes"; // only a clear yes approves
+    });
+    state.approvals = answer.catch(() => {});
+    return answer;
+  }
+
+  /** A question of the task that runs in this chat (E-1410): asked here, and what he writes next answers it, unless it is a command. */
+  function askHere(chat: K, q: { question: string; kind: "text" | "done" }, signal: AbortSignal): Promise<HisAnswer | undefined> {
+    const state = stateOf(chat);
+    const answer = state.approvals.then(async () => {
+      if (signal.aborted) return undefined;
+      state.call?.say("I need something from you for that. I texted you the question.", "command");
+      if (!(await post(chat, q.kind === "done" ? `${q.question}\n\nReply "done" here when you did it.` : q.question))) throw new Error("The question could not be sent.");
+      if (signal.aborted) return undefined;
+      return new Promise<HisAnswer | undefined>((resolve) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const done = (a?: HisAnswer) => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", end);
+          state.wants = undefined;
+          resolve(a);
+        };
+        const end = () => done();
+        const longer = () => { clearTimeout(timer); timer = setTimeout(end, QUESTION_TIMEOUT_MS); };
+        longer();
+        signal.addEventListener("abort", end, { once: true });
+        state.wants = { text: q.question, answer: done, end, longer };
+      });
     });
     state.approvals = answer.catch(() => {});
     return answer;
@@ -511,7 +556,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const onAbort = () => rejectAbort(new Error(timedOut ? "Chat task timed out." : "Chat task stopped."));
     taskSignal.addEventListener("abort", onAbort, { once: true });
     if (taskSignal.aborted) onAbort();
-    const files = attachments?.files?.length ? `\n\n(Michael sent ${attachments.files.length === 1 ? "a file" : "files"}, saved at: ${attachments.files.join(", ")})` : "";
+    const files = attachments?.files?.length ? `\n\n${filesNote(attachments.files)}` : "";
     // A short reply ("continue", "fix it", "show me") is tied to the mission of the IMPEX notification it most likely answers,
     // from the history every channel shares, so it works whichever channel the notification came on (ADR-0240).
     // Sent as an inline reply, it is about the notification he replied to and no other.
@@ -525,6 +570,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         ...(instructions ? { systemHint: instructions } : {}),
         ...(quoted.length ? { quoted } : {}),
         approve: (req) => askApproval(chat, req, taskSignal, item),
+        ask: (q, signal) => askHere(chat, q, signal),
         say: (line) => void send(chat, line),
       }) : app.orchestrator.handle(session, (text || (attachments?.images?.length ? "(a picture)" : "(a file)")) + files, {
         signal: taskSignal,
@@ -539,6 +585,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         ...(item.side && sessionOf[key] ? { talk: sessionOf[key] } : {}),
         ...(item.fullAccess ? { fullAccess: item.fullAccess } : {}),
         approve: (req) => askApproval(chat, req, taskSignal, item),
+        ask: (q, signal) => askHere(chat, q, signal),
         ...(attachments?.images?.length ? { images: attachments.images } : {}),
       }).then((reply) => ({ reply }));
       // Tools see which chat asked (a reminder set here is sent back here).
@@ -677,7 +724,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       if (o.barge && bareStop) { tell("Okay."); return "command"; }
       const ops = plainOpsCommand(words);
       if (ops === "/unhalt") { tell("For safety I only lift the emergency stop by text. Text me: all clear."); return "command"; }
-      if (state.waiter && !bareStop && !ops) { tell("I texted you a question first. Answer it there and I'll go on."); return "asking"; }
+      if ((state.waiter || state.wants) && !bareStop && !ops) { tell("I texted you a question first. Answer it there and I'll go on."); return "asking"; }
       if (ops || (running && (bareStop || asksStatus(words) || saysPause(words) || changesPlan(words) !== undefined)) || (!running && state.paused.length > 0 && (saysResume(words) || bareStop))) {
         // Work he typed answers in the chat when it stops: the caller hears it too.
         if (bareStop && running && !state.spoken) tell("Stopped.");
@@ -698,15 +745,17 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     onMessage: (chat, text, attachments, messageId, quoted) => receive(chat, text, attachments, messageId, false, quoted),
     busy(chat) {
       const state = chats.get(chat);
-      return Boolean(state && (state.running || state.side.size > 0 || state.waiter));
+      return Boolean(state && (state.running || state.side.size > 0 || state.waiter || state.wants));
     },
     asking(chat) {
-      return Boolean(chats.get(chat)?.waiter);
+      const state = chats.get(chat);
+      return Boolean(state?.waiter || state?.wants);
     },
     opened(chat, typed) {
       const state = chats.get(chat);
       if (!state?.waiter) return undefined;
       if (!state.asked || state.asked.stays || typed <= state.asked.at) return "stays";
+      if (state.question) state.question.pointed = true; // meant for this question: he wrote it after it was asked
       state.waiter.done("yes");
       return "answered";
     },
@@ -748,14 +797,28 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       if (controlled !== undefined) {
         seen("control");
         state.waiter?.done("no"); // a switch is never an answer to a question: that question is declined
+        state.wants?.end();
         void Promise.resolve(controlled).then((answer) => send(chat, answer)).catch((e) => logErr("control_failed", e));
         return;
       }
+      const meant = state.wants && !attachments && !spoken ? duringQuestion(word) : undefined;
+      if (meant === "later") {
+        seen("answer");
+        state.wants!.longer();
+        void send(chat, "Take your time. I'm waiting for your answer.");
+        return;
+      }
+      if (meant === "shows") {
+        seen("command");
+        void process(chat, { text: word }).catch((e) => logErr("task_failed", e));
+        return;
+      }
+      if (meant === "leaves") state.wants!.end(); // the command itself runs when the task is over
       if ((running || word.startsWith("/")) && !attachments) {
         if (asksStatus(word) && (running || word.startsWith("/"))) {
           seen("command");
           const lines = [...state.jobs.values()].map((j) => `- "${brief(j.text)}" (${since(j.at)}; ${j.progress.line()})`);
-          void send(chat, lines.length ? `Working on:\n${lines.join("\n")}${state.inbox.length ? `\n${state.inbox.length} more waiting.` : ""}${spoken ? "" : "\nSend pause to hold it, or stop to cancel."}` : "Nothing is running.");
+          void send(chat, lines.length ? `Working on:\n${lines.join("\n")}${state.wants ? `\nI'm waiting for your answer: ${state.wants.text}` : ""}${state.inbox.length ? `\n${state.inbox.length} more waiting.` : ""}${spoken ? "" : "\nSend pause to hold it, or stop to cancel."}` : "Nothing is running.");
           return;
         }
         if (!state.waiter && saysPause(word) && (running || word.startsWith("/"))) {
@@ -770,7 +833,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           void send(chat, `Paused: ${held.map((h) => `"${brief(h.text)}"`).join(", ")}. Say continue and I'll pick it up again.`);
           return;
         }
-        const rest = !state.waiter && running ? changesPlan(word) : undefined;
+        const rest = !state.waiter && !state.wants && running ? changesPlan(word) : undefined;
         if (rest !== undefined) {
           seen("command", state.inbox.length);
           forget(state.inbox.map((i) => i.entry));
@@ -835,7 +898,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         }
         app.halt.halt(opsText.slice(opsWord.length), "chat");
         app.logger.warn("halt_on", { by: "chat" });
-        for (const c of chats.values()) { c.abort?.abort(); for (const a of c.side) a.abort(); c.waiter?.done("no"); }
+        for (const c of chats.values()) { c.abort?.abort(); for (const a of c.side) a.abort(); c.waiter?.done("no"); c.wants?.end(); }
         app.processes?.stopAll("Michael's emergency stop");
         void send(chat, "Emergency stop ON. Nothing that changes anything runs now, and what was running is ended. Reading and answering still work. /unhalt lifts it, /ops shows where things stand.");
         return;
@@ -853,6 +916,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         forget(state.inbox.map((i) => i.entry));
         state.inbox.length = 0;
         state.waiter?.done("no");
+        state.wants?.end();
         const any = Boolean(state.abort) || state.side.size > 0;
         if (state.abort) state.abort.abort();
         for (const c of state.side) c.abort();
@@ -871,14 +935,19 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         void send(chat, "Two of my questions start with the same words, so I can't tell which one you mean. To answer the newest one, send yes or no without replying to a message.");
         return;
       }
-      if (!attachments && !state.waiter && opts.callInvite && asksForCall(word)) {
+      if (!attachments && !state.waiter && !state.wants && opts.callInvite && asksForCall(word)) {
         const invite = opts.callInvite();
         if (invite) { seen("command"); void send(chat, invite); return; }
+      }
+      if (state.wants && !meant && (word || attachments)) { // the answer to what a task asked him; what he replied to inline goes with it
+        seen("answer");
+        state.answeredAt = Date.now();
+        return state.wants.answer(answerOf([...answers.map(replyContextLine), text].join("\n"), attachments));
       }
       const item: Item = { ...beside, text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) };
       if (asked) { // the answer to the approval question just asked
         const said = yesOrNo(word, asked.tool);
-        if (said) { seen("answer"); return asked.done(said); }
+        if (said) { seen("answer"); if (answers.length && state.question) state.question.pointed = true; state.answeredAt = Date.now(); return asked.done(said); }
         if (!asked.again && almostAnswers(word)) {
           seen("answer");
           asked.again = true;
@@ -893,6 +962,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           item.hint = `He wrote this when IMPEX asked him whether to run ${asked.tool}${by ? "" : " for a job in the background"}. It was not a plain yes, so that was not run.`;
         }
       }
+      state.answeredAt = undefined; // he wrote something else since: a yes after this is not the last answer sent twice
       enqueue(chat, item);
   }
 
