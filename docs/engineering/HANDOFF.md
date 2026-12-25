@@ -18,7 +18,7 @@ Format:
 ```
 
 ## 2026-12-25: The server reaches the owner's PC, and deploys 18 to 20 (Claude Code, deploy thread, branch claude/project-thread-t0uwg2; E-2045)
-- Changed: two units in `deploy/` that lead from IMPEX's own network to the tunnel's port, `src/bridge.ts` (real cause in the record), two benchmark cases whose stand-in model said "done" without doing anything.
+- Changed: two units in `deploy/` that lead from IMPEX's own network to the tunnel's port, `src/bridge.ts` (real cause in the record), `src/shell/fence.ts` (a server without its fence starts no program, E-2046; workspace programs, product checks and ffmpeg run in it too, E-2077), two benchmark cases whose stand-in model said "done" without doing anything.
 - Verified: both ends with a real systemd on GitHub's machine, also after a restart of IMPEX; unit tests. Not verified yet: on the server (needs the owner's yes; what to prove: `docs/zero-cost-egress.md`).
 - Live: 18 = 1ef2dde8, 19 = 8815500c (big release, also the public line), 20 = 390de87e (who is asking) on the server 05:42Z and the PC 05:48Z. After 20: health, tokens, fence, `check:browser` 15 of 15 good; the sign-in code alone may give no orders on the PC.
 - Learned: port 7700 belongs to `impex-ingress.socket`: start it before waiting for health.

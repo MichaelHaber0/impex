@@ -36,7 +36,7 @@ Install together, then restart `impex`: `impex-egress-fence.socket` and `impex-e
 ## Way to the owner's PC
 
 The tunnel to his PC ends on the host's `127.0.0.1:17700`, which does not exist inside IMPEX's namespace, so `pc_do` never reached it from there (E-2045). `impex-pc-bridge.socket` listens on that port inside the namespace and `impex-pc-bridge.service` hands on to that one host port. Install both under `/etc/systemd/system`, `systemctl daemon-reload`, `systemctl enable --now impex-pc-bridge.socket`; IMPEX is not restarted. Way back: `systemctl disable --now impex-pc-bridge.socket impex-pc-bridge.service`, delete both files.
-Prove each time: the log's last fence line is `fence_on`; a fenced command to `127.0.0.1:17700` is refused; through that port, switching paid help on with the sign-in code alone gets 403; a harmless `pc_do` job answers. If one of them fails, take the units out: with this port open, only the fence keeps the commands IMPEX runs away from the PC.
+Prove each time: the log's last fence line is `fence_on` (look again after every later restart); a fenced command to `127.0.0.1:17700` is refused, directly and as a `CONNECT` through the egress proxy; `workspace_run` still works; through that port, switching paid help on with the sign-in code alone gets 403; a harmless `pc_do` job answers. If one of them fails, take the units out: with this port open, only the fence keeps the commands IMPEX runs away from the PC.
 
 ## Free provider broker
 

@@ -124,7 +124,8 @@ test("relay: the task knows his own words: this message, the task it carries on,
 /** The server's tool on a stand-in for the PC that knows only the fields it is given. */
 async function sent(wish: ReturnType<typeof handOn>, knows: string[]) {
   const bodies: Array<Record<string, unknown>> = [];
-  const f = (async (_u: string, init: RequestInit) => {
+  const f = (async (u: string, init: RequestInit) => {
+    if (u.endsWith("/health")) return new Response("{}");
     const b = JSON.parse(String(init.body)) as Record<string, unknown>;
     bodies.push(b);
     const unknown = Object.keys(b).filter((x) => !knows.includes(x));
