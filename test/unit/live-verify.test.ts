@@ -356,6 +356,15 @@ async function runMain(argv: string[], dataDir: string, env: Record<string, stri
   }
 }
 
+test("ask: a test run never spends the owner's Claude credit, and does not rate the free models by work they did not do (ADR-0401)", async () => {
+  let body: Record<string, unknown> = {};
+  await ask({ base: "http://x", token: "t" }, "Use Opus 5.6 and build me a website", 5000, (async (_url: string, init: RequestInit) => {
+    body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    return new Response(`${JSON.stringify({ type: "reply", reply: { text: "Done." } })}\n`);
+  }) as unknown as typeof fetch);
+  assert.equal(body.freeOnly, true);
+});
+
 test("ask: a character split across two chunks of the stream arrives whole (E-1186)", async () => {
   const line = Buffer.from(`${JSON.stringify({ type: "reply", reply: { status: "done", text: "Café 24 \u20ac", steps: [] } })}\n`);
   const at = line.indexOf(Buffer.from("é")) + 1;

@@ -1,4 +1,5 @@
-import { runWithOrigin, saidIn } from "./brain/initiative.ts";
+import { runWithOrigin, saidIn, type TaskOrigin } from "./brain/initiative.ts";
+import type { ClaudeHelper } from "./config/paid.ts";
 import { randomUUID } from "node:crypto";
 import { OUTCOME_UNKNOWN, runTask, urlsIn, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type CheckedAnswer, type EarlierWork, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { IncompleteReason } from "./brain/completion.ts";
@@ -15,6 +16,8 @@ import { ModelError } from "./models/errors.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import type { StandingGate } from "./authz/gate.ts";
 import type { PeopleBook } from "./governor-recipients.ts";
+import type { PaidLane } from "./models/paid/lane.ts";
+import { GOAL_RUN } from "./goals/store.ts";
 export { ModelError };
 export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
@@ -242,6 +245,10 @@ export interface HandleOptions {
   noResume?: boolean;
   /** The longest this run may take before it reports what it has: for a run nobody watches. In a chat only his Stop ends a task (ADR-0076). */
   maxTimeMs?: number;
+  /** Free models only: the request comes from another program or a test, not from Michael (ADR-0402). */
+  freeOnly?: boolean;
+  /** A job the server handed over for him, written by a model: the paid model he named there, when he did (ADR-0402). */
+  handed?: { helper?: ClaudeHelper };
 }
 
 export interface Orchestrator {
@@ -297,6 +304,8 @@ export interface OrchestratorOptions {
   /** Whether this text was cut from an answer or alert made with his private business data (E-1498); an error counts as yes. */
   quotesPrivate?: (said: string) => boolean;
   directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string, sessionId?: string) => string | undefined };
+  /** The way to the paid Claude models (ADR-0402). Used for his own messages, and for a goal whose checks keep failing. */
+  paid?: PaidLane;
   /** Told what Michael wrote before the task starts; `rejected`: it turns the previous answer down (a bare "no" too, ADR-0379). */
   onUserTurn?: (sessionId: string, text: string, rejected: boolean) => void;
   /**
@@ -533,6 +542,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const steered = (texts: string[]): string[] => texts.map((t) => {
         if (h.unattended) return t;
         origin.said.push(t); // a reminder he asks for mid-task is his own idea (ADR-0086)
+        origin.wrote!.push(t);
         try {
           const note = opts.directives?.onOwnerMessage?.(t, session.id);
           return note ? `${t}\n\n${note}` : t;
@@ -544,7 +554,11 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
       // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run.
       const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text));
-      const origin = { said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages, replied.at(-1)), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
+      const origin: TaskOrigin = {
+        // Of a job that holds outside text only what he wrote himself may name a paid model or refuse one (ADR-0377, ADR-0402).
+        wrote: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text])],
+        ...(h.freeOnly || h.onlyProvider ? { freeOnly: true as const } : {}),
+        said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : saidIn(text, session.messages, replied.at(-1)), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
@@ -581,12 +595,14 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(continuing && h.carriedOn ? { carriedOn: true } : {}),
           ...(deep || ultra ? { mode: deep ? "deepcode" as const : "ultracode" as const } : {}),
           ...(h.noResume ? { noResume: true } : {}),
+          ...(h.freeOnly ? { freeOnly: true } : {}),
           ...(h.spoken || chit ? { fast: true } : h.unattended ? {} : { careful: true }),
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.talk ? { talk: h.talk } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
           ...(h.unattended ? { unattended: h.unattended } : {}),
+          ...(opts.paid && !h.freeOnly && !h.onlyProvider && (!h.unattended || (h.unattended === GOAL_RUN && h.mission)) ? { paid: { lane: opts.paid, ...(h.unattended ? { goal: h.mission!, asks: h.request ?? "" } : {}), ...(h.handed ? { handed: h.handed } : {}) } } : {}),
           ...(h.inbox ? { inbox: () => steered(h.inbox!()) } : {}),
           ...(opts.directives ? { directives: opts.directives.gate } : {}),
           ...(opts.standing ? { standing: opts.standing } : {}),

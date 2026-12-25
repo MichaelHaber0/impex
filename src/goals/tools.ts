@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import type { Goal, GoalStore } from "./store.ts";
-import { currentTaskOrigin, nearlySame } from "../brain/initiative.ts";
+import { currentTaskOrigin, nearlySame, whoseIdea } from "../brain/initiative.ts";
+import { declinesHelp, FREE_ONLY, handOn } from "../brain/paid-words.ts";
 import { OWN_LINE } from "../governor-recipients.ts";
 import { marksFrom } from "../execution/handover.ts";
 import { missionState, STATE_WORDS } from "../missions/state.ts";
@@ -19,6 +20,17 @@ export function describeGoal(g: Goal, now: number = Date.now(), halted = false):
   const stage = STATE_WORDS[m.state];
   const extra = stage !== g.status && stage !== "completed" && stage !== "executing" ? `, ${stage}${m.why && g.status === "active" ? ` (${m.why})` : ""}` : "";
   return `[${g.id}] ${g.title} (${state}, session ${g.rounds}/${g.maxRounds}, $${g.costUsd.toFixed(2)}${extra}${g.dueAt ? `, due ${g.dueAt.slice(0, 10)}` : ""})`;
+}
+
+const MOST_CHARS = 2000;
+/**
+ * The goal's brief, with the line that no paid model may help it when he said so, or when the goal is not his idea (ADR-0402).
+ * The brief is a model's text and he may have said it only in the conversation. The line holds here and on the server.
+ */
+function brief(objective: string): string {
+  const o = currentTaskOrigin();
+  if (!o || declinesHelp(objective) || !(handOn(o).freeOnly || whoseIdea("goal").by === "impex")) return objective;
+  return `${objective.slice(0, MOST_CHARS - FREE_ONLY.length - 1)}\n${FREE_ONLY}`;
 }
 
 /**
@@ -53,7 +65,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
   const baseInput = z
     .object({
       title: z.string().min(3).max(80).describe("A short name for the goal."),
-      objective: z.string().min(10).max(2000).describe("The whole goal as a complete brief: what to achieve, what 'done' looks like, any limits. It runs later without this conversation."),
+      objective: z.string().min(10).max(MOST_CHARS).describe("The whole goal as a complete brief: what to achieve, what 'done' looks like, any limits. It runs later without this conversation."),
       max_sessions: z.number().int().min(1).max(limits.maxRounds).optional().describe(`Work sessions allowed before you stop and report. Default ${limits.maxRounds}.`),
       max_hours: z.number().int().min(1).max(limits.maxHours ?? 720).optional().describe(`Wall-clock hours the goal may work in all (waiting for free models counts). Default ${limits.maxHours ?? 72}; a big build such as a game may need a day or more.`),
       due: z.string().regex(/^\d{4}-\d{2}-\d{2}(?:T[\d:.+Z-]+)?$/).optional().describe("The date he needs it done by (YYYY-MM-DD), only when he named one: IMPEX looks ahead to it and tells him when time is short."),
@@ -72,7 +84,8 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     risk: "reversible", // not granted: like a schedule, it creates future autonomous work
     keepsText: true,
     input: startInput,
-    async run({ title, objective, max_sessions, max_hours, due, where }, ctx) {
+    async run({ title, objective: asked, max_sessions, max_hours, due, where }, ctx) {
+      const objective = brief(asked);
       const maxRounds = max_sessions ?? limits.maxRounds;
       const marks = marksFrom(ctx); // after outside text, its text is not his: what he wrote goes with it (E-1696)
       if (cloud) {
@@ -151,6 +164,8 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     async run({ id, answer }) {
       const g = store.get(id);
       if (!g) throw new Error(`No goal with id ${id}.`);
+      const o = currentTaskOrigin();
+      if (o && !o.unattended && handOn(o).freeOnly) store.update(id, { objective: brief(g.objective) }); // his no counts from now on
       if (g.status === "active" && !g.paused) return `Goal [${id}] is already running.`;
       showsKept(g);
       const wasPaused = g.status === "active";

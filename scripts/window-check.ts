@@ -130,7 +130,7 @@ const startedByWindow = () => { try { return fs.readFileSync(output, "utf8").spl
 async function until(what: string, seconds: number, ok: () => Promise<boolean> | boolean): Promise<number> {
   const began = Date.now();
   while (!(await ok())) {
-    if (Date.now() - began > seconds * 1000) throw new Error(`not within ${seconds} s: ${what}. On the screen: "${await screen().catch(() => "no window")}". IMPEX answers: ${await healthy()}`);
+    if (Date.now() - began > seconds * 1000) throw new Error(`not within ${seconds} s: ${what}. On the screen: "${await screen().catch(() => "no window")}". IMPEX answers: ${await healthy()}. Its lock: ${whichStart()}`);
     await sleep(250);
   }
   return Math.round((Date.now() - began) / 1000);

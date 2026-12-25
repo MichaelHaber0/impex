@@ -187,7 +187,7 @@ export function sendKeysLiteral(text: string): string {
 const SENSITIVE = /(^|[\\/])(\.env[^\\/]*|\.ssh|\.aws|\.gnupg|\.kube|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx)|login data[^\\/]*|web data[^\\/]*|local state|logins\.json|key[34]\.db|cookies[^\\/]*|credentials[^\\/]*|[^\\/]*wallet[^\\/]*|[^\\/]*password[^\\/]*|\.npmrc|\.netrc|\.git-credentials|\.pypirc|application_default_credentials[^\\/]*|client_secret[^\\/]*|service[-_]?account[^\\/]*\.json|\.credentials[^\\/]*|oauth_creds\.json|access_tokens\.db|msal_token_cache[^\\/]*|rclone\.conf|\.(bash|zsh|sh|python|psql|mysql|node_repl)_history|consolehost_history\.txt|token\.json)([\\/]|$)|[\\/]\.docker[\\/]config\.json$|[\\/]\.codex[\\/]auth\.json$|[\\/](\.config[\\/]gh|github cli)[\\/]hosts\.yml$/i;
 
 // IMPEX's own secret stores (keys, vault, OAuth tokens, push subscriptions, the sales mailbox login), found by name wherever the folder is.
-const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|vault[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*|data[\\/](?:email|email-sent|hooks)\.json[^\\/]*)$|[\\/]data[\\/]sessions([\\/]|$)/i;
+const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|paid-claude[^\\/]*\.json[^\\/]*|vault[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*|data[\\/](?:email|email-sent|hooks)\.json[^\\/]*)$|[\\/]data[\\/]sessions([\\/]|$)/i;
 
 /** A secret by its name, or because a link or junction leads to one (a third-party repository can ship `notes.txt -> ~/.env`). */
 export function isSensitivePath(p: string): boolean {

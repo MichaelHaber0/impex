@@ -17,7 +17,7 @@ import type { Category, Priority } from "../notify/courier.ts";
 import { defaultRunner, parseCommand, runCheck, type CheckResult, type CheckSpec, type Fetch, type Runner } from "./checks.ts";
 import type { OpenSite } from "./site-browser.ts";
 import { DEFAULT_LIMITS, describeDiff, diffOf, emptyDiff, logTail, manifestOf, restoreSnapshot, takeSnapshot, type Diff, type Limits, type Manifest } from "./files.ts";
-import { createMaintenanceStore, emptyState, productSchema, type Attempt, type Evidence, type Outage, type Product, type ProductInput, type ProductState } from "./store.ts";
+import { createMaintenanceStore, emptyState, productSchema, repairMark, type Attempt, type Evidence, type Outage, type Product, type ProductInput, type ProductState } from "./store.ts";
 
 export type GoalStatus = "active" | "blocked" | "done" | "failed" | "cancelled";
 
@@ -261,7 +261,7 @@ export function createMaintenance(o: MaintenanceOptions): Maintenance {
     const n = out.attempts.length + 1;
     const before = manifestOf(p.folder, limits);
     const snapshot = takeSnapshot(p.folder, snapDir(p.id, "pre"), before);
-    const attempt: Attempt = { n, marker: `[maint ${p.id} ${out.id}#${n}]`, startedAt: iso(), before, snapshot };
+    const attempt: Attempt = { n, marker: repairMark(p.id, out.id, n), startedAt: iso(), before, snapshot };
     out.attempts.push(attempt);
     out.state = "repairing";
     st.status = "repairing";

@@ -30,6 +30,7 @@ import { filesIn } from "../shared/reply-files.ts";
 import { handOver, SCRATCH } from "../workspace/deliver.ts";
 import type { Workspace } from "../workspace/store.ts";
 import { pause } from "../shared/sleep.ts";
+import { REPAIR } from "../maintenance/store.ts";
 import { nextPhase, type Phase } from "../missions/state.ts";
 import { classifyFailure } from "../recovery/classify.ts";
 import { carriedRequirements, type Deed, deedsIn, mergeDeeds, mergePages, oneLine, whatIsThere, workspacesOf } from "./record.ts";
@@ -481,6 +482,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
       mission: goal.id,
       earlier: { did: record.did.map((d) => ({ ...d, changes: true })), read: record.read, ...(record.outside ? { outside: true } : {}), ...(goal.plan ? { plan: goal.plan } : {}) },
       interim: isProgressNote,
+      ...(REPAIR.test(goal.title) ? { freeOnly: true } : {}), // IMPEX's own work, not a goal he set (ADR-0402)
       onStep: (step) => {
         const next = nextPhase(phase, step, failedCheck);
         failedCheck = next.failedCheck;
