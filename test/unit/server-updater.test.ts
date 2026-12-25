@@ -65,7 +65,7 @@ case "$1" in
   stop) shift
     case " $* " in *" door "*) ;; *" line "*) [ ! -e "${p("knock")}" ] || { echo "Job for line.service canceled." >&2; exit 1; };; esac
     for x; do : > "${p("units")}/$x.down"; done;;
-  show) if [ -e "${p("units")}/$2.down" ] && [ ! -e "${p("wakes")}" ]; then echo ActiveState=inactive; else echo ActiveState=active; fi echo MainPID=$(cut -d' ' -f2 "${p("units")}/$2");;
+  show) if [ -e "${p("units")}/$2.down" ] && [ ! -e "${p("wakes")}" ]; then echo ActiveState=inactive; else echo ActiveState=active; fi; echo MainPID=$(cut -d' ' -f2 "${p("units")}/$2");;
 esac
 `, { mode: 0o755 });
   // Stands in for npm: fetches what the lock file names.
