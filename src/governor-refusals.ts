@@ -32,7 +32,7 @@ const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((word
   { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: (t) => { const w = wordsHeAllows(t); return CHANGES.test(w) || (/\bcode\b/.test(w) && !heForbidsOne(t, CHANGE_VERBS)); } },
 ];
 
-const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|paid-claude(\.peer)?\.json|vault(\.sealed)?\.json|connections\.json|push\.json)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
+const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|paid-claude(\.peer)?\.json|vault(\.sealed)?\.json|safeword(-local|-audit)?\.json|connections\.json|push\.json)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
 const PLANTS = /authorized_keys|\.bashrc|\.bash_profile|\.profile\b|crontab\s+(-(?!l\b)|[^-\s])|\|\s*crontab|schtasks\s+\/create|currentversion[\\/]run|start menu[\\/]programs[\\/]startup|systemctl\s+enable|[\\/]etc[\\/](cron|systemd|sudoers)/i;
 /** Commands that destroy, each with what his words must ask for: "format it as a table" is no wish to delete or to wipe a disk (E-1746). */
 const DESTROYS: ReadonlyArray<readonly [RegExp, (words: string, userText: string) => boolean]> = [
@@ -68,6 +68,10 @@ const API_VERBS: ReadonlySet<string> = new Set(["send", "post", "create", "add",
 /** A contact's describing fields, and what a short description looks like: at most six words, no address, link or label. */
 const DESCRIBES = new Set(["role", "company", "tags"]);
 const SHORT = /^(?!(?:\S+\s+){6}\S)[^@:\n]{0,60}$/;
+/** The files of his safeword (ADR-0404): its fingerprint, and when and where it was said. */
+const SAFEWORD_FILE = /safeword(?:-local|-audit)?\.json/i;
+/** What a file is to say, not which file. */
+const WRITTEN_KEYS = new Set(["content", "old_text", "new_text"]);
 const COMMAND_KEYS = new Set(["command", "script", "code", "args", "cmd"]);
 const PATH_KEYS = new Set(["path", "file", "filename", "cwd", "target", "to_path", "destination"]);
 const TYPED_KEYS = new Set(["text", "value", "values", "prompttext"]);
@@ -83,6 +87,15 @@ function strings(v: unknown, key = "", out: Array<[string, string]> = []): Array
   else if (Array.isArray(v)) for (const x of v) strings(x, key, out);
   else if (v && typeof v === "object") for (const [k, x] of Object.entries(v as Record<string, unknown>)) strings(x, k.toLowerCase(), out);
   return out;
+}
+
+/** The call names a file of his safeword. */
+export const namesSafewordFile = (input: unknown): boolean => strings(input).some(([key, text]) => !WRITTEN_KEYS.has(key) && SAFEWORD_FILE.test(text));
+
+/** The call reads a file of secrets, or a path or command in it names one. */
+export function touchesSecrets(tool: Pick<Tool<any>, "risk">, input: unknown, risk: Risk): boolean {
+  if (tool.risk === "read_only" && risk === "consequential") return true;
+  return strings(input).some(([key, text]) => (COMMAND_KEYS.has(key) || PATH_KEYS.has(key)) && SECRET_TEXT.test(text));
 }
 
 /** Tools that hand a whole job to Michael's other machine, where its text stands for his own message. */
