@@ -69,7 +69,7 @@ export function holdsEverySend(words: string): boolean {
  */
 const DONT = String.raw`(?:do not|don['’]?t)`, SENDS = "(?:send|e?mail|forward|text|message)", TAIL = String.raw`[^.,;!?\n]*?(?=\s(?:and|but)\b|[.,;!?\n]|$)`;
 const OTHER_DONT = new RegExp([
-  String.raw`\b${DONT}\s+(?:send|e?mail|forward)\s+(?:it|this|that|them)\s+to\s+(?!(?:him|her|them|any\w*|me)\b)([\p{L}\d@._-]+)${TAIL}`,
+  String.raw`\b${DONT}\s+(?:send|e?mail|forward)\s+(?:it|this|that|them|anything)\s+to\s+(?!(?:him|her|them|any\w*|me)\b)([\p{L}\d@._-]+)${TAIL}`,
   String.raw`\b${DONT}\s+(?:reply|respond|answer)\s+to\s+(?:that|this|the|any)\b${TAIL}`,
   String.raw`\b${DONT}\s+${SENDS}\s+(?:it\s+to\s+)?(?:any(?:one|body)|to\s+any(?:one|body))\s+else\b`,
   String.raw`\b${DONT}\s+(?:send|include|forward|mention)\s+(?:\w+\s+)?(?:my|our)\s+(?!e?mail|message|text|reply|draft)[\p{L}-]+`,
@@ -79,8 +79,15 @@ const OTHER_DONT = new RegExp([
 const SENDS_IT = new RegExp(String.raw`(?:^|[.,;:!?\n]|\b(?:and|but|then|so))\s*(?:(?:yes|yeah|yep|ok(?:ay)?|sure|please|pls|just|now|go ahead and)[\s,]+)*(?:${SENDS}|reply|tell)\b(?!\s+(?:me|us)\b)`, "i");
 /** "1850 but hold off until I talk to him", "let me check with Rita first", "hold the email": he is not done yet. */
 const WAITS = new RegExp(String.raw`\bhold (?:off|the (?:e-?mail|message|text|reply))\b|\blet me (?:\w+ ){1,5}?first\b|\bnot final\b|\bneed to think\b|\b(?:he|she|they) already (?:has|have|got) (?:it|that|them)\b|\b${DONT}\s+${SENDS}\s+(?:it|that|this|him|her|them)\b`, "i");
+/** Said last or of everything (E-2022): "send it? no dont", "dont mail anything out today", "I'll send it myself". An order beside it is taken back. */
+const STOPS = new RegExp([
+  String.raw`(?:^|[.,;:!?\n] ?|\b(?:no|nope|nah|wait|please|pls),? )${DONT}(?: do (?:it|that))?[ .!]*$`, String.raw`\?\s?(?:no|nope|nah)[ .!]*$`,
+  String.raw`\b${DONT} ${SENDS} any(?:thing|one|body)\b(?! (?:else|to)\b)`, String.raw`\bI(?:['’]?ll| will| want to| can)? (?:send|e?mail|forward) (?:it|them|this|that) (?:myself|on my own)\b`,
+].join("|"), "i");
 /** His newest message says that nothing may go out, whatever playbook or none is in force (E-2020). One that also orders a mail keeps that mail. */
-function saysNotToSend(words: string): boolean {
+function saysNotToSend(message: string): boolean {
+  const words = message.replace(/[^\S\n]+/g, " ").replace(/(?: ?\n)+ ?/g, "\n").trim(); // thousands of empty lines took most of a second
+  if (STOPS.test(words)) return true;
   const rest = words.replace(OTHER_DONT, (all, who: string | undefined) => (who && words.toLowerCase().split(who.toLowerCase()).length > 2 ? all : " ")), orders = toReachSomeone(rest) || SENDS_IT.test(rest);
   return holdsEverySend(words) ? rest === words || !orders || holdsEverySend(rest) : WAITS.test(words) && !orders;
 }

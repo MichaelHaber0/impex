@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { answersQuestion } from "../../src/brain/question-back.ts";
+import { playbookHold } from "../../src/playbooks/gate.ts";
 import { fakeGmail } from "./fake-gmail.ts";
 import { testApp } from "./helpers.ts";
 
@@ -41,4 +42,13 @@ test("E-2020: what his newest message says not to send does not go out, whatever
 test("E-2021: a \"don't\" about something else leaves the mail he orders alone", async () => {
   const ORDER = "Email bob@example.com the quote for the towels.";
   for (const text of ["yes send it, and dont email anyone else", "reply yes, but dont send my address", "why dont you just send it", "tell the client we do not send parcels abroad", "email bob@example.com that we do not send parcels abroad"]) assert.equal((await sent("full", [ORDER, text])).mails, 1, text);
+});
+
+test("E-2022: what he takes back or keeps for himself is held as well, and a message full of empty lines costs no time", async () => {
+  const ORDER = "Email bob@example.com the quote for the towels.";
+  for (const text of ["send it? no dont", "send it? nah", "dont mail anything out today", "draft the email to tom, i will send it myself", "1850. no wait, don't"]) assert.equal((await sent("full", [ORDER, text])).mails, 0, text);
+  for (const text of ["send it, dont email anyone else", "yes send it, dont send anything to rita", "send it, i can send the photos myself"]) assert.equal((await sent("full", [ORDER, text])).mails, 1, text);
+  const from = performance.now();
+  playbookHold({ tool: "email_send", input: { to: "bob@example.com" }, risk: "consequential", earlier: [] }, { said: ["\n".repeat(20_000)] });
+  assert.ok(performance.now() - from < 200);
 });
