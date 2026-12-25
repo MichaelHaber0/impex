@@ -757,12 +757,29 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   return status;
 }
 
-/** Work that goes on without him: a goal or a scheduled task was started whose own words ask for this file. It makes the file, not this conversation (E-2005). */
-const handedOn = (d: { kind: string }, steps: readonly StepRecord[]): boolean => steps.some((s) => {
-  if (!s.ok || (s.tool !== "start_goal" && s.tool !== "schedule_task")) return false;
-  const { title, objective } = inputOf(s);
-  return typeof objective === "string" && requestedDeliverables(`${typeof title === "string" ? `${title}. ` : ""}${objective}`).some((r) => r.kind === d.kind);
-});
+/** Where his words speak of later or of work without him; a clause that points back ("work on it in the background") is about what stands before it. */
+const LATER = /\b(?:in the background|(?:start|set up|create|add|as) an? (?:\w+ )?goal\b|overnight|while i(?:['’]?m)?\b|(?:every|each) (?!(?:one|page|row|line|item|customer|client)\b)\w+|daily|weekly|monthly|tomorrow|(?:on|next) (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+/** The part of his words that stands before the clause about later: what it asks for is wanted now. */
+const wantedNow = (words: string): string => {
+  const at = LATER.exec(words)?.index;
+  if (at === undefined) return words;
+  const start = Math.max(0, ...[...words.slice(0, at).matchAll(/[.!?;\n]\s*|,\s+|\s(?:and|then|also|plus)\s/gi)].map((m) => m.index + m[0].length));
+  const clause = words.slice(start).split(/[.!?;,\n]/)[0]!;
+  return /\b(?:its?|this|that|them|these|those|keep (?:going|working))\b/i.test(clause) ? "" : words.slice(0, start);
+};
+/**
+ * Work that goes on without him: a goal or a scheduled task was started whose own words ask for this file. It makes the file, not this conversation (E-2005).
+ * Not when he wants one of that kind now as well: "Make me the price sheet now, and every Monday one of the sales".
+ */
+export const handedOn = (d: { kind: string }, objective: string, steps: readonly StepRecord[]): boolean => {
+  const asks = (words: string) => requestedDeliverables(words).some((r) => r.kind === d.kind);
+  const saysNow = objective.split(/[.!?;,\n]\s*|\s(?:and|then|also|plus)\s/i).some((c) => /\b(?:right now|now|at once|immediately)\b/i.test(c) && !LATER.test(c) && asks(c));
+  return !saysNow && !asks(wantedNow(objective)) && steps.some((s) => {
+    if (!s.ok || (s.tool !== "start_goal" && s.tool !== "schedule_task")) return false;
+    const { title, objective: brief } = inputOf(s);
+    return typeof brief === "string" && (asks(brief) || (typeof title === "string" && asks(`${title}. ${brief}`))); // "PDF report on competitors" asks for one only at the start
+  });
+};
 
 /** What the task's record shows about each requested deliverable; one he may not have wanted counts only once it was made. `canMake`: whether this setup has a tool that makes files. */
 export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true): DeliverableStatus[] {
@@ -772,7 +789,7 @@ export function deliverableStatus(objective: string, steps: readonly StepRecord[
     const build = webApp ? steps.findLastIndex((s) => s.ok && s.tool === "site_build") : -1;
     if (build >= 0) return siteBuilderStatus(d, steps, build);
     const made = madeBy(d, steps);
-    if (!made.length && (d.maybe || handedOn(d, steps))) return [];
+    if (!made.length && (d.maybe || handedOn(d, objective, steps))) return [];
     const status: DeliverableStatus = { deliverable: d, made: made.length > 0, checked: [], unchecked: [], problems: [], fixes: [] };
     if (!made.length) {
       if (canMake) status.problems.push(`no tool made ${d.label} (a description or the text in the reply is not the file)`);

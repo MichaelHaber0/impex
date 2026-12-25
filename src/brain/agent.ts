@@ -25,7 +25,7 @@ import { isPlainObject, resultIsPrivate, type Risk, type Tool, type ToolGroup, t
 import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, givenUp, type IncompleteReason } from "./completion.ts";
-import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, requestedDeliverables } from "./deliverables.ts";
+import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, handedOn, requestedDeliverables } from "./deliverables.ts";
 import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, MEANING_SENT_BACK, onlyTalks, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
 import { handsOverFile, needsFromHim } from "../shared/his-answer.ts";
@@ -1213,9 +1213,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   /** The sentences that hand over a file although no step made one and nothing names it (E-1495). One he ordered has its own check (deliverables.ts). */
   const madeUpFiles = (text: string): string[] => {
-    if (artifacts.size || actionReceipts.some((r) => r.changes !== false && !opts.tools.get(r.tool)?.keepsText)) return [];
+    if (artifacts.size || actionReceipts.some((r) => r.changes !== false && r.tool !== "start_goal" && r.tool !== "schedule_task" && !opts.tools.get(r.tool)?.keepsText)) return []; // those two make no file themselves
     const asks = opts.unattended ? [] : requestedDeliverables(fileOrder).filter((d) => d.requiresFile);
-    if (asks.some((d) => !d.maybe)) return [];
+    if (asks.some((d) => !d.maybe && !handedOn(d, fileOrder, stepsForOrder()))) return [];
     let named: string | undefined;
     // What IMPEX was told and what it read. The echo of its own plan, reminder or note is its own word again.
     const own = (m: ChatMessage) => { const call = newMessages.flatMap((x) => x.toolCalls ?? []).find((c) => c.id === m.toolCallId)?.name ?? ""; return call === PLAN_TOOL.name || call === LOAD_TOOLS || Boolean(opts.tools.get(call)?.keepsText); };

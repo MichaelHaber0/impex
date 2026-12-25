@@ -58,3 +58,23 @@ test("E-2005: files a goal or a scheduled task makes later are not missing in th
     { reply: "", stopReason: "tool_use", toolCalls: [{ id: "s", name: "schedule_task", input: { objective: "Make a PDF report of his week", in_seconds: 86_400, repeat: "weekly" } }] }, { reply: "Every Monday at 9 you get it." }, { reply: "SECOND" }, { reply: "THIRD" }]);
   assert.doesNotMatch(weekly.r.text, /no tool made/, JSON.stringify(weekly.r.steps));
 });
+
+test("E-2005: a file he wants now is still owed beside a goal or a weekly task, and one that is only being made is not said to be there", async () => {
+  const B = "Work on this in the background: research three CRMs and make me a PDF report with the prices", goal = (o: string) => start("a", o);
+  const weekly = (objective: string): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id: "s", name: "schedule_task", input: { objective, in_seconds: 86_400, repeat: "weekly" } }] });
+  const SHEETS = "Make me an Excel sheet of my towel prices now, and every Monday make me an Excel sheet of the week's sales", G = "Research three CRMs and make a PDF report with the prices.";
+  for (const [words, first, answer, stands] of [
+    [B, goal(G), "Your PDF report is ready.", false],
+    [B, goal(G), "Done! Here is your PDF report: crm-prices.pdf", false],
+    [SHEETS, weekly("Make an Excel sheet of the week's sales"), "All set. Every Monday you get the sales sheet.", false],
+    [SHEETS, weekly("Make an Excel sheet of the week's sales"), "I made the sheet of towel prices and set up the Monday one.", false],
+    ["Write my lease contract as a PDF. Also work in the background on a PDF report about CRMs", goal("Make a PDF report about CRMs"), "The report is being worked on in the background.", false],
+    ["Every Monday make a PDF of the sales. And make me a PDF of today's sales right now", weekly("Make a PDF of the sales"), "Every Monday you get it.", false],
+    ["Research heat pumps while im at work and put it in a Word doc", goal("Research heat pumps, write a Word document"), "It is running.", true],
+    ["Set up a goal: write me a PDF report on competitors", goal("PDF report on competitors"), "It is running.", true],
+    ["Create a PDF report on competitors and keep going in the background until its done", goal("PDF report on competitors"), "It is running.", true],
+  ] as const) {
+    const { r } = await run(words, [first, ...Array.from({ length: 6 }, () => ({ reply: answer }))]);
+    assert.equal(r.status === "done" && r.text.trim() === answer, stands, `${words} | ${answer} | ${r.text}`);
+  }
+});
