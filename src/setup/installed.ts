@@ -3,5 +3,5 @@ import { createRequire } from "node:module";
 
 export interface InstalledApp { version: string; launcher: string }
 
-const { installedAt } = createRequire(import.meta.url)("../desktop/electron/installed.cjs") as { installedAt(root: string): InstalledApp | null };
-export { installedAt };
+const { installedAt, isCopy } = createRequire(import.meta.url)("../desktop/electron/installed.cjs") as { installedAt(root: string): InstalledApp | null; isCopy(root: string): boolean };
+export { installedAt, isCopy };

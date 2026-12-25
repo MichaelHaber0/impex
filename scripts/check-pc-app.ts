@@ -252,6 +252,12 @@ try {
     is((await run(setup, ["--quiet"])) === 0, "setup ended well");
     await isUp("1.0.2");
     is(kept() && /Anna/.test(fs.readFileSync(path.join(app, ".env"), "utf8")), "the same settings and files");
+    const env = path.join(app, ".env"); // without its name line it is still not the owner's
+    await end();
+    fs.writeFileSync(env, fs.readFileSync(env, "utf8").replace(/^IMPEX_OWNER_NAME=.*$/m, ""));
+    await open();
+    await isUp("1.0.2");
+    is((await get("/app.js")).includes("Good morning, friend"), "it is a friend's copy");
     is((await run(exe, ["--uninstall", "--wipe", "--quiet"])) === 0, "it ended well");
     for (let i = 0; i < 60 && fs.existsSync(home); i++) await sleep(1000);
     is(!fs.existsSync(home), "the folder is gone");

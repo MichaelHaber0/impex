@@ -64,6 +64,11 @@ test("guarded: a start that cannot even load counts as a failure; a start that r
     await guarded({ root, dataDir: "data", log: (l) => lines.push(l), exit: () => {}, start: async () => { throw new SyntaxError("Unexpected token"); } });
     assert.equal(sourceStamp(path.join(root, "src")), before, "back on the last good code");
     assert.ok(lines.some((l) => /last good version/.test(l)));
+    fs.writeFileSync(path.join(root, "pc-app.json"), '{"version":"1.0.2"}'); // a downloaded copy: its code comes from releases (ADR-0412)
+    fs.writeFileSync(path.join(root, "src", "app.ts"), "of the new release\n");
+    const released = sourceStamp(path.join(root, "src"));
+    for (let i = 0; i < 3; i++) await guarded({ root, dataDir: "data", log: (l) => lines.push(l), exit: () => {}, start: async () => { throw new SyntaxError("Unexpected token"); } });
+    assert.equal(sourceStamp(path.join(root, "src")), released, "older code is not put under the new version number");
     process.exitCode = 0;
     let ran = false;
     await guarded({ root, dataDir: "data", log: (l) => lines.push(l), exit: () => {}, start: async (onRunning) => { onRunning(); ran = true; } });

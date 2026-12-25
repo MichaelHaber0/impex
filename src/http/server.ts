@@ -816,7 +816,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           if (!body) return;
         }
         const r = await businessApi({
-          os: app.businessOs, providers: app.businessProviders,
+          os: app.businessOs, providers: app.businessProviders, copy: Boolean(app.config.ownerName),
           setSecret: (name, value) => { if (app.vault.state() !== "unlocked") throw new Error("Unlock the vault first (in the IMPEX window)."); app.vault.put(name, value); },
           ...(process.env.IMPEX_BUSINESS_OS === "on" ? { runNow: () => businessRuntime(app).tick() } : {}),
         }, route, req.method ?? "GET", body);

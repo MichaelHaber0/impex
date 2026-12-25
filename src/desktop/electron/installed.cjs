@@ -15,7 +15,10 @@ function installedAt(root) {
   }
 }
 
+/** Whether this code came out of a download: such a copy is never the owner's (ADR-0412), whatever its settings say. */
+const isCopy = (root) => fs.existsSync(path.join(root, "pc-app.json"));
+
 /** What the launcher's --check ends with when there is a newer version. */
 const NEWER = 10;
 
-module.exports = { installedAt, NEWER };
+module.exports = { installedAt, isCopy, NEWER };

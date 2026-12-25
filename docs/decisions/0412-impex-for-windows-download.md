@@ -20,7 +20,8 @@ and it auto updates when you start it"). Issues E-2110 to E-2129. Putting it on 
    `IMPEX_OWNER_NAME` puts their name where prompts say the owner's (E-301), and the owner's server address is taken out of the pages (E-2111).
    The window does not raise their copy to full access as it does for the owner: it stays at `auto` (asks after outside text) until they choose otherwise.
    The paid Claude help (ADR-0401) is the owner's alone and is not there.
-   An installed IMPEX does not edit its own code: the next update would wipe it.
+   Any copy that came out of a package counts as somebody else's, also without a usable name, and the profile of the owner's business is not in it.
+   An installed IMPEX does not edit its own code and does not put older code back by itself: releases and the launcher do that.
 
 ## Limits
 - The file has no paid code-signing certificate, so Windows warns on the first start ("More info", "Run anyway"). A certificate costs money every year.
@@ -28,6 +29,8 @@ and it auto updates when you start it"). Issues E-2110 to E-2129. Putting it on 
 - Data above 512 MB is not copied before an update. A changed `impex.mcp.json` is replaced: use `IMPEX_MCP_CONFIG`.
 - The browser tool needs Google Chrome. Prompts still say "he" for the owner.
 - The Sigstore certificate the program trusts ends 2031-10-05. If Sigstore changes it earlier, installed copies stop updating and need one new download.
+- Only `pc-app.yml` may publish releases in this repository: any other one marked "latest" hides the download and the updates.
+- A version that answered and crashes later is not taken back by itself; the next release cures it.
 - The owner's own PC runs a git checkout and is not changed by this.
 
 ## Rejected

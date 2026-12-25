@@ -1,4 +1,5 @@
-import { cleanName } from "../shared/owner-name.ts";
+import { ownerNameFor } from "../shared/owner-name.ts";
+import { isCopy } from "../setup/installed.ts";
 import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
@@ -339,7 +340,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const retiredWhatsApp = {
     token: clean(env.WHATSAPP_TOKEN), appSecret: clean(env.WHATSAPP_APP_SECRET), verifyToken: clean(env.WHATSAPP_VERIFY_TOKEN),
   };
-  const ownerName = cleanName(clean(env.IMPEX_OWNER_NAME));
+  const ownerName = ownerNameFor(clean(env.IMPEX_OWNER_NAME), isCopy(path.resolve(import.meta.dirname, "../..")));
   const ownGitOwners = (clean(env.IMPEX_OWN_GIT_OWNERS) ?? "").split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
   const grantsAdd = toolList("IMPEX_GRANTS");
   const grantsRemove = toolList("IMPEX_ASK");

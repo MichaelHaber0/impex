@@ -44,7 +44,8 @@ internal static class Program
     {
         args = given;
         quiet = Has("--quiet");
-        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; // 1.3 where Windows has it
+        try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; } // 1.3 where Windows has it
+        catch (NotSupportedException) { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
         Application.EnableVisualStyles();
         try
         {
@@ -160,6 +161,8 @@ internal static class Program
     private static string TryIt()
     {
         int port = Port();
+        try { Updates.Get("http://127.0.0.1:" + port + "/health", 2000); return null; } // another IMPEX has this port: no fault of the new version
+        catch (WebException) { } catch (IOException) { }
         var info = new ProcessStartInfo(Node, Quote(Path.Combine(Files.App, "src", "cli", "app.ts"))) { WorkingDirectory = Files.App, UseShellExecute = false, CreateNoWindow = true };
         Surroundings(info);
         info.EnvironmentVariables["IMPEX_NO_WINDOW"] = "1";
@@ -208,9 +211,15 @@ internal static class Program
     {
         return Process.GetProcesses().Where(p =>
         {
-            try { return (name == null || p.ProcessName.Equals(name, StringComparison.OrdinalIgnoreCase)) && p.MainModule.FileName.StartsWith(Files.App + "\\", StringComparison.OrdinalIgnoreCase); }
+            try { return (name == null || p.ProcessName.Equals(name, StringComparison.OrdinalIgnoreCase)) && Mine(p.MainModule.FileName); }
             catch (Exception) { return false; } // gone, or another user's
         });
+    }
+
+    /** Not what the person made and runs in the workspace. */
+    private static bool Mine(string file)
+    {
+        return new[] { "runtime", "node_modules", "src" }.Any(d => file.StartsWith(Path.Combine(Files.App, d) + "\\", StringComparison.OrdinalIgnoreCase));
     }
 
     private static void EndImpex()
@@ -270,7 +279,7 @@ internal static class Program
         string clean = Regex.Replace(Regex.Replace(name, @"[^\p{L}\p{M} '\-]", " "), @"\s+", " ").Trim();
         if (clean.Length > 40) clean = clean.Substring(0, 40).Trim();
         var lines = new List<string> { "# Made when IMPEX was installed. Keys do not go here: add them in IMPEX, under Models." };
-        lines.Add("IMPEX_OWNER_NAME=\"" + (clean.Length > 0 ? clean : "friend") + "\"");
+        lines.Add("IMPEX_OWNER_NAME=\"" + (Regex.IsMatch(clean, @"\p{L}") ? clean : "friend") + "\"");
         int port = new[] { 7700 }.Concat(Enumerable.Range(7720, 40)).FirstOrDefault(Free);
         if (port != 7700 && port != 0) lines.Add("IMPEX_API_PORT=" + port);
         File.WriteAllText(env, String.Join("\r\n", lines) + "\r\n", new UTF8Encoding(false));
@@ -286,9 +295,10 @@ internal static class Program
     private static void PutSelf(string from)
     {
         string old = Exe + ".old";
+        File.Copy(from, Exe + ".new", true); // whole before anything moves: a power cut leaves a program that runs
         try { File.Delete(old); } catch (Exception) { }
         if (File.Exists(Exe)) File.Move(Exe, old + (File.Exists(old) ? DateTime.UtcNow.Ticks.ToString() : ""));
-        File.Copy(from, Exe);
+        File.Move(Exe + ".new", Exe);
     }
 
     private static void RenewSelf()

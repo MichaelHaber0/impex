@@ -1122,7 +1122,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     { isPrivateTool: (name) => tools.get(name)?.privateOutput === true, report: () => privateReport() },
   );
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
-  const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
+  const businessIds = () => [...new Set([...(config.ownerName ? [] : ["saunders"]), ...businessOs.ids()])];
   // Project workspaces (ADR-0093): Michael's own tenant; files under data/workspaces (out of reach of the host code
   // tools), runs in the Node permission sandbox, delivered files also copied to workspace/outputs for the chat channels.
   const workspaceStore = new WorkspaceStore({ root: path.join(config.dataDir, "workspaces"), now });

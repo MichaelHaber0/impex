@@ -33,7 +33,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      checks: read
+      actions: read
     outputs:
       commit: ${{ steps.read.outputs.commit }}
     steps:
@@ -49,8 +49,10 @@ jobs:
           [ -n "$commit" ] || { echo "Nothing is approved for the PC."; exit 0; }
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::deploy/live-pc.json names no commit"; exit 1; }
           git merge-base --is-ancestor "$commit" HEAD || { echo "::error::$commit is not part of main"; exit 1; }
-          result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?check_name=check&per_page=100" --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last | .conclusion')
-          [ "$result" = success ] || { echo "::error::the check of $commit is: $result"; exit 1; }
+          for file in check.yml windows.yml; do # both have a job called "check": asked for by file, the newest run of each
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?head_sha=$commit&per_page=100" --jq '.workflow_runs | sort_by(.run_number) | last | .conclusion // "missing or still running"')
+            [ "$result" = success ] || { echo "::error::$file on $commit: $result"; exit 1; }
+          done
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
   windows:

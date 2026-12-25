@@ -9,8 +9,12 @@ export function cleanName(raw: string | undefined): string | undefined {
   return /\p{L}/u.test(name) ? name : undefined;
 }
 
+/** Whose IMPEX this is: undefined for the owner's own. A downloaded copy is somebody else's, also without a name that can be used. */
+export const ownerNameFor = (raw: string | undefined, copy: boolean): string | undefined => cleanName(raw) ?? (copy ? "friend" : undefined);
+
+/** Also the owner's business, which stands as an example in some descriptions, gets a made-up name. */
 export function nameOwner(text: string, name: string | undefined): string {
-  return name ? text.replace(/\bMichael(?: Haber)?\b/g, () => name) : text;
+  return name ? text.replace(/\bMichael(?: Haber)?\b/g, () => name).replace(/\bSaunders\b/g, "Acme").replace(/\bsaunders\b/g, "acme") : text;
 }
 
 /** For what is written while a task runs and still says "Michael". */

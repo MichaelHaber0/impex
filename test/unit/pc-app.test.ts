@@ -11,8 +11,8 @@ import { loadConfig } from "../../src/config/index.ts";
 import { STATIC_PAGES } from "../../src/http/server.ts";
 import type { ModelRequest } from "../../src/models/types.ts";
 import { AUTONOMY_PROMPT, systemPromptFor } from "../../src/orchestrator.ts";
-import { installedAt } from "../../src/setup/installed.ts";
-import { cleanName, namedTools, nameOwner, pageFor } from "../../src/shared/owner-name.ts";
+import { installedAt, isCopy } from "../../src/setup/installed.ts";
+import { cleanName, namedTools, ownerNameFor, nameOwner, pageFor } from "../../src/shared/owner-name.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const tracked = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" }).trim().split("\n");
@@ -22,6 +22,8 @@ test("the package holds IMPEX's code only, and no key", () => {
   assert.ok(files.includes("src/cli/app.ts") && files.includes("package.json") && files.includes("impex.mcp.json"));
   assert.deepEqual(files.filter((f) => !/^(?:src\/|package\.json$|impex\.mcp\.json$)/.test(f) || /(?:^|\/)\.env|\.cs$|^src\/.*\.(?:sqlite|jsonl|pem|key)$/.test(f)), []);
   assert.deepEqual(secretsIn(files.filter((f) => /\.(?:[cm]?[jt]s|json|html|css|md)$/.test(f)).map((name) => ({ name, text: fs.readFileSync(path.join(ROOT, name), "utf8") }))), []);
+  assert.ok(!files.includes("src/business-os/saunders.ts"), "the owner's business");
+  for (const f of files.filter((n) => n.endsWith(".ts"))) assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), "utf8"), /^import [^;]*saunders\.ts"/m, f);
   assert.deepEqual(secretsIn([{ name: "a.ts", text: `const k = "gsk_${"a".repeat(48)}"` }]), ["Groq key in a.ts"]);
 });
 
@@ -46,6 +48,11 @@ test("in somebody else's copy the instructions name that person", () => {
   assert.equal(loadConfig({ IMPEX_OWNER_NAME: " Anna <b> " }).ownerName, "Anna b");
   assert.equal(loadConfig({}).ownerName, undefined);
   assert.equal(cleanName("<>!"), undefined);
+  for (const raw of ["-", "'", "", undefined]) {
+    assert.equal(ownerNameFor(raw, true), "friend", "a downloaded copy is never the owner's");
+    assert.equal(ownerNameFor(raw, false), undefined);
+  }
+  assert.equal(nameOwner("for Saunders (saunders)", "Anna"), "for Acme (acme)");
 });
 
 test("tool descriptions too, but never what the user wrote", () => {
@@ -66,7 +73,7 @@ test("the pages greet that person and name no server of the owner; the scripts s
     if (!/html|javascript/.test(type)) continue;
     const text = fs.readFileSync(path.join(ROOT, "src/http/web", file), "utf8");
     const page = pageFor(text, "Anna O'Neil");
-    assert.doesNotMatch(page, /Michael|duckdns/, file);
+    assert.doesNotMatch(page, /Michael|duckdns|[Ss]aunders/, file);
     assert.equal(pageFor(text, undefined), text);
     if (!type.includes("javascript")) continue;
     const script = path.join(dir, file.replace(/\.js$/, ".mjs"));
@@ -86,4 +93,5 @@ test("an installed app is known by its mark and its launcher; a checkout is none
   fs.writeFileSync(path.join(home, "IMPEX.exe"), "");
   assert.deepEqual(installedAt(app), { version: "1.0.4", launcher: path.join(home, "IMPEX.exe") });
   assert.equal(installedAt(ROOT), null);
+  assert.ok(isCopy(app) && !isCopy(ROOT));
 });
