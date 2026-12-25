@@ -69,7 +69,7 @@ export function skipReason(name: string, local: Doc | undefined, remote: Doc | u
 }
 
 export function ssh(t: SyncTarget, command: string, input?: string): string {
-  const r = spawnSync("ssh", ["-i", t.keyFile, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", t.host, command], { input, encoding: "utf8", windowsHide: true, timeout: 60_000 });
+  const r = spawnSync("ssh", ["-i", t.keyFile, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", t.host, command], { input, encoding: "utf8", windowsHide: true, timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }); // Node's own limit is 1 MB: a longer file ended every sync
   if (r.status !== 0) throw new Error((r.stderr || `ssh exit ${r.status}`).trim().slice(0, 300));
   return r.stdout;
 }
@@ -260,7 +260,7 @@ export function syncVault(localDir: string, transport: VaultTransport, now: () =
   const take = () => {
     fs.mkdirSync(localDir, { recursive: true });
     fs.writeFileSync(`${localFile}.tmp`, remoteText!, { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(`${localFile}.tmp`, localFile);
+    renameRetry(`${localFile}.tmp`, localFile);
     agree(remote!);
   };
   const push = () => { transport.write(localText!); agree(local!); };

@@ -105,7 +105,7 @@ export function dashboardTools(app: App): Tool<any>[] {
     risk: "read_only", group: DASHBOARD_GROUP, input: costInput,
     async run({ days }, ctx) {
       return formatCostReport(costReport(readUsage(path.join(app.config.dataDir, "usage.jsonl")), {
-        now: ctx.now(), days: days ?? 7, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices,
+        now: ctx.now(), days: days ?? 7, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices, claude: app.claude.line(),
       }));
     },
   };

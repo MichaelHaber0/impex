@@ -17,6 +17,7 @@ import { fencedPlan } from "../../shell/fence.ts";
 import type { Risk, Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
 import { CREDENTIAL_NAME, URL_WITH_PASSWORD } from "../../shared/child-env.ts";
+import { createHands, keysScript, lookFirst, type Hands } from "./hands.ts";
 import { renderScreen, screenActScript, screenReadScript } from "./screen.ts";
 
 export interface PcExecResult {
@@ -24,7 +25,8 @@ export interface PcExecResult {
   stderr: string;
   code: number | null;
 }
-export type PcExec = (script: string, opts: { signal: AbortSignal; timeoutMs: number; cwd?: string }) => Promise<PcExecResult>;
+/** `extra`: values the script reads from its environment. */
+export type PcExec = (script: string, opts: { signal: AbortSignal; timeoutMs: number; cwd?: string; extra?: Record<string, string> }) => Promise<PcExecResult>;
 
 export const PC_GROUP = "pc";
 export const PC_GROUP_DESCRIPTION = "this Windows PC: commands, files, apps, reading and operating windows, keyboard, mouse, clipboard, screenshots, speech";
@@ -46,6 +48,10 @@ export interface PcOptions {
   dataDir?: string;
   /** Keeps a file of IMPEX's program as it was before a change made with full access open (ADR-0404). */
   keep?: ProtectedOptions["keep"];
+  /** This is the server his computer writes to over ssh (ADR-0408). */
+  linked?: boolean;
+  /** Knows when IMPEX itself pressed a key or a button, for whoever takes messages from its window (ADR-0408). */
+  hands?: Hands;
 }
 
 const MAX_CAPTURE = 200_000;
@@ -124,6 +130,9 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env, fromFiles: Readon
   return out;
 }
 
+/** The same for what a model starts (a command, a script it wrote): with a mark, so an IMPEX that such a program starts does not take it for him (ADR-0408). */
+export const programEnv = (): Record<string, string> => ({ ...childEnv(), IMPEX_STARTED_BY: "tool" });
+
 // Two things went wrong with plain -EncodedCommand (audit B-07): errors came back as CLIXML ("#< CLIXML <Objs ...
 // _x000D__x000A_"), unreadable to the model (103 of 182 failed shell steps), and output came back in the console
 // code page, so accents and the euro sign were garbled. The preamble sets UTF-8; decodeClixml turns the errors back into text.
@@ -140,15 +149,18 @@ export function decodeClixml(stderr: string): string {
     .replace(/\r\n/g, "\n").trim();
 }
 
+/** Windows takes 32,767 characters for a whole command line: a script may be about 12,000 long. */
+export const powershellArgs = (script: string): string[] =>
+  ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(`${PS_PREAMBLE}${script}`, "utf16le").toString("base64")];
+
 /** Run a PowerShell script without a shell or quoting: the script travels base64-encoded. */
-export const powershell: PcExec = async (script, opts) => {
-  const encoded = Buffer.from(`${PS_PREAMBLE}${script}`, "utf16le").toString("base64");
-  const r = await runProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { env: childEnv(), ...opts });
+export const powershell: PcExec = async (script, { extra, ...opts }) => {
+  const r = await runProcess("powershell.exe", powershellArgs(script), { env: { ...programEnv(), ...extra }, ...opts });
   return { ...r, stderr: decodeClixml(r.stderr) };
 };
 
 /** Run a bash script (the Linux server): a login shell, so PATH is the one a terminal there has. */
-export const bash: PcExec = (script, opts) => runProcess("bash", ["-lc", script], { env: childEnv(), ...opts });
+export const bash: PcExec = (script, opts) => runProcess("bash", ["-lc", script], { env: programEnv(), ...opts });
 
 /** The shell commands run in on this platform: PowerShell on Windows, bash anywhere else. */
 export function hostExec(platform: NodeJS.Platform = process.platform): PcExec {
@@ -167,14 +179,14 @@ export function psQuote(s: string): string {
 
 /** Text for SendKeys with its special characters made literal. */
 export function sendKeysLiteral(text: string): string {
-  return text.replace(/[+^%~(){}[\]]/g, "{$&}").replace(/\r?\n/g, "{ENTER}");
+  return text.replace(/[+^%~(){}[\]]/g, "{$&}").replace(/\r\n?|\n/g, "{ENTER}");
 }
 
 // Files whose contents are secrets: reading them sends them to the model provider, so it asks first.
 const SENSITIVE = /(^|[\\/])(\.env[^\\/]*|\.ssh|\.aws|\.gnupg|\.kube|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx)|login data[^\\/]*|web data[^\\/]*|local state|logins\.json|key[34]\.db|cookies[^\\/]*|credentials[^\\/]*|[^\\/]*wallet[^\\/]*|[^\\/]*password[^\\/]*|\.npmrc|\.netrc|\.git-credentials|\.pypirc|application_default_credentials[^\\/]*|client_secret[^\\/]*|service[-_]?account[^\\/]*\.json|\.credentials[^\\/]*|oauth_creds\.json|access_tokens\.db|msal_token_cache[^\\/]*|rclone\.conf|\.(bash|zsh|sh|python|psql|mysql|node_repl)_history|consolehost_history\.txt|token\.json)([\\/]|$)|[\\/]\.docker[\\/]config\.json$|[\\/]\.codex[\\/]auth\.json$|[\\/](\.config[\\/]gh|github cli)[\\/]hosts\.yml$/i;
 
 // IMPEX's own secret stores (keys, vault, OAuth tokens, push subscriptions, the sales mailbox login), found by name wherever the folder is.
-const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|vault[^\\/]*\.json[^\\/]*|safeword[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*|data[\\/](?:email|email-sent|hooks)\.json[^\\/]*)$|[\\/]data[\\/]sessions([\\/]|$)/i;
+const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|paid-claude[^\\/]*\.json[^\\/]*|vault[^\\/]*\.json[^\\/]*|safeword[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*|data[\\/](?:email|email-sent|hooks)\.json[^\\/]*)$|[\\/]data[\\/]sessions([\\/]|$)/i;
 
 /** A secret by its name, or because a link or junction leads to one (a third-party repository can ship `notes.txt -> ~/.env`). */
 export function isSensitivePath(p: string): boolean {
@@ -189,8 +201,8 @@ export function isInside(dir: string, p: string): boolean {
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
-async function run(exec: PcExec, script: string, signal: AbortSignal, timeoutMs = 30_000): Promise<string> {
-  const r = await exec(script, { signal, timeoutMs });
+async function run(exec: PcExec, script: string, signal: AbortSignal, timeoutMs = 30_000, extra?: Record<string, string>): Promise<string> {
+  const r = await exec(script, { signal, timeoutMs, ...(extra ? { extra } : {}) });
   if (r.code !== 0) throw new Error((r.stderr || r.stdout || `exit code ${r.code}`).trim().slice(0, 2000));
   return r.stdout.trim();
 }
@@ -207,7 +219,12 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   const exec = opts.exec ?? hostExec(platform);
   const now = opts.now ?? Date.now;
   const where = desktop ? "the PC" : "this server";
-  const guarded = (ctx: ToolContext): ProtectedOptions => ({ selfRoot: opts.selfRoot, dataDir: opts.dataDir, keep: opts.keep, tainted: ctx.tainted });
+  const guarded: ProtectedOptions = { selfRoot: opts.selfRoot, dataDir: opts.dataDir, linked: opts.linked, keep: opts.keep };
+  /** Opening something, and hands on the keyboard and the mouse, can start a program too. */
+  const starts = (ctx: ToolContext, run: () => Promise<string>): Promise<ToolOutput> =>
+    runGuarded("", undefined, guarded, async () => ({ text: await run(), failed: false }), { tainted: ctx.tainted, what: "What this started" });
+  const hands = opts.hands ?? createHands();
+  const look = lookFirst(opts.selfRoot);
 
   const commandInput = z.object({
     command: z.string().min(1).max(8000).describe(`A ${hostShell(platform)} command or script.`),
@@ -226,13 +243,13 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: commandInput,
     async run({ command, cwd, timeout_s }, ctx) {
       // Safety code and permission state are never changed by a command (ADR-0281).
-      return runGuarded(command, cwd, guarded(ctx), async () => {
+      return runGuarded(command, cwd, guarded, async () => {
         const r = await exec(command, { signal: ctx.signal, timeoutMs: (timeout_s ?? 60) * 1000, ...(cwd ? { cwd } : {}) });
         const parts = [`exit code ${r.code}`];
         if (r.stdout.trim()) parts.push(r.stdout.trim());
         if (r.stderr.trim()) parts.push(`stderr:\n${r.stderr.trim()}`);
         return { text: parts.join("\n"), failed: r.code !== 0 };
-      });
+      }, { tainted: ctx.tainted });
     },
   };
 
@@ -270,9 +287,9 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: writeInput,
     async run({ path: p, content, append }, ctx) {
       const file = path.resolve(p);
-      const refusal = fileWriteRefusal(guarded(ctx), file);
+      const refusal = fileWriteRefusal(guarded, file);
       if (refusal) throw new Error(refusal);
-      keepFirst(guarded(ctx), file);
+      keepFirst(guarded, file);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       writeChecked(file, content, { append: Boolean(append) });
       return `${append ? "Appended" : "Wrote"} ${content.length} characters to ${file}.`;
@@ -315,7 +332,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     risk: "reversible",
     askWhenTainted: () => true, // a URL chosen after reading untrusted text can carry data out
     input: openInput,
-    async run({ target, args }, ctx) {
+    run: ({ target, args }, ctx) => starts(ctx, async () => {
       const list = args?.length ? ` -ArgumentList ${args.map(psQuote).join(",")}` : "";
       // A bare name must mean the program. Without this, an extensionless file of the same name on PATH
       // (Git for Windows ships a "notepad" script) makes Windows ask what to open it with.
@@ -324,7 +341,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
         "Where-Object { $_.Extension -match '^\\.(exe|com|bat|cmd)$' } | Select-Object -First 1; if ($c) { $t = $c.Source } };";
       await run(exec, `${resolve} Start-Process -FilePath $t${list}`, ctx.signal);
       return `Opened ${target}.`;
-    },
+    }),
   };
 
   const none = z.object({}).strict();
@@ -363,9 +380,11 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     risk: "consequential",
     input: keyInput,
     async run({ text, keys }, ctx) {
-      const send = text ? sendKeysLiteral(text) : keys!;
-      await run(exec, `Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait(${psQuote(send)})`, ctx.signal);
-      return text ? `Typed ${text.length} characters.` : `Pressed ${keys}.`;
+      const { script, pieces } = keysScript(text ? sendKeysLiteral(text) : keys!, { selfRoot: opts.selfRoot, settle: !text });
+      return starts(ctx, () => hands.at(async () => {
+        await run(exec, script, ctx.signal, 30_000 + (text ? 0 : pieces * 300));
+        return text ? `Typed ${text.length} characters.` : `Pressed ${keys}.`;
+      }));
     },
   };
 
@@ -384,14 +403,16 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     risk: "consequential",
     riskFor: (i): Risk => (i.action === "move" ? "reversible" : "consequential"),
     input: mouseInput,
-    async run({ x, y, action, space }, ctx) {
+    run: ({ x, y, action, space }, ctx) => starts(ctx, async () => {
       if (space === "image" && !shot) throw new Error('No screenshot picture has been shown in this session; take a screenshot first or use space "screen".');
       const px = space === "image" && shot ? Math.round(shot.left + x * shot.scale) : x;
       const py = space === "image" && shot ? Math.round(shot.top + y * shot.scale) : y;
       const clicks = { move: "", click: press(2, 4), double_click: press(2, 4) + press(2, 4), right_click: press(8, 16) }[action];
-      await run(exec, `${DPI_AWARE}${MOUSE_TYPE}[void][Impex.M]::SetCursorPos(${px},${py});${clicks}`, ctx.signal);
+      const go = `[void][Impex.M]::SetCursorPos(${px},${py});`;
+      if (action === "move") await run(exec, `${DPI_AWARE}${MOUSE_TYPE}${go}`, ctx.signal);
+      else await hands.at(() => run(exec, `${DPI_AWARE}${MOUSE_TYPE}${look}${go}LookAt ${px} ${py};${clicks}`, ctx.signal));
       return `${action} at (${px}, ${py}).`;
-    },
+    }),
   };
 
   const MAX_VIEW = 1280; // widest picture sent to the model; larger screens are scaled down
@@ -469,8 +490,10 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     riskFor: (i): Risk => (i.action === "focus" ? "reversible" : "consequential"),
     untrustedOutput: true,
     input: actInput,
-    async run(i, ctx) {
-      return run(exec, screenActScript({ action: i.action, name: i.name, ...(i.window ? { window: i.window } : {}), ...(i.kind ? { kind: i.kind } : {}), ...(i.nth ? { nth: i.nth } : {}), ...(i.text !== undefined ? { text: i.text } : {}) }), ctx.signal, 45_000);
+    run: (i, ctx) => {
+      const long = psQuote(i.text ?? "").length > 800; // the command line is too short for it and the script
+      const act = { action: i.action, name: i.name, ...(i.window ? { window: i.window } : {}), ...(i.kind ? { kind: i.kind } : {}), ...(i.nth ? { nth: i.nth } : {}), ...(i.text !== undefined ? { text: i.text } : {}), ...(long ? { textIn: "SCREEN_TEXT" } : {}) };
+      return starts(ctx, () => hands.at(() => run(exec, screenActScript(act, look), ctx.signal, 45_000, long ? { SCREEN_TEXT: i.text! } : undefined)));
     },
   };
 

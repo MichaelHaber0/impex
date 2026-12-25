@@ -36,13 +36,18 @@ export function zipEntries(buf: Buffer, max = 64_000_000): Map<string, () => Buf
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 /** `max`: the most characters wanted; what comes after them is not looked at (E-1500: a million coded letters cost 300 MB at once). */
 export function decodeXml(s: string, max = Infinity): string {
-  let out = "", at = 0;
+  if (!s.includes("&")) return s.slice(0, max);
+  let out = "", at = 0, parts: string[] = [];
   for (const m of s.matchAll(/&(?:#(x[0-9a-f]+|\d+)|(\w+));/gi)) {
     const code = m[1] ? Number(/^x/i.test(m[1]) ? `0${m[1]}` : m[1]) : 0;
-    out += s.slice(at, m.index) + (m[2] ? ENTITIES[m[2].toLowerCase()] ?? m[0] : code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m[0]);
+    parts.push(s.slice(at, m.index), m[2] ? ENTITIES[m[2].toLowerCase()] ?? m[0] : code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m[0]);
     at = m.index + m[0].length;
+    if (parts.length < 5000) continue;
+    out += parts.join(""); // some thousands at a time: added one by one, ten million letters are a chain of 600 MB (E-2040)
+    parts = [];
     if (out.length >= max) break;
   }
+  out += parts.join("");
   return (out.length < max ? out + s.slice(at) : out).slice(0, max);
 }
 

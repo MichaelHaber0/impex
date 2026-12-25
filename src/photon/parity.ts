@@ -45,6 +45,7 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/models": tools("model_status"),
   "/v1/models/refresh": tools("refresh_models"),
   "/v1/models/key": tools("add_model_key"),
+  "/v1/models/claude": only("the key of the organization that pays for Claude is typed in the window, never in a text; what it cost is answered in the chat (cost_report)"),
   "/v1/machine": tools("system_info"),
   "/v1/pc/file": only("the server's pc_do fetches a file a phone job's report named, over the bridge; the phone already receives the file in the chat"),
   "/v1/session-findings": only("the server's own review of a conversation, sent to this PC over the bridge for the executive controller (ADR-0185); no one types it"),

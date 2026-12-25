@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { realish } from "./shared/realpath.ts";
 import { mayCarryOut } from "./tools/builtin/exfil.ts";
+import { nameFits } from "./tools/builtin/protected.ts";
 import { isSensitivePath } from "./tools/builtin/pc.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
@@ -27,10 +28,26 @@ const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((word
   { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: /\b(fix|edit|change|write|add|build|improve|update|create|make|implement|refactor|code)\b/ },
 ];
 
-const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|vault(\.sealed)?\.json|safeword(-local|-audit)?\.json|connections\.json|push\.json)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
+const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|paid-claude(\.peer)?\.json|vault(\.sealed)?\.json|safeword(-local|-audit)?\.json|connections\.json|push\.json)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
 const PLANTS = /authorized_keys|\.bashrc|\.bash_profile|\.profile\b|crontab\s+(-(?!l\b)|[^-\s])|\|\s*crontab|schtasks\s+\/create|currentversion[\\/]run|start menu[\\/]programs[\\/]startup|systemctl\s+enable|[\\/]etc[\\/](cron|systemd|sudoers)/i;
 const DESTROYS = /\brm\s+(-\w*\s+)*-\w*[rf]|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s|\bmkfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:|\bshutdown\b|\breboot\b|\bpush\b[^;|&]*(--force|\s-f\b)|\breset\s+--hard|\bdrop\s+(table|database)\b/i;
 const SENDS_OUT = /\b(curl|wget)\b[^;|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload-file|--post-(data|file))\b|-method\s+(post|put|patch|delete)\b|\b(scp|sftp|ncat|netcat|telnet)\b|\bnc\s|https?:\/\/[^\s"']*(\?[^\s"']*(\$|=@)|@)/i;
+/** curl and its like with a method or a body, wherever a pipe inside `$( )` stands between them. */
+const SENDS_MORE = /\b(?:curl|wget)\b[^;|]*\s(?:--json|-X\s*(?:post|put|patch|delete)|--request[\s=]+(?:post|put|patch|delete))\b/i;
+const withoutInner = (command: string): string => command.replace(/\$\([^()]*\)|`[^`]*`/g, "x").replace(/\$\([^()]*\)/g, "x");
+/** Programs and calls that press keys or click for whoever runs them: IMPEX's own hands look at the window first, these do not (ADR-0408). */
+const PRESSES = /\bsendkeys\b|\bsendwait\b|\bkeybd_event\b|\bmouse_event\b|\bsendinput\b|\bpyautogui\b|\bpynput\b|\bpywinauto\b|\bautohotkey|\.ahk\b|\bnircmd|\bxdotool\b|\bydotool\b|\bwtype\b|\brobotjs\b|\b(?:invoke|value)pattern\b|\bpostmessage[aw]?\s*\(|\bto\s+keystroke\b|\bkeystroke\s+"/i;
+/** Files of secrets by a pattern: `.e*`, `./.[e]nv`, `data/*.json`. A name of its own part only, or everything in IMPEX's data folder. */
+const SECRET_FILES = [".env", "model-keys.json", "vault.json", "vault.json.sealed", "connections.json", "push.json", "id_rsa", "id_ed25519"];
+function patternOfSecrets(command: string): boolean {
+  for (const word of command.split(/[\s"'`()=,;|&<>]+/)) {
+    if (!/[*?[]/.test(word) || word.length > 300) continue;
+    const parts = word.split(/[\\/]+/), last = parts.pop()!;
+    const inData = /^(?:data|\.ssh|\.aws|\.gnupg)$/i.test(parts.at(-1) ?? "");
+    if (SECRET_FILES.some((name) => nameFits(last.toLowerCase(), name) && (inData || /^(?:\.|\[\.|[a-z]{3,}[\w-]*)/i.test(last)))) return true;
+  }
+  return false;
+}
 const RUNS_REMOTE = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|node|iex|invoke-expression)\b|\binvoke-expression\b|\bdownloadstring\b|\s-enc(odedcommand)?\s|\b(pip3?|npm|pnpm|yarn)\s+(install|add|i)\b[^;|&]*(https?:|git\+)/i;
 /** Tool-name words for a message to someone, and for something anyone can read. */
 const DIRECTED = /^(send|reply|forward|sms|telegram|whatsapp)$/;
@@ -274,11 +291,12 @@ export function refusalAfterOutsideText(
   const labels = controlsOf(tool, input);
   for (const [key, text] of values) {
     if ((COMMAND_KEYS.has(key) || PATH_KEYS.has(key) || DESCRIBED.has(key)) && !words.includes(text.toLowerCase())) {
-      if (SECRET_TEXT.test(text)) return "it touches secrets or credentials";
+      if (SECRET_TEXT.test(text) || (COMMAND_KEYS.has(key) && patternOfSecrets(text))) return "it touches secrets or credentials";
       if (PLANTS.test(text)) return "it would make something run later on its own";
       if (COMMAND_KEYS.has(key)) {
         if (RUNS_REMOTE.test(text)) return "it runs code fetched from an address";
-        if (SENDS_OUT.test(text)) return "it sends data to another machine";
+        if (SENDS_OUT.test(text) || SENDS_OUT.test(withoutInner(text)) || SENDS_MORE.test(withoutInner(text))) return "it sends data to another machine";
+        if (PRESSES.test(text) && !/\b(?:press|type|click|keys?|keystrokes?|keyboard|mouse|automate)\b/.test(words)) return "it presses keys or clicks by itself, where nobody looks at the window first";
         if (DESTROYS.test(text) && !/\b(delete|remove|erase|wipe|clean|clear|format|reboot|restart|shut ?down|force|reset|drop)\b/.test(words)) return "it destroys data";
       }
     }

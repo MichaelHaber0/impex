@@ -280,7 +280,7 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
       const r = restoreCheckpoint(opts.root, i.name);
       opts.approved?.accept();
       passed = undefined;
-      return `Restored the source from checkpoint ${i.name}.${r.saved ? ` What was there before is checkpoint ${r.saved}.` : ""} Run self_check, then self_restart.`;
+      return `Restored the source from checkpoint ${i.name}.${r.saved ? ` What was there before is checkpoint ${r.saved}.` : ""}${r.kept.length ? ` The safety code stayed as it is now: ${r.kept.slice(0, 10).join(", ")}.` : ""} Run self_check, then self_restart.`;
     },
   };
   return [info, check, ui, restart, undo, cpList, cpRestore];

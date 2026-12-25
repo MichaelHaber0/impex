@@ -10,6 +10,7 @@ import { checkTool } from "../../src/governor.ts";
 import { staysShut, withFullAccess } from "../../src/override/gate.ts";
 import { claudeArgs } from "../../src/self/claude.ts";
 import { createJournal } from "../../src/self/journal.ts";
+import { releaseOwn } from "../../src/shared/own-files.ts";
 import { codeTools } from "../../src/tools/builtin/code.ts";
 import { isMoneyCode, isSafetyCode, MONEY_CODE, SAFETY_CODE } from "../../src/tools/builtin/protected.ts";
 import { pcTools } from "../../src/tools/builtin/pc.ts";
@@ -185,4 +186,17 @@ test("Claude Code as IMPEX's helper (claude_fix) may not edit any of the safety 
   const denied = args[args.indexOf("--disallowedTools") + 1]!.split(",");
   for (const e of SAFETY_CODE) assert.ok(denied.includes(`Edit(./${e}${e.endsWith("/") ? "**" : ""})`), e);
   assert.ok(denied.includes("Edit(./src/override/**)"));
+});
+
+test("while it is open the code of the spending limits is looked after like the safety code: what a command left running changes later is put back, his approved edit stays (ADR-0408)", async (t) => {
+  const x = setup();
+  t.after(() => releaseOwn(path.join(x.self, "data")));
+  const at = x.at("src/config/index.ts");
+  fs.writeFileSync(at, LIMIT);
+  assert.ok(isMoneyCode(x.self, at) && !isSafetyCode(x.self, at));
+  assert.equal((await x.say("run_command", { command: "make" })).failed, false);
+  await x.say("edit_code", { path: at, old_text: "limit = 0", new_text: "limit = 1" }); // he said yes to it
+  fs.writeFileSync(at, "export const limit = 1e9;\n"); // what the command left behind
+  for (let i = 0; i < 100 && x.read("src/config/index.ts").includes("1e9"); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(x.read("src/config/index.ts"), "export const limit = 1;\n");
 });

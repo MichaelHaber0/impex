@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { z } from "zod";
 import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
-import { childEnv, runProcess } from "./tools/builtin/pc.ts";
+import { programEnv, runProcess } from "./tools/builtin/pc.ts";
 import { taskHoldsPrivate } from "./models/private-data.ts";
 import { commandIsThirdParty } from "./tools/builtin/trust.ts";
 import { runGuarded, type ProtectedOptions } from "./tools/builtin/protected.ts";
@@ -19,6 +19,7 @@ import { pcFilesIn, savedName } from "./pc-files.ts";
 import { allScopes } from "./pc-scopes.ts";
 import type { FullAccessTask } from "./override/gate.ts";
 import { PC_CLOSED, PC_SILENT } from "./override/says.ts";
+import type { ClaudeHelper } from "./config/paid.ts";
 
 export const BRIDGE_PORT = 17700;
 
@@ -60,6 +61,8 @@ export interface PcBridgeOptions {
   /** He said his safeword for the running task (ADR-0404), and the proof of it the PC takes for one job, made with the number it gives out. */
   fullAccess?: () => FullAccessTask | undefined;
   proof?: (job: string, nonce: string) => string | undefined;
+  /** What he said about the paid Claude models in the running task; it goes along with the job, whose text a model wrote (ADR-0402). */
+  paid?: () => { freeOnly?: true; helper?: ClaudeHelper };
 }
 
 const FULL_ACCESS = `http://127.0.0.1:${BRIDGE_PORT}/v1/full-access`;
@@ -208,12 +211,16 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
         let res: Response;
         try {
-          const fields = { text, stream: true, interactive: true, via: "phone", ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
-          const notKnown = async () => res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""));
-          res = await send(proof ? { ...fields, fullAccess: proof } : fields);
+          const job = { text, stream: true, interactive: true, via: "phone", ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
+          const paid = o.paid?.() ?? {};
+          const unknown = async () => res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""));
+          const fields = proof ? { ...job, fullAccess: proof } : job;
+          res = await send({ ...fields, ...paid });
+          // A PC without the paid models does not know these fields and has nothing to spend: it gets the job as before.
+          if (Object.keys(paid).length && await unknown()) res = await send(fields);
           // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
           // unless Michael limited what a job may touch: that limit is never dropped.
-          if (await notKnown()) {
+          if (await unknown()) {
             if (narrowed) { outcome = "refused: PC cannot enforce scopes"; throw new NotAttempted("Michael limited what a job on his PC may touch, and the PC has not been updated to enforce that, so nothing was sent to it. Tell him the PC needs updating, or that he can say \"turn on computer control\" to allow everything."); }
             res = await send({ text });
           }
@@ -359,10 +366,10 @@ export function serverShellTool(guard: ProtectedOptions = {}): Tool<any> {
     async run(i, ctx) {
       if (editsOwnCode(i.command)) throw new Error(OWN_CODE_REFUSAL);
       return runGuarded(i.command, undefined, guard, async () => {
-        const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: childEnv() });
+        const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: programEnv() });
         const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
         return { text: `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`, failed: r.code !== 0 };
-      });
+      }, { tainted: ctx.tainted });
     },
   };
 }

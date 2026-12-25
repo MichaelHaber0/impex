@@ -2,9 +2,12 @@ import readline from "node:readline";
 import { connectMcp, createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { explainLines } from "../setup/friendly.ts";
+import { onlyStops } from "../chat/plain-ops.ts";
 import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
 import { OPENED } from "../shared/approval.ts";
-import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
+import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, notPaidHere, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
+import { OWN_MARK } from "../shared/own-window.ts";
+import { TYPED_MYSELF } from "../tools/builtin/hands.ts";
 
 export interface MainDeps extends CliIO {
   env: Record<string, string | undefined>;
@@ -60,10 +63,10 @@ async function oneShot(app: App, text: string, io: CliIO): Promise<number> {
   const onSigint = () => ac.abort();
   process.once("SIGINT", onSigint);
   try {
-    const r = await app.orchestrator.handle(state.session, words, { signal: ac.signal, onStep: (s) => io.err(formatStep(s)), onPlan: planPrinter(io.err), onWait: (p, ms) => io.err(formatWait(p, ms)) });
+    const r = await app.orchestrator.handle(state.session, words, { signal: ac.signal, freeOnly: true, onStep: (s) => io.err(formatStep(s)), onPlan: planPrinter(io.err), onWait: (p, ms) => io.err(formatWait(p, ms)) });
     // stdout carries only the answer, so one-shot output can be piped; the rest goes to stderr.
     if (r.text) io.out(r.text);
-    for (const n of r.notices) io.err(`! ${n}`);
+    for (const n of [...r.notices, ...notPaidHere(app, text)]) io.err(`! ${n}`);
     io.err(formatFooter(r));
     return 0;
   } catch (e) {
@@ -107,9 +110,18 @@ export async function repl(
 
   io.out(startupLine(app));
   rl.setPrompt("impex> ");
-  rl.prompt();
+  const prompt = () => {
+    if (terminal && process.platform === "win32") process.title = `IMPEX${OWN_MARK}`; // its own keyboard never types in this window (ADR-0408)
+    rl.prompt();
+  };
+  prompt();
   try {
     for await (const line of rl) {
+      if (line.trim() && !onlyStops(line) && await app.hands.justNow()) {
+        io.out(TYPED_MYSELF);
+        if (!closed) prompt();
+        continue;
+      }
       const ac = (inFlight = new AbortController());
       // Consequential actions ask first (READ.md §7). Ctrl+C or end of input counts as "no".
       const approve = (req: ApprovalRequest) =>
@@ -121,6 +133,7 @@ export async function repl(
             io.out(`  ? IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}): ${JSON.stringify(req.input)}`);
             if (req.against) io.out(`    Before I do this: ${req.against}`);
             rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => {
+              if (app.hands.lately()) return resolve(false); // IMPEX was typing itself: not his answer (ADR-0408)
               // His safeword is the yes to it (ADR-0404), unless it is a question that always needs his own.
               const heard = app.safeword.hear(answer, terminal ? "terminal" : "elsewhere");
               const note = heard.act?.();
@@ -135,7 +148,7 @@ export async function repl(
       const next = await processLine(app, state, line, io, ac.signal, approve);
       inFlight = null;
       if (next === "exit") break;
-      if (!closed) rl.prompt();
+      if (!closed) prompt();
     }
   } finally {
     rl.close();

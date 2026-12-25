@@ -13,6 +13,8 @@ means someone ran it against the real service and the result is in `docs/enginee
 | `IMPEX_DAILY_BUDGET_USD` defaults to 0: every request is limited to models priced at exactly zero | `src/models/router.ts` (`freeOnly`) | `test/unit/router-free-tier.test.ts`, `trial-routing.test.ts` |
 | `IMPEX_TASK_BUDGET_USD` (default 0.5): a task stops at its limit, and a paid model whose worst case for the next request is more than what is left is not asked (ADR-0214, E-524) | `src/brain/agent.ts`, `src/models/router.ts` | `test/unit/router-task-budget.test.ts` |
 | `IMPEX_PAID_SERVICES` lists the per-use services that may run (`sms`, `elevenlabs`, `openai`); none by default, and a budget above 0 never opens one | `src/config/paid.ts`, the tool registry | `test/unit/paid-services-e85.test.ts` |
+| Claude Opus 5.6 and Sonnet 5.6, the owner's one exception (2026-12-23, ADR-0401): never more than $89 in total for good ($49 on the PC, $40 on the server) and $2 a day on each, counted at the worst case before a call is sent, on his organization's key only; no setting raises it | `src/models/paid/`, limits in `src/config/paid.ts` | `test/unit/paid-gate.test.ts`, `paid-spend.test.ts`, `paid-claude.test.ts`, `sync-claude.test.ts` |
+| Those two are asked only when the free models failed the checks twice, a very hard task is stuck, no free model answers such work, or he names one (ADR-0402); never by schedules, other programs or the public line | `src/brain/paid-help.ts` | `test/unit/paid-help.test.ts`, `paid-loop.test.ts`, `paid-app.test.ts` |
 | The public platform has no override: a model passes only with a known price of exactly 0, reviewed terms, and room in the user's and the provider's daily pool | `src/public/model-gate.ts` | `docs/zero-cost-policy.md`, model-gate tests |
 | The ledger records every model call with its cost; `cost_report` and `GET /v1/costs` read it and call out a breach (spend while the budget is $0) | `data/usage.jsonl`, `src/models/cost-report.ts` | `test/unit/cost-report.test.ts` |
 
@@ -28,13 +30,14 @@ tight shared limits and, for some, terms that allow them to read or train on pro
 openrouter, nvidia, cloudflare, zai, meganova, requesty (and ollama when pointed at a cloud host). Each has per-model and
 per-day allowances that change; IMPEX learns them from the replies (`src/models/limits.ts`) and rests a model that is used up.
 There is no pool of unlimited free computation: when every free model is resting, a task waits (within `IMPEX_MAX_WAIT_MIN`) or
-fails with the reason. It never falls back to a paid model on its own.
+fails with the reason. It never falls back to a paid model on its own, but for Sonnet 5.6 in coding or very hard work he waits
+for, once he has switched that help on (ADR-0402).
 
 **Needs money or an account of Michael's, and is off until he names it:**
 
 | Capability | Switch | Billed by |
 |-|-|-|
-| Claude models | `IMPEX_DAILY_BUDGET_USD` above 0 and `ANTHROPIC_API_KEY` | Anthropic, per token, metered in the ledger |
+| Claude Opus 5.6 and Sonnet 5.6 | his organization's key in the box "Paid help from Claude" (IMPEX window, Models page); `ANTHROPIC_API_KEY` is never used | Anthropic, per token, from that organization's API credit; own count in `data/claude-spend.jsonl` |
 | Text messages to a phone | `sms` in `IMPEX_PAID_SERVICES` and the Twilio keys | Twilio, per message |
 | Studio voice | `elevenlabs` in `IMPEX_PAID_SERVICES` and its key | ElevenLabs, beyond its free allowance |
 | `ask_chatgpt` | `openai` in `IMPEX_PAID_SERVICES` and `OPENAI_API_KEY` | OpenAI, per call |

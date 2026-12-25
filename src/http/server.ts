@@ -19,6 +19,7 @@
 //   GET  /v1/status               what works, what is missing, verified or assumed; POST also runs the live checks
 //   POST /v1/status/fix {id, apply}   a setup chore IMPEX does itself (S-06); without apply only what it would do
 //   GET  /v1/models                the rotation and providers; POST /v1/models/key {provider, key}; POST /v1/models/refresh
+//   GET  /v1/models/claude         the paid Claude help (ADR-0401), never its key; POST {action: "enter", key, organization} | {action: "on" | "off" | "remove"}
 //   GET  /v1/machine (this machine's specs)   GET /v1/execution[?recheck=1] (both machines, advice, setting)
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
@@ -66,6 +67,9 @@ import { OPENED } from "../shared/approval.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
 import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
+import { onlyStops } from "../chat/plain-ops.ts";
+import { TYPED_MYSELF } from "../tools/builtin/hands.ts";
+import { knowOwnDoor } from "../tools/builtin/own-door.ts";
 import { executionReport } from "../execution/tools.ts";
 import { manage, manageAction, nextAt } from "../manage.ts";
 import { SCOPES } from "../pc-scopes.ts";
@@ -104,8 +108,17 @@ const body = z
     private: z.literal(true).optional(),
     /** With `via`: he said his safeword on his phone (ADR-0404). A proof for this one job, checked against this PC's fingerprint. */
     fullAccess: z.string().max(200).optional(),
+    /** Never the paid Claude help, whatever the text asks for: a test run (npm run live:verify), or a job he wants free (ADR-0401). */
+    freeOnly: z.literal(true).optional(),
+    /** With `via`: the paid model he named in the task that sent this job. The job's own words are a model's, not his (ADR-0402). */
+    helper: z.enum(["opus", "sonnet"]).optional(),
   })
   .strict();
+// His key of the Claude Console and its switch (ADR-0401). No limit can be sent along: the limits are code.
+const claudeAct = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("enter"), key: z.string().min(1).max(600), organization: z.string().max(100) }).strict(),
+  z.object({ action: z.enum(["on", "off", "remove"]) }).strict(),
+]);
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
 const fullAccessNews = z.union([z.object({ open: z.literal(false), ago: z.number().min(0).max(7 * 24 * 3_600_000).optional() }).strict(), z.object({ changed: z.literal(true) }).strict()]);
 const scheduleAdd = z.object({
@@ -579,7 +592,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (route === "/v1/costs" && get) {
         const asked = Number(url.searchParams.get("days"));
         const days = Number.isInteger(asked) && asked >= 1 && asked <= 90 ? asked : 7;
-        return send(res, 200, costReport(readUsage(path.join(app.config.dataDir, "usage.jsonl")), { now: Date.now(), days, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices }));
+        return send(res, 200, costReport(readUsage(path.join(app.config.dataDir, "usage.jsonl")), { now: Date.now(), days, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices, claude: app.claude.line() }));
       }
       // Everything the owner's memory holds, notes the model no longer sees included, as a file to keep (ADR-0212).
       if (route === "/v1/memory/export" && get) {
@@ -788,6 +801,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { b = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")) as typeof b; } catch { /* empty */ }
         const sid = String(b.session ?? ""), text = String(b.text ?? "").trim().slice(0, 20_000);
         if (!sid || !text) return send(res, 400, { error: "session and text are needed." });
+        if (!onlyStops(text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
         const { left, ...rest } = hear(text, sid);
         const told = { ...rest, ...(left !== text ? { text: left ?? "" } : {}) };
         if (left === undefined) return send(res, 200, { steered: true, ...told });
@@ -884,6 +898,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!b) return;
         const r = await app.addKey(b.provider, b.key); // the key itself is never sent back or logged
         return send(res, r.ok ? 200 : 400, r.ok ? { ok: true, models: r.models } : { error: r.error });
+      }
+      if (route === "/v1/models/claude") {
+        if (!get && !post) return send(res, 405, { error: "Use GET or POST." });
+        if (post) {
+          const b = await json(claudeAct, 'Body must be JSON: {"action": "enter", "key": "...", "organization": "..."} or {"action": "on" | "off" | "remove"}.');
+          if (!b) return;
+          if (b.action === "off") app.claude.turnOff();
+          else if (b.action === "remove") app.claude.remove();
+          else {
+            const r = b.action === "enter" ? await app.claude.enter(b.key, b.organization) : await app.claude.turnOn();
+            if (!r.ok) return send(res, 400, { error: r.error });
+          }
+        }
+        return send(res, 200, app.claude.status());
       }
       if (route === "/v1/manage") {
         if (!post) return send(res, 405, { error: "Use POST." });
@@ -1035,6 +1063,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (length > MAX_BODY) return send(res, 413, { error: `Body larger than ${MAX_BODY} bytes.` });
         return send(res, 400, { error: 'Body must be JSON: {"text": "...", "session"?: "..."}.' });
       }
+      if (!parsed.relayed && !parsed.via && !parsed.spoken && !onlyStops(parsed.text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
       const fresh = parsed.session ? undefined : app.orchestrator.createSession();
       if (parsed.session && !app.sessions.load(parsed.session)) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
       const sessionId = parsed.session ?? fresh!.id;
@@ -1085,7 +1114,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           ...(fullAccess ? { fullAccess } : {}),
           // A job the phone sent to this PC has scopes that live only here, and the server is told its outcome is unknown.
           // A caller that does not stream has no way to fetch the answer later, so its work ends with the connection.
-          ...(parsed.scopes || parsed.via === "phone" || !parsed.stream ? { noResume: true } : {}),
+          ...(parsed.scopes || parsed.via === "phone" || !parsed.stream || parsed.freeOnly ? { noResume: true } : {}),
+          ...(parsed.freeOnly ? { freeOnly: true } : {}),
+          ...(parsed.via === "phone" ? { handed: parsed.helper ? { helper: parsed.helper } : {} } : {}),
           ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: text } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
@@ -1165,6 +1196,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const port = (server.address() as AddressInfo).port;
   app.setLocalUrl(process.env.IMPEX_PUBLIC_URL?.trim().replace(/\/+$/, "") || `http://127.0.0.1:${port}`);
   app.logger.info("http_started", { port });
+  const forgetDoor = knowOwnDoor({ port, names: hosts.names });
   // Work that does not come in through a request (a task carried on after a restart) takes its turn in the
   // conversation like a message does: one at a time, shown as busy, and ended by Stop (review finding 5).
   const runner = <T,>(sessionId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
@@ -1186,6 +1218,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       new Promise((resolve) => {
         for (const ac of running.values()) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
         photonChannel.close();
+        forgetDoor();
         app.setLocalUrl(undefined);
         if (app.sessionRunner === runner) delete app.sessionRunner;
         server.close(() => resolve());

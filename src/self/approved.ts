@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { StepRecord } from "../brain/agent.ts";
+import { ownWork } from "../shared/own-files.ts";
 import { guardFiles, isGuardCode } from "../tools/builtin/protected.ts";
 
 export interface Approved {
@@ -33,14 +34,14 @@ export function createApproved(root: string): Approved {
       }
     },
     changed: () => named(differing()),
-    putBack() {
+    putBack: () => ownWork(base, () => {
       const files = differing();
       for (const file of files) {
         const was = kept.get(file);
         if (was) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, was); } else fs.rmSync(file, { force: true });
       }
       return named(files);
-    },
+    }),
   };
 }
 

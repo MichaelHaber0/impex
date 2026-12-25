@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isClaudeHelper } from "../config/paid.ts";
 import { findModel } from "./catalog.ts";
 import type { Logger } from "../shared/logger.ts";
 import type { CatalogEntry, ModelResponse, TokenCounts } from "./types.ts";
@@ -14,7 +15,9 @@ export interface Totals {
 export interface UsageTracker {
   price(model: string, primary: CatalogEntry): { entry: CatalogEntry; estimated: boolean };
   record(r: ModelResponse, sessionId: string): void;
+  /** What the models of the router cost today, which is what the daily budget holds. The paid Claude help (ADR-0401) has its own count and limits. */
   todaySpentUsd(): number;
+  /** Every call of today, the paid Claude help included. */
   today(): Totals;
   session(id: string): Totals;
 }
@@ -41,6 +44,7 @@ export function createUsageTracker(opts: { file: string; logger: Logger; now?: (
   fs.mkdirSync(path.dirname(opts.file), { recursive: true });
   const sessions = new Map<string, Totals>();
   let day = localDay(now());
+  let budgeted = 0; // of today's cost, what counts against the daily budget
   let todayTotals = loadToday();
 
   function loadToday(): Totals {
@@ -50,9 +54,11 @@ export function createUsageTracker(opts: { file: string; logger: Logger; now?: (
     lines.forEach((raw, i) => {
       if (!raw.trim()) return;
       try {
-        const rec = JSON.parse(raw) as { ts: string; costUsd: number; tokens?: TokenCounts };
+        const rec = JSON.parse(raw) as { ts: string; costUsd: number; tokens?: TokenCounts; provider?: string; model?: string };
         if (typeof rec.ts !== "string" || typeof rec.costUsd !== "number") throw new Error("missing fields");
-        if (localDay(Date.parse(rec.ts)) === day) add(totals, rec.tokens?.input ?? 0, rec.tokens?.output ?? 0, rec.costUsd);
+        if (localDay(Date.parse(rec.ts)) !== day) return;
+        add(totals, rec.tokens?.input ?? 0, rec.tokens?.output ?? 0, rec.costUsd);
+        if (!isClaudeHelper(`${rec.provider}/${rec.model}`)) budgeted += rec.costUsd;
       } catch {
         opts.logger.warn("usage_line_malformed", { line: i + 1, file: opts.file });
       }
@@ -64,6 +70,7 @@ export function createUsageTracker(opts: { file: string; logger: Logger; now?: (
     const d = localDay(now());
     if (d !== day) {
       day = d;
+      budgeted = 0;
       todayTotals = empty();
     }
   }
@@ -95,6 +102,7 @@ export function createUsageTracker(opts: { file: string; logger: Logger; now?: (
       };
       fs.appendFileSync(opts.file, JSON.stringify(rec) + "\n", "utf8");
       add(todayTotals, r.tokens.input, r.tokens.output, r.costUsd);
+      if (!isClaudeHelper(`${r.provider}/${r.model}`)) budgeted += r.costUsd;
       const s = sessions.get(sessionId) ?? empty();
       add(s, r.tokens.input, r.tokens.output, r.costUsd);
       sessions.set(sessionId, s);
@@ -102,7 +110,7 @@ export function createUsageTracker(opts: { file: string; logger: Logger; now?: (
 
     todaySpentUsd() {
       rollDay();
-      return todayTotals.costUsd;
+      return budgeted;
     },
 
     today() {

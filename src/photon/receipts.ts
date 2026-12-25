@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export const RETENTION_MS = 30 * 24 * 60 * 60_000;
@@ -29,19 +31,46 @@ export const RECEIPT_TABLES = `
 export type RecordPhotonReceipt = (scope: string, eventId: string, messageId: string, now: number, work?: PhotonWork) => boolean;
 
 
+/**
+ * The waiting messages this process put into a line's inbox itself, or found there when it began, by row. The file is a database
+ * any program on this computer can write: a row that is not one of these, or that says something else by now, is not from his phone.
+ */
+const known = new Map<string, Map<number, string>>();
+function rowsOf(file: string, db: DatabaseSync): Map<number, string> {
+  const at = path.resolve(file);
+  let rows = known.get(at);
+  if (!rows) {
+    rows = new Map();
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'photon_inbox'").get()) {
+      for (const r of db.prepare("SELECT id, chat, payload FROM photon_inbox").all() as { id: number; chat: string; payload: string }[]) rows.set(Number(r.id), receiptDigest([r.chat, r.payload]));
+    }
+    known.set(at, rows);
+  }
+  return rows;
+}
+/** What waits in the inbox now is taken as it is: called when IMPEX starts, before it runs anything. */
+export function trustPhotonInbox(file: string): void {
+  if (!existsSync(file)) { known.set(path.resolve(file), new Map()); return; }
+  const db = new DatabaseSync(file);
+  try { db.exec("PRAGMA busy_timeout = 1000"); known.delete(path.resolve(file)); rowsOf(file, db); } finally { db.close(); }
+}
+
 /** Only verified owner events reach this ledger. It stores hashed identifiers and no message content. */
 export function photonReceipts(file: string): RecordPhotonReceipt {
   return (scope, eventId, messageId, now, work) => {
     const db = new DatabaseSync(file);
     try {
       db.exec("PRAGMA busy_timeout = 1000;" + RECEIPT_TABLES);
+      const rows = rowsOf(file, db);
       db.prepare("DELETE FROM photon_receipts WHERE received_at < ?").run(now - RETENTION_MS);
       db.exec("BEGIN IMMEDIATE");
       db.prepare("DELETE FROM photon_inbox WHERE received_at < ?").run(now - RETENTION_MS);
       const accepted = db.prepare("INSERT OR IGNORE INTO photon_receipts VALUES (?, ?, ?)")
         .run(receiptDigest([scope, eventId]), receiptDigest([scope, messageId]), now).changes === 1;
-      if (accepted && work) db.prepare("INSERT INTO photon_inbox (chat, payload, received_at) VALUES (?, ?, ?)").run(work.chat, JSON.stringify(work), now);
+      const payload = JSON.stringify(work);
+      const made = accepted && work ? db.prepare("INSERT INTO photon_inbox (chat, payload, received_at) VALUES (?, ?, ?)").run(work.chat, payload, now).lastInsertRowid : undefined;
       db.exec("COMMIT");
+      if (made !== undefined && work) rows.set(Number(made), receiptDigest([work.chat, payload]));
       return accepted;
     } finally { db.close(); }
   };
@@ -85,9 +114,15 @@ function withInbox<T>(file: string, fn: (db: DatabaseSync) => T): T | undefined 
   } finally { db.close(); }
 }
 
-/** The oldest unclaimed message of a chat, marked claimed (not deleted). */
-export function claimPhotonWork(file: string, chat: string, now = Date.now()): { id: number; work: PhotonWork } | undefined {
+/** The oldest unclaimed message of a chat, marked claimed (not deleted). One that is not from his phone is taken out, never returned; `onForeign` is told. */
+export function claimPhotonWork(file: string, chat: string, now = Date.now(), onForeign?: () => void): { id: number; work: PhotonWork } | undefined {
   return withInbox(file, (db) => {
+    const rows = rowsOf(file, db);
+    for (const r of db.prepare("SELECT id, payload FROM photon_inbox WHERE chat = ? AND claimed_at IS NULL").all(chat) as { id: number; payload: string }[]) {
+      if (rows.get(Number(r.id)) === receiptDigest([chat, r.payload])) continue;
+      db.prepare("DELETE FROM photon_inbox WHERE id = ?").run(r.id);
+      onForeign?.();
+    }
     const row = db.prepare(
       "UPDATE photon_inbox SET claimed_at = ? WHERE id = (SELECT id FROM photon_inbox WHERE chat = ? AND claimed_at IS NULL ORDER BY id LIMIT 1) RETURNING id, payload",
     ).get(now, chat) as { id: number; payload: string } | undefined;
@@ -101,7 +136,8 @@ export function ackPhotonWork(file: string, ids: readonly number[]): void {
   withInbox(file, (db) => {
     const remove = db.prepare("DELETE FROM photon_inbox WHERE id = ?");
     db.exec("BEGIN IMMEDIATE");
-    for (const id of ids) remove.run(id);
+    const rows = rowsOf(file, db);
+    for (const id of ids) { remove.run(id); rows.delete(id); }
     db.exec("COMMIT");
   });
 }

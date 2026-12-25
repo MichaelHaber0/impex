@@ -224,7 +224,7 @@ export function reviewRulesFrom(agentsMd: string, max = 1800): string {
 // grep does honour is `external_directory`. The reviewer is therefore kept safe by what is *in* the workspace
 // (`workspaceProblem` below, and the workflow step that moves the checkout's git directory and its token out of it), not by
 // a path rule that does not exist.
-const READ_DENY = [".git/*", "*/.git/*", ".env", ".env.*", "*/.env", "*/.env.*", "*.key", "*.pem", "*model-keys.json", "data/*", "*/data/*"];
+const READ_DENY = [".git/*", "*/.git/*", ".env", ".env.*", "*/.env", "*/.env.*", "*.key", "*.pem", "*model-keys.json", "*paid-claude*.json", "data/*", "*/data/*"];
 
 /** What the reviewing agent may do: read, search, list. Nothing else. Passed as OPENCODE_CONFIG_CONTENT (it outranks project config). */
 export function buildConfig(provider: ReviewProvider, opts: { steps?: number; requestTimeoutMs?: number } = {}): string {
