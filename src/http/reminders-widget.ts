@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { removeOwn } from "../shared/own-files.ts";
 import path from "node:path";
 import type { Inbox, InboxItem } from "../notify/inbox.ts";
 import type { ScheduleService } from "../scheduler/remote.ts";
@@ -58,7 +59,7 @@ export function createRemindersWidget(dataDir: string, schedules: ScheduleServic
       return key;
     },
     revoke() {
-      fs.rmSync(file, { force: true });
+      removeOwn(file);
     },
     accepts(authorization: string) {
       if (!KEY_PATTERN.test(authorization)) return false;

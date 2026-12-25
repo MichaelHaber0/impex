@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { readOwn } from "../shared/own-files.ts";
 import type { ActionKind, OwnerProof } from "./registry.ts";
 
 export type Period = "transaction" | "day" | "week" | "month";
@@ -211,7 +212,7 @@ export class Constitution {
   // No file: no rules yet. A file that cannot be read is an error, never an empty rule book: the callers fail closed.
   private load(): Rule[] {
     let text: string;
-    try { text = fs.readFileSync(this.file, "utf8"); } catch (e) {
+    try { text = readOwn(this.file).toString("utf8"); } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw new Error(`The business constitution cannot be read (${(e as Error).message}).`);
     }
