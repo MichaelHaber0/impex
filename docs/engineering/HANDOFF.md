@@ -43,6 +43,13 @@ Format:
 - Live: one talk of the public line on free models: PDF and weather after a question came, the spreadsheet did not (E-2018). One talk is no rate; the 20 everyday jobs were not run again on this code.
 - Not verified: PC, server, mailbox jobs. Known misses: a request with two orders of which one was done passes.
 
+## 2026-12-25: "forget that" after long answers, part two (Claude Code, branch claude/project-thread-308tf2, PR 283, E-2140..E-2142)
+- Why: the independent review of PR 205 left two findings for after the release (205-27, 205-28).
+- Changed: `src/public/forget.ts` (`spokenOf` looks words up in an index and knows "near"; IMPEX's own long sentence must be about the note for half of its words, else it asks; the same in a short answer, E-2142), `src/public/conversation.ts` (a bare "Okay." after a refused deletion gets the question).
+- Verified: the tests failed before; the area's 103 files; the reviewer's lists (0 of 116 wrong deletions, was 16; long chats 0.3 s, was 16 s). All mocked.
+- Not verified: a live model, a real phone.
+- Open: text made only of words with one beginning still takes about 2 s; 205-25's wider suggestion.
+
 ## 2026-12-24: IMPEX for Windows, a download that updates itself (Claude Code, branch claude/project-thread-1og5wy, PR 270; ADR-0412, E-2110, E-2111)
 - Why: the owner wants a download on the site, always the latest version, that updates when it is started.
 - Changed: `src/desktop/app/` (installer and updater, C#), `scripts/build-pc-app.ts`, `scripts/check-pc-app.ts`, `.github/workflows/pc-app.yml`, `deploy/live-pc.json`, installed mode in `main.cjs`, `IMPEX_OWNER_NAME` (`src/shared/owner-name.ts`), the button on the public page.

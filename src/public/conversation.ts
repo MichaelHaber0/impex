@@ -930,7 +930,7 @@ export class PlatformChat {
       const claims = bg ? [] : unbackedClaims(reply, did, Boolean(this.phones), unsure, { text: typed, ...(!o.voice && [...back, text].some(ordersFile) ? { file: request, onlyThat: Boolean(madeNone()) && reply.length < 200 } : {}), known: (u) => web.vouched.has(u) || web.listed.has(u), earlier, waits: (said) => standsBehind(said, { waiting: waiting(), now: this.now(), ...(own() ? { zone: own()! } : {}) }) });
       for (const c of untrue ? withReminder(claims, untrue.note) : claims) reply = `${reply}\n\n${c}`;
       const refused = steps.some((x) => x.failed && x.call.name.startsWith("forget_")) && ![...did].some((n) => tools.get(n)?.risk !== "read_only");
-      if (refused ? tried || claimsDeleted(reply) : left && !forgot.lines.length && standing(left, reply)) reply = `${reply}\n\n${notDeleted(left ?? forgot.undone?.(), forgot.closest, reply.includes("?"))}`;
+      if (refused ? tried || claimsDeleted(reply) || (forgot.closest !== undefined && tookTheOrder(reply)) : left && !forgot.lines.length && standing(left, reply)) reply = `${reply}\n\n${notDeleted(left ?? forgot.undone?.(), forgot.closest, reply.includes("?"))}`;
       if (notes.length) reply = `${reply}\n\n(${notes.join(" ")})`;
       const help = bg ? "" : helpLine(text);
       if (help && !namesHelpLine(reply)) reply = `${reply}\n\n${help}`;
