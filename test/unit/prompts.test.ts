@@ -140,6 +140,27 @@ test("E-1410: asked from a chat, the question comes in that chat and his next me
   assert.equal(t.app.prompts.open().length, 0, "the pop-up in the window is closed too");
 });
 
+test("review of PR 210: a message about the question that fails does not end it while the window is open", async () => {
+  const t = app(asks());
+  t.app.windowSeen();
+  t.app.notifier.deliver = async () => { throw new Error("the disk is full"); };
+  const first = task(t, { approve: async () => true });
+  await until(() => t.app.prompts.open().length === 1, "the pop-up");
+  await wait(60);
+  assert.equal(t.app.prompts.answer(t.app.prompts.open()[0]?.id ?? "", "dark green"), true, "it is still open");
+  assert.match(answerOf(await first), /^Michael answered: dark green/);
+});
+
+test("review of PR 210: a chat that fails after the question was answered in the window tells him nothing more", async () => {
+  let told = 0;
+  const prompts = createPrompts({ reach: async () => { told++; return true; } });
+  const answer = prompts.ask({ question: QUESTION, kind: "text" }, new AbortController().signal, (signal) => new Promise((_, no) => { signal.addEventListener("abort", () => no(new Error("not sent"))); }));
+  prompts.answer(prompts.open()[0]!.id, "blue");
+  assert.deepEqual(await answer, { text: "blue" });
+  await wait(20);
+  assert.equal(told, 0);
+});
+
 test("E-1410: the window can answer a chat's question as well, and a stop word is never an answer", async () => {
   const t = app(asks());
   const { hub, sent } = chat(t);

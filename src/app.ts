@@ -835,8 +835,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // does not wait for him (E-1407). A window in a background tab shows life about once a minute, hence the 90 seconds.
   const prompts = createPrompts({
     reach: async (p) => {
-      const r = await notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you", category: "approval" });
-      return r.delivered.length > 0 || now() - windowSeenAt < 90_000;
+      const r = await notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you", category: "approval" })
+        .catch((e: unknown) => { logger.warn("question_not_told", { error: e instanceof Error ? e.name : "unknown" }); return undefined; });
+      return (r?.delivered.length ?? 0) > 0 || now() - windowSeenAt < 90_000;
     },
   });
   // Per-use paid services stay off unless Michael named them, whatever the budget (ADR-0094, E-85, E-89; src/config/paid.ts):

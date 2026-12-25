@@ -53,6 +53,7 @@ export function createPrompts(o: PromptsOptions): Prompts {
         if (signal.aborted) return stop();
         signal.addEventListener("abort", stop, { once: true });
         const elsewhere = () => {
+          if (!pending.has(p.id)) return; // answered or stopped meanwhile
           timer = setTimeout(stop, o.waitMs ?? 15 * 60_000);
           o.reach(p).then((seen) => { if (!seen) done(NOBODY); }, () => done(NOBODY));
         };
