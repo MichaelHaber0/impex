@@ -10,6 +10,7 @@ import type { StepRecord } from "../../src/brain/agent.ts";
 import { unsettledActions } from "../../src/brain/evidence.ts";
 import { goalPrompt, recoverGoals, runGoalRound } from "../../src/goals/worker.ts";
 import { MAX_AUDITS } from "../../src/goals/acceptance.ts";
+import { CODING_PROMPT } from "../../src/orchestrator.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { RESTARTING } from "../../src/shared/stopping.ts";
 import { codeTools } from "../../src/tools/builtin/code.ts";
@@ -642,4 +643,17 @@ test("E-1701: a goal that read outside text starts its next session as one that 
   assert.deepEqual(await run([page]), ["send_note"]);
   assert.deepEqual(await run([page], true), ["send_note"]);
   assert.deepEqual(await run([clock]), [], "nothing from outside was read: as free as before");
+});
+
+test("E-2009: IMPEX's own words around a goal do not turn on the coding tools; a goal that is about code does", async (t) => {
+  for (const [objective, coding] of [["Find the cheapest way to pay the clinic by Friday", false], ["Write a Python script that renames photos and run its tests", true]] as const) {
+    const steps = [1, 2, 3].map(() => ({ reply: "Looked.\nGOAL: continue" }));
+    const { app, gemini, groq } = testApp({ gemini: [...steps], groq: [...steps] });
+    t.after(() => app.close());
+    app.goals.add({ title: "It", objective, maxRounds: 5 });
+    for (let session = 1; session <= 2; session++) await runGoalRound(app, app.goals.list()[0]!, { signal: new AbortController().signal });
+    const asked = [...gemini.calls, ...groq.calls];
+    assert.ok(asked.length >= 2);
+    for (const r of asked) assert.equal(JSON.stringify(r.system).includes(JSON.stringify(CODING_PROMPT.slice(0, 60)).slice(1, -1)), coding, objective);
+  }
 });

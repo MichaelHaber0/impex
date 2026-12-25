@@ -98,14 +98,14 @@ const requestOf = (goal: Goal): string => [goal.ask ?? goal.objective, ...(goal.
 const briefOf = (goal: Goal): string => [(goal.own ? goal.ask : undefined) ?? goal.objective, ...(goal.answers ?? [])].join("\n\n");
 const hisAnswers = (goal: Goal): string[] => (goal.answers?.length ? [`What ${ownerName()} wrote when he resumed it, the latest last (his own words, part of the goal): ${goal.answers.map((a) => `"${a.replace(/\s+/g, " ")}"`).join(" ")}`] : []);
 
-/** Seen live: he had asked for nine files and got an archive of thirteen, with the goal's checklist and three check scripts in it (E-1955). */
-const WORKING_FILES = "What only you need (a checklist of your own, scripts that check your work) goes in a folder tmp/ of the project; everything else in the project is handed to him.";
+/** Words like "scripts" or "exit codes" here would turn on the coding tools and their models for every goal (E-2009). Seen live: he had asked for nine files and got an archive of thirteen, with the goal's checklist and three check scripts in it (E-1955). */
+const WORKING_FILES = "What only you need (a checklist of your own, helpers that check your work) goes in a folder tmp/ of the project; everything else in the project is handed to him.";
 /** How every work session ends. Its last note is what he reads, on a phone: a list of scripts and exit codes is none of his business (E-1953). */
 const ending = (): string[] => [
   "GOAL: done",
   "GOAL: continue",
   own("GOAL: blocked - <what you need from Michael>"),
-  own("Say done only when the whole goal is achieved and you checked it with a tool. With done or blocked your note is the message Michael gets on his phone, and IMPEX adds the files to it: do not call notify_michael to report. Write that one to him: first the result itself (the answer, the recommendation, what he has now), then what he should know or do. No ids, names of scripts or exit codes."),
+  own("Say done only when the whole goal is achieved and you checked it with a tool. With done or blocked your note is the message Michael gets on his phone, and IMPEX adds the files to it: do not call notify_michael to report. Write that one to him: first the result itself (the answer, the recommendation, what he has now), then what he should know or do. No ids, no names of helper files, nothing a tool printed about itself."),
 ];
 
 export function goalPrompt(goal: Goal, there = ""): string {
