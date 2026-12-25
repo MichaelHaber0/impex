@@ -541,7 +541,7 @@ export function recentElsewhere(sessions: SessionsView, current: string | undefi
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
   setOwnGitOwners(config.ownGitOwners);
   const secrets = [
-    config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
+    config.secrets.groqApiKey, config.secrets.apiToken, process.env.IMPEX_PC_TOKEN?.trim(), config.secrets.telegramToken,
     config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,
     config.secrets.retiredWhatsApp?.token, config.secrets.retiredWhatsApp?.appSecret, config.secrets.retiredWhatsApp?.verifyToken,
     config.secrets.customApiKey, config.secrets.openaiApiKey, config.secrets.twilio?.authToken, config.secrets.elevenLabsApiKey,

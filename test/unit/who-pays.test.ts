@@ -92,3 +92,15 @@ test("paid Claude: a goal set by somebody with only the code runs on free models
   t.after(() => setFence(undefined));
   assert.equal(await brief("the weather report"), "Build the weather report and test it.");
 });
+
+test("the log never shows the code his server uses for his computer, though it differs from the server's own", () => {
+  const before = process.env.IMPEX_PC_TOKEN, code = "tidy-harbour-lantern-0042";
+  process.env.IMPEX_PC_TOKEN = code;
+  try {
+    const { app, dataDir } = testApp({});
+    app.logger.warn("made_up", { detail: `answered with ${code} in it` });
+    const log = fs.readFileSync(path.join(dataDir, "log.jsonl"), "utf8");
+    assert.match(log, /made_up/);
+    assert.ok(!log.includes(code));
+  } finally { if (before === undefined) delete process.env.IMPEX_PC_TOKEN; else process.env.IMPEX_PC_TOKEN = before; }
+});
