@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { INPUT_SHORTENED, keepRecentResults, runTask, SHORTENED, type TaskOptions } from "../../src/brain/agent.ts";
-import { recentFrom } from "../../src/brain/compact.ts";
+import { clearOldResults, recentFrom } from "../../src/brain/compact.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
 import { createRouter } from "../../src/models/router.ts";
 import { createRegistry } from "../../src/models/registry.ts";
@@ -17,6 +17,7 @@ import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
+import { fitRequest } from "../../src/models/providers/fit.ts";
 import type { AdapterRequest, ChatMessage } from "../../src/models/types.ts";
 import { testApp } from "./helpers.ts";
 
@@ -106,6 +107,29 @@ test("E-76: a task that writes 10 files does not send each file again with every
 
 const result = (id: string, text: string): ChatMessage => ({ role: "tool", text, toolCallId: id });
 const turn = (ids: string[], name = "read_page"): ChatMessage => ({ role: "assistant", text: "", toolCalls: ids.map((id) => call(id, name, { n: 1 })) });
+
+/** A program as `workspace_read` shows it: the first line says how much of the file was read, then every line with its number. */
+const program = Array.from({ length: 80 }, (_, i) => `${i + 1}| ${i % 3 === 0 ? `test("case ${i}", () => {` : i % 3 === 1 ? `  assert.throws(() => store.add(${i}, "Food", "not a date"), /Date/);` : "});"}`).join("\n");
+const readOf = `store.test.js (lines 1-80 of 80)\n${program}`;
+
+test("E-1568: a file IMPEX repeats only the start of does not look like a file that is cut off", async () => {
+  // Live: an auditor was shown a 125-line test file up to "33| }" (the line is "33| });") under a first line that says "lines
+  // 18-125 of 125", and refuted a finished goal: "store.test.js is truncated at line 33 ... a closing brace is missing".
+  const turns = Array.from({ length: 6 }, (_, i) => [turn([`r${i}`]), result(`r${i}`, readOf)]).flat();
+  const older = keepRecentResults([{ role: "user", text: "check it" }, ...turns]).find((m) => m.role === "tool")!.text;
+  const earlier = clearOldResults([{ role: "user", text: "read it" }, turn(["a"]), result("a", readOf), { role: "assistant", text: "Read." }, { role: "user", text: "And the other file?" }]).find((m) => m.role === "tool")!.text;
+  const fitted = fitRequest([{ role: "user", text: "check it" }, ...turns], 12_000).find((m) => m.role === "tool")!.text;
+  for (const [how, text] of Object.entries({ older, earlier, fitted })) {
+    const lines = text.split("\n");
+    assert.ok(text.length < 1_000 && lines.length > 3, `${how}: ${text.length} characters`);
+    for (const line of lines.slice(0, -1)) assert.ok(readOf.split("\n").includes(line), `${how}: a line is cut in its middle: ${line}`);
+    assert.match(lines.at(-1)!, /^\[IMPEX .*\bis complete\b.*call the tool again/i, how);
+    assert.doesNotMatch(lines.at(-1)!, /truncat|shorten|dropped|cleared|cut/i, how);
+  }
+  // A text that is one long line is still repeated up to its bound.
+  const oneLine = keepRecentResults([{ role: "user", text: "go" }, ...Array.from({ length: 6 }, (_, i) => [turn([`p${i}`]), result(`p${i}`, "x".repeat(5_000))]).flat()]).find((m) => m.role === "tool")!.text;
+  assert.ok(oneLine.startsWith("x".repeat(600)));
+});
 
 test("E-75: results the model has not read yet are never shortened, however many or large", () => {
   const big = page(1, 18_000);

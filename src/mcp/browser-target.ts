@@ -167,7 +167,7 @@ const APART = new Set(["list", "table", "grid", "treegrid", "tree", "feed", "art
 /** The big parts of a page. A form lies in one of them, and never around one. */
 const PARTS = new Set(["main", "banner", "navigation", "contentinfo", "complementary"]);
 /** What Enter may not do unasked even with his own words in the field. To send or post them is no such thing: they are his. */
-const HARMS = /\b(?:delete|remove|erase|wipe|empty|pay|buy|purchase|order|checkout|check out|transfer|withdraw|unsubscribe|install|grant|authori[sz]e|allow|approve|sign out|log ?out|deactivate)\b/i;
+export const HARMS = /\b(?:delete|remove|erase|wipe|empty|pay|buy|purchase|order|checkout|check out|transfer|withdraw|unsubscribe|install|grant|authori[sz]e|allow|approve|sign out|log ?out|deactivate)\b/i;
 /**
  * The names of the buttons in the smallest box around line `i` that has any, at last the page: Enter in a field presses the form's own one, and
  * the page does not say which it is. `his`: what stands in the field are his own words. Then only a button that could do harm counts, none that
@@ -345,8 +345,8 @@ const LANDS = `(el) => { ${NAME}
   return name(hit) || (/^(?!#|$|javascript:)/i.test(hit.getAttribute("href") ?? "") ? hit.getAttribute("href") : ""); }`;
 type Call = (tool: string, args: Record<string, unknown>) => Promise<{ text?: string | undefined; isError?: boolean | undefined }>;
 /** The words of a control that send, destroy, pay or grant, and "" for one without a name. */
-const risks = (labels: readonly string[]) => new Set(labels.flatMap((l) => (l.trim() ? [...l.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase()) : [""])));
-const quoted = (name: string) => JSON.stringify(name.replace(/\s+/g, " ").trim().slice(0, 80));
+export const risks = (labels: readonly string[]) => new Set(labels.flatMap((l) => (l.trim() ? [...l.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase()) : [""])));
+export const quoted = (name: string) => JSON.stringify(name.replace(/\s+/g, " ").trim().slice(0, 80));
 const urlOf = (answer: string) => /^- Page URL: (.*)$/m.exec(answer)?.[1];
 const letters = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 

@@ -87,14 +87,17 @@ test("ask goes to the first channel that can ask; with none it declines", async 
 
 test("approval desk: a question waits until it is answered, times out, or its task ends", async () => {
   const desk = createApprovalDesk({ timeoutMs: 30 });
-  const asked = desk.ask("s1", req, { context: 'goal "x"' });
+  const asked = desk.ask("s1", { ...req, controls: ["Pay now"] }, { context: 'goal "x"' });
   const [p] = desk.list();
+  assert.deepEqual(p?.controls, ["Pay now"], "a server that asks him on can name the button too (E-1997)");
   assert.equal(p?.tool, "run_command");
   assert.equal(p?.context, 'goal "x"');
   assert.equal(desk.answer(p!.id, true), true);
   assert.equal(await asked, true);
   assert.equal(desk.answer(p!.id, true), false);
-  assert.equal(await desk.ask("s1", req), false); // silence declines
+  const quiet: ApprovalRequest = { ...req };
+  assert.equal(await desk.ask("s1", quiet), false); // silence declines
+  assert.equal(quiet.unanswered, "silence", "and is not told as a no of his (E-1527)");
   const ac = new AbortController();
   const gone = desk.ask("s1", req, { signal: ac.signal });
   ac.abort();

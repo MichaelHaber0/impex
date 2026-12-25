@@ -20,7 +20,6 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { takeData } from "../shared/own-files.ts";
 import { childEnv } from "../tools/builtin/pc.ts";
-import { watchProgram } from "../tools/builtin/protected.ts";
 import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
 import { shareClaude } from "./sync-claude.ts";
 import { startAutomations } from "../automations/index.ts";
@@ -160,7 +159,6 @@ function openWindow(port: number, token: string): void {
   openImpexWindow(port, token);
 }
 
-/** The whole unit suite once a night (03:30); a message only when it fails (ADR-0036). */
 /**
  * The model scout once a day (ADR-0089), when IMPEX_MODEL_SCOUT is on: the server runs it, so the PC can be off.
  * A restart does not run it again: the last run's time is in data/model-scout.json. Michael hears about it only when
@@ -201,37 +199,6 @@ export function dailyModelScout(a: Pick<App, "config" | "logger" | "notifier" | 
     stopped = true;
     if (timer) timers.clearTimeout(timer);
   });
-}
-
-function nightlyTests(a: App): void {
-  const root = path.resolve(import.meta.dirname, "../..");
-  if (!fs.existsSync(path.join(root, "test", "unit"))) return;
-  const schedule = () => {
-    const next = new Date();
-    next.setHours(3, 30, 0, 0);
-    if (next.getTime() <= Date.now()) next.setDate(next.getDate() + 1);
-    const t = setTimeout(run, next.getTime() - Date.now());
-    t.unref();
-  };
-  const run = () => {
-    const watch = watchProgram({ selfRoot: root, dataDir: a.config.dataDir }, { what: "The nightly self-test" });
-    const child = spawn(process.execPath, ["--test", "--test-timeout=120000", "test/unit/**/*.test.ts"], { cwd: root, env: childEnv(), windowsHide: true });
-    let out = "";
-    child.stdout.on("data", (c: Buffer) => void (out = (out + c.toString("utf8")).slice(-20_000)));
-    child.on("close", (code) => {
-      const changed = watch?.end();
-      if (changed) a.logger.warn("own_files_changed", { detail: changed });
-      const fail = /^\W*fail (\d+)/m.exec(out)?.[1];
-      a.logger.info("nightly_tests", { code, fail });
-      if (code !== 0) {
-        const names = [...new Set(out.split("\n").filter((l) => /^\s*✖/.test(l) && !/failing tests:/.test(l)).map((l) => l.trim()))].slice(0, 8).join("\n");
-        void a.notifier.notify(`My nightly self-test found ${fail ?? "some"} failing test(s):\n${names}\nSay "fix your failing tests" to have me look.`, { title: "IMPEX self-test failed", kind: "alert" }).catch(() => {});
-      }
-      schedule();
-    });
-    child.on("error", () => schedule());
-  };
-  schedule();
 }
 
 /** IMPEX runs already in this data folder: this start is refused, and nothing is wrong with the code (E-1550). */
@@ -418,7 +385,6 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
     } catch { /* never in the way of starting */ }
     if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort(RESTARTING), marker, Boolean(healed));
     if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
-    nightlyTests(a);
     dailyModelScout(a);
     startAutomations(a);
     // The PC keeps a tunnel open to the server, so texts to the server can reach this PC (ADR-0057).

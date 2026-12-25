@@ -48,6 +48,8 @@ test("B-32: a time in an instruction asks, a time in a question does not; everyd
 test("B-32: only the message IMPEX's follow-up question answered counts besides the current one", () => {
   const followUp = [{ role: "user", text: "remind me to call mom" }, { role: "assistant", text: "Sure. At what time?" }];
   assert.equal(askedFor("schedule", saidIn("5 pm", followUp)), true, "the answer continues the request");
+  const wrongTime = [{ role: "user", text: "remind me to call the bank at 5 pm" }, { role: "assistant", text: "Done: you get a reminder at 5 am." }];
+  assert.equal(askedFor("schedule", saidIn("no i said 5 pm", wrongTime)), true, "a correction is about the reminder he asked for (E-1523)");
   const older = [{ role: "user", text: "remind me in 10 minutes to call mom" }, { role: "assistant", text: "Set." }, { role: "user", text: "capital of France?" }, { role: "assistant", text: "Paris." }];
   assert.equal(askedFor("schedule", saidIn("capital of Italy?", older)), false, "a request further back does not license a new one");
 });

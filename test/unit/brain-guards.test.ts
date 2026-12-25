@@ -109,6 +109,15 @@ test("B-09: long research that keeps reading new things is not stopped as stalle
   assert.equal(texts(anthropic.calls.at(-1)!.messages).filter((t) => /since your last plan update/.test(t)).length, 0);
 });
 
+test("work that finds something new with every call is never stopped, but is asked to take stock now and then (E-412)", async () => {
+  const turns = Array.from({ length: 200 }, (_, i) => toolTurn(`t${i}`, "lookup", { q: `q${i}` }));
+  const { opts, anthropic } = setup([...turns, { reply: "Findings from 200 sources." }], { limits: { maxSteps: 1000, maxTimeMs: 0, maxCostUsd: 100, autoContinueMax: 0 } });
+  const r = await runTask(opts, [], "research this");
+  assert.equal(r.record.status, "done");
+  const asked = anthropic.calls.at(-1)!.messages.map((m) => /You have made (\d+) tool calls since your last plan update/.exec(m.text)?.[1]).filter(Boolean);
+  assert.deepEqual(asked, ["96", "192"]);
+});
+
 test("B-09: different calls that keep returning the same answer are circles, not progress", async () => {
   const same: Tool<{ q: string }> = { name: "lookup", description: "x", risk: "read_only", input: z.object({ q: z.string() }).strict(), run: async () => "no results" };
   const turns = Array.from({ length: 32 }, (_, i) => toolTurn(`t${i}`, "lookup", { q: `variant ${i}` }));
@@ -234,6 +243,25 @@ test("approval does not transfer to a replacement connector tool", async () => {
   assert.match(result.record.steps[0]?.output ?? "", /changed while approval was pending/);
 });
 
+test("E-1997: he is asked by what the page calls the button, and his yes is for that button only", async () => {
+  for (const [later, runs] of [["Pay $20", 1], ["Delete account", 0]] as const) {
+    let shows = "Pay $20", calls = 0;
+    const asked: unknown[] = [];
+    const press: Tool<{ ref: string }> = {
+      name: "press_it", description: "Press a control", risk: "consequential", input: z.object({ ref: z.string() }).strict(),
+      interaction: { descriptive: [], labelsOf: (_i, all) => [shows, ...(all ? ["Send"] : [])] }, run: async () => (++calls, "pressed"),
+    };
+    const { opts } = setup([toolTurn("p", "press_it", { ref: "e5" }), { reply: "Done." }], {
+      tools: createToolRegistry([press]),
+      approve: async (question) => { asked.push(question.controls); shows = later; return true; }, // the page goes on while he thinks
+    });
+    const result = await runTask(opts, [], "Press it");
+    assert.deepEqual(asked, [["Pay $20", "Send"]]);
+    assert.equal(calls, runs, later);
+    if (!runs) assert.match(result.record.steps[0]?.output ?? "", /page changed or was closed while approval was pending/);
+  }
+});
+
 test("isChitChat: short single-line messages with no tool hint", () => {
   assert.equal(isChitChat("Hello", []), true);
   assert.equal(isChitChat("IMPEX", []), true);
@@ -244,7 +272,7 @@ test("isChitChat: short single-line messages with no tool hint", () => {
 
 function orch(script: FakeStep[], over: Record<string, unknown> = {}) {
   const { router, opts, anthropic } = setup(script);
-  const seen: Array<{ fast?: boolean }> = [];
+  const seen: Array<{ fast?: boolean; strongFirst?: boolean }> = [];
   const spy = Object.create(router) as Router;
   spy.complete = (req) => (seen.push(req), router.complete(req));
   const queries: string[] = [];
@@ -285,6 +313,15 @@ test("a short chat message goes to the fast lane; one with a tool hint does not"
   await o.handle(s, "lookup the price of x");
   assert.equal(seen[0]!.fast, true);
   assert.equal(seen[1]!.fast, undefined);
+});
+
+test("E-1521: a short question, a no and a half-said request are no small talk: the stronger models read them first", async () => {
+  const { o, seen } = orch([{ reply: "Harari." }, { reply: "Then who?" }, { reply: "Which song?" }, { reply: "Any time." }, { reply: "Done." }]);
+  const s = o.createSession();
+  for (const t of ["who wrote sapiens", "no", "what song is this", "thanks!"]) await o.handle(s, t);
+  assert.deepEqual(seen.map((r) => [r.fast, r.strongFirst]), [[undefined, true], [undefined, true], [undefined, true], [true, undefined]]);
+  await o.handle(s, "who wrote sapiens", { spoken: true });
+  assert.deepEqual([seen[4]!.fast, seen[4]!.strongFirst], [true, undefined], "on a call speed comes first");
 });
 
 // --- review fixes ---

@@ -41,6 +41,14 @@ function tryParse(s: string): { ok: true; value: unknown } | { ok: false } {
 }
 
 /**
+ * The name of the tool a model called. gpt-oss puts its own control words behind it now and then
+ * ("list_skills<|channel|>commentary"): refused as an unknown tool, and sent back with the conversation ever after (E-1734).
+ */
+export function toolCallName(raw: string): string {
+  return raw.replace(/<\|[\s\S]*$/, "").trim() || raw;
+}
+
+/**
  * The arguments a model sent, parsed. Lenient JSON is repaired first; what still cannot be read comes back as
  * the raw string, which the tool layer rejects and explains to the model.
  */
@@ -71,10 +79,11 @@ export function parseToolArgs(raw: unknown): unknown {
 /**
  * JSON a model wrote as text for a tool that checks every field afterwards (a site spec): repaired as above, and a closing
  * bracket that closes nothing is dropped (live, two complete website specs were refused for one brace too many, E-1287).
- * Text that ends before its brackets are closed was cut off and stays refused. Not for tool arguments in general: there a
- * dropped bracket could move a value to another field unseen.
+ * Text that ends before its brackets are closed was cut off and stays refused, unless `close` says the caller would notice
+ * what is missing (a plan, E-1462). Not for tool arguments in general: there a dropped bracket could move a value to another
+ * field unseen.
  */
-export function parseLooseJson(text: string): { ok: true; value: unknown } | { ok: false; why: string } {
+export function parseLooseJson(text: string, o: { close?: boolean } = {}): { ok: true; value: unknown } | { ok: false; why: string } {
   const first = parseToolArgs(text);
   if (typeof first !== "string") return { ok: true, value: first };
   const mended = mend(text.trim());
@@ -96,8 +105,8 @@ export function parseLooseJson(text: string): { ok: true; value: unknown } | { o
     }
     out += ch;
   }
-  if (!inString && open.length === 0) {
-    const r = tryParse(out);
+  if (!inString && (open.length === 0 || o.close)) {
+    const r = tryParse(open.length ? mend(out + open.reverse().join("")) : out);
     if (r.ok) return r;
   }
   try { JSON.parse(text); } catch (e) { return { ok: false, why: (e as Error).message }; }

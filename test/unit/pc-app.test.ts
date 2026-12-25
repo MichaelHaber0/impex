@@ -53,6 +53,9 @@ test("in somebody else's copy the instructions name that person", () => {
     assert.equal(ownerNameFor(raw, false), undefined);
   }
   assert.equal(nameOwner("for Saunders (saunders)", "Anna"), "for Acme (acme)");
+  for (const his of ["Michael", "Michael Haber"]) assert.equal(loadConfig({ IMPEX_OWNER_NAME: his }).ownerName, undefined, "his name in his own copy: paid help and his business stay");
+  assert.equal(ownerNameFor("Michael", true), "Michael", "a downloaded copy of another Michael is not the owner's");
+  for (const name of ["Michael Jones", "Anna Michael", "Michael"]) assert.equal(nameOwner(nameOwner("Ask Michael or Michael Haber.", name), name), `Ask ${name} or ${name}.`, "some texts come here twice");
 });
 
 test("tool descriptions too, but never what the user wrote", () => {

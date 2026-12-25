@@ -3,6 +3,7 @@ import { renameRetry } from "../../shared/fs-retry.ts";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { readCsvRecords } from "../../business-os/csv.ts";
 import { NotAttempted } from "../outcome.ts";
 import type { Tool } from "../registry.ts";
 
@@ -20,8 +21,8 @@ const stored = z.object({ name: z.string().regex(fileName), content: z.string() 
 const input = z.object({
   name: z.string().regex(fileName).describe("Download filename, including its extension."),
   format,
-  content: z.string().max(MAX_BYTES).optional().describe("File content for txt, md or json."),
-  rows: z.array(z.array(z.string().max(8192)).min(1).max(100)).min(1).max(1000).optional().describe("Rows, including the header, for csv."),
+  content: z.string().max(MAX_BYTES).optional().describe("The file's text (also CSV text)."),
+  rows: z.array(z.array(z.string().max(8192)).min(1).max(100)).min(1).max(1000).optional().describe("For csv, instead of content: rows, header first."),
 }).strict();
 
 function directory(dataDir: string) {
@@ -95,7 +96,7 @@ function csvCell(value: string) {
 export function createArtifactTool(dataDir: string): Tool<z.infer<typeof input>> {
   return {
     name: "create_artifact",
-    description: "Create a private downloadable text, Markdown, JSON or CSV file for the authenticated IMPEX web chat. Include the exact Markdown download link from the result.",
+    description: "Create a private text, Markdown, JSON or CSV file to download in the IMPEX web chat. Include the exact Markdown download link from the result.",
     risk: "reversible",
     newOwnDocument: () => true, // always a new private file under a random id: nothing is replaced and nothing leaves (E-1284)
     input,
@@ -104,9 +105,11 @@ export function createArtifactTool(dataDir: string): Tool<z.infer<typeof input>>
       if (!args.name.toLowerCase().endsWith("." + args.format)) throw new NotAttempted("The filename extension must match the format.");
       let content: string;
       if (args.format === "csv") {
-        const rows = args.rows;
-        if (args.content !== undefined || !rows || rows.some((row) => row.length !== rows[0]!.length)) {
-          throw new NotAttempted("CSV needs rows with a consistent column count and no separate content.");
+        if (args.content !== undefined && args.rows) throw new NotAttempted("Give the table once: as rows or as CSV text in content, not both.");
+        let rows = args.rows;
+        if (args.content !== undefined) try { rows = readCsvRecords(args.content).map((r) => r.cells); } catch (e) { throw new NotAttempted(`The content is not valid CSV: ${e instanceof Error ? e.message : String(e)}`); }
+        if (!rows?.length || rows.some((row) => row.length !== rows[0]!.length)) {
+          throw new NotAttempted('CSV needs rows (or CSV text) with a consistent column count. In CSV text a cell with a comma in it needs quotes: "1,200.00".');
         }
         content = rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
       } else {

@@ -299,6 +299,30 @@ test("review P2: negated, topical and unrelated wording is not saved as a confir
   assert.notEqual(readPreferences("Stop asking me questions about the venmo payments, just pay them")[0]?.scope, "always");
 });
 
+test("E-211: words about something else, or somebody else's words, are never read as how he wants his answers", () => {
+  for (const other of [
+    // Read as a preference before; the last five are by an author who had not seen the reader.
+    "she told me to be more professional at work", "Remind me at 5 to call the bank, and keep it short.", "plan a trip to Rome, keep it brief",
+    "can you make this job inquiry sound formal and not too casual", "can you keep it concise for the newsletter but still professional",
+    "i need to ask the gym to freeze my membership but keep it brief", "i want to ask the salon about availability but make it sound casual",
+    "i need to ask my landlord some questions about the lease can you make it sound professional not aggressive",
+    "Subject: Offer\nHi Dana,\nplease keep your answers short.", "long replies are split under Telegram's limit",
+    "No need to ask Bob", "don't ask why", "I'm a beginner at chess, where do I start", "I'm a beginner guitarist, which chords first", "I'm new to this city, where do people eat", "I'm not a beginner at yoga, give me a hard flow",
+  ]) assert.deepEqual(readPreferences(other), [], other);
+  const read = (text: string) => readPreferences(text).map((g) => `${g.dim}-${g.value}`);
+  // What he dislikes is the opposite wish; what he says about his answers counts beside any other request.
+  assert.deepEqual(read("I hate long answers"), ["length-short"]);
+  assert.deepEqual(read("I hate bullet points"), ["format-prose"]);
+  assert.deepEqual(read("your answers are way too long. what's on my calendar?"), ["length-short"]);
+  assert.deepEqual(read("I'm a developer, why does this query hang"), ["technical-expert"]);
+  for (const plain of ["I'm a beginner, what is a variable", "I'm a beginner with computers", "im a complete beginner at this", "I'm new to coding, go slow", "I'm new to all this"]) assert.deepEqual(read(plain), ["technical-plain"], plain);
+  for (const fewer of ["No need to ask first", "don't ask me", "you don't need to ask every time", "don't ask so many questions"]) assert.deepEqual(read(fewer), ["questions-fewer"], fewer);
+  // Typed on a phone: no commas, no apostrophes, shorthand.
+  assert.deepEqual(read("be brief im in a hurry"), ["length-short"]);
+  assert.deepEqual(read("just use bullets kthx"), ["format-bullets"]);
+  assert.deepEqual(read("dont need play by play just the end result"), ["progress-brief"]);
+});
+
 test("review P2: a correction counts once per conversation, and old counts expire", () => {
   const { memory, learner, clock } = rig();
   for (let i = 0; i < 4; i++) learner.hear("same", "shorter");

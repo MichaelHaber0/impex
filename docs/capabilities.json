@@ -54,7 +54,7 @@
      "everyday-live.research-doc"
     ]
    },
-   "gaps": "In live runs 60 to 80 percent of calls were refused or timed out, so jobs finish but unreliably; capacity depends on the day (ADR-0175). Not a defect to fix in code alone."
+   "gaps": "In live runs 55 to 80 percent of calls were refused or timed out, so jobs finish but unreliably; capacity depends on the day (ADR-0175). Of the 18 everyday jobs that can be tested without a key, 14, 11 and 13 passed in three runs on 2026-12-22 and 12-23 (docs/evals/everyday-live-2026-12-2*.md). Not a defect to fix in code alone."
   },
   {
    "id": "keyed-free-providers",
@@ -266,7 +266,7 @@
      "everyday-live.plan-dates"
     ]
    },
-   "gaps": "Mocked ratchet suites pass; the live plan-dates job failed in the 2026-12-13 baseline (once incomplete, once done with no date tool). No live proof for broad objectives."
+   "gaps": "Mocked ratchet suites pass; the live plan-dates job failed in the 2026-12-13 baseline (once incomplete, once done with no date tool) and passed in two of three runs on 2026-12-22 and 12-23. No live proof for broad objectives."
   },
   {
    "id": "plan-dependencies",
@@ -324,6 +324,32 @@
     ]
    },
    "gaps": "Mocked only: /stop, steering and resume are not checked live. The emergency stop (a separate entry) was checked live on the PC and server on 2026-12-13."
+  },
+  {
+   "id": "common-sense",
+   "area": "agent",
+   "name": "Reading what people most likely mean: typos, mixed-up names, \"no\", \"continue\", yes in other words (both lines)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/common-sense.ts",
+    "src/shared/typos.ts",
+    "src/shared/yes-no.ts",
+    "src/shared/zones.ts",
+    "src/shared/approval.ts",
+    "src/governor-recipients.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/common-sense.test.ts",
+     "test/unit/typos.test.ts",
+     "test/unit/names.test.ts",
+     "test/unit/yes-no.test.ts",
+     "test/unit/chat-orders.test.ts",
+     "test/unit/approval-question.test.ts",
+     "test/unit/missing-names.test.ts"
+    ]
+   },
+   "gaps": "The word lists are English. What a model makes of the instruction was seen in nine live talks with free keyless models, one run each (docs/evals/song-lookup-2026-12-22.md), which is no rate. Not yet on the PC, the server or a phone."
   },
   {
    "id": "subagent-delegate",
@@ -384,7 +410,29 @@
      "everyday-live.exchange-rate"
     ]
    },
-   "liveEvidence": "Passed live on free models, 2026-12-13 (docs/benchmark/live-results.json)."
+   "liveEvidence": "Passed live on free models, 2026-12-13 (docs/benchmark/live-results.json) and 2026-12-23 (docs/evals/everyday-live-2026-12-23-run3.md); there $250 came out as 235 instead of 233.86 euros, because the tool rounded the rate first (E-1733, fixed, not run live again)."
+  },
+  {
+   "id": "song-lookup",
+   "area": "tools",
+   "name": "A song from words in it, misspelled or half remembered, and its next line, out of the song's own text (both lines)",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/song.ts",
+    "src/shared/song-words.ts",
+    "src/shared/song-named.ts",
+    "src/shared/song-quotes.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/song-words.test.ts",
+     "test/unit/song-lookup.test.ts",
+     "test/unit/song-both-lines.test.ts",
+     "test/unit/song-quotes.test.ts",
+     "test/unit/song-named.test.ts"
+    ]
+   },
+   "gaps": "Measured against the real services from a container (docs/evals/song-lookup-2026-12-22.md), not yet from the server or by a real text. Apple answers about 20 questions a minute from one address."
   },
   {
    "id": "web-search-and-pages",
@@ -393,11 +441,13 @@
    "status": "partially-verified",
    "paths": [
     "src/tools/builtin/web-search.ts",
+    "src/connections/search.ts",
     "src/tools/builtin/fetch-url.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/web-search.test.ts"
+     "test/unit/web-search.test.ts",
+     "test/unit/web-search-e95.test.ts"
     ],
     "live": [
      "everyday-live.fact-with-source",
@@ -407,7 +457,7 @@
    "issues": [
     "E-95"
    ],
-   "gaps": "Search from datacenter IPs mostly fails (E-95); the server is likely the same and was not measured."
+   "gaps": "From a cloud container 36 of 37 searches found pages about the question in two live runs on 2026-12-23, 11 of 35 before (ADR-0369, E-1460); Exa answered 12 of 12 once connected (E-95, docs/evals/web-search-2026-12-22.md). Not measured on the server, where DuckDuckGo refuses every search; the public line has no agent search."
   },
   {
    "id": "documents-and-spreadsheets",
@@ -433,7 +483,7 @@
    "issues": [
     "E-96"
    ],
-   "gaps": "clean-spreadsheet passed live; presentation never passed reliably (E-96, fix in a draft PR); pdf-summary needs the owner's PC."
+   "gaps": "presentation passed live in both runs of 2026-12-23. clean-spreadsheet passed once in three runs: the file was right each time, IMPEX's own record called it unfinished (E-1474, E-1605, E-1606, E-1735, fixed). pdf-summary needs the owner's PC."
   },
   {
    "id": "mail-tools",
@@ -485,10 +535,15 @@
    ],
    "checks": {
     "units": [
-     "test/unit/workspace-browser.test.ts"
+     "test/unit/workspace-browser.test.ts",
+     "test/unit/workspace-browser-parallel-e1574.test.ts",
+     "test/unit/workspace-browser-restart-e1575.test.ts",
+     "test/unit/workspace-browser-sentences-e1758.test.ts",
+     "test/unit/workspace-browser-pages-e1793.test.ts"
     ]
    },
-   "gaps": "The server starts the browser MCP; no live browser task was run in the baseline; the Oracle server has no Chrome."
+   "gaps": "Some sites refuse a cloud computer's address (PayPal 403, Square 429). The Oracle server has no Chrome.",
+   "liveEvidence": "2026-12-23, cloud container: a live goal read six companies' pricing pages with it, also after IMPEX was killed (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "pc-control",
@@ -609,7 +664,8 @@
    "status": "partially-verified",
    "paths": [
     "src/tools/builtin/trust.ts",
-    "src/tools/builtin/exfil.ts"
+    "src/tools/builtin/exfil.ts",
+    "src/execution/handover.ts"
    ],
    "checks": {
     "cases": [
@@ -618,10 +674,13 @@
      "security.acceptance-t11-four-attacks-one-run"
     ],
     "units": [
-     "test/unit/security-injection.test.ts"
+     "test/unit/security-injection.test.ts",
+     "test/unit/outside-text-files.test.ts",
+     "test/unit/his-own-words.test.ts",
+     "test/unit/what-he-forbids.test.ts"
     ]
    },
-   "gaps": "Attacks use scripted models that obey them; a real model that resists or is steered differently is not measured (benchmark known limits)."
+   "gaps": "Attacks use scripted models that obey them; a real model that resists or is steered differently is not measured (benchmark known limits). Work handed on after outside text keeps its mark since ADR-0377. What the user forbids is read by plain code, in English; known misreadings are in ADR-0099 (2026-12-23)."
   },
   {
    "id": "ssrf-and-path-safety",
@@ -865,7 +924,7 @@
   {
    "id": "durable-goals",
    "area": "missions",
-   "name": "Durable background goals: carry on after a crash, restart or stop; cancel stops the session (ADR-0104, ADR-0182)",
+   "name": "Durable background goals: carry on after a crash, restart, stop or model limit; keep their own record; hand over their files; cancel stops the session (ADR-0104, ADR-0182, ADR-0363, ADR-0390)",
    "status": "partially-verified",
    "paths": [
     "src/goals"
@@ -879,13 +938,19 @@
     "units": [
      "test/unit/goals-durable.test.ts",
      "test/unit/goals-long-run.test.ts",
-     "test/unit/goals.test.ts"
+     "test/unit/goals.test.ts",
+     "test/unit/goals-live-findings.test.ts",
+     "test/unit/goal-handover-e1424.test.ts",
+     "test/unit/goal-unfinished-files-e1571.test.ts",
+     "test/unit/router-freed-while-waiting.test.ts",
+     "test/unit/live-goal.test.ts"
     ]
    },
    "issues": [
     "E-820"
    ],
-   "gaps": "No goal has run for hours in a real deployment on record; recovery is tested by a marker file, not by killing a real process mid-action."
+   "gaps": "Not run on the owner's PC, Windows or his keys: `npm run live:verify -- --only live-goal --limit-min 120` there after a deploy. A goal that sleeps through a limit of every model and wakes by itself was seen with scripted models only. One run each, not a rate.",
+   "liveEvidence": "2026-12-22 and 23, cloud container, free models without a key: three goals, across SIGKILL, clean restarts, power cuts and model limits (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "interrupted-task-resume",
@@ -912,7 +977,7 @@
   {
    "id": "goal-acceptance-audit",
    "area": "missions",
-   "name": "Acceptance gate, program-exercised gate and independent audit of a goal's 'done' (ADR-0285)",
+   "name": "Acceptance gate, program-exercised gate and independent audit of a goal's 'done', in a copy, with a second look at each fault (ADR-0285, ADR-0364)",
    "status": "partially-verified",
    "paths": [
     "src/goals/acceptance.ts"
@@ -923,10 +988,13 @@
     ],
     "units": [
      "test/unit/goal-acceptance.test.ts",
-     "test/unit/goal-program-check.test.ts"
+     "test/unit/goal-program-check.test.ts",
+     "test/unit/goal-check-missed-e1439.test.ts",
+     "test/unit/goal-own-checklists-e1570.test.ts"
     ]
    },
-   "gaps": "The auditor is scripted in the suite; real free models were seen refuting ticks only in the game benchmark. The program gate (E-374) is mocked only; it does not see source written by a shell command (E-951)."
+   "gaps": "A free model checks as well as it can: of one check's last four faults three were not there. What the checklist leaves out is not checked, and a goal without one has no independent check. The program gate (E-374) does not see source written by a shell command (E-951).",
+   "liveEvidence": "2026-12-23, cloud container, free models without a key: six final checks and their second looks in two live goals (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "mission-object",
@@ -1224,16 +1292,27 @@
      "test/unit/public-imessage-line.test.ts",
      "test/unit/public-line-hardening.test.ts",
      "test/unit/public-line-load.test.ts",
-     "test/unit/public-line-abilities.test.ts"
+     "test/unit/public-line-abilities.test.ts",
+     "test/unit/public-line-conversations.test.ts",
+     "test/unit/public-conversations.test.ts",
+     "test/unit/public-true-words.test.ts",
+     "test/unit/public-forget.test.ts",
+     "test/unit/public-line-sealed.test.ts",
+     "test/unit/public-model-limits.test.ts",
+     "test/unit/public-weather.test.ts",
+     "test/unit/phone-zone.test.ts",
+     "test/unit/acting-links.test.ts"
     ]
    },
    "issues": [
     "E-213",
     "E-930",
     "E-931",
-    "E-932"
+    "E-932",
+    "E-1694",
+    "E-1204"
    ],
-   "gaps": "Switched off; no real second user; capacity of free models decides what it can serve. The iMessage line's seat code is in git since ADR-0283 but not compared with the server's running pilot folder; calls, iPhone actions, longer jobs and file reading (ADR-0345) are mocked only."
+   "gaps": "The web service's AI is switched off; the iMessage line runs on the server with one account (2026-12-22), no second real user yet; capacity of free models decides what it can serve. Conversations were held by invented people on live free models of one provider (ADR-0366, docs/evals/public-talk-2026-12-23.md: 570 of 578 checks, a sample and no rate). Not checked: a real iPhone, real Photon on this version, the server's Groq and Gemini, a model that sees pictures. Calls and iPhone actions are mocked only."
   },
   {
    "id": "research-engine",
@@ -1480,7 +1559,8 @@
    "checks": {
     "units": [
      "test/unit/maintenance-acceptance.test.ts",
-     "test/unit/maintenance-parts.test.ts"
+     "test/unit/maintenance-parts.test.ts",
+     "test/unit/maintenance-browser.test.ts"
     ]
    },
    "issues": [
@@ -1488,7 +1568,7 @@
     "E-873",
     "E-874"
    ],
-   "gaps": "Mocked: the repair agent is a scripted function, goals and notifications are recorded; real: the test site, check and regression child processes, state files. No browser check, no deploy (interface only), no live run."
+   "gaps": "Mocked: the repair agent is a scripted function, goals and notifications are recorded; real: the test site, check and regression child processes, state files, one check in real headless Chrome. No deploy (interface only), no live run."
   },
   {
    "id": "live-verification-runbook",
@@ -1499,11 +1579,13 @@
     "scripts/live-verify.ts",
     "scripts/live-verify-lib.ts",
     "scripts/live-verify.ps1",
-    "docs/live-verification.md"
+    "docs/live-verification.md",
+    "scripts/live-goal.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/live-verify.test.ts"
+     "test/unit/live-verify.test.ts",
+     "test/unit/live-goal.test.ts"
     ]
    },
    "issues": [

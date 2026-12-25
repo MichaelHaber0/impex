@@ -59,10 +59,10 @@ export function checkWav(b: Buffer): Wav {
 export function spoken(reply: string, max = 700): string {
   const plain = reply
     .replace(/```[\s\S]*?```/g, " ")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^[\]]+)\]\([^)]{0,2000}\)/g, "$1")
     .replace(/https?:\/\/\S*[^\s.,;:!?)]/g, "a link")
     .replace(/[*_`#>~|]+/g, "")
-    .replace(/^\s*[-•]\s+/gm, "")
+    .replace(/^[^\S\n]*[-•]\s+/gm, "")
     .replace(/\s+/g, " ")
     .trim();
   if (plain.length <= max) return plain;

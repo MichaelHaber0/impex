@@ -252,3 +252,13 @@ test("PC and self-written tools are on-demand groups", () => {
   assert.equal(groups.includes("pc"), process.platform === "win32" || process.platform === "linux"); // the headless part on the server
   assert.equal(app.tools.specsFor(new Set()).some((s) => s.name === "run_command" || s.name === "create_tool"), false);
 });
+
+test("E-1491: IMPEX never starts its own test suite by itself, only when somebody asks for a check", () => {
+  // At 03:30 every night the running program ran all tests on the machine it serves from. One of them made a picture that
+  // took ffmpeg 1.9 GB; the server has 956 MB. What starts tests now is a tool: self_check, ui_check, claude_fix, a workspace check.
+  const src = path.resolve(import.meta.dirname, "../../src");
+  const starts = (fs.readdirSync(src, { recursive: true, encoding: "utf8" }))
+    .filter((f) => f.endsWith(".ts") && /\[[^\]\n]*"--test"/.test(fs.readFileSync(path.join(src, f), "utf8")))
+    .map((f) => f.replaceAll("\\", "/")).sort();
+  assert.deepEqual(starts, ["self/claude.ts", "self/tools.ts", "workspace/sandbox.ts"]);
+});

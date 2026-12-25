@@ -48,6 +48,17 @@ Build on the existing loop; no new model calls, no new agent, no new dependency.
   in `finish` is now one pure function with named reasons, plus two new ones (`requirement_uncovered`,
   `replacement_unfinished`). Reasons are stored on the task record (`incomplete`), with `level` (1 no plan, 2 plan, 3
   graph or replan).
+  Since 2026-12-23 (E-1590) a skipped step counts against done only if a requirement, the words of the request or a failure
+  stands behind it: "install missing packages if needed" with nothing missing is not work left undone.
+- **What backs a done step** (E-1474, E-1591, 2026-12-23): one result may back several steps when each note repeats that result;
+  a step whose product is the model's own words (translate, draft) is backed by what was made with them; a step resent with one small word or plural
+  changed is the same step, if exactly one fits. A step that sends or checks still needs its own result.
+- **Handing over is the answer's work** (E-1605, 2026-12-23): "Deliver the file to Michael" is done by the reply that gives the path, once something
+  was made. A hand-over to anybody else needs its own result.
+- **A look-up is not the job** (E-1607): when he dictated the words and the address, or the reminder and its time, and that went out, a look-up the
+  model had planned first and gave up does not keep the job open. If he left anything to find out, it does.
+- **Steps joined into one** (E-1609): open steps nobody asked for by name that a new open step says in full are recorded as replaced by it. They
+  excuse no failed action. A plan refused twice in the same words is answered with "go on with the work".
 - **Replanning around a failure** (E-192): a clear failure inside the window of a step that was later superseded, and
   that a later successful action of the same kind did another way, is said in the note ("the plan was changed to do that step another way") and not held against done. Never a refusal, a decline
   or an unknown outcome: a replan must not route around a permission or repeat what may have happened.

@@ -105,7 +105,7 @@ export function planPrinter(print: (line: string) => void): (plan: Plan) => void
 export function formatStep(s: StepRecord): string {
   const input = JSON.stringify(s.input) ?? "";
   const shown = input.length > 80 ? `${input.slice(0, 77)}...` : input;
-  const outcome = s.denied ? (s.approved === false ? "declined" : "denied") : s.approved ? "approved" : s.ok ? "ok" : `error: ${s.output.split("\n")[0]?.slice(0, 100)}`;
+  const outcome = s.denied ? (s.unanswered ? "no yes" : s.approved === false ? "declined" : "denied") : s.approved ? "approved" : s.ok ? "ok" : `error: ${s.output.split("\n")[0]?.slice(0, 100)}`;
   return `  > ${s.tool} ${shown} ${outcome} ${(s.latencyMs / 1000).toFixed(1)}s`;
 }
 

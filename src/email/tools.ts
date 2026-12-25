@@ -36,6 +36,14 @@ function askedAgain(): boolean {
   return !origin.unattended && AGAIN.test(origin.said[0] ?? "");
 }
 
+/**
+ * E-1463: the result of a new mail repeats the recipient and subject the call itself carried, so it shows the model nothing of
+ * his mailbox. "Email Bob that we meet at 3" was held for want of a private model, and moved the rest of its task to the few
+ * private ones. An answer in a thread looks the thread up, so it stays private; so does every mail of a task that already
+ * read private data (`taskHoldsPrivate`).
+ */
+const fromMailbox = (input: Outgoing): boolean => Boolean(input.replyTo);
+
 const isAccounts = (s: GmailClient | MailAccounts): s is MailAccounts => typeof (s as MailAccounts).resolve === "function";
 
 /** `selfAddress`: IMPEX's own address when set explicitly (IMPEX_EMAIL_ADDRESS); +impex addresses are always refused. */
@@ -120,6 +128,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
     draftOnly: true, // E-1010: auto does not ask for it after reading mail; ask still does
     noReplay: true,
     privateOutput: true, // recipients and subject
+    privateFor: fromMailbox,
     input: outgoing,
     async run(input, ctx) {
       const { account, mail } = await compose(input, ctx.signal);
@@ -138,6 +147,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
     risk: "consequential",
     noReplay: true,
     privateOutput: true, // recipients and subject
+    privateFor: fromMailbox,
     input: sendInput,
     async run({ resend, ...input }, ctx) {
       const { account, from, mail } = await compose(input, ctx.signal);

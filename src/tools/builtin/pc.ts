@@ -5,6 +5,7 @@
 import { commandIsThirdParty, thirdPartyIn, thirdPartyPlace } from "./trust.ts";
 import { fileWriteRefusal, runGuarded } from "./protected.ts";
 import { openForRead, readdirChecked, startChecked, writeChecked } from "../../shell/opened.ts";
+import { namesFolder } from "../../workspace/paths.ts";
 import { readStart } from "../../shared/read-start.ts";
 import { starMatcher } from "../../shared/stars.ts";
 import { inTurns } from "../../shared/turns.ts";
@@ -17,6 +18,8 @@ import { fencedPlan } from "../../shell/fence.ts";
 import type { Risk, Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
 import { CREDENTIAL_NAME, URL_WITH_PASSWORD } from "../../shared/child-env.ts";
+import { alike, nearest } from "../../shared/typos.ts";
+import { NotAttempted } from "../outcome.ts";
 import { createHands, keysScript, lookFirst, type Hands } from "./hands.ts";
 import { renderScreen, screenActScript, screenReadScript } from "./screen.ts";
 
@@ -199,6 +202,50 @@ export function isInside(dir: string, p: string): boolean {
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
+// A file or folder that is not there (E-1538). "ENOENT: no such file or directory, open ..." says neither which part of the
+// path is wrong nor what is there instead, and Michael was told a file does not exist that he had only spelled differently.
+// Here the first missing part of the path is named, with the names closest to it; no tool opens one of those by itself.
+const isFolder = (p: string) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+const stem = (name: string) => path.parse(name).name;
+
+/** The names closest to this one, whatever their ending ("budget.pdf" for budget.xlsx); those with the same ending first. */
+function closestNames(name: string, names: readonly string[]): string[] {
+  const ending = path.extname(name).toLowerCase(), rank = alike(stem(name), [...new Set(names.map(stem))]);
+  const place = (n: string) => rank.indexOf(stem(n)) * 2 + Number(path.extname(n).toLowerCase() !== ending);
+  return names.filter((n) => rank.includes(stem(n))).sort((a, b) => place(a) - place(b)).slice(0, 5);
+}
+
+/**
+ * The error for a path that does not exist. `folder`: a folder was wanted. `marked`: the tool marks what it says about this
+ * place as others' text where it is that; without it, names from a downloads folder or a cloned repository are left out.
+ */
+export function notThere(p: string, o: { folder?: boolean; marked?: boolean } = {}): NotAttempted {
+  let gone = path.resolve(p), at = path.dirname(gone), folder = o.folder === true;
+  while (at !== path.dirname(at) && !isFolder(at)) { gone = at; at = path.dirname(at); folder = true; }
+  if (fs.existsSync(gone)) return new NotAttempted(`${gone} is a file, not a folder.`);
+  let names: string[] = [];
+  try {
+    if (o.marked || !thirdPartyPlace(path.join(at, "x")))
+      names = readdirChecked(at).slice(0, 5_000).filter((e) => e.isDirectory() === folder && !e.name.startsWith(".") && !isSensitivePath(path.join(at, e.name))).map((e) => e.name);
+  } catch { /* a folder this tool may not list: only what was asked for is named */ }
+  const near = closestNames(path.basename(gone), names);
+  return new NotAttempted(`There is no ${folder ? "folder" : "file"} called “${path.basename(gone)}” in ${at}.${near.length ? ` The closest names there: ${near.join(", ")}.` : ""}`);
+}
+
+/** Throws that error unless there is a folder of this name. */
+export function mustBeFolder(dir: string, o: { marked?: boolean } = {}): void {
+  if (!isFolder(dir)) throw notThere(dir, { ...o, folder: true });
+}
+
+/** Throws that error unless there is a file of this name; a folder is said to be one. */
+export function mustBeFile(file: string, o: { marked?: boolean } = {}): void {
+  if (isFolder(file)) throw new NotAttempted(`${file} is a folder, not a file.`);
+  if (!fs.existsSync(file)) throw notThere(file, o);
+}
+
+/** The apps in the Start menu, one a line: the name, a tab, and the id Windows opens it by. */
+export const START_APPS = 'Get-StartApps | ForEach-Object { "$($_.Name)`t$($_.AppID)" }';
+
 async function run(exec: PcExec, script: string, signal: AbortSignal, timeoutMs = 30_000, extra?: Record<string, string>): Promise<string> {
   const r = await exec(script, { signal, timeoutMs, ...(extra ? { extra } : {}) });
   if (r.code !== 0) throw new Error((r.stderr || r.stdout || `exit code ${r.code}`).trim().slice(0, 2000));
@@ -262,6 +309,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: readInput,
     async run({ path: p, max_chars }) {
       const file = path.resolve(p);
+      mustBeFile(file, { marked: true });
       const limit = max_chars ?? 20_000;
       const fd = openForRead(file); // the file that was opened is checked, not only its path (E-11)
       try {
@@ -285,6 +333,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: writeInput,
     async run({ path: p, content, append }) {
       const file = path.resolve(p);
+      if (namesFolder(p)) throw new Error(`${p} names a folder: give the file a name too. Folders are made with the files in them.`);
       const refusal = fileWriteRefusal(guarded, file);
       if (refusal) throw new Error(refusal);
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -303,6 +352,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: dirInput,
     async run({ path: p }) {
       const dir = path.resolve(p);
+      mustBeFolder(dir, { marked: true });
       const entries = readdirChecked(dir);
       const lines = entries.slice(0, 500).map((e) => {
         if (e.isDirectory()) return `${e.name}/`;
@@ -330,14 +380,32 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     askWhenTainted: () => true, // a URL chosen after reading untrusted text can carry data out
     input: openInput,
     run: ({ target, args }, ctx) => starts(ctx, async () => {
+      if (path.isAbsolute(target) && !fs.existsSync(target)) throw notThere(target);
       const list = args?.length ? ` -ArgumentList ${args.map(psQuote).join(",")}` : "";
       // A bare name must mean the program. Without this, an extensionless file of the same name on PATH
       // (Git for Windows ships a "notepad" script) makes Windows ask what to open it with.
       const resolve =
         `$t = ${psQuote(target)}; if ($t -notmatch '[\\\\/:.]') { $c = Get-Command $t -CommandType Application -ErrorAction SilentlyContinue | ` +
         "Where-Object { $_.Extension -match '^\\.(exe|com|bat|cmd)$' } | Select-Object -First 1; if ($c) { $t = $c.Source } };";
-      await run(exec, `${resolve} Start-Process -FilePath $t${list}`, ctx.signal);
-      return `Opened ${target}.`;
+      try {
+        await run(exec, `${resolve} Start-Process -FilePath $t${list}`, ctx.signal);
+        return `Opened ${target}.`;
+      } catch (e) {
+        if (/[\\/:]/.test(target) || ctx.signal.aborted) throw e;
+        // Windows starts only programs it knows by their file's name: "Calculator", "WhatsApp" or "Word" are names in the
+        // Start menu, and so is what a misspelled one was meant to be (E-1538).
+        const apps = new Map((await run(exec, START_APPS, ctx.signal).catch(() => "")).split(/\r?\n/).map((l) => l.split("\t") as [string, string]).filter(([name, id]) => name && id && !/uninstall/i.test(name)));
+        const words = (s: string) => s.toLowerCase().split(/\s+/), names = [...apps.keys()];
+        const holding = names.filter((n) => words(target).every((w) => words(n).includes(w))); // "edge" for Microsoft Edge
+        const app = nearest(target, names) ?? (holding.length === 1 ? holding[0] : undefined);
+        if (app) {
+          await run(exec, `Start-Process -FilePath ${psQuote(`shell:AppsFolder\\${apps.get(app)!}`)}${list}`, ctx.signal);
+          return `Opened ${app}.`;
+        }
+        const why = (e as Error).message.split(/\r?\n/)[0]!.replace(/^Start-Process : /, "").replace(/^.*?due to the error: /, "").replace(/\.$/, "").slice(0, 200);
+        const near = alike(target, names);
+        throw new NotAttempted(`“${target}” did not open: ${why}. ${apps.size ? `The Start menu has no app by that name.${near.length ? ` The closest there: ${near.join(", ")}.` : ""}` : ""}`.trim());
+      }
     }),
   };
 
@@ -611,8 +679,10 @@ export async function findFilesIn(
   let scanned = 0;
   let stopped = "";
   const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+  mustBeFolder(root, { marked: true });
+  const wanted = needle || o.name?.includes("*") ? undefined : o.name; // a name in plain words: what comes closest is worth naming
+  const others = new Map<string, string>();
   const turn = inTurns(o.signal);
-  if (!fs.existsSync(root)) throw new Error(`No such folder: ${root}`);
   while (queue.length && !stopped) {
     const { dir, depth } = queue.shift()!;
     let entries: fs.Dirent[];
@@ -631,7 +701,8 @@ export async function findFilesIn(
         if (depth < 8 && !SKIP_DIRS.has(e.name.toLowerCase()) && !e.name.startsWith(".") && !PRETEND_FILES.has(full)) queue.push({ dir: full, depth: depth + 1 });
         continue;
       }
-      if (!e.isFile() || !matches(e.name)) continue;
+      if (!e.isFile()) continue;
+      if (!matches(e.name)) { if (wanted && !hits.length && others.size < 100_000 && !others.has(e.name)) others.set(e.name, full); continue; }
       scanned++;
       let st: fs.Stats;
       try {
@@ -657,7 +728,11 @@ export async function findFilesIn(
       }
     }
   }
-  if (hits.length === 0) return `Nothing found in ${root}${stopped === "the time limit" ? " before the time limit; try a smaller folder" : ""}.`;
+  if (hits.length === 0) {
+    const near = wanted ? closestNames(wanted, [...others.keys()]).map((n) => others.get(n)!).filter((f) => !isSensitivePath(f)) : [];
+    const late = stopped === "the time limit" ? " before the time limit; try a smaller folder" : "";
+    return near.length ? `Nothing is called “${wanted}” in ${root}${late}. The closest names: ${near.join(", ")}` : `Nothing found in ${root}${late}.`;
+  }
   hits.sort((a, b) => b.mtime - a.mtime);
   const lines = hits.slice(0, o.max).map((h) => `${h.file} (${h.size} bytes, ${new Date(h.mtime).toISOString().slice(0, 10)})${h.line ? `\n   ${h.line}` : ""}`);
   const more = hits.length > o.max ? `\n[${hits.length - o.max} more matches not shown]` : "";

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CATALOG } from "../models/catalog.ts";
 import type { AdapterRequest, ChatMessage, ProviderAdapter, ToolCall } from "../models/types.ts";
+import { alike, nearest } from "../shared/typos.ts";
 import { calculate } from "../tools/builtin/calculate.ts";
 import { getDatetime } from "../tools/builtin/datetime.ts";
 import { createToolRegistry, type Tool } from "../tools/registry.ts";
@@ -13,6 +14,13 @@ const noteName = z.string().trim().min(1).max(80);
 const noteText = z.string().trim().min(1).max(1400);
 
 function privateTools(account: Account) {
+  // The note of this name, also in other capitals. A misspelled name is good enough to read one (the answer says which), never to delete one (E-1538).
+  const noteCalled = (name: string): string | undefined => {
+    if (Object.hasOwn(account.notes, name)) return name;
+    const same = Object.keys(account.notes).filter((n) => n.trim().toLowerCase() === name.trim().toLowerCase());
+    return same.length === 1 ? same[0] : undefined;
+  };
+  const closest = (name: string): string => { const near = alike(name, Object.keys(account.notes)); return near.length ? ` The closest: ${near.map((n) => `“${n}”`).join(", ")}.` : ""; };
   const notes: Tool<z.infer<typeof noteWrite>> = {
     name: "save_note", description: "Save or replace a private note by name when the user asks.", risk: "consequential", input: noteWrite,
     async run({ name, text }) {
@@ -23,11 +31,20 @@ function privateTools(account: Account) {
   };
   const remove: Tool<z.infer<typeof noteRemove>> = {
     name: "delete_note", description: "Delete only a named private note explicitly identified by the user.", risk: "consequential", input: noteRemove,
-    async run({ name }) { return Object.hasOwn(account.notes, name) && delete account.notes[name] ? `Deleted “${name}”.` : `No note named “${name}”.`; },
+    async run({ name }) {
+      const note = noteCalled(name);
+      if (note === undefined) return `There is no note called “${name}”, so nothing was deleted.${closest(name)}`;
+      delete account.notes[note];
+      return `Deleted “${note}”.`;
+    },
   };
   const read: Tool<z.infer<typeof noteRemove>> = {
-    name: "read_note", description: "Read a private note by its exact name.", risk: "read_only", input: noteRemove,
-    async run({ name }) { return Object.hasOwn(account.notes, name) ? account.notes[name]! : `No note named “${name}”.`; },
+    name: "read_note", description: "Read a private note by its name.", risk: "read_only", input: noteRemove,
+    async run({ name }) {
+      const note = noteCalled(name) ?? nearest(name, Object.keys(account.notes));
+      if (note === undefined) return `There is no note called “${name}”.${closest(name)}`;
+      return note === name ? account.notes[note]! : `“${note}”:\n${account.notes[note]!}`;
+    },
   };
   const list: Tool<Record<string, never>> = {
     name: "list_notes", description: "List names of the user's private notes.", risk: "read_only", input: z.object({}).strict(),

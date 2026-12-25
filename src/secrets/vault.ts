@@ -1,6 +1,8 @@
 // Local secret vault. Telegram can manage arbitrary credentials without putting values in model context.
 // The master passphrase is never saved; contents are authenticated AES-256-GCM ciphertext.
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
+// Two formats (ADR-0374). 1: the key is stretched from the passphrase. 2: the passphrase, stretched harder, opens the key, which stays the
+// same: a file of format 1 becomes format 2 the next time its passphrase is typed, and every key sealed to a device goes on working.
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { renameRetry } from "../shared/fs-retry.ts";
@@ -8,7 +10,24 @@ import { removeOwn } from "../shared/own-files.ts";
 import type { Sealer } from "./seal.ts";
 
 /** `rev` and `updatedAt` are plain metadata for syncing the sealed file between devices (it counts the saves); the rest is ciphertext. */
-export interface VaultFile { version: 1; salt: string; nonce: string; tag: string; ciphertext: string; rev?: number; updatedAt?: string }
+interface Sealed { nonce: string; tag: string; ciphertext: string; rev?: number; updatedAt?: string }
+/** How format 2 gets from the passphrase to the key. `id`: which vault this is, unchanged when it is strengthened (`vaultId`). */
+interface Header2 { version: 2; id: string; kdf: { N: number; r: number; p: number; salt: string }; wrap: { nonce: string; tag: string; key: string } }
+export type VaultFile = Sealed & ({ version: 1; salt: string } | Header2);
+
+/** Which vault a file belongs to: the same before and after it was strengthened. A hash, because the old salt would allow guessing at the old price. */
+export function vaultId(v: VaultFile): string {
+  return v.version === 2 ? v.id : createHash("sha256").update(`impex-vault:${v.salt}`).digest("hex").slice(0, 32);
+}
+
+/** A vault file with everything its format needs (from this disk or another device), or undefined. */
+export function asVaultFile(value: unknown): VaultFile | undefined {
+  const v = value as VaultFile | null;
+  const text = (...parts: unknown[]) => parts.every((p) => typeof p === "string" && p !== "");
+  if (!v || typeof v !== "object" || !text(v.nonce, v.tag, v.ciphertext)) return undefined;
+  if (v.version === 1) return text(v.salt) ? v : undefined;
+  return v.version === 2 && text(v.id, v.kdf?.salt, v.wrap?.nonce, v.wrap?.tag, v.wrap?.key) && sane(v.kdf) ? v : undefined;
+}
 
 export interface SecretVault {
   state(): "uninitialized" | "locked" | "unlocked";
@@ -48,10 +67,61 @@ export interface VaultOptions { seal?: Sealer | undefined }
 
 const MIN_PASSPHRASE = 12;
 const DEVICE_AAD = Buffer.from("impex.device.v1");
+const WRAP_AAD = Buffer.from("impex.vault.key.v2");
+/** Bound to the contents of format 2, so that older code, which knows nothing of it, cannot open such a file and then save over it. */
+const BODY_AAD = Buffer.from("impex.vault.body.v2");
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N}_.:@-]{1,79}$/u;
 
-function derive(passphrase: string, salt: Buffer): Buffer {
-  return scryptSync(passphrase, salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+interface Cost { N: number; r: number; p: number }
+/** What files of format 1 were made with: below today's guidance. */
+const OLD: Cost = { N: 1 << 15, r: 8, p: 1 };
+/** One of OWASP's equal minimums (Password Storage Cheat Sheet, read 2026-12-22), the one with 64 MiB: the server has 1 GB. About 0.3 s on a PC. */
+const STRONG: Cost = { N: 1 << 16, r: 8, p: 2 };
+/** Never weaker than the old cost, and never more than 256 MiB because a file says so. */
+const sane = (c: Cost): boolean => typeof c.N === "number" && Number.isInteger(Math.log2(c.N)) && c.N >= OLD.N && c.N <= 1 << 18 && c.r === 8 && Number.isInteger(c.p) && c.p >= 1 && c.p <= 16;
+
+function derive(passphrase: string, salt: Buffer, c: Cost): Buffer {
+  return scryptSync(passphrase, salt, 32, { N: c.N, r: c.r, p: c.p, maxmem: 128 * c.r * (c.N + c.p + 2) + (1 << 20) });
+}
+
+function encrypt(key: Buffer, plain: Buffer, aad?: Buffer): { nonce: string; tag: string; data: string } {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  if (aad) cipher.setAAD(aad);
+  const data = Buffer.concat([cipher.update(plain), cipher.final()]).toString("base64");
+  return { nonce: nonce.toString("base64"), tag: cipher.getAuthTag().toString("base64"), data };
+}
+/** Throws when the key is another one or the data was changed. */
+function decrypt(key: Buffer, s: { nonce: string; tag: string; data: string }, aad?: Buffer): Buffer {
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(s.nonce, "base64"));
+  if (aad) decipher.setAAD(aad);
+  decipher.setAuthTag(Buffer.from(s.tag, "base64"));
+  return Buffer.concat([decipher.update(Buffer.from(s.data, "base64")), decipher.final()]);
+}
+const contents = (key: Buffer, v: VaultFile): Record<string, string> =>
+  validEntries(JSON.parse(decrypt(key, { nonce: v.nonce, tag: v.tag, data: v.ciphertext }, v.version === 2 ? BODY_AAD : undefined).toString("utf8")));
+
+/** The key behind `passphrase` for this file; throws for a wrong passphrase only in format 2 (format 1 finds out when the contents do not open). */
+function keyFor(passphrase: string, v: VaultFile): Buffer {
+  if (v.version === 1) {
+    const salt = Buffer.from(v.salt, "base64");
+    if (salt.length !== 16) throw new Error("The vault file is invalid.");
+    return derive(passphrase, salt, OLD);
+  }
+  const kek = derive(passphrase, Buffer.from(v.kdf.salt, "base64"), v.kdf);
+  try {
+    const key = decrypt(kek, { nonce: v.wrap.nonce, tag: v.wrap.tag, data: v.wrap.key }, WRAP_AAD);
+    if (key.length !== 32) throw new Error("wrong length");
+    return key;
+  } catch { throw new Error(WRONG); } finally { kek.fill(0); }
+}
+const WRONG = "That passphrase did not unlock the vault (or its contents are damaged).";
+
+function strongHeader(passphrase: string, key: Buffer, id: string): Header2 {
+  const salt = randomBytes(16), kek = derive(passphrase, salt, STRONG);
+  const w = encrypt(kek, key, WRAP_AAD);
+  kek.fill(0);
+  return { version: 2, id, kdf: { ...STRONG, salt: salt.toString("base64") }, wrap: { nonce: w.nonce, tag: w.tag, key: w.data } };
 }
 
 function validEntries(value: unknown): Record<string, string> {
@@ -79,26 +149,45 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
   let known: string | undefined;
 
   const state = (): "uninitialized" | "locked" | "unlocked" => key ? "unlocked" : fs.existsSync(vaultPath) ? "locked" : "uninitialized";
-  const save = () => {
-    if (!key) throw new Error("Unlock the vault first with /vault unlock.");
-    const previous = JSON.parse(fs.readFileSync(vaultPath, "utf8")) as VaultFile;
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key, nonce);
-    const ciphertext = Buffer.concat([cipher.update(JSON.stringify(entries), "utf8"), cipher.final()]);
-    const data: VaultFile = { version: 1, salt: previous.salt, nonce: nonce.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64"), rev: (lastRev = Math.max(previous.rev ?? 0, lastRev) + 1), updatedAt: new Date().toISOString() };
+  const requireUnlocked = () => { if (!key) throw new Error("Unlock the vault first: in the IMPEX window under Settings, or with /vault unlock in Telegram."); };
+  const readFile = (): VaultFile => {
+    const v = asVaultFile(JSON.parse(fs.readFileSync(vaultPath, "utf8")));
+    if (!v) throw new Error("The vault file format is not supported.");
+    return v;
+  };
+  /** The only writer: the entries held now under the key held now, with `header` saying how the passphrase gets to that key. */
+  const write = (header: { version: 1; salt: string } | Header2, rev: number, passphrase?: string) => {
+    const body = encrypt(key!, Buffer.from(JSON.stringify(entries), "utf8"), header.version === 2 ? BODY_AAD : undefined);
+    const data: VaultFile = { ...header, nonce: body.nonce, tag: body.tag, ciphertext: body.data, rev, updatedAt: new Date().toISOString() };
     fs.mkdirSync(path.dirname(vaultPath), { recursive: true });
     const tmp = `${vaultPath}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
+    if (passphrase !== undefined) { // a new way in replaces the old one only after it was walked: the file on disk opens with the passphrase
+      const back = asVaultFile(JSON.parse(fs.readFileSync(tmp, "utf8")));
+      if (!back) throw new Error("The vault file could not be written.");
+      const opened = keyFor(passphrase, back);
+      contents(opened, back);
+      opened.fill(0);
+    }
     renameRetry(tmp, vaultPath);
     known = data.nonce;
     try { fs.chmodSync(vaultPath, 0o600); } catch { /* Windows ACLs apply instead of Unix modes. */ }
   };
+  const next = (previous: VaultFile) => (lastRev = Math.max(previous.rev ?? 0, lastRev) + 1);
+  const save = () => {
+    requireUnlocked();
+    const previous = readFile();
+    write(previous.version === 2 ? { version: 2, id: previous.id, kdf: previous.kdf, wrap: previous.wrap } : { version: 1, salt: previous.salt }, next(previous));
+  };
+  /** The passphrase was just typed and is right: a file that guesses too cheaply is written again, the key inside unchanged. */
+  const strengthen = (passphrase: string, data: VaultFile) => {
+    if (data.version === 2 && data.kdf.N * data.kdf.p >= STRONG.N * STRONG.p) return;
+    try { write(strongHeader(passphrase, key!, vaultId(data)), next(data), passphrase); } catch { /* no room, no right to write: it stays as it was, open */ }
+  };
   /** Try a key on the vault file: opens it and returns the number of secrets, or undefined when the key is wrong. */
   const open = (candidate: Buffer, data: VaultFile): number | undefined => {
     try {
-      const decipher = createDecipheriv("aes-256-gcm", candidate, Buffer.from(data.nonce, "base64"));
-      decipher.setAuthTag(Buffer.from(data.tag, "base64"));
-      entries = validEntries(JSON.parse(Buffer.concat([decipher.update(Buffer.from(data.ciphertext, "base64")), decipher.final()]).toString("utf8")));
+      entries = contents(candidate, data);
       key = candidate;
       known = data.nonce;
       lastRev = Math.max(lastRev, data.rev ?? 0);
@@ -108,12 +197,11 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       return undefined;
     }
   };
-  const requireUnlocked = () => { if (!key) throw new Error("Unlock the vault first with /vault unlock."); };
   /** Before a change: when another writer replaced the file since this process last saw it, start from that file. */
   const fresh = () => {
     let data: VaultFile;
-    try { data = JSON.parse(fs.readFileSync(vaultPath, "utf8")) as VaultFile; } catch { return; } // unreadable: save() reports it
-    if (!data.nonce || data.nonce === known) return;
+    try { data = readFile(); } catch { return; } // unreadable: save() reports it
+    if (data.nonce === known) return;
     const old = key!;
     if (open(Buffer.from(old), data) === undefined) {
       old.fill(0); key = undefined; entries = {};
@@ -125,22 +213,13 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
   return {
     state,
     create(passphrase) {
-      if (state() !== "uninitialized") throw new Error("A vault already exists. Use /vault unlock.");
+      if (state() !== "uninitialized") throw new Error("A vault already exists: unlock it with its passphrase.");
       removeOwn(sealedPath); // a key sealed for an earlier vault opens nothing
       if (passphrase.length < MIN_PASSPHRASE) throw new Error(`Choose a passphrase with at least ${MIN_PASSPHRASE} characters.`);
-      const salt = randomBytes(16);
-      key = derive(passphrase, salt);
+      key = randomBytes(32);
       entries = {};
-      fs.mkdirSync(path.dirname(vaultPath), { recursive: true });
-      const nonce = randomBytes(12);
-      const cipher = createCipheriv("aes-256-gcm", key, nonce);
-      const ciphertext = Buffer.concat([cipher.update("{}", "utf8"), cipher.final()]);
-      const data: VaultFile = { version: 1, salt: salt.toString("base64"), nonce: nonce.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64"), rev: 1, updatedAt: new Date().toISOString() };
       try {
-        const tmp = `${vaultPath}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
-        renameRetry(tmp, vaultPath);
-        known = data.nonce;
+        write(strongHeader(passphrase, key, randomBytes(16).toString("hex")), 1, passphrase);
       } catch (error) {
         key.fill(0);
         key = undefined;
@@ -150,17 +229,23 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       return 0;
     },
     unlock(passphrase) {
-      if (key) return Object.keys(entries).length;
-      let data: VaultFile;
-      try { data = JSON.parse(fs.readFileSync(vaultPath, "utf8")) as VaultFile; }
-      catch { throw new Error("No readable vault exists. Use /vault create <passphrase> first."); }
-      if (data.version !== 1 || !data.salt || !data.nonce || !data.tag || !data.ciphertext) throw new Error("The vault file format is not supported.");
+      let raw: unknown;
+      try { raw = JSON.parse(fs.readFileSync(vaultPath, "utf8")); }
+      catch { throw new Error("There is no readable vault yet. Make one in the IMPEX window under Settings, or with /vault create <passphrase> in Telegram."); }
+      const data = asVaultFile(raw);
+      if (!data) throw new Error("The vault file format is not supported.");
       if (passphrase.length < MIN_PASSPHRASE) throw new Error(`Choose a passphrase with at least ${MIN_PASSPHRASE} characters.`);
-      const salt = Buffer.from(data.salt, "base64");
-      if (salt.length !== 16) throw new Error("The vault file is invalid.");
-      const candidate = derive(passphrase, salt);
+      const candidate = keyFor(passphrase, data);
+      if (key) { // open already (it was remembered): the passphrase is checked, and may strengthen the file
+        const right = timingSafeEqual(candidate, key);
+        candidate.fill(0);
+        if (!right) throw new Error(WRONG);
+        if (data.nonce === known) strengthen(passphrase, data);
+        return Object.keys(entries).length;
+      }
       const opened = open(candidate, data);
-      if (opened === undefined) throw new Error("That passphrase did not unlock the vault (or its contents are damaged).");
+      if (opened === undefined) throw new Error(WRONG);
+      strengthen(passphrase, data);
       notifyOpened();
       return opened;
     },
@@ -184,7 +269,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       const old = key;
       const held = Buffer.from(old);
       try {
-        const data = JSON.parse(fs.readFileSync(vaultPath, "utf8")) as VaultFile;
+        const data = readFile();
         if (open(Buffer.from(held), data) === undefined) { old.fill(0); key = undefined; entries = {}; } // another passphrase now: ask again
         else old.fill(0);
       } catch { /* an unreadable file leaves the open vault as it is */ } finally { held.fill(0); }
@@ -194,7 +279,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       if (!seal || !fs.existsSync(sealedPath)) return undefined;
       if (seal.check?.(sealedPath)) return undefined; // not trusted (loose rights, other owner): the passphrase is asked for
       try {
-        const data = JSON.parse(fs.readFileSync(vaultPath, "utf8")) as VaultFile;
+        const data = readFile();
         const sealed = (JSON.parse(fs.readFileSync(sealedPath, "utf8")) as { sealed?: unknown }).sealed;
         if (typeof sealed !== "string") return undefined;
         const candidate = seal.unprotect(Buffer.from(sealed, "base64"));
@@ -231,10 +316,8 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
     readOther(file) {
       if (!key) return undefined;
       try {
-        const data = JSON.parse(fs.readFileSync(file, "utf8")) as VaultFile;
-        const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(data.nonce, "base64"));
-        decipher.setAuthTag(Buffer.from(data.tag, "base64"));
-        return validEntries(JSON.parse(Buffer.concat([decipher.update(Buffer.from(data.ciphertext, "base64")), decipher.final()]).toString("utf8")));
+        const data = asVaultFile(JSON.parse(fs.readFileSync(file, "utf8")));
+        return data && contents(key, data);
       } catch {
         return undefined; // another passphrase, a damaged or unreadable file
       }

@@ -6,7 +6,7 @@
 // Deterministic, no model call. What cannot be checked is said as not checked, never as checked (ADR-0094 transparency).
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE } from "./code-modes.ts";
-import { codeGate } from "./evidence.ts";
+import { codeGate, filesMadeBy } from "./evidence.ts";
 
 export type DeliverableKind = "document" | "spreadsheet" | "presentation" | "website" | "app";
 
@@ -20,6 +20,8 @@ export interface Deliverable {
   requiresFile: boolean;
   /** What finished means for this kind: acceptance criteria. */
   finished: string;
+  /** How many files he asks for, where he says that each thing is to be its own, or orders several, each with its format. */
+  count?: number;
 }
 
 export interface DeliverableStatus {
@@ -39,25 +41,34 @@ export interface DeliverableStatus {
 // A request to make something: "build me", "create a", "I need a", "can you put together". A question about how
 // ("how do I make a spreadsheet") or "make sure" is not one.
 const QUESTION_LEAD = /^\s*(?:how|what|why|which|when|where|who|is|are|does|do|did|can i|could i|should)\b/i;
-const MAKE = "(?:build|make|create|generate|write|prepare|draft|produce|design|develop|code|compose|put together|set up|whip up)";
+const MAKE = "(?:build|make|create|generate|write|prepare|draft|produce|design|develop|code|compose|put together|throw together|set up|whip up|(?<=\\b(?:can|could|would|will)\\s(?:you|u)\\s(?:please\\s|pls\\s)?)do)";
+const BUILD = "(?:build|make|create|generate|design|develop|code|put together|throw together|set up|whip up|(?<=\\b(?:can|could|would|will)\\s(?:you|u)\\s(?:please\\s|pls\\s)?)do)";
+// "The design app", "my draft proposal": the word is not a verb there.
+const NO_VERB = "(?<!\\b(?:the|a|an|my|our|your|his|her|their|this|that)\\s)";
 const NOT_MAKE = /\bmake\s+(?:sure|sense|it|them|that|this|time|up|a note|notes|a call|a decision|a payment|an appointment|a reservation|a booking)\b/i;
-const NEED = "(?:need|want|get me|give me|i['’]d like|i would like|looking for|prepare me)";
+const NEED = "(?:needs?|wants?|get me|give me|i['’]d like|i would like|looking for|prepare me)";
 // Up to three plain words between the verb and the thing made. A preposition or a word that names another thing ("a tweet
 // about the app", "a task to review the deck", "a summary of the pdf") means the noun is not what is being made.
-const OTHER = "about|for|of|to|with|on|in|from|that|which|and|or|by|summary|tweet|post|event|task|reminder|note|email|message|meeting|logo|image|picture|video|token|key|calendar|plan|list|schedule|review";
+const OTHER = "about|for|of|to|with|on|in|from|that|which|and|or|by|comparing|explaining|describing|covering|summary|tweet|post|event|task|reminder|note|email|message|meeting|logo|image|picture|video|token|key|calendar|plan|list|schedule|review";
 const GAP = `(?:\\s+(?!(?:${OTHER})\\b)[\\w'’&/-]+){0,3}?`;
-// What may not follow the noun: "the website faster", "an api key", "a bot token", "the app store".
-const AFTER = "(?!\\s+(?:faster|slower|better|bigger|smaller|load|loads|work|works|look|looks|responsive|secure|key|keys|token|tokens|store|icon|name|idea|ideas|recommendations?|review|reviews|id)\\b)";
-const KINDS: Array<{ kind: DeliverableKind; label: string; noun: string; exts: readonly string[]; named: RegExp; fileByDefault: boolean; finished: string }> = [
-  { kind: "spreadsheet", label: "a spreadsheet", noun: "(?:spreadsheet|excel(?:\\s+(?:file|sheet|workbook))?|xlsx|workbook|csv(?:\\s+file)?|price ?list)", exts: ["xlsx", "csv", "xls"], named: /\b(?:excel|xlsx|csv)\b/i, fileByDefault: true,
+// What may not follow the noun: "the website faster", "an api key", "a bot token", "the app store", and what the noun only describes: "an excel
+// formula", "a deck outline", "an app password" (E-1494: the formula was sent back twice because no tool had made a spreadsheet).
+const AFTER = "(?!\\s+(?:faster|slower|better|bigger|smaller|shorter|longer|load|loads|work|works|look|looks|responsive|secure|keys?|tokens?|store|icons?|logo|names?|ideas?|recommendations?|reviews?|id|formulas?|macros?|functions?|formatting|layout|outline|plans?|copy|text|wording|words|description|bio|blurb|titles?|headlines?|captions?|tagline|slogan|banner|domain|address|url|links?|login|passwords?|accounts?|usernames?|settings?|permissions?|notifications?|calls?|requests?|answers?|questions?|essays?|letters?|courses?|lessons?|tutorials?|tips?|tricks?|shortcuts?|skills?|help|errors?|problems?)\\b)";
+// `weak`: a word that names the thing only after a verb of making, and not next to these words ("a cheat sheet", "a site visit", "our Facebook page").
+const KINDS: Array<{ kind: DeliverableKind; label: string; noun: string; weak?: string; exts: readonly string[]; named: RegExp; fileByDefault: boolean; finished: string }> = [
+  { kind: "spreadsheet", label: "a spreadsheet", noun: "(?:spread ?sheet|google sheets?|excel(?:\\s+(?:file|sheet|workbook|table|list|tracker|thing))?|xlsx|workbook|csv(?:\\s+file)?|price ?list)",
+    weak: "(?<!\\b(?:cheat|fact|tip|info|answer|music|balance|rap|bed|fitted|cover|baking|dryer)[ -])sheet(?=\\s+(?:for|with|that|to|where|so)\\b)", exts: ["xlsx", "csv", "xls"], named: /\b(?:excel|xlsx|csv)\b/i, fileByDefault: true,
     finished: "a header row, one value per column in every row, correct totals (computed with the calculator or data tools, not guessed), a real file that opens" },
-  { kind: "presentation", label: "a presentation", noun: "(?:presentation|slide ?deck|slides|deck|powerpoint|pptx|pitch deck)", exts: ["pptx"], named: /\b(?:powerpoint|pptx)\b/i, fileByDefault: true,
+  { kind: "presentation", label: "a presentation", noun: "(?:presentation|slide ?deck|slide ?show|slides|deck(?!\\s+(?:of\\s+cards|chairs?|stain|boards?|railing|stairs|(?:in|on|behind|at)\\s+(?:the|my|our)\\s+(?:back|front|yard|garden|house|patio))\\b)|power ?point|pptx?|pitch deck)", exts: ["pptx"], named: /\b(?:power ?point|pptx?)\b/i, fileByDefault: true,
     finished: "a title slide, one idea per slide with short bullets, a closing slide, a real .pptx that opens" },
-  { kind: "website", label: "a website", noun: "(?:web ?site|landing page|web ?page|homepage|home page|portfolio site)", exts: ["html", "htm"], named: /\bhtml\b/i, fileByDefault: true,
+  { kind: "website", label: "a website", noun: "(?:web ?site|landing page|web ?page|homepage|home page|(?:shop|store|booking) page|(?:portfolio|one[- ]page|simple|small|little|basic|personal) site)",
+    weak: "(?:site(?!\\s+(?:visit|map|plan|survey|inspection|manager|safety)\\b)|(?<!\\b(?:facebook|fb|instagram|insta|linkedin|tiktok|youtube|notion|wiki|numbers|excel|word|title|cover|test|colou?ring|sales|first|last|next|extra)[ -])page(?=\\s+for\\b))", exts: ["html", "htm"], named: /\bhtml\b/i, fileByDefault: true,
     finished: "all pages and sections the request implies, working navigation and forms, a layout that fits a phone, no console errors, opened in a browser" },
-  { kind: "app", label: "an app", noun: "(?:web ?app|app|application|game|program|calculator|dashboard|(?:python|node|bash|shell|js|javascript|typescript|powershell) script|bot|chrome extension|browser extension|api|cli|command[- ]line tool)", exts: ["js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rs", "go", "java", "kt", "cs", "rb", "php", "swift", "c", "cpp", "html"], named: /(?!x)x/, fileByDefault: true,
+  { kind: "app", label: "an app", noun: "(?:web ?app|app|(?:web|mobile|desktop|phone|software|windows|android|ios|mac|python|java|node|react) application|application(?=\\s+(?:that|which)\\b)|game(?!\\s+(?:plan|night|day|time|list|schedule|room|show|score|strategy|clan|pieces?|to\\s+play|for\\s+(?:the|a|an|our|my)\\s+(?:[\\w-]+\\s+)?(?:party|road ?trip|trip|wedding|shower|reunion|sleepover|picnic))\\b)|(?:computer|software|python|java|node|rust|little|small|tiny|simple|mini) program|(?<!\\b(?:workout|training|exercise|fitness|diet|reading|study|school|tv|loyalty|rewards?|referral|volunteer|mentoring|running|gym|meal|wellness|rehab|recovery|savings) )program(?=\\s+(?:that|which|to|in|for\\s+(?:my|our)\\s+(?!(?:[\\w'’-]+\\s+){0,2}(?:wedding|funeral|memorial|recital|concert|service|church|ceremony|graduation|play|show|event|party)\\b))\\b|\\s*(?:$|[.!?,]))|calculator|dashboard|(?:python|node|bash|shell|js|javascript|typescript|powershell) script|bot|chrome extension|browser extension|api|cli|command[- ]line tool)",
+    weak: "(?:widget|(?:script|tool)(?=\\s+(?:to|that|which)\\b))", exts: ["js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rs", "go", "java", "kt", "cs", "rb", "php", "swift", "c", "cpp", "html"], named: /(?!x)x/, fileByDefault: true,
     finished: "it builds, its tests pass after the last change, it was run, and it has short instructions for running it" },
-  { kind: "document", label: "a document", noun: "(?:word (?:doc|document|file)|docx|pdf(?:\\s+(?:report|document|file))?|document|report|proposal|letter|memo|contract|quote|invoice|one-?pager|brochure|white ?paper|resume|cv|newsletter|handbook|manual|guide)", exts: ["docx", "pdf", "html", "md", "txt", "doc", "odt", "rtf"], named: /\b(?:word|docx|pdf)\b/i, fileByDefault: false,
+  { kind: "document", label: "a document", noun: "(?:word (?:doc|document|file)|google docs?|docx|pdf(?:\\s+(?:report|document|file))?|document|report|proposal|letter|memo|contract|quote|invoice|one-?pager|brochure|white ?paper|resume|cv|newsletter|handbook|manual|guide|flyer|leaflet|handout|poster|booklet|certificate|worksheet|check ?list|form|template|receipt|menu)",
+    weak: "doc(?=\\s+(?:for|with|about|of|that|on|so)\\b)", exts: ["docx", "pdf", "html", "md", "txt", "doc", "odt", "rtf"], named: /\b(?:word|docx?|pdf|google docs?|printable|editable|(?:can|to) print)\b/i, fileByDefault: false,
     finished: "every section the request implies, readable headings and formatting, no placeholder text, a real file that opens" },
 ];
 
@@ -68,22 +79,190 @@ const SOMETHING = "(?:something|a (?:(?:little|small|simple|quick|custom|handy) 
 const DOES = "(?:keeps? track of|tracks?|manages?|organi[sz]es?|calculates?|converts?|logs?|counts?|monitors?|automates?|budgets?)";
 const SOMETHING_ASKED = new RegExp(`\\b(?:${NEED}|${MAKE})\\b\\s+(?:me\\s+|us\\s+)?${SOMETHING}\\s+(?:to|that|which|for)\\s+(?:(?:help|helps|let|lets) (?:me|us)\\s+)?${DOES}\\b(?!\\s+(?:my |the |a )?(?:package|parcel|shipment|delivery|flight|order|bus|train|stock|price|weather)s?\\b)`, "i");
 
+// The rest of E-492 (2026-12-23), measured on requests worded by somebody else (`evals/requests-heldout.txt`): 25 of 60 were seen before.
+// "Something I can open in Excel", "a version we can edit in Word": the program names the kind.
+const OPENS_IN: Array<[DeliverableKind, RegExp]> = [
+  ["spreadsheet", /^(?:excel|(?:google )?sheets|numbers|libre ?office calc)$/i], ["presentation", /^(?:power ?point|google slides|keynote)$/i], ["document", /^(?:word|google docs?|pages)$/i],
+];
+const GREET = "(?:(?:hey|hi|yo|ok|okay|so|pls|plz|please|also|and|impex|quick one)[,:!\\s]+)*";
+const CAN_OPEN = new RegExp(`(?:^\\W*${GREET}(?:something|a (?:file|table|list|version))|\\b(?:${MAKE}|${NEED})\\b[^.?!\\n]{0,60}?)\\s+(?:that\\s+)?(?:i|we|he|she|they|people|customers)\\s+can\\s+(?:open|use|edit|import|load|put|fill in)\\s+(?:it\\s+|this\\s+)?(?:in|into|with)\\s+(excel|(?:google )?sheets|numbers|libre ?office calc|power ?point|google slides|keynote|word|google docs?|pages)\\b`, "i");
+// The program alone behind a comma: "rent roll with unit and tenant, excel please". "In Excel" and "as a PDF" are formatsWanted's to read.
+const IN_SHORT = new RegExp(`\\b(?:${MAKE}|${NEED})\\b[^?\\n]*?,\\s*(?:(?:maybe|preferably)\\s+)?(excel|(?:google )?sheets|numbers|libre ?office calc|power ?point|google slides|keynote|word|google docs?|pages)(?:\\s+(?:please|pls|plz|format|file|style|is fine|if possible))?\\s*[.!]*$`, "i");
+const NO_FILE_IN_IT = /\b(?:formulas?|macros?|functions?|shortcuts?|how|explain|fix|name|title|wording|outline)\b/i;
+// "My son wants a game" is a present; "I want a game where you catch apples" is not.
+const A_PRESENT = /\b(?:needs?|wants?)\b(?:\s+[\w'’-]+){0,4}?\s+games?\b(?!\s+(?:that|where|with|in|which)\b)/i;
+// "I need a website that sells cheap tires" looks for one.
+const ELSEWHERE = /\b(?:web ?)?(?:site|page)\s+(?:(?:that|which|to|where)\s+)(?:(?:i|we|you)\s+can\s+|lets?\s+(?:me|us|you)\s+)?(?:sells?|buy|watch|find|book|download|stream|order|rent|read|check|compare|look|learn|has|have|lists?|offers?)\b/i;
+// "Need a site for my dog walking": only his own; "need a site for cheap flights" is a search.
+const LACKS: Array<[DeliverableKind, RegExp]> = [
+  ["website", /\b(?:needs?|wants?|i['’]d like|i would like)\s+(?:a\s+|an\s+)?(?:[\w-]+\s+)?(?:site|page)\s+for\s+(?:my|our|the|his|her|their)\b(?!\s+(?:[\w'’-]+\s+){0,2}(?:wedding|party|picnic|reception|camp|camping|parking|storage|construction|event|book|album)\b)/i],
+  ["app", /\b(?:needs?|wants?|i['’]d like|i would like)\s+(?:a\s+|an\s+)?(?:[\w-]+\s+)?script\s+(?:to|that|which)\b/i],
+  ["spreadsheet", /\b(?:needs?|wants?|i['’]d like|i would like)\s+(?:a\s+|an\s+)?(?:(?!(?:bed|fitted|flat|top|queen|king|twin|spare|extra|clean|new|cheat|fact|tip|rain|music|baking|cookie|dryer|ice|plywood|metal|answer|rap|the)\b)[\w'’-]+\s+){1,3}sheet\s+(?:for|with|that)\b/i],
+];
+// "Turn these receipts into a spreadsheet", "a budget table for the cafe, in excel format", "rent roll with unit and tenant, excel please".
+const INTO = "\\b(?:turn|convert|change|put|transform|make)\\b[^.?!\\n]{1,80}?\\binto\\s+(?:a|an|some)\\s+(?:[\\w'’-]+\\s+){0,2}?";
+/** What he does himself: "Make a price list, I will turn it into a PDF myself" (E-1875). */
+const HE_DOES = /\b(?:i|we)(?:['’]ll| will| can| could| would| might)\s+(?:(?:then|also|just)\s+)?(?:turn|convert|change|put|transform|make)\b[^.?!;\n]*/gi;
+/** What the program he asks for is to do: "a tool to turn photos into a PDF". */
+const ITS_JOB = /\b(?:script|function|program|app|application|tool|bot|macro|(?:web ?)?site|plug-?in|extension|button)\s+(?:to|that|which)\s[^.?!;\n]*/gi;
+const TO_PRINT = new RegExp(`\\b(?:${MAKE}|${NEED})\\b\\s+(?:me\\s+|us\\s+)?(?:something|a (?:page|sheet|copy|version|list|sign))\\s+(?:that\\s+)?(?:i|we|he|she|they)\\s+can\\s+print\\b`, "i");
+// No verb at all: "slides for monday's pitch, 6 max", "little app for my shop that scans barcodes", "landing page for my bookkeeping". Only at the
+// start of the message, behind nothing but words that say how it should be, and not when the rest says something about a thing that exists.
+const SMALL = "(?:little|small|tiny|simple|mini|quick|basic)";
+const HOW = `(?:${SMALL}|short|nice|cute|clean|fun|modern|professional|editable|printable|blank|new|pdf|word|excel|google|budget|expense|inventory|attendance|training|pitch|\\d+[- ](?:page|slide)|one[- ]page|two[- ]page)`;
+const VERBLESS: Array<[DeliverableKind, RegExp]> = ([
+  ["spreadsheet", `(?:${HOW}\\s+){0,3}(?:spread ?sheet|google sheet|excel (?:file|sheet|table|list|tracker|thing)|csv(?: file)?)\\s+(?:for|with|of|to|that)`],
+  ["presentation", `(?:${HOW}\\s+){0,3}(?:presentation|slide ?deck|slide ?show|slides|deck(?!\\s+of)|power ?point|pptx?)\\s+(?:for|about|on|to|with)(?!\\s+(?:my |the |our )?(?:back ?yard|patio|pool|porch|garden)\\b)`],
+  ["website", `(?:${HOW}\\s+){0,2}(?:(?:landing|home|web) ?page|(?:web ?)?(?:site|page)(?=\\s+for\\s+(?:my|our)\\b[^.?!\\n]{3,60}?(?:\\bwith\\b|,))|${SMALL}\\s+(?:web ?)?site)\\s+(?:for|with|about)`],
+  ["app", `(?:${HOW}\\s+){0,2}${SMALL}\\s+(?:web ?app|app|program|tool|script|widget|calculator|bot)\\s+(?:for\\s+(?:my|our|me|the)|to|that)`],
+  ["document", `(?:${HOW}\\s+){0,3}(?:doc(?:ument)?|pdf|flyer|leaflet|handout|poster|booklet|certificate|worksheet|check ?list|form|template|receipt|menu|letter|invoice|contract|proposal)\\s+(?:for|to|with|about|on)`],
+] as Array<[DeliverableKind, string]>).map(([kind, what]) => [kind, new RegExp(`^\\W*${GREET}(?:(?:a|an|some|another|one)\\s+)?${what}\\b`, "i")]);
+const SAYS_OF_IT = /\b(?:is|are|was|were|isn['’]?t|aren['’]?t|won['’]?t|doesn['’]?t|don['’]?t|didn['’]?t|can['’]?t|keeps|crash\w*|broken?|fail\w*|missing|shows? (?:up|only|nothing|zero|0|an?|the)|says?|looks?|needs|has|got|went|arrived|where|which|recommend\w*|suggest\w*|best|remind)\b|\?/i;
+// A page on somebody else's service, or on paper, is not a website.
+const THEIR_PAGE = /\b(?:notion|facebook|fb|instagram|insta|linkedin|confluence|wiki|tiktok|youtube|patreon|gofundme|etsy|onenote|notebook|scrapbook|diary|magazine|yearbook)\b/i;
+// "Generate a payment confirmation pdf in the bank app", "a pay stub pdf from the employer portal": that program makes it, or has it already.
+const IN_THEIR_APP = /\b(?:in|inside|from|through|using|with)\s+(?:the|my|our|your)\s+(?!(?:word|excel|power ?point|pages|numbers|keynote|google)\b)(?:[\w'’-]+\s+){0,2}(?:app|portal)\b/i;
+// "write a script that opens our podcast" is a text to be spoken, not a program.
+const SPOKEN = /\b(?:video|podcast|play|movie|film|scene|call|speech|voicemail|radio|tiktok|reels?|youtube|commercial|sales|skit|sketch|actors?|dialogue|theat(?:er|re))\b/i;
+
+// "Word" is the program where he writes a file, a letter or a format of it, names it behind "in", "as", "or" or a comma, or writes it with a capital. "A 200-word
+// letter", "in one word", "the word grateful" and "word order" ask for no file (E-1876): the letter in the chat was all there was to do, and was called unfinished.
+const NUMBER_BEFORE = /(?:\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|fifty|hundred|thousand|few|single))[\s-]+$/i;
+const NO_PROGRAM_AFTER = /^(?:['’-]|\s*:?\s+(?:forms?|orders?|counts?|limits?|lengths?|games?|problems?|puzzles?|search|choices?|play|clouds?|lists?|banks?|art|salad|roots?|stems?|class|by word|for word|of|or (?:two|so|deed)|and deed|it|this|that|the)\b)/i;
+const WORD_THING = /^\s+(?:files?|documents?|docs?|formats?|versions?|copy|copies|templates?|app|(?:cover )?letters?|reports?|resumes?|cv|invoices?|contracts?|proposals?)\b/i;
+function isProgramWord(text: string, at: number): boolean {
+  const before = text.slice(Math.max(0, at - 24), at), after = text.slice(at + 4, at + 40);
+  if (NUMBER_BEFORE.test(before) || NO_PROGRAM_AFTER.test(after)) return false;
+  if (WORD_THING.test(after) || /\b(?:microsoft|ms)\s+$/i.test(before)) return true;
+  if (text[at] === "W" && /[a-z0-9,/&(+]\s*$/.test(before)) return !/\b(?:the|this|that|his|her|god['’]s)\s+$/i.test(before);
+  return /(?:\b(?:in|into|to|as|or|and|with|using)\s+|[,/&(+]\s*)$/i.test(before) && /^\s*(?:$|[.,;:!?)/&+]|(?:please|pls|plz|and|or|so|for|if|when|with|by|from|on|at|then|but|not|rather|instead|style|is|would)\b)/i.test(after);
+}
+
 const FORMAT_EXTS: Array<[RegExp, string[]]> = [
   [/\b(?:word|docx)\b/i, ["docx", "doc"]], [/\bpdf\b/i, ["pdf"]], [/\b(?:excel|xlsx)\b/i, ["xlsx", "xls"]], [/\bcsv\b/i, ["csv"]],
   [/\b(?:powerpoint|pptx)\b/i, ["pptx"]],
 ];
 
+// The format he gives a thing decides which kind of file it is (E-1779): a price list is usually a spreadsheet, but "a price list, as a Word
+// file" is a document. Demanding the spreadsheet as well called every such finished job unfinished.
+const FORMAT = "(?:word|docx|pdfs?|excel|xlsx|csv|powerpoint|pptx)";
+const FORMATS = `(${FORMAT}(?:\\s*(?:,|/|&|\\+|and|or)\\s*(?:an?\\s+)?${FORMAT})*)\\b`;
+const ONE = "(?:(?:an?|one|its|their|own|separate|single|new|nice|clean|simple|short|printable|real|proper|editable|finished|microsoft|ms)\\s+)*";
+const IT = "(?:it|them|this|that|both|all|each|everything)";
+const SAVE_IT_AS = `(?:save|export|store|convert|turn|print|give|send|deliver|put|make|need|want)\\s+(?:me\\s+)?${IT}\\b[^.!?;\\n]{0,40}?\\b(?:as|in|into|to)\\s+${ONE}${FORMATS}`;
+/** Said right before the thing ("a PDF price list"), of it ("each as its own Word file", "(PDF)", "and export it to PDF"), or "in Word" unless that is what it is about. */
+const GIVEN_BEFORE = new RegExp(`\\b${FORMATS}\\s+$`, "i");
+const GIVEN = [new RegExp(`(?:\\bas\\s+${ONE}|\\(\\s*)${FORMATS}`, "i"), new RegExp(`(?<!\\bi(?:['’]ll| will| can| could| would| might)\\s)\\b${SAVE_IT_AS}`, "i")];
+/** What the thing is about, up to the format: "a presentation on how to save a file as PDF" (E-1875). */
+const HOW_TO = new RegExp(`\\bhow\\b[^,;:.!?\\n]*\\b(?:save|export|convert|turn|print|open|store|send|make|create|write|generate|edit|sign|scan|merge|split)\\b[^,;:.!?\\n]*?\\b(?:as|in|into|to)\\s+${ONE}${FORMATS}`, "gi");
+const GIVEN_IN = new RegExp(`\\bin\\s+${ONE}${FORMATS}`, "i");
+const TOPIC = /\b(?:about|on|how|why|what|regarding|explaining|covering|comparing)\b/i;
+/** Said in a sentence of its own: "Save it as a PDF", "I want them in Word". */
+const GIVEN_LATER = new RegExp(`[.!?;\\n]\\s*(?:(?:please|then|and|i)\\s+)*${SAVE_IT_AS}`, "i");
+/** The next thing he wants made: a format said behind it is that one's. */
+const NEXT_THING = new RegExp(`\\b${MAKE}\\b(?!\\s+${IT}\\b)|\\b(?:and\\s+(?:also|then)|plus)\\s+(?:an?|another|one)\\s`, "i");
+const SENTENCE_END = /(?<!\b(?:mrs?|ms|dr|prof|st|inc|ltd|co|no|jr|sr))[.!?;\n](?=\s|$)/i;
+/** Names of things that are usually one kind of file, and the words that say this kind and no other. */
+const USUALLY: Partial<Record<DeliverableKind, { name: RegExp; says: RegExp }>> = {
+  spreadsheet: { name: /\bprice ?lists?\b/i, says: /\b(?:spread ?sheets?|excel|xlsx|csv|workbook)\b/i },
+  presentation: { name: /\b(?:presentation|slide ?deck|slide ?show|slides|(?:pitch )?deck)\b/i, says: /\b(?:power ?point|pptx)\b/i },
+};
+const KIND_OF_FORMAT: ReadonlyArray<[RegExp, DeliverableKind]> = [[/\b(?:word|docx|pdfs?)\b/i, "document"], [/\b(?:excel|xlsx|csv)\b/i, "spreadsheet"], [/\b(?:powerpoint|pptx)\b/i, "presentation"]];
+/** The kinds of file to be made instead of the usual one, by the format he named for it; none when he left it open. */
+function kindsNamed(kind: DeliverableKind, text: string): DeliverableKind[] {
+  const usual = USUALLY[kind], at = usual && !usual.says.test(text) ? usual.name.exec(text) : null;
+  if (!at) return [];
+  const after = text.slice(at.index + at[0].length, at.index + at[0].length + 400).replace(HOW_TO, " ").split(NEXT_THING)[0]!, same = after.split(SENTENCE_END)[0]!;
+  const said = [GIVEN_BEFORE.exec(text.slice(Math.max(0, at.index - 40), at.index)), ...GIVEN.map((is) => is.exec(same)), GIVEN_IN.exec(same.split(TOPIC)[0]!), GIVEN_LATER.exec(after)].find(Boolean)?.[1] ?? "";
+  return KIND_OF_FORMAT.filter(([is]) => is.test(said)).map(([, k]) => k);
+}
+
+// A format he names for anything he wants made or saved asks for that file (E-1873): "a packing list as a PDF", "put the results in an Excel
+// file". Only behind an order to make or save it: what Dana sent as a PDF, how one saves a page as a PDF and a script that writes a CSV are none.
+const STORE = "(?:save|export|store|put|turn|collect|gather|compile|organi[sz]e|record)";
+const LEAD = "^\\W*(?:(?:hi|hey|hello|ok(?:ay)?|impex|please|also|then|now|next|finally|just|(?:can|could|would|will) you|i (?:want|need) you to|i['’]d like you to|help me(?: to)?)\\W+)*";
+const ORDER = new RegExp(`${LEAD}(?:(?:${MAKE}|${STORE}|translate|summari[sz]e|rewrite|type up|plan|list|compare|calculate)\\b|(?:i\\s+)?${NEED}\\s+(?:(?:me|us)\\s+)?(?:an?|some)\\s)`, "i");
+const WORK = new RegExp(`${LEAD}(?:research|analy[sz]e|review|extract|compute|find out|figure out|look up)\\b`, "i");
+const STORES = new RegExp(`${LEAD}${STORE}\\b`, "i");
+/** An order about something else than what stands before the format: a file that came, a message or a program that is to do it. */
+const NO_ORDER = new RegExp("\\b(?:how|why|whether|if|when|not|never|is|are|was|were|be|has|have|had|got|get|gets|send|sends|sent|sending|gave|came|received|attached|uploaded|downloaded|shared|emailed|forwarded|asking|saying|" +
+  "script|function|program|code|app|application|tool|bot|macro|formula|query|web ?site|plug-?in|extension|api|button|an? (?:\\w+ )?(?:task|reminder|event|to-?do(?!\\s+list)|alarm|appointment|note|e-?mail|message|sms|tweet|reply))\\b|n['’]t\\b" +
+  `|\\b(?:to|that|which|who|can)\\s+(?:${MAKE}|${STORE}|convert|print)s?\\b`, "i");
+/** "Give it to me", "send me the results", "I want it": what the order before it made. */
+const HANDS_IT = /\b(?:give|send|e-?mail|mail|text|deliver|share|hand|get|want|need|like)\b.{0,40}\b(?:it|them|everything|the (?:whole thing|results?|findings|list|summary|table|comparison|overview|plan|translation|answer|notes|numbers))(?:\s+(?:to|over|back)\b[^,]{0,40})?\s*$/i;
+const NO = /\b(?:no|not|never|nothing)\b|n['’]t\b/i;
+const FILLER = /^\W*(?:(?:each|both|all|maybe|preferably|ideally|please|if possible|one)\W*)*$/i;
+const NO_FILE = "(?!\\s+(?:text|data|strings?|rows?|lines?|blocks?|formulas?|functions?|macros?|expressions?|quer(?:y|ies)|shortcuts?|readers?|viewers?|editors?|converters?|apps?|programs?|experts?|users?|add-?ins?|plug-?ins?)\\b)";
+const AS_A = new RegExp(`\\bas\\s+${ONE}${FORMATS}${NO_FILE}`, "i");
+const INTO_A = new RegExp(`\\b(?:in|into|to)\\s+${ONE}${FORMATS}${NO_FILE}`, "i");
+/** Behind another order "in Excel" may also say where the numbers are ("in an Excel file I sent"), or what is taught ("working in Excel"). */
+const MADE_THERE = new RegExp(`(?<!ing)\\s+in(?:to)?\\s+${ONE}${FORMATS}${NO_FILE}(?!(?:\\s+\\w+){0,2}?\\s+(?:i|he|she|we|they|you)\\b(?!\\s+can))`, "i");
+/** "Compare the two quotes in PDF": that is where they are, not what he wants made. */
+const ARE_THERE = /\b(?:compare|summari[sz]e|translate|rewrite|list|calculate)\s+(?:the|my|our|his|her|their|these|those|both|this|that)\b/i;
+/** Words he dictates: they ask somebody else. */
+const DICTATED = /\b(?:message|e-?mail|text|sms|dm|note|reply|post|tweet)\b[^:\n]{0,80}:.*$/is;
+const QUOTED = /"[^"\n]{0,2000}"|“[^”]{0,2000}”/g;
+const CLAUSES = new RegExp(`[,;:()]|\\s[-–—]\\s|\\b(?:and|then|plus|but)\\b(?!\\s+(?:an?\\s+)?${FORMAT}\\b)`, "i");
+/** One more thing an order makes: "Write a speech for Eva", "and a flyer"; "the letter" and "it" are what he spoke of before. */
+const NEW_THING = new RegExp(`^(?:.*?\\b(?:${MAKE}|${NEED})\\b(?:\\s+(?:me|us))?|\\W*(?:(?:also|then|plus)\\s+)*)\\s*(?:an?|another|one(?:\\s+more)?)\\s+(\\S.*)$`, "i");
+const OTHERWISE = /^\W*(?:or|otherwise|alternatively|else|if)\b/i;
+/**
+ * The formats named for what he wants made or saved, as he wrote them, how many files he asks for ("a letter for Bob and a menu for Eva,
+ * each as its own PDF"), and which of the things he orders it is about (E-1875); no number where he leaves it open which one he gets.
+ */
+function formatsWanted(text: string): Array<{ said: string; count?: number; of?: number }> {
+  const out: Array<{ said: string; count?: number; of?: number }> = [], things: string[][] = [];
+  let worked = false; // something was to be made or worked out, so "it" has a meaning
+  let thing = 0;
+  for (const sentence of text.replace(QUOTED, " ").replace(DICTATED, " ").split(new RegExp(SENTENCE_END, "gi"))) {
+    let ordered = false, either = false;
+    for (const clause of sentence.split(CLAUSES)) {
+      const orders = ORDER.test(clause);
+      either ||= OTHERWISE.test(clause);
+      const as = AS_A.exec(clause), at = as ?? (STORES.test(clause) ? INTO_A : MADE_THERE).exec(clause);
+      const before = at ? clause.slice(0, at.index) : "";
+      const named = orders || ordered ? NEW_THING.exec(at ? before : clause)?.[1]?.toLowerCase().match(/[\p{L}\p{N}]+/gu) : null;
+      if (named) {
+        const same = things.findIndex((t) => t.every((w) => named.includes(w)) || named.every((w) => t.includes(w)));
+        thing = same < 0 ? things.push(named) : same + 1;
+      }
+      if (at && (FILLER.test(before) ? ordered : HANDS_IT.test(before) && !orders ? worked && !NO.test(before) : (orders || (ordered && /^\W*(?:also\s+)?(?:an?|the|my|one|some|two|three|\d+)\s/i.test(before))) && !NO_ORDER.test(before) && (as !== null || !(TOPIC.test(before) || (ARE_THERE.test(before) && /^\s+in\s+\S+$/i.test(at[0])))))) {
+        const each = as && /\b(?:each|both)(?:\s+one)?\s*$/i.test(before) ? sentence.slice(0, sentence.indexOf(clause)).match(THINGS)?.length : undefined;
+        out.push({ said: at[1]!, ...(each !== undefined && each > 1 ? { count: each } : either ? {} : { of: thing }) });
+      }
+      ordered ||= orders;
+      worked ||= orders || WORK.test(clause);
+    }
+  }
+  return out;
+}
+/** The things of a list, each with its own "a": "a report for Acme, an agenda and a letter for Bob". */
+const THINGS = new RegExp(`(?:\\b${MAKE}(?:\\s+(?:me|us))?|,|\\b(?:and|plus)\\b|&)\\s+(?:an?|one|another)\\s+(?=\\p{L})`, "giu");
+
+/** A file he says he does not want (E-1874): "I don't need a spreadsheet", "not as a PDF", "a Word file instead of a PDF". Only where the "not" is about having or making it. */
+const NOT_WANTED = new RegExp(`(?:\\b(?:do not|does not|not|never|no need|without|instead of|rather than)|n['’]t)\\s+(?:(?:to|for|really|even|also|actually|have to|need to|want to|want you to|need you to)\\s+)*` +
+  `(?:(?:need|want|like|make|making|create|creating|write|writing|build|prepare|generate|produce|draft|design|give|send|use|using|put|save|turn|export|convert)\\b(?:\\s+(?!and\\b|but\\b)[\\w'’-]+){0,4}?|as|in|an?|the|any|it)\\s+(?:${KINDS.map((k) => k.noun).join("|")}|${FORMAT})\\b|\\bno\\s+${FORMAT}\\b`, "gi");
+
 /** What the objective asks to be made. Empty for a question, a lookup, an action on something that exists, or a simple chat. */
 export function requestedDeliverables(objective: string): Deliverable[] {
-  const text = objective.slice(0, 4000);
+  const text = objective.slice(0, 4000).replace(/\bword\b/gi, (word, at: number, all: string) => (isProgramWord(all, at) ? word : "term")).replace(NOT_WANTED, " ");
   if (QUESTION_LEAD.test(text) && !/\b(?:please|can you|could you)\b/i.test(text.slice(0, 40))) return [];
   const out: Deliverable[] = [];
   for (const k of KINDS) {
     // "make the website faster" changes a thing that exists: only the other verbs take "the".
-    const maker = new RegExp(`\\b${MAKE}\\b(?:\\s+(?:a|an|some|me|us|my|our|the))?${GAP}\\s+${k.noun}\\b${AFTER}`, "i");
-    const wants = new RegExp(`\\b${NEED}\\b(?:\\s+(?:a|an|the|some))?${GAP}\\s+${k.noun}\\b${AFTER}`, "i").test(text) && !/\?|\b(?:recommend|suggest|which|best|should)\b/i.test(text);
-    const asked = maker.test(text.replace(NOT_MAKE, " ").replace(/\bmake\s+the\b/gi, " ")) || wants;
-    if (!asked) continue;
+    const maker = new RegExp(`\\b${NO_VERB}${MAKE}\\b(?:\\s+(?:a|an|some|me|us|my|our|the))?${GAP}\\s+${k.noun}\\b${AFTER}`, "i");
+    // "I need the pdf contract summarized": that one exists already.
+    const wants = new RegExp(`\\b${NEED}\\b(?!\\s+(?:the|that|this|those|these|your|his|her|their)\\b)(?:\\s+(?:a|an|some))?${GAP}\\s+${k.noun}\\b${AFTER}`, "i").test(text) && !/\?|\b(?:recommend|suggest|which|best|should)\b/i.test(text) && !(k.kind === "website" && ELSEWHERE.test(text)) && !(k.kind === "app" && A_PRESENT.test(text));
+    let making = text.replace(NOT_MAKE, " ").replace(/\bmake\s+the\b/gi, " ");
+    if (k.kind === "app") making = making.replace(/\bset up\s+(?:the|my|our|this|that)\b/gi, " "); // "set up my bank app": it exists
+    const loosely = () => k.weak !== undefined && new RegExp(`\\b${NO_VERB}${k.kind === "app" ? MAKE : BUILD}\\b(?:\\s+(?:a|an|some|me|us|my|our))*${GAP}\\s+${k.weak}${AFTER}`, "i").test(making) && !(k.kind === "app" ? SPOKEN : k.kind === "website" ? THEIR_PAGE : /(?!x)x/).test(text);
+    const needed = () => LACKS.some(([kind, re]) => kind === k.kind && re.test(text)) && !(k.kind === "app" && SPOKEN.test(text));
+    const verbless = () => VERBLESS.some(([kind, re]) => kind === k.kind && re.test(text)) && !SAYS_OF_IT.test(text);
+    const into = () => new RegExp(`${INTO}${k.noun}\\b${AFTER}`, "i").test(text.replace(HOW_TO, " ").replace(HE_DOES, " ").replace(ITS_JOB, " "));
+    const opens = CAN_OPEN.exec(text)?.[1] ?? (NO_FILE_IN_IT.test(text) ? undefined : IN_SHORT.exec(text)?.[1]);
+    const program = opens !== undefined && OPENS_IN.some(([kind, re]) => kind === k.kind && re.test(opens));
+    if ((k.kind === "document" || k.kind === "spreadsheet") && IN_THEIR_APP.test(text)) continue;
+    if (!maker.test(making) && !wants && !loosely() && !needed() && !verbless() && !into() && !program && !(k.kind === "document" && TO_PRINT.test(text))) continue;
     // A website request also names "page"/"app" words; the more specific kind wins.
     if (k.kind === "app" && out.some((d) => d.kind === "website")) continue;
     const formats = FORMAT_EXTS.filter(([re]) => re.test(text)).flatMap(([, e]) => e);
@@ -95,6 +274,57 @@ export function requestedDeliverables(objective: string): Deliverable[] {
     out.push({ kind: "app", label: k.label, exts: k.exts, requiresFile: true, finished: k.finished });
   }
   // "a pdf of the spreadsheet": the file kind that is named last is the thing made; keep it simple: both kinds stay requested.
+  for (const d of [...out]) {
+    const named = kindsNamed(d.kind, text);
+    if (named.length) out.splice(out.indexOf(d), 1);
+    for (const k of KINDS) if (named.includes(k.kind) && !out.some((x) => x.kind === k.kind)) {
+      out.push({ kind: k.kind, label: k.label, exts: FORMAT_EXTS.filter(([re]) => re.test(text)).flatMap(([, e]) => e).filter((e) => k.exts.includes(e)), requiresFile: true, finished: k.finished });
+    }
+  }
+  const wanted = formatsWanted(text);
+  for (const [is, kind] of KIND_OF_FORMAT) {
+    const files = new Set<string>(); // one for each thing and format; a workbook holds several tables
+    let more = 0;
+    for (const { said, count, of } of wanted) {
+      const or = /\bor\b/i.test(said);
+      if (!is.test(said) || (or && KIND_OF_FORMAT.filter(([x]) => x.test(said)).length > 1)) continue; // "as a PDF or an Excel file": he leaves it open
+      const k = KINDS.find((x) => x.kind === kind)!, there = out.find((d) => d.kind === kind);
+      const formats = FORMAT_EXTS.map(([re, e]) => (re.test(said) ? e.filter((x) => k.exts.includes(x)) : [])).filter((e) => e.length), exts = formats.flat();
+      if (!there) out.push({ kind, label: k.label, exts, requiresFile: true, finished: k.finished });
+      else there.exts = [...new Set([...there.exts, ...exts])];
+      more += count ?? 0;
+      if (of !== undefined) for (const f of or ? ["any"] : formats) files.add(`${kind === "spreadsheet" ? "" : of} ${f}`);
+    }
+    const each = more + files.size, d = out.find((x) => x.kind === kind);
+    if (d && each > 1) d.count = each;
+  }
+  return out;
+}
+
+/** The tools that make each kind, the best one first; `with`: tools the best one is no use without. */
+const MAKERS: Record<DeliverableKind, { tools: readonly string[]; with?: readonly string[] }> = {
+  document: { tools: ["write_document", "workspace_make"] },
+  spreadsheet: { tools: ["data_table", "workspace_make"] },
+  presentation: { tools: ["workspace_make"] },
+  website: { tools: ["site_build", "workspace_write"], with: ["workspace_write", "web_go"] },
+  app: { tools: ["workspace_write", "write_code"] },
+};
+
+/**
+ * The tool groups to load for a file he asks for when none of the `loaded` ones can make it (E-1466). The word lists of
+ * the groups (intent.ts) want "make a presentation": "make a 5-slide presentation" loaded nothing, and the models said
+ * truthfully that they had no tool for it. What recognises the request here also names what makes it.
+ */
+export function makerGroups(objective: string, loaded: readonly string[], groups: ReadonlyArray<{ name: string; tools: readonly string[] }>): string[] {
+  const out: string[] = [];
+  const groupOf = (tool: string) => groups.find((g) => g.tools.includes(tool))?.name;
+  for (const d of requestedDeliverables(objective).filter((x) => x.requiresFile)) {
+    const maker = MAKERS[d.kind];
+    const can = maker.tools.map(groupOf).filter((g) => g !== undefined);
+    if (!can.length || can.some((g) => loaded.includes(g) || out.includes(g))) continue;
+    const best = [can[0]!, ...(groupOf(maker.tools[0]!) === can[0] ? (maker.with ?? []).map(groupOf) : [])];
+    for (const g of best) if (g !== undefined && !loaded.includes(g) && !out.includes(g)) out.push(g);
+  }
   return out;
 }
 
@@ -102,7 +332,7 @@ export function requestedDeliverables(objective: string): Deliverable[] {
 export function acceptanceNote(objective: string): string | undefined {
   const wanted = requestedDeliverables(objective).filter((d) => d.requiresFile);
   if (!wanted.length) return undefined;
-  return "[IMPEX task tracker] " + wanted.map((d) => `This asks for ${d.label}. Finished means: ${d.finished}.`).join(" ") +
+  return "[IMPEX task tracker] " + wanted.map((d) => `This asks for ${d.count ? `${d.count} files, each ${d.label}` : d.label}. Finished means: ${d.finished}.`).join(" ") +
     " Make the real file or code with the tools (a description is not a deliverable); IMPEX checks the record, not your account of it. Do not ask permission for these steps; ask only for a fact you cannot get.";
 }
 
@@ -142,16 +372,6 @@ function contentOf(s: StepRecord): string {
   return parts.join("\n");
 }
 
-const pathsOf = (s: StepRecord): string[] => {
-  const i = inputOf(s);
-  // data_table makes a file only through save_as (its `file` is the table it read; a chart's own save_as is a page or image). E-421:
-  // a budget made with data_table alone was sent back as "no tool made a spreadsheet", and the call that did so failed.
-  if (s.tool === "data_table") return typeof i.save_as === "string" ? [i.save_as] : [];
-  const named = [i.path, i.name, i.file].filter((v): v is string => typeof v === "string");
-  const wrote = /\b(?:Wrote|Made|Saved)\s+(\S+\.[a-z0-9]{2,5})\b/i.exec(s.output)?.[1]; // write_document may rename .md to .docx
-  return wrote ? [...named, wrote] : named;
-};
-
 /** The made files that count for a deliverable, as step indexes. */
 function madeBy(d: Deliverable, steps: readonly StepRecord[]): number[] {
   const out: number[] = [];
@@ -162,7 +382,7 @@ function madeBy(d: Deliverable, steps: readonly StepRecord[]): number[] {
       return;
     }
     if (!FILE_MAKERS.has(s.tool)) return;
-    if (pathsOf(s).some((p) => d.exts.includes(extOf(p)))) out.push(idx);
+    if (filesMadeBy(s).some((p) => d.exts.includes(extOf(p)))) out.push(idx);
   });
   return out;
 }
@@ -296,8 +516,11 @@ export function deliverableStatus(objective: string, steps: readonly StepRecord[
       return status;
     }
     const last = made[made.length - 1]!;
-    const files = [...new Set(made.flatMap((idx) => pathsOf(steps[idx]!).filter((p) => d.exts.includes(extOf(p)))))];
-    const label = files.length ? files.map((f) => (f.split(/[\\/]/).pop() ?? "").replace(/[^\w.-]/g, "").slice(0, 40)).filter(Boolean).slice(0, 3).join(", ") || d.label : d.label;
+    const files = [...new Set(made.flatMap((idx) => filesMadeBy(steps[idx]!).filter((p) => d.exts.includes(extOf(p)))))];
+    const label = [...new Set(files.map((f) => (f.split(/[\\/]/).pop() ?? "").replace(/[^\w.-]/g, "").slice(0, 40)))].filter(Boolean).slice(0, 3).join(", ") || d.label;
+    // Each thing its own file: as many as he asked for, the same one written twice counts once.
+    const each = new Set(made.flatMap((idx) => filesMadeBy(steps[idx]!).filter((p) => d.exts.includes(extOf(p))).slice(-1).map(norm))).size;
+    if (d.count && each < d.count) status.problems.push(`${each} of ${d.count} files were made: ${label}`);
     // A placeholder is not a finished deliverable.
     const fill = /\btemplates?\b/i.test(objective) ? undefined : made.map((idx) => placeholderIn(contentOf(steps[idx]!), d.kind === "app")).find(Boolean);
     if (fill) status.problems.push(`${label} still has placeholder text (${fill})`);

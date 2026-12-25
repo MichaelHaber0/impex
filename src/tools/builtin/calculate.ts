@@ -2,13 +2,28 @@
 // parser; nothing is ever passed to eval.
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
+import { dateSum } from "../../shared/date-sums.ts";
+
+/** round(x, places) on the number as it is written: 1.005 is 1.01 to two places, although the stored number lies just below it (E-1598). */
+function round(x: number, places = 0): number {
+  if (!Number.isInteger(places) || Math.abs(places) > 15) throw new Error("round() takes a whole number of places");
+  if (Number.isInteger(x) && places >= 0) return x;
+  const shift = (n: number, by: number) => {
+    const [digits, power = "0"] = String(n).split("e");
+    return Number(`${digits}e${Number(power) + by}`);
+  };
+  return shift(Math.round(shift(Number(x.toPrecision(15)), places)), -places);
+}
+
+/** The remainder as people mean it, never below zero for a positive b: 3 o'clock less 14 hours is 13, not -11 (E-1736). */
+const mod = (a: number, b: number) => ((a % b) + b) % b;
 
 const FUNCTIONS: Record<string, (...a: number[]) => number> = {
-  sqrt: Math.sqrt, abs: Math.abs, round: Math.round, floor: Math.floor, ceil: Math.ceil,
+  sqrt: Math.sqrt, abs: Math.abs, round, floor: Math.floor, ceil: Math.ceil,
   ln: Math.log, log: Math.log10, exp: Math.exp, sin: Math.sin, cos: Math.cos, tan: Math.tan,
-  min: Math.min, max: Math.max, mod: (a, b) => a % b, pow: Math.pow,
+  min: Math.min, max: Math.max, mod, pow: Math.pow,
 };
-const ARITY: Record<string, number> = { mod: 2, pow: 2 }; // min/max take any number; the rest take one
+const ARITY: Record<string, number> = { mod: 2, pow: 2 }; // min/max take any number, round one or two; the rest take one
 const CONSTANTS: Record<string, number> = { pi: Math.PI, e: Math.E };
 
 type Token = { t: "num"; v: number } | { t: "id"; v: string } | { t: "op"; v: string };
@@ -16,8 +31,8 @@ type Token = { t: "num"; v: number } | { t: "id"; v: string } | { t: "op"; v: st
 function tokenize(src: string): Token[] {
   const out: Token[] = [];
   const re = /\s*(?:(\d+(?:\.\d+)?(?:e[+-]?\d+)?|\.\d+)|([a-z_]+)|(\*\*|[-+*/^%(),]))/gy;
-  // Everyday forms models send: "15% of 240", "$120", "×", "÷". (Commas stay: they separate min/max arguments.)
-  const text = src.toLowerCase().replace(/×|(?<=[\d)]\s*)x(?=\s*[\d(.])/g, "*").replace(/÷/g, "/")
+  // Everyday forms models send: "15% of 240", "$120", "×", "÷", a long minus. (Commas stay: they separate min/max arguments.)
+  const text = src.toLowerCase().replace(/×|(?<=[\d)]\s*)x(?=\s*[\d(.])/g, "*").replace(/÷/g, "/").replace(/[−–]/g, "-")
     .replace(/%\s*of\b/g, "% *").replace(/\$/g, "");
   let end = 0;
   for (let m; (m = re.exec(text)); end = re.lastIndex) {
@@ -52,6 +67,10 @@ export function evaluate(src: string): number {
     for (;;) {
       if (take("*")) x *= unary();
       else if (take("/")) x /= unary();
+      else if (tokens[i]?.v === "mod") { // "a mod b", as models write it (E-1736)
+        i++;
+        x = mod(x, unary());
+      }
       else return x;
     }
   }
@@ -81,7 +100,7 @@ export function evaluate(src: string): number {
         const args = [expr()];
         while (take(",")) args.push(expr());
         expect(")");
-        const want = ARITY[tok.v] ?? (tok.v === "min" || tok.v === "max" ? args.length : 1);
+        const want = ARITY[tok.v] ?? (tok.v === "min" || tok.v === "max" || (tok.v === "round" && args.length === 2) ? args.length : 1);
         if (args.length !== want) throw new Error(`${tok.v}() takes ${want} value${want === 1 ? "" : "s"}`);
         return fn(...args);
       }
@@ -103,17 +122,18 @@ export function formatNumber(n: number): string {
 }
 
 const input = z
-  .object({ expression: z.string().min(1).max(500).describe('Arithmetic, e.g. "(1200 * 1.17) / 12", "15% * 80", "sqrt(2) ^ 3", "round(7 / 3)".') })
+  .object({ expression: z.string().min(1).max(500).describe("E.g. (1200 * 1.17) / 12, 15% * 80, round(7 / 3), 2027-01-12 - 2026-12-24, 2026-12-24 + 45") })
   .strict();
 
 export const calculate: Tool<z.infer<typeof input>> = {
   name: "calculate",
   description:
-    "Evaluate an arithmetic expression exactly. Use it for any calculation instead of doing the math yourself. " +
-    "Supports + - * / ^, parentheses, percentages (15%), pi, e, and sqrt, abs, round, floor, ceil, ln, log, exp, sin, cos, tan, min, max, mod, pow.",
+    "Exact arithmetic: use it for any calculation, never do the math yourself. " +
+    "+ - * / ^, parentheses, percentages (15%), pi, e, sqrt, abs, round, floor, ceil, ln, log, exp, sin, cos, tan, min, max, mod, pow. " +
+    "Dates as YYYY-MM-DD: date - date is the days between, date + days the day with its weekday.",
   risk: "read_only",
   input,
   async run({ expression }) {
-    return `${expression.trim()} = ${formatNumber(evaluate(expression))}`;
+    return `${expression.trim()} = ${dateSum(expression, evaluate, formatNumber) ?? formatNumber(evaluate(expression))}`;
   },
 };
