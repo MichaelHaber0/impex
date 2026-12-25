@@ -45,7 +45,7 @@ async function world(t: TestContext, base = os.tmpdir()): Promise<World> {
     return git("rev-parse", "HEAD");
   };
   const one = commit({ "app.txt": "one", "package-lock.json": "{}" }, "one");
-  for (const x of ["home", "rel/main-old/owner/node_modules/zod", "conf", "data", "units"]) fs.mkdirSync(p(x), { recursive: true });
+  for (const x of ["home", "rel/main-old/owner/node_modules/zod", "conf", "loaded", "data", "units"]) fs.mkdirSync(p(x), { recursive: true });
   execFileSync("git", ["init", "-q", "--bare", p("home/repo.git")]);
   fs.writeFileSync(p("rel/main-old/owner/package-lock.json"), "{}");
   fs.writeFileSync(p("rel/main-old/owner/node_modules/zod/x"), "x");
@@ -60,12 +60,13 @@ async function world(t: TestContext, base = os.tmpdir()): Promise<World> {
 echo "$@" >> "${p("calls")}"
 case "$1" in
   restart) [ -e "${p("conf")}/$2" ] || exit 0
-    n=$(cut -d' ' -f2 "${p("units")}/$2"); r=$(sed -n 's/^ExecStart=.*node \\(.*\\)\\/src.*/\\1/p' "${p("conf")}/$2"); rm -f "${p("units")}/$2.down"; echo "$r $((n+1))" > "${p("units")}/$2";;
+    n=$(cut -d' ' -f2 "${p("units")}/$2"); r=$(sed -n 's/^ExecStart=.*node \\(.*\\)\\/src.*/\\1/p' "${p("loaded")}/$2"); rm -f "${p("units")}/$2.down"; echo "$r $((n+1))" > "${p("units")}/$2";;
+  daemon-reload) if [ -e "${p("unloaded")}" ] && [ "$(grep -c daemon-reload "${p("calls")}")" = 2 ]; then echo "reload failed" >&2; exit 1; fi; cp "${p("conf")}"/* "${p("loaded")}";;
   start) if [ -e "${p("stuck")}" ]; then echo "Address already in use" >&2; exit 1; fi; shift; for x; do rm -f "${p("units")}/$x.down"; done;;
   stop) shift
     case " $* " in *" door "*) ;; *" line "*) [ ! -e "${p("knock")}" ] || { echo "Job for line.service canceled." >&2; exit 1; };; esac
     for x; do : > "${p("units")}/$x.down"; done;;
-  show) if [ -e "${p("units")}/$2.down" ] && [ ! -e "${p("wakes")}" ]; then echo ActiveState=inactive; else echo ActiveState=active; fi; echo MainPID=$(cut -d' ' -f2 "${p("units")}/$2");;
+  show) if [ -e "${p("units")}/$2.down" ] && [ ! -e "${p("wakes")}" ]; then echo ActiveState=inactive; else echo ActiveState=active; fi; [ ! -e "${p("restless")}" ] || echo "$(cut -d' ' -f1 "${p("units")}/$2") $(($(cut -d' ' -f2 "${p("units")}/$2")+1))" > "${p("units")}/$2"; echo MainPID=$(cut -d' ' -f2 "${p("units")}/$2");;
 esac
 `, { mode: 0o755 });
   // Stands in for npm: fetches what the lock file names.
@@ -158,6 +159,16 @@ test("a socket that does not open keeps no old release from starting, and that o
   assert.match((await w.go()).targets.line!.detail, /the old release is back and healthy/);
   assert.equal(starts(), 2);
   assert.ok(!fs.existsSync(w.p("units/door.down")));
+});
+
+test("a refused release that answers well does not stay when the old drop-in could not be loaded at first", posix, async (t) => {
+  const w = await world(t), old = w.running("line");
+  w.cfg.targets = { line: { ...(w.cfg.targets as { line: { services: unknown[] } }).line, services: [(w.cfg.targets as { line: { services: unknown[] } }).line.services[1]] } };
+  fs.writeFileSync(w.p("restless"), ""); fs.writeFileSync(w.p("unloaded"), "");
+  w.approve({ line: { commit: w.one } });
+  assert.match((await w.go()).targets.line!.detail, /started again by itself; going back is NOT finished.*reload failed/);
+  assert.match((await w.go()).targets.line!.detail, /the old release is back and healthy/);
+  assert.equal(w.running("line"), old);
 });
 
 test("the file for everybody holds version, result and time, never a reason or an error text", posix, async (t) => {

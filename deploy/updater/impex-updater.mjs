@@ -195,6 +195,7 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
       if (fs.readFileSync(s.dropIn, "utf8") !== text) { s.restart = true; writeWhole(s.dropIn, text); }
     }, true);
     await attempt(() => ctl("daemon-reload"), true);
+    const loaded = !open; // only then does a restart bring the old release
     for (const s of sw.services) await attempt(async () => {
       const service = cfg.targets[sw.target].services.find((x) => x.unit === s.unit);
       // Before the first look at its health: with the socket closed even a service that runs well gives no answer.
@@ -205,7 +206,7 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
       // A disk so full that the end of this cannot be written down brings every run back here: what runs well is then left alone.
       if ((s.started || (sw.half && !s.restart)) && !await healthy(service, 0)) return;
       await ctl("restart", s.unit);
-      s.started = true;
+      s.started = loaded;
       if (service.front && !shut) await attempt(() => ctl("start", ...service.front), true);
       const bad = shut ? "" : await healthy(service, service.healthSeconds);
       // A helper gets a second try and is then reported: it must not make every run restart IMPEX again.
