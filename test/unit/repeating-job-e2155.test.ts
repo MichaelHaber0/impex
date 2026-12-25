@@ -268,6 +268,20 @@ test("E-2160: of two jobs that wait for room the one that has waited longer goes
   assert.deepEqual(done, ["A", "B", "A", "B"]);
 });
 
+test("E-2160: a frequent job that waits for room does not push in before his one-time order or a daily job", async () => {
+  const ran: string[] = [];
+  const r = scripted((prompt, session) => {
+    ran.push(/part (\w)/.exec(prompt)![1]!);
+    if (ran.at(-1) !== "W") return "Done.";
+    session.messages.push({ role: "assistant", text: "Looking." });
+    throw new ModelError("ALL_PROVIDERS_FAILED", "All model providers failed", { attempts: [{ provider: "groq", model: "g", outcome: "skipped", detail: "the rest of its day is kept for Michael's own messages", latencyMs: 0 }] });
+  });
+  for (const [part, repeat] of [["O", "none"], ["D", "daily"]] as const) r.s.add({ objective: `Do part ${part}`, at: T0 + 62 * MIN, repeat });
+  r.s.add({ objective: "Look through my mail, part W", at: T0, repeat: "none", everyMs: 30 * MIN });
+  for (let i = 0; i < 3; i++) await r.turn();
+  assert.deepEqual(ran, ["W", "W", "O", "D", "W"]);
+});
+
 test("E-2160: a watch that had to wait names everything that came meanwhile", async () => {
   const mails = Array.from({ length: 20 }, (_, i) => ({ id: `m${i}`, from: "shop@example.com", subject: `Order ${i}.`, date: "", snippet: "" }));
   const mail = await checkTrigger({ kind: "email", query: "order" } as never, { ready: true, seen: [] }, { searchMail: async () => mails } as never);

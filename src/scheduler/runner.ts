@@ -131,8 +131,9 @@ async function pass(app: App, schedule: Schedule, opts: RunnerOptions, wanted: (
 async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted: (job: Job) => boolean, claim: (id: string) => boolean): Promise<number> {
   let ran = 0;
   const from = (opts.now ?? Date.now)();
-  const waitsSince = (job: Job) => Date.parse((job.brokeOffAt && app.recovery?.streak(`job:${job.id}`)?.firstAt) || "") || from;
-  // Words before watches: a watch asks a website first. Of the jobs that wait for room (E-2160) the one that has waited longest goes first.
+  const waitsSince = (job: Job) => !repeatsOften(job, from) ? 0 : Date.parse((job.brokeOffAt && app.recovery?.streak(`job:${job.id}`)?.firstAt) || "") || from;
+  // Words before watches: a watch asks a website first. Then his one-time orders and daily jobs; of the
+  // frequent ones that wait for room (E-2160) the one that has waited longest.
   for (const job of schedule.due().filter(wanted).sort((a, b) => Number(reminderText(a) === undefined) - Number(reminderText(b) === undefined) || waitsSince(a) - waitsSince(b))) {
     if (opts.signal.aborted) break;
     // Michael's emergency stop (ADR-0200): a plain reminder is only a message and still goes out; anything that needs the
