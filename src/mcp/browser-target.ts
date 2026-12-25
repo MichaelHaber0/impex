@@ -345,37 +345,43 @@ const LANDS = `(el) => { ${NAME}
   if (/^(?:select|textarea)$/.test(hit.localName) || (hit.localName === "input" && !/^(?:button|submit|image|reset|checkbox|radio)$/.test(hit.type))) return null;
   return name(hit) || (/^(?!#|$|javascript:)/i.test(hit.getAttribute("href") ?? "") ? hit.getAttribute("href") : ""); }`;
 /**
- * What lies at places on the screen (a drawing, a map and a game have no refs): "" when nothing there is a control, else all names of the one that
+ * What lies at a place on the screen (a drawing, a map and a game have no refs): "" when nothing there is a control, else all names of the one that
  * would be pressed. A thing that is no control and has the hand as its pointer counts as one, but for a drawing and for what is as big as a map.
  * null: a control without a name, or a frame of another site, which cannot be read.
  */
-const PLACES = `(places) => { ${NAME}
+const PLACE = `([x, y]) => { ${NAME}
   const controls = "${CONTROLS}", said = [];
-  for (let [x, y] of places) {
-    let root = document, at = root.elementFromPoint(x, y);
-    for (let next; at; at = next, root = at.getRootNode()) {
-      if (/^(?:iframe|frame|object|embed)$/.test(at.localName)) {
-        let inside; try { inside = at.contentDocument; } catch { /* another site's */ }
-        if (!inside) return JSON.stringify(null);
-        const box = at.getBoundingClientRect(), sx = at.offsetWidth ? box.width / at.offsetWidth : 1, sy = at.offsetHeight ? box.height / at.offsetHeight : 1;
-        const css = getComputedStyle(at);
-        x = (x - box.left) / sx - at.clientLeft - parseFloat(css.paddingLeft); y = (y - box.top) / sy - at.clientTop - parseFloat(css.paddingTop);
-        next = inside.elementFromPoint(x, y);
-      } else next = at.shadowRoot?.elementFromPoint(x, y);
-      if (!next || next === at) break;
-    }
-    const way = [];
-    for (let z = at; z; z = z.assignedSlot ?? z.parentElement ?? z.getRootNode().host) way.push(z);
-    const big = (z) => { const b = z.getBoundingClientRect(); return z.localName === "canvas" || (b.width >= 200 && b.height >= 80); };
-    const hand = (z) => getComputedStyle(z).cursor === "pointer" || z.hasAttribute("onclick") || z.tabIndex >= 0;
-    const hit = way.find((z) => z.matches(controls)), own = way.find((z) => !/^(?:body|html)$/.test(z.localName) && hand(z)), words = at ? name(at) : "";
-    // All that may take the press: the control, the thing with the hand, and the few words that stand right there.
-    for (const z of new Set([hit, own])) if (z) {
-      const its = name(z);
-      if (its) said.push(its); else if (z === hit || !big(z)) return JSON.stringify(null);
-    }
-    if (words.length <= 200) said.push(words);
+  let root = document, at = root.elementFromPoint(x, y);
+  for (let next; at; at = next, root = at.getRootNode()) {
+    if (/^(?:iframe|frame|object|embed)$/.test(at.localName)) {
+      let inside; try { inside = at.contentDocument; } catch { /* another site's */ }
+      if (!inside) return JSON.stringify(null);
+      const box = at.getBoundingClientRect(), sx = at.offsetWidth ? box.width / at.offsetWidth : 1, sy = at.offsetHeight ? box.height / at.offsetHeight : 1;
+      const css = getComputedStyle(at);
+      x = (x - box.left) / sx - at.clientLeft - parseFloat(css.paddingLeft); y = (y - box.top) / sy - at.clientTop - parseFloat(css.paddingTop);
+      next = inside.elementFromPoint(x, y);
+    } else next = at.shadowRoot?.elementsFromPoint(x, y).find((e) => e.getRootNode() === at.shadowRoot); // words in a slot give the component itself first
+    if (!next || next === at) break;
   }
+  const way = [];
+  for (let z = at; z; z = z.assignedSlot ?? z.parentElement ?? z.getRootNode().host) way.push(z);
+  const big = (z) => { const b = z.getBoundingClientRect(); return z.localName === "canvas" || (b.width >= 200 && b.height >= 80); };
+  const hand = (z) => getComputedStyle(z).cursor === "pointer" || z.hasAttribute("onclick") || z.tabIndex >= 0;
+  const hit = way.find((z) => z.matches(controls)), own = way.find((z) => !/^(?:body|html)$/.test(z.localName) && hand(z)), words = at ? name(at) : "";
+  // The hand is inherited: what stands on the things around it counts too, but not all the words in them (a row holds other buttons).
+  const takes = (z) => hand(z) || z.matches(controls), signs = way.filter((z) => !/^(?:body|html)$/.test(z.localName) && takes(z)).flatMap((z) => [z.getAttribute("aria-label"), z.getAttribute("title"),
+    ...(z.getAttribute("aria-describedby") ?? "").split(/\\s+/).map((id) => id && z.ownerDocument.getElementById(id)?.textContent), [...z.children].find((c) => c.localName === "title")?.textContent]);
+  said.push(...signs.filter(Boolean));
+  const far = way.find((z) => z.localName === "label")?.control;
+  if (far) { const its = name(far); if (its) said.push(its); }
+  // A small picture, or a component that shows nothing of itself, without a word: it may listen without a hand.
+  if (at && !hit && !own && !words && !big(at) && (/^(?:img|svg)$/.test(at.localName) || at.ownerSVGElement || (at.localName.includes("-") && !at.shadowRoot))) return JSON.stringify(null);
+  // All that may take the press: the control, the thing with the hand, and the few words that stand right there.
+  for (const z of new Set([hit, own])) if (z) {
+    const its = name(z);
+    if (its) said.push(its); else if (z === hit || !big(z)) return JSON.stringify(null);
+  }
+  if (words.length <= 200) said.push(words);
   return JSON.stringify(said.join(" ").trim()); }`;
 /** The places a call by position touches, or undefined: it goes by the mouse as it stands, and nobody knows where that is. */
 function placesOf(tool: string, a: Record<string, unknown>): number[][] | undefined {
@@ -491,10 +497,14 @@ export class BrowserSnapshotMemory {
       throw new NotAttempted(`Not run: ${text.replace(/^### Error\n/, "").trim() || "the page cannot be read now"}`);
     };
     if (places) {
-      const m = /^### Result\n(".*"|null)$/m.exec(await ask("browser_evaluate", { function: `() => (${PLACES})(${JSON.stringify(places)})` })), what = m ? JSON.parse(JSON.parse(m[1]!) as string ?? "null") as string | null : null;
-      const use = "Take browser_snapshot and click the ref of what you mean.";
-      if (what === null) throw new NotAttempted(`Not run: what lies at that place has no name that can be read, so nobody can tell what the click does. ${use}`);
-      if (risks([what || "-"]).size) throw new NotAttempted(`Not run: at that place lies ${quoted(what)}. ${use}`);
+      for (const [x, y] of places) {
+        // A row shows its buttons when the mouse comes: so the mouse goes there first, then the page is asked.
+        await ask("browser_mouse_move_xy", { x, y });
+        const m = /^### Result\n(".*"|null)$/m.exec(await ask("browser_evaluate", { function: `() => (${PLACE})(${JSON.stringify([x, y])})` })), what = m ? JSON.parse(JSON.parse(m[1]!) as string ?? "null") as string | null : null;
+        const use = "Take browser_snapshot and click the ref of what you mean.";
+        if (what === null) throw new NotAttempted(`Not run: what lies at that place has no name that can be read, so nobody can tell what the click does. ${use}`);
+        if (risks([what || "-"]).size) throw new NotAttempted(`Not run: at that place lies ${quoted(what)}. ${use}`);
+      }
       return args;
     }
     let given = args;

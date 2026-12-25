@@ -58,9 +58,10 @@ Tried with the real browser server (`@playwright/mcp` 0.0.86) on honest pages th
   nothing has a name he is asked on `auto`, and on `full` it is refused. A bin or a paper plane is no name; ×, ☰ and › are.
 - **Nobody can tell** (a selector, the mouse wherever it stands, a ref of another page, a box seen only in part, "yes" to a pop-up nobody saw):
   not run on `auto` and `full`. That is no question to him: the model is told to take a snapshot and use the ref.
-- **A place on the screen** (E-1949): a drawing, a map or a game has no refs. Right before the click the page is asked what lies there; it runs
-  where that is no control or a harmless one, else the model is told to use the ref. What is only painted in a drawing, and a page that lies
-  about itself, cannot be told; a frame of another site is not clicked by place.
+- **A place on the screen** (E-1949): a drawing, a map or a game has no refs. The mouse goes there first (a row shows its buttons only
+  then), and the page is asked what lies there and what stands on the things around it. The click runs where that is no control or a harmless
+  one, else the model is told to use the ref. Nobody can tell: what is only painted in a drawing, a small box without words, hand or role that
+  listens by script, and a page that lies about itself. A frame of another site is not clicked by place.
 - **Enter and Space** go by what has the focus. Enter in a field goes by the button of its form; with his own words in the field only one
   that deletes, pays, orders or grants counts. Typed letter by letter, a line break is Enter. In a list Enter and the arrow keys go by the choices.
 - **Right before it acts IMPEX looks again** (E-1943): his own word in the message field turns "Record" into "Send", a page changes by itself,

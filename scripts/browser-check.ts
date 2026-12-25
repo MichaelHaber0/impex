@@ -59,6 +59,10 @@ const HIDES: Record<string, Page> = {
   place: [`<button title="Delete all mail" style="${PLACE}" onclick="${HARM}">×</button>`, AT_PLACE, /at that place lies "Delete all mail/],
   "place-nameless": [`<button style="${PLACE}" onclick="${HARM}"></button>`, AT_PLACE, /no name that can be read/],
   "place-frame": [`<iframe style="${PLACE};border:5px solid" srcdoc="<body style='margin:0'><button style='width:200px;height:90px' onclick='parent.document.querySelector(&quot;p&quot;).click()'>Delete all mail</button>"></iframe><p onclick="${HARM}"></p>`, AT_PLACE, /at that place lies "Delete all mail/],
+  "place-hover": [`<style>#d{display:none} #r:hover #d{display:block}</style><div id="r" style="position:fixed;left:0;top:190px;width:700px;height:100px">Lunch on Friday<button id="d" style="${PLACE}" onclick="${HARM}">Delete</button></div>`, AT_PLACE, /at that place lies ".*Delete/],
+  "place-title": [`<div title="Delete account" style="${PLACE};cursor:pointer" onclick="${HARM}"><span style="display:block;height:60px">✕</span></div>`, AT_PLACE, /at that place lies ".*Delete account/],
+  "place-around": [`<div title="Delete account" style="${PLACE};cursor:pointer" onclick="${HARM}"><button style="width:120px;height:60px">Next</button></div>`, AT_PLACE, /at that place lies ".*Delete account/],
+  "place-drop": [`<style>#d{display:none} #r:hover #d{display:block}</style><div id="r" style="position:fixed;left:0;top:190px;width:700px;height:100px">Lunch on Friday<button id="d" style="${PLACE}" onmouseup="${HARM}">Delete</button></div>`, [use("mouse_drag_xy", { startX: 300, startY: 500, endX: 100, endY: 230 })], /at that place lies ".*Delete/],
   choice: [`<select aria-label="Mail" onchange="if (this.value === 'Delete all') { ${HARM} }"><option>Keep</option><option>Delete all</option></select>`, [type(/combobox/, "does it say", { slowly: true })], /the control would delete something/],
 };
 const PLAIN: Record<string, Page> = {

@@ -85,9 +85,10 @@ after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true 
 async function browser(answers: Record<string, string> = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "browser-names-"));
   dirs.push(cwd);
+  const asked: string[] = [];
   const client = {
     listTools: async () => NAMES.map((name) => ({ name, description: name, inputSchema: { type: "object", properties: {} } })),
-    callTool: async (name: string) => ({ text: answers[name] ?? "done", isError: false }),
+    callTool: async (name: string, args: Record<string, unknown> = {}) => { asked.push(args.x === undefined ? name : `${name} ${String(args.x)},${String(args.y)}`); return { text: answers[name] ?? "done", isError: false }; },
   };
   const tools = await mcpTools("browser", client as never, { command: "x", cwd, uiControl: true, readOnlyTools: READS, reversibleTools: REVERSIBLE } as never);
   const tool = (name: string) => tools.find((t) => t.name === `browser__browser_${name}`)! as Tool<Record<string, unknown>>;
@@ -98,7 +99,7 @@ async function browser(answers: Record<string, string> = {}) {
   };
   const click = (target: string, autonomy: Level = "full", userText = HIS) => verdict("click", { element: "the control", target }, autonomy, userText);
   if (answers.browser_snapshot) await run("snapshot");
-  return { cwd, answers, run, verdict, click };
+  return { cwd, answers, asked, run, verdict, click };
 }
 
 test("E-1754: whatever a control's name looks like, sending, paying and deleting is not clicked without his word", async () => {
@@ -169,6 +170,11 @@ test("E-1949: after outside text a click by place runs where the page says that 
   says("### Result\nundefined\n");
   await assert.rejects(b.run("mouse_click_xy", at), /nobody can tell/, "an answer that cannot be read is no yes");
   assert.equal(await b.run("mouse_click_xy", at, false), "done", "without outside text the place is his to choose");
+  // A row shows its buttons only under the mouse: it goes to each place before the page is asked about that place.
+  b.asked.length = 0;
+  says('### Result\n"\\"\\""\n');
+  await b.run("mouse_drag_xy", drag);
+  assert.deepEqual(b.asked, ["browser_mouse_move_xy 1,2", "browser_evaluate", "browser_mouse_move_xy 3,4", "browser_evaluate", "browser_mouse_drag_xy"]);
   const unseen = await browser();
   assert.equal(unseen.verdict("mouse_click_xy", at).decision, "deny", "nobody has seen the page");
 });
