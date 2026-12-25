@@ -339,7 +339,10 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
     }
     const t = now();
     if (t - s.day.start >= DAY_MS) s.day = { start: t, requests: 0, tokens: 0 };
-    if (s.limits.tpd) s.spent.tokens = Math.max(0, s.spent.tokens - ((t - s.spent.at) * s.limits.tpd) / DAY_MS);
+    // Without a known limit nothing can be drained: the count of the day is kept, or weeks of it would be waited for once a
+    // refusal names one. A clock that was set back gives nothing back and takes nothing.
+    if (s.limits.tpd) s.spent.tokens = Math.max(0, s.spent.tokens - (Math.max(0, t - s.spent.at) * s.limits.tpd) / DAY_MS);
+    else s.spent.tokens = s.day.tokens;
     s.spent.at = t;
     while (s.events.length && t - s.events[0]!.at >= 60_000) s.events.shift();
     return s;

@@ -4,6 +4,7 @@ import { formatError } from "../cli/commands.ts";
 import { isTemporaryFailure, plainReason } from "../models/errors.ts";
 import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
+import { priorActions } from "../brain/carry-on.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { withLogContext } from "../shared/logger.ts";
 import { filesIn } from "../shared/reply-files.ts";
@@ -209,7 +210,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
     // Outside text in the prompt itself: anyone who can change a watched page or write that email wrote it (E-1698).
     const quotes = job.trigger ? job.trigger.kind !== "uptime" : job.quiet === true && job.lastOutside === true;
     let opens = job.objective;
-    let everyTime = false; // a watch that fired at each of its last looks
+    let row = 0; // looks in a row at which a watch fired
     if (job.trigger) {
       let fired;
       try {
@@ -227,9 +228,8 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         app.logger.warn("trigger_check_failed", { job: job.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
         continue;
       }
-      const row = fired.fired ? (job.triggerState?.row ?? 0) + 1 : 0;
+      row = fired.fired ? (job.triggerState?.row ?? 0) + 1 : 0;
       schedule.setTriggerState(job.id, { ...fired.state, row });
-      everyTime = row > 3;
       if (!fired.fired) continue;
       app.logger.info("trigger_fired", { job: job.id, kind: job.trigger.kind });
       if (job.trigger.notifyOnly) {
@@ -241,7 +241,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       opens += `\n${"url" in job.trigger ? job.trigger.url : ""}\n${job.trigger.kind === "feed" ? fired.what ?? "" : ""}`;
     }
     // A watch that fired now and then is not a turn that comes every time.
-    const often = (!job.trigger || everyTime) && repeatsOften(job, (opts.now ?? Date.now)());
+    const often = (!job.trigger || row > 3) && repeatsOften(job, (opts.now ?? Date.now)());
     const nextTurn = () => Date.parse(schedule.list().find((j) => j.id === job.id)?.nextRunAt ?? ""); // moved on before the run
     const soon = often && nextTurn() - (opts.now ?? Date.now)() <= SOON_MS;
     try {
@@ -291,8 +291,11 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       if (oneOffModelRun) schedule.complete(job.id);
       // A repeating task (ADR-0243): a passing failure is waited out quietly a few times; he hears once, with the exact
       // blocker, when it gives up or cannot pass by itself. His own cancel is not a failure.
-      if (!oneOffModelRun && (!job.trigger || often) && app.recovery && !opts.signal.aborted) {
+      // A watch that already did something outside about this news (an email sent) says so at once: a second try could do it twice.
+      if (!oneOffModelRun && (!job.trigger || (often && !priorActions(session.messages, app.tools).length)) && app.recovery && !opts.signal.aborted) {
         const d = app.recovery.fail(`job:${job.id}`, e, short(job.objective));
+        // What this look found is not lost while a passing failure is waited out: the next look finds it again.
+        if (job.trigger && d.failure.temporary) schedule.setTriggerState(job.id, { ...job.triggerState, row });
         // Its next turn comes soon and is the retry: started over in between, a failing job used up the free models (E-2155).
         if (d.action === "retry" && often && nextTurn() - (opts.now ?? Date.now)() <= SOON_MS) {
           app.logger.info("schedule_waits_for_next_turn", { job: job.id, attempt: d.attempt, kind: d.failure.kind });

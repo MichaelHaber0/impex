@@ -13,7 +13,7 @@ import { ProviderFailure } from "../../src/models/errors.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { createSchedule, repeatsOften, type Repeat } from "../../src/scheduler/store.ts";
 import { runDueJobs } from "../../src/scheduler/runner.ts";
-import type { AdapterResult, CatalogEntry, ModelRequest, ProviderAdapter, ProviderId } from "../../src/models/types.ts";
+import type { AdapterResult, CatalogEntry, ChatMessage, ModelRequest, ProviderAdapter, ProviderId } from "../../src/models/types.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { smallModelNote } from "../../src/brain/evidence.ts";
 import { testApp } from "./helpers.ts";
@@ -111,10 +111,10 @@ test("E-2156: two gateways that refuse in the same words do not end a request wh
 });
 
 /** The runner with the model's part replaced: what it is told about each run, and what he reads. */
-function scripted(text: string) {
+function scripted(text: string | ((prompt: string, session: { messages: ChatMessage[] }) => string)) {
   const { app } = testApp({});
   const often: unknown[] = [], told: string[] = [];
-  const handle = async (_s: unknown, _t: string, h: { often?: string }) => { often.push(h.often); return { text, steps: [], notices: [] }; };
+  const handle = async (session: { messages: ChatMessage[] }, prompt: string, h: { often?: string }) => { often.push(h.often); return { text: typeof text === "string" ? text : text(prompt, session), steps: [], notices: [] }; };
   let now = T0;
   const s = createSchedule(path.join(tmp(), "schedule.json"), () => now);
   const opts = { deliver: async (_j: unknown, t: string) => void told.push(t), signal: new AbortController().signal, now: () => now };
@@ -138,6 +138,30 @@ test("E-2157: a watch that fires at every look counts as a job that repeats ofte
   } finally { globalThis.fetch = real; }
 });
 
+test("E-2157: what a busy watch found while the models were away is told once they are back, and a run that had already sent something is not done twice", async () => {
+  let news = 0, away = false, sends = false;
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => { news++; return new Response(`<rss><channel>${Array.from({ length: news }, (_, i) => `<item><title>News ${news - i}</title><link>https://a.example/${news - i}</link></item>`).join("")}</channel></rss>`, { headers: { "content-type": "application/rss+xml" } }); }) as typeof fetch;
+  try {
+    const r = scripted((prompt, session) => {
+      if (sends) session.messages.push({ role: "assistant", text: "", toolCalls: [{ id: "c1", name: "send_it", input: {} }] }, { role: "tool", toolCallId: "c1", text: "Sent." });
+      if (away) throw new Error("fetch failed: ECONNRESET");
+      return `Found ${[...prompt.matchAll(/News (\d+)/g)].map((m) => m[1]).join(", ")}.`;
+    });
+    r.s.add({ objective: "Tell me what is new", at: T0, repeat: "none", everyMs: 30 * MIN, trigger: { kind: "feed", url: "https://93.184.216.34/" } as never });
+    for (let i = 0; i < 5; i++) await r.turn(); // the first look only takes the baseline
+    assert.equal(r.told.length, 4);
+    away = true; await r.turn(); await r.turn();
+    assert.equal(r.told.length, 4, "a passing failure is waited out");
+    away = false; await r.turn();
+    assert.match(r.told.at(-1)!, /Found 8, 7, 6\./);
+    away = true; sends = true; await r.turn();
+    assert.match(r.told.at(-1)!, /^Scheduled task failed/, "it had sent something: he hears of it at once");
+    away = false; sends = false; await r.turn();
+    assert.match(r.told.at(-1)!, /Found 10\./);
+  } finally { globalThis.fetch = real; }
+});
+
 test("E-2158: 'nothing new' from a small model stays silent too", async () => {
   const r = scripted(`NO_UPDATE${smallModelNote("groq/small")}`);
   r.s.add({ objective: "Tell me only when there is news", at: T0, repeat: "none", everyMs: 30 * MIN, quiet: true });
@@ -155,4 +179,16 @@ test("E-2159: a day's tokens come back steadily, and a refusal's own count is be
   a.ledger.limited("groq/g", { message: "Rate limit reached on tokens per day (TPD): Limit 200000, Used 193487, Requested 7464. Please try again in 6m50.832s.", retryAfterMs: 1 });
   a.clock.t += 1000;
   assert.ok(Math.abs(a.ledger.waitMs("groq/g", 7_464) - 409_832) < 90_000, String(a.ledger.waitMs("groq/g", 7_464)));
+});
+
+test("E-2159: weeks of use without a known limit are not waited for once a refusal names one, nor is a clock that was set back", () => {
+  const clock = { t: T0 }, l = createLedger({ now: () => clock.t });
+  const use = (tokens: number) => l.settled("gemini/g", { call: l.begin("gemini/g", tokens), tokens });
+  for (let day = 0; day < 30; day++) { use(80_000); clock.t += 24 * HOUR; }
+  l.limited("gemini/g", { message: "You exceeded your current quota. Quota exceeded for metric: generate_content_free_tier_input_token_count, limit: 250000, quotaId: GenerateContentInputTokensPerModelPerDay-FreeTier" });
+  clock.t += 2 * HOUR;
+  assert.equal(l.waitMs("gemini/g", 8_000), 0);
+  use(20_000);
+  clock.t -= 24 * 30 * HOUR;
+  assert.equal(l.waitMs("gemini/g", 8_000), 0);
 });
