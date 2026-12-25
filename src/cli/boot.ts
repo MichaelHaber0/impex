@@ -22,6 +22,7 @@ import { takeData } from "../shared/own-files.ts";
 import { childEnv } from "../tools/builtin/pc.ts";
 import { watchProgram } from "../tools/builtin/protected.ts";
 import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
+import { shareClaude } from "./sync-claude.ts";
 import { startAutomations } from "../automations/index.ts";
 import { startBridge } from "../bridge.ts";
 import { SERVICE_RESTART_CODE, cleanEnv, installHelper, nextPort, relaunchNote, restartMode, startRelauncher, takeMarker, writeMarker, type UpdateMarker } from "../self/restart.ts";
@@ -428,6 +429,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
     }
     // One memory with the server (ADR-0037): merge now and every 15 minutes, when IMPEX_SYNC_HOST is set.
     const target = syncTarget();
+    shareClaude(a, target); // one key and one count for the paid Claude models on both machines (ADR-0401)
     if (target) {
       const mergeAside = () => {
         try {

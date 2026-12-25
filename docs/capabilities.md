@@ -9,16 +9,22 @@ to 0031 are `docs/decisions/0028-models-coding-self-edit.md`; Stage 4 (ADR-0086)
 Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 
 ## Models and routing
+- Paid help from Claude (ADR-0401, ADR-0402; mocked, no key was ever used): the one exception to $0. Claude Opus 5.6 and Sonnet 5.6 on the
+  key of the owner's organization, never $100 in total ($49 PC, $40 server, $2 a day on each, $1.60 a call, `IMPEX_TASK_BUDGET_USD` a task and
+  model). One door for every request (`src/models/paid/gate.ts`), a count that is written before a call is sent and only grows (`spend.ts`),
+  the organization read from every reply, one count for both machines (`src/cli/sync-claude.ts`), the key locked in its file (`lock.ts`). Asked only when the free models failed
+  the checks twice, a very hard task is stuck, no free model answers such work, or he names one (`src/brain/paid-help.ts`); never by
+  schedules, other programs or the public line. He enters the key in the window (Models page); one sent in a chat goes to no model.
 - Inside the free limits (ADR-0355, E-1360..E-1369, mocked with the refusals met live): loaded tool groups give way before a
   private request is refused for size; a reply cap (Groq's OTPM) is learned; a model that refuses for hours is asked once a day;
   unattended work leaves half of each small daily allowance to the owner; on the public line a model that refuses is left and the next answers.
 - `second_opinion` (ADR-0356): asks ChatGPT through the owner's own Codex sign-in on his PC, text only, 10 a day, never private
   data, unattended work or the public line. Its code answered live on the PC (2026-12-22); a model picking it in a real chat is mocked.
 - Cost (ADR-0211, ADR-0214, mocked): the router skips a paid model whose worst case exceeds the task's remaining budget; `cost_report` and `GET /v1/costs` read the usage ledger by day, model and session and flag a $0 breach; the rules and the free against paid list are in `docs/cost-architecture.md`.
-- Model router (`src/models/router.ts`): Claude → Groq, retries, rate-limit waits, budgets; model calls go through it only.
-- Credit-aware model choice (ADR-0015): Claude model and effort default to `auto` (Opus → Sonnet → Haiku → free Groq models
-  as today's budget is used; `app.modelPlan()`); Groq default `openai/gpt-oss-120b`, then the other free Groq models. Models
-  are added via `src/models/catalog.ts` (prices, optional long-prompt tier, `serverFallback`).
+- Model router (`src/models/router.ts`): free models take over from each other, retries, rate-limit waits, budgets; every free call goes
+  through it, and it never sees the paid Claude models.
+- Groq default `openai/gpt-oss-120b`, then the other free Groq models. Models are added via `src/models/catalog.ts` (prices, optional
+  long-prompt tier, `serverFallback`). The credit-aware choice of a Claude model (ADR-0015) is no longer in use.
 - A custom OpenAI-compatible provider (`IMPEX_CUSTOM_*`, ADR-0020 to 0026).
 - The local Ollama through its own API with a context sized to each request (ADR-0111, `src/models/providers/ollama.ts`,
   `IMPEX_OLLAMA_CONTEXT`: auto by this computer's memory, 0 for Ollama's own setting); mocked only, not yet live-checked.

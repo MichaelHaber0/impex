@@ -89,7 +89,7 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
-| `IMPEX_DAILY_BUDGET_USD` | `0` | a number greater than or equal to 0 | PC or server | yes | What IMPEX may spend on paid models in a day; 0 keeps it free. |
+| `IMPEX_DAILY_BUDGET_USD` | `0` | a number greater than or equal to 0 | PC or server | yes | What IMPEX may spend on paid models in a day, apart from Claude Opus 5.6 and Sonnet 5.6, whose limits are fixed (ADR-0401); 0 keeps it free. |
 | `IMPEX_PAID_SERVICES` |  | comma-separated: sms, elevenlabs, openai | PC or server | yes | Services billed per use that may run (ADR-0094, E-85); none by default, and a daily budget above 0 does not switch them on. |
 | `IMPEX_TASK_BUDGET_USD` | `0.5` | a number greater than 0 | PC or server | yes | The most one task may spend on paid models. |
 | `IMPEX_TASK_TIMEOUT_MS` | `0` | 0 (no limit) or an integer from 5000 to 86400000 | PC or server | yes | How long one task may run, in milliseconds; 0 means no limit and Michael stops it himself. |
@@ -156,7 +156,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_TELEGRAM_CHAT_IDS` (secret) |  | comma-separated numeric chat ids | PC or server | yes | The chats the bot answers; empty, it only tells each sender their own id (ADR-0103). |
 | `IMPEX_TELEGRAM_ROLE` |  | primary \| standby | PC or server | no | Two copies with one bot (ADR-0086): unset, the server answers and a PC with IMPEX_SYNC_HOST stands by. |
 | `IMPEX_SCHEDULE_TO_TELEGRAM` | `off` | on \| off | PC or server | no | on: every scheduled result goes to Telegram too, not only reminders. |
-| `IMPEX_LOCK_DIR` | `~/.impex` | a folder | PC or server | no | Folder of the lock that keeps one Telegram listener per bot on this machine. |
+| `IMPEX_LOCK_DIR` | `~/.impex` | a folder | PC or server | no | Folder outside the project for the lock that keeps one Telegram listener per bot on this machine and, on the PC, a second copy of what the paid Claude models have cost. |
 | `GMAIL_CLIENT_ID` (secret) |  | an OAuth client id | PC or server | yes | Gmail tools: a Google Cloud OAuth client of type Desktop app; then run npm run gmail:auth. |
 | `GMAIL_CLIENT_SECRET` (secret) |  | an OAuth client secret | PC or server | yes | Gmail tools: that client's secret. |
 | `GMAIL_REFRESH_TOKEN` (secret) |  | a refresh token | PC or server | yes | Gmail tools: the token npm run gmail:auth prints. |
@@ -391,9 +391,9 @@ Left in the table so an old `.env` line is explained. Nothing needs them; delete
 | `IMPEX_SALES_ORDERING_TOKEN` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
 | `BREVO_API_KEY` | Read only by the two older Saunders outreach engines, retired by ADR-0108; the Business OS uses each business's own connected key. |
 | `BRAVE_SEARCH_API_KEY` | Read only by the two older Saunders outreach engines, retired by ADR-0108; the Business OS uses each business's own connected key. |
-| `IMPEX_CLAUDE_MODEL` | The Claude API is no longer called (src/app.ts leaves the anthropic adapter out); only comments name it. |
-| `IMPEX_CLAUDE_EFFORT` | The Claude API is no longer called; only comments name it. |
-| `ANTHROPIC_API_KEY` | No model uses it; npm start reads it only to keep it out of a start-up error. |
+| `IMPEX_CLAUDE_MODEL` | Never read: the paid help from Claude (ADR-0401) is Opus 5.6 and Sonnet 5.6, and nothing else can be set. |
+| `IMPEX_CLAUDE_EFFORT` | Never read: how hard the paid help from Claude thinks is fixed in the code (ADR-0402). |
+| `ANTHROPIC_API_KEY` | No model uses it: Opus 5.6 and Sonnet 5.6 take only the key entered on the Models page (ADR-0401). npm start reads it only to keep it out of a start-up error. |
 | `IMPEX_LOCAL_IMAGE_URL` | Listed in the old .env.example but never read: the image tool's local option is not connected to any setting. |
 | `IMPEX_LOCAL_IMAGE_MODEL` | Listed in the old .env.example but never read. |
 | `WHATSAPP_TOKEN` | The WhatsApp integration was retired; start-up says the old value is ignored and logs still hide it. |

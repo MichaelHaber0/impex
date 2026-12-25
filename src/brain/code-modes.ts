@@ -148,7 +148,7 @@ function folderKey(p: unknown): string {
   return process.platform === "win32" ? dir.toLowerCase() : dir;
 }
 
-interface CheckRun { base: string; filter: string; label: string; passed: boolean; /** E-122: why this pass proves nothing. */ hollow?: string | undefined }
+export interface CheckRun { base: string; filter: string; label: string; passed: boolean; /** E-122: why this pass proves nothing. */ hollow?: string | undefined }
 
 /** A run of tests, a typecheck, a build or a workspace script that really ran: its result proves or disproves the code. */
 export function isCheckStep(s: StepRecord): boolean {
@@ -160,7 +160,7 @@ export function isCheckStep(s: StepRecord): boolean {
  * declined, or a run_checks/self_check that could not start, such as a project with no "lint" script). The lint and
  * audit kinds are left out: they also fail on problems that were there before the change.
  */
-function checkRun(s: StepRecord): CheckRun | undefined {
+export function checkRun(s: StepRecord): CheckRun | undefined {
   if (s.denied || s.approved === false) return undefined;
   const i = inputOf(s);
   if (s.tool === "run_checks") {

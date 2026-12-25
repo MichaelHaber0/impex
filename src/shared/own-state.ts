@@ -10,6 +10,10 @@ import type { OwnFile, OwnFolder } from "./own-files.ts";
 const switchedOn = (now: Buffer): boolean => {
   try { return (JSON.parse(now.toString("utf8")) as { halted?: unknown }).halted === true; } catch { return false; }
 };
+/** The paid Claude models (ADR-0401) may always be switched off from outside, never on. */
+const switchedOff = (now: Buffer): boolean => {
+  try { return (JSON.parse(now.toString("utf8")) as { on?: unknown }).on === false; } catch { return false; }
+};
 /** The same for the businesses' stop: another process may stop more, never less. */
 const stopsNoLess = (now: Buffer, was: Buffer | undefined): boolean => {
   type Stops = { global?: unknown; businesses?: Record<string, unknown> };
@@ -32,6 +36,7 @@ export const OWN_STATE: readonly string[] = [
   "photon-queue.json", "telegram-queue.json", "whatsapp-queue.json", "photon-chats.json", "telegram.json", "whatsapp.json", "email.json", // his messages
   "inbox.json", "quiet-held.json", "quiet-hours.json", "notify-prefs.json", "push.json", "email-sent.json", // what reaches him, and what was sent
   "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", // what IMPEX is connected to
+  "paid-claude.json", // the locked key and the switch of the paid Claude models
   "outside-text.json", // which files hold text from outside
   "maintenance/products.json", "adapters/index.json", "tools/index.json", "businesses/stop.json", "businesses/constitution.json",
   "self-heal/last-good.stamp", // the fingerprint that says which copy of IMPEX's source may be put back
@@ -43,6 +48,7 @@ const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "ins
 /** Files in the data folder a change of which says nothing in his name, or that others write on purpose. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {
   "log.jsonl": "record", "usage.jsonl": "record", "tasks.jsonl": "record", "strategy.jsonl": "record", "pc-audit.jsonl": "record", "notify-history.json": "record",
+  "claude-spend.jsonl": "a count that only grows, checked against its second copy and the other computer", "claude-spend.json": "the same",
   "code-scores.json": "measured", "model-limits.json": "measured", "model-rotation.json": "measured", "model-scout.json": "measured", "model-speed.json": "measured",
   "health.json": "last run", "automations.json": "last run", "telegram-offset.json": "last seen", "second-opinion.json": "count of a day", "photon-welcomed.json": "said once",
   "research-cache.json": "text from outside, read as such", "observer-hooks": "text from outside, read as such",
@@ -58,7 +64,7 @@ const HIS = new Set(["hooks.json"]);
 export function ownStateFiles(selfRoot: string, dataDir: string, linked = false, settings: string[] = [path.join(selfRoot, ".env")]): OwnFile[] {
   const at = (name: string): OwnFile => ({
     file: path.join(dataDir, name), name: `data/${name}`,
-    ...(HIS.has(name) ? { his: true } : {}), ...(name === "halt.json" ? { accept: switchedOn } : name === "businesses/stop.json" ? { accept: stopsNoLess } : {}),
+    ...(HIS.has(name) ? { his: true } : {}), ...(name === "halt.json" ? { accept: switchedOn } : name === "paid-claude.json" ? { accept: switchedOff } : name === "businesses/stop.json" ? { accept: stopsNoLess } : {}),
   });
   let businesses: string[] = [];
   try { businesses = fs.readdirSync(path.join(dataDir, "businesses"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `businesses/${e.name}/profile.json`); } catch { /* none */ }

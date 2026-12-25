@@ -160,7 +160,7 @@ export async function ask(api: Api, text: string, limitMs: number, fetchFn: Fetc
   const res = await fetchFn(`${api.base}/v1/messages`, {
     method: "POST",
     headers: { authorization: `Bearer ${api.token}`, "content-type": "application/json" },
-    body: JSON.stringify({ text, stream: true }),
+    body: JSON.stringify({ text, stream: true, freeOnly: true }),
     signal: AbortSignal.timeout(limitMs),
   });
   if (res.status !== 200 || !res.body) throw new Error(`/v1/messages answered HTTP ${res.status}`);
