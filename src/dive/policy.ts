@@ -188,6 +188,7 @@ export function mustSay(step: Step, f: Front | undefined, c: Control | undefined
   if (step.do === "keys") {
     let chords: string[][];
     try { chords = parseKeys(step.keys ?? ""); } catch { return false; }
+    if (chords.some(unknownKey) && !isTerminal(f, c) && !FIELD.test(type) && !isWriting(f)) return true;
     if (!chords.some((k) => k.includes("enter") || k.includes("space")) || isTerminal(f, c) || isLauncher(f, c)) return false;
     if (PRESSED.test(type)) return BUTTON.test(type) || !MESSAGE_FIELD.test(c!.name);
     return chords.some((k) => k.includes("enter")) && !isWriting(f) && !takesLines(f, c) && !LOOKUP_FIELD.test(c?.name ?? "") && !ADDRESS_FIELD.test(c?.name ?? "");
@@ -195,6 +196,8 @@ export function mustSay(step: Step, f: Front | undefined, c: Control | undefined
   return /^(?:click|double_click|drag)$/.test(step.do) && !FIELD.test(type) && !(isWriting(f) && !BUTTON.test(type));
 }
 
+/** A key that deletes, or whose meaning only the program knows. */
+const unknownKey = (chord: readonly string[]) => (chord.includes("ctrl") || chord.includes("delete")) && !/^(?:enter|space|[acfltvxyz]|tab|home|end|left|right|up|down)$/.test(chord.at(-1)!);
 const isLetter = (chord: readonly string[]) => [...chord.at(-1)!].length === 1 && !chord.includes("ctrl") && !chord.includes("win");
 const pastes = (chord: readonly string[]) => (chord.includes("v") && chord.includes("ctrl")) || (chord.includes("insert") && chord.includes("shift"));
 /** Keys that can press, send, delete or write something: what has the keyboard is looked at again right before each of them. */
@@ -312,7 +315,7 @@ export function judge(s: Situation): Decision {
     }
     if (moves(chord) && !has("backspace")) return chooses([]);
     if (has("space")) return pressed ? stricter(itself(), declared()) : allow;
-    if (!has("enter")) return (has("ctrl") || has("delete")) && !/^(?:[acfltvxyz]|tab|home|end|left|right|up|down)$/.test(chord.at(-1)!) ? declared() : allow;
+    if (!has("enter")) return unknownKey(chord) ? declared() : allow;
     // Looking something up "sends" and "starts" things in a way: what is written there was judged already.
     return (LOOKUP_FIELD.test(control?.name ?? "") || isLauncher(front, control)) && /^(?:sends|runs)$/.test(step.effect ?? "") ? enter(has("ctrl")) : stricter(enter(has("ctrl")), declared());
   }

@@ -86,6 +86,30 @@ test("tool calls run one after the other and each gets its answer; a cancelled o
   brain.close();
 });
 
+test("two calls without an id are both done", async () => {
+  let done = 0;
+  const { brain, sockets } = start({ call: async () => { done++; await sleep(2); return {}; } });
+  sockets[0]!.up();
+  sockets[0]!.say({ toolCall: { functionCalls: [{ name: "act", args: {} }, { name: "act", args: {} }] } });
+  await sleep(20);
+  assert.equal(done, 2);
+  brain.close();
+});
+
+test("a call that waits behind another is not done any more once it is cancelled, the connection is lost or Dive is closed (E-1834)", async () => {
+  for (const end of ["cancelled", "lost", "closed"]) {
+    const order: string[] = [];
+    const { brain, sockets } = start({ call: async (c) => { order.push(c.id); await sleep(5); return {}; } });
+    const ws = sockets[0]!;
+    ws.up();
+    ws.say({ toolCall: { functionCalls: [{ id: "a", name: "act", args: {} }, { id: "b", name: "act", args: {} }] } });
+    if (end === "cancelled") ws.say({ toolCallCancellation: { ids: ["b"] } }); else if (end === "lost") ws.drop(1006); else brain.close();
+    await sleep(30);
+    assert.deepEqual(order, ["a"], end);
+    brain.close();
+  }
+});
+
 test("a lost connection goes on with the same talk; before Google cuts one it changes over", async () => {
   const { brain, sockets, log } = start();
   sockets[0]!.up();

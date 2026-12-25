@@ -218,12 +218,13 @@ export function createLiveBrain(o: LiveOptions): Brain {
   async function answer(asked: Array<{ id?: string; name?: string; args?: unknown }>, mine: number): Promise<void> {
     ev.thinking(true);
     // One after the other: the second click of an answer counts on the first.
-    for (const call of asked) {
-      const id = call.id ?? "";
-      calls.add(id);
+    const todo = asked.map((call, i) => ({ call, id: call.id ?? "", key: call.id ?? `without an id ${i}` }));
+    for (const { key } of todo) calls.add(key);
+    for (const { call, id, key } of todo) {
+      if (closed || mine !== round || !calls.has(key)) continue; // taken back while the one before was at work
       let response: Record<string, unknown>;
       try { response = await ev.call({ id, name: call.name ?? "", args: call.args ?? {} }); } catch (e) { response = { error: redact(e instanceof Error ? e.message : String(e)) }; }
-      if (mine !== round || !calls.delete(id)) continue; // cancelled, or asked over a connection that is gone
+      if (mine !== round || !calls.delete(key)) continue; // cancelled, or asked over a connection that is gone
       send({ toolResponse: { functionResponses: [{ id, name: call.name ?? "", response }] } });
     }
   }

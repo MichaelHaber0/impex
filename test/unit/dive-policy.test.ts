@@ -629,3 +629,13 @@ test("a password field gives nothing away, and after a tab nothing more is writt
   }
   for (const text of ["hello\t  world", "hello\t "]) assert.equal(at({ step: { do: "type", text }, control: { name: "Notes", type: "Edit" } }).do, "refuse", JSON.stringify(text));
 });
+
+test("a key that deletes or that only the program knows is not pressed before the model says what it does (E-1835)", () => {
+  const must = (keys: string, control: Control | undefined, app: string, effect?: string) => mustSay(Step.parse({ do: "keys", keys, effect }), { app, title: "x" }, control);
+  const file = { name: "Report", type: "ListItem" }, field = { name: "Notes", type: "Edit", value: "abc" };
+  for (const [keys, c, app] of [["delete", file, "explorer"], ["ctrl+d", file, "explorer"], ["ctrl+delete", undefined, "outlook"], ["ctrl+j", { name: "Inbox", type: "Document" }, "chrome"]] as const) {
+    assert.equal(must(keys, c, app), true, keys);
+    assert.equal(must(keys, c, app, "nothing"), false, `${keys}, said`);
+  }
+  for (const [keys, c, app] of [["delete", field, "chrome"], ["ctrl+delete", field, "chrome"], ["ctrl+c", file, "explorer"], ["ctrl+tab", undefined, "chrome"], ["down", file, "explorer"], ["delete", { name: "", type: "Document" }, "notepad"], ["ctrl+b", { name: "", type: "Document" }, "winword"]] as const) assert.equal(must(keys, c, app), false, keys);
+});

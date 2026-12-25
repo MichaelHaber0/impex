@@ -98,7 +98,7 @@ const ACT: ToolSpec = {
             keys: str("keys: for example enter, ctrl+s, or several in a row: down down enter"),
             amount: num("scroll: how far down in notches (up is negative). wait: seconds"),
             target: str("What you aim at, in a few words as it stands on the screen: Send button, search field. Always give it for clicks."),
-            effect: str("What this step itself does at once, as you see it in the picture; a click, enter or space without it is not done. nothing: also for moving, writing and looking, and when it opens a page, a box or a question in which one still has to agree. pays: costs money. sends: a message, post, form or file goes out. deletes: for good. allows: installs, shares, gives access. runs: a command or a downloaded program. ends: a subscription, a meeting, Windows.", EFFECTS),
+            effect: str("What this step itself does at once, as you see it in the picture; a click, enter, space, delete or a key with ctrl without it is not done. nothing: also for moving, writing and looking, and when it opens a page, a box or a question in which one still has to agree. pays: costs money. sends: a message, post, form or file goes out. deletes: for good. allows: installs, shares, gives access. runs: a command or a downloaded program. ends: a subscription, a meeting, Windows.", EFFECTS),
           },
         },
       },
