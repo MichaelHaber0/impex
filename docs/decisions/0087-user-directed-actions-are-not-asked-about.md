@@ -83,5 +83,7 @@ in a headline or on the button (order, checkout, submit, post), 40 because they 
 Known limits: behind "upload my photo" any file may go that holds no secret, and a bare "yes" or another language asks for no upload;
 names in other languages are not understood ("Löschen" is clicked, as before, E-1944); what changes in the moment between the last
 look and the press; a control that lies about its own name; a picture button without a name is refused on `full` though it may be harmless;
-an icon drawn with an empty box is not in the page's text at all, so only a click that lands on it is noticed.
+an icon drawn with an empty box is not in the page's text at all, so only a click that lands on it is noticed. Not noticed either: a
+picture without a text, an svg or a closed web component with a click of its own in the middle of a row, and Enter in a form whose first
+button is hidden. "Submit my timecard" lets any file without a secret go, and a file he only calls "the one from Anna" is no upload.
 Tests: `browser-controls-e1754`, `browser-hands-out-e1754`, `user-directed`.

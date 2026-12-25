@@ -101,7 +101,7 @@ export async function healthCheck(api: Api, fetchFn: Fetch = globalThis.fetch): 
 }
 
 /** The running IMPEX takes this script's token, and tells which autonomy and private routing it runs with. */
-export interface ApiFacts { autonomy: string; privateRouting: string; models: Array<{ provider: string; state: string; keepsPrivate: boolean }> }
+export interface ApiFacts { autonomy: string; privateRouting: string; models: Array<{ provider: string; state: string; keepsPrivate: boolean }>; /** It takes no orders from this script: only from its own window and the phone (ADR-0408). */ looksOnly?: boolean }
 export async function apiFacts(api: Api, fetchFn: Fetch = globalThis.fetch): Promise<{ verdict: Verdict; facts?: ApiFacts }> {
   if (!api.token) return { verdict: fail("IMPEX_API_TOKEN is not set in the PC's .env, so the live checks cannot talk to the running IMPEX. Run npm run setup, restart IMPEX, run this again.") };
   const headers = { authorization: `Bearer ${api.token}` };
@@ -112,8 +112,9 @@ export async function apiFacts(api: Api, fetchFn: Fetch = globalThis.fetch): Pro
     const m = await getJson(fetchFn, `${api.base}/v1/models`, { headers });
     if (m.status !== 200 || !Array.isArray(m.body?.models)) return { verdict: fail(`the token was accepted, but /v1/models answered HTTP ${m.status}${m.status === 200 ? " without a model list" : ""}`) };
     const models = (m.body.models as Array<{ provider?: unknown; state?: unknown; keepsPrivate?: unknown }>).map((x) => ({ provider: String(x.provider), state: String(x.state), keepsPrivate: x.keepsPrivate === true }));
-    const facts: ApiFacts = { autonomy: String(s.body?.autonomy ?? "unknown"), privateRouting: String(m.body?.privateRouting ?? "unknown"), models };
-    return { verdict: pass(`token accepted; autonomy ${facts.autonomy}, private routing ${facts.privateRouting}, ${models.filter((x) => x.state === "ready").length}/${models.length} models ready`), facts };
+    const order = await getJson(fetchFn, `${api.base}/v1/steer`, { method: "POST", headers, body: "{}" }); // says nothing, so it does nothing where it is taken
+    const facts: ApiFacts = { autonomy: String(s.body?.autonomy ?? "unknown"), privateRouting: String(m.body?.privateRouting ?? "unknown"), models, looksOnly: order.status === 403 };
+    return { verdict: pass(`token accepted; autonomy ${facts.autonomy}, private routing ${facts.privateRouting}, ${models.filter((x) => x.state === "ready").length}/${models.length} models ready${facts.looksOnly ? "; it takes orders only from its window and the phone" : ""}`), facts };
   } catch (e) {
     return { verdict: fail(`the API did not answer (${clip(e instanceof Error ? e.message : String(e), 80)})`) };
   }

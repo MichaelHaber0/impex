@@ -114,6 +114,7 @@ export async function main(argv: string[] = process.argv.slice(2), deps: Deps = 
     if (up && up.result !== "PASS") return skip("IMPEX is not answering (see health)");
     if (auth && auth.result !== "PASS") return skip("the running IMPEX did not take the token (see api)");
     if (!up || !auth) return skip(`needs the health and api checks (run with --only health,api,${id})`);
+    if (facts?.looksOnly) return skip("this IMPEX takes orders only from its own window and the phone, not from a script (ADR-0408). To run it: IMPEX_WINDOW_CHECK=off in .env and restart IMPEX, afterwards take the line out and restart again");
     return undefined;
   };
 
