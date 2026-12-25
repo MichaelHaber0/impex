@@ -19,10 +19,11 @@ Format:
 
 ## 2026-12-25: deploys 21 and 22, the way to his PC is open, four pull requests joined (Claude Code, deploy thread, PR 308; E-2045..E-2047)
 - Live: 21 = df7c4370 (long goals 2) on the server 07:37Z, b17560e6 on the PC 07:39Z; 22 = b3704c66 (safeword, PRs 242 and 290) on the server 18:18Z by its own updater, 00857dfe on the PC 18:20Z. The bridge units went in by hand 18:39Z: a job from the server was answered by his PC.
-- Joined here: PRs 299, 291, 293, 207. Added: the fence lets Node read the package.json beside `data/` (E-2047); the bridge test waits until the way is open, because `systemctl` waits for IMPEX alone.
-- Verified: the fence test with a real kernel fence as an ordinary user, red without the cure. Not verified: this release on PC and server.
+- Joined here: PRs 299, 291, 293, 207; after them 309, 310, 280 (small). Added: the fence lets Node read the package.json beside `data/` (E-2047); the bridge test waits until the way is open, because `systemctl` waits for IMPEX alone.
+- Verified: the fence test with a real kernel fence as an ordinary user, red without the cure.
 - Learned: a program that runs "in the fence" in a test with a stand-in fence proves nothing about the fence; after each deploy run one workspace program on the server.
-- Open: `shut` in `src/app.ts` should cover every fenced server, also one with only the Business OS on.
+- Live as deploy 23: 7c54dacd on the server 20:12Z, 2ad3ae60 on the PC 20:13Z; a workspace program, a test run in the fence and a job for the PC worked there.
+- Not changed, looked at: `shut` in `src/app.ts` leaves out a Linux desktop with the Business OS on and no fence. There the Business OS already refuses to run, and his own shell must not stop.
 
 ## 2026-12-25: a long goal tried away from the owner's IMPEX, and four small faults (Claude Code, branch claude/project-thread-gamt8u, after PR 282; E-2145..E-2151)
 - Changed: `scripts/own-impex.ts`, `scripts/live-verify.ts` (`--own`),

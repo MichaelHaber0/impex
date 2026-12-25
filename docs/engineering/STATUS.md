@@ -38,12 +38,12 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   "Verified capabilities vs not" below and in `docs/evals/`.
 - `docs/capabilities.json`: 75 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
 
-## What runs where (2026-12-25 18:45 UTC, from the deploy reports; `HANDOFF.md`)
+## What runs where (2026-12-25 20:45 UTC, from the deploy reports; `HANDOFF.md`)
 | Where | Runs `main` | Since (UTC) | Way back |
 |-|-|-|-|
-| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 00857df | 2026-12-25 18:20 | quit the window, `git reset --hard b17560e6` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261225T181930Z` in the PC's backups folder |
-| Server, owner's agent (`impex.service`) | b3704c66 | 2026-12-25 18:18 | by itself (updater), or the release folder `owner-df7c43708f58` before it; `.env` stays as it is |
-| Server, public iMessage line and its broker | 8815500 | 2026-12-25 05:17 | `rollback.sh` in `pre-public-line-8815500c-20261225T051302Z` |
+| Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 2ad3ae6 | 2026-12-25 20:13 | quit the window, `git reset --hard 00857dfe` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261225T201248Z` in the PC's backups folder |
+| Server, owner's agent (`impex.service`) | 7c54dac | 2026-12-25 20:12 | by itself (updater), or the release folder `owner-b3704c66dbb7` before it; `.env` stays as it is |
+| Server, public iMessage line and its broker | df7c437 | 2026-12-25 18:45 | `rollback.sh` in `pre-public-line-df7c4370-20261225T074614Z` |
 | Server, public website (`impex-public.service`) and its broker | 0cbd3cd | 2026-12-13 | public AI is off there |
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
