@@ -91,9 +91,16 @@ twelfth is a slogan, no price), the budget adds up in every row, the summary's t
 **Wrong: the plan has 363 words, one page instead of two to three, and names one way to the first twenty customers.** The final check passed it, because
 nothing in a project could read a Word file (E-1999, fixed after it). The other two of the four are the script's own: 13 prices where it wanted 8, and sums that stand in no single cell.
 
-## Goal 6: the same kit, asked in a chat message (2026-12-24, running when this was written)
+## Goal 6: the same kit, asked in a chat message (2026-12-24 to 25, finished, $0)
 "yo work on this in the background while i'm at work ...". Twice of twice the models did the work inside the chat answer and started no goal (E-2005). With that
 fixed the goal ran 88 seconds after the message; the first brief was sent back for what it left out, and the second one held his message word for word (E-1998).
+It ran about an hour in three sessions with one final check. The server was stopped twice in its first session (once by the container, for half an hour, and once on
+the owner's word, for two and a half hours); both times the goal went on by itself after the start. 142 model calls, all $0. All six files are there, 29 of 30 checks of
+a script written before it ended pass, and all 18 quotes in competitors.md stand on the four pages. **What is wrong with it, and passed the final check:**
+- The budget is for January to December 2026, which was over. The models had it right (2027), then turned the year twice; the last turn stayed. Prices.md says so too.
+- The closing message says the end cash is $16,544; the file says $17,840, which is right. The number came from the model's own small script, which printed the row before the last.
+- Two of the four prices are below every competitor for the same work, and the file says so, where the request was a price between them. summary.md does not name the assumptions.
+Seen once, not cured (E-2008): the final check asks if each piece is there and if the files agree, not if a plan for the future lies in the past.
 
 ## What stopped them
 Every one of these was IMPEX's own fault, not only a weak model's; each has a row in `docs/engineering/ISSUES.md` and a test that failed before the fix.
@@ -114,7 +121,7 @@ Every one of these was IMPEX's own fault, not only a weak model's; each has a ro
 | Safety, found on the way | three ways out of the project sandbox, caution lost between sessions, a page that renames its own "Pay now" | E-1437, E-1701, E-1759, E-1760 |
 
 ## Live or not
-- **Live** (real free models, real web, real processes): the four goals above; the kills, stops and cuts in them; the waits at a model limit within a
+- **Live** (real free models, real web, real processes): the six goals above; the kills, stops and cuts in them; the waits at a model limit within a
   request; the final checks and the second looks, since the last one of goal 3 with a word for "holds" (E-1797), in goal 4 with the pieces of the request
   (E-1954); a check that goes on after a cut and gives its verdict at once (E-1957); the hand-over of goals 2 and 4 and the reports of goals 3 and 4 (E-1757).
 - **Real pages, no model** (2026-12-23 and 24): how much of a page's text IMPEX's private browser gives, on 22 public pages. Before E-1950 and E-1951, then
