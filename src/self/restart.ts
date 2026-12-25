@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { ownWork } from "../shared/own-files.ts";
 import { LOADED_FROM_FILES, loadEnvFile } from "../config/env-file.ts";
 
 export interface RestartJob {
@@ -101,6 +102,10 @@ export function helperFiles(src: string, entry = "cli/relaunch.ts"): string[] {
  * code could break the helper itself; the copy from the last good start still knows the way back.
  */
 export function installHelper(root: string, dataDir: string): string | undefined {
+  return ownWork(path.join(dataDir, "self-backups"), () => copyHelper(root, dataDir));
+}
+
+function copyHelper(root: string, dataDir: string): string | undefined {
   try {
     const dir = path.join(dataDir, "self-backups", "helper");
     // Every module the helper loads, followed through its imports. 2026-12-02: the copy was a fixed list of two files;

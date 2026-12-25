@@ -20,6 +20,7 @@ import type { Category, Priority } from "../notify/courier.ts";
 import { withLogContext } from "../shared/logger.ts";
 import { filesIn } from "../shared/reply-files.ts";
 import { pause } from "../shared/sleep.ts";
+import { REPAIR } from "../maintenance/store.ts";
 import { nextPhase, type Phase } from "../missions/state.ts";
 import { classifyFailure } from "../recovery/classify.ts";
 import { GOAL_RUN, MAX_INTERRUPTED, type CutReason, type Goal } from "./store.ts";
@@ -235,6 +236,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       unattended: GOAL_RUN,
       request: goal.ask ?? goal.objective,
       mission: goal.id,
+      ...(REPAIR.test(goal.title) ? { freeOnly: true } : {}), // IMPEX's own work, not a goal he set (ADR-0402)
       onStep: (step) => {
         const next = nextPhase(phase, step, failedCheck);
         failedCheck = next.failedCheck;

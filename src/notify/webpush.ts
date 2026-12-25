@@ -3,6 +3,7 @@
 // aes128gcm (RFC 8291) using node:crypto. Keys and subscriptions live in data/push.json.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { writeFileAtomic } from "../shared/json-store.ts";
 import type { Channel } from "./notifier.ts";
 
 export interface PushSubscription { endpoint: string; keys: { p256dh: string; auth: string } }
@@ -65,7 +66,7 @@ export function createWebPush(o: { file: string; fetch?: typeof globalThis.fetch
   }
   const save = () => {
     try {
-      fs.writeFileSync(o.file, JSON.stringify(data, null, 2), { mode: 0o600 });
+      writeFileAtomic(o.file, JSON.stringify(data, null, 2), 0o600);
     } catch (e) {
       o.warn?.("push_save_failed", e instanceof Error ? e.message : String(e));
     }

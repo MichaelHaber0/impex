@@ -41,7 +41,7 @@ test("the website is three files and an icon, served with a policy that lets not
   assert.match(csp, /script-src 'self'(;|$)/); // no inline script, nothing from another site
   assert.equal(page.headers.get("x-frame-options"), "DENY");
   const html = await page.text();
-  assert.match(html, /<title>IMPEX<\/title>/);
+  assert.match(html, /<title>IMPEX&#x2063;&#x2060;<\/title>/);
   assert.equal(/<script(?![^>]*src=)/.test(html), false);
   assert.equal(/https?:\/\//.test(html.replace(/http:\/\/www\.w3\.org\/\S+/g, "")), false); // it loads nothing from the internet
   for (const [file, type] of [["/app.js", "text/javascript"], ["/app.css", "text/css"], ["/icon.svg", "image/svg+xml"]] as const) {

@@ -26,6 +26,8 @@ const ICON = path.join(SELF, "icon.png");
 const WINDOW_BACKGROUND = "#151515";
 const arg = (name) => { const a = process.argv.find((x) => x.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : undefined; };
 
+delete process.env.IMPEX_STARTED_BY; // opened by a program of IMPEX: the IMPEX this app starts is still his (ADR-0408)
+
 const APP_ID = "IMPEX.Desktop";
 app.setAppUserModelId(APP_ID);
 app.setName("IMPEX");
