@@ -41,7 +41,7 @@ function tools(app: App): Record<string, ServedTool<unknown>> {
         const run = queue.catch(() => {}).then(async () => {
           const session = id ? app.sessions.load(id) : app.orchestrator.createSession();
           if (!session) throw new Error(`Unknown session ${id}.`);
-          const r = await app.orchestrator.handle(session, text, { signal, noResume: true }); // the program that asked is told, and may ask again
+          const r = await app.orchestrator.handle(session, text, { signal, noResume: true, freeOnly: true }); // the program that asked is told, and may ask again; it does not spend his money
           return [r.text, ...r.notices.map((n) => `! ${n}`), `[session ${session.id} | ${r.model} | $${r.costUsd.toFixed(4)}]`].filter(Boolean).join("\n");
         });
         queue = run;

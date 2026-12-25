@@ -8,7 +8,7 @@
 // are never written by these tools at all.
 import { knownFolders, knownFoldersNote, type KnownFolders } from "../../shared/known-folders.ts";
 import { commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
-import { isSafetyCode, runGuarded } from "./protected.ts";
+import { isPermissionState, isSafetyCode, runGuarded } from "./protected.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -37,6 +37,8 @@ export interface CodeOptions {
   selfRoot?: string;
   /** IMPEX's data folder wherever it is (IMPEX_DATA_DIR may put it outside selfRoot, S-06): never written either. */
   dataDir?: string;
+  /** This is the server his computer writes to over ssh (ADR-0408). */
+  linked?: boolean;
   exec?: PcExec;
   /** Which computer this is (tests inject it): it picks the shell, PowerShell on Windows and bash elsewhere. */
   platform?: NodeJS.Platform;
@@ -394,7 +396,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   };
   const guardWrite = (file: string) => {
     const inData = opts.dataDir !== undefined && (path.resolve(file) === path.resolve(opts.dataDir) || isInside(opts.dataDir, file));
-    if (inData || isOwnState(opts.selfRoot, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
+    if (inData || isOwnState(opts.selfRoot, file) || isPermissionState({ selfRoot: opts.selfRoot, dataDir: opts.dataDir }, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
     if (isProtectedControl(opts.selfRoot, file)) throw new Error("That file is one of the controls that hold IMPEX to Michael's rules (its safety code: the governor, his standing rules and grants, the business policy engine, the injection guard, the fence, secrets, the logger, the $0 rule). IMPEX does not change them itself: tell Michael what you would change and why.");
     guardTopFolder(file);
     if (own(file)) opts.onBeforeWrite?.(file);
@@ -660,9 +662,14 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       const kind = i.kind ?? "test";
       const cmd = checkCommand(dir, kind, i.filter, opts.selfRoot, platform);
       if ("error" in cmd) throw new Error(cmd.error);
-      const r = await exec(cmd.command, { signal: ctx.signal, timeoutMs: 420_000, cwd: dir });
-      const output = plain([r.stdout, r.stderr].filter((s) => s.trim()).join("\n")).trim();
-      return { text: `${r.code === 0 ? "PASSED" : `FAILED (exit code ${r.code})`}: ${cmd.command}\n${clip(output, 5_000, 0.15) || "(no output)"}`, failed: r.code !== 0 };
+      // A project's tests are programs like any other: they change nothing of IMPEX's own (ADR-0408).
+      const own = { selfRoot: opts.selfRoot, dataDir: opts.dataDir, linked: opts.linked };
+      const r = await runGuarded(cmd.command, dir, own, async () => {
+        const r = await exec(cmd.command, { signal: ctx.signal, timeoutMs: 420_000, cwd: dir });
+        const output = plain([r.stdout, r.stderr].filter((s) => s.trim()).join("\n")).trim();
+        return { ok: r.code === 0, text: `${r.code === 0 ? "PASSED" : `FAILED (exit code ${r.code})`}: ${cmd.command}\n${clip(output, 5_000, 0.15) || "(no output)"}`, failed: r.code !== 0 };
+      }, { tainted: ctx.tainted, what: "These checks" });
+      return { text: r.failed && r.ok ? r.text.replace(/^PASSED: /m, "FAILED: ") : r.text, failed: r.failed };
     },
   };
 
@@ -682,13 +689,13 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: shellInput,
     async run(i, ctx) {
       // Safety code and permission state are never changed by a command (ADR-0281).
-      return runGuarded(i.command, i.cwd, { selfRoot: opts.selfRoot, dataDir: opts.dataDir }, async () => {
+      return runGuarded(i.command, i.cwd, { selfRoot: opts.selfRoot, dataDir: opts.dataDir, linked: opts.linked }, async () => {
         const r = await exec(i.command, { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 120) * 1000, ...(i.cwd ? { cwd: path.resolve(i.cwd) } : {}) });
         const parts = [`exit code ${r.code}`];
         if (r.stdout.trim()) parts.push(clip(plain(r.stdout).trim(), 7_000));
         if (r.stderr.trim()) parts.push(`stderr:\n${clip(plain(r.stderr).trim(), 3_000)}`);
         return { text: parts.join("\n"), failed: r.code !== 0 };
-      });
+      }, { tainted: ctx.tainted });
     },
   };
 
@@ -717,11 +724,11 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       if (discard) throw new Error(`Refused: ${discard}. Other work (Michael's, Claude's) may be uncommitted in this checkout. To undo your own change, use self_undo, or git checkout/restore naming only the files you changed.`);
       const cwd = path.resolve(i.cwd ?? ".");
       // A checkout, merge, apply or stash in IMPEX's own folder changes files as surely as a shell command (ADR-0281).
-      return runGuarded(["git", ...args].join(" "), cwd, { selfRoot: opts.selfRoot, dataDir: opts.dataDir }, async () => {
+      return runGuarded(["git", ...args].join(" "), cwd, { selfRoot: opts.selfRoot, dataDir: opts.dataDir, linked: opts.linked }, async () => {
         const r = await git(["--no-pager", ...args], { cwd, signal: ctx.signal, timeoutMs: 120_000 });
         const out = plain([r.stdout, r.stderr].filter((s) => s.trim()).join("\n")).trim();
         return { text: `${r.code === 0 ? "" : `exit code ${r.code}\n`}${clip(out, 8_000, 0.7) || "(no output)"}`, failed: r.code !== 0 };
-      });
+      }, { tainted: ctx.tainted });
     },
   };
 
