@@ -82,7 +82,7 @@ confirmation is there soon: 116 of 118 at IMPEX's first question, at most 32 sec
 ## How it was checked
 Mocked: a stand-in for Photon that answers in the shape of its documentation, read by the real SDK, the real ledger, channel and notifier
 (`photon-confirmation.test.ts`, `photon-delivery.test.ts`, `public-line-load.test.ts`, `imessage-line-view.test.ts`). Each cause has a
-test that failed before; the second copy was also tested by breaking its code in 32 ways, each noticed. Live on the server since
+test that failed before; the second copy was also tested by breaking its code in 34 ways, each noticed. Live on the server since
 2026-12-24 22:40Z: the look-ups and Photon's reasons (the numbers above). Not live: the new notices, and taking a text back.
 
 ## Limits

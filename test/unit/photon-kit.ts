@@ -80,8 +80,10 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
   const channel = start();
   let running = channel;
   t.after(() => { running.close(); app.close(); });
-  /** The line stops and starts anew on the same files, like after a restart of IMPEX. */
-  const restart = () => { running.close(); running = start(); };
+  /** Waits until the line has done all it began. */
+  const idle = () => running.idle();
+  /** The line stops, with all it had begun, and starts anew on the same files, like after a restart of IMPEX. */
+  const restart = async () => { running.close(); await idle(); running = start(); };
   let seq = 0;
   /** `again`: Photon sends the last event a second time. */
   const ingest = (content: Record<string, unknown>, extra: Record<string, unknown> = {}, again = false) => {
@@ -99,5 +101,5 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
     assert.equal(connector.ingest(body, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": "v1," + signature }), 204);
   };
   ingest({ type: "text", text: marker });
-  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, states, unsend, restart };
+  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, states, unsend, idle, restart };
 }

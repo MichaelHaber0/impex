@@ -601,11 +601,18 @@ test("the ledger holds the words of a text only while it may have to send them a
 /** The owner's paired line with its real channel; `pass` lets that much time go by and the 30-second work run. */
 async function line(t: TestContext) {
   t.mock.timers.enable({ apis: ["setInterval", "Date"], now: START });
+  // Work left over from one test would end in the next one, and there Node's stand-in clock stops a wrong timer: the line's own.
+  t.after(() => s.idle());
   const s = setup(t, [], async () => new Response(null, { status: 503 }));
+  /** Waits until the line asks Photon nothing more: on a busy computer the clock would run ahead of its work, and a text gets too old. */
+  const settle = async () => {
+    for (let quiet = 0, seen = -1; quiet < 5;) { await new Promise((r) => setTimeout(r, 2)); quiet = s.paths.length === seen ? quiet + 1 : 0; seen = s.paths.length; }
+  };
   const pass = async (ms: number) => {
     t.mock.timers.tick(ms);
-    for (let i = 0; i < 16; i++) { t.mock.timers.tick(2_000); await new Promise((r) => setTimeout(r, 2)); }
-    await new Promise((r) => setTimeout(r, 20));
+    await settle();
+    for (let i = 0; i < 16; i++) { const seen = s.paths.length; t.mock.timers.tick(2_000); await new Promise((r) => setTimeout(r, 2)); if (s.paths.length !== seen) await settle(); }
+    await settle();
   };
   await pass(0);
   s.states.pho_msg_out1 = DELIVERED; // the first text on a new line is IMPEX's own word about the PC
@@ -703,7 +710,7 @@ test("on the real line a text he has answered is not taken back after a restart 
   t.mock.timers.tick(5_000);
   s.ingest({ type: "text", text: "yes" });
   await s.pass(0);
-  s.restart();
+  await s.restart();
   await s.pass(MIN);
   await s.pass(0);
   assert.ok(!s.paths.includes("DELETE /v1/projects/pho_prj_local/messages/pho_msg_out2"), s.paths.join("\n"));
@@ -718,9 +725,11 @@ test("on the real line the words a shortcut on his phone reads are not sent twic
   s.unsend.works = true;
   await s.app.tools.execute({ id: "t1", name: "iphone_setup", input: {} }, { signal: new AbortController().signal, now: Date.now, fetch });
   assert.equal(s.texts().length, 3, "the steps and the words to paste");
+  await s.tell("Your report is ready.");
   await s.pass(MIN);
   await s.pass(MIN);
-  assert.deepEqual([s.texts().length, s.paths.filter((p) => p.startsWith("DELETE"))], [3, []]);
+  assert.deepEqual(s.paths.filter((p) => p.startsWith("DELETE")), ["DELETE /v1/projects/pho_prj_local/messages/pho_msg_out4"], "only the ordinary text");
+  assert.deepEqual(s.texts().slice(3), ["Goal\n\nYour report is ready.", "Goal\n\nYour report is ready."]);
 });
 
 test("a dead line is told on another channel and not by one more text on it", async (t) => {
