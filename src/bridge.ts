@@ -19,14 +19,76 @@ import { fingerprint, type PcControl } from "./pc-control.ts";
 import { pcFilesIn, savedName } from "./pc-files.ts";
 import { allScopes } from "./pc-scopes.ts";
 import type { ClaudeHelper } from "./config/paid.ts";
+import { PROOF, PROOF_NOTE, type Who } from "./http/who.ts";
+import { pause } from "./shared/sleep.ts";
 
 export const BRIDGE_PORT = 17700;
 
+// ---------- the key that shows a request is from his server (ADR-0408) ----------
+// Every program on the PC reaches the PC's IMPEX by the address the tunnel uses, and can read the sign-in code. So the PC's IMPEX makes a key at each
+// start and puts it on the server over ssh; the server shows it with whatever it sends.
+
+/** In the server's data folder: the key the PC gave it, and the sign that the version which runs there uses it (the text of its own lock). */
+export const LINK_KEY_FILE = "pc-bridge.key";
+const LINK_READY_FILE = "pc-bridge.ready";
+const LINK_AGAIN_MS = 10 * 60_000;
+
+/** On the server, as it starts: from now on a key is used. An older version writes a lock of its own, and the two differ. */
+export function readyForLinkKey(dataDir: string): void {
+  try { fs.copyFileSync(path.join(dataDir, "impex.lock"), path.join(dataDir, LINK_READY_FILE)); } catch { /* the PC goes on as with an older server */ }
+}
+
+/** Runs a command on the server with `input`; its exit code, null when there was none. */
+export type OverSsh = (command: string, input: string) => Promise<number | null>;
+const overSsh = (t: { host: string; keyFile: string }): OverSsh => (command, input) => new Promise((resolve) => {
+  const p = spawn("ssh", ["-T", "-i", t.keyFile, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", t.host, command], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true, timeout: 60_000 });
+  p.on("error", () => resolve(null));
+  p.on("close", (code) => resolve(code));
+  p.stdin.on("error", () => {});
+  p.stdin.end(input);
+});
+
+/** On the PC: gives the server this IMPEX's key. true: what runs there is known now, a version that uses it or an older one. */
+export async function giveLinkKey(who: Pick<Who, "linkKey" | "server">, remoteDir: string, ssh: OverSsh): Promise<boolean> {
+  const dir = `'${remoteDir.replace(/\/+$/, "").replaceAll("'", "'\\''")}'`;
+  const code = await ssh(`cd ${dir} && [ -f impex.lock ] || exit 4; [ "$(cat impex.lock)" = "$(cat ${LINK_READY_FILE} 2>/dev/null)" ] || exit 3; umask 077; cat > ${LINK_KEY_FILE}.new && mv ${LINK_KEY_FILE}.new ${LINK_KEY_FILE}`, who.linkKey);
+  if (code !== 0 && code !== 3) return false;
+  who.server(code === 0 ? "knows" : "older");
+  return true;
+}
+
+/** On the server: `f`, which shows the PC the key it gave. Not the right one any more (the PC started anew): it is given again within seconds. */
+export function pcFetch(dataDir: string, f: typeof globalThis.fetch = globalThis.fetch, waitMs = 2_500): typeof globalThis.fetch {
+  return async (url, init) => {
+    if (!String(url).startsWith(`http://127.0.0.1:${BRIDGE_PORT}/`)) return f(url, init);
+    for (let tries = 0; ; tries++) {
+      let key = "";
+      try { key = fs.readFileSync(path.join(dataDir, LINK_KEY_FILE), "utf8").trim(); } catch { /* the PC has not given one: an older version, or not yet */ }
+      if (!key) return f(url, init);
+      const res = await f(url, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), [PROOF]: `server ${key}` } });
+      if (res.status !== 409 || res.headers.get(PROOF_NOTE) !== "unknown" || tries >= 4 || init?.signal?.aborted) return res;
+      await pause(waitMs, init?.signal ?? new AbortController().signal);
+    }
+  };
+}
+
 /** On the PC: keep the tunnel to the server open, and open it again when it drops (the PC slept, the Wi-Fi changed). */
-export function startBridge(a: App, localPort: number, target: { host: string; keyFile: string }): void {
+export function startBridge(a: App, localPort: number, target: { host: string; keyFile: string; remoteDir: string }, who?: Who): void {
   let stopped = false;
   let wait = 5_000;
-  const open = () => {
+  let giving: Promise<boolean> | undefined, gaveAt = -Infinity;
+  const give = async () => {
+    if (!who || stopped) return;
+    gaveAt = performance.now();
+    giving ??= giveLinkKey(who, target.remoteDir, overSsh(target)).catch(() => false).finally(() => { giving = undefined; });
+    if (!(await giving)) a.logger.warn("bridge_key_not_given", {});
+  };
+  who?.onRefused(() => { if (performance.now() - gaveAt > 5_000) void give(); });
+  const again = setInterval(() => void give(), LINK_AGAIN_MS);
+  again.unref();
+  a.onClose(() => clearInterval(again));
+  const open = async () => {
+    await give(); // first, so nothing the server sends comes without it
     if (stopped) return;
     const started = Date.now();
     const child = spawn("ssh", ["-N", "-T", "-i", target.keyFile, "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=accept-new",
@@ -37,11 +99,11 @@ export function startBridge(a: App, localPort: number, target: { host: string; k
       if (stopped) return;
       wait = Date.now() - started > 60_000 ? 5_000 : Math.min(wait * 2, 120_000); // a tunnel that held resets the wait
       a.logger.warn("bridge_closed", { code, retryInMs: wait });
-      setTimeout(open, wait).unref();
+      setTimeout(() => void open(), wait).unref();
     });
     a.onClose(() => { stopped = true; child.kill(); });
   };
-  open();
+  void open();
 }
 
 export interface PcBridgeOptions {

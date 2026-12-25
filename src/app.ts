@@ -179,7 +179,7 @@ import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
 import { setOpenCheck } from "./shell/opened.ts";
-import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
+import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, pcFetch, serverShellTool } from "./bridge.ts";
 import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createPrivateWords } from "./voice/private-words.ts";
@@ -568,7 +568,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   setOwnGitOwners(config.ownGitOwners);
   setOwnerName(config.ownerName ?? ""); // before the tools are built: their descriptions say the name
   const secrets = [
-    config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
+    config.secrets.groqApiKey, config.secrets.apiToken, process.env.IMPEX_PC_TOKEN?.trim(), config.secrets.telegramToken,
     config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,
     config.secrets.retiredWhatsApp?.token, config.secrets.retiredWhatsApp?.appSecret, config.secrets.retiredWhatsApp?.verifyToken,
     config.secrets.customApiKey, config.secrets.openaiApiKey, config.secrets.twilio?.authToken, config.secrets.elevenLabsApiKey,
@@ -856,6 +856,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     void notifier.deliver(`${whatFor(req)} This is for ${context}. Open the IMPEX window to answer.`, { title: "IMPEX needs your yes or no", category: "approval", key: `approval:${randomUUID()}` });
     return approvals.ask("background", req, { context, ...(req.signal ? { signal: req.signal } : {}) });
   };
+  /** On the server: what goes to his PC over the bridge, with the key that shows it is from here (ADR-0408). */
+  const toPc: typeof fetch = pcFetch(config.dataDir, (url, init) => (overrides.fetch ?? globalThis.fetch)(url, init));
   // Controlling his PC from the phone (ADR-0181): on only where the bridge to the PC is set up.
   const pcControl = process.env.IMPEX_PC_TOKEN?.trim()
     ? createPcControl({
@@ -996,7 +998,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       return hereSeen.m;
     },
     ...(cloudRunner ? { probeOther: probeCloud(cloudRunner) }
-      : pcLinkToken ? { probeOther: probePc({ token: pcLinkToken, port: BRIDGE_PORT, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }) } : {}),
+      : pcLinkToken ? { probeOther: probePc({ token: pcLinkToken, port: BRIDGE_PORT, fetch: toPc }) } : {}),
   });
   const herePlace = machines.place();
   const handoff = herePlace === "computer" ? (cloudRunner ? "cloud_do" as const : undefined) : (process.env.IMPEX_PC_TOKEN?.trim() ? "pc_do" as const : undefined);
@@ -1280,7 +1282,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...listTools(lists).map(restrain).map((t) => ({ ...t, group: SCHEDULE_GROUP })), // to-do and grocery lists load with the schedule group (E-419)
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
     ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({
-      token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+      token: process.env.IMPEX_PC_TOKEN.trim(), fetch: toPc,
       ...(pcControl ? { control: pcControl } : {}),
       // A question the PC's own rules put to Michael goes to his phone, never answered by a model.
       ask: askMichael, saveDir: path.join(config.dataDir, "screenshots"), attended: () => !currentTaskOrigin()?.unattended,
@@ -1692,7 +1694,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // On the server, the Browser panel shows the PC's Chrome through the bridge while the PC is on.
   const pcToken = process.env.IMPEX_PC_TOKEN?.trim();
   const browser = pcToken && process.platform !== "win32" && !overrides.browser
-    ? preferRemote(ownBrowser, { base: `http://127.0.0.1:${BRIDGE_PORT}`, token: pcToken, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
+    ? preferRemote(ownBrowser, { base: `http://127.0.0.1:${BRIDGE_PORT}`, token: pcToken, fetch: toPc })
     : ownBrowser;
   // ADR-0185: every conversation of Michael's own chats is recorded (redacted, local) and reviewed for defects when it ends.
   const sessionLog = config.sessionLog.enabled ? createSessionLog({
@@ -1700,7 +1702,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     warn: (event, data) => logger.warn(event, data ?? {}),
     // On the server, the findings also go to the PC's IMPEX through the bridge, where the executive controller reads them.
     ...(process.env.IMPEX_PC_TOKEN?.trim() && process.platform !== "win32" && !overrides.browser ? { ship: async (review) => {
-      const res = await (overrides.fetch ?? fetch)(`http://127.0.0.1:${BRIDGE_PORT}/v1/session-findings`, {
+      const res = await toPc(`http://127.0.0.1:${BRIDGE_PORT}/v1/session-findings`, {
         method: "POST", headers: { authorization: `Bearer ${process.env.IMPEX_PC_TOKEN!.trim()}`, "content-type": "application/json" },
         body: JSON.stringify(review), signal: AbortSignal.timeout(10_000),
       });
