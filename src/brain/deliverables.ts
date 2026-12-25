@@ -757,6 +757,13 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   return status;
 }
 
+/** Work that goes on without him: a goal or a scheduled task was started whose own words ask for this file. It makes the file, not this conversation (E-2005). */
+const handedOn = (d: { kind: string }, steps: readonly StepRecord[]): boolean => steps.some((s) => {
+  if (!s.ok || (s.tool !== "start_goal" && s.tool !== "schedule_task")) return false;
+  const { title, objective } = inputOf(s);
+  return typeof objective === "string" && requestedDeliverables(`${typeof title === "string" ? `${title}. ` : ""}${objective}`).some((r) => r.kind === d.kind);
+});
+
 /** What the task's record shows about each requested deliverable; one he may not have wanted counts only once it was made. `canMake`: whether this setup has a tool that makes files. */
 export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true): DeliverableStatus[] {
   return requestedDeliverables(objective).filter((d) => d.requiresFile).flatMap((d): DeliverableStatus | [] => {
@@ -765,7 +772,7 @@ export function deliverableStatus(objective: string, steps: readonly StepRecord[
     const build = webApp ? steps.findLastIndex((s) => s.ok && s.tool === "site_build") : -1;
     if (build >= 0) return siteBuilderStatus(d, steps, build);
     const made = madeBy(d, steps);
-    if (!made.length && d.maybe) return [];
+    if (!made.length && (d.maybe || handedOn(d, steps))) return [];
     const status: DeliverableStatus = { deliverable: d, made: made.length > 0, checked: [], unchecked: [], problems: [], fixes: [] };
     if (!made.length) {
       if (canMake) status.problems.push(`no tool made ${d.label} (a description or the text in the reply is not the file)`);

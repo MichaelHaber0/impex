@@ -45,3 +45,16 @@ test("E-1998: a model that keeps its brief is not held up twice, and a short mes
   assert.equal(plain.app.goals.list().length, 1);
   assert.equal(plain.r.steps.length, 1);
 });
+
+test("E-2005: files a goal or a scheduled task makes later are not missing in the chat; those nobody makes are", async () => {
+  const WORDS = "Work on this in the background: research three CRMs and make me a PDF report with the prices";
+  const running = { reply: "It is running. You get the report when it is done." };
+  const handed = await run(WORDS, [start("a", "Research three CRMs and make a PDF report with the prices."), running, { reply: "SECOND" }]);
+  assert.deepEqual([handed.r.status, handed.r.text], ["done", running.reply]);
+  // A goal that knows nothing of the file is no reason to stop asking for it.
+  const other = await run(WORDS, [start("a", "Watch the prices of three CRMs."), running, { reply: "SECOND" }, { reply: "THIRD" }]);
+  assert.match(other.r.text, /no tool made a document/);
+  const weekly = await run("Every Monday at 9 make me a PDF report of my week", [
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "s", name: "schedule_task", input: { objective: "Make a PDF report of his week", in_seconds: 86_400, repeat: "weekly" } }] }, { reply: "Every Monday at 9 you get it." }, { reply: "SECOND" }, { reply: "THIRD" }]);
+  assert.doesNotMatch(weekly.r.text, /no tool made/, JSON.stringify(weekly.r.steps));
+});
