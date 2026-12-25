@@ -363,3 +363,24 @@ test("his consent lets a PC job run without a question only in a task he started
   assert.equal(checkTool(tool, new Set(), { autonomy: "ask", input: { task: "x" } }).decision, "ask", "a schedule or goal does not ride his consent");
   assert.equal(checkTool(pcBridgeTool({ token: "t" }), new Set(), { autonomy: "ask", input: { task: "x" } }).decision, "ask", "without the control file nothing changes");
 });
+
+test("a job that never reached the PC keeps the real cause in the record, not only 'not reachable' (E-2045)", async () => {
+  const control = createPcControl({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "impex-pc-cause-")) });
+  const asked: string[] = [];
+  const fails = (e: Error) => pcBridgeTool({ token: "t", control, fetch: (async (url: string) => { asked.push(new URL(url).pathname); throw e; }) as unknown as typeof fetch }).run({ task: "x" }, { signal: new AbortController().signal } as never);
+  await assert.rejects(fails(new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) })), /not reachable/);
+  assert.equal(control.recent(1)[0]!.outcome, "unreachable (ECONNREFUSED)");
+  await assert.rejects(fails(new TypeError("fetch failed")), /not reachable/);
+  assert.equal(control.recent(1)[0]!.outcome, "unreachable");
+  assert.deepEqual(asked, ["/health", "/health"], "no job is sent to a PC that does not answer");
+  // The PC is there, takes the job, and the link breaks before its first line: nobody knows what it did.
+  const taken = (code: string) => pcBridgeTool({ token: "t", control, fetch: (async (url: string) => {
+    if (url.endsWith("/health")) return new Response('{"ok":true}');
+    throw new TypeError("fetch failed", { cause: Object.assign(new Error("x"), { code }) });
+  }) as unknown as typeof fetch }).run({ task: "x" }, { signal: new AbortController().signal } as never);
+  for (const code of ["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET", "ECONNRESET"]) {
+    await assert.rejects(taken(code), /outcome is UNKNOWN/, code);
+    assert.equal(control.recent(1)[0]!.outcome, `unknown: no answer (${code})`);
+  }
+  await assert.rejects(taken("ECONNREFUSED"), /nothing was done there/);
+});

@@ -12,6 +12,8 @@ export interface PhotonWork {
   content: { type: "text"; text: string } | { type: "attachment" | "voice"; attachmentId: string } | { type: "message.read" } | { type: "unsupported"; kind: string };
   /** The earlier message this one answers or, for a read receipt, the message that was read. */
   parentMessageId?: string;
+  /** The text was about his safeword (ADR-0404), which is already taken out; what to tell him is held in memory. */
+  safeword?: true;
 }
 
 /** The tables of a line's receipts and inbox: the owner's line below, the public line in src/public/imessage-inbox.ts. */

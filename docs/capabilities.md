@@ -253,6 +253,13 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   and is asked about once before a mail goes there; notes, lists, reminders, goals and skills keep no address or phone number
   nobody gave (E-907, E-1205, E-1487). One IMPEX made up stays a guess when a tool, an old chat or its own notes repeat it
   (E-1496, E-1497).
+- The owner's safeword (ADR-0404, `src/override/`): set, said, changed and closed in his own iMessage chat, the window or the
+  terminal; heard by code before anything is kept, only a salted slow fingerprint on disk (`data/safeword.json`, synced to the
+  PC). For an hour his requests run without a question; what his own rules, a doubt after outside text or an unknown address
+  would refuse becomes one question; IMPEX may change its own code, each file kept first and its guard only on his yes; jobs from the phone carry a signed proof to
+  the PC. A yes to money, a stored secret or full access counts only from his window or phone. Money and the code of its limits, stored secrets, permission files, the emergency stop and the self-check stay. Not on
+  the public number, not by voice, mail, Telegram or WhatsApp. Mocked tests, the window in a real headless Chrome
+  (`test/unit/safeword*.test.ts`, E-1920).
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
   model, checked `rules` tools), enforced in the agent loop and the Business OS before any grant or autonomy, followed up

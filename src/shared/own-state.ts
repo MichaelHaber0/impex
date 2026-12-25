@@ -27,6 +27,7 @@ const stopsNoLess = (now: Buffer, was: Buffer | undefined): boolean => {
 export const PERMISSION_STATE: readonly string[] = [
   "authorizations.json", "directives.json", "directives-held.json", "alert-mutes.json", "pc-control.json", "playbook-go-aheads.json",
   "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json", "task-resume.json", "tasks-open.jsonl", "iphone-shortcuts.json",
+  "safeword.json", "safeword-local.json", // the fingerprint of his safeword (ADR-0404)
 ];
 
 export const OWN_STATE: readonly string[] = [
@@ -43,11 +44,11 @@ export const OWN_STATE: readonly string[] = [
 ];
 
 /** What the owner's computer writes into the server's data folder over ssh (cli/sync.ts, cli/schedules.ts, bridge.ts). */
-const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "insights.json", "contacts.json", "directives.json", "alert-mutes.json", "connections.json", "vault.json", "pc-bridge.key"]);
+const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "insights.json", "contacts.json", "directives.json", "alert-mutes.json", "connections.json", "vault.json", "safeword.json", "pc-bridge.key"]);
 
 /** Files in the data folder a change of which says nothing in his name, or that others write on purpose. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {
-  "log.jsonl": "record", "usage.jsonl": "record", "tasks.jsonl": "record", "strategy.jsonl": "record", "pc-audit.jsonl": "record", "notify-history.json": "record",
+  "log.jsonl": "record", "usage.jsonl": "record", "tasks.jsonl": "record", "strategy.jsonl": "record", "pc-audit.jsonl": "record", "safeword-audit.jsonl": "record", "notify-history.json": "record",
   "claude-spend.jsonl": "a count that only grows, checked against its second copy and the other computer", "claude-spend.json": "the same",
   "code-scores.json": "measured", "model-limits.json": "measured", "model-rotation.json": "measured", "model-scout.json": "measured", "model-speed.json": "measured",
   "health.json": "last run", "automations.json": "last run", "telegram-offset.json": "last seen", "second-opinion.json": "count of a day", "photon-welcomed.json": "said once",

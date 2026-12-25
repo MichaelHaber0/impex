@@ -20,7 +20,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { takeData } from "../shared/own-files.ts";
 import { childEnv } from "../tools/builtin/pc.ts";
-import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
+import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncSoon, syncTarget, syncVault, syncWordSoon } from "./sync.ts";
 import { shareClaude } from "./sync-claude.ts";
 import { startAutomations } from "../automations/index.ts";
 import { readyForLinkKey, startBridge } from "../bridge.ts";
@@ -387,7 +387,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
         void a.notifier.notify(`My code failed to start twice after a change (${marker?.note ? `"${marker.note}"; ` : ""}${healed.reason.slice(0, 160)}), so I put back the last version that worked. I'm running on it now. The broken version is saved in ${healed.broken} if you want it looked at.`, { title: "IMPEX fixed itself", kind: "message" }).catch(() => {});
       }
     } catch { /* never in the way of starting */ }
-    if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort(RESTARTING), marker, Boolean(healed), who);
+    // At once with self-improvement on; else when he first has a safeword (ADR-0404).
+    a.onSelf((self) => wireSelfRestart(a, self, parts.http?.port, () => ac.abort(RESTARTING), marker, Boolean(healed), who));
     if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
     dailyModelScout(a);
     startAutomations(a);
@@ -412,7 +413,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
       a.vault.onUnlock(mergeAside);
       const sync = () => {
         try {
-          a.logger.info("memory_sync", { result: syncMemory(a.config.dataDir, target).join(", ") });
+          a.logger.info("memory_sync", { result: syncMemory(a.config.dataDir, target, a.safeword).join(", ") });
         } catch (e) {
           a.logger.warn("memory_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
         }
@@ -432,16 +433,11 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
       };
       setTimeout(sync, 20_000).unref();
       setInterval(sync, 15 * 60_000).unref();
-      // A standing rule Michael sets or lifts here reaches the other computer within seconds, not 15 minutes (ADR-0090).
-      let soon: NodeJS.Timeout | undefined;
-      a.directives.onChange(() => {
-        if (soon) clearTimeout(soon);
-        soon = setTimeout(() => {
-          try { a.logger.info("memory_sync", { result: syncMemory(a.config.dataDir, target).join(", "), reason: "rule" }); }
-          catch (e) { a.logger.warn("memory_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
-        }, 5_000);
-        soon.unref();
+      syncSoon(a, () => {
+        try { a.logger.info("memory_sync", { result: syncMemory(a.config.dataDir, target, a.safeword).join(", "), reason: "rule" }); }
+        catch (e) { a.logger.warn("memory_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
       });
+      a.onClose(syncWordSoon(a.safeword, target, { failed: (detail) => a.logger.warn("safeword_sync_failed", { detail: a.logger.redact(detail).slice(0, 200) }) }));
     }
     // Michael hears what his standing rules hold back (first time, then at most weekly) and when one runs out; nothing else.
     const ruleFollowUps = () => {

@@ -12,6 +12,12 @@ export interface PendingApproval {
   risk: string;
   reason: string;
   input: unknown;
+  /** What speaks against it (`ApprovalRequest.against`). */
+  against?: string;
+  /** Full access does not answer it: money, or a stored secret (ADR-0404). */
+  stays?: true;
+  /** The yes counts from his window or his phone alone (`ApprovalRequest.hisOwn`). */
+  hisOwn?: true;
   /** The question in plain words, with everything the call carries (E-1536). */
   say: Question;
   /** What the tool says it does, and what a page calls the controls it would press, for a server that asks him on. */
@@ -31,6 +37,8 @@ export interface ApprovalDesk {
   list(): PendingApproval[];
   /** false when the question is gone (answered or timed out). */
   answer(id: string, approve: boolean, remember?: Remember, from?: AnsweredBy): boolean;
+  /** He opened full access (ADR-0404): that answers what this conversation asks him, except what always needs his own yes. */
+  opened(session: string): "answered" | "stays" | undefined;
   /**
    * An approver for one task. "Yes, always for this tool" and "yes to everything" are remembered for that
    * task only: they never outlive the function returned here.
@@ -63,6 +71,7 @@ export function createApprovalDesk(opts: { timeoutMs?: number; now?: () => numbe
         id, session, tool: req.tool, risk: req.risk, reason: req.reason, input: req.input, say: questionOf(o.context ? { ...req, context: o.context } : req),
         ...(req.about ? { about: req.about } : {}),
         ...(req.controls ? { controls: req.controls } : {}),
+        ...(req.against ? { against: req.against } : {}), ...(req.stays ? { stays: true } : {}), ...(req.hisOwn ? { hisOwn: true } : {}),
         ...(o.context ? { context: o.context } : {}),
         createdAt: new Date(now()).toISOString(),
       };
@@ -83,15 +92,23 @@ export function createApprovalDesk(opts: { timeoutMs?: number; now?: () => numbe
       p.done(approve, remember, from);
       return true;
     },
+    opened(session) {
+      const asked = [...pending.values()].filter((p) => p.session === session);
+      const his = (p: PendingApproval) => p.stays || p.context !== undefined; // a goal or a job asks, not what he just requested
+      for (const p of asked) if (!his(p)) p.done(true);
+      return asked.some(his) ? "stays" : asked.length ? "answered" : undefined;
+    },
     approver(session, signal, context) {
       const always = new Set<string>();
       let everything = false;
+      let his = false; // that yes came from his window or his phone
       return (req) => {
-        if (everything || always.has(req.tool)) return Promise.resolve(true);
+        if ((everything || always.has(req.tool)) && (his || !req.hisOwn)) return Promise.resolve(true);
         return ask(session, req, {
           signal,
           ...(context ? { context } : {}),
-          onAnswer: (_approve, remember) => {
+          onAnswer: (_approve, remember, from) => {
+            if (remember) his = from === "window" || from === "phone";
             if (remember === "tool") always.add(req.tool);
             if (remember === "task") everything = true;
           },
