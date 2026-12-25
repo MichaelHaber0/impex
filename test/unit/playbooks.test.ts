@@ -275,6 +275,10 @@ const REQUESTS: Array<[string, string | undefined]> = [
   ["write a quote about the roof job for Ms Chen", "business-document"],
   ["prepare the quotes from Tuesday's visits", "business-document"],
   ["how do i look this month, merge the two price lists and tell me", "spreadsheet-job"],
+  ["write a quote for the Garcia wedding flowers", "business-document"],
+  ["draft a quote for the graduation party tent rental", "business-document"],
+  ["do up a quote for the speech coaching package", "business-document"],
+  ["prepare a quote for a wall mural", "business-document"],
   ["reply to the support mail", "customer-inbox"],
   ["remind customers to pay", "chase-invoices"],
 ];

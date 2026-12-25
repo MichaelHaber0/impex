@@ -149,7 +149,7 @@ export const PLAYBOOKS: readonly Playbook[] = [
     not: new RegExp([HOW_TO,
       String.raw`\bquotes? (?:about|by) (?!the\b)|\bquotes? from (?![^.!?\n]{0,60}\b(?:prices?|price ?lists?|rates?|files?|sheets?|notes?|template|measurements)\b|the\b|my\b|our\b|this\b|these\b|that\b|his\b|her\b|their\b|\d)|\bquotes? (?:to live by|of the (?:day|week|month))\b`,
       String.raw`\b(?:inspir\w+|motivational|famous|funny|love|movie|film|book|bible|birthday|yearbook|friendship|life|sad|cute|deep|positive|stoic) quotes?\b`,
-      String.raw`\bquotes? for (?:(?:my|a|an|the|his|her|our) )?(?:[\w'’-]+ )?(?:captions?|yearbook|insta(?:gram)?|bio|tattoo|card|wedding|birthday|graduation|speech|status|poster|wall|profile|essay)\b`,
+      String.raw`\bquotes? for (?:(?:my|a|an|the|his|her|our) )?(?:[\w'’-]+ )?(?:captions?|yearbook|insta(?:gram)?|bio|tattoo|card|wedding|birthday|graduation|speech|status|poster|wall|profile|essay)\b(?=\W*$|\s*[.,;:!?\n]| (?:that|which|to|on|in|about|with|and|or|please|pls|because|so|i|we)\b)`,
       String.raw`\b(?:marriage|wedding|thesis|research|phd) proposals?\b|\bproposal (?:toast|speech)\b|\bcontract killers?\b|\bestimates? of pi\b`,
       String.raw`\b(?:poems?|jokes?|songs?|stor(?:y|ies)|raps?|haikus?|riddles?|puns?|limericks?|essays?|notes?|e-?mails?|messages?|texts?) (?:about|on) (?:(?:an?|the|my|our) )?(?:[\w'’-]+ )?(?:quotes?|proposals?|invoices?|estimates?|contracts?|letters?)\b`,
     ].join("|"), "gi"),
