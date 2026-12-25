@@ -1,3 +1,4 @@
+import { nameNote, nameOwner } from "./shared/owner-name.ts";
 import { runWithOrigin, saidIn, type TaskOrigin } from "./brain/initiative.ts";
 import type { ClaudeHelper } from "./config/paid.ts";
 import { randomUUID } from "node:crypto";
@@ -226,6 +227,8 @@ export interface OrchestratorOptions {
   limits: TaskLimits;
   tasksFile: string;
   systemPrompt?: string;
+  /** Whose copy this is, when it is not the one IMPEX was written for (E-301). */
+  ownerName?: string;
   grants?: ReadonlySet<string>;
   /** Michael's autonomy setting; default ask. A function is asked for every task (he can change it while IMPEX runs). */
   autonomy?: Autonomy | (() => Autonomy);
@@ -358,6 +361,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
   const base = opts.systemPrompt ?? systemPromptFor(opts.tools.get("email_send") !== undefined);
   // Its small-window form (ADR-0282); a prompt set by the caller has none and is sent whole.
   const compactBase = opts.systemPrompt === undefined ? systemPromptFor(opts.tools.get("email_send") !== undefined, true) : undefined;
+  const mine = (own: string): string => nameOwner(own, opts.ownerName);
   // The last task's status and plan. The transcript supplies the objective and recoverable plan after a restart.
   const lastTasks = new Map<string, LastTask>();
   return {
@@ -402,9 +406,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         }
       }
       const groupPrompt = opts.groupPrompt?.([...groups]) ?? "";
-      const system = [base, AUTONOMY_PROMPT[autonomy], groupPrompt, h.systemHint ?? "", ruleNote ?? "", personalityBlock, ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
+      const system = [mine(base), mine(AUTONOMY_PROMPT[autonomy]), nameNote(opts.ownerName), mine(groupPrompt), h.systemHint ?? "", ruleNote ?? "", personalityBlock, ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? mine(SPOKEN_PROMPT) : ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): the same blocks that carry rules, without the method and the personality.
-      const compactStatic = compactBase === undefined ? undefined : [compactBase, AUTONOMY_PROMPT[autonomy], groupPrompt, h.systemHint ?? "", ruleNote ?? "", ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
+      const compactStatic = compactBase === undefined ? undefined : [mine(compactBase), mine(AUTONOMY_PROMPT[autonomy]), nameNote(opts.ownerName), mine(groupPrompt), h.systemHint ?? "", ruleNote ?? "", ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? mine(SPOKEN_PROMPT) : ""].filter(Boolean).join("\n\n");
       if (!h.carriedOn) try {
         opts.onUserTurn?.(session.id, text);
       } catch (e) {

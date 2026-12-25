@@ -25,6 +25,13 @@ Format:
 - Deploy: the new column is added at the first start, an older version ignores it. Afterwards: log `photon_sent_again` / `photon_take_back_failed`, and the states of the rows with `again = 'second'`.
 - Open: E-1305 (the cause: the lost texts cluster between noon and 1 AM Eastern, only Photon can look it up; then live numbers), E-1637. Next free: E-1639.
 
+## 2026-12-24: IMPEX for Windows, a download that updates itself (Claude Code, branch claude/project-thread-1og5wy, PR 270; ADR-0412, E-2110, E-2111)
+- Why: the owner wants a download on the site, always the latest version, that updates when it is started.
+- Changed: `src/desktop/app/` (installer and updater, C#), `scripts/build-pc-app.ts`, `scripts/check-pc-app.ts`, `.github/workflows/pc-app.yml`, `deploy/live-pc.json`, installed mode in `main.cjs`, `IMPEX_OWNER_NAME` (`src/shared/owner-name.ts`), the button on the public page.
+- Verified: update logic 261 checks, one with a real Sigstore proof; the rest on a Windows runner in PR 270 (its checks say what passed).
+- Not verified: a person's own PC, the Windows warning, a model's answer in an installed copy.
+- Owner said yes 2026-12-24 23:15Z. Open: the first release BEFORE the page goes on the site, or the button leads nowhere.
+
 ## 2026-12-24: the paid Claude help after its independent review (Claude Code, branch claude/project-thread-4ky1uc, PR 253; E-1900..E-1909)
 - Why: the reviewer found rare cases in which the total could be passed, and unclear rules about whose words count and how the key is kept. No key was ever entered.
 - Changed: `src/models/paid/{spend,claude,key,lock}.ts` (pairs stay pairs, compare after every start, locked key), `src/brain/paid-words.ts` (his words, his no), `src/bridge.ts`, `src/goals/`, `src/maintenance/`, `src/cli/` (the no goes along).
