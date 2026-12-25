@@ -52,6 +52,9 @@
           "unit": "impex",
           "dropIn": "/etc/systemd/system/impex.service.d/98-photon-release.conf",
           "dataHere": true,
+          "front": [
+            "impex-ingress.socket"
+          ],
           "after": [
             "impex-egress-relay"
           ],

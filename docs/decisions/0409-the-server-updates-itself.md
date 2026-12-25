@@ -26,7 +26,11 @@ internet over HTTPS only. With the PC off, an approved security repair waited fo
 6. **`"hands": "<why>"`** in a target says that this release is no plain switch. The updater then does nothing but report it.
 7. **The updater can replace itself** (target `updater`) under the same rules. The new one is on trial until one of its own runs has read what is
    approved; if it breaks, or cannot do that in ten runs, `impex-updater.sh` puts the old pair back.
-8. **What it did is written to `updater.json`**: commit, result, reason, time. No setting, no message.
+8. **What it did is written to `updater.json`**: commit, result, time. The reason and error texts can name folders or say that IMPEX is on a
+   call, so they stay in the journal and in the updater's own state.
+9. **The socket in front of a service (`front`) closes and opens with it.** The first release (0c52a9ce, 2026-12-24 23:27Z) failed safely here:
+   `impex-ingress.socket` went on listening, a request started its forwarder, which is bound to `impex`, and systemd cancelled the stop.
+   The data copy counts only when the service was stopped before and after it.
 
 ## How to deploy
 One pull request and one yes. When the release commit is reviewed and green, add a commit on top that names it in `deploy/live.json`, put `[live]` in
