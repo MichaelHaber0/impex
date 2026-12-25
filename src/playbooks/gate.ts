@@ -84,12 +84,12 @@ const WAITS = new RegExp(String.raw`\bhold (?:off|the (?:e-?mail|message|text|re
 /** Said last or of everything (E-2022): "send it? no dont", "dont mail anything out today", "I'll send it myself". An order beside it is taken back. */
 const STOPS = new RegExp([
   String.raw`(?:^|[.,;:!?\n] ?|\b(?:no|nope|nah|wait|please|pls),? )${DONT}(?: do (?:it|that))?[ .!]*$`, String.raw`\?\s?(?:no|nope|nah)(?:,? not (?:yet|now))?[ .!]*$`,
-  String.raw`(?<!\b(?:i|we) )\b${DONT} ${SENDS} any(?:thing|one|body)\b(?! (?:else|to)\b)`, String.raw`\bI(?:['’]?ll| will| want to| can)? (?:send|e?mail|forward) (?:it|them|this|that)(?: \w+){0,2} (?:myself|on my own)\b`,
+  String.raw`(?:^|[.,;:!?\n] ?|\b(?:no|nope|nah|wait|actually|please|pls|and|but|so|then|just|yes|yeah|ok|okay) )${DONT} ${SENDS} any(?:thing|one|body)\b(?! (?:else|to)\b)`, String.raw`\bI(?:['’]?ll| will| want to| can)? (?:send|e?mail|forward) (?:it|them|this|that)(?: (?!to\b)\w+){0,2} (?:myself|on my own)\b`,
 ].join("|"), "i");
 /** His newest message says that nothing may go out, whatever playbook or none is in force (E-2020). One that also orders a mail keeps that mail. */
 function saysNotToSend(message: string): boolean {
   const words = message.replace(/[^\S\n]+/g, " ").replace(/(?: ?\n)+ ?/g, "\n").trim(); // thousands of empty lines took most of a second
-  if (STOPS.test(words)) return true;
+  if (STOPS.test(words.replace(/["“][^"”]{0,400}["”]/g, " "))) return true; // what he dictates in quotes is no order to IMPEX
   const rest = words.replace(OTHER_DONT, (all, who: string | undefined) => (who && words.toLowerCase().split(who.toLowerCase()).length > 2 ? all : " ")), orders = toReachSomeone(rest) || SENDS_IT.test(rest);
   return holdsEverySend(words) ? rest === words || !orders || holdsEverySend(rest) : WAITS.test(words) && !orders;
 }

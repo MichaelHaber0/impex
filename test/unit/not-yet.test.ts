@@ -44,6 +44,11 @@ test("E-2021: a \"don't\" about something else leaves the mail he orders alone",
   for (const text of ["yes send it, and dont email anyone else", "reply yes, but dont send my address", "why dont you just send it", "tell the client we do not send parcels abroad", "email bob@example.com that we do not send parcels abroad"]) assert.equal((await sent("full", [ORDER, text])).mails, 1, text);
 });
 
+test("E-2022: an ordered mail goes although what he dictates, or says of someone else, speaks of not sending", async () => {
+  for (const text of ['Email bob@example.com the quote and tell him "don\'t send anything back".', "Email bob@example.com that we usually don't send anything out on Sundays.",
+    "Email bob@example.com the quote and tell Jane don't send anything back.", "Email bob@example.com the quote. I'll send it to Rita myself."]) assert.equal((await sent("full", [text])).mails, 1, text);
+});
+
 test("E-2025: a mail ordered and taken back in the same message is held, whatever word he takes it back with", async () => {
   const ORDER = "Email bob@example.com the quote for the towels.";
   for (const back of ["actually dont send it", "hmm dont send it", "on second thought dont send it yet", "oh wait, please don't send it"]) assert.equal((await sent("full", [`${ORDER} ${back}`])).mails, 0, back);
