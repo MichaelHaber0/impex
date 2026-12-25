@@ -270,7 +270,6 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   };
 }
 
-/** How a job repeats, in words. */
 /** The occurrence of a repeating job after `at`; undefined for a one-off. */
 const following = (job: Pick<Job, "repeat" | "everyMs" | "cron">, at: number): number | undefined =>
   job.cron ? nextCron(job.cron, at) : nextRun(at, job.repeat, at, job.everyMs);
@@ -285,6 +284,7 @@ export function repeatsOften(job: Pick<Job, "repeat" | "everyMs" | "cron">, now:
   return turns[3]! - turns[0]! <= 18 * 3_600_000;
 }
 
+/** How a job repeats, in words. */
 export function describeRepeat(job: Pick<Job, "repeat" | "everyMs" | "cron">): string {
   if (job.cron) return describeCron(job.cron);
   if (job.everyMs) {
