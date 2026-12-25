@@ -161,6 +161,15 @@ test("a window with another key may look, is told to ask for the right one, and 
   assert.equal(introduced, 1, "not again and again");
 });
 
+test("a window that has the right key by now is not given it again", async (t) => {
+  // A request of its page that began before IMPEX's restart arrives after it, with the old key. The window has the new one, and asks all the same.
+  let introduced = 0;
+  const { call } = await impex(t, { given: true, introduce: () => { introduced++; return true; } });
+  assert.equal((await call("GET", "/v1/state", undefined, { [PROOF]: `window ${"o".repeat(43)}` })).note, "unknown");
+  assert.equal((await call("POST", "/v1/window", {}, WINDOW)).status, 202);
+  assert.equal(introduced, 0, "no second desktop program is started for nothing");
+});
+
 test("a program that looks is not taken for him looking at the window", async (t) => {
   const { app, call } = await impex(t, { given: true });
   for (const route of ["/v1/state", "/v1/inbox", "/v1/approvals"]) await call("GET", route);

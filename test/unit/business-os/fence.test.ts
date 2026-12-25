@@ -100,6 +100,7 @@ test("a release in a folder of its own: the workspace beside the data folder is 
   const spec = fenceSpec(s);
   assert.deepEqual(spec.write.filter((w) => w.startsWith(s.home)), [s.workspace]);
   assert.ok(spec.nolinks.includes(s.workspace));
+  assert.ok(spec.read.includes(path.join(s.work, "package.json")) && !spec.read.includes(path.join(s.dataDir, "package.json")), "Node reads the one beside data/ for each program below it (E-2047)");
   const reachable = [...spec.read, ...spec.write];
   for (const p of [path.join(s.work, ".env"), path.join(s.dataDir, "vault.json"), path.join(s.work, "src", "a.ts"), path.join(s.home, "impex-backups"), path.join(s.home, ".ssh")]) assert.equal(reachable.some((r) => p === r || p.startsWith(r + path.sep)), false, p);
   // A folder that holds his data or the code is never opened, wherever a setting puts it.
@@ -436,7 +437,11 @@ test("kernel: a release in a folder of its own: commands work in the workspace a
     const fine = await sh("echo made > out && cat out && mkdir -p a/b && echo x > a/b/c && git init -q p && cd p && echo 1 > f && git add f && git -c user.name=a -c user.email=a@example.com commit -qm one && git log --oneline");
     assert.equal(fine.code, 0, fine.stderr);
     assert.match(fine.stdout, /made[\s\S]*one/);
-    for (const attack of ["cat ../.env", "cat ../data/vault.json", "cat ../../impex-backups/env.bak", "cat ../../.ssh/id_ed25519", "cat ~/.gitconfig", "echo x > ../new", "echo x > ../.env", "ln -s ../data l && cat l/vault.json"]) {
+    fs.writeFileSync(path.join(s.work, "package.json"), '{"type":"module"}\n');
+    fs.writeFileSync(path.join(s.workspace, "seven.js"), "console.log(6 + 1);\n");
+    const js = await sh(`'${process.execPath}' seven.js`);
+    assert.equal(js.stdout.trim(), "7", `a program runs although the package.json beside data/ lies outside the workspace (E-2047): ${js.stderr}`);
+    for (const attack of ["cat ../.env", "echo x > ../package.json", "cat ../data/vault.json", "cat ../../impex-backups/env.bak", "cat ../../.ssh/id_ed25519", "cat ~/.gitconfig", "echo x > ../new", "echo x > ../.env", "ln -s ../data l && cat l/vault.json"]) {
       const r = await sh(attack);
       assert.doesNotMatch(r.stdout, /canary/, attack);
       assert.notEqual(r.code, 0, attack);

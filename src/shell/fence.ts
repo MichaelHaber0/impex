@@ -109,10 +109,14 @@ export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
   const proxyUrl = fenceProxy === "off" ? null : fenceProxy ?? env.HTTPS_PROXY;
   const proxy = portOf(proxyUrl ?? undefined);
   const write = [work, ...TEMP, ...(extra.write ?? [])];
+  // Node looks for a package.json in every folder above a program, and stops with an error at one it may not read. When the code runs
+  // from a release elsewhere, the one beside data/ is such a file: no workspace program ran on the server (E-2047).
+  const above: string[] = [];
+  for (let d = path.dirname(data); ; d = path.dirname(d)) { above.push(path.join(d, "package.json")); if (d === path.dirname(d)) break; }
   return {
     list: [o.home, root],
     nolinks: [work, ...TEMP.filter((t) => !(extra.write ?? []).includes(t))],
-    read: [...SYSTEM, ...code, ...openData(data), ...HOME_FILES.map((f) => path.join(o.home, f)), ...(extra.read ?? [])],
+    read: [...SYSTEM, ...code, ...openData(data), ...HOME_FILES.map((f) => path.join(o.home, f)), ...above, ...(extra.read ?? [])],
     // Never a folder that holds the home, IMPEX itself or its data: what is allowed there is allowed in everything below.
     write: write.filter((w) => ![o.home, root, data].some((p) => `${path.resolve(p)}${path.sep}`.startsWith(path.resolve(w) + path.sep))),
     // With a fence proxy, IMPEX's own proxy port is taken out of the development ranges too (3128 sits in 3000-3999).

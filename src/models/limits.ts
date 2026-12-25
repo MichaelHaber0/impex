@@ -242,6 +242,8 @@ interface State {
   /** Refusals in a row without one answer, and when the first of them was. */
   barren?: { n: number; since: number };
   day: { start: number; requests: number; tokens: number };
+  /** Tokens of the day still in use at `at`: they come back steadily, limit/24 an hour (Groq's own sum, see `limited`). */
+  spent: { tokens: number; at: number };
   restUntil: number;
   why?: string;
   calls: number;
@@ -297,6 +299,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
           ...(Number(s.replyTpm) > 0 ? { replyTpm: Number(s.replyTpm) } : {}),
           ...(Number(s.barren?.n) > 0 && Number(s.barren?.since) > 0 ? { barren: { n: Number(s.barren!.n), since: Number(s.barren!.since) } } : {}),
           day: { start: Number(s.day?.start) || 0, requests: Number(s.day?.requests) || 0, tokens: Number(s.day?.tokens) || 0 },
+          spent: { tokens: Number(s.spent?.tokens ?? s.day?.tokens) || 0, at: Number(s.spent?.at ?? s.day?.start) || 0 },
           restUntil: Number(s.restUntil) || 0,
           ...(typeof s.why === "string" ? { why: s.why } : {}),
           calls: Number(s.calls) || 0,
@@ -331,11 +334,16 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
     let s = states.get(key);
     if (!s) {
       const d = opts.defaults?.(key);
-      s = { limits: { ...(d?.limits ?? {}) }, charsPerToken: d?.charsPerToken ?? 3.5, day: { start: now(), requests: 0, tokens: 0 }, restUntil: 0, calls: 0, refusals: 0, events: [], gauges: {}, streak: 0 };
+      s = { limits: { ...(d?.limits ?? {}) }, charsPerToken: d?.charsPerToken ?? 3.5, day: { start: now(), requests: 0, tokens: 0 }, spent: { tokens: 0, at: now() }, restUntil: 0, calls: 0, refusals: 0, events: [], gauges: {}, streak: 0 };
       states.set(key, s);
     }
     const t = now();
     if (t - s.day.start >= DAY_MS) s.day = { start: t, requests: 0, tokens: 0 };
+    // Without a known limit nothing can be drained: the count of the day is kept, or weeks of it would be waited for once a
+    // refusal names one. A clock that was set back gives nothing back and takes nothing.
+    if (s.limits.tpd) s.spent.tokens = Math.max(0, s.spent.tokens - (Math.max(0, t - s.spent.at) * s.limits.tpd) / DAY_MS);
+    else s.spent.tokens = s.day.tokens;
+    s.spent.at = t;
     while (s.events.length && t - s.events[0]!.at >= 60_000) s.events.shift();
     return s;
   }
@@ -372,7 +380,9 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
             used -= m === "rpm" ? 1 : e.tokens;
             wait = Math.max(wait, e.at + 60_000 - t);
           }
-        } else if ((m === "rpd" ? s.day.requests : s.day.tokens) + want > limit) {
+        } else if (m === "tpd") {
+          if (s.spent.tokens + want > limit) wait = Math.max(wait, ((s.spent.tokens + want - limit) / limit) * DAY_MS);
+        } else if (s.day.requests + want > limit) {
           wait = Math.max(wait, s.day.start + DAY_MS - t);
         }
       }
@@ -385,6 +395,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
     const it = call ?? s.events.at(-1);
     if (!it) return;
     s.day.tokens = Math.max(0, s.day.tokens + tokens - it.tokens);
+    s.spent.tokens = Math.max(0, s.spent.tokens + tokens - it.tokens);
     it.tokens = tokens;
   }
 
@@ -406,7 +417,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       const limit = s.limits[m];
       if (!limit) continue;
       const day = m.endsWith("d");
-      const own = m === "rpm" ? s.events.length : m === "tpm" ? s.events.reduce((n, e) => n + e.tokens, 0) : m === "rpd" ? s.day.requests : s.day.tokens;
+      const own = m === "rpm" ? s.events.length : m === "tpm" ? s.events.reduce((n, e) => n + e.tokens, 0) : m === "rpd" ? s.day.requests : s.spent.tokens;
       let used = own / limit;
       const g = s.gauges[m];
       if (g) {
@@ -433,6 +444,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       s.events.push(call);
       s.day.requests += 1;
       s.day.tokens += tokens;
+      s.spent.tokens += tokens;
       for (const m of METERS) {
         const g = s.gauges[m];
         if (g) g.remaining = Math.max(0, g.remaining - need(m, tokens));
@@ -445,6 +457,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       s.events = s.events.filter((e) => e !== it);
       s.day.requests = Math.max(0, s.day.requests - 1);
       s.day.tokens = Math.max(0, s.day.tokens - it.tokens);
+      s.spent.tokens = Math.max(0, s.spent.tokens - it.tokens);
       for (const m of METERS) {
         const g = s.gauges[m];
         if (g) g.remaining += need(m, it.tokens);
@@ -482,6 +495,10 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       }
       if (said.meter && said.limit) s.limits[said.meter] = said.limit;
       learn(s, r.rate);
+      // "tokens per day (TPD): Limit 200000, Used 193487, Requested 7464. Please try again in 6m50.832s": the wait is exactly what is
+      // over the limit at limit/24 an hour, and "Used" counts everybody on the same key, where IMPEX's own count sees its own share.
+      const spent = said.meter === "tpd" && said.limit ? Number(/\bused:?\s*(\d[\d,]*)/i.exec(r.message!)?.[1]?.replace(/,/g, "")) : NaN;
+      if (spent > 0) s.spent = { tokens: spent, at: t };
       const empty = METERS.find((m) => r.rate?.left?.[m]?.remaining === 0);
       // "Retry-After: 0" (or a date already past) says nothing about when: taken as no word at all, so the model
       // backs off on IMPEX's own count instead of being asked, and refused, by every request (E-61).

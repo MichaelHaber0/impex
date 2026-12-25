@@ -241,7 +241,7 @@ export function auditPrompt(title: string, files: readonly string[], copies: rea
     ...aboutRequest(open, asked, files.length > 0),
     ...(after ? [`The work went on since, so what an earlier audit said may be out of date, and it may have been wrong. Look at just that first: is it so now? What is not so, or not any more, is no fault: then the item holds, unless you find something else. If the project has tests, run them once: a repair may have broken something else. If some fail now, that is one more line: FAIL: ${TESTS_PASS} - <which fail, and how>.`] : []),
     ...onRecord(quotes),
-    `${files.length ? "Read them, find the project they describe" : "Find the project"}, and try to REFUTE each ${each} with a tool: search the source for the feature, read the code that should implement it, run the program or its tests. An item you cannot prove from a tool result you got just now counts as failed; a claim about a feature that is not in the source is failed; a test that only parses or imports does not prove behaviour.`,
+    `${files.length ? "Read them, find the project they describe" : "Find the project"}, and try to REFUTE each ${each} with a tool: search the source for the feature, read the code that should implement it, run the program or its tests. An item you cannot prove from a tool result you got just now counts as failed; a claim about a feature that is not in the source is failed; a test that only parses or imports does not prove behaviour. A number asked of one part (so many words of explanation) is counted in that part alone, without headings, exercises and whatever else the file holds.`,
     `${HANDS_OFF} Reply with ${verdictForm("item", "what you found")}`,
   ].join("\n");
 }

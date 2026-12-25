@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { OUTCOME_UNKNOWN, runTask, urlsIn, PROVIDER_NAMES, STOPPED_BEFORE, GOT_NOTHING, type ApprovalRequest, type CheckedAnswer, type EarlierWork, type FirstCall, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { IncompleteReason } from "./brain/completion.ts";
 import type { Router } from "./models/router.ts";
+import { inTaskScope, taskHoldsPrivate } from "./models/private-data.ts";
 import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
 import type { ToolRegistry } from "./tools/registry.ts";
@@ -259,6 +260,10 @@ export interface HandleOptions {
   noResume?: boolean;
   /** The longest this run may take before it reports what it has: for a run nobody watches. In a chat only his Stop ends a task (ADR-0076). */
   maxTimeMs?: number;
+  /** A scheduled job that repeats often (E-2155): four turns a day or more, "soon" when the next one comes within the hour. */
+  often?: "soon" | "today";
+  /** An earlier run of that job broke off in the middle, its share of the free models used up: begin only with room to finish (E-2160). */
+  roomFirst?: true;
   /** Free models only: the request comes from another program or a test, not from Michael (ADR-0402). */
   freeOnly?: boolean;
   /** A job the server handed over for him, written by a model: the paid model he named there, when he did (ADR-0402). */
@@ -471,12 +476,12 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
     createSession: () => ({ id: randomUUID(), messages: [] }),
 
     async handle(session, rawText, h = {}) {
-      const told = h.unattended || h.carriedOn || h.images?.length ? undefined : opts.command?.(rawText, { freeOnly: Boolean(h.freeOnly || h.onlyProvider) });
+      const [told, holds] = inTaskScope(false, () => [h.unattended || h.carriedOn || h.images?.length ? undefined : opts.command?.(rawText, { freeOnly: Boolean(h.freeOnly || h.onlyProvider) }), taskHoldsPrivate()] as const);
       if (told !== undefined) {
         const at = new Date().toISOString();
-        session.messages.push({ role: "user", text: rawText, continuation: false, at }, { role: "assistant", text: told, at });
+        session.messages.push({ role: "user", text: rawText, continuation: false, at }, { role: "assistant", text: told, at, ...(holds ? { privateData: true } : {}) });
         opts.onSessionUpdated?.(session);
-        return { text: told, provider: "impex", model: "no model", stopReason: "end", status: "done", tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, latencyMs: 0, notices: [], steps: [] };
+        return { text: told, ...(holds ? { private: true as const } : {}), provider: "impex", model: "no model", stopReason: "end", status: "done", tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, latencyMs: 0, notices: [], steps: [] };
       }
       // "ultracode ..." / "deepcode ..." at the start of a message turn the modes on from any chat (Telegram too).
       const modes = codeModes(rawText);
@@ -595,7 +600,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         // Of a job that holds outside text only what he wrote himself may name a paid model or refuse one (ADR-0377, ADR-0402).
         wrote: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text])],
         ...(h.freeOnly || h.onlyProvider ? { freeOnly: true as const } : {}),
-        said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : [...new Set([...saidIn(text, session.messages, replied.at(-1)), ...(continuing ? hisWords() : [])])], ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(access ? { fullAccess: access } : {}) };
+        said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : [...new Set([...saidIn(text, session.messages, replied.at(-1)), ...(continuing ? hisWords() : [])])], ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(access ? { fullAccess: access } : {}), ...(h.often ? { often: h.often } : {}), ...(h.roomFirst ? { roomFirst: true as const } : {}) };
       // After a stop: what was running then is looked up where that is possible, before the model decides anything (ADR-0301).
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
