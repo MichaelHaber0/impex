@@ -495,7 +495,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return void res.end(notHis.error);
       }
       const windowSeen = () => { if (from !== "address" || !who.strict()) app.windowSeen(); }; // a program that looks is not him at the window
-      if (route === "/v1/window" && post) return who.introduce() ? send(res, 202, { ok: true }) : send(res, 409, { error: "There is no IMPEX window on this computer." });
+      if (route === "/v1/window" && post) return from === "window" || who.introduce() ? send(res, 202, { ok: true }) : send(res, 409, { error: "There is no IMPEX window on this computer." });
       const artifact = get ? ARTIFACT_PATH.exec(route) : null;
       if (artifact) {
         const file = readArtifact(app.config.dataDir, artifact[1]!);
