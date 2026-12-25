@@ -63,16 +63,26 @@ export function holdsEverySend(words: string): boolean {
     && (ws[i + 1] === undefined || BOUNDARY.test(ws[i + 1]!) || ALL_OF_IT.has(ws[i + 1]!)));
 }
 
-/** "Don't send it to Rita though", "don't reply to that phishing mail": about one other person or mail. */
-const NOT_TO_ONE = /\b(?:do not|don['’]?t)\s+(?:(?:send|e?mail|forward)\s+(?:it|this|that|them)\s+to\s+(?!(?:him|her|them|any\w*|me)\b)([\p{L}\d@._-]+)|(?:reply|respond|answer)\s+to\s+(?:that|this|the|any)\b)[^.!?\n]*/giu;
-/** "1850 but hold off until I talk to him", "let me check with Rita first", said without ordering a message: he is not done yet. */
-const WAITS = /\bhold off\b|\blet me (?:\w+ ){1,5}?first\b|\bnot final\b|\bneed to think\b|\b(?:he|she|they) already (?:has|have|got) (?:it|that|them)\b/i;
-/** His newest message says that nothing may go out, whatever playbook or none is in force (E-2020). One that also asks for a mail and rules out another person keeps that mail. */
+/**
+ * A "don't" that leaves the mail he orders alone (E-2021): "don't send it to Rita though", "don't reply to that phishing mail", "don't email anyone else",
+ * "don't send my address", "why don't you just send it", "we do not send refunds by mail".
+ */
+const DONT = String.raw`(?:do not|don['’]?t)`, SENDS = "(?:send|e?mail|forward|text|message)", TAIL = String.raw`[^.,;!?\n]*?(?=\s(?:and|but)\b|[.,;!?\n]|$)`;
+const OTHER_DONT = new RegExp([
+  String.raw`\b${DONT}\s+(?:send|e?mail|forward)\s+(?:it|this|that|them)\s+to\s+(?!(?:him|her|them|any\w*|me)\b)([\p{L}\d@._-]+)${TAIL}`,
+  String.raw`\b${DONT}\s+(?:reply|respond|answer)\s+to\s+(?:that|this|the|any)\b${TAIL}`,
+  String.raw`\b${DONT}\s+${SENDS}\s+(?:it\s+to\s+)?(?:any(?:one|body)|to\s+any(?:one|body))\s+else\b`,
+  String.raw`\b${DONT}\s+(?:send|include|forward|mention)\s+(?:\w+\s+)?(?:my|our)\s+(?!e?mail|message|text|reply|draft)[\p{L}-]+`,
+  String.raw`\bwhy\s+${DONT}\s+you\b`, String.raw`\b(?:we|they)\s+${DONT}\s+\w+${TAIL}`,
+].join("|"), "giu");
+/** "yes send it", "reply yes", "just email him": an order that names nobody, at the head of a clause. */
+const SENDS_IT = new RegExp(String.raw`(?:^|[.,;:!?\n]|\b(?:and|but|then|so))\s*(?:(?:yes|yeah|yep|ok(?:ay)?|sure|please|pls|just|now|go ahead and)[\s,]+)*(?:${SENDS}|reply|tell)\b(?!\s+(?:me|us)\b)`, "i");
+/** "1850 but hold off until I talk to him", "let me check with Rita first", "hold the email": he is not done yet. */
+const WAITS = new RegExp(String.raw`\bhold (?:off|the (?:e-?mail|message|text|reply))\b|\blet me (?:\w+ ){1,5}?first\b|\bnot final\b|\bneed to think\b|\b(?:he|she|they) already (?:has|have|got) (?:it|that|them)\b|\b${DONT}\s+${SENDS}\s+(?:it|that|this|him|her|them)\b`, "i");
+/** His newest message says that nothing may go out, whatever playbook or none is in force (E-2020). One that also orders a mail keeps that mail. */
 function saysNotToSend(words: string): boolean {
-  if (WAITS.test(words) && !toReachSomeone(words)) return true;
-  if (!holdsEverySend(words)) return false;
-  const rest = words.replace(NOT_TO_ONE, (all, who: string | undefined) => (who && words.toLowerCase().split(who.toLowerCase()).length > 2 ? all : " "));
-  return rest === words || !toReachSomeone(rest) || holdsEverySend(rest);
+  const rest = words.replace(OTHER_DONT, (all, who: string | undefined) => (who && words.toLowerCase().split(who.toLowerCase()).length > 2 ? all : " ")), orders = toReachSomeone(rest) || SENDS_IT.test(rest);
+  return holdsEverySend(words) ? rest === words || !orders || holdsEverySend(rest) : WAITS.test(words) && !orders;
 }
 
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */
