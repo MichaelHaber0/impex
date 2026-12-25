@@ -37,6 +37,9 @@ const net = require("node:net");
 let link = null;
 const tell = (msg) => { try { link?.write(`${JSON.stringify(msg)}\n`); } catch { /* IMPEX is gone */ } };
 
+const hello = { event: "hello", key: process.env.IMPEX_PET_KEY };
+delete process.env.IMPEX_PET_KEY;
+
 let inbuf = "";
 function onData(d) {
   inbuf += d.toString("utf8");
@@ -55,7 +58,7 @@ function onData(d) {
 function connect(tries) {
   const s = net.connect(process.env.IMPEX_PET_PIPE);
   let up = false;
-  s.on("connect", () => { up = true; link = s; });
+  s.on("connect", () => { up = true; link = s; tell(hello); });
   s.on("data", onData);
   s.on("error", () => {});
   // Once connected, a closed link means IMPEX stopped, restarted or crashed; before that, try again a little.

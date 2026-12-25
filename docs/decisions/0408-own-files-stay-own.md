@@ -1,6 +1,6 @@
 # ADR-0408: What IMPEX starts, types or clicks never speaks as Michael
 
-Status: accepted (2026-12-24). E-2070 to E-2073. Builds on ADR-0091 (the server's fence) and ADR-0281 (protected files).
+Status: accepted (2026-12-24). E-2070 to E-2073, E-2075, E-2076. Builds on ADR-0091 (the server's fence) and ADR-0281 (protected files).
 
 ## Context
 IMPEX starts programs: commands, a project's checks, background processes, tools it wrote itself, install steps. They run as
@@ -50,12 +50,30 @@ command that names a protected file and undid changes to the safety code after s
 - `.env` is guarded and its values are hidden where IMPEX read it, not only beside its code.
 - git gets no settings from the home folder there: it stops altogether when it may not open them.
 
+### Who is asking (`src/http/who.ts`)
+- The sign-in code shows that a request comes from someone who can read IMPEX's settings. That Michael sent it is shown by a key.
+  His desktop window and IMPEX share one; it stands in no file (`src/shared/window-key.ts`). His server shows the one this
+  computer gives it over ssh at every start (`src/bridge.ts`). On the server, what the proxy hands on is his phone where the fence is on.
+- Once IMPEX knows its window, whoever shows only the code may look and stop: no order, no yes, no change, and the emergency
+  stop is not lifted. A browser tab on that computer is such a one. Without the desktop app, with a server from before this
+  rule, or with `IMPEX_WINDOW_CHECK=off` everything goes on as it was.
+- The key goes over in the environment of the program that starts: from the window to the IMPEX it starts (a new key each
+  time), from IMPEX to the window it opens and to its own successor. Each takes it out before anything else runs.
+- When one of the two was started anew, IMPEX gives its key to the open window (`--key`, `POST /v1/window`) and the window sends
+  the same request again. He notices a pause of a second or two, nothing else.
+- `approvals.answer(id, approve, remember, from)` says who answered: "window", "phone" or "address".
+- What can cost money (`who.money`, ADR-0401) asks for the window or the phone at any time, also with the check off: entering the paid
+  Claude key and switching it on. A message, a Siri request, a goal or words sent into a running task from anybody else get free models
+  only. Switching off and removing always work. Behind the server's fence his own computer, over ssh, may set a goal too.
+- The desktop pet shows a key of its own on its pipe, and speaks to IMPEX with the window's.
+
 ## For whoever adds a store or a tool
 - Save through `writeFileAtomic`, `renameRetry` or `jsonFile`; anything that writes a file directly calls `wroteOwn`,
   `appendOwn`, `removeOwn` or `ownWork`. `own-saves.test.ts` drives every store under a running guard.
 - A new file in the data folder goes into one of the two lists.
 - A tool that starts a program runs it under `runGuarded`, `watchProgram` or `guardedRunner`, with `programEnv()` as its environment.
-- A new route under `/v1/` goes into `DOOR_ROUTES` (`own-door.test.ts` reads the server and fails when it is missing).
+- A new route under `/v1/` goes into `DOOR_ROUTES` (`own-door.test.ts` reads the server and fails when it is missing). Whoever has only
+  the code gets no further than its GET; one that only stops or speaks goes into `FREE` in `src/http/who.ts`. A GET changes nothing.
 - A tool made later in a task goes through the same registry; one that is run past it hides the settings itself.
 - A tool that presses keys or buttons puts `lookFirst` into its script and runs under `app.hands.at`. A new page of IMPEX's own
   carries the mark in its title (`hands.test.ts` checks it).
