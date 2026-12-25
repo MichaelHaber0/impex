@@ -158,6 +158,8 @@ try {
   const setup = path.join(temp, "IMPEX-Setup.exe");
   fs.copyFileSync(path.join(feedDir, "IMPEX-Setup.exe"), setup);
 
+  // As when IMPEX itself opens the icon (ADR-0408): the IMPEX that this starts is still the person's.
+  process.env.IMPEX_STARTED_BY = "tool";
   await check("shows what it is before it installs anything", async () => {
     const first = spawn(setup, [], { stdio: "ignore" });
     await sleep(3000);

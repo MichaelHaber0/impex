@@ -183,7 +183,7 @@ internal static class Program
     private static void Surroundings(ProcessStartInfo info)
     {
         info.EnvironmentVariables["PATH"] = Path.Combine(Files.App, "runtime") + ";" + info.EnvironmentVariables["PATH"];
-        foreach (string name in new[] { "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE" }) info.EnvironmentVariables.Remove(name);
+        foreach (string name in new[] { "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "IMPEX_STARTED_BY" }) info.EnvironmentVariables.Remove(name);
     }
 
     private static void OpenWindow()
