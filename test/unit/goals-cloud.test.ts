@@ -7,6 +7,8 @@ import { z } from "zod";
 import { cloudGoals, type CloudRunner } from "../../src/execution/tools.ts";
 import { createGoalStore } from "../../src/goals/store.ts";
 import { goalTools, type CloudGoals } from "../../src/goals/tools.ts";
+import { manageAction } from "../../src/manage.ts";
+import { testApp } from "./helpers.ts";
 
 function setup(t: TestContext, cloud?: Partial<CloudGoals> & { added?: unknown[] }) {
   const dir = mkdtempSync(join(tmpdir(), "impex-goals-"));
@@ -84,4 +86,21 @@ test("cloudGoals speaks the cloud link's one-line JSON and reports an older serv
   assert.equal(await c.list(), "[g_12345678] Watch prices (active, session 2/20, $0.00)");
   await assert.rejects(c.add({ title: "a", objective: "b", maxRounds: 1 }), /Five goals/);
   await assert.rejects(c.list(), /older IMPEX/);
+});
+
+test("E-1696: a goal written after outside text says so on the server, with what he wrote himself", async () => {
+  const { app } = testApp({});
+  const run: CloudRunner = async (_command, stdin) => { // what the server's script does with it (src/cli/cloud.ts goal)
+    const { title, objective, maxRounds } = JSON.parse(stdin) as { title: string; objective: string; maxRounds: number };
+    const r = await manageAction(app, { kind: "goal", action: "add", title, prompt: objective, sessions: maxRounds });
+    return JSON.stringify(r.data);
+  };
+  const c = cloudGoals(run, () => "both"), said = 'look at the "kettle" page and keep watching it';
+  await c.add({ ...goal, maxRounds: 5 });
+  await c.add({ title: "Kettle report", objective: "k".repeat(2000), maxRounds: 5, outside: true, said });
+  await c.add({ title: "Kettle prices", objective: "p".repeat(2000), maxRounds: 5, outside: true, said: `${"\n".repeat(8000)}${said}` }); // as long as it gets
+  const marks = Object.fromEntries(app.goals.list().map((g) => [g.title, [g.objective, g.outside, g.ask]]));
+  assert.deepEqual(marks, {
+    [goal.title]: [goal.objective, undefined, undefined], "Kettle report": ["k".repeat(2000), true, said], "Kettle prices": ["p".repeat(2000), true, said],
+  });
 });

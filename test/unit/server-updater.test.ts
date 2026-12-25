@@ -185,9 +185,9 @@ const runner = process.env.GITHUB_ACTIONS === "true" && process.platform === "li
 test("real systemd: a request cancels a plain stop, and not the updater's", { skip: runner ? false : "needs a throw-away machine with systemd", timeout: 90_000 }, async (t) => {
   const sys = (...a: string[]) => new Promise<string>((ok, no) => execFile("sudo", ["-n", "systemctl", ...a], (e, out, err) => e ? no(new Error(err || e.message)) : ok(out)));
   const units: Record<string, string> = {
-    "upd-main.service": "[Service]\nExecStart=/bin/sleep 600\nExecStop=/bin/sleep 2\n",
-    "upd-in.service": "[Unit]\nBindsTo=upd-main.service\nAfter=upd-main.service upd-in.socket\nRequires=upd-in.socket\nPartOf=upd-main.service\n[Service]\nExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:1\n",
-    "upd-in.socket": "[Socket]\nListenStream=127.0.0.1:47700\n",
+    "upd-main.service": "[Unit]\nStartLimitIntervalSec=0\n[Service]\nExecStart=/bin/sleep 600\nExecStop=/bin/sleep 2\n",
+    "upd-in.service": "[Unit]\nBindsTo=upd-main.service\nAfter=upd-main.service upd-in.socket\nStartLimitIntervalSec=0\nRequires=upd-in.socket\nPartOf=upd-main.service\n[Service]\nExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:1\n",
+    "upd-in.socket": "[Socket]\nListenStream=127.0.0.1:47700\nTriggerLimitIntervalSec=0\n",
   };
   for (const [name, text] of Object.entries(units)) execFileSync("sudo", ["-n", "tee", `/run/systemd/system/${name}`], { input: text });
   let knocking = true;
@@ -202,6 +202,9 @@ test("real systemd: a request cancels a plain stop, and not the updater's", { sk
   const knocks = (async () => { while (knocking) { await new Promise<void>((ok) => { const c = net.connect(47700, "127.0.0.1"); c.on("error", () => ok()); c.on("close", () => ok()); setTimeout(() => { c.destroy(); ok(); }, 50); }); await new Promise((ok) => setTimeout(ok, 20)); } })();
   await assert.rejects(sys("stop", "upd-main.service"), /cancell?ed/);
   await sys("start", "upd-main.service");
+  // The way back restarts with the socket open: a request's start merges with a restart, it contradicts only a stop.
+  const pid = () => sys("show", "upd-main.service", "-p", "MainPID");
+  for (let i = 0; i < 2; i++) { const before = await pid(); await sys("restart", "upd-main.service"); assert.notEqual(await pid(), before); }
   const front = { unit: "upd-main.service", front: ["upd-in.socket"] };
   await u.stopWhole(sys, front);
   await new Promise((ok) => setTimeout(ok, 1500));

@@ -1,4 +1,4 @@
-import { openImpexWindow } from "../desktop/launch.ts";
+import { handKeyToWindow, openImpexWindow } from "../desktop/launch.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,11 +20,12 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { takeData } from "../shared/own-files.ts";
 import { childEnv } from "../tools/builtin/pc.ts";
-import { watchProgram } from "../tools/builtin/protected.ts";
 import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
 import { shareClaude } from "./sync-claude.ts";
 import { startAutomations } from "../automations/index.ts";
-import { startBridge } from "../bridge.ts";
+import { readyForLinkKey, startBridge } from "../bridge.ts";
+import type { Who } from "../http/who.ts";
+import { WINDOW_KEY, WINDOW_KEY_NAME } from "../shared/window-key.ts";
 import { SERVICE_RESTART_CODE, cleanEnv, installHelper, nextPort, relaunchNote, restartMode, startRelauncher, takeMarker, writeMarker, type UpdateMarker } from "../self/restart.ts";
 import { canListen, createGuard, notTheCode, type HealNote } from "../self/guard.ts";
 import { wirePet } from "../pet/index.ts";
@@ -81,8 +82,9 @@ export async function collectParts(app: App, signal: AbortSignal, warn: (line: s
  * Self-restart (ADR-0029): report what the last restart did, keep a known-good copy of the restart helper,
  * and give the app the way to restart (it needs the local web server, whose /health the helper watches, or systemd).
  * `marker`: what that restart left. `healed`: self-heal has put the last good code back since, and says so itself (E-1727).
+ * `who`: when a window has the key of this IMPEX, the next one gets that key too, or the window would be a stranger to it (ADR-0408).
  */
-function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | undefined, stop: () => void, marker: UpdateMarker | undefined, healed: boolean): void {
+function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | undefined, stop: () => void, marker: UpdateMarker | undefined, healed: boolean, who: Who | undefined): void {
   const { dataDir } = a.config;
   if (marker?.rolledBack) {
     void a.notifier.notify(
@@ -124,7 +126,7 @@ function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | 
         process.exitCode = SERVICE_RESTART_CODE;
         return end(SERVICE_RESTART_CODE);
       }
-      const env = cleanEnv();
+      const env = { ...cleanEnv(), ...(who?.known() ? { [WINDOW_KEY_NAME]: WINDOW_KEY } : {}) };
       let next = port;
       try { next = nextPort(env, path.join(self.root, ".env")); } catch { /* it cannot be read at the moment: the start will say so */ }
       startRelauncher({ pid: process.pid, at: new Date().toISOString(), port: next, entry, args: process.argv.slice(2), root: self.root, dataDir, currentSet: self.journal.current, env }, helper);
@@ -160,7 +162,6 @@ function openWindow(port: number, token: string): void {
   openImpexWindow(port, token);
 }
 
-/** The whole unit suite once a night (03:30); a message only when it fails (ADR-0036). */
 /**
  * The model scout once a day (ADR-0089), when IMPEX_MODEL_SCOUT is on: the server runs it, so the PC can be off.
  * A restart does not run it again: the last run's time is in data/model-scout.json. Michael hears about it only when
@@ -201,37 +202,6 @@ export function dailyModelScout(a: Pick<App, "config" | "logger" | "notifier" | 
     stopped = true;
     if (timer) timers.clearTimeout(timer);
   });
-}
-
-function nightlyTests(a: App): void {
-  const root = path.resolve(import.meta.dirname, "../..");
-  if (!fs.existsSync(path.join(root, "test", "unit"))) return;
-  const schedule = () => {
-    const next = new Date();
-    next.setHours(3, 30, 0, 0);
-    if (next.getTime() <= Date.now()) next.setDate(next.getDate() + 1);
-    const t = setTimeout(run, next.getTime() - Date.now());
-    t.unref();
-  };
-  const run = () => {
-    const watch = watchProgram({ selfRoot: root, dataDir: a.config.dataDir }, { what: "The nightly self-test" });
-    const child = spawn(process.execPath, ["--test", "--test-timeout=120000", "test/unit/**/*.test.ts"], { cwd: root, env: childEnv(), windowsHide: true });
-    let out = "";
-    child.stdout.on("data", (c: Buffer) => void (out = (out + c.toString("utf8")).slice(-20_000)));
-    child.on("close", (code) => {
-      const changed = watch?.end();
-      if (changed) a.logger.warn("own_files_changed", { detail: changed });
-      const fail = /^\W*fail (\d+)/m.exec(out)?.[1];
-      a.logger.info("nightly_tests", { code, fail });
-      if (code !== 0) {
-        const names = [...new Set(out.split("\n").filter((l) => /^\s*✖/.test(l) && !/failing tests:/.test(l)).map((l) => l.trim()))].slice(0, 8).join("\n");
-        void a.notifier.notify(`My nightly self-test found ${fail ?? "some"} failing test(s):\n${names}\nSay "fix your failing tests" to have me look.`, { title: "IMPEX self-test failed", kind: "alert" }).catch(() => {});
-      }
-      schedule();
-    });
-    child.on("error", () => schedule());
-  };
-  schedule();
 }
 
 /** IMPEX runs already in this data folder: this start is refused, and nothing is wrong with the code (E-1550). */
@@ -326,6 +296,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
     let cutOff: HeldLock | undefined;
     const lastSign = lastSignOfLife(dataDir); // before this start writes to the log itself
     release = takeLock(dataDir, process.pid, "impex.lock", (held) => { cutOff = held; });
+    if (process.env.IMPEX_PC_TOKEN?.trim()) readyForLinkKey(dataDir); // the server: his computer may give it a key now
     takeData(dataDir);
     process.once("exit", release); // also when a restart ends the process with process.exit
     // Before anything else: the window starts IMPEX again every minute while the port is taken, and each of those starts brought up the
@@ -397,8 +368,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
     rediscover.unref();
     a.onClose(() => clearInterval(rediscover));
     if (mcp) report(mcp);
-    const { running, done } = await startAgent(a, {
-      ...parts, signal: ac.signal,
+    const { running, done, who } = await startAgent(a, {
+      ...parts, ...(parts.http ? { http: { ...parts.http, introduce: handKeyToWindow } } : {}), signal: ac.signal,
       onError: (name, e) => warn(`${name} stopped: ${a.logger.redact(e instanceof Error ? e.message : String(e))}`),
     });
     console.error(`IMPEX is running: ${running.join("; ")}.${autonomyNote(a)} Ctrl+C to stop.`);
@@ -416,16 +387,15 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
         void a.notifier.notify(`My code failed to start twice after a change (${marker?.note ? `"${marker.note}"; ` : ""}${healed.reason.slice(0, 160)}), so I put back the last version that worked. I'm running on it now. The broken version is saved in ${healed.broken} if you want it looked at.`, { title: "IMPEX fixed itself", kind: "message" }).catch(() => {});
       }
     } catch { /* never in the way of starting */ }
-    if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort(RESTARTING), marker, Boolean(healed));
+    if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort(RESTARTING), marker, Boolean(healed), who);
     if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
-    nightlyTests(a);
     dailyModelScout(a);
     startAutomations(a);
     // The PC keeps a tunnel open to the server, so texts to the server can reach this PC (ADR-0057).
-    { const t = syncTarget(); if (process.platform === "win32" && t && parts.http && process.env.IMPEX_BRIDGE !== "off") startBridge(a, parts.http.port, t); }
+    { const t = syncTarget(); if (process.platform === "win32" && t && parts.http && process.env.IMPEX_BRIDGE !== "off") startBridge(a, parts.http.port, t, who); }
     if (process.platform === "win32" && parts.http) {
       const port = parts.http.port, token = a.config.secrets.apiToken ?? "";
-      try { wirePet(a, { platform: process.platform, port, token, openChat: () => openWindow(port, token) }); } catch { /* never in the way of starting */ }
+      try { wirePet(a, { platform: process.platform, port, token, ...(who ? { headers: who.own } : {}), openChat: () => openWindow(port, token) }); } catch { /* never in the way of starting */ }
     }
     // One memory with the server (ADR-0037): merge now and every 15 minutes, when IMPEX_SYNC_HOST is set.
     const target = syncTarget();

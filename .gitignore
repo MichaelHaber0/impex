@@ -33,3 +33,6 @@ test/*.log
 
 # Windows device app build output (scripts/build-device-windows.ps1)
 dist/
+
+# What scripts/build-pc-app.ts makes
+dist/

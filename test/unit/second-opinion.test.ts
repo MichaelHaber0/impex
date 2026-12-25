@@ -53,6 +53,23 @@ test("ADR-0356: a daily cap that a restart does not forget, and a used-up allowa
   assert.equal(full.asked.length, 1);
 });
 
+test("E-1693: the answer counts although Windows still holds the temporary folder, and questions asked at once share one cap", async (t) => {
+  const r = rig();
+  const remove = fs.rmSync;
+  let held = 0;
+  const mocked = t.mock.method(fs, "rmSync", (p: fs.PathLike, o?: fs.RmOptions) => {
+    if (!path.basename(String(p)).startsWith("impex-opinion-")) return remove(p, o);
+    held += 1;
+    throw Object.assign(new Error("EBUSY: resource busy or locked, rmdir"), { code: "EBUSY" });
+  });
+  assert.equal(await r.run(), "ChatGPT says:\nParis.");
+  assert.equal(held, 1);
+  mocked.mock.restore();
+  const many = rig();
+  const all = await Promise.allSettled(Array.from({ length: OPINIONS_PER_DAY + 3 }, () => many.run()));
+  assert.deepEqual([many.asked.length, all.filter((a) => a.status === "rejected").length], [OPINIONS_PER_DAY, 3]);
+});
+
 test("ADR-0356: the program is started for text only: its tools for files, commands, connected apps and memories are off", async () => {
   const seen: RunSpec[] = [];
   const agent = new CodexAgent("gpt", { command: ["node", "codex.js"], sandbox: "read-only", textOnly: true }, async (spec) => {

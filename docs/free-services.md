@@ -8,7 +8,7 @@ Reviewed 2026-11-24 against the providers' official pricing and setup docs. The 
 
 IMPEX can already search public repositories and read their files. It now uses an optional read-only GitHub token from the encrypted vault for private repository files too; the token is never put in prompts or logs. Create a fine-grained token restricted to the needed private repositories with **Contents: read-only** and **Metadata: read-only**, then in a private Telegram chat:
 
-1. `/vault unlock <your passphrase>`
+1. `/vault unlock <your passphrase>` (or in the IMPEX window: Settings, Vault)
 2. `/secret set github-token <token>`
 3. Ask IMPEX to read `owner/repository/path/to/file`.
 
@@ -54,6 +54,15 @@ All in the on-demand group `lookup`, checked live with `node scripts/smoke-looku
 | air_quality | Open-Meteo air quality and sunrise/sunset |
 
 Tried and left out: Overpass (timed out), restcountries v3.1 (retired), Stooq CSV (no longer keyless).
+
+### For the public number, no key (2026-12-23, ADR-0367, ADR-0368)
+
+| What | Service | Terms |
+|---|---|---|
+| Weather | MET Norway, `api.met.no` | free for any use when credited (CC BY 4.0) and told who asks: the public address of the site goes in the User-Agent |
+| 64,743 towns, in the repository (`src/shared/places.ts`) | GeoNames | CC BY 4.0; nothing is asked at run time |
+| Search when the big engines refuse (both lines) | Mwmbl, `mwmbl.org`, non-profit | no "excessive automated queries": one at a time, once for a search, ten minutes of rest after a refusal |
+| The likely time zone of a phone number, in the repository (`src/shared/phone-zone.ts`) | libphonenumber's list | Apache 2.0; nothing is asked at run time, the number goes nowhere |
 
 ## Researched, not connected
 

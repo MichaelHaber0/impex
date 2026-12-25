@@ -64,7 +64,7 @@ export function businessRuntime(app: App): BusinessRuntime {
 function newRuntime(app: App): BusinessRuntime {
   return new BusinessRuntime(app.businessOs, {
     providers: app.businessProviders,
-    notify: (text, critical, business) => void app.notifier.notify(text, { title: critical ? `${business}: needs you` : business, kind: "message" }).catch(() => app.logger.warn("business_notify_failed", { business })),
+    notify: (text, critical, business) => void app.notifier.notify(text, { title: critical ? `${business}: needs you` : business, kind: "message", private: true }).catch(() => app.logger.warn("business_notify_failed", { business })),
     log: (event, detail) => app.logger.warn(event, detail),
   });
 }
@@ -104,7 +104,7 @@ export function startAutomations(app: App): void {
         if (!res.ok) throw new Error(`Google Calendar answered HTTP ${res.status}`);
         const events = ((await res.json()) as { items?: CalEvent[] }).items ?? [];
         const due = dueHeadsUps(events, state.announced, now, lead);
-        for (const e of due) await app.notifier.notify(headsUpText(e, now), { title: "Starting soon", kind: "message" });
+        for (const e of due) await app.notifier.notify(headsUpText(e, now), { title: "Starting soon", kind: "message", private: true });
         // Forget announcements older than two days.
         for (const [k, at] of Object.entries(state.announced)) if (now - Date.parse(at) > 2 * 86_400_000) delete state.announced[k];
         if (due.length) fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));

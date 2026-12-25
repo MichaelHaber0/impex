@@ -37,6 +37,8 @@ export interface FreeProvider {
   maxOutputTokens: number;
   /** How long one call may take. The open endpoints sometimes hang; a short limit moves on to the next model. */
   timeoutMs?: number;
+  /** Its answers are asked for in pieces (ADR-0370). Only where that was tried live with IMPEX's own requests, tool calls too. */
+  stream?: boolean;
   /** What is known of its allowance before the first reply (the ledger corrects it). */
   limits?: Limits;
   /** Requests a day for all of its free models together, where the provider counts them so. */
@@ -156,6 +158,34 @@ export function saysTrialOnly(m: Record<string, unknown>): boolean {
   return typeof m.description === "string" && /trial use only/i.test(m.description);
 }
 
+/**
+ * A list entry whose own description says the model only picks a tool ("it never generates text or content: it only
+ * returns the tool..."). It can neither read a result nor write an answer, so no step of a job is asked of it (E-1732).
+ */
+export function onlyCallsTools(m: Record<string, unknown>): boolean {
+  return typeof m.description === "string" && /\bnever (?:generates|returns|writes|produces|outputs) (?:any )?text\b/i.test(m.description);
+}
+
+/**
+ * The ids among `records` that are only another name of a model that is there too, each with that model's own id:
+ * "~recursive/flint-latest:free" is recursive/flint-v1.1:free. Kilo names it in `alias_target`, OpenRouter in
+ * `alias_target.slug` without the ":free". Both names reach one model, so the rotation holds it once: asked under its
+ * second name straight after it did not answer under the first, it does not answer either (E-1731). Give it only the
+ * entries that can be used: a name whose own model is not among them stays, and so does one fixed in .env.
+ */
+export function secondNames(records: Iterable<Record<string, unknown>>): Map<string, string> {
+  const all = [...records].filter((m): m is Record<string, unknown> & { id: string } => typeof m.id === "string");
+  const ids = new Set(all.map((m) => m.id));
+  const names = new Map<string, string>();
+  for (const m of all) {
+    const target = typeof m.alias_target === "string" ? m.alias_target : (m.alias_target as { slug?: unknown } | null | undefined)?.slug;
+    if (typeof target !== "string") continue;
+    const own = m.id.endsWith(":free") && !target.endsWith(":free") ? `${target}:free` : target;
+    if (own !== m.id && ids.has(own)) names.set(m.id, own);
+  }
+  return names;
+}
+
 export function modelVision(model: string, record?: Record<string, unknown>): boolean {
   const architecture = record?.architecture as { input_modalities?: unknown } | undefined;
   const modalities = architecture?.input_modalities ?? record?.input_modalities;
@@ -210,7 +240,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     // A refused call still counts against the day there, so only models that take tools are listed.
     usable: (m) => {
       if (Array.isArray(m.supported_parameters) && !m.supported_parameters.includes("tools")) return false;
-      if (typeof m.id !== "string" || !isFreeOpenRouterModel(m.id) || saysTrialOnly(m)) return false;
+      if (typeof m.id !== "string" || !isFreeOpenRouterModel(m.id) || saysTrialOnly(m) || onlyCallsTools(m)) return false;
       const pricing = m.pricing as { prompt?: unknown; completion?: unknown } | null | undefined;
       const zero = (price: unknown) => price === 0 || (typeof price === "string" && /^0+(?:\.0+)?$/.test(price));
       return Boolean(pricing && zero(pricing.prompt) && zero(pricing.completion)
@@ -287,8 +317,9 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     // trial endpoints (E-43, 2026-12-03). The same rule as OpenRouter's (`eligibleModel`).
     avoid: new RegExp(`${NOT_CHAT.source}|${GATEWAY_BLOCKED}`, "i"),
     usable: (m) => m.isFree === true && freePricing(m.pricing) && (!Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"))
-      && typeof m.id === "string" && eligibleModel("kilo", m.id) && !saysTrialOnly(m),
+      && typeof m.id === "string" && eligibleModel("kilo", m.id) && !saysTrialOnly(m) && !onlyCallsTools(m),
     count: 8, vision: false, requestChars: 200_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    stream: true, // tried 2026-12-22 on five of its models: first words after 1 to 5 s, long answers after 23 to 39 s
     limits: { rpm: 3 },
   },
   // Added 2026-12-09 (ADR-0160). Cloudflare's own data-usage page says it does not train on what Workers AI is sent
@@ -478,14 +509,16 @@ export async function listModelRecords(baseUrl: string, apiKey: string | undefin
   return Array.isArray(list) ? list.filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === "object") : [];
 }
 
-/** The model ids a provider offers. `usable` leaves out what cannot be used (a paid tier, no tool calls). */
+/** The model ids a provider offers, each model once (`secondNames`; `keep` is the name fixed in .env). `usable` leaves out what cannot be used (a paid tier, no tool calls). */
 export async function listModels(
   baseUrl: string, apiKey: string | undefined, fetchFn: typeof globalThis.fetch = globalThis.fetch,
   // By default: for a list that says which parameters a model takes (OpenRouter), only models that can call tools.
   usable: (m: Record<string, unknown>) => boolean = (m) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"),
+  keep?: string,
 ): Promise<string[]> {
-  const records = await listModelRecords(baseUrl, apiKey, fetchFn);
-  return records.filter(usable).flatMap((m) => (typeof m.id === "string" ? [m.id] : typeof m.name === "string" ? [m.name] : []));
+  const records = (await listModelRecords(baseUrl, apiKey, fetchFn)).filter(usable);
+  const again = secondNames(records);
+  return records.flatMap((m) => (typeof m.id === "string" ? [m.id] : typeof m.name === "string" ? [m.name] : [])).filter((id) => id === keep || !again.has(id));
 }
 
 export const GROQ_BASE_URL = "https://api.groq.com/openai/v1";

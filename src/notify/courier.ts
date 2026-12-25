@@ -15,6 +15,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { nextCron } from "../scheduler/cron.ts";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
+import { quotesMessage } from "../shared/quoted.ts";
 
 export const PRIORITIES = ["urgent", "high", "normal", "low"] as const;
 export type Priority = (typeof PRIORITIES)[number];
@@ -37,6 +38,8 @@ export interface Entry {
   text: string;
   missionId?: string;
   session?: string;
+  /** Made with his private business data (E-1498): a task that reads it back holds private data. */
+  private?: true;
   outcome: Outcome;
   /** Why it was not sent now (a duplicate of, rate limit, a muted category, quiet hours). */
   why?: string;
@@ -59,6 +62,7 @@ export interface Outgoing {
   key?: string;
   missionId?: string;
   session?: string;
+  private?: true;
   files?: string[];
   deferrable?: boolean;
   urgent?: boolean;
@@ -154,8 +158,11 @@ export interface Courier {
   summary(kind: "daily" | "weekly" | "digest"): { text: string; ids: string[] } | undefined;
   /** Sent: stamps the entries it covered. */
   summarized(ids: string[]): void;
-  /** The mission a short reply most likely answers, and the note that tells the model. */
-  followUp(text: string): string | undefined;
+  /**
+   * The mission a short reply most likely answers, and the note that tells the model. `repliedTo`: the IMPEX messages it was
+   * an inline reply to: then only a notification among those is meant, however new another one is.
+   */
+  followUp(text: string, repliedTo?: readonly string[]): string | undefined;
   ack(missionId: string): void;
   /** Set the callback that sends a summary or a digest; the courier decides when. */
   onSummary(send: (kind: "daily" | "weekly" | "digest", text: string, ids: string[]) => Promise<void>): void;
@@ -354,6 +361,7 @@ export function createCourier(opts: CourierOptions): Courier {
         text: clip(redact(o.text).replace(/\s+/g, " ").trim(), MAX_TEXT),
         ...(o.missionId ? { missionId: o.missionId } : {}),
         ...(o.session ? { session: o.session } : {}),
+        ...(o.private ? { private: true as const } : {}),
         outcome: "pending", channels: [], attempts: 0,
         payload: { text: o.text.slice(0, MAX_PAYLOAD), ...(o.title ? { title: o.title } : {}), ...(o.files?.length ? { files: o.files } : {}), ...(o.skipChannels?.length ? { skip: o.skipChannels } : {}), ...(priority === "urgent" ? { urgent: true } : {}) },
       };
@@ -435,10 +443,11 @@ export function createCourier(opts: CourierOptions): Courier {
       for (const e of entries) if (ids.includes(e.id)) { e.summarizedAt = at; if (e.outcome === "digest") e.outcome = "delivered"; delete e.payload; }
       save();
     },
-    followUp(text) {
+    followUp(text, repliedTo = []) {
       if (!looksLikeFollowUp(text)) return undefined;
       const cutoff = now() - FOLLOW_AGE;
-      const last = [...entries].reverse().find((e) => e.missionId && !e.ackedAt && Date.parse(e.at) >= cutoff && !["duplicate", "muted"].includes(e.outcome));
+      const meant = (e: Entry) => !repliedTo.length || repliedTo.some((q) => quotesMessage(q, `${e.title ?? ""}\n${e.text}`) || quotesMessage(q, e.text));
+      const last = [...entries].reverse().find((e) => e.missionId && !e.ackedAt && Date.parse(e.at) >= cutoff && !["duplicate", "muted"].includes(e.outcome) && meant(e));
       if (!last?.missionId) return undefined;
       const mission = opts.describeMission?.(last.missionId);
       if (opts.describeMission && mission === undefined) return undefined; // the mission is gone: nothing to tie it to

@@ -104,7 +104,7 @@ function line_(t: TestContext, turn: Parameters<typeof createPublicIMessage>[0][
   };
   const dbFile = join(dir, "imessage-os.sqlite");
   const pub = createPublicIMessage({
-    projectId, webhookSecrets: [`whsec_${key.toString("base64")}`], apiKey: "test-key", dbFile,
+    projectId, webhookSecrets: [`whsec_${key.toString("base64")}`], apiKey: "test-key", dbFile, key,
     accountFor: ({ phone }) => accountFor(phone),
     turn, request: request as typeof fetch,
   });
@@ -229,7 +229,7 @@ test("E-451: one number flooding the line is capped, and so is the whole line, b
   const dir = mkdtempSync(join(tmpdir(), "pub-imsg-flood-"));
   let clock = 1_000_000;
   const pub = createPublicIMessage({
-    projectId, webhookSecrets: [`whsec_${key.toString("base64")}`], apiKey: "k", dbFile: join(dir, "db.sqlite"),
+    projectId, webhookSecrets: [`whsec_${key.toString("base64")}`], apiKey: "k", dbFile: join(dir, "db.sqlite"), key,
     accountFor: ({ phone }) => { looked.push(phone); return undefined; },
     turn: async (_a, text) => { turns.push(text); return { reply: "x" }; },
     request: (async () => Response.json({ id: "pho_msg_x", status: "dispatched" }, { status: 202 })) as typeof fetch,

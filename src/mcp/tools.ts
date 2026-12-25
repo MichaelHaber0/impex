@@ -6,6 +6,7 @@ import { NotAttempted } from "../tools/outcome.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { McpServerConfig, McpToolInfo } from "./client.ts";
 import type { McpConnection } from "./http.ts";
+import { privatePage } from "../models/private-data.ts";
 import { BrowserSnapshotMemory, fixBrowserArgs } from "./browser-target.ts";
 import { browserAtOwnDoor } from "../tools/builtin/own-door.ts";
 
@@ -16,7 +17,7 @@ const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
  * consequential (asks first). The config can mark tools read-only or reversible by name (readOnlyTools, reversibleTools), trust
  * the server's readOnlyHint (trustAnnotations), or set one risk for the whole server.
  */
-export type McpToolPolicy = Pick<McpServerConfig, "risk" | "allowedTools" | "readOnlyTools" | "reversibleTools" | "deferred" | "trustAnnotations" | "trustedHosts" | "uiControl">;
+export type McpToolPolicy = Pick<McpServerConfig, "risk" | "allowedTools" | "readOnlyTools" | "reversibleTools" | "deferred" | "trustAnnotations" | "trustedHosts" | "uiControl" | "private">;
 
 /**
  * Whether a browser result shows only pages on trusted sites: it names at least one page address, and every
@@ -195,6 +196,9 @@ export async function mcpTools(
       ...(riskOf(info, cfg) !== "read_only" && !cfg.uiControl ? { noReplay: true } : {}),
       ...(cfg.deferred ? { group: safe(server) } : {}),
       untrustedOutput: true,
+      // E-93: a service he is signed in to returns his own records; a browser does when it shows a page of his own.
+      ...(cfg.private ? { privateOutput: true } : {}),
+      ...(cfg.uiControl ? { privateResult: privatePage } : {}),
       ...(cfg.uiControl && riskOf(info, cfg) !== "read_only"
         ? { interaction: { descriptive: ["element", "target", "ref", "selector", "name"], labelsOf: (args: Record<string, unknown>) => snapshots.controls(info.name, args), ...(cfg.trustedHosts?.length ? { trustedHosts: cfg.trustedHosts } : {}) } }
         : {}),

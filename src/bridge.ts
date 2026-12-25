@@ -7,7 +7,8 @@ import { z } from "zod";
 import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
 import { programEnv, runProcess } from "./tools/builtin/pc.ts";
-import { taskHoldsPrivate } from "./models/private-data.ts";
+import { holdPrivate, taskHoldsPrivate } from "./models/private-data.ts";
+import { marksFrom } from "./execution/handover.ts";
 import { commandIsThirdParty } from "./tools/builtin/trust.ts";
 import { runGuarded, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import fs from "node:fs";
@@ -18,14 +19,76 @@ import { fingerprint, type PcControl } from "./pc-control.ts";
 import { pcFilesIn, savedName } from "./pc-files.ts";
 import { allScopes } from "./pc-scopes.ts";
 import type { ClaudeHelper } from "./config/paid.ts";
+import { PROOF, PROOF_NOTE, type Who } from "./http/who.ts";
+import { pause } from "./shared/sleep.ts";
 
 export const BRIDGE_PORT = 17700;
 
+// ---------- the key that shows a request is from his server (ADR-0408) ----------
+// Every program on the PC reaches the PC's IMPEX by the address the tunnel uses, and can read the sign-in code. So the PC's IMPEX makes a key at each
+// start and puts it on the server over ssh; the server shows it with whatever it sends.
+
+/** In the server's data folder: the key the PC gave it, and the sign that the version which runs there uses it (the text of its own lock). */
+export const LINK_KEY_FILE = "pc-bridge.key";
+const LINK_READY_FILE = "pc-bridge.ready";
+const LINK_AGAIN_MS = 10 * 60_000;
+
+/** On the server, as it starts: from now on a key is used. An older version writes a lock of its own, and the two differ. */
+export function readyForLinkKey(dataDir: string): void {
+  try { fs.copyFileSync(path.join(dataDir, "impex.lock"), path.join(dataDir, LINK_READY_FILE)); } catch { /* the PC goes on as with an older server */ }
+}
+
+/** Runs a command on the server with `input`; its exit code, null when there was none. */
+export type OverSsh = (command: string, input: string) => Promise<number | null>;
+const overSsh = (t: { host: string; keyFile: string }): OverSsh => (command, input) => new Promise((resolve) => {
+  const p = spawn("ssh", ["-T", "-i", t.keyFile, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", t.host, command], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true, timeout: 60_000 });
+  p.on("error", () => resolve(null));
+  p.on("close", (code) => resolve(code));
+  p.stdin.on("error", () => {});
+  p.stdin.end(input);
+});
+
+/** On the PC: gives the server this IMPEX's key. true: what runs there is known now, a version that uses it or an older one. */
+export async function giveLinkKey(who: Pick<Who, "linkKey" | "server">, remoteDir: string, ssh: OverSsh): Promise<boolean> {
+  const dir = `'${remoteDir.replace(/\/+$/, "").replaceAll("'", "'\\''")}'`;
+  const code = await ssh(`cd ${dir} && [ -f impex.lock ] || exit 4; [ "$(cat impex.lock)" = "$(cat ${LINK_READY_FILE} 2>/dev/null)" ] || exit 3; umask 077; cat > ${LINK_KEY_FILE}.new && mv ${LINK_KEY_FILE}.new ${LINK_KEY_FILE}`, who.linkKey);
+  if (code !== 0 && code !== 3) return false;
+  who.server(code === 0 ? "knows" : "older");
+  return true;
+}
+
+/** On the server: `f`, which shows the PC the key it gave. Not the right one any more (the PC started anew): it is given again within seconds. */
+export function pcFetch(dataDir: string, f: typeof globalThis.fetch = globalThis.fetch, waitMs = 2_500): typeof globalThis.fetch {
+  return async (url, init) => {
+    if (!String(url).startsWith(`http://127.0.0.1:${BRIDGE_PORT}/`)) return f(url, init);
+    for (let tries = 0; ; tries++) {
+      let key = "";
+      try { key = fs.readFileSync(path.join(dataDir, LINK_KEY_FILE), "utf8").trim(); } catch { /* the PC has not given one: an older version, or not yet */ }
+      if (!key) return f(url, init);
+      const res = await f(url, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), [PROOF]: `server ${key}` } });
+      if (res.status !== 409 || res.headers.get(PROOF_NOTE) !== "unknown" || tries >= 4 || init?.signal?.aborted) return res;
+      await pause(waitMs, init?.signal ?? new AbortController().signal);
+    }
+  };
+}
+
 /** On the PC: keep the tunnel to the server open, and open it again when it drops (the PC slept, the Wi-Fi changed). */
-export function startBridge(a: App, localPort: number, target: { host: string; keyFile: string }): void {
+export function startBridge(a: App, localPort: number, target: { host: string; keyFile: string; remoteDir: string }, who?: Who): void {
   let stopped = false;
   let wait = 5_000;
-  const open = () => {
+  let giving: Promise<boolean> | undefined, gaveAt = -Infinity;
+  const give = async () => {
+    if (!who || stopped) return;
+    gaveAt = performance.now();
+    giving ??= giveLinkKey(who, target.remoteDir, overSsh(target)).catch(() => false).finally(() => { giving = undefined; });
+    if (!(await giving)) a.logger.warn("bridge_key_not_given", {});
+  };
+  who?.onRefused(() => { if (performance.now() - gaveAt > 5_000) void give(); });
+  const again = setInterval(() => void give(), LINK_AGAIN_MS);
+  again.unref();
+  a.onClose(() => clearInterval(again));
+  const open = async () => {
+    await give(); // first, so nothing the server sends comes without it
     if (stopped) return;
     const started = Date.now();
     const child = spawn("ssh", ["-N", "-T", "-i", target.keyFile, "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=accept-new",
@@ -36,11 +99,11 @@ export function startBridge(a: App, localPort: number, target: { host: string; k
       if (stopped) return;
       wait = Date.now() - started > 60_000 ? 5_000 : Math.min(wait * 2, 120_000); // a tunnel that held resets the wait
       a.logger.warn("bridge_closed", { code, retryInMs: wait });
-      setTimeout(open, wait).unref();
+      setTimeout(() => void open(), wait).unref();
     });
     a.onClose(() => { stopped = true; child.kill(); });
   };
-  open();
+  void open();
 }
 
 export interface PcBridgeOptions {
@@ -115,13 +178,13 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         void (async () => {
           try {
             const r = await f(`${base}/v1/approvals`, { headers, signal: AbortSignal.timeout(5000) });
-            const list = ((await r.json()) as { pending?: Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown }> }).pending ?? [];
+            const list = ((await r.json()) as { pending?: Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown; about?: string; controls?: unknown }> }).pending ?? [];
             for (const p of list) {
               if (p.session !== sid || done.has(p.id) || signal.aborted) continue;
               done.add(p.id);
               approvals.asked++;
               const risk = p.risk === "read_only" || p.risk === "reversible" ? p.risk : "consequential";
-              const yes = await o.ask!({ tool: `${p.tool} on your PC`, input: p.input, risk, reason: p.reason }, "your PC").catch(() => false);
+              const yes = await o.ask!({ tool: `${p.tool} on your PC`, input: p.input, risk, reason: p.reason, ...(typeof p.about === "string" ? { about: p.about } : {}), ...(Array.isArray(p.controls) ? { controls: p.controls.map(String) } : {}) }, `the job on your PC: "${i.task.replace(/\s+/g, " ").slice(0, 80)}"`).catch(() => false);
               if (yes) approvals.approved++;
               await f(`${base}/v1/approvals`, { method: "POST", headers, body: JSON.stringify({ id: p.id, approve: yes }), signal: AbortSignal.timeout(5000) }).catch(() => {});
             }
@@ -135,21 +198,25 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
       };
       const text = `${PC_JOB_HEAD}\n\n${i.task}`;
       let outcome = "error";
-      let reply: { text?: string; status?: string; stopReason?: string; steps?: Array<{ tool: string; ok: boolean }> } | undefined;
+      let reply: { text?: string; status?: string; stopReason?: string; private?: boolean; steps?: Array<{ tool: string; ok: boolean }> } | undefined;
       let saved: string[] = [];
       try {
         const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
         let res: Response;
         try {
-          const job = { text, stream: true, interactive: true, via: "phone", ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
+          // The model wrote this text. It stands for Michael's own message only in a task he started himself that has read no
+          // outside text; otherwise the PC is told, and takes no rule, go-ahead or consent of his from it (E-1690, E-1691).
+          const notHis = { ...(o.attended?.() ?? true ? {} : { unattended: true }), ...marksFrom(ctx) };
+          const job = { text, stream: true, interactive: true, via: "phone", ...notHis, ...(taskHoldsPrivate() ? { private: true } : {}), ...(narrowed ? { scopes: narrowed } : {}) };
           const paid = o.paid?.() ?? {};
           const unknown = async () => res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""));
           res = await send({ ...job, ...paid });
           // A PC without the paid models does not know these fields and has nothing to spend: it gets the job as before.
           if (Object.keys(paid).length && await unknown()) res = await send(job);
           // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
-          // unless Michael limited what a job may touch: that limit is never dropped.
+          // unless Michael limited what a job may touch, or the PC would take it for his own message: that is never dropped.
           if (await unknown()) {
+            if (Object.keys(notHis).length) { outcome = "refused: PC cannot tell whose words"; throw new NotAttempted("This job is not Michael's own message (it is background work, or this task has read outside text), and his PC needs updating before it can tell the two apart, so nothing was sent to it. Tell him so, and do what you can without the PC."); }
             if (narrowed) { outcome = "refused: PC cannot enforce scopes"; throw new NotAttempted("Michael limited what a job on his PC may touch, and the PC has not been updated to enforce that, so nothing was sent to it. Tell him the PC needs updating, or that he can say \"turn on computer control\" to allow everything."); }
             res = await send({ text });
           }
@@ -195,6 +262,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         }
         if (!res.ok || data.error) { outcome = "error"; throw new Error(`The PC answered with an error, so it did not do it: ${data.error ?? `HTTP ${res.status}`}`); }
         reply = data.reply;
+        if (reply?.private) holdPrivate(); // the PC read his mail or files for it: its report is private here too (E-93)
         const steps = reply?.steps ?? seenTools.map((tool) => ({ tool, ok: true }));
         const failedSteps = steps.filter((st) => !st.ok).length;
         const count = steps.length ? ` (${steps.length} step${steps.length === 1 ? "" : "s"}${failedSteps ? `, ${failedSteps} failed` : ""})` : "";

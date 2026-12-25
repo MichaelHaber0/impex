@@ -202,7 +202,7 @@ test("E-2043: what is left out of a large table is said, and nothing else is lef
     await assert.rejects(run("few.csv", "n\n1\n", [{ op: "join", file, on: "n" }]), /too large to read here: it has more than 300,000 rows/, `${file} joined to another table`);
   }
   // Blank lines are no rows, so they do not use up the limit.
-  assert.match(await run("blanks.csv", `n\n${Array.from({ length: 200_000 }, () => "1\n").join("\n")}`), /^Loaded 200000 rows [^\n]*blanks\.csv\.\n/);
+  assert.match(await run("blanks.csv", `n\n${Array.from({ length: 200_000 }, () => "1\n").join("\n")}`), /^Loaded 200000 rows [^\n]*blanks\.csv\. 199999 empty rows were left out/);
   // A column that begins far down is a column too.
   const late = Array.from({ length: 6000 }, () => ["1"]);
   late.push(["1", "2", "late"]);

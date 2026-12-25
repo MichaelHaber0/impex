@@ -361,6 +361,25 @@ test("a last-resort provider gets only this message's words: no saved memory, ea
   s.done();
 });
 
+test("E-1524: a message that says nothing without the talk before it never goes to a provider that cannot see that talk", async () => {
+  const seen: { model: string; system: string }[] = [];
+  const s = turnSetup([free("g", "main"), free("k", "open")], async (req) => {
+    seen.push({ model: req.model.id, system: req.system });
+    if (req.model.id === "main") throw new ProviderFailure("model broker: pool-limit", { status: 429, retryAfterMs: 3_600_000 });
+    return reply("something made up");
+  }, [allowed("g"), lastResort("k")]);
+  const t = s.platform.store.tenant(s.account);
+  t.addMessage(s.conversation, "user", "tell me a story about a fox");
+  t.addMessage(s.conversation, "assistant", "Once there was a fox who lived by the river.");
+  for (const text of ["continue", "no", "what about the second one", "make it shorter"]) {
+    assert.notEqual((await s.platform.chat.turn(s.account, s.conversation, text)).reply, "something made up", text);
+  }
+  assert.ok(!seen.some((x) => x.model === "open"));
+  await s.platform.chat.turn(s.account, s.conversation, "what is a good name for a cat");
+  assert.match(seen.find((x) => x.model === "open")!.system, /You cannot see the earlier messages of this chat/);
+  s.done();
+});
+
 test("a turn that has already used a tool never moves to a last-resort provider", async () => {
   const seen: string[] = [];
   let first = true;

@@ -130,6 +130,7 @@ test("what was sent stays readable by Photon's message id after the content is d
   for (const [row, id] of [[a, "pho_msg_a"], [b, "pho_msg_b"], [v, "pho_msg_v"]] as const) await outbox.deliver(row.key, async () => ({ status: "delivered", id }));
   assert.equal(outbox.get(a.key)?.content, undefined, "content itself is dropped once settled");
   assert.equal(outbox.previewOf("c", "pho_msg_a"), "Here is the **chart** you asked for. More below.");
+  assert.deepEqual(outbox.quoteOf("c", "pho_msg_a"), { said: "Here is the **chart** you asked for. More below.", at: outbox.get(a.key)!.createdAt });
   assert.equal(outbox.previewOf("c", "pho_msg_b"), "[the file chart.png IMPEX sent]");
   assert.equal(outbox.previewOf("c", "pho_msg_v"), "[a voice note IMPEX sent]");
   assert.equal(outbox.previewOf("other", "pho_msg_a"), undefined, "never across chats");

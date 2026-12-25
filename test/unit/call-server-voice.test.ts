@@ -43,3 +43,20 @@ test("a voice that turns slow or fails during a call rests; one that he talked o
   const broken = createServerVoice({ voice: engine(1, [], true), logger: quiet });
   assert.equal(await broken.ready(), false);
 });
+
+test("E-1515: on a line many people share, a text the voice cannot say costs only that text; a broken voice still rests for all", async () => {
+  const calls: string[] = []; let broken = false;
+  const picky = { speechEngine: () => "cloudflare" as const, speak: async (text: string) => { calls.push(text); if (broken || text === "\u{1F600}") throw new Error("422"); return wav; } };
+  const v = createServerVoice({ voice: picky, logger: quiet, shared: true });
+  const say = (text: string) => v.speak(text, new AbortController().signal);
+  assert.equal(await v.ready(), true);
+  await assert.rejects(say("\u{1F600}"));
+  assert.equal(await v.ready(), true, "everybody else keeps the voice");
+  assert.equal((await say("Hello.")).mime, "audio/wav");
+  broken = true;
+  await assert.rejects(say("Hello."));
+  assert.equal(await v.ready(), false, "IMPEX's own words fail too: it is the voice");
+  const tried = calls.length;
+  await assert.rejects(say("Hello.")); assert.equal(await v.ready(), false);
+  assert.equal(calls.length, tried, "it rests");
+});

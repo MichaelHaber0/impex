@@ -115,3 +115,37 @@ test("review finding: a task Michael stopped or a restart cut off does not lower
   assert.equal(modelStats(rows, "research")[0]!.doneRate, 1);
   assert.ok(modelScore(rows, "groq/a", "research") > 0);
 });
+
+test("E-775: a poor record counts for a month, so a model that was put last is tried again", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-ledger-")), "strategy.jsonl");
+  const start = Date.parse("2026-12-01T10:00:00.000Z"), day = 86_400_000;
+  let now = start;
+  const l = createStrategyLedger({ file, now: () => now });
+  const finish = (status: TaskRecord["status"], at = now) => l.record(record({ status, startedAt: new Date(at - 60_000).toISOString(), endedAt: new Date(at).toISOString() }));
+  for (let i = 0; i < 8; i++) finish("failed");
+  const score = () => l.modelScore("groq/openai/gpt-oss-120b", "research");
+  assert.equal(score(), -3);
+  now = start + 29 * day;
+  assert.equal(score(), -3, "a month has not passed");
+  now = start + 31 * day;
+  assert.equal(score(), 0, "nobody asked it for a month because of that record: it is an unknown model again");
+  // It does well now: its old failures no longer hold it back. It fails again: it is put last again.
+  for (let i = 0; i < 8; i++) finish("done");
+  assert.equal(score(), 3);
+  now += 31 * day;
+  for (let i = 0; i < 8; i++) finish("failed");
+  assert.equal(score(), -3);
+});
+
+test("the score of every free model is worked out once per finished task, not once per comparison", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-ledger-")), "strategy.jsonl");
+  const at = new Date().toISOString();
+  fs.writeFileSync(file, Array.from({ length: 2000 }, (_, i) => JSON.stringify(row({ at, models: [`groq/m${i % 4}`], outcome: i % 5 ? "done" : "failed" }))).join("\n") + "\n");
+  const l = createStrategyLedger({ file });
+  const t = performance.now();
+  // Ordering 100 free models for one request asks about 500 times: this is 40 requests. It took 0.3 s for each of them.
+  for (let i = 0; i < 20_000; i++) l.modelScore(`groq/m${i % 100}`, "research");
+  const ms = performance.now() - t;
+  assert.ok(ms < 2_000, `${Math.round(ms)} ms`);
+  assert.equal(l.modelScore("groq/m1", "research"), 2);
+});

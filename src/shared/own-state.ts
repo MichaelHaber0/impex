@@ -35,15 +35,15 @@ export const OWN_STATE: readonly string[] = [
   "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", // what IMPEX knows of him
   "photon-queue.json", "telegram-queue.json", "whatsapp-queue.json", "photon-chats.json", "telegram.json", "whatsapp.json", "email.json", // his messages
   "inbox.json", "quiet-held.json", "quiet-hours.json", "notify-prefs.json", "push.json", "email-sent.json", // what reaches him, and what was sent
-  "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", // what IMPEX is connected to
+  "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", "pc-bridge.key", "pc-bridge.ready", // what IMPEX is connected to
   "paid-claude.json", // the locked key and the switch of the paid Claude models
-  "outside-text.json", // which files hold text from outside
+  "outside-text.json", "private-files.json", // which files hold text from outside, and which hold something private
   "maintenance/products.json", "adapters/index.json", "tools/index.json", "businesses/stop.json", "businesses/constitution.json",
   "self-heal/last-good.stamp", // the fingerprint that says which copy of IMPEX's source may be put back
 ];
 
-/** What the owner's computer writes into the server's data folder over ssh (cli/sync.ts, cli/schedules.ts). */
-const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "insights.json", "contacts.json", "directives.json", "alert-mutes.json", "connections.json", "vault.json"]);
+/** What the owner's computer writes into the server's data folder over ssh (cli/sync.ts, cli/schedules.ts, bridge.ts). */
+const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "insights.json", "contacts.json", "directives.json", "alert-mutes.json", "connections.json", "vault.json", "pc-bridge.key"]);
 
 /** Files in the data folder a change of which says nothing in his name, or that others write on purpose. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {

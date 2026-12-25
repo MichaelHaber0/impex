@@ -205,3 +205,27 @@ export const TASK_CAP = "left for this task";
 export function stoppedByTaskCap(e: unknown): boolean {
   return e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED" && e.attempts.some((a) => a.outcome === "skipped" && a.detail?.endsWith(TASK_CAP) === true);
 }
+
+/** The same request may get an answer later: no model refused it for what it holds or for its length, or another one comes back. */
+export function worthRetrying(e: unknown): boolean {
+  if (!(e instanceof ModelError) || !isTemporaryFailure(e)) return false;
+  if (e.retryAfterMs !== undefined) return true;
+  const failed = e.attempts.filter((a) => a.outcome === "failed");
+  return !TOO_LONG.test(e.message) && (failed.length === 0 || failed.some((a) => a.errorKind !== "BAD_REQUEST" && a.errorKind !== "TOO_LARGE"));
+}
+/** The router's own words when length was the reason (`sizeNote` in router.ts). */
+const TOO_LONG = / as too long\b| a request this long\b/;
+
+/** Why nothing came back, for the person who waits for it: which model said what stays in the log (E-1532). */
+export function plainReason(e: unknown): string {
+  if (!(e instanceof ModelError)) return `Something went wrong on my side: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 300)}`;
+  return e.message.replace(/^All model providers failed\./, "None of my models could answer that.");
+}
+
+/** The same with what to do next. A request worth asking again stays in the talk, so "try again" is enough. */
+export function plainFailure(e: unknown): string {
+  const why = plainReason(e);
+  if (!(e instanceof ModelError) || e.kind !== "ALL_PROVIDERS_FAILED") return why;
+  if (worthRetrying(e)) return `${why} Say "try again" ${/ free again in about /.test(why) ? "then" : "in a minute"}.`;
+  return `${why} ${TOO_LONG.test(why) ? "Send it in smaller parts, or start a new conversation." : "Put it another way and I'll try again."}`;
+}
