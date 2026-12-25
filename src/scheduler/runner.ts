@@ -9,6 +9,7 @@ import { withLogContext } from "../shared/logger.ts";
 import { filesIn } from "../shared/reply-files.ts";
 import { pause } from "../shared/sleep.ts";
 import type { Job, Schedule } from "./store.ts";
+import { repeatsOften } from "./store.ts";
 import { checkTrigger, describeTrigger } from "./triggers.ts";
 import { own, ownerName } from "../shared/owner.ts";
 import { inTaskScope } from "../models/private-data.ts";
@@ -64,6 +65,8 @@ export function reminderText(job: Pick<Job, "message" | "objective" | "trigger">
 
 /** A one-off job that needs a model run is tried again after a temporary failure: this many tries, spaced like this. */
 const MAX_TRIES = 5;
+/** A next turn this near is the retry of a repeating job that failed. */
+const SOON_MS = 6 * 3_600_000;
 const RETRY_AFTER_MIN = [2, 10, 30, 60, 120];
 /** A plain one-off reminder is delivered at least once: if the process dies before it is confirmed it comes again this much later. */
 const REMINDER_RETRY_MS = 2 * 60_000;
@@ -232,6 +235,8 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       // The addresses a feed lists stood there before any model read them, like a search result's.
       opens += `\n${"url" in job.trigger ? job.trigger.url : ""}\n${job.trigger.kind === "feed" ? fired.what ?? "" : ""}`;
     }
+    // A watch that fired is not a turn that comes every time.
+    const often = !job.trigger && repeatsOften(job, (opts.now ?? Date.now)());
     try {
       const reply = await inTaskScope(isPrivate || (job.quiet === true && job.resultPrivate === true), () => withLogContext({ job: job.id }, () => app.orchestrator.handle(session, carriedOn ? CARRY_ON : prompt, {
         signal: opts.signal,
@@ -241,6 +246,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         job: job.id,
         // Nobody watches it who could press Stop, and the jobs after it wait (E-412).
         maxTimeMs: app.config.goals.sessionMs,
+        ...(often ? { often: true } : {}),
         ...(carriedOn ? { resume: true } : {}),
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
       })));
@@ -280,6 +286,12 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       // blocker, when it gives up or cannot pass by itself. His own cancel is not a failure.
       if (!oneOffModelRun && !job.trigger && app.recovery && !opts.signal.aborted) {
         const d = app.recovery.fail(`job:${job.id}`, e, short(job.objective));
+        // Its next turn comes soon and is the retry: started over in between, a failing job used up the free models (E-2155).
+        const next = Date.parse(schedule.list().find((j) => j.id === job.id)?.nextRunAt ?? "");
+        if (d.action === "retry" && often && next - (opts.now ?? Date.now)() <= SOON_MS) {
+          app.logger.info("schedule_waits_for_next_turn", { job: job.id, attempt: d.attempt, kind: d.failure.kind });
+          continue;
+        }
         if (d.action === "retry") {
           schedule.retryLater(job.id, (opts.now ?? Date.now)() + d.retryInMs);
           app.logger.info("schedule_recovery_retry", { job: job.id, attempt: d.attempt, kind: d.failure.kind });

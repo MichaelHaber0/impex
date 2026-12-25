@@ -693,6 +693,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     dailyBudgetUsd: config.dailyBudgetUsd,
     now,
     retry: { attempts: 1, delayMs: 1000 },
+    runKind: () => { const o = currentTaskOrigin(); return o?.unattended ? { background: true, ...(o.often ? { recurring: true } : {}) } : {}; },
     // Every model at its limit: wait for the first to free up rather than fail the task (IMPEX_MAX_WAIT_MIN).
     maxRateLimitWaitMs: config.maxWaitMs,
     // Michael's business data stays on providers that do not train on it unless he switches that off (S-02).

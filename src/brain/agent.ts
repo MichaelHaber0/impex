@@ -63,6 +63,8 @@ export const PROVIDER_NAMES: Record<ProviderId, string> = {
 };
 
 // Max number of automatic step‑budget extensions before we finally stop and tell Michael.
+/** A scheduled job that repeats often: its next turn takes up what this one leaves (E-2155). */
+const OFTEN_CONTINUE_MAX = 1;
 export const AUTO_CONTINUE_MAX = 2; // the default; IMPEX itself runs with limits.autoContinueMax (25: until the time or cost limit)
 
 export interface TaskLimits {
@@ -1534,7 +1536,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       if (limitHit && last) {
         // Michael does not want to be asked to continue: when the step budget runs out mid-task,
         // extend it a few times and keep working; only after that, or on an unextended hard limit, stop.
-        if (!stalled && limitHit.startsWith("step limit") && autoContinues < (opts.limits.autoContinueMax ?? AUTO_CONTINUE_MAX)) {
+        if (!stalled && limitHit.startsWith("step limit") && autoContinues < Math.min(opts.limits.autoContinueMax ?? AUTO_CONTINUE_MAX, currentTaskOrigin()?.often ? OFTEN_CONTINUE_MAX : Infinity)) {
           autoContinues += 1;
           stepBudget += opts.limits.maxSteps;
           record.autoContinues = autoContinues;

@@ -38,6 +38,8 @@ export interface TaskOrigin {
   /** The mission (goal id) or scheduled task (job id) this run works for: what a standing authorization is matched to (ADR-0244). */
   mission?: string;
   job?: string;
+  /** That scheduled task has another turn soon: this run gets little room and leaves a share of each model's day (E-2155). */
+  often?: true;
   /** What Michael wrote in this very task, also while it ran: never an older message or an offer of IMPEX's (ADR-0402). */
   wrote?: string[];
   /** This task gets free models only, and so does what it hands on. */
