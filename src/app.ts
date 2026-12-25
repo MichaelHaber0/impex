@@ -1655,7 +1655,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const wanted = groupsFor(objective, tools.groups());
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
-    command: (text) => goalCommand(goals, text, { now, halted: () => Boolean(halt.refusal("background")) }),
+    command: (text, { freeOnly }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) }),
     // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
     // guessed /home/impex/workspace or a temp path (E-321).
     groupPrompt: (groups) => [groups.includes(SITE_GROUP) ? SITE_PROMPT : "", groups.includes(BIZOPS_GROUP) ? BIZOPS_PROMPT : "", groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""].filter(Boolean).join("\n"),

@@ -1,4 +1,5 @@
 import type { Goal, GoalStore } from "./store.ts";
+import { withoutPaid } from "./tools.ts";
 
 // What IMPEX tells him to say about a goal ("resume goal g_1a2b3c4d", "cancel this goal"), carried out at once and without a model
 // (E-1799). It is said most when every free model is at its limit; and a model that was asked went on to do the goal's work in the chat.
@@ -9,7 +10,7 @@ const running = (g: Goal) => g.status === "active" && !g.paused;
 const names = (goals: Goal[]) => goals.map((g) => `"${g.title}"`).join(", ").replace(/, (?=[^,]*$)/, " and ");
 
 /** What he is told when `text`, his whole message, is one of these commands and it was carried out; undefined when it is not one for this IMPEX. */
-export function goalCommand(store: GoalStore, text: string, o: { now?: () => number; halted?: () => boolean } = {}): string | undefined {
+export function goalCommand(store: GoalStore, text: string, o: { now?: () => number; halted?: () => boolean; freeOnly?: boolean } = {}): string | undefined {
   const m = WORDS.exec(text);
   if (!m) return undefined;
   const verb = m[1]!.toLowerCase() === "continue" ? "resume" : m[1]!.toLowerCase() as "resume" | "pause" | "cancel";
@@ -31,6 +32,8 @@ export function goalCommand(store: GoalStore, text: string, o: { now?: () => num
     if (verb === "cancel" && named.status === "cancelled") return `"${named.title}" is cancelled already.`;
   }
   const one = meant.length === 1;
+  // As resume_goal does it: who asks without the right to cause costs brings none about by it (ADR-0408).
+  if (verb === "resume" && o.freeOnly) for (const g of meant) store.update(g.id, { objective: withoutPaid(g.objective) });
   for (const g of meant) verb === "resume" ? store.resume(g.id) : verb === "pause" ? store.pause(g.id) : store.update(g.id, { status: "cancelled" });
   if (verb === "cancel") return `Cancelled ${names(meant)}.`;
   if (verb === "pause") return `Paused ${names(meant)}. Say "resume ${one ? "goal" : "all goals"}" to carry on from where ${one ? "it" : "they"} stopped.`;

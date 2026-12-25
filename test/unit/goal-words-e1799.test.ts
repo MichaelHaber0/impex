@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { declinesHelp } from "../../src/brain/paid-words.ts";
 import { testApp } from "./helpers.ts";
 
 const signal = new AbortController().signal;
@@ -76,4 +77,16 @@ test("E-1799: a model that resumes a goal is told that the goal works by itself 
   assert.match(await run("resume_goal"), new RegExp(`^Goal \\[${id}\\] is already running\\.[\\s\\S]*${alone.source}`));
   await run("pause_goal");
   assert.match(await run("resume_goal"), new RegExp(`from where it was paused\\.[\\s\\S]*${alone.source}`));
+});
+
+test("E-1799: resumed by somebody who may cause no costs, a goal goes on without the paid model (ADR-0408)", async () => {
+  for (const freeOnly of [false, true]) {
+    const { app } = testApp({}, { IMPEX_AUTONOMY: "auto" });
+    const id = app.goals.add({ title: "Shop", objective: "Build the shop. Use Claude Opus for it.", maxRounds: 5 }).id;
+    app.goals.pause(id);
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), `resume goal ${id}`, { approve: async () => true, ...(freeOnly ? { freeOnly } : {}) });
+    assert.match(r.text, /^Resumed "Shop"/);
+    assert.equal(declinesHelp(app.goals.get(id)!.objective), freeOnly);
+    app.close();
+  }
 });

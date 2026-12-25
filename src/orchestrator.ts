@@ -313,8 +313,8 @@ export interface OrchestratorOptions {
   paid?: PaidLane;
   /** Told what Michael wrote before the task starts; `rejected`: it turns the previous answer down (a bare "no" too, ADR-0379). */
   onUserTurn?: (sessionId: string, text: string, rejected: boolean) => void;
-  /** His whole message is a command IMPEX carries out itself, without a model (E-1799): what he is told, or undefined when it is not one. */
-  command?: (text: string) => string | undefined;
+  /** His whole message is a command IMPEX carries out itself, without a model (E-1799): what he is told, or undefined when it is not one. `freeOnly`: who asks may cause no costs. */
+  command?: (text: string, asker: { freeOnly: boolean }) => string | undefined;
   /**
    * The call a message asks for by itself ("finish the lyrics ...", or "continue" right after a line of a song), worked out from
    * his own words by code (ADR-0378). `said`: what he wrote before it, oldest first; `answered`: IMPEX's last reply.
@@ -457,7 +457,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
     createSession: () => ({ id: randomUUID(), messages: [] }),
 
     async handle(session, rawText, h = {}) {
-      const told = h.unattended || h.carriedOn || h.images?.length ? undefined : opts.command?.(rawText);
+      const told = h.unattended || h.carriedOn || h.images?.length ? undefined : opts.command?.(rawText, { freeOnly: Boolean(h.freeOnly || h.onlyProvider) });
       if (told !== undefined) {
         const at = new Date().toISOString();
         session.messages.push({ role: "user", text: rawText, continuation: false, at }, { role: "assistant", text: told, at });
