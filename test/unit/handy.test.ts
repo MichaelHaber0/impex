@@ -93,6 +93,8 @@ test("E-1882: a date in a calculation is a date, as models write it: the days be
     // Nothing but such a number, or one written without a space, could be a subtraction as well: both are said.
     ["2027-03-03", /= Wednesday, March 3, 2027; as a subtraction 2021$/], ["1500-10-20-5", /= Monday, October 15, 1500 \(1500-10-15\); as a subtraction 1465$/],
   ];
+  // Among several sums, with a name or a result of its own (E-1582).
+  cases.push(["left = 2027-01-12 - 2026-12-24; tax = 310 * 8%", /^left = 2027-01-12 - 2026-12-24 = 19 days[^\n]*\ntax = 310 \* 8% = 24\.8$/], ["2027-01-12 - 2026-12-24 = 19 days", /= 19 days \(/], ["due = datetime.date(2026, 12, 24) + timedelta(days=45)", /^due = .*= Sunday, February 7, 2027/]);
   for (const [src, want] of cases) assert.match(await run(src), want, src);
   // Plain arithmetic stays what it was.
   for (const [src, want] of [["2027 - 11 - 9", 2007], ["2026-1224", 802], ["2000-13-20", 1967], ["2026 - 12-24", 1990], ["100-20-10", 70], ["max(3, 2)", 3], ["7 * 6", 42], ["5 − 3", 2]] as const) assert.equal(evaluate(src), want, src);
