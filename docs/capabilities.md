@@ -78,8 +78,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   own message when he calls it confidential or it holds a card, IBAN or social security number, and what the PC reports for `pc_do`.
   Rules in the prompt leave out addresses and names; lessons from private tasks stay in private conversations. His own model endpoint
   counts as private only with `IMPEX_CUSTOM_PRIVATE=on`. What a private task leaves behind keeps the mark (E-1498): lists,
-  reminders, goals, skills, workflows, old messages found again, inline replies to a private report; words he dictates stay
-  ordinary. Its search words do not go to Exa, nor its text to MyMemory, which keeps every text. Mocked only.
+  reminders, goals, skills, workflows, project folders, summaries and alerts, old messages found again, inline replies to a private
+  report, question or list; so does a run that a new mail starts. Words he dictates stay ordinary. The event log keeps no words of a
+  private task's failed call. Its search words do not go to Exa, nor its text to MyMemory, which keeps every text. Mocked only.
+- Which files a command shows is read from the command (E-93, `src/models/command-files.ts`): wildcards, `grep -r`, `find -exec`, `xargs`,
+  variables, loops, python/node/perl code, PowerShell; copies, new names and IMPEX's own `data/` count too. 3,600 random commands really run in
+  bash: of 1,088 that showed a private file none missed, 36 marked for nothing. Not seen: what a program opens by itself.
 - Which private route exists (ADR-0221, E-610, `src/models/private-routes.ts`): `app.privateRoutes()`, the status page's "Business
   data" item and a doctor line say, per route (Ollama on this computer, Groq, Cerebras, Cloudflare, OVH keyless), whether it is
   usable, tight (free allowance below one business step: Groq's 8,000 tokens a minute), scarce (OVH: one request a year),
@@ -390,7 +394,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   stopped, or the goal paused, are not hours the goal worked. "Resume goal", "pause goal" and "cancel goal" are carried out without a model (`src/goals/words.ts`). Models: a free one that is back
   meanwhile is asked before a longer wait, a gateway back within a minute is waited for, a small one is sent the summary and the task itself. He gets the
   real report and the finished files (`src/workspace/deliver.ts`), also when it ends unfinished. Again, with one command against a running IMPEX:
-  `npm run live:verify -- --only live-goal --limit-min 120`. Not verified: the owner's PC, Windows, his keys and phone; a goal that sleeps through a limit of
+  `npm run live:verify -- --only live-goal --limit-min 120`, or with `--own` in an IMPEX of its own, since his takes orders only from him (ADR-0408). Not verified: the owner's PC, Windows, his keys and phone; a goal that sleeps through a limit of
   every model, wakes and goes on (live it woke, and the limit was still there); a rate (one run each).
   A goal of one or two sentences without a checklist has no independent check.
   "Work on this in the background" in a chat starts a goal (E-2005), which holds his message word for word (E-1998); the check can read Word, Excel and PowerPoint files (E-1999). It

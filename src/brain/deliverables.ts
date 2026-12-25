@@ -758,7 +758,7 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
 }
 
 /** Where his words speak of later or of work without him; a clause that points back ("work on it in the background") is about what stands before it. */
-const LATER = /\b(?:in the background|(?:start|set up|create|add|as) an? (?:\w+ )?goal\b|overnight|while i(?:['’]?m)?\b|(?:every|each) (?!(?:one|page|row|line|item|customer|client)\b)\w+|daily|weekly|monthly|tomorrow|(?:on|next) (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+const LATER = /\b(?:in the background|(?:start|set up|create|add|as) an? (?:\w+ )?goal\b|overnight|while i(?:['’]?m)?\b|(?:every|each) (?!(?:one|page|row|line|item|customer|client)\b)\w+|(?<!\b(?:my|our|your|his|her|their|its) )(?:daily|weekly|monthly)|tomorrow|(?:on|next) (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 /** The part of his words that stands before the clause about later: what it asks for is wanted now. */
 const wantedNow = (words: string): string => {
   const at = LATER.exec(words)?.index;

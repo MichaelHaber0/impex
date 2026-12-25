@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testApp } from "./helpers.ts";
+import { deliverableStatus } from "../../src/brain/deliverables.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 
 // The same long request as goal 5, sent as a chat message. Asked "in the background while i'm at work", the live models did the work in the chat
@@ -76,5 +77,33 @@ test("E-2005: a file he wants now is still owed beside a goal or a weekly task, 
   ] as const) {
     const { r } = await run(words, [first, ...Array.from({ length: 6 }, () => ({ reply: answer }))]);
     assert.equal(r.status === "done" && r.text.trim() === answer, stands, `${words} | ${answer} | ${r.text}`);
+  }
+});
+
+test("E-2005: only an order in his newest words is led to a goal", async () => {
+  for (const words of ["The app runs in the background and crashes, why?", "The backup finished overnight", "Should I run this in the background?", "Play some music in the background", "It crashed while I was out, look at the log of the job that was running in the background"]) {
+    assert.doesNotMatch((await run(words, [{ reply: "All right." }])).first, /call start_goal now/, words);
+  }
+  for (const words of ["Don't do the taxes in the background; work on the CRM list in the background", "My app is slow, find out why overnight", "Can you compare three CRMs in the background?", "The site is done. Research competitors while I sleep"]) {
+    assert.match((await run(words, [{ reply: "It is running." }])).first, /call start_goal now/, words);
+  }
+});
+
+test("E-2005: a day or week that belongs to the thing does not put the file off", async () => {
+  const task = (tool: string, objective: string) => [{ tool, ok: true, input: { objective }, output: "started", risk: "reversible" as const }] as never;
+  for (const [words, tool, brief] of [
+    ["make me an excel sheet of my daily expenses", "schedule_task", "Make an Excel sheet of expenses"],
+    ["create a pdf menu with our weekly specials", "start_goal", "Create a PDF menu"],
+  ] as const) assert.equal(deliverableStatus(words, task(tool, brief)).length, 1, words);
+  for (const [words, tool, brief] of [
+    ["set up a daily excel report of new orders", "schedule_task", "Make an Excel report of new orders"],
+    ["every morning, make me a pdf of today's meetings", "schedule_task", "Make a PDF of the day's meetings"],
+  ] as const) assert.equal(deliverableStatus(words, task(tool, brief)).length, 0, words);
+});
+
+test("E-1495: an ordered file nobody made is not handed over because the answer ends with a question", async () => {
+  for (const answer of ["Here is report.pdf! What should I name it?", "I made your PDF report: report.pdf. Which address should I send it to?"]) {
+    const { r } = await run("Make me a PDF report about heat pumps", Array.from({ length: 6 }, () => ({ reply: answer })));
+    assert.ok(!r.text.includes(answer) || /no tool made|was not made|not made/i.test(r.text), r.text);
   }
 });

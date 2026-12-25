@@ -131,9 +131,13 @@ export interface CourierOptions {
   clearTimer?: (t: unknown) => void;
   /** Whether a mission is still one worth following up (its title, or undefined when it is gone). */
   describeMission?: (id: string) => string | undefined;
-  /** Lines about what is running now, for a summary. */
-  missionLines?: () => string[];
+  /** Lines about what is running now, for a summary; `private`: the line names a goal written from his private data (E-1498). */
+  missionLines?: () => Array<{ text: string; private?: boolean | undefined }>;
 }
+
+type SummaryKind = "daily" | "weekly" | "digest";
+/** `private`: something it covers or names is. */
+export interface Summary { text: string; ids: string[]; private: boolean }
 
 type Resend = (e: Entry) => Promise<{ delivered: ChannelRecord[]; failed: Array<{ channel: string; error: string }>; pushExpected: boolean }>;
 
@@ -155,7 +159,7 @@ export interface Courier {
   /** Start retrying what a restart interrupted; call once the notifier has its channels. */
   resume(resend: Resend): void;
   /** Text for a summary: nothing to say gives undefined. `kind` decides the window. */
-  summary(kind: "daily" | "weekly" | "digest"): { text: string; ids: string[] } | undefined;
+  summary(kind: SummaryKind): Summary | undefined;
   /** Sent: stamps the entries it covered. */
   summarized(ids: string[]): void;
   /**
@@ -165,7 +169,7 @@ export interface Courier {
   followUp(text: string, repliedTo?: readonly string[]): string | undefined;
   ack(missionId: string): void;
   /** Set the callback that sends a summary or a digest; the courier decides when. */
-  onSummary(send: (kind: "daily" | "weekly" | "digest", text: string, ids: string[]) => Promise<void>): void;
+  onSummary(send: (kind: SummaryKind, s: Summary) => Promise<void>): void;
   stop(): void;
 }
 
@@ -229,7 +233,7 @@ export function createCourier(opts: CourierOptions): Courier {
   };
   const iso = (t = now()) => new Date(t).toISOString();
   let resend: Resend | undefined;
-  let sendSummary: ((kind: "daily" | "weekly" | "digest", text: string, ids: string[]) => Promise<void>) | undefined;
+  let sendSummary: ((kind: SummaryKind, s: Summary) => Promise<void>) | undefined;
   let retryTimer: unknown;
   let digestTimer: unknown;
   const summaryTimers = new Map<string, unknown>();
@@ -312,7 +316,7 @@ export function createCourier(opts: CourierOptions): Courier {
       summaryTimers.set(kind, setTimer(() => {
         summaryTimers.delete(kind);
         const s = summary(kind);
-        void (s ? sendSummary!(kind, s.text, s.ids) : Promise.resolve()).catch(() => {}).finally(armSummaries);
+        void (s ? sendSummary!(kind, s) : Promise.resolve()).catch(() => {}).finally(armSummaries);
       }, Math.max(1000, Math.min(at - now(), 2_000_000_000))));
     }
   }
@@ -322,15 +326,15 @@ export function createCourier(opts: CourierOptions): Courier {
     digestTimer = setTimer(() => {
       digestTimer = undefined;
       const s = summary("digest");
-      if (s) void sendSummary!("digest", s.text, s.ids).catch(() => {});
+      if (s) void sendSummary!("digest", s).catch(() => {});
     }, HOUR);
   }
 
-  function summary(kind: "daily" | "weekly" | "digest"): { text: string; ids: string[] } | undefined {
+  function summary(kind: SummaryKind): Summary | undefined {
     const since = now() - (kind === "weekly" ? 7 * 24 * HOUR : 24 * HOUR);
     const pool = entries.filter((e) => e.category !== "summary" && e.category !== "reminder" && !e.summarizedAt && !["duplicate", "muted"].includes(e.outcome));
     const mine = kind === "digest" ? pool.filter((e) => e.outcome === "digest") : pool.filter((e) => Date.parse(e.at) >= since);
-    const lines = kind === "digest" ? [] : (opts.missionLines?.() ?? []);
+    const lines = kind === "digest" ? [] : (opts.missionLines?.() ?? []).slice(0, 6);
     // Nothing that happened means nothing to say: what is merely running is not news.
     if (!mine.length) return undefined;
     const group = (cat: Category[], label: string) => {
@@ -346,8 +350,8 @@ export function createCourier(opts: CourierOptions): Courier {
       ...group(["progress", "message"], "Other"),
     ];
     const head = kind === "daily" ? "Your day with IMPEX" : kind === "weekly" ? "Your week with IMPEX" : `${mine.length} update${mine.length === 1 ? "" : "s"} that could wait`;
-    const text = [head, ...body, ...(lines.length ? ["Your goals:", ...lines.slice(0, 6).map((l) => `- ${l}`)] : [])].join("\n");
-    return { text, ids: mine.map((e) => e.id) };
+    const text = [head, ...body, ...(lines.length ? ["Your goals:", ...lines.map((l) => `- ${l.text}`)] : [])].join("\n");
+    return { text, ids: mine.map((e) => e.id), private: [...mine, ...lines].some((x) => x.private) };
   }
 
   return {
