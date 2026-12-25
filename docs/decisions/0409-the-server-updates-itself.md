@@ -32,8 +32,11 @@ internet over HTTPS only. With the PC off, an approved security repair waited fo
    `impex-ingress.socket` went on listening, a request started its forwarder, which is bound to `impex`, and systemd cancelled the stop.
    The data copy counts only when the service was stopped before and after it.
 10. **For the public iMessage line** (not switched on yet): a service can have its own data folder, copied while that service is stopped, broker
-   first, and the way back goes the other way round. `quiet` waits, however long, until the journal shows no conversation. `counts` compares the
-   rows of named tables before and right after the start; fewer rows bring the old release back. The data stays, its copy lies in the backup.
+   first, and the way back goes the other way round. `quiet` waits, however long, until neither the journal nor the
+   database (open texts, answers and jobs) shows a conversation, and asks again right before the line stops: after a bounded wait the line is left
+   alone, the broker goes back, and the next try comes an hour later (three tries, then a new yes is needed). A journal that knows nothing of the unit
+   is a refusal, not silence. `counts` compares the
+   rows of named tables before and right after the start; fewer rows, or rows that cannot be counted in ten looks, bring the old release back. The data stays, its copy lies in the backup.
 
 ## How to deploy
 One pull request and one yes. When the release commit is reviewed and green, add a commit on top that names it in `deploy/live.json`, put `[live]` in

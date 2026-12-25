@@ -185,7 +185,7 @@ async function people(t: TestContext) {
   target.services[0].health = [{ name: "broker", socket: w.p("sock"), url: "/", status: 404 }];
   target.services[1].data = { path: w.p("data"), counts: { file: "a.sqlite", tables: ["accounts"] } };
   delete target.data;
-  target.quiet = { unit: "line", words: "typing_status", seconds: 60 };
+  target.quiet = { unit: "line", words: "typing_status", seconds: 60, patience: 0.1, zero: [{ file: "a.sqlite", sql: "SELECT COUNT(*) FROM accounts WHERE x > 5 AND x < NOW" }] };
   w.cfg.journalctl = w.p("journalctl");
   const says = (x: string) => fs.writeFileSync(w.p("journalctl"), `#!/bin/sh\necho "$@" > "${w.p("asked")}"\necho '${x}'\n`, { mode: 0o755 });
   says("quiet");
@@ -203,6 +203,11 @@ test("the public line: waits while somebody is in a conversation, then goes live
   }
   assert.equal(w.calls(), "", "nothing was stopped");
   assert.match(fs.readFileSync(w.p("asked"), "utf8"), /^-u line --since @\d+ /);
+  w.says("quiet");
+  w.db.exec("INSERT INTO accounts VALUES (7)");
+  assert.equal((await w.go()).targets.line!.detail, "waiting for a conversation to end", "an open job counts as well");
+  assert.equal(w.calls(), "");
+  w.db.exec("DELETE FROM accounts WHERE x = 7");
   w.says("quiet");
   const s = await w.go();
   assert.equal(s.targets.line!.result, "live", s.targets.line!.detail);
@@ -224,6 +229,88 @@ test("a release that loses people's rows goes back, the line before the broker",
   assert.match(s.targets.line!.detail, /line has fewer rows than before in accounts; the old release is back and healthy/);
   assert.equal(w.running("line"), old);
   assert.ok(w.calls().lastIndexOf("restart line") < w.calls().lastIndexOf("restart broker"));
+});
+
+/** A systemctl in front of the pretended one: `before` and `after` are shell lines that see its arguments. */
+function wrap(w: World, before: string, after = "") {
+  fs.renameSync(w.p("systemctl"), w.p("real"));
+  fs.writeFileSync(w.p("systemctl"), `#!/bin/sh\n${before}\n"${w.p("real")}" "$@" || exit 1\n${after}\n`, { mode: 0o755 });
+}
+
+test("the public line: the broker does not start: the line, which nobody touched, is not restarted", posix, async (t) => {
+  const w = await people(t);
+  (w.cfg.targets as { line: { services: Service[] } }).line.services[0]!.health = [{ name: "broker", socket: w.p("nobody"), url: "/", status: 404 }];
+  w.approve({ line: { commit: w.one } });
+  const s = await w.go();
+  assert.equal(s.targets.line!.result, "failed");
+  assert.doesNotMatch(w.calls(), /(stop|restart).* line/, s.targets.line!.detail);
+});
+
+test("the public line: cut short twice (while the line is copied, then in the way back): the old broker runs again", posix, async (t) => {
+  const w = await people(t), old = w.running("broker");
+  wrap(w, `if [ "$*" = "stop door line" ] && [ ! -e "${w.p("k1")}" ]; then : > "${w.p("k1")}"; kill -9 $PPID; exit 1; fi
+if [ "$1" = daemon-reload ] && [ -e "${w.p("k1")}" ] && [ ! -e "${w.p("k2")}" ]; then : > "${w.p("k2")}"; kill -9 $PPID; exit 1; fi`);
+  const change = w.approve({ line: { commit: w.one } });
+  fs.writeFileSync(w.p("cfg.json"), JSON.stringify(w.cfg));
+  fs.writeFileSync(w.p("child.mjs"), `import { update } from ${JSON.stringify(pathToFileURL(file).href)}; import fs from "node:fs";
+const get = async (url, o) => { if (!url.startsWith("https://api")) return fetch(url, o);
+  if (url.includes("check.yml")) return Response.json({ workflow_runs: [{ run_number: 1, event: "pull_request", status: "completed", conclusion: "success", head_repository: { full_name: "o/r" } }] });
+  if (url.includes("actions")) return Response.json({ workflow_runs: [] });
+  if (url.endsWith("/pulls")) return Response.json([{ number: 7, merge_commit_sha: "${change}" }]);
+  return Response.json({ merged: true, merge_commit_sha: "${change}", base: { ref: "main" }, merged_by: { login: "boss" }, title: "[live]" }); };
+await update(JSON.parse(fs.readFileSync("${w.p("cfg.json")}", "utf8")), { get });`);
+  const child = () => new Promise<string | null>((r) => execFile(process.execPath, [w.p("child.mjs")], (e) => r((e as { signal?: string } | null)?.signal ?? null)));
+  assert.equal(await child(), "SIGKILL"); assert.ok(fs.existsSync(w.p("k1")));
+  assert.notEqual(w.running("broker"), old, "the new broker runs at the first cut");
+  assert.equal(await child(), "SIGKILL"); assert.ok(fs.existsSync(w.p("k2")));
+  const s = await w.go();
+  assert.equal(w.running("line"), old);
+  assert.equal(w.running("broker"), old, `told: ${s.targets.line!.detail}`);
+});
+
+test("the public line: the new release drops the table, or spoils the database: that is not live", posix, async (t) => {
+  for (const harm of ["drop", "spoil"]) {
+    const w = await people(t);
+    wrap(w, "", `[ "$1 $2" != "restart line" ] || [ -e "${w.p("once")}" ] || { : > "${w.p("once")}"; ${harm === "drop" ? `"${process.execPath}" -e 'const { DatabaseSync } = require("node:sqlite"); const d = new DatabaseSync(process.argv[1]); d.exec("DROP TABLE accounts"); d.close()' "${w.p("data/a.sqlite")}"` : `rm -f "${w.p("data")}"/a.sqlite*; echo rubbish-rubbish > "${w.p("data/a.sqlite")}"`}; }`);
+    w.approve({ line: { commit: w.one } });
+    const s = await w.go();
+    assert.equal(s.targets.line!.result, "failed", harm);
+  }
+});
+
+test("the public line: somebody starts to talk while the broker is switched: the line is not stopped under them", posix, async (t) => {
+  const w = await people(t);
+  fs.writeFileSync(w.p("journalctl"), `#!/bin/sh\nif grep -q "restart broker" "${w.p("calls")}" 2>/dev/null; then echo typing_status; else echo quiet; fi\n`, { mode: 0o755 });
+  w.approve({ line: { commit: w.one } });
+  for (const result of ["waiting", "waiting", "refused"]) {
+    const s = await w.go(), calls = w.calls();
+    assert.equal(s.targets.line!.result, result);
+    assert.match(s.targets.line!.detail, /line was left alone because of a conversation; the old release is back and healthy/);
+    assert.match(w.running("broker"), /main-old/);
+    assert.doesNotMatch(calls, /(stop|restart).* line/);
+    await w.go();
+    assert.equal(w.calls(), calls, "it rests for an hour");
+    w.at.now += 3_700_000;
+    fs.writeFileSync(w.p("calls"), "");
+  }
+});
+
+test("the public line: a data folder that is a link (DynamicUser: /var/lib/x -> private/x) is really copied", posix, async (t) => {
+  const w = await people(t);
+  fs.renameSync(w.p("bills"), w.p("private-bills")); fs.symlinkSync(w.p("private-bills"), w.p("bills"));
+  w.approve({ line: { commit: w.one } });
+  const s = await w.go();
+  if (s.targets.line!.result !== "live") return; // refusing is fine too
+  const saved = w.p("home/backups", fs.readdirSync(w.p("home/backups"))[0]!, "data-broker");
+  assert.ok(!fs.lstatSync(saved).isSymbolicLink(), "the backup is only a link to the living data");
+});
+
+test("the public line: a unit name nobody has logged under (a typing error, a lost journal) does not read as quiet", posix, async (t) => {
+  const w = await people(t);
+  fs.writeFileSync(w.p("journalctl"), `#!/bin/sh\necho "-- No entries --"\n`, { mode: 0o755 });
+  w.approve({ line: { commit: w.one } });
+  await w.go();
+  assert.equal(w.calls(), "", "stopped people without knowing anything");
 });
 
 test("the file for everybody holds version, result and time, never a reason or an error text", posix, async (t) => {
