@@ -589,12 +589,12 @@ const verdictText = (n: number) =>
   "If you have looked at every item you were given, give your verdict now, in the form you were asked for. If not, take one you have not looked at yet.";
 const NO_PLAN_NEEDED = " A check needs no plan: go on with the next item you were given, or give your verdict.";
 /** He wants it done while he does something else. The models had start_goal for it and did an hour's work in the chat instead, where a closed window or the limits of one answer end it (E-2005). */
-const WITHOUT_HIM = /\b(?:in the background|overnight|while i(?:['’]?m| am) (?:away|asleep|sleeping|out|gone|driving|at (?:work|school|the \w+)|in (?:class|a meeting|meetings))|while i (?:sleep|work|drive))\b/i;
+const WITHOUT_HIM = /\b(?:in the background(?! of\b)|overnight|while i(?:['’]?m| am) (?:away|asleep|sleeping|out|gone|driving|at (?:work|school|the \w+)|in (?:class|a meeting|meetings))|while i (?:sleep|work|drive))\b/i;
 const goesOnWithoutHim = (words: string): boolean => {
   const at = WITHOUT_HIM.exec(words)?.index;
   if (at === undefined) return false;
   const before = words.slice(Math.max(0, at - 200), at).split(/[.!?\n]/).at(-1)!.trim();
-  return !/(?:\b(?:not|never|stop\w*)|n['’]t)\b/i.test(before) && !/^(?:what|which|who|when|where|why|how|is|are|was|did|does|has|have)\b/i.test(before);
+  return !/(?:\b(?:not|never|stop\w*)|n['’]t)\b/i.test(before.split(/[;,]/).at(-1)!) && !/^(?:what|which|who|when|where|why|how|is|are|was|did|does|has|have)\b/i.test(before);
 };
 const START_A_GOAL = "[IMPEX - automatic, not a message from Michael] He asks for work that goes on without him. If it is more than a few steps, call start_goal now, with everything he wrote about it in the objective, then tell him it is running; do none of that work in this conversation. A single program or command he wants running in the background is no goal.";
 const PLAN_FIRST = "[IMPEX progress check - automatic, not a message from Michael] This task has taken several steps without a plan. Call update_plan first: what is already done as done with what its result showed, then the steps left. Then continue.";

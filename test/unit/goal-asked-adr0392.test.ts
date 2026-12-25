@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { leftOut, piecesOf } from "../../src/goals/asked.ts";
+import { notInBrief, leftOut, piecesOf } from "../../src/goals/asked.ts";
 import type { Goal } from "../../src/goals/store.ts";
 import { runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
@@ -148,4 +148,10 @@ test("E-1954: a piece of the request that three checks refute is told to him in 
   ], 4);
   assert.equal(r.goal.status, "blocked", r.goal.notes);
   assert.match(r.told.at(-1)!, /^Goal needs you: The work\nThe work is finished, but my final check doubted 1 point of it and has not cleared it since\. Please look at it yourself:\n- Write index\.md that links both files: the link to bye\.md is broken\n/);
+});
+
+test("ADR-0392: one file or two, 1,500 or 1500: the same words for the checklist and the brief", () => {
+  assert.deepEqual(leftOut(["Write the files", "List 1,500 customers", "Run each test"], ["Write file", "The list holds 1500 customers", "Run the tests"]), []);
+  assert.deepEqual(notInBrief(["Invite 1,500 customers to the opening"], "Invite 1500 customers to the opening"), []);
+  assert.deepEqual(notInBrief(["Invite 1,500 customers to the opening"], "Invite 500 customers to the opening"), ["Invite 1,500 customers to the opening"], "another number");
 });

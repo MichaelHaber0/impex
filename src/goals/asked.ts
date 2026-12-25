@@ -13,13 +13,15 @@ const MAX_CHARS = 400;
 
 const FILLER = new Set(("a an the of in into to on at by for from with without and or but so as is are be was were been it its this that these those them they there here " +
   "each every all any both per your you yours we our i me my he his him one's do does done make makes sure means mean please must should shall need needs have has had can will would when where which who whose what how then than also just only not no if").split(" "));
+/** "1,500" is 1500, not a 1 and a 500. */
+const oneNumber = (t: string): string => t.replace(/(?<=\d),(?=\d{3}(?!\d))/g, "");
 const NUMBERS = "zero one two three four five six seven eight nine ten eleven twelve".split(" ");
-/** The words that say something, each by its first five letters ("lessons", "lesson"); a file name stays whole; "ten" is 10. */
-const wordsOf = (t: string): string[] => (t.toLowerCase().match(/[\p{L}\p{N}](?:[\p{L}\p{N}._/-]*[\p{L}\p{N}])?/gu) ?? []).flatMap((w) => {
+/** The words that say something, each by its first five letters ("lessons", "lesson") without an s at the end ("files", "file"); a file name stays whole; "ten" is 10. */
+const wordsOf = (t: string): string[] => (oneNumber(t).toLowerCase().match(/[\p{L}\p{N}](?:[\p{L}\p{N}._/-]*[\p{L}\p{N}])?/gu) ?? []).flatMap((w) => {
   if (/[._/-]/.test(w) && /\p{L}/u.test(w)) return w.includes(".") || w.includes("_") ? [w] : wordsOf(w.replace(/[/-]/g, " "));
   if (FILLER.has(w)) return [];
   const n = NUMBERS.indexOf(w);
-  return [n >= 0 ? String(n) : w.slice(0, 5)];
+  return [n >= 0 ? String(n) : (w.length > 3 ? w.replace(/(?<!s)s$/, "") : w).slice(0, 5)];
 });
 
 // What he wants sent, said, booked or published: the final check works in a copy of the project and cannot see it, and a goal sent back
@@ -59,7 +61,7 @@ const holds = (part: readonly string[], line: ReadonlySet<string>): boolean => p
 /** Those pieces of the request of which some part ("and a section on what you could not find out") stands in no line of the checklist. */
 export function leftOut(pieces: readonly string[], checklist: readonly string[]): string[] {
   const lines = checklist.map((c) => new Set(wordsOf(c)));
-  return pieces.filter((p) => p.split(/[,;:()]\s*|\s(?:and|or|with|then)\s/i).map((part) => wordsOf(part.replace(ORDER, ""))).some((part) => part.length > 0 && !lines.some((l) => holds(part, l))));
+  return pieces.filter((p) => oneNumber(p).split(/[,;:()]\s*|\s(?:and|or|with|then)\s/i).map((part) => wordsOf(part.replace(ORDER, ""))).some((part) => part.length > 0 && !lines.some((l) => holds(part, l))));
 }
 
 /** Those pieces of the request that a brief written from it does not hold: a file or a number of theirs is not in it, or most of their words are not (E-1998). */

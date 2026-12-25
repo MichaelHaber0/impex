@@ -17,10 +17,10 @@ const run = async (words: string, steps: FakeStep[]) => {
 };
 
 test("E-2005: work he wants done without him is led to a goal, a program in the background and an ordinary request are not", async () => {
-  for (const words of [ASK, "Research the best heat pumps overnight and write a report", "Compare three CRMs for me while I'm at school"]) {
+  for (const words of [ASK, "Research the best heat pumps overnight and write a report", "Compare three CRMs for me while I'm at school", "Don't wait for me; work on the CRM list in the background"]) {
     assert.match((await run(words, [{ reply: "It is running." }])).first, /call start_goal now/, words);
   }
-  for (const words of ["Compare three CRMs for me", "Don't do this in the background, compare the CRMs now", "What is running in the background?"]) {
+  for (const words of ["Compare three CRMs for me", "Don't do this in the background, compare the CRMs now", "What is running in the background?", "Is the backup, the one from today, running in the background?", "Remove what is in the background of this picture"]) {
     assert.doesNotMatch((await run(words, [{ reply: "All right." }])).first, /call start_goal now/, words);
   }
 });
