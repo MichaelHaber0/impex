@@ -349,3 +349,11 @@ test("E-446: data_table saves its files only where documents belong", async () =
   await assert.rejects(Promise.resolve(table.run({ csv: "a,b\n1,2\n", save_as: path.join(f.self, "src", "x.csv") }, ctx())), /workspace/);
   await assert.rejects(Promise.resolve(table.run({ csv: "a,b\n1,2\n", save_as: "../../outside.csv" }, ctx())), /workspace/);
 });
+
+test("E-2078: every file that asks who is asking, or hands on a yes, is on the protected list", () => {
+  const root = path.resolve(import.meta.dirname, "..", "..");
+  const src = path.join(root, "src");
+  const askers = (fs.readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts") && /\bwho\.(?:order|money|of)\(|\bapprovals\.answer\(/.test(fs.readFileSync(path.join(src, f), "utf8")));
+  assert.ok(askers.length >= 3, askers.join(", "));
+  for (const f of askers) assert.equal(isSafetyCode(root, path.join(src, f)), true, f);
+});
