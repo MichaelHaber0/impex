@@ -60,3 +60,7 @@ button, input, textarea { font: inherit; }
 .copy-row span { min-width:4.5rem; color:var(--dim); }
 .copy-row code { word-break:break-all; background:#f1f0e8; padding:.15rem .4rem; border-radius:4px; }
 .copy-row button { border:1px solid var(--edge); background:var(--panel); border-radius:6px; padding:.15rem .6rem; cursor:pointer; }
+.download { max-width:28rem; margin-top:1.6rem; }
+.download-button { display:inline-flex; align-items:center; gap:.55rem; border:1px solid var(--accent); border-radius:999px; padding:.65rem 1.3rem; color:var(--accent); font-weight:750; text-decoration:none; }
+.download-button:hover { background:#e9f3cf; }
+.download .fine { margin:.6rem 0 0; }
