@@ -10,8 +10,10 @@
 //   missing   not set up, and a real gap
 //   broken    set up, and failing
 import type { Config } from "../config/index.ts";
+import { showUsd } from "../config/paid.ts";
 import type { Finding } from "../cli/doctor.ts";
 import type { Chore } from "./chores.ts";
+import type { ClaudeStatus } from "../models/paid/claude.ts";
 import type { PrivateRoutesReport } from "../models/private-routes.ts";
 
 export type State = "verified" | "assumed" | "fact" | "off" | "missing" | "broken";
@@ -55,7 +57,7 @@ export interface ProviderInfo { id: string; name: string; on: boolean; keyless: 
 export interface ModelInfo { provider: string; model: string; state: "ready" | "resting" | "off"; calls: number; reason?: string }
 
 export interface StatusInput {
-  config: Pick<Config, "secrets" | "dailyBudgetUsd" | "paidServices" | "apiPort" | "dataDir" | "telegramChats" | "sms" | "ntfyTopic" | "keyless" | "email">;
+  config: Pick<Config, "secrets" | "ownerName" | "dailyBudgetUsd" | "paidServices" | "apiPort" | "dataDir" | "telegramChats" | "sms" | "ntfyTopic" | "keyless" | "email">;
   platform: NodeJS.Platform;
   nodeVersion: string;
   providers: ProviderInfo[];
@@ -68,6 +70,8 @@ export interface StatusInput {
   /** Names of the channels that can reach the owner's phone or desktop (notifier.channels()). */
   channels: string[];
   dataWritable: boolean;
+  /** The paid Claude help (ADR-0401), once a key was entered or anything was spent. */
+  claude?: ClaudeStatus;
   /** The sync service whose folder holds the data folder (OneDrive, ...), if any: then something is sent somewhere. */
   dataSynced?: string;
   /** Setup chores (src/setup/chores.ts): what IMPEX can tidy itself, and what needs a person. */
@@ -164,11 +168,21 @@ export function buildStatus(i: StatusInput): StatusReport {
     : { id: "pc", group: "This computer", title: "Computer control is off", state: "off", optional: true, detail: "Switch it on when you want IMPEX to work in your apps.", fix: { text: "Add the line IMPEX_PC_CONTROL=on to the file called .env, then restart IMPEX.", command: "npm run setup:desktop" } });
 
   const levels = { ask: "asks before anything that sends, deletes, pays or changes something outside", auto: "acts without asking, and asks again once a task has read outside text (web, email) that could be trying to steer it", full: "does not ask; the few dangerous actions your own words did not ask for are still refused" } as const;
-  items.push({ id: "autonomy", group: "Safety", title: `Autonomy: ${i.autonomy}`, state: "fact", optional: true, detail: `IMPEX ${levels[i.autonomy]}. ${i.autonomy === "full" ? "The chat window keeps this level on purpose each time it opens." : "Set with IMPEX_AUTONOMY in the .env file; the chat window raises it to full access each time it opens."}` });
+  items.push({ id: "autonomy", group: "Safety", title: `Autonomy: ${i.autonomy}`, state: "fact", optional: true, detail: `IMPEX ${levels[i.autonomy]}. ${i.config.ownerName ? "Change it under Settings." : i.autonomy === "full" ? "The chat window keeps this level on purpose each time it opens." : "Set with IMPEX_AUTONOMY in the .env file; the chat window raises it to full access each time it opens."}` });
   const paid = i.config.dailyBudgetUsd > 0;
-  items.push({ id: "budget", group: "Safety", title: paid ? `Spending limit: $${i.config.dailyBudgetUsd} a day` : "Spending limit: $0", state: "fact", optional: true,
+  const c = i.claude;
+  items.push({ id: "budget", group: "Safety", title: `${paid ? `Spending limit: $${i.config.dailyBudgetUsd} a day` : "Spending limit: $0"}${c ? ", apart from Claude" : ""}`, state: "fact", optional: true,
     // Services billed per use run only when named, whatever the budget (E-89).
-    detail: `${paid ? "Paid models may be used up to that amount a day." : i.config.paidServices.length ? "No paid model is used." : "No paid model or service is used."} ${i.config.paidServices.length ? `Allowed by you, per use: ${i.config.paidServices.join(", ")}.` : "Services that bill per use stay off."}` });
+    detail: `${paid ? "Paid models may be used up to that amount a day." : `${c ? "Apart from Claude (below), no" : "No"} paid model ${i.config.paidServices.length ? "" : "or service "}is used.`} ${i.config.paidServices.length ? `Allowed by you, per use: ${i.config.paidServices.join(", ")}.` : "Services that bill per use stay off."}` });
+  if (c) {
+    const { spent } = c;
+    items.push({ id: "claude", group: "Safety", optional: true, state: c.state === "on" ? "fact" : c.state === "blocked" ? "broken" : c.state === "none" || c.state === "off" ? "off" : "assumed",
+      title: c.counted ? `Claude Opus 5.6 and Sonnet 5.6: ${showUsd(spent.totalUsd)} spent of at most ${showUsd(spent.limitUsd)}, ever` : "Claude Opus 5.6 and Sonnet 5.6: stopped",
+      detail: [c.note ?? (c.state === "none" ? "No key is entered, so they are not used." : "IMPEX asks them only when coding went wrong with the free models, for a very hard task, or when you name one."),
+        c.organization ? `Billed to your organization ${c.organization}.` : "",
+        c.counted ? `Today ${showUsd(spent.todayUsd)} of ${showUsd(spent.dayLimitUsd)} on this computer.` : "",
+        "The switch is on the Models page."].filter(Boolean).join(" ") });
+  }
 
   items.push(i.dataWritable
     ? { id: "data", group: "Storage", title: "Memory and settings are saved on this computer", state: "fact", optional: true, detail: i.dataSynced ? `In ${i.config.dataDir}, which ${i.dataSynced} also uploads to the cloud (see Housekeeping below).` : `In ${i.config.dataDir}. Nothing is sent anywhere to keep it.` }

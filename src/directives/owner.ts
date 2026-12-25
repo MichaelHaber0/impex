@@ -2,6 +2,7 @@
 // rule he texts is saved even when the model is a small free one that would only have said "OK". Only clear cases are
 // handled here; anything else is left to the rule tools, which check his words the same way.
 import { ACTIONS, isActive, type Directive, type DirectiveAction, type DirectiveStore } from "./store.ts";
+import { ownerName } from "../shared/owner.ts";
 
 /** He forbids something. */
 export const FORBIDS = /\b(?:don'?t|dont|do not|never|stop|no more|hold off|quit|pause|not allowed to|must not|mustn'?t|no (?:bulk |cold |mass )?(?:e-?mails?|e-?mailing|texts?|texting|messages?|sms|posts?|posting|spending|purchases?|outreach|campaigns?))\b/i;
@@ -102,11 +103,11 @@ export function applyOwnerMessage(store: DirectiveStore, text: string, o: { busi
 /** What the task is told about the change, so the reply confirms it (Michael's own words, and rule numbers only). */
 export function changeNote(c: OwnerChange): string {
   if (c.kind === "set") {
-    return `[IMPEX rules - automatic note] Michael's message set standing rule ${c.rule.n}. It is saved and enforced by code from now on ` +
+    return `[IMPEX rules - automatic note] ${ownerName()}'s message set standing rule ${c.rule.n}. It is saved and enforced by code from now on ` +
       `(blocks ${c.rule.actions.join(", ")}${c.rule.business ? ` for ${c.rule.business}` : ""}${c.rule.until ? ` until ${c.rule.until.slice(0, 10)}` : " until he lifts it"}). ` +
       `Confirm it to him in one short line, and say he can lift it any time with "lift rule ${c.rule.n}".`;
   }
-  return `[IMPEX rules - automatic note] Michael's message lifted standing rule ${c.rules.map((d) => d.n).join(" and ")}. ` +
+  return `[IMPEX rules - automatic note] ${ownerName()}'s message lifted standing rule ${c.rules.map((d) => d.n).join(" and ")}. ` +
     "What it held back may go ahead now. Confirm it to him in one short line.";
 }
 

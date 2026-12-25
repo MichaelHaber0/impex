@@ -10,11 +10,16 @@
 // - A run nobody is watching (a scheduled job, a background goal session) cannot create new ones at all.
 // - Where its own ideas are allowed (ask, allow): at most a few a day, each written down with its reason and told.
 import { withoutSteer } from "./steer.ts";
+import { rejectsAnswer } from "../shared/common-sense.ts";
+import { says } from "../shared/typos.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
+import { ownWords } from "../shared/bare-words.ts";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { quotedFrom } from "../shared/quoted.ts";
 import { z } from "zod";
+import type { FullAccessTask } from "../override/gate.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export type InitiativeKind = "schedule" | "goal" | "list";
@@ -28,6 +33,10 @@ export type InitiativeMode = "ask" | "never" | "allow";
 export interface TaskOrigin {
   /** What Michael wrote: this message and the few before it in the conversation. */
   said: string[];
+  /** Everything he wrote in this conversation (E-1414): which facts are his. What he allowed is read from `said` alone. */
+  everWrote?: () => string[];
+  /** The request as he wrote it himself (E-1298): this message, what he added since and the task it goes on with; never IMPEX's own offer, notes or evidence. */
+  request?: () => string[];
   /** Set when no message from Michael started this run: what did ("a scheduled task", "a background goal"). */
   unattended?: string;
   /** The request of an unattended run (a scheduled task's or goal's objective, written when he asked for it). */
@@ -35,11 +44,26 @@ export interface TaskOrigin {
   /** The mission (goal id) or scheduled task (job id) this run works for: what a standing authorization is matched to (ADR-0244). */
   mission?: string;
   job?: string;
+  /** He said his safeword (ADR-0404): set by the code that heard it, for a task he started himself. */
+  fullAccess?: FullAccessTask;
+  /** That scheduled task has another turn soon: this run gets little room and leaves a share of each model's day (E-2155). */
+  often?: "soon" | "today";
+  /** An earlier run of it broke off in the middle, its share used up: this one begins only with room to finish (E-2160). */
+  roomFirst?: true;
+  /** What Michael wrote in this very task, also while it ran: never an older message or an offer of IMPEX's (ADR-0402). */
+  wrote?: string[];
+  /** This task gets free models only, and so does what it hands on. */
+  freeOnly?: true;
 }
 
 const store = new AsyncLocalStorage<TaskOrigin>();
 export const runWithOrigin = <T>(origin: TaskOrigin, fn: () => T): T => store.run(origin, fn);
 export const currentTaskOrigin = (): TaskOrigin | undefined => store.getStore();
+/** He has full access open for the task that is running now (ADR-0404). */
+export const fullAccessOpen = (): boolean => currentTaskOrigin()?.fullAccess?.open() === true;
+
+/** The words of his own request for the task that runs now, for a check that lets only those leave; "" when nobody knows them. */
+export const requestWords = (): string => (currentTaskOrigin()?.request?.() ?? []).map(ownWords).join("\n");
 
 const ASKS: Record<InitiativeKind, RegExp> = {
   schedule: /\b(remind\w*|schedul\w*|every (?:day|morning|evening|night|week|weekday|month|hour|minute|other|few|\d+|mon|tue|wed|thu|fri|sat|sun)\w*|each (?:day|morning|evening|week|month|hour)|daily|nightly|weekly|hourly|monthly|recurring|wake me|alarm|timer|(?:tell|text|message|email|notify|alert|ping|warn) me (?:when|if|once|as soon as|every)|let me know (?:when|if|once|as soon as)|as soon as|when(?:ever)? .{0,80}\b(?:changes?|drops?|arrives?|posts?|replies|answers|is (?:back|up|down|available|out|released|ready))|watch (?:for|the|this|that|my|out)|monitor\w*|keep (?:an eye|checking|track|watching)|track (?:the|this|that|my)|follow up|check (?:back|again|every|on)|briefing|digest|automat\w*|cron)\b/i,
@@ -53,11 +77,11 @@ const ASKS: Record<InitiativeKind, RegExp> = {
  */
 const WHEN = /\b(tomorrow|tonight|later (?:today|tonight|this)|in (?:a|an|one|two|three|four|five|ten|fifteen|twenty|thirty|half an?|\d+) ?(?:sec|min|hour|hr|day|week)\w*|at \d{1,2}(?::\d\d)? ?(?:am|pm|o'?clock)?|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 const QUESTION = /\?\s*$|^\s*(?:what|when|where|who|why|how|which|is|are|was|were|will|would|could|can|do|does|did|should)\b/i;
-const YES = /^\s*(?:y|yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|go for it|sounds good|that works|correct|right|exactly|absolutely|definitely)\b.{0,40}$/i;
+export const YES = /^\s*(?:y|yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|go for it|sounds good|that works|correct|right|exactly|absolutely|definitely)\b.{0,40}$/i;
 
 /** Whether Michael's own words ask for this kind of thing. Read by plain code, so a model cannot talk its way past it. */
 export function askedFor(kind: InitiativeKind, said: readonly string[]): boolean {
-  return said.some((text) => ASKS[kind].test(text) || (kind === "schedule" && WHEN.test(text) && !QUESTION.test(text)));
+  return said.some((text) => says(text, ASKS[kind]) || (kind === "schedule" && says(text, WHEN) && !QUESTION.test(text)));
 }
 
 const NOUN: Record<InitiativeKind, string> = { schedule: "a reminder or scheduled task", goal: "a background goal", list: "a list item" };
@@ -70,20 +94,26 @@ export function whoseIdea(kind: InitiativeKind): { by: "michael" } | { by: "impe
   return askedFor(kind, origin.said) ? { by: "michael" } : { by: "impex" };
 }
 
-/** What to put in a task's origin: Michael's message, the one IMPEX's follow-up question answered, and IMPEX's last offer when he just said yes. */
-export function saidIn(text: string, history: ReadonlyArray<{ role: string; text: string; internal?: boolean }>): string[] {
-  const said = [text];
-  const earlier = history.filter((m) => !m.internal && m.text.trim());
-  const offer = [...earlier].reverse().find((m) => m.role === "assistant");
+/**
+ * What to put in a task's origin: Michael's message, the one IMPEX's follow-up question answered, and IMPEX's last offer when
+ * he just said yes. `repliedTo`: the IMPEX message he replied to inline: that is the offer he answers, not the last one.
+ */
+export function saidIn(text: string, history: ReadonlyArray<{ role: string; text: string; internal?: boolean; untrusted?: boolean }>, repliedTo?: string): string[] {
+  const his = withoutSteer(text);
+  const said = [his];
+  const earlier = history.filter((m) => !m.internal && !(m.role === "user" && m.untrusted) && m.text.trim()); // a handed-over job is not his message (ADR-0377)
+  const offer = repliedTo === undefined ? earlier.findLast((m) => m.role === "assistant")
+    : earlier.findLast((m) => m.role === "assistant" && quotedFrom(repliedTo, m.text)) ?? { role: "assistant", text: repliedTo };
   // An answer to IMPEX's follow-up question ("Remind you of what?", "At what time?") continues the request before it,
   // so that one message counts too. Older ones do not: a reminder asked for three messages ago licensed a different
   // one now (B-32).
-  if (offer && /\?\s*$/.test(offer.text.trim())) {
-    const before = earlier.slice(0, earlier.lastIndexOf(offer)).reverse().find((m) => m.role === "user");
+  // So does a correction: "no i said 5 pm" is still about the reminder he asked for (ADR-0379).
+  if (offer && (/\?\s*$/.test(offer.text.trim()) || rejectsAnswer(text))) {
+    const before = earlier.slice(0, Math.max(0, earlier.lastIndexOf(offer))).findLast((m) => m.role === "user");
     if (before) said.push(withoutSteer(before.text));
   }
   // "yes" to "Want me to remind you tomorrow?" is asking for the reminder.
-  if (offer && YES.test(text)) said.push(offer.text.slice(-600));
+  if (offer && YES.test(his)) said.push(offer.text.slice(-600));
   return said;
 }
 

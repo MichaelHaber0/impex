@@ -12,7 +12,8 @@ import { randomBytes } from "node:crypto";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 import type { DirectiveAction } from "../directives/store.ts";
 import { FORBIDS, untilIn } from "../directives/owner.ts";
-import { PLAYBOOKS, type Playbook } from "./library.ts";
+import { means, PLAYBOOKS, type Playbook } from "./library.ts";
+import { ownerName } from "../shared/owner.ts";
 
 /** What a go-ahead can ever cover. Spending and deleting are left out on purpose. */
 export const GO_AHEAD_ACTIONS: readonly DirectiveAction[] = ["email", "bulk_email", "messages", "posting"];
@@ -85,7 +86,7 @@ const ALSO: Record<string, RegExp> = {
 };
 
 export function playbookNamed(words: string): Playbook | undefined {
-  return PLAYBOOKS.find((p) => ALSO[p.name]?.test(words)) ?? PLAYBOOKS.find((p) => p.when.test(words));
+  return PLAYBOOKS.find((p) => ALSO[p.name]?.test(words)) ?? PLAYBOOKS.find((p) => means(p, words));
 }
 
 /** What his words would let go: the playbook's own holds, never spending or deleting. */
@@ -245,10 +246,10 @@ export function applyGoAheadMessage(store: GoAheadStore, text: string, o: { now:
 export function goAheadNote(c: GoAheadChange): string {
   if (c.kind === "set") {
     const g = c.goAhead;
-    return `[IMPEX playbooks - automatic note] Michael's message saved standing go-ahead ${g.n}: the ${g.playbook} playbook may now ` +
+    return `[IMPEX playbooks - automatic note] ${ownerName()}'s message saved standing go-ahead ${g.n}: the ${g.playbook} playbook may now ` +
       `send what it prepares without waiting for his word, up to ${g.perDay} a day${g.until ? ` until ${g.until.slice(0, 10)}` : ""}. ` +
       `Payments always still need his word, and his standing rules still apply. Confirm it in one short line and say he can end it with "lift go-ahead ${g.n}".`;
   }
-  return `[IMPEX playbooks - automatic note] Michael's message ended go-ahead ${c.goAheads.map((g) => g.n).join(" and ")} ` +
+  return `[IMPEX playbooks - automatic note] ${ownerName()}'s message ended go-ahead ${c.goAheads.map((g) => g.n).join(" and ")} ` +
     `(${c.goAheads.map((g) => g.playbook).join(", ")}): those sends wait for his word again. Confirm it in one short line.`;
 }

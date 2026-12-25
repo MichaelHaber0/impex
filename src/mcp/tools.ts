@@ -6,7 +6,9 @@ import { NotAttempted } from "../tools/outcome.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { McpServerConfig, McpToolInfo } from "./client.ts";
 import type { McpConnection } from "./http.ts";
+import { privatePage } from "../models/private-data.ts";
 import { BrowserSnapshotMemory, fixBrowserArgs } from "./browser-target.ts";
+import { browserAtOwnDoor } from "../tools/builtin/own-door.ts";
 
 const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
@@ -15,7 +17,7 @@ const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
  * consequential (asks first). The config can mark tools read-only or reversible by name (readOnlyTools, reversibleTools), trust
  * the server's readOnlyHint (trustAnnotations), or set one risk for the whole server.
  */
-export type McpToolPolicy = Pick<McpServerConfig, "risk" | "allowedTools" | "readOnlyTools" | "reversibleTools" | "deferred" | "trustAnnotations" | "trustedHosts" | "uiControl">;
+export type McpToolPolicy = Pick<McpServerConfig, "risk" | "allowedTools" | "readOnlyTools" | "reversibleTools" | "deferred" | "trustAnnotations" | "trustedHosts" | "uiControl" | "private">;
 
 /**
  * Whether a browser result shows only pages on trusted sites: it names at least one page address, and every
@@ -194,6 +196,9 @@ export async function mcpTools(
       ...(riskOf(info, cfg) !== "read_only" && !cfg.uiControl ? { noReplay: true } : {}),
       ...(cfg.deferred ? { group: safe(server) } : {}),
       untrustedOutput: true,
+      // E-93: a service he is signed in to returns his own records; a browser does when it shows a page of his own.
+      ...(cfg.private ? { privateOutput: true } : {}),
+      ...(cfg.uiControl ? { privateResult: privatePage } : {}),
       ...(cfg.uiControl && riskOf(info, cfg) !== "read_only"
         ? { interaction: { descriptive: ["element", "target", "ref", "selector", "name"], labelsOf: (args: Record<string, unknown>) => snapshots.controls(info.name, args), ...(cfg.trustedHosts?.length ? { trustedHosts: cfg.trustedHosts } : {}) } }
         : {}),
@@ -202,8 +207,11 @@ export async function mcpTools(
       input: z.record(z.string(), z.unknown()),
       jsonSchema: bounded.get(info) ?? { type: "object", properties: {} },
       run: async (args, ctx) => {
+        // A browser that IMPEX works in is no way to IMPEX's own window or address (ADR-0408).
+        const door = cfg.uiControl ? browserAtOwnDoor(args) : undefined;
+        if (door) throw new Error(door);
         const cwd = path.resolve(("cwd" in cfg && cfg.cwd) || ".");
-        const now = cfg.uiControl ? await snapshots.today(info.name, fixBrowserArgs(args, snapshots.text), (tool, look) => client.callTool(tool, look, ctx.signal)) : args;
+        const now = cfg.uiControl ? await snapshots.today(info.name, fixBrowserArgs(args, snapshots.text), (tool, look) => client.callTool(tool, look, ctx.signal), ctx.tainted !== false) : args;
         const { args: given, kept } = placeToSave(info.name, now, cwd);
         const r = await client.callTool(info.name, given, ctx.signal).catch((e: unknown) => { whereSaved(info.name, kept); throw e; });
         const saved = whereSaved(info.name, kept);

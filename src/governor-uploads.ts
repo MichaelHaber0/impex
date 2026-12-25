@@ -5,7 +5,8 @@
 //   2. a file he names in anything he wants done with it but read, kept or made ("compress beach.jpg on tinypng.com"): that file;
 //   3. a file he calls by its kind as what a job takes along ("my resume", "the beach photo"): one with an ending of that kind.
 // This narrows; it does not prove intent. On auto a question still shows him which file it is.
-import { BOUNDARY, DETERMINER, ME, NOUN_NEXT, noun, REACH, requested, SELF, SENTENCE_END, sendRequestRecipients, sendWordAsked, SUBJECTS, tokens } from "./governor-asked.ts";
+import { DETERMINER, ME, NOUN_NEXT, noun, requested, sendRequestRecipients, sendWordAsked, SUBJECTS } from "./governor-asked.ts";
+import { BOUNDARY, REACH, SELF, SENTENCE_END, tokens } from "./shared/forbids.ts";
 
 /** Handing a file to a website. "send" too, unless he says to whom: to himself or to an address is a message. */
 const UPLOADS: ReadonlySet<string> = new Set(["upload", "attach", "submit", "send"]);
@@ -14,6 +15,8 @@ const GIVES: ReadonlySet<string> = new Set(["put", "add", "drop", "insert", "inc
 const UPLOAD_NOUN_NEXT: ReadonlySet<string> = new Set([...NOUN_NEXT, ...SELF]);
 /** After these stands where it goes or what else he wants, no longer what is uploaded. */
 const AFTER_OBJECT = new Set(["to", "on", "onto", "in", "into", "at", "via", "through", "with", "for", "from", "so", "because", "and", "or", "then", "but"]);
+/** What he submits, sends or attaches without any file: "submit the form", "send a request". */
+const NO_FILE = /^(?:forms?|orders?|requests?|tickets?|messages?|msgs?|reviews?|comments?|answers?|votes?|bids?|offers?|search(?:es)?|quer(?:y|ies)|questions?|feedback|ratings?|notes?|cards?|gifts?|links?|emails?|repl(?:y|ies)|codes?|payments?|money|complaints?|reservations?|bookings?|registrations?|applications?|entry|entries|guess|scores?|surveys?|quiz|page|inquir(?:y|ies)|enquir(?:y|ies)|invites?|invitations?|tips?|cancellation)$/;
 const LIST_ENDS = new Set(["then", "but", "not", "except", "without", "never"]);
 /** Endings of files people hand in. Not .md, .zip, .mov or .ai, which are endings of web addresses too. */
 const FILE_NAME = /^(.*[\p{L}\p{N}].*\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|rtf|od[tsp]|png|jpe?g|gif|webp|heic|svg|bmp|tiff?|mp[34]|m4a|wav|avi|mkv|json|xml|html?|ics|vcf|epub|psd|stl))([^\p{L}\p{N}]{0,6})$/isu;
@@ -41,7 +44,7 @@ const KINDS: ReadonlyArray<{ words: RegExp; endings: RegExp }> = [
   ["songs?|recordings?|podcasts?|episodes?|audio", "mp3|m4a|wav|ogg|flac|aac|mp4"],
   ["files?|attachments?", "[a-z0-9]{1,8}"],
 ].map(([words, endings]) => ({ words: new RegExp(`^(?:${words})$`), endings: new RegExp(`\\.(?:${endings})$`, "i") }));
-const PICTURES = KINDS[0]!.endings, FILMS = KINDS[1]!.endings, PAPERS = KINDS[2]!.endings;
+const ANY = /$/, PICTURES = KINDS[0]!.endings, FILMS = KINDS[1]!.endings, PAPERS = KINDS[2]!.endings;
 /** What may stand behind such a word: "the photo online", "the photo Bob sent". Any other noun makes it something else: "the photo page", "the invoice number". */
 const GOES_ON = /^(?:online|attached|asap|instead|publicly)$/, BY_SOMEONE = /^(?:sent|took|made|gave|drew|wrote|shot|shared|emailed|texted|designed)$/;
 /** "The youtube video" is no file of his. */
@@ -81,13 +84,15 @@ const THE = /^(?:my|our|the|this|that|these|those|his|her|their)$/, MINE = /^(?:
 /**
  * What the things he wants done take along, though he says no word for uploading: the files he names there, and the endings of those he calls by their
  * kind. `named`: the file name a word stands for. `its`: the words in the name of the file in question, since "taxes 2025.pdf" is two words of his text.
+ * `isIt`: may the name at `k`, behind the verb at `i`, mean that file? `files` has the answer for each name.
  */
-function takenAlong(ws: string[], named: (w: string | undefined) => string | undefined, its: ReadonlySet<string>): { files: string[]; kinds: RegExp[] } {
-  const files: string[] = [], kinds: RegExp[] = [];
+function takenAlong(ws: string[], named: (w: string | undefined) => string | undefined, its: ReadonlySet<string>, isIt: (k: number, i: number) => boolean): { files: boolean[]; kinds: RegExp[] } {
+  const files: boolean[] = [], kinds: RegExp[] = [];
   const at = (k: number) => ws[k] ?? "", isFile = (k: number) => named(ws[k]) !== undefined, isKind = (w: string) => KINDS.find(({ words }) => words.test(w))?.endings;
   const kindAt = (k: number): RegExp | undefined => {
     const next = at(k + 1), more = noun(next) && !PREPOSITION.has(next) && !GOES_ON.test(next) && !BY_SOMEONE.test(at(k + 2));
-    return more || ONLINE.test(at(k - 1)) || (DETERMINER.has(next) && isFile(k + 2)) ? undefined : isKind(at(k));
+    const called = /[a-z]{3}/.test(at(k)) && its.has(at(k)) && !WHAT_IT_SAYS.test(at(k)) && !NO_FILE.test(at(k)); // "share the menu", and this is "summer menu.pdf"
+    return more || ONLINE.test(at(k - 1)) || (DETERMINER.has(next) && isFile(k + 2)) ? undefined : isKind(at(k)) ?? (called ? ANY : undefined);
   };
   /** The first word of the file at `k`, without "the" and with the rest of its own name. */
   const startOf = (k: number, i: number) => { while (k - 1 > i && (DETERMINER.has(at(k - 1)) || its.has(at(k - 1)))) k--; return k; };
@@ -135,7 +140,7 @@ function takenAlong(ws: string[], named: (w: string | undefined) => string | und
     if (tie === "with" || tie === "using") return !kind || seen || (!MAKES.has(verb) && ws.slice(p + 1, k).some((w) => THE.test(w))); // not "with a statement of what happened"
     if (kind) return MAKES.has(verb) && seen && /^(?:from|of)$/.test(tie) && (ws.slice(p + 1, k).some((w) => MINE.test(w)) || (PREPOSITION.has(after) && MINE.test(at(k + 2)))); // "a slideshow from my photos"
     if (tie === "of") return elsewhere(k); // "remove the background of beach.jpg on remove.bg"; not "make a copy of taxes.pdf"
-    return tie === "via" || tie === "through" || (tie === "from" && HANDS_OVER.has(verb) && !(GIVES.has(verb) && verb !== "load" && WHAT_IT_SAYS.test(at(p - 1))));
+    return tie === "via" || tie === "through" || (tie === "from" && HANDS_OVER.has(verb) && (verb !== "make" || elsewhere(k)) && !(GIVES.has(verb) && verb !== "load" && WHAT_IT_SAYS.test(at(p - 1))));
   };
 
   let job = false;
@@ -149,7 +154,7 @@ function takenAlong(ws: string[], named: (w: string | undefined) => string | und
       if (BOUNDARY.test(at(k)) || /^(?:and|or|then|but)$/.test(at(k))) break;
       const name = named(ws[k]), kind = name === undefined ? kindAt(k) : undefined;
       if ((name === undefined && !kind) || !handsOver(i, k, kind)) continue;
-      if (name !== undefined) files.push(name); else kinds.push(kind!);
+      if (name !== undefined) files.push(isIt(k, i)); else kinds.push(kind!);
     }
   });
   // The file stands in a sentence of its own: "apply for the job, my resume is in Documents", "sell the couch, here are the pictures", "photo: chair.jpg",
@@ -166,7 +171,7 @@ function takenAlong(ws: string[], named: (w: string | undefined) => string | und
     const before = startOf(k, -1) - 1;
     if (!/^(?::|is|are|it's|called|named)$/.test(at(before)) && !(/^(?:,|and)$/.test(at(before)) && listed.has(before - 1))) return;
     listed.add(k);
-    files.push(name);
+    files.push(isIt(k, before));
   });
   return { files, kinds };
 }
@@ -178,18 +183,39 @@ function takenAlong(ws: string[], named: (w: string | undefined) => string | und
  */
 export function askedToUpload(text: string, file: string, whole = false): "yes" | "no" | "other" {
   // `tokens` would read "resume.pdf" as the end of a sentence: every file name becomes one word, "the file0x", and every path of a folder too.
-  const names: string[] = [], at = pathParts(file), its = new Set(nameWords(file));
+  const names: string[] = [], leads: string[] = [], at = pathParts(file), its = new Set(nameWords(file));
   const word = (kind: "file" | "place", name: string) => ` the ${kind}${names.push(name) - 1}x `;
+  /** The word right before a name, which may be the beginning of it. */
+  const lead = (all: string, from: number) => /([\p{L}\p{N}]{1,100})[ \t]{1,9}$/u.exec(all.slice(Math.max(0, from - 110), from))?.[1]?.normalize("NFC").toLowerCase() ?? "";
   const his = text.replace(/["“«]([^"“”«»\n]{1,200})["”»]/g, (all, quoted: string) => (FILE_NAME.test(quoted) ? word("file", quoted) : isPlace(quoted) ? word("place", quoted) : all))
-    .replace(/[^\s,;()<>|"*?]+/g, (w) => {
+    .replace(/[^\s,;()<>|"*?]+/g, (w, from: number, all: string) => {
       if (w.length > 300) return w;
+      leads[names.length] = lead(all, from);
       const m = FILE_NAME.exec(w), [, place, end] = /^(.*?)([.!':]*)$/s.exec(w)!;
       return m ? word("file", m[1]!) + m[2]! : isPlace(place!) ? word("place", place!) + end! : place!.toLowerCase() === at.at(-1) ? word("file", place!) + end! : w;
     });
   const ws = tokens(his), of = (kind: "file" | "place", w: string | undefined) => { const n = new RegExp(`^${kind}(\\d+)x$`).exec(w ?? "")?.[1]; return n === undefined ? undefined : names[Number(n)]; };
   const named = (w: string | undefined) => of("file", w);
+  /**
+   * Of "upload taxes 2025.pdf" only "2025.pdf" is surely a name, and "bank statement 2025.pdf" ends the same. So when this file has more words than the
+   * name, the word right before must be one of them, or one that begins no name: the verb at `i`, "my", "with", "file".
+   */
+  const isIt = (k: number, i: number): boolean => {
+    const all = nameWords(named(ws[k])!), first = k - 2 > i ? leads[Number(/\d+/.exec(ws[k]!)![0])] ?? "" : "";
+    if (!all.length || !all.every((x) => its.has(x))) return false;
+    const begins = first !== "" && !/^(?:files?|named|called)$/.test(first) && !PREPOSITION.has(first) && (!/^[a-z]+$/.test(first) || noun(first));
+    return !begins || its.has(first) || [...its].every((x) => all.includes(x));
+  };
+  /** "Submit the form", "fill it in and submit it": nothing there is a file. */
+  const noFile = (from: number, i: number): boolean => {
+    const aFile = (w: string) => named(w) !== undefined || KINDS.some(({ words }) => words.test(w)) || (its.has(w) && /[a-z]{3}/.test(w));
+    let end = from;
+    while (end < ws.length && end < from + 12 && !AFTER_OBJECT.has(ws[end]!) && !BOUNDARY.test(ws[end]!)) end++;
+    const what = ws.slice(from, end), said = what.every((w) => /^(?:it|them|this|that|these|those|now|please)$/.test(w)) ? ws.slice(Math.max(0, i - REACH), i) : what;
+    return !said.some(aFile) && said.some((w) => NO_FILE.test(w));
+  };
   const object = (w: string | undefined) => w !== undefined && (DETERMINER.has(w) || w === "it" || w === "them");
-  const wanted: string[] = [], places: string[][] = [];
+  const wanted: boolean[] = [], places: string[][] = [];
   let anyFile = false, namedBefore = false, sendsAway: boolean | undefined;
   ws.forEach((w, i) => {
     let from = i + 1, uploads = UPLOADS.has(w);
@@ -200,7 +226,7 @@ export function askedToUpload(text: string, file: string, whole = false): "yes" 
     }
     if (!uploads && !GIVES.has(w) || !sendWordAsked(ws, i, UPLOAD_NOUN_NEXT) || ws[from] === "nothing") return;
     if (w === "send" && !(sendsAway ??= sendRequestRecipients(his, { self: true }) === undefined)) return;
-    const list: string[] = [];
+    const list: boolean[] = [];
     for (let k = from; k < ws.length && k < from + REACH && !SENTENCE_END.test(ws[k]!) && !LIST_ENDS.has(ws[k]!); k++) {
       const name = named(ws[k]);
       if (ws[k] === "with" && named(ws[DETERMINER.has(ws[k + 1] ?? "") ? k + 2 : k + 1])) continue; // "submit the form with resume.pdf"
@@ -209,7 +235,7 @@ export function askedToUpload(text: string, file: string, whole = false): "yes" 
       let before = k - 1;
       while (before > i && (DETERMINER.has(ws[before]!) || its.has(ws[before]!))) before--; // "to taxes 2025.pdf"
       if (!name || WHERE_TO.has(ws[before]!)) continue; // "add the total to summary.xlsx": where it goes
-      if (uploads || w === "load" || ws[before] !== "from" || !WHAT_IT_SAYS.test(ws[before - 1]!)) list.push(name);
+      if (uploads || w === "load" || ws[before] !== "from" || !WHAT_IT_SAYS.test(ws[before - 1]!)) list.push(isIt(k, i));
     }
     // The folder they come from: "upload the photos in Documents/photos", not "to the folder jobs/2026" and not "put the total in Documents/sums".
     for (let k = from, to = !uploads; k < ws.length && k < from + REACH && !SENTENCE_END.test(ws[k]!) && !LIST_ENDS.has(ws[k]!); k++) {
@@ -221,7 +247,7 @@ export function askedToUpload(text: string, file: string, whole = false): "yes" 
       if (ws[before] === "from" || (!to && (before < from || /^(?:in|inside|under|within|of)$/.test(ws[before]!)))) places.push(pathParts(place));
     }
     // "Attach resume.pdf to the form and send it": what he named before.
-    if (uploads && !list.length) if (/^(?:it|them|this|that|these|those)$/.test(ws[from] ?? "") && !noun(ws[from + 1])) namedBefore = true; else anyFile = true;
+    if (uploads && !list.length && !(w !== "upload" && noFile(from, i))) if (/^(?:it|them|this|that|these|those)$/.test(ws[from] ?? "") && !noun(ws[from + 1])) namedBefore = true; else anyFile = true;
     wanted.push(...list);
   });
   if (places.some((place) => at.some((_, s) => place.every((p, n) => at[s + n] === p)))) return "yes"; // the folder it lies in, or the file itself
@@ -232,7 +258,7 @@ export function askedToUpload(text: string, file: string, whole = false): "yes" 
     return [...said].some((w) => FOLDER_WORD.test(w)) && name.length && name.every((w) => said.has(w) || said.has(`${w}s`) || said.has(w.replace(/s$/, ""))) ? "yes" : "other";
   }
   if ((anyFile && !places.length) || (namedBefore && !some)) return "yes";
-  const along = takenAlong(ws, named, its), isIt = (name: string) => { const all = nameWords(name); return all.length > 0 && all.every((x) => its.has(x)); };
-  if (wanted.some(isIt) || along.files.some(isIt) || (!places.length && along.kinds.some((endings) => endings.test(file)))) return "yes";
+  const along = takenAlong(ws, named, its, isIt);
+  if (wanted.includes(true) || along.files.includes(true) || (!places.length && along.kinds.some((endings) => endings.test(file)))) return "yes";
   return some || along.files.length || along.kinds.length ? "other" : "no";
 }

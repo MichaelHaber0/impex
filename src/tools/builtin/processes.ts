@@ -8,9 +8,9 @@ import { z } from "zod";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { fencedPlan } from "../../shell/fence.ts";
 import { commandIsThirdParty, keepingScratch } from "./trust.ts";
-import { runGuarded, type ProtectedOptions } from "./protected.ts";
-import { childEnv, needFolder } from "./pc.ts";
+import { needFolder, programEnv } from "./pc.ts";
 import { CODE_GROUP } from "./code.ts";
+import { commandRefusal, watchProgram, type ProgramWatch, type ProtectedOptions } from "./protected.ts";
 
 const KEEP_BYTES = 64 * 1024;
 const PS_PREAMBLE = "$ProgressPreference='SilentlyContinue';try{[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false);$OutputEncoding=[Console]::OutputEncoding}catch{};";
@@ -32,7 +32,9 @@ export interface ProcessInfo {
 }
 
 export interface ProcessManager {
-  start(o: { command: string; cwd?: string; owner: string; name?: string }): ProcessInfo;
+  start(o: { command: string; cwd?: string; owner: string; name?: string; tainted?: boolean }): ProcessInfo;
+  /** The first look at it is over: what it changed of IMPEX's own files so far (ADR-0408). From now on it is a program in the background. */
+  settled(id: string): string | undefined;
   /** Output kept so far (the last 64 KB), and how many bytes came in all. */
   output(id: string, owner?: string): { info: ProcessInfo; text: string; total: number } | undefined;
   stop(id: string, owner?: string, reason?: string): ProcessInfo | undefined;
@@ -49,9 +51,12 @@ export interface ProcessManagerOptions {
   maxPerOwner?: number;
   maxTotal?: number;
   now?: () => number;
+  /** IMPEX's own files, which no background process may change (ADR-0281, ADR-0408). */
+  protect?: ProtectedOptions;
 }
 
-interface Entry { info: ProcessInfo; child: ChildProcess; out: string; total: number; timer: NodeJS.Timeout }
+/** `watch`: from its start to its end; `front`: only while the call that started it waits. */
+interface Entry { info: ProcessInfo; child: ChildProcess; out: string; total: number; timer: NodeJS.Timeout; watch: ProgramWatch | undefined; front: ProgramWatch | undefined }
 
 /** One exit listener for every manager in the process. */
 const ON_EXIT = new Set<() => void>();
@@ -94,7 +99,9 @@ export function createProcessManager(o: ProcessManagerOptions = {}): ProcessMana
     e.info.stopReason = reason;
     clearTimeout(e.timer);
     killTree(e, sync);
+    e.watch?.end();
   };
+  const changedOwn = (e: Entry, note: string) => { e.info.stopReason = note; end(e, note); };
 
   const running = (owner?: string) => [...procs.values()].filter((e) => e.info.state === "running" && (owner === undefined || e.info.owner === owner));
 
@@ -105,17 +112,21 @@ export function createProcessManager(o: ProcessManagerOptions = {}): ProcessMana
   }
 
   return {
-    start({ command, cwd, owner, name }) {
+    start({ command, cwd, owner, name, tainted }) {
       if (running(owner).length >= perOwner) throw new Error(`This conversation is already running ${perOwner} background process${perOwner === 1 ? "" : "es"}: stop one first (process_list, process_stop).`);
       if (running().length >= total) throw new Error(`IMPEX is already running ${total} background processes: stop one first.`);
       const dir = path.resolve(cwd ?? ".");
       needFolder(dir);
+      const refusal = o.protect && commandRefusal(command, dir, o.protect);
+      if (refusal) throw new Error(refusal);
       const argv = shellArgv(command, platform);
       const plan = fencedPlan(argv.file, argv.args); // on a fenced server the kernel keeps it from IMPEX's rules and keys
-      const child = spawn(plan.file, plan.args, { cwd: dir, env: childEnv(), windowsHide: true, detached: !windows, stdio: ["ignore", "pipe", "pipe"] });
+      const watch = o.protect && watchProgram(o.protect, { tainted, what: "This program", background: (note) => changedOwn(e, note) });
+      const front = o.protect && watchProgram(o.protect, { tainted, what: "This program" });
+      const child = spawn(plan.file, plan.args, { cwd: dir, env: programEnv(), windowsHide: true, detached: !windows, stdio: ["ignore", "pipe", "pipe"] });
       const id = `p${++seq}`;
       const info: ProcessInfo = { id, name: (name ?? command).replace(/\s+/g, " ").slice(0, 60), command: command.slice(0, 500), cwd: dir, owner, pid: child.pid, startedAt: new Date(now()).toISOString(), state: "running" };
-      const e: Entry = { info, child, out: "", total: 0, timer: setTimeout(() => end(e, `lifetime of ${Math.round(lifetime / 60_000)} min reached`), lifetime) };
+      const e: Entry = { info, child, watch, front, out: "", total: 0, timer: setTimeout(() => end(e, `lifetime of ${Math.round(lifetime / 60_000)} min reached`), lifetime) };
       e.timer.unref();
       const take = (c: Buffer) => {
         const s = c.toString("utf8");
@@ -124,13 +135,20 @@ export function createProcessManager(o: ProcessManagerOptions = {}): ProcessMana
       };
       child.stdout?.on("data", take);
       child.stderr?.on("data", take);
-      child.on("error", (err) => { take(Buffer.from(`\n[could not start: ${err.message}]\n`)); if (e.info.state === "running") e.info.state = "exited"; clearTimeout(e.timer); });
+      child.on("error", (err) => { take(Buffer.from(`\n[could not start: ${err.message}]\n`)); if (e.info.state === "running") e.info.state = "exited"; clearTimeout(e.timer); watch?.end(); });
       child.on("exit", (code) => {
         clearTimeout(e.timer);
         if (e.info.state === "running") { e.info.state = "exited"; e.info.exitCode = code; }
+        watch?.end();
       });
       procs.set(id, e);
       return info;
+    },
+    settled(id) {
+      const e = procs.get(id);
+      const note = e?.front?.end();
+      if (note) changedOwn(e!, note);
+      return note;
     },
     output(id, owner) {
       const e = procs.get(id);
@@ -167,8 +185,7 @@ const startInput = z.object({
 }).strict();
 const idInput = z.object({ id: z.string().regex(/^p\d{1,6}$/), tail: z.number().int().min(200).max(60_000).optional().describe("Characters from the end. Default 6000.") }).strict();
 
-/** `guarded`: IMPEX's own folder and data, whose safety code and permission state no command changes, a background one included (E-1647). */
-export function processTools(pm: ProcessManager, guarded: ProtectedOptions = {}): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function processTools(pm: ProcessManager): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const start: Tool<z.infer<typeof startInput>> = {
     name: "process_start",
     description: "Start a command that keeps running in the background (a dev server, a watcher, a long build) and return at once with its first output. Read more with process_output, end it with process_stop. Use shell for commands that finish.",
@@ -178,16 +195,18 @@ export function processTools(pm: ProcessManager, guarded: ProtectedOptions = {})
     untrustedOutput: true,
     untrustedFor: (i) => commandIsThirdParty(i.command, i.cwd),
     input: startInput,
-    run: (i, ctx) => runGuarded(i.command, i.cwd, guarded, () => keepingScratch(i.command, i.cwd, ctx, async (): Promise<ToolOutput & { failed: boolean }> => {
-      const p = pm.start({ command: i.command, owner: ownerOf(ctx), ...(i.cwd ? { cwd: i.cwd } : {}), ...(i.name ? { name: i.name } : {}) });
+    run: (i, ctx) => keepingScratch(i.command, i.cwd, ctx, async (): Promise<ToolOutput & { failed: boolean }> => {
+      const p = pm.start({ command: i.command, owner: ownerOf(ctx), ...(i.cwd ? { cwd: i.cwd } : {}), ...(i.name ? { name: i.name } : {}), ...(ctx.tainted ? { tainted: true } : {}) });
       const until = Date.now() + (i.wait_s ?? 5) * 1000;
       while (Date.now() < until && !ctx.signal.aborted && p.state === "running" && !(pm.output(p.id)?.text.trim())) await new Promise((r) => setTimeout(r, 100));
       if (p.state === "running" && !ctx.signal.aborted && Date.now() < until) await new Promise((r) => setTimeout(r, Math.min(500, until - Date.now()))); // a little more of it
       const out = pm.output(p.id)!;
+      const changed = pm.settled(p.id);
+      if (changed) return { text: `${changed}\n${p.id} was stopped.\n${tail(out.text.trim(), 3000)}`.trim(), failed: true };
       const failed = p.state === "exited" && p.exitCode !== 0;
       const head = p.state === "running" ? `Started ${p.id} (pid ${p.pid}); it is running.` : `${p.id} exited with code ${p.exitCode}.`;
       return { text: `${head}\n${tail(out.text.trim(), 3000) || "(no output yet)"}`, failed };
-    })),
+    }),
   };
   const output: Tool<z.infer<typeof idInput>> = {
     name: "process_output",

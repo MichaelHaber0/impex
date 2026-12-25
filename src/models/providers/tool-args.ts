@@ -40,6 +40,20 @@ function tryParse(s: string): { ok: true; value: unknown } | { ok: false } {
   }
 }
 
+/** What stands in a code fence, where that is the whole text. Read by hand: as one pattern it took seconds for a page of spaces. */
+function fenced(s: string): string | undefined {
+  const t = s.trim();
+  return t.length >= 6 && t.startsWith("```") && t.endsWith("```") ? t.slice(3, -3).replace(/^[a-z]*/i, "").trim() : undefined;
+}
+
+/**
+ * The name of the tool a model called. gpt-oss puts its own control words behind it now and then
+ * ("list_skills<|channel|>commentary"): refused as an unknown tool, and sent back with the conversation ever after (E-1734).
+ */
+export function toolCallName(raw: string): string {
+  return raw.replace(/<\|[\s\S]*$/, "").trim() || raw;
+}
+
 /**
  * The arguments a model sent, parsed. Lenient JSON is repaired first; what still cannot be read comes back as
  * the raw string, which the tool layer rejects and explains to the model.
@@ -50,8 +64,7 @@ export function parseToolArgs(raw: unknown): unknown {
   const first = tryParse(raw);
   if (first.ok && typeof first.value !== "string") return first.value;
   let s = first.ok ? (first.value as string) : raw;
-  const fenced = /^\s*```[a-z]*\s*([\s\S]*?)\s*```\s*$/i.exec(s);
-  if (fenced) s = fenced[1]!;
+  s = fenced(s) ?? s;
   for (const candidate of [s, mend(s)]) {
     const r = tryParse(candidate);
     if (!r.ok) continue;
@@ -68,38 +81,86 @@ export function parseToolArgs(raw: unknown): unknown {
   return raw;
 }
 
+interface Open { end: string; keys: Set<string>; before?: { of: Open; at: number } | undefined }
 /**
- * JSON a model wrote as text for a tool that checks every field afterwards (a site spec): repaired as above, and a closing
- * bracket that closes nothing is dropped (live, two complete website specs were refused for one brace too many, E-1287).
- * Text that ends before its brackets are closed was cut off and stays refused. Not for tool arguments in general: there a
- * dropped bracket could move a value to another field unseen.
+ * The text with its brackets put right, the brackets still open behind it, and whether it stops inside a word. A closing bracket
+ * that does not fit is one too many and dropped, or, with `closing`, one was forgotten before it and is put in. Text that goes on
+ * behind its own end was closed too early (`early`): its last closing brackets are taken back until what follows has a place (E-1984).
+ * One pass over the text, kept as pieces: a description of 400 KB took ten seconds while every brace looked at all that stood before it.
  */
-export function parseLooseJson(text: string): { ok: true; value: unknown } | { ok: false; why: string } {
+function bracketed(text: string, closing: boolean): { out: string; open: string[]; cut: boolean; early: boolean } {
+  const open: Open[] = [], out: string[] = [], solid: number[] = []; // solid: where the pieces that are not blank stand
+  const closed: Open[] = []; // what the closing brackets at the very end of `out` closed, the outermost last
+  let cut = false, early = false;
+  const put = (piece: string): void => { if (piece.trim()) { solid.push(out.length); closed.length = 0; } out.push(piece); };
+  const last = (back = 1): string | undefined => { const at = solid.at(-back); return at === undefined ? undefined : out[at]; };
+  const shut = (): void => {
+    const top = open.pop()!, list = open.at(-1);
+    if (list) list.before = top.end === "}" ? { of: top, at: out.length } : undefined;
+    solid.push(out.length); out.push(top.end); closed.push(top);
+  };
+  const goesOn = (from: number): void => {
+    const next = /^\s*(?:(\{)|"(?:[^"\\]|\\.){0,60}"\s*:)/.exec(text.slice(from, from + 200)), place = next?.[1] ? "]" : "}";
+    if (!next || !closed.some((c) => c.end === place)) return;
+    early = true;
+    while (open.at(-1)?.end !== place) { out[solid.pop()!] = ""; open.push(closed.pop()!); }
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!, top = open.at(-1);
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      cut = j >= text.length;
+      const word = text.slice(i, j + 1);
+      if (/^\s*:/.test(text.slice(j + 1, j + 40))) {
+        // A key in a list has lost its brace: with a key the entry before it has not, that entry was closed too early; else a new one begins.
+        if (top?.end === "]") {
+          const entry = top.before;
+          if (entry && !entry.of.keys.has(word) && last() === "," && solid.at(-2) === entry.at) { out[entry.at] = ""; solid.splice(-2, 1); open.push(entry.of); }
+          else { put("{"); open.push({ end: "}", keys: new Set() }); }
+          top.before = undefined;
+        }
+        open.at(-1)?.keys.add(word);
+      }
+      put(word);
+      i = j;
+    } else if (ch === "{" || ch === "[") {
+      if (ch === "{" && top?.end === "}") { // where a key belongs: the brace before it was forgotten, or this one is written twice
+        if (last() === "{") continue;
+        const key = /^\{\s*("(?:[^"\\]|\\.){0,60}")\s*:/.exec(text.slice(i, i + 140))?.[1];
+        // { "type": "text", ... , { "type": ... }: the next entry of that list. Else a "[" may be missing, and nothing is guessed.
+        if (last() === "," && open.at(-2)?.end === "]" && key !== undefined && top.keys.has(key)) { out.length = solid.pop()!; shut(); put(","); }
+      }
+      open.push({ end: ch === "{" ? "}" : "]", keys: new Set() });
+      put(ch);
+    }
+    else if (ch === "}" || ch === "]") {
+      if (closing && top?.end !== ch && open.at(-2)?.end === ch) shut();
+      if (open.at(-1)?.end === ch) shut();
+    } else {
+      if (ch === "," && !open.length) goesOn(i + 1);
+      put(ch);
+    }
+  }
+  return { out: out.join(""), open: open.map((o) => o.end).reverse(), cut, early };
+}
+
+/**
+ * JSON a model wrote as text for a tool that checks every field afterwards (a site spec): repaired as above, and its brackets
+ * where they have one clear meaning (live, two complete website specs were refused for one brace too many, E-1287, and one for a
+ * brace left out, E-1973). With `ends`, text that stops right behind a closing bracket gets those it still owes, and `added` says
+ * how many, for the answer to name; `early` says that it went on behind its own end. Text that stops inside a word or a value was cut off and stays refused. Not for tool
+ * With `close` the caller would notice what is missing (a plan, E-1462): whatever is open is closed.
+ * arguments in general: there a moved bracket could give a value to another field unseen.
+ */
+export function parseLooseJson(text: string, how: { ends?: boolean; close?: boolean } = {}): { ok: true; value: unknown; added?: number; early?: boolean } | { ok: false; why: string } {
   const first = parseToolArgs(text);
   if (typeof first !== "string") return { ok: true, value: first };
-  const mended = mend(text.trim());
-  const open: string[] = [];
-  let out = "", inString = false;
-  for (let i = 0; i < mended.length; i++) {
-    const ch = mended[i]!;
-    if (inString) {
-      out += ch;
-      if (ch === "\\") out += mended[++i] ?? "";
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') inString = true;
-    else if (ch === "{" || ch === "[") open.push(ch === "{" ? "}" : "]");
-    else if (ch === "}" || ch === "]") {
-      if (open.at(-1) !== ch) continue;
-      open.pop();
-    }
-    out += ch;
-  }
-  if (!inString && open.length === 0) {
-    const r = tryParse(out);
-    if (r.ok) return r;
-  }
+  const mended = mend(text.trim()), readings = [bracketed(mended, false), bracketed(mended, true)];
+  const told = (r: { early: boolean }) => (r.early ? { early: true } : {});
+  for (const r of readings) if (!r.cut && !r.open.length) { const got = tryParse(r.out); if (got.ok) return { ...got, ...told(r) }; }
+  if (how.ends) for (const r of readings) if (!r.cut && /[}\]]\s*$/.test(r.out)) { const got = tryParse(r.out + r.open.join("")); if (got.ok) return { ...got, added: r.open.length, ...told(r) }; }
+  if (how.close) for (const r of readings) if (!r.cut) { const got = tryParse(mend(r.out + r.open.join(""))); if (got.ok) return { ...got, ...told(r) }; }
   try { JSON.parse(text); } catch (e) { return { ok: false, why: (e as Error).message }; }
   return { ok: false, why: "it is text" };
 }

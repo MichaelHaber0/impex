@@ -14,7 +14,8 @@ export const WORLD_DESCRIPTION = "wikipedia, news headlines, RSS feeds, currency
 const UA = { "user-agent": "IMPEX/1.0 (personal assistant)" };
 const TIMEOUT_MS = 15_000;
 
-async function get(ctx: ToolContext, url: string, accept: string): Promise<Response> {
+/** One request to a fixed public service, with IMPEX's name and a time limit; anything but a good answer is an error. */
+export async function get(ctx: Pick<ToolContext, "fetch" | "signal">, url: string, accept: string): Promise<Response> {
   const res = await ctx.fetch(url, { headers: { ...UA, accept }, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(TIMEOUT_MS)]) });
   if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).hostname}`);
   return res;
@@ -52,6 +53,13 @@ function renderItems(items: FeedItem[]): ToolOutput {
   return { text: lines.join("\n"), urls: items.map((i) => i.link).filter(Boolean) };
 }
 
+/** Wikipedia's own search: the articles that fit best, first the best. Also the last source of web_search (ADR-0369). */
+export async function searchWikipedia(ctx: Pick<ToolContext, "fetch" | "signal">, words: string, limit: number, language = "en"): Promise<Array<{ title: string; url: string; snippet: string }>> {
+  const base = `https://${language}.wikipedia.org`;
+  const found = (await (await get(ctx, `${base}/w/api.php?action=query&list=search&format=json&srlimit=${limit}&srsearch=${encodeURIComponent(words)}`, "application/json")).json()) as { query?: { search?: Array<{ title: string; snippet?: string }> } };
+  return (found.query?.search ?? []).map((s) => ({ title: s.title, url: `${base}/wiki/${encodeURIComponent(s.title.replace(/ /g, "_"))}`, snippet: htmlToText(s.snippet ?? "").replace(/\s+/g, " ").trim() }));
+}
+
 export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const wikiInput = z.object({
     topic: z.string().min(1).max(200).describe("What to look up."),
@@ -66,8 +74,7 @@ export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-e
     input: wikiInput,
     async run({ topic, language = "en" }, ctx): Promise<ToolOutput> {
       const base = `https://${language}.wikipedia.org`;
-      const search = (await (await get(ctx, `${base}/w/api.php?action=query&list=search&format=json&srlimit=3&srsearch=${encodeURIComponent(topic)}`, "application/json")).json()) as { query?: { search?: Array<{ title: string }> } };
-      const titles = (search.query?.search ?? []).map((s) => s.title);
+      const titles = (await searchWikipedia(ctx, topic, 3, language)).map((s) => s.title);
       if (!titles[0]) return { text: `Wikipedia (${language}) has no article matching "${topic}".` };
       const page = (await (await get(ctx, `${base}/api/rest_v1/page/summary/${encodeURIComponent(titles[0].replace(/ /g, "_"))}`, "application/json")).json()) as {
         title?: string; description?: string; extract?: string; content_urls?: { desktop?: { page?: string } };
@@ -140,7 +147,10 @@ export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-e
       const data = (await (await get(ctx, `https://api.frankfurter.dev/v1/latest?base=${f}&symbols=${t}`, "application/json")).json()) as { date?: string; rates?: Record<string, number> };
       const rate = data.rates?.[t];
       if (typeof rate !== "number") throw new Error(`No rate for ${f} to ${t} (the European Central Bank publishes about 30 currencies).`);
-      return `${amount} ${f} = ${(amount * rate).toFixed(2)} ${t} (1 ${f} = ${rate} ${t}, ECB reference rate of ${data.date ?? "the latest working day"})`;
+      const source = `ECB reference rate of ${data.date ?? "the latest working day"}`;
+      // One unit is a question for the rate: rounded to cents first ("1 USD = 0.94 EUR"), it was the figure the model reckoned with (E-1733).
+      if (amount === 1) return `1 ${f} = ${rate} ${t} (${source})`;
+      return `${amount} ${f} = ${(amount * rate).toFixed(2)} ${t} (1 ${f} = ${rate} ${t}, ${source})`;
     },
   };
 

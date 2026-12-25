@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { dataTools, readXlsx } from "../../src/tools/builtin/data.ts";
+import { decodeXml } from "../../src/shared/office-text.ts";
 import { underCap } from "./under-cap.ts";
 import { zipStore } from "./zip-helper.ts";
 
@@ -35,7 +36,7 @@ const readAll = (cases: Record<string, string>, before = "", seconds?: number, f
   ${before}
   const cases = { ${Object.entries(cases).map(([name, code]) => `${JSON.stringify(name)}: () => ${code}`).join(",\n")} };
   for (const [name, run] of Object.entries(cases)) {
-    let out; const since = performance.now();
+    let out; globalThis.gc?.(); const since = performance.now();
     try { out = JSON.stringify(run()).slice(0, 200); } catch (e) { out = "refused: " + e.message; }
     console.log(name + " | " + Math.round(performance.now() - since) + " | " + out);
   }
@@ -100,7 +101,7 @@ test("E-2040: what unpacks to more than there is room for, or names a cell in a 
     "5 million empty lists": 'load("empty.json", "[" + "[],".repeat(5e6) + "[]]")',
     "5,000 entries with 200 names of their own": 'load("names.json", "[" + Array.from({ length: 5000 }, (_, i) => "{" + Array.from({ length: 200 }, (_, k) => \'"n\' + (i * 200 + k) + \'":1\').join() + "}").join() + "]")',
     // Both as on the server. The files themselves are made in there too: with them it takes up to 450 MB, a reader that builds too much ends at the 300 MB of Node's own limit.
-  }, "process.availableMemory = () => 300e6;", 60, ["--max-old-space-size=300"], 700);
+  }, "process.availableMemory = () => 300e6;", 60, ["--max-old-space-size=300", "--expose-gc"], 700);
   assert.equal(r.end, "exit 0", r.out);
   const said = (name: string) => answers(r.out).get(name)?.said ?? "nothing";
   for (const name of ["unpacks to 80 MB", "100,000 rows below 16,384 columns", "one far cell in each of 100,000 rows", "a list with 100,000 columns", "a line of 5 million cells", "5 million empty lists", "5,000 entries with 200 names of their own"]) {
@@ -114,6 +115,36 @@ test("E-2040: what unpacks to more than there is room for, or names a cell in a 
   assert.equal(said("a text of 2 million coded letters"), "2000000");
 });
 
+test("E-2040: a file of 100 KB that unpacks to 48 MB of little pieces does not take the server's memory with it", async () => {
+  // Each in a process of its own, as much as a running IMPEX has left on the server: `most` is what one part of a file may unpack to there.
+  const fill = (s: string) => `${JSON.stringify(s)}.repeat(Math.floor(48e6 / ${Buffer.byteLength(s)}))`;
+  const files: Record<string, [code: string, said: RegExp]> = {
+    "coded letters": [`(() => { const t = read({ rows: PRICES.replace("apple", ${fill("&#65;")}) }).rows[0][0]; return [t.length, t.slice(-3)]; })()`, /^\[9600000,"AAA"\]$/],
+    "empty shared texts": [`read({ shared: "<sst>" + ${fill("<si/>")} })`, /^refused: That table is too large to read here/],
+    "short shared texts": [`read({ shared: "<sst>" + ${fill("<si><t>ab</t></si>")} })`, /^refused: That table is too large to read here/],
+    "one shared text in many pieces": [`read({ shared: "<sst><si>" + ${fill("<t>ab</t>")} + "</si></sst>" })`, /^refused: Damaged \.xlsx file/],
+    "one cell in many pieces": [`read({ rows: PRICES.replace("<t>apple</t>", ${fill("<t>ab</t>")}) })`, /^refused: Damaged \.xlsx file/],
+    "sheets": [`read({ sheets: ${fill('<sheet name="a" r:id="b"/>')} })`, /^refused: Damaged \.xlsx file/],
+    "numbers in one place": [`read({ rows: "<row>" + ${fill('<c r="A1"><v>1</v></c>')} + "</row>" })`, /it has more than 1\d{6} cells/],
+    "forty thousand texts in two pieces each, which is an ordinary file": [`(() => {
+      const t = read({ shared: "<sst>" + Array.from({ length: 40_000 }, (_, i) => "<si><r><t>no </t></r><r><t>" + i + "</t></r></si>").join("") + "</sst>", rows: Array.from({ length: 40_000 }, (_, i) => '<row><c t="s"><v>' + i + '</v></c><c t="inlineStr"><is><r><t>a</t></r><r><t>b</t></r></is></c></row>').join("") });
+      return [t.rows.length, ...t.rows[39_998]];
+    })()`, /^\[39999,"no 39999","ab"\]$/],
+  };
+  for (const [name, [code, said]] of Object.entries(files)) {
+    const r = await readAll({ [name]: code }, "process.availableMemory = () => 300e6;", 40, ["--max-old-space-size=170"], 700); // a reader that builds too much ends at the 170 MB of Node's own limit; the made-up file itself comes on top
+    assert.equal(r.end, "exit 0", `${name}: ${r.end} ${/FATAL[^\n]*/.exec(r.out)?.[0] ?? ""}`);
+    assert.match(answers(r.out).get(name)?.said ?? "nothing", said, name);
+  }
+});
+
+test("E-2040: a text is put together piece by piece without losing one, and cut at the letters asked for", () => {
+  const coded = "x&amp;".repeat(6000) + "&lt;end", plain = "x&".repeat(6000) + "<end";
+  assert.equal(decodeXml(coded), plain);
+  for (const max of [0, 1, 4999, 5000, 5001, 12_003]) assert.equal(decodeXml(coded, max), plain.slice(0, max), String(max));
+  assert.equal(decodeXml("plain", 2), "pl");
+});
+
 test("E-2040: what writers other than Excel leave in a file is read as they mean it", () => {
   const sheet = (rows: string, shared?: string) => read({ rows, ...(shared === undefined ? {} : { shared }) });
   const texts = '<sst><si><t>name</t></si><si/><si><r><t/></r><r><t xml:space="preserve">Bed </t></r><r><t>&amp; Bath</t></r></si><si><t>&#x1F600; &#99999999;</t></si></sst>';
@@ -124,6 +155,22 @@ test("E-2040: what writers other than Excel leave in a file is read as they mean
   // Cells that only have a colour do not make the table wider: some writers colour a thousand columns of every row.
   const colours = Array.from({ length: 1000 }, () => '<c s="3"/>').join("");
   assert.deepEqual(sheet(`<row><c><v>1</v></c>${colours}</row><row><c s="3"/><c><v>5</v></c>${colours}</row><row spans="1:3"/><row><c><v>7</v></c></row>`), { columns: ["1", "column 2"], rows: [[null, 5], [7, null]] });
+});
+
+test("E-2040: a workbook of a .NET program, which writes x: in front of every name, and one with line breaks between the attributes", () => {
+  // ClosedXML and Microsoft's own Open XML SDK write them so: such a file was "not found inside the file", or an empty table.
+  const file = (p: string, gap: string) => {
+    const sheet = (rows: string) => `<${p}worksheet${gap}xmlns${p && ":x"}="m"><${p}sheetData>${rows}</${p}sheetData></${p}worksheet>`;
+    return readXlsx(zipStore({
+      "xl/workbook.xml": `<?xml version="1.0"?><${p}workbook xmlns:r="r"><${p}sheets><${p}sheet${gap}name="Orders"${gap}sheetId="2"${gap}r:id="rId3" /></${p}sheets></${p}workbook>`,
+      "xl/_rels/workbook.xml.rels": `<Relationships><Relationship${gap}Type="t"${gap}Target="/xl/worksheets/sheet.xml"${gap}Id="rId3" /></Relationships>`,
+      "xl/sharedStrings.xml": `<${p}sst><${p}si><${p}t>item</${p}t></${p}si><${p}si/><${p}si><${p}t xml:space="preserve">Bed &amp; Bath</${p}t></${p}si></${p}sst>`,
+      "xl/worksheets/sheet.xml": sheet(`<${p}row${gap}r="1"><${p}c${gap}r="A1"${gap}t="s"><${p}v>0</${p}v></${p}c><${p}c${gap}r="C1"${gap}t="inlineStr"><${p}is><${p}t>price</${p}t></${p}is></${p}c></${p}row><${p}row><${p}c${gap}xr="Z9"${gap}r="A2"${gap}t="s"><${p}v>2</${p}v></${p}c><${p}c${gap}r="B2"${gap}t="s"><${p}v>1</${p}v></${p}c><${p}c${gap}r="C2"><${p}v>4.5</${p}v></${p}c></${p}row>`),
+    }));
+  };
+  for (const p of ["", "x:"]) for (const gap of [" ", "\n", "\t", "\r\n    "]) {
+    assert.deepEqual(file(p, gap), { table: { columns: ["item", "column 2", "price"], rows: [["Bed & Bath", "", 4.5]] }, sheets: ["Orders"], more: false }, JSON.stringify([p, gap]));
+  }
 });
 
 test("E-1968: the least and the greatest of 300,000 numbers", async (t) => {
@@ -155,7 +202,7 @@ test("E-2043: what is left out of a large table is said, and nothing else is lef
     await assert.rejects(run("few.csv", "n\n1\n", [{ op: "join", file, on: "n" }]), /too large to read here: it has more than 300,000 rows/, `${file} joined to another table`);
   }
   // Blank lines are no rows, so they do not use up the limit.
-  assert.match(await run("blanks.csv", `n\n${Array.from({ length: 200_000 }, () => "1\n").join("\n")}`), /^Loaded 200000 rows [^\n]*blanks\.csv\.\n/);
+  assert.match(await run("blanks.csv", `n\n${Array.from({ length: 200_000 }, () => "1\n").join("\n")}`), /^Loaded 200000 rows [^\n]*blanks\.csv\. 199999 empty rows were left out/);
   // A column that begins far down is a column too.
   const late = Array.from({ length: 6000 }, () => ["1"]);
   late.push(["1", "2", "late"]);

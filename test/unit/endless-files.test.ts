@@ -106,7 +106,7 @@ test("E-1961: the start of a downloaded project's README is shown, whatever it h
     return underCap(`
       const { githubTools } = await import(src + "tools/builtin/github.ts");
       const tool = githubTools({ reposDir: ${JSON.stringify(path.join(dir, "repos"))} }).find((t) => t.name === "install_repo");
-      console.log(await tool.run({ repo: "acme/${name}", install: false }, { signal: new AbortController().signal, fetch }));`, 10);
+      console.log((await tool.run({ repo: "acme/${name}", install: false }, { signal: new AbortController().signal, fetch })).text);`, 10);
   };
   const plain = await project("plain", (f) => fs.writeFileSync(f, '<p align="center"><img src="logo.png"></p>\n# Plain\nIt is 3 < 4 and 5 > 4.\n'));
   assert.equal(plain.end, "exit 0", plain.out);

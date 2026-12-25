@@ -49,7 +49,8 @@ Kept up to date with every change. IMPEX reads this with `self_status`, together
   server_shell may not edit src/ or test/; two sed edits through it broke the phone app on 2026-11-20 and 2026-11-21.
 - **Self-heal:** if a start fails twice in a row after a code change, the last version that ran is put back by
   itself and Michael is told.
-- **Checks:** a nightly self-test runs all tests on the server. A test also checks that the app's pages fit together.
+- **Checks:** self_check runs all tests when a change is made or somebody asks. Nothing runs them by itself any more (E-1491):
+  they do not belong on the machine IMPEX works on. A test also checks that the app's pages fit together.
 - **Deploys** from the PC are committed to git. The server's code should match the latest commit; the health check
   and deploy checks compare them.
 
@@ -58,7 +59,9 @@ Kept up to date with every change. IMPEX reads this with `self_status`, together
   terms for Michael, never moves money and never solves robot checks.
 - There is no time limit on tasks, and IMPEX never asks "Continue?": it keeps going until done or until Michael
   presses Stop.
-- Paid Claude follows the credit policy; the free models do most of the work.
+- The free models do the work. Claude Opus 5.6 and Sonnet 5.6 may help with coding and very hard tasks, on the key of
+  Michael's organization and never for $100 in total (ADR-0401). He enters that key in the IMPEX window, on the Models
+  page, in the box "Paid help from Claude"; never in a chat. Nothing else that costs money is used.
 - IMPEX speaks only in voice conversations, briefly, with personality (JARVIS meets Ari Gold).
 
 ## Main abilities (details: `capabilities`)

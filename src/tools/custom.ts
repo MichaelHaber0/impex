@@ -4,9 +4,12 @@
 // Only names and one-line descriptions go into the prompt; three tool specs cover any number of scripts.
 import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { writeFileAtomic } from "../shared/json-store.ts";
+import { removeOwn } from "../shared/own-files.ts";
 import path from "node:path";
 import { z } from "zod";
 import { baseEnv } from "../mcp/client.ts";
+import { codeRefusal } from "./builtin/own-door.ts";
 import { runProcess, type PcExecResult } from "./builtin/pc.ts";
 import type { Tool } from "./registry.ts";
 
@@ -47,7 +50,7 @@ const MAX_TOOLS = 40;
 
 /** The real runner: the script reads its arguments as JSON from the IMPEX_ARGS environment variable. */
 export const runScript: ScriptRunner = (language, file, argsJson, opts) => {
-  const env = { ...baseEnv(), IMPEX_ARGS: argsJson };
+  const env = { ...baseEnv(), IMPEX_ARGS: argsJson, IMPEX_STARTED_BY: "tool" };
   return language === "node"
     ? runProcess(process.execPath, [file], { ...opts, env })
     : runProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { ...opts, env });
@@ -64,7 +67,12 @@ const name = z.string().regex(/^[a-z0-9][a-z0-9_]{1,39}$/, "lowercase letters, d
 const args = z.record(z.string(), z.unknown()).describe("Arguments for the script, as a JSON object.");
 
 export function createCustomTools(opts: CustomToolsOptions): CustomTools {
-  const runner = opts.runner ?? runScript;
+  const run = opts.runner ?? runScript;
+  const runner: ScriptRunner = async (language, file, argsJson, o) => {
+    const refusal = codeRefusal(fs.readFileSync(file, "utf8"), path.dirname(path.dirname(opts.dir)), opts.cwd);
+    if (refusal) throw new Error(refusal);
+    return run(language, file, argsJson, o);
+  };
   const now = opts.now ?? Date.now;
   const platform = opts.platform ?? process.platform;
   const index = path.join(opts.dir, "index.json");
@@ -76,7 +84,7 @@ export function createCustomTools(opts: CustomToolsOptions): CustomTools {
   } catch {
     // no index yet
   }
-  const persist = () => fs.writeFileSync(index, JSON.stringify({ version: 1, tools: items }, null, 2), "utf8");
+  const persist = () => writeFileAtomic(index, JSON.stringify({ version: 1, tools: items }, null, 2));
   const fileOf = (t: { name: string; language: Language }) => path.join(opts.dir, `${t.name}.${EXT[t.language]}`);
 
   const createInput = z.object({
@@ -100,21 +108,21 @@ export function createCustomTools(opts: CustomToolsOptions): CustomTools {
       const existing = items.find((t) => t.name === i.name);
       if (!existing && items.length >= MAX_TOOLS) throw new Error(`There are already ${MAX_TOOLS} custom tools; delete one first.`);
       const candidate = path.join(opts.dir, `${i.name}.candidate.${EXT[i.language]}`);
-      fs.writeFileSync(candidate, i.code, "utf8");
+      writeFileAtomic(candidate, i.code);
       try {
         const r = await runner(i.language, candidate, JSON.stringify(i.test_args), { signal: ctx.signal, timeoutMs: 60_000, cwd: opts.cwd });
         const out = render(r);
         if (r.code !== 0 || !`${r.stdout}\n${r.stderr}`.includes(i.expect)) {
           throw new Error(`the test run did not pass (wanted exit code 0 and output containing "${i.expect}"). Nothing was saved.\n${out.slice(0, 3000)}`);
         }
-        if (existing) fs.rmSync(fileOf(existing), { force: true });
+        if (existing) removeOwn(fileOf(existing));
         renameRetry(candidate, fileOf(i));
         const entry: CustomTool = { name: i.name, description: i.description.trim(), language: i.language, createdAt: new Date(now()).toISOString(), runs: 0, fails: 0 };
         items = [...items.filter((t) => t.name !== i.name), entry];
         persist();
         return `${existing ? "Replaced" : "Created"} tool ${i.name}; its test passed. Run it with run_tool.`;
       } finally {
-        fs.rmSync(candidate, { force: true });
+        removeOwn(candidate);
       }
     },
   };
@@ -154,7 +162,7 @@ export function createCustomTools(opts: CustomToolsOptions): CustomTools {
     async run(i) {
       const t = items.find((x) => x.name === i.name);
       if (!t) throw new Error(`No custom tool named ${i.name}.`);
-      fs.rmSync(fileOf(t), { force: true });
+      removeOwn(fileOf(t));
       items = items.filter((x) => x !== t);
       persist();
       return `Deleted tool ${i.name}.`;

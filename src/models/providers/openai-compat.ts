@@ -4,7 +4,7 @@
 import { parseRetryAfter, ProviderFailure } from "../errors.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId, StopReason, ToolCall } from "../types.ts";
 import { fitToBudget } from "./fit.ts";
-import { parseToolArgs, toolArguments } from "./tool-args.ts";
+import { parseToolArgs, toolArguments, toolCallName } from "./tool-args.ts";
 import { GATEWAY_WORDS, parseCeiling, parseRateHeaders } from "../limits.ts";
 
 export interface OpenAiCompatOptions {
@@ -18,6 +18,8 @@ export interface OpenAiCompatOptions {
   id?: ProviderId;
   /** Disable parallel tool calls (required by some providers like OVHcloud). Default: true. */
   parallelToolCalls?: boolean;
+  /** Ask for the answer in pieces, so that a model at work can be told from one that hangs (ADR-0370). Default: false. */
+  stream?: boolean;
 }
 
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
@@ -106,6 +108,84 @@ interface WireResponse {
 /** Whether this request names a reasoning effort: only models known to think take one, and LLM7 refuses it for its gpt-oss (HTTP 400, seen live, E-1363). */
 const sendsEffort = (provider: ProviderId, req: AdapterRequest): boolean => Boolean(req.effort) && provider !== "llm7" && /gpt-oss|gemini-(2\.5|3)|qwen3|deepseek-r|magistral|o\d/i.test(req.model.id) && !/lite|tts|image/i.test(req.model.id);
 const NO_EFFORT = /reasoning(?:[_ ]effort)?\b[^.]{0,80}\bnot\b[^.]{0,20}\bsupport|\bnot support\w*\b[^.]{0,40}\breasoning/i;
+const NO_STREAM = /\bstream(?:ing|_options)?\b/i;
+
+type WireCall = NonNullable<NonNullable<NonNullable<WireResponse["choices"]>[number]["message"]>["tool_calls"]>[number];
+/** One piece of a streamed answer: like an answer, with `delta` where that has `message`. */
+interface WirePiece extends Omit<WireResponse, "choices"> {
+  choices?: Array<{
+    finish_reason?: string | null;
+    error?: { message?: unknown; code?: unknown; type?: unknown };
+    delta?: { content?: string | null; reasoning?: unknown; reasoning_content?: unknown; reasoning_details?: unknown[]; tool_calls?: Array<WireCall & { index?: number }> };
+  }>;
+}
+
+const brokeOff = (why: string) => new ProviderFailure(why, { transport: "connection" });
+
+/**
+ * A streamed answer (server-sent events) put together into the answer it would have been whole. Each piece the model
+ * writes, its thinking too, is a sign of life; a gateway's comment lines ("still processing") are not: they also come from
+ * a model that never answers. An answer that ends without saying that it is done broke off, and is a failed connection.
+ */
+async function readPieces(res: Response, alive: () => void): Promise<{ data: WireResponse; raw: string }> {
+  const data: WireResponse = {};
+  const calls: Array<{ index: number | undefined; call: WireCall }> = [];
+  let choice: NonNullable<WireResponse["choices"]>[number] | undefined;
+  let text = "";
+  let raw = "";
+  let done = false;
+
+  const addCall = (part: WireCall & { index?: number }) => {
+    // Which call a piece belongs to: its number; where a gateway gives none, or one number to every call, its id or name.
+    const same = (c: (typeof calls)[number]) =>
+      c.index === part.index && (!part.id || !c.call.id || c.call.id === part.id) && (!part.function?.name || !c.call.function?.name || c.call.function.name === part.function.name);
+    let call = calls.findLast(same)?.call;
+    if (!call) calls.push({ index: part.index, call: (call = { function: {} }) });
+    if (part.id) call.id ??= part.id;
+    if (part.extra_content) call.extra_content = part.extra_content;
+    const f = call.function!;
+    if (part.function?.name) f.name ??= part.function.name;
+    const args = part.function?.arguments;
+    if (typeof args === "string") f.arguments = (typeof f.arguments === "string" ? f.arguments : "") + args;
+    else if (args !== undefined && args !== null) f.arguments = args;
+  };
+  const read = (line: string) => {
+    if (!line.startsWith("data:")) return; // a comment, an event's name, the blank line between two
+    const said = line.slice(5).trim();
+    if (!said) return;
+    if (said === "[DONE]") { done = true; return; }
+    let piece: WirePiece;
+    try { piece = JSON.parse(said) as WirePiece; } catch { throw brokeOff("a piece of the answer could not be read"); }
+    if (piece.model) data.model = piece.model;
+    if (piece.usage) data.usage = piece.usage;
+    if (piece.error) data.error = piece.error;
+    const c = piece.choices?.[0];
+    if (!c) return;
+    choice ??= {};
+    if (c.finish_reason) choice.finish_reason = c.finish_reason;
+    if (c.error) choice.error = c.error;
+    const d = c.delta ?? {};
+    if (typeof d.content === "string") text += d.content;
+    for (const part of d.tool_calls ?? []) addCall(part);
+    if (d.content || d.reasoning || d.reasoning_content || d.reasoning_details?.length || d.tool_calls?.length) alive();
+  };
+
+  const over = () => done || data.error || choice?.error;
+  const decoder = new TextDecoder();
+  let rest = "";
+  for await (const bytes of res.body as unknown as AsyncIterable<Uint8Array>) {
+    const more = decoder.decode(bytes, { stream: true });
+    if (raw.length < 1000) raw += more.slice(0, 1000);
+    const lines = (rest + more).split("\n");
+    rest = lines.pop()!;
+    for (const line of lines) read(line);
+    if (over()) break; // leaving the loop lets the connection go
+  }
+  if (!over()) read(rest + decoder.decode());
+  if (!over() && !choice?.finish_reason) throw brokeOff("the answer broke off while it was being written");
+  if (choice) data.choices = [{ ...choice, message: { content: text, ...(calls.length ? { tool_calls: calls.map((c) => c.call) } : {}) } }];
+  return { data, raw };
+}
 
 export class OpenAiCompatProvider implements ProviderAdapter {
   readonly id: ProviderId;
@@ -116,6 +196,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
   readonly maxRequestChars: number;
   private readonly tokenParam: "max_tokens" | "max_completion_tokens";
   private readonly parallelToolCalls: boolean;
+  readonly streams: boolean;
 
   constructor(opts: OpenAiCompatOptions) {
     this.id = opts.id ?? "custom";
@@ -126,29 +207,38 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     this.maxHistoryChars = opts.maxHistoryChars ?? 200_000;
     this.maxRequestChars = this.maxHistoryChars;
     this.parallelToolCalls = opts.parallelToolCalls ?? true;
+    this.streams = opts.stream ?? false;
     // OpenAI's own newer models reject max_tokens; everyone else still expects it.
     this.tokenParam = /(^|\.)openai\.com$/i.test(new URL(base).hostname) ? "max_completion_tokens" : "max_tokens";
   }
 
   /** Models that refused a request because it named a reasoning effort (E-1283): asked without one from then on. */
   private readonly noEffort = new Set<string>();
+  /** Models that refused to answer in pieces: asked for the whole answer from then on. */
+  private readonly noStream = new Set<string>();
 
   /**
-   * One request, and when the model refuses it only for the reasoning effort IMPEX added, the same request without it
-   * (E-1283, seen live on LLM7 and OVH): the model works, and was benched for an hour for an option it does not know.
+   * One request, and when the model refuses it only for something IMPEX added, the same request without that: a
+   * reasoning effort (E-1283, seen live on LLM7 and OVH) or an answer in pieces. The model works, and was benched for an
+   * hour for an option it does not know.
    */
   async complete(req: AdapterRequest): Promise<AdapterResult> {
-    const asked = this.noEffort.has(req.model.id) ? { ...req, effort: undefined } : req;
-    try {
-      return await this.send(asked as AdapterRequest);
-    } catch (e) {
-      if (!sendsEffort(this.id, asked as AdapterRequest) || req.signal.aborted || !(e instanceof ProviderFailure) || e.status !== 400 || !NO_EFFORT.test(e.message)) throw e;
-      this.noEffort.add(req.model.id);
-      return await this.send({ ...req, effort: undefined } as AdapterRequest);
+    const id = req.model.id;
+    for (;;) {
+      const asked = (this.noEffort.has(id) ? { ...req, effort: undefined } : req) as AdapterRequest;
+      const stream = this.streams && !this.noStream.has(id);
+      try {
+        return await this.send(asked, stream);
+      } catch (e) {
+        if (req.signal.aborted || !(e instanceof ProviderFailure) || e.status !== 400) throw e;
+        if (sendsEffort(this.id, asked) && NO_EFFORT.test(e.message)) this.noEffort.add(id);
+        else if (stream && NO_STREAM.test(e.message)) this.noStream.add(id);
+        else throw e;
+      }
     }
   }
 
-  private async send(req: AdapterRequest): Promise<AdapterResult> {
+  private async send(req: AdapterRequest, stream: boolean): Promise<AdapterResult> {
     // Fitted to what this model takes: its provider's ceiling, or less when the ledger learned a smaller allowance (ADR-0028).
     const fitted = fitToBudget(req.system, req.messages, req.tools, Math.min(this.maxHistoryChars, req.budgetChars ?? Infinity));
     const body = {
@@ -160,6 +250,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
       ...(fitted.tools.length
         ? { tools: fitted.tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.inputSchema } })), ...(this.parallelToolCalls ? { parallel_tool_calls: true } : {}) }
         : {}),
+      ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
     };
     let res: Response;
     try {
@@ -176,19 +267,20 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     // The answer can still break off while its body arrives (a reset connection, a proxy giving up). That is a failed
     // connection like any other, so the next model is asked, instead of an error nobody classifies (E-60).
     let raw: string;
+    let data: WireResponse;
     try {
-      raw = await res.text();
+      if (stream && res.ok && res.body && /event-stream/i.test(res.headers.get("content-type") ?? "")) {
+        ({ data, raw } = await readPieces(res, () => req.alive?.()));
+      } else {
+        raw = await res.text();
+        try { data = JSON.parse(raw) as WireResponse; } catch { data = {}; }
+      }
     } catch (e) {
+      if (e instanceof ProviderFailure) throw e;
       const aborted = req.signal.aborted || (e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError"));
       throw new ProviderFailure(e instanceof Error ? e.message : String(e), { transport: aborted ? "abort" : "connection" }, { cause: e });
     }
     const rate = parseRateHeaders(res.headers);
-    let data: WireResponse;
-    try {
-      data = JSON.parse(raw) as WireResponse;
-    } catch {
-      data = {};
-    }
     // Google's OpenAI-compatible endpoint answers an error as a one-element list.
     if (Array.isArray(data)) data = (data[0] ?? {}) as WireResponse;
     if (typeof data !== "object" || data === null) data = {}; // `null`, a bare string or number: no answer
@@ -230,7 +322,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((p) => p.text ?? "").join("") : "";
     const toolCalls: ToolCall[] = (choice?.message?.tool_calls ?? [])
       .filter((c) => c.function?.name)
-      .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: c.function!.name!, input: parseToolArgs(c.function!.arguments), ...(c.extra_content ? { extra: c.extra_content } : {}) }));
+      .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: toolCallName(c.function!.name!), input: parseToolArgs(c.function!.arguments), ...(c.extra_content ? { extra: c.extra_content } : {}) }));
     const finish = String(choice?.finish_reason ?? "stop");
     // Gemini ends a turn with "function_call_filter: MALFORMED_FUNCTION_CALL" and nothing else when it wrote a tool call
     // it could not finish. That is a failed call, not an empty answer: the next model gets the request (audit B-20).

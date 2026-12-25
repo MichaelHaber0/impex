@@ -8,6 +8,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { hideContacts } from "../shared/hide-contacts.ts";
+import { readOwn } from "../shared/own-files.ts";
 import type { ActionKind, OwnerProof } from "./registry.ts";
 
 export type Period = "transaction" | "day" | "week" | "month";
@@ -199,6 +201,10 @@ export const describePolicy = (p: Policy): string => {
   }
 };
 
+/** A rule, or what is said about it, without the names and addresses it is about (E-93): the way any model may read it. */
+export const withoutNames = (r: Rule, text = r.said): string =>
+  hideContacts(text, r.policies.flatMap((p) => (p.kind === "no_contact" ? p.domains : p.kind === "no_mention" ? p.phrases : [])));
+
 export class Constitution {
   private readonly file: string;
   private readonly now: () => number;
@@ -211,7 +217,7 @@ export class Constitution {
   // No file: no rules yet. A file that cannot be read is an error, never an empty rule book: the callers fail closed.
   private load(): Rule[] {
     let text: string;
-    try { text = fs.readFileSync(this.file, "utf8"); } catch (e) {
+    try { text = readOwn(this.file).toString("utf8"); } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw new Error(`The business constitution cannot be read (${(e as Error).message}).`);
     }
@@ -288,14 +294,18 @@ export class Constitution {
     return { spend, ...(maxDiscountPct !== undefined ? { maxDiscountPct } : {}), forbids, requireOwner, confidential, professional, keywords };
   }
 
-  promptBlock(): string {
+  /** `full`: with the names and addresses the rules are about, for a conversation that holds private data already (E-93). */
+  promptBlock(full = true): string {
     let act: Rule[];
     try { act = this.active(); } catch {
       return "The owner's business constitution cannot be read right now, so code holds every external business action. Tell Michael: data/businesses/constitution.json needs restoring from a backup.";
     }
     if (!act.length) return "";
     return ["The owner's business constitution. Code enforces it before every action; only his own message changes it:",
-      ...act.map((r) => `- rule B${r.n}${r.business ? ` (${r.business})` : ""}: "${r.said}" → ${r.policies.map(describePolicy).join("; ")}`)].join("\n");
+      ...act.map((r) => {
+        const show = (t: string) => (full ? t : withoutNames(r, t));
+        return `- rule B${r.n}${r.business ? ` (${r.business})` : ""}: "${show(r.said)}" → ${r.policies.map((p) => show(describePolicy(p))).join("; ")}`;
+      })].join("\n");
   }
 }
 

@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { documentTools, parseMarkdown, runs, toDocx } from "../../src/tools/builtin/docs.ts";
+import { documentTools, parseMarkdown, runs, toDocx, toHtml } from "../../src/tools/builtin/docs.ts";
 import { unzip } from "../../src/tools/builtin/data.ts";
 import { setOwnPlaces, thirdPartyPath } from "../../src/tools/builtin/trust.ts";
+import { filesIn } from "../../src/shared/reply-files.ts";
 
 const MD = `# Saunders Wholesale: Price List
 
@@ -33,6 +34,18 @@ test("Markdown becomes blocks: headings, paragraphs, lists, a table, a rule; inl
   const table = b.find((x) => x.kind === "table") as { rows: string[][] };
   assert.deepEqual(table.rows, [["Item", "Case price", "Units"], ["Queen set", "$180", "12"], ["King set", "$210", "12"]]);
   assert.deepEqual(runs("a **b** *c* `d` [e](https://f.example/x)").map((r) => Object.keys(r).filter((k) => k !== "text" && r[k as keyof typeof r]).join("") || "plain"), ["plain", "bold", "plain", "italic", "plain", "code", "plain", "link"]);
+});
+
+test("E-1615: Markdown as free models write it: deeper headings, points with text between them, a thin table line, the lines of a letter", () => {
+  const b = parseMarkdown("Kim Oduya  \n418 Alder Street  \nMadison, WI\n\nI am writing to end my lease early, as section five of it allows me to,\nand I will be out by the first of May.\n\nSincerely,\nKim\n\n#### Next\n\n1. Pack\n\n   Two weeks before.\n\n2. Clean\n3. Hand over\n\n| Day | Task |\n|-|-|\n| Mon | Boxes |");
+  assert.deepEqual(b.map((x) => x.kind), ["para", "para", "para", "heading", "list", "para", "list", "table"]);
+  assert.deepEqual(b.filter((x) => x.kind === "para").map((x) => (x as { text: string }).text.split("\n").length), [3, 1, 2, 1], "an address and a greeting keep their lines, running text does not");
+  assert.deepEqual(b[3], { kind: "heading", level: 3, text: "Next" });
+  assert.equal((b[7] as { rows: string[][] }).rows.length, 2);
+  const doc = unzip(toDocx(b, "Letter")).get("word/document.xml")!.toString("utf8"), html = toHtml(b, "Letter");
+  assert.match(doc, /Kim Oduya<\/w:t><w:br\/><w:t[^>]*>418 Alder Street/);
+  assert.match(doc, />2\.\t<[\s\S]*Clean[\s\S]*>3\.\t<[\s\S]*Hand over/);
+  assert.match(html, /<p>Kim Oduya<br>418 Alder Street<br>Madison, WI<\/p>[\s\S]*<ol start="2"><li>Clean/);
 });
 
 test("Word: a real .docx with headings, a table, a working link, and escaped text", () => {
@@ -65,6 +78,38 @@ test("write_document: .docx, .html, and .pdf through the browser; refuses other 
   await assert.rejects(tool!.run({ path: "x.rtf", content: MD }, ctx), /\.docx, \.pdf or \.html/);
   const [noPdf] = documentTools({ workspace: dir });
   await assert.rejects(noPdf!.run({ path: "y.pdf", content: MD }, ctx), /save as \.docx or \.html/);
+});
+
+test("write_document reads the file back and says so, so that nobody looks for a tool that can open it (E-1473)", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-docs-"));
+  const twoPages = "%PDF-1.4\n1 0 obj << /Type /Pages /Count 2 >> endobj 2 0 obj << /Type /Page >> endobj 3 0 obj <</Type/Page>> endobj";
+  const [tool] = documentTools({ workspace: dir, printPdf: async () => Buffer.from(twoPages) });
+  const ctx = { signal: new AbortController().signal } as never;
+  const write = async (name: string, content = MD) => String(await tool!.run({ path: name, content }, ctx));
+  for (const name of ["prices.docx", "prices.html"]) {
+    assert.match(await write(name), /Read back from the file: all of your text is in it \(\d+ words\), so the file itself needs no opening or checking\./, name);
+  }
+  assert.match(await write("prices.pdf"), /Read back from the file: a PDF of 2 pages, so the file itself needs no opening or checking\./);
+  // A character that no Word file can hold is dropped on purpose and is no loss.
+  assert.match(await write("bell.docx", "Ring\u0007 the  bell & <go>"), /all of your text is in it \(5 words\)/);
+  // The file on the disk decides, not the text that was handed in: here a table and more did not arrive.
+  const real = fs.writeFileSync;
+  t.mock.method(fs, "writeFileSync", ((f: never, data: never, o: never) => real(f, (String(f).endsWith("lost.html") ? "<html><body><h1>Saunders Wholesale: Price List</h1></body></html>" : data) as never, o)) as never);
+  const lost = await write("lost.html");
+  assert.match(lost, /Read back from the file: not all of your text is in it, for example "Prices for bulk orders as of November 2026/);
+  assert.doesNotMatch(lost, /needs no opening/);
+});
+
+test("write_document says how its file reaches Michael, so that nobody looks for a tool that delivers it (E-1605)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-docs-"));
+  const [tool] = documentTools({ workspace: dir, printPdf: async () => Buffer.from("%PDF-1.7 fake") });
+  const ctx = { signal: new AbortController().signal } as never;
+  for (const name of ["prices.docx", "prices.html", "prices.pdf"]) {
+    const said = String(await tool!.run({ path: name, content: MD }, ctx));
+    assert.match(said, /Give this path in your answer and Michael has the file; no tool has to deliver it\.$/, name);
+    // What it promises holds: a path that is read in the answer is a file the chat, a goal and a scheduled job send along.
+    assert.deepEqual(filesIn(`Done, it is in ${path.join(dir, name)}.`), [path.join(dir, name)]);
+  }
 });
 
 test("transcribe_audio: recordings written down with the voice speech-to-text, saved if asked (ADR-0075)", async () => {

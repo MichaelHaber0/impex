@@ -379,3 +379,16 @@ test("self_check refuses a tsconfig.json narrowed to hide type errors", () => {
   assert.match(typecheckNarrowed(dir) ?? "", /not included: src, test; excluded: src\/pet\/launcher\.ts, test\/unit\/server-tools\.test\.ts/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("E-1573: a program is the same one whether it was started from the project's top or in its folder", () => {
+  const run = (input: Record<string, unknown>, ok: boolean) => ({ tool: "workspace_run", input: { workspace: "w-000000000001", ...input }, ok, output: ok ? "Ran" : "exit 1", latencyMs: 1, risk: "reversible" as const });
+  const wrote = { tool: "workspace_write", input: { workspace: "w-000000000001", path: "tracker/cli.js", content: "x" }, ok: true, output: "", latencyMs: 1, risk: "reversible" as const };
+  const top = { kind: "node", entry: "tracker/cli.js" };
+  const failedThen = (input: Record<string, unknown>) => deepCodeGate([wrote, run(top, false), run(input, true)]).ok;
+  assert.equal(failedThen(top), true);
+  for (const input of [{ kind: "node", cwd: "tracker", entry: "cli.js" }, { kind: "node", cwd: "./tracker/", entry: "./cli.js" }, { kind: "node", cwd: "tracker", entry: "tracker/cli.js" }]) assert.equal(failedThen(input), true, JSON.stringify(input));
+  assert.equal(failedThen({ kind: "node", cwd: "other", entry: "cli.js" }), false, "a program of that name in another folder is another one");
+  // The tests of one folder do not clear a failed run of all tests.
+  assert.equal(deepCodeGate([wrote, run({ kind: "test" }, false), run({ kind: "test", cwd: "tracker" }, true)]).ok, false);
+  assert.equal(deepCodeGate([wrote, run({ kind: "test", cwd: "tracker" }, false), run({ kind: "test", cwd: "tracker" }, true)]).ok, true);
+});

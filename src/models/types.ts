@@ -44,13 +44,18 @@ export interface ChatMessage {
   toolCallId?: string; // tool: which call this result answers
   isError?: boolean; // tool: the call failed
   actionAttempted?: boolean; // tool: a non-replayable action was sent to its executor, or any action was cut short while it ran
-  untrusted?: boolean; // tool: external output that affected this task's approval rules; a compaction summary: it condensed such output (audit E-31)
+  untrusted?: boolean; // tool: external output that affected this task's approval rules; a compaction summary: it condensed such output (audit E-31); a user message: not Michael's, but a text handed over after outside text was read (ADR-0377)
   /** tool: Michael's private business data (mail, contacts, customer records); a compaction summary: it condensed
    *  such data. Every model request that carries it goes only to providers that do not train on it (S-02). */
   privateData?: boolean;
   continuation?: boolean; // user: this turn carries on the preceding task
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
-  /** A compaction summary: the email addresses the summarized part could trace, carried on whole (E-256, ADR-0280). */
+  /** user: IMPEX wrote this message to start a run nobody watches (a goal's session with its notes): the request in it, which alone is his (E-1497). */
+  request?: string;
+  /**
+   * The email addresses a compaction summary's part could trace, carried on whole (E-256, ADR-0280); on a tool result those
+   * his yes to that call covered, so that he is asked about one only once in a conversation (E-1487).
+   */
   addresses?: string[];
   /** When it was said (ISO), for the times shown in the chat. Older messages have none. */
   at?: string;
@@ -80,14 +85,22 @@ export interface CatalogEntry {
   timeoutMs?: number;
   /** Found in the provider's own model list at start-up, not in the catalog. */
   discovered?: boolean;
+  /** His own endpoint, which he says keeps what it is sent private (IMPEX_CUSTOM_PRIVATE, E-93): may take his business data. */
+  keepsPrivate?: true;
   pricesCheckedOn: string; // ISO date
 }
 
 export interface ModelRequest {
   /** How hard to think for this request (ADR-0061); falls back to the global policy. */
   effort?: import("../config/index.ts").Effort;
-  /** Michael is waiting on a spoken answer: the fastest free models first (2026-11-19). */
+  /** Michael is waiting on a spoken answer, or only said hello: the fastest free models first (2026-11-19). */
   fast?: boolean;
+  /**
+   * The small free models last, as for hard work, without asking for more reasoning: who answers, not how long it thinks. For
+   * the rest of a task that has already worked (E-950), and for a message a person typed and waits for (E-1521): small models
+   * misread a mistyped or half-said message, and made up an answer to a question they did not know.
+   */
+  strongFirst?: boolean;
   system: string;
   messages: ChatMessage[];
   maxTokens: number;
@@ -104,6 +117,8 @@ export interface ModelRequest {
   privateData?: boolean;
   /** Work nobody is waiting for (a scheduled job, a goal): half of each small daily allowance is left to Michael's own messages (E-1365). */
   background?: boolean;
+  /** With `background`: a scheduled job that repeats often. It stops at three quarters of a free model's day (E-2155). */
+  recurring?: boolean;
   /** Use only models whose configured pricing is zero for every token category. */
   freeOnly?: boolean;
   /** Upper bound on how long this request may wait for provider quotas to reset. */
@@ -157,6 +172,10 @@ export interface AdapterRequest {
   effort?: Effort;
   /** The most this request should weigh for this model, from what the ledger learned about its allowance (ADR-0028). */
   budgetChars?: number;
+  /** Nobody is waiting for this answer (a step of a background job): the model broker lets the model take longer (E-1617). */
+  patient?: true;
+  /** To be called for every piece of the answer as the model writes it (ADR-0370), so that one at work is not taken for hung. */
+  alive?: () => void;
 }
 
 export interface AdapterResult {
@@ -177,6 +196,8 @@ export interface ProviderAdapter {
   readonly id: ProviderId;
   /** The most one request to this provider is made to weigh when nothing better is known. */
   readonly maxRequestChars?: number;
+  /** Its answers come in pieces, each told to `alive`: a silence is the model's own, not the wait for a whole answer. */
+  readonly streams?: boolean;
   complete(req: AdapterRequest): Promise<AdapterResult>;
 }
 

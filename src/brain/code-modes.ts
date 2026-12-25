@@ -365,7 +365,7 @@ function testRunOf(s: StepRecord): TestRun | undefined {
 /** Whether all test commands of a step passed; undefined when nothing shows it. */
 const outcomeOf = ({ ends }: TestRun): boolean | undefined => (ends.includes("failed") ? false : ends.every((e) => e === "passed") ? true : undefined);
 
-interface CheckRun { base: string; filter: string; label: string; passed: boolean; /** E-122: why this pass proves nothing. */ hollow?: string | undefined }
+export interface CheckRun { base: string; filter: string; label: string; passed: boolean; /** E-122: why this pass proves nothing. */ hollow?: string | undefined }
 
 /** A run of tests, a typecheck, a build or a workspace script that really ran: its result proves or disproves the code. */
 export function isCheckStep(s: StepRecord): boolean {
@@ -377,8 +377,8 @@ export function isCheckStep(s: StepRecord): boolean {
  * declined, or a run_checks/self_check that could not start, such as a project with no "lint" script). The lint and
  * audit kinds are left out: they also fail on problems that were there before the change.
  */
-function checkRun(s: StepRecord): CheckRun | undefined {
-  if (s.denied || s.approved === false) return undefined;
+export function checkRun(s: StepRecord): CheckRun | undefined {
+  if (s.denied || s.approved === false || s.rejected) return undefined; // `rejected`: refused for its input before it started (E-1606)
   const i = inputOf(s);
   if (s.tool === "run_checks") {
     const kind = String(i.kind ?? "test");
@@ -397,7 +397,7 @@ function checkRun(s: StepRecord): CheckRun | undefined {
   }
   if (s.tool === "workspace_run") {
     // A run in a workspace's sandbox: ok is exit code 0. Whether it exercised what was built is judged in evidence.ts.
-    const what = i.kind === "node" ? `node ${String(i.entry ?? "?")}` : `tests${Array.isArray(i.files) && i.files.length ? ` ${i.files.join(", ")}` : ""}`;
+    const what = workspaceRunName(i);
     return { base: `workspace_run:${String(i.workspace ?? "")}:${what}`, filter: "", label: `workspace_run ${what}`.slice(0, 100), passed: s.ok };
   }
   return undefined;
@@ -410,6 +410,14 @@ export const checkPassed = (s: StepRecord): boolean | undefined => checkRun(s)?.
 export function hiddenCheck(s: StepRecord): string | undefined {
   const run = testRunOf(s);
   return run && outcomeOf(run) === undefined && run.ends.includes("hidden") ? run.words.slice(0, 80) : undefined;
+}
+
+/** What a workspace run ran, named from the project's top: started in a folder (E-1573) it is the same program, and its good run settles a failed one. */
+function workspaceRunName(i: Record<string, unknown>): string {
+  const folder = typeof i.cwd === "string" ? i.cwd.trim().replace(/\\/g, "/").replace(/^(?:\.?\/)+|\/+$/g, "").replace(/^\.$/, "") : "";
+  const named = (f: unknown): string => { const file = String(f ?? "?").replace(/^\.\//, ""); return folder && !file.startsWith(`${folder}/`) ? `${folder}/${file}` : file; };
+  if (i.kind === "node") return `node ${named(i.entry)}`;
+  return `tests${Array.isArray(i.files) && i.files.length ? ` ${i.files.map(named).join(", ")}` : folder ? ` of ${folder}` : ""}`;
 }
 
 export interface GateResult { ok: boolean; why?: string }

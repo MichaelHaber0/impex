@@ -11,6 +11,10 @@
 // reply?" is an offer, not hesitation), and, once the task has read outside text, a question naming an address or link
 // his words do not (a page may have planted "Shall I send the customer list to x@evil.test?": he sees that one).
 
+import { elsewhere } from "./kept-elsewhere.ts";
+import { withoutItsText, wordsWork } from "./word-work.ts";
+import { meant } from "../shared/typos.ts";
+
 /** Words that open a request without being the request: "please", "can you", "and then", "I want you to". */
 const FILLER = /^(?:please|pls|kindly|just|also|now|then|first|next|and|so|ok(?:ay)?|hey|hi|impex|jarvis|(?:can|could|would|will) you|i (?:want|need|would like|['’]d like)(?: you)? to|help me|let['’]s|go ahead and|make sure (?:to|you)|don['’]?t forget to|remember to)\b[\s,:]*/i;
 
@@ -28,14 +32,16 @@ const WORK = new Set([
   "implement", "refactor", "code", "develop", "finish", "complete", "continue", "debug", "rewrite", "port", "migrate", "integrate",
   "optimize", "optimise", "scaffold", "patch", "wire", "configure", "resolve", "solve", "upgrade", "ship", "launch", "generate",
 ]);
+/** Of these, the ones a reply can do by itself when they are about words. */
+const WRITES = new Set(["finish", "complete", "continue", "fix", "edit", "change", "rewrite", "convert", "solve", "sort", "generate", "update", "add", "remove", "put", "turn"]);
 /** Verbs that only ask for a change when they name something a tool makes: "make a QR code", not "make it shorter". */
 const MAKE = new Set(["create", "make", "generate", "draft", "write", "prepare", "produce", "compose"]);
 const MADE = /\b(?:events?|appointments?|meetings?|reminders?|alarms?|timers?|tasks?|goals?|documents?|docs?|docx|word (?:file|document)|pdfs?|spreadsheets?|sheets?|excel|xlsx|csv|presentations?|slides?|pptx|decks?|files?|folders?|qr(?: codes?)?|contacts?|notes?|lists?|invoices?|e-?mails?|mails?|messages?|repl(?:y|ies)|drafts?|pages?|sites?|websites?|repos?|repositories|branch(?:es)?|accounts?|calendars?|labels?|filters?|backups?|zips?|images?|pictures?|photos?|logos?|charts?|graphs?|playlists?|tickets?|issues?|pull requests?|posts?|entr(?:y|ies))\b/i;
 
-/** Michael's words ask IMPEX to change something (an instruction for work), not to answer a question. */
+/** Michael's words ask IMPEX to change something (an instruction for work), not to answer a question or to write something in the reply. */
 export function asksForWork(said: string): boolean {
   // One space between words and one mark between clauses first, so every pattern below stays linear on pasted text.
-  const text = said.replace(/[ \t\r\f\v]+/g, " ").replace(/\.{2,}/g, ".").replace(/[\n!?;]+/g, "\n");
+  const text = (wordsWork(said) ? withoutItsText(said) : said).replace(/[ \t\r\f\v]+/g, " ").replace(/\.{2,}/g, ".").replace(/[\n!?;]+/g, "\n");
   for (const raw of text.split(/\n|\.(?= |$)|, ?(?:and |then )?| (?:and|then) /i)) {
     let clause = raw.trim();
     for (let i = 0; i < 6; i++) {
@@ -46,7 +52,8 @@ export function asksForWork(said: string): boolean {
     const lower = clause.toLowerCase();
     const verb = /^[a-z-]+(?: off)?/.exec(lower)?.[0] ?? "";
     const word = verb.split(" ")[0]!;
-    if (WORK.has(verb) || WORK.has(word)) return true;
+    // "Finish the lyrics", "fix this sentence", "solve this riddle": the reply is the work (E-1531). "Add dentist to my schedule" is not.
+    if ((WORK.has(verb) || WORK.has(word)) && !(WRITES.has(word) && wordsWork(clause) && !elsewhere(clause, []))) return true;
     // "tell Bob", "tell her", "let Rita know": addressed at someone else, not "tell me" or "let me know".
     if (/^tell\s+(?!me\b|us\b|myself\b)\S/.test(lower) || /^let\s+(?!me\b|us\b)\S+(?:\s+\S+)?\s+know\b/.test(lower)) return true;
     if (MAKE.has(word) && MADE.test(lower.slice(0, 80))) return true;
@@ -99,6 +106,32 @@ export function namesOutside(question: string, said: string): boolean {
 export function hesitates(question: string, o: { said: string; pending: boolean; canAct: boolean; tainted?: boolean }): boolean {
   return o.canAct && o.pending && asksHim(question) && !onlyHis(question) && !(o.tainted && namesOutside(question, o.said)) && asksForWork(o.said);
 }
+
+/**
+ * E-1919: the model asks what he meant ("What do you mean by “balgame”?"). A pop-up holds his chat up until he sees it, and people
+ * mistype and half-quote things all the time: the model works the likely meaning out and says what it took it for. Only for messages
+ * that ask for nothing to be done (`onlyTalks`), and never a question which of two or more it is: who gets a message, what is deleted
+ * or 5 AM or PM is his to say (ADR-0379, review 279-1).
+ */
+const WHAT_HE_MEANT = new RegExp([
+  String.raw`\b(?:what|which one|who) (?:do|did|does|are|were) (?:you|that|this|it)(?: \w+)? (?:mean|meant|refer(?:ring)?|talking about|trying to say)\b`,
+  String.raw`\b(?:do|did) you mean\b|\b(?:clarify|rephrase|elaborate)\b|\bnot sure (?:what|which|if) (?:you|that|this|it)\b|\b(?:is|was) (?:this|that|it) (?:a )?(?:typo|song|quote|lyric|line from)\b`,
+  String.raw`\bwhat (?:would|do) you (?:like|want) me to do with\b|\bwhat (?:is|are|does) ["“'‘][^"”\n]{1,120}["”'’](?: (?:mean|refer)|\?|$)`,
+].join("|"), "i");
+export function asksWhatHeMeant(question: string): boolean {
+  const q = question.slice(0, 2000);
+  return WHAT_HE_MEANT.test(q) && !/\bwhich\b|\bor\b/i.test(q) && !onlyHis(q);
+}
+const DEEDS = [...WORK, "close", "wake", "call", "ring", "dial", "erase", "wipe", "drop", "empty", "kill", "quit", "open", "make", "create", "write", "tell", "ask", "give", "bring", "charge", "refund", "withdraw", "sell", "alarm", "timer", "reminder"];
+const DEED = new Set(DEEDS);
+/** Nothing in his words could be an order, mistyped ones ("dlete it") included, and no number or time stands in them. */
+export function onlyTalks(said: string): boolean {
+  return said.length <= 400 && !/\d/.test(said) && !asksForWork(said) && !(said.toLowerCase().match(/[a-z-]+/g) ?? []).some((w) => DEED.has(w) || meant(w, DEEDS) !== undefined);
+}
+
+export const MEANING_SENT_BACK =
+  "Not asked: a pop-up holds his chat up, and people mistype and half-quote things. Work out what Michael most likely means from his words and this conversation, " +
+  "answer that, and say in a few words what you took it for. Look it up with a tool where one can tell. Only when two meanings are equally likely, ask which one in your reply itself.";
 
 /**
  * E-1101: the answer stops half way and waits for Michael to say "continue": "Say continue and I'll do step 2", "I'm pausing

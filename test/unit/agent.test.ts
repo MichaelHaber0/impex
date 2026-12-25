@@ -370,12 +370,15 @@ test("update_plan is handled by the loop: not a tool step, fires onPlan, result 
 test("an invalid plan update is an error result and leaves the plan unchanged", async () => {
   const plans: unknown[] = [];
   const { opts, anthropic } = setup({
-    anthropic: [planTurn("p1", [planStep("A", "done")]), { reply: "answer" }],
+    anthropic: [planTurn("p1", [planStep("A", "failed")]), planTurn("p2", [planStep("A", "done")]), { reply: "answer" }],
   }, { onPlan: (p) => plans.push(p) });
   const r = await runTask(opts, history, "x");
-  const toolMsg = anthropic.calls[1]?.messages.at(-1);
-  assert.equal(toolMsg?.isError, true);
-  assert.match(toolMsg?.text ?? "", /needs a note/);
+  // A step that failed says why. One marked done without a note is judged by the task's record (E-1462), which has nothing here.
+  for (const [call, why] of [[1, /needs a note/], [2, /Step 1 cannot be marked done: no successful tool result/]] as const) {
+    const toolMsg = anthropic.calls[call]?.messages.at(-1);
+    assert.equal(toolMsg?.isError, true);
+    assert.match(toolMsg?.text ?? "", why);
+  }
   assert.equal(plans.length, 0);
   assert.equal(r.record.plan, undefined);
 });
@@ -633,7 +636,8 @@ test("an unrelated successful write cannot substantiate a repeated email claim",
   ] }, { tools: createToolRegistry([save]), grants: new Set(["remember"]) });
   const result = await runTask(opts, [], "Record a preference and email Palmer");
   assert.equal(result.record.status, "incomplete");
-  assert.match(result.text, /no matching successful tool result/);
+  assert.equal(result.text, "I can't confirm everything I was about to say. What was done:\n- remember: done"); // plain words; the check's own reason is a notice (E-1531)
+  assert.ok(result.notices.some((n) => /no matching successful tool result/.test(n)));
   assert.doesNotMatch(result.text, /I sent/);
   assert.ok(result.messages.filter((message) => !message.internal).every((message) => !message.text.includes("I sent")));
 });
@@ -701,7 +705,8 @@ test("E-1291: a right answer that also names a page the task never opened keeps 
   assert.match(anthropic.calls[2]!.messages.at(-1)!.text, /cite only addresses this task fetched/);
   assert.equal(r.messages.at(-1)!.text, r.text, "the conversation keeps what he was shown");
   const none = (await run("The rule changed. See https://standards.example/hub")).r;
-  assert.match(none.text, /couldn’t verify the proposed answer/);
+  assert.match(none.text, /^I couldn't verify my answer: it pointed to a page I never opened/);
+  assert.ok(none.notices.some((n) => /cites a URL without a successful source fetch/.test(n)));
   assert.equal(none.record.status, "incomplete");
 });
 
@@ -763,7 +768,7 @@ test("a failed follow-up never releases an unsourced fact-check draft", async ()
   ] });
   const result = await runTask(opts, [], "Fact-check the effective date");
   assert.equal(result.record.status, "incomplete");
-  assert.match(result.text, /needs successfully retrieved source evidence/);
+  assert.match(result.text, /^I couldn't verify this: it needs a source I can read, and I got none/);
   assert.doesNotMatch(result.text, /next month/);
   assert.equal(result.messages.at(-1)?.text, result.text);
 });
@@ -786,7 +791,8 @@ test("an invented claim of searching the web is withheld without an invocation",
   const { opts } = setup({ anthropic: [{ reply: "I searched the web and found the notice." }, { reply: "OK" }] });
   const result = await runTask(opts, [], "Look up the notice");
   assert.equal(result.record.status, "incomplete");
-  assert.match(result.text, /without a web search result/);
+  assert.match(result.text, /^I did not look this up: no web search ran/);
+  assert.ok(result.notices.some((n) => /without a web search result/.test(n)));
   assert.doesNotMatch(result.text, /I searched/);
 });
 

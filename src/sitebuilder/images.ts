@@ -8,9 +8,10 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Tool, ToolContext } from "../tools/registry.ts";
-import type { TenantWorkspaces, Workspace } from "../workspace/store.ts";
+import type { Workspace } from "../workspace/store.ts";
 import { cleanRelative } from "../workspace/paths.ts";
-import { placeholderIn } from "./spec.ts";
+import { fewerWords, MAX_WORDS, phraseProblem, thingsNamed } from "./picture-words.ts";
+import { placeholderIn } from "./unfinished.ts";
 
 export const COMMONS_API = "https://commons.wikimedia.org/w/api.php";
 /**
@@ -64,7 +65,7 @@ export function creditSeal(c: Credit, bytes: Buffer): string {
 }
 const SEAL = "picture-seal";
 
-const creditsOf = (ws: Pick<Workspace, "exists" | "read">, dir: string): Credit[] => parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
+export const creditsOf = (ws: Pick<Workspace, "exists" | "read">, dir: string): Credit[] => parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
 function sealsOf(ws: Pick<Workspace, "progress">): Map<string, string> {
   const sealed = new Map<string, string>();
   for (const e of ws.progress()) { const m = e.by === "tool" ? new RegExp(`^${SEAL} (.+) ([0-9a-f]{32})$`).exec(e.evidence ?? "") : null; if (m) sealed.set(m[1]!, m[2]!); }
@@ -96,6 +97,36 @@ export function sealProblems(ws: Pick<Workspace, "exists" | "read" | "progress">
 }
 export const sealEvidence = (dir: string, c: Credit, bytes: Buffer): string => `${SEAL} ${dir}/${c.file} ${creditSeal(c, bytes)}`;
 
+/** Write a picture with its credit, marked as outside text and sealed. */
+function savePicture(ws: Workspace, dir: string, credit: Credit, bytes: Buffer): void {
+  const file = `${dir}/${credit.file}`, credits = `${dir}/${CREDITS_FILE}`;
+  ws.write(file, bytes);
+  ws.write(credits, JSON.stringify({ note: CREDITS_NOTE, pictures: [...creditsOf(ws, dir), credit] } satisfies CreditsFile, null, 2));
+  ws.markUntrusted([file, credits]);
+  ws.record("completed", `Saved a stock picture ${file} from Wikimedia Commons`, { evidence: `${credit.width}x${credit.height}, ${bytes.length} bytes, ${credit.licenceName}, ${credit.source}`.slice(0, 300), by: "tool" });
+  ws.record("verified", `Sealed the credit of ${file}`, { evidence: sealEvidence(dir, credit, bytes), by: "tool" });
+}
+/**
+ * What a folder filled before its site was known (E-1405) can give that site, each file with the credit of a picture. A picture
+ * whose credit is not what site_image wrote stays where it is: its licence is not known (E-1295).
+ */
+export function readyFor(from: Workspace, dir: string): Map<string, Credit | undefined> {
+  const sealed = sealsOf(from), credits = new Map(creditsOf(from, dir).map((c) => [c.file, c]));
+  return new Map(from.list(dir).map((f) => f.path.slice(dir.length + 1)).filter((rel) => {
+    const c = credits.get(rel);
+    return rel !== CREDITS_FILE && (!c || sealed.get(`${dir}/${rel}`) === creditSeal(c, from.read(`${dir}/${rel}`)));
+  }).map((rel) => [rel, credits.get(rel)]));
+}
+export function takeAlong(from: Workspace, to: Workspace, dir: string): void {
+  for (const [rel, credit] of readyFor(from, dir)) {
+    const file = `${dir}/${rel}`;
+    if (to.exists(file)) continue;
+    if (credit) { savePicture(to, dir, credit, from.read(file)); continue; }
+    to.write(file, from.read(file));
+    if (from.isUntrusted(file)) to.markUntrusted([file]);
+  }
+}
+
 /** Read assets/img/credits.json of a site folder; an unreadable file is treated as no credits. */
 export function parseCredits(text: string | undefined): Credit[] {
   if (!text) return [];
@@ -124,7 +155,7 @@ export function classifyLicence(meta: { License?: string | undefined; LicenseSho
   return { refused: `unknown licence "${short || code}"` };
 }
 
-/** Plain text from a Commons metadata value (HTML), bounded. */
+/** Plain text from some HTML (a Commons metadata value, a page's text), bounded. */
 export function plainText(html: string | undefined, max = 200): string {
   const t = (html ?? "").replace(/<[^<>]*>/g, " ").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
     if (e[0] === "#") { const n = e[1]!.toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(n) && n > 31 && n < 0x110000 ? String.fromCodePoint(n) : " "; }
@@ -279,16 +310,31 @@ async function byCategory(fetchFn: typeof globalThis.fetch, query: string, width
 
 interface CommonsPage { title?: string; index?: number; imageinfo?: Array<{ thumburl?: string; thumbwidth?: number; thumbheight?: number; url?: string; descriptionurl?: string; mime?: string; width?: number; height?: number; extmetadata?: Record<string, { value?: unknown } | undefined> }> }
 
+/**
+ * The widths asked for: two of the sizes Commons keeps ready. Any other is rounded up to the next one there (1600 came as 1920 px
+ * and over the size limit: live run 1) and counts against a tighter rate limit (phabricator T402792).
+ */
+const SIZES = { page: 1280, small: 960 } as const;
+/** Narrower than this a picture looks soft across a page. */
+const WIDE_ENOUGH = 900;
+/** The same picture in the smaller size, from an address like .../1280px-Name.jpg. */
+const smaller = (thumb: string): string | undefined => {
+  const m = /^(.+\/)(\d{2,5})px-([^/]+)$/.exec(thumb);
+  return m && Number(m[2]) > SIZES.small ? `${m[1]}${SIZES.small}px-${m[3]}` : undefined;
+};
+
 const pictureInfo = (width: number) => ({
   prop: "imageinfo", iiprop: "url|size|mime|extmetadata", iiurlwidth: String(width),
-  iiextmetadatafilter: "LicenseShortName|License|LicenseUrl|Artist|Credit|AttributionRequired|UsageTerms|NonFree|ObjectName",
+  iiextmetadatafilter: "LicenseShortName|License|LicenseUrl|Artist|Credit|AttributionRequired|UsageTerms|NonFree|ObjectName|ImageDescription",
 });
 export function searchUrl(query: string, width: number): string {
-  return commonsQuery({ generator: "search", gsrsearch: `${query} filetype:bitmap`, gsrnamespace: "6", gsrlimit: "12", ...pictureInfo(width) });
+  // Written one way: capitals and signs change nothing for the search, but could carry a code (E-1298).
+  const words = query.toLowerCase().replace(/(?<=\p{L})-(?=\p{L})|[\s,&]+/gu, " ").replace(/ {2,}/g, " ").trim();
+  return commonsQuery({ generator: "search", gsrsearch: `${words} filetype:bitmap`, gsrnamespace: "6", gsrlimit: "12", ...pictureInfo(width) });
 }
 
 /** The candidates of a search answer, best first, each with its licence or the reason it was left out. */
-export function candidates(api: unknown): Array<{ title: string; thumb: string; width: number; height: number; mime: string; source: string; licence?: Licence; licenceName: string; licenceUrl: string; author: string; attributionRequired: boolean; refused?: string }> {
+export function candidates(api: unknown): Array<{ title: string; /** What its page says it shows. */ about: string; thumb: string; width: number; height: number; mime: string; source: string; licence?: Licence; licenceName: string; licenceUrl: string; author: string; attributionRequired: boolean; refused?: string }> {
   const pages = ((api as { query?: { pages?: CommonsPage[] | Record<string, CommonsPage> } })?.query?.pages) ?? [];
   const list = (Array.isArray(pages) ? pages : Object.values(pages)).slice().sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
   const out: ReturnType<typeof candidates> = [];
@@ -305,7 +351,7 @@ export function candidates(api: unknown): Array<{ title: string; thumb: string; 
     if (licenceUrl.startsWith("http://")) licenceUrl = `https://${licenceUrl.slice(7)}`;
     if (!/^https:\/\/[^\s<>"']+$/.test(licenceUrl)) licenceUrl = "";
     const source = (ii.descriptionurl ?? "").startsWith("https://commons.wikimedia.org/") ? ii.descriptionurl! : "";
-    const base = { title: title || "Untitled", thumb: ii.thumburl ?? ii.url ?? "", width: ii.thumbwidth ?? ii.width ?? 0, height: ii.thumbheight ?? ii.height ?? 0, mime: ii.mime ?? "", source, licenceName: plainText(v("LicenseShortName"), 60) || ("licence" in lic ? lic.licence : ""), licenceUrl, author, attributionRequired: !/^false$/i.test(v("AttributionRequired") ?? "true") };
+    const base = { title: title || "Untitled", about: plainText(v("ImageDescription"), 200), thumb: ii.thumburl ?? ii.url ?? "", width: ii.thumbwidth ?? ii.width ?? 0, height: ii.thumbheight ?? ii.height ?? 0, mime: ii.mime ?? "", source, licenceName: plainText(v("LicenseShortName"), 60) || ("licence" in lic ? lic.licence : ""), licenceUrl, author, attributionRequired: !/^false$/i.test(v("AttributionRequired") ?? "true") };
     if ("refused" in lic) { out.push({ ...base, refused: lic.refused }); continue; }
     const needsCredit = lic.licence === "CC BY" || lic.licence === "CC BY-SA";
     if (!/^image\/(?:jpeg|png|webp)$/.test(base.mime)) { out.push({ ...base, licence: lic.licence, refused: `a ${base.mime || "unknown"} file, not a JPEG, PNG or WebP photograph` }); continue; }
@@ -319,9 +365,9 @@ export function candidates(api: unknown): Array<{ title: string; thumb: string; 
 const GENERIC_ALT = /\.(?:jpe?g|png|gif|webp|svg|avif)\b|^(?:image|img|photo|picture|screenshot|stock photo|pic)\b[\s\d_-]*$/i;
 const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "picture";
 
-export interface SiteImageInput { workspace: string; dir: string; query: string; alt: string; name?: string | undefined; width?: number | undefined }
+export interface SiteImageInput { workspace?: string | undefined; dir: string; query: string; alt: string; name?: string | undefined; width?: number | undefined }
 
-export function siteImageTool(o: { mine: TenantWorkspaces; group: string; now?: () => Date; /** Waits between tries; a test passes one that returns at once. */ pause?: (ms: number, signal?: AbortSignal) => Promise<void> }): Tool<SiteImageInput> {
+export function siteImageTool(o: { /** The workspace a call means (E-1405). */ at: (workspace: string | undefined, dir: string, sessionId: string | undefined) => Workspace; /** Whether a site this picture may end up in holds a file of that name. */ taken?: (file: string, ws: Workspace) => boolean; group: string; now?: () => Date; /** The words of his own request. */ said?: () => string; /** Waits between tries; a test passes one that returns at once. */ pause?: (ms: number, signal?: AbortSignal) => Promise<void> }): Tool<SiteImageInput> {
   const now = o.now ?? (() => new Date());
   // After a search that stayed busy to the end, the next ones ask once: a site with six pictures must not wait six times.
   let askOnceUntil = 0;
@@ -331,27 +377,38 @@ export function siteImageTool(o: { mine: TenantWorkspaces; group: string; now?: 
     risk: "reversible",
     group: o.group,
     untrustedOutput: true, // titles and author names come from Commons
+    // The phrase is all that leaves (to Wikimedia only); alt text and names stay in the workspace (E-1298).
+    carriesOutsideText: (i) => {
+      const why = phraseProblem(i.query, o.said?.() ?? "");
+      return why && `the search phrase "${i.query.slice(0, 80)}" may carry some of it: ${why}. Search again with 2 to ${MAX_WORDS} everyday English words for what the picture shows, such as "coffee beans wooden table", or with words of the request itself.`;
+    },
     timeoutMs: 120_000,
     serviceFor: () => "wikimedia-commons",
     input: z.object({
-      workspace: z.string().regex(/^w-[a-z0-9]{12}$/),
+      workspace: z.string().max(200).optional().describe("The workspace id; leave out for the site this conversation builds."),
       dir: z.string().min(1).max(100).default("site").describe("The site's folder in the workspace (default site)."),
       query: z.string().trim().min(3).max(100).describe("What to search for, in English works best: \"sourdough bread loaf\", \"bicycle repair workshop\"."),
       alt: z.string().trim().min(8).max(200).describe("The alt text: what the picture will show the visitor, in the site's language. Required."),
       name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).optional().describe("File name without extension (default from the query)."),
-      width: z.number().int().min(480).max(1600).optional().describe("Width to fetch in pixels (default 1200)."),
+      width: z.number().int().min(480).max(1600).optional().describe("960 for a small place, 1280 (default) for a wide one."),
     }).strict(),
     async run(i, ctx: ToolContext): Promise<string> {
-      const ws: Workspace | undefined = o.mine.get(i.workspace);
-      if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
-      const dir = cleanRelative(i.dir);
+      const at = cleanRelative(i.dir), ws = o.at(i.workspace, at, ctx.sessionId), dir = ws.rel(at);
       if (GENERIC_ALT.test(i.alt) || placeholderIn(i.alt)) throw new Error(`The alt text "${i.alt}" does not say what the picture shows. Describe it, e.g. "A sourdough loaf on a wooden board".`);
-      const width = i.width ?? 1200;
+      const width = (i.width ?? SIZES.page) <= 1000 ? SIZES.small : SIZES.page;
       const once = now().getTime() < askOnceUntil;
       let api: unknown, category: string | undefined;
-      try { ({ api, category } = await searchCommons(ctx.fetch, i.query, width, { signal: ctx.signal, pause: o.pause ?? pauseFor, waits: once ? [] : SEARCH_WAITS })); }
-      catch (e) { if (!once && e instanceof ImageSourceError && e.message.includes("(rate limit")) askOnceUntil = now().getTime() + 120_000; throw e; }
-      const list = candidates(api);
+      const asked: string[] = [];
+      for (const words of [i.query, ...fewerWords(i.query)]) {
+        try { ({ api, category } = await searchCommons(ctx.fetch, words, width, { signal: ctx.signal, pause: o.pause ?? pauseFor, waits: once ? [] : asked.length ? SEARCH_WAITS.slice(0, 1) : SEARCH_WAITS })); }
+        catch (e) { if (!once && e instanceof ImageSourceError && e.message.includes("(rate limit")) askOnceUntil = now().getTime() + 120_000; throw e; }
+        asked.push(words);
+        if (category !== undefined || candidates(api).some((c) => !c.refused && c.width >= 320)) break;
+      }
+      // The best match first, one named after what was asked for before one that only mentions it (live: a general store for "coffee bag
+      // beans"); one that would look soft across a page only when there is no other, the widest of them first.
+      const found = candidates(api), narrow = (c: (typeof found)[number]) => !c.refused && c.width < WIDE_ENOUGH;
+      const list = [...found.filter((c) => !narrow(c)).sort((a, b) => thingsNamed(b.title, i.query) - thingsNamed(a.title, i.query)), ...found.filter(narrow).sort((a, b) => b.width - a.width)];
       const tried: string[] = [];
       let turnedAway = 0;
       for (const c of list) {
@@ -359,38 +416,41 @@ export function siteImageTool(o: { mine: TenantWorkspaces; group: string; now?: 
         if (c.refused) { tried.push(`${c.title}: ${c.refused}`); continue; }
         if (c.width < 320) { tried.push(`${c.title}: only ${c.width}px wide`); continue; }
         let got: { body: Buffer; type: string };
-        try { got = await fetchAllowed(ctx.fetch, c.thumb, { maxBytes: MAX_IMAGE_BYTES, accept: "image/jpeg,image/png,image/webp", signal: ctx.signal }); }
+        const load = (url: string) => fetchAllowed(ctx.fetch, url, { maxBytes: MAX_IMAGE_BYTES, accept: "image/jpeg,image/png,image/webp", signal: ctx.signal });
+        try {
+          got = await load(c.thumb);
+          const less = got.body.length > HEAVY_IMAGE_BYTES ? smaller(c.thumb) : undefined;
+          if (less) { try { got = await load(less); } catch (e) { if (ctx.signal.aborted || e instanceof ImageSourceBusy) throw e; } } // not there: it stays too heavy
+        }
         catch (e) { if (ctx.signal.aborted) throw e; if (e instanceof ImageSourceBusy) turnedAway++; tried.push(`${c.title}: ${(e as Error).message.slice(0, 100)}`); continue; }
         const kind = sniffImage(got.body);
         if (!kind || !/^image\/(?:jpeg|png|webp)\b/.test(got.type) || !got.type.startsWith(kind.mime)) { tried.push(`${c.title}: the file is not the JPEG, PNG or WebP picture it claims to be`); continue; }
         if (got.body.length > HEAVY_IMAGE_BYTES) { tried.push(`${c.title}: ${Math.round(got.body.length / 1024)} KB, too heavy for a page`); continue; }
         if (kind.width < 320 || kind.height < 120 || kind.width > 8000 || kind.height > 8000) { tried.push(`${c.title}: ${kind.width}x${kind.height} is not a usable size`); continue; }
         // Save: a free name under assets/img, the picture, and its credit.
-        const credits = parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
+        const credits = creditsOf(ws, dir);
         const stem = i.name ?? slugify(i.query);
         let file = `assets/img/${stem}.${kind.ext}`;
-        for (let n = 2; ws.exists(`${dir}/${file}`) || credits.some((x) => x.file === file); n++) file = `assets/img/${stem}-${n}.${kind.ext}`;
+        for (let n = 2; ws.exists(`${dir}/${file}`) || credits.some((x) => x.file === file) || o.taken?.(`${dir}/${file}`, ws); n++) file = `assets/img/${stem}-${n}.${kind.ext}`;
         const needsCredit = c.licence === "CC BY" || c.licence === "CC BY-SA";
         const credit: Credit = {
           file, title: c.title, author: c.author || "unknown", licence: c.licence!, licenceName: c.licenceName, licenceUrl: c.licenceUrl, source: c.source,
           attributionRequired: needsCredit, attribution: `"${c.title}" by ${c.author || "unknown"}, ${c.licenceName}${c.licenceUrl ? ` (${c.licenceUrl})` : ""}, via Wikimedia Commons (${c.source})`,
           stock: true, origin: "Wikimedia Commons", alt: i.alt, width: kind.width, height: kind.height, bytes: got.body.length, query: i.query, fetchedAt: now().toISOString(),
         };
-        ws.write(`${dir}/${file}`, got.body);
-        ws.write(`${dir}/${CREDITS_FILE}`, JSON.stringify({ note: CREDITS_NOTE, pictures: [...credits, credit] } satisfies CreditsFile, null, 2));
-        ws.markUntrusted([`${dir}/${file}`, `${dir}/${CREDITS_FILE}`]);
-        ws.record("completed", `Saved a stock picture ${dir}/${file} from Wikimedia Commons`, { evidence: `${kind.width}x${kind.height}, ${got.body.length} bytes, ${c.licenceName}, ${c.source}`.slice(0, 300), by: "tool" });
-        ws.record("verified", `Sealed the credit of ${dir}/${file}`, { evidence: sealEvidence(dir, credit, got.body), by: "tool" });
+        savePicture(ws, dir, credit, got.body);
         return [
           `Saved ${dir}/${file} (${kind.width}x${kind.height}, ${Math.round(got.body.length / 1024)} KB, ${kind.mime}) in workspace ${ws.id}.`,
           `Use it in the spec as { "src": "${file}", "alt": ${JSON.stringify(i.alt)}, "width": ${kind.width}, "height": ${kind.height} }.`,
-          ...(category ? [`Commons' search is busy, so this came from its category "${category}": the picture is called "${c.title}". If the alt text does not fit that, leave the picture out.`] : []),
+          ...(kind.width < 700 ? [`It is only ${kind.width} px wide: good in a card or beside text, not as the hero or across the page.`] : []),
+          ...(category !== undefined ? [`Commons' search is busy, so this came from its category "${category}".`] : asked.length > 1 ? [`No usable picture has all of "${i.query}", so this is one for "${asked.at(-1)}".`] : []),
+          `The picture is called "${c.title}"${c.about ? `; its page says: "${c.about}"` : ""}. If the alt text says anything else, write what the picture shows into the spec's alt, or leave the picture out.`,
           `Licence: ${c.licenceName} (${c.licence}). Author: ${c.author || "unknown"}. Source: ${c.source}.${needsCredit ? " The licence requires credit: site_build adds a credits page and a footer link for it; keep them." : ""}`,
           `This is a STOCK picture from Wikimedia Commons, not a photograph of the owner's business, place, products or people: never caption or describe it as theirs, and never use it for a team member. It is recorded as stock in ${dir}/${CREDITS_FILE}, and site_check lists it as stock.`,
           ...(tried.length ? [`Skipped first: ${tried.slice(0, 4).join("; ")}.`] : []),
         ].join("\n");
       }
-      throw new ImageSourceError(list.length ? `No usable freely licensed picture for "${i.query}" among ${list.length} result(s): ${tried.slice(0, 6).join("; ")}. Try other words, or none: ${NO_PICTURE}` : `Wikimedia Commons found no picture for "${i.query}". Try other words (English often finds more), or none: ${NO_PICTURE}`);
+      throw new ImageSourceError(list.length ? `No usable freely licensed picture for "${i.query}" among ${list.length} result(s): ${tried.slice(0, 6).join("; ")}. Try other words, or none: ${NO_PICTURE}` : `Wikimedia Commons found no picture for ${asked.map((w) => `"${w}"`).join(", ").replace(/, ("[^"]*")$/, " or $1")}. Try other words (English often finds more), or none: ${NO_PICTURE}`);
     },
   };
 }

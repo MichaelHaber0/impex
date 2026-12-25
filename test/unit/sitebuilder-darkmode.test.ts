@@ -16,12 +16,12 @@ const have = SiteBrowser.available();
 const opts = { skip: have.ok ? false : `no browser here: ${have.reason}`, timeout: 240_000 };
 const desktop = DEFAULT_VIEWPORTS.filter((v) => v.name === "desktop");
 
-function site(css: string): string {
+function site(css: string, more = ""): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "site-dark-"));
   const out = renderSite(bistro(), { now: new Date("2026-12-13T12:00:00Z") });
   for (const [f, c] of [...out.files, ...out.starters]) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), c); }
   const index = path.join(dir, "index.html");
-  fs.writeFileSync(index, fs.readFileSync(index, "utf8").replace("</main>", `<section class="shelf"><h3 class="product-name">Ethiopia Guji, 250 g</h3><p class="product-note">Light roast, floral.</p></section></main>`));
+  fs.writeFileSync(index, fs.readFileSync(index, "utf8").replace("</main>", `<section class="shelf"><h3 class="product-name">Ethiopia Guji, 250 g</h3><p class="product-note">Light roast, floral.</p>${more}</section></main>`));
   fs.appendFileSync(path.join(dir, "assets", "custom.css"), `\n${css}\n`);
   return dir;
 }
@@ -43,5 +43,14 @@ test("a colour name the design system does not define is found: by its files, an
     assert.ok(ids.includes("undefined-token"), ids.join(", "));
     assert.ok(r.findings.some((f) => /contrast/.test(f.id) && /dark/i.test(`${f.viewport ?? ""} ${f.message}`)), "the dark-mode contrast check sees the vanished text too: " + r.findings.map((f) => `${f.id}@${f.viewport}`).join(", "));
     assert.equal(r.ok, false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+});
+
+// Live run 5 (2026-12-24): the browser's own grey for the example words in an empty field was 4.46:1 in light and 3.95:1 in dark.
+test("E-1988: the example in an empty field can be read in both colour schemes", opts, async () => {
+  const dir = site("", `<p><label for="note">Your note</label> <input id="note" name="note" placeholder="Two bags a week"></p>`);
+  try {
+    const r = await checkSite({ root: dir, viewports: desktop, pages: ["index.html"], a11yTree: false });
+    assert.deepEqual(bad(r).map((f) => `${f.id}: ${f.message}`), []);
   } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 });

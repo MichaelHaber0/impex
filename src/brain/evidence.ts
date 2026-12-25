@@ -6,14 +6,19 @@
 import type { StepRecord } from "./agent.ts";
 import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenCheck, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
 import { doings, filesChangedBy, kindOf, objectsOf, onlyShows, pipeWorked, TRIED, type CommandKind } from "./command-kind.ts";
+import { askedFor, buildHolds, claimed, pageChange } from "./page-change.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
+import { inertCommand, lookedAfter } from "../shared/inert-command.ts";
 
 export interface Unsettled {
   tool: string;
   /** replaced: it failed, and the plan was then changed to do that step another way (ADR-0125); said, not held against "done". */
-  state: "failed" | "refused" | "declined" | "unknown" | "replaced";
+  state: "failed" | "refused" | "declined" | "unanswered" | "unknown" | "replaced";
   detail: string;
 }
+
+/** He was asked and gave no yes or no: that is not his decision, so it is never told as one (E-1527). */
+const notSaid = (s: StepRecord) => (s.unanswered === "silence" ? "Michael did not answer in time" : "Michael wrote something else instead of a yes");
 
 const sortKeys = (v: unknown): unknown =>
   v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys((v as Record<string, unknown>)[k])])) : v;
@@ -43,10 +48,10 @@ function sameTarget(a: StepRecord, b: StepRecord): boolean {
 }
 // Tools that do the same kind of change, so one may correct another: a write_code that failed because the file
 // existed is settled by an edit_code of the same file; a document create_artifact could not make is settled by the
-// same document made with workspace_make (E-96).
+// same document made with workspace_make (E-96); a workspace_edit that found no match by the file written whole (E-1422).
 const FAMILY: Record<string, string> = {
   write_code: "code-change", edit_code: "code-change", write_file: "file-change", edit_file: "file-change",
-  create_artifact: "document", workspace_make: "document", workspace_write: "document", write_document: "document",
+  create_artifact: "document", workspace_make: "document", workspace_write: "document", workspace_edit: "document", write_document: "document",
 };
 const familyOf = (tool: string) => FAMILY[tool] ?? tool;
 
@@ -138,7 +143,8 @@ const NAME_KEYS = ["path", "file", "name", "title", "subject"];
 const IDENTITY_KEYS = TARGET_KEYS.filter((k) => !NAME_KEYS.includes(k));
 const PEOPLE_KEYS = ["to", "cc", "recipient", "recipients"];
 const equal = (a: unknown, b: unknown) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
-const stem = (name: string) => name.replace(/(?<=[^/])\.[a-z0-9]{1,5}$/, "");
+/** The name without its extension; "note.docx.md" is the text of "note.docx". */
+const stem = (name: string) => name.replace(/(?<=\.(?:docx|xlsx|pptx|pdf|html))\.(?:md|txt)$/, "").replace(/(?<=[^/])\.[a-z0-9]{1,5}$/, "");
 /** Whether two calls name the same thing: the same path (one may be written in full), or the same file name or title, whatever its extension. */
 function sameName(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const names = (i: Record<string, unknown>) => NAME_KEYS.flatMap((k) => (typeof i[k] === "string" && (i[k] as string).trim() ? [{ path: PATH_KEYS.has(k), text: stem(norm((i[k] as string).trim())) }] : []));
@@ -166,8 +172,38 @@ function sameJob(refused: StepRecord, later: StepRecord): boolean {
   const named = NAME_KEYS.some((k) => typeof a[k] === "string" && (a[k] as string).trim() !== ""), lines = linesOf(a);
   if (a.id !== undefined || a.url !== undefined || (!named && (!lines.length || PEOPLE_KEYS.some((k) => k in a)))) return true;
   if (named && sameName(a, b)) return true;
-  const there = new Set(linesOf(b)), found = lines.filter((l) => there.has(l)).length;
+  // An edit names a piece of a line, and the complete one often a shorter piece of the same line (E-1795).
+  const there = linesOf(b), piece = !named && typeof a.find === "string" && typeof b.find === "string";
+  const found = lines.filter((l) => there.some((t) => t === l || (piece && (l.includes(t) || t.includes(l))))).length;
   return found > 0 && (named ? found === lines.length : found * 2 >= lines.length);
+}
+
+/** The files a step made, by the names its call and its result give them. */
+export function filesMadeBy(s: Pick<StepRecord, "tool" | "input" | "output">): string[] {
+  const i = s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {};
+  // data_table makes a file only through save_as (its `file` is the table it read; a chart's own save_as is a page or image). E-421:
+  // a budget made with data_table alone was sent back as "no tool made a spreadsheet", and the call that did so failed.
+  if (s.tool === "data_table") return typeof i.save_as === "string" ? [i.save_as] : [];
+  const named = [i.path, i.name, i.file].filter((v): v is string => typeof v === "string");
+  const wrote = /\b(?:Wrote|Made|Saved)\s+(\S+\.[a-z0-9]{2,5})\b/i.exec(s.output)?.[1]; // write_document may rename .md to .docx
+  return wrote ? [...named, wrote] : named;
+}
+
+/** Tools whose file lies in no project workspace: its path or link in the answer hands it over, no delivery does. */
+const OUTSIDE_WORKSPACES = new Set(["write_document", "data_table", "create_artifact"]);
+/** A delivery that was refused for such a file: the file is there and nothing is left undone (E-1605). */
+function needsNoDelivery(s: StepRecord, steps: readonly StepRecord[]): boolean {
+  if (s.tool !== "workspace_deliver" || !s.rejected || s.denied) return false;
+  const bare = (v: unknown) => (typeof v === "string" ? v.trim().replace(/\\/g, "/").split("/").at(-1)!.toLowerCase() : "");
+  const file = bare((s.input as { path?: unknown } | undefined)?.path);
+  return file !== "" && steps.some((x) => x.ok && OUTSIDE_WORKSPACES.has(x.tool) && filesMadeBy(x).some((f) => bare(f) === file));
+}
+
+const READING = /^\s*(?:cat|type|head|tail|ls|dir|wc|pwd)(?:\s[^|;&<>`$\r\n]*)?$/i;
+/** A sandbox run that was refused because its "program" was a reading command ("cat products.csv"): a look, and a look leaves nothing undone (E-1735). */
+function wasALook(s: StepRecord): boolean {
+  const entry = s.input && typeof s.input === "object" ? (s.input as { entry?: unknown }).entry : undefined;
+  return s.tool === "workspace_run" && s.rejected === true && !s.denied && typeof entry === "string" && READING.test(entry);
 }
 
 const CLASS_WORDS: Record<ErrorClass, string> = {
@@ -181,6 +217,11 @@ const CLASS_WORDS: Record<ErrorClass, string> = {
 /** First line of a tool's error, without the runtime's prefix and advice. Third-party text is described, not quoted. */
 function reason(s: StepRecord): string {
   if (s.untrusted && !s.denied) return CLASS_WORDS[s.errorClass ?? "permanent"];
+  if (refusedByHand(s)) { // for its reader: what was to change, not how a model should do it
+    const i = inputOf(s), short = (v: unknown): string => { const t = String(v ?? "").replace(/<[^<>]*>/g, " ").replace(/\s+/g, " ").trim(); return t.length > 60 ? `${t.slice(0, 59)}…` : t; };
+    const was = short(i.find), now = short(i.replace);
+    return `${was ? `"${was}" in ` : ""}${String(i.path)} was not ${!was || !now ? was ? "taken out" : "changed" : `changed to "${now}"`}`;
+  }
   const line = s.output.split("\n").find((l) => l.trim() && !/^\[/.test(l.trim())) ?? s.output;
   return line.replace(/^Tool \S+ failed(?: \(tried \d+ times\))?:\s*/, "").replace(/^Denied:\s*/, "").trim().slice(0, 180);
 }
@@ -189,6 +230,26 @@ function reason(s: StepRecord): string {
  *  one only after a change to source code in this task; otherwise it is the work itself and a failure is an action's. */
 const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
   s.tool === "run_checks" || s.tool === "self_check" || (s.tool === "workspace_run" && steps.slice(0, i).some((x) => x.ok && CHANGES_CODE.has(x.tool) && changesSource(x)));
+
+/** An edit of a page the site builder wrote: nothing was changed, and the answer said where the change belongs (E-1978). */
+const refusedByHand = (s: StepRecord): boolean => /^workspace_(?:edit|write)$/.test(s.tool) && !s.ok && !s.denied && !s.unknown && /^\S+ was not changed: site_build writes this /.test(s.output);
+/**
+ * Whether such an edit leaves nothing undone: a later build was given the change; or nobody asked for it and the answer does not say
+ * that it was made, and this task's site stands as it passed its full test. `said`: the owner's request and the answer.
+ */
+function byHandSettled(steps: readonly StepRecord[], i: number, said: { asked?: string | undefined; answer?: string | undefined }): boolean {
+  const s = steps[i]!, ws = inputOf(s).workspace;
+  if (!refusedByHand(s) || typeof ws !== "string") return false;
+  // Nothing was to change, or a note that says what is not real yet was to go: that one is meant to stay, and is said with the site.
+  if (/^[^\n]*(?: and find and replace are the same: | and the note that says what is not real stays )/.test(s.output)) return true;
+  const file = `${ws}/${norm(String(inputOf(s).path ?? "")).replace(/^(?:\.\/)?w-[a-z0-9]{12}\//, "")}`, its = (x: StepRecord): boolean => file.startsWith(`${siteKey(x)}/`);
+  const builds = steps.filter((x) => x.tool === "site_build" && x.ok && its(x)), change = pageChange(s);
+  const earlier = steps.slice(0, i).findLast((x) => builds.includes(x) && inputOf(x).spec !== undefined);
+  if (steps.slice(i + 1).some((x) => builds.includes(x) && buildHolds(x, change, earlier))) return true;
+  const proved = steps.findLastIndex((x) => siteProved(x) && its(x));
+  return builds.length > 0 && proved >= 0 && !steps.slice(proved + 1).some((x) => changesSite(x, ws, siteDirOf(steps[proved]!)))
+    && !askedFor(said.asked ?? "", change) && !claimed(said.answer ?? "", change, builds);
+}
 
 /**
  * Actions (anything not read-only) that did not succeed and were not settled later in the task. Settled: the very
@@ -199,11 +260,11 @@ const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
  * the file holds it now, whoever wrote it (`madeGood`), a failed command by what `commandMadeGood` says (E-1643). A read
  * never settles an action; a refusal by the governor or Michael is never `rejected`.
  */
-export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false): Unsettled[] {
+export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false, said: { asked?: string | undefined; answer?: string | undefined } = {}): Unsettled[] {
   const out = new Map<string, Unsettled>();
   steps.forEach((s, i) => {
     const nothing = invented(s);
-    if (worked(s) || (!nothing && (!s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)))) return;
+    if (worked(s) || (!nothing && (!s.risk || s.risk === "read_only" || isCheckRun(s, i, steps) || wasALook(s)))) return;
     const sig = signature(s);
     const later = steps.slice(i + 1);
     // A failed site test is settled only by a test of the same site that looked at least as closely (E-1395).
@@ -212,7 +273,12 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
       out.set(`site_check ${siteKey(s)}`, { tool: s.tool, state: replanned(i) ? "replaced" : "failed", detail: reason(s) });
       return;
     }
-    if (later.some((x) => worked(x) && signature(x) === sig)) return;
+    if (later.some((x) => worked(x) && signature(x) === sig) || needsNoDelivery(s, steps)) return;
+    // A command that only waits or looks left nothing behind: what was looked at after it settles it (E-888).
+    if (s.tool === "run_command" && !s.denied && inertCommand(s.input) && lookedAfter(steps, i)) return;
+    // A picture that did not come, for a site that passed its full test afterwards: that test fails on a missing picture, so the
+    // site is finished without it (E-1298). That it has none is said with the site itself (`siteBuilderStatus`).
+    if (s.tool === "site_image" && !s.unknown && later.some((x) => siteProved(x) && siteDirOf(x) === siteDirOf(s) && (workspaceOf(s) === undefined || siteKey(x) === siteKey(s)))) return;
     // A site spec that was refused before anything was written, for a site that was built and later passed its full check:
     // nothing is left undone by it (E-1294).
     if (s.tool === "site_build" && !s.denied && !s.unknown && /nothing was written/i.test(s.output.split("\n")[0]!)
@@ -220,6 +286,8 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     // A command that only read did nothing, whatever became of it, also when it ran into its time limit (E-1642).
     const look = !s.denied && s.approved !== false && kindOfStep(s).kind === "look";
     if (look && lookIsOver(s, later)) return;
+    if (byHandSettled(steps, i, said)) return;
+    if (nothingLost(steps, i)) return;
     const prior = out.get(sig);
     const unknown = !look && (Boolean(s.unknown) || prior?.state === "unknown");
     if (!unknown && !look) {
@@ -230,14 +298,77 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
       if (s.madeGood || changesNothing(s, steps)) return;
       // What a refused change of a file was to write may also stand in a command ("cat > file").
       const byCommand = (x: StepRecord) => changesFile(s) && COMMAND_TOOLS.has(x.tool) && worked(x) && kindOfStep(x).kind === "act";
-      if (s.rejected && !s.denied && later.some((x) => (sameKind(x) || byCommand(x)) && sameJob(s, x))) return;
+      // An edit was meant for the file it names: only the same tool may put it right somewhere else (E-1422).
+      if (s.rejected && !s.denied && later.some((x) => (sameKind(x) || byCommand(x)) && (s.tool !== "workspace_edit" || x.tool === s.tool) && sameJob(s, x))) return;
     }
     // Only a clear failure can be replanned around: never an unknown outcome (it may have happened) and never a refusal
     // or a decline (a replan must not route around a permission).
-    const state: Unsettled["state"] = unknown ? "unknown" : s.approved === false ? "declined" : s.denied ? "refused" : replanned(i) ? "replaced" : "failed";
-    out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : reason(s) });
+    const state: Unsettled["state"] = unknown ? "unknown" : s.unanswered ? "unanswered" : s.approved === false ? "declined" : s.denied ? "refused" : replanned(i) ? "replaced" : "failed";
+    out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : s.unanswered ? notSaid(s) : reason(s) });
   });
   return [...out.values()];
+}
+
+/**
+ * A failed call that would have left nothing behind (E-2069): a workspace opened wrongly while one is open, a write that named no
+ * file, and a refused try on this computer's own preview, the last two only when the site passed its full test. A write that
+ * named its file, and anything on another website, stay undone.
+ */
+function nothingLost(steps: readonly StepRecord[], i: number): boolean {
+  const s = steps[i]!, input = inputOf(s);
+  if (s.unknown) return false;
+  if (s.tool === "workspace_open") return Boolean(s.rejected) && !s.denied && steps.some((x) => x.ok && x.tool === "workspace_open");
+  const named = s.tool === "workspace_write" && Boolean(s.rejected) && !s.denied && (input.path === undefined || input.path === "");
+  if (named) return steps.slice(i + 1).some(siteProved);
+  if (s.tool !== "web_act" || !s.denied || s.approved === false) return false;
+  // Where it was: the address it named, else the page that was opened last. The site's full test tries the same page (E-2131).
+  const at = String(input.url ?? inputOf(steps.slice(0, i).findLast((x) => x.ok && x.tool === "web_go") ?? s).url ?? "");
+  const proof = steps.findLastIndex(siteProved);
+  const preview = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+(?=[/?#]|$)/.exec(at)?.[0];
+  return preview !== undefined && steps.some((x) => x.ok && x.tool === "site_preview" && x.output.includes(`${preview}/`)) && proof >= 0
+    && !steps.slice(proof + 1).some((x) => changesSite(x, workspaceOf(steps[proof]!), siteDirOf(steps[proof]!)));
+}
+
+/** What a step acted on, for "the newest result on the same thing": a website by its folder, anything else by its target fields. */
+const thing = (s: StepRecord): string => (s.tool.startsWith("site_") ? siteDirOf(s) : target(s));
+
+/**
+ * The tools of this task whose newest result on the same thing is a failure that nothing settled, with the reason (E-1392): a
+ * plan step that names one is not done yet. A tool whose success on another thing still stands (the mail to B went out, the one
+ * to A did not) is not among them.
+ */
+export function failingTools(steps: readonly StepRecord[], replanned?: (index: number) => boolean): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const u of unsettledActions(steps, replanned)) {
+    if (u.state !== "failed" && u.state !== "refused") continue;
+    const stands = steps.some((x, i) => x.ok && x.tool === u.tool && !steps.slice(i + 1).some((y) => !y.ok && y.tool === x.tool && thing(y) === thing(x)));
+    if (!stands) out.set(u.tool, u.detail);
+  }
+  return out;
+}
+
+/**
+ * The failing tools whose work something else did afterwards (E-1392): a page written by hand where the builder refused, files packed or
+ * handed over by another tool. A step that only names the work ("Build the page") is done then. Nothing stands in for a check.
+ */
+export function doneOtherwise(steps: readonly StepRecord[], failing: ReadonlyMap<string, string>): Set<string> {
+  const wrote = (s: StepRecord, ext: RegExp) => pathsWritten(s).some((p) => ext.test(p));
+  const made: Array<[tool: RegExp, by: (s: StepRecord) => boolean]> = [
+    [/^site_build$/, (s) => wrote(s, /\.html?$/i)],
+    [/^site_package$/, (s) => wrote(s, /\.zip$/i) || s.tool === "workspace_deliver"],
+    [/^(?:site|cloudflare_pages)_publish$|^workspace_deliver$/, (s) => s.risk === "consequential"],
+  ];
+  return new Set([...failing.keys()].filter((tool) => {
+    const by = made.find(([t]) => t.test(tool))?.[1];
+    return by && steps.slice(steps.findLastIndex((s) => s.tool === tool && !s.ok) + 1).some((s) => s.ok && !s.denied && s.tool !== tool && s.risk !== "read_only" && by(s));
+  }));
+}
+
+/** The files a step wrote, by its input and, for a program's run, by its own list of what changed. */
+function pathsWritten(s: StepRecord): string[] {
+  const i = s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {};
+  const given = [i.path, i.file_path, i.file, i.filename, i.to].filter((v): v is string => typeof v === "string");
+  return s.tool === "workspace_run" ? (/\bChanged: ([^\n]*)/.exec(s.output)?.[1] ?? "").replace(/\.$/, "").split(", ") : given;
 }
 
 // Files whose change is code that a test or typecheck can prove. A README, a page of HTML or a config file is not
@@ -319,9 +450,9 @@ export function hollowCheck(steps: readonly StepRecord[], index: number): string
   const s = steps[index];
   if (!s || s.tool !== "workspace_run" || !s.ok) return undefined;
   const runners = steps.filter((x) => x.tool === "workspace_run").flatMap((x, k, all) => checkerFiles(x, steps, steps.indexOf(all[k]!)));
-  const built = [...new Set(steps.slice(0, index).flatMap((x) => {
+  const built = [...new Set(steps.slice(0, index).flatMap((x, k) => {
     const p = pathOf(x);
-    return x.ok && CHANGES_CODE.has(x.tool) && p && ARTIFACT.test(p) && !TESTISH.test(norm(p)) && !runners.some((r) => samePath(r, p)) ? [p] : [];
+    return x.ok && CHANGES_CODE.has(x.tool) && p && ARTIFACT.test(p) && !testedAsSite(steps, k) && !deletedLater(steps, k) && !TESTISH.test(norm(p)) && !runners.some((r) => samePath(r, p)) ? [p] : [];
   }))];
   if (!built.length) return undefined;
   const files = checkerFiles(s, steps, index);
@@ -340,16 +471,22 @@ const inputOf = (s: StepRecord): Record<string, unknown> => (s.input && typeof s
 const siteDirOf = (s: StepRecord) => norm(typeof inputOf(s).dir === "string" ? inputOf(s).dir as string : "site").replace(/\/+$/, "");
 /** A site check that passed in full in a real browser (not "PARTIAL", not on the files only). */
 const siteProved = (s: StepRecord) => s.tool === "site_check" && s.ok && /^Result: PASS \(\d+ blocker[^\n]*Tested in headless Chrome/.test(s.output);
-/** The site a step is about: its workspace (given, or named in the answer of a build that made one) and folder. */
-const siteKey = (s: StepRecord) => `${typeof inputOf(s).workspace === "string" ? inputOf(s).workspace as string : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1] ?? ""}/${siteDirOf(s)}`;
+/** The workspace a step worked in: the one it was given, or, where that was left out or cannot be one (E-1983), the one its answer names. */
+export function workspaceOf(s: StepRecord): string | undefined {
+  const given = inputOf(s).workspace;
+  return typeof given === "string" && /^w-[a-z0-9]{12}$/.test(given.trim()) ? given.trim() : /\bworkspace (w-[a-z0-9]{12})/.exec(s.output)?.[1];
+}
+/** The site a step is about: its workspace and folder. */
+const siteKey = (s: StepRecord) => `${workspaceOf(s) ?? ""}/${siteDirOf(s)}`;
 /** The verdict of a site check that ran to its end. */
-const siteVerdict = (s: StepRecord): "PASS" | "FAIL" | undefined => (s.tool === "site_check" ? /^Result: (PASS|FAIL)\b/.exec(s.output)?.[1] as "PASS" | "FAIL" | undefined : undefined);
+export const siteVerdict = (s: StepRecord): "PASS" | "FAIL" | undefined => (s.tool === "site_check" ? /^Result: (PASS|FAIL)\b/.exec(s.output)?.[1] as "PASS" | "FAIL" | undefined : undefined);
 /** How closely a site check looked: 0 only the files, 1 some pages or widths, 2 everything in a real browser. */
 const siteDepth = (s: StepRecord) => (!/^Result:[^\n]*Tested in headless Chrome/.test(s.output) ? 0 : /^Result: \w+ \(PARTIAL/.test(s.output) ? 1 : 2);
 const part = (s: StepRecord) => JSON.stringify([inputOf(s).pages, inputOf(s).viewports]);
 const settlesSite = (pass: StepRecord, fail: StepRecord): boolean =>
   pass.ok && siteVerdict(pass) === "PASS" && siteKey(pass) === siteKey(fail) && (siteDepth(pass) === 2 || (siteDepth(pass) === siteDepth(fail) && part(pass) === part(fail)));
-const nameOfSite = (s: StepRecord): string | undefined => { const n = (inputOf(s).spec as { name?: unknown } | undefined)?.name; return typeof n === "string" ? n.trim().toLowerCase() : undefined; };
+/** By the build's own answer: a call that sends only corrections names no site (E-1406). */
+const nameOfSite = (s: StepRecord): string | undefined => { const n = /^Built (?:the app|\d+ page\(s\)) of "([^"\n]+)"/.exec(s.output)?.[1] ?? (inputOf(s).spec as { name?: unknown } | undefined)?.name; return typeof n === "string" ? n.trim().toLowerCase() : undefined; };
 /** The site of step i was given up: the same business's site was later built somewhere else and passed its full test there. */
 function replacedSite(steps: readonly StepRecord[], i: number): boolean {
   const key = siteKey(steps[i]!), mine = steps.findLast((x) => x.tool === "site_build" && x.ok && siteKey(x) === key), name = mine && nameOfSite(mine);
@@ -363,15 +500,29 @@ function replacedSite(steps: readonly StepRecord[], i: number): boolean {
  * folder and workspace that was checked, and only when the check came after the change.
  */
 const testedAsSite = (steps: readonly StepRecord[], i: number): boolean => {
-  const c = steps[i]!, p = pathOf(c);
-  return p !== undefined && typeof inputOf(c).workspace === "string" && steps.slice(i + 1).some((x) =>
-    siteProved(x) && inputOf(x).workspace === inputOf(c).workspace && norm(p).startsWith(`${siteDirOf(x)}/`) && !norm(p).split("/").includes(".."));
+  const c = steps[i]!, p = pathOf(c), at = typeof inputOf(c).workspace === "string" ? workspaceOf(c) : undefined;
+  return p !== undefined && at !== undefined && steps.slice(i + 1).some((x) =>
+    siteProved(x) && workspaceOf(x) === at && norm(p).startsWith(`${siteDirOf(x)}/`) && !norm(p).split("/").includes(".."));
 };
+
+/** The file step `i` wrote was deleted later and not brought back: nothing of it is left to test (E-2069). */
+const deletedLater = (steps: readonly StepRecord[], i: number): boolean => {
+  const p = pathOf(steps[i]!), at = workspaceOf(steps[i]!);
+  if (p === undefined || at === undefined) return false;
+  const gone = steps.findLastIndex((s, k) => k > i && s.ok && s.tool === "workspace_move" && inputOf(s).to === undefined && workspaceOf(s) === at && pathOf(s) !== undefined && norm(pathOf(s)!) === norm(p));
+  return gone >= 0 && !steps.slice(gone + 1).some((s) => s.ok && s.tool === "workspace_checkpoint" && inputOf(s).action === "restore" && workspaceOf(s) === at);
+};
+/** A change of source code that still needs a test of its own. */
+const needsTest = (steps: readonly StepRecord[], i: number): boolean => changesSource(steps[i]!) && !testedAsSite(steps, i) && !deletedLater(steps, i);
 
 /** The code check for any task: source code that changed needs a passing check after the last change, one that exercised what was built. */
 export function codeGate(steps: readonly StepRecord[]): GateResult {
-  const kept = steps.map((s, i) => [s, i] as const).filter(([s, i]) => !CHANGES_CODE.has(s.tool) || (changesSource(s) && !testedAsSite(steps, i)));
-  return advised(deepCodeGate(kept.map(([s]) => s), (k) => hollowCheck(steps, kept[k]![1])));
+  const kept = steps.map((s, i) => [s, i] as const).filter(([s, i]) => !CHANGES_CODE.has(s.tool) || needsTest(steps, i));
+  const gate = advised(deepCodeGate(kept.map(([s]) => s), (k) => hollowCheck(steps, kept[k]![1])));
+  // Beside a site that passed its test, say which file is meant: a model took it for the site's own scripts and tested those again (E-2069).
+  if (gate.ok || !gate.why?.startsWith("nothing has run") || !steps.some((s, i) => s.ok && CHANGES_CODE.has(s.tool) && testedAsSite(steps, i))) return gate;
+  const names = [...new Set(kept.filter(([s]) => s.ok && CHANGES_CODE.has(s.tool)).map(([s]) => norm(pathOf(s)!).replace(/[^\w./-]/g, "").slice(0, 60)))].slice(0, 3).join(", ");
+  return { ...gate, why: `${gate.why}: ${names}. The site's own scripts were tested by site_check; this is not part of the site. If it is a left-over nobody needs, delete it (workspace_move without "to")` };
 }
 
 /** Deep code's gate (every change, not only source), with the same rule for what a passing check must have exercised. */
@@ -418,17 +569,26 @@ const CLAUSES = /\s*(?:;|,?\s+(?:but|however|though|although|yet)\b|\s[–—]\s
 const siteOkClaim = (sentence: string): boolean => !SITE_OPEN.test(sentence) && sentence.split(CLAUSES).some((c) =>
   (CLAIMS_SITE_OK.test(c) || CLAIMS_PASSED.test(c)) && !SITE_DENIED.test(c) && !DENIES.test(c) && !(FACT_VERIFIED.test(c) && !/\b(?:built|tested)\b/i.test(c)));
 
-const CHANGES_SITE = /^(?:site_build|site_image|workspace_write|workspace_edit|workspace_unzip)$/;
-/** Whether step `s` may have changed the site `key`. */
-function touchesSite(s: StepRecord, key: string): boolean {
-  if (!s.ok || !CHANGES_SITE.test(s.tool)) return false;
-  if (s.tool === "site_build") return siteKey(s) === key;
-  const i = inputOf(s), cut = key.lastIndexOf("/"), ws = key.slice(0, cut), dir = key.slice(cut + 1);
-  if (typeof i.workspace === "string" && i.workspace !== ws) return false;
-  const p = [i.path, i.dest, i.to].find((v): v is string => typeof v === "string");
-  if (p === undefined) return true;
-  const n = norm(p).replace(/^(?:\.?\/)+/, "");
-  return n === "" || n === "." || n === dir || n.startsWith(`${dir}/`);
+const CHANGES_SITE = /^(?:site_build|site_image|workspace_(?:write|edit|unzip|move|make|checkpoint|run))$/;
+/**
+ * Whether step `s` may have changed the site in folder `dir` of workspace `ws` (not known: any workspace may be it), so that what
+ * was tested before is no longer what is there (E-1395): a page deleted or moved, a checkpoint put back and a script's run change it
+ * as much as a new build does.
+ */
+export function changesSite(s: StepRecord, ws: string | undefined, dir: string): boolean {
+  if (!CHANGES_SITE.test(s.tool) || (!s.ok && s.tool !== "workspace_run")) return false; // a run that failed halfway has changed what it had changed
+  const i = inputOf(s), at = workspaceOf(s);
+  if (ws !== undefined && at !== undefined && at !== ws) return false;
+  const inside = (p: string): boolean => { const n = norm(p).replace(/^(?:\.?\/)+/, "").replace(/\/+$/, ""); return dir === "." || n === "" || n === "." || n === dir || n.startsWith(`${dir}/`) || dir.startsWith(`${n}/`); };
+  if (s.tool.startsWith("site_")) return siteDirOf(s) === dir;
+  if (s.tool === "workspace_checkpoint") return i.action === "restore";
+  if (s.tool === "workspace_run") {
+    const changed = /\bChanged: ([^\n]*)/.exec(s.output)?.[1]; // the record holds the start of the answer: a list that is cut short may name anything
+    return changed !== undefined && (changed.includes("…") || s.output.endsWith(changed) && !changed.endsWith(".") || changed.replace(/\.$/, "").split(", ").some(inside));
+  }
+  if (s.tool === "workspace_unzip") return inside(typeof i.to === "string" ? i.to : String(i.path ?? "").replace(/\.zip$/i, ""));
+  const paths = [i.path, i.to].filter((p): p is string => typeof p === "string");
+  return !paths.length || paths.some(inside);
 }
 
 /**
@@ -448,7 +608,7 @@ function siteRecord(steps: readonly StepRecord[]): { failed: boolean; say: strin
       const where = keys.length > 1 ? ` of ${key}` : "";
       return { failed: true, say: again ? `the last full site_check${where} failed${counts ? ` (${counts})` : ""}, and only a part of it was checked again` : `the last site_check${where} failed${counts ? ` (${counts})` : ""}` };
     }
-    const provedAt = steps.findLastIndex((s) => siteProved(s) && siteKey(s) === key), changedAt = steps.findLastIndex((s) => touchesSite(s, key));
+    const provedAt = steps.findLastIndex((s) => siteProved(s) && siteKey(s) === key), changedAt = steps.findLastIndex((s) => changesSite(s, key.slice(0, key.lastIndexOf("/")), key.slice(key.lastIndexOf("/") + 1)));
     if (provedAt >= 0 && provedAt > changedAt) continue;
     const lastBuild = steps.findLastIndex((s) => s.tool === "site_build" && s.ok);
     if (lastBuild >= 0 && siteKey(steps[lastBuild]!) !== key) continue; // an earlier try nobody was given
@@ -476,7 +636,7 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
   if (!answer || !claimsChecksPassed(answer)) return undefined;
   let lastChange = -1;
   // Source only, as in codeGate: a README or changelog edited after a green run does not make "all tests pass" false (E-404).
-  steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool) && changesSource(s) && !testedAsSite(steps, i)) lastChange = i; });
+  steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool) && needsTest(steps, i)) lastChange = i; });
   if (lastChange < 0) return undefined;
   const runs = steps.map((s, i) => [s, i] as const).filter(([s]) => isCheckStep(s));
   const after = runs.filter(([, i]) => i > lastChange);
@@ -495,15 +655,15 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
 }
 
 /** The runtime's account of the task's steps; with the answer, also whether it claims checks passed against the record. */
-export function taskEvidence(steps: readonly StepRecord[], answer?: string, replanned?: (index: number) => boolean): Evidence {
-  const unsettled = unsettledActions(steps, replanned);
+export function taskEvidence(steps: readonly StepRecord[], answer?: string, replanned?: (index: number) => boolean, earlier: readonly StepRecord[] = [], asked?: string): Evidence {
+  const unsettled = unsettledActions(steps, replanned, { asked, answer });
   const gate = codeGate(steps);
   // NARROWED first: the reason names the runs, and a filter may itself contain "failed" (review of PR 93).
   const why = gate.why?.startsWith(NARROWED) ? "only some of the tests ran after the last code change, never the whole check"
     : gate.why?.startsWith(HIDDEN) ? "a test or typecheck ran after the last code change, but nothing shows whether it passed"
     : /never ran or loaded/.test(gate.why ?? "") ? gate.why!.split(HOLLOW_ADVICE)[0]!
     : /failed/.test(gate.why ?? "") ? "the last test or typecheck run after the last code change failed" : "no test or typecheck ran after the last code change";
-  const site = contradictedSite(steps, answer);
+  const site = contradictedSite(earlier.length ? [...earlier, ...steps] : steps, answer); // a site is as good as its last test, whichever run did it (E-1419)
   const falseClaim = site ?? contradictedClaim(steps, answer);
   // What Michael declined is said in the note but is his decision, not work left undone.
   const open = unsettled.filter((u) => u.state !== "declined" && u.state !== "replaced");
@@ -512,7 +672,7 @@ export function taskEvidence(steps: readonly StepRecord[], answer?: string, repl
 
 const line = (u: Unsettled) =>
   u.state === "unknown" ? `- ${u.tool}: outcome unknown (${u.detail}). It may or may not have happened; check before doing it again.`
-  : u.state === "refused" ? `- ${u.tool} was not run: ${u.detail}`
+  : u.state === "refused" || u.state === "unanswered" ? `- ${u.tool} was not run: ${u.detail}`
   : u.state === "declined" ? `- ${u.tool} was not run: Michael declined it.`
   : u.state === "replaced" ? `- ${u.tool} failed (${u.detail}); the plan was changed to do that step another way.`
   : `- ${u.tool} failed: ${u.detail}`;
@@ -520,7 +680,8 @@ const line = (u: Unsettled) =>
 /** The runtime's own account, added to the answer when the steps contradict a clean "done". Empty when they do not. */
 export function evidenceNote(e: Evidence): string {
   if (!e.unsettled.length && !e.unverifiedCode && !e.falseClaim) return "";
-  const lines = [...(e.falseClaim ? [`- ${e.falseClaim}`] : []), ...e.unsettled.map(line), ...(e.unverifiedCode && !(e.falseClaim && e.falseClaim.endsWith(`${e.unverifiedCode}.`)) ? [`- Not verified: ${e.unverifiedCode}.`] : [])];
+  // The same failure tried again with other words is one line for him (E-1409).
+  const lines = [...(e.falseClaim ? [`- ${e.falseClaim}`] : []), ...new Set(e.unsettled.map(line)), ...(e.unverifiedCode && !(e.falseClaim && e.falseClaim.endsWith(`${e.unverifiedCode}.`)) ? [`- Not verified: ${e.unverifiedCode}.`] : [])];
   const head = !e.ok ? "Not done, from IMPEX's own record of this task"
     : e.unsettled.every((u) => u.state === "replaced") ? "Changed along the way, from IMPEX's own record of this task" : "Not done, as Michael decided";
   return `\n\n${head}:\n${lines.join("\n")}`;
@@ -568,7 +729,7 @@ export function recordAccount(steps: readonly StepRecord[]): string[] {
     latest.set(key, { s, at: prior?.at ?? i });
   });
   return [...latest.entries()].sort((a, b) => a[1].at - b[1].at).map(([key, { s }]) => {
-    const outcome = s.ok ? "done" : s.unknown ? "outcome unknown" : s.approved === false ? "not run (Michael declined it)" : s.denied ? `not run (${reason(s)})` : `failed (${reason(s)})`;
+    const outcome = s.ok ? "done" : s.unknown ? "outcome unknown" : s.unanswered ? `not run (${notSaid(s)})` : s.approved === false ? "not run (Michael declined it)" : s.denied ? `not run (${reason(s)})` : `failed (${reason(s)})`;
     return `- ${key}: ${outcome}`;
   });
 }
@@ -576,6 +737,18 @@ export function recordAccount(steps: readonly StepRecord[]): string[] {
 /** Said under a small model's answer to a task that only read things: its content stays, the reader is told who wrote it. */
 export const smallModelNote = (model: string) =>
   `\n\n(Answered by a small model (${model}) because no stronger model was available for this task: check names and numbers before relying on them.)`;
+
+const ACCOUNT_LEAD = "What IMPEX's record of this task shows:";
+const SMALL_WROTE = " because no stronger model was available for this task. Where it differs from the list above, the list is right:";
+/** The report of a goal whose result independent checks have accepted: without the list of its last session's steps ("workspace_write (path tmp/audit5.cjs): done"), which tells him nothing (E-2149). */
+export function withoutAccount(report: string): string {
+  const from = report.indexOf(ACCOUNT_LEAD), label = report.indexOf(SMALL_WROTE, from);
+  if (from < 0 || label < 0) return report;
+  const model = /\(([^()]*)\)$/.exec(report.slice(from, label))?.[1];
+  // The list alone, up to its first blank line: what the record says against the reply (a failed test of the website) stands after it and stays (E-2152).
+  const between = report.slice(from, label).split("\n\n").slice(1, -1);
+  return [`${report.slice(0, from)}${between[0] ?? ""}`, ...between.slice(1), report.slice(label + SMALL_WROTE.length).trimStart()].filter((x) => x.trim()).join("\n\n") + (model ? smallModelNote(model) : "");
+}
 
 const RECORD_COUNTS = "Where the reply below says otherwise, this counts.";
 
@@ -595,7 +768,7 @@ export function recordFirst(answer: string, e: Evidence, steps: readonly StepRec
   if (smallModel && steps.length) {
     const account = recordAccount(steps);
     small = account.length ? "acted" : "read";
-    if (account.length) leads.push(`What IMPEX's record of this task shows:\n${account.join("\n")}`);
+    if (account.length) leads.push(`${ACCOUNT_LEAD}\n${account.join("\n")}`);
   }
   if (e.falseClaim) {
     body = withoutPassClaims(body, e.siteClaim);
@@ -607,7 +780,7 @@ export function recordFirst(answer: string, e: Evidence, steps: readonly StepRec
   // The last test of a website is said by the record, whatever the reply says (E-1395), also that it was never tested in full: no list of wordings is ever complete.
   const site = e.falseClaim ? undefined : siteRecord(steps);
   if (site && answer.trim()) leads.push(`IMPEX's record of this task: ${site.say}. ${RECORD_COUNTS}`);
-  if (small === "acted" && body.trim()) body = `The reply below was written by a small model (${smallModel}) because no stronger model was available for this task. Where it differs from the list above, the list is right:\n\n${body}`;
+  if (small === "acted" && body.trim()) body = `The reply below was written by a small model (${smallModel})${SMALL_WROTE}\n\n${body}`;
   if (small === "read" && body.trim()) body += smallModelNote(smallModel!);
   const note = evidenceNote(shown) || (e.falseClaim ? "\n\nNot done: IMPEX's own record of this task does not back it (see the top of this reply)." : "");
   return { text: [...leads, body].filter((s) => s.trim()).join("\n\n"), note, ...(small ? { small } : {}) };

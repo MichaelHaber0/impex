@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SYSTEM_PROMPT, systemPromptFor } from "../../src/orchestrator.ts";
+import { GOT_NOTHING } from "../../src/brain/agent.ts";
 import { ModelError } from "../../src/models/errors.ts";
 import { testApp, testConfig } from "./helpers.ts";
 import { createApp } from "../../src/app.ts";
@@ -20,8 +21,9 @@ test("sends system prompt, history and maxTokens; appends user+assistant on succ
   assert.deepEqual(s.messages[1]?.native, { provider: "gemini", content: [{ type: "text", text: "one" }] });
 });
 
-test("session unchanged on failure", async () => {
-  const { app } = testApp({ gemini: [{ fail: { status: 400 } }] });
+test("session unchanged when the models refuse the request itself", async () => {
+  const refused = { fail: { status: 400 } };
+  const { app } = testApp({ gemini: [refused, refused], groq: Array.from({ length: 12 }, () => refused) });
   const s = app.orchestrator.createSession();
   await assert.rejects(app.orchestrator.handle(s, "hi"), (e) => e instanceof ModelError && e.attempts.some((a) => a.errorKind === "BAD_REQUEST"));
   assert.equal(s.messages.length, 0);
@@ -89,12 +91,12 @@ test("log lines are not echoed to the terminal unless IMPEX_LOG_LEVEL=debug", as
   assert.ok(seen.join("").includes("loud_warning"));
 });
 
-test("empty reply is not added to the session and gets a notice", async () => {
+test("an empty reply is not added to the session and gets a notice; the request stays for his \"try again\" (E-1532)", async () => {
   const { app } = testApp({ gemini: [{ fail: { status: 429 } }], groq: [{ reply: "" }] });
   const s = app.orchestrator.createSession();
   const r = await app.orchestrator.handle(s, "hi");
   assert.ok(r.notices.includes("Groq returned an empty reply."));
-  assert.equal(s.messages.length, 0);
+  assert.deepEqual(s.messages.map((m) => [m.role, m.internal ?? false, m.text]), [["user", false, "hi"], ["user", true, GOT_NOTHING]]);
 });
 
 test("tool steps run through the loop and are reported", async () => {
@@ -149,8 +151,8 @@ test("completed actions stay in the session when a later step fails", async () =
   });
   const s = app.orchestrator.createSession();
   await assert.rejects(app.orchestrator.handle(s, "time?"));
-  assert.deepEqual(s.messages.map((m) => m.role), ["user", "assistant", "tool"]);
-  assert.equal(app.sessions.load(s.id)?.messages.length, 3);
+  assert.deepEqual(s.messages.filter((m) => !m.internal).map((m) => m.role), ["user", "assistant", "tool"]);
+  assert.equal(app.sessions.load(s.id)?.messages.at(-1)?.text, GOT_NOTHING); // so "try again" goes on with it (E-1532)
 });
 
 test("the reply carries the task's plan", async () => {

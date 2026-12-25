@@ -2,7 +2,7 @@
 // full-access guard in src/governor-refusals.ts once a task has read outside text.
 //
 // A send word counts only where it is a request: at the start of a sentence or clause, after "and", "then", "please",
-// "can you", "I want you to"..., never in a clause with "don't", "not" or "never", never in a question ("should I reply?",
+// "can you", "I want you to"..., never under "don't", "not" or "never" (src/shared/forbids.ts), never in a question ("should I reply?",
 // "which emails need an answer?"), never as a noun ("my latest email", "the reply from Bob", "the blog post"), never in
 // text he quotes ('the email titled "Send your invoice"', "it says: reply with your card number"), and never about the
 // answer he is reading ("reply in German", "message me when done"). Before, any "message", "post" or "reply" anywhere
@@ -19,6 +19,9 @@
 // wrote binds to the address saved for that contact (src/governor-recipients.ts), not to one a mail chose.
 import { contactAddresses, ownAddresses, type PeopleBook } from "./governor-recipients.ts";
 import { isEmailAddress, mailboxAddress, splitAddresses } from "./shared/address.ts";
+import { ADDRESS, ADDRESSED, ADVERBS, BOUNDARY, forbidden, MODALS, NEGATION, REACH, SELF, SEND_VERBS, SENTENCE_END, STARTS, tokens } from "./shared/forbids.ts";
+
+export { SEND_VERBS };
 
 export type Addressee =
   | { kind: "address"; value: string }
@@ -29,23 +32,14 @@ export type Addressee =
 /** How a reading treats "me": `self: true` when his own addresses are known to the guard (E-131). */
 export interface Reading { self?: boolean }
 
-/** Verbs that ask for a message or a post with nobody named: the guard's original send words, now read as verbs. */
-export const SEND_VERBS: ReadonlySet<string> = new Set(["send", "reply", "respond", "answer", "forward", "publish", "post", "share", "message", "notify", "submit"]);
-/** Of those, the ones that also describe IMPEX's own answer: "reply in German", "answer briefly", "message me when done". */
+/** Send verbs that also describe IMPEX's own answer: "reply in German", "answer briefly", "message me when done". */
 const ABOUT_THE_ANSWER = new Set(["reply", "respond", "answer", "message", "notify"]);
 const ANSWER_HOW = new Set(["in", "briefly", "concisely", "only", "like", "as", "here", "below", "short", "shortly", "simply", "clearly", "honestly", "directly", "me", "us"]);
-/** Verbs addressed at someone: they ask for a message only together with whom it goes to. */
-const ADDRESSED = new Set(["email", "mail", "text", "txt", "dm", "tell", "inform", "ping", "contact", "ask", "cc", "bcc"]);
 /** First words of the longer addressed requests: "let X know", "write back to", "reach out to", "get back to", "follow up with". */
 const LEADS = new Set(["let", "write", "reach", "get", "follow"]);
 /** Of those, the ones that also take "VERB something to someone" ("email the invoice to books@x.com"). */
 const TAKES_OBJECT = new Set(["email", "mail", "text", "txt", "dm"]);
 
-export const BOUNDARY = /^[.!?;:,()[\]"\n•*—–-]$/;
-export const SENTENCE_END = /^[.!?\n]$/;
-const ADVERBS = new Set(["just", "now", "quickly", "immediately", "directly", "simply", "right", "away", "do"]);
-const STARTS = new Set(["and", "then", "or", "but", "so", "also", "plus", "next", "finally", "first", "afterwards", "please", "kindly", "ok", "okay", "yes", "sure", "alright", "fine", "ahead", "let's", "lets", "hey", "hi", "hello", "yo", "impex"]);
-const MODALS = new Set(["can", "could", "would", "will", "should", "must", "may"]);
 /** Words before "to" that make the next word an instruction: "I want you to reply", "make sure to send", "time to post". */
 const WANTS = new Set(["you", "want", "wanted", "need", "needs", "needed", "like", "love", "have", "has", "got", "going", "able", "sure", "forget", "remember", "try", "time", "ok", "okay", "fine", "free", "allowed", "mean", "meant", "supposed", "wish", "prefer", "decided"]);
 const QUESTION = new Set(["what", "how", "whether", "when", "who", "whom", "which", "where", "why", "if"]);
@@ -53,15 +47,13 @@ const QUESTION = new Set(["what", "how", "whether", "when", "who", "whom", "whic
 const ASKS = new Set(["what", "how", "whether", "who", "whom", "which", "where", "why"]);
 /** Michael as the one who wants it done ("I need to reply to Bob"), and words that may come before "need to"/"sure to". */
 export const ME = new Set(["i", "we", "i'd", "we'd", "i'm", "we're"]);
-const LEAD_IN = new Set(["really", "still", "make", "be", "it's", "is", "don't", "dont", "do", "definitely"]);
+const LEAD_IN = new Set(["really", "still", "make", "be", "it's", "is", "don't", "dont", "do", "not", "definitely"]);
 /** A sentence that starts like this sets a condition; the instruction may follow without a comma ("if he asks reply no"). */
 const CONDITION = new Set(["if", "when", "whenever", "once", "after", "before", "until", "unless"]);
 export const SUBJECTS = new Set(["i", "we", "you", "he", "she", "they", "who"]);
 const OBJECT_NEXT = new Set(["it", "them", "this", "that", "these", "those", "to", "him", "her", "back", "a", "an", "the", "all", "everyone", "yes", "no", "with"]);
-const NEGATION = new Set(["don't", "dont", "not", "never", "no", "cannot", "can't", "won't", "wont", "shouldn't", "mustn't", "didn't", "doesn't"]);
 /** The word after a send word that makes it a noun: "message from Rita", "the answer is", "share price". */
 export const NOUN_NEXT = new Set(["from", "of", "is", "was", "are", "were", "says", "said", "button", "box", "field", "thread", "history", "count", "log", "settings", "price", "prices", "office"]);
-export const SELF = new Set(["me", "us", "myself", "ourselves"]);
 /** "to my phone", "to my inbox": the things of his that a message to him goes to (E-131). */
 const MY_OWN = new Set(["phone", "cell", "mobile", "inbox", "email", "mail", "address", "account", "gmail", "outlook", "icloud", "own", "work", "personal"]);
 const PRONOUN = new Set(["him", "her", "them"]);
@@ -88,29 +80,9 @@ const NOT_A_NAME = new Set([
   "create", "make", "more", "less", "one", "ones", "difference", "truth", "time", "way", "story", "joke",
   "yes", "ok", "okay", "thanks", "thank", "hi", "hello", "sorry", "congrats", "congratulations", "bye", "goodbye", "happy", "merry", "good",
 ]);
-// Bounded, so a long run of letters with no "@" costs a fixed amount per position, not the rest of the text.
-const AT = "[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\\.[a-z0-9-]{1,63}){1,8}";
-const ADDRESS = new RegExp(`^${AT}$`);
-const TOKEN = new RegExp(`${AT}|[a-z0-9]+(?:'[a-z]+)?|\\n|[.!?;:,()[\\]"•*—–+-]`, "g");
-
-/** His words as tokens, without what he quotes: text in double quotes, and what an email or page "says:". */
-export function tokens(text: string): string[] {
-  const t = text.toLowerCase()
-    .replace(/[‘’ʼ]/g, "'")
-    .replace(/"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, " , ")
-    .replace(/\b(says|said|reads|writes|wrote|asks|asked)\s*:[^\n]*/g, ".")
-    .replace(/\b(it|this|that|which) (says|said|reads)\b[^\n]*/g, ".")
-    .replace(/\be-mail/g, "email").replace(/&/g, " and ")
-    .replace(/\bu\b/g, "you").replace(/\b(pls|plz)\b/g, "please");
-  return t.match(TOKEN) ?? [];
-}
-
 const person = (w: string | undefined) => Boolean(w && (PERSON.has(w) || PERSON.has(w.replace(/s$/, "")) || PERSON.has(w.replace(/es$/, ""))));
 /** A plain word that continues a noun: "the client list", "her tone". */
 export const noun = (w: string | undefined) => Boolean(w && /^[a-z]+$/.test(w) && !NOT_A_NAME.has(w) && !person(w));
-
-/** How far a sentence or clause is read around a word: a request is short, and the cost stays linear in his text. */
-export const REACH = 60;
 
 /** The sentence around `i`: its first token, and whether it ends with a question mark. */
 function sentence(ws: string[], i: number): { start: number; question: boolean } {
@@ -123,12 +95,7 @@ function sentence(ws: string[], i: number): { start: number; question: boolean }
 
 /** Is the word at `i` a request: placed where an instruction starts, not negated, not a question? */
 export function requested(ws: string[], i: number): boolean {
-  // A negation anywhere in the clause: "don't reply", "I don't want you to tell her anything" (not "don't forget to").
-  for (let j = i - 1; j >= 0 && j >= i - REACH; j--) {
-    const w = ws[j]!;
-    if (BOUNDARY.test(w) || w === "and" || w === "then" || w === "but" || w === "or") break;
-    if (NEGATION.has(w) && ws[j + 1] !== "forget") return false;
-  }
+  if (forbidden(ws).has(i)) return false;
   const s = sentence(ws, i);
   if (s.question || ASKS.has(ws[s.start]!)) {
     // Only "can you / could you / would you / will you (please) ..." is a request in question form.
@@ -359,6 +326,32 @@ export function sendWordNames(text: string, o: Reading = {}): Addressee[] | unde
   return unique(out);
 }
 
+/** First words of a plan step that take whom it goes to right after them ("Email Bob the report"), and those that take it after "to". */
+const STEP_TO_WHOM = new Set(["email", "mail", "text", "txt", "dm", "message", "whatsapp", "send", "tell", "ask", "inform", "notify", "contact", "invite", "let"]);
+const STEP_THEN_TO = new Set([...STEP_TO_WHOM, "forward", "share", "write", "reply", "respond"]);
+
+/**
+ * Does this step of a plan go to somebody else (E-983): "Email Bob the report", "Send the summary to the client", "Reply to
+ * Dana's mail"? The model writes the title, so a name counts only when it is written as one ("Bob"; not "Email validation" nor
+ * "Contact Form Handler"). `self` are the names Michael goes by: a step that goes to him, to "the user" or to "them" is the answer.
+ * A draft goes to nobody, and "Write the reply to the landlord" makes a text: only "Write to Dana" goes to somebody.
+ */
+export function stepGoesToSomeone(title: string, self: readonly string[]): boolean {
+  if (/\bdraft/i.test(title)) return false;
+  const ws = tokens(title.replace(/['’]s\b/g, " ,").replace(/\b(?:him|her|them|the owner)\b/gi, "me"));
+  const at = ws.findIndex((w) => !BOUNDARY.test(w) && !/^\d+$/.test(w) && !STARTS.has(w));
+  const verb = ws[at] ?? "";
+  if (!STEP_THEN_TO.has(verb) || (verb === "write" && ws[at + (ws[at + 1] === "back" ? 2 : 1)] !== "to")) return false;
+  const words = title.match(/[A-Za-z']+/g) ?? [];
+  const cased = words.length <= 2 || words.some((w) => /^[a-z]/.test(w)); // a title with every word in capitals says nothing about names
+  const isName = (n: string) => cased && !self.includes(n) && new RegExp(`\\b${n[0]!.toUpperCase()}${n.slice(1)}\\b`).test(title);
+  const goes = (who: readonly Addressee[]) => who.some((a) => (a.kind === "name" ? isName(a.value) : a.kind !== "self"));
+  const first = STEP_TO_WHOM.has(verb) ? recipients(ws, at + 1) : { who: [], end: at };
+  if (verb === "let") return ws[first.end] === "know" && goes(first.who);
+  const to = ws.findIndex((w, i) => i > at && (w === "to" || (verb === "share" && w === "with")));
+  return goes(first.who) || (to > 0 && goes(recipients(ws, to + 1).who));
+}
+
 export const sendWordAsked = (ws: string[], i: number, nounNext: ReadonlySet<string> = NOUN_NEXT): boolean => {
   const w = ws[i]!;
   return !nounNext.has(ws[i + 1] ?? "") && !(ABOUT_THE_ANSWER.has(w) && ANSWER_HOW.has(ws[i + 1] ?? "")) && requested(ws, i);
@@ -399,6 +392,75 @@ export function addressedSend(text: string, reading: Reading = {}): Addressee[] 
     out.push(...recipients(ws, at).who);
   });
   return unique(out);
+}
+
+/** Verbs that hand a thing over: whoever stands after "to" gets it. After the second group only a person, a name or an address does ("take it to the next level"). */
+const HANDS = new Set(["give", "hand", "deliver", "fax", "ship", "courier"]);
+const CARRIES = new Set(["get", "bring", "take", "pass", "drop", "return"]);
+const HAS = new Set(["has", "have", "get", "gets", "receive", "receives"]);
+/** What somebody is to have, when it is the thing he asks for: "it", "a copy", "the letter"; not "a row" and not "an operation". */
+const THE_THING = new Set(["it", "them", "this", "one", "copy", "copies", "file", "document", "letter", "pdf", "link", "message"]);
+const DEFINITE = new Set(["the", "my", "our", "this", "that"]);
+const EACH = new Set(["each", "every", "all", "both", "any"]);
+const CLAUSE_WORDS = new Set(["and", "then", "but", "or", "so", "that", "saying", "about", "because"]);
+
+/** Programs and formats: "pass the table to Excel" is no message to anybody. */
+const PROGRAM = new Set(["word", "excel", "powerpoint", "pdf", "csv", "html", "json", "markdown", "google", "docs", "sheets", "slides", "canva", "notion", "github"]);
+
+/**
+ * Does he want what he asks for to reach somebody else (E-1774)? "Give it to Alice", "get it to my landlord", "make sure Dana has it",
+ * "she has to receive it today", "email it to her", "send it". Not "send it to me", and not what he says he does with it himself ("I have
+ * to give a talk to my class", "I need to send it on Friday"), unless he gives an address: that is there to be used. `named`: only when
+ * the words say who, for the title of a plan step ("Email Bob the report"; not "Email validation", "Post the results").
+ */
+export function toReachSomeone(text: string, named = false): boolean {
+  const ws = tokens(text);
+  const content = contentWords(ws);
+  const address = ws.some((w) => ADDRESS.test(w));
+  // Read as a name only when it is written as one ("get it to Dana", not "get it to work"); a title with every word in capitals says nothing.
+  const capitals = new Set(/(?:^|[\s(])[a-z]{3,}/.test(text) ? (text.match(/(?<![A-Za-z0-9])[A-Z][A-Za-z0-9]*/g) ?? []).map((w) => w.toLowerCase()) : []);
+  const name = (w: string) => capitals.has(w) && !PROGRAM.has(w);
+  const goes = (who: readonly Addressee[], strict = named) => who.some((a) => (a.kind === "name" ? !strict || name(a.value) : a.kind !== "self"));
+  const somebody = (at: number) => goes(recipients(ws, at).who, true) || (DETERMINER.has(ws[at] ?? "") && [1, 2, 3].some((n) => person(ws[at + n])));
+  if (goes(addressedSend(text))) return true;
+  return ws.some((w, i) => {
+    if (HAS.has(w) && isToHave(ws, i, address, name)) return true;
+    if (w === "reach" || w === "reaches") return ws.slice(Math.max(0, i - 7), i).some((x) => ["sure", "ensure", "must", "should", "has", "needs"].includes(x)) && !sentence(ws, i).question && somebody(i + 1);
+    const sends = SENDS_TO.has(w) || w === "post" || w === "publish";
+    if ((!sends && !HANDS.has(w) && !CARRIES.has(w) && !ANSWERS_TO.has(w)) || content.has(i) || !requested(ws, i)) return false;
+    const next = ws[i + 1] ?? "";
+    if (SELF.has(next) || next === "-" || (sends && NOUN_NEXT.has(next)) || (!address && ws[i - 1] === "to" && ME.has(ws[i - 3] ?? ""))) return false;
+    const direct = recipients(ws, i + 1); // "give Alice the letter"; not "give examples of"
+    if (goes(direct.who) && (DETERMINER.has(ws[direct.end] ?? "") || THE_THING.has(ws[direct.end] ?? "") || named)) return true;
+    for (let k = i + 1; k < ws.length && k <= i + 9; k++) {
+      const t = ws[k]!, to = ws[k + 1] ?? "";
+      if (t === "here") return false; // "post it here"
+      if (BOUNDARY.test(t) || (k > i + 1 && CLAUSE_WORDS.has(t))) break;
+      if (t !== "to" && !(t === "with" && w === "share")) continue;
+      if (SELF.has(to) || (to === "my" && MY_OWN.has(ws[k + 2] ?? ""))) return false;
+      return (!named && (sends || HANDS.has(w))) || somebody(k + 1);
+    }
+    return sends && !named; // "send it", "post it on my website": nobody named, so not him
+  });
+}
+
+/** "Make sure my landlord has it", "Dana must receive the letter": who is to have it stands before `i`, and before that an order or a need. */
+function isToHave(ws: string[], i: number, address: boolean, name: (w: string) => boolean): boolean {
+  const before = ws[i - 1] ?? "", what = ws[i + 1] ?? "", receives = ws[i]!.startsWith("receive");
+  const thing = [what, ws[i + 2], ws[i + 3]].slice(0, DETERMINER.has(what) ? 3 : 1).some((x) => THE_THING.has(x ?? ""));
+  if ((!thing && !DEFINITE.has(what)) || sentence(ws, i).question) return false;
+  const need = before === "to" && ["has", "have", "needs", "need", "ought"].includes(ws[i - 2] ?? "") ? i - 2 : before === "must" || before === "should" ? i - 1 : undefined;
+  let end = need ?? i;
+  if (ws[end - 1] === ")") for (let k = end - 2; k >= 0 && k > end - 12; k--) if (ws[k] === "(") { end = k; break; } // "my landlord (landlord@rent.test) has"
+  const who = ws[end - 1] ?? "", known = person(who) || ["he", "she", "they"].includes(who) || ADDRESS.test(who);
+  if (!known && !(noun(who) && (receives || name(who)))) return false;
+  let s = end - 1;
+  for (let k = s; k > s - 4 && k >= 0; k--) if (DETERMINER.has(ws[k]!) && ws[k] !== "that") { s = k; break; }
+  const start = ws[s - 1] ?? "", lead = start === "that" ? s - 2 : s - 1;
+  const order = ws[lead] === "ensure" || (ws[lead] === "sure" && ws[lead - 1] === "make") || (start === "that" && (ws[lead] === "see" || (ws[lead] === "it" && ws[lead - 2] === "see")));
+  // "Every employee gets the right salary" is about the table, "my landlord gets the notice" about what is made.
+  if (!thing && (EACH.has(ws[s]!) || !(address || receives || (order && ws[i]!.startsWith("get"))))) return false;
+  return order || (need !== undefined && (known || s < end - 1 || !start || BOUNDARY.test(start) || STARTS.has(start)));
 }
 
 const CONTACT_PLACE = /^(contacts?|contact list|contact book|address ?book|phone ?book)$/;

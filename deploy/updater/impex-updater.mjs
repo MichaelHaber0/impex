@@ -8,7 +8,9 @@
 // Installed outside every folder IMPEX can write (/usr/local/lib/impex-updater); node's own modules only.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -123,7 +125,63 @@ function sizeOf(data) {
   walk(data.path);
   return sum;
 }
+/** Every data folder of a target: its own (copied while the service with `dataHere` is stopped) and those of single services. */
+const folders = (target) => [target.data, ...target.services.map((s) => s.data)].filter(Boolean);
+const dataOf = (target, service) => service.data ?? (service.dataHere ? target.data : undefined);
+
+/** Asks a copy of a database: one opened where it lies could leave a file there that its own service cannot write. */
+function onCopy(from, file, scratch, look) {
+  fs.rmSync(scratch, { recursive: true, force: true });
+  fs.mkdirSync(scratch, { recursive: true, mode: 0o700 });
+  try {
+    for (const end of ["", "-wal"]) if (fs.existsSync(path.join(from, file + end))) fs.copyFileSync(path.join(from, file + end), path.join(scratch, `db${end}`));
+    const db = new DatabaseSync(path.join(scratch, "db"));
+    try { return look(db); } finally { db.close(); }
+  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+}
+const rows = (from, file, tables, scratch) => onCopy(from, file, scratch, (db) => Object.fromEntries(tables.map((t) => [t, Number(db.prepare(`SELECT COUNT(*) AS n FROM "${t}"`).get().n)])));
+
+/** The same while the service runs. A copy taken in the middle of a write may not open or count too few: one good look is enough. */
+async function rowsLost(data, before, scratch, pause) {
+  let why;
+  for (let i = 0; i < 10; i++) {
+    if (i) await sleep(pause);
+    try {
+      const left = rows(data.path, data.counts.file, data.counts.tables, scratch), fewer = data.counts.tables.filter((t) => left[t] < before[t]);
+      if (!fewer.length) return "";
+      why = `has fewer rows than before in ${fewer.join(", ")}`;
+    } catch (e) { why = `has rows that cannot be counted (${e.message})`; }
+  }
+  return why;
+}
+
+/** One health question. `socket`: the path of a Unix socket to ask instead of an address. Resolves to the status code. */
+async function ask(get, h) {
+  const signal = AbortSignal.timeout(20_000);
+  if (!h.socket) {
+    const r = await get(h.url, { method: h.method ?? "GET", headers: h.headers, body: h.body, redirect: "manual", signal });
+    await r.arrayBuffer();
+    return r.status;
+  }
+  return new Promise((ok, no) => http.request({ socketPath: h.socket, path: h.url, method: h.method ?? "GET", signal }, (r) => { r.resume(); r.on("end", () => ok(r.statusCode)); r.on("error", no); }).on("error", no).end(h.body));
+}
+
 const freeBytes = (dir) => { const { bavail, bsize } = fs.statfsSync(dir); return bavail * bsize; };
+
+const ACTIVE = /^ActiveState=(.*)$/m;
+/**
+ * Stops a service for the data copy, together with the sockets in front of it (`front`). A socket that goes on listening starts its
+ * forwarder at the next request, that one needs the service, and systemd then cancels the stop (first release, 2026-12-24).
+ */
+export async function stopWhole(ctl, service) {
+  await ctl("stop", ...(service.front ?? []), service.unit);
+  await isStopped(ctl, service);
+}
+/** A copy of a database is whole only when nothing ran meanwhile, whoever may have started it. */
+async function isStopped(ctl, service) {
+  const is = ACTIVE.exec(await ctl("show", service.unit, "-p", "ActiveState"))?.[1];
+  if (is !== "inactive" && is !== "failed") throw new Error(`${service.unit} is ${is} during the data copy`);
+}
 
 export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) {
   const stateFile = path.join(cfg.home, "state.json");
@@ -154,10 +212,9 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
       last = "";
       for (const h of service.health) {
         try {
-          const r = await get(h.url, { method: h.method ?? "GET", headers: h.headers, body: h.body, redirect: "manual", signal: AbortSignal.timeout(20_000) });
-          await r.arrayBuffer();
-          if (r.status !== h.status) last = `${h.name} answered ${r.status}, expected ${h.status}`;
-        } catch (e) { last = `${h.name} did not answer (${e.cause?.code ?? e.name})`; }
+          const code = await ask(get, h);
+          if (code !== h.status) last = `${h.name} answered ${code}, expected ${h.status}`;
+        } catch (e) { last = `${h.name} did not answer (${e.cause?.code ?? e.code ?? e.name})`; }
         if (last) break;
       }
       if (!last) return "";
@@ -168,6 +225,26 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
   const isIn = async (a, b) => { try { await git("merge-base", "--is-ancestor", a, b); return true; } catch { return false; } };
   const show = async (unit) => Object.fromEntries((await ctl("show", unit, "-p", "ActiveState,MainPID")).trim().split("\n").map((l) => l.split(/=(.*)/s)));
 
+  /**
+   * Is somebody in a conversation with the target? Resolves to why it must not be stopped now, or "". The journal shows who is being answered,
+   * the questions to the database (`zero`: each must give 0) what else is open. Looked at twice: a copy of a living database can show too little.
+   */
+  const talking = async ({ quiet, services }) => {
+    const journal = (...args) => run(cfg.journalctl ?? "journalctl", ["-u", quiet.unit, ...args, "-o", "cat", "--no-pager"]);
+    const any = (await journal("-n", "1")).trim();
+    if (!any || any === "-- No entries --") throw new Error(`the journal knows nothing of ${quiet.unit}`);
+    for (let look = 0; look < 2; look++) {
+      if (look) await sleep(cfg.pollMs ?? 3000);
+      if ((await journal("--since", `@${Math.floor(now() / 1000) - quiet.seconds}`)).includes(quiet.words)) return "a conversation";
+      for (const { file, sql } of quiet.zero ?? []) {
+        const from = services.find((s) => s.unit === quiet.unit).data.path;
+        try { if (onCopy(from, file, path.join(cfg.home, "count"), (db) => Number(Object.values(db.prepare(sql.replaceAll("NOW", String(now()))).get())[0]))) return "a conversation"; }
+        catch (e) { return `a conversation (cannot tell: ${e.message})`; }
+      }
+    }
+    return "";
+  };
+
   /** Puts back every drop-in that was changed, in the reverse order, and starts the old release. Data stays: the old release reads it. */
   const back = async (sw) => {
     const problems = [];
@@ -177,17 +254,33 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     if (sw.half) await attempt(() => fs.rmSync(sw.half, { recursive: true, force: true }));
     for (const s of [...sw.services].reverse()) await attempt(() => {
       const text = fs.readFileSync(s.saved, "utf8");
-      if (fs.readFileSync(s.dropIn, "utf8") !== text) { s.restart = true; writeWhole(s.dropIn, text); }
+      if (fs.readFileSync(s.dropIn, "utf8") !== text) writeWhole(s.dropIn, text);
     }, true);
     await attempt(() => ctl("daemon-reload"), true);
-    for (const s of sw.services) await attempt(async () => {
+    const loaded = !open; // only then does a restart bring the old release
+    // The other way round than there: the last one switched goes back first.
+    for (const s of [...sw.services].reverse()) await attempt(async () => {
       const service = cfg.targets[sw.target].services.find((x) => x.unit === s.unit);
-      // A disk so full that the end of this cannot be written down brings every run back here: what runs well is then left alone.
-      if (sw.half && !s.restart && !await healthy(service, 0)) return;
-      await ctl("restart", s.unit);
-      const bad = await healthy(service, service.healthSeconds);
+      // Before the first look at its health: with the socket closed even a service that runs well gives no answer.
+      let shut = false;
       // A helper gets a second try and is then reported: it must not make every run restart IMPEX again.
-      for (const u of service.after ?? []) await attempt(() => ctl("restart", u).catch(() => ctl("restart", u)));
+      const helpers = async () => { for (const u of service.after ?? []) await attempt(() => ctl("restart", u).catch(() => ctl("restart", u))); };
+      if (service.front) await attempt(() => ctl("start", ...service.front).catch((e) => { shut = true; throw e; }), true);
+      // The old release was started by an earlier run: only the socket is still missing.
+      if (shut && s.started) return;
+      // A disk so full that the end of this cannot be written down brings every run back here: what runs well is then left alone.
+      // The same for one that was never switched: nobody is cut off for a fault of the other service.
+      // Asked for a while: one missed answer is no reason to cut people off.
+      if ((s.started || !s.switched) && !await healthy(service, Math.min(20, service.healthSeconds))) {
+        // Stopped for its copy and awake again through its socket: the helper that went down with that socket is not.
+        if (s.touched && !s.switched) await helpers();
+        return;
+      }
+      await ctl("restart", s.unit);
+      s.started = loaded;
+      if (service.front && !shut) await attempt(() => ctl("start", ...service.front), true);
+      const bad = shut ? "" : await healthy(service, service.healthSeconds);
+      await helpers();
       // Restarted on its own drop-in and still ill: another restart every three minutes would not help it.
       if (bad) problems.push(`${s.unit}: ${bad}`);
     }, true);
@@ -199,7 +292,9 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
 
   const finish = () => {
     state.told = status.targets; save();
-    if (cfg.statusFile) writeWhole(cfg.statusFile, JSON.stringify(status, null, 1));
+    // For everybody to read: no reason and no error text, which can name folders or say that IMPEX is on a call. Those are in the journal.
+    if (cfg.statusFile) writeWhole(cfg.statusFile, JSON.stringify({ at: status.at, trouble: !!status.problem,
+      targets: Object.fromEntries(Object.entries(status.targets).map(([name, { commit, result, at }]) => [name, { commit, result, at }])) }, null, 1));
     return status;
   };
 
@@ -234,6 +329,8 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     // Only a refusal (disk, network, a wrong title) may be asked for again with a new yes; a release that failed is not tried twice.
     if (!want || (last?.commit === want.commit && (last.result !== "refused" || last.change === change))) continue;
     const { commit } = want;
+    const rest = state.rest?.[name];
+    if (rest?.commit === commit && rest.change === change && now() < rest.until) { say(name, commit, "waiting", "resting: somebody was in a conversation"); continue; }
     const done = (result, detail) => {
       state.handled[name] = { commit, change, result };
       if (result === "live") state.lived = [commit, ...state.lived.filter((x) => x !== commit)].slice(0, 20);
@@ -248,11 +345,14 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
         state.approved = change;
       }
       if (!await isIn(commit, "main")) throw new Error("the commit is not part of main");
-      let pushed = false;
-      for (const w of cfg.workflows) {
+      // A green answer holds for an hour: a target that waits asks every three minutes.
+      const green = (state.green ??= {})[name], seen = green?.commit === commit && now() - green.at < 3_600_000;
+      let pushed = seen && green.pushed;
+      if (!seen) for (const w of cfg.workflows) {
         const { workflow_runs: runs = [] } = await api(`/repos/${cfg.repository}/actions/workflows/${w.file}/runs?head_sha=${commit}&per_page=50`);
         if (judgeRun(runs, w, cfg.repository)?.event === "push" && w.always) pushed = true;
       }
+      if (!seen) state.green[name] = { commit, at: now(), pushed };
       // A pull request is checked together with the main of that time: only a commit that holds that main is what was checked.
       // Earlier changes of this file alone do not matter: a yes may be given again for the same commit.
       const missing = (await git("diff", "--name-only", `${commit}...${change}^1`)).split("\n").filter((f) => f && f !== FILE);
@@ -263,8 +363,8 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
         const busy = busyWith(tail(path.join(target.data.path, "log.jsonl"), 2_000_000), tail(path.join(target.data.path, "tasks-open.jsonl"), 100_000), now());
         const since = (state.since[name] ??= now());
         if (busy && now() - since < (busy === "a call" ? 7_200_000 : 1_800_000)) throw new NotYet(`waiting for ${busy} to end`);
-        need += sizeOf(target.data);
       }
+      for (const d of folders(target)) need += sizeOf(d);
       if (freeBytes(cfg.home) < need) throw new Error("not enough free disk space");
       done(...await replace(name, target, commit));
     } catch (e) {
@@ -282,33 +382,58 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     for (const s of target.services) {
       const text = fs.readFileSync(s.dropIn, "utf8");
       const { old } = switchDropIn(text, s.release, "");
+      // A later drop-in (a move by hand has a name of its own) would win over this one: nothing would change, and it would be told as live.
+      if (!(await ctl("show", s.unit, "-p", "ExecStart,WorkingDirectory")).includes(old)) throw new Error(`${s.unit} does not run what ${path.basename(s.dropIn)} names`);
       const dir = await release(name, commit, old);
       services.push({ unit: s.unit, dropIn: s.dropIn, old, dir, text: switchDropIn(text, s.release, dir).text });
     }
     if (services.every((s) => s.old === s.dir)) return ["live", "was running already"];
+    // Asked last, with the release built: people who are talking to the service right now are never cut off, however long that takes.
+    const busy = target.quiet && await talking(target);
+    if (busy) throw new NotYet(`waiting for ${busy} to end`);
     const stamp = new Date(now()).toISOString().replace(/[-:]|\.\d+/g, "");
     const saved = path.join(cfg.home, "backups", `${name}-${commit.slice(0, 8)}-${stamp}`);
     fs.mkdirSync(saved, { recursive: true, mode: 0o700 });
     for (const s of services) { s.saved = path.join(saved, `${s.unit}.conf`); fs.copyFileSync(s.dropIn, s.saved); }
     for (const f of target.data?.keep ?? []) if (fs.existsSync(f)) fs.copyFileSync(f, path.join(saved, path.basename(f)));
 
-    state.switching = { target: name, commit, change, half: path.join(saved, "data"), services: services.map(({ unit, dropIn, saved: file }) => ({ unit, dropIn, saved: file })) };
+    state.switching = { target: name, commit, change, services: services.map(({ unit, dropIn, saved: file }) => ({ unit, dropIn, saved: file })) };
     save();
     try {
       for (const s of services) {
         const service = target.services.find((x) => x.unit === s.unit);
-        if (service.dataHere) {
+        const data = dataOf(target, service);
+        // The services before this one took minutes: somebody may have begun to talk since.
+        if (target.quiet && s !== services[0]) {
+          const end = now() + target.quiet.patience * 1000;
+          for (let why; (why = await talking(target));) {
+            if (now() >= end) throw new NotYet(`${s.unit} was left alone because of ${why}`);
+            await sleep(cfg.pollMs ?? 3000);
+          }
+        }
+        if (data) {
+          const copy = path.join(saved, service.data ? `data-${s.unit}` : "data");
+          state.switching.half = copy; state.switching.services.find((x) => x.unit === s.unit).touched = true; save();
           // Stopped while it is copied: a database copied under a running program can be torn.
-          await ctl("stop", s.unit);
-          fs.cpSync(target.data.path, path.join(saved, "data"), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: copied(target.data) });
+          await stopWhole(ctl, service);
+          const real = { ...data, path: fs.realpathSync(data.path) }; // with DynamicUser the folder is a link to private/, and a link would be copied as a link
+          fs.cpSync(real.path, copy, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: copied(real) });
+          await isStopped(ctl, service);
           // From here on the copy is whole and stays, whatever comes next.
           delete state.switching.half; save();
+          if (data.counts) s.rows = rows(copy, data.counts.file, data.counts.tables, path.join(cfg.home, "count"));
         }
+        // Written down first: a way back that is itself cut short finds the old drop-in there and still knows that the new release may run.
+        state.switching.services.find((x) => x.unit === s.unit).switched = true; save();
         writeWhole(s.dropIn, s.text);
         await ctl("daemon-reload");
         await ctl("restart", s.unit);
+        if (service.front) await ctl("start", ...service.front);
         const bad = await healthy(service, service.healthSeconds);
         if (bad) throw new Error(`${s.unit}: ${bad}`);
+        // At once, not after the two minutes: people may take things back themselves.
+        const lost = data?.counts && await rowsLost(data, s.rows, path.join(cfg.home, "count"), cfg.pollMs ?? 3000);
+        if (lost) throw new Error(`${s.unit} ${lost}`);
         for (const u of service.after ?? []) await ctl("restart", u);
       }
       const before = await Promise.all(services.map((s) => show(s.unit)));
@@ -320,7 +445,15 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
         const bad = await healthy(service, 60);
         if (bad) throw new Error(`${s.unit} after ${cfg.settleSeconds ?? 120} s: ${bad}`);
       }
-    } catch (e) { return ["failed", `${e.message}; ${await back(state.switching)}`]; }
+    } catch (e) {
+      const detail = `${e.message}; ${await back(state.switching)}`;
+      if (!(e instanceof NotYet) || state.switching) return ["failed", detail];
+      // Nothing is wrong with the release. Three tries an hour apart, then the owner is told: each one restarts the services before this one.
+      const n = state.rest?.[name]?.commit === commit && state.rest[name].change === change ? state.rest[name].n + 1 : 1;
+      (state.rest ??= {})[name] = { commit, change, n, until: now() + 3_600_000 };
+      if (n > 2) throw new Error(detail);
+      throw new NotYet(detail);
+    }
     delete state.switching;
     save();
     // The release is live from here on: trouble while cleaning up changes nothing about that.
@@ -379,7 +512,9 @@ export function readConfig(file) {
   for (const k of ["home", "repo", "remote", "repository", "releases", "approvers", "workflows", "targets"]) if (!cfg[k]) throw new Error(`configuration without ${k}`);
   for (const [name, t] of Object.entries(cfg.targets)) {
     for (const x of t.services ?? []) new RegExp(x.release);
-    if (t.self ? !t.files?.length : !t.services?.every((s) => s.unit && s.dropIn && s.release && s.health?.length && s.healthSeconds)) throw new Error(`target ${name} is incomplete`);
+    if (t.self ? !t.files?.length : !t.services?.every((s) => s.unit && s.dropIn && s.release && s.health?.length && s.healthSeconds && (s.data?.counts?.tables ?? []).every((x) => /^\w+$/.test(x)))) throw new Error(`target ${name} is incomplete`);
+    const q = t.quiet;
+    if (q && !(q.unit && q.words && q.seconds && q.patience && t.services.find((s) => s.unit === q.unit && (s.data || !q.zero)))) throw new Error(`target ${name}: quiet is incomplete`);
   }
   return cfg;
 }

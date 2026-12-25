@@ -8,6 +8,7 @@ import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { tenantKey } from "../workspace/store.ts";
 import { checkSchema, type CheckResult } from "./checks.ts";
 import type { Diff, Manifest } from "./files.ts";
+import type { Look } from "./site-browser.ts";
 
 /** Scopes a repair may use. `deploy` is never one of them: it is checked on its own, after a repair passed (ADR-0273). */
 export const REPAIR_SCOPES = ["edit_files", "run_code"] as const;
@@ -44,6 +45,10 @@ export type Product = z.infer<typeof productSchema>;
 export type ProductInput = z.input<typeof productSchema>;
 
 export type Health = "unknown" | "healthy" | "suspect" | "degraded" | "flapping" | "failing" | "repairing" | "needs_authorization" | "blocked";
+
+/** In the title of a goal that repairs a watched product: how the cycle finds it again, and how others see that nobody asked for it. */
+export const repairMark = (product: string, outage: string, n: number): string => `[maint ${product} ${outage}#${n}]`;
+export const REPAIR = /\[maint \S+ \S+#\d+\]/;
 
 export interface Attempt {
   n: number;
@@ -90,6 +95,8 @@ export interface ProductState {
   failStreak: number;
   history: Array<{ at: string; ok: boolean; transient?: boolean }>;
   last: CheckResult[];
+  /** The last look at a site in the browser, by check name (E-872). */
+  looks?: Record<string, Look>;
   green?: { at: string; checks: string[]; manifest: Manifest; snapshot: boolean };
   outage?: Outage;
   flapping?: { since: string; told?: string };

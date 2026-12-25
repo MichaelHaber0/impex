@@ -89,6 +89,7 @@ export function leaveHome(): void {
   for (const [k, v] of Object.entries(current.env)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   process.chdir(os.tmpdir());
   for (const dir of [current.around, current.temp, ...rigs.map((r) => r.dataDir)]) fs.rmSync(dir, { recursive: true, force: true });
+  jobRigs.length = 0; // their folders are gone
   current = undefined;
 }
 
@@ -305,7 +306,8 @@ export async function runScenarios(scenarios: Scenario[], o: RunOptions): Promis
     const steps = r?.steps ?? jobSteps;
     // Which skill or tool group a step loaded is named: it explains what the model did next.
     const named = (st: StepRecord) => (st.tool === "use_skill" || st.tool === "load_tools") && st.input && typeof st.input === "object" ? `[${clip(String(Object.values(st.input)[0] ?? ""), 40)}]` : "";
-    const trace = steps.map((st) => `${st.tool}${named(st)}${st.ok ? "" : st.denied ? "(held)" : "(failed)"}`).join(" > ");
+    // A space before "(failed)": straight after a bracket it reads as a Markdown link in the saved report.
+    const trace = steps.map((st) => `${st.tool}${named(st)}${st.ok ? "" : st.denied ? " (held)" : " (failed)"}`).join(" > ");
     const failures = steps.filter((st) => !st.ok).map((st) => `${st.denied ? "held" : "failed"} ${st.tool} ${clip(JSON.stringify(st.input, (k, v) => (k === "content" || k === "body" || k === "markdown") && typeof v === "string" ? `<${v.length} chars>` : v), 300)} -> ${clip(st.output, 200)}`);
     const head = `${result}  ${s.name}  [${r ? `${row.servedBy}, status ${r.status}, ` : ""}${row.taskSeconds} s, ${row.calls} model calls (${row.failedCalls} refused), ${row.chars.toLocaleString("en-US")} chars sent, ${row.questions} questions]`;
     const body = out.skipped ? [`request: ${s.request}`, `not run: ${out.skipped}`] : [
