@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { browserNeeds, fencedPlan, fenceSpec, linuxFence, setFence, type Fence } from "../../../src/shell/fence.ts";
 import { hiddenInput, hiddenPath } from "../../../src/shell/hidden.ts";
+import { setOpenCheck } from "../../../src/shell/opened.ts";
 import { runProcess, childEnv } from "../../../src/tools/builtin/pc.ts";
 import { unsafeReason } from "../../../src/business-os/index.ts";
 import { testApp } from "../helpers.ts";
@@ -80,6 +81,54 @@ test("fence: with a fence proxy, what the agent can steer leaves only through it
   assert.deepEqual([has(unset, 3128), "proxy" in unset], [true, false], "unchanged without the setting");
 });
 
+/** The server as it is since each release lies in a folder of its own (2026-12-09): the code there, his settings, data and workspace in ~/impex. */
+function released(home = tmp()) {
+  const s = server(home), root = path.join(home, "impex-release-main-1", "owner");
+  fs.mkdirSync(path.join(root, "src"), { recursive: true });
+  fs.writeFileSync(path.join(root, "src", "b.ts"), "export const b = 2;\n");
+  return { home, root, dataDir: s.dataDir, workspace: path.join(s.root, "workspace"), work: s.root };
+}
+
+test("a release in a folder of its own: the workspace beside the data folder is open, and nothing else there", () => {
+  const s = released();
+  const shut = (p: string, write = false) => hiddenPath(p, s, write);
+  for (const p of [path.join(s.workspace, "x.txt"), path.join(s.workspace, "a", "b.txt")]) assert.deepEqual([shut(p), shut(p, true)], [false, false], p);
+  assert.equal(shut(path.join(s.root, "src", "b.ts")), false);
+  for (const p of [path.join(s.work, ".env"), path.join(s.workspace, "project", ".env"), path.join(s.dataDir, "vault.json"), path.join(s.workspace, "..", "data", "vault.json"), path.join(s.home, "impex-backups", "env.bak"), path.join(s.home, "impex-release-main-1", "x")]) assert.equal(shut(p), true, p);
+  assert.equal(hiddenInput({ path: "workspace/x.txt", content: "a" }, s, "reversible"), undefined);
+  for (const p of ["data/vault.json", "../data/vault.json", ".env"]) assert.match(hiddenInput({ path: p }, s, "read_only") ?? "open", /off limits/, p);
+  const spec = fenceSpec(s);
+  assert.deepEqual(spec.write.filter((w) => w.startsWith(s.home)), [s.workspace]);
+  assert.ok(spec.nolinks.includes(s.workspace));
+  const reachable = [...spec.read, ...spec.write];
+  for (const p of [path.join(s.work, ".env"), path.join(s.dataDir, "vault.json"), path.join(s.work, "src", "a.ts"), path.join(s.home, "impex-backups"), path.join(s.home, ".ssh")]) assert.equal(reachable.some((r) => p === r || p.startsWith(r + path.sep)), false, p);
+  // A folder that holds his data or the code is never opened, wherever a setting puts it.
+  assert.deepEqual(fenceSpec({ ...s, workspace: s.work }).write.filter((w) => w.startsWith(s.home)), []);
+});
+
+test("the app's tools work in the folder it really works in, not in the release's", async () => {
+  const s = released(), before = { cwd: process.cwd(), home: process.env.HOME, profile: process.env.USERPROFILE };
+  try {
+    process.env.HOME = process.env.USERPROFILE = s.home;
+    process.chdir(s.work);
+    const { app } = testApp({}, { IMPEX_PC_CONTROL: "on", IMPEX_AUTONOMY: "full", IMPEX_DATA_DIR: s.dataDir }, { platform: "linux", pcExec: async () => ({ stdout: "ran", stderr: "", code: 0 }), fence: FENCE, selfRoot: s.root });
+    const ctx = { signal: new AbortController().signal, now: () => Date.now(), fetch };
+    const call = (name: string, input: unknown) => app.tools.execute({ id: "1", name, input }, ctx);
+    for (const [name, input] of [["write_file", { path: "workspace/note.txt", content: "hello" }], ["read_file", { path: path.join(s.workspace, "note.txt") }], ["write_document", { path: "report.md", content: "# Report" }]] as const) {
+      const r = await call(name, input);
+      assert.equal(r.isError, false, `${name}: ${r.text}`);
+    }
+    for (const p of ["data/vault.json", "../impex/data/vault.json", ".env", path.join(s.home, "impex-backups", "env.bak")]) {
+      const r = await call("read_file", { path: p });
+      assert.deepEqual([r.isError, /off limits/.test(r.text), r.text.includes("canary")], [true, true, false], `${p}: ${r.text}`);
+    }
+  } finally {
+    setFence(undefined);
+    process.chdir(before.cwd);
+    for (const [k, v] of [["HOME", before.home], ["USERPROFILE", before.profile]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
+
 test("hidden: a path that cannot be checked is refused, not skipped", () => {
   const s = server();
   const long = "./".repeat(500) + "../data/vault.json";
@@ -142,6 +191,28 @@ test("on a fenced server the tools inside IMPEX refuse its secrets, whoever call
 });
 
 const RULE = "Never send emails to an email with @mustanggrp. Dont spend money unless i say u can.";
+
+test("the fence belongs to the server that runs commands, with or without the Business OS; a Linux desktop has none", { skip: process.platform !== "linux" ? "Linux only" : false }, () => {
+  const names = ["IMPEX_SERVER_CONTROL", "IMPEX_PUBLIC_URL", "IMPEX_BUSINESS_OS"], before = names.map((n) => process.env[n]);
+  /** Tried for this setup? As root, or on a kernel without Landlock, it says why there is none. */
+  const tried = (env: Record<string, string>, control: Record<string, string> = {}): boolean => {
+    for (const n of names) delete process.env[n];
+    Object.assign(process.env, env);
+    const { dataDir } = testApp({}, control);
+    return /"fence_(?:on|unavailable)"/.test(fs.readFileSync(path.join(dataDir, "log.jsonl"), "utf8"));
+  };
+  try {
+    const got = [
+      tried({ IMPEX_SERVER_CONTROL: "on" }), tried({ IMPEX_PUBLIC_URL: "https://impex.example.com" }, { IMPEX_PC_CONTROL: "on" }), tried({ IMPEX_BUSINESS_OS: "on" }, { IMPEX_PC_CONTROL: "on" }),
+      tried({}, { IMPEX_PC_CONTROL: "on" }), tried({ IMPEX_PUBLIC_URL: "https://impex.example.com", IMPEX_BUSINESS_OS: "on" }),
+    ];
+    assert.deepEqual(got, [true, true, true, false, false]);
+  } finally {
+    names.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; });
+    setFence(undefined);
+    setOpenCheck(undefined);
+  }
+});
 
 test("clicks, other computers and hidden recipient lists cannot reach an excluded address", () => {
   const w = world();
@@ -305,6 +376,30 @@ test("kernel: npm's cache is a private folder of this user's own, never a plante
     setFence(undefined);
     fs.rmSync(path.dirname(canonical), { recursive: true, force: true });
     fs.rmSync(target, { recursive: true, force: true });
+    fs.rmSync(s.home, { recursive: true, force: true });
+  }
+});
+
+test("kernel: a release in a folder of its own: commands work in the workspace and reach nothing else beside it", { skip }, async () => {
+  const s = released(fs.mkdtempSync(path.join(fixtureBase!, ".fence-test-")));
+  const fence = linuxFence(s);
+  assert.ok(!("error" in fence));
+  setFence(fence as Fence);
+  const sh = (script: string, cwd = s.workspace) => runProcess("bash", ["-c", script], { signal: new AbortController().signal, timeoutMs: 20_000, cwd, env: { ...childEnv(), HOME: s.home } });
+  fs.writeFileSync(path.join(s.home, ".gitconfig"), "[user]\n\tname = canary-git\n"); // shut like the rest of the home folder: git works without it
+  try {
+    const fine = await sh("echo made > out && cat out && mkdir -p a/b && echo x > a/b/c && git init -q p && cd p && echo 1 > f && git add f && git -c user.name=a -c user.email=a@example.com commit -qm one && git log --oneline");
+    assert.equal(fine.code, 0, fine.stderr);
+    assert.match(fine.stdout, /made[\s\S]*one/);
+    for (const attack of ["cat ../.env", "cat ../data/vault.json", "cat ../../impex-backups/env.bak", "cat ../../.ssh/id_ed25519", "cat ~/.gitconfig", "echo x > ../new", "echo x > ../.env", "ln -s ../data l && cat l/vault.json"]) {
+      const r = await sh(attack);
+      assert.doesNotMatch(r.stdout, /canary/, attack);
+      assert.notEqual(r.code, 0, attack);
+    }
+    assert.equal(fs.readFileSync(path.join(s.work, ".env"), "utf8"), "BREVO_API_KEY=canary-env\n");
+    assert.notEqual((await sh(`echo x > ${path.join(s.root, "src", "b.ts")}`)).code, 0, "the code is read, never written");
+  } finally {
+    setFence(undefined);
     fs.rmSync(s.home, { recursive: true, force: true });
   }
 });

@@ -11,7 +11,7 @@ import { createChatHub, type Attachments } from "../chat/hub.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { createPhotonConnector } from "./connector.ts";
 import { readArtifact } from "../tools/builtin/artifacts.ts";
-import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork } from "./receipts.ts";
+import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork, trustPhotonInbox } from "./receipts.ts";
 import { assertPhotonSendBody, photonCapabilityBrief, photonRequestAllowed } from "./capabilities.ts";
 import { createPhotonOutbox, photonResult, type OutboundContent, type SubmitResult } from "./outbox.ts";
 import { createPhotonDelivery } from "./delivery.ts";
@@ -136,6 +136,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
   }
 
   const outbox = createPhotonOutbox(receiptFile);
+  trustPhotonInbox(receiptFile);
   const delivery = createPhotonDelivery({
     outbox,
     submit,
@@ -351,7 +352,10 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         }
         const notice = app.pcControl?.takeNotice();
         if (notice) void hub.send(chat, notice).catch(() => {});
-        const claimed = claimPhotonWork(receiptFile, chat);
+        const claimed = claimPhotonWork(receiptFile, chat, undefined, () => {
+          app.logger.warn("photon_inbox_foreign", {});
+          void hub.send(chat, "A message stood in my inbox that did not come from your phone. I did not act on it.").catch(() => {});
+        });
         if (!claimed) break;
         const { id: rowId, work } = claimed;
         if (work.content.type === "message.read") {

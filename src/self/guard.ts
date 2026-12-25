@@ -9,6 +9,7 @@ import fs from "node:fs";
 import { registerHooks } from "node:module";
 import net from "node:net";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { readOwn } from "../shared/own-files.ts";
 import { TURNED_AWAY_CODE } from "../shared/stopping.ts";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -72,6 +73,8 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
   const stateFile = path.join(dir, "boot.json");
   const noteFile = path.join(dir, "healed.json");
   const read = <T>(f: string): T | undefined => { try { return JSON.parse(fs.readFileSync(f, "utf8")) as T; } catch { return undefined; } };
+  /** The copy is there, and it is the one whose fingerprint was written down: nothing else has been put into it since (ADR-0408). */
+  const whole = (): boolean => { try { return sourceStamp(good) === readOwn(stampFile).toString("utf8"); } catch { return false; } };
   const write = (f: string, v: unknown) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, JSON.stringify(v, null, 1)); };
 
   return {
@@ -79,13 +82,14 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
     good(): boolean {
       write(stateFile, { failures: 0 } satisfies BootState);
       const stamp = sourceStamp(src);
-      if (fs.existsSync(stampFile) && fs.readFileSync(stampFile, "utf8") === stamp && fs.existsSync(good)) return false;
+      if (fs.existsSync(stampFile) && fs.readFileSync(stampFile, "utf8") === stamp && whole()) return false;
       const tmp = good + ".new";
       fs.rmSync(tmp, { recursive: true, force: true });
       fs.cpSync(src, tmp, { recursive: true });
       fs.rmSync(good, { recursive: true, force: true });
       renameRetry(tmp, good);
-      fs.writeFileSync(stampFile, stamp);
+      fs.writeFileSync(`${stampFile}.tmp`, stamp);
+      renameRetry(`${stampFile}.tmp`, stampFile);
       return true;
     },
     /**
@@ -98,7 +102,7 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
       const failures = (recent ? st.failures : 0) + 1;
       write(stateFile, { failures, lastFailure: new Date(now()).toISOString() } satisfies BootState);
       if (failures < 2) return "counted";
-      if (!fs.existsSync(good) || !fs.existsSync(stampFile)) return "nothing-to-restore";
+      if (!whole()) return "nothing-to-restore";
       if (sourceStamp(src) === fs.readFileSync(stampFile, "utf8")) return "nothing-to-restore"; // the code is not the problem
       const broken = path.join(dir, `broken-${new Date(now()).toISOString().replace(/[:.]/g, "-")}`);
       fs.cpSync(src, broken, { recursive: true }); // nothing is lost: the broken source is kept
@@ -120,6 +124,7 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
      * anywhere; the packages it needs are found as from the program folder (E-1743).
      */
     async refusesSettings(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+      if (!whole()) return false;
       let copy: string; // as Node names the modules in it: a data folder that is a link counts by where it leads (E-1769)
       try { copy = pathToFileURL(fs.realpathSync(good) + path.sep).href; } catch { return false; }
       const here = pathToFileURL(path.join(src, "index.ts")).href;

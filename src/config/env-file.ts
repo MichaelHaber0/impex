@@ -34,13 +34,17 @@ let loadedFile: string | undefined;
 export function loadedEnvFile(): string | undefined {
   return loadedFile;
 }
+/** Where his settings lie: beside IMPEX's code, and where this process read them. On the server the code of each release is a folder of its own. */
+export const settingsFiles = (selfRoot: string): string[] => [...new Set([path.join(path.resolve(selfRoot), ".env"), ...(loadedFile ? [loadedFile] : [])])];
 
 /**
  * Load variables from a .env file into `env`. Variables already set (e.g. in the shell) win.
- * Returns false when the file does not exist.
+ * Returns false when the file does not exist. An IMPEX that a program of IMPEX started gets none (ADR-0408): its command line would count as
+ * Michael's own words, and what the program got them from may be a page.
  */
 export function loadEnvFile(file: string, env: Record<string, string | undefined> = process.env): boolean {
   if (!fs.existsSync(file)) return false;
+  if (env === process.env && env.IMPEX_STARTED_BY) throw new Error("This IMPEX was started by a program of IMPEX, so it takes no settings and no orders. Do the work in the task that is running; Michael starts IMPEX himself.");
   const parsed = parseSettings(decode(fs.readFileSync(file)));
   if (env === process.env) loadedFile = path.resolve(file);
   for (const [key, value] of Object.entries(parsed)) {

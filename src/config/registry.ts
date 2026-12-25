@@ -372,6 +372,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_RELAUNCH", section: "internal", where: "internal", type: "text", values: "JSON", about: "The restart job the relaunch helper carries out." },
   { name: "IMPEX_SANDBOX_RSS_MB", section: "internal", where: "internal", type: "number", values: "megabytes", about: "The memory limit a sandboxed run's preload enforces." },
   { name: "IMPEX_SEAL_IN", section: "internal", where: "internal", type: "text", values: "base64", about: "The input of the Windows sealer's child process." },
+  { name: "IMPEX_STARTED_BY", section: "internal", where: "internal", type: "text", values: "tool", about: "Set for the programs IMPEX's tools start: an IMPEX that finds it takes no settings and no orders (ADR-0408)." },
   { name: "IMPEX_NO_WINDOW", section: "internal", where: "internal", type: "switch", values: "1", about: "1: start without opening the window; the desktop app and the self-check set it." },
 
   // ---- Development and evaluations
