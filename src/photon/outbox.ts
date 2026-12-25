@@ -17,7 +17,7 @@ export type DeliveryState =
   | "failed"
   /** Photon's answer could not be learned; retried with the same key while that is safe, then left as unknown. */
   | "unknown"
-  /** Stopped by the owner before it was handed to Photon. */
+  /** Stopped by the owner before it was handed to Photon, or taken back and sent once more (failure "sent_again"). */
   | "cancelled";
 
 /** `replyTo` is not content: it becomes the send's parentMessageId (a native inline reply), and is part of the key. */
@@ -38,10 +38,12 @@ export interface OutboxRow {
   createdAt: number;
   updatedAt: number;
   content?: OutboundContent;
+  /** A text that may be sent once more if it gets lost ("may"), that Photon was asked to take back ("asked"), or the second copy itself. */
+  again?: "may" | "asked" | "second";
 }
 
 /** What Photon says about one message, reduced to what the ledger needs. */
-export type SubmitResult = { status: string; id?: string; failureCode?: string; acceptanceCode?: string };
+export type SubmitResult = { status: string; id?: string; failureCode?: string; acceptanceCode?: string; /** It was taken back. */ deleted?: true };
 export type Submit = (content: OutboundContent, idempotencyKey: string) => Promise<SubmitResult>;
 
 /**
@@ -49,10 +51,10 @@ export type Submit = (content: OutboundContent, idempotencyKey: string) => Promi
  * acceptance reasons in small letters. The SDK's types (0.10.0) do not know `acceptance` yet.
  */
 export function photonResult(message: unknown): SubmitResult {
-  const m = (message ?? {}) as { status?: unknown; id?: unknown; failure?: { code?: unknown } | null; acceptance?: { code?: unknown } | null };
+  const m = (message ?? {}) as { status?: unknown; id?: unknown; failure?: { code?: unknown } | null; acceptance?: { code?: unknown } | null; deletedAt?: unknown };
   const code = (value: unknown) => typeof value === "string" && /^\w{1,80}$/.test(value) ? value.toLowerCase() : undefined;
   const failureCode = code(m.failure?.code), acceptanceCode = code(m.acceptance?.code);
-  return { status: String(m.status ?? "unknown"), ...(typeof m.id === "string" ? { id: m.id } : {}), ...(failureCode ? { failureCode } : {}), ...(acceptanceCode ? { acceptanceCode } : {}) };
+  return { status: String(m.status ?? "unknown"), ...(typeof m.id === "string" ? { id: m.id } : {}), ...(failureCode ? { failureCode } : {}), ...(acceptanceCode ? { acceptanceCode } : {}), ...(m.deletedAt ? { deleted: true } : {}) };
 }
 
 const SETTLED = new Set<DeliveryState>(["dispatched", "accepted", "delivered", "read", "failed", "cancelled"]);
@@ -120,6 +122,7 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
     // E-356: when the owner was told that this part may not have arrived (told once, never again); 0 = not told, 1 = told by an
     // older version that kept no time.
     if (!columns.some((c) => c.name === "told")) db.exec("ALTER TABLE photon_outbox ADD COLUMN told INTEGER NOT NULL DEFAULT 0");
+    if (!columns.some((c) => c.name === "again")) db.exec("ALTER TABLE photon_outbox ADD COLUMN again TEXT");
     return db;
   }
   const kept = typeof source === "string" ? undefined : prepare(source);
@@ -137,11 +140,15 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
       ...(r.failure ? { failure: String(r.failure) } : {}),
       createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
       ...(r.content ? { content: JSON.parse(String(r.content)) as OutboundContent } : {}),
+      ...(r.again ? { again: r.again as OutboxRow["again"] } : {}),
     };
   }
   const get = (key: string) => use((db) => toRow(db.prepare("SELECT * FROM photon_outbox WHERE key = ?").get(key) as Record<string, unknown> | undefined));
 
-  /** Moves a row forward. A state never goes back (a late "accepted" cannot undo "delivered"). Content is dropped once settled. */
+  /**
+   * Moves a row forward. A state never goes back (a late "accepted" cannot undo "delivered"). Content is dropped once settled, or
+   * for a text that may be sent once more, as soon as that is no longer possible.
+   */
   function mark(key: string, state: DeliveryState, extra: { providerId?: string; failure?: string; attempt?: boolean } = {}): OutboxRow | undefined {
     return use((db) => {
       db.exec("BEGIN IMMEDIATE");
@@ -150,7 +157,7 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
         if (!row) { db.exec("COMMIT"); return; }
         const forward = RANK[state] > RANK[row.state] || (RANK[state] === RANK[row.state] && !SETTLED.has(row.state));
         const next = forward ? state : row.state;
-        const keepContent = !SETTLED.has(next);
+        const keepContent = !SETTLED.has(next) || row.again === "asked" || (row.again === "may" && (next === "dispatched" || next === "accepted"));
         const failure = extra.failure ?? (forward ? undefined : row.failure); // a reason belongs to the state it came with
         db.prepare(`UPDATE photon_outbox SET state = ?, attempts = attempts + ?, provider_id = COALESCE(?, provider_id),
           failure = ?, updated_at = ?, content = CASE WHEN ? THEN content ELSE NULL END WHERE key = ?`)
@@ -173,8 +180,8 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
       try { const out = fn(); kept.exec("COMMIT"); return out; } catch (e) { kept.exec("ROLLBACK"); throw e; }
     },
 
-    /** Writes one reply part before any send. The same origin, part and content always give the same row. */
-    enqueue(chat: string, origin: string, part: number, content: OutboundContent, label?: string): OutboxRow {
+    /** Writes one reply part before any send. The same origin, part and content always give the same row. `again`: it may be sent once more. */
+    enqueue(chat: string, origin: string, part: number, content: OutboundContent, label?: string, again = false): OutboxRow {
       const key = outboxKey(origin, part, content);
       const preview = content.type === "text" ? content.text.replace(/\s+/g, " ").trim().slice(0, 300)
         : `[${content.type === "voice" ? "a voice note" : label ? `the file ${label.slice(0, 80)}` : "a file"} IMPEX sent]`;
@@ -182,8 +189,8 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
         const at = now();
         // Old rows go now and then, not on every message: this reads the whole ledger (E-1169).
         if (at - pruned > PRUNE_EVERY_MS || at < pruned) { pruned = at; db.prepare("DELETE FROM photon_outbox WHERE updated_at < ?").run(at - RETENTION_MS); }
-        db.prepare(`INSERT OR IGNORE INTO photon_outbox (key, chat, origin, part, content, state, created_at, updated_at, preview)
-          VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`).run(key, chat, origin, part, JSON.stringify(content), at, at, preview);
+        db.prepare(`INSERT OR IGNORE INTO photon_outbox (key, chat, origin, part, content, state, created_at, updated_at, preview, again)
+          VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`).run(key, chat, origin, part, JSON.stringify(content), at, at, preview, again ? "may" : null);
         return toRow(db.prepare("SELECT * FROM photon_outbox WHERE key = ?").get(key) as Record<string, unknown>)!;
       });
     },
@@ -227,21 +234,71 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
         .all(chat, maxAttempts, now() - REPLAY_WINDOW_MS) as Record<string, unknown>[]).map((r) => toRow(r)!));
     },
 
-    /** Parts Photon took and may still have news about, newest first. However old: the phone may have been off for days (E-1305). */
+    /** Parts Photon took and may still have news about (also whether one is taken back), newest first. However old: the phone may have been off for days (E-1305). */
     unconfirmed(): OutboxRow[] {
-      return use((db) => (db.prepare(`SELECT * FROM photon_outbox WHERE ${OPEN} ORDER BY created_at DESC, part DESC LIMIT 1000`)
+      return use((db) => (db.prepare(`SELECT * FROM photon_outbox WHERE (${OPEN}) OR again = 'asked' ORDER BY created_at DESC, part DESC LIMIT 1000`)
         .all() as Record<string, unknown>[]).map((r) => toRow(r)!));
     },
 
     /**
+     * Texts written at least `minAgeMs` ago that nobody confirmed and that may be sent once more, oldest first. None from a chat in
+     * which a second copy is not confirmed either and nothing after it: that phone is off, or never confirms anything.
+     */
+    lost(minAgeMs: number): OutboxRow[] {
+      return use((db) => (db.prepare(`SELECT * FROM photon_outbox AS o WHERE again = 'may' AND content IS NOT NULL AND (${OPEN})
+          AND created_at <= ? AND NOT EXISTS (SELECT 1 FROM photon_outbox AS c WHERE c.chat = o.chat AND c.again = 'second'
+            AND c.state NOT IN ('delivered', 'read', 'failed', 'cancelled') AND c.created_at > COALESCE(
+              (SELECT MAX(a.created_at) FROM photon_outbox AS a WHERE a.chat = o.chat AND a.state IN ('delivered', 'read')), 0))
+          ORDER BY created_at, part LIMIT 10`).all(now() - minAgeMs) as Record<string, unknown>[]).map((r) => toRow(r)!));
+    },
+
+    /** Notes that Photon is now asked to take this text back; false when it was confirmed meanwhile. Written first, so a crash in between is noticed. */
+    takeBack(key: string): boolean {
+      return use((db) => Number(db.prepare(`UPDATE photon_outbox SET again = 'asked', updated_at = ? WHERE key = ? AND again = 'may' AND (${OPEN})`).run(now(), key).changes) === 1);
+    },
+
+    /** Photon refused to take this text back: it stays, is never sent again, and its words go. */
+    keepFirst(key: string): void {
+      use((db) => { db.prepare("UPDATE photon_outbox SET again = NULL, content = NULL WHERE key = ? AND again = 'asked'").run(key); });
+    },
+
+    /** The same for texts that are too old to be taken back, and for those that are still there 12 hours after Photon was asked. */
+    keepOld(maxAgeMs: number): void {
+      use((db) => {
+        db.prepare(`UPDATE photon_outbox SET again = NULL, content = NULL WHERE (again = 'may' AND state IN ('dispatched', 'accepted') AND created_at <= ?)
+          OR (again = 'asked' AND created_at <= ?)`).run(now() - maxAgeMs, now() - REPLAY_WINDOW_MS);
+      });
+    },
+
+    /** Photon has taken this text back: that copy is over and a second one is written, both or neither. */
+    secondCopy(key: string): OutboxRow | undefined {
+      return use((db) => {
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          const row = toRow(db.prepare("SELECT * FROM photon_outbox WHERE key = ?").get(key) as Record<string, unknown> | undefined);
+          let second: Record<string, unknown> | undefined;
+          if (row?.again === "asked" && row.content) {
+            const origin = row.origin + "#2", next = outboxKey(origin, row.part, row.content), at = now();
+            db.prepare(`INSERT OR IGNORE INTO photon_outbox (key, chat, origin, part, content, state, created_at, updated_at, preview, again)
+              SELECT ?, chat, ?, part, content, 'queued', ?, ?, preview, 'second' FROM photon_outbox WHERE key = ?`).run(next, origin, at, at, key);
+            db.prepare("UPDATE photon_outbox SET state = 'cancelled', failure = 'sent_again', again = NULL, content = NULL, updated_at = ? WHERE key = ?").run(at, key);
+            second = db.prepare("SELECT * FROM photon_outbox WHERE key = ?").get(next) as Record<string, unknown> | undefined;
+          }
+          db.exec("COMMIT");
+          return toRow(second);
+        } catch (e) { db.exec("ROLLBACK"); throw e; }
+      });
+    },
+
+    /**
      * Parts that may not have reached the phone and the owner was not told about, oldest first. Failed: after Photon took it, or
-     * refused on a later try (a refusal at once is thrown to the sender). Not confirmed: `afterMs` after Photon's last word, or
+     * refused on a later try or as a second copy (a refusal at once is thrown to the sender). Not confirmed: `afterMs` after Photon's last word, or
      * after the last try of a part that is no longer sent again.
      */
     undelivered(afterMs: number, maxAgeMs: number): (OutboxRow & { preview: string })[] {
       const at = now();
       return use((db) => (db.prepare(`SELECT * FROM photon_outbox WHERE told = 0 AND created_at >= ? AND (
-          (state = 'failed' AND (provider_id IS NOT NULL OR attempts > 1)) OR (updated_at <= ? AND ((${OPEN})
+          (state = 'failed' AND (provider_id IS NOT NULL OR attempts > 1 OR again = 'second')) OR (updated_at <= ? AND ((${OPEN})
             OR (state IN ('queued', 'submitted', 'unknown') AND (attempts >= ? OR created_at < ?))))
         ) ORDER BY created_at, part`)
         .all(at - maxAgeMs, at - afterMs, maxAttempts, at - REPLAY_WINDOW_MS) as Record<string, unknown>[]).map((r) => ({ ...toRow(r)!, preview: String(r.preview ?? "") })));
