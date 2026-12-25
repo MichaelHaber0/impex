@@ -10,6 +10,7 @@ import { formatError } from "../cli/commands.ts";
 import { plainFailure } from "../models/errors.ts";
 import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
+import type { FullAccessTask } from "../override/gate.ts";
 import { almostAnswers, answersWithMore, approvalQuestion, asText, yesOrNo } from "../shared/approval.ts";
 import { runFromChat } from "../scheduler/origin.ts";
 import type { SessionLog } from "../sessionlog/index.ts";
@@ -57,6 +58,13 @@ export interface ChatHubOptions<K extends string | number> {
    * Returns the answer, or undefined when the text is not one of them. A question waiting for his answer is declined.
    */
   control?: (text: string) => string | Promise<string> | undefined;
+  /**
+   * Only for his own iMessage line (ADR-0404): the full access his safeword opens counts for what he writes here, and the line
+   * has heard the word before a message gets this far. Everywhere else the hub itself takes the word out, and it opens nothing.
+   */
+  fullAccess?: () => FullAccessTask;
+  /** Delete one of Michael's own messages from the chat: it held his safeword (ADR-0404). */
+  unsend?: (chat: K, messageId: number) => Promise<void>;
   /** Put an emoji reaction on one of Michael's messages (a reply's [react:EMOJI] marker). */
   react?: (chat: K, messageId: number, emoji: string) => Promise<void>;
   /**
@@ -138,6 +146,8 @@ export interface ChatHub<K extends string | number> {
   busy(chat: K): boolean;
   /** An approval question is waiting for this chat's answer. */
   asking(chat: K): boolean;
+  /** He opened full access (ADR-0404): that answers the question waiting here, unless it is one that always needs his own yes. */
+  opened(chat: K, typed: number): "answered" | "stays" | undefined;
 }
 
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
@@ -218,7 +228,7 @@ export function buildTodaySummary(data: TodayData, now: number = Date.now()): st
 }
 
 interface Item { /** When it was received. */ at?: number; text: string; attachments?: Attachments; /** The IMPEX messages it is an inline reply to. */ quoted?: readonly Quoted[]; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number; /** Its entry in the queue file. */ entry?: string; /** Work a restart cut off, carried on in the conversation it was in. */ resume?: Claim; session?: string; /** Said on a live call; `added` holds what he said next, for the running task to take in. */ call?: { added: string[] };
-  /** What he wrote about this request while it ran ("no, make it 6 pm"): the task reads it at its next step (E-1525). */ about?: Item[]; /** In the conversation record already. */ noted?: boolean; /** What this message answers, when the conversation does not show it. */ hint?: string }
+  /** What he wrote about this request while it ran ("no, make it 6 pm"): the task reads it at its next step (E-1525). */ about?: Item[]; /** In the conversation record already. */ noted?: boolean; /** What this message answers, when the conversation does not show it. */ hint?: string; /** Counts from when he sent it, however long it waits its turn. */ fullAccess?: FullAccessTask }
 interface QueueEntry<K> { id: string; chat: K; text: string; files?: string[]; quoted?: readonly Quoted[]; messageId?: number; state: "queued" | "running"; at: string; /** The conversation it runs in and when it began, once it does. */ session?: string; began?: string }
 /** A message that waited longer than this across a restart is reported, not run: it may no longer be wanted. */
 const QUEUE_MAX_AGE_MS = 12 * 3_600_000;
@@ -232,6 +242,8 @@ interface ChatState {
   waiter: { done: (said: "yes" | "no" | "other") => void; tool: string; item?: Item | undefined; again?: boolean } | undefined;
   /** That question as it was sent and when, so an inline reply to another message is not taken for its answer. */
   question?: { text: string; at: number } | undefined;
+  /** What it is about (ADR-0404). */
+  asked?: { stays: boolean; at: number } | undefined;
   running: Promise<void> | undefined;
   approvals: Promise<unknown>; // tail of this chat's approval questions
   /** Tasks running alongside the main one (several messages at once). */
@@ -367,8 +379,10 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const question = { text: approvalQuestion(req), at: Date.now() };
       await sendChat(chat, question.text);
       state.question = question;
+      state.asked = { stays: item === undefined || Boolean(req.stays), at: question.at };
       const said = await nextReply(state, req.tool, item, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
       state.question = undefined;
+      state.asked = undefined;
       if (said === "" || said === "other") req.unanswered = said || "silence";
       if (!signal.aborted) opts.sessionLog?.note(rec(chat), { t: "approval", tool: req.tool, outcome: said === "" ? "timeout" : said === "yes" ? "yes" : "no" });
       return said === "yes"; // only a clear yes approves
@@ -523,6 +537,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           // Read means kept: the task saves it with its conversation in the same step, so it leaves the queue file here.
           : { inbox: () => { const read = (item.about ?? []).splice(0); forget(read.map((m) => m.entry)); return read.map((m) => m.text); } }),
         ...(item.side && sessionOf[key] ? { talk: sessionOf[key] } : {}),
+        ...(item.fullAccess ? { fullAccess: item.fullAccess } : {}),
         approve: (req) => askApproval(chat, req, taskSignal, item),
         ...(attachments?.images?.length ? { images: attachments.images } : {}),
       }).then((reply) => ({ reply }));
@@ -654,8 +669,9 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     attachCall(chat, call) { stateOf(chat).call = call; },
     onSpoken(chat, text, o = {}) {
       const state = stateOf(chat);
-      const words = text.trim().replace(/^\/+/, "");
       const tell = (line: string) => { state.call?.say(line, "command"); };
+      const words = app.safeword.clean(text).trim().replace(/^\/+/, "");
+      if (!words && text.trim()) { tell("I don't take your safeword on a call. Type it in our chat."); return "command"; }
       const running = Boolean(state.abort) || state.side.size > 0;
       const bareStop = saysStop(words);
       if (o.barge && bareStop) { tell("Okay."); return "command"; }
@@ -674,7 +690,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       enqueue(chat, { text: words, call: { added: [] } });
       return "task";
     },
-    askApproval,
+    askApproval: (chat, req, signal) => askApproval(chat, req, signal),
     noteReaction(chat, emoji, said) {
       const state = stateOf(chat);
       state.reactions = [...state.reactions, { reaction: emoji, ...(said ? { said } : {}) }].slice(-5);
@@ -686,6 +702,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     },
     asking(chat) {
       return Boolean(chats.get(chat)?.waiter);
+    },
+    opened(chat, typed) {
+      const state = chats.get(chat);
+      if (!state?.waiter) return undefined;
+      if (!state.asked || state.asked.stays || typed <= state.asked.at) return "stays";
+      state.waiter.done("yes");
+      return "answered";
     },
     async idle() {
       for (;;) {
@@ -703,6 +726,17 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const beside = quoted?.length ? { quoted } : {};
       const send = async (to: K, line: string) => { if (!spoken || !state.call?.say(line, "command")) await sendChat(to, line); };
       const call = spoken ? { call: { added: [] } } : {};
+      if (!opts.fullAccess && !spoken) {
+        // His safeword opens nothing here: it goes out before the message is kept, recorded or read by a model.
+        const heard = app.safeword.hear(text, "elsewhere");
+        const answer = heard.act?.();
+        if (answer) void (async () => {
+          const gone = !heard.secret || (messageId !== undefined && opts.unsend !== undefined && await opts.unsend(chat, messageId).then(() => true, () => false));
+          await send(chat, gone ? answer : `${answer} Delete that message as well, so that nobody reads the word there.`);
+        })();
+        text = heard.text;
+        if (heard.act && !text && !attachments) return;
+      }
       const word = text.trim();
       const running = Boolean(state.abort) || state.side.size > 0;
       const controlled = opts.control && !attachments && !spoken ? opts.control(word) : undefined;
@@ -866,6 +900,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   function take(chat: K, item: Item): void {
       const { text, attachments } = item;
       item.at ??= Date.now();
+      if (opts.fullAccess && !item.call) item.fullAccess ??= opts.fullAccess();
       if (!item.resume && !item.noted) opts.sessionLog?.inbound(rec(chat), { text, ...(attachments?.files?.length ? { files: attachments.files.length } : {}), outcome: text.trim().startsWith("/") ? "command" : "task" });
       item.noted = true;
       if (!item.entry) keep(chat, item);
@@ -894,7 +929,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       // Commands and attachments keep the queue; so does everything once MAX_SIDE side tasks are running.
       if (state.running && !text.trim().startsWith("/") && !attachments && state.side.size < MAX_SIDE && !opts.signal.aborted) {
         state.inbox.pop();
-        const side: Item = { text, side: true, ...(item.quoted ? { quoted: item.quoted } : {}), ...(item.at ? { at: item.at } : {}), ...(messageId !== undefined ? { messageId } : {}), ...(item.entry ? { entry: item.entry } : {}), ...(item.resume ? { resume: item.resume, session: item.session! } : {}), ...(item.call ? { call: item.call } : {}), ...(item.hint ? { hint: item.hint } : {}) };
+        const side: Item = { text, side: true, ...(item.quoted ? { quoted: item.quoted } : {}), ...(item.at ? { at: item.at } : {}), ...(messageId !== undefined ? { messageId } : {}), ...(item.entry ? { entry: item.entry } : {}), ...(item.resume ? { resume: item.resume, session: item.session! } : {}), ...(item.call ? { call: item.call } : {}), ...(item.hint ? { hint: item.hint } : {}), ...(item.fullAccess ? { fullAccess: item.fullAccess } : {}) };
         now(side);
         void process(chat, side).catch((e) => logErr("task_failed", e));
         return;

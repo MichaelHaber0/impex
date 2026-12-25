@@ -365,3 +365,42 @@ test("the pet's speech bubble gets its answer and stays in one conversation; nob
   assert.deepEqual(real.got.map((g) => (JSON.parse(g) as { text: string }).text), ["The meeting is in room four.", "I said room four."]);
   assert.equal(app.sessions.list(9).length, 1);
 });
+
+test("a yes to a question about money, a stored secret or full access counts from his window or his phone alone, also where no window is known", async (t) => {
+  const { app, call } = await impex(t);
+  const asks = (hisOwn: boolean) => app.approvals.ask("s", { tool: "send_note", input: {}, risk: "consequential", reason: "it sends", ...(hisOwn ? { hisOwn: true as const } : {}) });
+  const say = (approve: boolean, proof: Record<string, string> = {}, extra = {}) => call("POST", "/v1/approvals", { id: app.approvals.list()[0]!.id, approve, ...extra }, proof);
+  // A browser tab without the desktop app: an ordinary question as before, this one not.
+  const ordinary = asks(false);
+  assert.equal((await say(true)).status, 200);
+  assert.equal(await ordinary, true);
+  const own = asks(true);
+  const refused = await say(true);
+  assert.equal(refused.status, 403);
+  assert.match(String(refused.json.error), /window or your phone/);
+  assert.equal(app.approvals.list().length, 1, "it still waits");
+  assert.equal((await say(false)).status, 200); // a no is free for everybody
+  assert.equal(await own, false);
+  const phone = asks(true);
+  assert.equal((await say(true, SERVER)).status, 200);
+  assert.equal(await phone, true);
+  const window = asks(true);
+  assert.equal((await say(true, WINDOW)).status, 200);
+  assert.equal(await window, true);
+});
+
+test("yes to everything in this task covers such a question only when it came from his window or his phone", async (t) => {
+  const { app, call } = await impex(t);
+  const req = (hisOwn: boolean) => ({ tool: "send_note", input: {}, risk: "consequential" as const, reason: "it sends", ...(hisOwn ? { hisOwn: true as const } : {}) });
+  for (const [proof, left] of [[{}, 1], [SERVER, 0]] as const) {
+    const approve = app.approvals.approver("s", new AbortController().signal);
+    const first = approve(req(false));
+    await call("POST", "/v1/approvals", { id: app.approvals.list()[0]!.id, approve: true, all: true }, proof);
+    assert.equal(await first, true);
+    assert.equal(await approve(req(false)), true);
+    const next = approve(req(true));
+    assert.equal(app.approvals.list().length, left);
+    for (const p of app.approvals.list()) app.approvals.answer(p.id, false);
+    assert.equal(await next, left === 0);
+  }
+});

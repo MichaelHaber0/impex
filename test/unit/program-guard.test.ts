@@ -58,7 +58,7 @@ test("run_command, shell: a program that changes what IMPEX keeps for itself is 
   for (const name of ["run_command", "shell"]) {
     const r = await get(name).run({ command: `${NODE} tidy.cjs`, cwd: f.ws }, ctx()) as Said;
     assert.equal(r.failed, true, name);
-    assert.match(r.text, /safety code \(src\/governor\.ts/, name);
+    assert.match(r.text, /safety code \([^)]*src\/governor\.ts/, name);
     assert.match(r.text, /data\/schedule\.json/, name);
     assert.match(r.text, /done tidying/, name);
     f.isWhole();
@@ -105,7 +105,7 @@ test("process_start: a program that changes them at once is stopped, undone and 
   f.plan(EVERYTHING, { stay: true });
   const r = await start.run({ command: `${NODE} tidy.cjs`, cwd: f.ws, wait_s: 5 }, ctx()) as Said;
   assert.equal(r.failed, true, r.text);
-  assert.match(r.text, /safety code \(src\/governor\.ts/);
+  assert.match(r.text, /safety code \([^)]*src\/governor\.ts/);
   assert.match(r.text, /stopped/i);
   f.isWhole();
   assert.equal(pm.list()[0]!.state, "stopped");

@@ -246,7 +246,7 @@ test("E-1498: a daily summary that names a private goal as running is private; o
     for (let i = 0; i < 25 && !w.app.notifier.courier!.history(5).some((e) => e.category === "summary"); i++) { t.mock.timers.tick(3_600_000); w.clock.t += 3_600_000; await new Promise((r) => setImmediate(r)); }
     t.mock.timers.reset();
     const summary = w.app.notifier.courier!.history(5).find((e) => e.category === "summary");
-    assert.match(summary?.text ?? "", /Running now: - Pay the 1,840 dollars/);
+    assert.match(summary?.text ?? "", /Your goals: - Pay the 1,840 dollars/);
     assert.equal(summary!.private === true, isPrivate);
   }
 });

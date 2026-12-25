@@ -62,10 +62,10 @@ const base = () => `http://127.0.0.1:${port}`;
 const settings = (extra = "") => fs.writeFileSync(path.join(copy, ".env"), `my own note\n${token && `IMPEX_API_TOKEN=${token}\n`}IMPEX_API_PORT=${port}\nIMPEX_KEYLESS=on\nIMPEX_SELF_IMPROVE=on\nIMPEX_PC_CONTROL=on\n${extra}IMPEX_DISCOVER="off"`);
 
 let theWindow: ChildProcess | undefined;
-const hook = path.join(folder, "hook.cjs"); // loaded before the window's own program: remembers Electron, and its menus for `tray`
+const hook = path.join(folder, "hook.cjs"); // loaded before the window's own program: remembers its menus, for `tray`
 function openWindow(first: boolean): ChildProcess {
   const { ELECTRON_RUN_AS_NODE: _run, IMPEX_DATA_DIR: _data, ...env } = process.env;
-  if (first) fs.writeFileSync(hook, 'const { Menu } = (globalThis.itsElectron = require("electron")); const build = Menu.buildFromTemplate; globalThis.menus = []; Menu.buildFromTemplate = (t) => { const m = build(t); menus.push(m); return m; };\n');
+  if (first) fs.writeFileSync(hook, 'const { Menu } = require("electron"); const build = Menu.buildFromTemplate; globalThis.menus = []; Menu.buildFromTemplate = (t) => { const m = build(t); menus.push(m); return m; };\n');
   const flags = [...(first ? [`--inspect=127.0.0.1:${inspect}`, "-r", hook] : []), ...(WINDOWS ? [] : ["--no-sandbox", "--disable-gpu"])];
   return spawn(electron, [...flags, path.join(copy, "src", "desktop", "electron"), `--node=${process.execPath}`], { env: { ...env, ...itsPlace }, stdio: "ignore" });
 }
@@ -79,24 +79,26 @@ async function mainProcess(): Promise<(code: string) => Promise<unknown>> {
       const [at] = (await (await fetch(`http://127.0.0.1:${inspect}/json/list`)).json()) as Array<{ webSocketDebuggerUrl: string }>;
       const line = (ws = new WebSocket(at!.webSocketDebuggerUrl));
       const program = await onLine(line);
-      // Electron is what the hook was given. A `require("electron")` from here, before Electron has set itself up, finds the npm package of
-      // that name, whose whole content is the path of the program, and from then on every later one in that process gets the same.
-      await program('if (!electron) throw new Error("it is still starting"); return 1;');
+      // In the middle of its start the program does not know `require` yet, and the line that asked then never gets to know it: the next try has its own.
+      if ((await program.ready()) !== true) throw new Error("Electron is not ready yet");
       letGo = () => { line.close(); ask = async () => { throw new Error("the window is gone"); }; }; // a program that is looked at waits for the onlooker before it ends
       return program;
     } catch (e) { why = e; ws?.close(); await sleep(500); }
   }
   throw new Error(`the window did not start: ${why instanceof Error ? why.message : String(why)}`);
 }
-async function onLine(ws: WebSocket): Promise<(code: string) => Promise<unknown>> {
+async function onLine(ws: WebSocket): Promise<((code: string) => Promise<unknown>) & { ready(): Promise<unknown> }> {
   await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("no connection to the window's program")); });
   const waiting = new Map<number, (m: { result?: { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string } } } }) => void>();
   ws.onmessage = (e) => { const m = JSON.parse(String(e.data)) as { id?: number }; if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } };
   let id = 0;
-  return (code) => new Promise((resolve, reject) => {
+  const evaluate = (expression: string) => new Promise<unknown>((resolve, reject) => {
     waiting.set(++id, ({ result }) => (result?.exceptionDetails ? reject(new Error(result.exceptionDetails.exception?.description ?? "failed in the window")) : resolve(result?.result?.value)));
-    ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression: `((electron) => { ${code} })(globalThis.itsElectron)`, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
+    ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, includeCommandLineAPI: true, returnByValue: true, awaitPromise: true } }));
   });
+  // Asked for before Electron has put itself in place, "electron" is npm's package of that name, and stays it for as long as the program runs. So
+  // `ready` does not ask for it: the hook has, at the right moment, once `menus` is there (E-1203).
+  return Object.assign((code: string) => evaluate(`((electron) => { ${code} })(require("electron"))`), { ready: () => evaluate('typeof require === "function" && Array.isArray(globalThis.menus)') });
 }
 
 let ask: (code: string) => Promise<unknown> = async () => undefined;

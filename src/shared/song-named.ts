@@ -35,7 +35,7 @@ function read(reply: string): Read {
   const take = (title: string, artist = "") => { songs.push({ title: clean(title), artist: artist.replace(/[\s'’_-]+$/, "") }); return SONG; };
   // In bold: a title when it looks like one, else what stands in it. "**"Daisy Bell"** by **The Bicycles**" is the same without the marks.
   let said = reply.slice(0, 6000).replace(/[\uE000\uE001]/g, " ").replace(/[^\S\n]+/g, " ").replace(/\n{2,}/g, "\n\n").replace(/[*_]{1,3}(?=["“])|(?<=["”])[*_]{1,3}/g, "")
-    .replace(/(?<![\p{L}\p{N}*_])([*_]{1,3})([^*_"“”\n]{1,80})\1(?![\p{L}\p{N}])/gu, (_, __, inside: string, at: number, all: string) => (isTitle(inside) && !inside.trim().endsWith(":") && !/\bby\s+$/.test(all.slice(0, at)) && wordsOf(inside).length > 1 ? `“${inside.trim()}”` : inside));
+    .replace(/(?<![\p{L}\p{N}*_])([*_]{1,3})([^*_"“”\n]{1,80})\1(?![\p{L}\p{N}])/gu, (whole, __, inside: string, at: number, all: string) => (isTitle(inside) && !inside.trim().endsWith(":") && !/\bby\s+$/.test(all.slice(0, at)) && (wordsOf(inside).length > 1 || /^\s+by\s+\p{Lu}/u.test(all.slice(at + whole.length, at + whole.length + 20))) ? `“${inside.trim()}”` : inside));
   const row = ON_A_ROW.exec(said);
   if (row) said = said.replace(row[0], () => `It's “${clean(row[2]!)}”${BY_A_ROW.test(said) ? ` by ${BY_A_ROW.exec(said)![1]}` : ""}.`);
   said = said.replace(BARE, (whole: string, front: string, title: string, artist: string) => (isTitle(title) && (/\p{L}/u.test(front) || /^\s*(?:$|[^\p{L}\p{N}\s])/u.test(said.slice(whole.length))) ? `${front}“${title}” by ${artist}` : whole));

@@ -3,7 +3,7 @@
 // only state IMPEX already keeps; it holds no task text beyond a clipped title and goal need, never a reply or a key.
 // Served as GET /v1/ops and by the /ops command, so "why did that goal stop" needs no digging in logs.
 import type { App } from "../app.ts";
-import type { Goal } from "../goals/store.ts";
+import { type Goal, workedMs } from "../goals/store.ts";
 import { missionState, STATE_WORDS, type MissionState } from "../missions/state.ts";
 import type { Job } from "../scheduler/store.ts";
 import type { HaltState } from "../shared/halt.ts";
@@ -81,7 +81,7 @@ export function missionRow(g: Goal, nowMs: number, defaultHours: number, halted 
     : g.status;
   return {
     id: g.id, title: clip(g.title, 80), status: g.status, rounds: g.rounds, maxRounds: g.maxRounds,
-    hoursUsed: Math.round(((nowMs - Date.parse(g.startedAt ?? g.createdAt)) / 3_600_000) * 10) / 10, maxHours: hours,
+    hoursUsed: Math.round((workedMs(g, nowMs) / 3_600_000) * 10) / 10, maxHours: hours,
     costUsd: Math.round(g.costUsd * 10000) / 10000, state, stage: stage.state, ...(stage.why ? { stageWhy: clip(stage.why, 200) } : {}),
     ...(g.dueAt ? { dueInHours: Math.round(((Date.parse(g.dueAt) - nowMs) / 3_600_000) * 10) / 10 } : {}),
     ...(g.needs ? { needs: clip(g.needs, 200) } : {}), nextRunAt: g.nextRunAt,

@@ -124,7 +124,8 @@ test("relay: the task knows his own words: this message, the task it carries on,
 /** The server's tool on a stand-in for the PC that knows only the fields it is given. */
 async function sent(wish: ReturnType<typeof handOn>, knows: string[]) {
   const bodies: Array<Record<string, unknown>> = [];
-  const f = (async (_u: string, init: RequestInit) => {
+  const f = (async (u: string, init: RequestInit) => {
+    if (u.endsWith("/health")) return new Response("{}");
     const b = JSON.parse(String(init.body)) as Record<string, unknown>;
     bodies.push(b);
     const unknown = Object.keys(b).filter((x) => !knows.includes(x));
@@ -236,8 +237,8 @@ test("relay: a goal takes his no along, here and on the server; IMPEX's own idea
     assert.equal(await made(his("What is in the archive?"), plain, where), `${plain}\n${FREE_ONLY}`, "nobody asked for a goal");
     assert.equal(await made({ said: [], unattended: "a scheduled task", objective: "Index it" }, plain, where), `${plain}\n${FREE_ONLY}`);
     assert.equal(await made(undefined, plain, where), plain, "his own panel");
-    const long = await made(his("Index the archive in the background, no paid models"), `Use Opus. ${"x".repeat(1990)}`, where);
-    assert.ok(long.length <= 2000 && long.endsWith(`\n${FREE_ONLY}`), "it fits what the server takes");
+    const long = await made(his("Index the archive in the background, no paid models"), `Use Opus. ${"x".repeat(3990)}`, where);
+    assert.ok(long.length <= 4000 && long.endsWith(`\n${FREE_ONLY}`), "it fits what the server takes");
     assert.equal(handOn(his(long)).freeOnly, true, "and is heard, whatever the brief says");
   }
 });

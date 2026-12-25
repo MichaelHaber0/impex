@@ -41,7 +41,7 @@ test("'take a screenshot of my PC' from the owner's chat runs on the PC and the 
   await channel.kick();
   await channel.idle();
   await new Promise((r) => setTimeout(r, 50));
-  assert.deepEqual(pc.calls.filter((c) => c !== "GET /v1/approvals"), ["POST /v1/messages", "POST /v1/pc/file"]);
+  assert.deepEqual(pc.calls.filter((c) => c !== "GET /v1/approvals"), ["GET /health", "POST /v1/messages", "POST /v1/pc/file"]);
   assert.ok(paths.includes("POST /v1/projects/pho_prj_local/attachments"), "the picture was uploaded to iMessage");
   const types = sent.map((s) => s.content.type);
   assert.ok(types.includes("attachment"), "and sent as an attachment: " + types.join(","));
