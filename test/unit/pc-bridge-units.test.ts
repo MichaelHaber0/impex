@@ -15,7 +15,7 @@ test("the units open one port, the bridge's, inside IMPEX's network and lead to 
   assert.match(unit("impex-pc-bridge.socket"), /^PrivateNetwork=yes$/m);
   assert.match(unit("impex-pc-bridge.socket"), /^ExecStartPre=\S*grep -qw landlock /m, "no way without the fence's kernel part");
   assert.match(unit("impex-pc-bridge.service"), new RegExp(`^ExecStart=\\S+systemd-socket-proxyd .*127\\.0\\.0\\.1:${BRIDGE_PORT}$`, "m"));
-  assert.doesNotMatch(unit("impex-pc-bridge.service").replace(/^#.*$/gm, ""), /PrivateNetwork=yes|impex\.service/);
+  assert.doesNotMatch(unit("impex-pc-bridge.service").replace(/^#.*$/gm, ""), /PrivateNetwork=yes|impex\.service|^(?:Requires|BindsTo|Wants)=/m);
 });
 
 // Real systemd, with a stand-in for IMPEX; only on GitHub's throw-away machine, never on a computer that somebody uses.

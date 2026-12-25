@@ -1,7 +1,8 @@
 [Unit]
-# Started by its socket. It names impex.service nowhere: a request must never start or hold IMPEX while it stops (E-2091).
+# Started by its socket. It needs neither the socket nor IMPEX (no Requires, no BindsTo): a request that comes while IMPEX stops
+# would start them again and systemd would cancel the stop (E-2092). PartOf only ends it together with its socket.
 Description=Hand IMPEX's requests on to the tunnel to the owner's PC (E-2045)
-Requires=impex-pc-bridge.socket
+PartOf=impex-pc-bridge.socket
 After=impex-pc-bridge.socket
 
 [Service]
