@@ -8,6 +8,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { CLEARED } from "../../src/brain/compact.ts";
+import { TRIMMED } from "../../src/models/providers/fit.ts";
 import { INPUT_SHORTENED, keepRecentResults, runTask, SHORTENED, type TaskOptions } from "../../src/brain/agent.ts";
 import { clearOldResults, recentFrom } from "../../src/brain/compact.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
@@ -120,6 +122,13 @@ test("E-2050, live 2026-12-24: IMPEX's own note about a shortened text is never 
   const answers = groq.calls[1]!.messages.filter((m) => m.role === "tool").map((m) => m.text);
   assert.match(answers[0]!, /^Not run: "content" holds IMPEX's own note about a text that is not repeated\. .*Send that text in full/, answers[0]);
   assert.match(answers[1]!, /^Not run: "content" holds IMPEX's own note/, answers[1]);
+  // E-2168: also as the whole text, and inside a text that is itself JSON.
+  for (const content of [SHORTENED, CLEARED, TRIMMED, JSON.stringify({ html: old })]) {
+    const one = setup([{ reply: "", stopReason: "tool_use", toolCalls: [call("e", "save_file", { path: "e.html", content })] }, { reply: "Not saved." }]);
+    one.opts.tools = createToolRegistry([readPage, keep]);
+    await runTask(one.opts, [], "save the page");
+    assert.deepEqual(saved, [whole], content.slice(0, 80));
+  }
   // Text about such notes is no copy of one.
   const about = "The note starts with [IMPEX: and says how many more characters were sent. [Shortened to save tokens] is another.";
   const other = setup([{ reply: "", stopReason: "tool_use", toolCalls: [call("d", "save_file", { path: "d.md", content: about })] }, { reply: "Saved." }]);

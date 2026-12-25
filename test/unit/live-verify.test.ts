@@ -220,6 +220,7 @@ test("site: corrections (fix) are judged together with the description they corr
   const menu = step("site_check", { output: 'Result: PASS (0 blocker, 0 major)\nFlow "open the menu" (mobile): passed' });
   assert.match(verdict(step("site_build", { input: whole(true) }), fix({ at: "pages.0.sections.0" }), menu).evidence, /no wholesale inquiry form/, "E-2066: a flow that is about no form shows no form");
   assert.equal(verdict(step("site_build", { input: whole(true) }), refused(false), tested).result, "PASS", "a refused description nobody followed up changed nothing");
+  for (const input of [{}, { dir: "site", removed: ["the map"] }]) assert.equal(verdict(step("site_build", { input: whole(true) }), step("site_build", { ok: false, input, output: "arguments were not valid JSON" }), fix(title), tested).result, "PASS", `E-2167: a call without a description replaces none: ${JSON.stringify(input)}`);
 });
 
 test("site: the check's flows are read from its record, because a step's output is cut to 500 characters (E-1982, live 2026-12-24)", () => {

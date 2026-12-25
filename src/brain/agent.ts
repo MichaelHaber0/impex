@@ -645,7 +645,7 @@ const PLAN_ALIAS = /^(?:(?:edit|set|create|make|write|save|new)_?plan|plan|plann
 
 /** Where a call holds one of IMPEX's own notes about a text it does not repeat. Copied into a call, a tool wrote it down as content (E-2050). */
 function copiedNote(value: unknown, at = ""): string | undefined {
-  if (typeof value === "string") return /\[IMPEX: \d+ more characters were sent here\./.test(value) || [SHORTENED, CLEARED, TRIMMED].some((n) => value.includes(`\n${n}`)) ? at : undefined;
+  if (typeof value === "string") return /\[IMPEX: \d+ more characters were sent here\./.test(value) || [SHORTENED, CLEARED, TRIMMED].some((n) => value.startsWith(n) || value.includes(`\n${n}`) || value.includes(`\\n${n}`)) ? at : undefined;
   if (typeof value !== "object" || value === null) return undefined;
   for (const [k, v] of Object.entries(value)) { const hit = copiedNote(v, at ? `${at}.${k}` : k); if (hit !== undefined) return hit; }
   return undefined;

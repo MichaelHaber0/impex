@@ -244,7 +244,9 @@ export function assessSite(r: Reply): Verdict {
   // E-881/E-883: the wholesale form was dropped while the reply said it was there.
   // A correction ("fix") holds only what changes, so it is read together with the description it corrects, a refused one included.
   const upTo = r.steps.findLastIndex((s) => OK(s, "site_build")), sent = r.steps.slice(0, upTo + 1).filter((s) => s.tool === "site_build");
-  const whole = Math.max(0, sent.findLastIndex((s) => (s.input as { fix?: unknown } | undefined)?.fix === undefined));
+  // A call that describes nothing (lost arguments, or only the reason for a removal) replaces no description (E-2167).
+  const describes = (s: StepRecord) => { const i = (s.input ?? {}) as Record<string, unknown>; return i.fix === undefined && Object.keys(i).some((k) => !["workspace", "dir", "removed"].includes(k)); };
+  const whole = Math.max(0, sent.findLastIndex(describes));
   const text = JSON.stringify(sent.slice(whole).map((s) => s.input)), corrected = whole < sent.length - 1;
   // What a correction took out shows in the last check alone: it fills in and sends every form it meets, and names the flow. Its
   // record holds that line; the output of a step is cut to 500 characters, before the flows are named (E-1982).
