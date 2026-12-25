@@ -263,19 +263,24 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
       const service = cfg.targets[sw.target].services.find((x) => x.unit === s.unit);
       // Before the first look at its health: with the socket closed even a service that runs well gives no answer.
       let shut = false;
+      // A helper gets a second try and is then reported: it must not make every run restart IMPEX again.
+      const helpers = async () => { for (const u of service.after ?? []) await attempt(() => ctl("restart", u).catch(() => ctl("restart", u))); };
       if (service.front) await attempt(() => ctl("start", ...service.front).catch((e) => { shut = true; throw e; }), true);
       // The old release was started by an earlier run: only the socket is still missing.
       if (shut && s.started) return;
       // A disk so full that the end of this cannot be written down brings every run back here: what runs well is then left alone.
       // The same for one that was never switched: nobody is cut off for a fault of the other service.
       // Asked for a while: one missed answer is no reason to cut people off.
-      if ((s.started || !s.switched) && !await healthy(service, Math.min(20, service.healthSeconds))) return;
+      if ((s.started || !s.switched) && !await healthy(service, Math.min(20, service.healthSeconds))) {
+        // Stopped for its copy and awake again through its socket: the helper that went down with that socket is not.
+        if (s.touched && !s.switched) await helpers();
+        return;
+      }
       await ctl("restart", s.unit);
       s.started = loaded;
       if (service.front && !shut) await attempt(() => ctl("start", ...service.front), true);
       const bad = shut ? "" : await healthy(service, service.healthSeconds);
-      // A helper gets a second try and is then reported: it must not make every run restart IMPEX again.
-      for (const u of service.after ?? []) await attempt(() => ctl("restart", u).catch(() => ctl("restart", u)));
+      await helpers();
       // Restarted on its own drop-in and still ill: another restart every three minutes would not help it.
       if (bad) problems.push(`${s.unit}: ${bad}`);
     }, true);
@@ -377,6 +382,8 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     for (const s of target.services) {
       const text = fs.readFileSync(s.dropIn, "utf8");
       const { old } = switchDropIn(text, s.release, "");
+      // A later drop-in (a move by hand has a name of its own) would win over this one: nothing would change, and it would be told as live.
+      if (!(await ctl("show", s.unit, "-p", "ExecStart,WorkingDirectory")).includes(old)) throw new Error(`${s.unit} does not run what ${path.basename(s.dropIn)} names`);
       const dir = await release(name, commit, old);
       services.push({ unit: s.unit, dropIn: s.dropIn, old, dir, text: switchDropIn(text, s.release, dir).text });
     }
@@ -406,7 +413,7 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
         }
         if (data) {
           const copy = path.join(saved, service.data ? `data-${s.unit}` : "data");
-          state.switching.half = copy; save();
+          state.switching.half = copy; state.switching.services.find((x) => x.unit === s.unit).touched = true; save();
           // Stopped while it is copied: a database copied under a running program can be torn.
           await stopWhole(ctl, service);
           const real = { ...data, path: fs.realpathSync(data.path) }; // with DynamicUser the folder is a link to private/, and a link would be copied as a link

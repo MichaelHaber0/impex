@@ -42,6 +42,9 @@ internet over HTTPS only. With the PC off, an approved security repair waited fo
       `after` (measured with real systemd, 2026-12-25).
     - A change of `deploy/impex-public-memory.conf` or of the units says `hands`.
 
+11. **The drop-in must be the one that decides.** Before anything stops, systemd has to show the folder that the configured drop-in names. After a
+    move by hand with a later file name the updater refuses instead of editing a file without effect.
+
 ## How to deploy
 One pull request and one yes. When the release commit is reviewed and green, add a commit on top that names it in `deploy/live.json`, put `[live]` in
 the title, and ask the owner "merge, and let it go live on your server?". Use a merge commit: a squash or rebase leaves the named

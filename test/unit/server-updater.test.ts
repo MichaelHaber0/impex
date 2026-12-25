@@ -58,6 +58,7 @@ async function world(t: TestContext, base = os.tmpdir()): Promise<World> {
   }
   // Stands in for systemd: a restart runs the release that the drop-in names; the "process number" counts the starts.
   fs.writeFileSync(p("systemctl"), `#!/bin/sh
+if [ "$1 $4" = "show ExecStart,WorkingDirectory" ]; then grep ExecStart "${p("conf")}/$2"; exit 0; fi # only a look, not noted
 echo "$@" >> "${p("calls")}"
 case "$1" in
   restart) [ -e "${p("conf")}/$2" ] || exit 0
@@ -332,6 +333,37 @@ test("the public line: two targets that wait for different commits do not ask Gi
   for (let i = 0; i < 4; i++) await u.update(w.cfg, { get: (a: string, o: RequestInit) => { if (a.includes("/actions/")) n++; return get(a, o); }, now: () => w.at.now + (Date.now() - start) });
   assert.equal(Object.values(JSON.parse(fs.readFileSync(w.p("status.json"), "utf8")).targets as Record<string, Told>).map((x) => x.result).join(), "waiting,waiting");
   assert.equal(n, 4, "two workflows for each of two commits, once");
+});
+
+/** The relay of the line, as on the server: closing the broker's socket stops it, only a start of its own (or of the line) brings it back. */
+function relay(w: World) {
+  const T = (w.cfg.targets as { line: { services: (Service & { after?: string[] })[] } }).line;
+  T.services[0]!.front = ["bsock"]; T.services[0]!.after = ["brelay"];
+  wrap(w, "", `case "$*" in "stop "*bsock*) : > "${w.p("relaydown")}";; "restart brelay"|"restart line") rm -f "${w.p("relaydown")}";; esac`);
+}
+
+test("the public line: the broker's copy fails (here: its folder cannot be read): afterwards the line has its broker again, relay and all", posix, async (t) => {
+  const w = await people(t); relay(w);
+  (w.cfg.targets as { line: { services: { data: { path: string; skip?: string[] } }[] } }).line.services[0]!.data = { path: w.p("bills") };
+  // Something starts the broker during its copy: the copy does not count.
+  fs.renameSync(w.p("systemctl"), w.p("real2"));
+  fs.writeFileSync(w.p("systemctl"), `#!/bin/sh\nif [ "$1 $2 $4" = "show broker ActiveState" ] && [ ! -e "${w.p("w1")}" ]; then : > "${w.p("w1")}"; rm -f "${w.p("units/broker.down")}"; fi\nexec "${w.p("real2")}" "$@"\n`, { mode: 0o755 });
+  w.approve({ line: { commit: w.one } });
+  const s = await w.go();
+  assert.equal(s.targets.line!.result, "failed", s.targets.line!.detail);
+  assert.ok(!fs.existsSync(w.p("relaydown")), `the relay is down, told: ${s.targets.line!.detail}`);
+  assert.doesNotMatch(w.calls(), /(stop|restart).* line/);
+});
+
+test("the public line: another drop-in, later in the alphabet, decides what runs: refused before anything is stopped, never told as live", posix, async (t) => {
+  const w = await people(t);
+  // What systemd would show then: the unit runs the folder of the other drop-in.
+  fs.renameSync(w.p("systemctl"), w.p("real"));
+  fs.writeFileSync(w.p("systemctl"), `#!/bin/sh\ncase "$*" in *ExecStart*) echo "ExecStart={ path=/usr/bin/node ; argv[]=/usr/bin/node /opt/by-hand/src/x.ts ; }"; echo WorkingDirectory=/opt/by-hand; exit 0;; esac\nexec "${w.p("real")}" "$@"\n`, { mode: 0o755 });
+  w.approve({ line: { commit: w.one } });
+  const s = await w.go();
+  assert.notEqual(s.targets.line!.result, "live");
+  assert.doesNotMatch(w.calls(), /^(stop|restart)/m);
 });
 
 test("the public line's own configuration fits the line: its tables, its journal and its drop-ins", posix, async (t) => {
