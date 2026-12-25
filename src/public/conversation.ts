@@ -10,7 +10,7 @@ import type { Tool, ToolResult } from "../tools/registry.ts";
 import { Budget, abilityRegistry, declare, type Ability } from "./abilities.ts";
 import type { Control } from "./control.ts";
 import { detectWish, feedbackTool, reply as feedbackReply, type Feedback, type SubmitResult } from "./feedback.ts";
-import { asksForFile, fileFrom, fileTools, fileWish, TurnFiles, type TurnFile } from "./files.ts";
+import { asksForFile, fileFrom, fileTools, fileWish, makeItNow, TurnFiles, type TurnFile } from "./files.ts";
 import { helpLine, namesHelpLine } from "./help-line.ts";
 import type { JobQueue } from "./jobs.ts";
 import { FILES_SYSTEM, firstLook, keptFileTools, NO_FILES_NOW, PICTURE_GONE, plainName } from "./kept-files.ts";
@@ -39,6 +39,7 @@ import { asksForNow, askToRemember, inUsersWords, notRemembered, ownSentence, pl
 import { QuotaError, START_WORDS, tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { calendarSays, wrongWeekday } from "../shared/weekdays.ts";
 import { askedBefore, askedSomething, COMMON_SENSE, LAST_ANSWER_WRONG, needsTalk, rejectsAnswer } from "../shared/common-sense.ts";
+import { answersQuestion, exchanges, goesBackTo, needsFromHim } from "../shared/his-answer.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
 import { quoteLines, repliesTo } from "../shared/quoted.ts";
@@ -176,6 +177,8 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 /** `again`: nobody could answer and the caller keeps the message (`keep`): ask again then. `urgent`: the reply must be sent in any case. */
 export interface TurnResult { reply: string; limited?: string; again?: number; vision?: boolean; retryAt?: number; urgent?: boolean; model?: string; memorySaved?: string[]; files?: TurnFile[]; urls?: string[] }
 
+const ordersFile = (text: string): boolean => asksForFile(text) !== undefined;
+
 export class PlatformChat {
   private readonly store: TenantStore;
   private readonly gate: ModelGate;
@@ -237,7 +240,7 @@ export class PlatformChat {
     }
   }
 
-  private tools(t: Tenant, conversation: string, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], only: ReadonlySet<string> | undefined, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot) {
+  private tools(t: Tenant, conversation: string, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }, said: readonly Said[], only: ReadonlySet<string> | undefined, filesOf: string | undefined, sentAt: number | undefined, asks: string[], forgot: Forgot, request = userText) {
     const clock = this.now, state = this.state, dayZone = () => this.state?.zone(t.account) ?? this.likelyZone(t.account); // `this` inside a tool object is the tool, not the conversation
     const rememberTool: Tool<z.infer<typeof remember>> = {
       name: "remember", description: "Save something the user asked you to remember, in their words.", risk: "reversible", input: remember,
@@ -270,7 +273,7 @@ export class PlatformChat {
       },
     };
     const w = webTools(web, this.fetch);
-    const f = fileTools(files, (x) => web.linked(x, "document"));
+    const f = fileTools(files, (x) => web.linked(x, "document"), asksForFile(request));
     const abilities: Ability<any>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
       declare({ tool: calculate, permissions: [], cost: "$0" }),
       declare({ tool: rememberTool, permissions: ["tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.remember }),
@@ -297,7 +300,7 @@ export class PlatformChat {
       );
     }
     if (this.jobs) {
-      const r = reminderTools({ account: t.account, ...(sentAt === undefined ? {} : { sentAt }), jobs: this.jobs, userText, tainted: () => web.tainted, now: this.now, zone: () => this.state?.zone(t.account) });
+      const r = reminderTools({ account: t.account, ...(sentAt === undefined ? {} : { sentAt }), jobs: this.jobs, userText, request, tainted: () => web.tainted, now: this.now, zone: () => this.state?.zone(t.account) });
       abilities.push(
         declare({ tool: r.set, permissions: ["tenant.reminders"], cost: "$0", perDay: ALLOWANCES.set_reminder }),
         declare({ tool: r.list, permissions: ["tenant.reminders"], cost: "$0", perDay: ALLOWANCES.list_reminders }),
@@ -336,7 +339,7 @@ export class PlatformChat {
       );
     }
     if (this.work) {
-      const j = workTools({ account: t.account, desk: this.work, userText, tainted: () => web.tainted, zone, links: (x) => urlsIn(x).filter((u) => web.vouched.has(u)) });
+      const j = workTools({ account: t.account, desk: this.work, userText: request, tainted: () => web.tainted, zone, links: (x) => urlsIn(x).filter((u) => web.vouched.has(u)) });
       abilities.push(
         declare({ tool: j.start, permissions: ["tenant.jobs"], cost: "$0", perDay: ALLOWANCES.start_job }),
         declare({ tool: j.schedule, permissions: ["tenant.jobs"], cost: "$0", perDay: ALLOWANCES.schedule_job }),
@@ -567,7 +570,11 @@ export class PlatformChat {
       const answeredBefore = history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "";
       const aboutLast = repliesTo(answeredBefore, o.quoted); // an inline reply to an older message is about that one
       const rejected = aboutLast && Boolean(answeredBefore) && rejectsAnswer(text) && !askedSomething(answeredBefore);
-      const meant = rejected ? `${askedBefore(saidBefore)}\n${text}`.trim() : text;
+      // IMPEX had asked for something, and this message gives it: what they wanted before goes on, with its tools, its words and its file (E-2016).
+      const gives = text.replace(/\[Voice note\]\s*/g, "").trim() || (images.length ? "(a picture)" : fileTexts.length ? "(a file)" : "");
+      const back = bg || rejected || !aboutLast ? [] : goesBackTo(gives, exchanges(history.map((m) => (m.role === "user" ? { ...m, text: m.text.replace(/\[file [^[\]]*\]/g, "").trim() } : m))), ordersFile);
+      const request = [...back, text].join("\n").trim(); // all they said of it, not only the newest message
+      const meant = rejected ? `${askedBefore(saidBefore)}\n${text}`.trim() : request;
       // A text chat is one conversation for good: what was said before the last dozen messages is found by its words (E-1456).
       const r = t.recall(bg ? bg.said : meant, { now: this.now(), seen: new Set([...history.map((m) => m.id), ...(mine === undefined ? [] : [mine])]) });
       // Files from earlier messages, and one of this message that is longer than what is shown of it.
@@ -588,7 +595,7 @@ export class PlatformChat {
       const MAX_OUT = 2000; // a report goes out as make_document's argument, so the reply allowance must fit one
       const saved: string[] = [], asks: string[] = []; // asks: saved only if the person says yes to it
       const forgot: Forgot = { conversation, mine, lines: [] };
-      const web = new WebTurn(bg ? bg.said : text, [...context, ...history.map((m) => m.text)].join("\n"),
+      const web = new WebTurn(bg ? bg.said : request, [...context, ...history.map((m) => m.text)].join("\n"),
         bg ? { shown: { vouched: new Set(bg.urls), listed: new Set() } } : { linked: history.filter((m) => m.role === "user").map((m) => m.text), shown: this.shown.get(conversation) });
       if (!bg) {
         this.shown.delete(conversation); // the newest at the end
@@ -605,7 +612,7 @@ export class PlatformChat {
       const found = this.feedback && !bg ? detectWish(text) : { signal: "none" as const, excerpt: "" };
       if (this.feedback && found.signal === "explicit" && !o.waited) wish.result = this.feedback.submit(account, found.excerpt, "rule");
       const tools = this.tools(t, conversation, text, saved, web, files, { uploads, previews, turnStart, lastReply: answeredBefore }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish,
-        [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse().map((m) => ({ text: m.text.replace(/\[file [^[\]]*\]/g, ""), at: m.at }))], bg && (bg.files === false ? FINDING_TOOLS : BACKGROUND_TOOLS), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot); // a file's name is not what the person typed (E-1511)
+        [{ text, at: o.waited?.since ?? turnStart }, ...history.filter((m) => m.role === "user").reverse().map((m) => ({ text: m.text.replace(/\[file [^[\]]*\]/g, ""), at: m.at }))], bg && (bg.files === false ? FINDING_TOOLS : BACKGROUND_TOOLS), reopen ? conversation : undefined, o.waited?.joined ? undefined : o.waited?.since, asks, forgot, request); // a file's name is not what the person typed (E-1511)
       // The time is IMPEX's own text, not the user's: reminders need it.
       const zone = this.state?.zone(account), likely = zone ? undefined : this.likelyZone(account);
       const time = clockLine(this.now(), zone, likely, bg !== undefined || !this.state);
@@ -693,9 +700,13 @@ export class PlatformChat {
       let lookups = 0;
       let closing = false; // the rounds are used up: words only, from what the tools gave (E-1440)
       let written = "", goOns = 0, unfinished = false; // the parts so far of an answer longer than one call may write (E-1621)
-      const wants = o.voice ? undefined : bg ? (bg.files === false ? undefined : fileWish(bg.said)) : asksForFile(text); // the file IMPEX makes itself when no tool did (E-1626)
+      const order = back.findLast(ordersFile), ordered = asksForFile(order ?? "");
+      const wants = o.voice ? undefined : bg ? (bg.files === false ? undefined : fileWish(bg.said)) : asksForFile(text) ?? (back.length && answersQuestion(gives, answeredBefore, back.join("\n"), ordersFile) === "yes" ? ordered : undefined); // the file IMPEX makes itself when no tool did (E-1626)
       const madeNone = () => (files.files.length ? undefined : wants);
-      const long = !bg && !o.voice && wantsLongText(text); // it takes a free model longer than an answer does (E-1628)
+      /** A question back or a sentence is no document; what has a title or a table is one, and IMPEX makes the file of it. */
+      const isWhole = (answer: string) => answer.length >= (closing ? 200 : /^(?:#{1,3} |\|)/m.test(answer) ? 300 : 700);
+      const fileMissing = (answer: string) => { const kind = bg || did.has("start_job") || did.has("schedule_job") || this.work?.working(account) ? undefined : madeNone(); return kind && !isWhole(answer) && !needsFromHim(answer) ? kind : undefined; };
+      const long = !bg && !o.voice && wantsLongText(request); // it takes a free model longer than an answer does (E-1628)
       if (long) o.onStep?.("writing");
       /** What was done that is worth an answer when no model is left: not a note alone while the file or the text is missing (E-1786). */
       const done = () => whatWasDone(steps, Boolean(madeNone()) || (long && !written));
@@ -829,9 +840,9 @@ export class PlatformChat {
               await lookup(call);
             }
             const day = wrongWeekday(reply, this.now()); // E-1884
-            const can = (name: string) => !plainOnly && offered.some((x) => x.name === name), left = held || closing || written || !can("forget_memory") ? undefined : unheard(reply);
+            const can = (name: string) => !plainOnly && offered.some((x) => x.name === name), left = held || closing || written || !can("forget_memory") ? undefined : unheard(reply), missing = can("make_document") ? fileMissing(reply) : undefined;
             const c = held || closing || written ? undefined : checked(reply);
-            const back = !c ? "" : [c.nudge, can("set_reminder") && promised(reply)?.nudge, left && callItNow(left), day && fitTheDates(day)].filter(Boolean).join("\n\n");
+            const back = !c ? "" : [c.nudge, can("set_reminder") && promised(reply)?.nudge, left && callItNow(left), missing && makeItNow(missing), day && fitTheDates(day)].filter(Boolean).join("\n\n");
             if (!c || !back) break;
             held = reply;
             least = c.unfit ? 1 : reply.length / 3; // shorter than that it is only an excuse
@@ -869,7 +880,7 @@ export class PlatformChat {
       if (sung) reply = sung;
       if (!only && (reply || held)) {
         // No answer came to that, or only an excuse: the first one stands, unless what it promised is still not so.
-        const last = checked(reply && (reply.length >= least || promised(held)) ? reply : held), day = wrongWeekday(last.text, this.now());
+        const last = checked(reply && (reply.length >= least || promised(held) || files.files.length) ? reply : held), day = wrongWeekday(last.text, this.now());
         reply = last.text;
         if (last.note) notes.push(last.note);
         if (day?.yearNamed) notes.push(calendarSays(day));
@@ -892,9 +903,8 @@ export class PlatformChat {
         if (changed || tried) reply = [changed, tried, changed ? "I couldn't finish the rest of your message. Send me what's missing and I'll do it." : "If you asked for anything else, send me that part again."].filter(Boolean).join("\n\n");
       }
       reply = withoutToolNames(withoutHandles(reply, steps), tools.specs().map((x) => x.name), bg ? `${bg.said}\n${text}` : text);
-      // A question back or a sentence is no document; what has a title or a table is one.
-      const kind = bg ? undefined : madeNone(), whole = kind && wrote && reply.length >= (closing ? 200 : /^(?:#{1,3} |\|)/m.test(reply) ? 300 : 700) ? asDocument(reply) : "";
-      const made = whole ? fileFrom(web.linked(whole, "document"), kind!, text) : undefined;
+      const kind = bg ? undefined : madeNone(), whole = kind && wrote && isWhole(reply) ? asDocument(reply) : "";
+      const made = whole ? fileFrom(web.linked(whole, "document"), kind!, asksForFile(text) ? text : order ?? text) : undefined;
       if (made) {
         files.add(made);
         did.add("make_document");
@@ -917,7 +927,7 @@ export class PlatformChat {
       if (history.some((m) => m.role === "assistant" && m.text.includes("[Sent "))) did.add("make_document"); // it may speak of that one
       if (this.work?.status(account)) did.add("list_jobs"); // one does run or wait
       const untrue = promised(reply);
-      const claims = bg ? [] : unbackedClaims(reply, did, Boolean(this.phones), unsure, { text: typed, earlier, waits: (said) => standsBehind(said, { waiting: waiting(), now: this.now(), ...(own() ? { zone: own()! } : {}) }) });
+      const claims = bg ? [] : unbackedClaims(reply, did, Boolean(this.phones), unsure, { text: typed, ...(!o.voice && [...back, text].some(ordersFile) ? { file: request, onlyThat: Boolean(madeNone()) && reply.length < 200 } : {}), known: (u) => web.vouched.has(u) || web.listed.has(u), earlier, waits: (said) => standsBehind(said, { waiting: waiting(), now: this.now(), ...(own() ? { zone: own()! } : {}) }) });
       for (const c of untrue ? withReminder(claims, untrue.note) : claims) reply = `${reply}\n\n${c}`;
       const refused = steps.some((x) => x.failed && x.call.name.startsWith("forget_")) && ![...did].some((n) => tools.get(n)?.risk !== "read_only");
       if (refused ? tried || claimsDeleted(reply) : left && !forgot.lines.length && standing(left, reply)) reply = `${reply}\n\n${notDeleted(left ?? forgot.undone?.(), forgot.closest, reply.includes("?"))}`;

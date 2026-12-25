@@ -97,6 +97,14 @@ export const TALKS: Talk[] = [
     { say: "when is my sisters birthday again", want: /march 9|9 march|3\/9/i },
     { say: "ideas for a snack for ana?", want: /peanut|nut-free|nut free/i },
   ] },
+  { who: "noor", about: "a file, a route and the weather whose facts come only after IMPEX has asked for them (E-2016, E-2017)", steps: [
+    { signUp: true },
+    { say: "make me a price list for my salon as a pdf", never: /\b(?:is|here['’]s) (?:your|the|attached|ready)\b/i },
+    { say: "womens cut 45, mens cut 30, full color 95, highlights 120. thats all of it", is: ["a document came", (s) => /\.(?:pdf|docx)/.test(s.files)] },
+    { say: "whats the weather gonna be tomorrow" },
+    { say: "im in Boston in the morning and then driving up to Portland Maine for the rest of the day", want: /\d/, never: /can['’]?t (?:check|look up|access)/i },
+    { say: "put my monthly bills in an excel file: rent 1200, phone 45, car 310, gym 25", is: ["a spreadsheet came", (s) => /\.xlsx/.test(s.files)] },
+  ] },
   { who: "derek", about: "work with a file, and something for every day", steps: [
     { signUp: true },
     { say: "compare what rover and wag charge for a 30 min dog walk and put it in a spreadsheet for me", is: ["a spreadsheet came", (s) => /\.xlsx/.test(s.files)] },
