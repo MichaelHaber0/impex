@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { FREE_ONLY } from "../../src/brain/paid-words.ts";
 import { recordFirst, taskEvidence, withoutAccount } from "../../src/brain/evidence.ts";
 import type { Goal } from "../../src/goals/store.ts";
 import { auditGoesOn, auditPrompt, auditVerdict, secondLookPrompt } from "../../src/goals/acceptance.ts";
@@ -766,4 +767,14 @@ test("E-2149: the report of an accepted goal does not begin with the steps of it
   const unchecked = atItsEnd([look(), said, ...limits], { auditMisses: MAX_AUDIT_MISSES - 1 });
   assert.equal((await unchecked.round()).status, "done");
   assert.match(unchecked.told[0]!.text, /audit4/);
+});
+
+test("E-2151: IMPEX's own line about free models is no part of the request: neither the work nor its check is told to prove it", async () => {
+  // Live, 2026-12-25: "Use free models only" came on the checklist, "cannot be verified from the project artifacts", and the goal went back to work.
+  const k = atItsEnd([look(), done, ...passed], { objective: `Build a small game. The start screen names the three levels.\n${FREE_ONLY}` });
+  assert.equal((await k.round()).status, "done");
+  const all = JSON.stringify(k.gemini.calls.map((c) => c.messages));
+  assert.match(all, /start screen names the three levels/);
+  assert.doesNotMatch(all, /free models only/i);
+  assert.match(k.goal().objective, /\nUse free models only\.$/, "it stays with the goal, where IMPEX reads it");
 });
