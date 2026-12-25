@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { fencedPlan } from "../shell/fence.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import { cleanRelative, scanFiles } from "./paths.ts";
 import type { Workspace } from "./store.ts";
@@ -265,7 +266,9 @@ export class NodePermissionBackend implements SandboxBackend {
       const started = Date.now();
       const cwd = path.join(filesDir, folder), named = (f: string) => path.relative(cwd, path.join(filesDir, f));
       const [bin, argv] = this.command(limits, sandboxArgs({ filesDir, memoryMb: limits.memoryMb, kind: req.kind, ...(entry ? { entry: named(entry) } : {}), ...(files ? { files: files.map(named) } : {}), args }));
-      const child = spawn(bin, argv, {
+      // Node's own walls hold the files; on the server the kernel holds both, and the network, should a program get past them (E-2077).
+      const plan = fencedPlan(bin, argv, { write: [filesDir], read: [this.node] });
+      const child = spawn(plan.file, plan.args, {
         cwd,
         env: { IMPEX_SANDBOX_RSS_MB: String(limits.memoryMb), IMPEX_SANDBOX_PARENT: String(process.pid), TMP: tmp, TEMP: tmp, TMPDIR: tmp, NO_COLOR: "1", ...(process.platform === "win32" && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
         stdio: ["pipe", "pipe", "pipe"],

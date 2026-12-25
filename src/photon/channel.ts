@@ -27,6 +27,7 @@ import { RESTARTING } from "../shared/stopping.ts";
 import { createVoiceMode } from "../call/voice-mode.ts";
 import { splitCallReply, VOICE_NOTE_HINT } from "../call/words.ts";
 import { speakWhole } from "../voice/speak-long.ts";
+import { fencedPlan } from "../shell/fence.ts";
 
 const MAX_FILE = 10 * 1024 * 1024;
 const VOICE_NOTE_PREFIX = "I sent this voice note. Its transcription is: ";
@@ -49,7 +50,8 @@ export async function wavToM4a(wav: Buffer): Promise<Buffer> {
     const input = path.join(dir, "in.wav"), output = path.join(dir, "out.m4a");
     await fs.writeFile(input, wav);
     await new Promise<void>((resolve, reject) => {
-      const ff = spawn("ffmpeg", ["-loglevel", "error", "-y", "-i", input, "-c:a", "aac", "-b:a", "64k", output], { stdio: "ignore", windowsHide: true });
+      const plan = fencedPlan("ffmpeg", ["-loglevel", "error", "-y", "-i", input, "-c:a", "aac", "-b:a", "64k", output]); // both files lie in the temporary folder, where other programs write too
+      const ff = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true });
       ff.on("error", reject);
       ff.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exit ${code}`))));
     });

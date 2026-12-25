@@ -16,6 +16,7 @@ import { Findings, passes, sortFindings } from "../sitebuilder/findings.ts";
 import { flowSchema } from "../sitebuilder/flows.ts";
 import { lookAtSite, openSite, type Look, type OpenSite } from "./site-browser.ts";
 import type { Limits } from "./files.ts";
+import { fencedPlan, fenceOn } from "../shell/fence.ts";
 
 const name = z.string().trim().min(1).max(40);
 export const checkSchema = z.discriminatedUnion("type", [
@@ -161,8 +162,10 @@ export const defaultRunner: Runner = (argv0, o) => new Promise((resolve) => {
   if (bin === "node") { const bad = fenceProblem(real); if (bad) return resolve({ code: 126, output: bad, timedOut: false }); }
   // No network: the operating system's own namespace where it can (Linux), and always the preload that closes sockets, UDP and DNS.
   const fence = bin === "node" ? ["--permission", `--allow-fs-read=${real}`, `--allow-fs-read=${NO_NET}`, "--require", NO_NET, ...(args[0] === "--test" ? ["--test-isolation=none"] : [])] : [];
-  const viaNs = bin === "node" && osNetFence();
-  execFile(viaNs ? "unshare" : file, viaNs ? ["-rn", file, ...fence, ...args] : [...fence, ...args], { cwd: o.cwd, timeout: o.timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } }, (err, stdout, stderr) => {
+  const viaNs = bin === "node" && !fenceOn() && osNetFence();
+  // On the server the kernel holds it too (E-2077): inside the fence, and in its unit, no namespace of its own can be made.
+  const plan = fencedPlan(viaNs ? "unshare" : file, viaNs ? ["-rn", file, ...fence, ...args] : [...fence, ...args], { read: [real, process.execPath] });
+  execFile(plan.file, plan.args, { cwd: o.cwd, timeout: o.timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } }, (err, stdout, stderr) => {
     const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
     const timedOut = Boolean(e?.killed) && !(typeof e?.code === "number");
     const code = e ? (typeof e.code === "number" ? e.code : null) : 0;
