@@ -37,6 +37,11 @@ on:
       - "src/shared/stopping.ts"
       - "src/shared/read-start.ts"
       - "scripts/window-check.ts"
+      # IMPEX Dive (ADR-0393): its hands are Windows' own mouse and keyboard.
+      - "src/dive/**"
+      - "scripts/dive-*.ts"
+      - "scripts/fake-live.ts"
+      - "test/unit/dive-*.test.ts"
       - "test/unit/start-and-end.test.ts"
       - "test/unit/desktop-changes.test.ts"
       - "src/config/env-file.ts"
@@ -101,6 +106,30 @@ jobs:
       - run: node --import ./test/temp-sandbox.ts --test test/unit/start-and-end.test.ts
       - run: npm run check:window
         if: ${{ !cancelled() }}
+
+  # IMPEX Dive (ADR-0393) by itself: first the mouse, the keyboard and the controls of a real Windows with a second program that
+  # plays the user, then the bar, the drawings and the hands together. Pictures of them are kept for a week.
+  dive:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/dive-hands-check.ts
+      - run: node scripts/window-check.ts "--only=Dive:|its files are only read" --shots=dive-pictures
+        if: ${{ !cancelled() }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: dive-pictures
+          path: dive-pictures
+          if-no-files-found: ignore
+          retention-days: 7
 
   # A bad web page against the browser tool, and ordinary jobs with it: the browser server that impex.mcp.json pins (from npm),
   # the runner's own Chrome, made-up files, no model and no key.

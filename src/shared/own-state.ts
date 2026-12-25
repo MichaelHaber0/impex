@@ -27,6 +27,7 @@ const stopsNoLess = (now: Buffer, was: Buffer | undefined): boolean => {
 export const PERMISSION_STATE: readonly string[] = [
   "authorizations.json", "directives.json", "directives-held.json", "alert-mutes.json", "pc-control.json", "playbook-go-aheads.json",
   "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json", "task-resume.json", "tasks-open.jsonl", "iphone-shortcuts.json",
+  "dive.json", // who may look at his screen, and his wishes for it (ADR-0393)
 ];
 
 export const OWN_STATE: readonly string[] = [
@@ -47,6 +48,7 @@ const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "ins
 
 /** Files in the data folder a change of which says nothing in his name, or that others write on purpose. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {
+  "dive.key": "IMPEX's window writes it anew at each start, from its own process (ADR-0393); put back, Dive would refuse its own window",
   "log.jsonl": "record", "usage.jsonl": "record", "tasks.jsonl": "record", "strategy.jsonl": "record", "pc-audit.jsonl": "record", "notify-history.json": "record",
   "claude-spend.jsonl": "a count that only grows, checked against its second copy and the other computer", "claude-spend.json": "the same",
   "code-scores.json": "measured", "model-limits.json": "measured", "model-rotation.json": "measured", "model-scout.json": "measured", "model-speed.json": "measured",

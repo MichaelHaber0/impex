@@ -36,7 +36,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   live-verified; live "partial": website (1), notification (2), memory (10). `docs/acceptance/RESULTS.md`.
 - Live verification of a deploy (ADR-0288): `npm run live:verify` (`docs/live-verification.md`) runs on the PC after a deploy; results in
   "Verified capabilities vs not" below and in `docs/evals/`.
-- `docs/capabilities.json`: 74 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
+- `docs/capabilities.json`: 75 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
 
 ## What runs where (2026-12-24, from the deploy reports; `HANDOFF.md`)
 | Where | Runs `main` | Since (UTC) | Way back |

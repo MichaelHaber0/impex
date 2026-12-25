@@ -54,8 +54,8 @@ function createAddress({ setting }) {
   const answers = async (base) => {
     try { return (await fetch(`${base}/health`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; }
   };
-  const ask = (route, as, { ms = 10_000, ...init } = {}) =>
-    fetch(at + route, { ...init, headers: { authorization: `Bearer ${as}`, "content-type": "application/json" }, signal: AbortSignal.timeout(ms) });
+  const ask = (route, as, { ms = 10_000, signal = AbortSignal.timeout(ms), ...init } = {}) =>
+    fetch(at + route, { ...init, headers: { ...init.headers, authorization: `Bearer ${as}`, "content-type": "application/json" }, signal });
   return {
     base: () => at,
     /** Is this one of IMPEX's own pages? "http://127.0.0.1:7700@elsewhere/" begins like one and comes from elsewhere (E-1740). */

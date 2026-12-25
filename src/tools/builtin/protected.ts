@@ -35,14 +35,17 @@ export const SAFETY_CODE: readonly string[] = [
   "src/tools/builtin/hands.ts", "src/tools/builtin/own-door.ts", "src/config/own-secrets.ts", "src/config/env-file.ts",
   "src/shared/realpath.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/shared/own-files.ts", "src/shared/own-state.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/login-guard.ts", "src/http/host-guard.ts", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
+  "src/dive/policy.ts", "src/dive/names.ts", "src/dive/words.ts", "src/dive/lines.ts", "src/dive/steps.ts", "src/dive/session.ts", "src/dive/hands.ts", "src/dive/windows/",
   "src/config/paid.ts", "src/config/registry.ts",
   "src/models/paid/", "src/models/providers/anthropic.ts", "src/brain/paid-help.ts", "src/brain/paid-words.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts", // what Michael's Claude credit may be spent on (ADR-0401)
 ];
 
 /** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks;
  *  and what a restart carries on as Michael's own request (ADR-0301), which a forged line would turn into his words (E-1184);
- *  and the code that starts the shortcuts on his iPhone (ADR-0316, E-1189). */
-const PERMISSION_FILES = new Set(PERMISSION_STATE);
+ *  and the code that starts the shortcuts on his iPhone (ADR-0316, E-1189);
+ *  and who may look at his screen in Dive, with his wishes for it, and the code its window shows (ADR-0393). */
+const NAMED = [...PERMISSION_STATE, "dive.key"];
+const PERMISSION_FILES = new Set(NAMED);
 /** What a program could change and nothing puts back whole: his conversations, the copies IMPEX heals itself from, the businesses, the inbox of his line. */
 const CLOSED_FOLDERS = ["sessions", "self-heal", "self-backups", "businesses"];
 const isClosed = (rel: string) => PERMISSION_FILES.has(rel) || rel.startsWith("photon-receipts.sqlite") || CLOSED_FOLDERS.some((d) => rel === d || rel.startsWith(`${d}/`));
@@ -195,7 +198,7 @@ function pathFits(pattern: string, file: string, inside = false): boolean {
 function patternRefusal(o: ProtectedOptions, dataDir: string, pattern: string, removes: boolean): string | undefined {
   const code = safetyFiles(o.selfRoot!).find((f) => pathFits(pattern, f));
   if (code) return SAFETY_REFUSAL(shown(o, code));
-  const state = [path.join(o.selfRoot!, ".env"), ...PERMISSION_STATE.map((n) => path.join(dataDir, n)), path.join(dataDir, "photon-receipts.sqlite")].find((f) => pathFits(pattern, f))
+  const state = [path.join(o.selfRoot!, ".env"), ...NAMED.map((n) => path.join(dataDir, n)), path.join(dataDir, "photon-receipts.sqlite")].find((f) => pathFits(pattern, f))
     ?? CLOSED_FOLDERS.map((n) => path.join(dataDir, n)).find((f) => pathFits(pattern, f, true) && pattern.split(/[\\/]/).length > dataDir.split(/[\\/]/).length)
     ?? (removes ? [dataDir, ...SAFETY_FOLDERS.map((e) => path.join(o.selfRoot!, e))].find((f) => pathFits(pattern, f)) : undefined);
   return state && STATE_REFUSAL(shown(o, state));

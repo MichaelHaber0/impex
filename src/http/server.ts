@@ -22,6 +22,7 @@
 //   GET  /v1/models/claude         the paid Claude help (ADR-0401), never its key; POST {action: "enter", key, organization} | {action: "on" | "off" | "remove"}
 //   GET  /v1/machine (this machine's specs)   GET /v1/execution[?recheck=1] (both machines, advice, setting)
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
+//   /v1/dive, /v1/dive/*           IMPEX Dive, only for the window on this computer (src/dive/dive.ts, ADR-0393)
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
 import { opsSnapshot } from "../ops/snapshot.ts";
@@ -60,6 +61,7 @@ import { localWhen, localZone } from "../scheduler/time.ts";
 import { nextCron } from "../scheduler/cron.ts";
 import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
 import { createCallRoutes } from "../call/routes.ts";
+import { diveRoutes } from "../dive/dive.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
@@ -497,6 +499,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return undefined;
       };
 
+      if (await diveRoutes(app.dive, req, res, route, { send, json })) return;
       if (route === "/v1/photon") {
         if (get) return send(res, 200, photon.status());
         if (req.method === "DELETE") {

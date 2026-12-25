@@ -21,6 +21,7 @@ const NEEDS: Array<{ area: string; ready: (f: CapabilityFacts) => boolean; need:
   { area: "Telegram chats with IMPEX", ready: (f) => f.has.telegram, need: "A Telegram bot token (TELEGRAM_BOT_TOKEN)." },
   { area: "WhatsApp", ready: (f) => f.has.whatsapp, need: "Verified zero-cost messaging through the public WhatsApp service." },
   { area: "Controlling the PC (apps, files, mouse, keyboard)", ready: (f) => f.has.pcControl, need: "IMPEX running on the PC (it starts at log-in)." },
+  { area: "IMPEX Dive, live voice control of the computer with drawings on the screen, like ChatGPT's Skydive (Ctrl+Shift+Space, or \"Open Dive\" on the IMPEX icon by the clock)", ready: (f) => f.has.pcControl, need: "The IMPEX window open on the Windows PC; there: Ctrl+Shift+Space. A phone cannot do it: Apple lets no app see or press other apps." },
   { area: "Putting websites online", ready: (f) => f.has.publishing, need: "The Oracle server link (IMPEX_SYNC_HOST and IMPEX_SYNC_KEY on the PC)." },
   { area: "Payments, invoices, accounting, bank data", ready: () => false, need: "Michael connects a service himself (Stripe, PayPal or QuickBooks) with connect_service and signs in; IMPEX never handles card or bank numbers or moves money." },
   { area: "Video generation", ready: () => false, need: "An outside video model with credits (Higgsfield's sign-in exists but has no usable credits)." },

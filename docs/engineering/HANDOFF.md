@@ -17,6 +17,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-24: IMPEX Dive, what ChatGPT's Skydive does, at $0 (Claude Code, branch claude/project-thread-ldmy06, PR 212; ADR-0393, E-1800..E-1835)
+- New: `src/dive/` (session, rules, Google's free live model, the private way, one Windows helper that stays open), `src/desktop/electron/dive/` (bar, glass pane), `/v1/dive*` routes (the PC's own window only), guide `docs/dive.md`. No new dependency, no new setting.
+- Changed: `src/app.ts`, `src/http/server.ts`, `src/models/router.ts` (`privateAlways`), `src/governor-asked.ts` (exports), `main.cjs` and `address.cjs` of the window, a button on the page, `capabilities` tool, `window-check.ts`, `windows.yml` (job `dive`).
+- Reviewed by another Claude thread (`/mnt/project-files/qa/pr212-review/REVIEW.md`, 49 findings, all confirmed; its lists for real Windows are on the branch of PR 243) and by OpenCode (eight findings, all right). The rules were rewritten for it: one judge per click and per key right before it goes down, compared once more in the helper (E-1802..E-1809, E-1812..E-1830). What was left on purpose: ADR-0393, Known limits.
+- Traps: in `steps.ts` helpers used inside `runSteps` are function declarations (a const after its `return` does not exist yet); Electron 33 forgets `setContentProtection` when a hidden window is shown; Node writes `~` as `%7E` in file addresses, Chromium does not; Windows' accessibility answers "Pane" until it has loaded (`Ready()` in `Hands.cs`), names the page where the browser draws a box over it (`Under()`), and a closed list in a page has no entries until it is opened (`Opened()`).
+- By the way: the idle-CPU case of the benchmark failed now and then because V8 cleaned up its memory in those 4 s (E-1203).
+- Verified: see PR 212 for the commands and numbers of the last commit. Mocked: Google (`scripts/fake-live.ts`), the models, the microphone. Real: the window, the mouse, the keyboard, Notepad, a folder on GitHub's Windows.
+- Not verified: Google's real live model, a real microphone, several screens, the owner's PC.
+- Open: merge and deploy on the owner's word, then the live try (E-1800). Whoever changes `main.cjs`: IMPEX must not restart its window while Dive is open (`dive.isOpen()`).
+
 ## 2026-12-24: the paid Claude help after its independent review (Claude Code, branch claude/project-thread-4ky1uc, PR 253; E-1900..E-1909)
 - Why: the reviewer found rare cases in which the total could be passed, and unclear rules about whose words count and how the key is kept. No key was ever entered.
 - Changed: `src/models/paid/{spend,claude,key,lock}.ts` (pairs stay pairs, compare after every start, locked key), `src/brain/paid-words.ts` (his words, his no), `src/bridge.ts`, `src/goals/`, `src/maintenance/`, `src/cli/` (the no goes along).

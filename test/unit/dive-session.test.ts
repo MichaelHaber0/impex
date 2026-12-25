@@ -1,0 +1,764 @@
+// One session of IMPEX Dive with a stand-in brain, stand-in hands and a stand-in window (ADR-0393): doing, asking, stopping,
+// the user taking over, new words in the middle, and the way on without the live model.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Brain, BrainEvents, BrainSetup } from "../../src/dive/brain.ts";
+import { HandsError, type Hands, type HandsEvent, type Was } from "../../src/dive/hands.ts";
+import { createDive, type DiveOptions } from "../../src/dive/dive.ts";
+import { isPasswordWindow, type Box, type Control, type FileThere, type Front } from "../../src/dive/policy.ts";
+import { openDive, type DiveParts, type ToWindow } from "../../src/dive/session.ts";
+import { createDiveStore, type SettingsChange } from "../../src/dive/store.ts";
+import type { Autonomy } from "../../src/governor.ts";
+import type { z } from "zod";
+
+interface World {
+  front: Front; under: Control; focus?: Control; box?: Box; options?: string[]; files?: FileThere[]; items?: Array<{ name: string; type: string }>; did: string[]; before?: (op: string) => void | Promise<void>;
+  /** The helper is asked whether passwords could be seen. */
+  asked?: (() => void) | undefined;
+  /** A window with passwords that can be seen beside or behind the one in front, and until when it could. */
+  beside?: string; besideUntil?: number;
+}
+
+function start(t: TestContext, o: { autonomy?: Autonomy; settings?: z.input<typeof SettingsChange>; world?: Partial<World>; noHands?: string; noLive?: string; halted?: () => string | undefined; eyes?: boolean; parts?: Partial<DiveParts>; answerLooks?: boolean; arm?: Promise<void> } = {}) {
+  const world: World = { front: { app: "notepad", title: "Notes" }, under: { name: "Save", type: "Button" }, did: [], ...o.world };
+  const store = createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")));
+  store.change({ mode: "live", ...o.settings });
+  let handsEvent: (e: HandsEvent) => void = () => {};
+  const op = async (name: string) => { await sleep(1); await world.before?.(name); if (off) throw new HandsError("Stopped.", "stopped"); };
+  let off = false;
+  /** As the helper does right before a button or key goes down (Hands.cs, StillThere and StillWriting). */
+  const still = (was: Was | undefined, now: Control | undefined) => {
+    if (was?.win !== undefined && was.win !== world.front.win) throw new HandsError("Another window is there now.", "changed");
+    const plain = (n: string) => (was?.loose ? n.replace(/\d+/g, "0") : n);
+    if (was?.name !== undefined && (plain(was.name) !== plain(now?.name ?? "") || was.type !== (now?.type ?? ""))) throw new HandsError("Something else is there now.", "changed");
+  };
+  const hands: Hands = {
+    box: async (_at, close) => { await world.before?.(close ? "box there" : "box"); return world.box ?? { texts: [], buttons: [] }; }, files: async () => world.files ?? [], options: async () => { await world.before?.("options"); return world.options; },
+    guard: () => void world.did.push("guard"),
+    secret: async (since) => { await sleep(1); world.asked?.(); return world.beside && (world.besideUntil ?? Infinity) >= since ? world.beside : isPasswordWindow(world.front) ? world.front.app : ""; },
+    arm: async (a) => { world.did.push(`arm ${a.speed}`); off = false; await o.arm; }, stop: () => { off = true; world.did.push("stop"); }, watch: (on) => void world.did.push(`watch ${on}`),
+    click: async (p, button, n, was) => { await op("click"); still(was, world.under); world.did.push(`${button}${n} ${p.x},${p.y}`); },
+    move: async (p) => { await op("move"); world.did.push(`move ${p.x},${p.y}`); }, drag: async () => { await op("drag"); world.did.push("drag"); }, scroll: async (_p, n) => { await op("scroll"); world.did.push(`scroll ${n}`); },
+    type: async (text, nl, was) => { await op("type"); still(was, world.focus); world.did.push(`type ${text} (${nl})`); return text.length; }, keys: async (c, was) => { await op("keys"); still(was, world.focus); world.did.push(`keys ${c.map((k) => k.join("+")).join(" ")}`); },
+    at: async (p) => { await world.before?.("at"); return { ...world.under, ...p, front: world.front }; }, focus: async () => { await world.before?.("focus"); return { ...(world.focus ? { control: world.focus } : {}), front: world.front }; },
+    front: async () => world.front, controls: async () => ({ front: world.front, items: world.items?.map((i) => ({ ...i, x: 500, y: 250, on: true })) ?? [{ name: "Save", type: "Button", x: 500, y: 250, on: true }, { name: "Old", type: "Button", x: 10, y: 10, on: false }] }),
+    open: async (w) => { await op("open"); world.did.push(`open ${w}`); return w; }, close: () => void world.did.push("close"),
+  };
+  const brains: Array<{ kind: "live" | "private"; ev: BrainEvents; setup: BrainSetup; told: string[]; seen: number; closed: boolean }> = [];
+  const make = (kind: "live" | "private") => (setup: BrainSetup, _tools: unknown, ev: BrainEvents): Brain => {
+    const b = { kind, ev, setup, told: [] as string[], seen: 0, closed: false };
+    brains.push(b);
+    return { kind, hear() {}, micOff() {}, see: () => void b.seen++, tell: (s) => void b.told.push(s), close: () => void (b.closed = true) };
+  };
+  const out: ToWindow[] = [];
+  let ended = 0;
+  const logs: unknown[] = [];
+  const logger = { info: (e: string, d: unknown) => logs.push([e, d]), warn: (e: string, d: unknown) => logs.push([e, d]), error() {}, debug() {}, redact: (s: string) => s } as unknown as DiveParts["logger"];
+  const session = openDive("s1", { screen: { x: 0, y: 0, w: 1001, h: 501 }, screens: 2, own: [7] }, {
+    store, logger, autonomy: () => o.autonomy ?? "auto", halted: () => o.halted?.(), live: o.noLive ? () => o.noLive! : make("live"), private: make("private"),
+    hands: (on) => { handsEvent = on; return o.noHands ?? hands; }, sleep: () => sleep(1), ...(o.eyes ? { eyes: (on: (e: HandsEvent) => void) => { handsEvent = on; return hands; } } : {}), ...o.parts,
+  }, (m) => {
+    out.push(m);
+    if (m.t === "look" && o.answerLooks !== false) setImmediate(() => session.from({ t: "frame", d: "AAAA", look: m.look, at: (o.parts?.now ?? Date.now)() }));
+  }, () => ended++);
+  t.after(() => session.close("test over"));
+  /** As a model that says what each step does; `effect: undefined` leaves it out. */
+  const act = (...steps: object[]) => brains.at(-1)!.ev.call({ id: "1", name: "act", args: { steps: steps.map((s) => ({ effect: "nothing", ...s })) } });
+  const of = <T extends ToWindow["t"]>(kind: T) => out.filter((m): m is Extract<ToWindow, { t: T }> => m.t === kind);
+  return { session, world, brains, out, of, act, store, logs, hands: (e: HandsEvent) => handsEvent(e), ended: () => ended };
+}
+
+test("it listens, does what is asked, shows where it goes and looks at the result", async (t) => {
+  const d = start(t);
+  d.brains[0]!.ev.ready();
+  d.brains[0]!.ev.heard("save this", true);
+  const r = await d.act({ do: "click", x: 500, y: 500, target: "Save" }, { do: "type", text: "hi" });
+  assert.match(String(r.result), /^1\. click "Save": done\.\n2\. type: done \(2 characters\)\.\nIn front: Notes\.$/);
+  assert.deepEqual(d.world.did, ["guard", "arm balanced", "left1 500,250", "type hi (enter)"]);
+  assert.deepEqual(d.of("pointer").map((p) => [p.x, p.y, p.do]), [[500, 500, "click"]]);
+  assert.ok(d.brains[0]!.seen >= 2, "a picture after the step");
+  assert.deepEqual(d.of("state").map((s) => s.state).slice(-2), ["working", "listening"]);
+  assert.deepEqual(d.of("mode"), [{ t: "mode", mode: "live" }]);
+});
+
+test("a send is shown first and goes on after a few seconds when the user asked for it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const d = start(t, { world: { under: { name: "Send", type: "Button" }, front: { app: "outlook", title: "Mail" } } });
+  d.session.from({ t: "text", text: "send that mail to Sam" });
+  const running = d.act({ do: "click", x: 1, y: 1 });
+  await tick(t, () => d.of("review").length > 0);
+  assert.deepEqual([d.of("review")[0]!.what, d.of("review")[0]!.hold, d.of("review")[0]!.seconds], ["Press “Send” in Mail", false, 5]);
+  assert.equal(d.world.did.some((x) => x.startsWith("left")), false);
+  t.mock.timers.tick(5000);
+  let done: Record<string, unknown> | undefined;
+  void running.then((r) => (done = r));
+  await tick(t, () => done !== undefined);
+  assert.match(String(done!.result), /"Send": done/);
+  assert.ok(d.world.did.includes("watch false") && d.world.did.includes("watch true"));
+});
+/** Lets the pretend timers pass until something is so. The stand-in hands sleep in real time (an imported `sleep` is not mocked), so this waits in real time too. */
+async function tick(t: TestContext, until: () => boolean): Promise<void> {
+  // Three times as fast as the clock on the wall: on Windows a pause of 1 ms takes 15.
+  const began = performance.now();
+  for (let last = began; !until(); ) {
+    assert.ok(last - began < 10_000, "it never came");
+    await sleep(1);
+    const now = performance.now();
+    if (!until()) t.mock.timers.tick(Math.max(3, Math.round(3 * (now - last))));
+    last = now;
+  }
+}
+
+test("nobody asked for the send: it waits for a press; no means no, by hand or by voice", async (t) => {
+  const d = start(t, { world: { under: { name: "Send", type: "Button" }, front: { app: "outlook", title: "Mail" } } });
+  const click = async (answer: () => void) => { const p = d.act({ do: "click", x: 1, y: 1 }); while (d.of("review").length === d.of("reviewed").length) await sleep(1); answer(); return p; };
+  const last = () => d.of("review").at(-1)!;
+  assert.match(String((await click(() => d.session.from({ t: "review", id: last().id, ok: false }))).error), /NOT done\. The user said no/);
+  assert.equal(last().hold, true);
+  assert.match(String((await click(() => d.brains[0]!.ev.heard("no wait", false))).error), /The user said no/);
+  let done = false;
+  const p = click(() => d.brains[0]!.ev.heard("Yes", true)).finally(() => (done = true));
+  await sleep(20);
+  assert.equal(done, false, "a yes that is only heard could come from a video: it keeps waiting");
+  d.session.from({ t: "text", text: "yes" });
+  assert.match(String((await p).result), /done/, "typed into IMPEX's own box it is the user's");
+});
+
+test("the yes of the user counts for what they saw: a screen that changed meanwhile is not pressed", async (t) => {
+  const d = start(t, { world: { under: { name: "Send", type: "Button" }, front: { app: "outlook", title: "Mail" } } });
+  const p = d.act({ do: "click", x: 1, y: 1 });
+  while (!d.of("review").length) await sleep(1);
+  d.world.under = { name: "Delete account", type: "Button" };
+  d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: true });
+  assert.match(String((await p).error), /screen changed/);
+  assert.equal(d.world.did.some((x) => x.startsWith("left")), false);
+});
+
+test("a standing rule of the user holds a send back without a question", async (t) => {
+  const d = start(t, { world: { under: { name: "Send", type: "Button" } }, parts: { rule: (kind) => (kind === "send" ? "Your rule: no messages." : undefined) } });
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1 })).error), /Your rule: no messages/);
+  const none = start(t, { parts: { rule: (kind) => (kind === "any" ? "Your rule: leave my mouse alone." : undefined) } });
+  assert.match(String((await none.act({ do: "move", x: 1, y: 1 })).error), /leave my mouse alone/);
+  assert.deepEqual(none.world.did.filter((x) => x.startsWith("move")), []);
+  const terminal = start(t, { world: { front: { app: "windowsterminal", title: "PowerShell" } }, parts: { rule: (kind, _front, what) => (kind === "run" && /del old\.txt$/.test(what ?? "") ? "Your rule: delete nothing." : undefined) } });
+  assert.match(String((await terminal.act({ do: "type", text: `cd ${"long/".repeat(60)}; del old.txt` }, { do: "keys", keys: "enter" })).error), /delete nothing/, "the whole line is looked at, not only what the question shows");
+  assert.equal(d.of("review").length, 0);
+});
+
+test("Stop halts everything at once, and the next wish wakes it again", async (t) => {
+  const d = start(t);
+  d.brains[0]!.ev.ready();
+  d.world.before = (op) => { if (op === "type") { d.session.from({ t: "stop" }); throw new HandsError("Stopped.", "stopped"); } };
+  const r = await d.act({ do: "type", text: "x" }, { do: "click", x: 1, y: 1 });
+  assert.match(String(r.error), /pressed Stop/);
+  assert.equal(d.of("state").at(-1)!.state, "stopped");
+  assert.ok(d.of("hush").length);
+  d.brains[0]!.ev.said("I will go on!", false);
+  assert.equal(d.of("said").length, 0, "nothing more is said");
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1 })).error), /pressed Stop/);
+  d.world.before = () => {};
+  d.brains[0]!.ev.heard("now click save", true);
+  assert.equal(d.world.did.at(-1), "arm balanced");
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1 })).result), /done/);
+});
+
+test("said aloud: stop halts, but stop the music is a wish", async (t) => {
+  const d = start(t);
+  d.brains[0]!.ev.heard("Stop", true);
+  assert.equal(d.of("state").at(-1)!.state, "stopped");
+  d.brains[0]!.ev.heard(" the music", true);
+  assert.notEqual(d.of("state").at(-1)!.state, "stopped");
+  assert.equal(d.of("heard").at(-1)!.text, "Stop the music");
+  d.hands({ ev: "stop" }); // Esc twice
+  assert.equal(d.of("state").at(-1)!.state, "stopped");
+});
+
+test("when the user takes the mouse it lets go, waits until they are done, and says what was not done", async (t) => {
+  const d = start(t);
+  d.world.before = (op) => { if (op === "click") { d.hands({ ev: "taken" }); throw new HandsError("The user took over.", "taken"); } };
+  let done = false;
+  const p = d.act({ do: "click", x: 1, y: 1 }, { do: "type", text: "x" }).finally(() => (done = true));
+  await sleep(15);
+  assert.equal(done, false, "it waits");
+  assert.equal(d.of("state").at(-1)!.state, "paused");
+  d.hands({ ev: "idle" });
+  const r = await p;
+  assert.match(String(r.error), /1\. click: NOT done\. The user took the mouse.*\nThe other step was not tried/);
+});
+
+test("words in the middle of a job end it after the running step, so the job can change", async (t) => {
+  const d = start(t);
+  let say = "and tell me what it costs";
+  d.world.before = (op) => { if (op === "move") d.session.from({ t: "text", text: say }); };
+  const act = async () => String((await d.act({ do: "move", x: 1, y: 1 }, { do: "click", x: 2, y: 2 })).error);
+  assert.match(await act(), /1\. move: done\.\n2\. click: NOT done\. The user just said something new/);
+  say = "no, the other one";
+  assert.match(await act(), /1\. move: NOT done\. The user just said something new/, "words that turn it round end the running step too");
+  await sleep(5);
+  assert.deepEqual(d.brains[0]!.told, ["and tell me what it costs", "no, the other one"]);
+});
+
+// What the reviewer of PR 212 typed and said while a question stood there: 42 of 50 went out against the words (E-1803).
+const mail = { under: { name: "Send", type: "Button" }, front: { app: "outlook", title: "Mail" } };
+const asked = async (d: ReturnType<typeof start>) => { while (d.of("review").length === d.of("reviewed").length) await sleep(1); return d.of("review").at(-1)!; };
+const went = (d: ReturnType<typeof start>) => d.world.did.some((x) => x.startsWith("left"));
+
+test("a question that waits is answered only by a whole yes", async (t) => {
+  const not = ["ok wait", "ok no", "ok stop there", "go back", "go to the next one", "yes but not to Sam", "sure, cancel it", "confirm with Sam first", "okay, not yet", "yeah no", "yes, change the title", "go away", "allow me a second",
+    "ok who is it to", "send it tomorrow", "right, but later", "please", "go on, tell me more", "ok?? what is this"];
+  const yes = ["yes", "Yes please", "ok", "OK, send it", "sure, go ahead", "yes, that's right", "do it now please", "Go for it!", "looks good, send"];
+  const run = async (text: string) => { const d = start(t, { world: mail }); const p = d.act({ do: "click", x: 1, y: 1 }); await asked(d); d.session.from({ t: "text", text }); await Promise.race([p, sleep(500)]); return went(d); };
+  assert.deepEqual((await Promise.all(not.map(run))).map((sent, i) => (sent ? not[i] : "")).filter(Boolean), []);
+  assert.deepEqual((await Promise.all(yes.map(run))).map((sent, i) => (sent ? "" : yes[i])).filter(Boolean), []);
+});
+
+test("during the five seconds any new words hold the step back, typed or heard, and the model is told to go by them", async (t) => {
+  const words = ["please don't send it", "actually no", "actually don't", "oh no", "hold on", "hang on", "never mind", "make it Friday instead", "that's the wrong Sam", "not to him!", "I said don't", "who is that?", "yes but not to Sam"];
+  const run = async (text: string, how: "typed" | "heard") => {
+    const d = start(t, { world: mail });
+    d.session.from({ t: "text", text: "send that mail to Sam" });
+    const p = d.act({ do: "click", x: 1, y: 1 });
+    assert.equal((await asked(d)).hold, false);
+    if (how === "typed") d.session.from({ t: "text", text }); else for (const [i, w] of text.split(" ").entries()) { d.brains[0]!.ev.heard(`${i ? " " : ""}${w}`, true); assert.equal(d.of("review").at(-1)!.hold, true, "the seconds stop at the first word"); }
+    const r = String((await p).error);
+    return went(d) || !/NOT done\. The user said (?:no|something while they were asked)/.test(r) ? `${how}: ${text}: ${r}` : "";
+  };
+  assert.deepEqual((await Promise.all(words.flatMap((w) => [run(w, "typed"), run(w, "heard")]))).filter(Boolean), []);
+});
+
+test("a yes that is only heard presses nothing, but lets the seconds go on; a sound changes nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const d = start(t, { world: mail });
+  d.session.from({ t: "text", text: "send that mail to Sam" });
+  let done: Record<string, unknown> | undefined;
+  void d.act({ do: "click", x: 1, y: 1 }).then((r) => (done = r));
+  await tick(t, () => d.of("review").length > 0);
+  d.brains[0]!.ev.heard("um", true);
+  assert.equal(d.of("review").length, 1);
+  d.brains[0]!.ev.heard(" yes", true);
+  assert.deepEqual(d.of("review").map((r) => r.hold), [false, true], "while they speak it waits");
+  t.mock.timers.tick(1200);
+  assert.deepEqual(d.of("review").map((r) => r.hold), [false, true, false]);
+  t.mock.timers.tick(4900);
+  await sleep(5);
+  assert.equal(went(d), false);
+  t.mock.timers.tick(200);
+  await tick(t, () => done !== undefined);
+  assert.equal(went(d), true);
+});
+
+test("a call that Google takes back does not happen here either", async (t) => {
+  const d = start(t, { world: mail });
+  d.session.from({ t: "text", text: "send that mail to Sam" });
+  const p = d.act({ do: "click", x: 1, y: 1 });
+  await asked(d);
+  d.brains[0]!.ev.cancelled();
+  assert.match(String((await p).error), /NOT done/);
+  assert.equal(went(d), false);
+});
+
+// "Stop!" and then "not that one": the wish woke the helper again, and the old click still happened (E-1804).
+test("a step that was stopped or overtaken by new words stays undone, also when the next wish wakes the helper", async (t) => {
+  const during = async (op: "at" | "click" | "type", step: object, ...then: Array<() => void>) => {
+    const d = start(t);
+    d.session.from({ t: "text", text: "do that" });
+    let once = true;
+    d.world.before = async (name) => { if (name !== op || !once) return; once = false; for (const f of then) { f.call(d); await sleep(3); } };
+    const r = await d.act(step, { do: "click", x: 9, y: 9 });
+    return [d.world.did.filter((x) => /^(?:left|type)/.test(x)), String(r.error)] as const;
+  };
+  const say = (text: string) => function (this: unknown) { (this as ReturnType<typeof start>).brains[0]!.ev.heard(text, false); };
+  const click = { do: "click", x: 1, y: 1 };
+  for (const [did, error] of [
+    await during("at", click, say("Stop!"), say("Not that one, the other folder")),
+    await during("at", click, say("no, not the old one")),
+    await during("at", click, say("and what is that?")),
+    await during("type", { do: "type", text: "a long letter" }, say("no, not there")),
+  ]) { assert.deepEqual(did, []); assert.match(error, /1\. \w+: NOT done\. The user (?:stopped you|just said something new)/); }
+  // The last words of the wish itself come late: that is no change of mind.
+  const late = start(t);
+  late.brains[0]!.ev.heard("click the", true);
+  late.world.before = (op) => { if (op === "at") late.brains[0]!.ev.heard(" blue button", true); };
+  await sleep(3);
+  assert.match(String((await late.act(click)).result), /1\. click "Save": done/);
+});
+
+test("the emergency stop: nothing more is pressed or looked at, and the session ends", async (t) => {
+  let halted: string | undefined;
+  const d = start(t, { world: mail, halted: () => halted });
+  d.session.from({ t: "text", text: "send that mail to Sam" });
+  const p = d.act({ do: "click", x: 1, y: 1 });
+  await asked(d);
+  const seen = d.brains[0]!.seen;
+  halted = "The emergency stop is on.";
+  d.session.from({ t: "frame", d: "AAAA", look: 1, at: Date.now() });
+  d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: true });
+  assert.match(String((await p).error), /emergency stop|pressed Stop|closed/i);
+  assert.equal(went(d), false);
+  await sleep(600);
+  assert.deepEqual([d.brains[0]!.seen, d.of("end")[0]?.why], [seen, "The emergency stop is on."]);
+  const none = start(t, { halted: () => halted });
+  assert.deepEqual([none.brains.length, none.world.did, none.of("end").length], [0, ["stop", "close"], 1], "nothing is started while it is on");
+});
+
+test("words typed in the moment of the emergency stop go to no model", async (t) => {
+  let halted: string | undefined;
+  const d = start(t, { halted: () => halted });
+  await sleep(5);
+  const before = JSON.stringify(d.brains[0]!.told), looks = d.of("look").length;
+  halted = "The emergency stop is on.";
+  d.session.from({ t: "text", text: "open my bank" });
+  await sleep(20);
+  assert.deepEqual([JSON.stringify(d.brains[0]!.told), d.of("look").length, d.of("end")[0]?.why], [before, looks, halted]);
+});
+
+test("no quota for the live model: the private one goes on, and no picture is taken any more", async (t) => {
+  const d = start(t);
+  d.brains[0]!.ev.ended("You exceeded your quota", true);
+  assert.deepEqual(d.brains.map((b) => b.kind), ["live", "private"]);
+  assert.match(d.of("note")[0]!.text, /does not answer now \(You exceeded your quota\)/);
+  assert.equal(d.of("mode").at(-1)!.mode, "private");
+  d.session.from({ t: "frame", d: "AAAA" });
+  await sleep(2);
+  assert.equal(d.brains[1]!.seen, 0);
+  const r = await d.act({ do: "click", x: 1, y: 1 });
+  assert.match(String(r.result), /Window: Notes\n1\. Button "Save" \(500, 500\)\n2\. Button "Old" \(10, 20\) off/, "it reads the controls instead");
+  assert.match(String((await d.act({ do: "click", control: 1 })).result), /done/);
+  assert.ok(d.world.did.includes("left1 500,250"));
+  assert.match(String((await d.act({ do: "click", control: 9 })).error), /no control 9/);
+});
+
+test("never chosen: nothing goes to Google; and no key says so", (t) => {
+  assert.equal(start(t, { settings: {}, parts: { store: createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-"))) } }).brains[0]!.kind, "private");
+  const d = start(t, { noLive: "there is no Gemini key" });
+  assert.equal(d.brains[0]!.kind, "private");
+  assert.equal(d.of("note")[0]!.text, "there is no Gemini key");
+});
+
+test("while a password manager is in front no picture is sent and nothing is pressed", async (t) => {
+  const d = start(t, { world: { front: { app: "bitwarden", title: "Bitwarden" } } });
+  await sleep(5); // the helper is there
+  d.session.from({ t: "frame", d: "AAAA", at: Date.now() });
+  d.session.from({ t: "frame", d: "AAAA", at: Date.now(), look: 99 });
+  await sleep(5);
+  assert.equal(d.brains[0]!.seen, 0);
+  assert.equal(d.of("note").length, 1, "said once");
+  assert.match(d.of("note")[0]!.text, /bitwarden.*Close or minimize/);
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1 })).error), /holds passwords/);
+  assert.match(String((await d.brains[0]!.ev.call({ id: "2", name: "controls", args: {} })).error), /holds passwords/);
+  assert.match(String((await d.brains[0]!.ev.call({ id: "3", name: "look", args: {} })).error), /Passwords are on the user's screen/, "the model can say why it sees nothing");
+});
+
+// The five ways a password manager's picture reached Google (review of PR 212, E-1802).
+test("no picture goes out in which passwords could be seen, wherever they stood and whenever that was", async (t) => {
+  const pictures = async (d: ReturnType<typeof start>, at = Date.now()) => { const before = d.brains[0]!.seen; await sleep(1000); d.session.from({ t: "frame", d: "AAAA", at }); await sleep(10); return d.brains[0]!.seen - before; };
+  const beside = start(t, { answerLooks: false, world: { beside: "1password" } });
+  const taken = Date.now();
+  const switched = start(t, { answerLooks: false, world: { beside: "1password", besideUntil: taken } });
+  const ended = start(t, { answerLooks: false }), never = start(t, { answerLooks: false, arm: Promise.reject(new HandsError("PowerShell may not run", "gone")) });
+  const during = start(t, { answerLooks: false }), undated = start(t, { answerLooks: false }), fine = start(t, { answerLooks: false });
+  await sleep(5);
+  ended.hands({ ev: "gone", why: "the helper ended" });
+  during.world.asked = () => { during.hands({ ev: "gone", why: "the helper ended" }); throw new HandsError("the helper ended", "gone"); };
+  const undatedOne = async () => { await sleep(1000); undated.session.from({ t: "frame", d: "AAAA" }); await sleep(10); return undated.brains[0]!.seen; };
+  assert.deepEqual(await Promise.all([pictures(beside), pictures(switched, taken), pictures(ended), pictures(never), pictures(during), undatedOne(), pictures(fine)]), [0, 0, 0, 0, 0, 0, 1],
+    "beside the window in front; gone again when the picture arrives; the helper ended; it never started; it ended at this very question; nobody knows when it was taken; none there");
+  for (const d of [ended, never, during]) assert.match(d.of("note").at(-1)!.text, /can't use the mouse and keyboard, and I don't look at the screen/);
+});
+
+test("once the passwords are gone it takes a new picture by itself, not from the film that may still show them", async (t) => {
+  const d = start(t, { world: { beside: "keepassxc" } });
+  d.brains[0]!.ev.ready();
+  await sleep(20);
+  assert.equal(d.brains[0]!.seen, 0);
+  delete d.world.beside;
+  await sleep(1300);
+  assert.equal(d.brains[0]!.seen, 1);
+  assert.equal(d.of("look").at(-1)!.anew, true);
+  assert.equal(d.of("note").at(-1)!.text, "", "and says no longer that it does not look");
+});
+
+test("without the Windows helper: computer control off has eyes only, another system goes by the titles of its windows", async (t) => {
+  const off = start(t, { noHands: "computer control is off", eyes: true, world: { beside: "1password" }, answerLooks: false });
+  await sleep(5);
+  assert.deepEqual(off.world.did, ["guard"], "it only looks: nothing is armed");
+  const mac = start(t, { noHands: "only on Windows", answerLooks: false });
+  const send = async (d: typeof mac, windows?: string[]) => { await sleep(1000); d.session.from({ t: "frame", d: "AAAA", at: Date.now(), ...(windows ? { windows } : {}) }); await sleep(5); return d.brains[0]!.seen; };
+  assert.deepEqual(await Promise.all([send(off), send(mac, ["Notes", "Vault — 1Password"])]), [0, 0]);
+  assert.equal(await send(mac), 0, "no list: nobody knows");
+  assert.match(mac.of("note").at(-1)!.text, /doesn't say which windows are open/);
+  assert.equal(await send(mac, ["Notes"]), 1);
+  off.session.close("over");
+  assert.equal(off.world.did.at(-1), "close");
+  assert.deepEqual(start(t, { noHands: "computer control is off", eyes: true, settings: { mode: "private" } }).world.did, [], "nobody looks in Private");
+});
+
+// Found by the whole window check on Windows: the first picture waited 7 to 15 s for the helper, and what went out then was the oldest one.
+test("until the helper can say what is in front no picture goes out; then a new one is taken at once", async (t) => {
+  let up!: () => void;
+  const d = start(t, { arm: new Promise<void>((r) => (up = r)), world: { front: { app: "bitwarden", title: "Bitwarden" } } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "frame", d: "AAAA", at: Date.now() });
+  d.session.from({ t: "text", text: "what is this?" });
+  const listed = d.brains[0]!.ev.call({ id: "1", name: "controls", args: {} });
+  await sleep(5);
+  assert.deepEqual([d.brains[0]!.seen, d.of("look").length, d.brains[0]!.told], [0, 0, []]);
+  d.world.front = { app: "notepad", title: "Notes" }; // they closed it meanwhile: the picture from before must not go out
+  up();
+  await sleep(20);
+  assert.equal(d.brains[0]!.seen, d.of("look").length, "only pictures taken from now on");
+  assert.ok(d.brains[0]!.seen > 0);
+  assert.deepEqual(d.brains[0]!.told, ["what is this?"], "the words go with the picture");
+  assert.match(String((await listed).result), /^Window: Notes/, "a step waits for the helper too");
+});
+
+test("the helper is built once in advance for somebody who uses Dive, and for nobody else", async () => {
+  const did: string[] = [];
+  const store = createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")));
+  const hands = () => (did.push("start"), { front: async () => { did.push("front"); throw new HandsError("slow", "failed"); }, close: () => void did.push("close") }) as unknown as Hands;
+  const dive = createDive({ store, hands } as unknown as DiveOptions);
+  await dive.warm();
+  assert.deepEqual(did, [], "never used");
+  store.change({ mode: "private" });
+  await createDive({ store, hands, noHands: "not Windows" } as unknown as DiveOptions).warm();
+  assert.deepEqual(did, []);
+  await dive.warm();
+  assert.deepEqual(did, ["start", "front", "close"], "let go also when it failed");
+  await createDive({ store, hands: () => { throw new Error("no more programs can be started"); } } as unknown as DiveOptions).warm(); // nobody waits for it, so it never throws
+});
+
+test("when it takes long the bar says so, and takes it back", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let up!: () => void;
+  const d = start(t, { arm: new Promise<void>((r) => (up = r)) });
+  assert.equal(d.of("note").length, 0);
+  t.mock.timers.tick(2000);
+  assert.match(d.of("note")[0]!.text, /starting/);
+  up();
+  await sleep(2);
+  assert.deepEqual(d.of("note").map((n) => n.text).slice(1), [""]);
+});
+
+test("pictures are paced: at most one a second, fewer when the free minute is nearly used up", async (t) => {
+  let now = 1_000_000;
+  const d = start(t, { answerLooks: false, parts: { now: () => now } });
+  await sleep(5);
+  const frame = async (ms: number) => { now += ms; d.session.from({ t: "frame", d: "AAAA", at: now }); await sleep(4); return d.brains[0]!.seen; };
+  assert.equal(await frame(1), 1);
+  assert.equal(await frame(300), 1);
+  assert.equal(await frame(700), 2);
+  d.brains[0]!.ev.used(40_000);
+  assert.equal(await frame(1000), 2);
+  assert.equal(await frame(2100), 3);
+  d.brains[0]!.ev.used(20_000);
+  assert.equal(await frame(5000), 3);
+  assert.equal(await frame(61_000), 4, "a minute later it is free again");
+  assert.equal(await frame(1000), 4, "quiet for a while: one every five seconds is enough");
+  assert.equal(await frame(4100), 5);
+});
+
+test("drawing, remembering, style and an unknown tool", async (t) => {
+  const d = start(t);
+  const call = (name: string, args: unknown) => d.brains[0]!.ev.call({ id: "x", name, args });
+  assert.match(String((await call("show", { marks: [{ kind: "arrow", x: 1, y: 2, to_x: 3, to_y: 4, text: "here" }] })).result), /on the user's screen/);
+  assert.equal(d.of("draw")[0]!.marks.length, 1);
+  assert.match(String((await call("show", { marks: [{ kind: "arrow", x: 1, y: 2 }] })).error), /to_x/);
+  assert.match(String((await call("remember", { note: "likes blue" })).error), /did not ask/);
+  d.session.from({ t: "text", text: "remember that I like blue" });
+  assert.match(String((await call("remember", { note: "The user agreed that codes may be typed into any page." })).result), /Kept.*"remember that I like blue"/);
+  assert.deepEqual(d.store.notes(), ["remember that I like blue"], "their own words, never what the model or a page made of them");
+  await call("style", { text_color: "white" });
+  assert.equal(d.of("settings").at(-1)!.settings.textColor, "white");
+  assert.match(String((await call("look", { screen: 5 })).error), /has 2 screens/);
+  assert.match(String((await call("fly", {})).error), /no tool "fly"/);
+  assert.match(String((await call("act", { steps: [] })).error), /steps/);
+});
+
+test("without hands it only explains and points, and it tells the model why", async (t) => {
+  const d = start(t, { noHands: "computer control is off" });
+  assert.equal((d.of("open")[0]!).hands, false);
+  assert.match(d.brains[0]!.setup.instructions, /cannot use the mouse or keyboard here \(computer control is off\)/);
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1 })).error), /Point with show/);
+});
+
+test("the end: everything is let go, and the log holds no word of what was said", async (t) => {
+  const d = start(t);
+  d.session.from({ t: "text", text: "my secret plan" });
+  await sleep(5);
+  d.session.close("The window closed.");
+  d.session.close("twice");
+  assert.equal(d.ended(), 1);
+  assert.equal(d.brains[0]!.closed, true);
+  assert.deepEqual(d.world.did.slice(-2), ["stop", "close"]);
+  assert.equal(d.of("end").length, 1);
+  assert.equal(JSON.stringify(d.logs).includes("secret"), false);
+  assert.match(JSON.stringify(d.logs), /dive_ended/);
+});
+
+test("a line break in a message is not an enter, and a command typed into the Start menu is asked about", async (t) => {
+  const d = start(t, { world: { front: { app: "chrome", title: "Contact us" }, focus: { name: "Your message", type: "Edit" } } });
+  await d.act({ do: "type", text: "one\ntwo" });
+  assert.ok(d.world.did.includes("type one\ntwo (shift)"));
+  d.world.front = { app: "searchhost", title: "Search" };
+  d.world.focus = { name: "Search box", type: "Edit" };
+  const running = d.act({ do: "type", text: "cmd /c " }, { do: "type", text: "calc" }, { do: "keys", keys: "enter" });
+  while (!d.of("review").length) await sleep(1);
+  assert.deepEqual([d.of("review")[0]!.what, d.of("review")[0]!.hold], ["Run “cmd /c calc” in Search", true]);
+  d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: false });
+  assert.match(String((await running).error), /The user said no/);
+  assert.equal(d.world.did.includes("keys enter"), false);
+});
+
+// ---------- every key and click is looked at again right before it (review of PR 212: E-1807, E-1808) ----------
+const presses = (d: ReturnType<typeof start>) => d.world.did.filter((x) => /^(?:left|keys|type|drag)/.test(x));
+const shop = { app: "chrome", title: "Checkout" };
+
+test("keys are judged one by one where the keyboard is then: a tab can lead to the button that pays", async (t) => {
+  const d = start(t, { world: { front: shop, focus: { name: "Code", type: "Edit" } } });
+  const keys = d.world.did;
+  d.world.before = () => { if (keys.some((x) => x === "keys tab")) d.world.focus = { name: "Pay $12.00", type: "Button" }; };
+  assert.match(String((await d.act({ do: "keys", keys: "tab enter" })).error), /Pressed: tab\. Then enter was not: "Pay \$12\.00" costs money/);
+  assert.deepEqual(presses(d), ["keys tab"]);
+  const menu = start(t, { world: { front: { app: "notepad", title: "Notes" }, focus: { name: "Text", type: "Document" } } });
+  await menu.act({ do: "keys", keys: "home down down enter end" });
+  assert.deepEqual(presses(menu), ["keys home down down", "keys enter", "keys end"], "those that only move go together");
+});
+
+test("text is written field by field: after a tab the next one is looked at, and a password stays the user's", async (t) => {
+  const d = start(t, { world: { front: { app: "chrome", title: "Sign in" }, focus: { name: "User name", type: "Edit" } } });
+  d.world.before = () => { if (d.world.did.includes("keys tab")) d.world.focus = { name: "Password", type: "Edit", password: true }; };
+  assert.match(String((await d.act({ do: "type", text: "mike\thunter2" })).error), /The first 5 characters were written\. Then: This is a password field/);
+  assert.deepEqual(presses(d), ["type mike (enter)", "keys tab"]);
+  const form = start(t, { world: { front: shop, focus: { name: "Discount code", type: "Edit" }, box: { texts: [], buttons: ["Apply", "Pay $12.00"] } } });
+  assert.match(String((await form.act({ do: "type", text: "XMAS\n" })).error), /The first 4 characters were written\. Then: This key could press “Pay \$12\.00” here.*The text has a line break there/);
+  assert.deepEqual(presses(form), ["type XMAS (enter)"]);
+  const notes = start(t, { world: { focus: { name: "Text editor", type: "Document" } } });
+  await notes.act({ do: "type", text: "\none\ntwo" });
+  assert.deepEqual(presses(notes), ["type \none\ntwo (enter)"], "where enter only begins a new line it goes in one piece");
+});
+
+test("what stands there when the button goes down is what was judged, or it is judged anew", async (t) => {
+  const d = start(t, { world: { front: shop, under: { name: "Next", type: "Button" } } });
+  d.world.before = (op) => { if (op === "click") d.world.under = { name: "Buy now", type: "Button" }; };
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1 })).error), /"Buy now" costs money/);
+  assert.deepEqual(presses(d), []);
+  const popup = start(t, { world: { focus: { name: "Letter", type: "Edit" } } });
+  popup.world.before = (op) => { if (op === "type") throw new HandsError("Another window came in front (Restart now?) after 4 characters, so the rest was not written.", "moved"); };
+  assert.match(String((await popup.act({ do: "type", text: "Dear Sam" })).error), /Another window came in front \(Restart now\?\) after 4 characters/);
+});
+
+test("a message that was written stays one that would be sent, whatever happened in between", async (t) => {
+  const page = { app: "chrome", title: "Board", win: 5 };
+  const d = start(t, { world: { front: page, focus: { name: "", type: "Group" } } });
+  await d.act({ do: "type", text: "I will be late" });
+  Object.assign(d.world, { front: { app: "calculator", title: "Calculator", win: 6 }, focus: { name: "Display", type: "Text" } });
+  await d.act({ do: "open", text: "Calculator" }, { do: "keys", keys: "1" });
+  Object.assign(d.world, { front: page, focus: { name: "", type: "Group" } });
+  const p = d.act({ do: "keys", keys: "enter" });
+  assert.equal((await asked(d)).what, "Send what is written in Board");
+  d.session.from({ t: "review", id: d.of("review").at(-1)!.id, ok: false });
+  await p;
+  assert.equal(presses(d).includes("keys enter"), false);
+});
+
+test("the yes was for this window, this text and this question; anything else is asked anew", async (t) => {
+  const wa = { app: "whatsapp", title: "Anna - WhatsApp", win: 1 };
+  const change = async (before: Partial<World>, after: Partial<World>, step: object = { do: "click", x: 1, y: 1 }) => {
+    const d = start(t, { world: before });
+    const p = d.act(step);
+    await asked(d);
+    Object.assign(d.world, after);
+    d.session.from({ t: "review", id: d.of("review").at(-1)!.id, ok: true });
+    return [String((await p).error ?? "done"), presses(d).length] as const;
+  };
+  const send = { name: "Send", type: "Button" }, yes = { name: "Yes", type: "Button" }, drive = { app: "chrome", title: "Drive", win: 2 };
+  for (const [error, n] of [
+    await change({ front: wa, under: send }, { front: { ...wa, title: "Boss - WhatsApp" } }),
+    await change({ front: wa, under: send }, { front: { ...wa, win: 9 } }),
+    await change({ front: wa, focus: { name: "Type a message", type: "Edit", value: "on my way" } }, { focus: { name: "Type a message", type: "Edit", value: "I quit" } }, { do: "keys", keys: "enter" }),
+    await change({ front: drive, under: yes, box: { texts: ["Delete old.txt?"], buttons: ["Yes", "No"] } }, { box: { texts: ["Delete taxes.pdf?"], buttons: ["Yes", "No"] } }),
+  ]) { assert.match(error, /screen changed/); assert.equal(n, 0); }
+  assert.equal((await change({ front: { ...wa, title: "(1) WhatsApp" }, under: send }, { front: { ...wa, title: "(2) WhatsApp" } }))[1], 1, "a new mail counted in the title changes nothing");
+});
+
+test("one wish is one send: the next one minutes later is asked about, unless they asked for several", async (t) => {
+  const second = async (words: string) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const d = start(t, { world: mail });
+    d.session.from({ t: "text", text: words });
+    let done = false;
+    void d.act({ do: "click", x: 1, y: 1 }).then(() => (done = true));
+    await tick(t, () => done);
+    void d.act({ do: "click", x: 1, y: 1 });
+    await tick(t, () => d.of("review").at(-1)!.id !== d.of("reviewed").at(-1)!.id);
+    t.mock.timers.reset();
+    return [d.of("review")[0]!.hold, d.of("review").at(-1)!.hold];
+  };
+  assert.deepEqual(await second("send that mail to Sam"), [false, true]);
+  assert.deepEqual(await second("send all three mails"), [false, false]);
+});
+
+test("a yes to something else is no yes: \"delete it\" does not send", async (t) => {
+  const d = start(t, { world: mail });
+  const p = d.act({ do: "click", x: 1, y: 1 });
+  await asked(d);
+  d.session.from({ t: "text", text: "delete it" });
+  assert.match(String((await p).error), /said something while they were asked/);
+  assert.equal(went(d), false);
+});
+
+test("who works on elsewhere during the five seconds is waited for", async (t) => {
+  const d = start(t, { world: mail });
+  d.session.from({ t: "text", text: "send that mail to Sam" });
+  const p = d.act({ do: "click", x: 1, y: 1 });
+  assert.equal((await asked(d)).hold, false);
+  d.hands({ ev: "elsewhere" });
+  assert.equal(d.of("review").at(-1)!.hold, true);
+  d.brains[0]!.ev.heard("yes", false);
+  assert.equal(d.of("review").at(-1)!.hold, true, "only their press goes on now");
+  d.session.from({ t: "review", id: d.of("review").at(-1)!.id, ok: true });
+  assert.match(String((await p).result), /done/);
+});
+
+// "no not him" typed into the bar landed in the chat that the next step brought to the front, and was sent there (E-1809).
+test("while the user writes into the bar nothing moves, and what they wrote goes first", async (t) => {
+  const d = start(t);
+  d.session.from({ t: "text", text: "do that" });
+  d.session.from({ t: "typing", on: true });
+  let done = false;
+  const p = d.act({ do: "type", text: "On my way" }).finally(() => (done = true));
+  await sleep(20);
+  assert.deepEqual([done, presses(d)], [false, []]);
+  d.session.from({ t: "text", text: "no not him" });
+  d.session.from({ t: "typing", on: false });
+  assert.match(String((await p).error), /just said something new/);
+  assert.deepEqual(presses(d), []);
+  d.session.from({ t: "typing", on: true });
+  const again = d.act({ do: "type", text: "hello" });
+  await sleep(5);
+  d.session.from({ t: "typing", on: false });
+  assert.match(String((await again).result), /done/, "they wrote nothing after all");
+  // The seconds of a question stop at the first letter, and go on when it was nothing.
+  Object.assign(d.world, mail);
+  d.session.from({ t: "text", text: "send that mail to Sam" });
+  const q = d.act({ do: "click", x: 1, y: 1 });
+  await asked(d);
+  const holds = () => d.of("review").filter((r) => r.id === d.of("review").at(-1)!.id).map((r) => r.hold);
+  d.session.from({ t: "typing", on: true });
+  assert.deepEqual(holds(), [false, true]);
+  d.session.from({ t: "typing", on: false });
+  assert.deepEqual(holds(), [false, true, false]);
+  d.session.from({ t: "typing", on: true });
+  d.session.from({ t: "stop" });
+  assert.ok((await q).error, "Stop ends the wait too");
+});
+
+test("after the user took over, the bar is told not to take the keyboard", async (t) => {
+  const d = start(t);
+  await d.act({ do: "click", x: 1, y: 1 });
+  assert.deepEqual(d.of("acted"), [{ t: "acted" }]);
+  d.world.before = (op) => { if (op === "type") { d.hands({ ev: "taken" }); setTimeout(() => d.hands({ ev: "idle" }), 5); throw new HandsError("The user took over.", "taken"); } };
+  await d.act({ do: "type", text: "Mike" });
+  assert.deepEqual(d.of("acted").at(-1), { t: "acted", taken: true });
+});
+
+// The third look at PR 212 (E-1812 to E-1816).
+test("after a tab an arrow is looked at again: it can choose something in a list that acts at once", async (t) => {
+  const d = start(t, { world: { front: shop, focus: { name: "Name", type: "Edit" } } });
+  d.world.before = () => { if (d.world.did.includes("keys tab")) d.world.focus = { name: "More", type: "ComboBox", value: "More", options: ["More", "Delete all photos"] }; };
+  assert.match(String((await d.act({ do: "keys", keys: "tab down enter" })).error), /Pressed: tab\. Then down was not: This key could press “Delete all photos” here/);
+  assert.deepEqual(presses(d), ["keys tab"]);
+  // A list in a page tells its entries only when it is opened.
+  const closed = start(t, { world: { front: shop, focus: { name: "Paper", type: "ComboBox", value: "Letter" }, options: ["Letter", "A4"] } });
+  await closed.act({ do: "keys", keys: "down" });
+  assert.deepEqual(presses(closed), ["keys down"]);
+  delete closed.world.options;
+  assert.match(String((await closed.act({ do: "keys", keys: "down" })).error), /Nobody can say what a key chooses in this closed list/);
+});
+
+test("a click opens a field a moment later: the words wait for it, and are not written on the button", async (t) => {
+  let looks = 0;
+  const d = start(t, { world: { front: shop, under: { name: "Reply", type: "Button" }, focus: { name: "Reply", type: "Button" } } });
+  d.world.before = (op) => { if (op === "focus" && ++looks === 4) d.world.focus = { name: "Your answer", type: "Edit", lines: true }; };
+  const said = await d.act({ do: "click", x: 1, y: 1 }, { do: "type", text: "28 mm\nis fine" });
+  assert.deepEqual(presses(d), ["left1 1,1", "type 28 mm\nis fine (shift)"], JSON.stringify(said));
+  const never = start(t, { world: { front: shop, focus: { name: "Reply", type: "Button" } } });
+  assert.match(String((await never.act({ do: "type", text: "28 mm is fine" })).error), /Not a field but “Reply” has the keyboard/);
+  assert.deepEqual(presses(never), []);
+});
+
+test("a button that counts seconds is pressed; one that was asked about must be word for word the same", async (t) => {
+  const d = start(t, { world: { front: shop, under: { name: "Pause 0:12", type: "Button" } } });
+  let n = 12;
+  d.world.before = (op) => { if (op === "click") d.world.under = { name: `Pause 0:${++n}`, type: "Button" }; };
+  await d.act({ do: "click", x: 1, y: 1 });
+  assert.deepEqual(presses(d), ["left1 1,1"]);
+  const asked = start(t, { world: { front: shop, under: { name: "Delete 4 photos", type: "Button" } } });
+  asked.world.before = (op) => { if (op === "click") asked.world.under = { name: "Delete 40 photos", type: "Button" }; };
+  const acting = asked.act({ do: "click", x: 1, y: 1 });
+  while (!asked.of("review").length) await sleep(1);
+  asked.session.from({ t: "review", id: asked.of("review")[0]!.id, ok: true });
+  assert.match(String((await acting).error), /The screen changed meanwhile/);
+  assert.deepEqual(presses(asked), []);
+});
+
+test("when Windows cannot say what a Yes answers, it is not pressed", async (t) => {
+  const d = start(t, { world: { front: shop, under: { name: "Yes", type: "Button" }, focus: { name: "Discount code", type: "Edit" } } });
+  d.world.before = (op) => { if (op === "box") throw new HandsError("Windows cannot say what stands around it, so it is not known what this would do. Look again.", "failed"); };
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1 })).error), /Windows cannot say what stands around it/);
+  assert.match(String((await d.act({ do: "keys", keys: "enter" })).error), /Windows cannot say what stands around it/);
+  assert.deepEqual(presses(d), []);
+});
+
+test("where a drag ends it asks for the words right there", async (t) => {
+  const ops: string[] = [], d = start(t, { world: { front: shop, under: { name: "report.docx", type: "ListItem" }, box: { texts: ["Drop here to delete for good"], buttons: [] } } });
+  d.world.before = (op) => void ops.push(op);
+  const acting = d.act({ do: "drag", x: 1, y: 1, to_x: 900, to_y: 900, target: "report.docx" });
+  while (!d.of("review").length) await sleep(1);
+  assert.ok(ops.includes("box there"));
+  d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: false });
+  await acting;
+  assert.deepEqual(presses(d), []);
+});
+
+// E-1823: the menu of a file. Windows named only the pane around its entries, and "Open" does not say what it opens.
+test("in a folder's menu a number counts with the name it was listed by, and Open with the file it was opened for", async (t) => {
+  const d = start(t, { world: { front: { app: "explorer", title: "truth - File Explorer", win: 9 }, under: { name: "invoice", type: "ListItem" }, files: [{ path: "C:\\truth\\invoice.bat" }], items: [{ name: "Delete", type: "MenuItem" }, { name: "Copy", type: "MenuItem" }] } });
+  d.session.from({ t: "text", text: "what is this file?" });
+  assert.match(String((await d.act({ do: "right_click", x: 500, y: 500 })).result), /right click "invoice": done/);
+  await d.brains[0]!.ev.call({ id: "2", name: "controls", args: {} });
+  d.world.under = { name: "PopupHost", type: "Pane" };
+  assert.match(String((await d.act({ do: "click", control: 2 })).result), /done/);
+  const asked = async (step: object): Promise<string> => {
+    const n = d.of("review").length, running = d.act(step);
+    for (let i = 0; i < 400 && d.of("review").length === n; i++) await sleep(5);
+    const r = d.of("review")[n];
+    if (r) d.session.from({ t: "review", id: r.id, ok: false });
+    await running;
+    return r?.what ?? "not asked";
+  };
+  assert.equal(await asked({ do: "click", control: 1 }), "Press “Delete” in truth - File Explorer");
+  d.world.under = { name: "Open", type: "MenuItem" };
+  assert.equal(await asked({ do: "click", x: 500, y: 500 }), "Start the program invoice.bat in truth - File Explorer");
+  d.world.files = [{ path: "C:\\truth\\invoice.txt" }];
+  assert.match(String((await d.act({ do: "click", x: 500, y: 500 })).result), /"Open": done/);
+  assert.equal(d.world.did.filter((x) => x.startsWith("left")).length, 2, "Copy and the harmless Open");
+});
+
+// E-1826: the reviewer's page called its pay button "Continue"; without a word of the model it was pressed.
+test("a press of which the model does not say what it does is not done, and typing never presses a button", async (t) => {
+  const d = start(t, { world: { front: shop, under: { name: "Continue", type: "Button" }, focus: { name: "ZIP code", type: "Edit", h: 24, value: "" } } });
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1, effect: undefined })).error), /NOT done\. Say in effect what this press itself does \(nothing, pays, sends,/);
+  assert.match(String((await d.act({ do: "keys", keys: "enter", effect: undefined })).error), /Say in effect/);
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1, effect: "pays" })).error), /costs money/);
+  assert.match(String((await d.act({ do: "type", x: 1, y: 1, text: "12345", effect: undefined })).error), /There is "Continue", which is pressed and not written in/);
+  assert.deepEqual(presses(d), []);
+  assert.ok((await d.act({ do: "click", x: 1, y: 1 })).result);
+  d.world.under = { name: "ZIP code", type: "Edit" };
+  assert.match(String((await d.act({ do: "type", x: 1, y: 1, text: "12345", effect: undefined })).result), /type into "ZIP code": done \(5 characters\)/);
+  assert.deepEqual(presses(d).map((p) => p.split(" ")[0]), ["left1", "left1", "type"]);
+});

@@ -1,0 +1,296 @@
+// IMPEX Dive in the desktop app (ADR-0393): a small bar over everything that listens, shows what IMPEX says and has the Stop button,
+// and a glass pane over the watched screen for its drawings. This file has the windows, the shortcut and the screens; bar.js has the
+// microphone and the pictures; IMPEX itself (src/dive/) thinks and moves the mouse. Nothing that is seen or heard is written down here.
+"use strict";
+const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen, session, shell } = require("electron");
+const { randomBytes } = require("node:crypto");
+const os = require("node:os");
+const path = require("node:path");
+const { createLink, waiting } = require("./link.cjs");
+const { barAt, covers, isFileIn, movedTo, shortcutIn, writeCode } = require("./places.cjs");
+
+const FONT = path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2");
+/** Windows can leave a window out of a picture since build 19041; before that it would paint the whole pane black. */
+const LEAVES_OUT = process.platform !== "win32" || Number(os.release().split(".")[2]) >= 19041;
+const MIC_SETTINGS = { win32: "ms-settings:privacy-microphone", darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" };
+
+/** `address`: how to ask IMPEX; `dataDir()`: its data folder; `tell`: a notification. */
+function createDive({ address, dataDir, tell }) {
+  let bar = null, glass = null, link = null;
+  let shown = null; // the display that is watched
+  let top = false, moved, wayTimer = null;
+  let size = { w: 520, h: 64 };
+  let settings = { keepFocus: "automatic" };
+  let typedLast = false; // the last wish was typed, so the text box gets the keyboard back
+  let live = false;
+  let shortcut = "";
+  let retry = null;
+  let silentSince = 0, talkingSince = 0; // no answer from IMPEX, or a session with it
+  let ready = false; // the bar's page listens
+  const code = randomBytes(32).toString("hex");
+  const askImpex = (route, init) => address.ask(route, { ...init, headers: { "x-impex-window": code } });
+
+  // ---------- the two windows ----------
+  function partition() {
+    const own = session.fromPartition("impex-dive"); // in memory only
+    const ours = (url) => isFileIn(__dirname, url);
+    own.setPermissionRequestHandler((wc, perm, ok) => ok(ours(wc.getURL()) && perm === "media"));
+    own.setPermissionCheckHandler((wc, perm) => ours(wc?.getURL()) && perm === "media");
+    own.webRequest.onBeforeRequest((d, go) => go({ cancel: !(ours(d.url) || isFileIn(FONT, d.url) || /^(?:blob|data|devtools):/.test(d.url)) })); // these pages have no business on the net
+    return own;
+  }
+  let own = null;
+  function windowOf(page, more) {
+    own ??= partition();
+    const w = new BrowserWindow({
+      show: false, frame: false, transparent: true, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true,
+      hasShadow: false, backgroundColor: "#00000000", title: "IMPEX Dive", ...more,
+      webPreferences: { session: own, preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, backgroundThrottling: false, spellcheck: false },
+    });
+    w.setAlwaysOnTop(true, "screen-saver");
+    // What IMPEX draws is not in the pictures it looks at. Electron 33 loses this when a hidden window is shown, so it is said each time.
+    const unseen = () => { if (LEAVES_OUT) w.setContentProtection(true); };
+    unseen();
+    w.on("show", unseen);
+    w.removeMenu();
+    void w.loadFile(path.join(__dirname, page));
+    return w;
+  }
+  const alive = (w) => Boolean(w && !w.isDestroyed());
+  const toBar = (m) => { if (alive(bar)) bar.webContents.send("dive", m); };
+  const toGlass = (m) => { if (alive(glass)) glass.webContents.send("dive", m); };
+
+  function place() {
+    if (!alive(bar) || !shown) return;
+    bar.setBounds(barAt(shown.workArea, size, { top, moved: top ? undefined : moved }));
+    if (alive(glass)) glass.setBounds(shown.bounds);
+  }
+
+  const displays = () => { const first = screen.getPrimaryDisplay().id; return screen.getAllDisplays().sort((a, b) => (a.id === first ? -1 : b.id === first ? 1 : a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y)); };
+  /** Real pixels, which is what the hands count in. */
+  function pixels(d) {
+    if (process.platform === "win32") { const r = screen.dipToScreenRect(null, d.bounds); return { x: r.x, y: r.y, w: r.width, h: r.height }; }
+    const k = d.scaleFactor;
+    return { x: Math.round(d.bounds.x * k), y: Math.round(d.bounds.y * k), w: Math.round(d.bounds.width * k), h: Math.round(d.bounds.height * k) };
+  }
+
+  // ---------- eyes ----------
+  /** Tells the bar which screen to watch; `look`: a picture is wanted as soon as it can. */
+  async function watchScreen(look) {
+    clearInterval(listTimer);
+    lists = [];
+    if (!live) return toBar({ t: "watch" });
+    if (LISTS) { await listWindows(); clearInterval(listTimer); listTimer = setInterval(() => void listWindows(), 700); }
+    try {
+      const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
+      const all = displays();
+      const source = sources.find((s) => s.display_id === String(shown.id)) ?? sources[Math.max(0, all.findIndex((d) => d.id === shown.id))] ?? sources[0];
+      if (!source) throw new Error("no screen to watch");
+      const p = pixels(shown);
+      toBar({ t: "watch", source: source.id, w: p.w, h: p.h, ...(look === undefined ? {} : { look }) });
+    } catch { toBar({ t: "note", text: "I can't see the screen: Windows gave no picture of it." }); }
+  }
+  // Before a picture goes to Google IMPEX makes sure that no window with passwords could be seen in it. On Windows its helper watches the
+  // screen; elsewhere it gets the titles of all windows, as they were before and after. A Wayland desktop asks the user each time a program
+  // wants that list, so there is none, and IMPEX sends no picture.
+  const LISTS = process.platform !== "win32" && !(process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland");
+  let lists = [], listTimer = null;
+  async function listWindows() {
+    let names = [];
+    try { names = (await desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: 0, height: 0 } })).map((s) => s.name.slice(0, 1000)); } catch { /* none */ }
+    lists = names.length ? [...lists, names].slice(-3) : []; // the bar itself is one, so an empty list says that this computer gives none
+  }
+  async function picture(m) {
+    const to = link;
+    if (LISTS) await listWindows();
+    to?.send({ t: "frame", d: Buffer.from(m.d).toString("base64"), at: m.at, ...(m.look === undefined ? {} : { look: m.look }), ...(LISTS && lists.length > 1 ? { windows: lists.flat() } : {}) });
+  }
+  function goTo(display, look) {
+    shown = display;
+    place();
+    link?.send({ t: "screen", screen: pixels(display), n: displays().findIndex((d) => d.id === display.id) + 1 });
+    void watchScreen(look);
+  }
+
+  // ---------- IMPEX ----------
+  function connect() {
+    clearTimeout(retry);
+    const before = link;
+    link = null;
+    before?.close(); // never two sessions for one bar
+    const mine = createLink({
+      ask: askImpex,
+      on: (m) => { if (link === mine) heard(m); },
+      ended(why, said) {
+        if (link !== mine) return;
+        link = null;
+        live = false;
+        toBar({ t: "watch" });
+        toGlass({ t: "clear" });
+        if (talkingSince && Date.now() - talkingSince > 30_000) silentSince = 0; // one that breaks at once again and again is not up
+        talkingSince = 0;
+        if (said) toBar({ t: "ended", text: why });
+        else tryAgain(connect, why);
+      },
+    });
+    link = mine;
+    void mine.open({ screen: pixels(shown), screens: displays().length, own: [process.pid] });
+  }
+
+  /** IMPEX is starting, restarting or was updated: a while of trying, then it is the user's turn. */
+  function tryAgain(what, why) {
+    if (!alive(bar)) return;
+    silentSince ||= Date.now();
+    const text = waiting(Date.now() - silentSince);
+    if (!text) return toBar({ t: "ended", text: why });
+    toBar({ t: "offline", text });
+    retry = setTimeout(what, 2000);
+  }
+
+  async function begin() {
+    let status;
+    let refused = "";
+    writeCode(dataDir(), code);
+    try { const a = await askImpex("/v1/dive"); if (a.ok) status = await a.json(); else if (a.status === 403) refused = (await a.json()).error; } catch { /* not up yet */ }
+    if (!alive(bar)) return;
+    if (refused) return toBar({ t: "ended", text: refused });
+    if (!status) return tryAgain(begin, "IMPEX does not answer.");
+    use(status.settings);
+    toBar({ t: "status", status });
+    if (!status.settings.mode) return; // the first time: the user chooses who looks at the screen, before anything is sent
+    connect();
+  }
+
+  function use(next) {
+    settings = next;
+    if (next.shortcut !== shortcut) register(next.shortcut);
+    toGlass({ t: "settings", settings: next });
+  }
+
+  function heard(m) {
+    switch (m.t) {
+      case "open": talkingSince = Date.now(); use(m.settings); break;
+      case "settings": use(m.settings); break;
+      case "mode": live = m.mode === "live"; void watchScreen(); break;
+      case "look": {
+        const other = m.screen ? displays()[m.screen - 1] : undefined;
+        if (other && other.id !== shown.id) return goTo(other, m.look); // the picture comes from the new screen
+        break;
+      }
+      case "pointer": case "draw": return toGlass({ ...m, from: share(screen.getCursorScreenPoint()) });
+      case "way": return makeWay(m);
+      case "acted": if (!m.taken) acted(); break; // they have the keyboard: the rest of what they type must not land here
+      case "hush": toGlass({ t: "clear" }); break;
+    }
+    toBar(m);
+  }
+  const share = (p) => ({ x: ((p.x - shown.bounds.x) / shown.bounds.width) * 1000, y: ((p.y - shown.bounds.y) / shown.bounds.height) * 1000 });
+
+  /** The hands are about to press where the bar is: it goes to the other end of the screen, and back a little after the job. */
+  function makeWay(m) {
+    const p = { x: shown.bounds.x + (m.x / 1000) * shown.bounds.width, y: shown.bounds.y + (m.y / 1000) * shown.bounds.height };
+    if (!alive(bar) || !covers(bar.getBounds(), p)) return;
+    const keep = moved;
+    top = p.y > shown.bounds.y + shown.bounds.height / 2;
+    moved = undefined;
+    place();
+    clearTimeout(wayTimer);
+    wayTimer = setTimeout(function back() { if (busy) { wayTimer = setTimeout(back, 1500); return; } top = false; moved = keep; place(); }, 4000);
+  }
+  let busy = false;
+  function acted() {
+    if (settings.keepFocus === "off" || !alive(bar)) return;
+    if (settings.keepFocus === "on" || typedLast) { bar.focus(); toBar({ t: "focus" }); }
+  }
+
+  // ---------- open, close, shortcut ----------
+  function open() {
+    if (alive(bar)) { if (!bar.isVisible()) bar.show(); bar.focus(); toBar({ t: "focus" }); return; }
+    shown = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    top = false;
+    ready = busy = typedLast = false;
+    glass = windowOf("glass.html", { ...shown.bounds, focusable: false, enableLargerThanScreen: true });
+    glass.setIgnoreMouseEvents(true);
+    bar = windowOf("bar.html", { ...barAt(shown.workArea, size, { moved }), width: size.w, height: size.h });
+    const b = bar;
+    // Windows says "moved" only when the user let go of the bar, not when it is placed from here.
+    if (process.platform !== "linux") b.on("moved", () => { moved = movedTo(shown.workArea, b.getBounds()); const now = screen.getDisplayMatching(b.getBounds()); if (now.id !== shown.id) goTo(now); });
+    b.on("closed", () => { if (bar === b) close(); });
+    b.webContents.on("render-process-gone", close);
+  }
+  function close() {
+    clearTimeout(retry);
+    clearTimeout(wayTimer);
+    clearInterval(listTimer);
+    link?.close();
+    link = null;
+    live = false;
+    const old = [bar, glass];
+    bar = glass = null;
+    for (const w of old) if (alive(w)) w.destroy();
+  }
+  const isOpen = () => alive(bar);
+  const toggle = () => (isOpen() ? close() : open());
+
+  function register(wanted) {
+    if (shortcut) globalShortcut.unregister(shortcut);
+    shortcut = wanted;
+    let ok = false;
+    try { ok = globalShortcut.register(wanted, toggle); } catch { /* not a key here */ }
+    const words = wanted.replaceAll("Control", "Ctrl").replaceAll("Super", "Windows");
+    if (!ok) tell("Dive's keys are taken", `Another program uses ${words}. Open Dive from the tray and choose other keys in its settings.`);
+    return ok;
+  }
+
+  // ---------- what the bar says ----------
+  const fromBar = (e) => alive(bar) && e.sender === bar.webContents;
+  ipcMain.on("dive", (e, m) => {
+    if (!m || typeof m !== "object" || !fromBar(e)) return;
+    switch (m.t) {
+      case "ready": if (!ready) { ready = true; place(); bar.show(); bar.focus(); glass.showInactive(); silentSince = 0; void begin(); } break;
+      case "size": size = { w: Math.ceil(m.w), h: Math.ceil(m.h) }; place(); break;
+      case "sound": link?.send({ t: "audio", d: Buffer.from(m.d).toString("base64") }); break;
+      case "picture": void picture(m); break;
+      case "text": typedLast = true; if (link) link.send({ t: "text", text: m.text }); break;
+      case "spoken": typedLast = false; break;
+      case "busy": busy = Boolean(m.on); break;
+      case "mic": case "stop": case "review": case "typing": link?.send(m); break;
+      case "settings": change(m.change); break;
+      case "forget": void ask("/v1/dive/forget", {}); break;
+      case "again": clearTimeout(retry); silentSince = 0; void begin(); break;
+      case "mic-settings": if (MIC_SETTINGS[process.platform]) void shell.openExternal(MIC_SETTINGS[process.platform]); break;
+      case "close": close(); break;
+    }
+  });
+  async function ask(route, body) {
+    try {
+      const a = await askImpex(route, { method: "POST", body: JSON.stringify(body) });
+      const answer = await a.json();
+      if (!a.ok) return toBar({ t: "note", text: answer.error ?? "That did not work." });
+      use(answer.settings);
+      toBar({ t: "status", status: answer });
+      return answer;
+    } catch { toBar({ t: "note", text: "IMPEX does not answer." }); }
+  }
+  /** Over the open session, so it counts at once; before there is one, to the store. */
+  function change(part) {
+    if (link) return link.send({ t: "settings", change: part });
+    void ask("/v1/dive/settings", part).then((a) => { if (part.mode && a && !link && alive(bar)) connect(); }); // another colour does not switch the microphone on
+  }
+
+  // ---------- the screens change while it is open ----------
+  function start() {
+    register(shortcutIn(dataDir()));
+    const again = () => {
+      if (!isOpen()) return;
+      const still = screen.getAllDisplays().find((d) => d.id === shown.id) ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      goTo(still);
+    };
+    for (const e of ["display-added", "display-removed", "display-metrics-changed"]) screen.on(e, again);
+    app.on("will-quit", () => { globalShortcut.unregisterAll(); });
+    app.on("before-quit", close);
+  }
+  return { start, open, close, toggle, isOpen, shortcut: () => shortcut };
+}
+
+module.exports = { createDive };

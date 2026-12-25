@@ -1,0 +1,237 @@
+// The steps of `npm run check:window` for IMPEX Dive (ADR-0393): the real bar and glass pane in the real desktop window, a real IMPEX,
+// and a pretend Google Live API on this computer (fake-live.ts) that answers from a script. On Windows the real helper moves the real
+// mouse in a real Notepad. Nothing here asks a model or leaves the computer.
+import fs from "node:fs";
+import path from "node:path";
+import type { FakeLive, LiveTalk } from "./fake-live.ts";
+
+export interface Harness {
+  ask(code: string): Promise<unknown>;
+  until(what: string, seconds: number, ok: () => Promise<boolean> | boolean): Promise<number>;
+  expect(ok: boolean, what: string): void;
+  tray(label: string): Promise<unknown>;
+  kill(): number;
+  data: string;
+  live: FakeLive;
+  /** Where pictures of the bar and the pane are kept, when wanted. */
+  shots?: string | undefined;
+}
+type Step = [string, () => Promise<string>];
+const WINDOWS = process.platform === "win32";
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** What the pretend model does: it sets up, and answers a typed wish with the script for it. */
+export const scripts = new Map<string, (talk: LiveTalk) => void>();
+export function answerLive(m: Record<string, any>, talk: LiveTalk): void {
+  if (m.setup) return talk.say({ setupComplete: {} });
+  const text = m.realtimeInput?.text as string | undefined;
+  if (text) scripts.get(text)?.(talk);
+}
+
+export function diveSteps(h: Harness): Step[] {
+  const page = (name: "bar" | "glass") => `electron.BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("/dive/${name}.html"))`;
+  /** Runs code in one of Dive's two pages, as if the user did it. */
+  const inside = (name: "bar" | "glass", code: string) => h.ask(`const w = ${page(name)}; return w && !w.webContents.isLoading() ? w.webContents.executeJavaScript(${JSON.stringify(`(() => { ${code} })()`)}, true) : undefined;`);
+  const state = () => inside("bar", "return document.body.dataset.state;");
+  const shot = async (name: string) => {
+    if (!h.shots) return;
+    fs.mkdirSync(h.shots, { recursive: true });
+    for (const which of ["bar", "glass"] as const) {
+      const png = await h.ask(`const w = ${page(which)}; return w ? (await w.webContents.capturePage()).toPNG().toString("base64") : "";`.replace(/^/, "return (async () => { ").concat(" })();")) as string;
+      if (png) fs.writeFileSync(path.join(h.shots, `${name}-${which}.png`), Buffer.from(png, "base64"));
+    }
+  };
+  const type = (text: string) => inside("bar", `const t = document.getElementById("text"); t.value = ${JSON.stringify(text)}; document.getElementById("pill").requestSubmit(); return 1;`);
+  const talk = () => h.live.talks.at(-1)!;
+  const answered = (n: number) => talk().got.filter((m) => m.toolResponse).length >= n;
+  const answers = () => talk().got.filter((m) => m.toolResponse).map((m) => JSON.stringify(m.toolResponse.functionResponses[0].response));
+  /** A wish the pretend model answers with one tool call; what IMPEX answered it. */
+  const call = async (wish: string, name: string, args: object, meanwhile?: () => Promise<unknown>): Promise<string> => {
+    const before = answers().length;
+    scripts.set(wish, (t) => t.say({ toolCall: { functionCalls: [{ id: `c${before}`, name, args }] } }));
+    await type(wish);
+    if (meanwhile) await meanwhile();
+    await h.until(`an answer to "${wish}"`, 60, () => answers().length > before);
+    return answers().at(-1)!;
+  };
+
+  return [
+    ["Dive opens from the tray and asks who may look, before anything is sent", async () => {
+      await h.tray("Open Dive");
+      await h.until("the bar is there", 30, async () => Boolean(await inside("bar", 'return document.getElementById("choose")?.hidden === false;')));
+      await sleep(400);
+      await shot("1-choose");
+      h.expect(h.live.talks.length === 0, "it talked to the live model before the user chose");
+      h.expect(Boolean(await inside("bar", 'return !document.getElementById("live").disabled;')), "Live cannot be chosen");
+      const b = await h.ask(`const w = ${page("bar")}; const b = w.getBounds(), a = electron.screen.getDisplayMatching(b).workArea; return [w.isAlwaysOnTop(), w.isVisible(), b.y + b.height <= a.y + a.height, b.x >= a.x];`) as boolean[];
+      h.expect(b.every(Boolean), `the bar stands wrong: ${b}`);
+      return "it asks first";
+    }],
+    ["Live: it hears and sees within moments", async () => {
+      await inside("bar", 'document.getElementById("live").click(); return 1;');
+      const s = await h.until("it listens", 30, async () => (await state()) === "listening");
+      const began = Date.now(), since = () => ((Date.now() - began) / 1000).toFixed(1);
+      await h.until("sound arrives", 15, () => talk().sounds > 5);
+      const heard = since();
+      // Where the time goes until the first picture: the stream of the screen, its first frame, the picture at the model.
+      const eyes: string[] = [];
+      await h.until("a picture arrives", 40, async () => {
+        const now = String(await inside("bar", 'return !film.srcObject ? "no stream" : film.readyState < 2 ? "a stream without a frame" : "frames";'));
+        if (!eyes.at(-1)?.startsWith(now)) eyes.push(`${now} from ${since()} s`);
+        return talk().pictures > 0;
+      }).catch((e: Error) => { throw new Error(`${e.message} (${eyes.join(", ")})`); });
+      const seen = since();
+      const jpeg = talk().lastPicture!;
+      h.expect(jpeg[0] === 0xff && jpeg[1] === 0xd8 && jpeg.length > 1500, `no picture: ${jpeg.length} bytes`);
+      if (h.shots) fs.writeFileSync(path.join(h.shots, "2-what-it-sees.jpg"), jpeg);
+      await shot("2-listening");
+      const hands = JSON.stringify(talk().got[0]).includes('"name":"act"');
+      h.expect(hands === WINDOWS, `hands: ${hands}`);
+      return `listening after ${s} s, sound after ${heard} s, after ${seen} s a picture of ${Math.round(jpeg.length / 1024)} KB (${eyes.join(", ")})`;
+    }],
+    ["the microphone is on once, and off when it is switched off", async () => {
+      const pieces = async (ms: number) => { const n = talk().sounds; await sleep(ms); return talk().sounds - n; };
+      const click = (times = 1) => inside("bar", `for (let i = 0; i < ${times}; i++) document.getElementById("mic").click(); return 1;`);
+      const on = await pieces(4000); // ten a second
+      h.expect(on >= 25 && on <= 50, `${on} pieces of sound in 4 s, not 40: the microphone is on ${Math.round(on / 40)} times`);
+      await click();
+      await sleep(700);
+      const off = await pieces(2000);
+      h.expect(off === 0, `${off} pieces of sound in 2 s after the microphone was switched off`);
+      await click(3); // on, off and on again before the first has begun
+      await sleep(2500);
+      const again = await pieces(4000);
+      h.expect(again >= 25 && again <= 50, `${again} pieces in 4 s after off and on, not 40`);
+      return `${on} pieces in 4 s, ${off} while it is off, ${again} after on, off, on`;
+    }],
+    ["passwords on the screen: it stops looking and says so, and goes on once the window is gone", async () => {
+      const note = () => inside("bar", 'return document.getElementById("note").textContent;');
+      await h.ask('globalThis.vault = new electron.BrowserWindow({ x: 40, y: 40, width: 420, height: 300, title: "Vault" }); vault.showInactive(); void vault.loadURL("data:text/html,<title>All items - 1Password</title><h1>hunter2"); return 1;');
+      try {
+        await sleep(1500);
+        const pictures = talk().pictures, began = Date.now();
+        await type("what is on my screen?");
+        await h.until("the words arrive without a picture", 15, () => talk().got.some((m) => /what is on my screen.*No picture goes with this/s.test(String(m.realtimeInput?.text))));
+        await h.ask('vault.webContents.executeJavaScript("document.body.style.background = \'red\'"); return 1;'); // the screen changes: that alone sends a picture otherwise
+        await sleep(2500);
+        h.expect(talk().pictures === pictures, `${talk().pictures - pictures} pictures went out within ${Date.now() - began} ms while passwords were on the screen`);
+        const said = String(await note());
+        h.expect(/not looking while your passwords are on the screen/.test(said), `the bar says: ${said}`);
+        await shot("2-passwords");
+        await h.ask("vault.destroy(); return 1;");
+        const s = await h.until("a new picture by itself", 15, () => talk().pictures > pictures);
+        await h.until("the bar says it no longer", 5, async () => !(await inside("bar", 'const n = document.getElementById("note"); return n.hidden ? "" : n.textContent;')));
+        return `no picture in ${((Date.now() - began) / 1000 - Number(s)).toFixed(1)} s with it, a new one ${s} s after it was closed`;
+      } finally { await h.ask("if (!vault.isDestroyed()) vault.destroy(); return 1;"); }
+    }],
+    ["it answers in words and draws on the screen", async () => {
+      scripts.set("where is the menu?", (t) => {
+        t.say({ serverContent: { outputTranscription: { text: "Up here, on the left. " } } });
+        t.say({ serverContent: { outputTranscription: { text: "Click it once." } } });
+        t.say({ toolCall: { functionCalls: [{ id: "d1", name: "show", args: { marks: [{ kind: "arrow", x: 300, y: 400, to_x: 80, to_y: 60, text: "The menu is here" }, { kind: "circle", x: 60, y: 45, size: 60 }, { kind: "box", x: 500, y: 200, to_x: 800, to_y: 420, text: "Everything you wrote", color: "green" }, { kind: "text", x: 620, y: 520, text: "A note can be a little longer than a label, and then it breaks into lines.", color: "white" }], seconds: 30 } }] } });
+      });
+      await type("where is the menu?");
+      await h.until("the words", 15, async () => (await inside("bar", 'return document.getElementById("said").textContent;')) === "Up here, on the left. Click it once.");
+      await h.until("the drawing", 15, async () => Number(await inside("glass", 'return document.querySelectorAll("#marks g").length;')) >= 4);
+      await sleep(700);
+      await shot("3-drawing");
+      h.expect(answered(1), "the model was not told");
+      if (!WINDOWS) return "words in the bar, an arrow, a circle, a box and a note on the pane"; // Linux cannot keep a window out of the picture
+      const look = async (words: string, file: string) => {
+        const pictures = talk().pictures;
+        await type(words);
+        await h.until("a newer picture", 10, () => talk().pictures > pictures);
+        if (h.shots) fs.writeFileSync(path.join(h.shots, file), talk().lastPicture!);
+        return await h.ask(`const p = electron.nativeImage.createFromBuffer(Buffer.from(${JSON.stringify(talk().lastPicture!.toString("base64"))}, "base64")).toBitmap(); let g = 0, d = 0; for (let i = 0; i < p.length; i += 4) { if (p[i + 1] > 180 && p[i] < 130 && p[i + 2] < 100) g++; if (p[i] + p[i + 1] + p[i + 2] < 12) d++; } return [g, d, p.length / 4];`) as [number, number, number];
+      };
+      const [green, dark, total] = await look("anything", "3-what-it-sees.jpg");
+      if (green >= 60) {
+        await h.ask(`for (const w of [${page("bar")}, ${page("glass")}]) w.setContentProtection(true); return 1;`);
+        await sleep(1200);
+        throw new Error(`its own green box is in the picture it looks at (${green} dots; protected once more: ${(await look("anything else", "3-what-it-sees-again.jpg"))[0]})`);
+      }
+      h.expect(dark < total * 0.9, `the picture is black (${dark} of ${total} dots)`);
+      return "words in the bar, the drawings on the pane, and neither in the picture it looks at";
+    }],
+    ["the settings change at once and are kept", async () => {
+      await inside("bar", 'document.getElementById("gear").click(); return 1;');
+      await sleep(300);
+      await shot("4-settings");
+      await inside("bar", 'const s = document.querySelector("[data-key=mouseSpeed]"); s.value = "fast"; s.dispatchEvent(new Event("change")); [...document.getElementById("colors").children].find((b) => b.dataset.color === "white").click(); document.getElementById("gear").click(); return 1;');
+      const file = () => JSON.parse(fs.readFileSync(path.join(h.data, "dive.json"), "utf8")).settings as Record<string, string>;
+      await h.until("they are in the file", 10, () => file().mouseSpeed === "fast" && file().textColor === "white");
+      h.expect(file().mode === "live", "the choice of the first time was not kept");
+      const taken = await h.ask('return electron.globalShortcut.isRegistered("Control+Shift+Space");');
+      h.expect(Boolean(taken), "the shortcut is not registered");
+      return "kept; Ctrl+Shift+Space is Dive's";
+    }],
+    ...(WINDOWS ? windowsSteps() : []),
+    ["IMPEX is killed while Dive is open, and Dive finds it again", async () => {
+      const before = h.live.talks.length;
+      h.kill();
+      await h.until("Dive says so", 20, async () => (await state()) === "connecting");
+      const s = await h.until("it listens again", 130, async () => h.live.talks.length > before && (await state()) === "listening");
+      return `listening again after ${s} s`;
+    }],
+    ["closed, everything is let go", async () => {
+      await inside("bar", 'document.getElementById("close").click(); return 1;');
+      await h.until("the bar and the pane are gone", 10, async () => Number(await h.ask('return electron.BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().includes("/dive/")).length;')) === 0);
+      const sounds = talk().sounds;
+      await sleep(1500);
+      h.expect(talk().sounds === sounds, "it still sends sound");
+      const log = fs.readFileSync(path.join(h.data, "log.jsonl"), "utf8");
+      h.expect(log.includes("dive_ended") && !log.includes("where is the menu"), "the log lacks the end, or has words of the user");
+      return "no window, no sound, and no word of it in the log";
+    }],
+  ];
+
+  function windowsSteps(): Step[] {
+    return [
+      ["with the real mouse and keyboard: Notepad is opened, written in and read back", async () => {
+        const opened = await call("open notepad", "act", { steps: [{ do: "open", text: "Notepad" }] });
+        h.expect(/done/.test(opened) && /notepad/i.test(opened), opened);
+        const typed = await call("write hello", "act", { steps: [{ do: "type", text: "Hello from IMPEX, größer als zuvor.\nSecond line" }] });
+        h.expect(/done \(\d+ characters\)/.test(typed), typed);
+        const copied = await call("copy it", "act", { steps: [{ do: "keys", keys: "ctrl+a ctrl+c" }] });
+        h.expect(/ctrl\+c: done/.test(copied), copied);
+        const clipboard = String(await h.ask("return electron.clipboard.readText();")).replaceAll("\r\n", "\n");
+        h.expect(clipboard === "Hello from IMPEX, größer als zuvor.\nSecond line", `in Notepad stands: ${JSON.stringify(clipboard)}`);
+        const listed = await call("what can I press", "controls", {});
+        h.expect(/1\. /.test(listed) && /File/.test(listed), listed.slice(0, 600));
+        const number = /(\d+)\. MenuItem \\"File\\"/.exec(listed)?.[1];
+        h.expect(Boolean(number), `no File menu in ${listed.slice(0, 600)}`);
+        const clicked = await call("open the file menu", "act", { steps: [{ do: "click", control: Number(number), target: "File menu", effect: "nothing" }, { do: "keys", keys: "esc" }] });
+        h.expect(/File.*done/.test(clicked), clicked);
+        await shot("5-working");
+        return "opened, typed with an umlaut and a line break, copied back unchanged, its File menu clicked by number";
+      }],
+      ["while words stand in the bar nothing moves; sent, they go before the next step", async () => {
+        const before = answers().length;
+        scripts.set("write more", (t) => t.say({ toolCall: { functionCalls: [{ id: "w1", name: "act", args: { steps: [{ do: "type", text: " and more" }] } }] } }));
+        await inside("bar", 'const t = document.getElementById("text"); t.value = "write more"; document.getElementById("pill").requestSubmit(); t.value = "no not th"; t.dispatchEvent(new Event("input")); return 1;');
+        await sleep(2500);
+        h.expect(answers().length === before, `it went on while the user was writing: ${answers().at(-1)}`);
+        await type("no not that");
+        await h.until("the step is given up", 10, () => answers().length > before);
+        h.expect(/just said something new|while they were asked/.test(answers().at(-1)!), answers().at(-1)!);
+        await call("copy it again", "act", { steps: [{ do: "keys", keys: "ctrl+a ctrl+c" }] });
+        const clipboard = String(await h.ask("return electron.clipboard.readText();")).replaceAll("\r\n", "\n");
+        h.expect(clipboard.endsWith("Second line"), `in Notepad stands: ${JSON.stringify(clipboard)}`);
+        return "it waited, read the new words, and wrote nothing";
+      }],
+      ["closing Notepad without saving is asked first, and a no is a no", async () => {
+        const asked = async () => h.until("the question", 40, async () => Boolean(await inside("bar", 'return !document.getElementById("review").hidden;')));
+        await call("close it", "act", { steps: [{ do: "keys", keys: "alt+f4" }] });
+        await sleep(1500);
+        const list = await call("what does it ask", "controls", { find: "save" });
+        const number = /(\d+)\. Button \\"Don.t save\\"/i.exec(list)?.[1];
+        h.expect(Boolean(number), `NOT TRIED: this Notepad closes without a question (it keeps what was written): ${list.slice(0, 160)}`);
+        const no = await call("throw it away", "act", { steps: [{ do: "click", control: Number(number), target: "Don't save" }] }, async () => { await asked(); await shot("6-review"); await inside("bar", 'document.getElementById("no").click(); return 1;'); });
+        h.expect(/said no/.test(no), no);
+        const yes = await call("yes, throw it away", "act", { steps: [{ do: "click", control: Number(number), target: "Don't save" }] }, async () => { await asked(); await inside("bar", 'document.getElementById("yes").click(); return 1;'); });
+        h.expect(/done/.test(yes), yes);
+        return "asked, refused with a no, done with a yes";
+      }],
+    ];
+  }
+}
