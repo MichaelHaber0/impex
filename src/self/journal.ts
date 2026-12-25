@@ -4,6 +4,7 @@
 // Plain files under data/self-backups, so the restart helper can roll back without loading IMPEX itself.
 import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { ownWork } from "../shared/own-files.ts";
 import path from "node:path";
 
 interface Manifest {
@@ -75,7 +76,7 @@ export function createJournal(root: string, dir: string, now: () => number = Dat
   };
   return {
     current,
-    before(file) {
+    before: (file) => ownWork(dir, () => {
       const name = rel(root, file);
       if (name.startsWith("..")) return;
       const m = load();
@@ -88,22 +89,22 @@ export function createJournal(root: string, dir: string, now: () => number = Dat
       }
       m.files[name] = { existed };
       save(m);
-    },
+    }),
     pending: () => Object.keys(load().files),
-    undo() {
+    undo: () => ownWork(root, () => ownWork(dir, () => {
       const open = Object.keys(load().files).length > 0;
       const set = open ? current : closed().at(-1) ? path.join(dir, closed().at(-1)!) : undefined;
       if (!set) return [];
       const restored = restoreSet(root, set);
       fs.rmSync(set, { recursive: true, force: true });
       return restored;
-    },
-    commit(note) {
+    })),
+    commit: (note) => ownWork(dir, () => {
       const m = load();
       if (Object.keys(m.files).length === 0) return;
       save({ ...m, ...(note ? { note } : {}) });
       renameRetry(current, path.join(dir, `set-${new Date(now()).toISOString().replace(/[:.]/g, "-")}`));
       for (const old of closed().slice(0, -KEEP_SETS)) fs.rmSync(path.join(dir, old), { recursive: true, force: true });
-    },
+    }),
   };
 }

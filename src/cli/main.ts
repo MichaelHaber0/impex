@@ -2,8 +2,11 @@ import readline from "node:readline";
 import { connectMcp, createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { explainLines } from "../setup/friendly.ts";
+import { onlyStops } from "../chat/plain-ops.ts";
 import { ModelError, type ApprovalRequest, type HandleOptions } from "../orchestrator.ts";
-import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
+import { OWN_MARK } from "../shared/own-window.ts";
+import { TYPED_MYSELF } from "../tools/builtin/hands.ts";
+import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, notPaidHere, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 
 export interface MainDeps extends CliIO {
   env: Record<string, string | undefined>;
@@ -55,10 +58,10 @@ async function oneShot(app: App, text: string, io: CliIO): Promise<number> {
   const onSigint = () => ac.abort();
   process.once("SIGINT", onSigint);
   try {
-    const r = await app.orchestrator.handle(state.session, text, { signal: ac.signal, onStep: (s) => io.err(formatStep(s)), onPlan: planPrinter(io.err), onWait: (p, ms) => io.err(formatWait(p, ms)) });
+    const r = await app.orchestrator.handle(state.session, text, { signal: ac.signal, freeOnly: true, onStep: (s) => io.err(formatStep(s)), onPlan: planPrinter(io.err), onWait: (p, ms) => io.err(formatWait(p, ms)) });
     // stdout carries only the answer, so one-shot output can be piped; the rest goes to stderr.
     if (r.text) io.out(r.text);
-    for (const n of r.notices) io.err(`! ${n}`);
+    for (const n of [...r.notices, ...notPaidHere(app, text)]) io.err(`! ${n}`);
     io.err(formatFooter(r));
     return 0;
   } catch (e) {
@@ -102,9 +105,18 @@ export async function repl(
 
   io.out(startupLine(app));
   rl.setPrompt("impex> ");
-  rl.prompt();
+  const prompt = () => {
+    if (terminal && process.platform === "win32") process.title = `IMPEX${OWN_MARK}`; // its own keyboard never types in this window (ADR-0408)
+    rl.prompt();
+  };
+  prompt();
   try {
     for await (const line of rl) {
+      if (line.trim() && !onlyStops(line) && await app.hands.justNow()) {
+        io.out(TYPED_MYSELF);
+        if (!closed) prompt();
+        continue;
+      }
       const ac = (inFlight = new AbortController());
       // Consequential actions ask first (READ.md §7). Ctrl+C or end of input counts as "no".
       const approve = (req: ApprovalRequest) =>
@@ -113,7 +125,7 @@ export async function repl(
           io.out(`  ? IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}): ${JSON.stringify(req.input)}`);
           ac.signal.addEventListener("abort", () => resolve(false), { once: true });
           rl.once("close", () => resolve(false)); // Ctrl+D / end of input = no
-          rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => resolve(/^\s*y(es)?\s*$/i.test(answer)));
+          rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => resolve(/^\s*y(es)?\s*$/i.test(answer) && !app.hands.lately()));
         });
       // A question of the task itself: there is no pop-up in a terminal (E-1410).
       const ask: HandleOptions["ask"] = ({ question, kind }, signal) =>
@@ -127,7 +139,7 @@ export async function repl(
       const next = await processLine(app, state, line, io, ac.signal, approve, ask);
       inFlight = null;
       if (next === "exit") break;
-      if (!closed) rl.prompt();
+      if (!closed) prompt();
     }
   } finally {
     rl.close();

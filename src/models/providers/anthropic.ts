@@ -11,6 +11,10 @@ export interface AnthropicProviderOptions {
   effort: Effort;
   timeoutMs: number;
   fetch?: typeof globalThis.fetch;
+  /** Where requests go, whatever ANTHROPIC_BASE_URL says. */
+  baseURL?: string;
+  /** Read the reply as it is written: a long one outlasts a connection on which nothing moves. It is still returned whole. */
+  stream?: boolean;
 }
 
 const STOP: Record<string, StopReason> = {
@@ -65,36 +69,40 @@ export class AnthropicProvider implements ProviderAdapter {
   readonly id = "anthropic" as const;
   private readonly client: Anthropic;
   private readonly effort: Effort;
+  private readonly stream: boolean;
 
   constructor(opts: AnthropicProviderOptions) {
     this.effort = opts.effort;
+    this.stream = opts.stream ?? false;
     this.client = new Anthropic({
       apiKey: opts.apiKey,
       maxRetries: 0, // the router owns retries and fallback
       timeout: opts.timeoutMs,
+      logLevel: "off", // ANTHROPIC_LOG=debug would write prompts and replies to the console
+      ...(opts.baseURL ? { baseURL: opts.baseURL } : {}),
       ...(opts.fetch ? { fetch: opts.fetch } : {}),
     });
   }
 
   async complete(req: AdapterRequest): Promise<AdapterResult> {
     try {
-      const res = await this.client.beta.messages.create(
-        {
-          model: req.model.id,
-          max_tokens: req.maxTokens,
-          system: req.system,
-          messages: toParams(req.messages),
-          ...(req.tools?.length
-            ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema as Anthropic.Beta.Messages.BetaTool.InputSchema })) }
-            : {}),
-          output_config: { effort: req.effort ?? this.effort },
-          cache_control: { type: "ephemeral" },
-          // Server-side refusal fallback: a safety decline is retried on another Claude model in the same call.
-          // Not every model has one (Haiku 5.5 doesn't); there a refusal is reported as a refusal.
-          ...(req.model.serverFallback === false ? {} : { fallbacks: "default" as const, betas: ["server-side-fallback-2026-07-01"] }),
-        },
-        { signal: req.signal },
-      );
+      const params = {
+        model: req.model.id,
+        max_tokens: req.maxTokens,
+        system: req.system,
+        messages: toParams(req.messages),
+        ...(req.tools?.length
+          ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema as Anthropic.Beta.Messages.BetaTool.InputSchema })) }
+          : {}),
+        output_config: { effort: req.effort ?? this.effort },
+        cache_control: { type: "ephemeral" as const },
+        // Server-side refusal fallback: a safety decline is retried on another Claude model in the same call.
+        // Not every model has one (Haiku 5.5 doesn't); there a refusal is reported as a refusal.
+        ...(req.model.serverFallback === false ? {} : { fallbacks: "default" as const, betas: ["server-side-fallback-2026-07-01"] }),
+      };
+      const res = this.stream
+        ? await this.client.beta.messages.stream(params, { signal: req.signal }).finalMessage()
+        : await this.client.beta.messages.create(params, { signal: req.signal });
       const text = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
       const toolCalls = res.content.flatMap((b) => (b.type === "tool_use" ? [{ id: b.id, name: b.name, input: b.input }] : []));
       const stop = res.stop_reason ?? "end_turn";

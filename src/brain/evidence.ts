@@ -314,7 +314,7 @@ export function workspaceOf(s: StepRecord): string | undefined {
 /** The site a step is about: its workspace and folder. */
 const siteKey = (s: StepRecord) => `${workspaceOf(s) ?? ""}/${siteDirOf(s)}`;
 /** The verdict of a site check that ran to its end. */
-const siteVerdict = (s: StepRecord): "PASS" | "FAIL" | undefined => (s.tool === "site_check" ? /^Result: (PASS|FAIL)\b/.exec(s.output)?.[1] as "PASS" | "FAIL" | undefined : undefined);
+export const siteVerdict = (s: StepRecord): "PASS" | "FAIL" | undefined => (s.tool === "site_check" ? /^Result: (PASS|FAIL)\b/.exec(s.output)?.[1] as "PASS" | "FAIL" | undefined : undefined);
 /** How closely a site check looked: 0 only the files, 1 some pages or widths, 2 everything in a real browser. */
 const siteDepth = (s: StepRecord) => (!/^Result:[^\n]*Tested in headless Chrome/.test(s.output) ? 0 : /^Result: \w+ \(PARTIAL/.test(s.output) ? 1 : 2);
 const part = (s: StepRecord) => JSON.stringify([inputOf(s).pages, inputOf(s).viewports]);

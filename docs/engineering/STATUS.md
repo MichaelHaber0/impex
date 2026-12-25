@@ -84,8 +84,8 @@ Live-verified 2026-12-04/05 on keyless free models (S-01, `docs/evals/live-proof
 Live-verified on the PC 2026-12-22 with its own free keys (`npm run live:verify`, `docs/evals/live-verify-2026-12-22.md`): on 04699b3 the website test PASS in 793 s (2 builds, 2 site checks, $0) after three FAILs on older commits; on 5889026 the research test PASS (314 s); on c52ee8c node, doctor, health, sign-in and the notification row PASS, `owner-emails` FAIL (not set there), Groq's private form FAIL (empty reply). Each once: a pass, not a rate.
 Live in a cloud container 2026-12-24 on keyless free models, branch of PR 210 (`docs/evals/live-site-2026-12-24.md`): the website request PASS in 840 s and, on the newest code, 216 s; of five small apps one worked and was delivered, but its answer was withheld, so none is a full pass. Not the PC, no rate.
 Live-verified on a real phone 2026-12-23 04:13-04:22Z, public iMessage line (`HANDOFF.md`, E-1304): "Read" shows (8 of 8 marks taken) and a reminder arrived 1.5 s after it was due. On the owner's line the mark is unproven, and some replies are never confirmed as delivered (E-1305).
-Not live-verified (owner access needed): Business OS with real Brevo/Gmail/web research, Claude and vision (the account has no
-credit), studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, rollback after a failed self-restart,
+Not live-verified (owner access needed): Business OS with real Brevo/Gmail/web research, the paid help from Claude (ADR-0401: built, never
+used, waits for the owner's key; E-1892), studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, rollback after a failed self-restart,
 real-provider quota wording (ISSUES E-06). Public AI for other people is **off** by design (ADR-0100): it waits for the owner's
 review of one provider's free terms and for the model broker to be switched on.
 

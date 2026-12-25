@@ -99,6 +99,37 @@ test("E-1754: he asks for an upload in other words: a file he names goes whateve
   assert.match(goes(sent("what is this, look it up on the web"), his7), /upload a file/);
 });
 
+test("E-1754: \"taxes 2025.pdf\" is two words of his text: a file whose name only ends the same is another one", () => {
+  const goes = (his: string, file: string) => refused("browser_file_upload", { paths: [`C:\\Users\\M\\Documents\\${file}`] }, his);
+  for (const [his, file, other] of [
+    ["Upload taxes 2025.pdf to the portal", "taxes 2025.pdf", "bank statement 2025.pdf"], ["file my claim on the insurance site with taxes 2025.pdf", "taxes 2025.pdf", "passport 2025.jpg"],
+    ["attach invoice 12.pdf", "invoice 12.pdf", "clients 12.xlsx"], ["upload my report final.docx", "Q3 report final.docx", "will final.docx"], ["compress beach day.jpg on tinypng.com", "beach day.jpg", "passport day.jpg"],
+    ["Upload C:\\Users\\M\\My Documents\\taxes 2025.pdf to the portal", "taxes 2025.pdf", "bank statement 2025.pdf"], ["upload Übersicht März.pdf to the portal", "Übersicht März.pdf", "Gehalt März.pdf"],
+  ] as const) {
+    assert.equal(goes(his, file), "", his);
+    assert.match(goes(his, other), /another file/, `${his}: ${other}`);
+  }
+  // A name he shortens still means the longer one, and a word before a whole name does no harm.
+  for (const his of ["Upload the file resume.pdf", "apply for the job using resume.pdf", "attach resume.pdf"]) assert.equal(goes(his, "Haber Resume 2026.pdf"), "", his);
+  assert.equal(goes("upload the photo beach.jpg to the album", "beach.jpg"), "");
+});
+
+test("E-1754: a form, an order or a message that he submits is no file, and neither is what IMPEX makes from one here", () => {
+  const goes = (his: string, file = TAXES) => refused("browser_file_upload", { paths: [file] }, his);
+  for (const his of ["submit the form", "Fill out the contact form and submit it", "fill in the form on that page and submit", "Submit my order", "submit a support ticket about my broken blender", "Send them a message through the contact form asking for a quote", "send a request on their website for a quote",
+    "attach a note to the order that says ring the bell", "submit a review: great pizza", "make a presentation about our sales from taxes 2025.pdf"]) assert.match(goes(his), /upload a file/, his);
+  for (const his of ["Fill out the form, attach my papers and submit it", "submit it", "Open the form, pick my papers and submit it", "submit my application with my papers", "hand it in", "Submit my papers through the form", "make a presentation from taxes 2025.pdf on canva.com"]) assert.equal(goes(his), "", his);
+});
+
+test("E-1754: what he calls by a word of its name is that file", () => {
+  const goes = (his: string, file: string) => refused("browser_file_upload", { paths: [`C:\\Users\\M\\Documents\\${file}`] }, his);
+  for (const [his, file] of [["Share the menu on our facebook page", "summer menu.pdf"], ["Post Anna's drawing on instagram", "anna-drawing.png"], ["publish my book on amazon kdp", "My Book.docx"]] as const) {
+    assert.equal(goes(his, file), "", his);
+    assert.match(goes(his, "taxes 2025.pdf"), /upload a file/, his);
+  }
+  for (const [his, file] of [["put the total in the form", "total 2025.xlsx"], ["fill out the form", "form W9.pdf"], ["what is on the menu?", "summer menu.pdf"], ["open the menu page and share the link with Bob", "summer menu.pdf"]] as const) assert.match(goes(his, file), /upload a file/, his);
+});
+
 test("E-1754: reading, keeping, a question and a word that only looks like it ask for no upload, whatever file he names", () => {
   for (const his of ["read taxes 2025.pdf and tell me the total", "open the portal and compare the total with taxes 2025.pdf", "what does taxes 2025.pdf say about it?", "is taxes 2025.pdf the newest one on the page?", "save the answer in taxes 2025.pdf", "add the total to taxes 2025.pdf",
     "write the total to taxes 2025.pdf", "rename taxes 2025.pdf to taxes.pdf", "download taxes 2025.pdf from the portal", "save the page as taxes 2025.pdf", "convert the page to taxes 2025.pdf", "make taxes 2025.pdf out of the page", "look up the rules, then check taxes 2025.pdf", "find the number in taxes 2025.pdf and put it in the form",

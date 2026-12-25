@@ -30,7 +30,7 @@ export interface TaskOrigin {
   /** What Michael wrote: this message and the few before it in the conversation. */
   said: string[];
   /** Everything he wrote in this conversation (E-1414): which facts are his. What he allowed is read from `said` alone. */
-  wrote?: () => string[];
+  everWrote?: () => string[];
   /** The request as he wrote it himself (E-1298): this message, what he added since and the task it goes on with; never IMPEX's own offer, notes or evidence. */
   request?: () => string[];
   /** Set when no message from Michael started this run: what did ("a scheduled task", "a background goal"). */
@@ -40,6 +40,10 @@ export interface TaskOrigin {
   /** The mission (goal id) or scheduled task (job id) this run works for: what a standing authorization is matched to (ADR-0244). */
   mission?: string;
   job?: string;
+  /** What Michael wrote in this very task, also while it ran: never an older message or an offer of IMPEX's (ADR-0402). */
+  wrote?: string[];
+  /** This task gets free models only, and so does what it hands on. */
+  freeOnly?: true;
 }
 
 const store = new AsyncLocalStorage<TaskOrigin>();

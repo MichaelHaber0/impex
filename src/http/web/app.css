@@ -312,6 +312,11 @@ details.trace summary:hover { color: var(--text); }
 .tab.is-on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); font-weight: 600; }
 .field { display: flex; gap: 8px; margin-top: 10px; }
 .tile a.small { color: var(--accent); font-size: 13px; text-decoration: none; } .tile a.small:hover { text-decoration: underline; }
+/* Paid help from Claude (ADR-0401). */
+.claude ol { margin: 0; padding-left: 20px; color: var(--dim); font-size: 14px; } .claude li { margin: 4px 0; overflow-wrap: anywhere; }
+.claude a { color: var(--text); text-decoration: underline; text-underline-offset: 2px; } .claude .refused { color: var(--bad); font-size: 14px; margin-top: 6px; } .claude .refused:empty { display: none; }
+.claude .btn { align-self: flex-start; } .tile.claude { gap: 10px; } .tile.claude .small { color: var(--faint); font-size: 12.5px; } .tile.claude input { width: 100%; border: 1px solid var(--line-2); border-radius: 10px; padding: 7px 12px; }
+.item.claude { flex-wrap: wrap; } .item.claude > .grow { flex: 1 1 300px; } .item.claude .trace .tile { margin-top: 8px; }
 .page > .btn { margin-top: 12px; }
 .field input, .field select, .set select, .set input[type="text"] { flex: 1; border: 1px solid var(--line-2); background: var(--panel); border-radius: 10px; padding: 7px 12px; outline: 0; transition: border-color .15s, box-shadow .15s; min-width: 0; }
 .field input:focus, .set select:focus, .set input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }

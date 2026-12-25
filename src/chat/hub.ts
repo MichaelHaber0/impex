@@ -14,7 +14,7 @@ import type { HisAnswer } from "../tools/registry.ts";
 import { runFromChat } from "../scheduler/origin.ts";
 import type { SessionLog } from "../sessionlog/index.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
-import { plainOpsCommand } from "./plain-ops.ts";
+import { plainOpsCommand, STOP_WORDS } from "./plain-ops.ts";
 import { createProgress, type Progress } from "./progress.ts";
 import { stoppedByRestart } from "../shared/stopping.ts";
 import type { Claim, Outcome } from "../cli/resume.ts";
@@ -248,7 +248,6 @@ const MAX_SIDE = 3;
 const STATUS_WORDS = /^(?:\/status|status(?: update)?|progress|update|how(?:'s| is) it going|how(?:'s| is|’s) (?:the |my |that |our )[\w -]{2,40}? (?:coming(?: along)?|going)|how far along(?: are you)?|what are you (?:doing|working on)(?: now| right now)?|are you (?:still )?(?:working|there|on it))\s*[?!.]*$/i;
 const PAUSE_WORDS = /^(?:\/pause|pause(?: it| that| this| everything| all(?: of it)?| (?:for )?now)?|hold on|hold it|hold up|wait(?: a (?:sec|second|moment|minute))?)\s*[!.]*$/i;
 // The status reply offers "stop to cancel", so the bare word (and its plain variants) cancels like /stop while a task runs (E-410).
-const STOP_WORDS = /^(?:\/stop|(?:stop|cancel)(?: (?:it|that|this|all|everything|now))?)\s*[!.]*$/i;
 const RESUME_WORDS = /^(?:\/resume|(?:continue|carry on|pick up|resume)(?: from)? where (?:you|we) left off|continue|resume|go on|carry on|go ahead|keep going)\s*[!.]*$/i;
 const CHANGE_PLAN = /^(?:change (?:of )?(?:the )?plans?|new plan|change course|scratch that|forget that|never ?mind that)\b[\s:,.!\-]*(.*)$/is;
 const since = (at: number) => { const s = Math.max(1, Math.round((Date.now() - at) / 1000)); return s < 90 ? `${s} seconds` : `${Math.round(s / 60)} minutes`; };
