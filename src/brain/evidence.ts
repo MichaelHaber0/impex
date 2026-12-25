@@ -74,7 +74,8 @@ function commandOf(s: StepRecord): string | undefined {
 const kinds = new WeakMap<StepRecord, CommandKind>();
 const kindOfStep = (s: StepRecord): CommandKind => {
   let k = kinds.get(s);
-  if (!k) { const c = commandOf(s); kinds.set(s, k = c === undefined ? { kind: "act" } : kindOf(c)); }
+  // For the sandbox a model writes bash on every computer: in PowerShell's reading a backtick would hide the "rm" in `rm a.csv`.
+  if (!k) { const c = commandOf(s); kinds.set(s, k = c === undefined || (s.tool === "workspace_run" && c.includes("`")) ? { kind: "act" } : kindOf(c)); }
   return k;
 };
 /**
