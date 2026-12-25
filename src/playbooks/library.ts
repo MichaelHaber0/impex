@@ -144,7 +144,7 @@ export const PLAYBOOKS: readonly Playbook[] = [
     // A letter is written in the answer (ADR-0206) unless he names a file or it goes to somebody the business deals with.
     when: /\b(write|draft|make|create|prepare|put together|do(?! (?:you|u|we|i|they)\b))\b[\w\s',-]{0,30}\b(quotes?|quotations?|proposals?|invoices?|estimates?|price ?lists?|contracts?|letters?(?=[^\n]{0,80}\b(?:word|docx|pdf|document|file|letterhead|customers?|clients?|suppliers?|vendors?)\b)|one-?pagers?|business plans?|statements? of work|sow)\b/i,
     not: new RegExp([HOW_TO,
-      String.raw`\bquotes? (?:about|by)\b(?! \d)|\bquotes? from (?!the\b|my\b|our\b|this\b|these\b|that\b|his\b|her\b|their\b|\d)|\bquotes? (?:to live by|of the (?:day|week|month))\b`,
+      String.raw`\bquotes? (?:about|by)\b(?! \d)|\bquotes? from (?![^.!?\n]{0,60}\b(?:prices?|price ?lists?|rates?|files?|sheets?|notes?|template|measurements)\b|the\b|my\b|our\b|this\b|these\b|that\b|his\b|her\b|their\b|\d)|\bquotes? (?:to live by|of the (?:day|week|month))\b`,
       String.raw`\b(?:inspir\w+|motivational|famous|funny|love|movie|film|book|bible|birthday|yearbook|friendship|life|sad|cute|deep|positive|stoic) quotes?\b`,
       String.raw`\bquotes? for (?:(?:my|a|an|the|his|her|our) )?(?:[\w'’-]+ )?(?:captions?|yearbook|insta(?:gram)?|bio|tattoo|card|wedding|birthday|graduation|speech|status|poster|wall|profile|essay)\b`,
       String.raw`\b(?:marriage|wedding|thesis|research|phd) proposals?\b|\bproposal (?:toast|speech)\b|\bcontract killers?\b|\bestimates? of pi\b`,
@@ -166,7 +166,7 @@ export const PLAYBOOKS: readonly Playbook[] = [
     description: "When Michael asks to go through expenses, a bank or card statement, transactions, spending, bookkeeping, or to categorise costs and find what to cut.",
     when: /\b(expenses?|spending|costs?|transactions?|bank statements?|card statements?|bookkeeping|books)\b[\w\s',-]{0,30}\b(review|categori[sz]e|sort|check|go through|analy[sz]e|cut|report|summary|where)\b|\b(categori[sz]e|go through|review|check)\b[\w\s',-]{0,30}\b(expenses?|spending|transactions?|statements?|books)\b|\bwhere (does|did) (my |the |our )?money go\b/i,
     // Books to read, what something costs, and transactions of a database. "The books" and "my costs" are the business's.
-    not: /(?<!\b(?:the|my|our|company|business) )\bbooks\b|\bbooks (?:report|in|of|like|about|by|from|to|i|we|he|she|on sale)\b|\b(?:it|that|this|they|what|which)(?: \w+)? costs?\b|\bdo(?:es)? [^.!?\n]{1,40} costs?\b|\bcost of living\b|\btransactions? in (?:an? |the )?(?:database|sql)\b/gi,
+    not: /(?<!\b(?:the|my|our|company|business) )\bbooks\b|\bbooks (?:report|like|about|by|i|he|she|on sale|to (?:read|check (?:out|in))|(?:in|of) the (?:bible|library|series))\b|\b(?:it|that|this|they) costs?\b|\b(?:what|which)(?: \w+)? costs? (?:more|less|the (?:most|least))\b|\bdo(?:es)? [^.!?\n]{1,40} costs?\b|\bcost of living\b|\btransactions? in (?:an? |the )?(?:database|sql)\b/gi,
     holds: ["spending", "email", "bulk_email", "messages"],
     result: { tools: ["data_table", "compare_periods"], what: "the figures from data_table (categorize, group with sums) or compare_periods on the export (load_tools data first)" },
     steps: steps(
