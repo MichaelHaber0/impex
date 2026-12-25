@@ -268,7 +268,8 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
       if (shut && s.started) return;
       // A disk so full that the end of this cannot be written down brings every run back here: what runs well is then left alone.
       // The same for one that was never switched: nobody is cut off for a fault of the other service.
-      if ((s.started || !s.switched) && !await healthy(service, 0)) return;
+      // Asked for a while: one missed answer is no reason to cut people off.
+      if ((s.started || !s.switched) && !await healthy(service, Math.min(20, service.healthSeconds))) return;
       await ctl("restart", s.unit);
       s.started = loaded;
       if (service.front && !shut) await attempt(() => ctl("start", ...service.front), true);
@@ -340,13 +341,13 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
       }
       if (!await isIn(commit, "main")) throw new Error("the commit is not part of main");
       // A green answer holds for an hour: a target that waits asks every three minutes.
-      const seen = state.green?.commit === commit && now() - state.green.at < 3_600_000;
-      let pushed = seen && state.green.pushed;
+      const green = (state.green ??= {})[name], seen = green?.commit === commit && now() - green.at < 3_600_000;
+      let pushed = seen && green.pushed;
       if (!seen) for (const w of cfg.workflows) {
         const { workflow_runs: runs = [] } = await api(`/repos/${cfg.repository}/actions/workflows/${w.file}/runs?head_sha=${commit}&per_page=50`);
         if (judgeRun(runs, w, cfg.repository)?.event === "push" && w.always) pushed = true;
       }
-      if (!seen) state.green = { commit, at: now(), pushed };
+      if (!seen) state.green[name] = { commit, at: now(), pushed };
       // A pull request is checked together with the main of that time: only a commit that holds that main is what was checked.
       // Earlier changes of this file alone do not matter: a yes may be given again for the same commit.
       const missing = (await git("diff", "--name-only", `${commit}...${change}^1`)).split("\n").filter((f) => f && f !== FILE);

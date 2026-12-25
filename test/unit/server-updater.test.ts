@@ -313,6 +313,27 @@ test("the public line: a unit name nobody has logged under (a typing error, a lo
   assert.equal(w.calls(), "", "stopped people without knowing anything");
 });
 
+test("the public line: the line misses one health question while the way back only passes by: it is asked again, not restarted", posix, async (t) => {
+  const w = await people(t), target = (w.cfg.targets as { line: { services: Service[] } }).line;
+  target.services[0]!.health = [{ name: "broker", socket: w.p("nobody"), url: "/", status: 404 }];
+  let asked = 0; const blip = http.createServer((_q, r) => r.writeHead(asked++ ? 200 : 503).end()).listen(0, "127.0.0.1");
+  await new Promise((r) => blip.once("listening", r)); t.after(() => { blip.close(); blip.closeAllConnections(); });
+  target.services[1]!.health = [{ name: "health", url: `http://127.0.0.1:${(blip.address() as AddressInfo).port}/`, status: 200 }];
+  w.approve({ line: { commit: w.one } });
+  await w.go();
+  assert.doesNotMatch(w.calls(), /restart line/);
+});
+
+test("the public line: two targets that wait for different commits do not ask GitHub every run", posix, async (t) => {
+  const w = await people(t), two = w.commit({ "app.txt": "two" }, "two"), T = w.cfg.targets as Record<string, unknown>;
+  w.github.event = "push"; w.says("typing_status"); T.other = structuredClone(T.line);
+  w.approve({ line: { commit: w.one }, other: { commit: two } });
+  let n = 0; const get = w.get, start = Date.now();
+  for (let i = 0; i < 4; i++) await u.update(w.cfg, { get: (a: string, o: RequestInit) => { if (a.includes("/actions/")) n++; return get(a, o); }, now: () => w.at.now + (Date.now() - start) });
+  assert.equal(Object.values(JSON.parse(fs.readFileSync(w.p("status.json"), "utf8")).targets as Record<string, Told>).map((x) => x.result).join(), "waiting,waiting");
+  assert.equal(n, 4, "two workflows for each of two commits, once");
+});
+
 test("the file for everybody holds version, result and time, never a reason or an error text", posix, async (t) => {
   const w = await world(t);
   w.approve({ line: { commit: w.commit({ BROKEN: "" }, "bad") } });
