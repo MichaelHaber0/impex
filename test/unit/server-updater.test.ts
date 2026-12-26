@@ -644,6 +644,31 @@ test("it waits for a call and for a while for a task, then goes on", posix, asyn
   assert.equal((await w.go()).targets.line!.result, "live");
 });
 
+/** Both named in one yes: the updater brings the owner's new health question with it. */
+async function both(t: TestContext) {
+  const w = await world(t), prog = w.p("own/impex-updater.mjs"), conf = w.p("own/server.json"); fs.mkdirSync(w.p("own"));
+  const cfg = w.cfg as { targets: Record<string, unknown> };
+  const line = cfg.targets.line as { services: { health: { url: string; status: number }[] }[] };
+  cfg.targets = { updater: { self: true, files: [{ from: "up.mjs", to: prog }, { from: "up.json", to: conf }] }, line };
+  line.services[0]!.health[0]!.status = 200; const good = JSON.stringify(cfg);
+  line.services[0]!.health[0]!.status = 400; fs.writeFileSync(conf, JSON.stringify(cfg)); fs.writeFileSync(prog, fs.readFileSync(file)); // the old question cannot come true
+  const r = w.commit({ "up.mjs": fs.readFileSync(file, "utf8"), "up.json": good }, "release"); w.approve({ updater: { commit: r }, line: { commit: r } });
+  const go = async (get = w.get) => { const s = await u.update(JSON.parse(fs.readFileSync(conf, "utf8")), { get }); return Object.fromEntries(Object.entries(s.targets).map(([k, v]) => [k, v.result])); };
+  return { w, go };
+}
+
+test("the usual order: the updater first, the owner's agent in the next run with the new question", posix, async (t) => {
+  const { go } = await both(t);
+  assert.deepEqual(await go(), { updater: "live" });
+  assert.deepEqual(await go(), { updater: "live", line: "live" });
+});
+
+test("GitHub fails once while the updater is asked about: the owner's agent must not go on with the old question", posix, async (t) => {
+  const { w, go } = await both(t); let n = 0;
+  await go(async (url, o) => url.includes("/actions/") && !n++ ? new Response("", { status: 502 }) : w.get(url, o));
+  await go(); assert.deepEqual(await go(), { updater: "live", line: "live" });
+});
+
 test("the updater replaces itself, and a new version that cannot start is refused", posix, async (t) => {
   const w = await world(t), to = [path.join(w.dir, "lib.mjs"), path.join(w.dir, "server.json")];
   const program = fs.readFileSync(file, "utf8"), config = fs.readFileSync(path.join(path.dirname(file), "server.json"), "utf8");
