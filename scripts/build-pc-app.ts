@@ -46,6 +46,17 @@ function compiler(): string {
   return path.join(dir, version, "Roslyn", "bincore", "csc.dll");
 }
 
+/** What Windows and antivirus programs show about the file (E-2112). The same in every release: a file whose bytes change is unknown to them again. */
+const ABOUT = `using System.Reflection;
+[assembly: AssemblyTitle("IMPEX")]
+[assembly: AssemblyProduct("IMPEX")]
+[assembly: AssemblyCompany("IMPEX, github.com/${REPOSITORY}")]
+[assembly: AssemblyDescription("Installs IMPEX for the person who starts it, and brings it up to date. Its source: github.com/${REPOSITORY}/tree/main/src/desktop/app")]
+[assembly: AssemblyCopyright("IMPEX")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+`;
+
 const FRAMEWORK = path.join(process.env.WINDIR ?? "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319");
 const REFERENCES = ["mscorlib", "System", "System.Core", "System.Drawing", "System.Windows.Forms", "System.Web.Extensions", "System.IO.Compression", "System.IO.Compression.FileSystem", "Microsoft.CSharp"];
 
@@ -53,7 +64,7 @@ export function compile(out: string, sources: string[], trust: Trust, o: { windo
   const config = path.join(o.work, "BuildConfig.cs");
   const field = (name: string, value: string) => `internal const string ${name} = ${JSON.stringify(value)};`;
   fs.mkdirSync(o.work, { recursive: true });
-  fs.writeFileSync(config, `internal static class BuildConfig { ${field("Feed", trust.feed)} ${field("Authority", trust.authority)} ${field("Issuer", trust.issuer)} ${field("Workflow", trust.workflow)} ${field("Repository", trust.repository)} }\n`);
+  fs.writeFileSync(config, `${ABOUT}internal static class BuildConfig { ${field("Feed", trust.feed)} ${field("Authority", trust.authority)} ${field("Issuer", trust.issuer)} ${field("Workflow", trust.workflow)} ${field("Repository", trust.repository)} }\n`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   execFileSync("dotnet", [
     compiler(), "/nologo", "/noconfig", "/nostdlib", "/deterministic", "/optimize+", "/langversion:5", "/warnaserror", "/platform:anycpu", `/target:${o.window ? "winexe" : "exe"}`,

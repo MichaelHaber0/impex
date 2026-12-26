@@ -172,6 +172,7 @@ try {
     is((await run(setup, ["--quiet", "--name", "Anna <b>O'Neil</b>"])) === 0, `setup ended well: ${fs.existsSync(path.join(home, "launcher.log")) ? fs.readFileSync(path.join(home, "launcher.log"), "utf8") : "no log"}`);
     await isUp("1.0.1");
     is(fs.existsSync(icon), "an icon on the desktop");
+    is(execFileSync("powershell", ["-NoProfile", "-Command", `$v = (Get-Item '${exe}').VersionInfo; "$($v.FileDescription)|$($v.CompanyName)|$($v.FileVersion)"`], { encoding: "utf8" }).trim() === "IMPEX|IMPEX, github.com/MichaelHaber0/impex|1.0.0.0", "the file says what it is and where it comes from");
     const env = fs.readFileSync(path.join(app, ".env"), "utf8");
     is(/IMPEX_OWNER_NAME="Anna b O'Neil b"/.test(env) && /IMPEX_API_TOKEN=\S{20,}/.test(env), "settings of its own");
     const page = await get("/app.js");
