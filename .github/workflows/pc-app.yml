@@ -125,3 +125,29 @@ jobs:
         run: |
           gh release create "$TAG" pc-app/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "IMPEX for Windows 1.0.${{ github.run_number }}" --notes "Download IMPEX-Setup.exe. An IMPEX that is installed already brings this version by itself at its next start." --draft
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+  # What a visitor does: the published file, from its public address, on a Windows that never saw IMPEX.
+  try:
+    needs: publish
+    if: always() && (needs.publish.result == 'success' || github.event_name == 'pull_request')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - shell: pwsh
+        run: |
+          $from = "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download"
+          $newest = (Invoke-RestMethod "$from/manifest.json").version
+          Invoke-WebRequest "$from/IMPEX-Setup.exe" -OutFile IMPEX-Setup.exe
+          $p = Start-Process .\IMPEX-Setup.exe -ArgumentList "--quiet", "--name", "Visitor" -PassThru
+          if (-not $p.WaitForExit(600000)) { throw "the installer did not end" }
+          $there = "$env:LOCALAPPDATA\Programs\IMPEX"
+          if ($p.ExitCode -ne 0) { Get-Content "$there\launcher.log"; throw "the installer ended with $($p.ExitCode)" }
+          $up = $false
+          foreach ($i in 1..90) { try { Invoke-RestMethod http://127.0.0.1:7700/health -TimeoutSec 3 | Out-Null; $up = $true; break } catch { Start-Sleep 2 } }
+          Get-Content "$there\launcher.log"
+          if (-not $up) { Get-Content "$env:APPDATA\IMPEX-App\impex-output.log"; throw "IMPEX does not answer" }
+          $has = (Get-Content "$there\state.json" | ConvertFrom-Json).version
+          if ($has -ne $newest) { throw "it installed $has, not $newest" }
+          & "$there\IMPEX.exe" --check --quiet | Out-Null
+          "IMPEX $has is installed and answers."
