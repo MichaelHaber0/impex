@@ -11,7 +11,7 @@ import { createChatHub, type Attachments } from "../chat/hub.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { createPhotonConnector } from "./connector.ts";
 import { readArtifact } from "../tools/builtin/artifacts.ts";
-import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork, trustPhotonInbox } from "./receipts.ts";
+import { ackPhotonWork, claimPhotonWork, lastPhotonReceivedAt, takeInterruptedPhotonWork, trustPhotonInbox } from "./receipts.ts";
 import { assertPhotonSendBody, photonCapabilityBrief, photonRequestAllowed } from "./capabilities.ts";
 import { createPhotonOutbox, photonResult, type OutboundContent, type SubmitResult } from "./outbox.ts";
 import { createPhotonDelivery } from "./delivery.ts";
@@ -140,6 +140,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
 
   const outbox = createPhotonOutbox(receiptFile);
   trustPhotonInbox(receiptFile);
+  let wroteAt = lastPhotonReceivedAt(receiptFile); // when he last wrote; from the file, so it is known after a restart too
   const delivery = createPhotonDelivery({
     outbox,
     submit,
@@ -148,6 +149,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       const { api, id } = route(chat);
       return photonResult(await api.getMessage({ path: { id, messageId } }));
     },
+    takeBack: (chat, messageId) => route(chat).signals.takeBack(messageId),
+    wroteAt: () => wroteAt, // this line has one chat
     warn: (event, data) => app.logger.warn(event, data ?? {}),
   });
 
@@ -369,6 +372,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           ackPhotonWork(receiptFile, [rowId]);
           continue;
         }
+        wroteAt = Date.now(); // not for a read mark: a text that got lost is not there for him to read
         if (work.content.type === "unsupported") {
           // A kind of message this line cannot read (E-625); the webhook already left signals (typing, reactions) out.
           ackPhotonWork(receiptFile, [rowId]);
@@ -458,12 +462,12 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     } catch { app.logger.warn("photon_inbox_unavailable"); }
     finally { draining = false; }
     // Every 30 s, apart from intake so slow sends never hold up new messages: resend replies whose outcome was
-    // unknown (same key) and ask Photon about accepted ones.
+    // unknown (same key), take back texts nobody confirmed, to send them once more, and ask Photon about accepted ones.
     if (++ticks % 15 === 0 && !retrying) {
       retrying = true;
       void (async () => {
         try {
-          await delivery.retryPending(60_000); await delivery.confirmRecent();
+          await delivery.retryPending(60_000); await delivery.takeBackLost(); await delivery.confirmRecent();
           const told = await delivery.noticeUndelivered(({ title, text, failed, elsewhere }) => app.notifier.notify(text, {
             title, category: failed ? "problem" : "delivery", deferrable: !failed, ...(elsewhere ? { skipChannels: ["photon"] } : {}),
           }), app.notifier.channels().some((name) => name !== "photon"));

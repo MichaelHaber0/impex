@@ -40,13 +40,21 @@ test("the transport gate allows only the messaging routes IMPEX uses", () => {
   assert.equal(photonRequestAllowed("POST", P + "/spaces/pho_spc_1/typing"), false);
   assert.doesNotThrow(() => assertPhotonSendBody({ spaceId: "s", senderId: "l", content: { type: "typing", active: true } }));
   assert.equal(photonRequestAllowed("GET", P + "/platforms/imessage/assignments"), true);
+  assert.equal(photonRequestAllowed("DELETE", P + "/messages/pho_msg_1"), true);
   // Billable or account-changing routes are refused whatever code asks for them.
   for (const [method, url] of [
     ["POST", P + "/platforms/imessage/assignments"],
     ["POST", P + "/platforms/imessage/dedicated-lines"],
     ["POST", P + "/platforms/sms/numbers"],
     ["POST", "https://api.photon.codes/v1/organizations/pho_org_1/billing/plans"],
-    ["DELETE", P + "/messages/pho_msg_1"],
+    // A message can be taken back (ADR-0383) and nothing else deleted; what was sent is never edited.
+    ["DELETE", P + "/messages"],
+    ["DELETE", P + "/messages/pho_msg_1/content"],
+    ["DELETE", P + "/attachments/pho_att_1"],
+    ["DELETE", P + "/spaces/pho_spc_1"],
+    ["DELETE", P + "/platforms/imessage/assignments"],
+    ["DELETE", P],
+    ["PATCH", P + "/messages/pho_msg_1"],
     ["POST", P + "/api-keys"],
     ["POST", "https://evil.example/v1/projects/pho_prj_abc/messages"],
     ["POST", "not a url"],

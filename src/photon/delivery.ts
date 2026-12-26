@@ -15,6 +15,13 @@ export interface PhotonDeliveryDeps {
   uploadText: (chat: string, name: string, text: string) => Promise<string>;
   /** Photon's current state of a sent message (getMessage). */
   lookup?: (chat: string, providerId: string) => Promise<SubmitResult>;
+  /**
+   * Asks Photon to take a message back; throws with Photon's `status` when it refuses. The look-up says when it is gone. With it, a
+   * text that nobody confirms is sent once more (`takeBackLost`); absent: no text ever is.
+   */
+  takeBack?: (chat: string, providerId: string) => Promise<void>;
+  /** When the person last wrote in this chat. */
+  wroteAt?: (chat: string) => number | undefined;
   warn: (event: string, data?: Record<string, unknown>) => void;
   /**
    * The public line's way of sending (E-1168): each conversation's parts go out one after another in the order they were
@@ -29,6 +36,10 @@ export interface PhotonDeliveryDeps {
 const RETRY_MS = [1_000, 3_000, 8_000, 15_000, 30_000, 60_000, 120_000, 300_000] as const;
 /** A wait this short is sat out by the sender itself; a longer one is left to the next `retryPending`. */
 const WAIT_HERE_MS = 10_000;
+/** A text is taken back between these two ages: nearly every confirmation comes within half a minute, and Photon can take a text back for two. */
+const LOST_AFTER_MS = 60_000, TAKE_BACK_WITHIN_MS = 110_000;
+/** The answers with which Photon refuses to take a text back. After any other error it may have done it. */
+const REFUSED = new Set<unknown>([400, 401, 403, 404, 409, 410, 422]);
 
 /** How every delivery notice begins (its title, which the channel sends before the text). Such a part is never reported itself: a stuck notice makes no other notice. */
 const NOTICE = "iMessage delivery:";
@@ -120,15 +131,21 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
   // When each open part was last asked about. In memory: after a restart every open part is asked about once.
   const asked = new Map<string, number>();
   let silent = false;
-  /** Asks Photon what became of these parts and writes down what is new. Returns how many had news. */
+  // Texts Photon was asked to take back without a clear answer; asked once more while there is time. Unset until the first round, which
+  // starts with those an earlier run had noted: it may have been stopped before Photon heard of it.
+  let unclear: Set<string> | undefined;
+  /** Asks Photon what became of these parts and writes down what is new; a text that is taken back by now goes out again. Returns how many had news. */
   async function ask(rows: readonly OutboxRow[]): Promise<number> {
     let news = 0;
+    const gone: OutboxRow[] = [];
     for (const row of deps.lookup ? rows : []) {
       asked.set(row.key, outbox.now());
       try {
         const result = await deps.lookup!(row.chat, row.providerId!);
         const state = stateFor(result), failure = result.failureCode ?? result.acceptanceCode;
         silent = false;
+        // Also when he read or answered it at the last moment: it is gone from his chat now, so it has to come again.
+        if (result.deleted && row.again === "asked") { gone.push(row); news++; continue; }
         if ((state === "unknown" || state === row.state) && (!failure || failure === row.failure)) continue;
         outbox.mark(row.key, state, failure ? { failure } : {}); // "unknown" never undoes "dispatched": only its reason is kept
         news++;
@@ -140,6 +157,10 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
         silent = true;
         break;
       }
+    }
+    for (const row of gone.sort((a, b) => a.createdAt - b.createdAt || a.part - b.part)) {
+      const second = outbox.secondCopy(row.key);
+      if (second) deps.warn("photon_sent_again", { state: await outbox.deliver(second.key, (c, k) => deps.submit(row.chat, c, k)) });
     }
     return news;
   }
@@ -175,7 +196,9 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
       // Every part is written before the first is sent, so /stop (cancelQueued) reaches the parts not yet sent.
       const keys = outbox.together(() => {
         opts.queued?.();
-        return contents.map((content, i) => outbox.enqueue(chat, origin, i, content, opts.unnoted ? false : undefined).key);
+        // What a shortcut on the phone reads never goes out twice (the job would run twice), and what names something deleted is not kept for it.
+        const again = Boolean(deps.takeBack) && !opts.exact && !opts.unnoted;
+        return contents.map((content, i) => outbox.enqueue(chat, origin, i, content, opts.unnoted ? false : undefined, again && content.type === "text").key);
       });
       if (deps.ordered) return flushFor(chat, keys);
       const states: DeliveryState[] = [];
@@ -229,6 +252,34 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
       for (const row of due) outbox.markTold(row.key);
       deps.warn("photon_undelivered", { parts: due.length, failed });
       return { failed, unconfirmed: due.length - failed };
+    },
+
+    /**
+     * A text that nobody confirms within a minute may be lost (E-1305: the owner looked for one and it was not on his phone). Photon
+     * is asked to take it back; when `confirmRecent` then sees that it is gone, the same text goes out once more, so nobody has it
+     * twice. A text that cannot be taken back stays, and he is told about it (`noticeUndelivered`), as about a second copy that is
+     * not confirmed. Call this before `confirmRecent`.
+     */
+    async takeBackLost(): Promise<void> {
+      if (!deps.takeBack) return;
+      outbox.keepOld(TAKE_BACK_WITHIN_MS);
+      const retry = unclear ?? new Set(outbox.unconfirmed().flatMap((r) => r.again === "asked" ? r.key : []));
+      unclear = new Set();
+      const rows = [...[...retry].flatMap((key) => outbox.get(key) ?? []), ...outbox.lost(LOST_AFTER_MS)];
+      if (rows.length) await ask(rows); // one last look
+      for (const row of rows) {
+        // He wrote after it: he has seen it and may have answered, or he asks again himself.
+        if ((deps.wroteAt?.(row.chat) ?? 0) > row.createdAt) continue;
+        if (outbox.now() - row.createdAt >= TAKE_BACK_WITHIN_MS || !outbox.takeBack(row.key)) continue;
+        try { await deps.takeBack(row.chat, row.providerId!); }
+        catch (error) {
+          const status = (error as { status?: unknown } | null)?.status;
+          deps.warn("photon_take_back_failed", typeof status === "number" ? { status } : {});
+          // Refused: it stays, unless an earlier request may have been done. Without a clear answer it may be gone, which the next look-ups show.
+          if (!REFUSED.has(status)) unclear.add(row.key);
+          else if (!retry.has(row.key)) outbox.keepFirst(row.key);
+        }
+      }
     },
 
     /**

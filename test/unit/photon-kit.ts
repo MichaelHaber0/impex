@@ -39,6 +39,8 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
   const typingBodies: { content: { type: string; active?: boolean } }[] = [];
   // What Photon knows of the messages IMPEX sent ("pho_msg_out1" is the first one); a test sets it. Unset: "dispatched".
   const states: Record<string, Record<string, unknown>> = {};
+  // Photon refuses to take a message back (as it does after two minutes) until a test sets `works`; then it is gone at once.
+  const unsend = { works: false };
   const byKey = new Map<string, string>(); // like Photon: a repeated Idempotency-Key gives the first message back, nothing is sent again
   let n = 0;
   const fetchStub = async (resource: Request | string | URL) => {
@@ -64,12 +66,24 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
       }
       return Response.json(photonMessage(id, states[id] ?? {}), { status: 202 });
     }
+    const removed = request.method === "DELETE" ? /\/messages\/([\w-]+)$/.exec(url.pathname)?.[1] : undefined;
+    if (removed) {
+      if (!unsend.works) return Response.json({ type: "https://docs.photon.codes/problems/message-not-deletable", title: "Message not deletable", status: 409, code: "MESSAGE_NOT_DELETABLE", detail: "x" }, { status: 409 });
+      states[removed] = { ...states[removed], deletedAt: new Date().toISOString() };
+      return new Response(null, { status: 202 });
+    }
     const asked = request.method === "GET" ? /\/messages\/([\w-]+)$/.exec(url.pathname)?.[1] : undefined;
     if (asked) return Response.json(photonMessage(asked, states[asked] ?? {}));
     return Response.json({ id: "pho_msg_act" + ++n, status: "dispatched" }, { status: 202 });
   };
-  const channel = startPhotonChannel(app, connector, file, fetchStub as typeof fetch, { encodeVoice: async (wav) => Buffer.concat([Buffer.from("m4a:"), wav]), ...options });
-  t.after(() => { channel.close(); app.close(); });
+  const start = () => startPhotonChannel(app, connector, file, fetchStub as typeof fetch, { encodeVoice: async (wav) => Buffer.concat([Buffer.from("m4a:"), wav]), ...options });
+  const channel = start();
+  let running = channel;
+  t.after(() => { running.close(); app.close(); });
+  /** Waits until the line has done all it began. */
+  const idle = () => running.idle();
+  /** The line stops, with all it had begun, and starts anew on the same files, like after a restart of IMPEX. */
+  const restart = async () => { running.close(); await idle(); running = start(); };
   let seq = 0;
   /** `again`: Photon sends the last event a second time. */
   const ingest = (content: Record<string, unknown>, extra: Record<string, unknown> = {}, again = false) => {
@@ -87,5 +101,5 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
     assert.equal(connector.ingest(body, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": "v1," + signature }), 204);
   };
   ingest({ type: "text", text: marker });
-  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, states };
+  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, states, unsend, idle, restart };
 }
