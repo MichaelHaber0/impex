@@ -61,3 +61,8 @@ fifteen minutes. To go back, name the older commit the same way.
 - Whoever can merge as the owner on GitHub controls the server. A token that can write to this repository must never be given to IMPEX.
 - Changes of `.env`, Caddy and systemd units are not covered; such a release says `hands`.
 - npm runs without packages' own scripts, so a package that needs one says `hands` too.
+
+## Added 2026-12-26
+
+- **The updater first.** A release may need what the new updater knows (E-2093: a changed health question). While a named updater is not live, nothing else goes on, also when GitHub was silent for a moment or that updater was refused.
+- **IMPEX never writes to its own repository (E-2091).** What is merged there runs on the server by itself, so `src/tools/builtin/own-repo.ts` refuses it at every autonomy level and with full access: `git push`, `gh`, calls of GitHub's API, scripts, saved tools and the GitHub connector. Reading stays free, as does every other repository. Limit: it reads text. An address built from pieces and clicks in a browser signed in to GitHub are not seen, so IMPEX still gets no key with write rights there.

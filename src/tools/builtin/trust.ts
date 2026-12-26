@@ -479,6 +479,9 @@ function repoRemotes(dir: string, read: (f: string) => string | undefined): stri
   return undefined;
 }
 
+/** The remote URLs of the repository that holds this folder. */
+export const remotesAt = (dir: string): string[] => repoRemotes(dir, readSmall) ?? [];
+
 /** Inside a git repository cloned from someone else's account: its files and history are their text, not Michael's. */
 export function inForeignRepo(p: string, o: TrustOptions = {}): boolean {
   const read = o.read ?? readSmall;

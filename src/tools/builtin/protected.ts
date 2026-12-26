@@ -20,6 +20,7 @@ import { lettersAway, splitCommand } from "../../shared/command-text.ts";
 import { settingsFiles } from "../../config/env-file.ts";
 import { fenceOn } from "../../shell/fence.ts";
 import { doorRefusal } from "./own-door.ts";
+import { repoRefusal } from "./own-repo.ts";
 import { commandSegments } from "./trust.ts";
 
 /**
@@ -34,7 +35,7 @@ export const SAFETY_CODE: readonly string[] = [
   "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts",
   "src/tools/registry.ts", "src/tools/engine-folder.ts", "src/mcp/browser-target.ts", "src/mcp/tools.ts",
   "src/tools/builtin/trust.ts", "src/tools/builtin/scratch.ts", "src/tools/builtin/code-reach.ts", "src/tools/builtin/new-files.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/processes.ts", "src/tools/builtin/fetch-url.ts",
-  "src/tools/builtin/hands.ts", "src/tools/builtin/own-door.ts", "src/config/own-secrets.ts", "src/config/env-file.ts",
+  "src/tools/builtin/hands.ts", "src/tools/builtin/own-door.ts", "src/tools/builtin/own-repo.ts", "src/config/own-secrets.ts", "src/config/env-file.ts",
   "src/shared/realpath.ts", "src/shared/read-start.ts", "src/shared/command-text.ts", "src/shared/command-parts.ts", "src/shared/command-marks.ts", "src/shared/powershell-text.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/shared/own-files.ts", "src/shared/own-state.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/server.ts", "src/http/login-guard.ts", "src/http/host-guard.ts", "src/http/who.ts", "src/chat/hub.ts", "src/shared/window-key.ts", "src/notify/approvals.ts", "src/desktop/electron/address.cjs", "src/desktop/electron/main.cjs", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
   "src/config/paid.ts", "src/config/registry.ts", "src/override/", "src/brain/initiative.ts", // the last one says whether full access is open
@@ -355,9 +356,9 @@ function snapshot(selfRoot: string, what: readonly string[] = SAFETY_CODE): Map<
   return out;
 }
 
-/** Why a command does not start: it speaks to IMPEX's own address, starts a second IMPEX (own-door.ts), or would write a protected file it names. */
+/** Why a command does not start: it speaks to IMPEX's own address, starts a second IMPEX (own-door.ts), would change its own code on GitHub (own-repo.ts), or would write a protected file it names. */
 export const commandRefusal = (command: string, cwd: string, o: ProtectedOptions): string | undefined =>
-  doorRefusal(command, cwd, o.selfRoot, readsOnly) ?? commandWritesProtected(command, cwd, o);
+  doorRefusal(command, cwd, o.selfRoot, readsOnly) ?? repoRefusal(command, cwd) ?? commandWritesProtected(command, cwd, o);
 
 /** The terminal chat or the MCP server beside a running IMPEX: that one writes the state files all the time, and it looks after them. */
 function ownedByAnother(dataDir: string): boolean {

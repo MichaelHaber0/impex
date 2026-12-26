@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readStart } from "../../shared/read-start.ts";
 import { commandSegments } from "./trust.ts";
+import { repoCodeRefusal } from "./own-repo.ts";
 
 interface Door { port: number; names: readonly string[] }
 const doors = new Set<Door>();
@@ -96,9 +97,9 @@ const plain = (w: string) => w.replace(/["'`]/g, "");
 const isImpex = (dir: string): boolean => {
   try { return /"name"\s*:\s*"impex-core"/.test(readStart(path.join(dir, "package.json"), 4096).data.toString("utf8")); } catch { return false; }
 };
-/** Why this script must not run in one of these folders: it starts a second IMPEX or speaks to this one. */
+/** Why this script must not run in one of these folders: it starts a second IMPEX, speaks to this one, or changes its code on GitHub. */
 export const codeRefusal = (code: string, ...folders: string[]): string | undefined =>
-  ownDoorRefusal(code) ?? (ENTRY.test(code) && STARTS.test(code) && folders.some(isImpex) ? SECOND : undefined);
+  ownDoorRefusal(code) ?? (ENTRY.test(code) && STARTS.test(code) && folders.some(isImpex) ? SECOND : undefined) ?? repoCodeRefusal(code, ...folders);
 
 /** What a script file says; undefined for anything else, and for one of IMPEX's own tests and sources, which name all of this. */
 function scriptAt(file: string, selfRoot: string | undefined): string | undefined {
