@@ -110,7 +110,7 @@ export function words(text: string): string[] {
   const out = new Set<string>();
   for (const w of text.toLowerCase().split(/[^a-z0-9]+/)) {
     if (w.length < 3 || STOP.has(w)) continue;
-    out.add(w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
+    out.add(w.length > 3 && w.endsWith("s") && !w.endsWith("ss") && w !== "news" ? w.slice(0, -1) : w);
   }
   return [...out];
 }
@@ -157,10 +157,10 @@ export function searchCapabilities(entries: readonly CapabilityEntry[], need: st
 /** Words that say what is done but not to what: alone they fit half of all tools ("send a fax" is not a job for `authorize`). */
 const WEAK = new Set(["send", "read", "check", "order", "create", "list", "look", "find", "show", "open", "add", "book", "statu", "status", "search", "write", "update", "delete", "remove", "change", "set", "start", "stop", "run", "call", "save", "pay", "file", "last", "new", "my"]);
 
-/** A match is a real answer to the need when it covers at least half of its words (or its one word), one of them saying what it is about. */
+/** A match is a real answer to the need when it covers all of its words, or at least half of them and one that says what it is about. */
 export function strongMatch(m: CapabilityMatch, need: string): boolean {
   const n = words(need).length;
-  return m.usable && m.matched.length >= Math.max(1, Math.ceil(n / 2)) && (n === 1 || m.matched.some((w) => !WEAK.has(w)));
+  return m.usable && m.matched.length >= Math.max(1, Math.ceil(n / 2)) && (m.matched.length === n || m.matched.some((w) => !WEAK.has(w)));
 }
 
 // -------------------------------------------------------------------------------------------- the route for a need

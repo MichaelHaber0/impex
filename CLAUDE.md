@@ -56,7 +56,8 @@ Never trade reliability or security for more autonomy.
 - Fix root causes, not symptoms; keep working behaviour; no needless dependencies or architecture; every corrected defect
   gets a regression test that failed before the fix.
 - Never fabricate functionality or test results; never report unfinished work as done; say which tests are mocked
-  (`FakeProvider`, stub `fetch`) and which live. Never expose credentials or private information; $0 stays, no paid service.
+  (`FakeProvider`, stub `fetch`) and which live. Never expose credentials or private information; $0 stays, no paid service
+  (one exception: ADR-0401).
 - Done (owner, 2026-12-13): it works in its intended environment, its tests pass, its output was inspected, failures and
   security are handled, resource needs are understood, it fits existing IMPEX, limits are written down. Code written, a model's
   praise, a mock demo, a plan, a screenshot, a skipped test or a placeholder endpoint is not done.
@@ -68,7 +69,7 @@ backlog, `DECISIONS`). Extend them, no parallel files. Never give OpenCode secre
 ## Architecture
 - Core loop: plan → execute → verify → learn; full MCP client; long-term memory across sessions; reachable over WhatsApp,
   email, Telegram and other messaging.
-- Models: Claude while it has credit, then free models through a provider-fallback router, never one hard-coded call.
+- Models: free ones through a provider-fallback router; Opus and Sonnet 5.6 only as ADR-0401/0402 allow.
 - Safety: anything irreversible (sends, deletes, payments) needs an explicit confirm step unless the owner raised
   `IMPEX_AUTONOMY` (`ask` default | `auto` | `full`, ADR-0014). Code and tests default to `ask`; never change that default.
 - Non-goals: IMPEX Glasses, Energy and FEEL are hardware. This repo is software only (IMPEX Core).
@@ -113,7 +114,7 @@ experimental, blocked, planned; a test checks its paths and checks): edit the en
 - Planning (ADR-0125): requirements come from the objective and live on the plan through compaction, model switch, restart
   and replan; `applyPlanUpdate` owns transitions (no done without evidence or before `after`; done work is never skipped or
   superseded); only `decideCompletion` says done. Simple tasks: one call, no plan.
-- Model calls go through the router only; SDK clients use `maxRetries: 0`. Rate limits are learned (`limits` in
+- Model calls go through the router only (paid: `src/models/paid/`); SDK clients use `maxRetries: 0`. Rate limits are learned (`limits` in
   `free-providers.ts` is a first guess).
 - The code tools never write `data/`, `.env`, `.git` or `node_modules`. Test self-editing on a copy of the repository.
 - A scheduled message goes through the notifier, not one channel; a host the server must reach goes into

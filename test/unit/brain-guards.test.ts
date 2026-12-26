@@ -243,6 +243,25 @@ test("approval does not transfer to a replacement connector tool", async () => {
   assert.match(result.record.steps[0]?.output ?? "", /changed while approval was pending/);
 });
 
+test("E-1997: he is asked by what the page calls the button, and his yes is for that button only", async () => {
+  for (const [later, runs] of [["Pay $20", 1], ["Delete account", 0]] as const) {
+    let shows = "Pay $20", calls = 0;
+    const asked: unknown[] = [];
+    const press: Tool<{ ref: string }> = {
+      name: "press_it", description: "Press a control", risk: "consequential", input: z.object({ ref: z.string() }).strict(),
+      interaction: { descriptive: [], labelsOf: (_i, all) => [shows, ...(all ? ["Send"] : [])] }, run: async () => (++calls, "pressed"),
+    };
+    const { opts } = setup([toolTurn("p", "press_it", { ref: "e5" }), { reply: "Done." }], {
+      tools: createToolRegistry([press]),
+      approve: async (question) => { asked.push(question.controls); shows = later; return true; }, // the page goes on while he thinks
+    });
+    const result = await runTask(opts, [], "Press it");
+    assert.deepEqual(asked, [["Pay $20", "Send"]]);
+    assert.equal(calls, runs, later);
+    if (!runs) assert.match(result.record.steps[0]?.output ?? "", /page changed or was closed while approval was pending/);
+  }
+});
+
 test("isChitChat: short single-line messages with no tool hint", () => {
   assert.equal(isChitChat("Hello", []), true);
   assert.equal(isChitChat("IMPEX", []), true);

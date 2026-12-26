@@ -23,6 +23,13 @@ const ADDED = new Set("user users the has have had are was his her their they wi
 export const SHORT: Record<string, string> = { bday: "birthday", combo: "combination", appt: "appointment", fav: "favorite", favourite: "favorite" };
 /** The same word, also as "lives" and "live". */
 export const like = (a: string, b: string): boolean => a === b || (Math.min(a.length, b.length) > 2 && Math.abs(a.length - b.length) <= 3 && (a.startsWith(b) || b.startsWith(a)));
+/** Is a word one of these, also as "lives" and "live" (up to three letters more or less)? A look or two for each, however many words there are (E-1751). */
+export function oneOf(words: readonly string[]): (word: string) => boolean {
+  const whole = new Set(words), shorter = new Set<string>();
+  const cut = (w: string) => [1, 2, 3].filter((n) => w.length - n > 2).map((n) => w.slice(0, -n));
+  for (const w of whole) for (const c of cut(w)) shorter.add(c);
+  return (word) => whole.has(word) || shorter.has(word) || cut(word).some((c) => whole.has(c));
+}
 const content = (t: string) => words(t).filter((w) => !/\d/.test(w)).map((w) => SHORT[w] ?? w);
 
 /** "can you remember that ...": the request, not the fact. */
@@ -49,13 +56,13 @@ function statement(sentence: string): string {
  * can mean what IMPEX wrote. A number the person did not say makes it another fact, or a wrong one.
  */
 export function ownSentence(note: string, said: readonly Said[], strict: boolean, zone: string | undefined): string | undefined {
-  const about = content(note).filter((w) => !ADDED.has(w)), n = numbers(note);
+  const about = content(note).filter((w) => !ADDED.has(w)), noted = oneOf(about), n = numbers(note);
   for (const [i, { text, at }] of said.entries()) {
-    const own = text.replace(/\[(?:Voice note|picture|file [^\]]*)\]\s?/g, "").split(/(?<=[.!?])\s+|\n+/).map(statement)
-      .filter((s) => { const c = content(s), d = numbers(s); return about.some((w) => c.some((x) => like(x, w))) || [...n].some((x) => d.has(x)); }).join(" ");
+    const own = text.replace(/\[(?:Voice note|picture|file [^[\]]*)\]\s?/g, "").split(/(?<=[.!?])\s+|\n+/).map(statement)
+      .filter((s) => { const d = numbers(s); return content(s).some(noted) || [...n].some((x) => d.has(x)); }).join(" ");
     if (!own || own.length > LONG) continue;
-    const dated = RELATIVE.test(own), c = content(own), d = numbers(own);
-    const need = about.filter((w) => !dated || !DATE.test(w)), theirs = need.filter((w) => c.some((x) => like(x, w)));
+    const dated = RELATIVE.test(own), d = numbers(own);
+    const need = about.filter((w) => !dated || !DATE.test(w)), theirs = need.filter(oneOf(content(own)));
     if (!theirs.length || theirs.length < need.length * (i || strict ? 0.75 : 0.5)) continue;
     if (!within(n, d) && !((dated || COUNTED.test(own)) && within(d, n))) continue;
     if (!dated) return own;

@@ -1,0 +1,127 @@
+# The downloadable Windows app (ADR-0412). A pull request that touches it is checked end to end on a real Windows. A change of
+# deploy/live-pc.json on main, which names the approved commit, builds that commit, checks it the same way and publishes it: every installed
+# app gets it at its next start. No key is kept anywhere: GitHub signs the release for this file on main, and the app takes nothing else.
+name: pc-app
+
+on:
+  push:
+    branches: [main]
+    paths: ["deploy/live-pc.json"]
+  pull_request:
+    paths:
+      - ".github/workflows/pc-app.yml"
+      - "src/desktop/**"
+      - "scripts/build-pc-app.ts"
+      - "scripts/check-pc-app.ts"
+      - "test/pc-app/**"
+      - "deploy/pc-app/**"
+      - "src/setup/**"
+      - "src/cli/app.ts"
+      - "package-lock.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pc-app-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  approved:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.read.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # The commit has to be part of main and green. An empty file means that nothing is approved yet.
+      - id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(jq -r '.pc.commit // empty' deploy/live-pc.json)
+          [ -n "$commit" ] || { echo "Nothing is approved for the PC."; exit 0; }
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::deploy/live-pc.json names no commit"; exit 1; }
+          git merge-base --is-ancestor "$commit" HEAD || { echo "::error::$commit is not part of main"; exit 1; }
+          for file in check.yml windows.yml; do # both have a job called "check": asked for by file, the newest run of each
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs?head_sha=$commit&per_page=100" --jq '.workflow_runs | sort_by(.run_number) | last | .conclusion // "missing or still running"')
+            [ "$result" = success ] || { echo "::error::$file on $commit: $result"; exit 1; }
+          done
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: approved
+    if: always() && (github.event_name == 'pull_request' || needs.approved.outputs.commit != '')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      # A pull request from a fork gets no signature, so that part is left out there.
+      SIGNS: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.approved.outputs.commit }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/check-pc-app.ts
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: dist/pc-app-pictures/
+          if-no-files-found: ignore
+          retention-days: 3
+      - run: node scripts/build-pc-app.ts --version=1.0.${{ github.run_number }}
+      - id: sign
+        if: env.SIGNS == 'true'
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/pc-app/manifest.json
+      - if: env.SIGNS == 'true'
+        shell: bash
+        env:
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" dist/pc-app/manifest.sigstore.json
+          node scripts/check-pc-app.ts --proof=dist/pc-app "--workflow=$GITHUB_WORKFLOW_REF"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pc-app
+          path: dist/pc-app/
+          compression-level: 0
+          retention-days: 3
+
+  publish:
+    needs: [approved, windows]
+    if: always() && github.event_name == 'push' && needs.windows.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pc-app
+          path: pc-app
+      # All files are there before the release becomes the latest one.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.approved.outputs.commit }}
+          TAG: pc-v1.0.${{ github.run_number }}
+        run: |
+          gh release create "$TAG" pc-app/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "IMPEX for Windows 1.0.${{ github.run_number }}" --notes "Download IMPEX-Setup.exe. An IMPEX that is installed already brings this version by itself at its next start." --draft
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

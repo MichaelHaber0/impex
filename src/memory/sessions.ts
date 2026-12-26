@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import { jsonFile, objectOf, writeFileAtomic } from "../shared/json-store.ts";
+import { readOwn } from "../shared/own-files.ts";
 import path from "node:path";
 import type { ChatMessage } from "../models/types.ts";
 
@@ -55,7 +56,7 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
 
   function read(f: string): (StoredSession & { title: string; updatedAt: string }) | undefined {
     try {
-      const data = JSON.parse(fs.readFileSync(f, "utf8"));
+      const data = JSON.parse(readOwn(f).toString("utf8"));
       return data && typeof data.id === "string" && Array.isArray(data.messages) ? data : undefined;
     } catch {
       return undefined;

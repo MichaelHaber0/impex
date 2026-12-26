@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { StepRecord } from "../../src/brain/agent.ts";
-import { evidenceNote, recordAccount, taskEvidence, unsettledActions } from "../../src/brain/evidence.ts";
+import { codeGate, evidenceNote, recordAccount, taskEvidence, unsettledActions } from "../../src/brain/evidence.ts";
 import { beginOpenTask, describeInterrupted, recoverInterrupted } from "../../src/brain/open-tasks.ts";
 import { createMemoryStore, supersedes } from "../../src/memory/store.ts";
 import { BREAK_AFTER, BREAK_FOR_MS, certainlyNotDone, classifyError, createBreaker, serviceOf } from "../../src/tools/outcome.ts";
@@ -119,6 +119,13 @@ test("unsettled actions: failed, refused and unknown, unless a later success set
   assert.match(note, /mailer was not run: sending needs approval/);
   assert.match(note, /crm__create failed: HTTP 500/);
   assert.equal(evidenceNote(taskEvidence([step({ tool: "send", ok: true })])), "");
+});
+
+test("the same failure of the same tool is told once, however often it was tried (E-1409)", () => {
+  const steps = ["beans", "roaster", "cup"].map((query) => step({ tool: "site_image", risk: "reversible", input: { query }, ok: false, output: "Tool site_image failed: Wikimedia Commons is too busy" }));
+  steps.push(step({ tool: "site_image", risk: "reversible", input: { query: "oven" }, ok: false, output: "Tool site_image failed: no picture found" }));
+  const lines = evidenceNote(taskEvidence(steps)).split("\n").filter((l) => l.startsWith("- "));
+  assert.deepEqual(lines, ["- site_image failed: Wikimedia Commons is too busy", "- site_image failed: no picture found"]);
 });
 
 test("an earlier identical success does not settle a later failed action", () => {
@@ -342,7 +349,7 @@ const realChecker = "const fs = require('fs'); const vm = require('vm');\nconst 
   "const script = html.match(/<script>([\\s\\S]*?)<\\/script>/)[1];\nvm.runInNewContext(script, { document: stubDom() });";
 
 test("a passing check that re-implements or greps the built page does not verify it (E-122, build 1 2026-12-07)", async () => {
-  const { codeGate, hollowCheck } = await import("../../src/brain/evidence.ts");
+  const { hollowCheck } = await import("../../src/brain/evidence.ts");
   const built = [ws("workspace_write", { path: "tip-splitter.html", content: page }), ws("workspace_write", { path: "verify.cjs", content: copyChecker })];
   const ran = ws("workspace_run", { kind: "node", entry: "verify.cjs" }, true, "Ran node verify.cjs in the node sandbox: exit 0 in 0.1 s.");
   const gate = codeGate([...built, ran]);
@@ -461,6 +468,146 @@ test("E-1294: a site whose script was edited and then passed the full browser ch
   assert.equal(unsettledActions([refused, check()]).length, 1, "never built: the refused build stays undone");
   assert.equal(unsettledActions([build, refused]).length, 1, "not checked after it: still said");
   assert.equal(unsettledActions([build, { ...refused, output: "The build failed halfway" }, check()]).length, 1, "only a refusal that wrote nothing");
+});
+
+test("E-2069, live 2026-12-24: a left-over draft beside a tested site is named, and once it is deleted the site's test is enough", () => {
+  // A first try (app.js, a server that was never used) stood in the workspace; the model was told only that "nothing has run the tests" and tested the wrong files.
+  const W = "w-aaaaaaaaaaaa", pass = "Result: PASS (0 blocker, 0 major, 0 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768";
+  const write = (path: string, content = "x()") => step({ tool: "workspace_write", input: { workspace: W, path, content }, risk: "reversible" });
+  const drop = (path: string, more: Record<string, unknown> = {}) => step({ tool: "workspace_move", input: { workspace: W, path, ...more }, risk: "reversible" });
+  const done = [write("app.js"), write("site/assets/main.js"), step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: pass, risk: "read_only" })];
+  const why = codeGate(done).why ?? "";
+  assert.match(why, /app\.js[^\n]*workspace_move/); assert.doesNotMatch(why, /main\.js/);
+  assert.equal(codeGate([...done, drop("app.js")]).ok, true);
+  assert.equal(taskEvidence([...done, drop("app.js")], "All checks passed.").ok, true);
+  for (const [name, more] of [["another file", [drop("old.js")]], ["only moved", [drop("app.js", { to: "server.js" })]], ["another workspace", [drop("app.js", { workspace: "w-bbbbbbbbbbbb" })]], ["written again", [drop("app.js"), write("app.js")]], ["brought back", [drop("app.js"), step({ tool: "workspace_checkpoint", input: { workspace: W, action: "restore" }, risk: "reversible" })]]] as Array<[string, StepRecord[]]>)
+    assert.equal(codeGate([...done, ...more]).ok, false, name);
+  // A check that loads nothing is said to miss what is untested, not what the browser had tested.
+  const hollow = codeGate([...done, write("check-syntax.mjs", "console.log(1)"), step({ tool: "workspace_run", input: { workspace: W, kind: "node", entry: "check-syntax.mjs" }, risk: "reversible" })]).why ?? "";
+  assert.match(hollow, /never ran or loaded app\.js,/);
+});
+
+test("E-2069, live 2026-12-24: a call that named nothing, and a refused look at the preview, leave no work undone once the site passed its full test", () => {
+  const W = "w-aaaaaaaaaaaa", pass = "Result: PASS (0 blocker, 0 major, 0 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768";
+  const opened = step({ tool: "workspace_open", output: `Created workspace ${W}: "Pantry". It is empty.`, risk: "reversible" });
+  const check = step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: pass, risk: "read_only" });
+  const shown = step({ tool: "site_preview", input: { action: "start" }, output: "Preview running at http://127.0.0.1:46721/index.html (this computer only)", risk: "reversible" });
+  const bad = (tool: string, input: Record<string, unknown>) => step({ tool, input, ok: false, rejected: true, output: `Invalid input for ${tool}: workspace`, risk: "reversible" });
+  const look = (url: string, action = "new_tab") => step({ tool: "web_act", input: { action, url }, ok: false, denied: true, output: "Denied: web_act changes stored data after untrusted content was read." });
+  const nothing = [bad("workspace_write", { workspace: "w-placeholder", content: "x" }), bad("workspace_open", { id: `${W}-find`, title: "Check" }), look("http://127.0.0.1:46721/index.html")];
+  assert.deepEqual(unsettledActions([opened, shown, ...nothing, check]), []);
+  assert.equal(unsettledActions([opened, shown, ...nothing]).length, 2, "no test followed: only the needless opening is settled");
+  for (const [why, s] of [["it named the file", bad("workspace_write", { workspace: "w-placeholder", path: "site/legal.html", content: "x" })], ["another website", look("https://example.com/")], ["his own no", { ...look("http://127.0.0.1:46721/"), approved: false }]] as Array<[string, StepRecord]>)
+    assert.equal(unsettledActions([opened, shown, s, check]).length, 1, why);
+  assert.equal(unsettledActions([bad("workspace_open", { id: "x" })]).length, 1, "no workspace was ever opened");
+});
+
+test("E-2131, live 2026-12-25: a refused try on IMPEX's own preview leaves nothing undone while the site's full test stands", () => {
+  const W = "w-aaaaaaaaaaaa", pass = "Result: PASS (0 blocker, 0 major, 0 minor, 2 info). Tested in headless Chrome at mobile 360, tablet 768";
+  const check = step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: pass, risk: "read_only" });
+  const go = (url: string) => step({ tool: "web_go", input: { url, workspace: W }, risk: "read_only" });
+  const type = step({ tool: "web_act", input: { action: "type", ref: "e4", text: "Milk", workspace: W }, ok: false, denied: true, output: "Denied: web_act changes stored data." });
+  const own = go("http://127.0.0.1:37481/index.html"), shown = step({ tool: "site_preview", input: { action: "start" }, output: "Preview running at http://127.0.0.1:37481/index.html (this computer only)", risk: "reversible" });
+  assert.deepEqual(unsettledActions([shown, check, own, type]), []);
+  assert.equal(unsettledActions([shown, own, type]).length, 1, "nothing was ever tested");
+  assert.equal(unsettledActions([shown, check, go("https://example.com/order"), type]).length, 1, "another website");
+  assert.equal(unsettledActions([shown, check, own, go("https://example.com/order"), type]).length, 1, "left the preview");
+  assert.equal(unsettledActions([shown, check, step({ tool: "workspace_edit", input: { workspace: W, path: "site/app.js" }, risk: "reversible" }), own, type]).length, 1, "changed since its test");
+  assert.equal(unsettledActions([shown, check, own, { ...type, approved: false }]).length, 1, "his own no is always said");
+  assert.equal(unsettledActions([shown, check, go("http://127.0.0.1:8080/admin"), type]).length, 1, "another program on this computer");
+});
+
+test("E-1978: a page that was not to be changed by hand is no work left undone once the site was built again, or stands as it was tested", () => {
+  const W = "w-aaaaaaaaaaaa", pass = "Result: PASS (0 blocker, 0 major, 1 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768";
+  const build = (dir = "site", workspace = W) => step({ tool: "site_build", input: { workspace, dir, fix: [] }, risk: "reversible" });
+  const check = () => step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: pass, risk: "read_only" });
+  const by = (tool = "workspace_edit", path = "site/index.html") => step({ tool, input: { workspace: W, path, find: "a", replace: "b" }, ok: false, output: `${path} was not changed: site_build writes this page, and its next build writes it anew.`, risk: "reversible" });
+  assert.deepEqual(unsettledActions([by(), build()]), [], "the change was made where it belongs");
+  assert.deepEqual(unsettledActions([build(), check(), by(), by("workspace_write", "site/about.html")]), [], "the tested site is still the one that was tested");
+  // The owner asked for one change of a site built earlier, and nothing was built: it is said, whatever the answer claims.
+  assert.equal(unsettledActions([by()]).length, 1);
+  assert.equal(unsettledActions([by(), check()]).length, 1);
+  assert.equal(unsettledActions([by(), build("other")]).length, 1, "another folder");
+  assert.equal(unsettledActions([by(), build("site", "w-bbbbbbbbbbbb")]).length, 1, "another workspace");
+  assert.equal(unsettledActions([build(), check(), step({ tool: "workspace_edit", input: { workspace: W, path: "site/assets/custom.css" }, risk: "reversible" }), by()]).length, 1, "changed since its test");
+  assert.equal(unsettledActions([build(), check(), { ...by(), output: "The text to replace was not found in site/assets/main.js." }]).length, 1, "only this refusal");
+});
+
+test("E-1978 review: a change that was asked for, or that the answer says was made, stays open until a build holds it", () => {
+  const W = "w-aaaaaaaaaaaa", spec = { name: "Harbour Lantern Coffee", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Fresh coffee", text: "Open 8 to 4. Five coffees from $5." }, { type: "text", title: "Story", body: "Two people." }] }] };
+  const build = (input: object) => step({ tool: "site_build", input: { workspace: W, dir: "site", ...input }, risk: "reversible" }), first = build({ spec });
+  const check = step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: "Result: PASS (0 blocker, 0 major, 1 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768", risk: "read_only" });
+  const refused = (input: object, more = "") => step({ tool: "content" in input ? "workspace_write" : "workspace_edit", input: { workspace: W, path: "site/index.html", ...input }, ok: false, output: `site/index.html was not changed: site_build writes this page, and ${more || "its next build writes it anew without what is changed by hand."}`, risk: "reversible" });
+  const open = (steps: StepRecord[], asked = "Build a site for a small coffee roaster.", answer = "The site is ready.") => taskEvidence(steps, answer, undefined, [], asked).unsettled.map((u) => u.detail);
+  const hours = refused({ find: "Open 8 to 4.", replace: "Open 8 to 5." }), wish = "Change the hours to 8 to 5.", claim = "The site is ready and the hours now say 8 to 5.";
+  // Nothing was built after it.
+  assert.deepEqual(open([first, check, hours], wish), ['"Open 8 to 4." in site/index.html was not changed to "Open 8 to 5."']);
+  assert.equal(open([first, check, hours], "We close at 5 now, not 4.").length, 1);
+  assert.equal(open([first, check, hours], undefined, claim).length, 1, "the answer says that it was made");
+  assert.deepEqual(open([first, check, hours]), [], "nobody asked for it, and the site stands as it passed its test");
+  // Another place was built: that build holds nothing of it.
+  const elsewhere = build({ fix: [{ at: "pages.0.sections.1.body", value: "Three people." }] });
+  assert.equal(open([first, hours, elsewhere, check], wish).length, 1);
+  assert.equal(open([first, hours, elsewhere, check], undefined, claim).length, 1);
+  assert.equal(open([first, hours, build({ spec }), check], wish).length, 1, "the same description once more, whose $5 is another five");
+  assert.deepEqual(open([first, hours, elsewhere, check]), []);
+  assert.equal(open([first, hours, elsewhere]).length, 1, "and not tested since");
+  // It was made where it belongs, with a correction or in a new description.
+  for (const made of [{ fix: [{ at: "pages.0.sections.0.text", old: "Open 8 to 4.", value: "Open 8-5." }] }, { spec: JSON.parse(JSON.stringify(spec).replace("8 to 4", "8 to 5")) as object }, { spec: JSON.stringify(spec).replace("8 to 4", "8 to 5") }]) assert.deepEqual(open([first, hours, build(made), check], wish, claim), [], JSON.stringify(made));
+  // Words, a whole page, and something taken out.
+  const name = refused({ find: "Fresh coffee", replace: "Coffee from the old harbour" });
+  assert.equal(open([first, name, elsewhere, check], "Call it coffee from the old harbour.").length, 1);
+  assert.deepEqual(open([first, name, build({ fix: [{ at: "pages.0.sections.0.title", value: "Coffee from the Old Harbour" }] }), check], "Call it coffee from the old harbour."), []);
+  // A word the site has in another place: the same description once more does not make the change, a new one that has it once more does.
+  const harbour = refused({ find: "Fresh coffee", replace: "Fresh harbour coffee" });
+  assert.equal(open([first, harbour, build({ spec }), check], "Call it fresh harbour coffee.").length, 1);
+  assert.deepEqual(open([first, harbour, build({ spec: JSON.parse(JSON.stringify(spec).replace("Fresh coffee", "Fresh harbour coffee")) as object }), check], "Call it fresh harbour coffee."), []);
+  assert.equal(open([first, check, refused({ content: "<html><body><main><h1>Fresh coffee</h1><p>Open 8 to 5. Five coffees.</p></main></body></html>" })], wish).length, 1);
+  const without = refused({ find: "<section><h2>Story</h2><p>Two people.</p></section>", replace: "" });
+  assert.equal(open([first, check, without], "Take the story out.").length, 1);
+  assert.equal(open([first, without, elsewhere, check], "Please remove the story section.").length, 1);
+  assert.deepEqual(open([first, without, build({ fix: [{ at: "pages.0.sections.1", remove: true }] }), check], "Take the story out."), []);
+  assert.deepEqual(open([first, check, without]), []);
+  // Nothing was to change, and a note that has to stay: neither is work left undone.
+  assert.deepEqual(open([first, check, refused({ find: "Open 8 to 4.", replace: "Open 8 to 4." }, "find and replace are the same: there is nothing to change.")], "Open 8 to 4."), []);
+  assert.deepEqual(open([first, check, refused({ find: "<strong>Sample content.</strong>", replace: "" }, "the note that says what is not real stays until the owner has given the real information")], undefined, "The sample content has to be replaced or removed."), []);
+});
+
+// Fourth review (2026-12-24): twelve ways to end a task after a refused edit, of which one was noticed. Something taken out counted as gone
+// after any whole description, also one that still had it; and only English words said what was asked for.
+test("E-2059: a refused edit stays open until the site's description holds it, for what was to go and in any language", () => {
+  const W = "w-aaaaaaaaaaaa", site = (body: string) => ({ name: "Elm Bakery", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Fresh bread", text: "Baked at five." }, { type: "text", title: "Good to know", body }] }] });
+  const build = (input: object) => step({ tool: "site_build", input: { workspace: W, dir: "site", ...input }, risk: "reversible" });
+  const check = step({ tool: "site_check", input: { workspace: W, dir: "site" }, output: "Result: PASS (0 blocker, 0 major, 1 minor, 1 info). Tested in headless Chrome at mobile 360, tablet 768", risk: "read_only" });
+  const refused = (find: string, replace: string) => step({ tool: "workspace_edit", input: { workspace: W, path: "site/index.html", find, replace }, ok: false, output: "site/index.html was not changed: site_build writes this page, and its next build writes it anew.", risk: "reversible" });
+  const open = (steps: StepRecord[], asked: string, answer = "The site is ready.") => taskEvidence(steps, answer, undefined, [], asked).unsettled.length;
+  const dogs = "We bake with local flour. Dogs are welcome on the terrace.", first = build({ spec: site(dogs) }), cut = refused("Dogs are welcome on the terrace.", ""), ask = "Please remove the sentence about dogs.", told = "I removed the sentence about dogs.";
+  assert.equal(open([first, check, cut, build({ spec: site(dogs) }), check], ask, told), 1, "the same description once more still has it");
+  assert.equal(open([first, check, cut, build({ spec: JSON.stringify(site(dogs)) }), check], ask, told), 1, "sent as text as well");
+  for (const at of ["pages.0.sections.0.text", "pages.0.sections.0.image"]) assert.equal(open([first, check, cut, build({ fix: [{ at }] }), check], ask, told), 1, `${at}: something else was taken out`);
+  for (const made of [{ spec: site("We bake with local flour.") }, { fix: [{ at: "pages.0.sections.1.body", value: "We bake with local flour." }] }, { fix: [{ at: "pages.0.sections.1.body", old: "Dogs are welcome on the terrace.", value: "" }] }, { fix: [{ at: "pages.0.sections.1" }] }, { fix: [{ at: "pages.0.sections.1.text" }] }])
+    assert.equal(open([first, check, cut, build(made), check], ask, told), 0, JSON.stringify(made));
+  // A description in other words than the builder's: its places are not known here, so the correction is believed.
+  assert.equal(open([build({ spec: { name: "Elm Bakery", home: [{ about: dogs }] } }), check, cut, build({ fix: [{ at: "pages.0.sections.1" }] }), check], ask, told), 0);
+  // Nothing was done: however it was asked for, and in whatever language.
+  assert.equal(open([first, check, cut], "Please cut the bit about the dogs."), 1);
+  assert.equal(open([first, check, cut], "Leave the line about dogs out, please."), 1);
+  assert.equal(open([first, check, cut], "Is the terrace fine?", "Done: the sentence about dogs is gone."), 1);
+  assert.equal(open([build({ spec: site("Hunde sind willkommen.") }), check, refused("Hunde sind willkommen.", "")], "Entferne bitte den Satz \u00fcber die Hunde."), 1);
+  assert.equal(open([build({ spec: site("Los perros son bienvenidos.") }), check, refused("Los perros son bienvenidos.", "")], "Quita la frase sobre los perros, por favor."), 1);
+  const four = "\u8425\u4e1a\u65f6\u95f4\uff1a\u65e9\u4e0a\u516b\u70b9\u5230\u4e0b\u5348\u56db\u70b9\u3002", five = four.replace("\u56db", "\u4e94"), hours = [build({ spec: site(four) }), check, refused(four, five)], wish = "\u628a\u8425\u4e1a\u65f6\u95f4\u6539\u6210\u65e9\u4e0a\u516b\u70b9\u5230\u4e0b\u5348\u4e94\u70b9\u3002";
+  assert.equal(open(hours, wish), 1, "Chinese writes no blanks");
+  assert.equal(open([...hours, build({ fix: [{ at: "pages.0.sections.1.body", value: five }] }), check], wish), 0);
+  // A figure that came to another place of the site is not this one.
+  const close = [build({ spec: site("Open 8 to 4.") }), check, refused("Open 8 to 4.", "Open 8 to 5.")], later = "We now close at 5, not at 4.";
+  assert.equal(open([...close, build({ fix: [{ at: "pages.0.sections.2", value: { type: "list", title: "Bread", items: [{ name: "Roll", price: "$5" }] } }] }), check], later), 1);
+  assert.equal(open([...close, build({ fix: [{ at: "pages.0.sections.1.body", value: "Open from 8 until 5." }] }), check], later), 0);
+  // A price asked for in words, and one put right by its figure alone.
+  const loaf = [build({ spec: site("Rye loaf $6.") }), check, refused("Rye loaf $6.", "Rye loaf $7.")];
+  assert.equal(open(loaf, "Make the rye loaf cost seven."), 1);
+  assert.equal(open([...loaf, build({ fix: [{ at: "pages.0.sections.1.items.0.price", value: "$7" }] }), check], "Make the rye loaf cost $7."), 0);
+  assert.equal(open([...loaf, build({ fix: [{ at: "pages.0.sections.1.items.0", value: { price: "$7" } }] }), check], "Make the rye loaf cost $7."), 0);
+  assert.equal(open(loaf, "Build a site for my bakery. The rye loaf is $6."), 0, "they said what it costs");
 });
 
 test("E-888: a command that only waits or looks changed nothing, so a later look settles it; a real command or a refusal is still said", () => {

@@ -23,7 +23,7 @@ test("a tool result marked failed is recorded as a failed step, not a success", 
   app.close();
 });
 
-const pcDo = (respond: () => Promise<Response>) => pcBridgeTool({ token: "t", fetch: (async () => respond()) as typeof fetch });
+const pcDo = (respond: () => Promise<Response>) => pcBridgeTool({ token: "t", fetch: (async (url: string) => (url.endsWith("/health") ? new Response("{}") : respond())) as unknown as typeof fetch });
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 test("pc_do: finished, stopped early, errors, unreachable and time-outs are told apart", async () => {
@@ -37,6 +37,6 @@ test("pc_do: finished, stopped early, errors, unreachable and time-outs are told
   assert.doesNotMatch(typeof limit === "object" ? limit.text : limit, /The PC did it/);
 
   await assert.rejects(pcDo(async () => reply({ error: "busy" }, 500)).run({ task: "x" }, ctx()), /did not do it: busy/);
-  await assert.rejects(pcDo(async () => { throw new TypeError("fetch failed"); }).run({ task: "x" }, ctx()), /not reachable.*nothing was done/);
+  await assert.rejects(pcDo(async () => { throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }); }).run({ task: "x" }, ctx()), /not reachable.*nothing was done/);
   await assert.rejects(pcDo(async () => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); }).run({ task: "x" }, ctx()), /outcome is UNKNOWN/);
 });

@@ -149,7 +149,7 @@ async function load() {
     const v = await api("/v1/business");
     $("summary").textContent = v.businesses.length ? "" : "No business is set up yet.";
     $("app").replaceChildren(rulesCard(v), ...v.businesses.map((b) => businessCard(b, v.stop)), addCard(v),
-      v.businesses.some((b) => b.profile.id === "saunders") ? el("span") : button("Set up Saunders Wholesale", () => act("/v1/business/saunders", {}, "Saunders is set up, switched off."), "ghost"));
+      v.copy || v.businesses.some((b) => b.profile.id === "saunders") ? el("span") : button("Set up Saunders Wholesale", () => act("/v1/business/saunders", {}, "Saunders is set up, switched off."), "ghost"));
   } catch (e) { $("summary").textContent = e.message; }
 }
 load();

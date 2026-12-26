@@ -87,7 +87,10 @@ test("E-1299, E-1390: a wrong name is answered with the real ones, and trying an
   assert.match(first.text, /No visible control named "Menu"\. It is on the page but hidden at this width \(1280px\): [^\n]*viewport: "mobile"/);
   assert.match(first.text, /Flow "menu on a phone" \(mobile\): passed/);
   assert.doesNotMatch(first.text, /"Send Message"\. It is on the page/);
-  assert.match(first.text, /Result: FAIL \(0 blocker, 4 major/, first.text);
+  // Four flows with a wrong name: the site is shown to work (its form was sent, the menu opens on a phone), so they are notes (E-1400).
+  assert.match(first.text, /Result: PASS \(0 blocker, 0 major/, first.text);
+  assert.equal(first.text.match(/^- \[minor\] flow-wrong /gm)?.length, 4, first.text);
+  assert.match(first.text, /cta-below-fold index\.html @mobile 360, tablet 768, desktop 1280, wide 1920: /, "one line for all widths");
   assert.doesNotMatch(first.text, /files are the same/);
 
   // Whether the pages are measured again is seen on their pictures, not on the clock: a browser may take 20 s to start (E-1393).
@@ -104,6 +107,12 @@ test("E-1299, E-1390: a wrong name is answered with the real ones, and trying an
   assert.equal(report.measured, undefined);
   assert.ok(report.screenshots.length > 3 && report.screenshots.every((s: { file: string }) => k.store.forTenant("owner").get(ws)!.exists(`reports/site/${s.file}`)), "its screenshots are still there");
   assert.match((await k.call("site_package", { workspace: ws, dir: "site" })).text, /^Packaged/);
+  // A page deleted since the check leaves no newer file behind, and is no part of what was tested.
+  const page404 = files.read("site/404.html");
+  files.remove("site/404.html");
+  await assert.rejects(async () => k.call("site_package", { workspace: ws, dir: "site" }), /changed after its last check/);
+  files.write("site/404.html", page404);
+  assert.match((await k.call("site_package", { workspace: ws, dir: "site" })).text, /^Packaged/, "the very files that were tested");
 
   // A changed file is measured in full again, and what is wrong with it is found.
   k.store.forTenant("owner").get(ws)!.write("site/assets/custom.css", "h1{color:#fefefe!important;background:#fff!important}");
@@ -149,7 +158,7 @@ test("E-1391: an honest account of a failed check stays as written, and a site t
 test("E-1397: when a script answered the form, the answer of site_check itself says that delivery was not tested", { skip: chrome ? false : "no Chrome here", timeout: 240_000 }, async () => {
   const k = kit();
   const s = spec();
-  s.pages[0].sections[1].html = `<form method="post" action="https://forms.example/x"><p><label for="cafe">Cafe name</label> <input id="cafe" name="cafe" required></p><p><button type="submit">Ask</button></p></form><p id="said"></p>`;
+  s.pages[0].sections[1].html = `<form method="post" action="https://forms.test/x"><p><label for="cafe">Cafe name</label> <input id="cafe" name="cafe" required></p><p><button type="submit">Ask</button></p></form><p id="said"></p>`;
   const ws = wsOf((await k.call("site_build", { spec: s })).text);
   // The own page stands in for a form service: the site's security policy refuses every other address.
   const js = `document.addEventListener("submit", (e) => { e.preventDefault(); fetch("index.html").catch(() => {}).then(() => { document.getElementById("said").textContent = "Thank you"; }); });`;

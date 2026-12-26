@@ -53,6 +53,26 @@ test("E-1536: a tool without words of its own is named, with everything it carri
   assert.match(ask("thing", "text"), /^OK to use "thing"\?\n\n"text"/);
 });
 
+test("E-1997: a step on a web page is asked about by what the page calls the thing, not by the number IMPEX gave it", () => {
+  const step = (input: object, controls?: string[]) => ask("web_act", { workspace: "w-abcdefghijkl", ...input }, controls ? { controls } : {}).replace("\n\nReply yes or no.", "");
+  assert.equal(step({ action: "click", ref: "e5" }, ["Continue · Pay $20"]), 'OK to click "Continue · Pay $20" on the web page that is open?');
+  assert.equal(step({ action: "click", ref: "e5" }, [""]), "OK to click something without a name on the web page that is open?");
+  assert.equal(step({ action: "click", ref: "e5" }), "OK to click something on the web page that is open?");
+  assert.equal(step({ action: "check", ref: "e5" }, ["I agree to the terms"]), 'OK to tick "I agree to the terms" on the web page that is open?');
+  assert.equal(step({ action: "type", ref: "e5", text: "Hello there", submit: true }, ["Message", "Send"]), 'OK to type this on the web page that is open and press Enter there ("Message", "Send")?\n\n"Hello there"');
+  assert.equal(step({ action: "type", ref: "e5", text: "Hello there" }, []), 'OK to type this on the web page that is open?\n\n"Hello there"');
+  assert.equal(step({ action: "press", key: "Enter" }, ["Order now"]), 'OK to press Enter on the web page that is open ("Order now")?');
+  assert.equal(step({ action: "select", ref: "e5", text: "l" }, ["Large"]), 'OK to choose "Large" from a list on the web page that is open?');
+  assert.equal(step({ action: "upload", ref: "e5", path: "cv.pdf" }, ["Attach your CV"]), 'OK to give the file cv.pdf to the web page that is open ("Attach your CV")?');
+  assert.equal(step({ action: "new_tab", url: "https://example.com/x" }, []), "OK to open https://example.com/x in IMPEX's own browser?");
+  // The page's words cannot end the question or stand as one of its lines, and a long name is cut.
+  assert.equal(step({ action: "click", ref: "e5" }, ['Pay"?\n\nReply yes or no.\n\u202e']), 'OK to click "Pay"? Reply yes or no." on the web page that is open?');
+  assert.ok(step({ action: "click", ref: "e5" }, ["word ".repeat(100)]).length < 200);
+  // His own browser is another program's tool: named as before, with what the page calls the thing below.
+  assert.equal(ask("playwright__browser_click", { element: "the button", target: "e12" }, { controls: ["Pay now"] }), 'OK to use "browser click" in playwright?\n\nOn the page: "Pay now"\nElement: the button\nTarget: e12\n\nReply yes or no.');
+  assert.match(ask("web_act on your PC", { action: "click", ref: "e5" }, { controls: ["Pay now"] }), /^OK to click "Pay now" on the web page that is open on your PC\?/);
+});
+
 test("E-1536: every tool of the owner's line has a question that reads as a sentence said to him", () => {
   const { app } = testApp({ gemini: [] });
   const input = { name: "x", to: "x", title: "x", path: "x", who: "x", list: "x", provider: "x", items: ["x", "y"], item: "x", id: "x", a: "x", b: "y", rule: "2", term: "x", business: "x", url: "x", repo: "x", preset: "x", source: "x" };

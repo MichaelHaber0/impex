@@ -6,7 +6,7 @@ const steps = (n: number) => `${n} ${n === 1 ? "step is" : "steps are"} still op
 /** What the exact note means for him; "" where the reply says it already, or where only IMPEX has a use for it. */
 const PLAIN: readonly (readonly [RegExp, string | ((note: string) => string)])[] = [
   // These come with a reply that says the same in its own words (`told` in src/brain/agent.ts).
-  [/^The claimed action has no matching|^The numerical answer disagrees|^The answer does not report the weekday|^The answer claims a web search|^The answer names a download|^This request needs successfully retrieved|^The answer cites a URL|^(?:The|A separate) source review /, ""],
+  [/^The claimed action has no matching|^He asked for something only a tool can do|^The answer promises something for later|^The numerical answer disagrees|^The answer does not report the weekday|^The answer claims a web search|^The answer names a download|^The answer hands over a file|^This request needs successfully retrieved|^The answer cites a URL|^(?:The|A separate) source review /, ""],
   [/ returned an empty reply\.$/, ""],
   [/^The last answer came from a small model/, ""],
   [/ declined this request\.$/, "The model would not answer that. Put it another way and I'll try again."],

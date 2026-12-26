@@ -13,6 +13,7 @@
 
 import { elsewhere } from "./kept-elsewhere.ts";
 import { withoutItsText, wordsWork } from "./word-work.ts";
+import { meant } from "../shared/typos.ts";
 
 /** Words that open a request without being the request: "please", "can you", "and then", "I want you to". */
 const FILLER = /^(?:please|pls|kindly|just|also|now|then|first|next|and|so|ok(?:ay)?|hey|hi|impex|jarvis|(?:can|could|would|will) you|i (?:want|need|would like|['’]d like)(?: you)? to|help me|let['’]s|go ahead and|make sure (?:to|you)|don['’]?t forget to|remember to)\b[\s,:]*/i;
@@ -105,6 +106,32 @@ export function namesOutside(question: string, said: string): boolean {
 export function hesitates(question: string, o: { said: string; pending: boolean; canAct: boolean; tainted?: boolean }): boolean {
   return o.canAct && o.pending && asksHim(question) && !onlyHis(question) && !(o.tainted && namesOutside(question, o.said)) && asksForWork(o.said);
 }
+
+/**
+ * E-1919: the model asks what he meant ("What do you mean by “balgame”?"). A pop-up holds his chat up until he sees it, and people
+ * mistype and half-quote things all the time: the model works the likely meaning out and says what it took it for. Only for messages
+ * that ask for nothing to be done (`onlyTalks`), and never a question which of two or more it is: who gets a message, what is deleted
+ * or 5 AM or PM is his to say (ADR-0379, review 279-1).
+ */
+const WHAT_HE_MEANT = new RegExp([
+  String.raw`\b(?:what|which one|who) (?:do|did|does|are|were) (?:you|that|this|it)(?: \w+)? (?:mean|meant|refer(?:ring)?|talking about|trying to say)\b`,
+  String.raw`\b(?:do|did) you mean\b|\b(?:clarify|rephrase|elaborate)\b|\bnot sure (?:what|which|if) (?:you|that|this|it)\b|\b(?:is|was) (?:this|that|it) (?:a )?(?:typo|song|quote|lyric|line from)\b`,
+  String.raw`\bwhat (?:would|do) you (?:like|want) me to do with\b|\bwhat (?:is|are|does) ["“'‘][^"”\n]{1,120}["”'’](?: (?:mean|refer)|\?|$)`,
+].join("|"), "i");
+export function asksWhatHeMeant(question: string): boolean {
+  const q = question.slice(0, 2000);
+  return WHAT_HE_MEANT.test(q) && !/\bwhich\b|\bor\b/i.test(q) && !onlyHis(q);
+}
+const DEEDS = [...WORK, "close", "wake", "call", "ring", "dial", "erase", "wipe", "drop", "empty", "kill", "quit", "open", "make", "create", "write", "tell", "ask", "give", "bring", "charge", "refund", "withdraw", "sell", "alarm", "timer", "reminder"];
+const DEED = new Set(DEEDS);
+/** Nothing in his words could be an order, mistyped ones ("dlete it") included, and no number or time stands in them. */
+export function onlyTalks(said: string): boolean {
+  return said.length <= 400 && !/\d/.test(said) && !asksForWork(said) && !(said.toLowerCase().match(/[a-z-]+/g) ?? []).some((w) => DEED.has(w) || meant(w, DEEDS) !== undefined);
+}
+
+export const MEANING_SENT_BACK =
+  "Not asked: a pop-up holds his chat up, and people mistype and half-quote things. Work out what Michael most likely means from his words and this conversation, " +
+  "answer that, and say in a few words what you took it for. Look it up with a tool where one can tell. Only when two meanings are equally likely, ask which one in your reply itself.";
 
 /**
  * E-1101: the answer stops half way and waits for Michael to say "continue": "Say continue and I'll do step 2", "I'm pausing

@@ -15,6 +15,7 @@ import { sayWhen } from "./clock.ts";
 import { aside, inShort, shortened } from "./closing.ts";
 import { fileFrom, fileWish, type TurnFile } from "./files.ts";
 import type { Job, JobQueue } from "./jobs.ts";
+import { asksToCancel } from "./reminders.ts";
 import { seal, subkey, unseal } from "./seal.ts";
 import { immediate } from "./sqlite-tx.ts";
 
@@ -253,7 +254,7 @@ export class WorkDesk {
     if (signal.aborted || this.closed) return; // cancelled, or the lease was lost
     if (r.limited) {
       const midnight = (Math.floor(this.now() / DAY) + 1) * DAY + 5 * 60_000;
-      const tomorrow = r.limited === "user-limit" || r.limited === "pool-limit"; // both start again at 00:00 UTC
+      const tomorrow = r.limited === "user-limit" || r.limited === "pool-limit"; // both start again at 00:00 UTC (E-1505)
       const again = Math.max(RETRY_MIN[Math.min(job.attempts, RETRY_MIN.length) - 1]! * 60_000, (r.retryAt ?? 0) - this.now());
       const wait = tomorrow ? midnight - this.now() : r.limited === "busy" ? 60_000 : again;
       this.o.jobs.fail(job, r.limited, wait);
@@ -403,7 +404,12 @@ export function workTools(o: { account: string; desk: WorkDesk; userText: string
   };
   const cancel: Tool<z.infer<typeof cancelInput>> = {
     name: "cancel_job", description: "Cancel a running or repeating job by its id.", risk: "reversible", input: cancelInput,
-    async run({ id }) { const r = o.desk.cancel(o.account, id); if ("why" in r) throw new NotAttempted(r.why); return `Cancelled: ${r.cancelled}.`; },
+    async run({ id }) {
+      if (o.tainted() && !asksToCancel(o.userText)) throw new NotAttempted("Not cancelled: I read web pages, mail or files in this message, and in it the user did not ask to cancel anything.");
+      const r = o.desk.cancel(o.account, id);
+      if ("why" in r) throw new NotAttempted(r.why);
+      return `Cancelled: ${r.cancelled}.`;
+    },
   };
   return { start, schedule, list, cancel };
 }

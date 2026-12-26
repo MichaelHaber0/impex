@@ -7,6 +7,7 @@ import type { StepRecord } from "./agent.ts";
 import type { ChatMessage } from "../models/types.ts";
 import { says } from "../shared/typos.ts";
 export { calendarSays, wrongWeekday } from "../shared/weekdays.ts"; // the public line checks its answers with it too (E-1884)
+import { SHORT } from "./word-work.ts";
 
 export type Completion = { ok: true } | { ok: false; open: number[] };
 
@@ -29,9 +30,16 @@ export function nudgeText(open: number[], plan: Plan): string {
   );
 }
 
-/** The reply after a nudge only confirms the previous answer. */
+/** The reply after a nudge only confirms the previous answer. The line a goal's session has to end with may follow (E-1757). */
 export function isAck(text: string): boolean {
-  return /^\s*ok\s*[.!]?\s*$/i.test(text);
+  return /^\s*ok\s*[.!]?(?:\s*\n[ \t>*_-]*GOAL:\s*(?:done|continue|blocked)\b[^\n]*)?\s*$/i.test(text);
+}
+
+/** The answer an "OK" confirms, with its newest word on the goal: "OK / GOAL: done" was all he was told after a twelve-hour goal (E-1757). */
+export function acknowledged(draft: string, ack: string): string {
+  const lines = (text: string) => [...text.matchAll(/^[ \t>*_-]*GOAL:.*$/gim)].map((m) => m[0].trim());
+  const now = lines(ack).at(-1);
+  return now && now !== lines(draft).at(-1) ? `${draft.trimEnd()}\n${now}` : draft;
 }
 
 /** Tools that send something to someone; his own iPhone sends texts, and its setup is a message to him (ADR-0316). */
@@ -55,7 +63,17 @@ const did = (step: { tool: string; input: unknown }): string => {
 const CLOCK_CLAIM = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully)\s+)*(?:set|added|created|made)\s+(?:you\s+)?(?:up\s+)?(?:an?\s+|the\s+|your\s+)?(?:[\w:.'’-]+\s+){0,3}?(?:(?:alarm|reminder)s?(?=\s+(?:for|at|to|on|called|labell?ed)\b|\s*(?:[.!,;:)]|$))|timers?(?=\s+for\s+(?:\d|an?\s|half|one|two|three|five|ten|fifteen|twenty|thirty)))/i;
 const CLOCK_TOOL = /^schedule_task$|^iphone_(?:reminder|event|alarm|timer)$|remind|alarm|timer|calendar|event/i;
 
-export function missingActionEvidence(answer: string, successfulSteps: readonly { tool: string; input: unknown }[]): boolean {
+/**
+ * `facts`: he only asked to know something, so "the first email was sent in 1971" and "the event was cancelled in 1916" are the answer, and nobody's
+ * deed here (E-1917). `unseen`: nothing was looked up, and what was done today, on Friday or in "your calendar" no model knows by itself.
+ */
+export interface Reads { facts?: boolean; unseen?: boolean }
+const FRESH = /\b(?:was|were|been|got)\b.{0,200}\b(?:your|today|tonight|yesterday|just now|this (?:morning|afternoon|evening|week)|last (?:night|week)|(?:an?|\d+|two|three|a few) (?:minutes?|hours?|days?) ago|at (?:\d{1,2}(?::\d\d)?\s?[ap]\.?m|noon|midnight)|(?:on|for) (?:mon|tues|wednes|thurs|fri|satur|sun)day|on the \d{1,2}(?:st|nd|rd|th))\b/i;
+const isFact = (sentence: string, o: Reads): boolean => HISTORY.test(sentence) || Boolean(o.facts && !(o.unseen && FRESH.test(sentence)));
+/** "The event was cancelled in 1916": older than IMPEX, so nothing it did. */
+const HISTORY = /\b(?:in|on|since|until|from|around|by|between|and|after|before) (?:the (?:early |late )?|(?:\d{1,2}(?:st|nd|rd|th)? (?:of )?)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,? (?:\d{1,2}(?:st|nd|rd|th)?,? )?)?(?:1\d{3}|20(?:[01]\d|2[0-5]))(?:s\b|\b)|\bcentury\b/i;
+
+export function missingActionEvidence(answer: string, successfulSteps: readonly { tool: string; input: unknown }[], o: Reads = {}): boolean {
   const firstPerson = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully|permanently)\s+)*([^.!?\n]+)/gi;
   const has = (tool: RegExp) => successfulSteps.some((step) => tool.test(did(step)));
   for (const match of answer.matchAll(firstPerson)) {
@@ -66,8 +84,9 @@ export function missingActionEvidence(answer: string, successfulSteps: readonly 
     }
   }
   if (CLOCK_CLAIM.test(answer) && !has(CLOCK_TOOL) && !has(FILE_WORK)) return true;
-  if (/\bemail (?:was |has been )?sent\b/i.test(answer) && !has(actionPatterns[0]!.tool)) return true;
-  if (/\bmessage (?:was |has been )?sent\b/i.test(answer) && !has(SENT)) return true;
+  const passive = answer.split(/(?<=[.!?])\s+|\n+/).filter((s) => /\b(?:email|message) (?:was |has been )?sent\b/i.test(s) && !isFact(s, o));
+  if (passive.some((s) => /\bemail (?:was |has been )?sent\b/i.test(s)) && !has(actionPatterns[0]!.tool)) return true;
+  if (passive.some((s) => /\bmessage (?:was |has been )?sent\b/i.test(s)) && !has(SENT)) return true;
   if (/\b(?:I|we) (?:have )?(?:sent|emailed)\b|\bemail (?:was |has been )?sent\b/i.test(answer)) {
     const recipients = [...answer.matchAll(/\bto\s+<?([\w.+-]+@[\w.-]+\.[a-z]{2,})\b/gi)].map((match) => match[1]!.toLowerCase());
     const sent = successfulSteps.filter((step) => actionPatterns[0]!.tool.test(step.tool));
@@ -97,8 +116,8 @@ const NOT_DONE_WORDS = /\b(?:not|never|no|unable|cannot|failed|haven['’]t|hasn
  * no such tool succeeded in this task, nothing was done (audit E-26): a first-person claim is not needed to be wrong.
  */
 const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: actionPatterns[0]!.tool },
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b(?! for\b)|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: actionPatterns[0]!.tool },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b(?! (?:for|to|from)\b)|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
   { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|remind|alarm/i },
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:book|reserve)\b/i, tool: actionPatterns[3]!.tool },
   // Any tool whose name says deploy or publish counts (site_publish, cloudflare_pages_publish, an MCP deploy tool); an unpublish is the opposite action and does not.
@@ -160,8 +179,6 @@ const LEAD_IN = "^\\W*(?:(?:please|kindly|hey|hi|impex|ok(?:ay)?|now|so|can you|
 /** The verb and what it makes, up to the first word that starts a description of it: "write a title for a poem" asks for a title. */
 const ASKS_FOR_PIECE = new RegExp(`${LEAD_IN}(?:write|draft|compose|create|make|prepare|put together|come up with|(?:give|tell|show|suggest|recommend|list)(?!.*\\b(?:text|message|note|answer|reply|description)\\b))(?:\\s+(?!(?:for|to|about|that|which|who|with|on|in|of|from|saying|where|when|if|and|or)\\b)[\\w'’-]+){0,5}?\\s+(?<piece>${PIECE})s?\\b`, "i");
 const ASKS_TO_EXPLAIN = new RegExp(`${LEAD_IN}(?:plan|outline|explain|describe|summari[sz]e|compare)\\s(?!.*(?:["“”]|\\bstatus\\b|(?<=\\s)['‘]))`, "i");
-/** "In two words", "a one-line text", "a six word story": he may well get two words. */
-const SHORT = /\b(?:one|two|three|four|five|six|seven|single|few|short|\d{1,2})[- ]+(?:words?|lines?|liner|letters?)\b|\bin (?:a|one) (?:word|line)\b/i;
 
 /**
  * He asked for a piece of writing and the answer only says it is done: he got nothing (E-1493). Only where that is certain, since
@@ -196,11 +213,10 @@ const PREPOSITION = /\b(?:to|into|in|on|onto|for|with|from|about|at|under|by|via
 const DESTINATION = /\b(?:to|into|in|on|onto)\s+([^,;:]*)/gi;
 
 /** The kinds of record a claim is about: the head (last) record noun of each thing changed ("the contact and the invoice" is two), not any noun in the sentence. */
-function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
+function claimedKinds(sentence: string, o: Reads): Array<(typeof subjects)[number]> {
   const active = ACTIVE_CLAIM.exec(sentence);
-  const passive = active ? undefined : PASSIVE_CLAIM.exec(sentence);
-  const hit = active ?? passive;
-  if (!hit) return [];
+  const hit = active ?? PASSIVE_CLAIM.exec(sentence);
+  if (!hit || (!active && isFact(sentence, o))) return [];
   const after = sentence.slice(hit.index + hit[0].length);
   // The thing changed: what comes after "I added" (up to its first preposition), or what comes before "was created"
   // without a leading phrase of place or time ("After the payment, the invoice was created").
@@ -233,10 +249,10 @@ function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
   return [...new Set(kinds)];
 }
 
-export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
+export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[], o: Reads = {}): boolean {
   for (const sentence of answer.split(/(?<=[.!?])\s+|\n+/)) {
     if (!sentence.trim() || NOT_DONE_WORDS.test(sentence)) continue;
-    for (const kind of claimedKinds(sentence)) {
+    for (const kind of claimedKinds(sentence, o)) {
       if (!successfulSteps.some((s) => s.changes !== false && (kind.tool.test(did(s)) || FILE_WORK.test(s.tool)))) return true;
     }
   }
@@ -251,9 +267,10 @@ export function contradictsCalculator(answer: string, steps: readonly StepRecord
   if (!scalarNumber.test(actual)) return false;
   const receipts = steps.filter((s) => s.ok && s.tool === "calculate");
   if (receipts.length !== 1) return false;
-  const expected = receipts[0]!.output.trim().split(" = ").at(-1)!;
-  if (!scalarNumber.test(expected)) return false;
-  return Number(actual.replaceAll(",", "")) !== Number(expected.replaceAll(",", ""));
+  // Several sums in one call give a line each (E-1582): any of them may be the one that was asked for.
+  const results = receipts[0]!.output.trim().split("\n").map((l) => l.split(" = ").at(-1)!);
+  if (!results.every((r) => scalarNumber.test(r))) return false;
+  return !results.some((r) => Number(actual.replaceAll(",", "")) === Number(r.replaceAll(",", "")));
 }
 
 /**
@@ -303,8 +320,12 @@ export function unsupportedCitations(answer: string, urls: ReadonlySet<string>):
 }
 
 const fetchedKeys = (urls: ReadonlySet<string>) => new Set([...urls].map((href) => citationKey(href) ?? href));
+/** An address of the owner's own computer ("open http://localhost:8000") says how to open something; it is no source (E-2068). */
+const ownComputer = (cited: string): boolean => citedForms(cited).some((form) => {
+  try { const u = new URL(form); return /^https?:$/.test(u.protocol) && !u.username && !u.password && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname); } catch { return false; }
+});
 const wasFetched = (cited: string, fetched: ReadonlySet<string>) =>
-  citedForms(cited).map(citationKey).some((key) => key !== undefined && fetched.has(key));
+  ownComputer(cited) || citedForms(cited).map(citationKey).some((key) => key !== undefined && fetched.has(key));
 
 /**
  * The answer with every address no fetch in this task retrieved taken out (E-1291). A right answer was thrown away whole
@@ -323,7 +344,7 @@ export function withoutUnopened(answer: string, urls: ReadonlySet<string>): { te
       const core = citedForms(piece).at(-1)!;
       return LEFT_OUT + piece.slice(core.length);
     }).join("]("));
-  return { text, cites: /https?:\/\//i.test(text) };
+  return { text, cites: [...text.matchAll(/https?:\/\/[^\s<>"`]+/gi)].some((m) => m[0].split("](").some((piece) => !ownComputer(piece))) };
 }
 
 /**

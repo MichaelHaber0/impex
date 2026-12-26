@@ -1,0 +1,18 @@
+[Unit]
+Description=Puts approved IMPEX releases live (ADR-0409)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/lib/impex-updater/impex-updater.sh
+TimeoutStartSec=45min
+StateDirectory=impex-updater
+StateDirectoryMode=0711
+UMask=0022
+Nice=10
+MemoryMax=400M
+OOMPolicy=stop
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

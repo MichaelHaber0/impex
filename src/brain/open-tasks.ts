@@ -7,10 +7,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { StepRecord, TaskMode, TaskRecord } from "./agent.ts";
+import { writeFileAtomic } from "../shared/json-store.ts";
 import { redactValue } from "../shared/logger.ts";
+import { appendOwn } from "../shared/own-files.ts";
 import type { Plan } from "./plan.ts";
 
-interface StartLine { t: "start"; id: string; sessionId: string; objective: string; startedAt: string; pid: number; unattended?: string; carriedOn?: boolean; mode?: TaskMode; noResume?: boolean; service?: boolean }
+interface StartLine { t: "start"; id: string; sessionId: string; objective: string; startedAt: string; pid: number; unattended?: string; carriedOn?: boolean; mode?: TaskMode; noResume?: boolean; freeOnly?: boolean; service?: boolean }
 /** `at`: when it returned, so a task's age counts from its last sign of life, not from its start. */
 interface StepLine { t: "step"; id: string; tool: string; ok: boolean; denied?: boolean; unknown?: boolean; at?: string }
 interface EndLine { t: "end"; id: string }
@@ -34,7 +36,7 @@ export const journalAsService = (): void => { service = true; };
 function append(file: string, line: Line): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify(line) + "\n", "utf8");
+    appendOwn(file, JSON.stringify(line) + "\n");
   } catch {
     // The journal is a safety net; a failed write never stops the task.
   }
@@ -58,6 +60,8 @@ export interface OpenTaskStart {
   mode?: TaskMode;
   /** Never carried on by itself (a job with limits that live only as long as the process). */
   noResume?: boolean;
+  /** Carried on with free models only, as it was started (ADR-0402). */
+  freeOnly?: boolean;
 }
 
 /** Note that a task has started. `objective` must already be redacted. */
@@ -66,7 +70,7 @@ export function beginOpenTask(tasksFile: string, task: OpenTaskStart): OpenTask 
   let mine = openHere.get(file);
   if (!mine) openHere.set(file, (mine = new Set()));
   mine.add(task.id);
-  append(file, { t: "start", id: task.id, sessionId: task.sessionId, objective: task.objective.slice(0, 20_000), startedAt: task.startedAt, pid: process.pid, ...(task.unattended ? { unattended: task.unattended } : {}), ...(task.carriedOn ? { carriedOn: true } : {}), ...(task.mode ? { mode: task.mode } : {}), ...(task.noResume ? { noResume: true } : {}), ...(service ? { service: true } : {}) });
+  append(file, { t: "start", id: task.id, sessionId: task.sessionId, objective: task.objective.slice(0, 20_000), startedAt: task.startedAt, pid: process.pid, ...(task.unattended ? { unattended: task.unattended } : {}), ...(task.carriedOn ? { carriedOn: true } : {}), ...(task.mode ? { mode: task.mode } : {}), ...(task.noResume ? { noResume: true } : {}), ...(task.freeOnly ? { freeOnly: true } : {}), ...(service ? { service: true } : {}) });
   let ended = false;
   return {
     step(step) {
@@ -83,7 +87,7 @@ export function beginOpenTask(tasksFile: string, task: OpenTaskStart): OpenTask 
       ended = true;
       mine.delete(task.id);
       if (mine.size === 0 && !leftOpen.has(file)) {
-        try { fs.writeFileSync(file, "", "utf8"); } catch { append(file, { t: "end", id: task.id }); }
+        try { writeFileAtomic(file, ""); } catch { append(file, { t: "end", id: task.id }); }
       } else append(file, { t: "end", id: task.id });
     },
     leave() {
@@ -136,7 +140,7 @@ export function recoverInterrupted(tasksFile: string, o: { now?: () => number; r
   const redact = o.redact ?? ((s: string) => s);
   const records = cut.map(({ start, steps, running, lastAt, plan }): TaskRecord => ({
     id: start.id, sessionId: start.sessionId, objective: start.objective, status: "interrupted", ...(start.unattended ? { unattended: start.unattended } : {}),
-    ...(start.carriedOn ? { carriedOn: true } : {}), ...(start.mode ? { mode: start.mode } : {}), ...(start.noResume ? { noResume: true } : {}), ...(lastAt ? { lastAt } : {}),
+    ...(start.carriedOn ? { carriedOn: true } : {}), ...(start.mode ? { mode: start.mode } : {}), ...(start.noResume ? { noResume: true } : {}), ...(start.freeOnly ? { freeOnly: true } : {}), ...(lastAt ? { lastAt } : {}),
     startedAt: start.startedAt, endedAt, modelCalls: 0, tokens: { input: 0, output: 0 }, costUsd: 0,
     steps: [
       ...steps.map((s) => ({ tool: s.tool, input: {}, ok: s.ok, ...(s.denied ? { denied: true } : {}), ...(s.unknown ? { unknown: true } : {}), output: "", latencyMs: 0 })),
@@ -150,7 +154,7 @@ export function recoverInterrupted(tasksFile: string, o: { now?: () => number; r
     if (records.length) o.keep?.(records);
     if (records.length) fs.appendFileSync(tasksFile, records.map((r) => JSON.stringify(redactValue(r, redact)) + "\n").join(""), "utf8");
     const still = [...open.values()].filter((x) => !cut.includes(x));
-    fs.writeFileSync(file, still.flatMap((x): Line[] => [x.start, ...x.steps, ...(x.plan ? [{ t: "plan" as const, id: x.start.id, plan: x.plan }] : []), ...(x.running ? [{ t: "inflight" as const, id: x.start.id, tool: x.running }] : [])]).map((l) => JSON.stringify(l) + "\n").join(""), "utf8");
+    writeFileAtomic(file, still.flatMap((x): Line[] => [x.start, ...x.steps, ...(x.plan ? [{ t: "plan" as const, id: x.start.id, plan: x.plan }] : []), ...(x.running ? [{ t: "inflight" as const, id: x.start.id, tool: x.running }] : [])]).map((l) => JSON.stringify(l) + "\n").join(""));
     leftOpen.delete(file);
   } catch {
     return []; // could not record them: leave the journal for the next start

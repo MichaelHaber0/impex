@@ -65,3 +65,6 @@ unattended run; wrapped with `restrained` in `src/app.ts`) and `maintenance_stat
 - No Chrome, more than 5 minutes, or a browser that broke is never a failure of the site: the file check stands, and the reason is
   in the result, in `maintenance_status` and in the "Fixed" message.
 - Off by default: a product already watched keeps the check it has.
+
+Addendum 2026-12-23 (E-1695, ADR-0377): the repair goal starts as work after outside text, because it quotes the product's pages and logs.
+What it may do without a question is edit the product's folder; a command or a send that a page or log asks for is asked about or left out.

@@ -112,8 +112,11 @@ const answeredWith = (quote: string, list: readonly Said[]): Said | undefined =>
 /** An exchange by its words: one that was answered beside another request stands in two chats, with two times (E-1525). */
 const wordsOfIt = (t: Said): string => `${flat(t.said).slice(0, 300)}\n${flat(t.answer ?? "").slice(0, 300)}`;
 
-/** The exchanges of a saved conversation, oldest first. `saved`: when the file was written, for messages without a time. */
-export function exchangesOf(messages: readonly unknown[], saved: number): Said[] {
+/**
+ * The exchanges of a saved conversation, oldest first. `saved`: when the file was written, for messages without a time. `runs`: with
+ * the sessions of his goals, by his request alone (E-1497); these have no id, because `recall` does not know them.
+ */
+export function exchangesOf(messages: readonly unknown[], saved: number, runs = false): Said[] {
   const list = messages.filter((m): m is ChatMessage => Boolean(m) && typeof m === "object" && typeof (m as ChatMessage).text === "string");
   const times: Array<{ at: number; latest: boolean }> = [];
   let next = saved;
@@ -129,7 +132,8 @@ export function exchangesOf(messages: readonly unknown[], saved: number): Said[]
     open = undefined;
   };
   for (const [i, m] of list.entries()) {
-    const words = m.role === "user" && !m.internal ? hisWords(m.text, m.request !== undefined) : undefined;
+    const own = m.role === "user" && !m.internal ? hisWords(m.text, m.request !== undefined) : undefined;
+    const run = runs && !own && m.role === "user" && !m.internal && m.untrusted !== true && m.request?.trim() ? { said: m.request.trim(), job: false } : undefined, words = own ?? run;
     // Before the flags of this message count: what they cover starts here, not at the exchange before.
     if (m.role === "user" && !m.internal) close();
     if (m.privateData === true) held = true;
@@ -139,7 +143,7 @@ export function exchangesOf(messages: readonly unknown[], saved: number): Said[]
       const note = list[i + 1], quote = note?.internal && note.role === "user" ? repliedIn(note.text).at(-1) : undefined;
       const { at, latest } = times[i]!, said = words.said.slice(0, KEPT_SAID), lead = quote === undefined ? leadOf(said, out.at(-1)) : leadOf(said, answeredWith(quote, out) ?? { said: "", answer: quote }, true);
       open = {
-        id: idOf(m.at, words.said), at, said, ...(latest ? { latest: true as const } : {}), ...(lead ? { lead } : {}),
+        id: run ? "" : idOf(m.at, words.said), at, said, ...(latest ? { latest: true as const } : {}), ...(lead ? { lead } : {}),
         job: words.job, outside, private: held, size: 0,
       };
     }
@@ -171,7 +175,7 @@ export function recentElsewhere(sessions: SessionsView, current: string | undefi
     const messages = sessions.load(s.id)?.messages ?? [];
     // A conversation that holds Michael's private business data is not quoted into another one (S-02): that one's
     // requests may go to a provider that trains on what it is sent.
-    const list = messages.some((m) => m?.privateData === true) ? [] : exchangesOf(messages, Date.parse(s.updatedAt)).filter((t) => !t.private && !t.forgets && !forgotten([t.id]) && !seen.has(wordsOfIt(t)) && !containsCredential(`${t.said}\n${t.answer ?? ""}`));
+    const list = messages.some((m) => m?.privateData === true) ? [] : exchangesOf(messages, Date.parse(s.updatedAt), true).filter((t) => !t.private && !t.forgets && !forgotten([t.id]) && !seen.has(wordsOfIt(t)) && !containsCredential(`${t.said}\n${t.answer ?? ""}`));
     for (const t of list) seen.add(wordsOfIt(t));
     return list;
   };
@@ -182,7 +186,7 @@ export function recentElsewhere(sessions: SessionsView, current: string | undefi
   /** The end of a chat. An answer that may repeat a stranger's words is named, never quoted: this goes into the system prompt. */
   const end = (list: readonly Said[], most: number, cut: number): string[] => list.flatMap((t) => [
     ...(t.job ? [] : [`  ${ownerName()}: ${flat(t.said).slice(0, cut)}`]),
-    ...(t.answer ? [`${OWN_LINE}${t.job ? `(for the job "${flat(t.said).slice(0, 80)}") ` : ""}${t.outside ? `(from outside sources; \`recall\` with ${t.id} opens it)` : flat(t.answer).slice(0, cut)}`] : []),
+    ...(t.answer ? [`${OWN_LINE}${t.job ? `(for the job "${flat(t.said).slice(0, 80)}") ` : ""}${t.outside ? `(from outside sources${t.id ? `; \`recall\` with ${t.id} opens it` : ""})` : flat(t.answer).slice(0, cut)}`] : []),
   ]).slice(-most);
   // A request that refers back reaches past the last six hours: the earlier conversations that share its words, or
   // else the latest one (at most two, each cut short).

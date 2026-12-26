@@ -1,0 +1,23 @@
+[Unit]
+# The owner's PC keeps a tunnel open to this server: 127.0.0.1:17700 on the host is his PC's IMPEX (ADR-0057, ADR-0181). impex.service has a
+# loopback of its own (PrivateNetwork, 90-zero-cost.conf), where that port does not exist, so pc_do always said "not reachable" (E-2045).
+# This listens on 17700 inside that loopback; the service of the same name stands outside and hands on to that one port, nothing else.
+Description=Way from isolated private IMPEX to the owner's PC (E-2045)
+# Sockets start before every service by default; this one needs the namespace of a running one.
+DefaultDependencies=no
+Requires=impex.service
+After=impex.service
+PartOf=impex.service
+JoinsNamespaceOf=impex.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Socket]
+ListenStream=127.0.0.1:17700
+PrivateNetwork=yes
+# Inside this loopback only the fence (ADR-0091, Landlock) keeps the commands IMPEX runs away from the PC: without Landlock, no way at all.
+ExecStartPre=/usr/bin/grep -qw landlock /sys/kernel/security/lsm
+NoDelay=yes
+
+[Install]
+WantedBy=impex.service

@@ -678,7 +678,7 @@ test("E-1788: what the person asks for now is not saved as a fact about them; ho
   const saved = async (said: string, note: string) => {
     const s = chat(t, ({ n }) => (n === 1 ? { tools: [["remember", { text: note }]] } : { text: "Ok." }));
     const r = await s.say(said);
-    return { ids: r.memorySaved?.length ?? 0, reply: r.reply, told: s.asked.at(-1)!.messages.at(-1)!.text };
+    return { ids: r.memorySaved?.length ?? 0, reply: r.reply, told: s.asked.at(-1)!.messages.findLast((m) => m.role === "tool")!.text };
   };
   for (const [said, note] of [
     ["plan a 5 day road trip through yellowstone in june for 2 adults and 2 kids. send it to me as a pdf", "User requested a 5-day road trip plan through Yellowstone in June for 2 adults and 2 kids, as a PDF"],

@@ -1,8 +1,9 @@
 // Electron, the desktop pet (PC only). IMPEX starts it as its own child process when it starts, and it ends with
 // IMPEX: the pet quits when IMPEX closes its stdin (a stop, a restart, a crash) or when IMPEX's pid is gone.
-// They talk in JSON lines: the pet says "removed", "open" (open the IMPEX window) and "ask"; IMPEX says
+// They talk in JSON lines: the pet says "hello" (with the key IMPEX gave it), "removed", "open" (open the IMPEX window) and "ask"; IMPEX says
 // "show", "answer" and "quit". The pet is shown again by the desktop_pet tool ("bring back electron").
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
@@ -64,20 +65,27 @@ export function createPet(deps: PetDeps): Pet {
 
   // The link: a named pipe (a Unix socket elsewhere) that only this IMPEX listens on. When IMPEX ends, the pipe
   // closes and the pet quits. (Electron's main process cannot read a piped stdin on Windows.)
-  const openLink = (): string => {
+  // Any program can find it, and what the pet asks counts as Michael's words: the first line shows the key only the pet has (ADR-0408).
+  const openLink = (key: string): string => {
     const name = `impex-pet-${process.pid}-${++seq}`;
     const where = process.platform === "win32" ? `\\\\.\\pipe\\${name}` : path.join(os.tmpdir(), `${name}.sock`);
     const s = net.createServer((sock) => {
-      conn?.destroy();
-      conn = sock;
-      let buf = "";
+      let buf = "", known = false;
+      const isThePet = (line: string): boolean => {
+        try { const m = JSON.parse(line) as { event?: unknown; key?: unknown }; return m.event === "hello" && m.key === key; } catch { return false; }
+      };
       sock.on("data", (d: Buffer) => {
         buf += d.toString("utf8");
         let i: number;
         while ((i = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, i).trim();
           buf = buf.slice(i + 1);
-          if (line) onLine(line);
+          if (!known) {
+            if (!isThePet(line)) return void sock.destroy();
+            known = true;
+            conn?.destroy();
+            conn = sock;
+          } else if (line) onLine(line);
         }
         if (buf.length > 100_000) buf = "";
       });
@@ -121,8 +129,8 @@ export function createPet(deps: PetDeps): Pet {
     const exe = (deps.electron ?? electronExecutable)();
     if (!exe) return "Electron (the pet) is not installed: run npm install in impex-core.";
     stopping = false;
-    const link = openLink();
-    const env: Record<string, string | undefined> = { ...(deps.env ?? process.env), IMPEX_PET_PARENT: String(process.pid), IMPEX_PET_PIPE: link };
+    const key = randomBytes(24).toString("base64url");
+    const env: Record<string, string | undefined> = { ...(deps.env ?? process.env), IMPEX_PET_PARENT: String(process.pid), IMPEX_PET_PIPE: openLink(key), IMPEX_PET_KEY: key };
     delete env.ELECTRON_RUN_AS_NODE; // set, it would make electron.exe a plain Node and no window would appear
     let c: ChildProcess;
     try {

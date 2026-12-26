@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { App } from "../app.ts";
+import { readStart } from "../shared/read-start.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export interface Health { problems: string[]; fixed: string[]; lines: string[] }
@@ -116,7 +117,9 @@ export function checkHealth(o: { dataDir: string; root: string; now: number; whe
   const swept = o.tidy === false ? { files: 0, bytes: 0 } : [
     sweep(path.join(o.dataDir, "screenshots"), 14 * DAY, o.now),
     sweep(path.join(o.dataDir, "self-heal"), 14 * DAY, o.now, /^broken-/),
-    sweep(path.join(o.root, ".playwright-mcp"), 7 * DAY, o.now, /\.(png|jpe?g|pdf)$/i),
+    // Only what the browser server names by itself (page-2026-12-24T00-17-35-550Z.yml). A file that was saved or downloaded there under a name is
+    // Michael's, backup-2026-12-24T00-17-35-550Z.json too, and so is a page printed as PDF: nothing prints one by itself (E-1940, E-1941).
+    sweep(path.join(o.root, ".playwright-mcp"), 7 * DAY, o.now, /^(?:page|element|console|result|find|request|response|network|storage-state)-\d{4}-\d\d-\d\dT[\d-]+Z\.(?!pdf$)\w+$/),
   ].reduce((a, b) => ({ files: a.files + b.files, bytes: a.bytes + b.bytes }), { files: 0, bytes: 0 });
   if (swept.files) fixed.push(`Removed ${swept.files} old screenshot/backup file${swept.files === 1 ? "" : "s"} (${(swept.bytes / 1024 ** 2).toFixed(1)} MB).`);
   return { problems, fixed, lines };
@@ -137,8 +140,8 @@ export function findLeakedKeys(dirs: string[], maxFiles = 3000): string[] {
       try { st = fs.statSync(p); } catch { continue; }
       if (st.isDirectory()) { if (depth < 4) walk(p, depth + 1); continue; }
       seen++;
-      if (st.size > 2 * 1024 * 1024 || !/\.(txt|md|html?|js|mjs|ts|json|csv|env|ya?ml|ini|cfg|conf|log|py|sh|xml)$/i.test(n)) continue;
-      try { if (KEY_LIKE.test(fs.readFileSync(p, "utf8"))) found.push(p); } catch { /* unreadable */ }
+      if (!st.isFile() || st.size > 2 * 1024 * 1024 || !/\.(txt|md|html?|js|mjs|ts|json|csv|env|ya?ml|ini|cfg|conf|log|py|sh|xml)$/i.test(n)) continue;
+      try { if (KEY_LIKE.test(readStart(p, 2 * 1024 * 1024).data.toString("utf8"))) found.push(p); } catch { /* unreadable */ }
     }
   };
   for (const d of [...new Set(dirs)]) walk(d, 0);

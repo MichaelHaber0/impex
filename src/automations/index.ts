@@ -35,7 +35,7 @@ export function headsUpText(e: CalEvent, now: number): string {
   const time = new Date(e.start!.dateTime!).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   const link = e.hangoutLink ?? e.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? (/(https:\/\/\S*(zoom\.us|teams\.microsoft|meet\.google)\S*)/.exec(`${e.location ?? ""} ${e.description ?? ""}`)?.[1]);
   const who = (e.attendees ?? []).filter((a) => !a.self).map((a) => a.displayName ?? a.email?.split("@")[0]).filter(Boolean).slice(0, 4);
-  const about = (e.description ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  const about = (e.description ?? "").replace(/<[^<>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
   return [`${e.summary ?? "An event"} at ${time}, in ${mins} min${e.location && !/^https?:/.test(e.location) ? ` · ${e.location}` : ""}.`, who.length ? `With ${who.join(", ")}.` : "", about && !link?.includes(about) ? about : "", link ? `Join: ${link}` : ""].filter(Boolean).join("\n");
 }
 
@@ -64,7 +64,7 @@ export function businessRuntime(app: App): BusinessRuntime {
 function newRuntime(app: App): BusinessRuntime {
   return new BusinessRuntime(app.businessOs, {
     providers: app.businessProviders,
-    notify: (text, critical, business) => void app.notifier.notify(text, { title: critical ? `${business}: needs you` : business, kind: "message" }).catch(() => app.logger.warn("business_notify_failed", { business })),
+    notify: (text, critical, business) => void app.notifier.notify(text, { title: critical ? `${business}: needs you` : business, kind: "message", private: true }).catch(() => app.logger.warn("business_notify_failed", { business })),
     log: (event, detail) => app.logger.warn(event, detail),
   });
 }
@@ -104,7 +104,7 @@ export function startAutomations(app: App): void {
         if (!res.ok) throw new Error(`Google Calendar answered HTTP ${res.status}`);
         const events = ((await res.json()) as { items?: CalEvent[] }).items ?? [];
         const due = dueHeadsUps(events, state.announced, now, lead);
-        for (const e of due) await app.notifier.notify(headsUpText(e, now), { title: "Starting soon", kind: "message" });
+        for (const e of due) await app.notifier.notify(headsUpText(e, now), { title: "Starting soon", kind: "message", private: true });
         // Forget announcements older than two days.
         for (const [k, at] of Object.entries(state.announced)) if (now - Date.parse(at) > 2 * 86_400_000) delete state.announced[k];
         if (due.length) fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));

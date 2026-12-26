@@ -76,6 +76,7 @@ test("a task that does not end even when stopped stops the eval: no further run 
   let aborted = false;
   const app = {
     prompts: { open: () => [], answer: () => undefined },
+    windowSeen: () => undefined,
     orchestrator: { createSession: () => "s", handle: (_s: string, _t: string, o: { signal: AbortSignal }) => { o.signal.addEventListener("abort", () => { aborted = true; }); return new Promise(() => {}); } },
   };
   const w = { app } as unknown as ReturnType<typeof world>;

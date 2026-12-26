@@ -271,8 +271,16 @@ async function readNotification(id) {
 if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.read) readNotification(e.data.read); });
 setTimeout(() => { const m = /[#&]read=([\w]+)/.exec(location.hash); if (m) readNotification(m[1]); }, 1200);
 
+/** Every order goes this way. IMPEX and its window may have to find each other again after one of them started anew: the same request goes once more until they have (ADR-0408). */
+async function askImpex(path, options) {
+  for (let tries = 0; ; tries++) {
+    const res = await fetch(path, options);
+    if (res.status !== 409 || res.headers.get("x-impex-window") !== "unknown" || tries >= 12 || (options.signal && options.signal.aborted)) return res;
+    await new Promise((r) => setTimeout(r, 700));
+  }
+}
 async function api(path, body, opts = {}) {
-  const res = await fetch(path, {
+  const res = await askImpex(path, {
     method: opts.method || (body !== undefined ? "POST" : "GET"),
     headers: { authorization: "Bearer " + token, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -421,12 +429,17 @@ function addUser(text, images, at) {
     i.alt = "Attached picture";
     b.appendChild(i);
   }
-  b.appendChild(document.createTextNode(text));
+  const words = b.appendChild(document.createTextNode(text));
   const ts = clockOf(at);
   if (ts) b.appendChild(el("span", "ts", ts)); // bottom right of the message
   m.appendChild(b);
   msgs.appendChild(m);
   toBottom(true);
+  return words;
+}
+/** IMPEX says something by itself, without a task: about his safeword (ADR-0404), for example. */
+function addNote(text) {
+  addAssistant({ working: false }).finish({ text }, { instant: true });
 }
 
 // ---------------------------------------------------------------- reactions (ADR-0052)
@@ -724,7 +737,7 @@ async function sendMessage(text, opts = {}) {
   const images = opts.images || S.images.splice(0); // a queued message keeps its own pictures
   renderShots();
   setBusy(true);
-  if (!opts.hidden) addUser(text, images);
+  const words = opts.hidden ? null : addUser(text, images);
   const view = addAssistant();
   const ac = new AbortController();
   S.abort = ac;
@@ -732,7 +745,7 @@ async function sendMessage(text, opts = {}) {
   let voiceReply;
   try {
     const run = async (session) => {
-      const res = await fetch("/v1/messages", {
+      const res = await askImpex("/v1/messages", {
         method: "POST",
         headers: { authorization: "Bearer " + token, "content-type": "application/json" },
         body: JSON.stringify({ text, interactive: true, stream: true, ...(session ? { session } : {}), ...(images.length ? { images } : {}), ...(opts.spoken ? { spoken: true } : {}), ultracode: S.ultracode, deepcode: S.deepcode }),
@@ -763,6 +776,8 @@ async function sendMessage(text, opts = {}) {
           if (!line.trim()) continue;
           const ev = JSON.parse(line);
           if (ev.type === "session") { S.session = ev.session; store.set("impex.session", S.session); loadChats(); }
+          // His safeword was in it (ADR-0404): from here on this window only knows what is left of the message.
+          else if (ev.type === "heard") { text = ev.text; if (words) words.data = text; refreshState(); }
           else if (ev.type === "step") view.step(ev.step);
           else if (ev.type === "plan") view.plan(ev.plan);
           else if (ev.type === "wait") view.wait(ev.provider, ev.ms);
@@ -792,7 +807,8 @@ async function sendMessage(text, opts = {}) {
     const rt = /^\s*\[react:([^\]]{1,8})\]\s*/.exec(reply.text || "");
     if (rt) { reply = { ...reply, text: reply.text.slice(rt[0].length) }; const mine = [...msgs.querySelectorAll(".msg.me")].pop(); if (mine) setReaction(mine, rt[1], "it"); }
     if (!opts.silent && opts.spoken) voiceReply = view.finish(reply, { spoken: true });
-    else await view.finish(reply);
+    // Without a conversation it was dealt with at once (his safeword, ADR-0404): nothing to type out, he may be typing already.
+    else await view.finish(reply, { instant: !S.session });
     if (document.hidden && !opts.hidden) notifyLocal("IMPEX replied", reply.text);
   } catch (e) {
     if (ac.signal.aborted) view.fail("Stopped.");
@@ -800,6 +816,7 @@ async function sendMessage(text, opts = {}) {
     else {
       const tried = (e.attempts || []).filter((a) => a.outcome !== "ok").map((a) => "  " + a.provider + " (" + a.model + "): " + (a.detail || a.errorKind || a.outcome)).join("\n");
       view.fail(e.message + (tried ? "\n" + tried : ""));
+      if (e.status === 409 && !box.value) { box.value = text; grow(); } // one more Enter sends it
     }
   } finally {
     S.abort = null;
@@ -909,13 +926,18 @@ $("form").addEventListener("submit", (e) => {
   if (S.busy && !queue && !e.submitter && typed && !S.images.length && S.session) {
     box.value = "";
     grow();
-    addUser(typed, []);
-    const later = () => {
-      if (!S.busy) return sendMessage(typed, { hidden: true }); // the task ended while this was on its way
-      S.msgQueue.push({ text: typed, opts: { hidden: true } });
+    const words = addUser(typed, []);
+    const later = (left) => {
+      if (!S.busy) return sendMessage(left, { hidden: true }); // the task ended while this was on its way
+      S.msgQueue.push({ text: left, opts: { hidden: true } });
       updateQueueBadge();
     };
-    api("/v1/steer", { session: S.session, text: typed }).then((r) => { if (!r || !r.steered) later(); }, later);
+    const again = (e) => { if (e.status !== 409) return later(typed); toast(e.message, 8000); if (!box.value) { box.value = typed; grow(); } }; // it arrived while IMPEX typed on this PC itself
+    api("/v1/steer", { session: S.session, text: typed }).then((r) => {
+      if (r && r.shown) words.data = r.shown; // his safeword was in it (ADR-0404)
+      if (r && r.note) { addNote(r.note); refreshState(); }
+      if (!r || !r.steered) later((r && r.text) || typed);
+    }, again);
     return;
   }
   // While IMPEX works the send button is Stop, even with an empty box (the box keeps what he typed).
@@ -1009,7 +1031,8 @@ function approvalCard(p) {
   const row = el("div", "row");
   const answer = async (approve, extra, said) => {
     row.querySelectorAll("button").forEach((b) => { b.disabled = true; });
-    try { await api("/v1/approvals", { id: p.id, approve, ...extra }); } catch { /* already answered or timed out */ }
+    try { await api("/v1/approvals", { id: p.id, approve, ...extra }); }
+    catch (e) { if (e.status === 403 || e.status === 409) said = e.message; /* else: already answered or timed out */ }
     S.cards.delete(p.id);
     card.replaceChildren(el("div", "why", said));
     setTimeout(() => card.remove(), 2600);
@@ -1279,9 +1302,12 @@ async function refreshState() {
   $("status-text").textContent = i.current && up.length ? "On " + i.current.name + " · " + i.current.model.split("/").pop() : (up.length ? "Running on " : "Waiting for ") + names;
   $("status").title = "Ready: " + names + ". Click for every model and its usage.";
   const pill = $("autonomy");
-  pill.textContent = { ask: "Asks first", auto: "Auto", full: "Full access" }[i.autonomy];
-  pill.title = AUTONOMY[i.autonomy][1];
-  pill.classList.toggle("is-full", i.autonomy === "full");
+  // His safeword (ADR-0404) shows for as long as it counts, and the line goes back by itself when the hour is over.
+  pill.textContent = i.fullAccess ? "until " + clockOf(i.fullAccess) : { ask: "Asks first", auto: "Auto", full: "Full access" }[i.autonomy];
+  if (i.fullAccess) pill.prepend(el("span", "tool-label", "Safeword ")); // a narrow window shows only until when
+  pill.title = i.fullAccess ? "Your safeword opened full access. Write “close full access” to end it now." : AUTONOMY[i.autonomy][1];
+  pill.classList.toggle("is-full", i.autonomy === "full" || Boolean(i.fullAccess));
+  pill.classList.toggle("is-open", Boolean(i.fullAccess));
   pill.hidden = false;
   syncModes();
   const notes = [];
@@ -1572,6 +1598,104 @@ function updateVoiceOptions(select, selected) {
   for (const v of voices) select.appendChild(new Option(v.name, v.name, false, v.name === selected));
 }
 
+/** "Paid help from Claude" on the Models page (ADR-0401): where Michael enters the key of his organization, the switch, and
+    what it has cost. The chat sends him to a box of this name (src/chat/claude-key.ts). The key only ever goes out. */
+function claudeBox(page, c) {
+  const usd = (n) => "$" + n.toFixed(n > 0 && n < 0.01 ? 4 : 2);
+  const link = (p) => {
+    const a = el("a", "", "platform.claude.com/" + p);
+    a.href = "https://platform.claude.com/" + p;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    return a;
+  };
+  const refused = () => {
+    const words = el("div", "refused");
+    words.setAttribute("role", "alert");
+    return words;
+  };
+  const act = async (body, button, busy, words, done) => {
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = busy;
+    words.textContent = "";
+    try {
+      await api("/v1/models/claude", body);
+    } catch (e) {
+      words.textContent = e.message;
+      button.disabled = false;
+      button.textContent = label;
+      return;
+    }
+    toast(done, 5000);
+    renderView("models");
+  };
+  const form = () => {
+    const box = el("div", "tile claude");
+    const steps = el("ol");
+    const step = (...parts) => { const li = el("li"); li.append(...parts); steps.appendChild(li); };
+    step("In the Claude Console, choose your organization, not your personal account, and copy its Organization ID: ", link("settings/organization"));
+    step("Have an API key of that organization ready. To make one, press Create key there and choose one workspace as its scope: ", link("keys/api-keys"));
+    step("A small credit such as $20 is plenty, with auto-reload off. If you see “Promotional credits” there, they come from your own Claude plan: use another organization. ", link("spending/billing"));
+    const inputs = [["API key of your organization", "password"], ["Organization ID", "text"]].map(([label, type]) => {
+      const i = el("input");
+      i.type = type;
+      i.placeholder = label;
+      i.autocomplete = "off";
+      i.spellcheck = false;
+      i.setAttribute("aria-label", label);
+      return i;
+    });
+    const words = refused();
+    const go = el("button", "btn sm go", "Check and switch on");
+    go.type = "button";
+    go.onclick = () => {
+      const [key, organization] = inputs.map((i) => i.value.trim());
+      if (!key || !organization) { words.textContent = "Both are needed: the key and the Organization ID."; return; }
+      act({ action: "enter", key, organization }, go, "Checking…", words, "Opus 5.6 and Sonnet 5.6 can help now");
+    };
+    for (const i of inputs) i.onkeydown = (e) => { if (e.key === "Enter") go.click(); };
+    box.append(steps, ...inputs, words, go,
+      el("div", "small", "The check is free. IMPEX asks Claude whose key it is and refuses it when it is not this organization's. The key stays on your own computers and is never shown again."));
+    return box;
+  };
+
+  const s = c.spent;
+  page.append(el("h3", "", "Paid help from Claude"), el("p", "lead", "Claude Opus 5.6 and Sonnet 5.6, paid by your organization. IMPEX asks them only when coding goes wrong with the free models, for very hard tasks, or when you name one; everything else stays free. All together they can never cost more than " + usd(s.limitUsd) + ", ever."));
+  if (c.state === "none") {
+    if (s.totalUsd > 0) page.appendChild(el("p", "lead", "So far they have cost " + usd(s.totalUsd) + ". That keeps counting with a new key."));
+    page.appendChild(form());
+    return;
+  }
+  const words = refused();
+  const badge = { on: ["on", "ok"], off: ["off", ""], waiting: ["waiting", "warn"], resting: ["resting", "warn"], blocked: ["stopped", "bad"] }[c.state];
+  const row = item("Opus 5.6 and Sonnet 5.6", c.note || "", "Organization " + c.organization, badge, [
+    c.state === "off"
+      ? ["Switch on", "go", (_it, b) => act({ action: "on" }, b, "Checking…", words, "Opus 5.6 and Sonnet 5.6 can help again")]
+      : ["Switch off", "", (_it, b) => act({ action: "off" }, b, "Switch off", words, "Opus 5.6 and Sonnet 5.6 are off")],
+    ["Remove the key", "", (_it, b) => {
+      if (b.textContent === "Really remove it") return act({ action: "remove" }, b, b.textContent, words, "The key is gone from IMPEX");
+      b.textContent = "Really remove it";
+      b.disabled = true; // the second half of a double click is not an answer
+      setTimeout(() => { b.disabled = false; }, 700);
+    }],
+  ]);
+  row.classList.add("claude");
+  const grow_ = row.querySelector(".grow");
+  if (c.counted) {
+    const meter = el("div", "meter" + (s.totalUsd >= s.limitUsd * 0.8 ? " hot" : ""));
+    const fill = el("i");
+    fill.style.width = Math.min(100, Math.max(2, (s.totalUsd / s.limitUsd) * 100)) + "%";
+    meter.append(fill, el("span", "", usd(s.totalUsd) + " of at most " + usd(s.limitUsd) + ", ever"));
+    grow_.append(meter, el("div", "small", ["today " + usd(s.todayUsd) + " of " + usd(s.dayLimitUsd), "this computer " + usd(s.hereUsd) + " of " + usd(s.hereLimitUsd), s.otherUsd > 0 && "the other one " + usd(s.otherUsd), s.calls + (s.calls === 1 ? " call" : " calls"),
+      ...c.models.map((m) => m.name.replace("Claude ", "") + " " + usd(m.usd) + (m.usable ? "" : " (this key can't use it)"))].filter(Boolean).join(" · ")));
+  }
+  const other = el("details", "trace");
+  other.append(el("summary", "", "Enter another key"), form());
+  grow_.append(words, other);
+  page.appendChild(row);
+}
+
 async function renderView(view) {
   const root = $("view-" + view);
   if (view !== "settings") {
@@ -1859,7 +1983,8 @@ async function renderView(view) {
 
   if (view === "models") {
     let m;
-    try { m = await api("/v1/models"); } catch (e) { root.textContent = ""; root.appendChild(el("div", "page empty", e.message)); return; }
+    let claude;
+    try { [m, claude] = await Promise.all([api("/v1/models"), api("/v1/models/claude")]); } catch (e) { root.textContent = ""; root.appendChild(el("div", "page empty", e.message)); return; }
     if (S.view !== view) return;
     const page = pageHead(root, "Models", "See which models IMPEX can use and browse options for chat, coding, vision, speech, and media.");
     const short = (n) => (n >= 10000 ? Math.round(n / 1000) + "K" : String(n));
@@ -1871,6 +1996,7 @@ async function renderView(view) {
     const perHour = dayUsed / hoursIn;
     const left = dayCap - dayUsed;
     page.appendChild(el("p", "lead", "Today: " + short(dayUsed) + " tokens used" + (dayCap ? " of about " + short(dayCap) + " known daily allowance" : "") + (dayCap && perHour > 0 ? (left / perHour < 24 - hoursIn ? ". At this pace the known allowances run out in about " + Math.max(1, Math.round(left / perHour)) + " h." : ". At this pace they last the day.") : ".")));
+    if (claude.state !== "absent") claudeBox(page, claude);
     page.appendChild(el("h3", "", "In the rotation: " + ready + " of " + m.models.length + " ready"));
     const list = el("div", "list");
     m.models.forEach((x, n) => {
@@ -2460,6 +2586,7 @@ async function transcribe(blob) {
   const res = await fetch("/v1/voice/transcribe", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": blob.type || "audio/webm" }, body: blob });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || "Could not transcribe");
+  if (data.note) toast(data.note, 6000);
   return (data.text || "").trim();
 }
 /** Record one message, stopping on a second click or when speech ends. */
@@ -2780,8 +2907,10 @@ renderView = async function (view) {
 // The fixed choices, set once on the server (they are remembered there).
 (async () => {
   try {
-    const s = (await api("/v1/settings")).settings || {};
-    const want = { autonomy: "full", alwaysListen: false, speakReplies: false, speakNotifications: false };
+    const now = await api("/v1/settings");
+    const s = now.settings || {};
+    // Full access is the owner's choice for his own IMPEX. In somebody else's copy (ADR-0412) the level is theirs to choose.
+    const want = { ...(now.ownChoice ? {} : { autonomy: "full" }), alwaysListen: false, speakReplies: false, speakNotifications: false };
     const missing = Object.fromEntries(Object.entries(want).filter(([k, v]) => JSON.stringify(s[k]) !== JSON.stringify(v)));
     if (Object.keys(missing).length) { await api("/v1/settings", missing); refreshState(); }
   } catch { /* the server will be asked again next time the window opens */ }
@@ -3023,9 +3152,10 @@ const SC = { chats: [], on: null, open: false };
   function userMsg(c, text) {
     c.hello.remove();
     const m = el("div", "msg me");
-    m.appendChild(el("div", "bubble", text));
+    const bubble = m.appendChild(el("div", "bubble", text));
     c.list.appendChild(m);
     bottom(c);
+    return bubble;
   }
   function itMsg(c, text) {
     c.hello.remove();
@@ -3092,8 +3222,9 @@ const SC = { chats: [], on: null, open: false };
   async function send(c, text) {
     c.busy = true;
     paint(c);
-    userMsg(c, text);
-    if (!c.title) { c.title = text.slice(0, 40); paint(c); }
+    const bubble = userMsg(c, text);
+    const named = !c.title;
+    if (named) { c.title = text.slice(0, 40); paint(c); }
     const work = itMsg(c);
     work.className = "sc-work thought-status";
     work.setAttribute("role", "status");
@@ -3107,7 +3238,7 @@ const SC = { chats: [], on: null, open: false };
     let reply;
     try {
       try {
-        const res = await fetch("/v1/messages", {
+        const res = await askImpex("/v1/messages", {
           method: "POST",
           headers: { authorization: "Bearer " + token, "content-type": "application/json" },
           body: JSON.stringify({ text, interactive: true, stream: true, ...(c.session ? { session: c.session } : {}) }),
@@ -3128,6 +3259,8 @@ const SC = { chats: [], on: null, open: false };
             if (!line.trim()) continue;
             const ev = JSON.parse(line);
             if (ev.type === "session") { c.session = ev.session; save(); }
+            // His safeword was in it (ADR-0404): it goes before the chat is named after the message and saved.
+            else if (ev.type === "heard") { text = bubble.textContent = ev.text; if (named) { c.title = /[^•]/.test(text) ? text.slice(0, 40) : ""; paint(c); } if (ev.note) toast(ev.note, 6000); refreshState(); }
             else if (ev.type === "step") { steps++; progress.textContent = "Working… " + steps + " step" + (steps === 1 ? "" : "s") + (ev.step && ev.step.tool ? " · " + String(ev.step.tool).replace(/^\w+__/, "").replace(/_/g, " ") : ""); }
             else if (ev.type === "wait") progress.textContent = "Waiting for a free model…";
             else if (ev.type === "reply") reply = ev.reply;

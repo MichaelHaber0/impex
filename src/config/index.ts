@@ -1,3 +1,5 @@
+import { ownerNameFor } from "../shared/owner-name.ts";
+import { isCopy } from "../setup/installed.ts";
 import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
@@ -68,8 +70,6 @@ export interface Config {
   paidServices: PaidService[];
   /** Telegram's "/vault create" and "/vault unlock" (IMPEX_VAULT_CHAT_UNLOCK): off, the passphrase is typed in the window only (ADR-0374). */
   vaultChatUnlock: boolean;
-  /** Who this IMPEX works for, as its own instructions say it (IMPEX_OWNER_NAME, E-301). */
-  ownerName: string;
   /** Outbound SMS: IMPEX's Twilio number and Michael's number, both with country code. */
   sms?: { from: string; to: string };
   /** A Windows notification when IMPEX has something to say and the chat window is not open. */
@@ -98,13 +98,15 @@ export interface Config {
   grants: { add: string[]; remove: string[] };
   /** Git account names, besides the owner of IMPEX's own repository, whose repositories count as his (E-03). */
   ownGitOwners: string[];
+  /** Whose copy this is, when it is not the one IMPEX was written for (E-301). */
+  ownerName?: string;
   apiPort: number;
   /**
    * Who may reach the window and the local API by name (E-449, ADR-0284): IMPEX_HTTP_HOSTS plus the hosts of
    * IMPEX_PUBLIC_URL, IMPEX_SITES_URL and IMPEX_WEB_PUBLISH_URL; whether IMPEX's quick tunnel is on; the trusted proxy
    * setting as written (unset: undefined); the server's public address.
    */
-  web: { hosts: string[]; tunnel: boolean; trustProxy?: string; publicUrl?: string };
+  web: { hosts: string[]; tunnel: boolean; trustProxy?: string; publicUrl?: string; /** IMPEX_WINDOW_CHECK (ADR-0408), on unless "off": who has only the sign-in code looks and stops. */ windowCheck: boolean };
   /** "auto" (default) = chosen by remaining credit (ADR-0015); anything else is used exactly as given. */
   modelEffort: Effort;
   groq: { model: string };
@@ -170,7 +172,6 @@ const FIELDS = {
   IMPEX_CUSTOM_HISTORY_CHARS: int(4_000, 4_000_000),
   IMPEX_CUSTOM_PRIVATE: onOff,
   IMPEX_VAULT_CHAT_UNLOCK: onOff,
-  IMPEX_OWNER_NAME: z.string().regex(OWNER_NAME),
   IMPEX_DESKTOP_NOTIFY: onOff,
   IMPEX_SESSION_LOG: onOff,
   IMPEX_SESSION_IDLE_MIN: int(5, 1440),
@@ -345,6 +346,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const retiredWhatsApp = {
     token: clean(env.WHATSAPP_TOKEN), appSecret: clean(env.WHATSAPP_APP_SECRET), verifyToken: clean(env.WHATSAPP_VERIFY_TOKEN),
   };
+  const ownerName = ownerNameFor(clean(env.IMPEX_OWNER_NAME), isCopy(path.resolve(import.meta.dirname, "../..")));
   const ownGitOwners = (clean(env.IMPEX_OWN_GIT_OWNERS) ?? "").split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
   const grantsAdd = toolList("IMPEX_GRANTS");
   const grantsRemove = toolList("IMPEX_ASK");
@@ -469,10 +471,13 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     dataDir: path.resolve(dataDir),
     mcpConfigFile: path.resolve(mcpConfigFile),
     apiPort,
-    web: Object.freeze({ hosts: Object.freeze(httpHosts) as string[], tunnel: clean(env.IMPEX_TUNNEL)?.toLowerCase() === "on", ...(trustProxySetting ? { trustProxy: trustProxySetting } : {}), ...(publicUrl ? { publicUrl } : {}) }),
+    web: Object.freeze({ hosts: Object.freeze(httpHosts) as string[], tunnel: clean(env.IMPEX_TUNNEL)?.toLowerCase() === "on", ...(trustProxySetting ? { trustProxy: trustProxySetting } : {}), ...(publicUrl ? { publicUrl } : {}), 
+      // A phone that comes in through the quick tunnel shows no more than the code, and any program can write what the tunnel writes: there everything goes on as before.
+      windowCheck: clean(env.IMPEX_WINDOW_CHECK)?.toLowerCase() !== "off" && (clean(env.IMPEX_TUNNEL)?.toLowerCase() !== "on" || Boolean(publicUrl)) }),
     telegramChats: Object.freeze(telegramChats) as number[],
     autonomy,
     ownGitOwners: Object.freeze(ownGitOwners) as string[],
+    ...(ownerName ? { ownerName } : {}),
     grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
     sessionLog: Object.freeze({ enabled: sessionLogOn, idleMs: sessionIdleMin * 60_000, dir: sessionDir ? path.resolve(sessionDir) : path.join(path.resolve(dataDir), "session-reports") }),
     feedback: Object.freeze({ ...(feedbackEmail ? { email: feedbackEmail } : {}), spool: feedbackSpool ? path.resolve(feedbackSpool) : path.join(path.resolve(dataDir), "public", "feedback-spool") }),
@@ -500,7 +505,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     modelOrder: Object.freeze([...modelOrder, ...DEFAULT_ORDER.filter((id) => !modelOrder.includes(id))]) as string[],
     desktopNotify,
     vaultChatUnlock: read("IMPEX_VAULT_CHAT_UNLOCK") === "on",
-    ownerName: read("IMPEX_OWNER_NAME") ?? "Michael",
     goals: Object.freeze({ maxRounds: goalRounds, maxCostUsd: goalBudget, maxHours: goalHours, sessionMs: goalSessionMin * 60_000, pingMs: goalPingHours * 3_600_000, concurrency: goalConcurrency }),
     notify: Object.freeze({ ratePerHour: notifyRate, ...(dailySummary ? { daily: dailySummary } : {}), ...(weeklySummary ? { weekly: weeklySummary } : {}) }),
     proactive,

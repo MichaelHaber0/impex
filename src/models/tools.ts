@@ -18,6 +18,8 @@ export interface ModelToolsOptions {
   addKey(provider: string, key: string): Promise<{ ok: true; models: string[] } | { ok: false; error: string }>;
   /** How long one model call waits when every model is at its limit. */
   maxWaitMs: number;
+  /** The paid Claude help in one line (ADR-0401); undefined while there is no key. */
+  claude?: () => string | undefined;
 }
 
 const FREE_LISTS = [
@@ -73,7 +75,8 @@ export function modelTools(opts: ModelToolsOptions): Tool<any>[] {
       const fallback = opts.maxWaitMs > 0
         ? `When every model is at its limit, a call waits up to ${span(opts.maxWaitMs)} for one to free up.`
         : "IMPEX skips busy models and tries the next available model.";
-      return `${renderModels(opts.models(), opts.providers())}\n\n${fallback}`;
+      const claude = opts.claude?.();
+      return `${renderModels(opts.models(), opts.providers())}\n\n${fallback}${claude ? `\n\n${claude} Opus 5.6 and Sonnet 5.6 help only when coding went wrong with the models above, for a very hard task, or when Michael names one; you cannot call them yourself.` : ""}`;
     },
   };
   const refresh: Tool<z.infer<typeof none>> = {

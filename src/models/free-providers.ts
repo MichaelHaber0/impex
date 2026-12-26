@@ -5,7 +5,7 @@
 // model list (at start-up and every few hours) and takes the best few. Each model has its own allowance,
 // so more models means more room. Free limits are the providers' own and change without notice: the
 // ledger (limits.ts) learns the real ones from the replies.
-import type { Limits } from "./limits.ts";
+import type { Ceiling, Limits } from "./limits.ts";
 import type { ProviderId } from "./types.ts";
 
 export type FreeProviderId = Exclude<ProviderId, "anthropic" | "groq" | "custom">;
@@ -41,6 +41,8 @@ export interface FreeProvider {
   stream?: boolean;
   /** What is known of its allowance before the first reply (the ledger corrects it). */
   limits?: Limits;
+  /** The most one request may be, where the provider says so for all of its models (E-1544). */
+  ceiling?: Ceiling;
   /** Requests a day for all of its free models together, where the provider counts them so. */
   sharedDay?: number;
   /** The key the service itself publishes for anonymous use (AI Horde's "0000000000"); only text-only endpoints have one. */
@@ -76,7 +78,7 @@ export interface ProviderTerms {
  * providers marked no-training. Re-read a page before changing its row, and change the date.
  */
 export const PROVIDER_TERMS: Readonly<Record<ProviderId, ProviderTerms>> = {
-  anthropic: { verdict: "ok", dataUse: "no-training", note: "Commercial Terms (effective 17 Jun 2025): Anthropic may not train models on what is sent through the API. Paid: never called at a $0 budget", url: "https://www.anthropic.com/legal/commercial-terms", checked: "2026-12-04" },
+  anthropic: { verdict: "ok", dataUse: "no-training", note: "Commercial Terms (effective 17 Jun 2025): Anthropic may not train models on what is sent through the API. Paid: never in the rotation; only Opus 5.6 and Sonnet 5.6 are asked, through src/models/paid/ (ADR-0401)", url: "https://www.anthropic.com/legal/commercial-terms", checked: "2026-12-04" },
   groq: { verdict: "ok", dataUse: "no-training", note: "Services Agreement (last modified 22 Jun 2026): Groq may not use inputs or outputs for training and keeps none by default, only short logs for reliability and abuse checks. Free plan: limits per model (2026-12-16, console.groq.com/docs/rate-limits: gpt-oss and qwen3.8 10 requests a minute, 100 a day, 8,000 tokens a minute, 200,000 a day)", url: "https://console.groq.com/docs/legal/services-agreement", checked: "2026-12-04" },
   gemini: { verdict: "ok", dataUse: "may-train", note: "Gemini API Additional Terms (effective 23 Mar 2026): on unpaid quota Google uses prompts and answers to improve its products and machine learning, human reviewers may read them, and it says not to send sensitive, confidential or personal information. Limits per model", url: "https://ai.google.dev/gemini-api/terms", checked: "2026-12-04" },
   cerebras: { verdict: "ok", dataUse: "no-training", note: "Terms of Service: no right to use what is sent for training or fine-tuning; Privacy Policy: inputs and outputs are not retained. Free tier: about 1M tokens a day", url: "https://www.cerebras.ai/terms-of-service", checked: "2026-12-04" },
@@ -301,8 +303,10 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     fallbackModel: "openai-fast",
     prefer: [/^openai-fast$/, /^openai/],
     avoid: NOT_CHAT,
-    count: 1, vision: false, requestChars: 14_000, maxOutputTokens: 4_096, timeoutMs: 60_000, // it refuses above 16,000 characters, "counting messages and tools" (seen live 2026-12-18)
-    limits: { rpm: 1 },
+    count: 1, vision: false, requestChars: 14_000, maxOutputTokens: 4_096, timeoutMs: 60_000,
+    // "16,000 characters max, counting messages and tools" (seen live 2026-12-18). As JSON: 14,000 by IMPEX's own count of the
+    // text came to more than 16,000 with a few steps of source code in it, and was refused 13 times in four tasks (E-1544).
+    limits: { rpm: 1 }, ceiling: { chars: 16_000 },
   },
   // Checked live 2026-12-02: its free models answer a tool call without a key (ADR-0089). Its own allowance
   // (200 requests an hour per IP) is separate from OpenRouter's 50 a day, though many of its free models are the same.

@@ -59,7 +59,9 @@ Kept up to date with every change. IMPEX reads this with `self_status`, together
   terms for Michael, never moves money and never solves robot checks.
 - There is no time limit on tasks, and IMPEX never asks "Continue?": it keeps going until done or until Michael
   presses Stop.
-- Paid Claude follows the credit policy; the free models do most of the work.
+- The free models do the work. Claude Opus 5.6 and Sonnet 5.6 may help with coding and very hard tasks, on the key of
+  Michael's organization and never for $100 in total (ADR-0401). He enters that key in the IMPEX window, on the Models
+  page, in the box "Paid help from Claude"; never in a chat. Nothing else that costs money is used.
 - IMPEX speaks only in voice conversations, briefly, with personality (JARVIS meets Ari Gold).
 
 ## Main abilities (details: `capabilities`)

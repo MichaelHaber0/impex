@@ -200,18 +200,137 @@ test("E-492: a request that names no artifact but asks for one by what it does g
   ]) assert.deepEqual(kinds(t), [], t);
 });
 
+test("E-2062, live 2026-12-24: a web app written by hand is opened in a browser before it counts as made", () => {
+  const ask = "Build me a small web app that keeps track of what is in my pantry", ws = "w-abcdefghijkl";
+  const wrote = (path: string) => step("workspace_write", { workspace: ws, path, content: path === "app.test.js" ? 'import { add } from "./app.js";\nimport test from "node:test";\ntest("add", () => add("rice"));' : path === "app.js" ? "export function add(x) { return x; }" : '<script type="module" src="app.js"></script>' }, `Created ${path} (1 bytes).`);
+  const made = [wrote("index.html"), wrote("app.js"), wrote("app.test.js"), step("workspace_run", { workspace: ws, kind: "test" }, "Ran tests (all): exit 0")];
+  const nudge = deliverableNudge(deliverableStatus(ask, made, true, true))!;
+  assert.match(nudge, /never opened in a browser[^\n]*site_check with workspace "w-abcdefghijkl", dir "\."[^\n]*flows[^\n]*site_package and workspace_deliver/);
+  // Without such a tool it is only said, as before.
+  const without = deliverableStatus(ask, made, true, false)[0]!;
+  assert.deepEqual(without.fixes, []); assert.match(without.unchecked.join("; "), /not opened in a browser/);
+  const check = (result: string, more: Record<string, unknown> = {}) => step("site_check", { workspace: ws, dir: ".", flows: [{ name: "add" }], ...more }, `${result}\nChecked: ./ in workspace ${ws}.`);
+  const passed = deliverableStatus(ask, [...made, check("Result: PASS (0 blocker, 0 major)")], true, true)[0]!;
+  assert.deepEqual([passed.fixes, passed.problems], [[], []]);
+  assert.match(passed.checked.join("; "), /opened in a real browser/);
+  assert.match(deliverableNudge(deliverableStatus(ask, [...made, check("Result: FAIL (0 blocker, 2 major)")], true, true))!, /still fails its own test/);
+  assert.match(deliverableNudge(deliverableStatus(ask, [...made, check("Result: PASS. NOT tested in a browser", { staticOnly: true })], true, true))!, /never opened in a browser/);
+  // Changed after it was opened: not the app that was tried. A test or a note beside it changes nothing.
+  assert.match(deliverableNudge(deliverableStatus(ask, [...made, check("Result: PASS"), wrote("app.js"), made[3]!], true, true))!, /after its last change/);
+  assert.equal(deliverableNudge(deliverableStatus(ask, [...made, check("Result: PASS"), wrote("app.test.js"), wrote("README.md"), made[3]!], true, true)), undefined);
+  assert.equal(deliverableNudge(deliverableStatus(ask, [...made, step("web_go", { url: "http://127.0.0.1:4100/" })], true, true)), undefined, "opened by another browser tool");
+  // E-2065: a test of something else, or a visit to another website, is not a look at this app.
+  const other = (input: Record<string, unknown>) => step("site_check", { workspace: ws, dir: ".", ...input }, "Result: PASS");
+  for (const x of [[other({ workspace: "w-zzzzzzzzzzzz" })], [other({ dir: "site" })], [step("web_go", { url: "https://example.com/recipes" })], [step("web_go", { url: "https://example.com/" }), step("web_read", {})]])
+    assert.match(deliverableNudge(deliverableStatus(ask, [...made, ...x], true, true)) ?? "", /never opened in a browser/, JSON.stringify(x.map((y) => y.input)));
+  assert.equal(deliverableNudge(deliverableStatus(ask, [...made, step("web_go", { url: "http://localhost:4100/" }), step("web_read", {})], true, true)), undefined);
+  // E-2137: a folder written the Windows way is the same folder.
+  const deep = [wrote("apps/pantry/index.html"), wrote("apps/pantry/app.js"), made[3]!];
+  for (const dir of ["apps\\pantry", ".\\apps\\pantry\\", "apps/pantry"]) assert.equal(deliverableNudge(deliverableStatus(ask, [...deep, other({ dir })], true, true)), undefined, dir);
+  // A script or a bot is no page.
+  assert.equal(deliverableNudge(deliverableStatus("Build me an app that renames my files", [wrote("rename.js"), made[3]!], true, true)), undefined);
+});
+
 // The words were written by somebody else (a free model that never saw the reader). Before: 25 of the first 60 requests seen, and 9 of 120
-// messages that only name such a thing ("an excel formula") taken for a request to make one.
+// messages that only name such a thing ("an excel formula") taken for a request to make one. 2026-12-24, 80 new requests and 140 other
+// messages at first reading: 43 seen and none wrong; the reader before saw 28.
 test("E-492, E-1494: requests for a file worded by somebody else are seen; a formula, a job application or a look at a file is not one", () => {
   const rows = fs.readFileSync(new URL("../../evals/requests-heldout.txt", import.meta.url), "utf8").split("\n").filter((l) => l && !l.startsWith("#")).map((l) => { const at = l.indexOf(" | "); return [l.slice(0, at), l.slice(at + 3)] as const; });
   const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => d.kind as string);
   const asked = rows.filter(([want]) => want !== "-"), other = rows.filter(([want]) => want === "-");
-  assert.ok(asked.length >= 130 && other.length >= 350, `${asked.length} requests, ${other.length} other messages`);
+  assert.ok(asked.length >= 430 && other.length >= 580, `${asked.length} requests, ${other.length} other messages`);
   const seen = asked.filter(([want, t]) => files(t).includes(want)).length;
   assert.ok(seen / asked.length >= 0.8, `seen ${seen} of ${asked.length}`);
   // A wrong reading sends a right answer back twice and calls the task unfinished, so it costs more than a missed one.
   const wrong = other.filter(([, t]) => files(t).length).map(([, t]) => `${t} -> ${files(t).join(",")}`);
   assert.ok(wrong.length / other.length <= 0.01, wrong.join("\n"));
+  assert.deepEqual(other.filter(([, t]) => requestedDeliverables(t).some((d) => d.requiresFile && !d.maybe)).map(([, t]) => t), [], "held to a file nobody asked for");
+});
+
+// Review of PR 207: 21 of 201 ordinary messages were held to a file nobody asked for: a right answer was sent back twice and ended as "not finished".
+test("E-492: an ordinary message that names a file, an app or a page is not held to making one", () => {
+  const held = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile && !d.maybe).map((d) => d.kind);
+  for (const t of [
+    "I want an app for learning Spanish",
+    "Need an app to scan receipts, any suggestions",
+    "Can you give me a website for free sheet music",
+    "Write a script to say when I cancel my gym membership",
+    "Write a script to propose to my girlfriend",
+    "Prepare my presentation speech, I have 2 minutes",
+    "Make my presentation less boring, what should I say first",
+    "I need slides for my kids' playground, where can I buy them",
+    "Need a sheet for a twin bed, which size do I buy",
+    "Give me a dashboard warning light list for a 2015 Civic",
+    "Need something to keep track of my keys, like an AirTag",
+    "I need a pdf reader for my iPad",
+    "Need a pdf editor that is free",
+    "Landing page for the shop loads slowly on my phone",
+    "Basic site for learning chess openings",
+    "Tiny calculator for my desk, buy me one",
+    "I need a small page for my scrapbook about the dog",
+    "I need a new page for my notebook about goals",
+    "I want a page for my yearbook quote",
+    "My teacher wants a presentation on volcanoes, what are three facts",
+    "My friend wants an app, how much does that cost",
+    "I need the best app for learning Spanish",
+  ]) assert.deepEqual(held(t), [], t);
+  for (const [t, want] of [
+    ["build me a food truck menu slideshow with prices and allergens", "presentation"],
+    ["Hey, I need a swim roster spreadsheet with names, ages, best times, and emergency contacts.", "spreadsheet"],
+    ["Write a script that renames my photos by date", "app"],
+    ["I need an app for my bakery with orders and pick-up times", "app"],
+  ] as const) assert.deepEqual(held(t), [want], t);
+});
+
+test("E-492: where his words leave open whether he wants one made, the model is told both ways and nothing is held against the answer", () => {
+  const ask = "My teacher wants a presentation on volcanoes, what are three facts";
+  assert.equal(requestedDeliverables(ask)[0]?.maybe, true);
+  assert.match(acceptanceNote(ask) ?? "", /^\[IMPEX task tracker\] This may ask for a presentation to be made, or only be about one\..* an answer here is enough: just answer\.$/);
+  assert.doesNotMatch(acceptanceNote(ask) ?? "", /This asks for|Do not ask permission/);
+  assert.deepEqual(deliverableStatus(ask, []), [], "three facts in the chat are the whole answer");
+  // Made after all: then it is looked at like any other.
+  const made = deliverableStatus(ask, [step("workspace_make", { path: "volcanoes.pptx", slides: [{ title: "Volcanoes", bullets: [] }] }, "Made volcanoes.pptx (opens, 1 slide)")]);
+  assert.equal(made.length, 1);
+  assert.equal(made[0]!.made, true);
+  assert.ok(made[0]!.fixes.length > 0, "a deck of one empty slide is still sent back");
+  // One he orders beside one he may only talk about.
+  const both = acceptanceNote("Make me a spreadsheet of my rent. My friend wants an app, how much does that cost") ?? "";
+  assert.match(both, /This asks for a spreadsheet\..*This may ask for an app/);
+});
+
+test("E-492: a heading with what goes in it may ask for one; the same words about a thing that exists do not", () => {
+  const read = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.kind}${d.maybe ? "?" : ""}`);
+  for (const [t, want] of [
+    ["expense tracker. rent, food, gas, total", ["spreadsheet?"]],
+    ["Auto repair shop site, services, pricing, appointment booking, testimonials", ["website?"]],
+    ["Food truck locator app, current city, schedule, menu, order ahead", ["app?"]],
+    ["Make a wedding vendor payment tracker, include deposit amounts, final due dates, and contacts.", ["spreadsheet?"]],
+    ["auto repair site. it crashes, it is slow, it is broken", []],
+    ["my inventory sheet, prices, names, dates are wrong", []],
+    ["the booking app, login, calendar, reminders", []],
+    ["open the expense tracker, rent, food, gas", []],
+    ["which spreadsheet app is best for a small shop", []],
+    ["inventory sheet, thanks", []],
+  ] as const) assert.deepEqual(read(t), want, t);
+});
+
+test("E-492: he gets the answer as it is, in one call, when his words only name such a thing", async () => {
+  for (const [ask, answer] of [
+    ["My teacher wants a presentation on volcanoes, what are three facts", "1. There are about 1,350 active volcanoes. 2. Lava can reach 1,200 °C. 3. Mauna Loa is the largest active one."],
+    ["Landing page for the shop loads slowly on my phone", "Two things usually cause that: large pictures and too many plugins. Shrink the pictures first; which address is it?"],
+    ["Write a script to say when I cancel my gym membership", "Hi, this is Michael. I would like to cancel my membership at the end of the month. Could you confirm that by email? Thank you."],
+    ["I want an app for learning Spanish", "Duolingo is free and good for the first months; Language Transfer is free too and teaches how sentences are built."],
+  ] as const) {
+    const { app, gemini } = testApp({ gemini: Array.from({ length: 6 }, () => ({ reply: answer })) });
+    try {
+      const r = await app.orchestrator.handle(app.orchestrator.createSession(), ask);
+      assert.equal(r.text.trim(), answer, ask);
+      assert.equal(gemini.calls.length, 1, ask);
+      assert.equal(app.recentTasks(1)[0]!.status, "done", ask);
+    } finally {
+      app.close();
+    }
+  }
 });
 
 test("E-1494: an Excel formula is an answer: one model call, and nothing about a spreadsheet nobody made", async () => {
@@ -393,6 +512,255 @@ test("E-1876: a 200-word letter, an answer in one word and a number in word form
 
 test("E-1876: whoever asks for a 200-word report or for one word gets it in one call, and it is done", async () => {
   for (const [asked, answer] of [["Write a 200 word report on how bees find their way", "Bees find their way by the sun, by what they have seen before and by the smell of their hive."], ["Summarize the plot of Hamlet in one word", "Revenge."]] as const) {
+    const { app, gemini } = testApp({ gemini: [{ reply: answer }] });
+    try {
+      const r = await app.orchestrator.handle(app.orchestrator.createSession(), asked);
+      assert.deepEqual([gemini.calls.length, app.recentTasks(1)[0]!.status, r.text], [1, "done", answer], asked);
+    } finally {
+      app.close();
+    }
+  }
+});
+
+// ---------------------------------------------------------------- E-1878: with E-1876 the program itself was missed where a sentence went on behind it
+
+test("E-1878: a program he names for the file is read wherever the sentence goes on, and Google's and Apple's programs like Microsoft's", () => {
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.kind} ${d.exts.join("/")}`);
+  for (const text of [
+    "Write a contract in Word that both of us can change", "Write the quote in Word this week", "write my resume in word i have to hand it in tomorrow", "Make the invoice in Word the customer wants to edit it", "Draft the notice in Word it has to look official",
+    "Make a Word form for the summer camp", "Make a Word version of the house rules", "Write the shopping list for the party (Word)", "Write a speech for my sister. In Word please.", "We'd like the seating plan as a Word document", "Write an agreement between me and my neighbour in Word", "Write a toast for Dad's 60th. Word doc pls", "Write the running order for the evening in Word",
+  ]) assert.deepEqual(files(text), ["document docx/doc"], text);
+  for (const [text, kind] of [
+    ["make a short doc about our values", "document"], ["We need the opening hours as a PDF", "document"], ["I want our chores as an Excel file", "spreadsheet"], ["set up a fuel log in Google Sheets", "spreadsheet"], ["make a reading list in google docs", "document"], ["Create a short talk about owls in Keynote", "presentation"],
+    ["track the rent in a google sheet", "spreadsheet"], ["Make a toast for the wedding in Google Slides", "presentation"], ["Make a birthday card in Pages", "document"], ["We need the cleaning rota in Google Sheets by Friday", "spreadsheet"],
+    ["make me a packing list for rome. pdf pls", "document"], ["Make a packing list for Rome (PDF)", "document"], ["Plan my week. In Excel please", "spreadsheet"], ["Write a poem about the sea. As a PDF please.", "document"],
+  ] as const) assert.deepEqual(files(text).map((f) => f.split(" ")[0]), [kind], text);
+  // "A document" without a format may be a file or a text for the chat: the model is told both, the answer is not held to one.
+  for (const text of ["Create a document that explains what to do in a fire", "I need a document with the house rules"])
+    assert.deepEqual(requestedDeliverables(text).map((d) => [d.kind, d.requiresFile, d.maybe]), [["document", true, true]], text);
+  for (const text of [
+    "Write a note to the team and word it kindly", "Write a toast. The word that fits best is joy.", "Write a poem, and use the word this town is named after", "Explain the word that starts the second line", "What does a word form mean in grammar?", "Write 14 in word form",
+    "Make the text bigger in Google Docs", "make a formula in google sheets that adds up a column", "How do I share a file in Google Sheets?", "I need the invoice Dana sent as a PDF", "I need the password for the PDF", "I want to learn to work in Keynote", "Make a new folder in Google Docs",
+    "Write a letter about the document I lost", "I need a document scanner", "I need the document Dana sent", "I need a doc for my knee", "I need a document translated", "Write a note on the document format", "Make sure the document is signed", "Make the document shorter",
+    "Write a blog post about pivot tables in Google Sheets", "I need the photos as soon as possible", "In Word my text is red", "Write a review of Google Slides", "I need a course in Google Sheets", "I need help with a chart in Google Sheets", "Write the amounts in numbers", "Split the text in pages",
+    "make the columns in Excel wider", "make the header in Word bold", "make a drop-down in excel", "Write to Dana that the budget is in Google Sheets", "Write a post comparing three formats: PDF, Word, Excel", "Explain two file formats (PDF and Word)", "Write a short text about my favorite program (Excel)",
+    "Write a short text about my favorite program, Excel", "Write an ad for my evening course (Excel)", "Write a tip for people who work in Excel", "Write a tip on working in Excel", "Look why it says permission denied: prices.csv", "Plan.docx", "Write a slogan for my bookkeeping in Excel",
+  ]) assert.deepEqual(files(text), [], text);
+});
+
+test("E-1878: Google's and Apple's programs name a file like Microsoft's; where it may be one, the model is told both", () => {
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.maybe ? "maybe " : ""}${d.kind}`);
+  for (const [kind, ...said] of [
+    ["spreadsheet", "make a chore chart as Numbers so the kids can tick things off", "convert the price table to Numbers format and round the totals", "export the guest list to Numbers and sort it by name", "save my reading log as Numbers", "build a rent tracker spreadsheet in Google Sheets and color the late ones", "create an inventory as a Google Sheets file for the garage", "turn my notes into a Google Sheet with one row per client", "put the workout plan in Google Sheets and share it with Leo", "make a Numbers file with my costs"],
+    ["presentation", "turn my speech into Google Slides so grandma can read along", "convert the menu to PowerPoint and make the pictures big", "make a travel talk as Keynote and keep it under ten minutes", "create a wedding presentation in Keynote and add our photos", "please convert my essay to Google Slides for class", "draft a toast in Keynote with one photo per slide"],
+    ["document", "convert the schedule to PDF so the coach can print it", "please save the recipe as Pages and add a photo", "draft a roommate agreement as Pages and leave room to sign", "convert my notes to PDF and send it here", "draft a eulogy in Google Docs and share it with my brother", "write a thank you letter in Pages for the nurses", "write 3 pages in Word about owls"],
+    ["maybe spreadsheet", "I need my mileage for May in Excel", "need the attendance in excel by monday", "do the stock count in excel", "can you make a chore list on google sheets and share it with my wife", "budget in Excel please", "chore chart (xlsx)"],
+    ["maybe document", "I need the reference letter in Word", "I want the agenda in Word", "Write an essay about bridges in Word", "menu as a pdf please", "lease as a word doc pls"],
+    ["maybe presentation", "I need the sales pitch in PowerPoint", "I want my book report in powerpoint", "do a year in review in powerpoint"],
+  ] as const) for (const text of said) assert.deepEqual(files(text), [kind], text);
+  // A course, a part of a page, a switch in the program, "in numbers" and "in pages" are no files.
+  for (const text of [
+    "I need a course in Excel", "I need an online class in Word", "I want some lessons in PowerPoint", "make the columns wider in Excel", "make the header bold in Word", "make the text bigger in Google Docs", "make the font larger in PowerPoint",
+    "make a drop-down in excel", "make a new folder in Google Docs", "make a copy of the sheet in Google Sheets", "make a formula in excel that adds column B", "Write a blog post about pivot tables in Excel", "Write a tip about page breaks in Word",
+    "I need help with a chart in Excel", "I need a tutor in Excel", "I need a certificate in Excel for my job", "I need the macro in Excel to stop", "write a joke about being stuck in Excel", "Write a story about a girl lost in Numbers",
+    "create a story in 5 pages", "split the text in pages", "Write the amounts in numbers", "make it in pages, not chapters", "plan the seating in numbers of eight", "compare prices in Numbers 5 and 6", "write a comment in Google Docs for Dana",
+    "create an account in Google Docs", "create a shared drive in Google Docs", "make a macro in google sheets", "make a script in Google Sheets that emails me", "save my place in Pages", "put my signature in Word", "put a link in Google Docs",
+    "put the logo in the header in Word", "turn the page numbers off in Word", "turn on dark mode in Word", "turn off autocorrect in Google Docs", "turn the volume down in Keynote", "convert 5 pages to numbers", "convert miles to kilometers in Excel",
+    "convert a date to text in Excel", "convert the date to text in Excel", "convert the column to numbers in excel", "write a keynote speech for the gala", "I need a keynote speaker for June", "Which pages in Numbers hold the totals?",
+    "errors in my Excel file, why?", "how do I put a table in Google Slides?",
+  ]) assert.deepEqual(files(text), [], text);
+  assert.deepEqual(requestedDeliverables("turn my notes into a Google Sheet").map((d) => d.exts), [["xlsx", "csv", "xls"]], "an .xlsx that Google Sheets opens will do");
+});
+
+test("E-1878: \"make it a PDF\" and \"can I get that in Word?\", said of what was written a moment ago, ask for the file", () => {
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.maybe ? "maybe " : ""}${d.kind}`);
+  for (const [kind, ...said] of [
+    ["document", "make it a PDF", "Make this a Word doc please", "can you make the chore chart a PDF?", "great, now make that a pdf", "give me the recipe as a PDF", "Make the thank-you list a Word document, please"],
+    ["spreadsheet", "make the list a spreadsheet please", "make that an Excel file"],
+    ["presentation", "make this a PowerPoint"],
+    ["maybe document", "send me the lease in Word", "i want it in word", "can i get that as a pdf", "can I have the menu as a PDF?", "could you send me that as a Word file?", "email me the checklist as a pdf"],
+    ["maybe spreadsheet", "could i get this in excel", "I'd like it in Google Sheets"],
+    ["website", "make this a website"],
+  ] as const) for (const text of said) assert.deepEqual(files(text), [kind], text);
+  for (const text of [
+    "can I get a refund for the PDF?", "can I have the password for the PDF?", "can i open that in word?", "can i edit it in excel later?", "is it in word?", "I like it in Word better than in Pages", "I have it in Excel already",
+    "I got it as a PDF from the bank", "make it shorter", "make this a habit", "make the intro a question", "make my dog a star", "make that a five", "can I get some help in Excel?", "Dana wants it in Word", "he sent me that as a PDF",
+    "they need it as a PDF by Friday, what should I tell them?", "did you get it as a pdf?", "make cleaning a game for the kids", "can I get the invoice Dana sent as a PDF?", "make this a letter to my landlord", "can I have a day off?",
+    "make it a rule to file my PDFs",
+  ]) assert.deepEqual(files(text), [], text);
+});
+
+test("E-1878: a format and hardly more, as people text it: the model is told that it may be a file", () => {
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.maybe ? "maybe " : ""}${d.kind}`);
+  for (const [kind, ...said] of [
+    ["maybe document", "pdf please", "as a Google Doc", "docx pls", "word version would be nice", "in word please", "pdf waiver form for the climbing wall", "pages poster for the bake sale", "eulogy in google docs, short and warm", "write the thank-you letter in pages and keep it short", "as pages pls", "poster in pages, big letters", "can you send that as a pdf?"],
+    ["maybe spreadsheet", "excel so I can sort it", "google sheets works too", "excel budget for the school trip, due monday", "numbers mileage log for my van", "as numbers", "chore chart in numbers, one row per kid", "seating chart in excel, two tables of ten", "put the gift list in numbers so i can tick it off", "share it as a Google Sheet"],
+    ["maybe presentation", "Keynote for my iPad", "pptx if you can", "as google slides", "google slides lesson for my scouts", "Keynote pitch for the investors, five slides", "my client wants google slides, not pdf"],
+    ["document", "make it pdf", "make it in Word", "create a word move-out form for my tenants", "make word meeting minutes for the board"],
+  ] as const) for (const text of said) assert.deepEqual(files(text), [kind], text);
+  for (const text of [
+    "excel formulas for a budget", "google docs offline mode", "word count for my essay", "word list for spelling", "word search about animals", "make word problems for the worksheet", "write a word game for the party", "pdf editor for my mac", "keynote speaker for the gala", "numbers game for kids", "pages missing from the report",
+    "excel budget is wrong", "google sheets budget won't open", "my excel budget has a mistake in it", "the pdf is too big", "it's in google docs already", "i pasted it in word", "i'll put it in excel myself", "no pdf please", "not a pdf please",
+    "no file, just text", "put the list in order", "put the steps in numbers", "write the amount in numbers and words", "excel crashed again", "what is a docx?", "i hate pdf", "google sheets is slow today", "i opened it in pages and the font is off",
+    "thanks, i'll paste it into google docs",
+  ]) assert.deepEqual(files(text), [], text);
+});
+
+test("E-1878: a format and why he wants it, in front with a colon or in brackets behind the thing", () => {
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.maybe ? "maybe " : ""}${d.kind}`);
+  for (const [kind, ...said] of [
+    ["maybe document", "pdf please, the printer at school is slow", "google docs link, so my sister can comment", "word doc, needs a signature line", "pages doc pls, no rush", "pdf? my printer hates colors", "pdf of the recipe, for the fridge", "pdf of my plan for the talk?", "could you send me the recipe as pdf", "need eulogy in Pages by friday"],
+    ["maybe spreadsheet", "excel pls, i want to add a column", "numbers file please, my wife uses a mac", "rent table in excel?", "can u send costs as excel? need it for the bank", "need class roster in Google Sheets with emails", "i need budget in Excel for the move", "can you log my miles in Numbers for taxes", "schedule the crew in Excel for next week", "Excel: list what we spent on paint per room"],
+    ["maybe presentation", "keynote file? i present from my ipad", "google slides, i will tweak it on site", "slides as keynote?"],
+    ["spreadsheet", "Excel: make a table of what we spent per room", "make a chore chart (Excel) for three kids"],
+    ["document", "PDF: make a sign for the laundry room", "write a poem (Word) for my aunt about the sea", "pdf for the landlord, he wants paper", "draft a letter to the school (Pages) about the trip", "plese make a poster in PDF for the bake sale", "pls write a lease in Word for the garage"],
+    ["presentation", "Google Slides - make a short talk about our bees"],
+  ] as const) for (const text of said) assert.deepEqual(files(text), [kind], text);
+  for (const text of [
+    "pdf is blurry, what now", "pdf? what does that stand for", "excel crashed again, ugh", "keynote was great, who spoke", "pages 3 to 9, please", "numbers please, how much did we spend", "google docs, is it free?",
+    "pdf for the landlord is in the shared folder", "pdf of the lease came yesterday", "client wants pdf but fix the wording here first", "boss wants word but i'd rather change it in chat", "my aunt sent a letter in word, change the date here",
+    "word: what does ubiquitous mean", "Excel: how do I freeze the top row", "Word: the file won't open", "compare the two quotes (PDF) and tell me the cheaper one", "read the lease (PDF) and list the fees", "I need the report (PDF) from Dana",
+    "make a list of the files (PDF) in my folder", "log into Google Docs for me", "log in to Google Docs for me", "schedule a training in Excel for the staff", "schedule a call about the Excel sheet", "we need better numbers in Excel for the audit",
+    "need help with a list in Excel", "i need space in Word for notes", "update the budget in Excel with the new rent", "excel, is that the one with the green icon", "pdf from the school, did you read it", "word of the day, please",
+    "powerpoint, who still uses that", "send bob a reminder about the pdf",
+  ]) assert.deepEqual(files(text), [], text);
+});
+
+test("E-1878: the format behind a list of what goes in, or behind what the thing is for", () => {
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.maybe ? "maybe " : ""}${d.kind}`);
+  for (const [kind, ...said] of [
+    ["maybe spreadsheet", "make a chart of rooms with size, color and price in excel", "write up the paint order with brand and amount in Google Sheets", "a budget for our trip in Excel, please", "can you budget in Excel for the summer", "please schedule jobs in Excel for may"],
+    ["document", "Give me a short summary of the attached lease in Word", "a letter to my landlord in Word pls", "Word: make a shopping list for the cabin", "word: write a thank you letter to our coach"],
+  ] as const) for (const text of said) assert.deepEqual(files(text), [kind], text);
+  for (const text of [
+    "a friend of my aunt works in Excel", "a colleague with two kids is good in Excel", "translate the attached lease in Word", "make a list with the typos and errors in Word", "send Dana the table with rooms and prices in Excel", "word: ubiquitous",
+    "Word: where is the ruler", "a question about a list in Excel", "a man with a plan in Word", "schedule a workshop in Excel for the team", "make a call to Dana with Bob and ask for the hours in Excel",
+  ]) assert.deepEqual(files(text), [], text);
+});
+
+test("E-2011: a file that a connected service or the browser made counts as made; finding, opening, sharing or sending one does not", () => {
+  const DOC = "https://docs.google.com/document/d/1AbC_dEf-123/edit";
+  const far = (tool: string, output: string, more: Partial<StepRecord> = {}): StepRecord => ({ ...step(tool, {}, output), risk: "consequential", untrusted: true, ...more });
+  for (const [ask, ...steps] of [
+    ["Write a packing list for Rome in Google Docs", far("zapier__google_docs_create_document_from_text", `{"title":"Rome","alternateLink":"${DOC}"}`)],
+    ["Make a budget for the trip in Google Sheets", far("composio__GOOGLESHEETS_CREATE_GOOGLE_SHEET1", '{"spreadsheetId":"1x","title":"Trip"}')],
+    ["Make a presentation about bees in Google Slides", far("workspace__presentations_batchUpdate", '{"presentationId":"1x"}')],
+    ["Make a presentation about bees", far("canva__create-design", '{"design":{"title":"Bees"}}')],
+    ["Write a packing list for Rome in Google Docs", far("browser__browser_navigate", `- Page URL: ${DOC}`), far("browser__browser_type", `### Page\n- Page URL: ${DOC}`)],
+    ["Write a letter to my landlord as a PDF", far("office__createDocument", '{"name":"landlord.pdf"}')],
+  ] as Array<[string, ...StepRecord[]]>) {
+    const s = deliverableStatus(ask, steps)[0]!;
+    assert.equal(s.made, true, ask);
+    assert.deepEqual(s.problems, [], ask);
+    assert.match(s.unchecked.join(" "), /connected service or in the browser/, ask);
+  }
+  for (const [ask, ...steps] of [
+    ["Write a packing list for Rome in Google Docs", far("drive__search_files", DOC, { risk: "read_only" }), far("browser__browser_navigate", `- Page URL: ${DOC}`), far("drive__share_file", DOC), far("gmail__send_message", DOC), far("google_docs__create_comment", DOC), far("google_docs__create_folder", '{"id":"1"}')],
+    ["Write a packing list for Rome in Google Docs", far("zapier__google_docs_create_document_from_text", DOC, { ok: false })],
+    ["Write a packing list for Rome in Google Docs", far("composio__GOOGLESHEETS_CREATE_GOOGLE_SHEET1", '{"spreadsheetId":"1x"}')],
+    ["Write a letter to my landlord as a PDF", far("zapier__google_docs_create_document_from_text", DOC)],
+  ] as Array<[string, ...StepRecord[]]>) assert.equal(deliverableStatus(ask, steps)[0]!.made, false, `${ask}: ${steps.map((s) => s.tool).join(", ")}`);
+  const two = "Write a letter for Bob and a menu for Eva, each as its own Google Doc", first = far("zapier__google_docs_create_document_from_text", DOC);
+  assert.match(deliverableStatus(two, [first])[0]!.problems.join(" "), /1 of 2 files/);
+  assert.deepEqual(deliverableStatus(two, [first, far("zapier__google_docs_create_document_from_text", DOC.replace("1AbC", "2AbC"))])[0]!.problems, []);
+});
+
+test("E-1878: whole, polite sentences: a Keynote schedule, a Pages recipe, and what could be saved as a PDF", () => {
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.maybe ? "maybe " : ""}${d.kind}`);
+  for (const [kind, ...said] of [
+    ["presentation", "Please make a Keynote schedule for our open house, with rooms and times."],
+    ["document", "Could you write a Word toast for my brother's wedding, please?", "I would like a Pages recipe for the church cookbook, with a short story.", "I would appreciate the minutes as a Word document.", "We would love the recipes as a PDF."],
+    ["spreadsheet", "Please make a Numbers seating chart for the gala.", "I would appreciate an Excel summary of the dues, by month.", "Would you please prepare a Google Sheets book log for the reading circle?"],
+    ["maybe presentation", "Please write a PowerPoint speech for the farewell lunch.", "Create a Google Slides outline for the lecture."],
+    ["maybe document", "We would love the program as a PDF.", "Could the toast be saved as a PDF?", "Could this table be turned into a Word document for the committee?"],
+    ["maybe spreadsheet", "Can the guest list be put into Google Sheets?"],
+  ] as const) for (const text of said) assert.deepEqual(files(text), [kind], text);
+  for (const text of [
+    "Please compare my Excel list with the one in Google Sheets.", "compare the prices in Word with the ones in Google Docs", "Can a PDF be converted to Word?", "Could the file be opened in Excel?", "Was the letter saved as a PDF?",
+    "I would appreciate a PowerPoint tutorial.", "I would love an Excel course for beginners.", "Please write an Excel formula for the total.", "I need a Word shortcut for bold.", "I would appreciate your thoughts on the Word document.",
+    "It is a Numbers problem, I think.", "I would love to hear what is in the PDF.", "I would appreciate a call about the Excel sheet.", "I need a PowerPoint class for my staff.",
+  ]) assert.deepEqual(files(text), [], text);
+});
+
+test("E-1878: \"can this be an excel file\", \"a chore list for the kids as a word file\": told that it may be one, unless the words only speak of a file", () => {
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.maybe ? "maybe " : ""}${d.kind}`);
+  for (const [kind, ...said] of [
+    ["maybe spreadsheet", "can this list be an excel file", "can it be a spreadsheet instead", "can we get a version in google sheets", "a training plan for may in google sheets", "keep track of our bills in an excel sheet", "i want to sort it so excel", "can i get this in numbers"],
+    ["maybe document", "could that letter be a google doc i can edit", "can i have a copy as a pdf", "could you send a pdf version", "a chore list for the kids as a word file", "a list of songs for the party as a google doc", "write an email to the landlord as a pdf", "make a note for the plumber as a word doc", "save the poem i sent as a pdf", "can you put the guest list in pages", "i have to sign it so pdf please", "word please i have to change the date"],
+    ["maybe presentation", "can the talk be in keynote", "could this be slides", "make a keynote for my team meeting", "can you send it as slides"],
+    ["spreadsheet", "i need a shopping list for the party as a spreadsheet", "can you make this a numbers file"],
+    ["document", "make it a pages document"],
+  ] as const) for (const text of said) assert.deepEqual(files(text), [kind], text);
+  for (const text of [
+    "my sister saved the photos as a pdf", "he sent it as a word file", "the invoice came as a pdf", "is the list in google sheets?", "the prices are in excel", "find the recipe in google docs", "search for the lease in google docs",
+    "open the budget in excel", "check the total in excel", "fix the typo in word", "there is a mistake in the table in word", "change the title in google slides", "how do i add a row in excel", "what is the total in excel",
+    "show me the list in google sheets", "read me the notes in google docs", "i work in excel all day", "teach me to make a chart in excel", "i got an a in excel", "she is good in powerpoint", "share the folder in google docs with bob",
+    "delete row 5 in excel", "move the picture in word to the left", "translate what dana wrote in word", "remind me to save it as a pdf", "tell dana to send it as a pdf", "upload the lease as a pdf to the portal", "can word be used as a pdf editor",
+    "can you open this in google docs", "can i edit this in google docs", "can this be opened in excel", "can this be edited in google slides", "could the problem be in excel", "can a pdf be a contract", "the kids did their homework in google docs",
+    "my teacher wants us to learn powerpoint", "the keynote was long", "i like excel so much", "the lease is a pdf", "i will send it as a pdf tomorrow",
+  ]) assert.deepEqual(files(text), [], text);
+});
+
+test("E-1878: what somebody else wants is told as open, and \"pages please\" is the program", () => {
+  const files = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => `${d.maybe ? "maybe " : ""}${d.kind}`);
+  for (const [kind, ...said] of [
+    ["maybe document", "google docs link would be lovely for sharing with the choir", "word doc would help, i have to change the names", "pages please, i have a mac", "could you write a letter to the roofer in pages format", "my uncle wants a pdf of the recipe"],
+    ["maybe spreadsheet", "numbers pls, for the trip", "can you put the shoe sizes in numbers format"],
+    ["spreadsheet", "make the paint costs a numbers sheet for me"],
+    ["app", "build a tool that saves my recipes as a pdf"],
+  ] as const) for (const text of said) assert.deepEqual(files(text), [kind], text);
+  for (const text of [
+    "my uncle wants a pdf but i'd rather edit in chat", "anna needs it in word but chat is fine for now", "the coach wants excel, chat works for me", "numbers please, how many came", "pages 4 and 5 please, in the red book",
+  ]) assert.deepEqual(files(text), [], text);
+});
+
+// ---------------------------------------------------------------- E-2013: the check read every version of a file, also the one that was replaced
+test("E-2013: a blank that was filled in, or a total that was put right, is no longer held against the file", () => {
+  const step = (tool: string, input: Record<string, unknown>, output = "Done.") => ({ tool, ok: true, input, output, latencyMs: 1 }) as never;
+  const doc = (path: string, amount: string) => step("write_document", { path, content: `# Invoice for Dana\n\nAmount: ${amount}\n\n${"Five towels for the salon, delivered on Friday. ".repeat(8)}` }, `Wrote /w/${path} (12 KB: 1 heading, 2 paras).`);
+  const table = (path: string, total: number) => step("workspace_make", { workspace: "w1", path, table: { columns: ["item", "cost"], rows: [["rent", 900], ["food", 300], ["Total", total]] } }, `Made ${path}. Check: opens.`);
+  const problems = (asked: string, ...steps: never[]) => deliverableStatus(asked, steps).flatMap((d) => d.problems);
+  const INVOICE = "Make an invoice for Dana as a Word document", BUDGET = "Make a budget spreadsheet";
+  assert.match(problems(INVOICE, doc("invoice.docx", "[Insert amount]"))[0] ?? "", /placeholder text/, "one version, with the blank");
+  assert.deepEqual(problems(INVOICE, doc("invoice.docx", "[Insert amount]"), doc("invoice.docx", "200 dollars")), [], "written again under its name");
+  assert.deepEqual(problems(INVOICE, doc("invoice.docx", "[Insert amount]"), doc("invoice-2.docx", "200 dollars")), [], "written again beside it: write_document does not replace a file unasked");
+  assert.match(problems(INVOICE, doc("invoice.docx", "200 dollars"), doc("invoice.docx", "[Insert amount]"))[0] ?? "", /placeholder text/, "the last version counts, not the best one");
+  assert.deepEqual(problems(BUDGET, table("budget.xlsx", 1300), table("budget.xlsx", 1200)), [], "the total was put right");
+  assert.match(problems(BUDGET, table("budget.xlsx", 1200), table("budget.xlsx", 1300))[0] ?? "", /add up/);
+  // Filled in by an edit of the file.
+  const page = step("workspace_write", { workspace: "w1", path: "letter.md", content: `Dear Sir,\n\n${"The heating has been off since Monday. ".repeat(10)}\n\n[Your name]` }, "Wrote letter.md.");
+  const edit = (find: string, replace: string) => step("workspace_edit", { workspace: "w1", path: "letter.md", find, replace }, "Edited letter.md: 1 replacement.");
+  assert.match(problems("Write a letter to my landlord as a document", page)[0] ?? "", /placeholder text/);
+  assert.deepEqual(problems("Write a letter to my landlord as a document", page, edit("[Your name]", "Dana Fox")), []);
+  assert.match(problems("Write a letter to my landlord as a document", page, edit("Dear Sir", "Dear Ms Low"))[0] ?? "", /placeholder text/, "another edit leaves the blank in");
+  // Several files, each its own: every one of them has to be finished.
+  assert.match(problems("Write three letters, each as its own Word file", doc("a.docx", "1 dollar"), doc("b.docx", "[Insert amount]"), doc("c.docx", "3 dollars"))[0] ?? "", /placeholder text/);
+  assert.deepEqual(problems("Write three letters, each as its own Word file", doc("a.docx", "1 dollar"), doc("b.docx", "[Insert amount]"), doc("c.docx", "3 dollars"), doc("b.docx", "2 dollars")), []);
+});
+
+// ---------------------------------------------------------------- E-1879: "show me how to build a website" was an order to build one
+
+test("E-1879: who asks how a thing is made wants the explanation, not the thing; who orders one beside it still gets it", () => {
+  const kinds = (t: string) => requestedDeliverables(t).filter((d) => d.requiresFile).map((d) => d.kind);
+  for (const text of [
+    "Show me how to build a website", "Teach me how to make a spreadsheet", "I want to learn how to make an app", "I'd like to know how to create a PDF", "Give me the steps to make a landing page", "Give me a step by step guide to build a website",
+    "Explain to me how to write a proposal in Word", "Any tips to make a good presentation?", "Tell me what it costs to build a website", "Look up how long it takes to build an app", "Show my son how to code a game", "Walk me through how to set up a google sheet",
+    "Find me a free tool to make a website", "Recommend an app to make a presentation on my phone", "Find out how people make a dashboard in Excel", "Help me learn to code a game", "Can you explain how to build a website?", "Could you tell me how to write a letter in Word?",
+    "Write a guide on how to make a spreadsheet", "Tell me the best way to create a slide deck for investors", "Research what it takes to develop an app", "Show me how you would build a website for a bakery",
+    "Find out the usual price to build a small app", "Tell me if it is hard to make a game", "Look up the cost to set up a website",
+  ]) assert.deepEqual(kinds(text), [], text);
+  for (const [text, want] of [
+    ["Make a presentation on how to build a website", ["presentation"]], ["Build a website that shows how to make a paper plane", ["website"]], ["Write a PDF guide on how to make a spreadsheet", ["document"]], ["Create a landing page that explains how to create an account", ["website"]],
+    ["Make me a spreadsheet of my costs and tell me how to use it", ["spreadsheet"]], ["I don't know how to make a website, can you build one for my bakery", ["website"]], ["I have no idea how to make a presentation so please make one for me about owls", ["presentation"]],
+    ["It is hard for me to make a presentation, can you do it", ["presentation"]], ["I never learned to make a spreadsheet, please make it: rent, food, bus", ["spreadsheet"]],
+    ["Tell me what you need to know and then build me a website", ["website"]], ["Look up what a wedding costs and make a spreadsheet of it", ["spreadsheet"]], ["I know what I want: build me a website for my bakery", ["website"]], ["You know what to do. Create the spreadsheet for June.", ["spreadsheet"]],
+    ["Write a script that creates a spreadsheet from my bank export", ["app"]], ["I need a website, whatever it takes to make one", ["website"]],
+  ] as const) assert.deepEqual(kinds(text), want, text);
+});
+
+test("E-1879: an explanation he asked for is done in one call and carries no note about a website nobody made", async () => {
+  for (const asked of ["Show me how to build a website", "Tell me what it costs to build an app", "Teach me how to make a spreadsheet"]) {
+    const answer = "Start with one page: what you offer, for whom, and how to reach you. Then put it online.";
     const { app, gemini } = testApp({ gemini: [{ reply: answer }] });
     try {
       const r = await app.orchestrator.handle(app.orchestrator.createSession(), asked);

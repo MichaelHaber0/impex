@@ -4,7 +4,7 @@
 // is still checked by the governor. What only he has or decides (secrets, money, deleting) stays his question.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asksForWork, asksHim, HESITATION_NUDGE, hesitates, namesOutside, onlyHis, POPUP_SENT_BACK } from "../../src/brain/hesitation.ts";
+import { asksForWork, asksHim, asksWhatHeMeant, HESITATION_NUDGE, hesitates, MEANING_SENT_BACK, namesOutside, onlyHis, onlyTalks, POPUP_SENT_BACK } from "../../src/brain/hesitation.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { fakeGmail } from "./fake-gmail.ts";
 import { testApp } from "./helpers.ts";
@@ -22,7 +22,8 @@ function mailApp(steps: FakeStep[], autonomy = "full", yes = true, afterMail: Fa
   const popups: string[] = [];
   const session = t.app.orchestrator.createSession();
   const run = async (text: string) => {
-    // Every pop-up that reaches him is counted and answered.
+    // Every pop-up that reaches him is counted and answered: his window is open (a question nobody can see is not asked, E-1407).
+    t.app.windowSeen();
     const popper = setInterval(() => {
       for (const p of t.app.prompts.open()) {
         popups.push(p.question);
@@ -121,6 +122,32 @@ test("a pop-up asking whether to do what he asked is not shown to him: back to t
   assert.equal(asked?.ok, false);
   assert.equal(asked?.output, POPUP_SENT_BACK.slice(0, 500));
   assert.equal(r.text, "Sent to bob@example.com.");
+});
+
+// E-1919, live 2026-12-24: "take me out to the balgame" made a weak model open a pop-up, and the chat waited 172 s for nobody.
+test("a pop-up asking what a mistyped message means goes back to the model, which works it out", async () => {
+  for (const q of ["What do you mean by \"balgame\"?", "Did you mean \"ballgame\"?", "I'm not sure what you mean. Can you clarify?", "What would you like me to do with \"take me out to the balgame\"?"]) assert.ok(asksWhatHeMeant(q), q);
+  for (const q of ["What is the wifi password?", "Which city are you in?", "What time should the alarm ring?", "Shall I send it?", "How many people are coming?", "Did you mean 5 AM or 5 PM?", "Could you clarify which account you mean?", "Do you want oat milk or cow's milk?"]) assert.ok(!asksWhatHeMeant(q), q);
+
+  const t = mailApp([call("1", "ask_michael", { question: "What do you mean by \"the balgame\"?", kind: "text" }), { reply: "I take \"balgame\" for ballgame: it is a game of baseball." }]);
+  const r = await t.run("whats the balgame");
+  assert.deepEqual(t.popups, []);
+  assert.equal(r.steps.find((s) => s.tool === "ask_michael")?.output, MEANING_SENT_BACK.slice(0, 500));
+  assert.match(r.text, /baseball/);
+
+  for (const s of ["take me out to the balgame", "whats the balgame"]) assert.ok(onlyTalks(s), s);
+  for (const s of ["dlete it", "close the account", "wake me at 5", "stpo that thing", "text jhon"]) assert.ok(!onlyTalks(s), s);
+  const deed = mailApp([call("1", "ask_michael", { question: "What do you mean by \"dlete\"?", kind: "text" }), { reply: "Okay." }]);
+  await deed.run("dlete it");
+  assert.equal(deed.popups.length, 1, "what is deleted is his to say (review 279-1)");
+
+  // Once: a model that asks again is let through. Work he asked for keeps the rule above.
+  const again = mailApp([call("1", "ask_michael", { question: "What do you mean?", kind: "text" }), call("2", "ask_michael", { question: "What do you mean by \"glorp\"?", kind: "text" }), { reply: "Waiting for you." }]);
+  await again.run("whats the glorp");
+  assert.deepEqual(again.popups, ["What do you mean by \"glorp\"?"]);
+  const who = mailApp([call("1", "ask_michael", { question: "Do you mean Jon Lee or John Ray?", kind: "text" }), { reply: "Waiting for you." }]);
+  const w = await who.run("text jhon that i am late");
+  assert.notEqual(w.steps[0]?.output, MEANING_SENT_BACK.slice(0, 500), "who a message goes to is never worked out by a guess");
 });
 
 test("only once: a second question reaches him, so a model that truly needs him is never stuck", async () => {

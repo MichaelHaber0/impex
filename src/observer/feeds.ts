@@ -3,6 +3,7 @@
 // that returns it marks its output untrusted.
 
 import { cutElements } from "../shared/html.ts";
+import { firstElement as tag } from "../shared/xml.ts";
 
 export interface FeedItem {
   kind: "article" | "event" | "task";
@@ -27,15 +28,10 @@ export function decodeEntities(s: string): string {
   });
 }
 export function plain(s: string, max = 400): string {
-  const noCdata = s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
+  const noCdata = s.replace(/<!\[CDATA\[|\]\]>/g, "");
   // Entities are decoded first so that an escaped tag ("&lt;p&gt;") is removed like a real one.
   const text = cutElements(decodeEntities(decodeEntities(noCdata)), ["script", "style"]).kept.replace(/<[^<>]*>/g, " ").replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
-function tag(block: string, name: string): string | undefined {
-  const m = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "i").exec(block);
-  return m?.[1];
 }
 
 export function parseXmlFeed(xml: string): FeedItem[] {
@@ -46,7 +42,7 @@ export function parseXmlFeed(xml: string): FeedItem[] {
   }
   for (const b of cutElements(xml, ["entry"]).removed) {
     const title = tag(b, "title"), date = tag(b, "updated") ?? tag(b, "published"), body = tag(b, "summary") ?? tag(b, "content");
-    const link = /<link\b[^>]*\bhref=["']([^"']+)["']/i.exec(b)?.[1];
+    const link = /<link\b[^<>]*\bhref=["']([^"']+)["']/i.exec(b)?.[1];
     items.push({ kind: "article", title: plain(title ?? "(no title)", 200), ...(date ? { when: isoOf(plain(date)) } : {}), ...(link ? { link: decodeEntities(link) } : {}), ...(body ? { text: plain(body) } : {}) });
   }
   return items;

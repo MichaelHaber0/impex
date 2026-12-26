@@ -4,6 +4,7 @@
 // States follow only what Photon reports; nothing is called "delivered" unless Photon said so.
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { hideCode } from "../iphone/jobs.ts";
 
 export type DeliveryState =
   /** Written, not yet handed to Photon. */
@@ -156,6 +157,12 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
   }
   const get = (key: string) => use((db) => toRow(db.prepare("SELECT * FROM photon_outbox WHERE key = ?").get(key) as Record<string, unknown> | undefined));
 
+  /** What IMPEX sent as message `providerId` (a short note, kept after the send settles) and when, for a person's reply to it. */
+  function quoteOf(chat: string, providerId: string): { said: string; at: number } | undefined {
+    const row = use((db) => db.prepare(`SELECT key, created_at, ${NOTE} FROM photon_outbox WHERE chat = ? AND provider_id = ?`).get(chat, providerId)), said = row && noteOf(row);
+    return said ? { said, at: Number(row!.created_at) } : undefined;
+  }
+
   /** Moves a row forward. A state never goes back (a late "accepted" cannot undo "delivered"). Content is dropped once settled. */
   function mark(key: string, state: DeliveryState, extra: { providerId?: string; failure?: string; attempt?: boolean } = {}): OutboxRow | undefined {
     return use((db) => {
@@ -191,7 +198,7 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
     /** Writes one reply part before any send. The same origin, part and content always give the same row. `label` false: no note of what it says is kept. */
     enqueue(chat: string, origin: string, part: number, content: OutboundContent, label?: string | false): OutboxRow {
       const key = outboxKey(origin, part, content);
-      const note = label === false ? "" : content.type === "text" ? content.text.replace(/\s+/g, " ").trim().slice(0, 300)
+      const note = label === false ? "" : content.type === "text" ? hideCode(content.text.replace(/\s+/g, " ")).trim().slice(0, 300) // shown to the model when he replies to it
         : `[${content.type === "voice" ? "a voice note" : label ? `the file ${label.slice(0, 80)}` : "a file"} IMPEX sent]`;
       return use((db) => {
         const at = now();
@@ -290,11 +297,8 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
       return mark(row.key, "read")?.state === "read";
     },
 
-    /** What IMPEX sent as message `providerId` (a short note, kept after the send settles), for a person's reply to it. */
-    previewOf(chat: string, providerId: string): string | undefined {
-      const row = use((db) => db.prepare(`SELECT key, ${NOTE} FROM photon_outbox WHERE chat = ? AND provider_id = ?`).get(chat, providerId));
-      return (row && noteOf(row)) || undefined;
-    },
+    quoteOf,
+    previewOf: (chat: string, providerId: string): string | undefined => quoteOf(chat, providerId)?.said,
 
     /** The person had something deleted: the notes that say it go too (E-1784). */
     forget(chat: string, says: (note: string) => boolean): void {

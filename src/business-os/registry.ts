@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { readOwn } from "../shared/own-files.ts";
 
 export const MODES = ["advisory", "approval", "autonomous"] as const;
 export type Mode = (typeof MODES)[number];
@@ -144,7 +145,7 @@ export class BusinessRegistry {
 
   get(id: string): BusinessProfile | undefined {
     try {
-      return profileSchema.parse(JSON.parse(fs.readFileSync(this.file(id), "utf8")));
+      return profileSchema.parse(JSON.parse(readOwn(this.file(id)).toString("utf8")));
     } catch {
       return undefined;
     }

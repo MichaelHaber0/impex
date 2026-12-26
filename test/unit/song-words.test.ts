@@ -179,5 +179,7 @@ test("other words do not pass for this song, and a few letters have to match alm
   for (const t of ["take me out to the old town", "take me out tonight with you", "take me out", "the ball game"]) assert.equal(sure(t), false, t);
   assert.equal(letters("Every day, you’re cuz"), letters("everyday your because"));
   assert.equal(hear("", SONG), undefined);
+  // Live, 2026-12-24: what a crowd sings behind the line ("sweet caroline ba ba ba") is in no text, and moved it to another place.
+  for (const crowd of ["ba ba ba", "la la la la", "oh oh oh!", "bum bum bum", "hey hey"]) assert.equal(hear(`take me out to the ball game ${crowd}`, SONG)!.line, hear("take me out to the ball game", SONG)!.line, crowd);
   assert.equal(hear("take me out", []), undefined);
 });

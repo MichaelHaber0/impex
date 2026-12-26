@@ -52,6 +52,20 @@ describe("E-520: a tool's result is checked against one output shape", () => {
     assert.equal(r.unknown, undefined);
   });
 
+  // E-1414: the builder's lines for the record grow with the site (its sample sections, its pictures). A long one is no broken result.
+  it("what a tool states for the task's record is passed on, and a very long one is cut at the end of a line", async () => {
+    const lines = Array.from({ length: 400 }, (_, i) => `Line ${i}: ${"x".repeat(40)}.`);
+    const reg = createToolRegistry([tool("short", async () => ({ text: "hello", record: "Result: PASS" })), tool("long", async () => ({ text: "hello", record: lines.join("\n") }))]);
+    assert.equal((await reg.execute(call("short"), ctx())).record, "Result: PASS");
+    const r = await reg.execute(call("long"), ctx());
+    assert.deepEqual([r.isError, r.text], [false, "hello"]);
+    const kept = r.record!.split("\n");
+    assert.ok(kept.length > 50 && r.record!.length <= 8_000, `${kept.length} lines, ${r.record!.length} characters`);
+    assert.deepEqual(kept, lines.slice(0, kept.length), "whole lines, from the first");
+    const one = createToolRegistry([tool("one", async () => ({ text: "hello", record: "y".repeat(9_000) }))]);
+    assert.equal((await one.execute(call("one"), ctx())).record!.length, 8_000);
+  });
+
   it("a good structured result passes unchanged", async () => {
     const reg = createToolRegistry([tool("ok", async () => ({ text: "hello", urls: ["https://a.example"], artifact: { name: "a.txt", path: "/w/a.txt" } }))]);
     const r = await reg.execute(call("ok"), ctx());

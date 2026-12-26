@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { renameRetry, whileLocked } from "./fs-retry.ts";
+import { isHeld, ownBytes, wroteOwn } from "./own-files.ts";
 
 export interface JsonFileOptions<T> {
   /**
@@ -60,6 +61,11 @@ export function objectOf(data: unknown): Record<string, unknown> {
 const errorCode = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
 const stampOf = (st: fs.Stats) => `${st.mtimeMs}:${st.size}`;
 
+function copyOwn(from: string, to: string): void {
+  whileLocked(() => fs.copyFileSync(from, to));
+  if (isHeld(to)) wroteOwn(to, fs.readFileSync(to));
+}
+
 /**
  * Write `text` to `file` so that a crash leaves the old file or the new one: a temporary file of this process (two
  * processes never write into each other's), flushed, then renamed over the real one (patient with Windows locks).
@@ -76,7 +82,7 @@ export function writeFileAtomic(file: string, text: string, mode?: number): void
     } finally {
       fs.closeSync(fd);
     }
-    renameRetry(tmp, file);
+    renameRetry(tmp, file, { text });
   } catch (e) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* the error that matters is the one below */ }
     throw e;
@@ -102,13 +108,14 @@ export function jsonFile<T>(file: string, o: JsonFileOptions<T>): JsonFile<T> {
 
   /** The file a save is about to replace becomes the backup, but only when it is whole. */
   const keepBackup = () => {
+    ownBytes(file); // changed by a program IMPEX started: put back first (ADR-0408)
     let stamp: string;
     try { stamp = stampOf(fs.statSync(file)); } catch { return; } // the first save has nothing to keep
     if (stamp !== known) {
       // Changed by someone else since (the memory sync, another IMPEX): kept only if it reads.
       try { valid(fs.readFileSync(file, "utf8")); } catch { return; }
     }
-    try { whileLocked(() => fs.copyFileSync(file, bak)); } catch { /* a missed copy never stops the save */ }
+    try { copyOwn(file, bak); } catch { /* a missed copy never stops the save */ }
   };
 
   const recover = (error: unknown): T => {
@@ -125,7 +132,7 @@ export function jsonFile<T>(file: string, o: JsonFileOptions<T>): JsonFile<T> {
       // The damaged file is copied aside first, so it is never lost; then the good copy takes its place. Copying (not
       // moving) means there is no moment without a file, which a crash right then would turn into an empty store.
       let kept = false;
-      try { whileLocked(() => fs.copyFileSync(file, aside)); kept = true; } catch { /* left as it is */ }
+      try { copyOwn(file, aside); kept = true; } catch { /* left as it is */ }
       let back = false;
       if (kept) try { put(good.text); back = true; } catch { /* the value is still used; the next save writes it */ }
       warn(`${name} could not be read (${reason})${kept ? `; it was copied to ${aside}` : ""} and the ${holds} were restored from the last good copy (${name}.bak)${back ? "" : ", in memory only until the next save"}.`);
@@ -145,8 +152,10 @@ export function jsonFile<T>(file: string, o: JsonFileOptions<T>): JsonFile<T> {
     read() {
       let text: string;
       let stamp: string;
+      const own = ownBytes(file); // while a program IMPEX started may run: what IMPEX itself last wrote (ADR-0408)
       try {
-        ({ text, stamp } = whileLocked(() => {
+        if (own && !own.bytes) throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+        ({ text, stamp } = own ? { text: own.bytes!.toString("utf8"), stamp: "" } : whileLocked(() => {
           const fd = fs.openSync(file, "r");
           try {
             return { stamp: stampOf(fs.fstatSync(fd)), text: fs.readFileSync(fd, "utf8") };

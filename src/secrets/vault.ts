@@ -6,6 +6,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync, 
 import fs from "node:fs";
 import path from "node:path";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { removeOwn } from "../shared/own-files.ts";
 import type { Sealer } from "./seal.ts";
 
 /** `rev` and `updatedAt` are plain metadata for syncing the sealed file between devices (it counts the saves); the rest is ciphertext. */
@@ -213,7 +214,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
     state,
     create(passphrase) {
       if (state() !== "uninitialized") throw new Error("A vault already exists: unlock it with its passphrase.");
-      fs.rmSync(sealedPath, { force: true }); // a key sealed for an earlier vault opens nothing
+      removeOwn(sealedPath); // a key sealed for an earlier vault opens nothing
       if (passphrase.length < MIN_PASSPHRASE) throw new Error(`Choose a passphrase with at least ${MIN_PASSPHRASE} characters.`);
       key = randomBytes(32);
       entries = {};
@@ -261,7 +262,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       try { fs.chmodSync(sealedPath, 0o600); } catch { /* Windows ACLs apply instead */ }
     },
     forget() {
-      fs.rmSync(sealedPath, { force: true });
+      removeOwn(sealedPath);
     },
     reload() {
       if (!key) return;

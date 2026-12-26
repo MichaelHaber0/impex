@@ -50,7 +50,8 @@ const DOM_FACTS = String.raw`(() => {
   const seq = focusable.filter(shown);
   const pos = seq.filter((e) => e.tabIndex > 0).sort((a, b) => a.tabIndex - b.tabIndex);
   const order = pos.concat(seq.filter((e) => e.tabIndex === 0));
-  const at = (e) => { const r = e.getBoundingClientRect(); return { top: r.top + scrollY, left: r.left + scrollX, bottom: r.bottom + scrollY }; };
+  // Where it starts: a link that wraps has one frame around all its lines, which begins at the paragraph's left edge (E-1417).
+  const at = (e) => { const r = Array.from(e.getClientRects()).find((x) => x.width > 0 && x.height > 0) || e.getBoundingClientRect(); return { top: r.top + scrollY, left: r.left + scrollX, bottom: r.bottom + scrollY }; };
   const jumps = [];
   for (let i = 1; i < order.length && jumps.length < 5; i++) {
     const a = at(order[i - 1]), b = at(order[i]);

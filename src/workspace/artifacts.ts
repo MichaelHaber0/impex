@@ -178,8 +178,9 @@ export function makeHtml(markdown: string, title?: string): string {
 
 const firstHeading = (blocks: Block[]) => (blocks.find((b) => b.kind === "heading") as { text?: string } | undefined)?.text;
 
-export function makeZip(files: Array<[string, Buffer]>): Buffer {
-  return zip(files.map(([n, b]) => [cleanRelative(n), b]));
+/** An archive for a person: its files carry the time it was made (E-1956: they were all dated 31 December 1979). */
+export function makeZip(files: Array<[string, Buffer]>, at = new Date()): Buffer {
+  return zip(files.map(([n, b]) => [cleanRelative(n), b]), at);
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");

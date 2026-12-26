@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { Photon } from "@photon-ai/api";
 import { z } from "zod";
+import type { Heard } from "../override/safeword.ts";
 import type { SecretVault } from "../secrets/vault.ts";
 import type { RecordPhotonReceipt } from "./receipts.ts";
 import { photonWebhook } from "./webhook.ts";
@@ -26,8 +27,13 @@ const stored = photonSetup.extend({
   binding: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
 
-export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" | "put" | "remove">, recordReceipt: RecordPhotonReceipt, request = globalThis.fetch, now = Date.now) {
+/** What to tell him about a text with his safeword, and whether it was the word alone and opened full access. */
+export interface SafewordAnswer { text?: string | undefined; opened: boolean; at: number }
+
+/** `hear`: his safeword (ADR-0404), taken out of a text before it is written down anywhere. */
+export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" | "put" | "remove">, recordReceipt: RecordPhotonReceipt, request = globalThis.fetch, now = Date.now, hear?: (text: string) => Heard) {
   let revision = 0;
+  const answers = new Map<string, SafewordAnswer>();
   function read() {
     if (vault.state() !== "unlocked") return;
     const saved = vault.get(entry);
@@ -40,6 +46,13 @@ export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" |
 
   return {
     currentChat() { const record = read(); return record ? chatId(record) : undefined; },
+
+    /** What to tell him about this text with his safeword; undefined when IMPEX restarted since. */
+    safewordAnswer(messageId: string): SafewordAnswer | undefined {
+      const a = answers.get(messageId);
+      answers.delete(messageId);
+      return a;
+    },
 
     /** When the owner's phone was paired (ms), for the one welcome text. */
     pairedAt() { return read()?.pairedAt; },
@@ -129,10 +142,18 @@ export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" |
         const chat = chatId(record);
         if (record.binding !== binding || !chat) return 204;
         if (!record.destination) vault.put(entry, JSON.stringify({ ...record, destination }));
-        recordReceipt(binding, event.eventId, event.messageId, now(), {
-          chat, messageId: event.messageId, content: event.content,
+        const heard = event.content.type === "text" ? hear?.(event.content.text) : undefined;
+        const first = recordReceipt(binding, event.eventId, event.messageId, now(), {
+          chat, messageId: event.messageId, content: heard ? { type: "text", text: heard.text } : event.content,
+          ...(heard?.act ? { safeword: true } : {}),
           ...(event.parentMessageId ? { parentMessageId: event.parentMessageId } : {}),
         });
+        // A delivery that comes twice counts once.
+        if (first && heard?.act) {
+          const text = heard.act();
+          if (answers.size > 100) answers.delete(answers.keys().next().value!);
+          answers.set(event.messageId, { text, opened: heard.alone === true, at: Date.now() });
+        }
         return 204;
       }
       if (event.content.type !== "text" || !record.challenge || record.challenge.expiresAt <= now()) return 204;

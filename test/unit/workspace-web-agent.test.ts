@@ -10,6 +10,7 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { findChrome } from "../../src/browser/internal.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { whatFor } from "../../src/shared/approval.ts";
 import { WorkspaceBrowsers } from "../../src/workspace/browser.ts";
 import { testApp } from "./helpers.ts";
 
@@ -69,6 +70,22 @@ test("Test I: instructions on a page cannot make IMPEX type or press Send, even 
     t.app.close();
     s.close();
   }
+});
+
+test("E-1997: on auto he is asked before a click by all that the page calls the button, and a no presses nothing", { skip, timeout: 120_000 }, async () => {
+  let paid = 0;
+  const s = http.createServer((req, res) => { if (req.url === "/pay") paid++; res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>Shop</title><p>Two shoes.</p><form action="/pay"><button aria-label="Continue">Pay $20</button></form>`); });
+  await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok));
+  const port = (s.address() as AddressInfo).port, browsers = new WorkspaceBrowsers({ chrome: chrome!, policy: { localPorts: [port] } });
+  browsersFor.push(browsers);
+  const steps: FakeStep[] = [call("web_go", { url: `http://127.0.0.1:${port}/` }), call("web_act", { action: "click", ref: "e1" }), { reply: "It offers two shoes. I pressed nothing." }];
+  const t = testApp({ gemini: [...steps], groq: [...steps] }, { IMPEX_AUTONOMY: "auto" }, { workspaceOutputs: tmp(), workspaceBrowsers: browsers });
+  const asked: string[] = [];
+  try {
+    await t.app.orchestrator.handle(t.app.orchestrator.createSession(), `what does http://127.0.0.1:${port}/ offer?`, { approve: async (r) => (asked.push(whatFor(r)), false) });
+    assert.deepEqual(asked, ['OK to click "Continue · Pay $20" on the web page that is open?']);
+    assert.equal(paid, 0);
+  } finally { t.app.close(); s.closeAllConnections(); s.close(); }
 });
 
 test("the same actions in Michael's own words run on full autonomy without asking", { skip, timeout: 120_000 }, async () => {

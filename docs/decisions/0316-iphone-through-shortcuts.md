@@ -24,9 +24,10 @@ What iOS 27 allows without a computer (Apple's pages and reviews read 2026-12-21
   The answer means the shortcut ran to its end: iOS gives it no way to say that one action inside failed.
 - **Only what he asked.** A start code keeps other texts out. A text goes to a number he wrote or to the one number of a contact with
   exactly that name. A link from a page he did not name asks first. An alarm, timer or reminder that is IMPEX's own idea is refused.
-- **A number read on a page or in a mail is marked** (E-1205, 2026-12-23, `outsidePhones` in `src/memory/contacts.ts`). The number he
-  has himself always wins over it. If it is the only one, the first text to it asks him at every autonomy level and shows the number;
-  his yes, or the number in his own words, makes it his. The question in a chat now says why it is asked (E-1485).
+- **A number read on a page, in a mail or off a picture is marked, and so is one nothing gave** (E-1205, 2026-12-23, `outsidePhones` and
+  `unsurePhones` in `src/memory/contacts.ts`). The number he has himself always wins over it. If it is the only one, the first text to
+  it asks him at every autonomy level and shows the number; his yes, or the number in his own words, makes it his. A number nobody gave
+  is not kept in a note, a list, a reminder or a goal at all (ADR-0280). The question in a chat now says why it is asked (E-1485).
 - The tools exist only while his line is paired. Nothing on the lock screen, passwords, Face ID or payments.
 
 ## Rejected: tapping in any app from the phone itself

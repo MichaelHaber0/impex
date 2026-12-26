@@ -15,6 +15,7 @@
 import type { StepRecord, TaskRecord } from "../brain/agent.ts";
 import { category } from "./experience.ts";
 import { isSafeLesson } from "./insights.ts";
+import { OWN_TASK } from "../shared/own-task.ts";
 
 export interface Recovery {
   when: string;
@@ -24,7 +25,6 @@ export interface Recovery {
 }
 
 const BOOKKEEPING = new Set(["update_plan", "load_tools", "use_skill", "get_datetime"]);
-const OWN_WORDS = /^(Scheduled task|Background goal)\b/;
 const NEVER_LEARN_FROM = new Set(["not approved", "blocked address"]);
 const TEMPORARY = new Set(["timeout", "rate-limited"]);
 const NAME = /^[\w-]{1,64}$/;
@@ -51,7 +51,7 @@ function usable(s: StepRecord, isTool: (name: string) => boolean): boolean {
 }
 
 export function deriveRecoveries(record: TaskRecord, isTool: (name: string) => boolean = () => true): Recovery[] {
-  if (record.status !== "done" || record.tainted || record.unattended || record.sessionId.startsWith("sub-") || OWN_WORDS.test(record.objective)) return [];
+  if (record.status !== "done" || record.tainted || record.unattended || record.sessionId.startsWith("sub-") || OWN_TASK.test(record.objective)) return [];
   const steps = record.steps;
   const out: Recovery[] = [];
   const seen = new Set<string>();

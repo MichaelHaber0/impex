@@ -88,6 +88,14 @@ test("E-1481: a sentence of an answer made with private data is recognised, what
   assert.ok(!w.has(""));
 });
 
+test("E-1481: a short private sentence with a link or code in it is recognised however the link is read out (review of PR 207)", () => {
+  const w = createPrivateWords();
+  w.note("Dana's test: https://lab.example/r/99 (positive).\nMark's salary is in [the contract](https://drive.example/c): $84,000.\nShe signed [the papers](https://docs.example/d) yesterday.");
+  // The window, a call, Telegram and a voice note each say something else for an address, or nothing.
+  for (const piece of ["Dana's test: the link (positive).", "Dana's test: a link (positive).", "Dana's test: (link) (positive).", "Dana's test: (positive).", "Mark's salary is in the contract: $84,000.", "She signed the papers yesterday."]) assert.ok(w.has(piece), piece);
+  assert.ok(!w.has("Here is the link to the museum: https://museum.example/tickets"));
+});
+
 test("E-1481: the app: an answer made from his mail is spoken by a service that keeps it, any other answer by his chosen voice", async () => {
   const asked: string[] = [];
   const fetch = (async (url: string | URL | Request) => {

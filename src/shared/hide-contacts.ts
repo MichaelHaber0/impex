@@ -5,7 +5,7 @@ const only = (what: string) => `[${what}: only shown in private conversations]`;
 
 /** The text without addresses and phone numbers, and without the given names (domains, companies, people). */
 export function hideContacts(text: string, names: readonly string[] = []): string {
-  let out = text.replace(/[\w.+-]+@[\w-]+\.[\w.-]*\w/g, only("an address")).replace(/(?<![\w$.,-])(?!\d{4}-\d\d-\d\d)\+?\(?\d[\d ().-]{7,}\d(?![\w.-])/g, (m) => (m.replace(/\D/g, "").length >= 9 ? only("a phone number") : m));
+  let out = text.replace(/(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]*\w/g, only("an address")).replace(/(?<![\w$.,-])(?!\d{4}-\d\d-\d\d)\+?\(?\d[\d ().-]{7,}\d(?![\w.-])/g, (m) => (m.replace(/\D/g, "").length >= 9 ? only("a phone number") : m));
   for (const name of [...new Set(names)].filter((n) => n.trim().length > 1 && !n.includes("@")).sort((a, b) => b.length - a.length)) {
     const word = name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
     out = out.replace(new RegExp(String.raw`(?<![\w[])@?${word}(?![\w])`, "gi"), only("a name"));

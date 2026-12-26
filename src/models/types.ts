@@ -44,7 +44,7 @@ export interface ChatMessage {
   toolCallId?: string; // tool: which call this result answers
   isError?: boolean; // tool: the call failed
   actionAttempted?: boolean; // tool: a non-replayable action was sent to its executor, or any action was cut short while it ran
-  untrusted?: boolean; // tool: external output that affected this task's approval rules; a compaction summary: it condensed such output (audit E-31)
+  untrusted?: boolean; // tool: external output that affected this task's approval rules; a compaction summary: it condensed such output (audit E-31); a user message: not Michael's, but a text handed over after outside text was read (ADR-0377)
   /** tool: Michael's private business data (mail, contacts, customer records); a compaction summary: it condensed
    *  such data. Every model request that carries it goes only to providers that do not train on it (S-02). */
   privateData?: boolean;
@@ -52,7 +52,10 @@ export interface ChatMessage {
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
   /** user: IMPEX wrote this message to start a run nobody watches (a goal's session with its notes): the request in it, which alone is his (E-1497). */
   request?: string;
-  /** A compaction summary: the email addresses the summarized part could trace, carried on whole (E-256, ADR-0280). */
+  /**
+   * The email addresses a compaction summary's part could trace, carried on whole (E-256, ADR-0280); on a tool result those
+   * his yes to that call covered, so that he is asked about one only once in a conversation (E-1487).
+   */
   addresses?: string[];
   /** When it was said (ISO), for the times shown in the chat. Older messages have none. */
   at?: string;
@@ -114,6 +117,8 @@ export interface ModelRequest {
   privateData?: boolean;
   /** Work nobody is waiting for (a scheduled job, a goal): half of each small daily allowance is left to Michael's own messages (E-1365). */
   background?: boolean;
+  /** With `background`: a scheduled job that repeats often. It stops at three quarters of a free model's day (E-2155). */
+  recurring?: boolean;
   /** Use only models whose configured pricing is zero for every token category. */
   freeOnly?: boolean;
   /** Upper bound on how long this request may wait for provider quotas to reset. */

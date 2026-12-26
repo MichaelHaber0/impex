@@ -33,6 +33,62 @@ test("contrast follows the WCAG formula and ensureContrast reaches the target", 
   assert.ok(contrast(readableOn("#2a6fdb"), "#2a6fdb") >= 4.5);
 });
 
+test("E-1408: a page's title is whole words, never cut with dots, and names the site once", () => {
+  const titles = (tagline: string, about = "About Northfield Coffee") => {
+    const spec = specSchema.parse({ name: "Northfield Coffee", tagline, pages: ["", "about", "shop"].map((slug) => ({ slug, title: slug === "about" ? about : slug === "shop" ? "Shop" : "Home", sections: [{ type: "text", body: "We roast every Monday." }] })) });
+    const { files } = renderSite(spec, { now: NOW });
+    return ["index.html", "about.html", "shop.html"].map((f) => /<title>([^<]*)<\/title>/.exec(files.get(f)!)![1]);
+  };
+  assert.deepEqual(titles("Roasted on Mondays"), ["Northfield Coffee: Roasted on Mondays", "About Northfield Coffee", "Shop | Northfield Coffee"]);
+  assert.equal(titles("Small-batch coffee roasted every Monday, packed the same day, and sent to cafes across the valley")[0], "Northfield Coffee: Small-batch coffee roasted every Monday");
+  assert.equal(titles("Small-batch coffee that is roasted every single Monday for cafes across the whole valley")[0], "Northfield Coffee");
+});
+
+test("E-1408, live 2026-12-24: \"&\" in a title is one character: the builder's own title of 70 is not called too long", () => {
+  const spec = specSchema.parse({ name: "Harbour & Lantern Coffee", tagline: "Small-batch coffee, roasted by hand in Leeds", pages: [{ slug: "", title: "Home", sections: [{ type: "text", body: "We roast every Monday & pack the same day." }] }] });
+  const dir = tmp(), out = renderSite(spec, { now: NOW }); write(dir, out.files); write(dir, out.starters);
+  assert.match(out.files.get("index.html")!, /<title>Harbour &amp; Lantern Coffee: Small-batch coffee, roasted by hand in Leeds<\/title>/);
+  assert.deepEqual(ids(dir).list.filter((f) => f.id === "title-length").map((f) => f.message), []);
+  assert.equal(textOf(byTag(parseHtml("<title>Salt &amp; Vinegar</title>"), "title")[0]!, new Set()), "Salt & Vinegar");
+  assert.equal(textOf(byTag(parseHtml("<body><textarea>5 &lt; 6</textarea></body>"), "textarea")[0]!, new Set()), "5 < 6", "a browser reads both this way");
+  assert.equal(textOf(byTag(parseHtml("<script>a &amp;&amp; b</script>"), "script")[0]!, new Set()), "a &amp;&amp; b", "a script is left as it is");
+});
+
+test("E-1970, live 2026-12-24: a section without a title of its own leaves out no heading level, whatever it holds", () => {
+  // The builder's own page failed its own check on this, and the model spent minutes rewriting the page by hand.
+  const picture = { src: "assets/a.jpg", alt: "A paper bag of coffee beans", width: 800, height: 600 };
+  const kinds = [
+    { type: "features", items: [{ title: "Fresh", text: "Roasted on Mondays." }] }, { type: "steps", items: [{ title: "Order", text: "By Sunday." }] }, { type: "pricing", plans: [{ name: "One bag", price: "$14" }] },
+    { type: "team", items: [{ name: "The roasters", bio: "Two of us." }] }, { type: "text", body: "## Why we roast\n\nBecause we like it." }, { type: "contact" }, { type: "list", items: [{ name: "House blend", price: "$14", image: picture }] },
+  ];
+  const levels = (html: string) => [...html.matchAll(/<h([1-6])\b/g)].map((m) => Number(m[1]));
+  for (const section of kinds) for (const title of [undefined, "What we do"]) {
+    const spec = specSchema.parse({ name: "Harbour Lantern Coffee", contact: { email: "hello@harbourlantern.test", source: "owner" }, pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Coffee, roasted on Mondays" }, { ...section, ...(title ? { title } : {}) }] }] });
+    const got = levels(/<main[^]*<\/main>/.exec(renderSite(spec, { now: NOW }).files.get("index.html")!)![0]);
+    assert.ok(got.every((n, i) => i === 0 || n <= got[i - 1]! + 1), `${section.type} ${title ? "with" : "without"} a title: ${got}`);
+    if (title && got.length > 2) assert.deepEqual(got, [1, 2, 3], `${section.type}: what stands under a title stays under it`);
+  }
+  assert.match(renderSite(bistro(), { now: NOW }).files.get("assets/styles.css")!, /h3,\.h3\{font-size:var\(--t-md\)\}/, "it looks as before");
+});
+
+test("E-1971, live 2026-12-24: a home page never has \"Home\" as its headline", () => {
+  const h1 = (page: Record<string, unknown>, more: Record<string, unknown> = {}) => {
+    const spec = specSchema.parse({ name: "Harbour Lantern Coffee", ...more, pages: [{ slug: "", title: "Home", ...page }, { slug: "shop", title: "Shop", sections: [{ type: "hero", text: "Three coffees." }] }] });
+    const { files } = renderSite(spec, { now: NOW });
+    assert.match(files.get("shop.html")!, /<h1[^>]*>Shop<\/h1>/);
+    if (page.title === undefined) assert.match(files.get("index.html")!, /<a href="index.html" aria-current="page">Home<\/a>/, "the menu still says so");
+    return /<h1[^>]*>([^<]*)<\/h1>/.exec(files.get("index.html")!)![1];
+  };
+  const hero = { sections: [{ type: "hero", text: "We roast small batches." }] }, tagline = "Small-batch coffee, roasted by the harbour";
+  assert.equal(h1(hero, { tagline }), tagline);
+  assert.equal(h1(hero), "Harbour Lantern Coffee");
+  assert.equal(h1({ sections: [{ type: "hero", text: tagline }] }, { tagline }), "Harbour Lantern Coffee", "not the same words twice");
+  assert.equal(h1({ sections: [{ type: "hero", title: "Good morning", text: "x" }] }, { tagline }), "Good morning");
+  assert.equal(h1({ sections: [{ type: "text", body: "We roast." }] }, { tagline }), "Harbour Lantern Coffee", "a page without a hero");
+  assert.equal(h1({ title: "Coffee from the old harbour", ...hero }, { tagline }), "Coffee from the old harbour", "a title that says something is kept");
+  for (const title of ["Home Page", "Main page", "Start Page", "Our Home Page"]) assert.equal(h1({ title, ...hero }, { tagline }), tagline, `"${title}" is a word for the menu too`);
+});
+
 test("every mood, with any brand colour and scheme, yields text pairs that meet WCAG AA in light and dark", () => {
   const brands = [undefined, "#ff0000", "#ffee00", "#00ff88", "#111111", "#ffffff", "#7a00ff", "#e0e0e0"];
   for (const mood of MOODS) for (const brand of brands) {

@@ -183,14 +183,21 @@ export function alike(said: string, names: readonly string[], max = 5): string[]
 /** Two words that stand together: "customer 25" is customer25, "bedbarn" is Bed Barn. */
 const pairs = (ws: readonly string[]) => ws.slice(1).map((w, i) => ws[i]! + w);
 
+/** "Reply to Jane's mail" names Jane, not somebody who is called Janes. */
+const owned = (s: string) => s.replace(/(\p{L})['’`´]s(?!\p{L})/giu, "$1");
+/** The same with the apostrophe left out, where something of theirs follows: "Janes last mail", "Bobs team". "Email Lucas" is Lucas, not Luca. */
+const OWNER = /(?<![\p{L}'’])(\p{L}{3,40})s(?=\s+(?:last|latest|newest|recent|first|second|new|old|mail|e-?mail|message|text|letter|note|question|invit\w+|offer|request|reply|answer|number|address|team|birthday|order|invoice)s?\b)/giu;
+const WITH_AND_WITHOUT_S = new Set("luca luka marco carlo andrea elia jona nikola nicola toma mateo matteo jule mile han".split(" "));
+const owners = (s: string): string[] => [...s.matchAll(OWNER)].map((m) => m[1]!.toLowerCase()).filter((n) => !WITH_AND_WITHOUT_S.has(n));
+
 /**
  * The word he wrote where a name was probably meant, when no word of the name itself is in his words: taking it for that name is
  * then a guess, not his word. `said`: his messages, and what he said yes to; `where`: the words that could be the name, when not all
  * of them could. His words are read once for any number of names; past 200 words that could be one, the rest are not looked at.
  */
 export function insteadOf(said: readonly string[], where: readonly string[] = said): (name: string) => string | undefined {
-  const wrote = said.map(wordsOf), all = new Set([...wrote.flat(), ...wrote.flatMap(pairs)]);
-  const his = [...new Set(where.flatMap(wordsOf))].filter((w) => !NO_NAME.has(w) && w.length <= 40).slice(0, 200);
+  const wrote = said.flatMap((s) => [wordsOf(s), wordsOf(owned(s))]), all = new Set([...wrote.flat(), ...wrote.flatMap(pairs), ...said.flatMap(owners)]);
+  const his = [...new Set(where.flatMap((s) => wordsOf(owned(s))))].filter((w) => !NO_NAME.has(w) && w.length <= 40).slice(0, 200);
   return (name) => {
     const of = wordsOf(name.slice(0, 300)).filter((w) => !NO_NAME.has(w));
     if ([...of, ...pairs(of)].some((n) => all.has(n))) return undefined;

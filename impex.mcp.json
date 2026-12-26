@@ -14,6 +14,7 @@
       ],
       "readOnlyTools": [
         "browser_snapshot",
+        "browser_find",
         "browser_take_screenshot",
         "browser_wait_for",
         "browser_console_messages",

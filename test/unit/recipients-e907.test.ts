@@ -8,17 +8,15 @@ import path from "node:path";
 import { checkTool, type Autonomy } from "../../src/governor.ts";
 import { addressesInText, knownAddresses, traceAddresses } from "../../src/governor-recipients.ts";
 import { addressSpelledIn } from "../../src/shared/address.ts";
-import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { mail, mailing, photo, saves, step } from "./mailing-kit.ts";
 
 const JANE = "jane@acme.example";
-const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-const photo = { images: [{ mediaType: "image/png" as const, data: PNG }] };
 const world = (name: string | undefined) => name === "fetch_url" || name === "email_draft" || name === "remember";
 const send = { name: "email_send", risk: "consequential" as const };
 const save = { name: "contact_save", risk: "reversible" as const, keepsText: true, marksGuesses: true };
 const calls = (id: string, name: string, input: unknown) => ({ role: "assistant", text: "", toolCalls: [{ id, name, input }] });
-const step = (id: string, name: string, input: unknown) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id, name, input }] });
 
 test("E-907: an address he says aloud or writes with spaces is his own word", () => {
   for (const text of [
@@ -76,22 +74,6 @@ test("E-1487: a picture he sent: what the model read off it may be kept, and is 
   const page = traceAddresses([calls("1", "fetch_url", {}), { role: "tool", text: "[A picture was attached here at the time; it is no longer available.]", toolCallId: "1" }], world);
   assert.equal(decide(send, page).decision, "deny");
 });
-
-/** An app on "auto" with a mail tool that only writes down whom it wrote to; both scripted models answer from one list. */
-async function mailing(script: FakeStep[], seen: string[] = []) {
-  const sent: string[] = [], asked: string[] = [];
-  const { z } = await import("zod");
-  const queue = [...script];
-  const adapter = (id: "gemini" | "groq") => ({ id, complete: (req: never) => (seen.push([(req as { system: string }).system, ...(req as { messages: { text: string }[] }).messages.map((m) => m.text)].join("\n")), new FakeProvider(id, [queue.shift() ?? { reply: "Done." }]).complete(req)) });
-  const { app, dataDir } = testApp({}, { IMPEX_AUTONOMY: "auto" }, { adapters: [adapter("gemini"), adapter("groq")] } as never);
-  app.tools.add([{ name: "email_send", description: "Send a mail", risk: "consequential", input: z.object({ to: z.string(), subject: z.string(), body: z.string() }).strict(), run: async ({ to }: { to: string }) => (sent.push(to), `Sent to ${to}.`) }] as never);
-  let yes = true;
-  const session = () => app.orchestrator.createSession();
-  const say = (text: string, o: object = {}, s = session()) => app.orchestrator.handle(s, text, { ...o, approve: async (r: { reason?: string }) => (asked.push(r.reason ?? ""), yes) } as never);
-  return { app, dataDir, sent, asked, say, session, answers: (v: boolean) => { yes = v; }, contacts: () => fs.readFileSync(path.join(dataDir, "contacts.json"), "utf8") };
-}
-const mail = (id: string, to: string) => step(id, "email_send", { to, subject: "Hello", body: "Hi" });
-const saves = (id: string, name: string, address: string) => [step(`${id}g`, "load_tools", { group: "contacts" }), step(id, "contact_save", { name, emails: [address] })];
 
 test("E-1487: the business card end to end: saved at once, and a mail to it asks once in a task", async () => {
   const { sent, asked, say, contacts } = await mailing([...saves("b", "Jane Roe", JANE), { reply: `Saved Jane Roe, ${JANE}.` }, mail("c", "sam@acme.example"), mail("d", "sam@acme.example"), { reply: "Both sent." }]);
@@ -191,7 +173,7 @@ test("E-1681: nor does it when that talk comes up again weeks later, by itself o
   const recalls = (id: string, query: string) => step(id, "recall", { query });
   const later = async (old: readonly [string, string], script: FakeStep[]) => {
     const seen: string[] = [];
-    const m = await mailing(script, seen);
+    const m = await mailing(script, "auto", [], seen);
     weeksAgo(m.dataDir, ...old);
     await m.say("What was my landlord's mail address again? Tell them the rent comes tomorrow");
     return { ...m, seen };

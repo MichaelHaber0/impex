@@ -65,7 +65,13 @@ export function shortcutPrompt(part: Part, code: string): string {
 
 const LETTERS = "ABCDEFGHJKMNPQRTUVWXYZ2346789"; // none that look alike in a text
 const letters = (n: number) => Array.from({ length: n }, () => LETTERS[randomInt(LETTERS.length)]!).join("");
-const oneLine = (s: string | undefined) => (s ?? "").replace(/[\s\u2028\u2029]+/g, " ").trim() || "-";
+const newCode = () => { for (;;) { const c = letters(6); if (/\d/.test(c)) return c; } }; // a digit tells it from a word in any case
+/** One line for the shortcut, which splits at every line break Apple knows; U+0085 is one that JavaScript's \s leaves out. */
+const oneLine = (s: string | undefined) => (s ?? "").replace(/[\s\u0085]+/g, " ").trim() || "-";
+
+/** `text` without any start code: a shortcut runs on whatever text holds its words, so only the link itself may send them (E-1507). */
+export const hideCode = (text: string) => text.replace(/\b(iPhone\s+(?:plan|device|reach))\s+([A-Z0-9]{6})(?![A-Z0-9])/gi, (all, words: string, code: string) =>
+  /\d/.test(code) || (code === code.toUpperCase() && words !== words.toUpperCase()) ? `${words} (code hidden)` : all);
 
 export function jobText(job: Job, code: string, ref: string): string {
   return [`iPhone ${job.part} ${code}`, job.action, oneLine(job.a), oneLine(job.b), oneLine(job.c), ref].join("\n");
@@ -95,9 +101,11 @@ export function phoneDate(when: string, zone: string, now: number): string {
   return `${MONTHS[mo - 1]} ${d}, ${y} at ${phoneClock(`${m[4]}:${m[5]}`)}`;
 }
 
+const CODE = z.string().regex(/^[A-Z0-9]{6}$/).optional();
 const stateSchema = z.object({
-  code: z.string().regex(/^[A-Z0-9]{6}$/).optional(),
-  parts: z.record(z.string(), z.object({ sentAt: z.string(), worksSince: z.string().optional() })).default({}),
+  code: CODE, // one for every part, until each set of words got its own (E-1508)
+  /** `code`: the one in the newest words. `before`: the one of the shortcut that worked until then. */
+  parts: z.record(z.string(), z.object({ sentAt: z.string(), worksSince: z.string().optional(), code: CODE, before: CODE })).default({}),
 });
 type State = z.infer<typeof stateSchema>;
 
@@ -120,35 +128,35 @@ export function createPhoneLink(o: PhoneStore & { send: (text: string) => Promis
   const store: { read(): State; write(s: State): void } = "file" in o
     ? jsonFile<State>(o.file, { parse: (d) => stateSchema.parse(objectOf(d)), empty: () => ({ parts: {} }), holds: "the iPhone shortcuts" })
     : { read: () => stateSchema.parse(o.store.read() ?? {}), write: (s) => o.store.write(s) };
-  const waiting = new Map<string, { part: Part; done?: (result: string) => void }>();
-  const code = () => {
-    const s = store.read();
-    if (s.code) return s.code;
-    const made = letters(6);
-    store.write({ ...s, code: made });
-    return made;
-  };
+  const waiting = new Map<string, { part: Part; code: string; done?: (result: string) => void }>();
+  // Every set of words has a code of its own: two shortcuts that listen for the same words would both do each job, and text
+  // a person twice (E-1508). Jobs go to the shortcut known to work until the new one has answered a test.
+  const newest = (s: State, part: Part) => (s.parts[part]?.code ?? s.code)!;
   const state = (part: Part) => { const p = store.read().parts[part]; return !p ? "none" : p.worksSince ? "works" : "sent"; };
   return {
     state,
     async setUp(part) {
-      const words = shortcutPrompt(part, code());
+      const was = store.read(), code = newCode();
+      const before = state(part) === "works" ? newest(was, part) : was.parts[part]?.before;
       await o.send([
         `This lets me use ${PART_ABOUT[part]} on your iPhone. You need iOS 27 with Apple Intelligence on.`,
         "1. Touch and hold my next message and tap Copy.",
         "2. Open Shortcuts, tap +, paste it where it says to describe a shortcut, and send it.",
         "3. In the new shortcut, tap the first step and turn off Confirm Before Run.",
         '4. Come back here and text me "test my iPhone". If your iPhone asks, tap Always Allow.',
+        ...(before ? [`5. When the test has answered, delete the older shortcut named IMPEX ${part}.`] : []),
       ].join("\n"));
-      await o.send(words);
+      await o.send(shortcutPrompt(part, code));
       const s = store.read();
-      store.write({ ...s, parts: { ...s.parts, [part]: { sentAt: new Date(now()).toISOString() } } });
+      store.write({ ...s, parts: { ...s.parts, [part]: { sentAt: new Date(now()).toISOString(), code, ...(before ? { before } : {}) } } });
     },
     async run(job, signal) {
       if (state(job.part) === "none") throw new NotAttempted(`The "${job.part}" shortcut is not on his iPhone yet, so nothing was sent. Call iphone_setup with part "${job.part}" first.`);
       let ref = letters(4);
       while (waiting.has(ref)) ref = letters(4);
-      const entry: { part: Part; done?: (result: string) => void } = { part: job.part };
+      const s = store.read();
+      const code = (job.action === "ping" ? undefined : s.parts[job.part]?.before) ?? newest(s, job.part);
+      const entry: { part: Part; code: string; done?: (result: string) => void } = { part: job.part, code };
       waiting.set(ref, entry);
       if (waiting.size > 200) waiting.delete(waiting.keys().next().value!);
       let timer: NodeJS.Timeout | undefined;
@@ -159,7 +167,7 @@ export function createPhoneLink(o: PhoneStore & { send: (text: string) => Promis
           stop = () => resolve(undefined);
           signal?.addEventListener("abort", stop, { once: true });
         });
-        await o.send(jobText(job, code(), ref));
+        await o.send(jobText(job, code, ref));
         if (signal?.aborted) return undefined;
         timer = setTimeout(() => stop!(), o.waitMs ?? 30_000);
         return await answered;
@@ -183,7 +191,7 @@ export function createPhoneLink(o: PhoneStore & { send: (text: string) => Promis
       waiting.delete(ref);
       const s = store.read();
       const p = s.parts[entry.part];
-      if (p && !p.worksSince) store.write({ ...s, parts: { ...s.parts, [entry.part]: { ...p, worksSince: new Date(now()).toISOString() } } });
+      if (p && !p.worksSince && entry.code === newest(s, entry.part)) store.write({ ...s, parts: { ...s.parts, [entry.part]: { sentAt: p.sentAt, code: p.code, worksSince: new Date(now()).toISOString() } } });
       entry.done?.(oneLine(m[2]).slice(0, 300));
       return true;
     },

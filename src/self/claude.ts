@@ -9,6 +9,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { childEnv, runProcess } from "../tools/builtin/pc.ts";
+import { SAFETY_CODE } from "../tools/builtin/protected.ts";
 
 export function claudeBin(): string | undefined {
   const home = os.homedir();
@@ -41,9 +42,8 @@ export function claudeEnv(env: NodeJS.ProcessEnv = process.env, fromFiles?: Read
 export function claudeArgs(prompt: string): string[] {
   const allowed = ["Read", "Grep", "Glob", "Edit(./src/**)", "Edit(./test/**)", "Bash(node --test:*)", "Bash(npx tsc:*)", "Bash(npm test:*)", "Bash(git diff:*)", "Bash(git status:*)", "Bash(ls:*)"];
   const denied = ["Read(./.env*)", "Read(./data/**)", "Edit(./.env*)", "Edit(./data/**)", "Edit(./node_modules/**)", "Bash(cat:*)",
-    // The controls that hold IMPEX to Michael's rules are not IMPEX's to rewrite (ADR-0091).
-    "Edit(./src/governor.ts)", "Edit(./src/directives/**)", "Edit(./src/business-os/policy.ts)", "Edit(./src/business-os/constitution.ts)",
-    "Edit(./src/business-os/budget.ts)", "Edit(./src/business-os/stop.ts)", "Edit(./src/business-os/registry.ts)"];
+    // The controls that hold IMPEX to Michael's rules are not IMPEX's to rewrite (ADR-0091): the one list of them (E-1923).
+    ...SAFETY_CODE.map((e) => `Edit(./${e}${e.endsWith("/") ? "**" : ""})`)];
   return ["-p", prompt, "--permission-mode", "default", "--allowedTools", allowed.join(","), "--disallowedTools", denied.join(","), "--output-format", "text"];
 }
 

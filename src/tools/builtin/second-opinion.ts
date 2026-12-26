@@ -40,22 +40,28 @@ export function secondOpinionTool(o: { source: OpinionSource; file: string; unat
       if (taskHoldsPrivate()) throw new Error("This task has read private data (mail, customers, business records), which does not go to ChatGPT. Answer with your own models.");
       const now = ctx.now();
       const day = new Date(now).toISOString().slice(0, 10);
-      const used = store.read();
-      const count = used.day === day ? used.count : 0;
-      if (used.restUntil > now) throw new Error(`ChatGPT's allowance for this account is used up until ${new Date(used.restUntil).toISOString()}.`);
-      if (count >= OPINIONS_PER_DAY) throw new Error(`Today's ${OPINIONS_PER_DAY} questions to ChatGPT are used; there are new ones after 00:00 UTC.`);
+      const usedToday = (): number => {
+        const used = store.read();
+        const count = used.day === day ? used.count : 0;
+        if (used.restUntil > now) throw new Error(`ChatGPT's allowance for this account is used up until ${new Date(used.restUntil).toISOString()}.`);
+        if (count >= OPINIONS_PER_DAY) throw new Error(`Today's ${OPINIONS_PER_DAY} questions to ChatGPT are used; there are new ones after 00:00 UTC.`);
+        return count;
+      };
+      usedToday();
       // The sign-in is looked at every time: an API key there would bill each question.
       const ready = await o.source.probe();
       if (!ready.ok) throw new Error(`ChatGPT cannot be asked: ${ready.detail.slice(0, 200)}`);
+      const count = usedToday() + 1; // counted in the same step as it is read: another question may have been asked meanwhile (E-1693)
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-opinion-"));
       try {
-        store.write({ day, count: count + 1, restUntil: 0 });
+        store.write({ day, count, restUntil: 0 });
         const r = await o.source.ask({ cwd: dir, prompt: `Answer this question directly, in plain text. You have no tools and no files here; use only what is written below.\n\n${i.question}`, timeoutMs: 4 * 60_000, scratch: (name) => path.join(dir, name), now: () => new Date(ctx.now()), signal: ctx.signal });
         if (r.ok) return `ChatGPT says:\n${r.text.trim().slice(0, 12_000)}`;
-        if (r.kind === "usage_limit") store.write({ day, count: count + 1, restUntil: r.restUntil?.getTime() ?? now + 3_600_000 });
+        if (r.kind === "usage_limit") store.write({ ...store.read(), restUntil: r.restUntil?.getTime() ?? now + 3_600_000 });
         throw new Error(r.kind === "signed_out" ? "ChatGPT is signed out on this PC: Michael has to sign in to Codex again." : `ChatGPT did not answer (${r.kind}): ${r.error.slice(0, 200)}`);
       } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
+        // Windows can hold the folder for a moment after the program has ended: that must not cost the answer (E-1693).
+        try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* the system clears its temp folder */ }
       }
     },
   };

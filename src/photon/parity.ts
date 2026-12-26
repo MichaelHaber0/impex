@@ -23,6 +23,7 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/steer": chat("a message sent while a task runs steers it; change-the-plan words stop and replace it"),
   "/v1/stop": cmds("/stop"),
   "/v1/halt": cmds("/halt", "/unhalt"),
+  "/v1/full-access": chat("\"close full access\", said on the phone, closes it there and reaches the PC over this route (ADR-0404)"),
   "/v1/ops": cmds("/ops"),
   "/v1/restart": cmds("/reset"),
   "/v1/approvals": cmds("/approvals", "/approve", "/deny"),
@@ -45,6 +46,7 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/models": tools("model_status"),
   "/v1/models/refresh": tools("refresh_models"),
   "/v1/models/key": tools("add_model_key"),
+  "/v1/models/claude": only("the key of the organization that pays for Claude is typed in the window, never in a text; what it cost is answered in the chat (cost_report)"),
   "/v1/machine": tools("system_info"),
   "/v1/pc/file": only("the server's pc_do fetches a file a phone job's report named, over the bridge; the phone already receives the file in the chat"),
   "/v1/session-findings": only("the server's own review of a conversation, sent to this PC over the bridge for the executive controller (ADR-0185); no one types it"),
@@ -65,5 +67,6 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/push/test": chat("web push is the window's way of reaching a phone; iMessage is the push"),
   "/v1/push/message/": chat("web push is the window's way of reaching a phone; iMessage is the push"),
   "/v1/wake": chat("the window's idle wake-up; not a feature"),
+  "/v1/window": chat("how IMPEX and its desktop window find each other again; not a feature"),
   "/v1/wallpaper": chat("the window's background picture; not a feature"),
 };

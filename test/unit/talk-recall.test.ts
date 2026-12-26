@@ -15,7 +15,7 @@ import { FORWARDED_NOTE } from "../../src/chat/forwarded.ts";
 import { auditPrompt } from "../../src/goals/acceptance.ts";
 import type { Goal } from "../../src/goals/store.ts";
 import { goalPrompt, resumePrompt } from "../../src/goals/worker.ts";
-import { VOICE_NOTE_PREFIX } from "../../src/photon/channel.ts";
+import { VOICE_NOTE_PREFIX } from "../../src/shared/bare-words.ts";
 import { CARRY_ON, jobPrompt } from "../../src/scheduler/runner.ts";
 import type { Job } from "../../src/scheduler/store.ts";
 import { AFTER_VOICE_NOTES } from "../../src/telegram/bot.ts";
@@ -195,7 +195,7 @@ test("texts IMPEX or a program wrote are never taken for his words, and his own 
 test("the real texts IMPEX starts work with are not his words, whatever their wording becomes", () => {
   const goal = { id: "g_1", title: "roofer for the warehouse", objective: "Find a roofer for the warehouse", rounds: 1, maxRounds: 9 } as unknown as Goal;
   const texts = {
-    goal: goalPrompt(goal), cutGoal: resumePrompt(goal, "restart"), audit: auditPrompt("roofer for the warehouse", ["roofer.md"]), forwarded: `${FORWARDED_NOTE} Roofer for the warehouse.`,
+    goal: goalPrompt(goal), cutGoal: resumePrompt(goal, "restart"), audit: auditPrompt("roofer for the warehouse", ["roofer.md"], [], [], false), forwarded: `${FORWARDED_NOTE} Roofer for the warehouse.`,
     restart: `${afterRestartNote([])} The task: a roofer for the warehouse.`, cutJob: `${CARRY_ON} The task: a roofer for the warehouse.`, voice: `${AFTER_VOICE_NOTES} It was about a roofer for the warehouse.`,
   };
   for (const [name, text] of Object.entries(texts)) {

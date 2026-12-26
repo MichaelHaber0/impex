@@ -1,6 +1,6 @@
 # ADR-0374: the vault is harder to guess, and its passphrase has a place in the window
 
-Date: 2026-12-22. Status: accepted (draft PR). Issue: E-444. Builds [ADR-0289](0289-vault-hardening-proposal.md) with the changes below.
+Date: 2026-12-22, amended 2026-12-24. Status: accepted (draft PR). Issue: E-444. Builds [ADR-0289](0289-vault-hardening-proposal.md) with the changes below.
 
 ## Context
 The vault file travels: to the server, and to Drive as a backup. Whoever holds a copy can guess the passphrase offline, at the price
@@ -22,6 +22,10 @@ said "unlock it in the IMPEX window", which had no such field.
    and no chat reaches it, and the passphrase is neither logged nor sent back.
 6. **`IMPEX_VAULT_CHAT_UNLOCK=off`** refuses `/vault create` and `/vault unlock` in Telegram, whose servers see the passphrase. Default on, because
    the server's vault may have to be opened from a phone.
+7. **A value that `/secret get` shows him in Telegram is for his eyes** (2026-12-24). An inline reply or a reaction to that message used to hand
+   the value to the model as the quoted words. Now the model reads "a secret from his vault, shown to him alone" in its place, also after a
+   restart (`telegram-offset.json` keeps the numbers of the last 100 such messages, no value). A message that the other copy of IMPEX sent is known by the
+   value while the vault is open; a value of three characters or fewer is not. Such an answer is never read aloud.
 
 ## Differences from the proposal
 No separate "record first, raise later" step: 2 and 3 make a mixed pair of devices safe (the older one locks, nothing is overwritten).
@@ -36,4 +40,4 @@ No upgrade command and no backup of the weak file. N=2^16 with p=2 instead of 2^
 
 ## Verified
 `test/unit/vault-hardening-e444.test.ts` (12 tests with real files and real scrypt; 10 failed on main), the sync and vault tests that were there, and the
-Vault row clicked through in headless Chromium: made, two different phrases refused, locked, wrong phrase refused, opened. Not tried on the PC or the server.
+Vault row clicked through in headless Chromium: made, two different phrases refused, locked, wrong phrase refused, opened. Point 7: `private-kept-e1498.test.ts` ("E-444: ..."), a stub Telegram. Not tried on the PC or the server.

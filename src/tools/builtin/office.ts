@@ -111,6 +111,7 @@ export function officeTools(opts: { exec?: PcExec; calendarIcs?: string; platfor
       risk: "read_only",
       group: "schedule",
       untrustedOutput: true, // invitations are written by other people
+      privateOutput: true, // his appointments, as google_calendar_events shows them (E-1498)
       input: calInput,
       async run(i, ctx) {
         const res = await ctx.fetch(ics, { signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]) });

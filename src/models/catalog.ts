@@ -1,3 +1,4 @@
+import { CLAUDE_HELPERS, CLAUDE_PRICES_CHECKED } from "../config/paid.ts";
 import type { CatalogEntry, ProviderId } from "./types.ts";
 
 export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
@@ -52,6 +53,11 @@ export const CATALOG: readonly CatalogEntry[] = Object.freeze([
     serverFallback: false, // Haiku 5.5 has no server-side refusal fallback
     pricesCheckedOn: "2026-11-09",
   },
+  // The two paid models Michael allowed (ADR-0401). They are never in the router's rotation: only the paid lane
+  // (models/paid/) calls them, through its gate. No server-side fallback: it would bill a second model for one call.
+  ...Object.values(CLAUDE_HELPERS).map((h): CatalogEntry => ({
+    provider: "anthropic", id: h.id, vision: true, maxOutputTokens: 128_000, priceUsdPerMTok: h.price, serverFallback: false, pricesCheckedOn: CLAUDE_PRICES_CHECKED,
+  })),
   {
     // Groq's free chat models (console.groq.com/docs/rate-limits and the live /models list, 2026-11-09).
     // Each has its own free allowance: 30 requests/min, 1,000 requests/day, 8,000 tokens/min, 200,000 tokens/day.

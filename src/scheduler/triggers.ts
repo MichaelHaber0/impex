@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import { htmlToText } from "../shared/html.ts";
 import { parseFeed } from "../tools/builtin/world.ts";
-import { fetchPublicFollowing, isBlockedHost } from "../tools/builtin/fetch-url.ts";
+import { fetchPublicFollowing, isBlockedHost, readCapped } from "../tools/builtin/fetch-url.ts";
 
 export type Trigger =
   | { kind: "web"; url: string; contains?: string; notifyOnly?: boolean }
@@ -24,6 +24,8 @@ export interface TriggerState {
   reported?: boolean;
   /** The baseline is taken. */
   ready?: boolean;
+  /** Looks in a row that fired: a page that changes every time is a job that runs every time (E-2155). */
+  row?: number;
 }
 
 export interface TriggerResult { fired: boolean; what?: string; state: TriggerState }
@@ -62,6 +64,10 @@ export function checkTriggerUrl(url: string): void {
 const norm = (s: string) => s.replace(/[ \t]+/g, " ").split("\n").map((l) => l.trim()).filter(Boolean);
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+/** What is new, a line each. A watch that had to wait for its turn finds many at once (E-2160): all that one look at a mailbox fetches. */
+const LISTED = 20;
+const listed = <T>(fresh: T[], line: (x: T) => string) => `${fresh.slice(0, LISTED).map(line).join("\n")}${fresh.length > LISTED ? `\n(+${fresh.length - LISTED} more)` : ""}`;
+
 /** The lines added and removed between two versions of a page, short. */
 export function lineDiff(before: string, after: string, max = 15): string {
   const a = norm(before), b = norm(after);
@@ -88,7 +94,7 @@ export async function checkTrigger(t: Trigger, prev: TriggerState, deps: Trigger
       const res = await get(t.url, deps);
       if (!res.ok) throw new Error(`${t.url} answered HTTP ${res.status}`);
       const type = res.headers.get("content-type") ?? "";
-      const raw = await res.text();
+      const raw = (await readCapped(res)).text;
       let text = /html/i.test(type) || /<html|<body/i.test(raw.slice(0, 2000)) ? htmlToText(raw, { lines: true }) : raw;
       if (t.contains) {
         const needle = t.contains.toLowerCase();
@@ -103,14 +109,14 @@ export async function checkTrigger(t: Trigger, prev: TriggerState, deps: Trigger
     case "feed": {
       const res = await get(t.url, deps);
       if (!res.ok) throw new Error(`${t.url} answered HTTP ${res.status}`);
-      let items = parseFeed(await res.text(), 40);
+      let items = parseFeed((await readCapped(res)).text, 40);
       if (t.contains) { const n = t.contains.toLowerCase(); items = items.filter((i) => `${i.title} ${i.summary ?? ""}`.toLowerCase().includes(n)); }
       const key = (i: { link?: string; title: string }) => i.link || i.title;
       const seen = new Set(prev.seen ?? []);
       const fresh = items.filter((i) => !seen.has(key(i)));
       const state: TriggerState = { seen: [...new Set([...items.map(key), ...(prev.seen ?? [])])].slice(0, SEEN_MAX), ready: true };
       if (!prev.ready || !fresh.length) return { fired: false, state };
-      return { fired: true, what: `${fresh.length} new item${fresh.length === 1 ? "" : "s"} in ${t.url}:\n${fresh.slice(0, 10).map((i) => `- ${clip(i.title, 200)}${i.link ? ` (${i.link})` : ""}`).join("\n")}`, state };
+      return { fired: true, what: `${fresh.length} new item${fresh.length === 1 ? "" : "s"} in ${t.url}:\n${listed(fresh, (i) => `- ${clip(i.title, 200)}${i.link ? ` (${i.link})` : ""}`)}`, state };
     }
     case "email": {
       if (!deps.searchMail) throw new Error("Gmail is not connected, so emails cannot be watched.");
@@ -119,7 +125,7 @@ export async function checkTrigger(t: Trigger, prev: TriggerState, deps: Trigger
       const fresh = mails.filter((m) => !seen.has(m.id) && !deps.muted?.(m.from));
       const state: TriggerState = { seen: [...new Set([...mails.map((m) => m.id), ...(prev.seen ?? [])])].slice(0, SEEN_MAX), ready: true };
       if (!prev.ready || !fresh.length) return { fired: false, state };
-      return { fired: true, what: `${fresh.length} new email${fresh.length === 1 ? "" : "s"} matching "${t.query}"${t.account ? ` in the ${t.account} account` : ""}:\n${fresh.slice(0, 10).map((m) => `- From ${clip(m.from, 80)}: "${clip(m.subject, 120)}" (${m.date}, id ${m.ref ?? m.id}). ${clip(m.snippet, 160)}`).join("\n")}`, state };
+      return { fired: true, what: `${fresh.length} new email${fresh.length === 1 ? "" : "s"} matching "${t.query}"${t.account ? ` in the ${t.account} account` : ""}:\n${listed(fresh, (m) => `- From ${clip(m.from, 80)}: "${clip(m.subject, 120)}" (${m.date}, id ${m.ref ?? m.id}). ${clip(m.snippet, 160)}`)}`, state };
     }
     case "uptime": {
       let ok = false;

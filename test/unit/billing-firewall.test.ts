@@ -125,14 +125,22 @@ test("independent workers cannot dispatch more than the reserved free allowance"
       const { BillingFirewall } = await import(workerData.module);
       const firewall = new BillingFirewall(workerData.file, () => [workerData.evidence], () => workerData.now);
       let mockTransportCalls = 0;
+      let ledgerBusy = 0; // refused because the ledger stayed locked for longer than its wait: nothing could be written down
       for (let i = 0; i < 20; i++) {
-        if (firewall.reserve(workerData.request).allowed) mockTransportCalls++;
+        const started = performance.now();
+        const decision = firewall.reserve(workerData.request);
+        if (decision.allowed) mockTransportCalls++;
+        else if (decision.reason === "usage_unavailable") {
+          const waited = Math.round(performance.now() - started);
+          if (waited < 4_000) throw new Error("refused after " + waited + " ms, without waiting its turn at the ledger");
+          ledgerBusy++;
+        }
       }
       firewall.close();
-      parentPort.postMessage(mockTransportCalls);
+      parentPort.postMessage({ mockTransportCalls, ledgerBusy });
     })().catch((error) => { throw error; });
   `;
-  const outcomes = await Promise.all(["alice", "bob", "charlie", "dana"].map((user) => new Promise<number>((resolve, reject) => {
+  const outcomes = await Promise.all(["alice", "bob", "charlie", "dana"].map((user) => new Promise<{ mockTransportCalls: number; ledgerBusy: number }>((resolve, reject) => {
     const worker = new Worker(source, {
       eval: true, execArgv: [],
       workerData: { module: new URL("../../src/billing/firewall.ts", import.meta.url).href, file, evidence, now, request: { ...request, user } },
@@ -140,8 +148,9 @@ test("independent workers cannot dispatch more than the reserved free allowance"
     worker.once("message", resolve);
     worker.once("error", reject);
   })));
-  assert.ok(outcomes.every((count) => count <= evidence.perUserLimit));
-  assert.equal(outcomes.reduce((sum, count) => sum + count, 0), 20);
+  assert.ok(outcomes.every((o) => o.mockTransportCalls <= evidence.perUserLimit));
+  assert.equal(outcomes.reduce((sum, o) => sum + o.mockTransportCalls, 0), 20);
   assert.equal(firewall.snapshot().reservedRequests, 20);
-  assert.equal(firewall.snapshot().blockedRequests, 60);
+  // Every refusal is on record, except one that found the ledger locked: on a loaded Windows runner that happened twice (E-1768).
+  assert.equal(firewall.snapshot().blockedRequests, 60 - outcomes.reduce((sum, o) => sum + o.ledgerBusy, 0));
 });

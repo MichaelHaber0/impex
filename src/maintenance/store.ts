@@ -46,6 +46,10 @@ export type ProductInput = z.input<typeof productSchema>;
 
 export type Health = "unknown" | "healthy" | "suspect" | "degraded" | "flapping" | "failing" | "repairing" | "needs_authorization" | "blocked";
 
+/** In the title of a goal that repairs a watched product: how the cycle finds it again, and how others see that nobody asked for it. */
+export const repairMark = (product: string, outage: string, n: number): string => `[maint ${product} ${outage}#${n}]`;
+export const REPAIR = /\[maint \S+ \S+#\d+\]/;
+
 export interface Attempt {
   n: number;
   /** Written into the goal's title before it is created, so a restart finds a goal it created but did not record. */

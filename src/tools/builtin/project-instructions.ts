@@ -6,6 +6,7 @@
 // after a while (a long conversation may have been compacted since).
 import fs from "node:fs";
 import path from "node:path";
+import { readStart } from "../../shared/read-start.ts";
 
 const NAMES = ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "IMPEX.md"];
 const MAX_FILE = 6_000;
@@ -55,7 +56,9 @@ export function createInstructionsTracker(o: { now?: () => number; ttlMs?: numbe
         let text: string;
         try {
           mtime = fs.statSync(file).mtimeMs;
-          text = fs.readFileSync(file, "utf8");
+          const { data, more } = readStart(file, 512_000); // a downloaded project can hold a link to a file that never ends (E-1767)
+          if (more) continue;
+          text = data.toString("utf8");
         } catch { continue; }
         const key = `${sessionId}|${file}|${mtime}`;
         const at = seen.get(key);

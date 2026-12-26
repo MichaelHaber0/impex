@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { childEnv } from "../tools/builtin/pc.ts";
+import { SAFETY_CODE } from "../tools/builtin/protected.ts";
 
 const PREFIX = "refs/impex/checkpoints/";
 
@@ -51,13 +52,17 @@ export function listCheckpoints(root: string): Array<{ name: string; label: stri
   return out ? out.split("\n").map((l) => { const [ref, subject] = l.split("\t"); return { name: ref!.slice(PREFIX.length), label: (subject ?? "").replace(/^IMPEX checkpoint: /, "") }; }) : [];
 }
 
-/** Put src/, test/ and docs/ back as they were in a checkpoint. The current state is checkpointed first. */
-export function restoreCheckpoint(root: string, name: string, now: () => number = Date.now): { saved?: string } {
+/** Put src/, test/ and docs/ back as they were in a checkpoint. The current state is checkpointed first. The safety code stays as it is now (`kept`: what of it is different there): an older one is not IMPEX's to bring back (ADR-0281). */
+export function restoreCheckpoint(root: string, name: string, now: () => number = Date.now): { saved?: string; kept: string[] } {
   if (!/^[\w-]{6,40}$/.test(name)) throw new Error("Not a checkpoint name.");
   const ref = PREFIX + name;
   git(root, ["rev-parse", "--verify", ref]);
   const saved = checkpoint(root, `before restoring ${name}`, now);
   const dirs = ["src", "test", "docs"].filter((d) => git(root, ["ls-tree", "--name-only", ref, d]) !== "");
-  git(root, ["restore", `--source=${ref}`, "--worktree", "--", ...dirs]);
-  return saved ? { saved } : {};
+  git(root, ["restore", `--source=${ref}`, "--worktree", "--", ...dirs, ...SAFETY_CODE.map((f) => `:(exclude)${f}`)]);
+  const then = git(root, ["ls-tree", "-r", ref, "--", ...SAFETY_CODE]).split("\n").filter(Boolean).map((l) => ({ sha: l.split(/\s+/)[2]!, file: l.slice(l.indexOf("\t") + 1) }));
+  const here = then.filter((x) => fs.existsSync(path.join(root, x.file)));
+  const now_ = here.length ? git(root, ["hash-object", "--", ...here.map((x) => x.file)]).split("\n") : [];
+  const kept = then.filter((x) => now_[here.indexOf(x)] !== x.sha).map((x) => x.file);
+  return { ...(saved ? { saved } : {}), kept };
 }

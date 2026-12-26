@@ -74,3 +74,14 @@ test("every ISSUES.md row has the eight columns the executive controller reads, 
   assert.equal(open.length, rows.length - closed.length);
   assert.deepEqual(closed, [], "move verified, rejected and accepted rows to docs/engineering/ISSUES-closed.md");
 });
+
+test("every file that a workflow waits for exists: after a rename its check would stay away without a word (E-1769)", () => {
+  const dir = ".github/workflows";
+  const missing: string[] = [];
+  for (const file of fs.readdirSync(path.join(root, dir))) {
+    for (const [, named] of read(`${dir}/${file}`).matchAll(/^\s+- "([\w./-]+\.\w+)"\r?$/gm)) {
+      if (!fs.existsSync(path.join(root, named!))) missing.push(`${file}: ${named}`);
+    }
+  }
+  assert.deepEqual(missing, []);
+});

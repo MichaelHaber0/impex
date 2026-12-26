@@ -74,7 +74,7 @@ interface Run { text: string; bold?: boolean; italic?: boolean; code?: boolean; 
 /** **bold**, *italic*, `code` and [text](url) inside a line. */
 export function runs(text: string): Run[] {
   const out: Run[] = [];
-  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^[\]]+)\]\((https?:\/\/[^)\s]{1,2000})\)/g;
   let last = 0;
   for (const m of text.matchAll(re)) {
     if (m.index! > last) out.push({ text: text.slice(last, m.index) });
@@ -276,7 +276,7 @@ export function transcribeTool(o: PlaceOptions & { transcribe: (audio: Buffer, m
       const size = fs.statSync(file).size;
       if (size > 24 * 1024 * 1024) throw new Error(`That recording is ${(size / 1e6).toFixed(0)} MB; the limit is 24 MB (about 25 minutes). Split it first.`);
       const text = (await o.transcribe(readChecked(file), mime, ctx.signal)).trim();
-      if (saveTo) { fs.mkdirSync(path.dirname(saveTo), { recursive: true }); writeChecked(saveTo, text + "\n"); }
+      if (saveTo) { fs.mkdirSync(path.dirname(saveTo), { recursive: true }); writeChecked(saveTo, text + "\n"); noteWritten(saveTo, true); } // the words of whoever speaks there
       return text ? `${text.length > 20_000 ? `${text.slice(0, 20_000)}\n[cut]` : text}${saveTo ? `\n\n(Saved to ${saveTo}.)` : ""}` : "No speech was found in that recording.";
     },
   };

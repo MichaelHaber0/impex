@@ -1,0 +1,21 @@
+[Unit]
+# Started by its socket. It needs neither the socket nor IMPEX (no Requires, no BindsTo): a request that comes while IMPEX stops
+# would start them again and systemd would cancel the stop (E-2092). PartOf only ends it together with its socket.
+Description=Hand IMPEX's requests on to the tunnel to the owner's PC (E-2045)
+PartOf=impex-pc-bridge.socket
+After=impex-pc-bridge.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=5min 127.0.0.1:17700
+DynamicUser=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+RestrictNamespaces=yes
+TasksMax=16
+MemoryMax=30M

@@ -42,7 +42,7 @@ function tools(app: App): Record<string, ServedTool<unknown>> {
           // Its own kind of id: what a program wrote is never recalled as Michael's words (ADR-0387).
           const fresh = app.orchestrator.createSession(), session = id ? app.sessions.load(id) : { ...fresh, id: `mcp-${fresh.id}` };
           if (!session) throw new Error(`Unknown session ${id}.`);
-          const r = await app.orchestrator.handle(session, text, { signal, noResume: true }); // the program that asked is told, and may ask again
+          const r = await app.orchestrator.handle(session, text, { signal, noResume: true, freeOnly: true }); // the program that asked is told, and may ask again; it does not spend his money
           return [r.text, ...r.notices.map((n) => `! ${n}`), `[session ${session.id} | ${r.model} | $${r.costUsd.toFixed(4)}]`].filter(Boolean).join("\n");
         });
         queue = run;

@@ -47,7 +47,7 @@ A business is a profile plus its own data. Everything generic lives in `src/busi
 
 ## The server fence, 2026-12-02
 The owner decided: computer control stays, autonomy `auto`, no approval prompts. So the limits moved below the tools.
-With `IMPEX_BUSINESS_OS=on` and server control on Linux:
+With server control on Linux (since 2026-12-24 with or without `IMPEX_BUSINESS_OS=on`, ADR-0408):
 - Every process IMPEX starts (shell, scripts, git, connectors, its Chrome) goes through `src/shell/fence.py`
   (Landlock). It cannot read or write `data/` (except the logs and self-written tools, read only), `.env`, the backups
   and keys in the home folder, or IMPEX's code; cannot connect to IMPEX's API or the local model; and cannot create a

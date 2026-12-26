@@ -275,13 +275,13 @@ Requires Node.js 24+. Everything is configured in `.env` (template: `.env.exampl
 
 ```
 npm install
-copy .env.example .env      # then put ANTHROPIC_API_KEY and/or GROQ_API_KEY in .env
+copy .env.example .env      # then put GROQ_API_KEY in .env
 npm start                   # chat with IMPEX (REPL)
 npm start -- "question"     # one answer, then exit (answer on stdout)
 ```
 
 - Set `GROQ_API_KEY` (console.groq.com, free) or configure another supported provider. IMPEX uses `IMPEX_MODEL_ORDER` to order its providers.
-- Model: chosen automatically by what is left of today's budget: Opus 5.5 first, then Sonnet 5.5, then Haiku 5.5, then Groq's free models (so IMPEX keeps answering when the budget or your API credit runs out). To always use one model: `IMPEX_CLAUDE_MODEL=claude-sonnet-5-5` (or `claude-opus-5-5`, `claude-haiku-5-5`).
+- Model: free models do the work and take over from each other. Claude Opus 5.6 and Sonnet 5.6 can help with coding and very hard tasks once you enter a key of your organization in the IMPEX window (Models page, "Paid help from Claude"); they never cost $100 in total (ADR-0401). A key in `.env` is not used.
 
 ## 2. Always-on agent
 
@@ -330,7 +330,7 @@ Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | 
 
 ## 5. Limits, costs and autonomy
 
-- `IMPEX_DAILY_BUDGET_USD` (default $5/day; once spent, only the free Groq models answer), per task `IMPEX_TASK_BUDGET_USD` ($0.50), `IMPEX_MAX_STEPS` (12 model calls), `IMPEX_TASK_TIMEOUT_MS` (5 min).
+- `IMPEX_DAILY_BUDGET_USD` (default 0: only free models answer), per task `IMPEX_TASK_BUDGET_USD` ($0.50), `IMPEX_MAX_STEPS` (12 model calls), `IMPEX_TASK_TIMEOUT_MS` (5 min).
 - `IMPEX_GRANTS` lists reversible tools IMPEX may use without asking (e.g. `schedule_task`, or an MCP tool you marked `reversibleTools` because its effect can be undone); `IMPEX_ASK` lists tools that must always ask. Consequential actions always ask.
 - Who can command IMPEX: Telegram chat ids in `IMPEX_TELEGRAM_CHAT_IDS`; by email only your own account, or addresses in `IMPEX_EMAIL_ALLOW` that pass Gmail's DMARC check.
 

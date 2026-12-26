@@ -3,12 +3,18 @@
 // sends only to that account's own chat; no tool here takes a recipient. After web text was read, a reminder must be in
 // the user's own words, so a page cannot schedule messages.
 import { z } from "zod";
+import { wordsHeAllows } from "../shared/forbids.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import { minutesIn, momentOf, sayWhen, SPAN } from "./clock.ts";
 import { aside } from "./closing.ts";
 import type { JobQueue } from "./jobs.ts";
 import { inUsersWords } from "./own-words.ts";
+
+const ENDS = /\b(?:cancel|delete|remove|stop|clear|drop|end|(?<!\b(?:don't|dont|not|never) )forget|call off|turn off)\b/;
+const NO_MORE = /\b(?:(?:don'?t|do not) (?:\w+ ){0,2}?(?:remind|send|text|message|notify|need|want)\b(?! (?:you )?to\b)|no longer|no more|never ?mind)\b/i;
+/** Does the message end something? After outside text was read, only such a message cancels a reminder or a job (E-1510). "Don't cancel anything" ends nothing, "don't remind me" does (E-1747). */
+export const asksToCancel = (text: string): boolean => NO_MORE.test(text.replace(/[‘’ʼ]/g, "'")) || ENDS.test(wordsHeAllows(text));
 
 export const REMINDER_KIND = "reminder";
 export interface ReminderPayload { text: string }
@@ -47,8 +53,11 @@ export function timerFor(text: string): { minutes: number; what?: string } | und
   return { minutes, ...(what ? { what } : {}) };
 }
 
-/** `sentAt`: the message waited for a free model since then, so "in 20 minutes" counts from there (E-1443). */
-export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined }) {
+/**
+ * `sentAt`: the message waited for a free model since then, so "in 20 minutes" counts from there (E-1443). `request`: all they said of it, when IMPEX had asked
+ * for something in between (E-2016).
+ */
+export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel">; userText: string; request?: string; tainted: () => boolean; now: () => number; zone?: () => string | undefined }) {
   // The first line of each result can be read by the person as it is (closing.ts); the id is for the model alone.
   const say = (at: number) => sayWhen(at, o.now(), o.zone?.());
   const idNote = (id: string) => aside(`id ${id.slice(0, 8)}, for cancel_reminder.`);
@@ -58,7 +67,7 @@ export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<
     description: "Remind the user at a time: the reminder is sent to them in this chat. Use the current time in the system prompt to work out `at`.",
     risk: "reversible", noReplay: true, input: setInput,
     async run({ text, at, in_minutes }) {
-      if (o.tainted() && !inUsersWords(text, o.userText)) throw new Error("Not set: after reading web pages or a picture, I only set reminders in the user's own words.");
+      if (o.tainted() && !inUsersWords(text, o.request ?? o.userText)) throw new Error("Not set: after reading web pages or a picture, I only set reminders in the user's own words.");
       const now = o.now();
       const when = at ? momentOf(at, o.userText, o.zone?.()) : in_minutes ? (o.sentAt ?? now) + in_minutes * 60_000 : NaN;
       if (!Number.isFinite(when)) throw new Error("Give a time: `at` (ISO with offset) or `in_minutes`.");
@@ -94,6 +103,7 @@ export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<
   const cancel: Tool<z.infer<typeof cancelInput>> = {
     name: "cancel_reminder", description: "Cancel one of the user's reminders by its id.", risk: "reversible", input: cancelInput,
     async run({ id }) {
+      if (o.tainted() && !asksToCancel(o.userText)) throw new NotAttempted("Not cancelled: I read web pages, mail or files in this message, and in it the user did not ask to cancel anything.");
       // The short id the user sees: matched among this account's own reminders only.
       const match = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 200).filter((x) => x.id.startsWith(id.toLowerCase()));
       if (match.length !== 1) throw new NotAttempted(match.length ? "That id matches several reminders; give more of it." : "No upcoming reminder has that id.");

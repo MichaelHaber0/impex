@@ -65,6 +65,11 @@ export interface ModelErrorFields {
   sentChars?: number;
 }
 
+/** Why a job that repeats often was refused a model: what is left of its day is for his own messages (E-2155). */
+export const KEPT_FOR_HIM = "the rest of its day is kept for Michael's own messages";
+/** No model for such a job because its share of the day is used up: nothing is broken, a later turn has room again (E-2160). */
+export const shareUsedUp = (e: unknown): boolean => e instanceof ModelError && e.attempts.some((a) => a.detail === KEPT_FOR_HIM);
+
 export class ModelError extends Error {
   readonly kind: ErrorKind;
   readonly provider: ProviderId | undefined;

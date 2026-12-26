@@ -2,6 +2,7 @@
 // ledger's stable key. Parts whose outcome is unknown are resent later with the same key by `retryPending`; parts Photon
 // accepted are looked up by `confirmRecent` to learn whether they were delivered. Nothing here re-runs a task.
 import { randomUUID } from "node:crypto";
+import { hideCode } from "../iphone/jobs.ts";
 import { renderReply } from "./render.ts";
 import { stateFor, type DeliveryState, type OutboundContent, type OutboxRow, type PhotonOutbox, type SubmitResult } from "./outbox.ts";
 import { localZone } from "../shared/local-time.ts";
@@ -167,6 +168,8 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
         }
       }
       if (!contents.length) contents.push(...rendered.messages.map((m) => ({ type: "text", format: "plain", text: m }) as const));
+      // Words that would start a shortcut on the phone go out only in `exact` texts, never in a reply a model wrote (E-1507).
+      if (!opts.exact) for (const c of contents) if (c.type === "text") c.text = hideCode(c.text);
       // A native inline reply: the first part answers the message it was asked in.
       if (opts.replyTo && contents[0]) contents[0] = { ...contents[0], replyTo: opts.replyTo };
       // Every part is written before the first is sent, so /stop (cancelQueued) reaches the parts not yet sent.

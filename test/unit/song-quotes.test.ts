@@ -7,7 +7,10 @@ import { BALL_GAME, DAISY } from "./song-services.ts";
 
 const lines = songLines(DAISY);
 const CARD = "write a short birthday card for my mom with a line from daisy bell";
-const check = (answer: string, o: { asked?: string; lines?: string[]; known?: string[] } = {}) => checkLines({ asked: o.asked ?? CARD, answer, lines: o.lines ?? lines, known: o.known ?? [] });
+const check = (answer: string, o: { asked?: string; lines?: string[]; known?: string[] } = {}) => {
+  const { text, wrong, missing } = checkLines({ asked: o.asked ?? CARD, answer, lines: o.lines ?? lines, known: o.known ?? [] });
+  return { text, wrong, missing };
+};
 const fine = (answer: string, o?: Parameters<typeof check>[1]) => assert.deepEqual(check(answer, o), { text: answer, wrong: [], missing: false }, answer);
 
 test("the song's own words for a half-remembered line: the same stretch of it, whole lines where it goes over a line end", () => {
@@ -55,4 +58,28 @@ test("nothing was looked up: only what an answer about a song calls words of it 
 test("somebody who wants other words than the song's gets them", () => {
   fine('"Mommy, Mommy, give me your answer, do!"', { asked: "write a funny version of daisy bell for my mom" });
   fine('"Mommy, Mommy, give me your answer true!"', { asked: "a card with a line from daisy bell but change daisy to mommy" });
+});
+
+// Live on the public line, 2026-12-24: `"Rise!" by ... — the next line is: "..."`. The words between the two quotes were taken for a quote, and the
+// person read that they were IMPEX's own wording.
+test("straight quotes are paired from the left, whatever stands in them", () => {
+  const odd = "They rode away on wheels of silver";
+  for (const title of ["Bell", "Bell!", "Daisy Bell"]) {
+    const answer = `"${title}" by The Bicycles — the next line is: "${odd}."`;
+    assert.deepEqual(check(answer, { asked: "what is the next line of the song daisy bell" }).wrong, [`${odd}.`], title);
+  }
+  assert.equal(check(`'Bell!' by The Bicycles goes 'I'm half crazy, all for the love of you'.`).text, `'Bell!' by The Bicycles goes 'I'm half crazy, all for the love of you'.`);
+  // An inch sign opens nothing.
+  fine(`A 12" record: "I'm half crazy, all for the love of you" is on side one.`);
+});
+
+test("a next line without quotes is a line all the same", () => {
+  const odd = "They rode away on wheels of silver";
+  for (const answer of [`That's Daisy Bell! The next line is: ${odd}`, `Next line: ${odd}`, `The following line goes like this:\n${odd}`, `Daisy Bell!\n\n🎶 ${odd} 🎶`]) assert.deepEqual(check(answer, { asked: "whats next in the song daisy bell" }).wrong, [odd], answer);
+  assert.equal(check("The next line is: It won't be such a stylish marriage", { asked: "whats next in the song daisy bell" }).text, "The next line is: It won't be a stylish marriage");
+  fine("🎶 It won't be a stylish marriage 🎶", { asked: "whats next in the song daisy bell" });
+  fine("The next part is up to you: call her or write to her.", { asked: "what should i do now", lines: [] });
+  assert.deepEqual(check(`The next line is ${odd}`, { asked: "whats next in the song daisy bell" }).wrong, [odd]);
+  // Live, 2026-12-24: an offer is no line.
+  for (const offer of ["Want me to check the next line, or is there something else you need?", "The next part is the chorus, want it?"]) fine(`That's "Daisy Bell" by The Bicycles. ${offer}`, { asked: "whats that song daisy daisy" });
 });

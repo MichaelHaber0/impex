@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { htmlToText } from "../../shared/html.ts";
+import { taskHoldsPrivate } from "../../models/private-data.ts";
 import { qrPng } from "./qr-png.ts";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 
@@ -37,7 +38,8 @@ export function duration(seconds: number): string {
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
 }
 
-export function lookupTools(workspace: string): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+/** `keepsHere`: the running task holds his private business data, which a service that keeps what it is sent must not get (E-93). */
+export function lookupTools(workspace: string, keepsHere: () => boolean = taskHoldsPrivate): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const placeInput = z.object({ query: z.string().min(2).max(200).describe("A place name or address."), max_results: z.number().int().min(1).max(5).optional() }).strict();
   const findPlace: Tool<z.infer<typeof placeInput>> = {
     name: "find_place",
@@ -105,6 +107,8 @@ export function lookupTools(workspace: string): Tool<any>[] { // eslint-disable-
     untrustedOutput: true,
     input: trInput,
     async run({ text, to, from = "en" }, ctx) {
+      // Its terms (read 2026-12-24): every text is stored long term, used to improve its services and licensed to partners.
+      if (keepsHere()) throw new Error("Not sent: MyMemory keeps every text it gets and uses it for its own services, and this task holds private business data. Translate it yourself.");
       const d = await getJson<{ responseData?: { translatedText?: string }; responseStatus?: number; responseDetails?: string }>(ctx, `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${from}|${to}`);
       const out = d.responseData?.translatedText;
       if (!out || (d.responseStatus && d.responseStatus !== 200)) throw new Error(`Translation failed: ${String(d.responseDetails ?? "no result").slice(0, 200)}`);

@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { readOwn } from "../shared/own-files.ts";
 import type { OwnerProof } from "./registry.ts";
 
 export interface StopEntry { at: string; reason: string; by: string }
@@ -22,7 +23,7 @@ export class EmergencyStop {
   // someone set must not disappear because the file was cut off.
   private read(): StopDoc {
     let text: string;
-    try { text = fs.readFileSync(this.file, "utf8"); } catch (e) {
+    try { text = readOwn(this.file).toString("utf8"); } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
       return { global: { at: new Date(this.now()).toISOString(), reason: "the stop file is unreadable: everything is held until the owner resumes", by: "system" } };
     }

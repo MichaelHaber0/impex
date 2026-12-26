@@ -16,3 +16,6 @@ His words must hold a permission phrase and a verb of the action in one sentence
 otherwise ask, and **suspended when the task read outside text** (tainted), exactly like a grant. The use is counted before the
 call runs, so a kill loses a use and never gains one. `IMPEX_AUTONOMY` stays `ask`. Not built: rollback (git and the data
 folder's own backups are the rollback); the audit trail is in `data/authorizations.json` and `authorizations_list`.
+
+Addendum 2026-12-23 (E-1695, ADR-0377): one permission holds after outside text too, the edits of a repair inside its product's folder
+(`gate.ts` `match(call, outside)`). Everything else is suspended there as before, its commands too.

@@ -1,3 +1,4 @@
+import { readStart } from "../shared/read-start.ts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fsSync from "node:fs";
@@ -10,11 +11,12 @@ import { createChatHub, type Attachments } from "../chat/hub.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { createPhotonConnector } from "./connector.ts";
 import { readArtifact } from "../tools/builtin/artifacts.ts";
-import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork } from "./receipts.ts";
+import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork, trustPhotonInbox } from "./receipts.ts";
 import { assertPhotonSendBody, photonCapabilityBrief, photonRequestAllowed } from "./capabilities.ts";
 import { createPhotonOutbox, photonResult, type OutboundContent, type SubmitResult } from "./outbox.ts";
 import { createPhotonDelivery } from "./delivery.ts";
 import { createAggregator } from "./aggregate.ts";
+import { replyContextLine, VOICE_NOTE_PREFIX } from "../shared/bare-words.ts";
 import { inspectAttachment } from "./attachments.ts";
 import { BACKGROUND_HELP, parseBackgroundCommand } from "./background.ts";
 import { createPhotonSignals } from "./signals.ts";
@@ -26,9 +28,10 @@ import { RESTARTING } from "../shared/stopping.ts";
 import { createVoiceMode } from "../call/voice-mode.ts";
 import { splitCallReply, VOICE_NOTE_HINT } from "../call/words.ts";
 import { speakWhole } from "../voice/speak-long.ts";
+import { OPENED } from "../shared/approval.ts";
+import { fencedPlan } from "../shell/fence.ts";
 
 const MAX_FILE = 10 * 1024 * 1024;
-export const VOICE_NOTE_PREFIX = "I sent this voice note. Its transcription is: ";
 const imageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 const mediaTypes: Record<string, string> = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
@@ -48,7 +51,8 @@ export async function wavToM4a(wav: Buffer): Promise<Buffer> {
     const input = path.join(dir, "in.wav"), output = path.join(dir, "out.m4a");
     await fs.writeFile(input, wav);
     await new Promise<void>((resolve, reject) => {
-      const ff = spawn("ffmpeg", ["-loglevel", "error", "-y", "-i", input, "-c:a", "aac", "-b:a", "64k", output], { stdio: "ignore", windowsHide: true });
+      const plan = fencedPlan("ffmpeg", ["-loglevel", "error", "-y", "-i", input, "-c:a", "aac", "-b:a", "64k", output]); // both files lie in the temporary folder, where other programs write too
+      const ff = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true });
       ff.on("error", reject);
       ff.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exit ${code}`))));
     });
@@ -135,6 +139,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
   }
 
   const outbox = createPhotonOutbox(receiptFile);
+  trustPhotonInbox(receiptFile);
   const delivery = createPhotonDelivery({
     outbox,
     submit,
@@ -187,8 +192,10 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     }
     const stat = await fs.stat(resolved);
     if (!stat.isFile() || stat.size > MAX_FILE) throw new Error("The file is too large for iMessage.");
+    const { data, more } = readStart(resolved, MAX_FILE);
+    if (more) throw new Error("The file is too large for iMessage.");
     const ext = path.extname(resolved).toLowerCase();
-    await upload(chat, await fs.readFile(resolved), path.basename(resolved), mediaTypes[ext] ?? "application/octet-stream");
+    await upload(chat, data, path.basename(resolved), mediaTypes[ext] ?? "application/octet-stream");
   }
   // Requests to be answered out loud (ADR-0321), by request number; the standing wish is in its own file.
   const voiceMode = createVoiceMode(path.join(app.config.dataDir, "voice-replies.json"));
@@ -203,6 +210,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     callInvite: () => app.calls.invite(),
     // The PC kill switch and its status, only from the owner's own chat (ADR-0181).
     ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
+    // His own line: full access counts for what he asks here (ADR-0404). The connector heard the word before anything was kept.
+    fullAccess: () => app.safeword.access.forTask("imessage"),
     sendOne: async (chat: string, text) => { await delivery.sendText(chat, text); },
     sendText: (chat: string, text, answers) => sendReply(chat, text, answers),
     sendFile: (chat, file) => sendOwnerFile(chat, file),
@@ -308,7 +317,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         held.delete(chat);
         const said = text.replaceAll(VOICE_NOTE_PREFIX, ""); // his own words only
         // What he replied to inline goes beside his words, never in front of them (E-930).
-        const quoted = text.startsWith("/") ? undefined : meta?.quoted?.map((q) => ({ said: q }));
+        const quoted = text.startsWith("/") ? undefined : meta?.quoted;
         if (text === "/stop") outbox.cancelQueued(chat); // reply parts not yet handed to Photon are dropped too
         if (connector.currentChat() === chat && !stop.signal.aborted) {
           if (text.trim() || attachments) {
@@ -348,7 +357,10 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         }
         const notice = app.pcControl?.takeNotice();
         if (notice) void hub.send(chat, notice).catch(() => {});
-        const claimed = claimPhotonWork(receiptFile, chat);
+        const claimed = claimPhotonWork(receiptFile, chat, undefined, () => {
+          app.logger.warn("photon_inbox_foreign", {});
+          void hub.send(chat, "A message stood in my inbox that did not come from your phone. I did not act on it.").catch(() => {});
+        });
         if (!claimed) break;
         const { id: rowId, work } = claimed;
         if (work.content.type === "message.read") {
@@ -362,6 +374,15 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           ackPhotonWork(receiptFile, [rowId]);
           await hub.send(chat, "I got something I cannot read here (" + work.content.kind.replace(/[._-]+/g, " ") + "). On this line I can read text, voice notes, photos and files. Send what you need as one of those.").catch(() => {});
           continue;
+        }
+        if (work.safeword) {
+          const answer = connector.safewordAnswer(work.messageId);
+          // The word alone also answers the question that waits here, unless it is one that always needs his own yes.
+          const asked = answer?.opened && app.safeword.access.until() ? hub.opened(chat, answer.at) : undefined;
+          const line = !answer ? "I restarted just then, so full access is closed. Say it again if you still need it."
+            : [answer.text, asked ? OPENED[asked] : ""].filter(Boolean).join(" ");
+          await hub.send(chat, line).catch(() => {});
+          if (work.content.type === "text" && !work.content.text) { ackPhotonWork(receiptFile, [rowId]); continue; }
         }
         // "/background silver": the owner's own exact command, handled here without a model call (ADR-0145 addendum).
         const backgroundAsk = work.content.type === "text" ? parseBackgroundCommand(work.content.text) : undefined;
@@ -401,8 +422,11 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
             if (work.content.type === "voice") {
               const transcript = await app.voice.transcribe(bytes, file.type || info.contentType, stop.signal);
               if (!transcript) throw new Error("Voice transcription unavailable.");
+              const words = app.safeword.clean(transcript);
+              if (words !== transcript) await hub.send(chat, "I took your safeword out of that voice note. It only counts when you type it.").catch(() => {});
+              if (!words.trim()) { ackPhotonWork(receiptFile, [rowId]); continue; }
               // Transcription is quoted as data so a misheard slash command cannot run directly.
-              text = VOICE_NOTE_PREFIX + transcript;
+              text = VOICE_NOTE_PREFIX + words;
             } else {
               // Untrusted: typed by its bytes, programs and unsafe archives refused, never run (ADR-0145).
               const inspected = inspectAttachment(bytes, info.filename ?? "attachment", info.contentType);
@@ -427,9 +451,9 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         }
         held.set(chat, [...(held.get(chat) ?? []), rowId]);
         // An inline reply to one of IMPEX's own messages: the model is told which one (the sent note kept in the ledger).
-        const said = work.parentMessageId ? outbox.previewOf(chat, work.parentMessageId) : undefined;
+        const quoted = work.parentMessageId ? outbox.quoteOf(chat, work.parentMessageId) : undefined;
         aggregator.push(chat, text, attachments, hub.asking(chat) ? "asking" : hub.busy(chat) ? "busy" : "idle",
-          { messageId: work.messageId, voice: work.content.type === "voice", ...(said ? { quoted: said } : {}) });
+          { messageId: work.messageId, voice: work.content.type === "voice", ...(quoted ? { quoted } : {}) });
       }
     } catch { app.logger.warn("photon_inbox_unavailable"); }
     finally { draining = false; }

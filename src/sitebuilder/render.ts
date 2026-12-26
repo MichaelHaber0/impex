@@ -4,7 +4,9 @@
 // gives the same files (the year comes from `now`).
 import { designTokens, heroArt, stylesheet, type Tokens } from "./design.ts";
 import type { Credit } from "./images.ts";
-import { pageFile, safeHref, sectionId, type AppSpec, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
+import { esc, markdownLite, rich, says, small } from "./markdown.ts";
+import { plainWords } from "./words.ts";
+import { hasForm, markupTargets, pageFile, plainAddress, safeHref, sectionId, unconnected, type AppSpec, type FormField, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
 
 export interface Rendered {
   /** Every generated file, by path inside the site folder. They are rewritten on every build. */
@@ -17,46 +19,6 @@ export interface Rendered {
   notes: string[];
 }
 
-export const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-const unesc = (s: string): string => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
-
-/** Inline markup of already-escaped text: **bold**, *italic*, [label](address). */
-function inline(escaped: string): string {
-  return escaped
-    .replace(/\[([^\]]{1,120})\]\(([^)\s]{1,300})\)/g, (_m, label: string, href: string) => (safeHref(unesc(href)) ? `<a href="${href}">${label}</a>` : label))
-    .replace(/\*\*([^*]{1,200})\*\*/g, "<strong>$1</strong>")
-    .replace(/(?<![*\w])\*([^*\s][^*]{0,200})\*(?!\w)/g, "<em>$1</em>");
-}
-export const rich = (s: string): string => inline(esc(s));
-
-/** A body of paragraphs, bullets, numbered items and "## " sub-headings. */
-export function markdownLite(body: string): string {
-  const out: string[] = [];
-  for (const block of body.split(/\n{2,}/)) {
-    const lines = block.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
-    if (!lines.length) continue;
-    let i = 0;
-    while (i < lines.length) {
-      const l = lines[i]!;
-      if (/^##\s+/.test(l)) { out.push(`<h3>${rich(l.replace(/^##\s+/, ""))}</h3>`); i++; continue; }
-      if (/^[-*]\s+/.test(l)) {
-        const items: string[] = [];
-        while (i < lines.length && /^[-*]\s+/.test(lines[i]!)) items.push(`<li>${rich(lines[i++]!.replace(/^[-*]\s+/, ""))}</li>`);
-        out.push(`<ul>${items.join("")}</ul>`); continue;
-      }
-      if (/^\d+[.)]\s+/.test(l)) {
-        const items: string[] = [];
-        while (i < lines.length && /^\d+[.)]\s+/.test(lines[i]!)) items.push(`<li>${rich(lines[i++]!.replace(/^\d+[.)]\s+/, ""))}</li>`);
-        out.push(`<ol>${items.join("")}</ol>`); continue;
-      }
-      const para: string[] = [];
-      while (i < lines.length && !/^(?:##\s+|[-*]\s+|\d+[.)]\s+)/.test(lines[i]!)) para.push(lines[i++]!);
-      out.push(`<p>${rich(para.join(" "))}</p>`);
-    }
-  }
-  return out.join("\n");
-}
-
 const href = (h: string): string => esc(h === "" ? "index.html" : h.replace(/^\.?\/(?!\/)/, "").replace(/^$/, "index.html"));
 
 interface Image { src: string; alt: string; width: number; height: number }
@@ -66,55 +28,64 @@ const img = (i: Image, o: { eager?: boolean; cls?: string } = {}): string =>
 const btn = (a: { label: string; href: string; style?: string | undefined }, i = 0): string =>
   `<a class="btn${(a.style ?? (i === 0 ? "primary" : "secondary")) === "secondary" ? " btn-secondary" : a.style === "accent" ? " btn-accent" : ""}" href="${href(a.href)}">${esc(a.label)}</a>`;
 
+/** What a page says at its top when nobody wrote a headline. "Home" is a word for the menu: a home page says what the site is (E-1971). */
+function headline(spec: SiteSpec, page: Page): string {
+  if (page.slug !== "" || (/\S\s+\S/.test(page.title.trim()) && !/^\W*(?:(?:the|our) )?(?:home|main|start|front|landing|index) ?page\W*$/i.test(page.title))) return page.title;
+  const first = page.sections[0];
+  return spec.tagline && first?.type === "hero" && first.text !== spec.tagline ? spec.tagline : spec.name;
+}
+
 interface Ctx { spec: SiteSpec; page: Page; tokens: Tokens; alt: { n: number }; sample: string[]; pageIndex: number }
 
-function head(s: Section, level: 2 | 3 = 2, center = false): string {
-  if (!s.title) return "";
-  const intro = "intro" in s && s.intro ? `<p class="lead">${rich(s.intro)}</p>` : "";
-  return `<div class="section-head${center ? " center" : ""}"><h${level} id="${sectionId(s, 0)}-title">${esc(s.title)}</h${level}>${intro}</div>`;
+function head(s: Section, id: string): string {
+  const intro = "intro" in s && s.intro ? says(s.intro, ' class="lead"') : "";
+  return s.title || intro ? `<div class="section-head">${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${intro}</div>` : "";
 }
+const btns = (actions: ReadonlyArray<{ label: string; href: string; style?: string | undefined }> | undefined, before = 0): string => (actions?.length ? `<div class="btn-row">${actions.map((a, i) => btn(a, i + before)).join("")}</div>` : "");
 
 function renderSection(s: Section, idx: number, c: Ctx): string {
   const id = sectionId(s, idx);
   const alt = c.alt.n++ % 2 === 1;
   const wrap = (inner: string, o: { cls?: string; plain?: boolean } = {}) => {
     const sample = s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : "";
-    return `<section class="${o.plain ? "" : "section"}${alt && !o.plain ? " section-alt" : ""}${o.cls ? ` ${o.cls}` : ""}" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap">${sample}\n${inner}\n</div>\n</section>`;
+    return `<section class="${o.plain ? "" : "section"}${alt && !o.plain ? " section-alt" : ""}${o.cls ? ` ${o.cls}` : ""}" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap">${sample}\n${inner}${"actions" in s ? btns(s.actions) : ""}\n</div>\n</section>`;
   };
-  const h = (t = s.title ? head({ ...s, id } as Section) : "") => t;
+  const h = () => head(s, id), sub = (inner: string) => small(s.title !== undefined, inner);
   switch (s.type) {
     case "hero": {
       c.alt.n--;
       const image = s.image ?? undefined;
       const split = (s.layout ?? "split") === "split";
       const media = split ? `<div class="hero-media">${image ? img(image, { eager: true }) : `<img src="assets/hero.svg" alt="" width="600" height="420" fetchpriority="high">`}</div>` : "";
-      const actions = (s.actions ?? []).length ? `<div class="btn-row">${(s.actions ?? []).map(btn).join("")}</div>` : "";
-      return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}"${s.sample ? " data-impex-sample" : ""} aria-labelledby="${id}-title">\n<div class="wrap">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? c.page.title)}</h1>${s.text ? `<p class="lead">${rich(s.text)}</p>` : ""}${actions}</div>${media}</div></div>\n</section>`;
+      const actions = btns(s.actions);
+      return `<section class="hero ${split ? "hero-split" : "center"}" id="${id}"${s.sample ? " data-impex-sample" : ""} aria-labelledby="${id}-title">\n<div class="wrap">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}<div class="hero-grid"><div>${s.eyebrow ? `<span class="eyebrow">${esc(s.eyebrow)}</span>` : ""}<h1 id="${id}-title">${esc(s.title ?? headline(c.spec, c.page))}</h1>${s.text ? says(s.text, ' class="lead"') : ""}${actions}</div>${media}</div></div>\n</section>`;
     }
     case "features":
-      return wrap(`${h()}<div class="grid">${s.items.map((it) => `<article class="card">${it.icon ? `<div class="icon" aria-hidden="true">${esc(it.icon)}</div>` : ""}<h3>${esc(it.title)}</h3><p>${rich(it.text)}</p></article>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.items.map((it) => `<article class="card">${it.icon ? `<div class="icon" aria-hidden="true">${esc(it.icon)}</div>` : ""}${sub(esc(it.title))}${it.text ? says(it.text) : ""}</article>`).join("")}</div>`);
     case "steps":
-      return wrap(`${h()}<ol class="steps">${s.items.map((it) => `<li><h3>${esc(it.title)}</h3><p>${rich(it.text)}</p></li>`).join("")}</ol>`);
+      return wrap(`${h()}<ol class="steps">${s.items.map((it) => `<li>${sub(esc(it.title))}${it.text ? says(it.text) : ""}</li>`).join("")}</ol>`);
     case "stats":
       return wrap(`${h()}<dl class="stats">${s.items.map((it) => `<div class="stat"><dt>${esc(it.label)}</dt><dd>${esc(it.value)}</dd></div>`).join("")}</dl>`);
     case "pricing":
-      return wrap(`${h()}<div class="grid">${s.plans.map((p) => `<article class="card plan${p.featured ? " plan-featured" : ""}">${p.featured ? `<span class="badge">Most popular</span>` : ""}<h3>${esc(p.name)}</h3><p class="price">${esc(p.price)}${p.period ? ` <small>${esc(p.period)}</small>` : ""}</p><ul>${p.features.map((f) => `<li>${rich(f)}</li>`).join("")}</ul>${p.cta ? btn({ ...p.cta, style: p.cta.style ?? (p.featured ? "primary" : "secondary") }) : ""}</article>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.plans.map((p) => `<article class="card plan${p.featured ? " plan-featured" : ""}">${p.featured ? `<span class="badge">Most popular</span>` : ""}${sub(esc(p.name))}${p.price || p.period ? `<p class="price">${[...(p.price ? [esc(p.price)] : []), ...(p.period ? [`<small>${esc(p.period)}</small>`] : [])].join(" ")}</p>` : ""}${p.features?.length ? `<ul>${p.features.map((f) => `<li>${rich(f)}</li>`).join("")}</ul>` : ""}${p.cta ? btn({ ...p.cta, style: p.cta.style ?? (p.featured ? "primary" : "secondary") }) : ""}</article>`).join("")}</div>`);
     case "testimonials":
-      return wrap(`${h()}<div class="grid">${s.items.map((t) => `<figure class="card quote"><blockquote><p>${rich(t.quote)}</p></blockquote><figcaption>${esc(t.name)}${t.role ? `, ${esc(t.role)}` : ""}</figcaption></figure>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.items.map((t) => `<figure class="card quote"><blockquote>${says(t.quote)}</blockquote>${t.name || t.role ? `<figcaption>${[t.name, t.role].flatMap((x) => (x ? [esc(x)] : [])).join(", ")}</figcaption>` : ""}</figure>`).join("")}</div>`);
     case "faq":
-      return wrap(`${h()}<div class="faq">${s.items.map((q) => `<details><summary>${esc(q.q)}</summary><p>${rich(q.a)}</p></details>`).join("")}</div>`);
+      return wrap(`${h()}<div class="faq">${s.items.map((q) => `<details><summary>${esc(q.q)}</summary>${says(q.a)}</details>`).join("")}</div>`);
     case "gallery":
       return wrap(`${h()}<div class="gallery">${s.images.map((g) => `<figure>${img(g)}${g.caption ? `<figcaption>${esc(g.caption)}</figcaption>` : ""}</figure>`).join("")}</div>`);
     case "cta":
       c.alt.n--;
-      return `<section class="section" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? `<p>${rich(s.text)}</p>` : ""}<div class="btn-row">${btn(s.action)}</div></div></div>\n</section>`;
+      return `<section class="section" id="${id}"${s.sample ? " data-impex-sample" : ""}${s.title ? ` aria-labelledby="${id}-title"` : ""}>\n<div class="wrap"><div class="cta-band">${s.sample ? `<p class="notice" role="note"><strong>Sample content.</strong> Replace this with real information before publishing.</p>` : ""}${s.title ? `<h2 id="${id}-title">${esc(s.title)}</h2>` : ""}${s.text ? says(s.text) : ""}${btns([s.action, ...(s.actions ?? [])])}</div></div>\n</section>`;
     case "contact": return wrap(`${h()}${contactBlock(s, c, id)}`);
-    case "text":
-      return wrap(`${h()}<div class="prose">${markdownLite(s.body)}</div>`);
+    case "text": {
+      const words = `${h()}<div class="prose">${markdownLite(s.body, s.title !== undefined)}</div>`;
+      return wrap(s.image ? `<div class="beside"><div>${words}</div>${img(s.image)}</div>` : words);
+    }
     case "team":
-      return wrap(`${h()}<div class="grid">${s.items.map((p) => `<article class="card person">${p.image ? img(p.image) : ""}<h3>${esc(p.name)}</h3><p class="muted">${esc(p.role)}</p>${p.bio ? `<p>${rich(p.bio)}</p>` : ""}</article>`).join("")}</div>`);
+      return wrap(`${h()}<div class="grid">${s.items.map((p) => `<article class="card person">${p.image ? img(p.image) : ""}${sub(esc(p.name))}${p.role ? `<p class="muted">${esc(p.role)}</p>` : ""}${p.bio ? says(p.bio) : ""}</article>`).join("")}</div>`);
     case "list":
-      return wrap(`${h()}<ul class="items">${s.items.map((it) => `<li><span class="name">${esc(it.name)}</span>${it.price ? `<span class="price">${esc(it.price)}</span>` : ""}${it.text ? `<p class="desc">${rich(it.text)}</p>` : ""}${it.image ? img(it.image) : ""}</li>`).join("")}</ul>`);
+      return wrap(`${h()}<ul class="items">${s.items.map((it) => `<li><span class="name">${esc(it.name)}</span>${it.price ? `<span class="price">${esc(it.price)}</span>` : ""}${it.text ? says(it.text, ' class="desc"') : ""}${it.image ? img(it.image) : ""}</li>`).join("")}</ul>`);
     case "info":
       return wrap(`${h()}<div class="info">${s.groups.map((g) => `<dl><dt>${esc(g.label)}</dt>${g.lines.map((l) => `<dd>${rich(l)}</dd>`).join("")}</dl>`).join("")}</div>`);
     case "html":
@@ -125,6 +96,45 @@ function renderSection(s: Section, idx: number, c: Ctx): string {
 /** A declared-sample contact value, marked so the page check knows it is the example the page says it is (E-899). */
 const mark = (spec: Spec, html: string): string => (sampleContact(spec) ? `<span data-impex-sample>${html}</span>` : html);
 
+const PLAIN_FORM: FormField[] = [{ label: "Your name", type: "text", required: true }, { label: "Your email", type: "email", required: true }, { label: "Message", type: "textarea", required: true }];
+/** The name a field is sent under: "email" and "name" so a form service knows whom to answer, else its label, which is what the owner reads in the message. */
+function fieldNames(fields: readonly FormField[]): string[] {
+  const used = new Set<string>();
+  return fields.map((f) => {
+    const label = f.label.length > 80 ? `${f.label.slice(0, 80).replace(/\s+\S*$/, "")}...` : f.label; // a consent line is a paragraph
+    const usual = f.type === "email" ? "email" : f.type === "textarea" && /^message$/i.test(label) ? "message" : /^(?:your |full |contact )?name$/i.test(label) ? "name" : label;
+    let name = used.has(usual) ? label : usual;
+    for (let n = 2; used.has(name); n++) name = `${label} ${n}`;
+    used.add(name);
+    return name;
+  });
+}
+const COMPANY = /^(?:company|organi[sz]ation|business)$|\b(?:business|company|organi[sz]ation|cafe|café|restaurant|shop|firm) name\b/i;
+function formField(f: FormField, name: string, id: string): string {
+  const need = f.required ? " required" : "", hint = f.hint ? `<p class="hint" id="${id}-hint">${rich(f.hint)}</p>` : "", by = f.hint ? ` aria-describedby="${id}-hint"` : "";
+  const label = `<label for="${id}">${esc(f.label)}</label>`, n = `name="${esc(name)}"`;
+  const fills = f.type === "email" ? "email" : f.type === "tel" ? "tel" : f.type === "url" ? "url" : name === "name" ? "name" : COMPANY.test(f.label) ? "organization" : "";
+  if (f.type === "checkbox") {
+    const box = (text: string, i: number | undefined, value: string) => `<div class="check"><input id="${id}${i === undefined ? "" : `-${i + 1}`}" ${n} type="checkbox" value="${esc(value)}"${i === undefined ? need + by : ""}><label for="${id}${i === undefined ? "" : `-${i + 1}`}">${esc(text)}</label></div>`;
+    return f.options ? `<fieldset class="field"${by}><legend>${esc(f.label)}</legend>${f.options.map((x, i) => box(x, i, x)).join("")}${hint}</fieldset>` : `${box(f.label, undefined, "yes")}${hint}`;
+  }
+  const control = f.type === "textarea" ? `<textarea id="${id}" ${n}${need}${by}></textarea>`
+    : f.type === "select" ? `<select id="${id}" ${n}${need}${by}><option value="">Please choose</option>${(f.options ?? []).map((x) => `<option>${esc(x)}</option>`).join("")}</select>`
+    : `<input id="${id}" ${n} type="${f.type}"${fills ? ` autocomplete="${fills}"` : ""}${f.type === "number" ? ' min="0" step="any"' : ""}${need}${by}>`;
+  return `<div class="field">${label}${control}${hint}</div>`;
+}
+
+/** The questions; those of one group stand together under its heading. */
+function questions(fields: readonly FormField[], one: (i: number) => string): string {
+  let out = "", open: string | undefined;
+  fields.forEach((f, i) => {
+    if (f.group !== open) { out += `${open === undefined ? "" : "</fieldset>\n"}${f.group === undefined ? "" : `<fieldset class="group"><legend>${esc(f.group)}</legend>\n`}`; open = f.group; }
+    out += `${one(i)}\n`;
+  });
+  return `${out}${open === undefined ? "" : "</fieldset>\n"}`;
+}
+/** Where a form goes that nobody has given an address for: it can be filled in and tried, and says that it reaches nobody (E-1413). */
+const NOBODY = "mailto:hello@example.com";
 function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: string): string {
   const k = c.spec.contact ?? {};
   const details: string[] = [];
@@ -133,23 +143,26 @@ function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: stri
   if (k.address) details.push(`<dt>Address</dt><dd>${mark(c.spec, esc(k.address))}</dd>`);
   if (k.hours?.length) details.push(`<dt>Hours</dt>${k.hours.map((x) => `<dd>${mark(c.spec, esc(x))}</dd>`).join("")}`);
   const list = details.length ? `<dl class="info">${details.join("")}</dl>` : "";
-  if (s.form === false || (!k.email && !k.formEndpoint)) return `<div class="prose">${list}</div>`;
-  const post = k.formEndpoint ? `method="post" action="${esc(k.formEndpoint)}"` : `method="post" action="mailto:${esc(k.email!)}" enctype="text/plain"`;
+  if (!hasForm(s)) return `<div class="prose">${list}</div>`;
+  const nobody = unconnected(c.spec, s), post = k.formEndpoint ? `method="post" action="${esc(k.formEndpoint)}"` : `method="post" action="${nobody ? NOBODY : `mailto:${esc(k.email!)}`}" enctype="text/plain"`;
+  const fields = s.fields ?? PLAIN_FORM, names = fieldNames(fields), usual = ["name", "email", "message"];
   const form = `<form class="form" data-impex-form="contact" ${post} aria-labelledby="${id}-form-title">
-<h3 id="${id}-form-title">Send a message</h3>
-<div class="field"><label for="${id}-name">Your name</label><input id="${id}-name" name="name" type="text" autocomplete="name" required></div>
-<div class="field"><label for="${id}-email">Your email</label><input id="${id}-email" name="email" type="email" autocomplete="email" required></div>
-<div class="field"><label for="${id}-message">Message</label><textarea id="${id}-message" name="message" required></textarea></div>
-<div><button class="btn" type="submit">${esc(s.submitLabel ?? "Send message")}</button></div>
-${k.formEndpoint ? "" : `<p class="hint">This opens your email program with the message ready to send.</p>`}
+${small(s.title !== undefined, esc(s.formTitle ?? "Send a message"), ` id="${id}-form-title"`)}
+${questions(fields, (i) => formField(fields[i]!, names[i]!, `${id}-${s.fields ? `field-${i + 1}` : usual[i]}`))}<div><button class="btn" type="submit">${esc(s.submitLabel ?? "Send message")}</button></div>
+${s.formNote ? says(s.formNote, ' class="hint"') : ""}${nobody ? `<p class="hint"><strong>This form is not connected yet:</strong> nothing sent here reaches anybody.</p>` : k.formEndpoint ? "" : `<p class="hint">This opens your email program with the message ready to send.</p>`}
 </form>`;
   return `<div class="grid">${list ? `<div>${list}</div>` : ""}<div>${form}</div></div>`;
 }
 
-const title = (spec: Spec, p: { title: string }, home: boolean): string => {
-  const t = home ? (spec.tagline ? `${spec.name}: ${spec.tagline}` : spec.name) : `${p.title} | ${spec.name}`;
-  return esc(t.length > 70 ? t.slice(0, 67) + "..." : t);
-};
+/** What a browser tab and a search result show: whole words, never cut in the middle (E-1408). */
+function title(spec: Spec, p: { title: string }, home: boolean): string {
+  if (!home) return esc(p.title.toLowerCase().includes(spec.name.toLowerCase()) ? p.title : `${p.title} | ${spec.name}`);
+  const fits = (t: string) => `${spec.name}: ${t}`.length <= 70;
+  let said = spec.tagline ?? "";
+  // As much of the tagline as fits, up to where a thought ends.
+  while (said && !fits(said)) { const at = Math.max(...[", ", "; ", ". ", " - ", " \u2013 ", " \u2014 "].map((x) => said.lastIndexOf(x))); said = at > 0 ? said.slice(0, at) : ""; }
+  return esc(said ? `${spec.name}: ${said}` : spec.name);
+}
 
 function shell(spec: Spec, t: Tokens, o: { page: string; pageTitle: string; description: string; home: boolean; body: string; nav: string; headerAction?: string; extraHead?: string; ld?: string; bodyClass?: string; scripts?: string; noindex?: boolean; now: Date; footer: string }): string {
   const url = spec.baseUrl ? spec.baseUrl.replace(/\/$/, "") : undefined;
@@ -247,9 +260,10 @@ function pagesToNav(spec: SiteSpec, current: Page): string {
 /** Contact details the builder was told are an example (E-897). */
 const sampleContact = (spec: Spec): boolean => spec.contact?.source === "sample" && Boolean(spec.contact.email || spec.contact.phone || spec.contact.address || spec.contact.hours?.length);
 
-function footerFor(spec: Spec, now: Date, pages?: Array<{ file: string; title: string }>, credits = false): string {
+function footerFor(spec: Spec, now: Date, pages?: Array<{ file: string; title: string }>, credits = false, example = false): string {
   const k = spec.contact ?? {};
-  const sampleNote = sampleContact(spec) ? `<p class="notice" role="note"><strong>Sample content.</strong> The contact details on this site are examples. Replace them with the real ones before publishing.</p>` : "";
+  const examples = example ? `The business on this site is an example: its name, people, story, products${sampleContact(spec) ? ", prices and contact details" : " and prices"} are not real.` : sampleContact(spec) ? "The contact details on this site are examples." : "";
+  const sampleNote = examples ? `<p class="notice" role="note"><strong>Sample content.</strong> ${examples} Replace them with the real ones before publishing.</p>` : "";
   const contact = [k.email ? `<li>${mark(spec, `<a href="mailto:${esc(k.email)}">${esc(k.email)}</a>`)}</li>` : "", k.phone ? `<li>${mark(spec, `<a href="tel:${esc(k.phone.replace(/[^+\d]/g, ""))}">${esc(k.phone)}</a>`)}</li>` : "", k.address ? `<li>${mark(spec, esc(k.address))}</li>` : ""].filter(Boolean).join("");
   const links = (spec.footer?.links ?? []).map((l) => `<li><a href="${href(l.href)}">${esc(l.label)}</a></li>`).join("");
   return `<footer class="site-footer">
@@ -261,7 +275,7 @@ ${contact ? `<div><h2>Contact</h2><ul>${contact}</ul></div>` : ""}
 ${links ? `<nav aria-label="More"><h2>More</h2><ul>${links}</ul></nav>` : ""}
 </div>
 ${sampleNote}
-<p class="fine">${esc(spec.footer?.text ?? `\u00a9 ${now.getUTCFullYear()} ${spec.name}. All rights reserved.`)}${credits ? ` <a href="credits.html">Picture credits</a>` : ""}</p>
+<p class="fine">${esc(spec.footer?.text ?? `\u00a9 ${now.getUTCFullYear()} ${spec.name.replace(/\.$/, "")}. All rights reserved.`)}${credits ? ` <a href="credits.html">Picture credits</a>` : ""}</p>
 </div>
 </footer>`;
 }
@@ -273,13 +287,18 @@ function favicon(spec: Spec, t: Tokens): string {
 /** The host's security headers: one strict policy (no inline script or style, nothing from other origins). */
 export function headersFile(spec: Spec): string {
   const form = new Set<string>(["'self'"]);
-  if (spec.contact?.email) form.add("mailto:");
-  if (spec.contact?.formEndpoint) form.add(new URL(spec.contact.formEndpoint).origin);
+  if (spec.contact?.email || (spec.kind === "site" && spec.pages.some((p) => p.sections.some((x) => unconnected(spec, x))))) form.add("mailto:");
+  // The forms in the site's own markup, too: a header that lacks their address blocks them (E-1413).
+  for (const to of [spec.contact?.formEndpoint, ...markupTargets(spec).map((t) => t.to)]) {
+    if (to && plainAddress(to)) form.add(new URL(to).origin);
+    else if (to && /^mailto:/i.test(to)) form.add("mailto:");
+  }
   const csp = `default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'self'; form-action ${[...form].join(" ")}; frame-ancestors 'none'; object-src 'none'`;
   return `/*\n  Content-Security-Policy: ${csp}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()\n  X-Frame-Options: DENY\n`;
 }
 
 const STARTER_CSS = "/* Your own styles. site_build never overwrites this file; the generated stylesheet is assets/styles.css. Use the tokens (var(--brand), var(--space), ...). */\n";
+const STARTER_SITE = "// Your own code for this site. site_build never overwrites this file. Every page loads it, so look first whether the element you want is on the page.\n";
 const STARTER_MAIN = "// Your app's code. site_build never overwrites this file. App.store keeps data in this browser; views are in index.html.\n";
 
 /** Every picture path a spec shows. */
@@ -294,29 +313,48 @@ export function specImages(spec: Spec): Set<string> {
   return out;
 }
 
-/** The credits page (E-736): every credited picture the site shows, its author, licence and source, and that it is stock. */
-function creditsBody(spec: Spec, used: Credit[]): string {
-  // One fact per line: inline pieces side by side wrap into boxes that the overlap check (rightly) cannot tell apart.
-  const item = (c: Credit) => `<li><p><strong>${esc(c.title)}</strong></p><p>By ${esc(c.author)}</p><p>Licence: <a href="${esc(c.licenceUrl || c.source)}">${esc(c.licenceName || c.licence)}</a></p><p>Source: <a href="${esc(c.source)}">its page on Wikimedia Commons</a></p><p>Shown as: ${esc(c.alt)}</p></li>`;
+/**
+ * The credits page (E-736): every stock picture saved for this site, its author, licence and source. One no page shows yet is
+ * named too: a page edited by hand may show it later, and then its licence asks for the credit (live run 1).
+ */
+function creditsBody(spec: Spec, credits: Credit[], shown: ReadonlySet<string>): string {
+  // A link's own words say which picture it leads to; two pictures of one name are told apart by a number.
+  const names = new Map<string, number>();
+  const nameOf = (c: Credit) => { const n = (names.get(c.title) ?? 0) + 1; names.set(c.title, n); return n > 1 ? `${c.title} (${n})` : c.title; };
+  // One fact per line: inline pieces side by side wrap onto a second line, which is harder to read.
+  const item = (c: Credit) => `<li><p><strong>${esc(c.title)}</strong></p><p>By ${esc(c.author)}</p><p>Licence: <a href="${esc(c.licenceUrl || c.source)}">${esc(c.licenceName || c.licence)}</a></p><p>Source: <a href="${esc(c.source)}">${esc(nameOf(c))} on Wikimedia Commons</a></p>${shown.has(c.file) ? `<p>Shown as: ${esc(c.alt)}</p>` : ""}</li>`;
   return `<section class="section"><div class="wrap prose"><h1>Picture credits</h1>
 <p>These pictures are stock photographs from Wikimedia Commons, used under the free licences named here. They are not photographs of ${esc(spec.name)}: they do not show its own premises, products or people.</p>
-<ul>${used.map(item).join("")}</ul>
+<ul>${credits.map(item).join("")}</ul>
 <p>Pictures under a Creative Commons licence (CC BY, CC BY-SA) may be reused by anyone under the same licence, with the credit shown above.</p>
 </div></section>`;
 }
 
-export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[] } = {}): Rendered {
+/** A small picture is shown at its own width at most: blown up it looks soft (live run 1: 480 px shown at 1,088). */
+function smallPictures(spec: Spec): string {
+  const widths = new Set<number>();
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") { const r = v as Record<string, unknown>; if (typeof r.src === "string" && typeof r.width === "number" && r.width > 0 && r.width < 900) widths.add(r.width); Object.values(r).forEach(walk); }
+  };
+  walk(spec);
+  return [...widths].sort((a, b) => a - b).map((w) => `img[width="${w}"]{max-width:min(100%,${w}px);margin-inline:auto}\n`).join("");
+}
+
+export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[]; /** Nobody named this business (facts.ts): every page says that it is an example. */ example?: boolean } = {}): Rendered {
   const now = o.now ?? new Date();
   const shown = specImages(spec);
-  const used = (o.credits ?? []).filter((c) => shown.has(c.file) && /^https:\/\//.test(c.source));
+  const credits = (o.credits ?? []).filter((c) => /^https:\/\//.test(c.source));
+  const used = credits.filter((c) => shown.has(c.file)), idle = credits.filter((c) => !shown.has(c.file));
   const credited = used.length > 0;
   const tokens = designTokens(spec.design ?? {});
   const files = new Map<string, string>();
   const starters = new Map<string, string>([["assets/custom.css", STARTER_CSS]]);
   const notes: string[] = [];
+  if (idle.length) notes.push(`Saved but on no page yet: ${idle.slice(0, 6).map((c) => `${c.file} (${c.alt.slice(0, 60)})`).join(", ")}. Give a picture a place in the description, or leave it.`);
   const sample: string[] = [];
   const baseUrl = spec.baseUrl?.replace(/\/$/, "");
-  files.set("assets/styles.css", stylesheet(tokens));
+  files.set("assets/styles.css", stylesheet(tokens) + smallPictures(spec));
   files.set("assets/site.js", SITE_JS);
   files.set("favicon.svg", favicon(spec, tokens));
   files.set("_headers", headersFile(spec));
@@ -330,16 +368,18 @@ export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[] } = {
     const nav = `<ul>${spec.views.map((v) => `<li><a href="#/${v.slug}" data-nav="${v.slug}">${esc(v.title)}</a></li>`).join("")}</ul>`;
     const body = `<div class="wrap section">\n${spec.views.map((v, i) => `<section data-view="${v.slug}" id="view-${v.slug}" aria-labelledby="view-${v.slug}-title"${i === 0 ? "" : " hidden"}>\n<h1 id="view-${v.slug}-title">${esc(v.title)}</h1>\n${v.html}\n</section>`).join("\n")}\n<noscript><p class="notice">This app needs JavaScript to run.</p></noscript>\n</div>\n<div id="toast" class="toast" role="status" aria-live="polite"></div>`;
     files.set("index.html", shell(spec, tokens, { page: "index.html", pageTitle: title(spec, { title: spec.name }, true), description: description(), home: true, body, nav, now, footer: footerFor(spec, now, undefined, credited), scripts: '<script src="assets/app.js"></script>\n<script src="assets/main.js"></script>' }));
-    if (credited) files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, used), nav: `<ul><li><a href="index.html">Back to ${esc(spec.name)}</a></li></ul>`, now, footer: footerFor(spec, now) }));
+    if (credited) files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, credits, shown), nav: `<ul><li><a href="index.html">Back to ${esc(spec.name)}</a></li></ul>`, now, footer: footerFor(spec, now) }));
     files.set("404.html", shell(spec, tokens, { page: "404.html", pageTitle: esc(`Page not found | ${spec.name}`), description: "That page does not exist.", home: false, noindex: true, body: `<div class="wrap section"><h1>Page not found</h1><p><a href="index.html">Back to ${esc(spec.name)}</a></p></div>`, nav, now, footer: footerFor(spec, now) }));
     files.set("robots.txt", `User-agent: *\nAllow: /\n${baseUrl ? `Sitemap: ${baseUrl}/sitemap.xml\n` : ""}`);
     if (baseUrl) files.set("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n<url><loc>${esc(baseUrl)}/</loc></url>\n</urlset>\n`);
     return { files, starters, tokens, pages, sample, notes };
   }
 
+  // The model is told to put its code there (instead of a <script> in an html section): the pages must load it (E-1402).
+  starters.set("assets/main.js", STARTER_SITE);
   pages = spec.pages.map((p) => ({ file: pageFile(p.slug), title: p.title }));
   const isSample = sampleContact(spec);
-  if (isSample) sample.push("Contact details (email, phone, address or hours made up as an example)");
+  if (isSample) sample.push(`Contact details (${(["email", "phone", "address", "hours"] as const).filter((f) => spec.contact?.[f]?.length).join(", ")} made up as an example)`);
   spec.pages.forEach((page, pageIndex) => {
     const ctx: Ctx = { spec, page, tokens, alt: { n: 0 }, sample, pageIndex };
     const first = page.sections[0];
@@ -348,24 +388,24 @@ export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[] } = {
       return renderSection(s, i, ctx);
     });
     const needsH1 = first?.type !== "hero";
-    const pageHead = needsH1 ? `<section class="section page-head" aria-label="Page title"><div class="wrap"><h1>${esc(page.title)}</h1>${page.description ? `<p class="lead">${rich(page.description)}</p>` : ""}</div></section>` : "";
+    const pageHead = needsH1 ? `<section class="section page-head" aria-label="Page title"><div class="wrap"><h1>${esc(headline(spec, page))}</h1>${page.description ? `<p class="lead">${rich(page.description)}</p>` : ""}</div></section>` : "";
     const ld: unknown[] = [];
     const hasLocal = Boolean(!isSample && (spec.contact?.address || spec.contact?.phone));
     if (page.slug === "") {
       ld.push({ "@context": "https://schema.org", "@type": hasLocal ? "LocalBusiness" : "Organization", name: spec.name, ...(baseUrl ? { url: baseUrl + "/" } : {}), ...(!isSample && spec.contact?.phone ? { telephone: spec.contact.phone } : {}), ...(!isSample && spec.contact?.email ? { email: spec.contact.email } : {}), ...(!isSample && spec.contact?.address ? { address: spec.contact.address } : {}) });
     }
-    for (const s of page.sections) if (s.type === "faq") ld.push({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: s.items.map((q) => ({ "@type": "Question", name: q.q, acceptedAnswer: { "@type": "Answer", text: q.a } })) });
+    for (const s of page.sections) if (s.type === "faq") ld.push({ "@context": "https://schema.org", "@type": "FAQPage", mainEntity: s.items.map((q) => ({ "@type": "Question", name: q.q, acceptedAnswer: { "@type": "Answer", text: plainWords(q.a).replace(/\s*\n\s*/g, " ") } })) });
     const ldHtml = ld.map((x) => `<script type="application/ld+json">${JSON.stringify(x).replace(/</g, "\\u003c")}</script>`).join("\n");
     const file = pageFile(page.slug);
     files.set(file, shell(spec, tokens, {
       page: file, pageTitle: title(spec, page, page.slug === ""), description: description(page.description), home: page.slug === "",
-      body: pageHead + sections.join("\n"), nav: pagesToNav(spec, page), now, ld: ldHtml, footer: footerFor(spec, now, pages, credited),
+      body: pageHead + sections.join("\n"), nav: pagesToNav(spec, page), now, ld: ldHtml, footer: footerFor(spec, now, pages, credited, o.example), scripts: '<script src="assets/main.js"></script>',
     }));
   });
   const nav404 = `<ul><li><a href="index.html">Home</a></li></ul>`;
   files.set("404.html", shell(spec, tokens, { page: "404.html", pageTitle: esc(`Page not found | ${spec.name}`), description: "That page does not exist.", home: false, noindex: true, body: `<section class="section"><div class="wrap"><h1>Page not found</h1><p>The page you wanted is not here. <a href="index.html">Go to the home page</a>.</p></div></section>`, nav: nav404, now, footer: footerFor(spec, now) }));
   if (credited) {
-    files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, used), nav: pagesToNav(spec, { slug: "\u0000credits", title: "", sections: [] } as unknown as Page), now, footer: footerFor(spec, now, pages, true) }));
+    files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, credits, shown), nav: pagesToNav(spec, { slug: "\u0000credits", title: "", sections: [] } as unknown as Page), now, footer: footerFor(spec, now, pages, true) }));
     notes.push(`Picture credits: ${used.length} stock picture(s) from Wikimedia Commons are credited on credits.html (linked from every footer). They are not photographs of ${spec.name}.`);
   }
   // The hero's decorative art, in the palette (used by a hero with no picture of its own).

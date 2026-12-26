@@ -201,7 +201,7 @@ USING IMPEX FROM CLAUDE CODE OR CLAUDE DESKTOP
 ==============================================================================
 
   IMPEX_MODEL_EFFORT       low (default) | medium | high | xhigh | max
-  IMPEX_DAILY_BUDGET_USD   5.00   past this per day only free models answer
+  IMPEX_DAILY_BUDGET_USD   0      only free models answer (the default)
   IMPEX_TASK_BUDGET_USD    0.50   per task
   IMPEX_MAX_STEPS          12     model calls per task
   IMPEX_TASK_TIMEOUT_MS    300000 (5 minutes) per task
