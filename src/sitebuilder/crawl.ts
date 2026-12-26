@@ -197,7 +197,10 @@ export async function crawlSite(open: () => Promise<PageSession>, o: CrawlOption
           if (l.route) { if (!queued.has(key)) { queued.add(key); queue.push(key); } continue; }
           if (!linkStatus.has(key)) {
             stop();
-            const status = await p.evaluate<number>(`fetch(${JSON.stringify(key)}, { cache: "no-store", credentials: "omit" }).then((r) => r.status).catch(() => 0)`, 15_000).catch(() => 0);
+            // No answer at all is not "no page" (that is a 404): a busy computer loses a request now and then, so it is asked again (E-2048).
+            const ask = () => p.evaluate<number>(`fetch(${JSON.stringify(key)}, { cache: "no-store", credentials: "omit" }).then((r) => r.status).catch(() => 0)`, 15_000).catch(() => 0);
+            let status = await ask();
+            for (const pause of [250, 1_000]) { if (status) break; await sleep(pause); stop(); status = await ask(); }
             linkStatus.set(key, status);
             sum.linksChecked++;
             if (status >= 400 || status === 0) { sum.deadLinks++; add({ id: "dead-link", severity: "major", category: "functional", page, message: `The link "${l.text || rel(key)}" goes to ${rel(key)}, which answers ${status ? `HTTP ${status}` : "nothing"} on the preview.`, where: rel(key), fix: "Point the link at a page that exists, or add the page." }); }

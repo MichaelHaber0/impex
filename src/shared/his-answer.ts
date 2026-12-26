@@ -62,6 +62,15 @@ export function needsFromHim(answer: string, done = false): boolean {
   });
 }
 
+/** A question about how a file is to look and about nothing else: IMPEX decides that itself when it has what goes in. */
+const LOOKS = new RegExp(String.raw`^\W*(?:(?:please |just )?(?:tell me|let me know) )?(?:(?:how|what|which)\b[^,;]{0,30}?\b(?:should|would|do|shall)? ?(?:you|I)\b[^,;]{0,30}?\b(?:lay (?:it|them|this) out|laid out|formatted|organi[sz]ed|arranged|format it|lay it out)` +
+  String.raw`|(?:what|which) (?:columns?|layout|format|style|headings?|headers?|colou?rs?)(?: and (?:columns?|layout|format|style|headings?|headers?|colou?rs?))? (?:do|would|should|shall) (?:you|I|it|the (?:sheet|file|spreadsheet))\b(?:(?! and )[^,;]){0,40}|(?:do|would|should|shall) (?:you|I)\b(?:(?! and )[^,;]){0,30}?\b(?:a total row|totals?|headings|headers))\W*$`, "i");
+/** Every question in this short answer is about how the file should look (E-2018). */
+export function asksOnlyLooks(answer: string): boolean {
+  const asks = sentences(answer).filter((s) => needsFromHim(s));
+  return asks.length > 0 && asks.every((s) => LOOKS.test(s));
+}
+
 // E-2012: his next message gives it: "Make a Word document with my prices", "Please send me the list first.", "cut 40, color 90". Read as a request of its own it
 // had no tool that makes a document and no check of what was made: the list written in the chat was called done. It goes on with what he ordered.
 // He writes several things in one message, so each piece is judged by itself: "I'll send the rest later" does not undo "cut 40" in front of it.

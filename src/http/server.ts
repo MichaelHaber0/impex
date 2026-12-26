@@ -116,6 +116,8 @@ const body = z
     fullAccess: z.string().max(200).optional(),
     /** A job from the server's scheduled or background work: nobody is waiting on it, and its text is not Michael's message (E-1690). */
     unattended: z.literal(true).optional(),
+    /** With `unattended`: that work is a scheduled job that repeats often, so it leaves a share of each free model's day to him (E-2162). */
+    often: z.enum(["soon", "today"]).optional(),
     /** The task that wrote this job had read outside text: only `said`, what he wrote himself there, counts as his words, and this task starts marked (E-1691, ADR-0377). */
     outside: z.literal(true).optional(),
     said: z.string().max(20_000).optional(),
@@ -1178,7 +1180,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           ...(parsed.freeOnly ? { freeOnly: true } : {}),
           ...(parsed.via === "phone" ? { handed: parsed.helper ? { helper: parsed.helper } : {} } : {}),
           ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: text } : {}),
-          ...(parsed.unattended ? { unattended: "scheduled or background work on Michael's server", request: text } : {}),
+          ...(parsed.unattended ? { unattended: "scheduled or background work on Michael's server", request: text, ...(parsed.often ? { often: parsed.often } : {}) } : {}),
           ...(marks.outside ? { outside: true, request: strip(marks.said ?? "").left ?? "", brief: "task" in marks ? marks.task : text, opens: text } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
