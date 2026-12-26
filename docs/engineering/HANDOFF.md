@@ -17,6 +17,20 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-24: a coding task no longer uses up the free models, and "done" and "own" are judged by facts (Claude Code, branch claude/project-thread-bbk8rp, draft PR 201; E-320, E-1540..E-1549, E-1580..E-1589, E-1640..E-1649, E-1990..E-1994)
+- Why: one coding job used up the keyless allowance of an hour, asked for its own scratch files, and called finished work "incomplete". The independent review then found 15 faults in the first version, some of them older than this branch.
+- Requests: `brain/intent.ts` (a coding job loads code tools only), `models/` (a request over a stated size is not sent; models that never answer are asked rarely; a model that is free again is asked before the task gives up, E-1543), `app.ts` (where the workspace is).
+- What is outside text: `shared/command-text.ts` and `shared/powershell-text.ts` read a line as bash and PowerShell read it; `builtin/trust.ts`, `code-reach.ts` and `new-files.ts` judge each program by what it can reach, with the scripts it runs; `scratch.ts` keeps which temporary files are the task's own. What is unknown counts as outside; a program whose file was certainly never there ran nothing (E-1991); a script that the line changes or removes after it ran is judged by what the program got (E-1992).
+- What is done: `shared/exit-codes.ts` asks the shell how every program of a pipe ended, `brain/{code-modes,command-kind,evidence,made-good}.ts` settle a failed step only by what does the same or by the file itself, `playbooks/gate.ts` takes files that the request names and a program worked out as the result (E-1990).
+- Guards: `process_start` is held to the same rules as `shell` (E-1647). Every new file of these checks is on the list of safety code.
+- Verified: numbers of the full run in PR 201. Random commands, random nesting and random jobs in a real bash (5.2, 5.3) and a real PowerShell 7 found every hole that hand-written examples had missed: `command-reading-random.test.ts`, `powershell-reading.test.ts`, the reviewer's scripts in `/mnt/project-files/qa/pr201-review/`.
+- Live (keyless, cloud container, not a rate): `docs/evals/coding-live-2026-12-22.md`, six runs of the four coding jobs: 3 of 4 passed before, with the first version and with the last one, 2 of 4 in the three between. t4 cannot pass without a key; the other misses were a time limit, the router giving up (E-1543) and a model that changed a print format. 28% to 48% fewer characters than before.
+- Live on the owner's PC with main 04699b35 (without this branch): website test PASS, business playbooks 3 of 8 (`docs/evals/playbooks-live-2026-12-23.md`).
+- Not verified: this branch on the PC or the server, any keyed provider.
+- 2026-12-25: joined with main 4c88a41c, plus E-2161 and E-2162. Background programs are now held by main's own guard (ADR-0408); the router's wait for a freed model is main's (E-1431), which covers E-1543.
+- Lessons: let the shell say how a program ended, never a printed summary; a random test needs new seeds after every fix; a file split off from a safety check goes onto the list with it.
+- Open: E-1648 (a program can change permission state without the command naming it; own PR), E-1649 (known limits), E-1585 (a task that asks its own localhost server still asks), E-1586. `eval:coding:live` must never run on the owner's PC: a free model gets a shell.
+
 ## 2026-12-25: public iMessage line on the big release and on df7c4370, and scripts for its moves (Claude Code, branch claude/project-thread-m89wzj, PR #281; E-1306)
 - Changed: `deploy/public-line/` (prepare, try, switch, way back; `README.md`), and `src/public/index.ts`: the line ends when it is asked to stop (E-1306, not on the server yet).
   On the server, on the owner's word each time: 58890260 to 8815500c at 05:17Z, then df7c4370 at 18:45Z. Both units, the broker first.
@@ -33,6 +47,7 @@ Format:
 - Verified: the fence test with a real kernel fence as an ordinary user, red without the cure.
 - Learned: a program that runs "in the fence" in a test with a stand-in fence proves nothing about the fence; after each deploy run one workspace program on the server.
 - Live as deploy 23: 7c54dacd on the server 20:12Z, 2ad3ae60 on the PC 20:13Z; a workspace program, a test run in the fence and a job for the PC worked there.
+- Live as deploy 24: 273d91a4 (PRs 210, 309, 310, 280, 281; PR 311) on the server 21:40Z. The PC was offline: its update, the look inside the server and a live website are owed. Joined next in PR 314: PRs 201 and 313, E-2048 (a lost request is no dead link) and E-2049 (the Linux check's time limit).
 - Not changed, looked at: `shut` in `src/app.ts` leaves out a Linux desktop with the Business OS on and no fence. There the Business OS already refuses to run, and his own shell must not stop.
 
 ## 2026-12-25: a long goal tried away from the owner's IMPEX, and four small faults (Claude Code, branch claude/project-thread-gamt8u, after PR 282; E-2145..E-2151)
@@ -82,7 +97,7 @@ Format:
 ## 2026-12-25: what was asked is done or said not to be done (Claude Code, branch claude/project-thread-5vph5f, follow-up to PR 204; E-492, E-1495, E-1877..E-1879, E-2010..E-2018)
 - Changed: `src/shared/his-answer.ts` (the fact given after IMPEX's question goes on with the order, both lines), `src/brain/orders.ts` ("done" against the record), `file-claims.ts`, `deliverables.ts` (ordered or perhaps), `src/public/{claims,conversation,files,reminders}.ts` (a missing file goes back once).
 - Verified: whole suite on the joined code (main 390de87e) 5,334 pass, 0 fail, 14 skipped; the seven evals (reliability 54/54). Models mocked.
-- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed. Merged 2026-12-25; E-2022 (three more wordings, a slow check) follows on the same branch: 2,224 tests around it pass.
+- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed. Merged 2026-12-25; E-2022..E-2027 merged after it (PRs 291, 310). E-2018, E-2024 and E-2026 (layout question, swapped shop, dictated rule) are on the same branch; mocked only.
 - Live: one talk of the public line on free models: PDF and weather after a question came, the spreadsheet did not (E-2018). One talk is no rate; the 20 everyday jobs were not run again on this code.
 - Not verified: PC, server, mailbox jobs. Known misses: a request with two orders of which one was done passes.
 

@@ -6,8 +6,8 @@ import { computeCost, type UsageTracker } from "./usage.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
 import { isFree } from "./catalog.ts";
-import { COUNT_SLACK, createLedger, GATEWAY_WORDS, parseRateMessage, sharedAllowance, type Call, type Ledger } from "./limits.ts";
-import { SLIM_BELOW, slimTools, startsTurn, tinyTools, toolsWithin } from "./providers/fit.ts";
+import { COUNT_SLACK, createLedger, GATEWAY_WORDS, parseCeiling, parseRateMessage, sharedAllowance, type Call, type Ledger } from "./limits.ts";
+import { fitToBudget, SLIM_BELOW, slimTools, startsTurn, tinyTools, toolsWithin, wireChars } from "./providers/fit.ts";
 import type { Effort } from "../config/index.ts";
 import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId, ToolSpec } from "./types.ts";
 
@@ -131,6 +131,10 @@ const SMALL_TALK_ROOM = 4_000;
 
 /** The skip of a model whose whole per-minute allowance is smaller than the request (never waited for). */
 const OVER_ALLOWANCE = "the request is larger than this model's allowance";
+/** The start of the skip of a model whose provider allows no request this big, whatever is left of its allowance (E-1544). */
+const OVER_CEILING = "one request may be ";
+/** Tries in a row without an answer after which a resting model is not asked early while another one answers (E-1545). */
+const HOPELESS_AFTER = 3;
 /** A daily allowance this small is one Michael's own messages need (Gemini's flash models 20, OpenRouter 50, Groq 100). */
 const SMALL_DAY = 100;
 /** How much of it background work may use before it turns to other models. */
@@ -324,6 +328,7 @@ export function createRouter(opts: RouterOptions): Router {
   const modelOff = new Map<string, ErrorKind>();
   const strikes = new Map<string, number>(); // overloaded answers in a row, per model
   const streaks = new Map<string, { kind: ErrorKind; n: number; reqId?: number }>(); // the same failure in a row, per model
+  const misses = new Map<string, number>(); // tries of a model since it last answered, whatever the failure (E-1545)
   const recent = new Map<string, Array<{ ok: boolean; at: number; cls: string }>>(); // the last outcomes per model, with the kind of work and when
   const speed = new Map<string, number>(); // how long each model takes to answer, smoothed over its answers (ms)
   const timeouts = new Map<string, boolean[]>(); // the last 5 tries per model (true = timed out)
@@ -361,6 +366,7 @@ export function createRouter(opts: RouterOptions): Router {
       recent.set(k, r);
     }
     if (ok || !kind) {
+      misses.delete(k);
       streaks.delete(k);
       stalled.clear(); // somebody answered: the connection works
       return;
@@ -375,6 +381,8 @@ export function createRouter(opts: RouterOptions): Router {
       safely("log", () => logger.warn("connection_stalled", { provider: e.provider, model: e.id, providers: stalled.size }));
       return;
     }
+    // A refused request may be the request's fault, and one that never left this computer says nothing about the model.
+    if (kind !== "BAD_REQUEST" && kind !== "NETWORK") misses.set(k, (misses.get(k) ?? 0) + 1);
     const again = kind === "BAD_REQUEST" && st?.kind === kind && reqId !== undefined && st.reqId === reqId;
     const n = st && st.kind === kind ? (again ? st.n : st.n + 1) : 1;
     streaks.set(k, { kind, n, ...(reqId !== undefined ? { reqId } : {}) });
@@ -455,19 +463,53 @@ export function createRouter(opts: RouterOptions): Router {
    */
   const formFor = (req: ModelRequest, cap: number): Form =>
     cap >= SLIM_BELOW ? "full" : cap >= TINY_BELOW && cap >= sizeOf(req, "slim", cap).fixed ? "slim" : "tiny";
+  const ceilings = new WeakMap<object, Map<string, { cap: number; form: Form } | undefined>>();
+  /**
+   * How a request goes under a stated ceiling of characters (E-1544): fitted here as the adapter will fit it, and counted as
+   * the JSON the provider counts. Undefined when even its least form is over: such a model is not asked. Asking it anyway
+   * was a refusal for every request of a task ("16,000 characters max", 13 times in four coding tasks).
+   */
+  const underCeiling = (req: ModelRequest, room: number, cap: number): { cap: number; form: Form } | undefined => {
+    let known = ceilings.get(req);
+    if (!known) ceilings.set(req, (known = new Map()));
+    const id = `${room} ${cap}`;
+    if (known.has(id)) return known.get(id);
+    let found: { cap: number; form: Form } | undefined;
+    for (let own = Math.min(cap, room), before = Infinity, tries = 0; tries < 8 && own > 0; tries++) {
+      const form = formFor(req, own);
+      const { system, tools } = parts(req, form, own);
+      const fitted = fitToBudget(system, withoutImages(req.messages), tools, own);
+      const wire = wireChars(system, fitted.messages, fitted.tools);
+      if (wire <= room) { found = { cap: own, form }; break; }
+      if (wire >= before) break; // nothing left to cut
+      before = wire;
+      own -= Math.max(200, wire - room);
+    }
+    known.set(id, found);
+    return found;
+  };
   /**
    * What this request would weigh for this model once fitted to it, in characters and in the model's tokens. Never
    * less than its fixed part (`floor`): a budget smaller than that is not what the model would receive (seen live:
-   * Groq was offered turns far over its allowance and refused each one).
+   * Groq was offered turns far over its allowance and refused each one). `over`: the provider's stated ceiling, when no
+   * form of the request stays under it.
    */
-  function weight(e: CatalogEntry, req: ModelRequest): { chars: number; floor: number; tokens: number; budget: number | undefined; form: Form; cap: number } {
-    const budget = ledger.budgetChars(key(e));
-    const cap = budget ?? opts.registry.get(e.provider).maxRequestChars ?? Infinity;
-    const form = formFor(req, cap);
+  function weight(e: CatalogEntry, req: ModelRequest): { chars: number; floor: number; tokens: number; budget: number | undefined; form: Form; cap: number; over?: string } {
+    let budget = ledger.budgetChars(key(e));
+    let cap = budget ?? opts.registry.get(e.provider).maxRequestChars ?? Infinity;
+    let form = formFor(req, cap);
+    let over: string | undefined;
+    const ceiling = ledger.ceiling(key(e));
+    if (ceiling?.room !== undefined) {
+      const under = underCeiling(req, ceiling.room, cap);
+      if (under) { budget = cap = under.cap; form = under.form; }
+      else over = `at most ${ceiling.chars!.toLocaleString("en-US")} characters`;
+    }
+    if (ceiling?.tools !== undefined && (parts(req, form, cap).tools?.length ?? 0) > ceiling.tools) over = `at most ${ceiling.tools} tools`;
     const { total, fixed } = sizeOf(req, form, cap);
     const floor = Math.min(total, fixed);
     const chars = Math.max(Math.min(total, cap), floor);
-    return { chars, floor, tokens: ledger.estimate(key(e), chars), budget, form, cap };
+    return { chars, floor, tokens: ledger.estimate(key(e), chars), budget, form, cap, ...(over ? { over } : {}) };
   }
   interface PerRequest {
     id: number;
@@ -639,8 +681,9 @@ export function createRouter(opts: RouterOptions): Router {
         // the refusal says of its allowance is learned, so a request it can never take is skipped up front.
         const said = reply.output ? null : TOO_LARGE_SAID.exec(err.message);
         const meter = parseRateMessage(err.message).meter;
+        const ceiling = parseCeiling(err.message);
         safely("ledger", () => ledger.tooLarge(k, err.sentChars ?? w.chars, {
-          floor: w.floor,
+          floor: w.floor, ...(ceiling ? { ceiling } : {}),
           ...(said ? { limit: Number(said[1]!.replace(/,/g, "")), requested: Number(said[2]!.replace(/,/g, "")), meter: meter === "tpd" ? "tpd" : "tpm" } : {}),
         }, call));
         // Fitted to what was just learned, the request may now be smaller: then it can be sent again at once. If it
@@ -651,9 +694,11 @@ export function createRouter(opts: RouterOptions): Router {
         const sent = err.sentChars ?? w.chars;
         const before = mine.refusedSize.get(k);
         mine.refusedSize.set(k, sent);
-        const smaller = weight(entry, req).chars < sent && (before === undefined || sent < before);
+        const next = weight(entry, req);
+        const smaller = !next.over && next.chars < sent && (before === undefined || sent < before);
         if (!smaller) mine.tooBig.add(k);
-        if (!said && !smaller) modelCooldowns.set(k, { until: now() + 60_000, hard: false });
+        // With its ceiling known the next request is judged by that: one it can take need not wait.
+        if (!said && !ceiling && !smaller) modelCooldowns.set(k, { until: now() + 60_000, hard: false });
         return null;
       }
       if (action === "cooldown") {
@@ -910,7 +955,7 @@ export function createRouter(opts: RouterOptions): Router {
     const share = run && !begun.has(run) ? BACKGROUND_SHARE : RECURRING_SHARE;
     const kept = new Set(req.recurring ? free.filter((c) => dayUsed(c, daySpent) >= share) : []);
     const usable = (hold ? free : candidates).filter((c) => !broke(c, req) && !kept.has(c));
-    const coolFor = (c: CatalogEntry) => cool(c, weight(c, req).tokens);
+    const coolFor = (c: CatalogEntry) => { const w = weight(c, req); return w.over ? { until: Infinity, hard: true } : cool(c, w.tokens); };
     // Usage-based switching (ADR-0031): a model this request would take past the switching point is tried after
     // the ones with more room. It is still there when they cannot answer, so no allowance is ever lost.
     const hot = new Map<string, { at: number; window: string }>();
@@ -1046,7 +1091,8 @@ export function createRouter(opts: RouterOptions): Router {
       }
       const until = coolFor(entry).until;
       if (until > now()) {
-        const detail = Number.isFinite(until) ? `cooling down for ${Math.ceil((until - now()) / 1000)}s` : OVER_ALLOWANCE;
+        const over = weight(entry, req).over;
+        const detail = over ? `${OVER_CEILING}${over}` : Number.isFinite(until) ? `cooling down for ${Math.ceil((until - now()) / 1000)}s` : OVER_ALLOWANCE;
         attempts.push({ ...base, outcome: "skipped", detail, latencyMs: 0 });
         continue;
       }
@@ -1088,10 +1134,22 @@ export function createRouter(opts: RouterOptions): Router {
         .filter((x) => x.cool.hard === hard && x.cool.until > now() && Number.isFinite(x.cool.until))
         .sort((a, b) => a.cool.until - b.cool.until || failedNow(a.c) - failedNow(b.c))[0];
 
+    // A model that failed its last tries one after another is no longer one that "might answer" while one that does answer is
+    // back within a minute: it keeps its own rest instead of being asked early by every request (E-1545). Seen live: in one hour
+    // 73 of a goal's 189 requests went to four models that answered none of them, over a third of what the gateway allows,
+    // because the model that answered every time had to pause after each third call.
+    const notWorthAsking = (): ((c: CatalogEntry) => boolean) => {
+      const failedNow = new Set(attempts.filter((a) => a.outcome === "failed").map((a) => `${a.provider}/${a.model}`));
+      const soon = now() + Math.min(60_000, maxWait, req.maxRateLimitWaitMs ?? maxWait);
+      const oneAnswers = usable.some((c) => speed.has(key(c)) && !misses.has(key(c)) && !failedNow.has(key(c)) && !offWhy(c) && !broke(c, req) && !tooBig.has(key(c)) && coolFor(c).until <= soon);
+      return (c) => oneAnswers && (misses.get(key(c)) ?? 0) >= HOPELESS_AFTER;
+    };
+
     // Everything was skipped for a short, self-imposed cooldown: rather than failing without
     // trying anything, try the model that frees up first. A server-given Retry-After is honored.
     if (!skipCooldowns && attempts.every((a) => a.outcome === "skipped")) {
-      const soonest = waiting(false);
+      const hopeless = notWorthAsking();
+      const soonest = waiting(false, (c) => !hopeless(c));
       if (soonest) {
         const r = await attempt(soonest.c, req, attempts);
         if (r) return r;
@@ -1109,9 +1167,10 @@ export function createRouter(opts: RouterOptions): Router {
       // private request below.
       const refit = (c: CatalogEntry) =>
         !tooBig.has(key(c)) && failedHere.filter((a) => `${a.provider}/${a.model}` === key(c)).every((a) => a.errorKind === "TOO_LARGE") && coolFor(c).until <= now();
+      const hopeless = notWorthAsking();
       const resting = usable
         // A provider's own "come back at" (Retry-After, a used-up allowance) and an empty account are facts, not guesses.
-        .filter((c) => !offWhy(c) && !broke(c, req) && !(hold && !isFree(c)) && (!asked.has(key(c)) || refit(c)) && !coolFor(c).hard && state(c.provider).cooldownUntil <= now() && (!skipCooldowns || coolFor(c).until <= now()))
+        .filter((c) => !offWhy(c) && !broke(c, req) && !(hold && !isFree(c)) && (!asked.has(key(c)) || refit(c)) && !hopeless(c) && !coolFor(c).hard && state(c.provider).cooldownUntil <= now() && (!skipCooldowns || coolFor(c).until <= now()))
         .sort((a, b) => coolFor(a).until - coolFor(b).until)
         .slice(0, 20);
       for (const c of resting) {
@@ -1172,13 +1231,13 @@ export function createRouter(opts: RouterOptions): Router {
         waited += Math.max(waitMs, 1); // always advances, so the loop ends (a freed model is asked once for each rest it was seen in)
       }
       const before = attempts.length;
-      const r = await attempt(nextFree, req, attempts);
+      const r = await attempt(nextFree, req, attempts, req.fast ? quickFor(nextFree) : undefined);
       if (r) return r;
       const kind = attempts[before]?.errorKind;
       if (kind === "BAD_OUTPUT" && !slipped(attempts[before]?.detail)) {
         const again = await attempt(nextFree, req, attempts); // the model slipped: one more go while it is free
         if (again) return again;
-      } else if (kind !== "RATE_LIMIT" && kind !== "TOO_LARGE" && kind !== "TIMEOUT" && kind !== "SERVER" && kind !== "OVERLOADED" && kind !== "NETWORK" && kind !== "BAD_REQUEST") break; // a failure waiting will not fix
+      } else if (!freed && kind !== "RATE_LIMIT" && kind !== "TOO_LARGE" && kind !== "TIMEOUT" && kind !== "SERVER" && kind !== "OVERLOADED" && kind !== "NETWORK" && kind !== "BAD_REQUEST") break; // a failure waiting will not fix
     }
     // Nobody did better than a reply cut off before its text: that is still an answer the caller can act on.
     const cutOff = forRequest(req).cutOff;
@@ -1192,6 +1251,7 @@ export function createRouter(opts: RouterOptions): Router {
     // minute against a 13,500-token mail step). Silent until now, so the failure only said "try again".
     // Said for every request (E-255): which limit was hit, in numbers, is the only thing that tells Michael what to change.
     const overAllowance = candidates.filter((c) => lastTry.get(key(c))?.detail === OVER_ALLOWANCE);
+    const overCeiling = candidates.filter((c) => lastTry.get(key(c))?.detail?.startsWith(OVER_CEILING));
     /** " (it needs about 9,800 tokens; the limit is 8,000 a minute)": the smallest need against the largest minute among them. */
     const allowanceNumbers = (list: CatalogEntry[]): string => {
       const need = Math.min(...list.map((c) => weight(c, req).tokens));
@@ -1201,7 +1261,10 @@ export function createRouter(opts: RouterOptions): Router {
     const byProvider = (list: CatalogEntry[]) =>
       listed([...new Set(list.map((c) => c.provider))].map((p) => `${providerName(p)} (${listed(list.filter((c) => c.provider === p).map((c) => c.id))})`));
     // Said as what happened: a model still shrinking when the tries ran out was not shown unable to take it.
-    const sizeNote = `${tooLong.length ? ` ${byProvider(tooLong)} refused this request as too long${allowanceNumbers(tooLong)}.` : ""}${overAllowance.length ? ` ${byProvider(overAllowance)} cannot take a request this long within ${overAllowance.length === 1 ? "its" : "their"} free allowance per minute${allowanceNumbers(overAllowance)}.` : ""}`;
+    const sizeNote = `${tooLong.length ? ` ${byProvider(tooLong)} refused this request as too long${allowanceNumbers(tooLong)}.` : ""}${overAllowance.length ? ` ${byProvider(overAllowance)} cannot take a request this long within ${overAllowance.length === 1 ? "its" : "their"} free allowance per minute${allowanceNumbers(overAllowance)}.` : ""}${[...new Set(overCeiling.map((c) => weight(c, req).over).filter((o): o is string => o !== undefined))].map((over) => {
+      const list = overCeiling.filter((c) => weight(c, req).over === over);
+      return ` ${byProvider(list)} take${list.length === 1 ? "s" : ""} ${over} in one request, and this one is larger.`;
+    }).join("")}`;
     const span = (ms: number) => (ms < 90_000 ? `${Math.ceil(ms / 1000)} seconds` : ms <= 180 * 60_000 ? `${Math.ceil(ms / 60_000)} minutes` : `${Math.round(ms / 3_600_000)} hours`);
     const back = soonestMs !== undefined && Number.isFinite(soonestMs) && soonestMs > 0
       ? sizeNote ? ` Another model is free again in about ${span(soonestMs)}.` : ` Every model is at its limit; the first is free again in about ${span(soonestMs)}.`

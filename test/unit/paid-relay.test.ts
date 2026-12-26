@@ -122,7 +122,7 @@ test("relay: the task knows his own words: this message, the task it carries on,
 });
 
 /** The server's tool on a stand-in for the PC that knows only the fields it is given. */
-async function sent(wish: ReturnType<typeof handOn>, knows: string[]) {
+async function sent(wish: ReturnType<typeof handOn>, knows: string[], often?: "soon" | "today") {
   const bodies: Array<Record<string, unknown>> = [];
   const f = (async (u: string, init: RequestInit) => {
     if (u.endsWith("/health")) return new Response("{}");
@@ -131,7 +131,7 @@ async function sent(wish: ReturnType<typeof handOn>, knows: string[]) {
     const unknown = Object.keys(b).filter((x) => !knows.includes(x));
     return unknown.length ? new Response(JSON.stringify({ error: `Unrecognized key: "${unknown[0]}"` }), { status: 400 }) : new Response(JSON.stringify({ reply: { text: "Done.", steps: [] } }), { status: 200, headers: { "content-type": "application/json" } });
   }) as unknown as typeof fetch;
-  await pcBridgeTool({ token: TOKEN, fetch: f, paid: () => wish }).run({ task: "Write a haiku." }, { signal: new AbortController().signal } as never);
+  await pcBridgeTool({ token: TOKEN, fetch: f, paid: () => wish, often: () => often }).run({ task: "Write a haiku." }, { signal: new AbortController().signal } as never);
   return bodies.map((b) => Object.keys(b).filter((x) => x !== "text").sort());
 }
 
@@ -145,6 +145,13 @@ test("relay: the job for the PC carries his wish; a PC of an older version gets 
   // That version has no paid model at all: nothing is lost, and the fields it does know (his limits on the PC among them) stay.
   assert.deepEqual(await sent({ freeOnly: true }, older), [["freeOnly", ...base].sort(), base]);
   assert.deepEqual(await sent({ helper: "sonnet" }, ["text"]), [["helper", ...base].sort(), base, []]);
+});
+
+test("E-2162: a frequent job on the server says so to the PC; a PC that does not know the word still gets his wish about paid models", async () => {
+  const older = ["text", "stream", "interactive", "via", "private", "scopes", "freeOnly", "helper"];
+  const base = ["interactive", "stream", "via"];
+  assert.deepEqual(await sent({}, [...older, "often"], "soon"), [["often", ...base].sort()]);
+  assert.deepEqual(await sent({ freeOnly: true }, older, "today"), [["freeOnly", "often", ...base].sort(), ["freeOnly", ...base].sort()]);
 });
 
 test("relay: from his phone through the server to the PC, with everything in between", async (t) => {

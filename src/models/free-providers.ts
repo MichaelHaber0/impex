@@ -5,7 +5,7 @@
 // model list (at start-up and every few hours) and takes the best few. Each model has its own allowance,
 // so more models means more room. Free limits are the providers' own and change without notice: the
 // ledger (limits.ts) learns the real ones from the replies.
-import type { Limits } from "./limits.ts";
+import type { Ceiling, Limits } from "./limits.ts";
 import type { ProviderId } from "./types.ts";
 
 export type FreeProviderId = Exclude<ProviderId, "anthropic" | "groq" | "custom">;
@@ -41,6 +41,8 @@ export interface FreeProvider {
   stream?: boolean;
   /** What is known of its allowance before the first reply (the ledger corrects it). */
   limits?: Limits;
+  /** The most one request may be, where the provider says so for all of its models (E-1544). */
+  ceiling?: Ceiling;
   /** Requests a day for all of its free models together, where the provider counts them so. */
   sharedDay?: number;
   /** The key the service itself publishes for anonymous use (AI Horde's "0000000000"); only text-only endpoints have one. */
@@ -301,8 +303,10 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     fallbackModel: "openai-fast",
     prefer: [/^openai-fast$/, /^openai/],
     avoid: NOT_CHAT,
-    count: 1, vision: false, requestChars: 14_000, maxOutputTokens: 4_096, timeoutMs: 60_000, // it refuses above 16,000 characters, "counting messages and tools" (seen live 2026-12-18)
-    limits: { rpm: 1 },
+    count: 1, vision: false, requestChars: 14_000, maxOutputTokens: 4_096, timeoutMs: 60_000,
+    // "16,000 characters max, counting messages and tools" (seen live 2026-12-18). As JSON: 14,000 by IMPEX's own count of the
+    // text came to more than 16,000 with a few steps of source code in it, and was refused 13 times in four tasks (E-1544).
+    limits: { rpm: 1 }, ceiling: { chars: 16_000 },
   },
   // Checked live 2026-12-02: its free models answer a tool call without a key (ADR-0089). Its own allowance
   // (200 requests an hour per IP) is separate from OpenRouter's 50 a day, though many of its free models are the same.

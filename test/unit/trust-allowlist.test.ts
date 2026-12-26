@@ -22,6 +22,8 @@ const files: Record<string, string> = {
 };
 const o: TrustOptions = { read: (f) => files[path.resolve(f)], ownOwners: ["michaelhaber0"] };
 const third = (c: string, cwd = P) => commandIsThirdParty(c, cwd, o);
+/** A line in PowerShell's words, read as PowerShell reads it wherever the test runs (E-1644). */
+const thirdOnWindows = (c: string) => commandIsThirdParty(c, P, { ...o, platform: "win32" });
 
 test("E-03: package managers that download count as third-party", () => {
   for (const c of ["npm install", "npm i left-pad", "npm ci", "npm update", "npm view react", "npx create-react-app x", "npx --yes cowsay hi", "npx left-pad@1.0.0",
@@ -63,10 +65,11 @@ test("E-03: the local commands of ordinary work stay Michael's own (no taint, no
     "node --test", "node tool.js", "node --import ./x.ts --test test/a.test.ts", "python main.py", "python -m pytest -q", "pytest -q", "python -c \"print(1+1)\"", `node -e "console.log(process.version)"`,
     "./build.sh", "bash build.sh", "cargo build", "cargo test", "go test ./...", "go build", "dotnet build", "dotnet test", "tsc --noEmit", "make", "git status", "git diff -- src", "git log --oneline -5",
     "git commit -am wip", "git add -A", "ls -la", "cat src/app.ts | head -20", "grep -rn TODO src", "echo hello", "uptime", "Get-ChildItem dist", "Get-ChildItem -Recurse src | Select-String TODO",
-    "$r = Get-Content a.txt; $r.Length", "Remove-Item -Recurse important", "dir", "for f in *.ts; do wc -l $f; done", "if [ -f x ]; then echo yes; fi", "X=1 npm test", "cross-env CI=1 npm test",
-    "mkdir -p out && cp a b > /dev/null 2>&1", "foreach ($f in Get-ChildItem) { Write-Host $f.Name }", "(Get-Content a.txt).Length", "[System.IO.File]::ReadAllText('a.txt')", "cd src && ls"]) {
+    "Remove-Item -Recurse important", "dir", "for f in *.ts; do wc -l $f; done", "if [ -f x ]; then echo yes; fi", "X=1 npm test", "cross-env CI=1 npm test",
+    "mkdir -p out && cp a b > /dev/null 2>&1", "cd src && ls"]) {
     assert.equal(third(c), false, c);
   }
+  for (const c of ["$r = Get-Content a.txt; $r.Length", "foreach ($f in Get-ChildItem) { Write-Host $f.Name }", "(Get-Content a.txt).Length", "[System.IO.File]::ReadAllText('a.txt')"]) assert.equal(thirdOnWindows(c), false, c);
 });
 
 test("E-03: remote URLs name their owner", () => {
