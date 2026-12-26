@@ -25,6 +25,8 @@ export interface CheckOptions {
   flows?: Flow[] | undefined;
   /** Flows of earlier checks of this site that this call leaves out (E-1399): run again, unless a given flow that passes covers them. */
   earlier?: Remembered[] | undefined;
+  /** Serious findings of the last check in a browser on these same files: they count when no browser works now (E-2200). */
+  browserFaults?: Finding[] | undefined;
   /** The owner's own words, where they are known: a flow left out is not settled while they ask for what it needs and no page has it (E-1399). */
   said?: string | undefined;
   /** A digest of the files that are checked, kept in the report: a package is made of exactly these. */
@@ -101,6 +103,8 @@ export interface SiteReport {
   complete: boolean;
   /** Why no browser could open the site although this check wanted one: none here, or it did not start. Checking again helps nobody (E-2200). */
   noBrowser?: string | undefined;
+  /** What the last check in a browser found wrong with these same files: it stays true when no browser works later (E-2200). */
+  browserFaults?: Finding[] | undefined;
   notes: string[];
   /** Pictures for the model to look at (main page at the narrowest and the widest viewport). */
   look: Array<{ label: string; png: Buffer }>;
@@ -245,11 +249,11 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
 
   const wantBrowser = o.browser !== false && pages.length > 0 && !stopped;
   const avail = SiteBrowser.available();
-  let noBrowser: string | undefined;
+  let noBrowser: string | undefined, started = false;
   if (wantBrowser && !avail.ok && !o.chrome) { notes.push(avail.reason); noBrowser = "none is installed"; }
   if (wantBrowser && (avail.ok || o.chrome)) {
     const preview = o.preview ?? await startPreview(root, { ...(o.spa ? { spa: true } : {}) });
-    let browser: SiteBrowser | undefined, opened = false;
+    let browser: SiteBrowser | undefined;
     // A stopped task ends the browser at once: whatever call is waiting on it fails, and the loop below notices the stop.
     const onAbort = () => { stopped = true; browser?.kill(); };
     o.signal?.addEventListener("abort", onAbort, { once: true });
@@ -257,11 +261,12 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
       browser = await SiteBrowser.launch({ ...(o.chrome ? { chrome: o.chrome } : {}), ports: [preview.port] });
       halt();
       const page = await browser.newPage();
+      started = true; // from here on a failure may be the site's own: it is never "no browser" (E-2200)
       // A small unmeasured load first: what a just-started browser needs before its first request goes out (20 s and more on a
       // busy Windows computer, E-1393) must not count as the site's speed on a phone.
       const ready = await page.navigate(`${preview.url}/robots.txt`);
       if (!ready.status) throw new Error(ready.error ?? "The browser could not open the preview.");
-      verification = "browser"; opened = true;
+      verification = "browser";
       const was = o.measured;
       if (was) {
         for (const f of was.findings) onPages.add(f);
@@ -354,7 +359,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
       } else {
         notes.push(`The browser checks stopped: ${(e as Error).message.slice(0, 200)}. Only the checks that need no browser ran${verification === "browser" ? " completely; the browser part is partial" : ""}.`);
         findings.add({ id: "browser-failed", severity: "info", category: "tooling", message: `The browser could not complete: ${(e as Error).message.slice(0, 160)}.`, fix: "Run the check again; if it repeats, report it." });
-        if (!opened) noBrowser = (e as Error).message.slice(0, 160).replace(/\.$/, "");
+        if (!started) noBrowser = (e as Error).message.slice(0, 160).replace(/\.$/, "");
         verification = "static";
       }
     } finally {
@@ -365,7 +370,8 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   } else if (wantBrowser) {
     notes.push("Not opened in a browser: layout at each width, rendered contrast, console errors, keyboard focus and clicking through were NOT tested.");
   } else if (stopped) notes.push("Stopped before the browser started: only the file checks ran.");
-  if (verification === "static" && o.flows?.length && !stopped) findings.add({ id: "flows-not-run", severity: noBrowser ? "info" : "major", category: "functional", message: `The functional flows did not run: ${noBrowser ? `no browser works here (${noBrowser})` : "this check read the files only"}.`, fix: noBrowser ? "Nothing to fix in the site: say in your answer that nobody clicked through it." : "Run the check without staticOnly." });
+  if (verification === "static" && o.flows?.length && !stopped) findings.add({ id: "flows-not-run", severity: noBrowser ? "info" : "major", category: "functional", message: `The functional flows did not run: ${noBrowser ? `no browser works here (${noBrowser})` : started ? "the browser stopped during the check" : "this check read the files only"}.`, fix: noBrowser ? "Nothing to fix in the site: say in your answer that nobody clicked through it." : started ? "Run the check again." : "Run the check without staticOnly." });
+  if (noBrowser) for (const f of o.browserFaults ?? []) findings.add(f);
   if (shotsLeftOut) notes.push(`${shotsLeftOut} screenshot(s) were not saved (the workspace's space or the ${Math.round(maxShotBytes / 1e6)} MB screenshot limit); the checks themselves ran.`);
   if (verification === "browser" && o.a11yTree !== false) notes.push(SCREEN_READER_DISCLAIMER);
 
@@ -379,7 +385,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const axDone = allPages.every((p) => axPages.includes(p));
   const complete = !stopped && verification === "browser" && fullWidths && allPages.every((p) => pages.includes(p)) && crawlDone && axDone;
   const report: SiteReport = {
-    ok, verification, dir: o.dir, ...(o.digest !== undefined ? { digest: o.digest } : {}), complete, ...(noBrowser && fullWidths ? { noBrowser } : {}), publishReady: ok && !notReady({ verification, complete, findings: list }), counts, scores: categoryScores(list), findings: list, pages: results.length ? results : pages.map((file) => ({ file, status: 0 })),
+    ok, verification, dir: o.dir, ...(o.digest !== undefined ? { digest: o.digest } : {}), complete, ...(noBrowser && fullWidths ? { noBrowser } : {}), ...(verification === "static" && o.browserFaults?.length ? { browserFaults: o.browserFaults } : {}), publishReady: ok && !notReady({ verification, complete, findings: list }), counts, scores: categoryScores(list), findings: list, pages: results.length ? results : pages.map((file) => ({ file, status: 0 })),
     viewports: viewports.map(viewportLabel), screenshots: shots,
     flows: played.filter((x) => !x.settled).map(({ result: f, from }) => ({ name: f.name, viewport: f.viewport, ok: f.ok, steps: f.steps, errors: f.errors, ...(from ? { from } : {}) })), notes, look, durationMs: Date.now() - t0,
     ...(remember.length ? { remember } : {}), ...(stopped ? { stopped: true } : {}), ...(crawl ? { crawl } : {}), a11yTree: { pages: axPages, ran: axDone && axPages.length > 0, ...(readouts.length > 1 ? { readout: readouts.slice(1), readoutPage: readouts[0]! } : {}) }, ...(shotsLeftOut ? { screenshotsLeftOut: shotsLeftOut } : {}),

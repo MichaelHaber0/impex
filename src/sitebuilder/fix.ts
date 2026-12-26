@@ -116,7 +116,13 @@ export function applyFixes(base: unknown, fixes: Fix[], o: { /** Something is me
         if (last && f.insert && !removal) { between.set(list, [...(between.get(list) ?? []), { at: key as number, value: sets(f, opened(f.value ?? f.beside)) }]); break; }
       } else if (!isObj(here) || NEVER.has(part)) { bad = `${at}: there is no such place.`; break; }
       // A contact section is its form: "form.fields" is the section's own "fields" (E-2202).
-      else if (!last && type === "contact" && real.length === 4 && flat(part) === "form" && !isObj((here as Obj)[part])) continue;
+      else if (!last && type === "contact" && real.length === 4 && flat(part) === "form" && !isObj((here as Obj)[part])) {
+        const next = flat(parts[i + 1]!);
+        if (/^(?:type|id|method|enabled)$/.test(next)) { bad = `${parts.slice(0, i + 2).join(".")}: a form has no such field here.`; break; }
+        if (/^(?:title|heading|headline|name)$/.test(next)) parts[i + 1] = "formTitle";
+        else if (/^(?:text|description|subtitle)$/.test(next)) parts[i + 1] = "intro";
+        continue;
+      }
       else if (!Object.hasOwn(here, part)) {
         if (last && !removal && type === "contact" && real.length === 4) { const { contact } = partInOurWords(real, type, { [part]: f.value ?? f.beside }); if (Object.keys(contact).length) { toSite(contact); break; } }
         key = Object.keys(here).find((k) => flat(k) === flat(part) && flat(k) !== "") ?? sameField(real, type, part, last ? [f.value ?? f.beside, "x"] : /^(?:\d+|\+|-|first|last)$/.test(parts[i + 1]!) ? [[{ zz: 1 }], { zz: 1 }] : [{ zz: 1 }, [{ zz: 1 }]]);

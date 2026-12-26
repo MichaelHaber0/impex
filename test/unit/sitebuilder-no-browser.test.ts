@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { applyFixes } from "../../src/sitebuilder/fix.ts";
+import { findChrome } from "../../src/browser/internal.ts";
 import { siteTools } from "../../src/sitebuilder/tools.ts";
 import type { Tool, ToolContext, ToolOutput } from "../../src/tools/registry.ts";
 import { WorkspaceStore } from "../../src/workspace/store.ts";
@@ -87,4 +88,51 @@ test("E-2202: a correction aimed at the form inside a contact section reaches it
   const sent = after("form.submitLabel", "Send it") as { submitLabel?: string };
   assert.equal(sent.submitLabel, "Send it");
   assert.equal(Object.hasOwn(sent, "form"), false);
+});
+
+test("E-2202: words for the form's own title reach formTitle, and its type is not the section's", () => {
+  const base = { name: "Olive", pages: [{ slug: "", title: "Home", sections: [{ type: "contact", title: "Write", form: true }] }] };
+  const r = applyFixes(base, [{ at: "pages.0.sections.0.form.title", value: "Cafe orders" }]);
+  assert.ok("value" in r);
+  assert.deepEqual((r.value as typeof base).pages[0]!.sections[0], { type: "contact", title: "Write", form: true, formTitle: "Cafe orders" });
+  assert.ok("problems" in applyFixes(base, [{ at: "pages.0.sections.0.form.type", value: "html" }]));
+});
+
+const pages = () => (bistro() as unknown as { pages: Array<{ slug: string; title: string }> }).pages;
+const contactSpec = (section: Record<string, unknown>, contact: Record<string, unknown> | undefined = { email: "hello@olive-bistro.com", source: "owner" }) =>
+  ({ ...bistro(), contact, pages: pages().map((p) => (p.slug === "contact" ? { ...p, sections: [{ type: "contact", title: "Write to us", ...section }] } : p)) });
+const built = async (spec: unknown) => { const x = impex(), b = await x.call("site_build", { spec }); return { text: b.text, page: x.files(/w-[a-z0-9]{12}/.exec(b.text)![0]).read("site/contact.html").toString("utf8") }; };
+
+test("E-2201: a button in a contact section stays a button, and an unusable mail address refuses no build", async () => {
+  for (const s of [{ cta: "Book a table", target: "https://tables.example.org/olive" }, { button: "Book a table", action: "https://tables.example.org/olive" }]) {
+    const { page } = await built(contactSpec(s));
+    assert.match(/<form[^>]*>/.exec(page)![0], /action="mailto:hello@olive-bistro\.com"/, JSON.stringify(s));
+  }
+  assert.match((await built(contactSpec({ cta: "Book a table", target: "https://tables.example.org/olive" }))).page, /<a[^>]*href="https:\/\/tables\.example\.org\/olive"[^>]*>Book a table/);
+  assert.match((await built(contactSpec({ sample: true, action: "mailto:a@real.example,b@real.example" }, undefined))).text, /^Built/);
+  assert.match(/<form[^>]*>/.exec((await built(contactSpec({ action: "https://formspree.io/f/abcdwxyz" }))).page)![0], /action="https:\/\/formspree\.io\/f\/abcdwxyz"/);
+});
+
+test("E-2201: a correction that brings back a missing style file is no \"NOTHING CHANGED\"", async () => {
+  const x = impex(), ws = /w-[a-z0-9]{12}/.exec((await x.call("site_build", { spec: bistro() })).text)![0], fix = [{ at: "pages.0.title", value: pages()[0]!.title }];
+  assert.match((await x.call("site_build", { fix })).text, /NOTHING CHANGED/);
+  x.files(ws).remove("site/assets/custom.css");
+  assert.doesNotMatch((await x.call("site_build", { fix })).text, /NOTHING CHANGED/);
+});
+
+const chrome = findChrome();
+test("E-2200: what a browser found wrong stays wrong when no browser works later, and a page the browser cannot load is no missing browser", { skip: chrome ? false : "no Chrome here" }, async () => {
+  const x = impex(), ws = /w-[a-z0-9]{12}/.exec((await x.call("site_build", { spec: bistro() })).text)![0];
+  x.files(ws).write("site/assets/custom.css", "main{min-width:2400px}");
+  process.env.IMPEX_BROWSER_PATH = chrome!;
+  assert.match((await x.call("site_check", {})).text, /^Result: FAIL[^\n]*Tested in headless Chrome/);
+  process.env.IMPEX_BROWSER_PATH = process.execPath;
+  await x.call("site_check", { staticOnly: true });
+  for (let i = 0; i < 2; i++) assert.match((await x.call("site_check", {})).text, /^Result: FAIL[^\n]*NOT tested in a browser/);
+  await assert.rejects(x.call("site_package", {}), /The last site_check failed/);
+  x.files(ws).write("site/assets/custom.css", "");
+  x.files(ws).write("site/_headers", "/*\n  Content-Disposition: attachment\n");
+  process.env.IMPEX_BROWSER_PATH = chrome!;
+  assert.doesNotMatch((await x.call("site_check", {})).text, /No browser works on this computer/);
+  await assert.rejects(x.call("site_package", {}), /not a complete test|The last site_check failed/);
 });

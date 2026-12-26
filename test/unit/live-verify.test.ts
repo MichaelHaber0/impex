@@ -246,7 +246,10 @@ test("site: a site no browser opened is left to a person, not called one without
     const v = verdict(steps);
     assert.equal(v.result, "UNJUDGED", v.evidence);
     assert.match(v.evidence, /no browser opened the site/);
+    assert.doesNotMatch(v.evidence, /removed something/);
   }
+  const gone = step("site_build", { input: { dir: "site", fix: [{ at: "pages.0.sections.0", value: null }], removed: "not needed" } });
+  assert.match(verdict([step("site_build", { input: whole }), gone]).evidence, /removed something: look whether the form is still there/);
   assert.match(verdict([step("site_build", { input: { dir: "site", spec: "{}" } })]).evidence, /no wholesale inquiry form/);
 });
 

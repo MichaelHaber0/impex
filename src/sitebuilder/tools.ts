@@ -364,7 +364,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const byHand: string[] = [];
       for (const rel of changedSince(ws, dir)) if (ws.exists(`${dir}/${rel}`)) { const now = ws.read(`${dir}/${rel}`); if (out.files.get(rel) !== now.toString("utf8")) { ws.write(`${dir}/.site/edited/${rel}`, now); ws.noteWritten(`${dir}/.site/edited/${rel}`, ws.isUntrusted(`${dir}/${rel}`)); byHand.push(rel); } }
       // A correction that shows nowhere said "Built" like any other, and a model sent it eight times in other words (E-2201).
-      const asBefore = sent.fixed === true && previous.length > 0 && previous.every((f) => out.files.has(f)) && [...out.files].every(([rel, content]) => ws.exists(`${dir}/${rel}`) && ws.read(`${dir}/${rel}`).equals(Buffer.from(content)));
+      const asBefore = sent.fixed === true && [...out.starters].every(([rel]) => ws.exists(`${dir}/${rel}`)) && previous.length > 0 && previous.every((f) => out.files.has(f)) && [...out.files].every(([rel, content]) => ws.exists(`${dir}/${rel}`) && ws.read(`${dir}/${rel}`).equals(Buffer.from(content)));
       for (const old of previous) if (!out.files.has(old) && ws.exists(`${dir}/${old}`)) ws.remove(`${dir}/${old}`);
       const put = (rel: string, content: string | Buffer) => { ws.write(`${dir}/${rel}`, content); ws.noteWritten(`${dir}/${rel}`, outside); };
       for (const [rel, content] of out.files) put(rel, content);
@@ -512,6 +512,11 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const earlier = rememberedFlows(ws, dir).filter((f) => !flows?.some((g) => sameName(g, f.flow)));
         const keep = whole && digest !== undefined && had?.digest === digest && Date.now() - had.part.at < 60 * 60_000
           && had.part.screenshots.every((s) => ws.exists(`reports/site/${s.file}`)) ? had.part : undefined;
+        let browserFaults: Array<import("./findings.ts").Finding> = [];
+        try {
+          const was = JSON.parse(ws.read("reports/site/site-report.json").toString("utf8")) as Partial<SiteReport>;
+          if (files !== undefined && was.digest === files && was.dir === dir) browserFaults = was.browserFaults ?? (was.verification === "browser" ? (was.findings ?? []).filter((f) => f.severity === "blocker" || f.severity === "major") : []);
+        } catch { /* no check before this one */ }
         const kept = new Set(keep?.screenshots.map((s) => `reports/site/${s.file}`));
         for (const f of ws.list("reports/site")) if (/\.(?:png|json|md)$/i.test(f.path) && !kept.has(f.path)) ws.remove(f.path);
         const room = 256 * 1024;
@@ -531,7 +536,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const unsaid = factsOf(ws, dir).unsaid;
         if (unsaid.length) known = [...known, { id: "facts-unconfirmed", severity: "info", category: "content", message: `Not in the owner's words: ${unsaid.slice(0, 12).join("; ")}.`, fix: "Name them in your answer for the owner to confirm; do not put other invented ones in their place." }];
         const said = o.ownerWords?.()?.said;
-        const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(files !== undefined ? { digest: files } : {}), ...(said ? { said } : {}), ...(known.length ? { known } : {}), ...(keep ? { measured: keep } : {}), ...(flows ? { flows } : {}), ...(whole && earlier.length ? { earlier } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
+        const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(files !== undefined ? { digest: files } : {}), ...(said ? { said } : {}), ...(known.length ? { known } : {}), ...(browserFaults.length ? { browserFaults } : {}), ...(keep ? { measured: keep } : {}), ...(flows ? { flows } : {}), ...(whole && earlier.length ? { earlier } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
         // Kept only if nothing changed while it was measured; a partial check of the same files leaves the older one alone.
         if (r.measured && digest !== undefined && measurable(siteDigest(root), root, i.kind) === digest) measured.set(place, { digest, part: r.measured });
         else if (had && had.digest !== digest) measured.delete(place);

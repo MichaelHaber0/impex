@@ -19,7 +19,8 @@ Format:
 
 ## 2026-12-26: a website is finished without a working browser, and a correction that changes nothing says so (Claude Code, branch claude/project-thread-715u7p; E-2200..E-2203)
 - Changed: `src/sitebuilder/` (check, tools, render, spec-read). A check that wanted a browser and got none keeps the reason (`noBrowser`), does not fail the site for flows it could not run, says what comes next, and `site_package` takes the site as "not tested in a browser". A check with `staticOnly` or of some pages is still no ground to pack. The form uses the example address of the contact details.
-- Verified: 52 test files of the website area green (real headless Chrome); the corrections of the PC run replayed. One live run on keyless models with a browser that never starts (cloud container, $0): packed and delivered after 449 s, 30 model calls, and the reply says nothing was opened in a browser. `live:verify` said FAIL there by its own fault (E-2203); it now says UNJUDGED for such a site.
+- Verified: 52 test files of the website area green after the last change (real headless Chrome, scripted models); the corrections of the PC run replayed. One live run on keyless models with a browser that never starts (cloud container, $0): packed and delivered after 449 s, 30 model calls, and the reply says nothing was opened in a browser. `live:verify` said FAIL there by its own fault (E-2203); it now says UNJUDGED for such a site.
+- Reviewed by a second Claude: 8 findings, all reproduced and fixed with tests. The two serious ones: what a browser found wrong with the same files still counts when no browser works later, and a page a running browser cannot load is no "missing browser".
 - Open: the website test on the owner's PC again (deploy thread), with Chrome starting.
 
 ## 2026-12-25: IMPEX for Windows is live (Claude Code, PRs 277, 278; ADR-0412)
