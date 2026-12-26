@@ -139,6 +139,14 @@ jobs:
           $from = "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download"
           $newest = (Invoke-RestMethod "$from/manifest.json").version
           Invoke-WebRequest "$from/IMPEX-Setup.exe" -OutFile IMPEX-Setup.exe
+          # Windows' own protection looks at the file first, with today's list of threats and with Microsoft's cloud.
+          Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection Enabled -ErrorAction Continue
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate | Out-Null
+          Get-MpComputerStatus | Select-Object AMProductVersion, AntivirusSignatureVersion, RealTimeProtectionEnabled, SmartAppControlState | Format-List
+          Set-Content IMPEX-Setup.exe -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+          & $mp -Scan -ScanType 3 -File "$PWD\IMPEX-Setup.exe" -DisableRemediation
+          if ($LASTEXITCODE) { throw "Defender does not like the file: $LASTEXITCODE" }
           $p = Start-Process .\IMPEX-Setup.exe -ArgumentList "--quiet", "--name", "Visitor" -PassThru
           if (-not $p.WaitForExit(600000)) { throw "the installer did not end" }
           $there = "$env:LOCALAPPDATA\Programs\IMPEX"
@@ -151,3 +159,37 @@ jobs:
           if ($has -ne $newest) { throw "it installed $has, not $newest" }
           & "$there\IMPEX.exe" --check --quiet | Out-Null
           "IMPEX $has is installed and answers."
+
+      # The same app as the release before this one left it: its next start has to bring the newest version.
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $there = "$env:LOCALAPPDATA\Programs\IMPEX"
+          $releases = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $tags = @($releases | Where-Object { $_.tag_name -like "pc-v*" } | Sort-Object { [version]$_.tag_name.Substring(4) } -Descending | ForEach-Object tag_name)
+          if ($tags.Count -lt 2) { "There is no release before this one."; exit 0 }
+          $from = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$($tags[1])"
+          Start-Process "$there\IMPEX.exe" -ArgumentList "--end", "--quiet" -Wait
+          Start-Sleep 3
+          Invoke-WebRequest "$from/manifest.json" -OutFile before.json
+          $before = Get-Content before.json -Raw | ConvertFrom-Json
+          foreach ($part in $before.parts) {
+            Invoke-WebRequest $part.url -OutFile part.zip
+            foreach ($entry in $part.entries) { Remove-Item -Recurse -Force "$there\app\$entry" -ErrorAction SilentlyContinue }
+            tar -xf part.zip -C "$there\app"
+            if ($LASTEXITCODE) { throw "$($part.name) could not be unpacked" }
+          }
+          Copy-Item before.json "$there\state.json" -Force
+          Invoke-WebRequest "$from/IMPEX-Setup.exe" -OutFile "$there\IMPEX.exe"
+          $c = Start-Process "$there\IMPEX.exe" -ArgumentList "--check", "--quiet" -Wait -PassThru
+          if ($c.ExitCode -ne 10) { throw "$($before.version) sees no newer version: $($c.ExitCode)" }
+          $p = Start-Process "$there\IMPEX.exe" -PassThru
+          $has = ""
+          foreach ($i in 1..120) {
+            Start-Sleep 2
+            try { $has = (Get-Content "$there\state.json" -Raw | ConvertFrom-Json).version; Invoke-RestMethod http://127.0.0.1:7700/health -TimeoutSec 3 | Out-Null; if ($has -ne $before.version) { break } } catch { $has = "" }
+          }
+          Get-Content "$there\launcher.log"
+          if ("pc-v$has" -ne $tags[0]) { throw "it has $has, not $($tags[0])" }
+          "IMPEX $($before.version) brought itself to $has and answers."
