@@ -290,14 +290,16 @@ test("E-1608: what he asks IMPEX to remember goes into its memory, not only into
 // ---------------------------------------------------------------- E-1733: 250 dollars were 235 euros by a rate cut to two digits
 
 test("E-1733: a currency rate asked for without an amount is given in full, not rounded to cents first", async () => {
-  const rates: Record<string, number> = { EUR: 0.93545, USD: 0.00641 };
-  const fetchFn = (async (url: string) => new Response(JSON.stringify({ date: "2026-12-22", rates }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
+  // The service since ADR-0400 answers one pair: .../rate/USD/EUR.
+  const rates: Record<string, number> = { "USD/EUR": 0.93545, "JPY/USD": 0.00641 };
+  const fetchFn = (async (url: string) => new Response(JSON.stringify({ date: "2026-12-22", rate: rates[String(url).split("/").slice(-2).join("/")] }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
   const tools = createToolRegistry(worldTools());
   const rate = async (input: unknown) => (await tools.execute({ id: "1", name: "exchange_rate", input }, { signal: new AbortController().signal, now: Date.now, fetch: fetchFn })).text;
+  const NOT_LIVE = ". Not a live price; a bank or card takes a little more.";
   // It said "1 USD = 0.94 EUR (1 USD = 0.93545 EUR, ...)", and the model reckoned with 0.94: 235 instead of 233.86.
-  assert.equal(await rate({ from: "USD", to: "EUR" }), "1 USD = 0.93545 EUR (ECB reference rate of 2026-12-22)");
-  assert.equal(await rate({ from: "JPY", to: "USD", amount: 1 }), "1 JPY = 0.00641 USD (ECB reference rate of 2026-12-22)");
-  assert.equal(await rate({ from: "USD", to: "EUR", amount: 250 }), "250 USD = 233.86 EUR (1 USD = 0.93545 EUR, ECB reference rate of 2026-12-22)");
+  assert.equal(await rate({ from: "USD", to: "EUR" }), `1 USD = 0.93545 EUR (daily rate of 2026-12-22)${NOT_LIVE}`);
+  assert.equal(await rate({ from: "JPY", to: "USD", amount: 1 }), `1 JPY = 0.00641 USD (daily rate of 2026-12-22)${NOT_LIVE}`);
+  assert.equal(await rate({ from: "USD", to: "EUR", amount: 250 }), `250 USD = 233.86 EUR (1 USD = 0.93545 EUR, daily rate of 2026-12-22)${NOT_LIVE}`);
 });
 
 // ---------------------------------------------------------------- E-1734: a tool called by its name and a control word of the model behind it
