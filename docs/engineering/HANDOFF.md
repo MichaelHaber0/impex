@@ -30,6 +30,10 @@ Format:
 - 2026-12-25: joined with main 4c88a41c, plus E-2161 and E-2162. Background programs are now held by main's own guard (ADR-0408); the router's wait for a freed model is main's (E-1431), which covers E-1543.
 - Lessons: let the shell say how a program ended, never a printed summary; a random test needs new seeds after every fix; a file split off from a safety check goes onto the list with it.
 - Open: E-1648 (a program can change permission state without the command naming it; own PR), E-1649 (known limits), E-1585 (a task that asks its own localhost server still asks), E-1586. `eval:coding:live` must never run on the owner's PC: a free model gets a shell.
+## 2026-12-25: IMPEX for Windows is live (Claude Code, PRs 277, 278; ADR-0412)
+Release 1.0.9 (main 89ecaccf) is on GitHub and the button is on theimpex.duckdns.org. Checked from outside: page on computer and phone
+size, the button gives the published file, a fresh Windows installs and starts it. Not checked: a person's own PC, a model's answer there.
+Next release: name a green commit of main in `deploy/live-pc.json`; do it after every approved release, or the download falls behind.
 
 ## 2026-12-25: public iMessage line on the big release and on df7c4370, and scripts for its moves (Claude Code, branch claude/project-thread-m89wzj, PR #281; E-1306)
 - Changed: `deploy/public-line/` (prepare, try, switch, way back; `README.md`), and `src/public/index.ts`: the line ends when it is asked to stop (E-1306, not on the server yet).
