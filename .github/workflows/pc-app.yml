@@ -139,6 +139,14 @@ jobs:
           $from = "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download"
           $newest = (Invoke-RestMethod "$from/manifest.json").version
           Invoke-WebRequest "$from/IMPEX-Setup.exe" -OutFile IMPEX-Setup.exe
+          # Windows' own protection looks at the file first, with today's list of threats and with Microsoft's cloud.
+          Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection Enabled -ErrorAction Continue
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate | Out-Null
+          Get-MpComputerStatus | Select-Object AMProductVersion, AntivirusSignatureVersion, RealTimeProtectionEnabled, SmartAppControlState | Format-List
+          Set-Content IMPEX-Setup.exe -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+          & $mp -Scan -ScanType 3 -File "$PWD\IMPEX-Setup.exe" -DisableRemediation
+          if ($LASTEXITCODE) { throw "Defender does not like the file: $LASTEXITCODE" }
           $p = Start-Process .\IMPEX-Setup.exe -ArgumentList "--quiet", "--name", "Visitor" -PassThru
           if (-not $p.WaitForExit(600000)) { throw "the installer did not end" }
           $there = "$env:LOCALAPPDATA\Programs\IMPEX"
