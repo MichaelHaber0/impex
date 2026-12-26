@@ -23,6 +23,8 @@ test("ignores empty secrets", () => {
 });
 
 test("redacts key-shaped patterns", () => {
+  const tail = redact("key sk-ant-usr-AbC12345.dEf67890/GhI13579 end", []);
+  assert.equal(tail, "key [REDACTED] end", "no part of a key after a dot or a slash stays (E-1896)");
   const out = redact("a sk-ant-api03-XYZ_1-q b gsk_ABC123 c", []);
   assert.equal(out, "a [REDACTED] b [REDACTED] c");
   // Keys Michael might paste into a chat: Pollinations, OpenAI, NVIDIA, Google, GitHub, Telegram, Brevo.

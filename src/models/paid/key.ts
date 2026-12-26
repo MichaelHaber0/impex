@@ -15,8 +15,8 @@ import { isLocked, type KeyLock } from "./lock.ts";
 
 const BODY = String.raw`\d*-[\w.~+/=-]{40,}`;
 /** A key that may call Claude, whatever its kind (E-1896): sk-ant-api, the newer personal sk-ant-usr, and what comes after them. A
- *  sign-in (sk-ant-oat, sk-ant-ort) or an admin key is not one. Whose key it is, Claude says before it is kept. */
-export const isClaudeKey = (s: string): boolean => s.length <= 500 && new RegExp(`^sk-ant-(?!oat|ort|admin)[a-z]+${BODY}$`).test(s);
+ *  sign-in (sk-ant-oat, sk-ant-ort, sk-ant-sid) or an admin key is not one. Whose key it is, Claude says before it is kept. */
+export const isClaudeKey = (s: string): boolean => s.length <= 500 && new RegExp(`^sk-ant-(?!oat|ort|sid|admin)[a-z]+${BODY}$`).test(s);
 /** A text without the keys, sign-ins and admin keys of Claude in it. One that is only an example (sk-ant-your-key-here) stays. */
 export const hideClaudeKeys = (text: string): string => text.replace(new RegExp(`sk-ant-[a-z]+${BODY}`, "g"), "[REDACTED]");
 /** What he pasted, without what a copy can bring along: spaces, line breaks, signs nobody sees, quotes, the name of the setting. */
