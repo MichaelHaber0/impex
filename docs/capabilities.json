@@ -59,17 +59,18 @@
   {
    "id": "keyed-free-providers",
    "area": "models",
-   "name": "Keyed free providers (Groq, Gemini, Cerebras, OpenRouter, Mistral, NVIDIA)",
+   "name": "Keyed free providers (Groq, Gemini, Cerebras, OpenRouter, Mistral, NVIDIA, AIHubMix, InferaFT, Vaaya, OrcaRouter, Zro)",
    "status": "partially-verified",
    "paths": [
     "src/models/free-providers.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/new-free-providers.test.ts"
+     "test/unit/new-free-providers.test.ts",
+     "test/unit/more-free-models-adr0415.test.ts"
     ]
    },
-   "gaps": "No key exists in the container: mocked tests only here. A dated live probe from 2026-12-09 is recorded in docs/engineering/STATUS.md."
+   "gaps": "No key exists in the container: mocked tests only here. A dated live probe from 2026-12-09 is recorded in docs/engineering/STATUS.md. The five of ADR-0415 were never called with a key."
   },
   {
    "id": "claude-provider",

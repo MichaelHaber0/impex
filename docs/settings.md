@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-299 settings in use, 19 retired. 136 are read once at start by `src/config/` (Loader: yes):
+314 settings in use, 19 retired. 151 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -60,6 +60,21 @@ IMPEX never shows, logs or sends.
 | `REQUESTY_API_KEY` (secret) |  | an API key | PC or server | yes | Key for Requesty's free tier, from requesty.ai (free plan, no card); setting it switches Requesty on. |
 | `IMPEX_REQUESTY_MODEL` |  | a model id | PC or server | yes | Fix one Requesty model instead of letting IMPEX choose from its list. |
 | `IMPEX_REQUESTY_BASE_URL` | `https://router.requesty.ai/v1` | an http(s) URL | PC or server | yes | Address of Requesty's OpenAI-compatible API. |
+| `AIHUBMIX_API_KEY` (secret) |  | an API key | PC or server | yes | Key for AIHubMix's free tier, from aihubmix.com (free account, no card; the key is made in its console); setting it switches AIHubMix on. |
+| `IMPEX_AIHUBMIX_MODEL` |  | a model id | PC or server | yes | Fix one AIHubMix model instead of letting IMPEX choose from its list. |
+| `IMPEX_AIHUBMIX_BASE_URL` | `https://aihubmix.com/v1` | an http(s) URL | PC or server | yes | Address of AIHubMix's OpenAI-compatible API. |
+| `INFERAFT_API_KEY` (secret) |  | an API key | PC or server | yes | Key for Inferaft's free tier, from inferaft.com (Google sign-in, no card); setting it switches Inferaft on. |
+| `IMPEX_INFERAFT_MODEL` |  | a model id | PC or server | yes | Fix one Inferaft model instead of letting IMPEX choose from its list. |
+| `IMPEX_INFERAFT_BASE_URL` | `https://inferaft.com/v1` | an http(s) URL | PC or server | yes | Address of Inferaft's OpenAI-compatible API. |
+| `VAAYA_API_KEY` (secret) |  | an API key | PC or server | yes | Key for Vaaya's free tier, from vaaya.ai/free-llm-api/key (no card; needs a GitHub account at least 90 days old); setting it switches Vaaya on. |
+| `IMPEX_VAAYA_MODEL` |  | a model id | PC or server | yes | Fix one Vaaya model instead of letting IMPEX choose from its list. |
+| `IMPEX_VAAYA_BASE_URL` | `https://vaaya.ai/api/llm/v1` | an http(s) URL | PC or server | yes | Address of Vaaya's OpenAI-compatible API. |
+| `ORCAROUTER_API_KEY` (secret) |  | an API key | PC or server | yes | Key for OrcaRouter's free tier, from orcarouter.ai (no card; link a GitHub account in the profile); setting it switches OrcaRouter on. |
+| `IMPEX_ORCAROUTER_MODEL` |  | a model id | PC or server | yes | Fix one OrcaRouter model instead of letting IMPEX choose from its list. |
+| `IMPEX_ORCAROUTER_BASE_URL` | `https://api.orcarouter.ai/v1` | an http(s) URL | PC or server | yes | Address of OrcaRouter's OpenAI-compatible API. |
+| `ZRO_API_KEY` (secret) |  | an API key | PC or server | yes | Key for Zro's free tier, from zro.moonmath.ai (free account, no card); setting it switches Zro on. |
+| `IMPEX_ZRO_MODEL` |  | a model id | PC or server | yes | Fix one Zro model instead of letting IMPEX choose from its list. |
+| `IMPEX_ZRO_BASE_URL` | `https://zro.moonmath.ai/v1` | an http(s) URL | PC or server | yes | Address of Zro's OpenAI-compatible API. |
 | `POLLINATIONS_API_KEY` (secret) |  | an API key | PC or server | no | Optional Pollinations key for generate_image (it can then use the Z-Image Turbo model); without it the open tier is used. |
 | `OPENAI_API_KEY` (secret) |  | an API key | PC or server | yes | OpenAI key for the ask_chatgpt tool, which OpenAI bills per call, so it stays off unless IMPEX_PAID_SERVICES names openai (E-85). |
 | `CLOUDFLARE_ACCOUNT_ID` |  | a 32-character account ID | PC or server | yes | The Cloudflare account Workers AI runs in, shown on its Workers AI page and not a secret; with CLOUDFLARE_API_TOKEN it switches Cloudflare Workers AI on (ADR-0160). |
@@ -69,7 +84,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_SCOUT_TRIAL` | `skip` | skip \| keep | PC or server | yes | Models a provider offers free for evaluation only (NVIDIA): skip them (the scout and the production chain leave them out) or keep them on purpose. |
 | `IMPEX_SWITCH_AT` | `90` | an integer from 50 to 100 (percent) | PC or server | yes | Move to the next model when one has used this share of its minute or its day; 100 waits for the limit. |
 | `IMPEX_MAX_WAIT_MIN` | `3` | an integer from 0 to 720 (minutes) | PC or server | yes | When every model is at its limit, how long one model call waits for the first to free up. |
-| `IMPEX_MODEL_ORDER` |  | comma-separated provider ids: gemini, cerebras, custom, groq, cloudflare, mistral, openrouter, zai, meganova, requesty, nvidia, ollama, kilo, zen, ovh, llm7, pollinations | PC or server | yes | Providers to try first, in this order; the others follow in the default order. |
+| `IMPEX_MODEL_ORDER` |  | comma-separated provider ids: gemini, cerebras, custom, groq, cloudflare, mistral, openrouter, zai, aihubmix, inferaft, vaaya, orcarouter, zro, meganova, requesty, nvidia, ollama, kilo, zen, ovh, llm7, pollinations | PC or server | yes | Providers to try first, in this order; the others follow in the default order. |
 | `IMPEX_MODEL_EFFORT` | `low` | low \| medium \| high \| xhigh \| max | PC or server | yes | Reasoning effort asked of models that support it. |
 | `IMPEX_MAX_TOKENS` | `16000` | an integer from 1 to 128000 | PC or server | yes | The longest reply one model call may write, in tokens. |
 | `IMPEX_TIMEOUT_MS` | `120000` | an integer from 1000 to 600000 | PC or server | yes | How long one model call may take before the next model is tried, in milliseconds. |

@@ -122,7 +122,9 @@ test("every free provider's key name (keyEnv) and the broker's copy of it have a
   for (const p of FREE_PROVIDERS) {
     if (!p.keyEnv) continue;
     assert.equal(settingNamed(p.keyEnv)?.secret, true, `${p.id}: ${p.keyEnv}`);
-    if (!p.keyless && p.id !== "ollama") assert.ok(settingNamed(`IMPEX_BROKER_${p.keyEnv}`), `${p.id}: IMPEX_BROKER_${p.keyEnv}`);
+    // A key that may serve only the owner (ADR-0415) has no copy for the broker, which serves the public line.
+    if (p.ownerOnly) assert.equal(settingNamed(`IMPEX_BROKER_${p.keyEnv}`), undefined, p.id);
+    else if (!p.keyless && p.id !== "ollama") assert.ok(settingNamed(`IMPEX_BROKER_${p.keyEnv}`), `${p.id}: IMPEX_BROKER_${p.keyEnv}`);
   }
   for (const n of ["ZAI_API_KEY", "CLOUDFLARE_API_TOKEN"]) assert.ok(LOADER.has(n) && settingNamed(n), n);
 });

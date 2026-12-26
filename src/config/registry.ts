@@ -60,7 +60,7 @@ export interface Setting {
 }
 
 /** The providers IMPEX tries, in this order unless IMPEX_MODEL_ORDER puts some first. */
-export const DEFAULT_MODEL_ORDER: readonly string[] = ["gemini", "cerebras", "custom", "groq", "cloudflare", "mistral", "openrouter", "zai", "meganova", "requesty", "nvidia", "ollama", "kilo", "zen", "ovh", "llm7", "pollinations"];
+export const DEFAULT_MODEL_ORDER: readonly string[] = ["gemini", "cerebras", "custom", "groq", "cloudflare", "mistral", "openrouter", "zai", "aihubmix", "inferaft", "vaaya", "orcarouter", "zro", "meganova", "requesty", "nvidia", "ollama", "kilo", "zen", "ovh", "llm7", "pollinations"];
 
 const ON_OFF = "on | off";
 
@@ -84,8 +84,8 @@ const providerSettings: Setting[] = FREE_PROVIDERS.flatMap((p): Setting[] => {
   ];
 });
 
-// The broker's own keys for public AI (src/billing/model-broker.ts `modelTransports`): Groq and every keyed provider except the local one.
-const brokerKeys: Setting[] = [{ keyEnv: "GROQ_API_KEY", name: "Groq" }, ...FREE_PROVIDERS.filter((p) => p.keyEnv && !p.keyless && p.id !== "ollama")]
+// The broker's own keys for public AI (src/billing/model-broker.ts `modelTransports`): Groq and every keyed provider except the local one and those for the owner alone.
+const brokerKeys: Setting[] = [{ keyEnv: "GROQ_API_KEY", name: "Groq" }, ...FREE_PROVIDERS.filter((p) => p.keyEnv && !p.keyless && !p.ownerOnly && p.id !== "ollama")]
   .map((p): Setting => ({
     name: `IMPEX_BROKER_${p.keyEnv}`, section: "broker", where: "broker", type: "text", values: "an API key", secret: true,
     about: `The broker's own ${p.name} key for public AI (ADR-0100); the owner agent's key is never used there.`,

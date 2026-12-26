@@ -63,6 +63,7 @@ export const PROVIDER_NAMES: Record<ProviderId, string> = {
   anthropic: "Claude", groq: "Groq", custom: "Custom", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ollama: "Ollama",
   ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo", cloudflare: "Cloudflare", zai: "Z.ai",
   zen: "OpenCode Zen", meganova: "MegaNova", requesty: "Requesty", horde: "AI Horde",
+  aihubmix: "AIHubMix", inferaft: "Inferaft", vaaya: "Vaaya", orcarouter: "OrcaRouter", zro: "Zro",
 };
 
 // Max number of automatic step‑budget extensions before we finally stop and tell Michael.
