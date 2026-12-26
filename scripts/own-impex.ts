@@ -40,7 +40,8 @@ export async function startOwnImpex(root: string, waitMs = 120_000): Promise<Own
     fs.mkdirSync(path.dirname(path.join(app, f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(app, f));
   }
-  for (const d of ["home", "temp"]) fs.mkdirSync(path.join(folder, d));
+  // Windows looks for Chrome's usual folder below USERPROFILE; when AppData/Local is missing there, Chrome ends at once (E-2170).
+  for (const d of ["home/AppData/Local", "home/AppData/Roaming", "temp"]) fs.mkdirSync(path.join(folder, d), { recursive: true });
   fs.symlinkSync(path.join(root, "node_modules"), modules, "junction");
   fs.writeFileSync(path.join(app, "impex.mcp.json"), '{"servers":{}}\n'); // no helper programs from npm
   const port = await freePort(), token = crypto.randomBytes(24).toString("hex"), base = `http://127.0.0.1:${port}`;
