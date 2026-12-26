@@ -169,3 +169,19 @@ test("slow-lcp: a small page that 'loads slowly' is a busy machine (minor); a he
   assert.equal(slowLcp(3000, 2_500_000), undefined);
   assert.equal(slowLcp(5000, 0)?.severity, "major", "no byte count: not guessed away");
 });
+
+test("E-2048: a link whose request is lost once is asked again and is no dead link; one that never answers is", opts, async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "s.css"), CSS);
+  fs.writeFileSync(path.join(dir, "index.html"), doc("Home", `<a href="third.html">Never answers</a>`, `<script src="a.js"></script>`));
+  fs.writeFileSync(path.join(dir, "second.html"), doc("Second", ""));
+  fs.writeFileSync(path.join(dir, "third.html"), doc("Third", ""));
+  // What a busy computer did on GitHub: the request ends without an answer, although the page is there.
+  fs.writeFileSync(path.join(dir, "a.js"), `var real = window.fetch, lost = 0;
+window.fetch = function (u, o) { u = String(u); return /third/.test(u) || (/second/.test(u) && lost++ === 0) ? Promise.reject(new TypeError("Failed to fetch")) : real(u, o); };`);
+  const r = await checkSite({ root: dir, viewports: desktop, a11yTree: false });
+  const dead = r.findings.filter((f) => f.id === "dead-link");
+  assert.deepEqual(dead.map((f) => f.message.match(/goes to (\S+),/)![1]), ["third.html"]);
+  assert.match(dead[0]!.message, /answers nothing/);
+  assert.ok(r.crawl!.pages.includes("second.html"));
+});

@@ -19,7 +19,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 25 # 10 to 15 minutes in 2026-12; at 15 a green run was cut off (E-2135)
+    timeout-minutes: 45 # 19 to 25 minutes at the end of 2026-12; at 15 and at 25 a green run was cut off (E-2135, E-2049)
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
