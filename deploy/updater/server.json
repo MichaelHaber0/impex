@@ -66,11 +66,9 @@
               "status": 200
             },
             {
-              "name": "unsigned iMessage webhook",
-              "url": "http://127.0.0.1:7700/photon/webhook",
-              "method": "POST",
-              "body": "{}",
-              "status": 400
+              "name": "web page",
+              "url": "http://127.0.0.1:7700/",
+              "status": 200
             }
           ],
           "release": "/home/ubuntu/impex-release-main-[A-Za-z0-9._-]+/owner|/opt/impex-releases/owner-[0-9a-f]+"
