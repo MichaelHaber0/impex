@@ -40,7 +40,8 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
   // What Photon knows of the messages IMPEX sent ("pho_msg_out1" is the first one); a test sets it. Unset: "dispatched".
   const states: Record<string, Record<string, unknown>> = {};
   // Photon refuses to take a message back (as it does after two minutes) until a test sets `works`; then it is gone at once.
-  const unsend = { works: false };
+  // `forgets`: Photon then says that it has no such message, instead of showing it with `deletedAt`.
+  const unsend = { works: false, forgets: false };
   const byKey = new Map<string, string>(); // like Photon: a repeated Idempotency-Key gives the first message back, nothing is sent again
   let n = 0;
   const fetchStub = async (resource: Request | string | URL) => {
@@ -73,6 +74,7 @@ export function setup(t: import("node:test").TestContext, replies: (string | Fak
       return new Response(null, { status: 202 });
     }
     const asked = request.method === "GET" ? /\/messages\/([\w-]+)$/.exec(url.pathname)?.[1] : undefined;
+    if (asked && unsend.forgets && states[asked]?.deletedAt) return new Response(JSON.stringify({ type: "https://photon.codes/docs/problems/message-not-found", title: "Message Not Found", status: 404, code: "MESSAGE_NOT_FOUND" }), { status: 404, headers: { "content-type": "application/problem+json" } });
     if (asked) return Response.json(photonMessage(asked, states[asked] ?? {}));
     return Response.json({ id: "pho_msg_act" + ++n, status: "dispatched" }, { status: 202 });
   };

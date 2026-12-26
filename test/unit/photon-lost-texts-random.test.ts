@@ -35,9 +35,10 @@ async function world(seed: number) {
   const special = new Set<string>(); // texts that must never go out twice
   const wrong: string[] = [];
   const lost = random() * 0.6, refuses = random() * 0.2; // how bad this world is
+  const forgets = chance(0.5); // what Photon says about a text that is gone: that it has none, or when it was deleted
   let trouble = { send: random() * 0.3, look: random() * 0.3, takeBack: random() * 0.6 };
   const copy = (id: string) => copies.find((c) => c.id === id)!;
-  const refused = (status?: number) => Object.assign(new Error("no"), status ? { status } : {});
+  const refused = (status?: number, body?: unknown) => Object.assign(new Error("no"), status ? { status, body } : {});
   const never = () => new Promise<never>(() => {});
 
   /** A request: it takes time, its answer may get lost whether it was done or not, and IMPEX may be killed before or after it was done. */
@@ -75,10 +76,14 @@ async function world(seed: number) {
       }),
       lookup: async (_chat, id) => {
         const c = copy(id);
-        const says = await request(of, trouble.look, () => ({
-          status: clock >= c.confirmed ? "delivered" : clock - c.at > 90_000 ? "accepted" : "dispatched",
-          ...(clock >= c.gone ? { deleted: true as const } : {}),
-        }));
+        const says = await request(of, trouble.look, () => {
+          if (chance(0.03)) throw refused(404, "404 page not found"); // from something in front of Photon
+          if (clock >= c.gone && forgets) throw refused(404, { code: "MESSAGE_NOT_FOUND" });
+          return {
+            status: clock >= c.confirmed ? "delivered" : clock - c.at > 90_000 ? "accepted" : "dispatched",
+            ...(clock >= c.gone ? { deleted: true as const } : {}),
+          };
+        });
         if (says.status === "delivered") known.add(id);
         return says;
       },

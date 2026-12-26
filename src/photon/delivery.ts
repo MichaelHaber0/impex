@@ -40,6 +40,8 @@ const WAIT_HERE_MS = 10_000;
 const LOST_AFTER_MS = 60_000, TAKE_BACK_WITHIN_MS = 110_000;
 /** The answers with which Photon refuses to take a text back. After any other error it may have done it. */
 const REFUSED = new Set<unknown>([400, 401, 403, 404, 409, 410, 422]);
+/** Photon's own word that it has no such message. A 404 from something in front of Photon does not carry it and says nothing. */
+const noSuchMessage = (error: unknown) => (error as { body?: { code?: unknown } | null } | null)?.body?.code === "MESSAGE_NOT_FOUND";
 
 /** How every delivery notice begins (its title, which the channel sends before the text). Such a part is never reported itself: a stuck notice makes no other notice. */
 const NOTICE = "iMessage delivery:";
@@ -151,7 +153,10 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
         news++;
       } catch (error) {
         const status = (error as { status?: unknown } | null)?.status;
-        if (status === 404) continue; // Photon no longer has this one
+        if (status === 404) { // Photon no longer has this one: after it was asked to take it back, that means gone, too
+          if (row.again === "asked" && noSuchMessage(error)) { gone.push(row); news++; }
+          continue;
+        }
         // Photon does not answer, and waiting for that takes 20 seconds a question: the rest is asked in the next round.
         if (!silent) deps.warn("photon_lookup_failed", typeof status === "number" ? { status } : {});
         silent = true;

@@ -26,8 +26,8 @@ function sender(t: TestContext, o: { elsewhere?: boolean; takesBack?: boolean; s
   const outbox = createPhotonOutbox(db, () => clock, o.sealed ? { notes } : {});
   const photon: {
     says: Record<string, SubmitResult>; down: boolean; refuses?: number; asked: string[]; sent: number; texts: string[]; keys: Set<string>;
-    slow: number; slowLook: number; unsend: "works" | "accepted" | "refused" | "no answer" | "error 503" | "error 408"; takenBack: string[]; gone: Set<string>; hiccups: number;
-  } = { says: {}, down: false, asked: [], sent: 0, texts: [], keys: new Set(), slow: 0, slowLook: 0, unsend: "works", takenBack: [], gone: new Set(), hiccups: 0 };
+    slow: number; slowLook: number; deletedIs: "deletedAt" | "MESSAGE_NOT_FOUND"; unsend: "works" | "accepted" | "refused" | "no answer" | "error 503" | "error 408"; takenBack: string[]; gone: Set<string>; hiccups: number;
+  } = { says: {}, down: false, asked: [], sent: 0, texts: [], keys: new Set(), slow: 0, slowLook: 0, deletedIs: "deletedAt", unsend: "works", takenBack: [], gone: new Set(), hiccups: 0 };
   const warnings: string[] = [];
   const notices: DeliveryNotice[] = [];
   const start = () => createPhotonDelivery({
@@ -43,6 +43,8 @@ function sender(t: TestContext, o: { elsewhere?: boolean; takesBack?: boolean; s
       photon.asked.push(id);
       clock += photon.slowLook;
       if (photon.down) throw new Error("fetch failed");
+      if (photon.gone.has(id) && photon.deletedIs !== "deletedAt") throw Object.assign(new Error("not found"), { status: 404, body: { code: photon.deletedIs } });
+      if (photon.says[id]?.status === "404") throw Object.assign(new Error("not found"), { status: 404, body: "404 page not found" });
       return { ...(photon.says[id] ?? { status: "dispatched" }), ...(photon.gone.has(id) ? { deleted: true } : {}) };
     },
     wroteAt: () => wroteAt,
@@ -535,6 +537,39 @@ test("after two minutes a text cannot be taken back any more, so it is not tried
   assert.deepEqual(s.photon.takenBack, ["m2", "m3"], "the time was up before the third part");
 });
 
+test("a text Photon no longer knows after it was asked to take it back is gone; a 404 from something in front of Photon says nothing", async (t) => {
+  const s = sender(t, { takesBack: true });
+  s.photon.deletedIs = "MESSAGE_NOT_FOUND";
+  await s.send("Your report is ready.");
+  await s.pass(2 * MIN);
+  assert.deepEqual([s.photon.takenBack, s.photon.texts, s.outbox.counts()], [["m1"], ["Your report is ready.", "Your report is ready."], { cancelled: 1, dispatched: 1 }]);
+
+  const w = sender(t, { takesBack: true });
+  w.photon.unsend = "accepted"; // and never done
+  await w.send("Your report is ready.");
+  await w.pass(MIN);
+  w.photon.says.m1 = { status: "404" };
+  await w.pass(HOUR);
+  assert.deepEqual([w.photon.takenBack, w.photon.sent], [["m1"], 1]);
+});
+
+test("the first text is the trial: until Photon has shown that a text is gone, no other one is taken back while it is open", async (t) => {
+  const s = sender(t, { takesBack: true });
+  s.photon.unsend = "accepted"; // Photon says yes, and nothing shows
+  for (const text of ["one", "two", "three"]) { await s.send(text); await s.pass(10 * MIN); }
+  assert.deepEqual(s.photon.takenBack, ["m1"]);
+  await s.pass(12 * HOUR);
+  await s.send("four");
+  await s.pass(10 * MIN);
+  assert.deepEqual(s.photon.takenBack, ["m1", "m4"], "a new trial after 12 hours");
+  s.photon.gone.add("m4");
+  s.photon.says.m5 = DELIVERED;
+  await s.pass(10 * MIN);
+  assert.equal(s.photon.texts.at(-1), "four");
+  for (const text of ["five", "six"]) { await s.send(text); await s.pass(10 * MIN); }
+  assert.deepEqual(s.photon.takenBack.slice(2), ["m6", "m7"], "proven: one that is still open holds up no other");
+});
+
 test("while Photon is slow each text is taken back right after its last look, not after the looks at all of them", async (t) => {
   const s = sender(t, { takesBack: true });
   for (const text of ["one", "two", "three", "four"]) await s.send(text);
@@ -786,6 +821,16 @@ test("on the real line a read mark is no answer: a lost text still comes again w
   await s.pass(MIN);
   await s.pass(0);
   assert.deepEqual(s.paths.filter((p) => p.startsWith("DELETE")), ["DELETE /v1/projects/pho_prj_local/messages/pho_msg_out2"]);
+  assert.deepEqual(s.texts().slice(1), ["Goal\n\nYour report is ready.", "Goal\n\nYour report is ready."]);
+});
+
+test("on the real line a text Photon no longer knows after it was taken back goes out again as well", async (t) => {
+  const s = await line(t);
+  s.unsend.works = true;
+  s.unsend.forgets = true;
+  await s.tell("Your report is ready.");
+  await s.pass(MIN);
+  await s.pass(0);
   assert.deepEqual(s.texts().slice(1), ["Goal\n\nYour report is ready.", "Goal\n\nYour report is ready."]);
 });
 

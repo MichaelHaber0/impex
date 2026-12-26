@@ -272,11 +272,13 @@ export function createPhotonOutbox(source: string | DatabaseSync, now: () => num
 
     /**
      * Texts written at least `minAgeMs` ago that nobody confirmed and that may be sent once more, oldest first. None from a chat in
-     * which a second copy is not confirmed either and nothing after it: that phone is off, or never confirms anything.
+     * which a second copy is not confirmed either and nothing after it: that phone is off, or never confirms anything. And none while
+     * a first trial is open: before Photon has shown even once that a text is gone, nobody knows whether it really takes one back.
      */
     lost(minAgeMs: number): OutboxRow[] {
       return use((db) => (db.prepare(`SELECT * FROM photon_outbox AS o WHERE again = 'may' AND content IS NOT NULL AND (${OPEN})
-          AND created_at <= ? AND NOT EXISTS (SELECT 1 FROM photon_outbox AS c WHERE c.chat = o.chat AND c.again = 'second'
+          AND created_at <= ? AND (NOT EXISTS (SELECT 1 FROM photon_outbox WHERE again = 'asked') OR EXISTS (SELECT 1 FROM photon_outbox WHERE failure = 'sent_again'))
+          AND NOT EXISTS (SELECT 1 FROM photon_outbox AS c WHERE c.chat = o.chat AND c.again = 'second'
             AND c.state NOT IN ('delivered', 'read', 'failed', 'cancelled') AND c.created_at > COALESCE(
               (SELECT MAX(a.created_at) FROM photon_outbox AS a WHERE a.chat = o.chat AND a.state IN ('delivered', 'read')), 0))
           ORDER BY created_at, part LIMIT 10`).all(now() - minAgeMs) as Record<string, unknown>[]).map((r) => toRow(r)!));

@@ -60,6 +60,10 @@ confirmation is there soon: 116 of 118 at IMPEX's first question, at most 32 sec
    request is written down before it is made, so a lost answer or a restart in between ends the same way. Only a documented refusal (400,
    401, 403, 404, 409, 410, 422) ends the attempt; after any other error the look-ups show whether the text is gone, and Photon is asked
    once more while there is time, also when IMPEX was stopped before Photon heard of it.
+   - "Gone" means that the look-up shows `deletedAt`, or that Photon itself says it has no such message (`MESSAGE_NOT_FOUND`) after it was
+     asked; its documentation leaves open which. A bare 404 says nothing.
+   - The first text is the trial. Until Photon has shown once that a text is gone, no other one is taken back while that one is open (12
+     hours at most): if Photon does something nobody expects, it touches one text and not every sixth.
    - Once per text. A second copy that is not confirmed either is told like any other text (decision 3); one that Photon refuses is told
      at once.
    - Never for a file, for what a shortcut on the phone reads (the job would run twice), for a text that names what he had deleted (its words
@@ -85,7 +89,7 @@ confirmation is there soon: 116 of 118 at IMPEX's first question, at most 32 sec
 ## How it was checked
 Mocked: a stand-in for Photon that answers in the shape of its documentation, read by the real SDK, the real ledger, channel and notifier
 (`photon-confirmation.test.ts`, `photon-delivery.test.ts`, `public-line-load.test.ts`, `imessage-line-view.test.ts`). Each cause has a
-test that failed before; the second copy was also tested by breaking its code in 44 ways, each noticed, and at random: in 5,000 made-up
+test that failed before; the second copy was also tested by breaking its code in 49 ways, each noticed, and at random: in 5,000 made-up
 worlds (Photon loses texts and answers late, wrongly or not at all, IMPEX is killed in the middle of requests, he reads and writes at any
 time) no text stood twice and none vanished without a word; `photon-lost-texts-random.test.ts` repeats 40 of them in every run. Live on the server since
 2026-12-24 22:40Z: the look-ups and Photon's reasons (the numbers above). Not live: the new notices, and taking a text back.
