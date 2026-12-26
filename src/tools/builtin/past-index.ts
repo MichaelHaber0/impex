@@ -36,7 +36,7 @@ function conversation(json: string, file: string, at: string): Row[] {
     const text = m.role === "user" ? hisPart({ ...m, text: m.text }) : m.text;
     if (m.role === "user") {
       const rest = s.messages!.slice(n + 1), next = rest.findIndex((x) => x.role === "user" && !x.internal);
-      marks = marksOf(m.text, m.at, rest.slice(0, next < 0 ? undefined : next).flatMap((x) => x.toolCalls?.map((c) => c.name) ?? [])).join(" ");
+      marks = marksOf(m.request?.trim() || m.text, m.at, rest.slice(0, next < 0 ? undefined : next).flatMap((x) => x.toolCalls?.map((c) => c.name) ?? [])).join(" ");
     }
     if (text.trim()) rows.push({ text: text.slice(0, 4_000), kind: m.role === "user" ? "Michael" : "IMPEX", file, n, at, private: kept.has(m), marks });
   }
@@ -175,7 +175,10 @@ export function createPastIndex(dataDir: string): PastIndex {
       // One after the other, and each looks for itself, so it sees what was there when it was asked.
       const hits = last.then(async () => {
         await index.look();
-        return index.best(query, max + (forgotten ? 50 : 0)).filter((r) => !forgotten?.(r.marks.split(" "))).slice(0, max);
+        for (let most = forgotten ? max + 50 : max; ; most *= 4) {
+          const rows = index.best(query, most), left = rows.filter((r) => !forgotten?.(r.marks.split(" "))).slice(0, max);
+          if (left.length === max || rows.length < most) return left; // however many are forgotten, the others are found
+        }
       });
       last = hits.catch(() => {
         index.close(); // it stopped halfway: the next question starts a new one

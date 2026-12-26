@@ -36,6 +36,8 @@ interface Said extends Talk {
   forgets?: true;
   /** The characters it takes in the conversation the model is sent. */
   size: number;
+  /** It answers a message of IMPEX that is not in this chat. */
+  quoted?: true;
 }
 
 export interface TalkHit {
@@ -128,7 +130,8 @@ export function exchangesOf(messages: readonly unknown[], saved: number, runs = 
   let outside = false, held = false, open: Said | undefined;
   const close = () => {
     if (!open) return;
-    out.push({ ...open, outside, private: held || OPENS_SOMETHING.test(`${open.said}\n${open.answer ?? ""}`) });
+    const { quoted, ...rest } = open;
+    out.push({ ...rest, outside: outside || quoted === true, private: held || OPENS_SOMETHING.test(`${open.said}\n${open.answer ?? ""}`) });
     open = undefined;
   };
   for (const [i, m] of list.entries()) {
@@ -142,9 +145,11 @@ export function exchangesOf(messages: readonly unknown[], saved: number, runs = 
       // An inline reply is about the message it answers, which IMPEX's note beside it quotes, and not about the last one.
       const note = list[i + 1], quote = note?.internal && note.role === "user" ? repliedIn(note.text).at(-1) : undefined;
       const { at, latest } = times[i]!, said = words.said.slice(0, KEPT_SAID), lead = quote === undefined ? leadOf(said, out.at(-1)) : leadOf(said, answeredWith(quote, out) ?? { said: "", answer: quote }, true);
+      // A report from somewhere else: nobody knows any more whose words are in it.
+      const unknown = quote !== undefined && !answeredWith(quote, out);
       open = {
         id: run ? "" : idOf(m.at, words.said), at, said, ...(latest ? { latest: true as const } : {}), ...(lead ? { lead } : {}),
-        job: words.job, outside, private: held, size: 0,
+        job: words.job, outside, private: held, size: 0, ...(unknown ? { quoted: true as const } : {}),
       };
     }
     if (!open) continue;
@@ -175,7 +180,7 @@ export function recentElsewhere(sessions: SessionsView, current: string | undefi
     const messages = sessions.load(s.id)?.messages ?? [];
     // A conversation that holds Michael's private business data is not quoted into another one (S-02): that one's
     // requests may go to a provider that trains on what it is sent.
-    const list = messages.some((m) => m?.privateData === true) ? [] : exchangesOf(messages, Date.parse(s.updatedAt), true).filter((t) => !t.private && !t.forgets && !forgotten([t.id]) && !seen.has(wordsOfIt(t)) && !containsCredential(`${t.said}\n${t.answer ?? ""}`));
+    const list = messages.some((m) => m?.privateData === true) ? [] : exchangesOf(messages, Date.parse(s.updatedAt), true).filter((t) => !t.private && !t.forgets && !forgotten([t.id, ...(t.id ? [] : wordMark(t.said))]) && !seen.has(wordsOfIt(t)) && !containsCredential(`${t.said}\n${t.answer ?? ""}`));
     for (const t of list) seen.add(wordsOfIt(t));
     return list;
   };

@@ -108,7 +108,7 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
         const said = talk.forget(id);
         if (said === undefined) throw new Error(`No earlier talk with id ${id}.`);
         const notes = store.search(said, 2).map((m) => `[${m.id}] ${m.text}`);
-        return `Forgot [${id}]: it is not recalled any more. The conversation itself is still in his chats until he deletes it there.${notes.length ? ` Notes on the same, to forget too if he meant them: ${notes.join("; ")}` : ""}`;
+        return `Forgot [${id}]: it is not recalled any more. The conversation itself is still in his chats until he deletes it there. If you told him the same in another chat, that answer is a separate one: look for it with recall and forget it too.${notes.length ? ` Notes on the same, to forget too if he meant them: ${notes.join("; ")}` : ""}`;
       }
       const item = store.get(id);
       if (!store.remove(id)) throw new Error(`No memory with id ${id}.`);

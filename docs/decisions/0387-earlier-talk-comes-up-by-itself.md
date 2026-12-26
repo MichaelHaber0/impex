@@ -49,7 +49,8 @@ gone, although every chat is kept.
 7. **The owner's line** (`src/memory/talk.ts`) reads the saved chats (app, iMessage, Telegram, calls, older parts too) into memory, in small
    steps after a start, at most three million characters; nothing is written a second time. `recall` searches and opens past talk, `forget`
    hides it for good (`data/forgotten-talk.json`, hashes only): also in the last words of his other chats, in `recall_past`, and with the request
-   that named it (E-1687). Not recalled: texts IMPEX, a helper or another program wrote, and anything that looks like a credential. What stands
+   that named it (E-1687). Not covered: an answer in which IMPEX told the same again in another chat (`forget` says so, and it can be forgotten by its
+   own id), and in `recall_past` a helper's chat or a task of a single word. Not recalled: texts IMPEX, a helper or another program wrote, and anything that looks like a credential. What stands
    in front of the model already is told by the messages it is sent, also for a request answered beside another one (E-1683).
 8. **Security**: nothing of old talk is in the system prompt. An answer given after something from outside was read is not quoted, only named; the
    `recall` tool opens it as outside text, which taints the task. A chat with private business data is not quoted into one that may go to

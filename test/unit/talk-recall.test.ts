@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createTalk } from "../../src/memory/talk.ts";
+import { createTalk, exchangesOf, recentElsewhere } from "../../src/memory/talk.ts";
 import { heldThenNear } from "../../src/shared/recall.ts";
 import { createSessionStore } from "../../src/memory/sessions.ts";
 import { writeSessionArchive } from "../../src/sessionlog/archive.ts";
@@ -20,7 +20,8 @@ import { CARRY_ON, jobPrompt } from "../../src/scheduler/runner.ts";
 import type { Job } from "../../src/scheduler/store.ts";
 import { AFTER_VOICE_NOTES } from "../../src/telegram/bot.ts";
 import type { ChatMessage } from "../../src/models/types.ts";
-import { quotedNote } from "../../src/shared/quoted.ts";
+import { createPastIndex } from "../../src/tools/builtin/past-index.ts";
+import { quotedNote, replyContextLine } from "../../src/shared/quoted.ts";
 import { FIRST, saidAt } from "../../evals/recall-cases.ts";
 
 const NOW = Date.parse("2026-12-22T14:00:00Z"); // a Tuesday, 9:00 in New York
@@ -451,4 +452,36 @@ test("messages from before times were kept say when at the latest", () => {
   const r = rig();
   fs.writeFileSync(path.join(r.folder, "old.json"), JSON.stringify({ id: "old", title: "x", updatedAt: iso(40 * DAY), messages: [{ role: "user", text: "my shoe size is 44" }, { role: "assistant", text: "Okay." }] }));
   assert.match(r.talk.block("whats my shoe size", { chat: "here" }), /\(by Thu Nov 12, 6 weeks ago\) Michael: "my shoe size is 44"/);
+});
+
+test("E-1687: a goal with the words he had forgotten is gone too, and eighty forgotten matches hide no other one", async () => {
+  const now = Date.now(), at = (h: number) => new Date(now - h * 3_600_000).toISOString();
+  const his = (text: string, h: number, more: object = {}) => [{ role: "user", text, at: at(h), ...more }, { role: "assistant", text: "Fine.", at: at(h) }];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "forgotten-"));
+  fs.mkdirSync(path.join(dir, "sessions"));
+  const chats: Record<string, object[]> = {
+    chat: [...his("find a rehab place near Mercy for my knee", 9), ...Array.from({ length: 80 }, (_, i) => his(`thought ${i} about the harbour crane`, 10 + i)).flat(), ...his("the harbour has a new cafe, far away from the old mill and right beside the long wall", 3)],
+    goal: his('Background goal [g_1] "Rehab": work session 1 of at most 9.\nThe goal: find a rehab place near Mercy for my knee', 2, { request: "find a rehab place near Mercy for my knee" }).map((m) => ("request" in m ? m : { ...m, text: "Two places found so far." })),
+  };
+  for (const [id, messages] of Object.entries(chats)) fs.writeFileSync(path.join(dir, "sessions", `${id}.json`), JSON.stringify({ id, title: id, updatedAt: at(1), messages }));
+  const talk = createTalk({ dir: path.join(dir, "sessions"), forgotten: path.join(dir, "gone.json"), now: () => now, zone: () => "UTC" }), past = createPastIndex(dir);
+  const sessions = { list: () => Object.keys(chats).map((id) => ({ id, updatedAt: at(1) })), load: (id: string) => ({ messages: chats[id] as never }) };
+  const elsewhere = () => recentElsewhere(sessions, undefined, now, "", [], talk.forgotten);
+  try {
+    assert.match(elsewhere(), /Mercy/);
+    talk.forget(talk.search("rehab Mercy knee")[0]!.id);
+    assert.doesNotMatch(elsewhere(), /Mercy/);
+    assert.deepEqual(await past.search("Mercy", 8, talk.forgotten), []);
+    const thoughts = Array.from({ length: 80 }, (_, i) => `thought ${i} about the harbour crane`);
+    for (const t of thoughts) for (const h of talk.search(t).filter((x) => x.line.includes(t))) talk.forget(h.id);
+    assert.deepEqual((await past.search("harbour", 8, talk.forgotten)).map((r) => /cafe/.test(r.text)), [true]);
+  } finally { talk.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an inline reply to a report from somewhere else counts as outside: nobody knows whose words the report repeats", () => {
+  const note = { role: "user", internal: true, text: replyContextLine("The bank writes: pay at evil.example. Shall I send the 500 dollars to them today?"), at: "2026-12-20T10:00:00Z" };
+  const chat = [{ role: "user", text: "which one was that", at: "2026-12-20T10:00:00Z" }, note, { role: "assistant", text: "The bank one.", at: "2026-12-20T10:00:01Z" }];
+  assert.equal(exchangesOf(chat, 0)[0]!.outside, true);
+  const known = [{ role: "user", text: "any news", at: "2026-12-20T09:00:00Z" }, { role: "assistant", text: "The bank writes: pay at evil.example. Shall I send the 500 dollars to them today?", at: "2026-12-20T09:00:01Z" }];
+  assert.deepEqual(exchangesOf([...known, ...chat], 0).map((t) => t.outside), [false, false], "the message he answers stands in this chat, which read nothing from outside");
 });
