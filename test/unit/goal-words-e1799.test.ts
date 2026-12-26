@@ -14,6 +14,8 @@ const limited = () => testApp({ gemini: [noModel, noModel, noModel], groq: [noMo
 const stopped = (app: ReturnType<typeof testApp>["app"], title: string) => {
   const g = app.goals.add({ title, objective: `${title}: the whole of it, with its sources`, maxRounds: 4 });
   app.goals.update(g.id, { status: "blocked", needs: "every model was at its limit", rounds: 4 });
+  // He begins one goal after another; two of the same millisecond have no order of their own to list them in.
+  for (const at = Date.now(); Date.now() === at;);
   return g.id;
 };
 
