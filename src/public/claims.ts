@@ -65,13 +65,39 @@ const CLAIMS: { says: RegExp; also?: (sentence: string, before?: Before) => bool
   { says: /\b(?:job|research|report)\b[^.!?\n]{0,40}\b(?:is|has)(?: been)? (?:now )?(?:started|running|scheduled)\b|\bI(?:'ve| have)? (?:just )?(?:started|scheduled)\b(?! (?:with|by|from)\b)[^.!?\n]{0,40}\b(?:job|research|report|background)\b/i,
     needs: ["start_job", "schedule_job", "list_jobs"], note: "To be clear: no background job was started." },
   { says: /\bI(?:'ve| have)? (?:just |now |also )?(?:attached|made|created|built|prepared|generated|sent)\b[^.!?\n]{0,40}\b(?:pdfs?|spreadsheets?|docx|xlsx|word (?:document|doc|file)|excel (?:file|sheet))\b|\b(?:pdf|spreadsheet|document|file|report) (?:is|has been|was) attached\b|\bhere(?:'s| is) (?:your|the) (?:(?!(?:for|of|from|about|that|which|what|if|to)\b)[\w-]+ ){0,3}(?:pdf|spreadsheet|word (?:document|file)|excel (?:file|sheet))\b/i,
-    also: (s, before) => fileSaid(s, before) === "there", found: isFound, needs: ["make_document", "make_spreadsheet"], note: NO_FILE, anywhere: true },
-  { says: /(?!)/, also: (s, before) => fileSaid(s, before) === "comes", needs: ["make_document", "make_spreadsheet", "start_job", "schedule_job", "list_jobs"], note: NO_FILE, anywhere: true },
+    also: (s, before) => fileSaid(s, before) === "there", found: isFound, needs: ["make_document", "make_spreadsheet", "make_file", "run_program"], note: NO_FILE, anywhere: true },
+  { says: /(?!)/, also: (s, before) => fileSaid(s, before) === "comes", needs: ["make_document", "make_spreadsheet", "make_file", "run_program", "start_job", "schedule_job", "list_jobs"], note: NO_FILE, anywhere: true },
+  { says: /(?:\bI(?:['’]ve| have)? (?:just |now |also )?(?:made|created|drawn|drew|designed|generated|attached)|\bhere(?:['’]s| is) (?:your|the))\b[^.!?\n]{0,40}?\b(?:pictures?|images?|drawings?|illustrations?|logos?|wallpapers?|qr codes?|calendar (?:files?|events?|invites?)|contact cards?)\b(?! (?:ideas?|prompts?|descriptions?|concepts?|suggestions?|you|that you|i (?:see|saw)))/i,
+    needs: ["make_picture", "make_qr", "make_chart", "make_event", "make_contact", "make_file", "run_program", "iphone_do"], note: "To be clear: no such file was made. Text “make it as a file” and I'll make it.", anywhere: true },
 ];
 
 const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/);
 /** An answer that was corrected at once proves nothing later. */
 export const CORRECTED = /^To be clear: (?:no|this is what is set)/m;
+/** He asks for something out in the world: an order, a booking, a payment, a call, a post, a switch. */
+const ASKS_OUTSIDE = /\b(?:order|book|reserve|buy|purchase|pay|call|phone|ring|dial|post|tweet|publish|cancel|renew|sign me up|register me|send|dm|message|email|text|turn (?:on|off)|turn \w+(?: \w+){0,3} (?:on|off)|switch|unlock|lock|play|get me (?:a|an|the|some|\d+))\b/i;
+const ASKS_TEXT = /\b(?:write|draft|compose|lyrics?|poems?|song|stor(?:y|ies)|script|diary|essay|letter|role ?-?play|pretend|translate)\b/i;
+const MADE_BY_ME = String.raw`\bI(?:['’]ve| have)? (?:(?:just|now|already|also|then|successfully|gone ahead and|went ahead and) ){0,3}`;
+/** What it says was done outside, and the tools that could have done it (or have read that somebody did). */
+const OUTSIDE: { says: RegExp; needs: readonly string[] }[] = [
+  { says: new RegExp(`${MADE_BY_ME}(?:(?:booked|reserved|bought|purchased)\\b|paid\\b(?! attention)|ordered\\b(?![^.!?\\n]{0,60}\\b(?:by|alphabetically|chronologically|from (?:the )?(?:cheapest|lowest|highest|best|worst|most|least|oldest|newest|closest|nearest|shortest|longest|first|easiest|a to z))\\b)`
+    + "|(?:called|phoned|rang) (?:them|him|her|your|the (?!function|method|api|script|tool|endpoint|command)|\\w+ (?:and|at|to)\\b)|posted\\b[^.!?\\n]{0,40}\\b(?:to|on)\\b|(?:cancell?ed|renewed) your (?:\\w+ )?(?:order|subscription|membership|reservation|booking|appointment|flight|plan)|signed you up)", "i"), needs: [] },
+  { says: /\b(?:your (?:[\w'’-]+ ){0,2}?(?:order|pizza|food|table|reservation|booking|appointment|tickets?|flight|ride|uber|taxi|cab|room)|the (?:order|payment|transfer))(?: (?:for|at|to|with|on) [\w:'’]+(?: [\w:'’]+){0,3}?)? (?:(?:is|are|has been|have been|was|were) (?:now |all |already |officially |successfully )?(?:booked(?! out| up)|reserved|ordered|placed|confirmed|paid|on (?:its|the|their) way)|went through)\b/i,
+    needs: ["web_search", "read_page", "research", "read_file", "email_read", "email_list", "email_search", "email_thread"] },
+  { says: new RegExp(`${MADE_BY_ME}(?:(?:turned|switched) (?:on|off)|(?:turned|switched) [^.!?\\n]{0,30}\\b(?:on|off))\\b`, "i"), needs: ["iphone_do"] },
+  { says: new RegExp(`${MADE_BY_ME}(?:emailed|messaged|dm['’]?e?d)\\b`, "i"), needs: ["iphone_send_text", "email_send"] },
+];
+/**
+ * "I've ordered your pizza": nothing here can order, book, pay, call or post. Read only after a message that asks for such a
+ * thing (`said`: his messages), so a story keeps its "I called her". The sentence to add, or undefined.
+ */
+export function outsideClaim(reply: string, said: readonly string[], did: ReadonlySet<string>): string | undefined {
+  if (!said.some((s) => ASKS_OUTSIDE.test(s) && !ASKS_TEXT.test(s))) return undefined;
+  const claims = (s: string, says: RegExp) => { const m = says.exec(s); return m !== null && !NOT.test(s.slice(0, m.index + m[0].length)) && !/\?\s*$/.test(s); };
+  return reply.split(/(?<=[.!?])\s+|\n+/).some((s) => OUTSIDE.some((c) => !c.needs.some((n) => did.has(n)) && claims(s, c.says)))
+    ? "To be clear: I did not order, book, pay, call, post or switch anything myself." : undefined;
+}
+
 const GONE = /\b(?:deleted|erased|wiped|cleared|removed|forgotten|gone)\b|^\W*(?:all )?done\b/i;
 const WILL_GO = /\bI(?:['’]?ll| will|['’]m| am)\b[^.!?\n]{0,20}\b(?:forget(?:ting)?|delet(?:e|ing)|eras(?:e|ing)|wip(?:e|ing)|remov(?:e|ing)|clear(?:ing)?)\b|^\W*(?:(?:ok(?:ay)?|sure|alright|got it|yes|will do)\W+)*(?:forgetting|deleting|erasing|wiping|clearing|removing)\b/i;
 const DELETED = "(?:deleted|erased|wiped|cleared|removed|forgotten)", ALL_THEIRS = "(?:(?:all )?(?:of )?(?:your (?:\\w+ )?(?:data|info(?:rmation)?|details|history)|my (?:memory|notes)|our (?:whole |entire )?(?:chat|conversation|messages))|everything (?:I (?:know|knew|have|had)|about you|you(?:['’]ve)? told me))";

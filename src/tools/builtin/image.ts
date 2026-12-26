@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
 import { textMayCarryOut } from "./exfil.ts";
+import { pictureUrl, pictureWait, withoutNotes } from "./open-picture.ts";
 
 /** Tests set retryScale to 0 so the free tier's wait does not slow them down. */
 export const imageTiming = { retryScale: 1 };
@@ -56,15 +57,11 @@ export function imageTools(workspace: string, options: { getApiKey?: () => strin
       // Without a key (or when the keyed service refuses), Pollinations' free keyless endpoint still draws
       // (checked from the server 2026-11-26), so an image request never fails just for want of a key.
       const keyless = async () => {
-        const u = new URL(`https://image.pollinations.ai/prompt/${encodeURIComponent(i.prompt)}`);
-        u.searchParams.set("width", String(i.width ?? 1024));
-        u.searchParams.set("height", String(i.height ?? 1024));
-        u.searchParams.set("nologo", "true");
-        const first = await ctx.fetch(u, { signal: signal() });
-        if (first.ok || ![402, 429, 503].includes(first.status)) return first;
+        const u = pictureUrl({ prompt: i.prompt, width: i.width ?? 1024, height: i.height ?? 1024 });
+        const first = await ctx.fetch(u, { signal: signal() }), said = await pictureWait(first);
+        if (said === undefined) return first;
         // The free tier allows one image every 45 s per IP and is sometimes busy (503): wait once and retry.
-        const said = Number(/Retry after (\d+)s/.exec(await first.text().catch(() => ""))?.[1]);
-        const waitMs = Math.min(60_000, Number.isFinite(said) && said > 0 ? (said + 2) * 1000 : first.status === 503 ? 6_000 : 47_000);
+        const waitMs = Math.min(60_000, said + 2_000);
         await new Promise<void>((resolve, reject) => {
           const t = setTimeout(resolve, imageTiming.retryScale * waitMs);
           ctx.signal.addEventListener("abort", () => { clearTimeout(t); reject(new Error("cancelled")); }, { once: true });
@@ -86,7 +83,8 @@ export function imageTools(workspace: string, options: { getApiKey?: () => strin
       if (!res.ok) throw new Error(`Pollinations image generation failed (HTTP ${res.status}). Try again in a minute, or a simpler prompt.`);
       const type = res.headers.get("content-type") ?? "image/jpeg";
       if (!type.startsWith("image/")) throw new Error("The image service did not return a picture.");
-      return save(Buffer.from(await res.arrayBuffer()), type);
+      const bytes = Buffer.from(await res.arrayBuffer());
+      return save(type.includes("jpeg") && bytes[0] === 0xff ? withoutNotes(bytes) : bytes, type); // the service writes the prompt into a JPEG
     },
   };
   return [generate];

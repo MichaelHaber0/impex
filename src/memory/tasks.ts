@@ -1,7 +1,18 @@
 // Task history (READ.md §2 "Task Management"): reads data/tasks.jsonl, which the agent loop appends to.
+import fs from "node:fs";
+import path from "node:path";
 import type { TaskRecord } from "../brain/agent.ts";
 import { checkCompletion } from "../brain/verifier.ts";
+import { redactValue } from "../shared/logger.ts";
 import { linesFromEnd } from "../shared/tail.ts";
+
+/** A task done outside the agent loop (a message answered by a program) goes into the same history. Never throws. */
+export function appendTask(file: string, record: TaskRecord, redact: (t: string) => string): void {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify(redactValue(record, redact)) + "\n", "utf8");
+  } catch { /* the history is a record of the work, never a reason to fail it */ }
+}
 
 /**
  * The newest `limit` task records, newest first. Malformed lines are skipped. Read from the end of the file, only as far

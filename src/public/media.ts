@@ -80,7 +80,7 @@ async function runOnFile(program: "ffmpeg" | "pdftotext", args: string[], [data,
 }
 
 /** Runs ffmpeg on the bytes with fixed arguments; undefined when it is not installed, overloaded or fails. */
-export function convert(bytes: Buffer, out: { ext: "wav" | "m4a" | "jpg"; args: string[] }, run: typeof spawn = spawn): Promise<Buffer | undefined> {
+export function convert(bytes: Buffer, out: { ext: "wav" | "m4a" | "jpg" | "png"; args: string[] }, run: typeof spawn = spawn): Promise<Buffer | undefined> {
   return inTurn(async () => {
     const dir = mkdtempSync(join(tmpdir(), "impex-media-"));
     try {
@@ -91,7 +91,7 @@ export function convert(bytes: Buffer, out: { ext: "wav" | "m4a" | "jpg"; args: 
       // -filter_threads 1 too (E-278): under a memory cap the scale filter's extra threads sometimes failed to start on a
       // busy machine ("Resource temporarily unavailable"), turning an ordinary picture into "couldn't open".
       const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(MEDIA_LIMITS.maxPixels), "-i", src, ...out.args, "-y", dst];
-      return await runOnFile("ffmpeg", args, out.ext === "jpg" ? MEDIA_LIMITS.picture : MEDIA_LIMITS.voice, run) ? readFileSync(dst) : undefined;
+      return await runOnFile("ffmpeg", args, out.ext === "jpg" || out.ext === "png" ? MEDIA_LIMITS.picture : MEDIA_LIMITS.voice, run) ? readFileSync(dst) : undefined;
     } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 }
@@ -99,6 +99,8 @@ export function convert(bytes: Buffer, out: { ext: "wav" | "m4a" | "jpg"; args: 
 export const toSpeechWav = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "wav", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-ac", "1", "-ar", "16000", "-f", "wav"] }, run);
 /** For an engine reached over the network: five minutes are 1.8 MB instead of the WAV's 9.6 MB (E-1302). AAC is built into every ffmpeg. */
 const toSpeechM4a = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "m4a", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "48k", "-f", "ipod"] }, run);
+/** IMPEX's own chart drawing as a picture. The part of ffmpeg that reads SVG maps more than 400 MB of address space and crashed there; it uses 63 MB (measured 2026-12-24). */
+export const toChartPng = (svg: string, run?: typeof spawn) => convert(Buffer.from(svg, "utf8"), { ext: "png", args: ["-frames:v", "1", "-f", "image2"] }, run);
 export const toJpeg = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "jpg", args: ["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2", "-f", "image2"] }, run);
 
 /** How long the sound in our own ffmpeg's M4A is, from its header; undefined when that is not where it should be. */

@@ -382,7 +382,7 @@ test("wikipedia, news and exchange_rate answer from their keyless services; read
     if (url.includes("list=search")) return json({ query: { search: [{ title: "Ada Lovelace" }, { title: "Ada (programming language)" }] } });
     if (url.includes("/page/summary/")) return json({ title: "Ada Lovelace", description: "English mathematician", extract: "Augusta Ada King was an English mathematician.", content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/Ada_Lovelace" } } });
     if (url.includes("news.google.com")) return new Response("<rss><channel><item><title>Chips are back - The Daily</title><link>https://news.google.com/rss/articles/1</link><source>The Daily</source><pubDate>Sat, 14 Nov 2026</pubDate></item></channel></rss>", { status: 200 });
-    if (url.includes("frankfurter")) return json({ date: "2026-11-13", rates: { ILS: 3.2107 } });
+    if (url.endsWith("frankfurter.dev/v2/rate/USD/ILS")) return json({ date: "2026-11-13", base: "USD", quote: "ILS", rate: 3.2107 });
     return new Response("nope", { status: 404 });
   }) as typeof fetch;
   const tools = createToolRegistry(worldTools());
@@ -393,7 +393,7 @@ test("wikipedia, news and exchange_rate answer from their keyless services; read
   const news = await call("news", { topic: "chips", region: "il" });
   assert.match(news.text, /^1\. Chips are back \(The Daily\) - Sat, 14 Nov 2026\n {3}https:\/\/news\.google\.com\/rss\/articles\/1$/);
   assert.match(urls.find((u) => u.includes("news.google.com"))!, /q=chips&hl=en-IL&gl=IL&ceid=IL:en/);
-  assert.equal((await call("exchange_rate", { from: "usd", to: "ils", amount: 250 })).text, "250 USD = 802.68 ILS (1 USD = 3.2107 ILS, ECB reference rate of 2026-11-13)");
+  assert.equal((await call("exchange_rate", { from: "usd", to: "ils", amount: 250 })).text, "250 USD = 802.68 ILS (1 USD = 3.2107 ILS, daily rate of 2026-11-13). Not a live price; a bank or card takes a little more.");
   assert.equal((await call("exchange_rate", { from: "usd", to: "xxx" })).isError, true);
   assert.match((await call("read_feed", { url: "http://192.168.1.1/feed" })).text, /not allowed \(local or private address\)/);
   for (const t of worldTools()) assert.deepEqual([t.risk, t.group], ["read_only", "world"]);

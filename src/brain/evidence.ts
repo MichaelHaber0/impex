@@ -188,13 +188,15 @@ export function filesMadeBy(s: Pick<StepRecord, "tool" | "input" | "output">): s
   // data_table makes a file only through save_as (its `file` is the table it read; a chart's own save_as is a page or image). E-421:
   // a budget made with data_table alone was sent back as "no tool made a spreadsheet", and the call that did so failed.
   if (s.tool === "data_table") return typeof i.save_as === "string" ? [i.save_as] : [];
+  // A program names what it saved in front of what it printed.
+  if (s.tool === "run_program") return [...s.output.split(/^(?:Printed|Result):/m)[0]!.matchAll(/\[([^\]\n]+)\]\(\/v1\/artifacts\//g)].map((m) => m[1]!);
   const named = [i.path, i.name, i.file].filter((v): v is string => typeof v === "string");
   const wrote = /\b(?:Wrote|Made|Saved)\s+(\S+\.[a-z0-9]{2,5})\b/i.exec(s.output)?.[1]; // write_document may rename .md to .docx
   return wrote ? [...named, wrote] : named;
 }
 
 /** Tools whose file lies in no project workspace: its path or link in the answer hands it over, no delivery does. */
-const OUTSIDE_WORKSPACES = new Set(["write_document", "data_table", "create_artifact"]);
+const OUTSIDE_WORKSPACES = new Set(["write_document", "data_table", "create_artifact", "run_program"]);
 /** A delivery that was refused for such a file: the file is there and nothing is left undone (E-1605). */
 function needsNoDelivery(s: StepRecord, steps: readonly StepRecord[]): boolean {
   if (s.tool !== "workspace_deliver" || !s.rejected || s.denied) return false;
