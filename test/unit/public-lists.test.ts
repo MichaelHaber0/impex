@@ -11,7 +11,7 @@ import { AccountState } from "../../src/public/account-state.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { unbackedClaims } from "../../src/public/claims.ts";
 import { createPhones } from "../../src/public/iphone.ts";
-import { keptLists, listTool } from "../../src/public/lists.ts";
+import { keptLists, listsBear, listTool } from "../../src/public/lists.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { offerTools } from "../../src/public/tool-offer.ts";
 import { WebTurn } from "../../src/public/web.ts";
@@ -158,4 +158,25 @@ test("the words that mean a list that stays, and those that do not", () => {
   const at = performance.now(); for (const s of ["add a to my ", "cross it off ", "what do i need ", "my new list "]) LIST_WORDS.test(s.repeat(1_600)); assert.ok(performance.now() - at < 200, String(performance.now() - at));
   const all = ["web_search", "lists"].map((name) => ({ name, description: "", inputSchema: {} }) as unknown as ToolSpec), offered = (s: string, recent: string[] = []) => offerTools(all, s, recent).map((x) => x.name);
   assert.deepEqual(offered("add milk to my shopping list"), ["web_search", "lists"]); assert.deepEqual(offered("and eggs", ["add milk to my shopping list", "Milk is on it."]), ["web_search", "lists"]); assert.deepEqual(offered("whats the weather"), ["web_search"]);
+});
+
+test("a word about a list is judged by the lists themselves, item by item (review of PR 254)", (t) => {
+  const accounts = new Accounts(":memory:", randomBytes(32)), state = accounts.attach((db, k) => new AccountState(db, k)), account = accounts.createPasswordAccount("u@example.com", "hash", Date.now())!;
+  t.after(() => accounts.close());
+  const item = (text: string, done = false) => ({ text, done, added: "2026-12-24" });
+  state.set(account, "lists", { lists: { shopping: [item("milk"), item("oat bread"), item("mac and cheese"), item("butter", true)], "to-do": [item("call Dana")] } });
+  for (const honest of ["Yes, I added milk to your shopping list yesterday.", "Milk and oat bread are on your shopping list.", "I've added mac and cheese to your list.", "I put milk, bread and mac and cheese on your shopping list.", "I crossed butter off your shopping list.",
+    "I've removed eggs from your shopping list.", "Butter has been crossed off your list.", "**Milk** is now on your shopping list!", "I've added 2 milk to your shopping list."]) assert.equal(listsBear(state, account, honest), true, honest);
+  for (const wrong of ["I've removed milk from your shopping list.", "I crossed milk off your shopping list.", "I've added milk and eggs to your shopping list.", "Milk has been removed from your list.", "I've added milk to your to-do list.", "I've added butter to your shopping list.",
+    "I've added it to your shopping list.", "I've added milk to your list. I also removed oat bread from your list.", "Milk and eggs are now on your shopping list.", "Done."]) assert.equal(listsBear(state, account, wrong), false, wrong);
+});
+
+for (const [asked, reply] of [
+  ["take milk off my shopping list", "I've removed milk from your shopping list."],
+  ["got the milk, cross it off my shopping list", "I crossed milk off your shopping list."],
+  ["add milk and eggs to my shopping list", "I've added milk and eggs to your shopping list."],
+] as const) test(`no tool ran, so it is corrected: ${reply}`, async (t) => {
+  const p = platform(t, (n) => [{ tools: [["lists", { do: "add", list: "shopping", items: ["milk"] }]] } as Step, { text: "Done." }][n - 1] ?? { text: reply });
+  await p.say("add milk to my shopping list");
+  assert.match((await p.say(asked)).reply, /no list was changed just now/);
 });

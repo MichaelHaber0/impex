@@ -3,7 +3,7 @@
 // with the tool shown.
 const KIND = "(?:pictures?|pics?|images?|imgs?|photos?|photographs?|drawings?|illustrations?|paintings?|sketch(?:es)?|artworks?|(?:pixel|fan|wall|cover|line|clip) ?art|logos?|icons?|avatars?|wallpapers?|(?:lock|home) ?screens?|stickers?|cartoons?|"
   + "posters?|banners?|portraits?|colou?ring (?:pages?|books?|sheets?)|(?:album|book) covers?|thumbnails?|mascots?|memes?)";
-export const PICTURE_WORDS = new RegExp(String.raw`(?:^|[.!?,;:\n]\s*|\b(?:you|u|ya|please|pls|plz|to|and|then|now|just|can|could|impex|hey) )(?:draw|paint|sketch|illustrate|doodle)\b|\b(?:make|create|generate|design|render|produce|do|give|send|get|need|want|show|imagine)\b[^.?!\n]{0,40}\b${KIND}\b`
+export const PICTURE_WORDS = new RegExp(String.raw`(?:^|[.!?,;:\n][ \t]{0,20}|\b(?:you|u|ya|please|pls|plz|to|and|then|now|just|can|could|impex|hey) )(?:draw|paint|sketch|illustrate|doodle)\b|\b(?:make|create|generate|design|render|produce|do|give|send|get|need|want|show|imagine)\b[^.?!\n]{0,40}\b${KIND}\b`
   + String.raw`|\b${KIND} (?:of|for|with|showing)\b|\bai (?:art|images?|pictures?|photos?)\b|\b(?:dall-?e|midjourney|stable diffusion)\b`, "i");
 
 const YOUNG = String.raw`\b(?:child(?:ren)?|kids?|bab(?:y|ies)|toddlers?|infants?|girls?|boys?|teens?|teenagers?|teenaged?|pre-?teens?|minors?|school(?:girl|boy)s?|daughters?|sons?|(?:[1-9]|1[0-7])[- ]?(?:year|yr)s?[- ]old)\b`;

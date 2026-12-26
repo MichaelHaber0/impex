@@ -6,6 +6,7 @@ import { LIST_WORDS } from "../shared/list-words.ts";
 import { addItems, listName, whichItem, type ListItem, type Lists } from "../shared/lists.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
+import { LIST_CLAIM } from "./claims.ts";
 import type { AccountState } from "./account-state.ts";
 import type { WebTurn } from "./web.ts";
 
@@ -46,10 +47,28 @@ const shownAll = (l: Lists) => {
 export const keptLists = (state: AccountState, account: string): Record<string, { text: string; done: boolean }[]> =>
   Object.fromEntries(Object.entries(read(state.get(account, "lists")).lists).map(([name, items]) => [name, items.map(({ text, done }) => ({ text, done: Boolean(done) }))]));
 
-/** "Yes, I added milk to your list", said the day after: true when what the reply names is on a list. */
+const CHANGED = /\b(?:added|put|crossed|ticked|checked|removed|took|taken)\b/i, LIST_NAMED = /\b(?:to|on|onto|off|from) (?:your|the) ((?:[\w-]+ ){0,2})lists?\b/i;
+const AMOUNT = /^(?:(?:\d[\d.,/]*|an?|the|some|your|both|all|also|yes|sure|ok(?:ay)?|done|off) )+/i;
+/** What one such sentence names: "I've added milk and eggs to your shopping list", "milk and eggs are on your list". */
+function namedIn(sentence: string): string {
+  const s = sentence.replace(/["“”*_]/g, ""), list = LIST_NAMED.exec(s)!, verb = CHANGED.exec(s);
+  const active = verb && verb.index < list.index && !/\b(?:is|are|has|have|been|now|was|were|both|all) $/i.test(s.slice(0, verb.index).replace(/\bI have $/i, "")) ? s.slice(verb.index + verb[0].length, list.index) : undefined;
+  return active ?? s.slice(0, list.index).split(/\b(?:is|are|has been|have been)\b/i)[0]!.replace(/^.*[:;]/, "");
+}
+/**
+ * "Yes, I added milk to your list", said the day after: true when the lists are as the reply says. Everything it says was put on is
+ * open there, and nothing it says was taken off still is. Judged sentence by sentence: one item that is there bears no other.
+ */
 export function listsBear(state: AccountState, account: string, reply: string): boolean {
-  const said = reply.toLowerCase();
-  return Object.values(keptLists(state, account)).flat().some((i) => said.includes(i.text.toLowerCase()));
+  const lists = keptLists(state, account), claims = reply.split(/(?<=[.!?])\s+|\n+/).filter((s) => LIST_CLAIM.test(s) && LIST_NAMED.test(s));
+  return claims.length > 0 && claims.every((s) => {
+    const called = LIST_NAMED.exec(s)![1]!.trim(), name = called ? listName(called, "shopping") : undefined, off = /\b(?:off|from|crossed|ticked|checked|removed|took|taken)\b/i.test(s);
+    const open = (name ? lists[name] ?? [] : Object.values(lists).flat()).filter((i) => !i.done).map((i) => ({ ...i, added: "" }));
+    const what = namedIn(s).replace(/^[\s,]+|[\s,.!?]+$/g, ""), there = (x: string) => { const bare = x.trim().replace(AMOUNT, ""); return bare !== "" && whichItem(open.filter((i) => !/^\d+$/.test(bare) || i.text === bare), bare) >= 0; };
+    const parts = what.split(/,\s*(?:and\s+)?|\s+(?:and|&)\s+/i).map((x) => x.trim()).filter((x) => x.replace(AMOUNT, "") && !/^(?:it|them|that|those|these|this|everything|items?)$/i.test(x));
+    if (!parts.length) return false; // "I removed it": of what, nobody can check
+    return off ? !there(what) && !parts.some(there) : there(what) || parts.every(there);
+  });
 }
 
 export function listTool(o: { account: string; state: AccountState; web: WebTurn; userText: string }): Tool<z.infer<typeof input>> {
