@@ -24,7 +24,7 @@ import { askedFormsStay, owedForm } from "./asked-forms.ts";
 import { asksSomebody } from "./own-form.ts";
 import { moodFromWords } from "./design.ts";
 import { describePlan, planSite, spaced } from "./kinds.ts";
-import { renderSite } from "./render.ts";
+import { nobodysAddress, renderSite } from "./render.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
 import { parseLooseJson } from "../models/providers/tool-args.ts";
@@ -363,6 +363,8 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       // its pages by hand lost all of it to one small correction, without a word.
       const byHand: string[] = [];
       for (const rel of changedSince(ws, dir)) if (ws.exists(`${dir}/${rel}`)) { const now = ws.read(`${dir}/${rel}`); if (out.files.get(rel) !== now.toString("utf8")) { ws.write(`${dir}/.site/edited/${rel}`, now); ws.noteWritten(`${dir}/.site/edited/${rel}`, ws.isUntrusted(`${dir}/${rel}`)); byHand.push(rel); } }
+      // A correction that shows nowhere said "Built" like any other, and a model sent it eight times in other words (E-2201).
+      const asBefore = sent.fixed === true && previous.length > 0 && previous.every((f) => out.files.has(f)) && [...out.files].every(([rel, content]) => ws.exists(`${dir}/${rel}`) && ws.read(`${dir}/${rel}`).equals(Buffer.from(content)));
       for (const old of previous) if (!out.files.has(old) && ws.exists(`${dir}/${old}`)) ws.remove(`${dir}/${old}`);
       const put = (rel: string, content: string | Buffer) => { ws.write(`${dir}/${rel}`, content); ws.noteWritten(`${dir}/${rel}`, outside); };
       for (const [rel, content] of out.files) put(rel, content);
@@ -407,6 +409,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       ws.record("completed", `Built ${out.pages.length} page(s) of "${spec.name}" into ${dir}/`, { evidence: `${out.files.size} generated files, design mood ${out.tokens.mood}, ${out.tokens.pairs.length} colour pairs checked${weakest.length ? `, ${weakest.length} below AA` : ", all AA"}`, by: "tool" });
       const lines = [
         `Built ${spec.kind === "app" ? "the app" : `${out.pages.length} page(s)`} of "${spec.name}" in workspace ${ws.id}, folder ${dir}/ (${out.files.size} files): ${out.pages.map((p) => p.file).join(", ")}.`,
+        ...(asBefore ? ["NOTHING CHANGED on the site: every file is as it was before this correction, so sending it again, or the same thing at another place, changes nothing either. If it is not needed, leave it and go on."] : []),
         `Design: ${out.tokens.mood}, ${out.tokens.scheme === "auto" ? "light and dark" : out.tokens.scheme} (every text colour pair meets WCAG AA).`,
         ...(lost.length ? [`WARNING: this build LOST what the last build had: ${lost.join("; ")}. ${wayBack(lost, owed?.name, i.removed !== undefined)} site_check fails the site until then, and it must not be described as having it.`] : []),
         ...spare.map((x) => `One form fewer than before ${x.slice(7)}. The one the owner asked for is there, so nothing has to be put back.`),
@@ -418,7 +421,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         ...(out.sample.length ? [`Sample content on: ${[...out.sample.slice(0, 15), ...(out.sample.length > 15 ? [`${out.sample.length - 15} more places`] : [])].join("; ")}. The site is not publish-ready until the owner gives the real information.`] : []),
         ...(facts.example ? [`Example business: the owner named none, so every page says that "${spec.name}" is an example. Invent what it needs; take no name, people, story, prices or reviews from a real company's pages. Tell the owner that it needs their real facts.`] : []),
         ...(facts.unsaid.length ? [`Not from the owner: ${facts.unsaid.join("; ")}. Where you made them up, mark the section sample: true or take them out; where you read them on this business's own pages, ask the owner to confirm them.`] : []),
-        ...(nobody.length ? [`Form not connected: ${nobody.join(", ")}. It can be filled in, but nothing sent there reaches anybody until contact.email or contact.formEndpoint holds the owner's real address${loose.length ? " (a form in your own markup needs it as its action; the form of a contact section does this by itself)" : ""}. Do not invent one; tell the owner.`] : []),
+        ...(nobody.length ? [`Form not connected: ${nobody.join(", ")}. It can be filled in, but nothing sent there reaches anybody until contact.email or contact.formEndpoint holds the owner's real address${spec.contact?.formEndpoint ? "" : `. Until then the form of a contact section names ${nobodysAddress(spec.contact)}, an example address: that is right, no made-up one is better`}${loose.length ? " (a form in your own markup needs it as its action; the form of a contact section does this by itself)" : ""}. Do not invent one; tell the owner.`] : []),
         ...(owed ? [`${owed.say}, for example fix: ${spaced(owed.fix)}`] : []),
         ...differently(read),
         ...out.notes,
@@ -575,19 +578,19 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
   // ---------------------------------------------------------------- package
   const pack: Tool<{ workspace?: string | undefined; dir: string; name?: string | undefined; stage?: boolean | undefined }> = {
     name: "site_package",
-    description: "Package a tested site as a ZIP (the site, TEST-REPORT.md, key screenshots, and free-hosting steps) at dist/<name>.zip in the workspace; hand it over with workspace_deliver. With stage: true the tested files are also copied, as a plain folder, to the host's outputs folder, where site_publish or cloudflare_pages_publish (both ask first) can publish them. Refuses a site that has not passed site_check since it last changed. Packaging does not publish anything.",
+    description: "Package a tested site as a ZIP (the site, TEST-REPORT.md, key screenshots, and free-hosting steps) at dist/<name>.zip in the workspace; hand it over with workspace_deliver. With stage: true the tested files are also copied, as a plain folder, to the host's outputs folder, where site_publish or cloudflare_pages_publish (both ask first) can publish them. Refuses a site that has not passed site_check since it last changed (where no browser works, the check of its files is enough, and the package says so). Packaging does not publish anything.",
     risk: "reversible",
     contained: true,
     group: SITE_GROUP,
     input: z.object({ workspace: wsLast, dir: dirIn, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/).optional(), stage: z.boolean().optional() }).strict(),
     async run(i, ctx): Promise<string> {
       const ws = siteAt(i.workspace, siteDir(i.dir), ctx?.sessionId), dir = siteDir(i.dir, ws);
-      let report: { ok?: boolean; verification?: string; dir?: string; complete?: boolean; publishReady?: boolean; digest?: string; counts?: { blocker: number; major: number }; findings?: Array<{ id: string; where?: string }> } | undefined;
+      let report: { ok?: boolean; verification?: string; dir?: string; complete?: boolean; noBrowser?: string; publishReady?: boolean; digest?: string; counts?: { blocker: number; major: number }; findings?: Array<{ id: string; where?: string }> } | undefined;
       try { report = JSON.parse(ws.read("reports/site/site-report.json").toString("utf8")); } catch { /* none */ }
       if (!report) throw new Error("There is no test report: run site_check first. A site is not packaged untested.");
       if (!report.ok) throw new Error(`The last site_check failed (${report.counts?.blocker} blocker, ${report.counts?.major} major). Fix them and check again.`);
       if (report.dir !== dir) throw new Error(`The last site_check was of ${report.dir}/, not ${dir}/: run site_check on ${dir}/ first.`);
-      if (!report.complete) throw new Error("The last site_check was not a complete test (every page, all four widths, in a real browser). A site is not packaged on a partial or files-only test: run site_check again without pages, viewports or staticOnly, on a computer with Chrome.");
+      if (!report.complete && !report.noBrowser) throw new Error("The last site_check was not a complete test (every page, all four widths, in a real browser). A site is not packaged on a partial or files-only test: run site_check again without pages, viewports or staticOnly, on a computer with Chrome.");
       // Exactly the files the check read (scanSite): no reports/, node_modules/, .site/ or other dot folders, nothing past
       // the scan's limit (E-741). They must be the very files it read: one that was deleted since leaves no newer file behind.
       const scanned = scanSite(abs(ws, dir));

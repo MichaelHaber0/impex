@@ -478,6 +478,8 @@ function section(x: unknown, at: string, found: Found, first = false): unknown {
     if (as && !known) found.changed.push(`${at}: there is no section type "${short(o.type, 30)}", so it is built as "${as}".`);
     if (as) o.type = as;
   }
+  // The address of its form, not a button that reads "mailto:..." (E-2201).
+  if (o.type === "contact" && o.formEndpoint === undefined) for (const k of ["action", "target"]) if (says(o[k]) && /^(?:mailto:|https?:\/\/)/i.test(o[k].trim())) { o.formEndpoint = o[k].trim(); delete o[k]; }
   inWords(o, at, found);
   const type = String(o.type);
   take(o, "title", "heading headline header sectiontitle name", says);

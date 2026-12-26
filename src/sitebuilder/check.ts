@@ -99,6 +99,8 @@ export interface SiteReport {
   /** Every page at every one of the four widths in a real browser, the accessibility tree of every page and an unlimited
    * automatic crawl, not stopped: the only kind of check a package or "tested" may rest on. */
   complete: boolean;
+  /** Why no browser could open the site although this check wanted one: none here, or it did not start. Checking again helps nobody (E-2200). */
+  noBrowser?: string | undefined;
   notes: string[];
   /** Pictures for the model to look at (main page at the narrowest and the widest viewport). */
   look: Array<{ label: string; png: Buffer }>;
@@ -243,10 +245,11 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
 
   const wantBrowser = o.browser !== false && pages.length > 0 && !stopped;
   const avail = SiteBrowser.available();
-  if (wantBrowser && !avail.ok && !o.chrome) notes.push(avail.reason);
+  let noBrowser: string | undefined;
+  if (wantBrowser && !avail.ok && !o.chrome) { notes.push(avail.reason); noBrowser = "none is installed"; }
   if (wantBrowser && (avail.ok || o.chrome)) {
     const preview = o.preview ?? await startPreview(root, { ...(o.spa ? { spa: true } : {}) });
-    let browser: SiteBrowser | undefined;
+    let browser: SiteBrowser | undefined, opened = false;
     // A stopped task ends the browser at once: whatever call is waiting on it fails, and the loop below notices the stop.
     const onAbort = () => { stopped = true; browser?.kill(); };
     o.signal?.addEventListener("abort", onAbort, { once: true });
@@ -258,7 +261,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
       // busy Windows computer, E-1393) must not count as the site's speed on a phone.
       const ready = await page.navigate(`${preview.url}/robots.txt`);
       if (!ready.status) throw new Error(ready.error ?? "The browser could not open the preview.");
-      verification = "browser";
+      verification = "browser"; opened = true;
       const was = o.measured;
       if (was) {
         for (const f of was.findings) onPages.add(f);
@@ -351,6 +354,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
       } else {
         notes.push(`The browser checks stopped: ${(e as Error).message.slice(0, 200)}. Only the checks that need no browser ran${verification === "browser" ? " completely; the browser part is partial" : ""}.`);
         findings.add({ id: "browser-failed", severity: "info", category: "tooling", message: `The browser could not complete: ${(e as Error).message.slice(0, 160)}.`, fix: "Run the check again; if it repeats, report it." });
+        if (!opened) noBrowser = (e as Error).message.slice(0, 160).replace(/\.$/, "");
         verification = "static";
       }
     } finally {
@@ -361,7 +365,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   } else if (wantBrowser) {
     notes.push("Not opened in a browser: layout at each width, rendered contrast, console errors, keyboard focus and clicking through were NOT tested.");
   } else if (stopped) notes.push("Stopped before the browser started: only the file checks ran.");
-  if (verification === "static" && o.flows?.length && !stopped) findings.add({ id: "flows-not-run", severity: "major", category: "functional", message: "The functional flows could not run: no browser.", fix: "Run the check on a computer with Chrome or Edge." });
+  if (verification === "static" && o.flows?.length && !stopped) findings.add({ id: "flows-not-run", severity: noBrowser ? "info" : "major", category: "functional", message: `The functional flows did not run: ${noBrowser ? `no browser works here (${noBrowser})` : "this check read the files only"}.`, fix: noBrowser ? "Nothing to fix in the site: say in your answer that nobody clicked through it." : "Run the check without staticOnly." });
   if (shotsLeftOut) notes.push(`${shotsLeftOut} screenshot(s) were not saved (the workspace's space or the ${Math.round(maxShotBytes / 1e6)} MB screenshot limit); the checks themselves ran.`);
   if (verification === "browser" && o.a11yTree !== false) notes.push(SCREEN_READER_DISCLAIMER);
 
@@ -375,7 +379,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const axDone = allPages.every((p) => axPages.includes(p));
   const complete = !stopped && verification === "browser" && fullWidths && allPages.every((p) => pages.includes(p)) && crawlDone && axDone;
   const report: SiteReport = {
-    ok, verification, dir: o.dir, ...(o.digest !== undefined ? { digest: o.digest } : {}), complete, publishReady: ok && !notReady({ verification, complete, findings: list }), counts, scores: categoryScores(list), findings: list, pages: results.length ? results : pages.map((file) => ({ file, status: 0 })),
+    ok, verification, dir: o.dir, ...(o.digest !== undefined ? { digest: o.digest } : {}), complete, ...(noBrowser && fullWidths ? { noBrowser } : {}), publishReady: ok && !notReady({ verification, complete, findings: list }), counts, scores: categoryScores(list), findings: list, pages: results.length ? results : pages.map((file) => ({ file, status: 0 })),
     viewports: viewports.map(viewportLabel), screenshots: shots,
     flows: played.filter((x) => !x.settled).map(({ result: f, from }) => ({ name: f.name, viewport: f.viewport, ok: f.ok, steps: f.steps, errors: f.errors, ...(from ? { from } : {}) })), notes, look, durationMs: Date.now() - t0,
     ...(remember.length ? { remember } : {}), ...(stopped ? { stopped: true } : {}), ...(crawl ? { crawl } : {}), a11yTree: { pages: axPages, ran: axDone && axPages.length > 0, ...(readouts.length > 1 ? { readout: readouts.slice(1), readoutPage: readouts[0]! } : {}) }, ...(shotsLeftOut ? { screenshotsLeftOut: shotsLeftOut } : {}),
@@ -515,7 +519,8 @@ export function notReady(r: { verification?: string | undefined; complete?: bool
  * What a passed check leaves to do; "" when it did not pass whole. The owner's part is something to say, not to do: told to "replace
  * each sample section with the owner's real information", a free model wrote an invented founding year over the notices (live 2026-12-24).
  */
-export function afterPass(r: { ok: boolean; verification?: string | undefined; complete?: boolean | undefined; findings?: Array<Pick<Finding, "id"> & { severity?: string }> | undefined }): string {
+export function afterPass(r: { ok: boolean; noBrowser?: string | undefined; verification?: string | undefined; complete?: boolean | undefined; findings?: Array<Pick<Finding, "id"> & { severity?: string }> | undefined }): string {
+  if (r.ok && r.noBrowser) return `No browser works on this computer now (${r.noBrowser}), so checking or building again changes nothing about that. Next, once the site has everything the request asks for: site_package, workspace_deliver, then your answer. Say there that the pages were not opened in a browser and what that leaves open.`;
   if (!r.ok || r.verification !== "browser" || !r.complete) return "";
   const theirs = /^(?:sample-content|facts-unconfirmed)$/, owner = (r.findings ?? []).some((f) => theirs.test(f.id)), small = (r.findings ?? []).some((f) => f.severity === "minor" && !theirs.test(f.id));
   return `${small ? "The minor remarks below fail nothing and need no work. " : ""}${owner ? "Only the owner can settle what is not real yet: leave the notices where they are, make nothing up, and say in your answer what they have to send. " : ""}Next, once the site has everything the request asks for: site_package, workspace_deliver, then your answer.`;

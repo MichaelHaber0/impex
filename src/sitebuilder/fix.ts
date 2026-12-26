@@ -115,6 +115,8 @@ export function applyFixes(base: unknown, fixes: Fix[], o: { /** Something is me
         if (!(key in list) || (list[key] as unknown) === GONE) { bad = missing(at, list.filter((v) => (v as unknown) !== GONE), removal && last); break; }
         if (last && f.insert && !removal) { between.set(list, [...(between.get(list) ?? []), { at: key as number, value: sets(f, opened(f.value ?? f.beside)) }]); break; }
       } else if (!isObj(here) || NEVER.has(part)) { bad = `${at}: there is no such place.`; break; }
+      // A contact section is its form: "form.fields" is the section's own "fields" (E-2202).
+      else if (!last && type === "contact" && real.length === 4 && flat(part) === "form" && !isObj((here as Obj)[part])) continue;
       else if (!Object.hasOwn(here, part)) {
         if (last && !removal && type === "contact" && real.length === 4) { const { contact } = partInOurWords(real, type, { [part]: f.value ?? f.beside }); if (Object.keys(contact).length) { toSite(contact); break; } }
         key = Object.keys(here).find((k) => flat(k) === flat(part) && flat(k) !== "") ?? sameField(real, type, part, last ? [f.value ?? f.beside, "x"] : /^(?:\d+|\+|-|first|last)$/.test(parts[i + 1]!) ? [[{ zz: 1 }], { zz: 1 }] : [{ zz: 1 }, [{ zz: 1 }]]);

@@ -237,6 +237,19 @@ test("site: the check's flows are read from its record, because a step's output 
   assert.match(verdict().evidence, /no wholesale inquiry form/, "a step without a record has only what is left of its output");
 });
 
+test("site: a site no browser opened is left to a person, not called one without a form (E-2203, live 2026-12-26)", () => {
+  const whole = { dir: "site", spec: JSON.stringify({ pages: [{ slug: "contact", sections: [{ type: "contact", title: "Wholesale inquiry" }] }] }) };
+  const fix = step("site_build", { input: { dir: "site", fix: [{ at: "pages.0.title", value: "Home" }] } });
+  const output = "Result: PASS (0 blocker, 0 major, 1 minor, 6 info). NOT tested in a browser: only the files were read (layout, contrast, console errors, keyboard and flows are unverified).";
+  const verdict = (steps: StepRecord[]) => assessSite({ status: "done", text: "Built; no browser opened it.", steps: [...steps, step("site_check", { output })] });
+  for (const steps of [[step("site_build", { input: whole })], [step("site_build", { input: whole }), fix]]) {
+    const v = verdict(steps);
+    assert.equal(v.result, "UNJUDGED", v.evidence);
+    assert.match(v.evidence, /no browser opened the site/);
+  }
+  assert.match(verdict([step("site_build", { input: { dir: "site", spec: "{}" } })]).evidence, /no wholesale inquiry form/);
+});
+
 const entry = (o: Partial<{ text: string; outcome: string; missionId: string; session: string; channels: Array<{ name: string; state: string }> }> = {}) => ({
   at: "2026-12-18T17:00:00Z", text: "Goal done: the note was written and checked.", outcome: "delivered", missionId: "g_1", channels: [{ name: "photon", state: "accepted" }, { name: "webpush", state: "delivered" }], ...o,
 });
