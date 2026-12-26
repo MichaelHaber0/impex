@@ -10,8 +10,8 @@ import { DAY } from "./accounts.ts";
 import { span } from "./clock.ts";
 
 /** Everything a public tool may touch. There is deliberately no permission for the owner's data, a shell, the file
- *  system or credentials. `tenant.iphone` (ADR-0345) reaches the account's own iPhone only, by texts to its own chat; `tenant.files` (ADR-0366) is the text of documents the person sent in this conversation, in the accounts database, not a file system. `mail.send` (ADR-0171) is the one way out to other people: only through the user's own approval of a shown draft, under hard daily caps. */
-export const PUBLIC_PERMISSIONS = ["tenant.memory.read", "tenant.memory.write", "tenant.reminders", "net.public.read", "model.gate", "turn.files", "mail.read", "mail.write", "mail.send", "feedback.submit",
+ *  system or credentials. `tenant.iphone` (ADR-0345) reaches the account's own iPhone only, by texts to its own chat; `tenant.files` (ADR-0366) is the text of documents the person sent in this conversation, in the accounts database, not a file system; `tenant.plans` (ADR-0422) is the account's own to-dos and events, and reads the one calendar address the person sent. `mail.send` (ADR-0171) is the one way out to other people: only through the user's own approval of a shown draft, under hard daily caps. */
+export const PUBLIC_PERMISSIONS = ["tenant.memory.read", "tenant.memory.write", "tenant.reminders", "tenant.plans", "net.public.read", "model.gate", "turn.files", "mail.read", "mail.write", "mail.send", "feedback.submit",
   "tenant.settings", "tenant.jobs", "tenant.iphone", "tenant.files"] as const;
 export type Permission = typeof PUBLIC_PERMISSIONS[number];
 

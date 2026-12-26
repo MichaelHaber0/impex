@@ -15,6 +15,8 @@ import type { MailSender, SendCaps } from "./mail/outbound.ts";
 import type { PhotonBroker } from "./mail/photon.ts";
 import { JobQueue } from "./jobs.ts";
 import { ModelGate, providerPolicies, type Candidate, type ProviderPolicy } from "./model-gate.ts";
+import { PlanDesk } from "./plans.ts";
+import { publicFetch } from "./web.ts";
 import { platformApi } from "./platform-api.ts";
 import { TenantStore, type TenantLimits } from "./tenant-store.ts";
 
@@ -80,15 +82,19 @@ export function createPlatform(c: PlatformConfig) {
     accounts: c.accounts, ...(c.mail.sender ? { sender: c.mail.sender } : {}), ...(c.mail.photon ? { photon: c.mail.photon } : {}), ...(c.mail.caps ? { caps: c.mail.caps } : {}), ...(c.mail.sendAccounts ? { sendAccounts: c.mail.sendAccounts } : {}), ...(c.now ? { now: c.now } : {}),
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false), ...(c.log ? { log: c.log } : {}),
   }) : undefined;
-  const chat = new PlatformChat({ store, state, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs, ...(mail ? { mail } : {}),
+  let guess: (account: string) => string | undefined = () => undefined;
+  const plans = new PlanDesk({ state, jobs, likely: (account) => guess(account), fetch: c.webFetch ?? publicFetch, ...(c.now ? { now: c.now } : {}) });
+  const chat = new PlatformChat({ plans, store, state, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs, ...(mail ? { mail } : {}),
     ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}), ...(feedback ? { feedback } : {}) });
+  guess = (account) => chat.likelyZone(account); // set by the line that knows the number
   const api = platformApi({
+    plans,
     accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: c.memoryLimit ?? 180 * 1024 * 1024, log: c.log ?? (() => {}),
     ...(c.sendCode ? { sendCode: c.sendCode } : {}), ...(c.signupOpen ? { signupOpen: c.signupOpen } : {}), ...(c.adminToken ? { adminToken: c.adminToken } : {}), ...(c.backupDir ? { backupDir: c.backupDir } : {}),
     ...(c.now ? { now: c.now } : {}),
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false),
-    onAccountDeleted: (account) => hooks.accountDeleted?.(account),
+    onAccountDeleted: (account) => { plans.forget(account); hooks.accountDeleted?.(account); },
     ...(mail ? { onEmail: (account: string, email: string) => { mail.store.ensureAddress(account, (c.now ?? Date.now)(), email.split("@")[0] ?? ""); } } : {}),
   });
-  return { store, state, jobs, control, gate, chat, api, hooks, mail, feedback };
+  return { store, state, plans, jobs, control, gate, chat, api, hooks, mail, feedback };
 }

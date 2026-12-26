@@ -1,6 +1,7 @@
 // The platform's HTTP API (ADR-0096): email + password accounts, conversations, memory, background tasks, export,
 // account deletion, and the operator's console. Mounted by publicServer under /api/ (same-origin POST, session cookie,
 // SameSite=Strict) and /admin/ (operator bearer token). The account always comes from the session cookie.
+import { PLAN_KIND, type PlanDesk } from "./plans.ts";
 import { REMINDER_KIND, type ReminderPayload } from "./reminders.ts";
 import type { Job } from "./jobs.ts";
 import { STEP_KIND } from "./work.ts";
@@ -83,6 +84,7 @@ export interface PlatformOptions {
   accounts: Accounts;
   store: TenantStore;
   chat: PlatformChat;
+  plans: PlanDesk;
   jobs: JobQueue;
   control: Control;
   gate: ModelGate;
@@ -172,9 +174,10 @@ export function platformApi(o: PlatformOptions) {
     const lvl = resources().level;
     const short = lvl === "restrict" || lvl === "reject";
     // Only the kinds this worker answers: the iMessage line's jobs ("imessage") go back through its own outbox.
-    const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>(short ? [REMINDER_KIND] : ["turn", REMINDER_KIND], [STEP_KIND]);
+    const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>(short ? [REMINDER_KIND, PLAN_KIND] : ["turn", REMINDER_KIND, PLAN_KIND], [STEP_KIND]);
     if (!job) return;
     if (job.kind === REMINDER_KIND) { void remind(job as unknown as Job<ReminderPayload>); return; }
+    if (job.kind === PLAN_KIND) { void plan(job as unknown as Job); return; }
     working = true;
     const beat = setInterval(() => { if (!jobs.heartbeat(job) || jobs.isCancelled(job)) abort.abort(); }, Math.max(1000, jobs.limits.leaseMs / 3));
     const abort = new AbortController();
@@ -192,12 +195,22 @@ export function platformApi(o: PlatformOptions) {
   /** A due reminder: kept in the account's newest conversation (seen on the web) and sent to its own chat. */
   async function remind(job: Job<ReminderPayload>) {
     try {
-      const t = store.tenant(job.account);
-      const conv = t.conversations()[0];
-      const text = `Reminder: ${job.payload.text}`;
-      if (conv) { try { t.addMessage(conv.id, "assistant", text); } catch { /* storage full: the chat send still goes */ } }
-      // Well inside the 60 s lease, so a slow send is never handed out (and sent) a second time.
-      const sent = o.deliver ? await Promise.race([o.deliver(job.account, text).catch(() => false), new Promise<boolean>((r) => setTimeout(() => r(false), 20_000).unref?.())]) : false;
+      const sent = await tell(job.account, `Reminder: ${job.payload.text}`);
+      jobs.complete(job, { sent });
+    } catch (e) { jobs.fail(job, e instanceof Error ? e.name : "error"); }
+  }
+  async function tell(account: string, text: string): Promise<boolean> {
+    const t = store.tenant(account), conv = t.conversations()[0];
+    if (conv) { try { t.addMessage(conv.id, "assistant", text); } catch { /* storage full: the chat send still goes */ } }
+    // Well inside the 60 s lease, so a slow send is never handed out (and sent) a second time.
+    return o.deliver ? await Promise.race([o.deliver(account, text).catch(() => false), new Promise<boolean>((r) => setTimeout(() => r(false), 20_000).unref?.())]) : false;
+  }
+  /** To-dos that are due and events that begin (ADR-0422): what there is to say is decided now, so one that was ticked off says nothing. */
+  async function plan(job: Job) {
+    try {
+      const due = o.plans.due(job.account);
+      const sent = due ? await tell(job.account, due.text) : false;
+      due?.said(); // first: if this process ends here, the job runs once more, finds nothing to say and sets the next timer
       jobs.complete(job, { sent });
     } catch (e) { jobs.fail(job, e instanceof Error ? e.name : "error"); }
   }
