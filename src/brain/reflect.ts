@@ -4,6 +4,7 @@
 import { z } from "zod";
 import type { Router } from "../models/router.ts";
 import type { TaskRecord } from "./agent.ts";
+import { own, ownerName } from "../shared/owner.ts";
 
 export interface SkillDraft {
   name: string;
@@ -25,7 +26,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}...` : s
 
 export function renderTask(record: TaskRecord): string {
   const steps = record.steps.map((s, i) => `${i + 1}. ${s.tool} ${clip(JSON.stringify(s.input ?? {}), 200)} -> ${s.denied ? "not approved" : s.ok ? "ok" : "failed"}`);
-  return `Michael asked: ${clip(record.objective, 500)}\nSteps IMPEX took:\n${steps.join("\n")}`;
+  return `${ownerName()} asked: ${clip(record.objective, 500)}\nSteps IMPEX took:\n${steps.join("\n")}`;
 }
 
 const REFLECTOR = `You review a task that the AI agent IMPEX just finished for Michael and decide whether its procedure is worth saving as a reusable skill.
@@ -60,7 +61,7 @@ export async function proposeSkill(
   existing: string[],
 ): Promise<SkillDraft | undefined> {
   const r = await opts.router.complete({
-    system: REFLECTOR,
+    system: own(REFLECTOR),
     messages: [{ role: "user", text: `${renderTask(record)}\n\nExisting skills: ${existing.join(", ") || "none"}` }],
     maxTokens: 900,
     sessionId: record.sessionId,

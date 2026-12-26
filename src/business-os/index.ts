@@ -6,7 +6,7 @@ import { BusinessDb } from "./db.ts";
 import { JobQueue } from "./queue.ts";
 import { Crm } from "./crm.ts";
 import { Budget, effectiveLimits, type Limits } from "./budget.ts";
-import { Constitution, constitutionRuleIn, describePolicy, type Rule } from "./constitution.ts";
+import { Constitution, constitutionRuleIn, describePolicy, withoutNames, type Rule } from "./constitution.ts";
 import { BusinessRegistry, type BusinessProfile, type OwnerProof } from "./registry.ts";
 import { EmergencyStop } from "./stop.ts";
 import { PolicyEngine, policyGate, type Origin } from "./policy.ts";
@@ -115,7 +115,7 @@ export function createBusinessOs(o: { dataDir: string; now?: () => number }): Bu
       const lift = LIFT.exec(t);
       if (lift && t.length <= 200 && !NOT_A_LIFT.test(t)) {
         const r = constitution.lift(Number(lift[1]), owner);
-        return r ? `[Rule B${r.n} of the business constitution ("${r.said}") was lifted by Michael's message just now. Confirm it in one line.]`
+        return r ? `[Rule B${r.n} of the business constitution ("${withoutNames(r)}") was lifted by Michael's message just now. Confirm it in one line.]`
           : `[There is no active business rule B${lift[1]}. Tell Michael which rules exist.]`;
       }
       if (!constitutionRuleIn(t)) return undefined;

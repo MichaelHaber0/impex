@@ -15,5 +15,5 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "evals", "scripts/live-verify.ts", "scripts/live-verify-lib.ts", "scripts/browser-check.ts"]
+  "include": ["src", "test", "evals", "scripts/live-verify.ts", "scripts/live-verify-lib.ts", "scripts/browser-check.ts", "scripts/build-pc-app.ts", "scripts/check-pc-app.ts"]
 }

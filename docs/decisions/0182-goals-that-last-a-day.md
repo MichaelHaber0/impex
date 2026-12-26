@@ -18,12 +18,12 @@ cut-off session. A read of `src/goals/` and the limits around it found what woul
 
 1. **Sessions**: `IMPEX_GOAL_ROUNDS` default 100, up to 500.
 2. **Wall-clock allowance**: `IMPEX_GOAL_HOURS` (default 72, 1 to 720) and per goal `max_hours` on `start_goal` (`Goal.maxHours`,
-   `Goal.startedAt`). Past it the goal pauses as `blocked`, Michael is told, and `resume_goal` gives a fresh allowance. This is
+   `Goal.startedAt`; since 2026-12-23 without the time it stood still: IMPEX off, stopped or the goal paused, E-1792, E-1796). Past it the goal pauses as `blocked`, Michael is told, and `resume_goal` gives a fresh allowance. This is
    the hard stop that replaces the old count limits for runaway work.
 3. **Watchdog**: `IMPEX_GOAL_SESSION_MIN` (default 120, 10 to 720). A session that succeeded at any tool step before the
    watchdog stopped it (`madeProgress` on the task's error) is a long session, not a hang: it is carried on after the rest
    and the failure count stays 0. A session with no successful step still counts, and four in a row still stop the goal.
-4. **Outages**: passing faults are waited out for 24 hours of wall clock (`Goal.faultSince`, `PASSING_OUTAGE_MS`), not 8
+4. **Outages**: passing faults are waited out for 24 hours in which IMPEX was on (`Goal.faultSince`, `PASSING_OUTAGE_MS`), not 8
    tries; a session that made progress before the fault starts the clock again. Lasting faults (a refused key, no credit, a
    fault in IMPEX) still stop after 4.
 

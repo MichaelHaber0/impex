@@ -21,6 +21,7 @@ export function toBrokerRequest(req: AdapterRequest): CompletionRequest {
       ...(m.images?.length ? { images: m.images.map((i) => ({ mediaType: i.mediaType, data: i.data })) } : {}),
     })),
     ...(req.tools?.length ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) } : {}),
+    ...(req.patient ? { patient: true as const } : {}),
   };
 }
 

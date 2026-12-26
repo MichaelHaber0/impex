@@ -4,9 +4,11 @@
 // No new dependency, and the same on the PC and the server.
 import fs from "node:fs";
 import path from "node:path";
+import { GIVE_ITS_PATH } from "../../shared/reply-files.ts";
 import { readChecked, writeChecked } from "../../shell/opened.ts";
 import zlib from "node:zlib";
 import { z } from "zod";
+import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool } from "../registry.ts";
 import { isSensitivePath } from "./pc.ts";
 import { documentPlace, newInWorkspace, type PlaceOptions } from "./protected.ts";
@@ -35,8 +37,11 @@ const tooLarge = (what: string): Error => new Error(`That table is too large to 
 // ---------------------------------------------------------------- zip (for .xlsx)
 export const unzip = (buf: Buffer): Map<string, Buffer> => new Map([...zipEntries(buf)].map(([name, read]) => [name, read()]));
 
-export function zip(files: Array<[string, Buffer]>): Buffer {
+/** `at`: the date its files carry, for an archive somebody opens; without it they carry none, and the same content is the same bytes. */
+export function zip(files: Array<[string, Buffer]>, at?: Date): Buffer {
   const locals: Buffer[] = [], centrals: Buffer[] = [];
+  const time = at ? (at.getHours() << 11) | (at.getMinutes() << 5) | (at.getSeconds() >> 1) : 0;
+  const date = at ? ((at.getFullYear() - 1980) << 9) | ((at.getMonth() + 1) << 5) | at.getDate() : 0;
   let offset = 0;
   for (const [name, data] of files) {
     const nameBuf = Buffer.from(name, "utf8");
@@ -45,7 +50,9 @@ export function zip(files: Array<[string, Buffer]>): Buffer {
     const head = Buffer.alloc(30);
     head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(0x0800, 6); head.writeUInt16LE(8, 8);
     head.writeUInt32LE(crc, 14); head.writeUInt32LE(comp.length, 18); head.writeUInt32LE(data.length, 22); head.writeUInt16LE(nameBuf.length, 26);
+    head.writeUInt16LE(time, 10); head.writeUInt16LE(date, 12);
     const cen = Buffer.alloc(46);
+    cen.writeUInt16LE(time, 12); cen.writeUInt16LE(date, 14);
     cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6); cen.writeUInt16LE(0x0800, 8); cen.writeUInt16LE(8, 10);
     cen.writeUInt32LE(crc, 16); cen.writeUInt32LE(comp.length, 20); cen.writeUInt32LE(data.length, 24); cen.writeUInt16LE(nameBuf.length, 28); cen.writeUInt32LE(offset, 42);
     locals.push(head, nameBuf, comp);
@@ -62,11 +69,14 @@ export function zip(files: Array<[string, Buffer]>): Buffer {
 // ---------------------------------------------------------------- formats
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
 
-/** A cell as written in a file: numbers become numbers ("1,234.50" and "$89" too), blanks become empty. */
+/**
+ * A cell as written in a file: numbers become numbers ("1,234.50" and "$89" too), blanks become empty. A ZIP code, a phone
+ * number or an id with a leading 0, or longer than a number can hold exactly, stays the text it is (E-1601).
+ */
 export function value(raw: string): Cell {
   const s = raw.trim();
   if (s === "") return null;
-  if (/^-?\$?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(s)) return Number(s.replace(/[$,]/g, ""));
+  if (/^-?\$?(0|[1-9]\d*|[1-9]\d{0,2}(,\d{3})+)(\.\d+)?$/.test(s) && s.replace(/\D/g, "").length <= 15) return Number(s.replace(/[$,]/g, ""));
   return raw;
 }
 
@@ -203,15 +213,30 @@ export function writeXlsx(t: Table, sheetName = "Sheet1"): Buffer {
   ]);
 }
 
-/** CSV/TSV with quotes, as Excel and Google Sheets write it; the separator is guessed from the first line. A blank line is no row. */
-export function parseCsv(text: string): Cell[][] {
+// A cell that a spreadsheet would run (`=...`, or `+`, `-`, `@` with a function or a program behind it) is saved as text, with an
+// apostrophe in front, which reading the file takes away again (E-1519). Numbers, phone numbers, @names and "- words" stay as they are.
+const isFormula = (s: string): boolean => /^\s*=/.test(s) || (/^\s*[+\-@]/.test(s) && /\||[a-z][\w.]{0,40}\s{0,3}\(/i.test(s));
+const fromCsvCell = (s: string): string => (s.startsWith("'") && isFormula(s.slice(1)) ? s.slice(1) : s);
+
+/** CSV/TSV with quotes, as Excel and Google Sheets write it; the separator is guessed from the first line. */
+export const parseCsv = (text: string): Cell[][] => readCsv(text).rows;
+
+/** The rows that hold something, and how many held nothing (E-1476); the blank lines a file ends with are not rows. */
+function readCsv(text: string): { rows: Cell[][]; empty: number } {
   const s = text.replace(/^﻿/, "");
   const first = s.slice(0, s.indexOf("\n") >= 0 ? s.indexOf("\n") : s.length);
   const sep = [",", ";", "\t", "|"].map((c) => [c, first.split(c).length] as const).sort((a, b) => b[1] - a[1])[0]![0];
   const rows: Cell[][] = [];
   let row: Cell[] = [], field = "", quoted = false, wasQuoted = false;
-  const push = () => { row.push(wasQuoted ? field : value(field)); field = ""; wasQuoted = false; };
-  const endRow = () => { push(); if (row.some((c) => c !== null && c !== "")) rows.push(row); row = []; };
+  const push = () => { const text = fromCsvCell(field); row.push(wasQuoted ? text : value(text)); field = ""; wasQuoted = false; };
+  let empty = 0, lines = 0; // rows that hold nothing, and the blank lines since the last other row
+  const endRow = () => {
+    push();
+    const blank = row.every((c) => c === null || c === "");
+    if (blank) empty++; else rows.push(row);
+    lines = blank && row.length === 1 ? lines + 1 : 0;
+    row = [];
+  };
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
     if (quoted) {
@@ -223,11 +248,13 @@ export function parseCsv(text: string): Cell[][] {
     else field += ch;
   }
   if (field !== "" || row.length) endRow();
-  return rows;
+  return { rows, empty: empty - lines };
 }
 
+const leftOut = (n: number): string => (n ? ` ${n} empty row${n === 1 ? " was" : "s were"} left out.` : "");
+
 export function toCsv(t: Table): string {
-  const q = (v: Cell) => { if (v === null) return ""; const s = String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const q = (v: Cell) => { if (v === null) return ""; const s = `${typeof v === "string" && isFormula(v) ? "'" : ""}${v}`; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return [t.columns, ...t.rows].map((r) => r.map(q).join(",")).join("\r\n") + "\r\n";
 }
 
@@ -256,13 +283,37 @@ function fromGrid(grid: Cell[][]): Table {
 
 function fromJson(data: unknown): { table: Table; more: boolean } {
   const all = Array.isArray(data) ? data : data && typeof data === "object" ? (Object.values(data as object).find(Array.isArray) as unknown[] | undefined) ?? [data] : [];
+  const cell = (v: unknown): Cell => (v === null || v === undefined ? null : typeof v === "number" ? v : typeof v === "object" ? JSON.stringify(v) : String(v));
+  if (all.length && all.every(Array.isArray)) return { table: fromGrid(all.slice(0, MAX_ROWS + 1).map((r) => r.map(cell))), more: all.length > MAX_ROWS + 1 }; // rows with the header first
   const list = all.slice(0, MAX_ROWS), names = new Set<string>();
   let values = 0;
   for (const o of list) if (o && typeof o === "object") for (const k of Object.keys(o)) { names.add(k); values++; }
   const columns = [...names];
   if (weight(list.length * columns.length, values) > room()) throw tooLarge(`${list.length} rows with ${columns.length} columns`);
-  const cell = (v: unknown): Cell => (v === null || v === undefined ? null : typeof v === "number" ? v : typeof v === "object" ? JSON.stringify(v) : String(v));
   return { table: { columns, rows: list.map((o) => columns.map((c) => cell(o && typeof o === "object" ? (o as Record<string, unknown>)[c] : undefined))) }, more: all.length > MAX_ROWS };
+}
+
+/**
+ * The table a model wrote as text. Its rows also come as JSON (E-1599: that was read as one line of CSV, and an empty table was
+ * saved). A row with more cells than the header is refused (E-1600): "Beach towel,$1,200.00,3" was read as price 1, stock 200.
+ */
+function fromText(text: string): { table: Table; empty: number } {
+  let json: unknown;
+  if (/^\s*[[{]/.test(text)) try { json = JSON.parse(text); } catch { /* text that only begins like JSON */ }
+  if (json !== undefined) {
+    const { columns, rows } = fromJson(json).table;
+    if (!columns.length) throw new NotAttempted('The csv text has no header row. Give CSV text ("Item,Amount\\nRent,1200") or rows ([["Item","Amount"],["Rent",1200]]).');
+    return { table: { columns, rows: rows.map((r) => r.map((c) => (typeof c === "string" ? value(c) : c))) }, empty: 0 };
+  }
+  const { rows, empty } = readCsv(text);
+  const width = rows[0]?.length ?? 0;
+  if (!width) throw new NotAttempted("The csv text has no header row.");
+  const wide = rows.findIndex((r) => r.slice(width).some((c) => c !== null && c !== ""));
+  if (wide > 0) {
+    throw new NotAttempted(`Row ${wide + 1} has ${rows[wide]!.length} cells for ${width} columns: ${rows[wide]!.map((c) => c ?? "").join(", ").slice(0, 200)}. ` +
+      'A cell with a comma in it needs quotes: "1,200.00".');
+  }
+  return { table: fromGrid(rows.map((r) => r.slice(0, width))), empty };
 }
 
 /**
@@ -296,7 +347,7 @@ export function noTableFile(file: string): Error {
 }
 
 /** A table file and what is to be said of it. `more`: it has more rows than are ever read. */
-function load(file: string, sheet?: string): { table: Table; note: string; more: boolean } {
+function load(file: string, sheet?: string): { table: Table; note: string; more: boolean; empty?: number } {
   const st = fs.statSync(file);
   if (st.size > MAX_BYTES) throw new Error(`That file is ${Math.round(st.size / 1e6)} MB; the data tool reads up to ${MAX_BYTES / 1e6} MB.`);
   const ext = path.extname(file).toLowerCase();
@@ -312,14 +363,14 @@ function load(file: string, sheet?: string): { table: Table; note: string; more:
     const data = ext === ".jsonl" ? text.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l)) : JSON.parse(text);
     return { ...fromJson(data), note: "" };
   }
-  const grid = parseCsv(text);
-  return { table: fromGrid(grid), note: "", more: grid.length > MAX_ROWS + 1 };
+  const { rows, empty } = readCsv(text);
+  return { table: fromGrid(rows), note: "", empty, more: rows.length > MAX_ROWS + 1 };
 }
 const LIMIT = MAX_ROWS.toLocaleString("en-US");
 /** A table for whoever shows the note: a sum over the first rows of a longer file is not its sum (E-2043). */
-export function loadTable(file: string, sheet?: string): { table: Table; note: string } {
-  const { table, note, more } = load(file, sheet);
-  return { table, note: more ? `${note} (only the first ${LIMIT} rows were read, the file has more)` : note };
+export function loadTable(file: string, sheet?: string): { table: Table; note: string; empty?: number } {
+  const { table, note, more, ...rest } = load(file, sheet);
+  return { ...rest, table, note: more ? `${note} (only the first ${LIMIT} rows were read, the file has more)` : note };
 }
 /** A table for whoever has no place for a note: all of it or none. */
 export function wholeTable(file: string, sheet?: string): Table {
@@ -507,7 +558,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
     csv: z.string().min(1).max(200_000).optional().describe("The table itself as CSV text with a header row, instead of a file: a list you put together (leads, prices, a plan). Save it with save_as."),
     sheet: z.string().max(100).optional().describe("Excel: which sheet (default the first)."),
     steps: z.array(step).max(30).optional().describe("Done in order, e.g. [{op:'clean'},{op:'dedupe',by:['email']},{op:'filter',column:'state',is:'=',value:'NY'},{op:'group',by:['city'],aggregates:[{fn:'count'},{fn:'sum',column:'revenue'}]},{op:'sort',by:'sum of revenue',desc:true}]."),
-    save_as: z.string().max(500).optional().describe("Save the result: .csv, .xlsx (a real Excel file) or .json."),
+    save_as: z.string().max(500).optional().describe("Save the result: .xlsx (a real Excel file: use it when a person asks for a spreadsheet), .csv (when CSV is asked for or a program reads it) or .json."),
     overwrite: z.boolean().optional().describe("Allow replacing an existing file at save_as."),
     show: z.number().int().min(0).max(50).optional().describe("How many rows to show (default 10)."),
     chart: z.object({
@@ -545,20 +596,20 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
       if ((i.file === undefined) === (i.csv === undefined)) throw new Error("Give either file (a table file) or csv (the table as CSV text), not both.");
       let start: Table;
       let from: string;
+      let empty = 0;
       if (i.csv !== undefined) {
-        const grid = parseCsv(i.csv);
-        if (!grid.length || !grid[0]!.length) throw new Error("The csv text has no header row.");
-        start = { columns: grid[0]!.map(String), rows: grid.slice(1).filter((r) => r.some((c) => c !== null && String(c).trim() !== "")) };
+        ({ table: start, empty } = fromText(i.csv));
         from = "the csv text";
       } else {
         const file = resolve(i.file!);
         if (!fs.existsSync(file)) throw noTableFile(file);
         const loaded = loadTable(file, i.sheet);
         start = loaded.table;
+        empty = loaded.empty ?? 0;
         from = `${file}${loaded.note}`;
       }
       let t = start;
-      const lines = [`Loaded ${start.rows.length} rows × ${start.columns.length} columns from ${from}.`];
+      const lines = [`Loaded ${start.rows.length} rows × ${start.columns.length} columns from ${from}.${leftOut(empty)}`];
       for (const s of i.steps ?? []) {
         const before = t.rows.length;
         t = apply(t, s, resolve);
@@ -569,7 +620,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
         if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
         saveTable(t, out);
         noteWritten(out, outside);
-        lines.push(`Saved ${t.rows.length} rows to ${out}.`);
+        lines.push(`Saved ${t.rows.length} rows to ${out}. ${GIVE_ITS_PATH}`);
       }
       if (i.chart) {
         const out = saveTarget(i.chart.save_as);
@@ -579,7 +630,7 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
         fs.mkdirSync(path.dirname(out), { recursive: true });
         writeChecked(out, /\.html?$/i.test(out) ? chartPage(svg, i.chart.title ?? `${i.chart.y} by ${i.chart.x}`) : svg);
         noteWritten(out, outside);
-        lines.push(`Drew a ${i.chart.type} chart of "${i.chart.y}" by "${i.chart.x}": ${out}`);
+        lines.push(`Drew a ${i.chart.type} chart of "${i.chart.y}" by "${i.chart.x}": ${out}. ${GIVE_ITS_PATH}`);
       }
       lines.push("", "Columns:", profile(t), "", preview(t, i.show ?? 10));
       return lines.join("\n");

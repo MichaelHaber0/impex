@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { GIVE_ITS_PATH } from "../shared/reply-files.ts";
 import type { Risk, Tool } from "../tools/registry.ts";
 import { DATA_GROUP, inWorkspace, noTableFile, saveTable, wholeTable, type Table } from "../tools/builtin/data.ts";
 import { isSensitivePath } from "../tools/builtin/pc.ts";
@@ -27,7 +28,7 @@ export function playbookTools(opts: { workspace: string; timeZone?: () => string
     const out = resolve(file);
     if (fs.existsSync(out) && !overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
     saveTable(t, out);
-    return `Saved ${t.rows.length} rows to ${out}.`;
+    return `Saved ${t.rows.length} rows to ${out}. ${GIVE_ITS_PATH}`;
   };
 
   const recInput = z.object({

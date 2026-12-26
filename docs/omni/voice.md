@@ -36,7 +36,14 @@ Local engines, measured on a 4-core cloud Xeon without a GPU, a 7.5 s sentence (
 
 All three Whisper sizes wrote all three test sentences correctly but for style ("9.30"), on a clean synthetic voice; real rooms are harder.
 **Recommendation:** the server (1 GB, about 370 MB free) must not host speech: Groq hears, the phone speaks. On a 24 GB free Arm server:
-base.en plus Kokoro. For the public product use Kokoro or Aura, not the ryan voice.
+base.en plus Kokoro.
+
+**Which voice may be used for business (E-1222).** The public line speaks only with Cloudflare's Aura or the phone's own voice; a test keeps
+it so. Piper voices have the licence of their recordings (model cards, read 2026-12-22): ryan, hfc_female and hfc_male are CC BY-NC-SA, lessac
+is for research, alan is "all rights reserved": private use only. Free for business: john, norman, bryce, kristin, cori, ljspeech (public
+domain), joe (CC0), alba, vctk, libritts (CC BY), northern_english_male (CC BY-SA). `npm run doctor` names the installed one and its licence
+(`src/voice/voice-licence.ts`). The Edge voice that `scripts/speak.py` asks first is Microsoft's, for his own ears only; `IMPEX_EDGE_VOICE=off`
+switches it off, and private words never go to it (E-1481).
 
 ## The iPhone (first real call, 2026-12-22)
 The first call was silent both ways. The server's Kokoro folder had no model in it, so every sentence failed; the page then used the iPhone's own

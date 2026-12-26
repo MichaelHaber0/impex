@@ -10,29 +10,27 @@
 import { z } from "zod";
 import type { Tool } from "../../tools/registry.ts";
 import type { JobQueue } from "../jobs.ts";
+import { documentText } from "../media.ts";
 import { REMINDER_KIND, type ReminderPayload } from "../reminders.ts";
 import type { WebTurn } from "../web.ts";
+import { yesOrNo } from "../../shared/yes-no.ts";
 import type { MailMessage } from "./store.ts";
 import { oneLine, type MailService } from "./service.ts";
 
 /** What each mail tool may do and how often an account may use it a day (declared in conversation.ts through `declare`). */
 export const MAIL_ALLOWANCES = { email_address: 50, email_list: 200, email_search: 200, email_read: 300, email_thread: 100, email_attachment_text: 50, email_compose: 30, email_send: 15, email_organize: 300, email_settings: 20, email_follow_up: 20, email_status: 100 } as const;
 
-const APPROVAL = new Set([
-  "send", "send it", "send it now", "send that", "send this", "send the email", "send the draft", "send the reply", "send the message", "send email",
-  "yes", "yes send", "yes send it", "yes please", "yes please send it", "yes please send", "ok send it", "okay send it", "go ahead", "go ahead and send", "go ahead and send it",
-  "confirm", "confirmed", "approve", "approved", "yep send it", "sure send it", "do it", "send it please", "please send", "please send it", "yes go ahead", "yes do it", "yes confirm",
-]);
-/** True when a whole message is a plain approval ("yes send it"); anything longer or different is not. */
-export function isApproval(text: string): boolean {
-  return APPROVAL.has(text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, " ").replace(/\s+/g, " ").trim());
-}
+/** True when a whole message is a plain approval ("yes send it", "yeah go ahead"); anything longer or different is not (E-1526). */
+export const isApproval = (text: string): boolean => yesOrNo(text, "email_send") === "yes";
 
 const folderEnum = z.enum(["inbox", "sent", "drafts", "trash", "spam", "archive"]);
 const listInput = z.object({ folder: folderEnum.default("inbox"), unread_only: z.boolean().optional(), since_hours: z.number().int().min(1).max(24 * 60).optional(), limit: z.number().int().min(1).max(15).default(10) }).strict();
 const searchInput = z.object({ query: z.string().trim().min(1).max(200), folder: folderEnum.optional(), limit: z.number().int().min(1).max(15).default(8) }).strict();
 const idInput = z.object({ id: z.string().trim().min(6).max(40).describe("The id shown in brackets in a list, at least 6 characters.") }).strict();
-const attachInput = z.object({ id: z.string().trim().min(6).max(40), attachment: z.string().trim().min(1).max(120).describe("The attachment's number (1, 2, ...) or its name.") }).strict();
+const attachInput = z.object({
+  id: z.string().trim().min(6).max(40), attachment: z.string().trim().min(1).max(120).describe("The attachment's number (1, 2, ...) or its name."),
+  part: z.number().int().min(1).max(2000).default(1).describe("A long file comes in parts; 1 is its beginning."),
+}).strict();
 const composeInput = z.object({
   to: z.array(z.string().trim().min(3).max(254)).max(5).optional().describe("Recipients. Leave out when replying."),
   subject: z.string().trim().min(1).max(200).describe("Leave a short subject; for a reply it is made from the original."),
@@ -52,6 +50,8 @@ const statusInput = z.object({ limit: z.number().int().min(1).max(10).default(5)
 const followInput = z.object({ id: z.string().trim().min(6).max(40), in_days: z.number().int().min(1).max(60) }).strict();
 
 const EMAIL = /^[a-z0-9._%+'-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+/** The addresses in the user's words, each one whole: "bob@bank.co" is not there when they wrote "bob@bank.com" (E-1697). */
+const addressesIn = (text: string) => new Set((text.toLowerCase().match(/(?<![a-z0-9._%+'-])[a-z0-9._%+'-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g) ?? []).map((x) => x.replace(/^[^a-z0-9_]+/, "")));
 
 export interface MailToolsOptions {
   account: string;
@@ -74,6 +74,9 @@ export interface MailToolsOptions {
    */
   lastReply?: string | undefined;
 }
+
+/** How much of a file one call of `email_attachment_text` shows. */
+const PART_CHARS = 6_000;
 
 /** A draft is shown whole: what the user approves is exactly what goes out. */
 export const MAX_DRAFT_CHARS = 9_000;
@@ -162,18 +165,24 @@ export function mailTools(o: MailToolsOptions) {
   };
 
   const attachmentText: Tool<z.infer<typeof attachInput>> = {
-    name: "email_attachment_text", description: "Read the text of a plain-text attachment (txt, csv, md, json, tsv, ics). PDFs, Office files, pictures and archives cannot be read yet.",
+    name: "email_attachment_text", description: "Read the text of an attachment: plain text (txt, csv, md, json, tsv, ics), PDF, Word, Excel or PowerPoint. Pictures and archives cannot be read.",
     risk: "read_only", untrustedOutput: true, input: attachInput,
-    async run({ id, attachment }) {
+    async run({ id, attachment, part }) {
       const m = need(id);
       const metas = m.body.attachments;
       const meta = /^\d{1,2}$/.test(attachment) ? metas[Number(attachment) - 1] : metas.find((a) => a.name.toLowerCase() === attachment.toLowerCase());
       if (!meta) throw new Error("That attachment does not exist; read the message to see its attachments.");
       if (meta.quarantine) throw new Error(`“${oneLine(meta.name, 60)}” is quarantined (${meta.quarantine}); it is never opened.`);
-      if (meta.kind !== "text") throw new Error(`I can't read ${meta.kind === "pdf" ? "PDF" : meta.kind} attachments yet; only plain text files (txt, csv, md, json, tsv, ics).`);
       const file = box.attachment(m.id, meta.id);
       if (!file) throw new Error("The attachment is not available.");
-      return read(`attachment ${oneLine(meta.name, 60)}`, file.bytes.toString("utf8").slice(0, 6000));
+      // The same reader as for a file sent in a message (ADR-0345): unpacked in memory up to a fixed size, never run.
+      const doc = meta.kind === "text" ? { text: file.bytes.toString("utf8") } : await documentText({ kind: "file", mime: meta.type, name: meta.name, bytes: file.bytes });
+      if (!doc) throw new Error(`I can't read “${oneLine(meta.name, 60)}”: only plain text (txt, csv, md, json, tsv, ics), PDF, and Word, Excel or PowerPoint files (docx, xlsx, pptx).`);
+      if ("error" in doc) throw new Error(doc.error);
+      const parts = Math.max(1, Math.ceil(doc.text.length / PART_CHARS));
+      if (part > parts) throw new Error(`“${oneLine(meta.name, 60)}” has only ${parts} part${parts === 1 ? "" : "s"}.`);
+      const text = read(`attachment ${oneLine(meta.name, 60)}`, doc.text.slice((part - 1) * PART_CHARS, part * PART_CHARS));
+      return parts === 1 ? text : `Part ${part} of ${parts} of this file${part < parts ? `; read on with part ${part + 1}` : ""}:\n${text}`;
     },
   };
 
@@ -209,10 +218,10 @@ export function mailTools(o: MailToolsOptions) {
           subj = /^fwd?:/i.test(m.subject) ? m.subject : `Fwd: ${m.subject || subject}`.slice(0, 200);
         }
         recipients = [...new Set(to.map((a) => a.toLowerCase()))];
+        const written = addressesIn(o.userText);
         for (const a of recipients) {
           if (!EMAIL.test(a)) throw new Error(`“${oneLine(a, 60)}” is not a valid email address.`);
-          const said = o.userText.toLowerCase().includes(a);
-          if (!said && !box.hasMailed(a)) throw new Error(`I can't use ${a}: the user did not write that address and has never emailed it. Ask the user for the address.`);
+          if (!written.has(a) && !box.hasMailed(a)) throw new Error(`I can't use ${a}: the user did not write that address and has never emailed it. Ask the user for the address.`);
         }
       }
       for (const a of recipients) if (a === box.address()) throw new Error("That is the user's own address.");
@@ -245,7 +254,7 @@ export function mailTools(o: MailToolsOptions) {
       }
       const r = await o.service.send(o.account, draft.id);
       if (r.ok) return `Sent to ${r.to.join(", ")}. The provider (${r.provider}) accepted it with message id ${r.id.slice(0, 40)}. This confirms the provider took the message, not that the recipient read it.`;
-      if (r.state === "unknown") throw new Error(`NOT CONFIRMED: ${r.reason} Do not tell the user it was sent, and do not try again.`);
+      if (r.state === "unknown") throw new Error(`NOT CONFIRMED, outcome unknown: ${r.reason} Do not tell the user it was sent, and do not try again.`); // these words make it an action that may have happened (E-1780)
       throw new Error(`Not sent: ${r.reason}`);
     },
   };

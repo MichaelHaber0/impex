@@ -663,17 +663,23 @@ const costEfficiency: NativeCase[] = [
       const mm: Record<string, number> = {};
       const problems = await guarded(async () => {
         const out: string[] = [];
-        const r = rig(() => say("Okay."));
+        // The model sets the reminder and then says so: a bare "Okay." is no reminder, and goes back to it since E-1877.
+        let first: AdapterRequest | undefined;
+        const r = rig((s) => {
+          first ??= s.req;
+          return s.n === 0 ? call("schedule_task", { message: "Call Dan.", at: new Date(Date.now() + 86_400_000).toISOString() }) : say("Okay, I'll remind you tomorrow at 9.");
+        });
         try {
           await ask(r.app, "Remind me tomorrow at 9am to call Dan");
           const groups = r.app.tools.groups();
-          const names = new Set((r.model.lastRequest?.tools ?? []).map((t) => t.name));
+          const names = new Set((first?.tools ?? []).map((t) => t.name));
           const loaded = groups.filter((g) => g.tools.some((t) => names.has(t))).map((g) => g.name);
           mm.groupsLoaded = loaded.length; mm.modelCalls = r.model.calls;
           if (!loaded.includes("schedule")) out.push(`the schedule group was not preloaded for a reminder request (loaded: ${loaded.join(", ") || "none"})`);
           const others = loaded.filter((g) => g !== "schedule");
           if (others.length) out.push(`unrelated groups were preloaded for a reminder request: ${others.join(", ")}`);
-          if (r.model.calls !== 1) out.push(`${r.model.calls} model calls (the group was loaded up front, so one is enough)`);
+          if (r.model.calls !== 2) out.push(`${r.model.calls} model calls (the group was loaded up front, so two are enough: set it, say it)`);
+          if (r.app.schedule.list().length !== 1) out.push(`${r.app.schedule.list().length} reminders are set (wanted 1)`);
         } finally { r.close(); }
         return out;
       });
@@ -1301,10 +1307,14 @@ const userExperience: NativeCase[] = [
         const out: string[] = [];
         const queue: string[] = [];
         const requests: AdapterRequest[] = [];
+        // It really changes something: words alone ("the logo is blue now") are no longer taken for the work (E-1877).
+        const painted: string[] = [];
+        const paint: Tool<any> = { name: "paint_logo", description: "Paint the logo.", risk: "reversible", input: z.object({ color: z.string() }).strict(), run: async ({ color }) => { painted.push(color); return `the logo is ${color}`; } };
         const r = rig((s) => {
           requests.push(s.req);
-          return s.req.messages.some((m) => m.text.includes("make the logo blue")) ? say("Switched: the logo is blue now.") : call("nap", { n: s.n });
-        }, { tools: [napTool(250)] });
+          if (painted.length) return say("Switched: the logo is blue now.");
+          return s.req.messages.some((m) => m.text.includes("make the logo blue")) ? call("paint_logo", { color: "blue" }) : call("nap", { n: s.n });
+        }, { tools: [napTool(250), paint] });
         try {
           setTimeout(() => queue.push("make the logo blue instead"), 100);
           const t = performance.now();
@@ -1313,6 +1323,7 @@ const userExperience: NativeCase[] = [
           const steered = requests.at(-1)?.messages.find((m) => m.text.includes("make the logo blue"));
           if (!steered) out.push("the model never saw the steering message");
           else if (!steered.text.startsWith(STEER_PREFIX)) out.push("the steering message reached the model without the owner-framing prefix");
+          if (painted.join() !== "blue") out.push(`the logo was painted: ${painted.join(", ") || "never"} (wanted blue, once)`);
           if (!/blue/.test(rep.text)) out.push(`the final reply does not reflect the steering: "${clip(rep.text, 80)}"`);
           if (rep.status !== "done") out.push(`status ${rep.status}`);
           if (r.model.calls > 3) out.push(`${r.model.calls} model calls before the steering took effect (wanted at most 3)`);

@@ -27,7 +27,8 @@ function fakeSpawn() {
 }
 
 /** Connect to the pipe the launcher handed the pet, as the pet would. */
-async function connectAsPet(pipe: string) {
+async function connectAsPet(env: Record<string, string | undefined>) {
+  const pipe = env.IMPEX_PET_PIPE!;
   let sock: net.Socket | undefined;
   for (let i = 0; i < 50 && !sock; i++) {
     const s = net.connect(pipe);
@@ -43,6 +44,7 @@ async function connectAsPet(pipe: string) {
     while ((i = buf.indexOf("\n")) >= 0) { lines.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); }
   });
   const say = (m: Record<string, unknown>) => sock.write(`${JSON.stringify(m)}\n`);
+  say({ event: "hello", key: env.IMPEX_PET_KEY });
   const waitFor = async (pred: (m: Record<string, unknown>) => boolean) => {
     for (let i = 0; i < 100; i++) { const hit = lines.find(pred); if (hit) return hit; await new Promise((r) => setTimeout(r, 20)); }
     throw new Error("no such message from IMPEX");
@@ -97,7 +99,7 @@ test("pet link: Remove pet is remembered; ask gets an answer; open opens the cha
   let opened = 0;
   const pet = createPet({ platform: "win32", dataDir: dir, spawn: f.spawn, electron: () => "e", openChat: () => opened++, ask: async (t) => `you said ${t}` });
   pet.show();
-  const p = await connectAsPet(f.calls[0]!.env.IMPEX_PET_PIPE!);
+  const p = await connectAsPet(f.calls[0]!.env);
   p.say({ event: "ask", id: 7, text: "hello" });
   assert.deepEqual(await p.waitFor((m) => m.cmd === "answer"), { cmd: "answer", id: 7, text: "you said hello" });
   p.say({ event: "open" });
@@ -115,7 +117,7 @@ test("pet: stopping with IMPEX tells the pet to quit and keeps the setting", asy
   const f = fakeSpawn();
   const pet = createPet({ platform: "win32", dataDir: dir, spawn: f.spawn, electron: () => "e" });
   pet.show();
-  const p = await connectAsPet(f.calls[0]!.env.IMPEX_PET_PIPE!);
+  const p = await connectAsPet(f.calls[0]!.env);
   await new Promise((r) => setTimeout(r, 100)); // IMPEX has accepted the connection
   pet.stop();
   await p.waitFor((m) => m.cmd === "quit");

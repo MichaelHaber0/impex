@@ -43,6 +43,8 @@ export interface McpServerConfig {
   trustedHosts?: string[];
   /** The server drives a UI: see `uiControl` in config.ts. */
   uiControl?: boolean;
+  /** What this server returns is Michael's private business data (E-93). Default: when `env` hands it a ${VAR}, a key of his. */
+  private?: boolean;
   /** ${VAR}s in env that were not set; the server is not started. */
   missingEnv?: string[];
 }

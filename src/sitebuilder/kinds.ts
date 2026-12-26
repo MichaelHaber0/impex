@@ -2,6 +2,7 @@
 // give, the things that must never be invented, the trust and legal pieces, and the stack that fits at $0. A reusable table,
 // not a template: `planSite` reads a request, picks the closest kinds and turns the table into a checklist the builder works
 // through (and the check reads back as "completeness" findings). Deterministic, no model call.
+import { formsAskedFor } from "./asked-forms.ts";
 import { moodFromWords, type Mood } from "./design.ts";
 
 export interface KindInfo {
@@ -168,9 +169,12 @@ export function planSite(request: string): SitePlan {
   return { kind: main.id, alsoLike: kinds.slice(1, 3).map((k) => k.id), isApp, mood: moodFromWords(request), pages: main.pages, needs: main.needs, legal: main.legal, goal: main.goal, stack, requirements };
 }
 
+/** JSON the way the guidance writes it, with spaces a small model copies well. */
+export const spaced = (v: unknown): string => Array.isArray(v) ? `[${v.map(spaced).join(", ")}]` : v && typeof v === "object" ? `{ ${Object.entries(v).map(([k, x]) => `"${k}": ${spaced(x)}`).join(", ")} }` : JSON.stringify(v);
+
 /** The plan as the plain text the model reads. */
 export function describePlan(p: SitePlan, request: string): string {
-  const main = KIND_BY_ID.get(p.kind)!;
+  const main = KIND_BY_ID.get(p.kind)!, forms = p.isApp ? [] : formsAskedFor(request);
   const lines = [
     `Site plan for: ${request.slice(0, 200)}`,
     `Looks like: ${main.label}${p.alsoLike.length ? ` (also: ${p.alsoLike.join(", ")})` : ""}. Goal: ${p.goal}. ${p.isApp ? "An app: use kind \"app\" in site_build." : "A website: use kind \"site\" in site_build."}`,
@@ -179,13 +183,14 @@ export function describePlan(p: SitePlan, request: string): string {
     ...(p.stack.ownerSteps.length ? ["Needs the owner (free, but theirs to approve):", ...p.stack.ownerSteps.map((s) => `  - ${s}`)] : []),
     "Pages and sections that make it complete:",
     ...p.pages.map((pg) => `  - ${pg.slug || "(home)"} "${pg.title}": ${pg.sections.join(", ")}`),
+    ...(forms.length ? [`${forms.length > 1 ? "The forms they asked for are contact sections with their own fields" : "The form they asked for is a contact section with its own fields"}: ${forms.map((f) => spaced(f.section)).join(" and ")}. Change the questions to what ${forms.length > 1 ? "each" : "this"} form needs; site_check fills ${forms.length > 1 ? "them in and sends them" : "it in and sends it"} by itself.`] : []),
     "Facts only the owner can give (ask once, in one message, or mark the section sample: true; never invent them):",
     ...p.needs.map((n) => `  - ${n}`),
     "Needs the owner's approval before publishing:",
     ...p.legal.map((n) => `  - ${n}`),
     "Quality bar the check enforces:",
     ...p.requirements.map((r) => `  - ${r}`),
-    "Next: research real examples and the facts (web tools), write the content, then site_build, site_preview, site_check; fix what it reports and check again until no blocker or major finding is left; then site_package.",
+    "Next: when the owner named their business, look up its own facts (web tools). Otherwise it is an example: write the content yourself; another company's pages are no source for a name, people, a story, prices or reviews. Then site_build, site_preview, site_check; fix what it reports and check again until no blocker or major finding is left; then site_package.",
   ];
   return lines.join("\n");
 }

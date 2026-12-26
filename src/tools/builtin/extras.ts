@@ -2,7 +2,9 @@
 // asking ChatGPT directly for a second opinion.
 import { z } from "zod";
 import fs from "node:fs";
+import { asVaultFile } from "../../secrets/vault.ts";
 import type { Tool } from "../registry.ts";
+import { localZone } from "../../scheduler/time.ts";
 import { readCapped } from "./fetch-url.ts";
 import { psQuote, type PcExec } from "./pc.ts";
 
@@ -95,9 +97,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
       if (content.length > 2 * 1024 * 1024) throw new Error("The encrypted vault backup exceeds the 2 MB safety limit.");
       let vault: unknown;
       try { vault = JSON.parse(content.toString("utf8")); } catch { throw new Error("The vault file is not valid encrypted-vault JSON; nothing was uploaded."); }
-      if (!vault || typeof vault !== "object" || (vault as { version?: unknown }).version !== 1 || !["salt", "nonce", "tag", "ciphertext"].every((k) => typeof (vault as Record<string, unknown>)[k] === "string")) {
-        throw new Error("The vault file does not match IMPEX's encrypted format; nothing was uploaded.");
-      }
+      if (!asVaultFile(vault)) throw new Error("The vault file does not match IMPEX's encrypted format; nothing was uploaded.");
       const headers = { authorization: `Bearer ${await token(ctx.signal)}` };
       const name = "IMPEX encrypted vault backup.json";
       const q = `name = '${name}' and trashed = false`;
@@ -229,7 +229,7 @@ export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<str
       const allDay = /^\d{4}-\d{2}-\d{2}$/.test(i.start);
       const addMin = (v: string, min: number) => { const [d, t] = v.split("T"); const [h, mi] = t!.split(":").map(Number); const total = h! * 60 + mi! + min; const day = new Date(`${d}T12:00:00Z`); day.setUTCDate(day.getUTCDate() + Math.floor(total / 1440)); const r = ((total % 1440) + 1440) % 1440; return `${day.toISOString().slice(0, 10)}T${String(Math.floor(r / 60)).padStart(2, "0")}:${String(r % 60).padStart(2, "0")}:00`; };
       const end = i.end ?? (allDay ? i.start : addMin(i.start, i.minutes ?? 60));
-      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const zone = localZone(); // the machine's is UTC on the server: dinner at seven went in as seven UTC (E-1737)
       // A time without an offset is Michael's local time; Google needs the zone for that (and for a repeating event).
       const when = (v: string) => (allDay ? { date: v } : { dateTime: v, timeZone: zone });
       const rrule = i.repeat_weekly_on?.length ? [`RRULE:FREQ=WEEKLY;BYDAY=${i.repeat_weekly_on.join(",")}${i.repeat_until ? `;UNTIL=${i.repeat_until.replace(/-/g, "")}T235959Z` : ""}`] : undefined;

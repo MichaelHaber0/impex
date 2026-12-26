@@ -87,6 +87,8 @@ on the screen that shows what it is doing.
 - How good it is depends on Google's free model, which has not been measured here.
 
 ## Known limits
+- The owner's safeword (ADR-0404) opens nothing in Dive and is taken out of what they type. Spoken to the live model it goes to Google as sound, before anybody
+  can know what it is: it is to be typed in IMPEX's own window only.
 - The lists of words are English in full, with the main verbs of six other languages. A button in another language, or one that is only a picture, is judged
   by what the model says it aims at; a wrong word of the model there is not caught.
 - A web page can name its buttons as it likes. When the name and what the model sees do not fit together the step waits or is refused, but a page that lies to

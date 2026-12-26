@@ -1,13 +1,18 @@
 // The checks that need no browser (ADR-0246): structure, accessibility, links, files, content and security hygiene read
 // straight from the site folder. They run everywhere, including the server with no Chrome. What only a browser can see
 // (layout at a width, rendered contrast, console errors, a clicked flow) is in check-browser.ts and flows.ts.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { byTag, closest, describe, parseHtml, textOf, type Doc, type El } from "./html.ts";
+import { byTag, closest, describe, INLINE, linesOf, parseHtml, textOf, type Doc, type El } from "./html.ts";
 import { Findings, type Finding } from "./findings.ts";
 import { KIND_BY_ID } from "./kinds.ts";
 import { CREDITS_FILE, parseCredits } from "./images.ts";
-import { placeholderIn, scriptUrl } from "./spec.ts";
+import type { FormTarget } from "./markup.ts";
+import { wantsAnswer } from "./own-form.ts";
+import { exampleEndpoint, nobodysEmail, scriptUrl } from "./spec.ts";
+import { unfinished } from "./unfinished.ts";
+import { markupShown } from "./words.ts";
 
 export interface SiteFiles {
   root: string;
@@ -37,6 +42,7 @@ export function scanSite(root: string, o: { maxFiles?: number } = {}): SiteFiles
     for (const e of entries) {
       if (truncated) return;
       const r = rel ? `${rel}/${e.name}` : e.name;
+      if (rel === "dist" && e.name.endsWith(".zip")) continue; // what site_package made of a site in the workspace itself
       if (SKIP_DIRS.has(e.name) || (e.name.startsWith(".") && e.name !== "_headers")) { if (r !== ".site" && skipped.length < 20) skipped.push(e.isDirectory() ? `${r}/` : r); continue; }
       if (e.isDirectory()) walk(path.join(dir, e.name), r);
       else if (e.isFile()) {
@@ -50,16 +56,40 @@ export function scanSite(root: string, o: { maxFiles?: number } = {}): SiteFiles
   return { root, files, pages, truncated, skipped };
 }
 
+/** One digest of everything a check opens and a package holds: every file's name and content. None when the site has more files than are read. */
+export function siteDigest(root: string): string | undefined {
+  const site = scanSite(root);
+  if (site.truncated) return undefined;
+  const h = createHash("sha256");
+  try { for (const rel of site.files.keys()) h.update(`${rel}\0`).update(createHash("sha256").update(fs.readFileSync(path.join(root, ...rel.split("/")))).digest()); } catch { return undefined; }
+  return h.digest("hex");
+}
+
 const isExternal = (u: string) => /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(u);
 
 /** Resolve a link found on `page` to a root-relative file path, or undefined for a link we do not follow. */
+const MESSAGE_WAY = "Use the address the owner set up at a form service, or the owner's email (contact.email). With neither, leave both out: site_build then makes a form that says it is not connected yet.";
+
 export function resolveLocal(page: string, link: string): { file: string; hash: string } | undefined {
   if (!link || isExternal(link)) return undefined;
   const [p, hash = ""] = link.split("#");
   const clean = (p ?? "").split("?")[0]!;
   const base = clean === "" ? page : clean.startsWith("/") ? clean.slice(1) : path.posix.join(path.posix.dirname(page), clean);
   const file = path.posix.normalize(base);
-  return { file: file === "." || file === "" ? "index.html" : file.endsWith("/") ? `${file}index.html` : file, hash };
+  return { file: file === "." || file === "" ? "index.html" : file.endsWith("/") ? path.posix.join(file, "index.html") : file, hash };
+}
+
+type Holds = { has(file: string): boolean };
+/** The file an address on the site opens, also by its short form ("/about"). */
+const opens = (file: string, files: Holds): string | undefined => [file, `${file}.html`, path.posix.join(file, "index.html")].find((f) => files.has(f));
+/**
+ * Whether something on the site itself takes what a form sends to one of its own addresses (E-1979): a page takes what a form puts
+ * into its address, and a host such as Netlify, named in the markup, takes a message. No program does, on a static site. Undefined
+ * for an address that is not on the site. The build and the check both ask here.
+ */
+export function siteTakes(page: string, form: FormTarget, files: Holds): boolean | undefined {
+  const r = !form.to || form.to === "#" || /^[a-z][a-z\d+.-]*:/i.test(form.to) ? undefined : resolveLocal(page, form.to);
+  return r && (form.hosted || (!form.post && opens(r.file, files) !== undefined));
 }
 
 const nameOf = (el: El): string => {
@@ -71,6 +101,51 @@ const nameOf = (el: El): string => {
   if (alt) return alt.attrs.alt!;
   return el.attrs.title?.trim() ?? "";
 };
+/** Words that name what stands beside or below them: "Item name" is a label there, no stand-in (E-2062). */
+const ASKS = new Set(["label", "legend", "th", "dt"]);
+const NOT_TEXT = new Set(["iframe", "video", "audio", "canvas", "object", "embed", "table", "address", "dl", "time", "input", "select", "textarea"]);
+/** A note of the builder's own on what is not real yet: no content of the page. */
+const BUILDERS_NOTE = /^(?:Sample content\.|This form is not connected yet:)/;
+const classed = (el: El, name: string): boolean => (el.attrs.class ?? "").split(/\s+/).includes(name);
+/**
+ * What a page itself says: the text of its main part, without the frame it shares with the others (E-1981: a page of three names
+ * passed on the words of its footer). Undefined where few words are no fault: the page is a form, a map, a video, a table, an
+ * address, a way to call or write, several pictures or one with its caption, an index of other pages, or it holds what a visitor came
+ * for: a price, or who somebody is.
+ */
+export function ownText(doc: Doc): string | undefined {
+  const main = doc.all.find((e) => e.tag === "main" || e.attrs.role === "main"), top = main ?? doc.all.find((e) => e.tag === "body");
+  if (!top) return "";
+  const parts: string[] = [];
+  let pictures = 0, links = 0, enough = false;
+  const read = (el: El): void => {
+    for (const c of el.children) {
+      if (typeof c === "string") { parts.push(c); continue; }
+      if (/^(?:script|style|noscript|template)$/.test(c.tag) || c.attrs.hidden !== undefined || c.attrs["aria-hidden"] === "true" || (!main && /^(?:header|nav|footer|aside)$/.test(c.tag)) || (c.tag === "p" && BUILDERS_NOTE.test(textOf(c)))) continue;
+      if (c.tag === "img") pictures++;
+      if (c.tag === "a" && c.attrs.href && !classed(c, "btn")) links++;
+      if ((NOT_TEXT.has(c.tag) && (c.attrs.type ?? "").toLowerCase() !== "hidden") || (c.tag === "a" && /^(?:mailto|tel|sms):/i.test(c.attrs.href ?? "")) || classed(c, "price") || (c.tag === "figcaption" && textOf(c).length > 11 && el.children.some((x) => typeof x !== "string" && /^(?:img|picture|a)$/.test(x.tag))) || (classed(c, "person") && c.children.some((x) => typeof x !== "string" && x.tag === "p"))) enough = true;
+      parts.push(" "); read(c); parts.push(" ");
+    }
+  };
+  read(top);
+  const says = parts.join("").replace(/\s+/g, " ").trim();
+  return enough || pictures > 1 || links > 2 || /\p{Sc}\s?\d|\d\s?\p{Sc}/u.test(says) ? undefined : says;
+}
+/** How much a text says, counted in Latin letters: a character of Chinese, Japanese or Korean says about three, and a figure ("7 to 16") is a fact (E-2056). */
+const weight = (t: string): number => t.length + 2 * (t.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0) + 9 * (t.match(/\d+(?:[.:,]\d+)*/g)?.length ?? 0);
+/**
+ * What such a page says when a visitor learns nothing from it: fewer than 120 characters. Real pages of five built sites had 450 and
+ * more, the empty ones 50 and 115. The front page may be a line and a button.
+ */
+function thinText(rel: string, doc: Doc): string | undefined {
+  const says = ownText(doc);
+  return says !== undefined && weight(says) < (rel === "index.html" ? 60 : 120) ? says : undefined;
+}
+/** The pages that say too little, of those a visitor finds (not the one for a wrong address, or a word of thanks). */
+export function thinPages(files: ReadonlyMap<string, string>): string[] {
+  return [...files].filter(([rel, html]) => /\.html?$/i.test(rel) && !/<meta name="robots" content="[^"]*noindex/i.test(html) && thinText(rel, parseHtml(html)) !== undefined).map(([rel]) => rel);
+}
 function byAll(el: El): El[] { const out: El[] = []; for (const c of el.children) if (typeof c !== "string") { out.push(c, ...byAll(c)); } return out; }
 
 const HEADING = /^h([1-6])$/;
@@ -78,6 +153,11 @@ const NON_LABELED = new Set(["hidden", "submit", "button", "reset", "image"]);
 
 export interface StaticOptions { kind?: string | undefined; readFile?: (rel: string) => string | undefined }
 
+/** What a form field is called on its page. */
+function fieldName(doc: Doc, e: El): string {
+  const l = doc.all.find((x) => x.tag === "label" && e.attrs.id !== undefined && x.attrs.for === e.attrs.id) ?? closest(e, "label");
+  return ((l ? labelText(l) : "") || e.attrs["aria-label"] || e.attrs.placeholder || e.attrs.name || e.attrs.id || "").replace(/\s+/g, " ").trim().slice(0, 100);
+}
 /**
  * A flow that fills in and sends a page's form, written with the names the form really has, as JSON to copy (E-1299). What the
  * page says after sending is not known from its markup, so that one word is left to whoever built it. A form that goes to the mail
@@ -85,13 +165,9 @@ export interface StaticOptions { kind?: string | undefined; readFile?: (rel: str
  */
 function formFlow(doc: Doc, form: El, page: string): string | undefined {
   const inside = doc.all.filter((e) => closest(e, "form") === form);
-  const label = (e: El) => {
-    const l = doc.all.find((x) => x.tag === "label" && e.attrs.id !== undefined && x.attrs.for === e.attrs.id) ?? closest(e, "label");
-    return ((l ? labelText(l) : "") || e.attrs["aria-label"] || e.attrs.placeholder || e.attrs.name || e.attrs.id || "").replace(/\s+/g, " ").trim().slice(0, 100);
-  };
   const steps: object[] = [{ do: "goto", path: `/${page}` }];
   for (const e of inside) {
-    const target = label(e);
+    const target = fieldName(doc, e);
     if (!target) continue;
     const type = (e.attrs.type ?? "text").toLowerCase();
     if (e.tag === "textarea") steps.push({ do: "type", target, text: "A test message" });
@@ -115,6 +191,15 @@ function formFlow(doc: Doc, form: El, page: string): string | undefined {
 /** What goes into a required field that has a picker, kept inside its own min and max. */
 const PICK: Record<string, string> = { date: "2030-01-15", time: "12:00", "datetime-local": "2030-01-15T12:00", month: "2030-01", week: "2030-W03" };
 const within = (v: string, e: El): string => (e.attrs.min && v < e.attrs.min ? e.attrs.min : e.attrs.max && v > e.attrs.max ? e.attrs.max : v);
+/** The first text a visitor reads that is markup: tags, "&amp;", **bold** (E-1986). Not in code samples and fields. */
+function spokenMarkup(el: El): { el: El; text: string } | undefined {
+  for (const c of el.children) {
+    if (typeof c === "string") { const text = markupShown(c, c === el.children[0] && !INLINE.has(el.tag)); if (text) return { el, text }; }
+    else if (!/^(?:script|style|noscript|template|title|head|code|pre|kbd|samp|textarea)$/.test(c.tag)) { const hit = spokenMarkup(c); if (hit) return hit; }
+  }
+  return undefined;
+}
+
 /** The words of a label without the text of a field it wraps. */
 const labelText = (l: El): string => l.children.map((c) => (typeof c === "string" ? c : /^(?:select|textarea|input|button)$/.test(c.tag) ? "" : ` ${labelText(c)} `)).join("").replace(/\s+/g, " ").trim();
 export const AFTER_SENDING = "PUT HERE the words the page shows after sending";
@@ -125,6 +210,8 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
   const docs = new Map<string, Doc>();
   // An app (assets/app.js, the hash router) shows its views by #/name and handles its forms with JavaScript, which site_check's flows test.
   const isApp = site.files.has("assets/app.js");
+  /** The site's own script may answer a form before the browser opens its address. */
+  const ownSubmit = site.pages.length > 0 && [...site.files.keys()].some((f) => /\.m?js$/i.test(f) && /submit/i.test(read(f) ?? ""));
   const info: Array<{ file: string; title: string; text: string; ids: Set<string>; sample: boolean }> = [];
   /** Pages that hold a form a visitor fills in (a search box is not one): a flow must exercise it (E-883). */
   const formPages = new Set<string>();
@@ -183,11 +270,14 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     else if (h1.length > 1) here({ id: "h1-many", severity: "minor", category: "a11y", message: `${h1.length} <h1> elements.`, fix: "Keep one <h1> per page; use <h2> for sections." });
     let prev = 0;
     for (const h of heads) { const n = Number(HEADING.exec(h.tag)![1]); if (prev && n > prev + 1) here({ id: "heading-skip", severity: "minor", category: "a11y", message: `Heading level jumps from h${prev} to h${n}.`, where: describe(h), fix: "Do not skip levels; restyle with CSS instead." }); prev = n; if (!textOf(h)) here({ id: "heading-empty", severity: "minor", category: "a11y", message: "An empty heading.", where: describe(h), fix: "Remove it or give it text." }); }
-    if (visible.length < 120 && !noindex && !isApp) here({ id: "page-thin", severity: "major", category: "content", message: `The page holds only ${visible.length} characters of text.`, fix: "Add the real content: a page nobody can read is not a page." });
+    const says = noindex || isApp ? undefined : thinText(page, doc);
+    if (says !== undefined) here({ id: "page-thin", severity: "major", category: "content", message: `Besides its menu and footer the page says only "${says}": a visitor learns nothing from it.`, fix: "Say there what a visitor came for: what each thing is and costs, the story, how it works. What you make up for it is an example (sample: true on its section)." });
     // Contact details the spec declared sample are marked by the builder; the page already says "Sample content" (E-899).
-    const ph = placeholderIn(body ? textOf(body, undefined, true) : visible);
-    if (ph) here({ id: "placeholder-text", severity: "major", category: "content", message: `The page shows ${ph}.`, fix: "Replace it with the real text, or remove the section." });
-    if (/\bcoming soon\b|\bunder construction\b|\bTODO\b|\bTBD\b|\bfoo bar\b/i.test(visible)) here({ id: "unfinished-text", severity: "minor", category: "content", message: "The page says it is unfinished (coming soon, under construction, TODO).", fix: "Finish it or remove the part." });
+    const raw = body && spokenMarkup(body);
+    if (raw) here({ id: "markup-shown", severity: "major", category: "content", message: `The visitor reads markup as text: "${raw.text}".`, where: describe(raw.el), fix: "Write the words without tags and signs: a text of the description takes \"## \", \"- \", **bold** and [label](page.html), an html section takes real tags. Code that is meant to be read goes inside <code> or <pre>." });
+    const words = unfinished(body ? linesOf(body) : visible), ph = (body ? unfinished(linesOf(body, ASKS)) : words).find((w) => w.kind !== "open"), open = words.find((w) => w.kind === "open");
+    if (ph) here({ id: "placeholder-text", severity: "major", category: "content", message: `The page shows ${ph.what} ("${ph.words.slice(0, 80)}").`, fix: "Replace it with the real text, or remove the section." });
+    if (open) here({ id: "unfinished-text", severity: "minor", category: "content", message: `The page shows ${open.what} ("${open.words.slice(0, 80)}").`, fix: "Finish it or remove the part." });
 
     // --- images
     for (const im of byTag(doc, "img")) {
@@ -226,7 +316,7 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       const r = resolveLocal(page, h);
       if (!r || seenLinks.has(h)) continue;
       seenLinks.add(h);
-      const target = site.files.has(r.file) ? r.file : site.files.has(`${r.file}.html`) ? `${r.file}.html` : site.files.has(path.posix.join(r.file, "index.html")) ? path.posix.join(r.file, "index.html") : undefined;
+      const target = opens(r.file, site.files);
       if (!target) { here({ id: "link-broken", severity: "blocker", category: "functional", message: `The link ${h} goes to a page that does not exist.`, where, fix: "Create that page or correct the link." }); continue; }
       if (r.hash && isApp && r.hash.startsWith("/")) {
         const view = r.hash.slice(1).split("?")[0];
@@ -248,13 +338,32 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     for (const b of byTag(doc, "button")) if (!nameOf(b)) here({ id: "button-name", severity: "major", category: "a11y", message: "A button has no text or label.", where: describe(b), fix: "Add text or aria-label." });
     for (const f of byTag(doc, "form")) {
       // A search box is not a form to fill in: role=search, or a form whose only field is a search input (a real form with one extra search input is still a form).
-      const fields = byAll(f).filter((c) => (c.tag === "input" && !/^(?:hidden|submit|button)$/i.test(c.attrs.type ?? "")) || c.tag === "textarea" || c.tag === "select");
+      const fields = byAll(f).filter((c) => (c.tag === "input" && !/^(?:hidden|submit|button|reset|image)$/i.test(c.attrs.type ?? "")) || c.tag === "textarea" || c.tag === "select");
       const isSearch = f.attrs.role === "search" || (fields.length === 1 && fields[0]!.tag === "input" && (fields[0]!.attrs.type ?? "").toLowerCase() === "search");
-      if (!isSearch) (f.attrs["data-impex-form"] === "contact" ? readyForms : formPages).add(page);
+      // One without a field (the button that closes a dialog) has nothing to fill in: the crawl presses its button (E-1404).
+      if (!isSearch && fields.length) (f.attrs["data-impex-form"] === "contact" ? readyForms : formPages).add(page);
       // The page's main form is the one with the most fields, not a newsletter box above it.
       if (!isSearch && fields.length > (mostFields.get(page) ?? 0)) { const flow = formFlow(doc, f, page); if (flow) { flowFor.set(page, flow); mostFields.set(page, fields.length); } }
       const action = f.attrs.action;
-      if ((action === undefined || action === "" || action === "#") && !isApp) here({ id: "form-action", severity: "major", category: "functional", message: "A form has no action: submitting it only reloads the page. A static site cannot receive a message by itself.", where: describe(f), fix: "Point it at a form service the owner has set up (https://), or at mailto: with enctype=\"text/plain\", or handle it with JavaScript that does something real." });
+      if ((action === undefined || action === "" || action === "#") && !isApp && f.attrs.method?.toLowerCase() !== "dialog") {
+        const asks = wantsAnswer(fields.map((e) => ({ type: e.tag === "input" ? (e.attrs.type ?? "").toLowerCase() : e.tag, label: fieldName(doc, e) })));
+        // What only the page itself answers (a calculator) needs its own script, and the flow through it shows whether it does (E-1988).
+        if (asks || !ownSubmit) here({ id: "form-action", severity: "major", category: "functional", message: `A form has no action: submitting it only reloads the page. ${asks ? "A static site cannot receive a message by itself." : "Nothing on the site answers it."}`, where: describe(f), fix: asks
+          ? "Build it with site_build as a contact section with fields: [{ label, type, required?, options? }] in place of your own markup. That form has its labels and its colours, says by itself that it is not connected yet, and goes to contact.email once the owner gave it. Do not make up an address: action is only for a form service or an email address that the owner named."
+          : "Answer it on the page: a submit listener in assets/main.js that calls preventDefault() and writes the result into an element with role=\"status\"." });
+      }
+      // Where the message goes (E-1413): a made-up address loses it, and a real-looking one is only as good as its owner says.
+      const mail = /^mailto:([^?]*)/i.exec(action ?? "")?.[1], posts = /^https?:/i.test(action ?? "");
+      let marked = false;
+      for (let e: El | null = f; e; e = e.parent) if (e.attrs["data-impex-sample"] !== undefined) marked = true;
+      // An address on the site itself: a model wrote /api/wholesale into its form (E-1979).
+      const target = { to: (action ?? "").trim(), post: f.attrs.method?.trim().toLowerCase() === "post", hosted: f.attrs["data-netlify"] !== undefined || f.attrs.netlify !== undefined }, lost = !isApp && siteTakes(page, target, site.files) === false;
+      // The page is there and takes what a search box puts into its address, not what it posts (E-2060).
+      if (lost && isSearch && siteTakes(page, { ...target, post: false }, site.files)) here({ id: "search-method", severity: ownSubmit ? "minor" : "major", category: "functional", message: `A search box sends to ${target.to.slice(0, 120)} with method="post", which a page of a static site does not take: ${ownSubmit ? "unless the site's own script answers first (this check does not try it), " : ""}whoever presses Enter sees an error page.`, where: describe(f), fix: 'Write method="get" there, or leave the method out: the page then opens with what is searched in its address.' });
+      else if (lost && isSearch) here({ id: "search-no-page", severity: ownSubmit ? "minor" : "major", category: "functional", message: `A search box opens ${action!.trim().slice(0, 120)}, a page this site does not have: ${ownSubmit ? "unless the site's own script answers first (this check does not try it), " : ""}whoever presses Enter sees an error page.`, where: describe(f), fix: `Let it open the page with what is searched, for example action="${site.pages.find((p) => p !== "index.html" && !/^(?:404|credits)\.html?$/i.test(p)) ?? "index.html"}", and show only what fits in assets/main.js; or take the search box out.` });
+      else if (lost) here({ id: "form-made-up-address", severity: "major", category: "functional", message: `A form sends to ${action!.slice(0, 120)}, an address on this site itself, where no program takes a message: nothing sent there reaches anybody.`, where: describe(f), fix: MESSAGE_WAY });
+      if (!marked && (mail !== undefined ? nobodysEmail(mail) : posts && exampleEndpoint(action!))) here({ id: "form-made-up-address", severity: "major", category: "functional", message: `A form sends to ${action!.slice(0, 120)}, which looks made up: nothing sent there reaches anybody.`, where: describe(f), fix: MESSAGE_WAY });
+      else if (posts) here({ id: "form-delivery-unknown", severity: "info", category: "functional", message: `A form sends to ${action!.slice(0, 120)}. This check stops the message before it leaves this computer, so nobody has seen one arrive.`, where: describe(f), fix: "Once the site is published, send one real message and look where it arrives." });
       if (!doc.all.some((e) => closest(e, "form") === f && ((e.tag === "button" && (e.attrs.type ?? "submit") === "submit") || (e.tag === "input" && /^(?:submit|image)$/i.test(e.attrs.type ?? ""))))) here({ id: "form-submit", severity: "minor", category: "functional", message: "A form has no submit button.", where: describe(f), fix: 'Add <button type="submit">.' });
     }
     for (const f of byTag(doc, "iframe")) if (!f.attrs.title) here({ id: "iframe-title", severity: "major", category: "a11y", message: "An <iframe> has no title.", where: describe(f), fix: "Add a title attribute that says what it holds." });
@@ -271,13 +380,19 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     // --- files the page needs, third parties, inline code
     for (const l of byTag(doc, "link")) {
       const h = l.attrs.href;
-      if (!h || !/stylesheet|icon|preload|manifest/i.test(l.attrs.rel ?? "")) continue;
+      if (!h || /^data:/i.test(h) || !/stylesheet|icon|preload|manifest/i.test(l.attrs.rel ?? "")) continue; // data: is part of the page itself
       if (isExternal(h)) { here({ id: "external-resource", severity: "minor", category: "security", message: `A ${l.attrs.rel} loads from another site (${h.slice(0, 60)}): the visitor's address goes to a third party, and a strict security policy blocks it.`, where: describe(l), fix: "Copy the file into the site folder and link that." }); continue; }
       const r = resolveLocal(page, h);
       if (r && !site.files.has(r.file)) here({ id: "asset-missing", severity: "blocker", category: "functional", message: `The file ${h} does not exist (the page loads without it).`, where: describe(l), fix: "Add the file or correct the path." });
     }
     for (const s of byTag(doc, "script")) {
       const src = s.attrs.src;
+      // A browser loads no module from a file on the disk: a finished, tested app did nothing when its owner opened it (E-2132).
+      if (/^module$/i.test(s.attrs.type ?? "") && (src ? !isExternal(src) : /\b(?:from|import)\s*\(?\s*["'`]\.{0,2}\//.test(textOf(s, new Set())))) {
+        const built = s.attrs.crossorigin !== undefined; // what a build tool writes: not to be rewritten by hand
+        here({ id: "needs-server", severity: built ? "minor" : "major", category: "functional", message: "Its script is a module, and a browser loads no module from a file: opened by double-click, as people open what they are sent, the page does nothing. (This test uses a web server, where it works.)", where: describe(s),
+          fix: built ? "Tell the owner that it must be put online or opened through a local web server." : "Use plain scripts: take import and export out of the files, load them in order with <script src=\"...\" defer></script>, and share what they need through one object (window.App = { ... }). A test in Node can still load such a file: globalThis.window = globalThis; await import(\"../site/app.js\")." });
+      }
       if (src) {
         if (isExternal(src)) here({ id: "external-resource", severity: "minor", category: "security", message: `A script loads from another site (${src.slice(0, 60)}).`, where: describe(s), fix: "Download a pinned copy into the site folder, or drop it." });
         else { const r = resolveLocal(page, src); if (r && !site.files.has(r.file)) here({ id: "asset-missing", severity: "blocker", category: "functional", message: `The script ${src} does not exist.`, where: describe(s), fix: "Add the file or correct the path." }); }
@@ -327,7 +442,7 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     for (const e of kind.expects) if (!e.words.test(all)) add({ id: "expected-missing", severity: "minor", category: "completeness", message: `A visitor of a ${kind.label} expects ${e.what}; none was found in the pages' text.`, fix: `Add ${e.what} (a real fact from the owner, or a section marked sample: true).` });
   }
   const samples = info.filter((p) => p.sample).map((p) => p.file);
-  if (samples.length) add({ id: "sample-content", severity: "minor", category: "completeness", message: `Sample content is still on: ${samples.join(", ")}. The site is not publish-ready.`, fix: "Replace each sample section with the owner's real information." });
+  if (samples.length) add({ id: "sample-content", severity: "minor", category: "completeness", message: `Sample content is still on: ${samples.join(", ")}. The site is not publish-ready.`, fix: "Nothing for you to repair: only the owner has these facts. Leave the notices where they are, make nothing up, and say in your answer what the owner has to send." });
   // --- custom CSS that uses a colour token the design system does not define: its fixed fallback ignores dark mode (E-884, found live)
   const cssFiles = [...site.files.keys()].filter((f) => /\.css$/i.test(f));
   const sheets = cssFiles.map((f) => ({ f, css: (read(f) ?? "").replace(/\/\*[\s\S]*?\*\//g, "") }));

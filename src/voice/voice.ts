@@ -9,12 +9,16 @@ export interface VoiceOptions {
   elevenLabsApiKey?: string;
   elevenLabsVoiceId?: string;
   localStt?: { url: string; model: string };
-  /** Piper, the open-source voice that runs on this PC (data/piper): free, unlimited, nothing leaves the computer. Used first when present. */
+  /** The voice installed on this computer (Piper or Kokoro): free, unlimited, used first when present. `serveUrl` is a helper that keeps it
+   * running, and it may hand the words to an online voice before its own (scripts/speak.py: Microsoft's, NVIDIA's). */
   piper?: { exe: string; model: string | (() => string); pre?: string[]; serveUrl?: string };
   /** A second local voice, for when the first one is installed but does not work (E-1224: a Kokoro folder without its model). */
   spare?: { exe: string; model: string | (() => string) };
   /** Cloudflare Workers AI speech (ADR-0176): warm Aura voices on the free 10,000 Neurons a day; past that Cloudflare refuses, it never bills. Used after Piper and ElevenLabs, before Groq's Orpheus. */
   cloudflare?: { accountId: string; apiToken: string };
+  /** Words made with his private business data (E-1481): spoken only by a program on this computer or a service whose terms keep them
+   * (Cloudflare, Groq: `PROVIDER_TERMS`), never by the online voice of the helper or by ElevenLabs. */
+  isPrivate?: (text: string) => boolean;
   sttModel: string;
   ttsModel: string;
   ttsVoice: string;
@@ -26,8 +30,8 @@ export type SpeechEngine = "elevenlabs" | "groq" | "piper" | "cloudflare";
 
 export interface Voice {
   canTranscribe(): boolean;
-  /** The service that would speak, if any is usable right now. */
-  speechEngine(): SpeechEngine | undefined;
+  /** The service that would speak (these words), if any is usable right now. */
+  speechEngine(text?: string): SpeechEngine | undefined;
   /** Why server speech is unavailable although a key exists (e.g. the model's terms are not accepted). */
   speechProblem(): string | undefined;
   transcribe(audio: Buffer, mime: string, signal?: AbortSignal): Promise<string>;
@@ -36,10 +40,13 @@ export interface Voice {
 
 export class VoiceError extends Error {
   readonly status: number;
-  constructor(message: string, status = 502) {
+  /** The words are private and no voice here may have them: whoever speaks instead must do it on the listener's own device (E-1481). */
+  readonly keepHome: boolean;
+  constructor(message: string, status = 502, keepHome = false) {
     super(message);
     this.name = "VoiceError";
     this.status = status;
+    this.keepHome = keepHome;
   }
 }
 
@@ -79,16 +86,13 @@ export function createVoice(o: VoiceOptions): Voice {
   // A local voice that fails twice in a row is not used again until the next start: installed is not the same as working (E-1224).
   let localFails = 0;
   const localWorks = () => Boolean(o.piper) && localFails < 2;
-  /** Speak with Piper: the text goes in on stdin, a WAV file comes out. */
-  let lastMime = "audio/wav";
-  async function piperSpeak(text: string, signal: AbortSignal, local: NonNullable<VoiceOptions["piper"]>): Promise<Buffer> {
-    lastMime = "audio/wav";
-    if (local.serveUrl) {
+  /** Speak with Piper: the text goes in on stdin, a WAV file comes out. `home`: not through the helper, which may use an online voice. */
+  async function piperSpeak(text: string, signal: AbortSignal, local: NonNullable<VoiceOptions["piper"]>, home: boolean): Promise<{ audio: Buffer; mime: string }> {
+    if (local.serveUrl && !home) {
       try {
         const res = await fetch(local.serveUrl, { method: "POST", body: text.replace(/\s+/g, " ").slice(0, MAX_SPEAK_CHARS), signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]) });
         if (res.ok) {
-          lastMime = res.headers.get("content-type") ?? "audio/wav";
-          return Buffer.from(await res.arrayBuffer());
+          return { audio: Buffer.from(await res.arrayBuffer()), mime: res.headers.get("content-type") ?? "audio/wav" };
         }
       } catch {
         if (signal.aborted) throw new Error("aborted");
@@ -108,7 +112,7 @@ export function createVoice(o: VoiceOptions): Voice {
       child.stdin.end(text.replace(/\s+/g, " ").slice(0, MAX_SPEAK_CHARS), "utf8");
     });
     try {
-      return await fsp.readFile(out);
+      return { audio: await fsp.readFile(out), mime: "audio/wav" };
     } finally {
       void fsp.rm(out, { force: true });
     }
@@ -120,11 +124,27 @@ export function createVoice(o: VoiceOptions): Voice {
   const CF_DAILY_NEURONS = 3_000;
   let cloudflareSpent = { day: 0, neurons: 0 };
   const cloudflareReady = () => Boolean(o.cloudflare) && Date.now() >= cloudflareRests;
-  const engine = (): SpeechEngine | undefined => (localWorks() ? "piper" : o.elevenLabsApiKey && o.elevenLabsVoiceId ? "elevenlabs" : cloudflareReady() ? "cloudflare" : o.groqApiKey && !problem ? "groq" : o.spare ? "piper" : undefined);
+  const isPrivate = (text?: string) => text !== undefined && o.isPrivate?.(text) === true;
+  const engine = (home = false): SpeechEngine | undefined =>
+    localWorks() && !(home && o.piper!.serveUrl) ? "piper"
+      : !home && o.elevenLabsApiKey && o.elevenLabsVoiceId ? "elevenlabs"
+      : cloudflareReady() ? "cloudflare"
+      : o.groqApiKey && !problem ? "groq"
+      : o.spare || localWorks() ? "piper" : undefined;
+  // Private words when a helper stands in front of the voice: the second local voice, else the voice itself without its helper. That
+  // starts anew for every piece (Kokoro: about 450 MB each time), so one at a time.
+  let oneShot: Promise<unknown> = Promise.resolve();
+  function atHome(text: string, sig: AbortSignal): Promise<{ audio: Buffer; mime: string }> {
+    if (o.spare) return piperSpeak(text, sig, o.spare, true);
+    const mine = oneShot.then(() => { sig.throwIfAborted(); return piperSpeak(text, sig, o.piper!, true); });
+    oneShot = mine.catch(() => {});
+    return mine;
+  }
+  const localError = (e: unknown, home: boolean) => new VoiceError(`The local voice failed: ${e instanceof Error ? e.message : String(e)}`, 502, home);
 
   return {
     canTranscribe: () => Boolean(o.localStt || o.groqApiKey),
-    speechEngine: engine,
+    speechEngine: (text) => engine(isPrivate(text)),
     speechProblem: () => problem,
 
     async transcribe(audio, mime, signal) {
@@ -156,7 +176,8 @@ export function createVoice(o: VoiceOptions): Voice {
     },
 
     async speak(text, signal) {
-      let which = engine();
+      const home = isPrivate(text);
+      let which = engine(home);
       if (which === "cloudflare") {
         try {
           const day = Math.floor(Date.now() / 86_400_000);
@@ -173,27 +194,31 @@ export function createVoice(o: VoiceOptions): Voice {
           const status = (e as { status?: unknown }).status;
           if (status === 429 || status === 403 || status === 402) cloudflareRests = (Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000;
           else cloudflareRests = Date.now() + 60_000; // an error: try the next engine for a minute
-          which = engine();
+          which = engine(home);
         }
       }
+      if (!which && home) throw new VoiceError("These words come from private data, and no voice here may have them: that takes a voice on this computer, Cloudflare's or Groq's.", 501, true);
       if (!which) throw new VoiceError(problem ?? "No speech service is set up (ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID, or GROQ_API_KEY).", 501);
       const sig = signal ?? AbortSignal.timeout(60_000);
       if (which === "piper") {
+        if (home && o.piper?.serveUrl) return atHome(text, sig).catch((e: unknown) => { throw localError(e, true); });
         try {
-          const audio = await piperSpeak(text, sig, localWorks() ? o.piper! : o.spare!);
+          const out = await piperSpeak(text, sig, localWorks() ? o.piper! : o.spare!, home);
           if (localWorks()) localFails = 0;
-          return { audio, mime: lastMime };
+          return out;
         } catch (e) {
           if (localWorks() && !sig.aborted) {
             // This sentence goes to the next voice at once; after a second failure in a row all of them do.
             const before = localFails; localFails = 2;
-            const next = engine();
+            const next = engine(home);
             if (before === 1) o.logger.warn("local_voice_broken", { detail: scrub(e instanceof Error ? e.message : String(e)).slice(0, 200), next: next ?? "none" });
             try { if (next) return await this.speak(text, sig); } finally { localFails = before + 1; }
           }
-          throw new VoiceError(`The local voice failed: ${e instanceof Error ? e.message : String(e)}`);
+          throw localError(e, home);
         }
       }
+      // A service that is at its limit costs private words nothing while a voice on this computer can still say them.
+      const canHome = () => home && !sig.aborted && Boolean(o.spare || localWorks());
       let res: Response;
       try {
         res = which === "elevenlabs"
@@ -210,12 +235,14 @@ export function createVoice(o: VoiceOptions): Voice {
               signal: sig,
             });
       } catch (e) {
-        throw new VoiceError(scrub(`Speech request failed: ${e instanceof Error ? e.message : String(e)}`));
+        if (canHome()) return atHome(text, sig).catch((x: unknown) => { throw localError(x, true); });
+        throw new VoiceError(scrub(`Speech request failed: ${e instanceof Error ? e.message : String(e)}`), 502, home);
       }
       if (!res.ok) {
         const error = await fail("Speech", res).catch((e: unknown) => e);
-        if (which === "groq" && problem && engine() === "piper") return this.speak(text, sig); // no terms accepted: the spare voice
-        throw error;
+        if (canHome()) return atHome(text, sig).catch((x: unknown) => { throw localError(x, true); });
+        if (which === "groq" && problem && engine(home) === "piper") return this.speak(text, sig); // no terms accepted: the spare voice
+        throw home && error instanceof VoiceError ? new VoiceError(error.message, error.status, true) : error;
       }
       return { audio: Buffer.from(await res.arrayBuffer()), mime: which === "elevenlabs" ? "audio/mpeg" : "audio/wav" };
     },

@@ -7,6 +7,7 @@ import path from "node:path";
 import { desktopCommand } from "../desktop/launch.ts";
 import { type PcExec, powershell, psQuote } from "../tools/builtin/pc.ts";
 import type { Where } from "./data-folder.ts";
+import { installedAt } from "./installed.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
@@ -23,7 +24,9 @@ export interface Shortcut {
 }
 
 /** The IMPEX desktop app (src/desktop/electron) when Electron is installed, else node running the old launcher. */
-export function impexTarget(): { file: string; args: string; icon: string } {
+export function impexTarget(folder?: Shortcut["folder"]): { file: string; args: string; icon: string } {
+  const installed = installedAt(root); // its launcher looks for a newer version first (ADR-0412)
+  if (installed) return { file: installed.launcher, args: folder === "Startup" ? "--hidden" : "", icon: installed.launcher };
   const app = desktopCommand({ node: process.execPath });
   const icon = path.join(root, "src", "desktop", "electron", "shortcut.ico");
   if (app) return { file: app.file, args: app.args.map((a) => `"${a}"`).join(" "), icon };
@@ -31,7 +34,7 @@ export function impexTarget(): { file: string; args: string; icon: string } {
 }
 
 export function impexShortcut(folder: Shortcut["folder"]): Shortcut {
-  const t = impexTarget();
+  const t = impexTarget(folder);
   return { folder, name: "IMPEX", file: t.file, args: t.args, icon: t.icon, workDir: root, style: 1, description: "IMPEX - You dream. IMPEX builds." };
 }
 

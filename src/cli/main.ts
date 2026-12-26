@@ -3,10 +3,11 @@ import { connectMcp, createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { explainLines } from "../setup/friendly.ts";
 import { onlyStops } from "../chat/plain-ops.ts";
-import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
+import { ModelError, type ApprovalRequest, type HandleOptions } from "../orchestrator.ts";
+import { OPENED, questionOf } from "../shared/approval.ts";
+import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, notPaidHere, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 import { OWN_MARK } from "../shared/own-window.ts";
 import { TYPED_MYSELF } from "../tools/builtin/hands.ts";
-import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, notPaidHere, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 
 export interface MainDeps extends CliIO {
   env: Record<string, string | undefined>;
@@ -54,11 +55,15 @@ async function oneShot(app: App, text: string, io: CliIO): Promise<number> {
     runCommand(app, state, input, io);
     return COMMANDS.has(input.name) ? 0 : 1;
   }
+  // A command line stays in the history file of the shell, so his safeword opens nothing here (ADR-0404).
+  const words = app.safeword.clean(text);
+  if (words !== text) io.err("! Your safeword only counts at the impex> prompt. This one now stands in the history of your shell: take it out there.");
+  if (!words) return 1;
   const ac = new AbortController();
   const onSigint = () => ac.abort();
   process.once("SIGINT", onSigint);
   try {
-    const r = await app.orchestrator.handle(state.session, text, { signal: ac.signal, freeOnly: true, onStep: (s) => io.err(formatStep(s)), onPlan: planPrinter(io.err), onWait: (p, ms) => io.err(formatWait(p, ms)) });
+    const r = await app.orchestrator.handle(state.session, words, { signal: ac.signal, freeOnly: true, onStep: (s) => io.err(formatStep(s)), onPlan: planPrinter(io.err), onWait: (p, ms) => io.err(formatWait(p, ms)) });
     // stdout carries only the answer, so one-shot output can be piped; the rest goes to stderr.
     if (r.text) io.out(r.text);
     for (const n of [...r.notices, ...notPaidHere(app, text)]) io.err(`! ${n}`);
@@ -84,7 +89,7 @@ export async function repl(
 ): Promise<number> {
   const terminal = Boolean((input as { isTTY?: boolean }).isTTY);
   const rl = readline.createInterface({ input, output, terminal });
-  const state: CliState = { session: app.orchestrator.createSession() };
+  const state: CliState = { session: app.orchestrator.createSession(), ...(terminal ? {} : { piped: true }) };
   let inFlight: AbortController | null = null;
   // Input can end (EOF, piped input) while a reply is in flight; buffered lines are still
   // delivered by the iterator, but prompting a closed interface throws.
@@ -122,12 +127,43 @@ export async function repl(
       const approve = (req: ApprovalRequest) =>
         new Promise<boolean>((resolve) => {
           if (closed || ac.signal.aborted) return resolve(false);
-          io.out(`  ? IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}): ${JSON.stringify(req.input)}`);
           ac.signal.addEventListener("abort", () => resolve(false), { once: true });
           rl.once("close", () => resolve(false)); // Ctrl+D / end of input = no
-          rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => resolve(/^\s*y(es)?\s*$/i.test(answer) && !app.hands.lately()));
+          const ask = () => {
+            io.out(`  ? IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}): ${JSON.stringify(req.input)}`);
+            const { why } = questionOf(req);
+            if (why) io.out(`    ${why}`);
+            rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => {
+              if (app.hands.lately()) return resolve(false); // IMPEX was typing itself: not his answer (ADR-0408)
+              // His safeword is the yes to it (ADR-0404), unless it is a question that always needs his own.
+              const heard = app.safeword.hear(answer, terminal ? "terminal" : "elsewhere");
+              const note = heard.act?.();
+              if (note) io.out(note);
+              if (!heard.alone || !app.safeword.access.until()) return resolve(/^\s*y(es)?\s*$/i.test(answer));
+              io.out(req.stays ? OPENED.stays : OPENED.answered);
+              if (req.stays) ask(); else resolve(true);
+            });
+          };
+          ask();
         });
-      const next = await processLine(app, state, line, io, ac.signal, approve);
+      // A question of the task itself: there is no pop-up in a terminal (E-1410).
+      const ask: HandleOptions["ask"] = ({ question, kind }, signal) =>
+        new Promise((resolve) => {
+          if (closed || signal.aborted) return resolve(undefined);
+          io.out(`  ? ${question}`);
+          signal.addEventListener("abort", () => resolve(undefined), { once: true });
+          rl.once("close", () => resolve(undefined));
+          const put = (): void => rl.question(kind === "done" ? "    Press Enter when you did it: " : "    > ", { signal }, (said) => {
+            // His safeword goes out before a model reads the answer; alone it answers nothing, so the question stays (ADR-0404).
+            const heard = app.safeword.hear(said, terminal ? "terminal" : "elsewhere"), note = heard.act?.();
+            if (note) io.out(note);
+            const text = heard.text.trim() || (kind === "done" && !said.trim() ? "done" : "");
+            if (!text && said.trim()) return put();
+            resolve(text ? { text } : undefined);
+          });
+          put();
+        });
+      const next = await processLine(app, state, line, io, ac.signal, approve, ask);
       inFlight = null;
       if (next === "exit") break;
       if (!closed) prompt();

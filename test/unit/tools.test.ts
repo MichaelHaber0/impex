@@ -66,6 +66,23 @@ test("get_datetime returns ISO time and the time in the requested zone", async (
   await assert.rejects(getDatetime.run({ timezone: "Mars/Olympus" }, ctx()), /Unknown time zone/);
 });
 
+test("E-1478: in the evening, when it is already the next day in UTC, get_datetime names his own today and tomorrow first", async () => {
+  // 22:58 on Tuesday in New York is 03:58 on Wednesday in UTC: "tomorrow at 9" was set for Thursday.
+  const evening = { ...ctx(), now: () => Date.parse("2026-12-23T03:58:40.605Z") };
+  const out = String(await getDatetime.run({ timezone: "America/New_York" }, evening as never)).split("\n");
+  assert.equal(out[0], "Local (America/New_York): Tuesday, 22 December 2026 at 22:58");
+  assert.equal(out[1], "Local ISO: 2026-12-22T22:58:40-05:00");
+  assert.equal(out[2], "Tomorrow there: Wednesday, 23 December 2026 (2026-12-23)");
+  assert.match(out[3]!, /^UTC: 2026-12-23T03:58:40\.605Z \(.*the local date/);
+  const noon = { ...ctx(), now: () => Date.parse("2026-12-31T17:00:00.000Z") };
+  const day = String(await getDatetime.run({ timezone: "America/New_York" }, noon as never)).split("\n");
+  assert.equal(day[2], "Tomorrow there: Friday, 1 January 2027 (2027-01-01)");
+  assert.equal(day[3], "UTC: 2026-12-31T17:00:00.000Z", "the same date: nothing to warn about");
+  // The night the clocks change has 25 hours: tomorrow is still the next date.
+  const change = { ...ctx(), now: () => Date.parse("2026-11-01T04:30:00.000Z") };
+  assert.match(String(await getDatetime.run({ timezone: "America/New_York" }, change as never)), /Tomorrow there: Monday, 2 November 2026 \(2026-11-02\)/);
+});
+
 test("fetch_url returns status and readable text", async () => {
   const fetch = (async () =>
     new Response("<html><head><style>x{}</style><script>evil()</script></head><body><h1>Hello</h1><p>World &amp; more</p></body></html>", {

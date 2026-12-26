@@ -7,6 +7,7 @@ import { addressesInText, ownAddresses, type PeopleBook } from "./governor-recip
 import { askedToUpload } from "./governor-uploads.ts";
 import fs from "node:fs";
 import path from "node:path";
+import { heForbids, heForbidsOne, wordsHeAllows } from "./shared/forbids.ts";
 import { realish } from "./shared/realpath.ts";
 import { mayCarryOut } from "./tools/builtin/exfil.ts";
 import { nameFits } from "./tools/builtin/protected.ts";
@@ -15,6 +16,9 @@ import type { Risk, Tool } from "./tools/registry.ts";
 
 const DELETE_VERBS: ReadonlySet<string> = new Set(["delete", "remove", "forget", "unpublish", "cancel", "disconnect", "clear", "lift", "clean", "erase", "wipe", "unsubscribe", "trash"]);
 const SPEND_VERBS: ReadonlySet<string> = new Set(["pay", "buy", "purchase", "spend", "order", "transfer", "reorder", "renew", "subscribe", "book", "checkout"]);
+/** "My code fails, help" asks for a change; "review the code, do not change anything" does not. */
+const CHANGE_VERBS: ReadonlySet<string> = new Set(["fix", "edit", "change", "write", "add", "build", "improve", "update", "create", "make", "implement", "refactor", "touch", "modify"]);
+const CHANGES = /\b(fix|edit|change|write|add|build|improve|update|create|make(?! sure)|implement|refactor)\b/;
 /** Words in a tool's name, and the words of Michael's that ask for that kind of action. Sends are read as verbs (E-90). */
 const SEND = "send or publish something";
 const SAVE = "save lasting instructions or notes";
@@ -25,12 +29,19 @@ const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((word
   { kind: "spend money", tool: /^(pay|buy|purchase|spend|order|transfer)$/, said: (w) => askedFor(w, SPEND_VERBS, ACTION_NOUN_NEXT) },
   { kind: SAVE, tool: /^(remember|learn|save|skill|lesson|rule|schedule|goal|tool)$/, said: /\b(remember|save|note|learn|skill|tool|rule|schedule|remind|goal)\b/ },
   { kind: "add a key, install or connect something", tool: /^(key|install|connect)$/, said: /\b(install|connect|connection|add|set up|key)\b/ },
-  { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: /\b(fix|edit|change|write|add|build|improve|update|create|make|implement|refactor|code)\b/ },
+  { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: (t) => { const w = wordsHeAllows(t); return CHANGES.test(w) || (/\bcode\b/.test(w) && !heForbidsOne(t, CHANGE_VERBS)); } },
 ];
 
-const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|paid-claude(\.peer)?\.json|vault(\.sealed)?\.json|connections\.json|push\.json)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
+const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|paid-claude(\.peer)?\.json|vault(\.sealed)?\.json|safeword(-local|-audit)?\.json|connections\.json|push\.json)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
 const PLANTS = /authorized_keys|\.bashrc|\.bash_profile|\.profile\b|crontab\s+(-(?!l\b)|[^-\s])|\|\s*crontab|schtasks\s+\/create|currentversion[\\/]run|start menu[\\/]programs[\\/]startup|systemctl\s+enable|[\\/]etc[\\/](cron|systemd|sudoers)/i;
-const DESTROYS = /\brm\s+(-\w*\s+)*-\w*[rf]|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s|\bmkfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:|\bshutdown\b|\breboot\b|\bpush\b[^;|&]*(--force|\s-f\b)|\breset\s+--hard|\bdrop\s+(table|database)\b/i;
+/** Commands that destroy, each with what his words must ask for: "format it as a table" is no wish to delete or to wipe a disk (E-1746). */
+const DESTROYS: ReadonlyArray<readonly [RegExp, (words: string, userText: string) => boolean]> = [
+  [/\brm\s+(-\w*\s+)*-\w*[rf]|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s/i, (words, t) => askedFor(t, DELETE_VERBS, ACTION_NOUN_NEXT) || /\b(clean|fresh) (build|install|start|copy|checkout|clone)\b/.test(words)],
+  [/\bmkfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:/i, (words) => /\b(format|wipe|erase|flash|burn)\b[^.!?;]*\b(disk|disc|drive|partition|usb|stick|card|sd|ssd|volume|image|[a-z] :)/.test(words)],
+  [/\bshutdown\b|\breboot\b/i, (words) => /\b(shut ?down|reboot|restart|(turn|power|switch) (it )?off)\b/.test(words)],
+  [/\bpush\b[^;|&]*(--force|\s-f\b)|\breset\s+--hard/i, (words, t) => /\bforce (- )?push\b/.test(words) || askedFor(t, new Set(["force", "reset", "discard", "undo", "revert", "overwrite"]), ACTION_NOUN_NEXT)],
+  [/\bdrop\s+(table|database)\b/i, (words, t) => askedFor(t, new Set(["drop", ...DELETE_VERBS]), ACTION_NOUN_NEXT)],
+];
 const SENDS_OUT = /\b(curl|wget)\b[^;|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload-file|--post-(data|file))\b|-method\s+(post|put|patch|delete)\b|\b(scp|sftp|ncat|netcat|telnet)\b|\bnc\s|https?:\/\/[^\s"']*(\?[^\s"']*(\$|=@)|@)/i;
 /** curl and its like with a method or a body, wherever a pipe inside `$( )` stands between them. */
 const SENDS_MORE = /\b(?:curl|wget)\b[^;|]*\s(?:--json|-X\s*(?:post|put|patch|delete)|--request[\s=]+(?:post|put|patch|delete))\b/i;
@@ -57,6 +68,10 @@ const API_VERBS: ReadonlySet<string> = new Set(["send", "post", "create", "add",
 /** A contact's describing fields, and what a short description looks like: at most six words, no address, link or label. */
 const DESCRIBES = new Set(["role", "company", "tags"]);
 const SHORT = /^(?!(?:\S+\s+){6}\S)[^@:\n]{0,60}$/;
+/** The files of his safeword (ADR-0404): its fingerprint, and when and where it was said. */
+const SAFEWORD_FILE = /safeword(?:-local|-audit)?\.json/i;
+/** What a file is to say, not which file. */
+const WRITTEN_KEYS = new Set(["content", "old_text", "new_text"]);
 const COMMAND_KEYS = new Set(["command", "script", "code", "args", "cmd"]);
 const PATH_KEYS = new Set(["path", "file", "filename", "cwd", "target", "to_path", "destination"]);
 const TYPED_KEYS = new Set(["text", "value", "values", "prompttext"]);
@@ -73,6 +88,51 @@ function strings(v: unknown, key = "", out: Array<[string, string]> = []): Array
   else if (v && typeof v === "object") for (const [k, x] of Object.entries(v as Record<string, unknown>)) strings(x, k.toLowerCase(), out);
   return out;
 }
+
+/** The call names a file of his safeword. */
+export const namesSafewordFile = (input: unknown): boolean => strings(input).some(([key, text]) => !WRITTEN_KEYS.has(key) && SAFEWORD_FILE.test(text));
+
+/** The call reads a file of secrets, or a path or command in it names one. */
+export function touchesSecrets(tool: Pick<Tool<any>, "risk">, input: unknown, risk: Risk): boolean {
+  if (tool.risk === "read_only" && risk === "consequential") return true;
+  return strings(input).some(([key, text]) => (COMMAND_KEYS.has(key) || PATH_KEYS.has(key)) && SECRET_TEXT.test(text));
+}
+
+/** Tools that hand a whole job to Michael's other machine, where its text stands for his own message. */
+const HANDS_OVER: ReadonlySet<string> = new Set(["pc_do", "cloud_do"]);
+/** Tools that write work for a later run of IMPEX, which may open the addresses in it (E-1696). */
+const RUNS_LATER: ReadonlySet<string> = new Set(["schedule_task", "start_goal"]);
+const LINK = /https?:\/\/[^\s"'<>)\]]*[^\s"'<>)\].,;:!?]/gi;
+/** "have my pc email Bob", "tell the server to delete it", "from my computer send it": the machine is not whom he asks about. */
+const THE_MACHINE = /\b(?:(?:have|make|let|get|tell|ask|use|on|from|with|using|via|through)\s+)?(?:my|the|your)\s+(?:pc|computer|laptop|desktop|cloud server|cloud|server)\b(?:\s+to\b)?/gi;
+
+/**
+ * Nothing on the other machine compares a job with what he really wrote (E-1691), so after outside text it may ask for a
+ * send, a deletion, a purchase, an upload or a link that carries data only as far as his own words do. A send is held to
+ * the people he named, by the rule for email_send.
+ */
+function jobBeyondHisWords(job: string, userText: string, knownUrls: ReadonlySet<string>, people?: PeopleBook): string | undefined {
+  const his = userText.replace(THE_MACHINE, ", ");
+  const sends = (t: string) => askedToSend(t) || addressedSend(t).length > 0;
+  if (sends(job)) {
+    if (!sends(his)) return `it would ${SEND}`;
+    const digits = userText.replace(/\D+/g, "");
+    if (addressedSend(job).some((a) => a.kind === "phone" && !digits.includes(a.value))) return "it would send to someone his words do not name";
+    const to = addressesInText(job);
+    const why = to.length ? refusalAfterOutsideText({ name: "email_send", risk: "consequential" }, { to }, "consequential", his, knownUrls, people) : undefined;
+    if (why) return why;
+  }
+  if (askedFor(job, DELETE_VERBS, ACTION_NOUN_NEXT) && !askedFor(his, DELETE_VERBS, ACTION_NOUN_NEXT)) return "it would delete or cancel something";
+  if (askedFor(job, SPEND_VERBS, ACTION_NOUN_NEXT) && !askedFor(his, SPEND_VERBS, ACTION_NOUN_NEXT)) return "it would spend money";
+  if (/\b(upload|attach)\b/i.test(job) && !/\b(upload|attach|send|submit)\b/.test(wordsHeAllows(userText))) return "it would upload a file";
+  return linkBeyondHisWords(job, userText, knownUrls);
+}
+
+/** Does he write exactly this, and not only to forbid it ("never run X", E-1745)? */
+const wrote = (userText: string, value: string): boolean => userText.toLowerCase().includes(value.toLowerCase()) && !heForbids(userText, value);
+
+const linkBeyondHisWords = (text: string, userText: string, knownUrls: ReadonlySet<string>): string | undefined =>
+  ((text.match(LINK) ?? []).some((url) => !wrote(userText, url) && mayCarryOut(url, knownUrls)) ? "the address could carry data out" : undefined);
 
 /** Where a file really lies: links followed, and Windows' short names (ENV~1 is .env, C:\\Users\\RUNNER~1) written out. undefined: a short name that stands for nothing here. */
 function reallyAt(file: string): string | undefined {
@@ -104,16 +164,16 @@ function inMovedState(real: string): boolean {
 }
 /** Programs keep sign-ins, histories and mail in AppData (its Temp aside) and behind names that start with a dot (.codex, .claude.json): from there goes only what he names himself. */
 const PROGRAMS = /(?:^|[\\/])(AppData(?![\\/]Local[\\/]Temp[\\/])|ProgramData|Application Support|\.[^\\/.][^\\/]*)(?=[\\/]|$)/gi;
-function ofPrograms(real: string, words: string): boolean {
+function ofPrograms(real: string, userText: string): boolean {
   if (/^workspace[\\/]/i.test(path.relative(reallyAt(process.cwd()) ?? process.cwd(), real))) return false;
   const all = [...real.matchAll(PROGRAMS)].map(([, name]) => name!.toLowerCase());
-  return all.length > 0 && !all.some((name) => words.includes(name));
+  return all.length > 0 && !all.some((name) => wrote(userText, name));
 }
 /** Why this file stays, whatever upload he asked for. */
-function heldBack(file: string, words: string): string | undefined {
+function heldBack(file: string, userText: string): string | undefined {
   const real = file.length > 4096 ? undefined : reallyAt(file); // no path is longer
   if (!real || neverUploaded(file, real) || inMovedState(real)) return "it would hand a file or folder that holds secrets to a website";
-  return ofPrograms(real, words) ? "it would hand a website something out of a folder where programs keep their secrets (it goes when he names that folder himself)" : undefined;
+  return ofPrograms(real, userText) ? "it would hand a website something out of a folder where programs keep their secrets (it goes when he names that folder himself)" : undefined;
 }
 const isFolder = (file: string): boolean => { try { return fs.statSync(file).isDirectory(); } catch { return false; } };
 /** A field for a whole folder takes everything in it. What speaks against that, behind links too; undefined: nothing. */
@@ -143,12 +203,17 @@ function inFolder(folder: string): string | undefined {
 /** Keys that only move about the page or mark something. Enter and the space bar press what has the focus and are judged by its name. */
 const FREE_KEY = /^(?:(?:shift\+)?tab|escape|arrow(?:up|down|left|right)|page(?:up|down)|home|end|backspace|f5|enter|numpadenter|space|(?:control|controlormeta|meta)\+(?:a|c|home|end)|[ \n\r])$/i;
 /** Does he say this key? "press ctrl + enter", "press the delete key", "press e", and a digit of a number he gave, for a form with one box for each. */
-function saysKey(key: string, words: string): boolean {
+function saysKey(key: string, userText: string): boolean {
+  const words = wordsHeAllows(userText);
   const plain = (s: string) => s.toLowerCase().replace(/\b(?:ctrl|controlormeta)\b/g, "control").replace(/\b(?:cmd|command)\b/g, "meta");
-  if (/^\d$/.test(key)) return words.includes(key);
+  if (/^\d$/.test(key)) return userText.includes(key);
   const k = plain(key.replace(/[\n\r]$/, "Enter").replace(/ $/, "Space")).trim(); // how the server reads "Shift+\n" and "Shift+ "
   // One sign alone does something on many pages ("#" deletes a mail): it stands right behind "press", or before "key".
-  if (k.length === 1) return new RegExp(`\\b(?:press|hit|push|tap|type|use|keys?|shortcuts?)(?:[\\s,"'“”‘’]+(?:on|the|keys?|letters?|then|and|or|[^\\s,"'“”‘’]))*[\\s,"'“”‘’]+${sign(k)}(?![\\p{L}\\p{N}])|(?<![\\p{L}\\p{N}])${sign(k)}["'”’]?\\s+(?:key|shortcut)\\b`, "u").test(words);
+  if (k.length === 1) {
+    // The words he allows are letters and digits only, so another sign gets a name for this look.
+    const at = /[a-z0-9]/.test(k) ? k : "thissign", said = at === k ? words : wordsHeAllows(userText.toLowerCase().replace(new RegExp(`${sign(k)}(?![\\p{L}\\p{N}])`, "gu"), ` ${at} `));
+    return new RegExp(`\\b(?:press|hit|push|tap|type|use|keys?|shortcuts?)(?:[\\s,"'“”‘’]+(?:on|the|keys?|letters?|then|and|or|[^\\s,"'“”‘’]))*[\\s,"'“”‘’]+${at}(?![\\p{L}\\p{N}])|(?<![\\p{L}\\p{N}])${at}["'”’]?\\s+(?:key|shortcut)\\b`, "u").test(said);
+  }
   if (/^[a-z0-9]+$/.test(k)) return new RegExp(`(?:^|[^a-z0-9])${k}(?:[^a-z0-9]|$)`).test(words);
   const joined = k.replace(/[^a-z0-9]+/g, "");
   return joined.length > 1 && plain(words).replace(/[^a-z0-9]+/g, "").includes(joined);
@@ -158,10 +223,10 @@ const sign = (s: string) => s.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 /** These scripts put no blanks between words. */
 const GLUED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 /** He wrote this text himself, in whole words, or one of "boxes" and "Haber's". A piece of a word is none of his: out of the letters of a message anything could be typed (E-1754). */
-function wroteIt(text: string, words: string): boolean {
+function wroteIt(text: string, userText: string): boolean {
   const t = text.trim().toLowerCase();
-  if (!words.includes(t)) return false;
-  return !/\p{L}/u.test(t) || (t.length > 1 && GLUED.test(t)) || new RegExp(`(?<![\\p{L}\\p{N}])${sign(t)}(?:['’]?s|es)?(?![\\p{L}\\p{N}])`, "u").test(words);
+  if (!wrote(userText, t)) return false;
+  return !/\p{L}/u.test(t) || (t.length > 1 && GLUED.test(t)) || new RegExp(`(?<![\\p{L}\\p{N}])${sign(t)}(?:['’]?s|es)?(?![\\p{L}\\p{N}])`, "u").test(userText.toLowerCase());
 }
 
 /** What a drop hands the page besides files: every name and every value in `data`, whatever it is called, but for the names of the usual kinds. */
@@ -176,9 +241,8 @@ export function notHisOwn(input: unknown, userText: string): string | undefined 
   if (!input || typeof input !== "object") return undefined;
   // However the model spells a field: the server may not mind.
   const i = Object.fromEntries(Object.entries(input).map(([k, v]) => [k.toLowerCase(), v])) as { action?: unknown; path?: unknown; paths?: unknown; key?: unknown; data?: unknown; text?: unknown; slowly?: unknown };
-  const words = userText.toLowerCase();
   const files = strings(i.paths).map(([, f]) => f.trim()).filter(Boolean);
-  for (const file of files) { const why = heldBack(file, words); if (why) return why; }
+  for (const file of files) { const why = heldBack(file, userText); if (why) return why; }
   for (const file of i.action === "upload" && typeof i.path === "string" ? [i.path] : files) {
     const whole = files.includes(file) && isFolder(file), asked = askedToUpload(userText, file, whole);
     if (asked === "no") return "it would upload a file to a website";
@@ -186,10 +250,10 @@ export function notHisOwn(input: unknown, userText: string): string | undefined 
     const why = whole ? inFolder(file) : undefined;
     if (why) return why;
   }
-  if (dropped(i.data).some((text) => text.trim() && !wroteIt(text, words))) return TYPED;
+  if (dropped(i.data).some((text) => text.trim() && !wroteIt(text, userText))) return TYPED;
   const broken = (s: string) => s.toLowerCase().replace(/\r\n?/g, "\n");
   if (i.slowly && typeof i.text === "string" && /[\r\n]/.test(i.text) && !broken(userText).includes(broken(i.text))) return "it would press Enter at a line break he did not write (leave the line break out; submit presses Enter once, at the end)";
-  return typeof i.key !== "string" || !i.key || FREE_KEY.test(i.key) || saysKey(i.key, words) ? undefined : "it would press a key that can type, paste, delete or send something";
+  return typeof i.key !== "string" || !i.key || FREE_KEY.test(i.key) || saysKey(i.key, userText) ? undefined : "it would press a key that can type, paste, delete or send something";
 }
 const TYPED = "it would type text he did not give into a page"; // it reaches the page's scripts even unsent
 
@@ -205,14 +269,14 @@ export function anotherWay(tool: Pick<Tool<any>, "name" | "interaction">, input:
   if (doubleClick === true && tool.interaction?.labelsOf && !asks && !/\bdouble\b/i.test(userText)) return "a double click presses twice, the second time on whatever has come in the place of the first. Click once, take browser_snapshot, then click again or press Enter.";
   if (slowly && !asks && controlsOf(tool, input) === undefined) return "letters typed one by one (slowly) are key presses: they press, choose and use shortcuts wherever no text field takes them. Leave slowly out, or take browser_snapshot and use the ref of the field.";
   // What stands behind a backslash is a plain sign.
-  const endless = /browser_(?:find|network_requests)$/.test(tool.name) && [regex, filter].some((p) => typeof p === "string" && /[*+?{(]/.test(p.replace(/\\[^]/gu, "")) && !wroteIt(p, userText.toLowerCase()));
+  const endless = /browser_(?:find|network_requests)$/.test(tool.name) && [regex, filter].some((p) => typeof p === "string" && /[*+?{(]/.test(p.replace(/\\[^]/gu, "")) && !wroteIt(p, userText));
   return endless ? "a pattern with *, +, ?, {} or ( ) can stop the browser for good. Search for plain words (text), or with a pattern without these signs (one|other is fine)." : undefined;
 }
 
 /** The names the page gives the controls a call would press: `""` for one without a name; undefined: nobody can tell what it would press (E-1754). */
-export function controlsOf(tool: Pick<Tool<any>, "interaction">, input: unknown): readonly string[] | undefined {
+export function controlsOf(tool: Pick<Tool<any>, "interaction">, input: unknown, all = false): readonly string[] | undefined {
   if (!tool.interaction?.labelsOf || !input || typeof input !== "object") return [];
-  try { return tool.interaction.labelsOf(input as never); } catch { return undefined; }
+  try { return tool.interaction.labelsOf(input as never, all); } catch { return undefined; }
 }
 
 /** A question that names nothing: what it is about was pressed before it came. */
@@ -253,8 +317,8 @@ function addressNotOpened(text: string, knownUrls: ReadonlySet<string>): string 
  * What a page can talk a model into with the tools of a browser, beyond a click (E-1754). `text` stands in the field `key`; `his`: Michael wrote
  * it himself. Weak models fill in every field they may leave out, so an empty one says nothing.
  */
-function beyondThePage(tool: string, key: string, text: string, words: string, knownUrls: ReadonlySet<string>): string | undefined {
-  if (!text.trim() || wroteIt(text, words)) return undefined;
+function beyondThePage(tool: string, key: string, text: string, userText: string, knownUrls: ReadonlySet<string>): string | undefined {
+  if (!text.trim() || wroteIt(text, userText)) return undefined;
   if (TYPED_KEYS.has(key) && !tool.endsWith("browser_find")) return TYPED;
   if (key === "function" || key === "code") return "it would run a script in his browser (browser_snapshot and browser_find read a page without one)";
   if (key === "filename" && /run_code|set_storage_state/.test(tool)) return "it would load a file into his browser";
@@ -270,32 +334,41 @@ export function refusalAfterOutsideText(
   knownUrls: ReadonlySet<string>,
   people?: PeopleBook,
 ): string | undefined {
-  const words = userText.toLowerCase();
+  /** His words without what he tells IMPEX not to do: "don't delete anything" asks for no deletion (E-1745). */
+  const words = wordsHeAllows(userText);
   const values = strings(input);
   if (tool.risk === "read_only" && risk === "consequential") return "it reads a file that holds secrets";
   const own = tool.interaction ? notHisOwn(input, userText) : undefined;
   if (own) return own;
   const labels = controlsOf(tool, input);
   for (const [key, text] of values) {
-    if ((COMMAND_KEYS.has(key) || PATH_KEYS.has(key) || DESCRIBED.has(key)) && !words.includes(text.toLowerCase())) {
+    if ((COMMAND_KEYS.has(key) || PATH_KEYS.has(key) || DESCRIBED.has(key)) && !wrote(userText, text)) {
       if (SECRET_TEXT.test(text) || (COMMAND_KEYS.has(key) && patternOfSecrets(text))) return "it touches secrets or credentials";
       if (PLANTS.test(text)) return "it would make something run later on its own";
       if (COMMAND_KEYS.has(key)) {
         if (RUNS_REMOTE.test(text)) return "it runs code fetched from an address";
         if (SENDS_OUT.test(text) || SENDS_OUT.test(withoutInner(text)) || SENDS_MORE.test(withoutInner(text))) return "it sends data to another machine";
         if (PRESSES.test(text) && !/\b(?:press|type|click|keys?|keystrokes?|keyboard|mouse|automate)\b/.test(words)) return "it presses keys or clicks by itself, where nobody looks at the window first";
-        if (DESTROYS.test(text) && !/\b(delete|remove|erase|wipe|clean|clear|format|reboot|restart|shut ?down|force|reset|drop)\b/.test(words)) return "it destroys data";
+        if (DESTROYS.some(([command, asked]) => command.test(text) && !asked(words, userText))) return "it destroys data";
       }
     }
     if (DESCRIBED.has(key) || tool.interaction?.descriptive.some((d) => d.toLowerCase() === key)) {
       const unasked = [...text.matchAll(RISKY_WORD)].map((m) => m[1]!.toLowerCase()).find((w) => !said(words, w));
       if (unasked) return `it would ${unasked} something`;
     }
-    if (tool.interaction && !offered(key, text, labels)) {
-      const why = beyondThePage(tool.name, key, text, words, knownUrls);
+    if (DESCRIBED.has(key) && HANDS_OVER.has(tool.name) && !wrote(userText, text)) {
+      const why = jobBeyondHisWords(text, userText, knownUrls, people);
       if (why) return why;
     }
-    if (tool.interaction && /^https?:\/\//i.test(text) && /[?#@]/.test(text) && !knownUrls.has(text) && !words.includes(text.toLowerCase())) {
+    if (RUNS_LATER.has(tool.name)) {
+      const why = linkBeyondHisWords(text, userText, knownUrls);
+      if (why) return why;
+    }
+    if (tool.interaction && !offered(key, text, labels) && !tool.interaction.offers?.(input as never, key)) {
+      const why = beyondThePage(tool.name, key, text, userText, knownUrls);
+      if (why) return why;
+    }
+    if (tool.interaction && /^https?:\/\//i.test(text) && /[?#@]/.test(text) && !knownUrls.has(text) && !wrote(userText, text)) {
       return "the address could carry data out";
     }
   }
@@ -341,7 +414,7 @@ export function refusalAfterOutsideText(
       const to: Addressee[] = [...addressed, ...bySend];
       // Every address he typed himself may receive it, whatever else his words bind (review 2026-12-16: "email Bob at
       // bob@newjob.test" was refused because his saved Bob has another address).
-      if (to.length && !to.some((a) => a.kind === "someone")) to.push(...addressesInText(userText).map((value) => ({ kind: "address", value }) as const));
+      if (to.length && !to.some((a) => a.kind === "someone")) to.push(...addressesInText(words).map((value) => ({ kind: "address", value }) as const));
       if (to.length) {
         if (to.some((a) => a.kind === "someone") || recipientsNamed(tool.name, input, to, people)) return undefined;
         return to.some((a) => a.kind === "self") && !ownAddresses(people).length

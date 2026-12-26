@@ -78,6 +78,41 @@ test("on a UTC machine (the server) the schedule still runs in New York time", (
   assert.deepEqual(JSON.parse(r.stdout.trim().split("\n").pop()!), { zone: "America/New_York", t: "2026-12-02T12:00:00.000Z" });
 });
 
+/** What `body` (an ES module's text, with `out` to fill) puts out on a UTC machine without IMPEX_TIMEZONE, as on the server. */
+function onTheServer(imports: Record<string, string>, body: string): Record<string, unknown> {
+  const env = { ...process.env, TZ: "UTC" } as NodeJS.ProcessEnv;
+  delete env.IMPEX_TIMEZONE;
+  const lines = Object.entries(imports).map(([names, file]) => `import { ${names} } from ${JSON.stringify(pathToFileURL(path.resolve(file)).href)};`);
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", `${lines.join("\n")}\nconst out = {};\n${body}\nconsole.log(JSON.stringify(out));`], { env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout.trim().split("\n").pop()!) as Record<string, unknown>;
+}
+
+test("E-1737: on a UTC machine (the server) the clock in the prompt and a calendar event are in New York time", () => {
+  // Seen live: the prompt said 1:55 PM (UTC), the tools said 08:55 (America/New_York). After seven in the evening the
+  // prompt's "today" was already tomorrow, and dinner at seven went into the calendar as seven UTC.
+  const out = onTheServer({ clockLine: "src/app.ts", googleCalendarTools: "src/tools/builtin/extras.ts" }, `
+    const now = Date.parse("2026-12-24T01:30:00Z");
+    out.clock = clockLine(now);
+    const add = googleCalendarTools(async () => "t", async (_url, init) => { out.event = JSON.parse(init.body).start; return Response.json({ id: "e1" }); }).find((t) => t.name === "google_calendar_add");
+    await add.run({ title: "Dinner", start: "2026-12-24T19:00:00" }, { signal: new AbortController().signal, now: () => now });
+    out.spring = clockLine(Date.parse("2027-03-14T04:30:00Z"));`);
+  assert.match(String(out.clock), /^Right now it is Wednesday, December 23, 2026 at 8:30 PM \(America\/New_York\)\. Next days: 2026-12-23 Wed, 2026-12-24 Thu, .*2026-12-30 Wed\. /);
+  assert.deepEqual(out.event, { dateTime: "2026-12-24T19:00:00", timeZone: "America/New_York" });
+  // Half past eleven on the night before the clocks change: 24 hours later is already Monday, and Sunday was left out.
+  assert.match(String(out.spring), /Next days: 2027-03-13 Sat, 2027-03-14 Sun, 2027-03-15 Mon, /);
+});
+
+test("E-1737: an IMPEX program on a UTC machine keeps the owner's days: 'until tomorrow' ends at his midnight, eight is his eight", () => {
+  const out = onTheServer({ loadEnvFile: "src/config/env-file.ts", untilIn: "src/directives/owner.ts", localZone: "src/scheduler/time.ts" }, `
+    const now = Date.parse("2026-12-24T01:30:00Z");
+    loadEnvFile("no-such.env"); // the first thing every program does
+    out.until = untilIn("no more posts until tomorrow", now);
+    out.hour = new Date(now).getHours();
+    out.zone = localZone();`);
+  assert.deepEqual(out, { until: "2026-12-24T05:00:00.000Z", hour: 20, zone: "America/New_York" });
+});
+
 test("a delivery that throws loses neither the reminder nor the jobs due after it, and a one-off is gone only after it was tried", async () => {
   const { app } = testApp({ gemini: [] });
   const t0 = Date.parse("2026-12-01T15:00:00Z");

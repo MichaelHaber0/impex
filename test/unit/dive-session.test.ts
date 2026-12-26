@@ -305,6 +305,21 @@ test("the emergency stop: nothing more is pressed or looked at, and the session 
   assert.deepEqual([none.brains.length, none.world.did, none.of("end").length], [0, ["stop", "close"], 1], "nothing is started while it is on");
 });
 
+test("his safeword goes to no model, is not kept and opens nothing in Dive (ADR-0404, E-1836)", async (t) => {
+  const d = start(t, { parts: { unsaid: (s) => s.replace(/\s*made-up-word\s*/g, " ").trim() } });
+  await sleep(5);
+  const told = d.brains[0]!.told.length;
+  d.session.from({ t: "text", text: "made-up-word" });
+  await sleep(10);
+  assert.equal(d.brains[0]!.told.length, told);
+  assert.match(d.of("note").at(-1)!.text, /safeword/);
+  d.session.from({ t: "text", text: "made-up-word open the notes" });
+  await sleep(10);
+  assert.equal(d.brains[0]!.told.at(-1), "open the notes");
+  await d.act({ do: "remember", text: "likes made-up-word tea" });
+  assert.doesNotMatch(JSON.stringify([d.out, d.brains.map((b) => b.told), d.store.notes(), d.logs]), /made-up-word/);
+});
+
 test("words typed in the moment of the emergency stop go to no model", async (t) => {
   let halted: string | undefined;
   const d = start(t, { halted: () => halted });

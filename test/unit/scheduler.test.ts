@@ -110,6 +110,48 @@ test("runScheduler checks for due jobs on an interval until aborted", async () =
   assert.equal(delivered.length, 2); // T0 and an hour later; the half-hour check in between found nothing due
 });
 
+test("a reminder never waits for a long job: it goes out first, and as often as it falls due while the job works (E-1489)", async () => {
+  const start = Date.now();
+  const { app } = testApp({ gemini: [{ delayMs: 1500, then: { reply: "The market report." } }] });
+  const s = createSchedule(file(), () => T0 + (Date.now() - start) * 1000); // a second here is about 17 minutes there
+  s.add({ objective: "write the market report", at: T0 - 1000, repeat: "none" });
+  s.add({ objective: "due together", message: "due together", at: T0 - 500, repeat: "none" });
+  s.add({ objective: "medicine", message: "take the medicine", at: T0 + 300_000, repeat: "none" });
+  s.add({ objective: "water", message: "drink water", at: T0 + 400_000, repeat: "none", everyMs: 300_000 });
+  const got: string[] = [];
+  const ran = await runDueJobs(app, s, { remindersEveryMs: 20, deliver: async (_j, text) => void got.push(text.split("\n")[0]!), signal: new AbortController().signal });
+  const report = got.indexOf("Scheduled: write the market report");
+  assert.equal(got[0], "due together");
+  assert.ok(got.indexOf("take the medicine") > 0 && got.indexOf("take the medicine") < report, got.join(" | "));
+  assert.ok(got.slice(0, report).filter((t) => t === "drink water").length >= 2, `the repeating one came once and then waited: ${got.join(" | ")}`);
+  assert.equal(got.filter((t) => t === "take the medicine").length, 1);
+  assert.equal(ran, got.length, "each is counted once");
+});
+
+test("a scheduled task that never comes to an end is stopped after the longest unattended session, says what it has, and the next one runs (E-412)", async () => {
+  let now = T0;
+  let looked = 0;
+  const { app, gemini } = testApp({}, { IMPEX_GOAL_SESSION_MIN: "30" }, { now: () => now });
+  // A model that always finds one more thing to look at: every call another input and another answer, five minutes each.
+  gemini.complete = async (req) => {
+    const said = { model: req.model.id, stopReason: "end" as const, tokens: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 }, native: [] };
+    if (req.messages.some((m) => /second task/.test(m.text))) return { ...said, text: "The second one is done." };
+    if (/limit for this task/i.test(req.messages.at(-1)!.text)) return { ...said, text: "So far I looked at a few sums." };
+    if (++looked > 40) throw new Error("ran away");
+    now += 5 * 60_000;
+    return { ...said, text: "", stopReason: "tool_use" as never, toolCalls: [{ id: `c${looked}`, name: "calculate", input: { expression: `${looked}+1` } }] };
+  };
+  const s = createSchedule(file(), () => T0);
+  s.add({ objective: "look at sums", at: T0 - 1000, repeat: "none" });
+  s.add({ objective: "second task", at: T0 - 500, repeat: "none" });
+  const got: string[] = [];
+  await runDueJobs(app, s, { deliver: async (_j, text) => void got.push(text), signal: new AbortController().signal });
+  assert.equal(looked, 6);
+  assert.match(got[0]!, /So far I looked at a few sums\.\n\n\(Stopped at the time limit \(30 min\)\.\)/);
+  assert.match(got[1]!, /The second one is done\./);
+  assert.equal(s.list().length, 0);
+});
+
 test("a channel that throws does not lose the reminder or stop the other due jobs (audit B-04)", async () => {
   const { app } = testApp({ gemini: [] });
   const s = createSchedule(file(), () => T0);

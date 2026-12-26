@@ -1,5 +1,7 @@
 // Connection discovery and setup. Local MCP programs are configured in impex.mcp.json.
 import { z } from "zod";
+import { nearest } from "../shared/typos.ts";
+import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import { CATALOG, findInCatalog, searchRegistry } from "./catalog.ts";
 import { slug, type ConnectionView, type Connections } from "./manager.ts";
@@ -101,6 +103,13 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     },
   };
 
+  /** The connection of this id or title. A near name is good enough to look at one (the answer names it), never to remove one (E-1538). */
+  const called = (name: string) => connections.list().find((c) => c.name === name || c.name === slug(name) || c.title.toLowerCase() === name.trim().toLowerCase());
+  const noConnection = (name: string, so = "") => {
+    const titles = connections.list().map((c) => c.title);
+    return new NotAttempted(`There is no connection called “${name}”${so}. ${titles.length ? `The connections are: ${titles.join(", ")}.` : "No service is connected yet."}`);
+  };
+
   const checkInput = z.object({ name: z.string().min(2).max(40) }).strict();
   const check: Tool<z.infer<typeof checkInput>> = {
     name: "check_connection",
@@ -108,7 +117,9 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     risk: "read_only",
     input: checkInput,
     async run({ name }) {
-      const c = await connections.check(slug(name) === name ? name : slug(name));
+      const all = connections.list(), near = called(name) ?? all.find((c) => c.title === nearest(name, all.map((x) => x.title)));
+      if (!near) throw noConnection(name);
+      const c = await connections.check(near.name);
       return `- ${describeConnection(c)}${c.route ? ` Route: ${c.route}.` : ""}${c.needs ? ` Needs Michael: ${c.needs}` : ""}`;
     },
   };
@@ -132,8 +143,9 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     risk: "reversible",
     input: byName,
     async run({ name }) {
-      if (!connections.remove(name)) throw new Error(`No connection named ${name}.`);
-      return `Disconnected ${name}.`;
+      const c = called(name);
+      if (!c || !connections.remove(c.name)) throw noConnection(name, ", so nothing was removed");
+      return `Disconnected ${c.title}.`;
     },
   };
 

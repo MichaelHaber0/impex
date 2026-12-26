@@ -5,6 +5,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { describeCron, nextCron } from "./cron.ts";
 import { localZone, wallToInstant, zoneOffsetMin } from "./time.ts";
+import { keptPrivate } from "../models/private-data.ts";
 import type { Trigger, TriggerState } from "./triggers.ts";
 
 export const REPEATS = ["none", "hourly", "daily", "weekly"] as const;
@@ -28,6 +29,8 @@ export interface Job {
   cron?: string;
   /** What the last run reported (clipped), so a watch can tell what changed. */
   lastResult?: string;
+  /** That run had read outside text, so its report may repeat some: a run that is shown it starts marked (E-1698). */
+  lastOutside?: true;
   /** Run only when this fires (ADR-0066): checked by plain code on the schedule, no model call until it does. */
   trigger?: Trigger;
   triggerState?: TriggerState;
@@ -37,8 +40,17 @@ export interface Job {
   sessionId?: string;
   /** A repeating job that failed for a passing reason is tried again at this time, without moving its schedule (ADR-0243). */
   retryAt?: string;
+  /** When a run of it last broke off in the middle because its share of the free models was used up (E-2160). */
+  brokeOffAt?: string;
   /** Only on the copies `due()` returns: the job is due for its retry, not for its next occurrence. */
   retryOnly?: boolean;
+  /** Written while a task held Michael's business data: its runs, its reports and any list that shows it are private (S-02). */
+  private?: true;
+  /** The same for `lastResult`, which a watch compares its next run with. */
+  resultPrivate?: true;
+  /** Set up after outside text was read: its runs start marked, and only `said`, what Michael wrote himself then, counts as his words (E-1696, ADR-0377). */
+  outside?: true;
+  said?: string;
 }
 
 /**
@@ -65,7 +77,7 @@ export const newJobId = () => `j_${randomBytes(4).toString("hex")}`;
 
 export interface Schedule {
   /** With `id` (minted by the caller), adding the same id again returns the job already there instead of a copy. */
-  add(job: { id?: string; objective: string; message?: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger }): Job;
+  add(job: { id?: string; objective: string; message?: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger; private?: true; outside?: true; said?: string }): Job;
   list(): Job[];
   due(): Job[];
   /** Advance a repeating job, remove a one-off. With `dueAt` (the `nextRunAt` a pass saw), only that occurrence: false,
@@ -84,9 +96,11 @@ export interface Schedule {
   /** The retry a pass saw is taken by it: false when it was already taken or changed. */
   takeRetry(id: string, retryAt: string): boolean;
   /** Keep what a run reported, for the job's next run. A job that no longer exists is ignored. */
-  setResult(id: string, text: string): void;
+  setResult(id: string, text: string, marks?: { private?: boolean; outside?: boolean }): void;
   /** What a trigger saw on its last check. */
   setTriggerState(id: string, state: TriggerState): void;
+  /** A run broke off in the middle, its share of the free models used up (E-2160): true the first time, when he is to be told. */
+  brokeOff(id: string): boolean;
   /** Take in jobs made elsewhere (the PC's, moved to the server), keeping their ids; a job already here is not
    * added twice, so sending the same jobs again is safe. Returns the ids now held. */
   importJobs(jobs: Job[]): string[];
@@ -141,7 +155,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   };
 
   return {
-    add({ id, objective, message, at, repeat, chatId, everyMs, quiet, cron, trigger }) {
+    add({ id, objective, message, at, repeat, chatId, everyMs, quiet, cron, trigger, private: priv, outside, said }) {
       load();
       if (id !== undefined && !JOB_ID.test(id)) throw new Error(`Not a job id: ${id}`);
       const already = id === undefined ? undefined : jobs.find((j) => j.id === id);
@@ -157,6 +171,8 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
         ...(quiet ? { quiet: true } : {}),
         ...(cron ? { cron } : {}),
         ...(trigger ? { trigger } : {}),
+        ...(priv ? { private: true } : keptPrivate(message ?? objective)),
+        ...(outside ? { outside, said: said ?? "" } : {}),
         createdAt: new Date(now()).toISOString(),
       };
       jobs.push(job);
@@ -233,6 +249,15 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       job.triggerState = state;
       save();
     },
+    brokeOff(id) {
+      load();
+      const job = jobs.find((j) => j.id === id);
+      if (!job) return false;
+      const first = job.brokeOffAt === undefined;
+      job.brokeOffAt = new Date(now()).toISOString();
+      save();
+      return first;
+    },
     importJobs(incoming) {
       load();
       const have = new Set(jobs.map((j) => j.id));
@@ -244,14 +269,32 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       }
       return ok.map((j) => j.id);
     },
-    setResult(id, text) {
+    setResult(id, text, marks = {}) {
       load();
       const job = jobs.find((j) => j.id === id);
       if (!job) return;
       job.lastResult = text.replace(/\s+/g, " ").trim().slice(0, MAX_RESULT);
+      if (marks.private) job.resultPrivate = true;
+      else delete job.resultPrivate;
+      if (marks.outside) job.lastOutside = true;
+      else delete job.lastOutside;
       save();
     },
   };
+}
+
+/** The occurrence of a repeating job after `at`; undefined for a one-off. */
+const following = (job: Pick<Job, "repeat" | "everyMs" | "cron">, at: number): number | undefined =>
+  job.cron ? nextCron(job.cron, at) : nextRun(at, job.repeat, at, job.everyMs);
+
+/**
+ * A job with four turns a day or more, the last of them less than a day after the first: it leaves a share of each free
+ * model's day to Michael's own messages (E-2155: one used up the day of every Groq model).
+ */
+export function repeatsOften(job: Pick<Job, "repeat" | "everyMs" | "cron">, now: number): boolean {
+  const turns: number[] = [];
+  for (let at: number | undefined = now; turns.length < 4; turns.push(at)) if ((at = following(job, at)) === undefined) return false;
+  return turns[3]! - turns[0]! < 24 * 3_600_000;
 }
 
 /** How a job repeats, in words. */

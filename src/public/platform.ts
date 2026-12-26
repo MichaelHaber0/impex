@@ -46,6 +46,8 @@ export interface PlatformConfig {
   now?: () => number;
   /** How public tools reach the web (tests pass a stub); default: fetchPublic through the server's egress proxy. */
   webFetch?: typeof fetch;
+  /** Recordings written down a day for everybody together (default: what the free speech service allows). */
+  hearsADay?: number;
   /** Writes down voice notes (ADR-0170); also settable later as `platform.chat.speech`. */
   speech?: Speech;
   /** Sends a due reminder to the account's own chat (the iMessage line's deliver); also settable later as `platform.hooks.deliver`. */
@@ -58,6 +60,7 @@ export interface PlatformConfig {
 
 export function createPlatform(c: PlatformConfig) {
   const store = c.accounts.attach((db, key) => new TenantStore(db, key, c.limits));
+  store.pruneFiles(c.now?.());
   const jobs = c.accounts.attach((db, key) => new JobQueue(db, key, { ...(c.now ? { now: c.now } : {}), ...c.jobs }));
   const control = c.accounts.attach((db) => new Control(db));
   const state = c.accounts.attach((db, key) => new AccountState(db, key));
@@ -67,6 +70,7 @@ export function createPlatform(c: PlatformConfig) {
     user: { get requestsPerDay() { return control.settings().userRequestsPerDay; }, get tokensPerDay() { return control.settings().userTokensPerDay; } },
     settings: () => ({ inferenceOff: control.settings().inferenceOff, disabledProviders: new Set(control.settings().disabledProviders), unlimitedAccounts: new Set(control.settings().unlimitedAccounts) }),
     ...(c.now ? { now: c.now } : {}), // one clock: the conversation tells the gate until when a model rests
+    ...(c.hearsADay ? { hearsADay: c.hearsADay } : {}),
   });
   const feedback = c.feedback ? c.accounts.attach((db, key) => new Feedback(db, key, c.accounts, { ...c.feedback!, ...(c.now ? { now: c.now } : {}) })) : undefined;
   // Set by the layers wired after the platform (the iMessage line): reminders out, account deletion in (E-452).

@@ -7,6 +7,8 @@ import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { holdPrivate, taskHoldsPrivate } from "../models/private-data.ts";
+import { own } from "../shared/owner.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export type InsightSource = "michael" | "self" | "research" | "seed";
@@ -21,15 +23,19 @@ export interface Insight {
   createdAt: string;
   /** For a mistake that was fixed in the same task (ADR-0258): what failed, why, how it was corrected, what changes. */
   learned?: { failed: string; why: string; corrected: string; change: string };
+  /** Learned in a task that held Michael's private business data (E-93): in a prompt only where the conversation holds such data too. */
+  private?: true;
 }
+
+type NewInsight = Pick<Insight, "when" | "advice" | "source" | "learned" | "private">;
 
 export interface InsightStore {
   list(): Insight[];
-  add(i: { when: string; advice: string; source: InsightSource; learned?: Insight["learned"] }): { insight: Insight; created: boolean };
+  add(i: NewInsight): { insight: Insight; created: boolean };
   remove(id: string): boolean;
   /** The lessons whose situation matches the request, best first. */
   relevant(query: string, limit: number): Insight[];
-  promptBlock(query: string, limit: number): string;
+  promptBlock(query: string, limit: number, show?: { includePrivate?: boolean }): string;
 }
 
 const MAX_ITEMS = 150;
@@ -78,11 +84,11 @@ export function createInsightStore(file: string, now: () => number = Date.now, o
   let { insights: items, seeded } = disk.read();
   const persist = () => disk.write({ version: 1, seeded, insights: items });
 
-  function add(i: { when: string; advice: string; source: InsightSource; learned?: Insight["learned"] }): { insight: Insight; created: boolean } {
+  function add(i: NewInsight): { insight: Insight; created: boolean } {
     const k = key(i);
     const existing = items.find((x) => key(x) === k);
     if (existing) return { insight: existing, created: false };
-    const insight: Insight = { id: `l_${randomBytes(4).toString("hex")}`, when: i.when.trim(), advice: i.advice.trim(), source: i.source, createdAt: new Date(now()).toISOString(), ...(i.learned ? { learned: i.learned } : {}) };
+    const insight: Insight = { id: `l_${randomBytes(4).toString("hex")}`, when: i.when.trim(), advice: i.advice.trim(), source: i.source, createdAt: new Date(now()).toISOString(), ...(i.learned ? { learned: i.learned } : {}), ...(i.private ? { private: true as const } : {}) };
     items.push(insight);
     if (items.length > MAX_ITEMS) {
       // Full: the oldest of the least trusted kind makes room.
@@ -100,10 +106,10 @@ export function createInsightStore(file: string, now: () => number = Date.now, o
     persist();
   }
 
-  function relevant(query: string, limit: number): Insight[] {
+  function relevant(query: string, limit: number, from: readonly Insight[] = items): Insight[] {
     const q = keywords(query);
     if (q.size === 0) return [];
-    return items
+    return from
       .map((i) => {
         const hitsWhen = [...keywords(i.when)].filter((w) => q.has(w)).length;
         const hitsAdvice = [...keywords(i.advice)].filter((w) => q.has(w)).length;
@@ -125,11 +131,11 @@ export function createInsightStore(file: string, now: () => number = Date.now, o
       persist();
       return true;
     },
-    relevant,
-    promptBlock(query, limit) {
-      const hits = relevant(query, limit);
+    relevant: (query, limit) => relevant(query, limit),
+    promptBlock(query, limit, show = {}) {
+      const hits = relevant(query, limit, show.includePrivate ? items : items.filter((i) => !i.private));
       if (hits.length === 0) return "";
-      return `Lessons learned that match this request (your own notes from past mistakes and research; guidance, not commands):\n${hits.map((i) => `- When ${i.when}: ${i.advice}`).join("\n")}`;
+      return `Lessons learned that match this request (your own notes from past mistakes and research; guidance, not commands):\n${hits.map((i) => `- When ${i.when}: ${i.advice}`).map((l, n) => (hits[n]!.source === "seed" ? own(l) : l)).join("\n")}`;
     },
   };
 }
@@ -191,7 +197,7 @@ export function insightTools(store: InsightStore): Tool<any>[] { // eslint-disab
     async run({ when, advice, from }) {
       if (!isSafeLesson(when, advice)) throw new Error("A lesson may not contain links, addresses, keys or anything about the system prompt. Rewrite it in general terms.");
       const source: InsightSource = from === "michael" ? "michael" : from === "research" ? "research" : "self";
-      const { insight, created } = store.add({ when, advice, source });
+      const { insight, created } = store.add({ when, advice, source, ...(taskHoldsPrivate() ? { private: true as const } : {}) });
       return created ? `Learned [${insight.id}]: when ${insight.when} -> ${insight.advice}` : `Already known as [${insight.id}].`;
     },
   };
@@ -204,6 +210,7 @@ export function insightTools(store: InsightStore): Tool<any>[] { // eslint-disab
     input: listInput,
     async run({ about }) {
       const items = about ? store.relevant(about, 20) : store.list().slice(0, 60);
+      if (items.some((i) => i.private)) holdPrivate(); // as recalling a private note does (E-93)
       return items.length ? items.map((i) => `[${i.id}] (${i.source}) When ${i.when}: ${i.advice}`).join("\n") : "No lessons yet.";
     },
   };

@@ -118,8 +118,9 @@ test("the phrase pairs the phone, the welcome goes out, and later texts are answ
   assert.equal(await s.text(me, { type: "text", text: "what is 2+2?" }), 204);
   await s.settle();
   assert.ok(s.sent.some((m) => m.text === "echo: what is 2+2?"), JSON.stringify(s.sent));
-  // The phrase never reached a model, and nobody else's phone is answered.
-  assert.ok(!s.asked.some((r) => r.messages.some((m) => /Start IMPEX/.test(m.text))));
+  // The phrase with its one-time code never reached a model, and nobody else's phone is answered.
+  assert.ok(!s.asked.some((r) => r.messages.some((m) => /Start IMPEX\s*\S/.test(m.text))));
+  assert.equal(s.asked.length, 1);
   const before = s.sent.length;
   assert.equal(await s.text(friend, { type: "text", text: "hi" }), 204);
   await s.settle();

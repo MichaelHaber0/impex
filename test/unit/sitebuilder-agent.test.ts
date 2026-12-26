@@ -36,7 +36,8 @@ function run(request: string, steps: (wsId: () => string) => FakeStep[]) {
 }
 
 test("a website is requested in plain words: the site tools load by themselves, it is built, tested in a browser, packaged and staged, and nothing asks", { skip, timeout: 240_000 }, async () => {
-  const r = run("Build me a website for my bistro, Olive & Thyme, with a menu and a way to reserve", (ws) => [
+  // Every fact of the site stands in the request, so the answer needs no line about facts the owner never gave (E-1414).
+  const r = run("Build me a website for my bistro, Olive & Thyme, 88 Harbor Lane, Seattle, open Tue-Sat 11:00-22:00 and Sun 10:00-15:00, hello@oliveandthyme.test, +44 20 7946 0958. Menu: roast carrots $14, braised lamb $32. Guests need a way to reserve.", (ws) => [
     call("site_build", { spec: bistro() }),
     later(() => [{ name: "site_check", input: { workspace: ws(), kind: "restaurant", flows: [{ name: "menu", steps: [{ do: "click", target: "Menu" }, { do: "expect", text: "Roast carrots" }] }] } }]),
     later(() => [{ name: "site_package", input: { workspace: ws(), name: "olive-thyme", stage: true } }]),

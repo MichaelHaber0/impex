@@ -1,0 +1,100 @@
+// The downloadable Windows app (ADR-0412): what a copy that belongs to somebody else says and holds. The installer and its updates run on a
+// real Windows in .github/workflows/pc-app.yml (scripts/check-pc-app.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { appFiles, REAL, runtimePackages, secretsIn } from "../../scripts/build-pc-app.ts";
+import { loadConfig } from "../../src/config/index.ts";
+import { STATIC_PAGES } from "../../src/http/server.ts";
+import type { ModelRequest } from "../../src/models/types.ts";
+import { AUTONOMY_PROMPT, systemPromptFor } from "../../src/orchestrator.ts";
+import { installedAt, isCopy } from "../../src/setup/installed.ts";
+import { cleanName, namedTools, ownerNameFor, nameOwner, pageFor } from "../../src/shared/owner-name.ts";
+
+const ROOT = path.resolve(import.meta.dirname, "../..");
+const tracked = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" }).trim().split("\n");
+
+test("the package holds IMPEX's code only, and no key", () => {
+  const files = appFiles(tracked);
+  assert.ok(files.includes("src/cli/app.ts") && files.includes("package.json") && files.includes("impex.mcp.json"));
+  assert.deepEqual(files.filter((f) => !/^(?:src\/|package\.json$|impex\.mcp\.json$)/.test(f) || /(?:^|\/)\.env|\.cs$|^src\/.*\.(?:sqlite|jsonl|pem|key)$/.test(f)), []);
+  assert.deepEqual(secretsIn(files.filter((f) => /\.(?:[cm]?[jt]s|json|html|css|md)$/.test(f)).map((name) => ({ name, text: fs.readFileSync(path.join(ROOT, name), "utf8") }))), []);
+  assert.ok(!files.includes("src/business-os/saunders.ts"), "the owner's business");
+  for (const f of files.filter((n) => n.endsWith(".ts"))) assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), "utf8"), /^import [^;]*saunders\.ts"/m, f);
+  assert.deepEqual(secretsIn([{ name: "a.ts", text: `const k = "gsk_${"a".repeat(48)}"` }]), ["Groq key in a.ts"]);
+});
+
+test("the packages IMPEX needs to run come along, those for its development do not", () => {
+  const packages = runtimePackages(JSON.parse(fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8")));
+  for (const p of ["zod", "groq-sdk", "@anthropic-ai/sdk", "@photon-ai/api"]) assert.ok(packages.includes(`node_modules/${p}`), p);
+  assert.ok(!packages.includes("node_modules/typescript") && !packages.includes("node_modules/electron"));
+});
+
+test("only the release workflow on main can sign, and the site links the file it publishes", () => {
+  const workflow = REAL.workflow.match(/\/(\.github\/workflows\/[\w-]+\.yml)@refs\/heads\/main$/)?.[1];
+  assert.ok(workflow && tracked.concat(".github/workflows/pc-app.yml").includes(workflow) && fs.existsSync(path.join(ROOT, workflow)));
+  assert.ok(fs.readFileSync(path.join(ROOT, "src/public/web/messages-landing.html"), "utf8").includes(`href="${REAL.feed}/IMPEX-Setup.exe"`));
+});
+
+test("in somebody else's copy the instructions name that person", () => {
+  for (const text of [systemPromptFor(true), systemPromptFor(false, true), ...Object.values(AUTONOMY_PROMPT)]) {
+    assert.doesNotMatch(nameOwner(text, "Anna"), /Michael|Haber/);
+    assert.equal(nameOwner(text, undefined), text);
+  }
+  assert.match(nameOwner(systemPromptFor(true), "Anna"), /personal AI agent of Anna/);
+  assert.equal(loadConfig({ IMPEX_OWNER_NAME: " Anna <b> " }).ownerName, "Anna b");
+  assert.equal(loadConfig({}).ownerName, undefined);
+  assert.equal(cleanName("<>!"), undefined);
+  for (const raw of ["-", "'", "", undefined]) {
+    assert.equal(ownerNameFor(raw, true), "friend", "a downloaded copy is never the owner's");
+    assert.equal(ownerNameFor(raw, false), undefined);
+  }
+  assert.equal(nameOwner("for Saunders (saunders)", "Anna"), "for Acme (acme)");
+  for (const his of ["Michael", "Michael Haber"]) assert.equal(loadConfig({ IMPEX_OWNER_NAME: his }).ownerName, undefined, "his name in his own copy: paid help and his business stay");
+  assert.equal(ownerNameFor("Michael", true), "Michael", "a downloaded copy of another Michael is not the owner's");
+  for (const name of ["Michael Jones", "Anna Michael", "Michael"]) assert.equal(nameOwner(nameOwner("Ask Michael or Michael Haber.", name), name), `Ask ${name} or ${name}.`, "some texts come here twice");
+});
+
+test("tool descriptions too, but never what the user wrote", () => {
+  const tool = { name: "t", description: "Sends Michael a note", inputSchema: { type: "object", properties: { a: { type: "string", description: "Michael's words" } } } };
+  const req = { system: "s", messages: [{ role: "user", text: "Text my friend Michael" }], maxTokens: 1, sessionId: "x", tools: [tool], compact: { tools: [tool] } } as unknown as ModelRequest;
+  const got = namedTools("Anna O'Neil")(req);
+  assert.equal(got.tools![0]!.description, "Sends Anna O'Neil a note");
+  assert.match(JSON.stringify(got.tools![0]!.inputSchema), /Anna O'Neil's words/);
+  assert.equal(got.compact!.tools![0], got.tools![0], "one object for one tool: the prompt cache stays");
+  assert.deepEqual(got.messages, req.messages);
+  assert.equal(namedTools(undefined)(req), req);
+});
+
+test("the pages greet that person and name no server of the owner; the scripts still run", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-pages-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const { file, type } of Object.values(STATIC_PAGES)) {
+    if (!/html|javascript/.test(type)) continue;
+    const text = fs.readFileSync(path.join(ROOT, "src/http/web", file), "utf8");
+    const page = pageFor(text, "Anna O'Neil");
+    assert.doesNotMatch(page, /Michael|duckdns|[Ss]aunders/, file);
+    assert.equal(pageFor(text, undefined), text);
+    if (!type.includes("javascript")) continue;
+    const script = path.join(dir, file.replace(/\.js$/, ".mjs"));
+    fs.writeFileSync(script, page);
+    assert.doesNotThrow(() => execFileSync(process.execPath, ["--check", script], { stdio: "pipe" }), file);
+  }
+});
+
+test("an installed app is known by its mark and its launcher; a checkout is none", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "impex-installed-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const app = path.join(home, "app");
+  fs.mkdirSync(app);
+  assert.equal(installedAt(app), null);
+  fs.writeFileSync(path.join(app, "pc-app.json"), '{"version":"1.0.4"}');
+  assert.equal(installedAt(app), null, "a copied folder without the launcher");
+  fs.writeFileSync(path.join(home, "IMPEX.exe"), "");
+  assert.deepEqual(installedAt(app), { version: "1.0.4", launcher: path.join(home, "IMPEX.exe") });
+  assert.equal(installedAt(ROOT), null);
+  assert.ok(isCopy(app) && !isCopy(ROOT));
+});

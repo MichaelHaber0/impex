@@ -8,7 +8,7 @@ import os from "node:os";
 import { ProviderFailure } from "../errors.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId, StopReason, ToolCall } from "../types.ts";
 import { fitToBudget } from "./fit.ts";
-import { parseToolArgs } from "./tool-args.ts";
+import { parseToolArgs, toolCallName } from "./tool-args.ts";
 
 export interface OllamaOptions {
   /** Ollama's address as configured (OLLAMA_BASE_URL), with or without its OpenAI-compatible `/v1`. */
@@ -179,7 +179,7 @@ export class OllamaProvider implements ProviderAdapter {
     const text = typeof msg.content === "string" ? msg.content : "";
     const toolCalls: ToolCall[] = (msg.tool_calls ?? [])
       .filter((c) => c.function?.name)
-      .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: c.function!.name!, input: parseToolArgs(c.function!.arguments) }));
+      .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: toolCallName(c.function!.name!), input: parseToolArgs(c.function!.arguments) }));
     const finish = String(data.done_reason ?? "stop");
     const cached = data.prompt_eval_cached_count ?? 0;
     return {

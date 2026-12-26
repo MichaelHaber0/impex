@@ -359,7 +359,7 @@ test("find_files searches names and contents, newest first, and leaves secret fi
   assert.match(byText, /invoice-march\.txt .*\n {3}Total due: 420 shekels/);
   assert.equal(byText.includes(".env"), false);
   assert.match(await run({ name: "nothing-like-this" }), /^Nothing found in/);
-  await assert.rejects(findFilesIn(path.join(dir, "missing"), { name: "x", max: 5, signal, now: Date.now }), /No such folder/);
+  await assert.rejects(findFilesIn(path.join(dir, "missing"), { name: "x", max: 5, signal, now: Date.now }), /There is no folder called “missing”/);
 });
 
 // ---- everyday knowledge (ADR-0025)

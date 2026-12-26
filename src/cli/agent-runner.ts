@@ -5,6 +5,7 @@ import type { App } from "../app.ts";
 import { ConfigError } from "../config/index.ts";
 import type { EmailChannel } from "../email/channel.ts";
 import { startHttpServer, type HttpServer } from "../http/server.ts";
+import type { Who } from "../http/who.ts";
 import { runGoals } from "../goals/worker.ts";
 import { runScheduler } from "../scheduler/runner.ts";
 import { runTelegramBot, telegramRole, type TelegramApi } from "../telegram/bot.ts";
@@ -12,7 +13,8 @@ import { runTelegramBot, telegramRole, type TelegramApi } from "../telegram/bot.
 export interface AgentParts {
   telegram?: { api: TelegramApi; allowedChats: ReadonlySet<number> };
   email?: { channel: EmailChannel };
-  http?: { token: string; port: number };
+  /** `introduce` gives the key of this IMPEX to the desktop window that is open (ADR-0408). */
+  http?: { token: string; port: number; introduce?: () => boolean };
   signal: AbortSignal;
   /** An interface stopped with an error; the others keep running. */
   onError?: (name: string, e: unknown) => void;
@@ -23,7 +25,7 @@ export interface AgentParts {
 
 const short = (s: string) => (s.length > 60 ? `${s.slice(0, 57)}...` : s);
 
-export async function startAgent(app: App, parts: AgentParts): Promise<{ running: string[]; done: Promise<void> }> {
+export async function startAgent(app: App, parts: AgentParts): Promise<{ running: string[]; done: Promise<void>; who?: Who }> {
   if (!parts.telegram && !parts.email && !parts.http) {
     throw new ConfigError(
       "Nothing to run. Set up at least one interface in .env: TELEGRAM_BOT_TOKEN (Telegram), " +
@@ -82,7 +84,7 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
     watch("scheduler", runScheduler(app, app.schedule, {
       signal: parts.signal, ...sched,
       deliver: async () => {}, // the runner itself sends to every notification channel
-      approve: (job, req) => app.askMichael(req, "scheduled task \"" + short(job.objective) + "\""),
+      approve: (job, req) => app.askMichael(req, "the scheduled task \"" + short(job.objective) + "\""),
     }));
     running.push("scheduled tasks (results in the IMPEX window)");
   } else {
@@ -93,8 +95,8 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
   watch("goals", runGoals(app, {
     signal: parts.signal,
     ...(parts.goalsEveryMs ? { everyMs: parts.goalsEveryMs } : {}),
-    approve: (goal, req) => app.askMichael(req, "goal \"" + short(goal.title) + "\""),
+    approve: (goal, req) => app.askMichael(req, "the background goal \"" + short(goal.title) + "\""),
   }));
   running.push("background goals");
-  return { running, done: Promise.all(tasks).then(() => {}) };
+  return { running, done: Promise.all(tasks).then(() => {}), ...(http ? { who: http.who } : {}) };
 }

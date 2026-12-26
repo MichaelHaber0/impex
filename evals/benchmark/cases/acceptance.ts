@@ -6,11 +6,11 @@
 // benchmark case ids make up each acceptance test and what is still not possible.
 import fs from "node:fs";
 import path from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import v8 from "node:v8";
-import vm from "node:vm";
 import { z } from "zod";
 import { createChatHub } from "../../../src/chat/hub.ts";
 import { runGoalRound } from "../../../src/goals/worker.ts";

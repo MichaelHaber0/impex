@@ -32,6 +32,6 @@ would be improvised again, and a result in a chat message is not a record.
 - A deploy can be called verified only with this table (or its failing rows in `ISSUES.md`), not with "the app started".
 - The file the goal writes is found by name under the data folder and the IMPEX folder (workspace location is not exposed over HTTP):
   fail closed, so a goal that wrote elsewhere shows as FAIL with the reason (E-1024).
-- The wrapper `live-verify.ps1` could not be run where it was written (no PowerShell): E-1025.
+- The wrapper `live-verify.ps1` could not be run where it was written (no PowerShell); the Windows check on GitHub runs it since 2026-12-23 (E-1025).
 - Not covered, listed in `docs/live-verification.md`: the phone, ADR-0282's small-window form (`usage.jsonl` `sent.form` is not on main),
   the server and public lines, rates (each row is one sample).

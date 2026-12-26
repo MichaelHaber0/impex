@@ -49,8 +49,10 @@ export function missionState(g: Goal, f: MissionFacts): MissionStateInfo {
   if (g.status === "done") return { state: "completed" };
   if (g.status === "failed") return { state: "failed", ...(g.needs ? { why: g.needs } : {}) };
   if (g.status === "blocked") {
-    // It used its allowance: it can go on when he gives more (temporary). Anything else it needs from him is a question to him.
-    return RESOURCE.test(g.needs ?? "") && !/\b(?:approve|permission|authori[sz]|allow|credential|password|log ?in)\b/i.test(g.needs ?? "")
+    // It used its allowance: it can go on when he gives more (temporary). Anything else it needs from him is a question to him. What stands
+    // after a colon is quoted, a checklist's "a session lasts eight hours" for one, and says nothing about the goal (E-1798).
+    const says = (g.needs ?? "").split(": ")[0]!;
+    return RESOURCE.test(says) && !/\b(?:approve|permission|authori[sz]|allow|credential|password|log ?in)\b/i.test(g.needs ?? "")
       ? { state: "temporarily_blocked", why: g.needs ?? "it used its allowance" }
       : { state: "waiting_for_authorization", why: g.needs ?? "it needs an answer from you" };
   }

@@ -30,6 +30,15 @@ export function mayCarryOut(url: string, knownUrls: ReadonlySet<string>): boolea
 }
 
 /**
+ * The same test for a reader that sends no cookie and no sign-in (`fetch_url`, `research_read`). A link that IMPEX listed from a
+ * page it read stood there before the model composed anything: letter for letter it carries no more out than a path does,
+ * so its query is no reason to ask (E-1469). Not for the browser or a service: there such an address can act in his name.
+ */
+export function plainReadMayCarryOut(url: string, known: { knownUrls: ReadonlySet<string>; shownLinks?: ReadonlySet<string> }): boolean {
+  return !known.shownLinks?.has(url) && mayCarryOut(url, known.knownUrls);
+}
+
+/**
  * True when free text that a tool hands to a third-party service (an image prompt, a translation request) looks like
  * copied data instead of a description: an address, an email address, or a long opaque token (E-440). Plain words can
  * still carry a little data; this refuses what carries a lot of it, or the usual shape of a secret.

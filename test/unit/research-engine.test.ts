@@ -10,6 +10,7 @@ import { findDates, freshness, parseWrittenDate } from "../../src/research/dates
 import { Ledger, sameValue } from "../../src/research/ledger.ts";
 import { createResearchCache } from "../../src/research/cache.ts";
 import { researchTools } from "../../src/research/tools.ts";
+import { testApp } from "./helpers.ts";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-13T12:00:00Z");
@@ -326,6 +327,19 @@ test("review of 47998cb: 2029.1 and 1234.5 are numbers, not dates; a word that m
   assert.deepEqual(parseDay("Sept 2029"), { y: 2029, m: 9 });
   assert.deepEqual(parseDay("2029.04.30"), { y: 2029, m: 4, d: 30 });
   assert.equal(sameValue("2029-04-30", "April 30, 2029"), true);
+});
+
+test("E-1771: one quick fact read on a page needs no ledger: the group says what it is for, and a refused claim how to end", async () => {
+  // Seen live twice in two questions ("Which Node.js is the LTS right now? Give me the link you got it from."): the model loaded
+  // research, read the right page with fetch_url and filed claims that were refused, two to four calls after it had the answer.
+  const { tools } = researchTools({ cache: createResearchCache({ now: () => NOW }), now: () => NOW });
+  const claim = tools.find((t) => t.name === "research_claim")!;
+  const refused = await claim.run({ claim: "Node.js 26 is the active LTS release", source: 1, quote: "Node.js 26 | LTS" }, ctxOf(web({}).fetch)) as { text: string; failed?: boolean };
+  assert.ok(refused.failed);
+  assert.match(refused.text, /^Not filed: no source has been read yet\. .*one quick fact.*answer now.*its address.*research_read/);
+  const { app, gemini } = testApp({ gemini: [{ reply: "ok" }] });
+  await app.orchestrator.handle(app.orchestrator.createSession(), "Which Node.js is the LTS right now? Give me the link you got it from.");
+  assert.match(gemini.calls[0]!.tools!.find((t) => t.name === "load_tools")!.description, /\bresearch \([^)]*several[^)]*not[^)]*one quick fact\)/);
 });
 
 test("E-1289: research_claim says what to do next, finds a forgotten source by its quote, and files a repeated claim once", async () => {

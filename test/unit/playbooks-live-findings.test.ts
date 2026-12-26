@@ -37,6 +37,40 @@ test("E-38: a playbook's result that no step tried sends the model back; a tried
   assert.match(playbookResultMissing("do it", [step("use_skill", { name: "chase-invoices" })]) ?? "", /receivables_aging/);
 });
 
+test("E-1990: files he named, worked out by a program from his data, are the result: nothing sends that work back", () => {
+  const step = (tool: string, input: unknown, ok = true) => ({ tool, ok, input });
+  const words = "orders.csv in your workspace is my list of customer orders. 1) Make overdue.csv with the columns order_id,customer,amount. 2) Make summary.md with the total overdue amount. 3) Draft one payment reminder email per customer.";
+  const skill = step("use_skill", { name: "chase-invoices" });
+  const program = (out: string) => `python3 - <<'PY'\nimport csv\nrows = list(csv.DictReader(open('/w/orders.csv')))\nout = '/w/overdue.csv'\nwith open(out, 'w') as f:\n    csv.writer(f).writerows(rows)\n${out}PY`;
+  const both = step("run_command", { command: program("open('/w/summary.md', 'w').write('total')\n") });
+  // Before the fix all of these were sent back for the playbook's own aging, and a live model then wrote wrong figures over right files.
+  assert.equal(playbookResultMissing(words, [skill, both]), undefined);
+  assert.equal(playbookResultMissing(words, [skill, step("run_command", { command: program("") }), step("write_file", { path: "/w/summary.md", content: "total 4410.50" })]), undefined, "the figures came out of a program");
+  assert.equal(playbookResultMissing(words, [skill, step("write_code", { path: "work.py", content: program("open('summary.md', 'w')\n") }), step("shell", { command: "python3 work.py" })]), undefined, "a script that was written and run");
+  // Nothing else is taken for the result.
+  const sent = (steps: Parameters<typeof playbookResultMissing>[1], asked = words) => assert.match(playbookResultMissing(asked, [skill, ...steps]) ?? "", /receivables_aging/);
+  sent([step("write_file", { path: "overdue.csv", content: "1,2,3" }), step("write_file", { path: "summary.md", content: "total" })]); // typed figures
+  sent([step("run_command", { command: program("") })]); // summary.md is missing
+  sent([step("run_command", { command: program("open('/w/summary.md', 'w')\n") }, false)]); // the program failed
+  sent([step("run_command", { command: "cat orders.csv overdue.csv summary.md" })]);
+  sent([step("run_command", { command: "rm overdue.csv summary.md orders.csv" })]);
+  sent([step("write_code", { path: "work.py", content: program("open('summary.md', 'w')\n") })]); // written, never run
+  sent([both], "chase my overdue invoices from orders.csv");
+  assert.match(playbookResultMissing("make calendar.csv, an instagram content calendar for December", [step("run_command", { command: "python3 -c \"open('calendar.csv','w').write('2026-12-01,post')\"" })]) ?? "", /plan_dates/, "dates a program only typed");
+});
+
+test("E-1730: a Word or PDF file made with the project tools is the playbook's document, and is not asked for a second time", () => {
+  const letter = "Write a letter to Ms. Lopez and save it as note-es.docx";
+  const step = (tool: string, input: unknown, ok = true) => ({ tool, ok, input });
+  assert.equal(playbookResultMissing(letter, [step("workspace_make", { workspace: "w-tt8r0u5vwpt9", path: "note-es.docx", markdown: "Estimada Sra. López" })]), undefined);
+  assert.equal(playbookResultMissing("give me a weekly report on the business", [step("workspace_make", { path: "report-2026-12-21.pdf", markdown: "# Report" })]), undefined);
+  // The text alone is no document, and neither is another kind of file.
+  assert.match(playbookResultMissing(letter, [step("workspace_write", { path: "note-es.md", content: "Estimada Sra. López" })]) ?? "", /write_document/);
+  assert.match(playbookResultMissing(letter, [step("workspace_make", { path: "prices.xlsx", table: { columns: ["a"], rows: [] } })]) ?? "", /write_document/);
+  // A cleaned table stays the table tool's work: it counts and changes the rows itself, nobody types them again.
+  assert.match(playbookResultMissing("clean up customers.csv: remove duplicate customers", [step("workspace_make", { path: "customers-clean.xlsx" })]) ?? "", /data_table/);
+});
+
 test("E-39: write_document saves a report named .md or .txt as a real Word file instead of failing", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-docs-md-"));
   const [tool] = documentTools({ workspace: dir });
@@ -138,6 +172,19 @@ test("E-46: while a playbook runs, saving over the file it read is held unless h
   assert.equal(overwriteHold(over, said("what's the weather")), undefined, "no playbook in force");
 });
 
+test("E-1475: a file this task made itself is not his own file: saving it again after reading it back is not held", async () => {
+  const { overwriteHold } = await import("../../src/playbooks/gate.ts");
+  const said = { said: ["Clean up products.csv: remove the empty rows and the duplicate SKUs, and save the result as products-clean.xlsx."] } as never;
+  const step = (input: Record<string, unknown>, ok = true) => ({ tool: "data_table", ok, input });
+  const made = step({ file: "products.csv", save_as: "products-clean.xlsx" }), readBack = step({ file: "products-clean.xlsx" });
+  const again = (earlier: unknown[], save_as = "products-clean.xlsx") => overwriteHold({ tool: "data_table", risk: "reversible", input: { file: "products.csv", save_as, overwrite: true }, earlier } as never, said);
+  assert.equal(again([made, readBack]), undefined);
+  assert.equal(again([made, readBack], "/workspace/products-clean.xlsx"), undefined, "the same file under another spelling");
+  assert.ok(again([readBack, made]), "it was there before this task wrote it");
+  assert.ok(again([step({ file: "products.csv", save_as: "products-clean.xlsx" }, false), readBack]), "the save failed, so what was read is his");
+  assert.ok(again([made, readBack], "products.csv"), "the file he sent stays his");
+});
+
 test("E-47: '/workspace/...' in a data or document tool means IMPEX's workspace, not the machine's root", async () => {
   const { inWorkspace } = await import("../../src/tools/builtin/data.ts");
   const ws = path.resolve(os.tmpdir(), "impex-ws-test");
@@ -152,4 +199,21 @@ test("E-47: '/workspace/...' in a data or document tool means IMPEX's workspace,
   const [tool] = documentTools({ workspace: dir });
   await tool!.run({ path: "/workspace/quotes/acme.docx", content: "# Quote" }, { signal: new AbortController().signal } as never);
   assert.ok(fs.existsSync(path.join(dir, "quotes", "acme.docx")));
+});
+
+test("E-491: a playbook that writes a document does not ask for one when his words name a spreadsheet or slides for the same thing", () => {
+  const table = [{ tool: "data_table", ok: true, input: { csv: "Customer,Total\nDana,120", save_as: "dana-invoices.xlsx" } }];
+  for (const words of [
+    "Make me a spreadsheet of Dana's invoices", "create an Excel price list from my notes", "Prepare the quote for Dana as a spreadsheet",
+    "Make the invoice in Excel", "put together slides for the proposal to the hotel", "make me a csv with the weekly report on the business",
+  ]) {
+    assert.equal(playbookResultMissing(words, table), undefined, words);
+    assert.equal(playbookResultMissing(words, []), undefined, `${words}: a file nobody made is the deliverables check's business, in the right format`);
+  }
+  // The document is still what is asked for when the spreadsheet is only where the figures come from, or a second thing.
+  for (const words of [
+    "Write a quote for Dana", "Write a quote from the price list in Excel", "write a quote for Dana from the csv of invoices",
+    "Make a spreadsheet of Dana's invoices and a PDF quote for the garden job", "Write a business plan and make a spreadsheet with the forecast",
+    "Make the invoice as a PDF from the spreadsheet", "Write a proposal for the hotel. The numbers are attached as a spreadsheet",
+  ]) assert.match(playbookResultMissing(words, table) ?? "", /write_document/, words);
 });

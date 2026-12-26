@@ -4,7 +4,7 @@ import { fromSdkError } from "./sdk-errors.ts";
 import { fitHistory, fitToBudget } from "./fit.ts";
 import { parseRateHeaders } from "../limits.ts";
 import { ProviderFailure } from "../errors.ts";
-import { parseToolArgs, toolArguments } from "./tool-args.ts";
+import { parseToolArgs, toolArguments, toolCallName } from "./tool-args.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, StopReason } from "../types.ts";
 
 type MessageParam = Groq.Chat.Completions.ChatCompletionMessageParam;
@@ -87,7 +87,7 @@ export class GroqProvider implements ProviderAdapter {
       const rate = rateOf(response.headers);
       const choice = res.choices[0];
       const finish = String(choice?.finish_reason ?? "stop");
-      const toolCalls = (choice?.message.tool_calls ?? []).map((c) => ({ id: c.id, name: c.function.name, input: parseToolArgs(c.function.arguments) }));
+      const toolCalls = (choice?.message.tool_calls ?? []).map((c) => ({ id: c.id, name: toolCallName(c.function.name), input: parseToolArgs(c.function.arguments) }));
       const cached = res.usage?.prompt_tokens_details?.cached_tokens ?? 0; // its automatic prompt cache; these do not count towards the limits
       return {
         ...(toolCalls.length ? { toolCalls } : {}),

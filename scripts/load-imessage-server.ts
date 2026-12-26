@@ -69,21 +69,21 @@ const accounts = new Accounts(join(c.dir, "accounts.sqlite"), Buffer.from(c.acco
 const platform = createPlatform({
   accounts, dataDir: c.dir, memoryLimit: 180 * 1024 * 1024, now,
   policies: Array.from({ length: c.providers }, (_, i) => ({ provider: `mock${i}`, endUsers: "allowed" as const, trainsOnPrompts: false, pool: { requestsPerDay: 10_000_000, tokensPerDay: 1e12 } })),
-  candidates: Array.from({ length: c.models }, (_, i) => ({ provider: `mock${i % c.providers}`, model: `m${i}`, price: { input: 0, output: 0 }, tier: "efficient" as const, context: 64_000, tools: true })),
+  candidates: Array.from({ length: c.models }, (_, i) => ({ provider: `mock${i % c.providers}`, model: `m${i}`, price: { input: 0, output: 0 }, tier: "efficient" as const, context: 64_000, tools: true, vision: true })),
   providers: () => ({ complete }) as never,
   // The real client of the broker's speech engine, sending over a real connection to the load test's stand-in, so that a
   // voice note costs the memory it really costs; the answer is made up.
-  speech: brokerSpeech({ provider: "mock0", url: photon }),
+  speech: brokerSpeech({ provider: "mock0", url: photon }), hearsADay: 1_000_000,
   log: (m) => { if (c.verbose) console.error(m); },
 });
 platform.control.update("load", { userRequestsPerDay: 1_000_000, userTokensPerDay: 1e12 });
 const events = new Map<string, number>();
 const line = createIMessageLine({
   mode: "public", projectId: c.projectId, apiKey: "load-test-key-0123456789", webhookSecret: c.secret, capacity: c.seats, seatCeiling: c.seats,
-  accounts, platform, dbFile: join(c.dir, "imessage-os.sqlite"), cardUrl: "https://public.example", request, now,
+  accounts, platform, dbFile: join(c.dir, "imessage-os.sqlite"), cardUrl: "https://public.example", callOrigin: "https://public.example", request, now,
   log: (event) => { events.set(event, (events.get(event) ?? 0) + 1); if (c.verbose) console.error(event); },
 });
-const { server, drained } = publicServer({ accounts, assistant: new PublicAssistant(accounts), origin: "https://public.example", platform: platform.api, trustProxy: true, imessage: line.imessage, imessageOs: line.imessageOs, now, log: (m) => { events.set(m, (events.get(m) ?? 0) + 1); } });
+const { server, drained } = publicServer({ accounts, assistant: new PublicAssistant(accounts), origin: "https://public.example", platform: platform.api, trustProxy: true, imessage: line.imessage, imessageOs: line.imessageOs, ...(line.callRoutes ? { calls: line.callRoutes } : {}), now, log: (m) => { events.set(m, (events.get(m) ?? 0) + 1); } });
 const loop = monitorEventLoopDelay({ resolution: 10 });
 loop.enable();
 server.listen(c.port, "127.0.0.1", () => process.send?.({ type: "ready", port: (server.address() as { port: number }).port }));

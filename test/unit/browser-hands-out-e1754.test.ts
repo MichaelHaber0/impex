@@ -347,3 +347,12 @@ test("E-1754: before anything from outside was read, and on ask and auto, nothin
   const on = (autonomy: "ask" | "auto" | "full", tainted: boolean) => checkTool(tools.get("browser_file_upload")!, new Set(), { input: { paths: [".env"] }, tainted, autonomy, userText: "upload it", knownUrls: new Set() }).decision;
   assert.deepEqual([on("ask", false), on("ask", true), on("auto", true), on("auto", false), on("full", false)], ["ask", "ask", "ask", "allow", "allow"]);
 });
+
+test("E-1745, E-1754: what he tells IMPEX not to do is not what he asked his browser to do", () => {
+  assert.match(refused("browser_press_key", { key: "Delete" }, "look at the list, but never press the delete key"), /press a key/);
+  for (const his of ["read the mail, but don't press #", "read order 7 and never press the # key", "press #12 in the list"]) assert.match(refused("browser_press_key", { key: "#" }, his), /press a key/, his);
+  assert.equal(refused("browser_press_key", { key: "#" }, "don't press send, press #"), "");
+  assert.match(refused("browser_file_upload", { paths: ["Documents/resume.pdf"] }, "fill in the form, but don't upload resume.pdf"), /upload/);
+  assert.match(refused("browser_type", { target: "e4", text: "I quit" }, 'fill in the form, but never write "I quit" in it'), /type text he did not give/);
+  assert.equal(refused("browser_type", { target: "e4", text: "don't ring the bell" }, 'write "don\'t ring the bell" in the note field'), "", "words he dictates may say don't themselves");
+});

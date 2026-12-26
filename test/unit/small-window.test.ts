@@ -144,6 +144,8 @@ test("E-255: a longer private job that uses up the minute waits for the window i
     assert.ok(ran.n >= 3, `read ${ran.n} times`);
     assert.match(r.text, /4411/, r.text);
     assert.deepEqual(calls.filter((c) => c.status === 413).map((c) => c.tokens), [], "no request was over the whole minute");
+    // E-923: three calls came a little too early after their wait (5,600 tokens were back, the request weighed 5,732).
+    assert.deepEqual(calls.filter((c) => c.status === 429).map((c) => c.tokens), [], "nobody was asked before there was room");
     assert.ok(clock.t - start >= 1_000, "it waited for the window");
     // Every model call may wait up to IMPEX_MAX_WAIT_MIN (3 minutes); the whole job here needs well under one window per step.
     assert.ok(clock.t - start <= 2 * 60_000, `waited ${Math.round((clock.t - start) / 1000)} s`);

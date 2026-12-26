@@ -165,7 +165,8 @@ export async function guarded(o: {
   root: string; dataDir: string; port?: number | undefined; log?: (line: string) => void; exit?: (code: number) => void;
   start: (onRunning: () => void, onFailed: (reason: string, outside: boolean) => void, onCrash: (e: unknown) => void) => Promise<void>;
 }): Promise<void> {
-  const guard = createGuard(o);
+  // A downloaded copy gets its code from releases, and its launcher takes a bad one back (ADR-0412): old code would stand there under the new number.
+  const guard = fs.existsSync(path.join(o.root, "pc-app.json")) ? { ...createGuard(o), good: () => false, failed: () => "counted" as const } : createGuard(o);
   const data = path.resolve(o.dataDir); // where IMPEX itself has it
   const log = o.log ?? ((l: string) => console.error(l));
   let up = false;

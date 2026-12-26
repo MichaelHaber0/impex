@@ -7,7 +7,11 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
+import { NotAttempted } from "../tools/outcome.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
+import { addressSpelledIn, mailboxAddress } from "../shared/address.ts";
+import { sameNumber, writtenNumber } from "../shared/phone-number.ts";
+import { alike, insteadOf } from "../shared/typos.ts";
 
 export interface Contact {
   id: string;
@@ -25,6 +29,12 @@ export interface Contact {
    * Bob") never binds to one of these; one stays here until a task of his that read nothing from outside saves it again.
    */
   outsideEmails?: string[];
+  /** Addresses nobody confirmed (E-1487): read off a picture, or out of words that only sound like one. He is asked before one is used. */
+  unsureEmails?: string[];
+  /** Phone numbers from outside text (E-1205): a text to one of these asks him first and shows the number. */
+  outsidePhones?: string[];
+  /** Likewise numbers that stood nowhere: read off a picture, or made up by the model. */
+  unsurePhones?: string[];
   links: Array<{ id: string; relation: string }>;
   lastContact?: { at: string; how: string; about: string };
   createdAt: string;
@@ -40,20 +50,31 @@ export interface ContactInput {
   role?: string;
   tags?: string[];
   note?: string;
-  /** Saved by a task that had read outside text (E-131): its new addresses and its note are marked as from outside. */
+  /** Saved by a task that had read outside text (E-131): its new addresses, phone numbers and its note are marked as from outside. */
   outside?: boolean;
-  /** Addresses his own words give in this task: only these lose an outside mark when saved again. Unset: all given. */
+  /** Addresses and phone numbers his own words give in this task: only these lose an outside mark when saved again. Unset: all given. */
   confirmed?: string[];
+  /** Those of `emails` and of `phones` nobody confirmed; the others lose that mark when saved again. */
+  unsure?: string[];
+  unsurePhones?: string[];
 }
 
 export interface ContactStore {
   list(): Contact[];
-  /** By id, email, or name (exact, then partial). */
+  /** By id, email or name: the whole name, or words of it that only one contact has. A near name is none: see `find` and `alike`. */
   resolve(who: string): Contact | undefined;
+  /** Everybody whose name has all these words ("John": both Johns). */
+  named(who: string): Contact[];
   find(query: string, limit?: number): Contact[];
+  /** The contact `upsert` would change: one with an address of these, else one of this name and kind. */
+  match(input: Pick<ContactInput, "name" | "kind" | "emails">): Contact | undefined;
   upsert(input: ContactInput): { contact: Contact; created: boolean };
   note(id: string, text: string, contact?: { how: string; about: string }, outside?: boolean): Contact;
   link(a: string, b: string, relation: string): void;
+  /** He said yes to this number: it loses its outside mark. */
+  confirmPhone(id: string, number: string): void;
+  /** He said yes to these addresses: whoever has them, they are no longer in question. */
+  confirmEmails(addresses: readonly string[]): void;
   remove(id: string): boolean;
 }
 
@@ -62,8 +83,12 @@ export const CONTACTS_DESCRIPTION = "people and companies Michael deals with: em
 
 const NOTES_MAX = 40;
 const low = (s: string) => s.trim().toLowerCase();
+const inWords = (s: string) => low(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 /** Each value once (case and spaces ignored), in the form first seen. */
 const uniq = (xs: string[]) => { const m = new Map<string, string>(); for (const x of xs.map((v) => v.trim()).filter(Boolean)) if (!m.has(low(x))) m.set(low(x), x); return [...m.values()]; };
+const holds = (numbers: readonly string[] | undefined, n: string) => (numbers ?? []).some((x) => sameNumber(x, n));
+/** A saved number he neither gave nor confirmed (E-1205): from outside text, read off a picture, or made up. */
+export const unconfirmedNumber = (c: Contact, n: string): boolean => holds(c.outsidePhones, n) || holds(c.unsurePhones, n);
 
 export function createContactStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): ContactStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -88,26 +113,34 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       return contacts.find((c) => c.id === who.trim())
         ?? contacts.find((c) => c.emails.some((e) => low(e) === w))
         ?? contacts.find((c) => low(c.name) === w)
-        ?? (w.length >= 3 ? contacts.find((c) => low(c.name).includes(w)) : undefined);
+        ?? (store.named(who).length === 1 ? store.named(who)[0] : undefined);
+    },
+    named(who) {
+      const ws = inWords(who);
+      return ws.length ? contacts.filter((c) => { const n = inWords(c.name); return ws.every((w) => n.includes(w)); }) : [];
     },
     find(query, limit = 10) {
       const words = low(query).split(/\s+/).filter((x) => x.length > 1);
       const score = (c: Contact) => {
-        const name = low(c.name), hay = low([c.name, c.company ?? "", c.role ?? "", ...c.emails, ...c.phones, ...c.tags, ...c.notes.map((n) => n.text), c.lastContact?.about ?? ""].join(" "));
+        const name = low(c.name), of = inWords(c.name), hay = low([c.name, c.company ?? "", c.role ?? "", ...c.emails, ...c.phones, ...c.tags, ...c.notes.map((n) => n.text), c.lastContact?.about ?? ""].join(" ")), inHay = inWords(hay);
         let s = 0;
         for (const w of words) {
           if (c.emails.some((e) => low(e) === w)) s += 10;
-          if (name === w) s += 8; else if (name.includes(w)) s += 4;
-          if (hay.includes(w)) s += 1;
+          // A word of the name, or its beginning. Letters inside another name are nobody: "dan" is not Jordan (E-1534).
+          if (name === w) s += 8; else if (of.includes(w)) s += 4; else if (w.length >= 3 && of.some((n) => n.startsWith(w) && n.length > w.length + 1)) s += 2;
+          if (w.length >= 5 || /\d/.test(w) ? hay.includes(w) : inHay.includes(w)) s += 1;
         }
         return s;
       };
       return contacts.map((c) => [c, score(c)] as const).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1] || b[0].updatedAt.localeCompare(a[0].updatedAt)).slice(0, limit).map(([c]) => c);
     },
+    match(i) {
+      return (i.emails ?? []).map((e) => contacts.find((c) => c.emails.some((x) => low(x) === low(e)))).find(Boolean)
+        ?? contacts.find((c) => low(c.name) === low(i.name) && c.kind === (i.kind ?? "person"));
+    },
     upsert(i) {
       const kind = i.kind ?? "person";
-      const existing = (i.emails ?? []).map((e) => contacts.find((c) => c.emails.some((x) => low(x) === low(e)))).find(Boolean)
-        ?? contacts.find((c) => low(c.name) === low(i.name) && c.kind === kind);
+      const existing = store.match(i);
       const c: Contact = existing ?? { id: `c_${randomBytes(4).toString("hex")}`, name: i.name.trim(), kind, emails: [], phones: [], tags: [], notes: [], links: [], createdAt: stamp(), updatedAt: stamp() };
       c.name = i.name.trim() || c.name;
       const given = uniq(i.emails ?? []);
@@ -116,8 +149,20 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       const mine = i.confirmed ? given.filter((e) => i.confirmed!.some((x) => low(x) === low(e))) : given;
       const marked = i.outside ? uniq([...(c.outsideEmails ?? []), ...fresh]) : (c.outsideEmails ?? []).filter((x) => !mine.some((e) => low(e) === low(x)));
       if (marked.length) c.outsideEmails = marked; else delete c.outsideEmails;
+      const unsure = [...(c.unsureEmails ?? []).filter((x) => !given.some((e) => low(e) === low(x))), ...given.filter((e) => i.unsure?.some((x) => low(x) === low(e)))];
+      if (unsure.length) c.unsureEmails = unsure; else delete c.unsureEmails;
       c.emails = uniq([...c.emails, ...given]);
-      c.phones = uniq([...c.phones, ...(i.phones ?? [])]);
+      // Phone numbers likewise, except that one his own words give is his in a task that has read outside text too.
+      const numbers = uniq(i.phones ?? []).filter((n, at, all) => !holds(all.slice(0, at), n));
+      const his = i.confirmed ? numbers.filter((n) => holds(i.confirmed, n)) : i.outside ? [] : numbers;
+      const added = numbers.filter((n) => !holds(c.phones, n));
+      const foreign = [...(c.outsidePhones ?? []), ...(i.outside ? added : [])].filter((n) => !holds(his, n));
+      if (foreign.length) c.outsidePhones = foreign; else delete c.outsidePhones;
+      // A guess is marked where it is new, and stays marked until the number comes from somewhere better.
+      const open = (n: string) => holds(i.unsurePhones, n) && (holds(added, n) || holds(c.unsurePhones, n));
+      const guessed = [...(c.unsurePhones ?? []).filter((n) => !holds(numbers, n)), ...numbers.filter(open)];
+      if (guessed.length) c.unsurePhones = guessed; else delete c.unsurePhones;
+      c.phones = uniq([...c.phones, ...added]);
       c.tags = uniq([...c.tags, ...(i.tags ?? [])]);
       if (i.company) c.company = i.company.trim();
       if (i.role) c.role = i.role.trim();
@@ -151,6 +196,26 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       if (!y.links.some((l) => l.id === a)) { y.links.push({ id: a, relation: `(${relation}) of` }); touch(y); }
       save();
     },
+    confirmPhone(id, number) {
+      const c = contacts.find((x) => x.id === id);
+      if (!c || !unconfirmedNumber(c, number)) return;
+      for (const key of ["outsidePhones", "unsurePhones"] as const) {
+        const left = (c[key] ?? []).filter((n) => !sameNumber(n, number));
+        if (left.length) c[key] = left; else delete c[key];
+      }
+      touch(c);
+      save();
+    },
+    confirmEmails(addresses) {
+      const yes = new Set(addresses.map(low));
+      const theirs = contacts.filter((c) => c.unsureEmails?.some((e) => yes.has(low(mailboxAddress(e)))));
+      for (const c of theirs) {
+        const left = c.unsureEmails!.filter((e) => !yes.has(low(mailboxAddress(e))));
+        if (left.length) c.unsureEmails = left; else delete c.unsureEmails;
+        touch(c);
+      }
+      if (theirs.length) save();
+    },
     remove(id) {
       const before = contacts.length;
       contacts = contacts.filter((c) => c.id !== id);
@@ -166,9 +231,11 @@ export function createContactStore(file: string, now: () => number = Date.now, w
 /** One contact, for the model: who, how to reach, links by name, the last contact and the latest notes. */
 export function describeContact(c: Contact, all: Contact[]): string {
   const name = (id: string) => all.find((x) => x.id === id)?.name ?? id;
+  const mark = (value: string, outside: boolean, unsure = false) => (outside ? `${value} (from outside text, not confirmed by Michael)` : unsure ? `${value} (may be wrong, not confirmed by Michael)` : value);
+  const among = (list: readonly string[] | undefined, e: string) => (list ?? []).some((x) => low(x) === low(e));
   return [
     `[${c.id}] ${c.name} (${c.kind}${c.role ? `, ${c.role}` : ""}${c.company && c.kind === "person" ? ` at ${c.company}` : ""})`,
-    c.emails.length || c.phones.length ? `  reach: ${[...c.emails.map((e) => ((c.outsideEmails ?? []).some((x) => low(x) === low(e)) ? `${e} (from outside text, not confirmed by Michael)` : e)), ...c.phones].join(", ")}` : "",
+    c.emails.length || c.phones.length ? `  reach: ${[...c.emails.map((e) => mark(e, among(c.outsideEmails, e), among(c.unsureEmails, e))), ...c.phones.map((n) => mark(n, holds(c.outsidePhones, n), holds(c.unsurePhones, n)))].join(", ")}` : "",
     c.tags.length ? `  tags: ${c.tags.join(", ")}` : "",
     c.links.length ? `  links: ${c.links.map((l) => `${l.relation} ${name(l.id)}`).join("; ")}` : "",
     c.lastContact ? `  last contact: ${c.lastContact.at.slice(0, 10)} by ${c.lastContact.how}: ${c.lastContact.about}` : "",
@@ -178,9 +245,22 @@ export function describeContact(c: Contact, all: Contact[]): string {
 }
 
 export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
-  // Who Michael deals with is his private data (S-02): every contact result keeps the task on providers that do not train on it.
+  // Who Michael deals with is his private data (S-02): a contact that is shown keeps the task on providers that do not train
+  // on it. Somebody new he dictates, or a name nobody has, shows nothing the call did not say (E-1477).
   const who = z.string().min(1).max(200).describe("An id like c_1a2b3c4d, an email, or a name.");
-  const must = (w: string) => { const c = store.resolve(w); if (!c) throw new Error(`No contact matches "${w}". Use contact_find, or contact_save to add them.`); return c; };
+  const label = (c: Contact) => `${c.name} [${c.id}]`;
+  /** The names there are, for one that is not among them: near ones, or all when they are few. */
+  const instead = (w: string): string => {
+    const all = store.list(), near = alike(w, all.map((c) => c.name)).map((n) => all.find((c) => c.name === n)!);
+    return near.length ? `Closest: ${near.map(label).join(", ")}.` : all.length && all.length <= 25 ? `Saved: ${all.map((c) => c.name).join(", ")}.` : "";
+  };
+  const must = (w: string) => {
+    const c = store.resolve(w);
+    if (c) return c;
+    const several = store.named(w);
+    if (several.length > 1) throw new NotAttempted(`"${w}" fits ${several.slice(0, 6).map(label).join(" and ")}. Ask him which one he means, or use the id if his words say it.`);
+    throw new NotAttempted(`No contact matches "${w}". ${instead(w) || "Use contact_find, or contact_save to add them."}`);
+  };
 
   const saveInput = z.object({
     name: z.string().min(1).max(150),
@@ -198,13 +278,20 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     risk: "reversible",
     group: CONTACTS_GROUP,
     privateOutput: true,
+    keepsText: true,
+    marksGuesses: true,
+    privateFor: (i) => store.match(i) !== undefined,
     input: saveInput,
     async run(i, ctx) {
-      // A mark from outside text goes only when his own words in this task give the address (review 2026-12-16).
+      // A mark from outside text goes only when his own words in this task give the address or number (review 2026-12-16).
       const origin = currentTaskOrigin();
-      const confirmed = origin ? (i.emails ?? []).filter((e) => origin.said.some((t) => t.toLowerCase().includes(e.trim().toLowerCase()))) : undefined;
-      const { contact, created } = store.upsert({ ...i, ...(ctx.tainted ? { outside: true } : {}), ...(confirmed ? { confirmed } : {}) });
-      return `${created ? "Added" : "Updated"}:\n${describeContact(contact, store.list())}`;
+      const confirmed = origin ? [
+        ...(i.emails ?? []).filter((e) => origin.said.some((t) => addressSpelledIn(t, e.trim()))),
+        ...(i.phones ?? []).filter((n) => writtenNumber(n, origin.said)),
+      ] : undefined;
+      const unsure = (i.emails ?? []).filter((e) => ctx.isGuess?.(e)), unsurePhones = (i.phones ?? []).filter((n) => ctx.isGuessedNumber?.(n));
+      const { contact, created } = store.upsert({ ...i, ...(ctx.tainted ? { outside: true } : {}), ...(confirmed ? { confirmed } : {}), ...(unsure.length ? { unsure } : {}), ...(unsurePhones.length ? { unsurePhones } : {}) });
+      return { text: `${created ? "Added" : "Updated"}:\n${describeContact(contact, store.list())}`, private: !created };
     },
   };
 
@@ -215,11 +302,16 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     risk: "read_only",
     group: CONTACTS_GROUP,
     privateOutput: true,
+    privateFor: ({ query }) => store.find(query, 1).length > 0,
     input: findInput,
     async run({ query }) {
       const all = store.list();
       const hits = store.find(query, 8);
-      return hits.length ? hits.map((c) => describeContact(c, all)).join("\n\n") : `No contact matches "${query}" (${all.length} contacts saved).`;
+      if (hits.length) return { text: hits.map((c) => describeContact(c, all)).join("\n\n"), private: true };
+      const near = alike(query, all.map((c) => c.name), 3).map((n) => all.find((c) => c.name === n)!);
+      if (near.length) return { text: `No contact is called "${query}". Closest: ${near.map(label).join(", ")}. He may have misspelled the name. If you go on with one of them, say which one; it is not sure to be them.\n${near.map((c) => describeContact(c, all)).join("\n\n")}`, private: true };
+      // Only the count: the names of the others are his private data, and a task without a private-safe model would stop here (E-1477).
+      return { text: `No contact matches "${query}" (${all.length} contacts saved).`, private: false };
     },
   };
 
@@ -234,6 +326,7 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     risk: "reversible",
     group: CONTACTS_GROUP,
     privateOutput: true,
+    keepsText: true,
     input: noteInput,
     async run({ who: w, note: text, contacted_by }, ctx) {
       const c = store.note(must(w).id, text, contacted_by ? { how: contacted_by, about: text.slice(0, 200) } : undefined, ctx.tainted === true);
@@ -265,7 +358,10 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     privateOutput: true,
     input: forgetInput,
     async run({ who: w }) {
-      const c = must(w);
+      const c = must(w), origin = currentTaskOrigin();
+      // What is deleted is what he named, not what IMPEX took a name for (ADR-0379).
+      const wrote = origin && insteadOf(origin.said)([c.name, ...c.emails].join(" "));
+      if (wrote) throw new NotAttempted(`He wrote "${wrote}", and this contact is ${c.name}, so nothing was deleted. Ask him: "Do you mean ${c.name}?" After his yes, call this again.`);
       store.remove(c.id);
       return `Deleted ${c.name}.`;
     },

@@ -752,8 +752,11 @@ const random = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
+// Every write is flushed to the disk, which takes Windows about 40 times as long: there a part of the histories runs, on Linux all of them.
+const histories = (all: number) => (process.platform === "win32" ? Math.ceil(all / 5) : all);
+
 test("paid spend: whatever happens in whatever order, two machines never pass the total and never count less than was spent", () => {
-  for (let seed = 1; seed <= 40; seed++) {
+  for (let seed = 1; seed <= histories(40); seed++) {
     const rnd = random(seed);
     const big: SpendCaps = { ...caps, day: $(1000) };
     let at = Date.parse("2026-12-24T08:00:00Z");
@@ -791,7 +794,7 @@ test("paid spend: whatever happens in whatever order, two machines never pass th
 });
 
 test("paid spend: however the list is damaged, again and again, with its copy the count is never less than was spent", () => {
-  for (let seed = 1; seed <= 15; seed++) {
+  for (let seed = 1; seed <= histories(15); seed++) {
     const rnd = random(seed);
     const d = dir();
     const file = path.join(d, "data", "s.jsonl");

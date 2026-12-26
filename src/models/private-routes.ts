@@ -17,7 +17,7 @@ export const PRIVATE_WAIT_MS = 10 * 60_000;
 /** A task makes a handful of model calls: a route that allows fewer requests a day than this cannot carry one. */
 export const MIN_REQUESTS_PER_DAY = 10;
 
-export type RouteId = "ollama" | "groq" | "cerebras" | "cloudflare" | "ovh";
+export type RouteId = "ollama" | "groq" | "cerebras" | "cloudflare" | "ovh" | "custom";
 export type RouteState =
   /** A model on it can take a business step now (or within minutes). */
   | "usable"
@@ -99,7 +99,8 @@ interface Spec {
 
 // The providers whose terms rule out training (PROVIDER_TERMS), in the order worth trying: the computer's own model
 // keeps everything here; then the keyed free tiers the owner may already have; the keyless OVH route last (one request
-// a year, measured 2026-12-06). Anthropic is paid and never used at $0; `custom` is unknown, so treated as may-train.
+// a year, measured 2026-12-06). Anthropic is paid and never used at $0. His own endpoint (`custom`) counts only when he says
+// it keeps what it is sent private (IMPEX_CUSTOM_PRIVATE), and is listed only when he has one.
 const SPECS: readonly Spec[] = [
   {
     id: "ollama", name: "Ollama on this computer",
@@ -123,6 +124,10 @@ const SPECS: readonly Spec[] = [
   // which is a rest in practice, not a route.
   { id: "ovh", name: "OVHcloud (no key)", typicalRpd: 1 },
 ];
+const OWN_ENDPOINT: Spec = {
+  id: "custom", name: "Your own model endpoint",
+  add: "If nobody but you sees what your own endpoint is sent (a model on your own computer), add the line IMPEX_CUSTOM_PRIVATE=on to .env and restart IMPEX.",
+};
 
 const span = (ms: number): string =>
   ms < 90_000 ? `${Math.ceil(ms / 1000)} seconds` : ms <= 180 * 60_000 ? `${Math.ceil(ms / 60_000)} minutes` : ms <= 72 * 3_600_000 ? `${Math.round(ms / 3_600_000)} hours` : `${Math.round(ms / 86_400_000)} days`;
@@ -141,6 +146,7 @@ function routeOf(spec: Spec, input: PrivateRoutesInput): PrivateRoute {
   if (!on) return { ...base, state: "not-set-up", detail: spec.note ?? "Not set up.", ...(spec.add ? { add: spec.add } : {}) };
   if (live && rows.length === 0) {
     // On, but nothing of it in the rotation that keeps data private (no model installed, or only -cloud ones).
+    if (spec.id === "custom") return { ...base, state: "not-set-up", detail: "Set up, but not said to keep what it is sent private, so business data stays off it.", add: spec.add! };
     return { ...base, state: "not-set-up", detail: spec.id === "ollama" ? "Ollama is set up, but no model that stays on this computer is in the rotation (a -cloud model runs on ollama.com and is not used for business data)." : "Switched on, but no model of it is in the rotation yet.",
       ...(spec.add ? { add: spec.add } : {}) };
   }
@@ -167,7 +173,7 @@ function routeOf(spec: Spec, input: PrivateRoutesInput): PrivateRoute {
 }
 
 export function privateRoutes(input: PrivateRoutesInput): PrivateRoutesReport {
-  const routes = SPECS.map((s) => routeOf(s, input));
+  const routes = [...SPECS, ...(input.on.has("custom") ? [OWN_ENDPOINT] : [])].map((s) => routeOf(s, input));
   const live = input.models !== undefined;
   const usable = routes.filter((r) => r.state === "usable");
   const tight = routes.filter((r) => r.state === "tight");
@@ -192,22 +198,24 @@ export function privateRoutes(input: PrivateRoutesInput): PrivateRoutesReport {
   return { mode: input.mode, routes, ready, blocked, live, summary, add };
 }
 
-/** The words that stop a task before it reads private data (the model is told to say it plainly and stop). */
-export function privateBlockText(report: PrivateRoutesReport): string {
-  return `Not run: ${report.summary} ${report.add.length ? `What can be added, for free: ${report.add.join(" ")} ` : ""}Tell Michael this plainly in your answer, say what you could not do, and stop. Do not try another way to read this data and never suggest sending it to a model that may train on it; he can also switch private routing off on the Models page if he accepts that.`;
+/** The words that stop a task before it reads private data: what was held, what of the request still runs, and to say it plainly. */
+export function privateBlockText(report: PrivateRoutesReport, stillRuns?: string): string {
+  return `Not run: ${report.summary} ${report.add.length ? `What can be added, for free: ${report.add.join(" ")} ` : ""}Do the rest of his request if it needs none of this data.${stillRuns ? ` ${stillRuns}` : ""} Tell Michael this plainly in your answer and say what you could not do. Do not try another way to read this data and never suggest sending it to a model that may train on it; he can also switch private routing off on the Models page if he accepts that.`;
 }
 
 /**
  * Wraps the directive gate: a call to a tool that returns private data is held while no model that keeps it private can
  * answer (E-610). Without this the task reads the mail first, holds it, and only then finds no model to think with.
+ * `stillRuns`: the part of this request that needs no private data, in one sentence (E-1477: told only to stop, a task that
+ * had looked at the calendar first never sent the mail he had dictated).
  */
-export function withPrivateRouteHold(gate: DirectiveGate, o: { isPrivateTool: (name: string) => boolean; report: () => PrivateRoutesReport }): DirectiveGate {
+export function withPrivateRouteHold(gate: DirectiveGate, o: { isPrivateTool: (name: string, input: unknown) => boolean; report: () => PrivateRoutesReport; stillRuns?: () => string | undefined }): DirectiveGate {
   return {
     check: (call) => {
       const held = gate.check(call);
-      if (held || !o.isPrivateTool(call.tool)) return held;
+      if (held || !o.isPrivateTool(call.tool, call.input)) return held;
       const r = o.report();
-      return r.blocked ? { rule: "private-route", text: privateBlockText(r) } : undefined;
+      return r.blocked ? { rule: "private-route", text: privateBlockText(r, o.stillRuns?.()) } : undefined;
     },
     ...(gate.review ? { review: (call) => gate.review!(call) } : {}),
     ...(gate.ran ? { ran: (call, done) => gate.ran!(call, done) } : {}),

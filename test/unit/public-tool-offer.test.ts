@@ -43,6 +43,15 @@ test("a short list is sent as it is, and a mail turn is recognised from the last
   assert.ok(offerTools(Array.from({ length: 40 }, (_, i) => spec(`t${i}`)), "x").length <= MAX_OFFERED_TOOLS);
 });
 
+test("E-1629: on a line without mail, a word about mail takes no other tool away", () => {
+  // Seen live on 2026-12-23: a cover letter with "[Email]" in it, then "change it so it says 3 years": four tools were left of
+  // seventeen, and the answer was "I can't create or attach a PDF file from here".
+  const line = [...NAMES.filter((n) => !n.startsWith("email_")), "read_file", "start_job", "schedule_job", "list_jobs", "cancel_job"].map(spec);
+  const names = offerTools(line, "change it so it says 3 years", ["write a cover letter for a barista job, every line of it", "Here it is: [Phone], [Email]"]).map((s) => s.name);
+  assert.equal(names.length, MAX_OFFERED_TOOLS);
+  for (const n of ["read_file", "make_document", "web_search", "remember"]) assert.ok(names.includes(n), n);
+});
+
 test("the public assistant never sends a model more than 16 tools, even with mail on", async () => {
   const accounts = new Accounts(":memory:", randomBytes(32));
   const requests: AdapterRequest[] = [];
@@ -69,4 +78,12 @@ test("the public assistant never sends a model more than 16 tools, even with mai
   }
   assert.ok(requests.length >= 2 && requests.every((r) => (r.tools?.length ?? 0) <= MAX_OFFERED_TOOLS));
   assert.ok(requests.at(-1)!.tools!.some((t) => t.name === "email_read"));
+});
+
+test("the song tool goes with a message about a song, a bare line that could be out of one, and the short words after it (ADR-0378)", () => {
+  const all = [...NAMES, "find_song"].map(spec);
+  const offered = (text: string, recent: string[] = []) => offerTools(all, text, recent).some((s) => s.name === "find_song");
+  const line = "take me out to the ball game, take me out with the crowd";
+  for (const [text, recent] of [["who sings take me out to the ball game", []], [line, []], ["continue", [line, "A baseball classic!"]], ["whats next", [line, "A baseball classic!"]]] as const) assert.ok(offered(text, [...recent]), text);
+  for (const [text, recent] of [["what is the capital of peru", []], ["play a song on spotify", []], ["continue", ["what is the capital of peru", "Lima."]], ["what is the weather in boston right now and will it rain in the afternoon", [line, "A baseball classic!"]]] as const) assert.ok(!offered(text, [...recent]), text);
 });

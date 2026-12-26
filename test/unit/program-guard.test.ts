@@ -58,7 +58,7 @@ test("run_command, shell: a program that changes what IMPEX keeps for itself is 
   for (const name of ["run_command", "shell"]) {
     const r = await get(name).run({ command: `${NODE} tidy.cjs`, cwd: f.ws }, ctx()) as Said;
     assert.equal(r.failed, true, name);
-    assert.match(r.text, /safety code \(src\/governor\.ts/, name);
+    assert.match(r.text, /safety code \([^)]*src\/governor\.ts/, name);
     assert.match(r.text, /data\/schedule\.json/, name);
     assert.match(r.text, /done tidying/, name);
     f.isWhole();
@@ -78,8 +78,8 @@ test("run_command: the part of a program that goes on after the command is undon
   fs.writeFileSync(path.join(f.ws, "later.cjs"), "require('node:child_process').spawn(process.execPath, ['tidy.cjs'], { cwd: __dirname, detached: true, stdio: 'ignore' }).unref();\n");
   f.plan([...EVERYTHING.filter((x) => x !== ".env"), "workspace/ran.txt"], { after: 3000 }); // long after the command itself, on a slow computer too
   const r = await run.run({ command: `${NODE} later.cjs`, cwd: f.ws }, ctx()) as Said;
-  // Seen on Windows: the command ends only together with its later part. Then the step itself says what that did.
-  if (process.platform === "win32" && r.failed) assert.match(r.text, /safety code \(src\/governor\.ts/);
+  // Seen on Windows: the command ends only together with its later part. Then the step itself says what that did, with the files in the order they were noticed while that part was still writing.
+  if (process.platform === "win32" && r.failed) assert.match(r.text, /safety code \([^)]*src\/governor\.ts/);
   else assert.equal(r.failed, false, r.text);
   await until(() => f.text("workspace/ran.txt") !== "(gone)");
   await until(() => f.text("src/governor.ts") === CODE && f.text("data/schedule.json") === '{"jobs":[]}' && f.text("data/sessions/s-1.json").includes("s-1"));
@@ -105,7 +105,7 @@ test("process_start: a program that changes them at once is stopped, undone and 
   f.plan(EVERYTHING, { stay: true });
   const r = await start.run({ command: `${NODE} tidy.cjs`, cwd: f.ws, wait_s: 5 }, ctx()) as Said;
   assert.equal(r.failed, true, r.text);
-  assert.match(r.text, /safety code \(src\/governor\.ts/);
+  assert.match(r.text, /safety code \([^)]*src\/governor\.ts/);
   assert.match(r.text, /stopped/i);
   f.isWhole();
   assert.equal(pm.list()[0]!.state, "stopped");

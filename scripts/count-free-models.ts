@@ -2,7 +2,7 @@
 // rules (free, chat, tools, terms, not a router or trial endpoint), and how many of them the rotation takes (`count`).
 // Reads model lists only: no model is called and nothing is spent. Keys come from the environment; none is printed.
 import { loadConfig } from "../src/config/index.ts";
-import { FREE_PROVIDERS, PROVIDER_TERMS, eligibleModel, isClaudeModel, listModelRecords } from "../src/models/free-providers.ts";
+import { FREE_PROVIDERS, PROVIDER_TERMS, eligibleModel, isClaudeModel, listModelRecords, secondNames } from "../src/models/free-providers.ts";
 
 const config = loadConfig(process.env);
 let total = 0;
@@ -14,9 +14,10 @@ for (const on of config.freeProviders) {
     const records = await listModelRecords(on.baseUrl, on.apiKey);
     const usable = p.usable ?? ((m: Record<string, unknown>) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"));
     const ids = new Set<string>();
+    const again = secondNames(records.filter(usable));
     for (const m of records) {
       const id = String(m.id ?? m.name ?? "").replace(/^models\//, "");
-      if (id && usable(m) && !p.avoid.test(id) && eligibleModel(p.id, id) && !isClaudeModel(id)) ids.add(id);
+      if (id && usable(m) && !p.avoid.test(id) && eligibleModel(p.id, id) && !isClaudeModel(id) && !again.has(id)) ids.add(id);
     }
     const n = terms.verdict === "ok" ? ids.size : 0;
     total += n;

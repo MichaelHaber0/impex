@@ -3,7 +3,7 @@
 // test: one tool call and one answer. Models that pass join the rotation; models that disappear or keep failing
 // leave it. The test is budgeted per provider, because some free allowances are per account (OpenRouter: 50
 // requests a day for all its free models together) and every probe spends from them.
-import { AGGREGATORS, GEMINI_NOT_CHAT, NOT_CHAT, PROVIDER_TERMS, eligibleModel, freePricing as allZero, gatewayRefusal, isClaudeModel, modelVision, saysTrialOnly, strength, type ProviderTerms } from "./free-providers.ts";
+import { AGGREGATORS, GEMINI_NOT_CHAT, NOT_CHAT, PROVIDER_TERMS, eligibleModel, freePricing as allZero, gatewayRefusal, isClaudeModel, modelVision, onlyCallsTools, saysTrialOnly, secondNames, strength, type ProviderTerms } from "./free-providers.ts";
 import type { Limits, RateInfo } from "./limits.ts";
 import type { ErrorKind } from "./errors.ts";
 import type { ChatMessage, ToolCall, ToolSpec } from "./types.ts";
@@ -93,6 +93,7 @@ export function judge(provider: string, r: Record<string, unknown>, trial: "skip
   if (context !== undefined && context < 32_000) return no("unsuitable", `context ${context} tokens`);
   if (Array.isArray(r.supported_parameters) && !r.supported_parameters.includes("tools")) return no("unsuitable", "no tool calls");
   if (r.tools_calling === false) return no("unsuitable", "no tool calls");
+  if (onlyCallsTools(r)) return no("unsuitable", "only calls tools, never writes");
   // A gateway's router is not a model: it picks one per request and can answer from a trial-only endpoint (E-43).
   const refusal = gatewayRefusal(provider, model);
   if (refusal === "router") return no("unsuitable", "a router that picks the model per request");
@@ -258,6 +259,10 @@ export async function runScout(opts: ScoutOptions): Promise<{ state: ScoutState;
       if (!j) continue;
       const had = judged.get(j.model);
       if (!had || (!had.status && j.status)) judged.set(j.model, j);
+    }
+    // A second name of a model on the same list is that model, not another one to test (E-1731).
+    for (const [name, own] of secondNames(records.filter((r) => { const id = modelId(r); return id !== undefined && judged.has(id) && !judged.get(id)!.status; }))) {
+      judged.set(name, { ...judged.get(name)!, status: "unsuitable", reason: `another name of ${own}` });
     }
     for (const j of judged.values()) {
       seen.add(j.model);

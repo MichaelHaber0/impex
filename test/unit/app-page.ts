@@ -39,8 +39,8 @@ const WHERE = (selector: string, label: string) => `(() => {
   return { x, y, hit: Boolean(top) && (top === el || el.contains(top)) };
 })()`;
 
-/** Opens the window at `base` with its token; the browser is closed when the test ends. */
-export async function openAppPage(t: { after(fn: () => unknown): void }, base: string, token: string, size = { width: 1280, height: 860 }): Promise<AppPage> {
+/** Opens the window at `base` with its token; `headers` go with every request, as the desktop app adds its key; the browser is closed when the test ends. */
+export async function openAppPage(t: { after(fn: () => unknown): void }, base: string, token: string, size = { width: 1280, height: 860 }, headers?: Record<string, string>): Promise<AppPage> {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "impex-app-page-"));
   const plan = fencedPlan(findChrome()!, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu",
     `--window-size=${size.width},${size.height}`, ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []), "about:blank"], { write: [profile] });
@@ -69,6 +69,7 @@ export async function openAppPage(t: { after(fn: () => unknown): void }, base: s
     return r.result.value as T;
   };
   await send("Page.enable");
+  if (headers) { await send("Network.enable"); await send("Network.setExtraHTTPHeaders", { headers }); }
   await send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1, mobile: size.width < 600 });
   await send("Page.addScriptToEvaluateOnNewDocument", { source: RECORD_ERRORS });
   await send("Page.navigate", { url: `${base}/?page=1#token=${token}` }, 45_000);

@@ -20,6 +20,8 @@ import { processLine } from "../../src/cli/commands.ts";
 import { main } from "../../src/cli/main.ts";
 import { createResumeDesk } from "../../src/cli/resume.ts";
 import { startHttpServer } from "../../src/http/server.ts";
+import { createWho, PROOF } from "../../src/http/who.ts";
+import { LINK_KEY_FILE } from "../../src/bridge.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { KEY, ORG, claudeWire, onlyClaude, type WireReply } from "./claude-wire.ts";
 import { testApp } from "./helpers.ts";
@@ -42,6 +44,7 @@ function stuck(): { free: FakeStep[]; claude: WireReply[]; tools: Tool<any>[] } 
   };
 }
 
+const OWN = "o".repeat(43), LINK = "s".repeat(43); // what his window and his server show
 /** One IMPEX with his key in it. */
 async function impex(o: { free?: FakeStep[]; claude?: WireReply | WireReply[]; tools?: Tool<any>[] } = {}) {
   const wire = claudeWire(o.claude ?? { text: "Claude's answer." });
@@ -53,10 +56,10 @@ async function impex(o: { free?: FakeStep[]; claude?: WireReply | WireReply[]; t
 }
 async function pc(t: TestContext, o: Parameters<typeof impex>[0] = {}) {
   const k = await impex(o);
-  const srv = await startHttpServer(k.app, { port: 0, token: TOKEN });
+  const srv = await startHttpServer(k.app, { port: 0, token: TOKEN, who: createWho({ windowKey: OWN, linkKey: LINK }) });
   t.after(() => srv.close());
   const base = `http://127.0.0.1:${srv.port}`;
-  const post = async (body: object) => (await fetch(`${base}/v1/messages`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify(body) })).status;
+  const post = async (body: { text: string; via?: string; helper?: string; freeOnly?: boolean }) => (await fetch(`${base}/v1/messages`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", [PROOF]: body.via === "phone" ? `server ${LINK}` : `window ${OWN}` }, body: JSON.stringify(body) })).status;
   return { ...k, base, post };
 }
 const NAMES = "Use Opus 5.6: write a haiku about rain.";
@@ -102,7 +105,7 @@ test("relay: what a task hands on is what he said in it, and never more", () => 
 test("relay: the task knows his own words: this message, the task it carries on, what he adds, and who gets free models only", async () => {
   const seen: Array<ReturnType<typeof handOn>> = [];
   const look: Tool<Record<string, never>> = { name: "look", description: "Look", risk: "read_only", input: z.object({}).strict(), run: async () => { seen.push(handOn(currentTaskOrigin())); return "Seen."; } };
-  const k = await impex({ free: Array.from({ length: 12 }, (_, i) => (i % 2 ? { reply: "Shall I use Opus 5.6 for the rest?" } : uses(call("look")))), claude: Array.from({ length: 4 }, (_, i) => (i % 2 ? { text: "Done." } : { toolCalls: [{ name: "look", input: {} }] })), tools: [look] });
+  const k = await impex({ free: Array.from({ length: 24 }, (_, i) => (i % 2 ? { reply: "Shall I use Opus 5.6 for the rest?" } : uses(call("look")))), claude: Array.from({ length: 4 }, (_, i) => (i % 2 ? { text: "Done." } : { toolCalls: [{ name: "look", input: {} }] })), tools: [look] });
   const s = k.app.orchestrator.createSession();
   const ask = async (text: string, h = {}) => { seen.length = 0; await k.app.orchestrator.handle(s, text, h); return seen.at(-1); };
   assert.deepEqual(await ask("Look at it"), {});
@@ -112,18 +115,23 @@ test("relay: the task knows his own words: this message, the task it carries on,
   const added = ["No paid models for this."];
   assert.deepEqual(await ask("Look again", { inbox: () => added.splice(0) }), { freeOnly: true });
   assert.deepEqual(await ask("Use Opus 5.6: look again"), { helper: "opus" });
+  // A job with text from outside in it (E-1691): a name there is a stranger's, and only what he wrote himself counts.
+  assert.deepEqual(await ask("Use Opus 5.6: look again", { outside: true, request: "Look at the page" }), {});
+  assert.deepEqual(await ask("Look again", { outside: true, request: "No paid models. Look at the page" }), { freeOnly: true });
+  assert.deepEqual(await ask("Use Opus 5.6: look again", { outside: true, handed: {} }), {}, "nothing of his came with it");
 });
 
 /** The server's tool on a stand-in for the PC that knows only the fields it is given. */
-async function sent(wish: ReturnType<typeof handOn>, knows: string[]) {
+async function sent(wish: ReturnType<typeof handOn>, knows: string[], often?: "soon" | "today") {
   const bodies: Array<Record<string, unknown>> = [];
-  const f = (async (_u: string, init: RequestInit) => {
+  const f = (async (u: string, init: RequestInit) => {
+    if (u.endsWith("/health")) return new Response("{}");
     const b = JSON.parse(String(init.body)) as Record<string, unknown>;
     bodies.push(b);
     const unknown = Object.keys(b).filter((x) => !knows.includes(x));
     return unknown.length ? new Response(JSON.stringify({ error: `Unrecognized key: "${unknown[0]}"` }), { status: 400 }) : new Response(JSON.stringify({ reply: { text: "Done.", steps: [] } }), { status: 200, headers: { "content-type": "application/json" } });
   }) as unknown as typeof fetch;
-  await pcBridgeTool({ token: TOKEN, fetch: f, paid: () => wish }).run({ task: "Write a haiku." }, { signal: new AbortController().signal } as never);
+  await pcBridgeTool({ token: TOKEN, fetch: f, paid: () => wish, often: () => often }).run({ task: "Write a haiku." }, { signal: new AbortController().signal } as never);
   return bodies.map((b) => Object.keys(b).filter((x) => x !== "text").sort());
 }
 
@@ -139,6 +147,13 @@ test("relay: the job for the PC carries his wish; a PC of an older version gets 
   assert.deepEqual(await sent({ helper: "sonnet" }, ["text"]), [["helper", ...base].sort(), base, []]);
 });
 
+test("E-2162: a frequent job on the server says so to the PC; a PC that does not know the word still gets his wish about paid models", async () => {
+  const older = ["text", "stream", "interactive", "via", "private", "scopes", "freeOnly", "helper"];
+  const base = ["interactive", "stream", "via"];
+  assert.deepEqual(await sent({}, [...older, "often"], "soon"), [["often", ...base].sort()]);
+  assert.deepEqual(await sent({ freeOnly: true }, older, "today"), [["freeOnly", "often", ...base].sort(), ["freeOnly", ...base].sort()]);
+});
+
 test("relay: from his phone through the server to the PC, with everything in between", async (t) => {
   const run = async (said: string, task: string, h = {}): Promise<number> => {
     const k = await pc(t);
@@ -146,6 +161,7 @@ test("relay: from his phone through the server to the PC, with everything in bet
     process.env.IMPEX_PC_TOKEN = TOKEN;
     try {
       const server = testApp({ gemini: [uses(call("load_tools", { group: "computer" })), uses(call("pc_do", { task })), ...free(3)] }, { IMPEX_AUTONOMY: "full" }, { fetch: ((u: string, i: RequestInit) => fetch(String(u).replace("http://127.0.0.1:17700", k.base), i)) as typeof fetch });
+      fs.writeFileSync(path.join(server.dataDir, LINK_KEY_FILE), LINK); // the PC gave it over ssh
       const r = await server.app.orchestrator.handle(server.app.orchestrator.createSession(), said, h);
       assert.ok(r.steps.some((s) => s.tool === "pc_do" && s.ok), `the job arrived: ${JSON.stringify(r.steps.map((s) => s.output.slice(0, 200)))}`);
     } finally { delete process.env.IMPEX_PC_TOKEN; }
@@ -189,7 +205,7 @@ test("relay: such a task gets free models only even when IMPEX carries it on aft
 
 // --- goals ----------------------------------------------------------------------------------------------------------------
 const OBJECTIVE = "Fix the bug in a.ts in the background until the tests pass.";
-async function goalRun(g: { title?: string; objective: string; ask?: string }): Promise<number> {
+async function goalRun(g: { title?: string; objective: string; ask?: string; own?: true; outside?: boolean }): Promise<number> {
   const s = stuck();
   const k = await impex({ free: s.free, claude: s.claude, tools: s.tools });
   const goal = k.app.goals.add({ title: "Fix a.ts", maxRounds: 6, ...g });
@@ -202,6 +218,10 @@ test("relay: a goal whose request says no gets no help, and neither does a repai
   assert.equal(await goalRun({ objective: `${OBJECTIVE} Use free models only.` }), 0);
   assert.equal(await goalRun({ objective: OBJECTIVE, ask: `${OBJECTIVE} Don't use Claude.` }), 0);
   assert.equal(await goalRun({ title: "Repair Shop [maint p_1 o_1#1]", objective: OBJECTIVE, ask: "Repair Shop" }), 0, "a repair");
+  // Beside a brief written after outside text stand his own words: they need not hold the line that IMPEX put into the brief.
+  const read = { ask: OBJECTIVE, outside: true };
+  assert.ok(await goalRun({ objective: OBJECTIVE, ...read }) > 0, "he wants it done, and nothing says no");
+  assert.equal(await goalRun({ objective: `${OBJECTIVE}\n${FREE_ONLY}`, ...read }), 0, "the line in the brief counts");
 });
 
 test("relay: a goal takes his no along, here and on the server; IMPEX's own idea gets free models only", async () => {
@@ -224,8 +244,8 @@ test("relay: a goal takes his no along, here and on the server; IMPEX's own idea
     assert.equal(await made(his("What is in the archive?"), plain, where), `${plain}\n${FREE_ONLY}`, "nobody asked for a goal");
     assert.equal(await made({ said: [], unattended: "a scheduled task", objective: "Index it" }, plain, where), `${plain}\n${FREE_ONLY}`);
     assert.equal(await made(undefined, plain, where), plain, "his own panel");
-    const long = await made(his("Index the archive in the background, no paid models"), `Use Opus. ${"x".repeat(1990)}`, where);
-    assert.ok(long.length <= 2000 && long.endsWith(`\n${FREE_ONLY}`), "it fits what the server takes");
+    const long = await made(his("Index the archive in the background, no paid models"), `Use Opus. ${"x".repeat(3990)}`, where);
+    assert.ok(long.length <= 4000 && long.endsWith(`\n${FREE_ONLY}`), "it fits what the server takes");
     assert.equal(handOn(his(long)).freeOnly, true, "and is heard, whatever the brief says");
   }
 });

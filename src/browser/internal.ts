@@ -124,13 +124,13 @@ export class Cdp {
   private waiting = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   closed = false;
   private ws: WebSocket;
-  private listeners = new Set<(method: string, params: any) => void>();
+  private listeners = new Set<(method: string, params: any, session?: string) => void>();
   private constructor(ws: WebSocket) {
     this.ws = ws;
     ws.addEventListener("message", (e) => {
-      let m: { id?: number; method?: string; params?: unknown; result?: unknown; error?: { message?: string } };
+      let m: { id?: number; method?: string; params?: unknown; result?: unknown; error?: { message?: string }; sessionId?: string };
       try { m = JSON.parse(String(e.data)); } catch { return; }
-      if (m.method) for (const l of this.listeners) { try { l(m.method, m.params); } catch { /* a listener must not break the socket */ } }
+      if (m.method) for (const l of this.listeners) { try { l(m.method, m.params, m.sessionId); } catch { /* a listener must not break the socket */ } }
       const w = m.id !== undefined ? this.waiting.get(m.id) : undefined;
       if (!w) return;
       this.waiting.delete(m.id!);
@@ -153,17 +153,18 @@ export class Cdp {
       ws.addEventListener("error", () => { clearTimeout(t); reject(new Error("Could not reach the browser.")); }, { once: true });
     });
   }
-  send(method: string, params: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<any> {
+  /** `sessionId`: the tab a browser connection speaks to (`Target.attachedToTarget`); without it, the connection's own. */
+  send(method: string, params: Record<string, unknown> = {}, timeoutMs = 15_000, sessionId?: string): Promise<any> {
     if (this.closed) return Promise.reject(new Error("The browser tab closed."));
     const id = ++this.next;
     return new Promise((resolve, reject) => {
       const t = setTimeout(() => { this.waiting.delete(id); reject(new Error(`The browser took too long (${method}).`)); }, timeoutMs);
       this.waiting.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   }
   /** Listen to the protocol's events (Network.*, Runtime.*, Page.*). Returns the function that stops listening. */
-  on(fn: (method: string, params: any) => void): () => void {
+  on(fn: (method: string, params: any, session?: string) => void): () => void {
     this.listeners.add(fn);
     return () => { this.listeners.delete(fn); };
   }

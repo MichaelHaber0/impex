@@ -75,7 +75,8 @@ test("E-87: an interrupted task whose words hold a quoted password is recorded a
 // ISSUES E-87, the live path: the task record and the saved conversation of a request with a quoted password. Before,
 // the record line did not parse (the task vanished from history) and saving the conversation threw.
 test("E-87: a real task with a quoted password keeps a parsable record and a saved conversation, secret removed", async () => {
-  const { app, dataDir } = testApp({ gemini: [{ reply: "noted" }] });
+  // A message with a password goes only to a model that keeps it private (E-93), so not to Gemini.
+  const { app, dataDir } = testApp({ groq: [{ reply: "noted" }] });
   const session = app.orchestrator.createSession();
   await app.orchestrator.handle(session, 'my bank login is "password: Secret12!" remember nothing');
   const record = app.recentTasks(1)[0]!;

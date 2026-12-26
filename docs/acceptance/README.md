@@ -24,7 +24,8 @@ Exit code is non-zero when a named case fails or the manifest says something the
 Test status: **passing-mocked** every part of the test has a passing mocked case; **partial-mocked** some parts are checked, `gaps`
 says which are not; **pending** nothing can run yet because the feature behind it is not built (the owning area is in `owner`).
 Live: **not-run**, **partial**, **failed**, **verified**, taken from a recorded real run (`docs/benchmark/live-results.json`),
-never from a mocked pass. Mocked means a scripted model, stub network and temp folders; "mission" means a background goal or a chat
+never from a mocked pass. **verified** needs every live case to have passed on three different days (`passedOn` in that file, E-1021):
+one good run on free models is a sample, not a rate. Mocked means a scripted model, stub network and temp folders; "mission" means a background goal or a chat
 task until the mission engine lands. Capability classes: see the `classes` object in `capabilities.json`.
 
 ## Changing an entry

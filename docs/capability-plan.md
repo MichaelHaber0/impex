@@ -28,7 +28,7 @@ This plan checks Michael's capability map (26 areas) against what IMPEX can actu
 | 14 | Creative | 🟡 | ✅ Images, voice. ❌ Video (🔑 an outside video model with credits). |
 | 15 | Education | ✅ | Comes with the model; memory tracks progress. |
 | 16 | Model management | ✅ | Many free providers, routing by task, speed and limit tracking, retries. |
-| 17 | Self-improvement | ✅ | Lessons, skills, insights, self-edit, nightly self-test, self-heal. |
+| 17 | Self-improvement | ✅ | Lessons, skills, insights, self-edit, self-check, self-heal. |
 | 18 | Integrations | 🟡 | ✅ Gmail, Calendar, Drive, GitHub, Brevo, hosted connectors (`connect_service`). 🔑 Each new service needs Michael's sign-in once. |
 | 19 | Files and documents | 🟡 | ✅ Find, read, write files. ❌ Making Excel/Word files directly (only through a script it writes). **With #8.** |
 | 20 | Monitoring and proactive work | 🟡 | ✅ Email watch, meetings. **Built today: page, feed, email and uptime triggers.** |
@@ -71,8 +71,8 @@ Needs Michael (🔑):
 - **Capability self-check** (ADR-0074): `capabilities` answers "what can you do / what do you need from me" from
   the real setup.
 - **Message times**: each message shows when it was sent (bottom right).
-- **Safety for self-edits**: a test checks that the app's pages hang together, and it runs before any self-restart
-  and nightly. `server_shell` no longer edits IMPEX's own code (two sed edits had broken the phone app); changes go
+- **Safety for self-edits**: a test checks that the app's pages hang together, and it runs before any self-restart.
+  `server_shell` no longer edits IMPEX's own code (two sed edits had broken the phone app); changes go
   through claude_fix / tell_claude on the server or edit_code + self_check on the PC.
 
 Still needs Michael (🔑):

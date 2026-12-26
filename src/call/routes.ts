@@ -25,6 +25,8 @@ const HEADERS = {
 };
 const COOKIE = "impex_call";
 const OPENS_A_MINUTE = 20;
+/** For a recording that is refused: the connection ends, instead of Node reading the rest only to throw it away (E-1513). */
+const UNREAD = { connection: "close" };
 
 /** Hearing and speech on a call. `ready`: may the server speak now, or does the phone's own voice? */
 export interface CallVoice {
@@ -34,6 +36,7 @@ export interface CallVoice {
 }
 /** What takes calls: the owner's one desk, or a switchboard with a desk (and speech limits) for each account (ADR-0345). */
 export interface CallHost {
+  /** The cookie of the call this link opens, or undefined; throws a VoiceError that says why a good link cannot be opened now. */
   open(key: string): string | undefined;
   session(key: string | undefined): (NonNullable<ReturnType<CallDesk["session"]>> & { voice?: CallVoice }) | undefined;
 }
@@ -90,33 +93,38 @@ export function createCallRoutes(o: { desk: CallHost; voice: Pick<Voice, "transc
     if (!ownPage(req)) return json(403, { error: "Refused." });
 
     if (route === "/call/open") {
-      const t = Date.now();
-      opens = opens.filter((at) => t - at < 60_000);
-      if (opens.length >= (o.opensAMinute ?? OPENS_A_MINUTE)) return json(429, { error: "Too many tries. Wait a minute." });
-      opens.push(t);
       let key: unknown;
       try { key = (JSON.parse((await o.readBody(req, 1024)).toString("utf8")) as { key?: unknown }).key; } catch { /* refused below */ }
       // A page that was reloaded, or a link tapped twice on the phone that opened it, goes on with its own call.
-      const opened = typeof key === "string" ? o.desk.open(key) : undefined;
+      let opened: string | undefined;
+      try { opened = typeof key === "string" ? o.desk.open(key) : undefined; } catch (e) { if (e instanceof VoiceError) return json(e.status, { error: e.message }); throw e; }
       const mine = o.desk.session(opened ?? cookieOf(req));
-      if (!mine) return json(401, { error: "This link was used or has expired. Text me \"call me\" for a new one." });
+      if (!mine) {
+        // Only wrong keys count: a stranger who keeps trying them must not keep anybody out of a call (E-1514).
+        const t = Date.now();
+        opens = opens.filter((at) => t - at < 60_000);
+        if (opens.length >= (o.opensAMinute ?? OPENS_A_MINUTE)) return json(429, { error: "Too many tries. Wait a minute." });
+        opens.push(t);
+        return json(401, { error: "This link was used or has expired. Text me \"call me\" for a new one." });
+      }
       const local = /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(req.headers.host ?? "");
       return json(200, { voice: await (mine.voice ?? own).ready() }, opened ? { "set-cookie": `${COOKIE}=${opened}; Path=/call; Max-Age=3900; HttpOnly; SameSite=Strict${local ? "" : "; Secure"}` } : {});
     }
 
     const call = o.desk.session(cookieOf(req));
-    if (!call) return json(401, { error: "This call is over. Text me \"call me\" for a new one." });
+    if (!call) return json(401, { error: "This call is over. Text me \"call me\" for a new one." }, UNREAD);
 
     const voice = call.voice ?? own;
 
     if (route === "/call/turn") {
-      if (!call.maySend()) return json(429, { error: "Slow down a little and say that again." });
-      let audio: Buffer;
-      try { audio = await o.readBody(req, CALL_LIMITS.maxBytes); } catch { return json(413, { error: "That was too long. Say it in shorter parts." }); }
-      const wav = checkWav(audio);
-      if (!wav.ok) return json(400, { error: wav.reason });
+      const done = call.hear();
+      if (!done) return json(429, { error: "Slow down a little and say that again." }, UNREAD);
       const from = Date.now();
       try {
+        let audio: Buffer;
+        try { audio = await o.readBody(req, CALL_LIMITS.maxBytes); } catch { return json(413, { error: "That was too long. Say it in shorter parts." }); }
+        const wav = checkWav(audio);
+        if (!wav.ok) return json(400, { error: wav.reason });
         const heard = await voice.transcribe(audio, "audio/wav");
         const listenMs = Date.now() - from;
         if (!heard) { o.logger.info("call_turn", { seconds: Math.round(wav.seconds * 10) / 10, listenMs, outcome: "nothing_heard" }); return json(200, { heard: "" }); }
@@ -126,7 +134,7 @@ export function createCallRoutes(o: { desk: CallHost; voice: Pick<Voice, "transc
       } catch (e) {
         o.logger.warn("call_listen_failed", { detail: o.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
         return json(e instanceof VoiceError ? e.status : 502, { error: e instanceof VoiceError && e.status === 429 ? "My hearing is busy for a moment. Try again in a few seconds." : e instanceof VoiceError && e.status === 403 ? e.message : "I couldn't make that out. Please say it again." });
-      }
+      } finally { done(); }
     }
     if (route === "/call/speak") {
       if (!call.maySpeak()) return json(429, { error: "Too much speech at once." });

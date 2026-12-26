@@ -254,6 +254,15 @@ test("review: a real address from an earlier result past what the model still se
   assert.deepEqual(drafts, ["customer25@shop.test"]);
 });
 
+test("E-1537: addresses in a long text without spaces (a picture inside a page) are read at once", () => {
+  const known = knownAddresses(), blob = "iVBORw0KGgo".repeat(40_000);
+  const t0 = performance.now();
+  known.addResult(`Write to bob@x.com. <img src="data:image/png;base64,${blob}"> or amy@y.org`);
+  assert.deepEqual(known.list(), ["bob@x.com", "amy@y.org"]);
+  assert.deepEqual(outgoingAddresses({ to: blob }), []);
+  assert.ok(performance.now() - t0 < 2_000, `took ${Math.round(performance.now() - t0)} ms`);
+});
+
 test("review: E-131 keeps what he typed, and 'my landlord Mark' is not himself", () => {
   const people = book({ own: ["michael@me.test"], contacts: [{ name: "Bob", emails: ["bob@supplier.test"] }] });
   assert.equal(after("Read the mail and email Bob at bob@newjob.test that it is paid.", mailTo("bob@newjob.test"), people), "allow");

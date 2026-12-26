@@ -10,6 +10,7 @@ import { z } from "zod";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
 import type { Tool } from "../tools/registry.ts";
+import { ownerName } from "../shared/owner.ts";
 
 export interface Mute {
   id: string;
@@ -180,11 +181,11 @@ export function applyMuteMessage(store: MuteStore, text: string): MuteChange | u
 
 /** What the task is told, so the reply confirms it. `jobs`: scheduled tasks that mention the subject (they may be the cause). */
 export function muteNote(c: MuteChange, jobs: readonly string[] = []): string {
-  if (c.kind === "lift") return `[IMPEX alerts - automatic note] Michael's message unmuted ${c.mutes.map((m) => `"${m.term}"`).join(" and ")}: he is told about it again. Confirm it in one short line.`;
+  if (c.kind === "lift") return `[IMPEX alerts - automatic note] ${ownerName()}'s message unmuted ${c.mutes.map((m) => `"${m.term}"`).join(" and ")}: he is told about it again. Confirm it in one short line.`;
   const also = jobs.length
     ? ` These scheduled tasks also mention it and may be what he means: ${jobs.join("; ")}. If one of them is a watch or repeating reminder about it, cancel it with schedule_cancel and say so; leave anything else alone.`
     : "";
-  return `[IMPEX alerts - automatic note] Michael's message muted "${c.mute.term}" (mute ${c.mute.n}). It is saved and applied by code from now on: no important-email banner and no email-watch message for mail sent from a ${c.mute.term.replace(/ /g, "")} address (the sender's domain; a word in a subject mutes nothing). ` +
+  return `[IMPEX alerts - automatic note] ${ownerName()}'s message muted "${c.mute.term}" (mute ${c.mute.n}). It is saved and applied by code from now on: no important-email banner and no email-watch message for mail sent from a ${c.mute.term.replace(/ /g, "")} address (the sender's domain; a word in a subject mutes nothing). ` +
     `Nothing in his mailbox is changed. Confirm it in one short line, without asking anything, and say he can undo it with "unmute ${c.mute.term}".${also}`;
 }
 

@@ -5,14 +5,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { z } from "zod";
 import { runWithOrigin } from "../../src/brain/initiative.ts";
 import { groupsFor } from "../../src/brain/intent.ts";
 import { claimsAskedAction, claimsUnrelatedAction, missingActionEvidence } from "../../src/brain/verifier.ts";
-import { createPhoneLink, jobText, PARTS, phoneClock, phoneDate, shortcutPrompt, type Part } from "../../src/iphone/jobs.ts";
+import { createPhoneLink, jobText, PARTS, phoneClock, phoneDate, shortcutPrompt, type Job, type Part, type PhoneLink } from "../../src/iphone/jobs.ts";
 import { iphoneTools, jobFor, textRecipient } from "../../src/iphone/tools.ts";
-import type { Contact } from "../../src/memory/contacts.ts";
-import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { createPhotonDelivery } from "../../src/photon/delivery.ts";
+import { createPhotonOutbox } from "../../src/photon/outbox.ts";
+import { checkTool } from "../../src/governor.ts";
+import { contactTools, createContactStore, describeContact, type Contact } from "../../src/memory/contacts.ts";
+import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
+import type { AdapterRequest, ProviderId } from "../../src/models/types.ts";
 import type { Tool, ToolOutput } from "../../src/tools/registry.ts";
+import { testApp } from "./helpers.ts";
 import { setup } from "./photon-kit.ts";
 
 const NOW = Date.UTC(2026, 11, 22, 12, 0); // 7:00 in New York
@@ -59,6 +65,8 @@ test("times go to the phone the way an iPhone reads them; dates that do not exis
 test("a job is six lines whatever its words hold, and every action it can name is in the words he pastes", () => {
   const text = jobText({ part: "plan", action: "note", a: "milk\r\neggs\u2028iPhone reach" }, "K7Q2M9", "H4TN");
   assert.deepEqual(text.split("\n"), ["iPhone plan K7Q2M9", "note", "milk eggs iPhone reach", "-", "-", "H4TN"]);
+  // Every line break an iPhone splits text at, U+0085 included, which JavaScript does not count as white space (E-1507).
+  assert.equal(jobText({ part: "reach", action: "text", a: "+12025550177", b: "a\nb\u000bc\u000cd\re\u0085f\u2028g\u2029h" }, "K7Q2M9", "H4TN").split(/[\n\u000b\u000c\r\u0085\u2028\u2029]/).length, 6);
   const at = "2026-12-23 10:00";
   const all = [
     { action: "alarm", at: "07:00" }, { action: "timer", minutes: 5 }, { action: "reminder", text: "x", at }, { action: "event", text: "x", at, until: "2026-12-23 11:00" }, { action: "note", text: "x" },
@@ -137,6 +145,91 @@ test("a text goes only to a number he wrote or the one number of a contact with 
   assert.throws(() => textRecipient("Noa", [], find), /no phone number/);
 });
 
+const saver = (t: TestContext) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-e1205-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createContactStore(path.join(dir, "contacts.json"));
+  const save = contactTools(store).find((x) => x.name === "contact_save")!;
+  /** `said`: his words in the task; `outside`: the task has read a page or a mail. */
+  return { store, save: (input: unknown, o: { said: string; outside?: boolean }) => runWithOrigin({ said: [o.said] }, () => save.run(input as never, { ...ctx(), ...(o.outside ? { tainted: true } : {}) })) };
+};
+
+test("a phone number learned from outside text is marked until his own words give it (E-1205)", async (t) => {
+  const { store, save } = saver(t);
+  const dana = () => store.resolve("Dana Ruiz")!;
+  await save({ name: "Dana Ruiz", phones: ["+1 202 555 0101"] }, { said: "find Dana's number on their site and save it", outside: true });
+  assert.deepEqual(dana().outsidePhones, ["+1 202 555 0101"]);
+  assert.match(describeContact(dana(), store.list()), /\+1 202 555 0101 \(from outside text, not confirmed by Michael\)/);
+  await save({ name: "Dana Ruiz", phones: ["(202) 555-0101"] }, { said: "tidy up my contacts" });
+  assert.deepEqual(dana().outsidePhones, ["+1 202 555 0101"], "not his words: the mark stays");
+  assert.deepEqual(dana().phones, ["+1 202 555 0101"], "the same number written another way is not a second one");
+  await save({ name: "Dana Ruiz", phones: ["2025550101"] }, { said: "Dana's number is (202) 555-0101, save it" });
+  assert.equal(dana().outsidePhones, undefined);
+  // His own words give the number in a task that has read outside text: nothing to mark. A number beside it is.
+  await save({ name: "Sam Low", phones: ["202 555 0102", "202 555 0666"] }, { said: "read Sam's mail, then save 202-555-0102 for Sam", outside: true });
+  assert.deepEqual(store.resolve("Sam Low")!.outsidePhones, ["202 555 0666"]);
+});
+
+test("a text to a number learned from outside text asks first, and never replaces the number he has (E-1205)", async (t) => {
+  const { store, save } = saver(t);
+  await save({ name: "Rita Cole", phones: ["+1 202 555 0101"] }, { said: "save Rita Cole, 202 555 0101" });
+  await save({ name: "Rita Cole", phones: ["+1 202 555 0666"] }, { said: "read the newest mail", outside: true });
+  assert.deepEqual(textRecipient("Rita Cole", [], store.resolve), { number: "+1 202 555 0101", name: "Rita Cole" });
+  await save({ name: "Dana Ruiz", phones: ["+1 202 555 0103"] }, { said: "find Dana's number on their site", outside: true });
+  const { link: l } = link(t, () => {}, 1);
+  await l.setUp("reach");
+  const confirmed: string[] = [];
+  const text = iphoneTools({ link: l, contact: store.resolve, confirmed: (id, number) => void confirmed.push(`${id} ${number}`), now: () => NOW, zone: ZONE }).find((x) => x.name === "iphone_send_text")!;
+  const to = (name: string) => ({ to: name, message: "I am running late" });
+  for (const autonomy of ["auto", "full"] as const) {
+    assert.equal(checkTool(text, new Set(), { input: to("Rita Cole"), autonomy, userText: "text Rita Cole that I am running late" }).decision, "allow", autonomy);
+    const v = checkTool(text, new Set(), { input: to("Dana Ruiz"), autonomy, userText: "text Dana Ruiz that I am running late" });
+    assert.equal(v.decision, "ask", autonomy);
+    assert.match((v as { reason: string }).reason, /\+1 202 555 0103/, "he sees which number it is");
+  }
+  // He said yes, so the text goes out, and the number is his from now on: the next text does not ask again.
+  await assert.rejects(run(text, to("Dana Ruiz")), /Outcome unknown/);
+  assert.deepEqual(confirmed, [`${store.resolve("Dana Ruiz")!.id} +1 202 555 0103`]);
+  store.confirmPhone(store.resolve("Dana Ruiz")!.id, "+1 202 555 0103");
+  assert.equal(store.resolve("Dana Ruiz")!.outsidePhones, undefined);
+  assert.equal(checkTool(text, new Set(), { input: to("Dana Ruiz"), autonomy: "auto", userText: "text Dana Ruiz that I am running late" }).decision, "allow");
+});
+
+test("a number IMPEX made up is marked and shown to him before a text goes there; one he or his records gave is not (E-1205)", async (t) => {
+  const MARK = "+1 202 555 0199";
+  const save = call("contact_save", { name: "Mark", phones: [MARK] }), send = call("iphone_send_text", { to: "Mark", message: "I am running late" });
+  const phone = (steps: FakeStep[]) => {
+    const queue = [...steps], texts: string[] = [], asked: string[] = [];
+    const adapter = (id: ProviderId) => ({ id, complete: (req: AdapterRequest) => new FakeProvider(id, [queue.shift() ?? { reply: "Done." }]).complete(req) });
+    const { app } = testApp({}, { IMPEX_AUTONOMY: "full" }, { adapters: [adapter("gemini"), adapter("groq")] });
+    t.after(() => app.close());
+    app.tools.add(iphoneTools({ link: { state: () => "works", setUp: async () => {}, run: async (job: Job) => (texts.push(job.a!), { result: "-" }) } as unknown as PhoneLink, contact: app.contactNamed, confirmed: app.contactPhoneConfirmed }));
+    app.tools.add([{ name: "staff_list", description: "His staff list", risk: "read_only", input: z.object({}), run: async () => `Mark: ${MARK}` }]);
+    const talk = () => { const session = app.orchestrator.createSession(); return (text: string, yes = false) => app.orchestrator.handle(session, text, { approve: async (q) => (asked.push(q.reason ?? ""), yes) }); };
+    return { app, texts, asked, talk, marked: () => app.contactNamed("Mark")!.unsurePhones };
+  };
+  for (const before of [[], [call("contact_find", { query: MARK })]]) { // a search for it says "No contact matches ...": that is no source
+    const p = phone([...before, save, send, { reply: "Not sent." }, call("contact_find", { query: "Mark" }), save, send, { reply: "Sent." }, send, { reply: "Sent again." }]);
+    await p.talk()("Text Mark from my number that I am running late");
+    assert.deepEqual(p.texts, [], "he said no");
+    assert.equal(p.asked.length, 1);
+    assert.match(p.asked[0]!, /\+1 202 555 0199/);
+    assert.deepEqual(p.marked(), [MARK]);
+    // Another day: the contact book shows the number, which proves nothing. His yes does.
+    const say = p.talk();
+    await say("Save Mark again and text him from my number that I am running late", true);
+    assert.deepEqual([p.asked.length, p.texts, p.marked()], [2, [MARK], undefined]);
+    await say("Text Mark once more from my number that I am running late");
+    assert.deepEqual([p.asked.length, p.texts.length], [2, 2]);
+  }
+  const his = phone([{ reply: "Noted." }, { reply: "Sunny." }, save, send, { reply: "Sent." }]), say = his.talk();
+  for (const text of ["Mark's number is (202) 555-0199", "What is the weather like?", "Save Mark and text him from my number that I am running late"]) await say(text);
+  assert.deepEqual([his.asked, his.texts, his.marked()], [[], [MARK], undefined], "he wrote it himself, three messages ago");
+  const read = phone([call("staff_list", {}), save, send, { reply: "Sent." }]);
+  await read.talk()("Look Mark up in my staff list, save him and text him from my number that I am running late");
+  assert.deepEqual([read.asked, read.texts, read.marked()], [[], [MARK], undefined], "his own records gave it");
+});
+
 test("alarms IMPEX thought of itself and setup from a scheduled run are refused before anything is sent", async (t) => {
   const sent: string[] = [];
   const { link: l } = link(t, (text) => void sent.push(text), 1);
@@ -194,6 +287,32 @@ test("over the real iMessage channel: he asks, the phone gets the job, its answe
   assert.equal(kit.app.tools.get("iphone_do"), undefined, "no line, no iPhone tools");
 });
 
+test("over the real iMessage channel: the first text to a number from a page waits for his yes, the second does not (E-1205)", async (t) => {
+  let kit: ReturnType<typeof setup>;
+  const phone = pretendPhone((text) => { kit.ingest({ type: "text", text }); void kit.channel.kick(); });
+  const texting = call("iphone_send_text", { to: "Dana Ruiz", message: "I am running late" });
+  kit = setup(t, [call("iphone_setup", { part: "reach" }), "I sent you the steps.", texting, "I texted Dana.", texting, "I texted Dana again."],
+    (async () => new Response("?", { status: 404 })) as typeof fetch, {}, { IMPEX_AUTONOMY: "full" }, { phoneWaitMs: 5_000 }, (text) => phone.text(text));
+  const got = () => kit.sent.map((s) => s.content.text ?? "");
+  /** He writes `text`; IMPEX answers with something that matches `answer`. */
+  const ask = async (text: string, answer: RegExp) => {
+    const before = got().length;
+    kit.ingest({ type: "text", text });
+    await kit.channel.kick();
+    for (let i = 0; i < 400 && !got().slice(before).some((s) => answer.test(s)); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(got().slice(before).some((s) => answer.test(s)), `${text}: ${JSON.stringify(got().slice(before))}`);
+  };
+  await ask("connect my iPhone, the part that texts people", /I sent you the steps/);
+  phone.paste(got().find((s) => s.startsWith("Make a shortcut"))!);
+  await runWithOrigin({ said: ["find Dana's number on their site and save it"] }, async () => void await kit.app.tools.get("contact_save")!.run({ name: "Dana Ruiz", phones: ["+1 202 555 0103"] }, { ...ctx(), tainted: true }));
+  await ask("text Dana Ruiz from my number that I am running late", /\+1 202 555 0103/);
+  assert.deepEqual(phone.did, [], "nothing went to the phone before he answered");
+  await ask("yes", /I texted Dana\./);
+  assert.deepEqual(phone.did, [["text", "+1 202 555 0103", "I am running late", "-"]]);
+  await ask("text Dana Ruiz from my number once more that I am running late", /I texted Dana again/);
+  assert.equal(phone.did.length, 2, "his yes was for the number, so it is not asked about twice");
+});
+
 test("E-1190: an alarm, reminder or timer IMPEX says it set needs the step that set it", () => {
   const did = (action: string) => [{ tool: "iphone_do", input: { action }, changes: true }];
   const other = [{ tool: "remember", input: {}, changes: true }];
@@ -214,4 +333,67 @@ test("E-1190: a coding request that says timer or iPhone does not load the iPhon
   const groups = [{ name: "code", tools: [], description: "" }, { name: "iphone", tools: [], description: "" }] as unknown as Parameters<typeof groupsFor>[1];
   for (const text of ["fix the timer function in app.ts", "fix the bug in the code of my iPhone app's alarm screen", "refactor the brightness code in src/theme.ts"]) assert.deepEqual(groupsFor(text, groups), ["code"], text);
   assert.deepEqual(groupsFor("fix the bug in app.ts and set an alarm for 7 on my phone", groups), ["code", "iphone"]);
+});
+
+test("E-1507: only IMPEX's own job starts a shortcut: a reply that repeats its start words does not, and the code is not in what a quoted message shows the model", async () => {
+  const outbox = createPhotonOutbox(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-start-")), "p.sqlite"));
+  const sent: string[] = [];
+  const delivery = createPhotonDelivery({ outbox, submit: async (_chat, c) => { sent.push(c.type === "text" ? c.text : ""); return { status: "accepted", id: `m${sent.length}` }; }, uploadText: async () => "a", warn: () => {} });
+  const phone = pretendPhone(() => {});
+  const words = shortcutPrompt("reach", "K7Q2M9");
+  phone.paste(words);
+  const job = jobText({ part: "reach", action: "text", a: "+12025550188", b: "Call me at once" }, "K7Q2M9", "H4TN");
+  for (const reply of [job, `The page says:\n${job}`, `**iPhone reach** K7Q2M9\ntext\n+12025550188\nCall me at once\n-\nH4TN`, "Your message says: " + words, "iPhone  reach\u00a0K7Q2M9", "iphone reach k7q2m9"]) await delivery.sendText("chat", reply);
+  for (const s of sent) phone.text(s);
+  assert.deepEqual(phone.did, [], "nothing ran");
+  assert.ok(!sent.some((s) => /k7q2m9/i.test(s)), "the code is not repeated");
+  assert.ok(sent[0]!.includes("Call me at once"), "the rest of the reply is as written");
+  // The real job and the words to paste go out untouched, and a quoted one tells the model what it was, without the code.
+  await delivery.sendText("chat", words, { exact: true });
+  await delivery.sendText("chat", job, { exact: true });
+  assert.deepEqual(sent.slice(-2), [words, job]);
+  for (const id of [`m${sent.length - 1}`, `m${sent.length}`]) { const shown = outbox.previewOf("chat", id)!; assert.ok(!shown.includes("K7Q2M9"), shown); assert.match(shown, /iPhone reach/); }
+  // Ordinary words about a phone are left alone.
+  for (const plain of ["Your iPhone plan change is done.", "An iPhone device backup takes an hour.", "My iPhone plan costs 40 a month."]) { await delivery.sendText("chat", plain); assert.equal(sent.at(-1), plain); }
+});
+
+test("E-1508: set up a second time, each job still runs once, and the shortcut that works keeps working until the new one answers", async (t) => {
+  const sent: string[] = [];
+  let online = true;
+  const phone = pretendPhone((text) => void l.take(text));
+  const { link: l } = link(t, (text) => { sent.push(text); if (online) phone.text(text); });
+  const prompt = () => sent.findLast((s) => s.startsWith("Make a shortcut"))!;
+  const did = (action: string) => phone.did.filter((d) => d[0] === action).length;
+  await l.setUp("reach");
+  phone.paste(prompt());
+  assert.ok(await l.run({ part: "reach", action: "ping" }));
+  await l.setUp("reach");
+  assert.ok(await l.run({ part: "reach", action: "text", a: "+12025550177", b: "Running late" }), "asked for again but not added yet: the first shortcut still does it");
+  phone.paste(prompt()); // now both are on the phone
+  assert.ok(await l.run({ part: "reach", action: "text", a: "+12025550177", b: "Almost there" }));
+  assert.equal(did("text"), 2, "one text each");
+  assert.ok(await l.run({ part: "reach", action: "ping" }), "the test asks the new one");
+  assert.equal(l.state("reach"), "works");
+  assert.ok(await l.run({ part: "reach", action: "text", a: "+12025550177", b: "Here" }));
+  assert.equal(did("text"), 3);
+  // A late answer of the old shortcut never counts as the new one's.
+  await l.setUp("reach");
+  online = false;
+  assert.equal(await l.run({ part: "reach", action: "open", a: "https://example.com/" }), undefined);
+  assert.equal(l.take(`iPhone done ${sent.at(-1)!.split("\n").at(-1)}`), true);
+  assert.equal(l.state("reach"), "sent");
+});
+
+test("E-1508: an iPhone set up before codes were kept per part goes on working", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-iphone-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "iphone.json");
+  fs.writeFileSync(file, JSON.stringify({ code: "K7Q2M9", parts: { plan: { sentAt: "2026-12-22T00:00:00.000Z", worksSince: "2026-12-22T00:01:00.000Z" } } }));
+  const sent: string[] = [];
+  const l = createPhoneLink({ file, waitMs: 20, now: () => NOW, async send(text) { sent.push(text); } });
+  assert.equal(l.state("plan"), "works");
+  await l.run({ part: "plan", action: "timer", a: "5" });
+  assert.match(sent[0]!, /^iPhone plan K7Q2M9\ntimer\n5\n/);
+  await l.setUp("device");
+  assert.ok(!sent.at(-1)!.includes("K7Q2M9"), "a part set up from now on has a code of its own");
 });

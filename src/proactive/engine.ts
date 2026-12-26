@@ -43,6 +43,8 @@ export interface Opportunity extends Signal {
   score: number;
   decision: Decision;
   status: "open" | "told" | "dismissed";
+  /** What it belongs to was written with his private business data, and the words name it (E-1498). */
+  private?: true;
 }
 
 export type Ingested = { dropped: string } | { opportunity: Opportunity; told: boolean };
@@ -81,11 +83,11 @@ export interface EngineDeps {
   dataDir: string;
   now: () => number;
   enabled: () => boolean;
-  /** The objective a signal belongs to: its title, or undefined when it is not (or no longer) something he has. */
-  resolve(s: Subject): { title: string; active: boolean } | undefined;
+  /** The objective a signal belongs to: its title and whether that is private, or undefined when it is not (or no longer) something he has. */
+  resolve(s: Subject): { title: string; active: boolean; private?: boolean | undefined } | undefined;
   /** Whether he muted this kind of thing (alert mutes, notification preferences). */
   muted(category: Category): boolean;
-  tell(text: string, o: { category: Category; priority: Priority; key: string; missionId?: string; title: string; deferrable: boolean }): Promise<unknown>;
+  tell(text: string, o: { category: Category; priority: Priority; key: string; missionId?: string; title: string; deferrable: boolean; private?: true }): Promise<unknown>;
   /** Goals with a due date, for the deadline timer. */
   deadlines(): Array<{ id: string; title: string; dueAt: string }>;
   /** What the real state shows, for scan(). */
@@ -123,8 +125,9 @@ export function createEngine(d: EngineDeps): Engine {
       if (decision === "ignore") { doc.dropped += 1; disk.write(doc); return { dropped: `its score (${score}) is too low to matter` }; }
       // A day's allowance of interruptions: the rest waits for the summary.
       if ((decision === "notify" || decision === "ask") && toldToday(doc) >= DAILY_TELLS) decision = "digest";
+      const mark = subject.private ? { private: true as const } : {};
       const o: Opportunity = same ?? { ...s, id: `op_${doc.next}`, title: subject.title, at: new Date(d.now()).toISOString(), score, decision, status: "open" };
-      Object.assign(o, { score, decision });
+      Object.assign(o, { score, decision, ...mark });
       if (!same) { doc.next += 1; doc.list.push(o); }
       doc.list = doc.list.slice(-KEEP);
       // Written before it is told, so a kill in between tells it again rather than never (the courier de-duplicates by key).
@@ -133,7 +136,7 @@ export function createEngine(d: EngineDeps): Engine {
       const text = decision === "ask" && s.action ? `${s.text} ${s.action} Say "Continue." and I will.` : s.text;
       const priority: Priority = s.kind === "deadline" && s.urgency >= 0.8 ? "high" : decision === "digest" ? "low" : "normal";
       try {
-        await d.tell(text, { category, priority, key: `op:${s.key}`, ...(s.subject.kind === "mission" ? { missionId: s.subject.id } : {}), title: `${subject.title}`, deferrable: decision === "digest" });
+        await d.tell(text, { category, priority, key: `op:${s.key}`, ...(s.subject.kind === "mission" ? { missionId: s.subject.id } : {}), title: `${subject.title}`, deferrable: decision === "digest", ...mark });
         const after = disk.read();
         const rec = after.list.find((x) => x.id === o.id);
         if (rec) { rec.status = "told"; disk.write(after); }

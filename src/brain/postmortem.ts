@@ -9,6 +9,7 @@ import { isSafeLesson } from "../memory/insights.ts";
 import type { Router } from "../models/router.ts";
 import type { TaskRecord } from "./agent.ts";
 import { checkCompletion } from "./verifier.ts";
+import { own, ownerName } from "../shared/owner.ts";
 
 export interface LessonDraft {
   when: string;
@@ -49,10 +50,10 @@ export function renderFailure(record: TaskRecord, trusted: (tool: string) => boo
     : !open.ok ? `It gave its answer with ${open.open.length} plan step(s) still unfinished.`
     : "It finished, after the failures above.";
   return [
-    `Michael asked: ${clip(record.objective, 500)}`,
+    `${ownerName()} asked: ${clip(record.objective, 500)}`,
     steps.length ? `Steps IMPEX took:\n${steps.join("\n")}` : "IMPEX used no tools.",
     ending,
-    ...(correction ? [`Michael then replied: ${clip(correction, 500)}`] : []),
+    ...(correction ? [`${ownerName()} then replied: ${clip(correction, 500)}`] : []),
   ].join("\n");
 }
 
@@ -84,7 +85,7 @@ export async function proposeLesson(
 ): Promise<LessonDraft | undefined> {
   const known = existing.length ? `\n\nLessons IMPEX already has:\n${existing.slice(0, 30).map((e) => `- ${e}`).join("\n")}` : "";
   const r = await opts.router.complete({
-    system: REVIEWER,
+    system: own(REVIEWER),
     messages: [{ role: "user", text: `${renderFailure(record, opts.trusted, correction)}${known}` }],
     maxTokens: 700,
     sessionId: record.sessionId,

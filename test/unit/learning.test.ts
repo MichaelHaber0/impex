@@ -34,6 +34,7 @@ const toolCall = (id: string, name: string, input: unknown): FakeStep => ({ repl
 test("the prompt teaches computational thinking and names no tool group by its contents", () => {
   for (const word of ["Fundamental truths", "Decompose", "Recognize patterns", "Abstract", "Design the algorithm", "verify", "Debug"]) assert.match(SYSTEM_PROMPT, new RegExp(word));
   assert.ok(SYSTEM_PROMPT.length < 3400, "the always-sent prompt stays small for the free models");
+  assert.match(SYSTEM_PROMPT, /8\. Report: the result first \(steps 1-7 stay out of the answer\)/, "a small model printed the method as its answer (E-1479)");
   for (const absent of ["schedule_task", "start_goal", "connect_service", "run_command"]) assert.equal(SYSTEM_PROMPT.includes(absent), false);
 });
 
@@ -184,6 +185,7 @@ test("pattern recognition: a finished task is offered again when a similar reque
   exp.add(record([step("web_search"), step("fetch_url"), step("fetch_url")], "done", { objective: "Compare the three best e-ink tablets this year" }));
   exp.add(record([step("web_search"), step("fetch_url")], "done", { objective: "Scheduled task (you set this up earlier): compare e-ink tablets", id: "u" }));
   exp.add(record([step("web_search"), step("fetch_url")], "failed", { objective: "Compare the best e-ink tablets for reading", id: "v" }));
+  exp.add(record([step("web_search"), step("fetch_url")], "done", { objective: "Independent audit of goal [g_1]: compare the best e-ink tablets for me. Check each claim.", id: "w" })); // a goal's final check is IMPEX's own task too (E-1790)
   const hits = exp.similar("compare the best e-ink tablets for me", 3);
   assert.equal(hits.length, 1);
   assert.match(hits[0]!, /"Compare the three best e-ink tablets this year" was done in 3 steps with web_search, fetch_url/);

@@ -77,8 +77,10 @@ mail taints the turn (no memory writes, reminders, drafts or sends from model-ch
 Follow-up reminder texts are written by code, never by the model. HTML is sanitized to an allow-list (no scripts, styles,
 forms, images, event handlers; links http/https/mailto only); the assistant gets text. Attachments are sniffed by bytes;
 executables, scripts, shortcuts and mismatched types are quarantined (stored sealed, never opened or extracted; download
-refused). Only plain-text-like attachments (txt, csv, md, json, tsv, ics) are read by the assistant; PDF and Office
-extraction are **not built** (no free dependency allowed; reported as unsupported).
+refused). The assistant reads plain-text-like attachments (txt, csv, md, json, tsv, ics) and, since 2026-12-23 (E-307), PDF,
+Word, Excel and PowerPoint files with the reader the iMessage line already uses for files sent in a message (ADR-0345: Office
+files unpacked in memory up to a fixed size, PDF through `pdftotext` with limits; no new dependency). A long file comes in parts,
+and the assistant is told how many there are. Pictures, archives and the old .doc, .xls and .ppt are not read.
 
 **Spoofing.** The envelope sender (`X-Email-From`) is compared to the `From:` header; a mismatch, a DMARC/SPF/DKIM `fail` in an
 `Authentication-Results` header (if present), or a `From:` claiming our own domain from outside goes to Spam with a visible

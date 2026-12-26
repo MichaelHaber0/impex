@@ -59,9 +59,8 @@ Built on main after the execution engine (ADR-0095, PR 5) and the multi-tenant p
    - The texts say that "computer use only" still leaves reminders and schedules on the server.
 
 ## Honest limits
-- Not changed here, noted from the review: `pc_do` (server to PC) still sends its job as an owner message and its
-  output is not marked untrusted (ADR-0057 behaviour; changing it alters phone-to-PC requests, so it is its own
-  change). `engineering/model.ts` builds a registry from its own snapshot tools without the guard. Code older than
+- `pc_do` (server to PC) sent every job as an owner message; since ADR-0377 (E-1690, E-1691) background work and text written
+  after outside text say so, and only his own clean message still stands for him. `engineering/model.ts` builds a registry from its own snapshot tools without the guard. Code older than
   this version rejects a `settings.json` that holds `executionMode` (strict schema), so a self-undo past this change
   falls back to default settings. If the server runs with `PrivateNetwork=yes` (zero-cost drop-in), its PC probe and
   `pc_do` cannot reach the bridge port.

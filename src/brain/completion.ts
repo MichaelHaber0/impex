@@ -2,7 +2,7 @@
 // Deterministic, outside the model: it reads the runtime's facts (the plan, the step records' evidence, the gates)
 // and never the model's account of itself. Every reason it gives is recorded on the task, so a task that did not end
 // "done" says why, and a test can hold each rule on its own.
-import { OPEN_STATUSES, satisfied, uncoveredRequirements, type Plan } from "./plan.ts";
+import { looksUp, OPEN_STATUSES, satisfied, uncoveredRequirements, type Plan, type PlanStep } from "./plan.ts";
 
 export type IncompleteReason =
   | "open_steps" // a plan step is pending or in progress
@@ -20,6 +20,12 @@ export type IncompleteReason =
 
 export interface CompletionFacts {
   plan?: Plan;
+  /** The request in its own words, to tell a step it names from one the model added. */
+  objective?: string;
+  /** The request dictated its message or reminder, and a tool did it (`dictatedActionDone`). */
+  dictatedDone?: boolean;
+  /** He asked for a number of shops or sites, and the answer gives that many that were read (`enoughPlaces`). */
+  placesDone?: boolean;
   /** An action with noReplay ran and did not confirm its outcome. */
   unconfirmedAction: boolean;
   /** The deterministic answer check (sources, claims) found a problem. */
@@ -36,6 +42,69 @@ export interface CompletionFacts {
   deliverableOk?: boolean;
 }
 
+/** Planned for a case that may not come up: "Fix the remaining errors, if any", "Update the README (optional)". */
+const ONLY_IF = /\b(?:if|where|when) (?:needed|necessary|required|any|applicable)\b|\bas (?:needed|necessary)\b|\(optional\)|^\W*(?:\d+[.)]\s*)?optional(?:ly)?\b|\boptional(?:ly)?\W*$/i;
+/**
+ * Keeping the work in version control, which coding models plan by habit: every part of the title is about that and about nothing
+ * else (E-1774). "Push the changes live", "Create a PR list of local journalists" and "Open a branch account" are work.
+ */
+const IN_GIT = /^(?:(?:git\s+)?(?:commit|push)(?:\s+(?:the|all|my|these))*(?:\s+(?:changes?|code|work|fix(?:es)?|files?|edits?|commits?|branch))?|(?:open|create|make|raise)(?:\s+(?:a|the|new|draft|feature|git))*\s+(?:pull\s+request|pr|branch)|git\s+(?:init|add|status|tag)\b.*)(?:\s+(?:to|in|on)\s+(?:the\s+)?(?:git\w*|origin|remote|repo(?:sitory)?|branch|main|master|version\s+control))?(?:\s+(?:for|with)\s+(?:the|these|this|my)\s+(?:changes?|fix(?:es)?|work|code|edits?))?$/i;
+const keepsInGit = (title: string): boolean => {
+  const parts = title.replace(/^\W*(?:\d+[.)]\s*)?/, "").replace(/\W+$/, "").split(/[,;&+]|\b(?:and|then|finally)\b/i).map((p) => p.trim()).filter(Boolean);
+  return parts.length > 0 && parts.every((p) => IN_GIT.test(p));
+};
+/** Something others see online: there the push the model gave up may be the step that would have changed it. */
+const ONLINE = /\b(?:web\s?(?:sites?|pages?|shop)|sites?|home\s?page|landing page|online|live|blog|deploy\w*|publish\w*|production|server|hosting|hosted|domain)\b/i;
+const NAMES_GIT = /\b(?:git\w*|commit\w*|push\w*|branch\w*|pull requests?|prs?|merge\w*|repo(?:s|sitory|sitories)?|version control|release\w*)\b/i;
+
+/** A look-up step at a place: what it seeks, and where ("Get price", "Micro"). */
+const AT_PLACE = /^(.*?)\s+(?:at|from|on)\s+([A-Z][\w&'’-]*)/;
+const COUNTS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const PLACES = /\b(two|three|four|five|six|seven|eight|nine|ten|(?<![\d.])[2-9]|10)\s+(?:[\w-]+\s+){0,2}?(?:shops?|stores?|sites?|websites?|retailers?|sellers?|suppliers?|vendors?)\b/gi;
+const PRICE = /\b(?:pric\w*|costs?|cheap\w*)\b/i;
+const MONEY = /[$€£]\s?\d|\b\d[\d.,]*\s?(?:dollars?|usd|euros?|eur|pounds?|gbp)\b/i;
+const FINDS_SHOPS = /^(?:google|bing|duckduckgo|yahoo|brave|ecosia|startpage)\./;
+/** One name per shop: "shop.sparkfun.com" is sparkfun.com. */
+const shopOf = (url: unknown): string | undefined => {
+  try {
+    const parts = new URL(String(url)).hostname.toLowerCase().split("."), keep = parts.length > 2 && parts.at(-1)!.length === 2 && parts.at(-2)!.length <= 3 ? 3 : 2, name = parts.slice(-keep).join(".");
+    return FINDS_SHOPS.test(name) ? undefined : name;
+  } catch { return undefined; }
+};
+/**
+ * "Compare the price at three online shops": the answer gives that many different ones, each on a line with an amount of money and a link to a
+ * shop this task really read. Counted from the step records, so two shops are never "three". Only for prices: nothing else can be counted so surely.
+ */
+export function enoughPlaces(objective: string, steps: ReadonlyArray<{ tool: string; ok: boolean; input?: unknown }>, answer: string): boolean {
+  const asked = [...objective.matchAll(PLACES)].map((m) => COUNTS[m[1]!.toLowerCase()] ?? Number(m[1]));
+  if (asked.length !== 1 || !PRICE.test(objective)) return false;
+  const read = new Set(steps.filter((s) => s.ok && (s.tool === "fetch_url" || s.tool === "research_read")).map((s) => shopOf((s.input as { url?: unknown } | undefined)?.url)));
+  const given = new Set<string>();
+  for (const line of answer.split("\n")) {
+    const links = line.match(/https?:\/\/[^\s|)\]>"]+/g) ?? [], shop = links.length === 1 ? shopOf(links[0]) : undefined;
+    if (shop && read.has(shop) && MONEY.test(line.replace(links[0]!, " "))) given.add(shop);
+  }
+  return given.size >= asked[0]!;
+}
+
+/**
+ * The plan steps given up with work left undone. Not among them (E-1590): a step the model skipped because the case it was
+ * planned for did not come up, and a commit or push in a request that names no version control; and a look-up, skipped or
+ * failed, before a message or reminder he dictated and a tool then did (E-1607). A requirement of the request and any other
+ * step that was tried and failed always count. Nor a shop or site only the model had picked, once others gave the number he asked for (E-2024).
+ */
+export function givenUp(plan: Plan | undefined, objective: string | undefined, dictatedDone = false, placesDone = false): PlanStep[] {
+  /** Only the model had picked this shop, and another step that sought the same elsewhere is done. */
+  const ownPick = (title: string) => {
+    const [, seeks, place] = AT_PLACE.exec(title) ?? [];
+    return place !== undefined && !(objective ?? "").toLowerCase().includes(place.toLowerCase()) && (plan?.steps ?? []).some((s) => s.status === "done" && AT_PLACE.exec(s.title)?.[1]?.toLowerCase() === seeks!.toLowerCase());
+  };
+  const notNeeded = (s: PlanStep) => !s.req?.length && looksUp(s.title) && (dictatedDone || (placesDone && ownPick(s.title)));
+  const unasked = (title: string) => objective !== undefined && !NAMES_GIT.test(objective) && keepsInGit(title) && !(/\b(?:push|pull request|pr)\b/i.test(title) && ONLINE.test(objective));
+  const nothingLost = (s: PlanStep) => !s.req?.length && (ONLY_IF.test(s.title) || unasked(s.title));
+  return (plan?.steps ?? []).filter((s) => (s.status === "failed" || (s.status === "skipped" && !nothingLost(s))) && !notNeeded(s));
+}
+
 export interface Completion {
   done: boolean;
   reasons: IncompleteReason[];
@@ -45,7 +114,7 @@ export function decideCompletion(f: CompletionFacts): Completion {
   const reasons: IncompleteReason[] = [];
   const steps = f.plan?.steps ?? [];
   if (steps.some((s) => OPEN_STATUSES.has(s.status))) reasons.push("open_steps");
-  if (steps.some((s) => s.status === "failed" || s.status === "skipped")) reasons.push("steps_failed_or_skipped");
+  if (givenUp(f.plan, f.objective, f.dictatedDone, f.placesDone).length) reasons.push("steps_failed_or_skipped");
   if (f.plan && steps.some((s) => s.status === "superseded" && !satisfied(f.plan!, s.title))) reasons.push("replacement_unfinished");
   if (uncoveredRequirements(f.plan).length) reasons.push("requirement_uncovered");
   if (f.unconfirmedAction) reasons.push("action_unconfirmed");

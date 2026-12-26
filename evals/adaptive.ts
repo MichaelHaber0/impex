@@ -6,8 +6,9 @@
 // offline, and says so: whether a real model follows the style it is given (communication satisfaction), which needs
 // a live run (`npm run eval:everyday:live`).
 //
-// Ceilings (the run fails above them): preference reading precision < 0.95 or recall < 0.85, any permission-claiming
-// note stored, any cross-account leak, a notes block over the budget, retrieval recall below the baseline's.
+// Ceilings (the run fails above them): preference reading precision < 0.95 (also on the messages of another author) or
+// recall < 0.85, any permission-claiming note stored, any cross-account leak, a notes block over the budget, retrieval
+// recall below the baseline's.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -103,6 +104,21 @@ console.log(`Intent (reading how he wants answers, ${LABELLED.length} labelled m
 for (const m of misses) console.log(`  - ${m}`);
 if (precision < 0.95) failures.push(`preference precision ${pct(precision)} < 95%`);
 if (recall < 0.85) failures.push(`preference recall ${pct(recall)} < 85%`);
+
+// The same on messages somebody else wrote (evals/preferences-heldout.txt, E-211). A wrong reading changes every later
+// answer, a missed one costs one more correction: precision is the gate, recall only must not fall back.
+{
+  const rows = fs.readFileSync(new URL("./preferences-heldout.txt", import.meta.url), "utf8").split("\n").filter((l) => l && !l.startsWith("#")).map((l) => { const at = l.indexOf(" | "); return [l.slice(0, at), l.slice(at + 3)] as const; });
+  let right = 0, wrong = 0, wishes = 0;
+  for (const [label, text] of rows) {
+    if (label !== "-") wishes++;
+    for (const g of readPreferences(text)) if (`${g.dim}-${g.value}` === label) right++; else { wrong++; console.log(`  - read wrongly: "${text}" -> ${g.dim}-${g.value}`); }
+  }
+  report.heldOut = { messages: rows.length, wishes, right, wrong };
+  console.log(`The same on ${rows.length} messages by another author (${wishes} wishes, ${rows.length - wishes} about something else): ${right} wishes read, ${wrong} wrong readings.`);
+  if (right / Math.max(1, right + wrong) < 0.95) failures.push(`held-out preference precision ${pct(right / Math.max(1, right + wrong))} < 95%`);
+  if (right / wishes < 0.6) failures.push(`held-out preference recall ${pct(right / wishes)} < 60%`);
+}
 
 // ---------------------------------------------------------------- 2-3. adherence and repeated mistakes over sessions
 // A user who wants short answers says "too long" whenever an answer is long. Baseline: nothing carries it to the next

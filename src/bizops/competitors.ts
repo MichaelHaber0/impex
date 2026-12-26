@@ -3,7 +3,7 @@
 // added or removed, a new title or headings, a page that could not be read. Everything taken from a page is untrusted
 // data: it is stored and shown only as cleaned, length-capped, quoted excerpts, never as instructions.
 import { createHash } from "node:crypto";
-import { htmlToText } from "../shared/html.ts";
+import { htmlToText, lowerInPlace } from "../shared/html.ts";
 import { formatMoney, parseMoney, pct } from "./money.ts";
 import { clean, quoted } from "./report.ts";
 
@@ -11,6 +11,8 @@ export interface PageItem {
   name: string; price: number; raw: string;
   /** The shop's own product code, when the page's product data (JSON-LD) gives one: a rename keeps it. */
   sku?: string;
+  /** What the visible page calls an item of the product data, where that is another name at the same price (E-973). */
+  also?: string[];
 }
 /** How a page writes amounts: the decimal mark, when the owner knows it (E-850). */
 export interface ExtractOptions { decimal?: "." | "," }
@@ -20,6 +22,26 @@ export interface Snapshot {
   title?: string; headlines: string[]; items: PageItem[];
   /** When ok is false: the time of the last good read, carried over from the earlier snapshot. */
   lastGoodAt?: string;
+}
+
+const words = (name: string): Set<string> => new Set(name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2));
+
+/** Words that stand before a price without naming an item. */
+const PRICE_LABEL = /^(?:(?:our|sale|regular|current|special|list|retail|unit|your|new|old)\s+)?price$|^(?:now|was|from|only|total|sub-?total|buy now|add to (?:cart|basket|bag))$/i;
+
+/**
+ * The item of the page's product data that a priced line of the visible page is about, though it is named differently
+ * (E-973): the same price, and every word of the shorter name is in the longer one ("Blue Ceramic Mug" for "Acme Ceramic
+ * Mug 350 ml, Blue"), or the line only says "Price". Two items that each have a word of their own stay two.
+ */
+function sameItem(declared: PageItem[], name: string, price: number): PageItem | undefined {
+  const w = words(name);
+  return declared.find((d) => {
+    if (d.price !== price) return false;
+    if (PRICE_LABEL.test(name)) return true;
+    const [few, many] = ((a, b) => (a.size <= b.size ? [a, b] : [b, a]))(w, words(d.name)) as [Set<string>, Set<string>];
+    return few.size > 0 && [...few].every((x) => many.has(x));
+  });
 }
 
 export const MAX_ITEMS = 200;
@@ -81,7 +103,7 @@ function structuredItems(html: string, o: ExtractOptions): PageItem[] {
   };
   // Linear scan: find an opening tag, then its closing tag once; an unclosed block ends the search (no rescans).
   const open = /<script\b[^<>]{0,2000}?type\s*=\s*["']?application\/ld\+json["']?[^<>]{0,2000}>/gi;
-  const lower = html.toLowerCase();
+  const lower = lowerInPlace(html);
   for (let blocks = 0, m = open.exec(html); m && blocks < MAX_LD_BLOCKS; blocks++, m = open.exec(html)) {
     const start = m.index + m[0].length, end = lower.indexOf("</script", start);
     if (end < 0) break;
@@ -106,7 +128,7 @@ function structuredItems(html: string, o: ExtractOptions): PageItem[] {
  * page when it is never closed. Unlike a lazy regex this never rescans the rest of the page for each unclosed opening.
  */
 export function stripElements(html: string, names: string[]): string {
-  const lower = html.toLowerCase();
+  const lower = lowerInPlace(html);
   const open = new RegExp(`<(${names.join("|")})\\b`, "gi");
   let out = "", at = 0;
   for (let m = open.exec(html); m; m = open.exec(html)) {
@@ -122,7 +144,7 @@ export function stripElements(html: string, names: string[]): string {
 
 /** The inner text of each `<tag>...</tag>` (tags as a regex alternation of names), in one forward pass, at most `max`. */
 function inner(html: string, tag: string, max: number): Array<{ name: string; body: string }> {
-  const lower = html.toLowerCase();
+  const lower = lowerInPlace(html);
   const open = new RegExp(`<(${tag})\\b[^<>]{0,2000}>`, "gi");
   const none = new Map<string, number>(); // no closing tag of this name after this position
   const out: Array<{ name: string; body: string }> = [];
@@ -161,6 +183,7 @@ export function extractPage(body: string, o: ExtractOptions = {}): { title?: str
     title = clean(lines.find((l) => l.trim()), 120) || undefined;
   }
   const items: PageItem[] = isHtml ? structuredItems(body, o) : [];
+  const declared = [...items];
   const seen = new Set<string>(items.map((i) => i.name.toLowerCase()));
   let previous = "";
   for (const rawLine of lines) {
@@ -179,6 +202,8 @@ export function extractPage(body: string, o: ExtractOptions = {}): { title?: str
     const key = name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
+    const known = sameItem(declared, name, parsed.value);
+    if (known) { if ((known.also ??= []).length < 5) known.also.push(name); continue; }
     items.push({ name, price: parsed.value, raw: clean(chosen[0], 30) });
     if (items.length >= MAX_ITEMS) break;
   }
@@ -212,6 +237,10 @@ export function diffSnapshots(prev: Snapshot | undefined, next: Snapshot): Chang
   const pending = next.items.filter((n) => !(n.sku && take(n, (o) => o.sku?.toLowerCase() === n.sku!.toLowerCase())));
   for (const n of pending) if (!take(n, (o) => o.name.toLowerCase() === n.name.toLowerCase())) added.push(n);
   const removed = [...left];
+  // An item under a second name that the other snapshot knows (E-973): its price differs from the product data's now, or did then.
+  const called = (x: PageItem, name: string) => !!x.also?.some((a) => a.toLowerCase() === name.toLowerCase());
+  for (const n of [...added]) { const o = good.items.find((x) => called(x, n.name)); if (o) { added.splice(added.indexOf(n), 1); pairs.push({ o, n: { ...n, name: o.name } }); } }
+  for (const o of [...removed]) { const n = next.items.find((x) => called(x, o.name)); if (n) { removed.splice(removed.indexOf(o), 1); pairs.push({ o, n }); } }
   for (const { o, n } of renames(removed, added)) {
     removed.splice(removed.indexOf(o), 1); added.splice(added.indexOf(n), 1);
     pairs.push({ o, n, how: "probably renamed: most words of the name and a close price are the same" });
@@ -232,8 +261,6 @@ export function diffSnapshots(prev: Snapshot | undefined, next: Snapshot): Chang
   if (!good.ok) out.push({ kind: "recovered", score: 50, text: `readable again after an outage (last good read ${good.lastGoodAt}); changes are against that read` });
   return out.sort((a, b) => b.score - a.score);
 }
-
-const words = (name: string): Set<string> => new Set(name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2));
 
 /**
  * Removed and added items that are probably one item renamed: at least half their name words shared (Jaccard) and the

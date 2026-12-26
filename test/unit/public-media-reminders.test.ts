@@ -7,13 +7,17 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { test } from "node:test";
+import { crc32, createDeflate } from "node:zlib";
 import type { AdapterRequest, AdapterResult, ToolCall } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import type { Candidate, ProviderPolicy } from "../../src/public/model-gate.ts";
 import { toJpeg, toSpeechWav, transcribe, type Speech } from "../../src/public/media.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { createPlatform } from "../../src/public/platform.ts";
+import { zipStore } from "./zip-helper.ts";
 
 type Step = { text?: string; calls?: Omit<ToolCall, "id">[] };
 const answer = (r: Step, n: number): AdapterResult => ({
@@ -58,6 +62,8 @@ test("a voice note is written down by an allowed local engine and answered as th
 test("speech goes to a provider only if the owner reviewed it for end users, and never a training one for a private account", async () => {
   let calls = 0;
   const groq: Speech = { provider: "groq", async transcribe() { calls++; return "hello there"; } };
+  const h = Buffer.alloc(44 + 32_000); h.write("RIFF", 0); h.writeUInt32LE(32_036, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16_000, 24); h.writeUInt32LE(32_000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(32_000, 40);
+  const voice = { kind: "audio" as const, mime: "audio/wav", bytes: h }; // one second that needs no converter
   // Unreviewed: nothing is sent, the user is told to type.
   const s1 = setup(() => ({ text: "x" }), { speech: groq });
   const a1 = s1.make("a@example.test");
@@ -133,8 +139,8 @@ test("reminders: set in the user's words, listed, only cancellable by their owne
   const a = s.make("a@example.test");
   const b = s.make("b@example.test");
   const set = await s.platform.chat.turn(a.id, a.conv, "remind me in an hour to call the dentist");
-  assert.match(set.reply, /Reminder set for .* \(id [0-9a-f]{8}\)/);
-  const short = /id ([0-9a-f]{8})/.exec(set.reply)![1]!;
+  assert.match(set.reply, /^Reminder set: “call the dentist”, in 1 hour\.$/, "the id is for the model, never in the reply (E-1446)");
+  const short = /id ([0-9a-f]{8})/.exec(lastTool(s.requests.at(-1)!)!.text)![1]!;
   assert.match((await s.platform.chat.turn(a.id, a.conv, "list")).reply, /call the dentist/);
   assert.match((await s.platform.chat.turn(b.id, b.conv, "list")).reply, /No upcoming reminders/);
   assert.match((await s.platform.chat.turn(b.id, b.conv, `cancel ${short}`)).reply, /No upcoming reminder has that id/);
@@ -211,16 +217,68 @@ test("iPhone voice notes are converted one at a time, small, and none is turned 
   assert.equal(asked.length, before + 2);
 });
 
+/**
+ * A white PNG of `side` x `side`, packed a hundred rows at a time. ffmpeg took 1.9 GB to make the 16000 x 16000 one, which
+ * froze the 956 MB server where IMPEX ran these tests at night (E-1491).
+ */
+async function whitePng(side: number): Promise<Buffer> {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]), size = Buffer.alloc(4), sum = Buffer.alloc(4);
+    size.writeUInt32BE(data.length);
+    sum.writeUInt32BE(crc32(body) >>> 0);
+    return Buffer.concat([size, body, sum]);
+  };
+  const head = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0]); // 8 bits a pixel, grey
+  head.writeUInt32BE(side, 0);
+  head.writeUInt32BE(side, 4);
+  const row = Buffer.alloc(1 + side, 0xff);
+  row[0] = 0;
+  const rows = Buffer.concat(Array.from({ length: 100 }, () => row));
+  const pixels = await buffer(Readable.from((function* () { for (let y = 0; y < side; y += 100) yield rows; })()).pipe(createDeflate()));
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", pixels), chunk("IEND", Buffer.alloc(0))]);
+}
+test("E-1512: a recording counts by its length, and only five minutes of it are heard, also when a small file holds hours", async (t) => {
+  if (spawnSync("ffmpeg", ["-version"]).status !== 0) { t.skip("ffmpeg not installed"); return; }
+  const ffmpeg = (...args: string[]) => spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", ...args, "pipe:1"], { maxBuffer: 50_000_000 }).stdout;
+  const make = (seconds: number) => ffmpeg(`sine=frequency=440:duration=${seconds}:sample_rate=16000`, "-c:a", "libmp3lame", "-b:a", "32k", "-f", "mp3");
+  const got: string[] = [], charged: number[] = [];
+  const speech: Speech = { provider: "groq", async transcribe(b, mime) { got.push(mime); return "words"; } };
+  const hear = (bytes: Buffer) => transcribe({ kind: "audio", mime: "audio/mpeg", bytes }, speech, true, AbortSignal.timeout(20_000), undefined, false, (seconds) => { charged.push(Math.round(seconds)); return () => {}; });
+  const short = make(8), silence = ffmpeg("anullsrc=r=8000:cl=mono", "-t", "7200", "-c:a", "flac", "-frame_size", "65535", "-f", "flac");
+  assert.ok(silence.length < 30_000, `two hours in ${silence.length} bytes`);
+  assert.deepEqual(await hear(short), { text: "words" });
+  assert.deepEqual(await hear(make(100)), { text: "words" });
+  assert.deepEqual(await hear(make(400)), { text: "words", cut: true });
+  assert.deepEqual(await hear(silence), { text: "words", cut: true });
+  assert.deepEqual(got, ["audio/mp4", "audio/mp4", "audio/mp4", "audio/mp4"]);
+  assert.deepEqual(charged, [8, 100, 300, 300]);
+  // Nothing left of the day: nothing is sent, and the reason is said in its own words.
+  assert.deepEqual(await transcribe({ kind: "audio", mime: "audio/mpeg", bytes: short }, speech, true, AbortSignal.timeout(20_000), undefined, false, () => "Not today."), { error: "Not today.", spent: true });
+  assert.equal(got.length, 4);
+});
+
 test("ffmpeg converts an ordinary picture but refuses a decompression bomb quickly (review of PR 103)", async (t) => {
   if (spawnSync("ffmpeg", ["-version"]).status !== 0) { t.skip("ffmpeg not installed"); return; }
-  const make = (size: string) => spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", `color=c=white:s=${size}`, "-frames:v", "1", "-f", "image2", "-c:v", "png", "pipe:1"], { maxBuffer: 50_000_000 }).stdout;
-  const small = await toJpeg(make("640x480"));
+  const small = await toJpeg(await whitePng(600));
   assert.ok(small && small[0] === 0xff && small[1] === 0xd8, "a JPEG came out");
-  const bomb = make("16000x16000"); // under 1 MB compressed, 256 megapixels decoded
+  const bomb = await whitePng(16_000); // under 1 MB compressed, 256 megapixels decoded
   assert.ok(bomb.length < 4 * 1024 * 1024);
   const started = Date.now();
   assert.equal(await toJpeg(bomb), undefined);
   assert.ok(Date.now() - started < 10_000);
+});
+
+test("documents have a daily allowance, as voice notes and pictures do; plain text files have none, and one person's does not count for another (E-1501)", async () => {
+  const s = setup(() => ({ text: "Read." }));
+  const a = s.make("a@example.test"), b = s.make("b@example.test");
+  const doc = { kind: "file" as const, mime: "", name: "a.docx", bytes: zipStore({ "word/document.xml": "<w:p><w:t>from the document</w:t></w:p>" }) };
+  const seen = () => s.requests.at(-1)!.messages.map((m) => m.text).join("\n");
+  for (let sent = 0; sent < 30; sent += 6) assert.equal((await s.platform.chat.turn(a.id, a.conv, "read these", { attachments: Array(6).fill(doc) })).reply, "Read.");
+  assert.match(seen(), /from the document/);
+  const over = await s.platform.chat.turn(a.id, a.conv, "and these", { attachments: [doc, doc, { kind: "file", mime: "text/plain", name: "n.txt", bytes: Buffer.from("plain words") }] });
+  assert.equal(over.reply.match(/today's 30 documents/g)?.length, 1, over.reply);
+  assert.match(seen(), /plain words/); assert.doesNotMatch(seen(), /from the document/);
+  assert.equal((await s.platform.chat.turn(b.id, b.conv, "read this", { attachments: [doc] })).reply, "Read.");
 });
 
 test("the converter runs ffmpeg with one decoding thread and one filter thread (E-278: busy-machine thread failures)", async () => {

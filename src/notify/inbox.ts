@@ -18,6 +18,8 @@ export interface InboxItem {
   reminderDone?: true;
   /** The conversation this came from, so Michael can open it and reply. */
   session?: string;
+  /** Made with his private business data (E-1498): read aloud only where that may go, and an answer to it stays private. */
+  private?: true;
 }
 
 export interface Inbox {
@@ -46,12 +48,13 @@ export function createInbox(file: string, now: () => number = Date.now, warn?: (
   let { items, last } = disk.read();
   const persist = () => disk.write({ last, items });
   return {
-    add({ kind, text, title, session, reminder }) {
+    add({ kind, text, title, session, reminder, private: isPrivate }) {
       const item: InboxItem = {
         id: ++last, ts: new Date(now()).toISOString(), kind, text: text.slice(0, MAX_TEXT),
         ...(title ? { title: title.slice(0, 200) } : {}),
         ...(session ? { session } : {}),
         ...(reminder ? { reminder } : {}),
+        ...(isPrivate ? { private: true as const } : {}),
       };
       items.push(item);
       items = items.slice(-KEEP);

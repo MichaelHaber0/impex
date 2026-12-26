@@ -1,6 +1,6 @@
 # ADR-0289: Vault hardening (proposal, no code)
 
-2026-12-18. Status **proposed**; the owner decides. Answers E-444 (P2). Nothing here is built; the numbers below were measured
+2026-12-18. Status: built with changes by [ADR-0374](0374-the-vault-is-harder-to-guess.md) (2026-12-22). Answers E-444 (P2). Nothing here is built; the numbers below were measured
 on this container (Node 24.22, `scryptSync`, one run each, so read them as sizes, not benchmarks).
 
 ## What E-444 says, checked against the code

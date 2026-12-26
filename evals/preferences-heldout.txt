@@ -1,0 +1,275 @@
+# How-to-answer messages by another author (E-211): a free model wrote them for this measure on 2026-12-23, without seeing the reader.
+# One per line, `label | message`; `-` = says nothing about how IMPEX should answer. The first 151 lines were set C, the last 120 set D.
+# First reading of each set, before any rule was changed for it: old reader C 5 right, 4 wrong of 45 and D 5 right, 2 wrong of 50;
+# the rewritten reader C 3 right, 0 wrong and D 9 right, 0 wrong. Later figures are a regression guard, no measure of new wording.
+length-short | keep it short pls
+length-short | no long paragraphs just the main point
+length-short | tl;dr style replies thanks
+length-short | be brief im in a hurry
+length-detailed | i want the whole story not a summary
+length-detailed | go in depth please cover all angles
+length-detailed | detailed answers only ty
+length-detailed | explain everything thoroughly i have time
+technical-expert | use industry terms im not a beginner
+technical-expert | talk to me like a dev not a user
+technical-expert | full jargon ok i can handle it
+technical-expert | skip the eli5 give me the technical breakdown
+technical-plain | eli5 please i dont get the tech stuff
+technical-plain | plain language no acronyms
+technical-plain | explain like im not in the field thanks
+technical-plain | keep it simple for a non expert
+format-bullets | bullet points pls easier to scan
+format-bullets | lists instead of big blocks of text
+format-bullets | just use bullets kthx
+format-prose | write in full sentences not a list
+format-prose | paragraphs are fine bullets annoy me
+format-prose | normal prose please ty
+emoji-none | no emojis
+emoji-none | keep it clean no smileys
+emoji-none | skip the emojis thanks
+tone-casual | keep it chill bruh
+tone-casual | talk like a friend not a robot
+tone-casual | be lowkey and casual pls
+tone-casual | yo stay relaxed in your replies
+tone-formal | please use a formal tone
+tone-formal | professional language only thanks
+tone-formal | id appreciate a respectful business tone
+tone-formal | keep things proper and serious
+questions-fewer | stop asking so many follow ups
+questions-fewer | just answer dont ask me back
+questions-fewer | fewer questions please
+questions-more | ask away i dont mind clarifying
+questions-more | feel free to ask me stuff to get it right
+questions-more | more questions are fine help me out
+progress-brief | just tell me when its done
+progress-brief | quick update when finished kthx
+progress-brief | dont need play by play just the end result
+progress-detailed | update me on every step you take
+progress-detailed | i want frequent detailed progress reports
+progress-detailed | keep me in the loop with details as you go
+- | can u help me write a short text to my boss saying im gonna be late tomorrow
+- | i need to make this complaint letter shorter but still sound professional
+- | write a long detailed message for the shop about the damaged shoes i recieved
+- | can you add emojis to the birthday invite for my cousin
+- | make the tone casual not formal for the group chat with my coworkers
+- | i need a list of questions to ask the landlord before signing the lease
+- | help me write brief updates for the app users about the server being down
+- | can you take out the jargon and make this homework paragraph simple
+- | write a concise email to the client rescheduling our meeting
+- | i want to ask the gym to cancel my membership but keep it professional
+- | make this message shorter so it fits in a text
+- | need a formal letter to the hotel complaining about the noisy room
+- | can you write a short caption for my travel photos with some emojis
+- | help me draft a long email to the professor asking for an extension with more detail
+- | i need bullet points for the presentation but keep it simple for the team
+- | write a casual text to my friend asking if she wants to go on the trip next month
+- | can you make this apology message brief but sincere
+- | i want to ask the store for a refund but keep the tone professional
+- | please add more detail to the recipe card so its not too short
+- | write short updates for the slack channel about the new feature rollout
+- | can you make this job inquiry sound formal and not too casual
+- | i need a list of technical questions to ask the developer during the interview
+- | help me write a short bio for the app profile with a few emojis
+- | make this complaint to the restaurant shorter but mention the cold food
+- | write a long message to my roommate about the bills with all the details
+- | can you keep it concise for the newsletter but still professional
+- | i need to ask my teacher for extra credit but keep it casual
+- | write a brief text to the babysitter confirming the time tonight
+- | remove the jargon from this file so its simple for the client to read
+- | i want a short list of grocery items with emojis next to each one
+- | can you make the email to the hotel formal and not too long
+- | write casual updates for the group chat about the trip plans
+- | i need to ask the bank about the fee but keep it professional
+- | make this message shorter and add bullet points for the meeting agenda
+- | help me write a long cover letter with more detail about my experience
+- | can you add emojis to the save the date text for my wedding
+- | i want to ask the neighbor to turn down the music but keep it casual
+- | write a brief but formal note to the school about my sons absence
+- | make this product description simple and remove the technical jargon
+- | i need short updates for the app store listing
+- | can you write a list of questions to ask the real estate agent
+- | keep the text to my ex short and dont be too formal
+- | write a professional email to the vendor asking for a discount
+- | i want more detail in the itinerary so its not too brief
+- | make this shoutout to the team casual with some emojis
+- | make this short and simple so its easy to understand
+- | write a long message to the flight company about the lost luggage with lots of detail
+- | i need to ask the gym to freeze my membership but keep it brief
+- | help me write a formal complaint to the building manager about the elevator
+- | add bullet points to the party plan but keep it casual
+- | i want a short text to the plumber asking when he can come
+- | write professional updates for the investors about the quarter
+- | can you make the message to my professor casual but not too short
+- | i need a list of simple steps to fix the app bug
+- | write a brief text to the dog walker with emojis
+- | keep this email concise but still formal for the HR department
+- | i want to ask the salon about availability but make it sound casual
+- | write a long thank you note to the teacher with plenty of detail
+- | can you make the text to the recruiter shorter and more professional
+- | help me write a simple list of chores for the kids with emojis
+- | can u help me write a short txt to my landlord asking about the leaky faucet
+- | i need a long message for my moms birthday with lots of detail and emojis
+- | draft a brief complaint to the coffee shop about my cold latte pls
+- | write a casual msg to my bestie about our road trip this weekend
+- | i need a list of questions to ask the recruiter at the job fair
+- | can you make a professional email to the client about the project updates
+- | homework help: write a short paragraph on climate change for my science class
+- | i want to write a simple thank you note to my neighbor for the cookies
+- | someone told me the concert was canceled, can i send a short update to the group chat
+- | need a concise description for my airbnb listing, keep it under 50 words
+- | please write a formal letter to the bank asking for a loan extension
+- | my friend said the restaurant had terrible service, help me write a casual review
+- | i need technical details for the app update so i can tell my boss whats new
+- | write a brief bio for my instagram, something funny with emojis
+- | can u ask the assistant to send me the meeting notes? wait no, i mean write a short note to my team about the meeting updates
+- | i need a long version of my cover letter with more detail about my skills
+- | make a bullet points list of groceries for my roommate to buy at the store
+- | write a professional msg to my professor asking for an extension on the assignment
+- | i want to send a casual text to my cousin asking if she wants to visit over the holidays
+- | help me draft a complaint email to the online shop about the wrong size shoes
+- | i need a short script for a voicemail to my dentist confirming the appointment
+- | can you write a long story for my little brother about a dragon and a spaceship
+- | i need a concise summary of the book for my book club meeting tomorrow
+- | write a formal invitation to my wedding, keep it simple but elegant
+- | my coworker said the new software is buggy, i need to send a technical update to the dev team
+- | please help me write a casual tweet about my new puppy with lots of emojis
+- | i need a list of questions to ask the real estate agent before viewing the house
+- | write a brief text to my yoga teacher saying ill miss class this week
+- | i want a professional thank you email after my interview, nothing too long
+- | my sister asked me to write a short message to her ex, please dont make it weird
+- | can u help with a long plan for our trip to italy, include cities and food and lots of detail
+- | i need a short and simple explanation of how the app works for my grandma
+- | write a complaint letter to the gym about the broken treadmills, keep it formal
+- | i need a casual msg to my group chat asking who wants pizza tonight
+- | please write a brief update for my clients about the website launch date
+- | i want a list of jargon terms used in construction so i can understand my contractor
+- | can you write a long email to my aunt catching her up on my life and the kids
+- | i need a concise caption for my graduation photo, something professional but not boring
+- | my boss said the report needs more detail, help me add a section on the budget
+- | write a short text to my friend asking if she got the concert tickets
+- | i need a formal complaint to the hotel about the noisy room above mine
+- | can u write a casual message to my roommate about buying toilet paper for the apartment
+- | i need a technical summary of the server outage for the IT team, keep it brief
+- | write a list of questions to ask my doctor at the checkup next tuesday
+- | i want to send a short update to my parents about moving to a new city
+- | please help me write a professional linkedin post about my new job, no emojis
+length-short | stop writing novels pls just give me the answer
+length-detailed | i actually need the full context and every step not just the final result
+technical-expert | can you use proper terminology like latency and throughput instead of dumbing it down
+technical-plain | speak like im 10 no jargon pls
+format-bullets | use bullet points i cant read walls of text
+format-prose | stop with the lists just write normal sentences
+emoji-none | please drop the emojis its not cute
+tone-casual | hey can you chill with the formal voice talk to me like a person
+tone-formal | i would appreciate it if you could address me with a bit more respect and professionalism
+questions-fewer | stop asking me 20 questions just do what i said
+questions-more | ask me more followups so you actually get what i want
+progress-brief | just say done when youre done no play by play
+progress-detailed | i want a status update every few minutes so i know its not stuck
+length-short | keep it brief im on break
+length-detailed | give me the deep dive i want sources and edge cases
+technical-expert | use regex not find and replace and explain capture groups
+technical-plain | idk what a kernel is just tell me how to restart my laptop
+format-bullets | bullet points only no paragraphs
+format-prose | i hate lists write it like a letter
+emoji-none | no smileys in work chats thx
+tone-casual | yo drop the sir stuff were texting
+tone-formal | dear assistant please refrain from colloquialisms in your replies
+questions-fewer | one question max per message or i wont answer
+questions-more | you never ask enough clarifying stuff and then you get it wrong
+progress-brief | k thx bye when its ready
+progress-detailed | show me percent complete eta and current step plz
+length-short | tl;dr just give me the short version
+length-detailed | i need every single detail even the boring parts
+technical-expert | talk to me like im a dev api endpoints http codes the works
+technical-plain | explain it like im using this for the first time ever
+format-bullets | make it scannable with dashes or stars
+format-prose | full paragraphs please i like reading actual sentences
+emoji-none | emojis make me feel like im 12 cut it out
+tone-casual | keep it relaxed no stiff business talk
+tone-formal | i request a formal tone in all future correspondence
+questions-fewer | stop interrogating me just execute
+questions-more | please ask me what i mean before you guess wrong again
+progress-brief | done? ok cool
+progress-detailed | i want logs step by step what youre thinking right now
+length-short | short and sweet please
+length-detailed | write a whole essay i got time
+technical-expert | use big words i can handle it quantum entropy neural weights
+technical-plain | no acronyms unless you spell them out first
+format-bullets | bullet points or im not reading it
+format-prose | stop breaking every thought into its own line
+emoji-none | serious mode no emoticons
+tone-casual | talk like we grab coffee not like ur my boss
+tone-formal | kindly maintain a respectful and polished register
+questions-fewer | zero questions just give me the output
+questions-more | ask me everything you need so we dont waste time
+- | hey can u write a short text to my landlord asking about the repairs he said he'd do last week
+- | i need a long version of the email to my professor about the homework extension plz
+- | please make a brief grocery list for dinner tonight no junk please
+- | my mom wants a formal message to send to the school about my sister's absence
+- | can you help me draft a casual reply to my cousin about the family reunion next month
+- | i need a long list of things to pack for the trip to japan dont forget the adapter
+- | write a concise complaint to the shop about the blender that broke after two days
+- | can u explain the technical stuff in the manual in simple terms i dont get any of the jargon
+- | my boss asked for updates on the project can you make a short status message for the team chat
+- | i need to ask the teacher some questions about the assignment but i want it to sound polite not too formal
+- | help me write a text to my boyfriend asking if he wants to go on a long walk this weekend use emojis
+- | can you make a bullet points list of the pros and cons of buying that phone online vs in shop
+- | i need a shorter subject line for the email to the client it's too long rn
+- | write a professional message to ask for a meeting next week about the repairs in the office
+- | my dad said he needs a simple list of meds to bring on the cruise can u help
+- | i want to send a casual text to the group chat asking who wants pizza after the game
+- | can you write a long detailed review for the restaurant we went to last night lots of detail plz
+- | i need a brief note to leave for the babysitter about bedtime and allergies
+- | please help me write a short text to my sister asking her to pick up milk from the shop on her way home
+- | my friend wants a short bio for her instagram can you make it casual with emojis
+- | i need to ask my landlord some questions about the lease can you make it sound professional not aggressive
+- | can you write a concise summary of the meeting notes i missed i need the bullet points not a long paragraph
+- | help me text my aunt asking about the family recipe she said she'd send me
+- | i need a long email to the hotel asking for a late checkout and extra towels lots of detail
+- | write a simple text to my kid's teacher asking for updates on his progress in class
+- | can you make a list of cheap flights to spain for next month i want the shorter layovers if possible
+- | i need to complain to the app support about the bug can you write it in formal tone but not too long
+- | my brother said the mechanic gave him a long list of repairs and he doesnt understand the technical jargon
+- | help me draft a casual invitation to my housewarming party please use emojis
+- | i need a brief text to my boss saying im sick today short and simple
+- | can you write a long text to my ex asking for my stuff back i want it to sound calm not emotional
+- | my teacher wants a list of sources for the homework can you find some simple ones
+- | i need a professional text to send to the recruiter asking for updates on my application
+- | can you make a short script for me to call the shop and ask if they have the part in stock
+- | write a detailed text to my roommate about the bills and who owes what lots of detail please
+- | i need a concise email to the gym cancelling my membership no long story
+- | help me ask my grandma some questions about her childhood for school project keep it casual
+- | can you write a long text to my boyfriend explaining why i missed his call i feel bad
+- | i need a list of things to do in rome for 3 days i want short descriptions not long paragraphs
+- | my wife wants a formal complaint letter to the airline about the lost luggage can you help
+- | can you write a short text to the plumber asking when he can come fix the sink
+- | i need a brief update for the group chat about the dinner plans just the time and place
+- | write a casual text to my friend asking if she wants to go to the concert use emojis
+- | i need a long version of my resume summary for the job application more detail on my skills
+- | can you help me write a short text to the shop asking for a refund on the shoes that fell apart
+- | my coworker said the new software has a lot of technical jargon can you explain it simple
+- | i need a short email to my professor asking for an extension on the homework due tomorrow
+- | can you write a list of questions to ask the realtor when we view the house tomorrow
+- | i want a casual text to send to my sister asking her to watch the dog this weekend emojis please
+- | please write a professional message to the conference organizer asking for updates on my talk slot
+- | i need a long text to my dad explaining the car repair situation he keeps asking for updates
+- | can you make a brief grocery list for the party chips dip soda and plates short and simple
+- | my son needs help with his school homework can you write a short paragraph about the solar system
+- | write a formal text to the bank asking about the charges on my account i need answers
+- | i need a casual reply to my friend's invitation i cant go but i want to sound nice
+- | can you write a short text to my hairdresser asking to reschedule my appointment
+- | i need a list of emojis to use in the work slack channel that are professional but fun
+- | my aunt wants a long letter to her old friend can you include lots of detail about the kids
+- | can you help me write a brief text to my boss saying i'll be late because of traffic
+- | i need a long text to my landlord about the noise complaints too many details maybe but he needs to know
+- | write a casual text to my best friend asking for her address for the wedding invite
+- | i need a professional email to the vendor asking for a discount on the bulk order lots of detail on quantities
+- | can you write a short complaint text to the food delivery app about the cold pizza
+- | my daughter needs a simple list of spelling words for school can you make it fun with emojis
+- | i need a brief message to the group asking who is coming to the beach trip just yes or no
+- | can you write a long email to my professor explaining the personal reasons for missing class lots of detail
+- | i need a casual text to my neighbor asking if i can borrow his ladder for repairs
+- | write a professional message to the client asking for updates on the logo design keep it concise
+- | i need a short text to my sister asking if she wants to come over for dinner use emojis
+- | can you make a list of tech questions to ask the IT guy about the new printer lots of jargon i dont understand

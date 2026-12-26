@@ -12,6 +12,10 @@ import type { SeedSkill } from "../memory/skill-library.ts";
 
 export interface Playbook extends SeedSkill {
   when: RegExp;
+  /** Phrases that hold such a word and mean something else ("quotes about friendship", "books like Harry Potter"): taken out before `when` is asked (E-1910). */
+  not?: RegExp;
+  /** Beside one of these nothing is taken out: a price, a client or a job says it is business, and the hold on sending stays. */
+  keep?: RegExp;
   holds: readonly DirectiveAction[];
   /**
    * What the job hands over, checked by plain code before the task may end (the result check in gate.ts): one of
@@ -23,6 +27,15 @@ export interface Playbook extends SeedSkill {
   result?: { tools: readonly string[]; saved?: boolean; asked?: RegExp; what: string; research?: number };
 }
 
+/** Do his words mean this job? Asked here only, so a phrase in `not` counts nowhere. */
+export function means(p: Playbook, words: string): boolean {
+  return p.when.test(p.not && !p.keep?.test(words) ? words.replace(p.not, " - ") : words);
+}
+
+/** A formula or a macro is a few words in the answer, and "how do i ..." asks how; neither is work on a file. */
+const FORMULA = String.raw`\b(?:excel|sheets?|spreadsheet) (?:formula|macro)\b(?![^\n]{0,200}\.(?:xlsx|csv))[^.!?\n]{0,200}|\b(?:formula (?:to|for|that|which)|macro)\b[^.!?\n]{0,200}`;
+const HOW_TO = String.raw`^\W*(?:(?:hey|hi|so|ok|okay|and|impex)\W+)*how (?:(?:do|does|can|could|would|should) (?:i|you|u|we|one|people)|to)\b[^.,;!?\n]{0,200}`;
+
 const steps = (...lines: string[]) => lines.map((l, i) => `${i + 1}. ${l}`).join("\n");
 const OUTBOUND: readonly DirectiveAction[] = ["email", "bulk_email", "messages", "posting", "spending"];
 const FINISH = "End with what was done, the numbers, where the files are, and one line for what is waiting on him (\"Say 'send them' and I'll send the 4 drafts\"). Do not ask questions you can decide yourself.";
@@ -32,6 +45,8 @@ export const PLAYBOOKS: readonly Playbook[] = [
     name: "customer-inbox",
     description: "When Michael asks to go through the business or customer inbox: customer emails, support mail, enquiries, orders or complaints by email, or to answer customers.",
     when: /\b(customers?|clients?|support|business|shop|store|sales|orders?|enquir\w*|inquir\w*)\b[\w\s',-]{0,30}\b(inbox|e-?mails?|mail|messages)\b|\b(inbox|e-?mails?|mail)\b[\w\s',-]{0,30}\b(customers?|clients?|enquir\w*|inquir\w*|support)\b/i,
+    // The other side's: "draft an email to customer service about my delivery".
+    not: /\b(?:to|with|from|at|contact) (?:the |their |[\w'’-]+ )?customer (?:service|support|care)\b/gi,
     holds: OUTBOUND,
     steps: steps(
       "If you have no email tools, say the mailbox is not connected and stop. email_accounts: use the business's account (its label or address in Michael's words or your notes; never guess which account replies go from).",
@@ -47,6 +62,7 @@ export const PLAYBOOKS: readonly Playbook[] = [
     name: "chase-invoices",
     description: "When Michael asks who owes him money, about overdue, unpaid or outstanding invoices or payments, receivables, or to chase, collect or remind customers to pay.",
     when: /\b(overdue|unpaid|outstanding|late|owed|owing|past due)\b[\w\s',-]{0,30}\b(invoices?|bills?|payments?|money|customers?|clients?|accounts?)\b|\b(chase|chasing|collect|follow up on|remind)\b[\w\s',-]{0,30}\b(invoices?|payments?|debts?|money|customers? to pay|clients? to pay)\b|\breceivables?\b|\bpayment reminders?\b|\bwho owes\b/i,
+    not: new RegExp(String.raw`\bremind me to\b[^.!?\n]{0,200}|\bmy late (?!(?:invoices?|bills?|payments?|customers?|clients?|accounts?)\b)\w+|${FORMULA}`, "gi"),
     holds: OUTBOUND,
     result: { tools: ["receivables_aging"], what: "the exact aging from receivables_aging on the invoices file (load_tools data first)" },
     steps: steps(
@@ -62,6 +78,8 @@ export const PLAYBOOKS: readonly Playbook[] = [
     name: "weekly-business-report",
     description: "When Michael asks for a weekly, monthly or daily business report, how sales or the business are doing, KPIs, numbers this week against last week, or a business review.",
     when: /\b(weekly|monthly|daily|quarterly|end of (the )?(week|month))\b[\w\s',-]{0,30}\b(report|summary|numbers|review|kpis?|figures|update|recap)\b|\bhow (is|are|was|were|did) (my |the |our )?(business|sales|shop|store|revenue|orders)\b|\b(business|sales) (report|review|numbers|update)\b|\bkpis?\b|\b(week|month) (over|on) (week|month)\b/i,
+    // One that is there already and only has to be read.
+    not: /\bsummari[sz]e (?:the|this|that|my) (?:[\w'’-]+ )?(?:report|review|update)\b/gi,
     holds: OUTBOUND,
     result: { tools: ["write_document"], saved: true, asked: /\b(write|make|create|prepare|put together|give me|send me|need|want)\b[\w\s',-]{0,40}\b(report|summary|recap)\b|\b(report|summary|recap)\b[\w\s',-]{0,30}\b(docx|word|document|file|pdf)\b/i, what: "the report as a Word file: write_document with path report-<date>.docx (load_tools data first)" },
     steps: steps(
@@ -110,6 +128,7 @@ export const PLAYBOOKS: readonly Playbook[] = [
     name: "spreadsheet-job",
     description: "When Michael asks to clean, sort, merge, total, dedupe, split or tidy a spreadsheet, Excel or CSV file: a customer list, price list, orders, stock or a mailing list.",
     when: /\b(clean|tidy|sort|merge|combine|dedupe|de-?duplicate|total|sum|split|fix|update|filter)\b[\w\s.',-]{0,30}\b(spreadsheets?|sheets?|excel|csv|xlsx|price ?lists?|customer lists?|mailing lists?|stock lists?|inventory)\b/i,
+    not: new RegExp(`${HOW_TO}|${FORMULA}`, "gi"),
     holds: ["email", "bulk_email", "messages"],
     result: { tools: ["data_table"], saved: true, what: "the changed table saved as a new file: data_table with save_as <name>-clean.xlsx (load_tools data first)" },
     steps: steps(
@@ -124,7 +143,16 @@ export const PLAYBOOKS: readonly Playbook[] = [
   {
     name: "business-document",
     description: "When Michael asks to write a quote, proposal, invoice, estimate, price list, contract draft, letter, one-pager or business plan as a Word or PDF document.",
-    when: /\b(write|draft|make|create|prepare|put together|do)\b[\w\s',-]{0,30}\b(quotes?|quotations?|proposals?|invoices?|estimates?|price ?lists?|contracts?|letters?|one-?pagers?|business plans?|statements? of work|sow)\b/i,
+    // A letter is written in the answer (ADR-0206) unless he names a file or it goes to somebody the business deals with.
+    when: /\b(write|draft|make|create|prepare|put together|do(?! (?:you|u|we|i|they)\b))\b[\w\s',-]{0,30}\b(quotes?|quotations?|proposals?|invoices?|estimates?|price ?lists?|contracts?|letters?(?=[^\n]{0,80}\b(?:word|docx|pdf|document|file|letterhead|customers?|clients?|suppliers?|vendors?)\b)|one-?pagers?|business plans?|statements? of work|sow)\b/i,
+    keep: /\d|[$€£]|\b(?:pric\w+|rates?|total|clients?|customers?|suppliers?|vendors?|jobs?|visits?|site|catering|repairs?|install\w*|deliver\w*|labou?r|hours?|materials?|services?|company|business|mrs?|ms|roof\w*|kitchen|plumbing|painting|cleaning)\b/i,
+    not: new RegExp([HOW_TO,
+      String.raw`\bquotes? (?:about|by) (?!the\b)|\bquotes? from (?![^.!?\n]{0,60}\b(?:prices?|price ?lists?|rates?|files?|sheets?|notes?|template|measurements)\b|the\b|my\b|our\b|this\b|these\b|that\b|his\b|her\b|their\b|\d)|\bquotes? (?:to live by|of the (?:day|week|month))\b`,
+      String.raw`\b(?:inspir\w+|motivational|famous|funny|love|movie|film|book|bible|birthday|yearbook|friendship|life|sad|cute|deep|positive|stoic) quotes?\b`,
+      String.raw`\bquotes? for (?:(?:my|a|an|the|his|her|our) )?(?:[\w'’-]+ )?(?:captions?|yearbook|insta(?:gram)?|bio|tattoo|card|wedding|birthday|graduation|speech|status|poster|wall|profile|essay)\b(?=\W*$|\s*[.,;:!?\n]| (?:that|which|to|on|in|about|with|and|or|please|pls|because|so|i|we)\b)`,
+      String.raw`\b(?:marriage|wedding|thesis|research|phd) proposals?\b|\bproposal (?:toast|speech)\b|\bcontract killers?\b|\bestimates? of pi\b`,
+      String.raw`\b(?:poems?|jokes?|songs?|stor(?:y|ies)|raps?|haikus?|riddles?|puns?|limericks?|essays?|notes?|e-?mails?|messages?|texts?) (?:about|on) (?:(?:an?|the|my|our) )?(?:[\w'’-]+ )?(?:quotes?|proposals?|invoices?|estimates?|contracts?|letters?)\b`,
+    ].join("|"), "gi"),
     holds: ["email", "bulk_email", "messages"],
     result: { tools: ["write_document"], saved: true, what: "the document itself: write_document with a .docx path (load_tools data first)" },
     steps: steps(
@@ -140,6 +168,8 @@ export const PLAYBOOKS: readonly Playbook[] = [
     name: "expense-review",
     description: "When Michael asks to go through expenses, a bank or card statement, transactions, spending, bookkeeping, or to categorise costs and find what to cut.",
     when: /\b(expenses?|spending|costs?|transactions?|bank statements?|card statements?|bookkeeping|books)\b[\w\s',-]{0,30}\b(review|categori[sz]e|sort|check|go through|analy[sz]e|cut|report|summary|where)\b|\b(categori[sz]e|go through|review|check)\b[\w\s',-]{0,30}\b(expenses?|spending|transactions?|statements?|books)\b|\bwhere (does|did) (my |the |our )?money go\b/i,
+    // Books to read, what something costs, and transactions of a database. "The books" and "my costs" are the business's.
+    not: /(?<!\b(?:the|my|our|company|business) )\bbooks\b|\bbooks (?:report|like|about|by|i|he|she|on sale|to (?:read|check (?:out|in))|(?:in|of) the (?:bible|library|series))\b|\b(?:it|that|this|they) costs?\b|\b(?:what|which)(?: \w+)? costs? (?:more|less|the (?:most|least))\b|\bdo(?:es)? [^.!?\n]{1,40} costs?\b|\bcost of living\b|\btransactions? in (?:an? |the )?(?:database|sql)\b/gi,
     holds: ["spending", "email", "bulk_email", "messages"],
     result: { tools: ["data_table", "compare_periods"], what: "the figures from data_table (categorize, group with sums) or compare_periods on the export (load_tools data first)" },
     steps: steps(

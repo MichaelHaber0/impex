@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { extractRequirements } from "../../src/brain/requirements.ts";
 import { applyPlanUpdate, criticalPath, findCycle, planFromObjective, planLevel, readySteps, renderPlan, uncoveredRequirements, type Plan } from "../../src/brain/plan.ts";
-import { decideCompletion } from "../../src/brain/completion.ts";
+import { enoughPlaces, decideCompletion } from "../../src/brain/completion.ts";
+import { type ActionReceipt, dictatedActionDone } from "../../src/brain/verifier.ts";
 import { evidenceNote, taskEvidence } from "../../src/brain/evidence.ts";
 import { bounded } from "../../src/brain/agent.ts";
 import { restorePlan } from "../../src/orchestrator.ts";
@@ -185,6 +186,64 @@ test("the completion controller matches the old rule term by term and names each
   for (const [more, reason] of cases) assert.deepEqual(decideCompletion({ ...facts, ...more }), { done: false, reasons: [reason] }, reason);
 });
 
+test("E-1590: a skipped step that nothing called for is not work left undone", () => {
+  const skipping = (title: string, more: object = {}, objective = "Fix the total in invoice.py and run its tests.") =>
+    decideCompletion({ ...facts, objective, plan: { steps: [{ title: "Fix the total", status: "done", note: "3 tests pass" }, { title, status: "skipped", note: "nothing to do", ...more }] } }).reasons;
+  // A step the model planned for a case that did not come up, or to keep the work in a version control nobody named.
+  for (const title of ["Install missing packages if needed", "3. Fix the remaining errors, if any", "Update the README (optional)", "Handle time zones where necessary", "Commit the changes", "Commit and push", "Push the branch and open a pull request"]) assert.deepEqual(skipping(title), [], title);
+  // Work is work, whatever the word it begins with.
+  for (const title of ["Run the tests", "Write the summary", "Send the report to Dana", "Commit to a date with the landlord", "Push the deadline back a week", "Check if the total is right"]) assert.deepEqual(skipping(title), ["steps_failed_or_skipped"], title);
+  // Asked for, a requirement of the request, or tried and failed: still left undone.
+  assert.deepEqual(skipping("Commit the changes", {}, "Fix the total in invoice.py and commit it."), ["steps_failed_or_skipped"]);
+  assert.deepEqual(skipping("Install missing packages if needed", { req: ["R2"] }), ["steps_failed_or_skipped"]);
+  assert.deepEqual(skipping("Fix the remaining errors, if any", { status: "failed" }), ["steps_failed_or_skipped"]);
+});
+
+test("E-1774: only a step that is all about version control may be skipped unasked, and a push may be the way online", () => {
+  const skipping = (title: string, objective = "Fix the total in invoice.py and run its tests.") =>
+    decideCompletion({ ...facts, objective, plan: { steps: [{ title: "Fix the total", status: "done", note: "3 tests pass" }, { title, status: "skipped", note: "no access" }] } }).reasons;
+  const open = ["steps_failed_or_skipped"];
+  for (const title of ["Push the changes live", "Push changes to the server", "Push the code to production", "Push the fix to the site", "Create a PR list of local journalists", "Create a PR plan", "Open a branch account at the bank", "Open the branch office",
+    "Commit and push the new prices to the shop", "git push and restart the server", "Create the files", "Make changes to the total"]) assert.deepEqual(skipping(title), open, title);
+  for (const title of ["Commit the changes to git", "git commit the fix", "2. Then commit all changes, push the branch and create a draft PR", "Open a pull request with the changes", "Create a new branch for the fix"]) assert.deepEqual(skipping(title), [], title);
+  // His website stays as it was when only the working copy is right; a commit alone never put anything online.
+  const site = "There is a typo on my website, it says 'welcom'. Fix it.";
+  for (const title of ["Commit and push", "Push the branch and open a pull request", "Push the changes"]) assert.deepEqual(skipping(title, site), open, title);
+  assert.deepEqual(skipping("Commit the changes", site), []);
+});
+
+test("E-1607: a look-up the model wanted first is not work left undone once the message or reminder he dictated is out", () => {
+  const mail = "Email bob@example.test that our meeting moves to Thursday at 3pm.";
+  const sent = [{ tool: "email_send", input: { to: "bob@example.test" }, changes: true }];
+  const ended = (objective: string, title: string, receipts: ActionReceipt[] = sent, more: object = {}) => decideCompletion({
+    ...facts, objective, dictatedDone: dictatedActionDone(objective, receipts),
+    plan: { steps: [{ title, status: "skipped", note: "the calendar could not be read", ...more }, { title: "Do it", status: "done", note: "done" }] },
+  }).reasons;
+  const open = ["steps_failed_or_skipped"], find = "Find the meeting details (which meeting, current schedule)";
+  // Live 2026-12-23: the mail was sent word for word, and the task was called incomplete.
+  for (const title of [find, "1. Look up Bob in the contacts", "Check the calendar for the old time"]) assert.deepEqual(ended(mail, title), [], title);
+  assert.deepEqual(ended(mail, find, sent, { status: "failed" }), []);
+  assert.deepEqual(ended("Please text +1 555 0100 saying I am ten minutes late.", "Find the last message", [{ tool: "whatsapp_send", input: {}, changes: true }]), []);
+  assert.deepEqual(ended("Remind me tomorrow at 9am to call the dentist.", "Find the dentist's number", [{ tool: "schedule_task", input: {}, changes: true }]), []);
+  // Nothing was sent, or something else was done.
+  assert.deepEqual(ended(mail, find, []), open);
+  assert.deepEqual(ended(mail, find, [{ tool: "schedule_task", input: {}, changes: true }]), open);
+  // The words, the time, the file or the address had to come from a look-up, or the request asks for one beside the mail.
+  for (const objective of [
+    "Email bob@example.test the current bitcoin price.",
+    "Email bob@example.test that bitcoin is at the current price.",
+    "Email bob@example.test that we meet at the time in my calendar.",
+    "Email bob@example.test that the report is attached.",
+    "Email bob@example.test that we meet on Thursday, and find a hotel nearby.",
+    "Email bob@example.test that we meet on Thursday. Check my calendar too.",
+    "Email Bob that our meeting moves to Thursday at 3pm.",
+    "Email bob@example.test about our meeting on Thursday.",
+  ]) assert.deepEqual(ended(objective, find), open, objective);
+  // Other work is still work, and so is a requirement of the request.
+  for (const title of ["Send the invite to Dana", "Book the room", "Write the agenda", "Check with Dana if Thursday works"]) assert.deepEqual(ended(mail, title), open, title);
+  assert.deepEqual(ended(mail, find, sent, { req: ["R1"] }), open);
+});
+
 test("a plan with every step done but a requirement step missing is not done", () => {
   // A plan restored without its requirement steps (or edited by a future bug) still cannot pass.
   const p: Plan = { steps: [{ title: "Other", status: "done", note: "r" }], requirements: [{ id: "R1", text: "Invoice" }] };
@@ -333,4 +392,30 @@ test("a list inside a quoted, forwarded or pasted email is never a requirement (
   // His own list still works, also when an email follows it.
   assert.equal(extractRequirements(`Please do all of this:\n- Summarise the email below\n- Draft a reply\n\nFrom: x@example.com\nPlease do the following:\n${list}`).length, 2);
   assert.equal(extractRequirements("Do the following:\n- Send the invoice\n- Post the update\n---\nthanks").length, 2);
+});
+
+test("E-2024: a shop only the model had picked may be swapped once the answer gives as many read shops as he asked for", () => {
+  const ASK = "Compare the price of a Raspberry Pi 5 with 8GB at three online shops and tell me which is cheapest, with links.";
+  const read = (...hosts: string[]) => hosts.map((h) => ({ tool: "fetch_url", ok: true, input: { url: `https://www.${h}/item` } }));
+  const row = (shop: string, price: string) => `| ${shop} | ${price} | https://www.${shop}/item |`;
+  const answer = [row("canakit.com", "$175.00"), row("sparkfun.com", "$180.00"), row("adafruit.com", "$200.00")].join("\n");
+  const three = read("canakit.com", "sparkfun.com", "adafruit.com");
+  assert.equal(enoughPlaces(ASK, three, answer), true);
+  assert.equal(enoughPlaces(ASK, three.slice(0, 2), answer), false, "one of the three was never read");
+  assert.equal(enoughPlaces(ASK, [...three.slice(0, 2), { ...three[2]!, ok: false }], answer), false, "one could not be read");
+  assert.equal(enoughPlaces(ASK, three, answer.split("\n").slice(0, 2).join("\n")), false, "two are not three");
+  assert.equal(enoughPlaces(ASK, three, answer.replace("$200.00", "no price")), false, "a shop without a figure");
+  assert.equal(enoughPlaces(ASK, read("canakit.com"), [1, 2, 3].map(() => row("canakit.com", "$175")).join("\n")), false, "one shop three times");
+  for (const bad of ["Pi 5 8GB: price not shown", "blocked, error 403", "no price found on 12/25"]) assert.equal(enoughPlaces(ASK, three, answer.replace("$200.00", bad)), false, bad);
+  assert.equal(enoughPlaces(ASK, read("canakit.com", "sparkfun.com", "shop.sparkfun.com"), [row("canakit.com", "$175"), row("sparkfun.com", "$180"), row("shop.sparkfun.com", "$181")].join("\n")), false, "one shop under two names");
+  assert.equal(enoughPlaces(ASK, read("canakit.com", "sparkfun.com", "duckduckgo.com"), [row("canakit.com", "$175"), row("sparkfun.com", "$180"), row("duckduckgo.com", "$170")].join("\n")), false, "a search page is no shop");
+  assert.equal(enoughPlaces("Compare prices at some shops.", three, answer), false, "no number to count against");
+  const reasons = (title: string, objective = ASK, more: object = {}, placesDone = true) =>
+    decideCompletion({ ...facts, objective, placesDone, plan: { steps: [{ title: "Get price at CanaKit (done)", status: "done", note: "$175" }, { title, status: "skipped", note: "403", ...more }] } }).reasons;
+  const open = ["steps_failed_or_skipped"];
+  assert.deepEqual(reasons("Get price at Micro Center"), []);
+  assert.deepEqual(reasons("Get price at Micro Center", ASK, {}, false), open);
+  assert.deepEqual(reasons("Get price at Micro Center", `${ASK} One of them must be Micro Center.`), open, "a shop he named");
+  assert.deepEqual(reasons("Get price at Micro Center", ASK, { req: ["R1"] }), open);
+  for (const title of ["Look up the exchange rate on XE", "Find the opening hours at Micro Center", "Send the result to Dana at Micro Center", "Write the comparison", "Compare the prices"]) assert.deepEqual(reasons(title), open, title);
 });

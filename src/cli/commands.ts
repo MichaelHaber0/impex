@@ -7,9 +7,11 @@ import { describeGoal } from "../goals/tools.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { describeRepeat } from "../scheduler/store.ts";
-import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type Plan, type PlanStep } from "../orchestrator.ts";
+import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type HandleOptions, type Plan, type PlanStep } from "../orchestrator.ts";
 
 export interface CliState {
+  /** The lines come from a pipe or a file, so nobody types them: his safeword opens nothing (ADR-0404). */
+  piped?: boolean;
   session: Session;
   only?: ProviderId;
 }
@@ -105,7 +107,7 @@ export function planPrinter(print: (line: string) => void): (plan: Plan) => void
 export function formatStep(s: StepRecord): string {
   const input = JSON.stringify(s.input) ?? "";
   const shown = input.length > 80 ? `${input.slice(0, 77)}...` : input;
-  const outcome = s.denied ? (s.approved === false ? "declined" : "denied") : s.approved ? "approved" : s.ok ? "ok" : `error: ${s.output.split("\n")[0]?.slice(0, 100)}`;
+  const outcome = s.denied ? (s.unanswered ? "no yes" : s.approved === false ? "declined" : "denied") : s.approved ? "approved" : s.ok ? "ok" : `error: ${s.output.split("\n")[0]?.slice(0, 100)}`;
   return `  > ${s.tool} ${shown} ${outcome} ${(s.latencyMs / 1000).toFixed(1)}s`;
 }
 
@@ -382,12 +384,18 @@ export async function processLine(
   io: CliIO,
   signal?: AbortSignal,
   approve?: (req: ApprovalRequest) => Promise<boolean>,
+  ask?: HandleOptions["ask"],
 ): Promise<"continue" | "exit"> {
   const input = parseInput(line);
   if (input.type === "empty") return "continue";
   if (input.type === "command") return runCommand(app, state, input, io);
+  const heard = app.safeword.hear(input.text, state.piped ? "elsewhere" : "terminal"); // his safeword counts here (ADR-0404)
+  const note = heard.act?.();
+  if (note) io.out(note);
+  if (heard.act && !heard.text) return "continue";
   try {
-    const r = await app.orchestrator.handle(state.session, input.text, {
+    const r = await app.orchestrator.handle(state.session, heard.text, {
+      ...(state.piped ? {} : { fullAccess: app.safeword.access.forTask("terminal") }),
       ...(signal ? { signal } : {}),
       freeOnly: true,
       ...(state.only ? { onlyProvider: state.only } : {}),
@@ -395,6 +403,7 @@ export async function processLine(
       onPlan: planPrinter(io.out),
       onWait: (p, ms) => io.out(formatWait(p, ms)),
       ...(approve ? { approve } : {}),
+      ...(ask ? { ask } : {}),
     });
     if (r.text) io.out(r.text);
     for (const n of [...r.notices, ...notPaidHere(app, input.text)]) io.out(`! ${n}`);

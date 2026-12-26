@@ -70,6 +70,8 @@ export interface DiveParts {
   logger: Logger;
   autonomy(): Autonomy;
   halted(): string | undefined;
+  /** Words of the user without their safeword (ADR-0404): it opens nothing here, and neither a model nor a note gets it. */
+  unsaid?(text: string): string;
   /** The owner's standing rules, one line each. */
   rules?(): string[];
   /** The standing rule that forbids this, in words. */
@@ -229,7 +231,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     rest();
   }
 
-  function heard(text: string, more: boolean): void {
+  const unsaid = (text: string) => parts.unsaid?.(text) ?? text;
+  function heard(whole: string, more: boolean): void {
+    const text = unsaid(whole);
     if (!more || now() - heardAt > 2500) { utterance = ""; sentence = undefined; }
     heardAt = now();
     const first = utterance === "";
@@ -271,7 +275,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (more) settling = setTimeout(decide, SENTENCE_MS); else decide();
   }
 
-  function typed(text: string): void {
+  function typed(whole: string): void {
+    const text = unsaid(whole);
+    if (!text.trim() && whole.trim()) return say({ t: "note", text: "Dive does not take your safeword. Type it in IMPEX's own window." });
     say({ t: "heard", text, done: true, typed: true });
     utterance = "";
     sentence = undefined;
@@ -409,7 +415,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
           // Their own sentence, never the model's: it stands in what the model reads from then on, and a page could have told it what to write.
           const wish = wantsKept(words());
           if (!wish) return { error: "The user did not ask to keep anything, so nothing was kept." };
-          const why = parts.store.remember(wish);
+          const why = parts.store.remember(unsaid(wish));
           return why ? { error: why } : { result: `Kept for the next time, in their words: "${wish}"` };
         }
         case "style": {

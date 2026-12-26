@@ -8,13 +8,14 @@ import { spawn } from "node:child_process";
 import type { Tool, ToolContext } from "../tools/registry.ts";
 import type { Logger } from "../shared/logger.ts";
 import { JOB_ID, newJobId, type Job, type Schedule } from "./store.ts";
+import { inTaskScope, keptPrivate, showsKept } from "../models/private-data.ts";
 import { scheduleTools } from "./tools.ts";
 
 export type Where = "server" | "pc";
 export type ScheduleCommand =
   | { op: "list" }
   /** `id`: for schedule_task, the job id the PC minted, so a retried or timed-out command never makes a copy (B-05). */
-  | { op: "tool"; name: string; input: unknown; id?: string }
+  | { op: "tool"; name: string; input: unknown; id?: string; private?: true } // `private`: the task on the PC held business data (S-02)
   | { op: "import"; jobs: Job[] };
 export type ScheduleAnswer = { ok: true; text?: string; jobs: Job[]; ids?: string[] } | { ok: false; error: string };
 
@@ -35,7 +36,7 @@ export async function handleScheduleCommand(schedule: Schedule, cmd: ScheduleCom
       const tool = scheduleTools(cmd.id ? withId(schedule, cmd.id) : schedule).find((t) => t.name === cmd.name)!;
       const parsed = tool.input.safeParse(cmd.input ?? {});
       if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
-      const out = await tool.run(parsed.data, { signal: new AbortController().signal, now, fetch: globalThis.fetch });
+      const out = await inTaskScope(cmd.private === true, () => tool.run(parsed.data, { signal: new AbortController().signal, now, fetch: globalThis.fetch }));
       return { ok: true, text: typeof out === "string" ? out : out.text, jobs: schedule.list() };
     }
     throw new Error("Unknown command.");
@@ -132,6 +133,23 @@ export function remoteScheduleService(o: RemoteOptions): ScheduleService {
     if (!r.ok) throw new Error(r.error);
     return r;
   };
+  const migrate = async (): Promise<number> => {
+    if (now() < downUntil) return 0;
+    const moving = o.local.list().filter((j) => !keep(j));
+    if (!moving.length) return 0;
+    try {
+      const r = await call({ op: "import", jobs: moving });
+      const held = new Set(r.ids ?? []);
+      let moved = 0;
+      for (const j of moving) if (held.has(j.id) && o.local.cancel(j.id)) moved++;
+      if (moved) o.logger?.info("schedule_moved_to_server", { moved });
+      return moved;
+    } catch (e) {
+      downUntil = now() + (o.retryMs ?? 120_000);
+      o.logger?.warn("schedule_move_failed", { detail: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+      return 0;
+    }
+  };
   return {
     remote: true,
     async tool(name, input, ctx) {
@@ -143,9 +161,22 @@ export function remoteScheduleService(o: RemoteOptions): ScheduleService {
       // The PC names a new job itself (bug B-05): if the server saved it but its answer was slow or lost, the PC's
       // fallback copy has the same id, and moving it to the server later finds it already there.
       const id = name === "schedule_task" ? newJobId() : undefined;
+      const asked = input as { message?: unknown; objective?: unknown } | undefined;
       try {
-        const r = await call({ op: "tool", name, input, ...(id ? { id } : {}) });
+        // Set up after outside text: the server's script knows no mark beside the tool's own input, but it takes a whole job
+        // over with everything it holds. So the job is written here, with the server's list in view, and moved (E-1696).
+        if (id && ctx.tainted) {
+          const there = (await call({ op: "list" })).jobs;
+          const both: Schedule = { ...withId(o.local, id), list: () => [...there, ...o.local.list()] };
+          const text = await localScheduleService(both).tool(name, input, ctx);
+          if (!o.local.list().some((j) => j.id === id)) return text; // the same one is already there
+          await migrate();
+          return `${text} (${o.local.list().some((j) => j.id === id) ? "This PC keeps it for now and moves it to the IMPEX server when it can; until then it runs only while the PC is on." : "Kept on the IMPEX server, so it runs even while the PC is off."})`;
+        }
+        const r = await call({ op: "tool", name, input, ...(id ? { id } : {}), ...keptPrivate(String(asked?.message ?? asked?.objective ?? "")) });
         const here = o.local.list();
+        if (name === "list_schedules") showsKept(...r.jobs, ...here);
+        else if (/^Already /.test(r.text ?? "")) showsKept(...r.jobs.filter((j) => r.text!.includes(`[${j.id}]`)));
         if (name === "list_schedules" && here.length) {
           return `${r.text ?? ""}\nOn this PC (${here.length}): ${here.map((j) => `[${j.id}] ${j.objective.slice(0, 80)}`).join("; ")}`;
         }
@@ -171,23 +202,7 @@ export function remoteScheduleService(o: RemoteOptions): ScheduleService {
         return { jobs: here, server: "unreachable" };
       }
     },
-    async migrate() {
-      if (now() < downUntil) return 0;
-      const moving = o.local.list().filter((j) => !keep(j));
-      if (!moving.length) return 0;
-      try {
-        const r = await call({ op: "import", jobs: moving });
-        const held = new Set(r.ids ?? []);
-        let moved = 0;
-        for (const j of moving) if (held.has(j.id) && o.local.cancel(j.id)) moved++;
-        if (moved) o.logger?.info("schedule_moved_to_server", { moved });
-        return moved;
-      } catch (e) {
-        downUntil = now() + (o.retryMs ?? 120_000);
-        o.logger?.warn("schedule_move_failed", { detail: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
-        return 0;
-      }
-    },
+    migrate,
   };
 }
 

@@ -8,9 +8,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImagePart } from "../models/types.ts";
-import { decodeXml, officeText, zipEntries } from "../shared/office-text.ts";
+import { officeWords } from "../shared/office-text.ts";
+import { checkWav } from "./call.ts";
 
-export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string }
+/** `shared`: a sound file passed on, not a voice note the person just spoke: what is said in it is somebody's, like a file's text (E-1511). */
+export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string; shared?: boolean }
 
 /** How the platform writes down speech. `provider` "local" is a server on this machine; anything else is checked
  *  against the owner's provider terms before audio is sent to it. */
@@ -23,43 +25,75 @@ export interface Speech {
   synthesize?(text: string, signal?: AbortSignal, o?: { private?: boolean }): Promise<{ audio: Buffer; mime: string }>;
 }
 
-export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 20_000, convertMs: 30_000, maxPixels: 25_000_000, convertBytes: 400 * 1024 * 1024 };
-const prlimit = existsSync("/usr/bin/prlimit");
+export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 100_000, convertMs: 30_000, maxPixels: 25_000_000,
+  /** Megabytes for a program that opens a stranger's file: the most it may have, as prlimit counts it (ffmpeg's libraries alone are 53), and what an ordinary file really uses (measured 2026-12-22). */
+  pdf: [24, 12], voice: [80, 14], picture: [96, 58] } as const;
+const [prlimit, choom] = ["prlimit", "choom"].map((name) => existsSync(`/usr/bin/${name}`));
 
 /** Audio formats the speech engines read as they are; anything else (iPhone's .caf voice notes) is converted first. */
 const SPEECH_READY = new Set(["audio/mpeg", "audio/mp3", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm", "audio/flac"]);
 const VISION_READY = new Set<ImagePart["mediaType"]>(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
-// One conversion at a time; at most 4 wait, more get "couldn't open" rather than piling up in memory.
+// One program at a time, whether for a picture, a voice note or a PDF (E-1501): two would not fit beside the line in its 180 MB. At most
+// 4 wait, more get "couldn't open" rather than piling up in memory.
 let chain: Promise<unknown> = Promise.resolve();
 let waiting = 0;
-/** Runs ffmpeg on the bytes with fixed arguments; undefined when it is not installed, overloaded or fails. */
-export function convert(bytes: Buffer, out: { ext: string; args: string[] }, run: typeof spawn = spawn): Promise<Buffer | undefined> {
+function inTurn<T>(work: () => Promise<T | undefined>): Promise<T | undefined> {
   if (waiting >= 5) return Promise.resolve(undefined);
   waiting++;
-  const next = chain.then(() => convertNow(bytes, out, run)).finally(() => { waiting--; });
+  const next = chain.then(work).finally(() => { waiting--; });
   chain = next.catch(() => undefined);
   return next;
 }
 
-async function convertNow(bytes: Buffer, out: { ext: string; args: string[] }, run: typeof spawn): Promise<Buffer | undefined> {
-  const dir = mkdtempSync(join(tmpdir(), "impex-media-"));
+/**
+ * Whether a program that uses `mb` fits beside this service in the memory both may have together (systemd's MemoryMax); true where
+ * that is not known. When it runs out, the kernel ends a program or the line itself, and systemd may stop the service for either (E-1502).
+ */
+function fits(mb: number): boolean {
   try {
-    const src = join(dir, "in");
-    const dst = join(dir, `out.${out.ext}`);
-    writeFileSync(src, bytes, { mode: 0o600 });
-    const ok = await new Promise<boolean>((resolve) => {
-      // Hardened: local file input only, one thread, at most 25 megapixels decoded (a 731 KB PNG of 16000x16000 took
-      // 826 MB in review), and the child's address space capped where prlimit exists, so one upload cannot fill 1 GB.
-      // -filter_threads 1 too (E-278): under the address-space cap the scale filter's extra threads sometimes failed
-      // to start on a busy machine ("Resource temporarily unavailable"), turning an ordinary picture into "couldn't open".
+    const may = process.constrainedMemory(), own = Number(/^RssAnon:\s+(\d+)/m.exec(readFileSync("/proc/self/status", "utf8"))![1]) * 1024;
+    return !may || own + (mb + 4) * 1024 * 1024 <= may; // 4: what the kernel itself keeps for them
+  } catch { return true; }
+}
+
+/** Named at the start: without these settings the C library keeps what the program has given back, and a few files fill a small service (E-1502). */
+export const memoryWarnings = (env: Record<string, string | undefined>, may = process.constrainedMemory()): string[] =>
+  may > 0 && may < 300 * 1024 * 1024 && !env.MALLOC_ARENA_MAX ? ["This service has little memory and runs without the settings of deploy/impex-public-memory.conf: a few files at once can end it. Install that file for its unit."] : [];
+
+/**
+ * Runs a program that opens a stranger's file (E-1501). It has the memory ordinary files need and no more (a prepared PDF of 74 KB
+ * took 380 MB and ended the line for everybody); should memory run out all the same, it goes and the line stays; it is ended
+ * for good when its time is over; and it is told nothing of this service's environment, which holds keys.
+ */
+async function runOnFile(program: "ffmpeg" | "pdftotext", args: string[], [data, used]: readonly [number, number], run: typeof spawn): Promise<boolean> {
+  if (!fits(used)) return false;
+  // --data counts what the program writes to; --as, used before, also counted what its threads only reserve, so an ordinary file
+  // could fail on a busy machine. Small stacks: each thread's counts in full. --fsize: a small file can unpack to more than the disk has.
+  const command = [...(choom ? ["choom", "-n", "1000", "--"] : []), ...(prlimit ? ["prlimit", `--data=${data * 1024 * 1024}`, "--stack=1048576", "--fsize=16777216", "--"] : []), program, ...args];
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:PATH|TMPDIR|TMP|TEMP|LANG|LC_\w+|SYSTEMROOT|PATHEXT)$/i.test(k)));
+  return await new Promise((resolve) => {
+    const p = run(command[0]!, command.slice(1), { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs, killSignal: "SIGKILL", env });
+    p.on("error", () => resolve(false));
+    p.on("close", (code) => resolve(code === 0));
+  });
+}
+
+/** Runs ffmpeg on the bytes with fixed arguments; undefined when it is not installed, overloaded or fails. */
+export function convert(bytes: Buffer, out: { ext: "wav" | "m4a" | "jpg"; args: string[] }, run: typeof spawn = spawn): Promise<Buffer | undefined> {
+  return inTurn(async () => {
+    const dir = mkdtempSync(join(tmpdir(), "impex-media-"));
+    try {
+      const src = join(dir, "in");
+      const dst = join(dir, `out.${out.ext}`);
+      writeFileSync(src, bytes, { mode: 0o600 });
+      // Hardened: local file input only, one thread, at most 25 megapixels decoded (a 731 KB PNG of 16000x16000 took 826 MB in review).
+      // -filter_threads 1 too (E-278): under a memory cap the scale filter's extra threads sometimes failed to start on a
+      // busy machine ("Resource temporarily unavailable"), turning an ordinary picture into "couldn't open".
       const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(MEDIA_LIMITS.maxPixels), "-i", src, ...out.args, "-y", dst];
-      const p = prlimit ? run("prlimit", [`--as=${MEDIA_LIMITS.convertBytes}`, "--", "ffmpeg", ...args], { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs }) : run("ffmpeg", args, { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs });
-      p.on("error", () => resolve(false));
-      p.on("close", (code) => resolve(code === 0));
-    });
-    return ok ? readFileSync(dst) : undefined;
-  } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
+      return await runOnFile("ffmpeg", args, out.ext === "jpg" ? MEDIA_LIMITS.picture : MEDIA_LIMITS.voice, run) ? readFileSync(dst) : undefined;
+    } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
 }
 
 export const toSpeechWav = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "wav", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-ac", "1", "-ar", "16000", "-f", "wav"] }, run);
@@ -67,28 +101,42 @@ export const toSpeechWav = (b: Buffer, run?: typeof spawn) => convert(b, { ext: 
 const toSpeechM4a = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "m4a", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "48k", "-f", "ipod"] }, run);
 export const toJpeg = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "jpg", args: ["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2", "-f", "image2"] }, run);
 
+/** How long the sound in our own ffmpeg's M4A is, from its header; undefined when that is not where it should be. */
+const m4aSeconds = (b: Buffer) => { const at = b.indexOf("mvhd"); return at < 0 || at + 24 > b.length ? undefined : b.readUInt32BE(at + 20) / Math.max(1, b.readUInt32BE(at + 16)); };
 /** Time to convert one voice note and write it down, counted from when it is its turn. */
 const HEAR_MS = 60_000;
 // Voice notes that need converting go one at a time up to the finished text, in the order they came: a converted one is
 // larger than the file the caller made room for, and `convert` turns away whoever finds five waiting (E-1302).
 let converted: Promise<unknown> = Promise.resolve();
 
-/** Speech to text, or a plain reason it could not be done. `signal` ends the wait for a turn too. */
-export async function transcribe(a: TurnAttachment, speech: Speech | undefined, allowed: boolean, signal: AbortSignal, run?: typeof spawn, privateRequest = false): Promise<{ text: string } | { error: string }> {
+/**
+ * Speech to text, or a plain reason it could not be done. `signal` ends the wait for a turn too. `take` is asked for the seconds
+ * before they are sent: a text says why there is no room for them (`spent`), a function gives them back. `cut`: only the first
+ * five minutes were heard.
+ */
+export async function transcribe(a: TurnAttachment, speech: Speech | undefined, allowed: boolean, signal: AbortSignal, run?: typeof spawn, privateRequest = false, take: (seconds: number) => (() => void) | string = () => () => {}): Promise<{ text: string; cut?: true } | { error: string; spent?: true }> {
   if (!speech || !allowed) return { error: "I can't listen to voice notes here yet. Please type the message." };
   if (a.bytes.length > MEDIA_LIMITS.audioBytes) return { error: "That voice note is too long for me (about 5 minutes is the limit)." };
   const type = a.mime.toLowerCase().split(";")[0]!.trim();
-  const hear = async (audio: Buffer, mime: string): Promise<{ text: string } | { error: string }> => {
-    const text = (await speech.transcribe(audio, mime, AbortSignal.any([signal, AbortSignal.timeout(HEAR_MS)]), { private: privateRequest })).trim();
-    return text ? { text: text.slice(0, 8000) } : { error: "I couldn't hear any words in that voice note." };
+  const hear = async (audio: Buffer, mime: string, seconds: number | undefined): Promise<{ text: string; cut?: true } | { error: string; spent?: true }> => {
+    const back = take(seconds ?? MEDIA_LIMITS.audioSeconds);
+    if (typeof back === "string") return { error: back, spent: true };
+    const until = AbortSignal.any([signal, AbortSignal.timeout(HEAR_MS)]);
+    let text: string;
+    // What was sent and then given up on may have been written down all the same: only a refusal costs nothing.
+    try { text = (await speech.transcribe(audio, mime, until, { private: privateRequest })).trim(); } catch (e) { if (!until.aborted) back(); throw e; }
+    return text ? { text: text.slice(0, 8000), ...(seconds && seconds >= MEDIA_LIMITS.audioSeconds - 1 ? { cut: true } : {}) } : { error: "I couldn't hear any words in that voice note." };
   };
   try {
-    if (SPEECH_READY.has(type)) return await hear(a.bytes, type);
+    const local = speech.provider === "local"; // a server on this machine may read nothing but WAV
+    const said = /wav$/.test(type) ? checkWav(a.bytes) : undefined; // a sentence from a call page
+    // Only its length is known. Any other recording goes through ffmpeg, which ends it after five minutes: 20 KB can hold two
+    // hours, and that is all the speech the free service writes down in a day, for everybody together (E-1512).
+    if (said?.ok || (local && SPEECH_READY.has(type))) return await hear(a.bytes, type, said?.ok ? said.seconds : undefined);
     const mine = converted.then(async () => {
       signal.throwIfAborted();
-      const local = speech.provider === "local"; // a server on this machine may read nothing but WAV
       const audio = await (local ? toSpeechWav : toSpeechM4a)(a.bytes, run);
-      return audio ? await hear(audio, local ? "audio/wav" : "audio/mp4") : { error: "I couldn't open that voice note. Please type the message or try again." };
+      return audio ? await hear(audio, local ? "audio/wav" : "audio/mp4", local ? (audio.length - 44) / 32_000 : m4aSeconds(audio)) : { error: "I couldn't open that voice note. Please type the message or try again." };
     });
     converted = mine.catch(() => undefined);
     // Someone who says stop, or runs out of time, does not wait for the others in front.
@@ -111,89 +159,42 @@ export function textFile(a: TurnAttachment): string | undefined {
   if (!/^text\/(plain|csv|markdown|tab-separated-values)|^application\/(json|csv)/.test(mime) && !/\.(txt|csv|md|json|tsv)$/i.test(a.name ?? "")) return undefined;
   const text = a.bytes.subarray(0, MEDIA_LIMITS.textFileChars * 4).toString("utf8");
   if (text.includes("\u0000")) return undefined;
-  return text.slice(0, MEDIA_LIMITS.textFileChars);
+  return cutFile(text);
 }
 
+const GOES_ON = "\n[The file goes on; only its beginning was read.]";
+const cutFile = (text: string) => (text.length > MEDIA_LIMITS.textFileChars ? `${text.slice(0, MEDIA_LIMITS.textFileChars - GOES_ON.length)}${GOES_ON}` : text);
+
 const PDF_PAGES = 40, OFFICE_BYTES = 6 * 1024 * 1024;
+const isOffice = (a: TurnAttachment) => /officedocument\.(?:wordprocessingml|spreadsheetml|presentationml)/.test(a.mime) || /\.(?:docx|xlsx|pptx)$/i.test(a.name ?? "");
+/** A file that has to be opened by `documentText`: each costs the server work, so an account has a number of them a day. */
+export const isDocument = (a: TurnAttachment) => isOffice(a) || /^application\/pdf/.test(a.mime) || /\.pdf$/i.test(a.name ?? "");
 /**
  * The text of a PDF, Word, Excel or PowerPoint file (as untrusted text), or a plain reason it cannot be read; undefined for
- * any other kind of file. Office files are unpacked in memory up to a fixed size; a PDF goes through pdftotext with the
- * same limits as ffmpeg (ADR-0345).
+ * any other kind of file. Office files are unpacked in memory up to a fixed size; a PDF goes through pdftotext, in the same
+ * queue as ffmpeg (ADR-0345).
  */
 export async function documentText(a: TurnAttachment, run: typeof spawn = spawn): Promise<{ text: string } | { error: string } | undefined> {
   const name = a.name ? `“${a.name.slice(0, 60)}”` : "that file";
-  const office = /officedocument\.(?:wordprocessingml|spreadsheetml|presentationml)/.test(a.mime) || /\.(?:docx|xlsx|pptx)$/i.test(a.name ?? "");
-  const pdf = /^application\/pdf/.test(a.mime) || /\.pdf$/i.test(a.name ?? "");
-  if (!office && !pdf) return undefined;
+  if (!isDocument(a)) return undefined;
   let text: string | undefined;
-  if (office) { try { text = zipEntries(a.bytes).has("xl/workbook.xml") ? sheetText(a.bytes) : officeText(a.bytes, OFFICE_BYTES); } catch { return { error: `I couldn't open ${name}: it is damaged, protected or too large.` }; } }
+  if (isOffice(a)) { try { text = officeWords(a.bytes, OFFICE_BYTES, MEDIA_LIMITS.textFileChars); } catch { return { error: `I couldn't open ${name}: it is damaged, protected or too large.` }; } }
   else text = await pdfText(a.bytes, run);
   if (text === undefined) return { error: `I can't read PDFs right now; send ${name} as text or a picture of the page.` };
   text = text.replace(/[ \t]{3,}/g, "  ").replace(/\n{3,}/g, "\n\n").trim();
   // Only sheet or slide headings, or nothing: a scan has no text layer.
   if (!text.replace(/^== .*$/gm, "").trim()) return { error: `${name[0]!.toUpperCase()}${name.slice(1)} has no text in it that I can read (a scan?). Send a picture of the page instead.` };
-  return { text: text.length > MEDIA_LIMITS.textFileChars ? `${text.slice(0, MEDIA_LIMITS.textFileChars)}\n[The file goes on; only its beginning was read.]` : text };
+  return { text: cutFile(text) };
 }
 
-/**
- * An Excel file's cells, row by row with " | " between them (most text cells hold only a number into a shared list). One
- * pass over the tags, never a lazy match up to an end tag that may be missing: a stranger's file must not hold up the line.
- */
-function sheetText(bytes: Buffer): string {
-  const files = zipEntries(bytes, OFFICE_BYTES);
-  let left = OFFICE_BYTES;
-  const tags = (name: string) => {
-    const b = files.get(name)?.();
-    if (b && (left -= b.length) < 0) throw new Error("too large");
-    return (b?.toString("utf8") ?? "").matchAll(/<(\/?)([A-Za-z]+)\b([^<>]*)>|([^<]+)/g);
-  };
-  const shared: string[] = [];
-  let on = false, word = "";
-  for (const [, close, tag, , text] of tags("xl/sharedStrings.xml")) {
-    if (tag === "si") { if (close) shared.push(decodeXml(word)); word = ""; } else if (tag === "t") on = !close; else if (text && on) word += text;
-  }
-  const names = [...tags("xl/workbook.xml")].filter((m) => m[2] === "sheet").map((m) => decodeXml(/\bname="([^"]*)"/.exec(m[3]!)?.[1] ?? ""));
-  const out: string[] = [];
-  let size = 0;
-  const sheets = [...files.keys()].filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]));
-  for (const [i, file] of sheets.entries()) {
-    out.push(`== ${names[i] || file}`);
-    let row: string[] = [], type = "", col = 0;
-    for (const [, close, tag, attrs = "", text] of tags(file)) {
-      if (tag === "row") {
-        if (!close) { row = []; col = 0; continue; }
-        out.push(Array.from(row, (c) => c ?? "").join(" | "));
-        if ((size += out.at(-1)!.length) > MEDIA_LIMITS.textFileChars) return out.join("\n");
-      } else if (tag === "c" && !close) {
-        const ref = /\br="([A-Z]{1,3})\d+"/.exec(attrs)?.[1];
-        if (ref) col = Math.min(200, [...ref].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1);
-        type = /\bt="(\w+)"/.exec(attrs)?.[1] ?? "";
-        row[col] = "";
-        if (attrs.endsWith("/")) col++;
-      } else if (tag === "c") col++;
-      else if (tag === "v" || tag === "t") on = !close;
-      else if (text && on) row[col] = (row[col] ?? "") + (type === "s" ? shared[Number(text)] ?? "" : decodeXml(text));
-    }
-  }
-  return out.join("\n");
-}
-
-async function pdfText(bytes: Buffer, run: typeof spawn): Promise<string | undefined> {
+const pdfText = (bytes: Buffer, run: typeof spawn): Promise<string | undefined> => inTurn(async () => {
   const dir = mkdtempSync(join(tmpdir(), "impex-pdf-"));
   try {
     const src = join(dir, "in.pdf"), dst = join(dir, "out.txt");
     writeFileSync(src, bytes, { mode: 0o600 });
-    const args = ["-layout", "-q", "-l", String(PDF_PAGES), src, dst];
-    const o = { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs } as const;
-    const ok = await new Promise<boolean>((resolve) => {
-      // --fsize too: a small PDF can hold text that unpacks to far more than the disk has.
-      const p = prlimit ? run("prlimit", [`--as=${MEDIA_LIMITS.convertBytes}`, "--fsize=16777216", "--", "pdftotext", ...args], o) : run("pdftotext", args, o);
-      p.on("error", () => resolve(false));
-      p.on("close", (code) => resolve(code === 0));
-    });
-    return ok ? readFileSync(dst).subarray(0, 1024 * 1024).toString("utf8") : undefined;
+    return await runOnFile("pdftotext", ["-layout", "-q", "-l", String(PDF_PAGES), src, dst], MEDIA_LIMITS.pdf, run) ? readFileSync(dst).subarray(0, 1024 * 1024).toString("utf8") : undefined;
   } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
-}
+});
 
 /** Speech from the server's voice as an iMessage voice note, or undefined when it cannot be made. */
 export const toVoiceNote = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "m4a", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-vn", "-ac", "1", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "48k", "-f", "ipod"] }, run);
