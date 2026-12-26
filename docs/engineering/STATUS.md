@@ -50,6 +50,9 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   `git merge-base --is-ancestor <commit> <what runs there>`. Deployed is not live-verified: see "Verified capabilities vs not".
 - **Deploys to the owner's agent on the server without the PC (ADR-0409): works since 2026-12-25** (first one: PR 282, df7c4370, live 07:39Z, away about 50 s). A pull request with `[live]` in its title that names a green commit in
   `deploy/live.json`, merged on the owner's yes. That file says what the server runs, not the table above. Releases made that way lie in `/opt/impex-releases`.
+- The owner's private iMessage number is shut off for good (owner, 2026-12-26; disconnected 23:09 UTC, on the server and the PC). Only the public number runs.
+  On the owner's agent `GET /v1/photon` says "disconnected" and an unsigned `POST /photon/webhook` answers 404: that is right. Never reconnect it; after a
+  restore of an older data backup, disconnect it again.
 - Server (956 MB of RAM): each release is a new folder, chosen by the systemd drop-in `impex.service.d/98-photon-release.conf`. `~/impex` holds
   only the shared `.env` and `data/`; copying code there changes nothing that runs. IMPEX is capped at 600 MB plus 256 MB of swap
   (`deploy/impex-memory.conf`). No Chrome, so `site_check` reads files only (E-735). One change at a time: a second one can run it out of memory.
