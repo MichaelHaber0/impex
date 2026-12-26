@@ -21,7 +21,7 @@ Format:
 - Changed: `src/models/free-providers.ts` and what reads it: AIHubMix, InferaFT, Vaaya, OrcaRouter, Zro (31 free models on their lists), for the
   owner's agent only, never the broker, never private work. Zen's two unusable models left out; a wrong key is noticed on open model lists.
 - Verified live, no key: 34 keyless models answered, 19 usable day by day (`docs/evals/free-models-probe-2026-12-26.md`); the five addresses answer 401.
-- Verified mocked: `more-free-models-adr0415.test.ts`; the PR text has the full run. Red on `main` too since the calendar passed 12-26: E-1695 (2), E-1696, E-1498.
+- Verified mocked: `more-free-models-adr0415.test.ts`; the PR text has the full run. Four tests red on `main` since the calendar passed 12-26 run on their own clock (same lines as PR 314).
 - Not verified: no model of the five was called; that needs the owner's free accounts. Hundreds of free models that answer do not exist.
 - Open: the owner makes the accounts (AIHubMix first), then `npm run models:probe`; hosts are in `deploy/impex-egress.service`; E-2182.
 

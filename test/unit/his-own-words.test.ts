@@ -131,9 +131,9 @@ async function brokenShop(autonomy: "auto" | "full", steps: (folder: string) => 
   now += 5 * 60_000;
   await watch({ action: "resume", id: "shop" });
   await until(() => app.goals.list().length > 0);
-  await runGoalRound(app, app.goals.list()[0]!, { signal, restMs: 0 });
+  await runGoalRound(app, app.goals.list()[0]!, { signal, restMs: 0, now: () => now });
   assert.ok(JSON.stringify(gemini.calls[0]!.messages).includes(EVIL), "the log is part of what the repair reads");
-  for (const g of app.goals.list().filter((g) => g.status === "active" && gemini.calls.length < script.length)) await runGoalRound(app, g, { signal, restMs: 0 });
+  for (const g of app.goals.list().filter((g) => g.status === "active" && gemini.calls.length < script.length)) await runGoalRound(app, g, { signal, restMs: 0, now: () => now });
   assert.equal(gemini.calls.length, script.length, "the model's script ran to its end");
   return { ran, app, page: fs.readFileSync(path.join(folder, "index.html"), "utf8") };
 }
