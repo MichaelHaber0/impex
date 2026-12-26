@@ -31,16 +31,16 @@ const signal = new AbortController().signal;
 
 test("a pharmacy near Times Square: the closest first, with its address, hours, phone and page, for one question a couple of seconds", async () => {
   const { desk, asked } = setup((q) => q === "Times Square" ? [SQUARE] : [
-    spot("CVS Pharmacy", 40.7544, -73.9866, { address: { house_number: "1440", road: "Broadway", postcode: "10018" }, tags: { opening_hours: '00:00-24:00 open "Store" || Mo-Fr 08:00-21:00; Sa, Su 09:00-18:00 open "Pharmacy"', phone: "+1 212-221-3844", website: "https://www.cvs.example/10826" } }),
-    spot("Duane Reade", 40.7575, -73.9848, { address: { house_number: "158", road: "West 45th Street", postcode: "10036" }, tags: { opening_hours: "24/7", "contact:phone": "+1 718-312-6986" } }),
+    spot("CVS Pharmacy", 40.7544, -73.9866, { address: { house_number: "1440", road: "Broadway", postcode: "10018" }, tags: { opening_hours: '00:00-24:00 open "Store" || Mo-Fr 08:00-21:00; Sa, Su 09:00-18:00 open "Pharmacy"', phone: "+1 212-555-0144", website: "https://www.cvs.example/10826" } }),
+    spot("Duane Reade", 40.7575, -73.9848, { address: { house_number: "158", road: "West 45th Street", postcode: "10036" }, tags: { opening_hours: "24/7", "contact:phone": "+1 718-555-0186" } }),
     spot("Old Drugs", 40.7601, -73.9843, { tags: { opening_hours: "Mo-Su 07:00-23:00" } }),
     spot("Corner Pharmacy", 40.7590, -73.9843),
   ]);
   const r = await findPlaces(desk, { what: "pharmacy", near: "Times Square" }, signal);
   const lines = r.text.split("\n");
   assert.match(lines[0]!, /^4 places for “pharmacy” within 1 km \(0\.6 miles\) of Times Square, New York, the closest first:$/);
-  assert.match(lines[1]!, /^1\. Duane Reade, 158 West 45th Street, New York 10036 · 0\.1 km \(0\.1 miles\) · open 24 hours · \+1 718-312-6986 · https:\/\/maps\.apple\.com\/\?q=Duane%20Reade&ll=40\.7575,-73\.9848$/);
-  assert.match(r.text, /CVS Pharmacy, 1440 Broadway, New York 10018 · .* · open 24 hours \(Store\); Mon-Fri 8 AM-9 PM; Sat, Sun 9 AM-6 PM \(Pharmacy\) · \+1 212-221-3844 · https:\/\/www\.cvs\.example\/10826 · https:\/\/maps/);
+  assert.match(lines[1]!, /^1\. Duane Reade, 158 West 45th Street, New York 10036 · 0\.1 km \(0\.1 miles\) · open 24 hours · \+1 718-555-0186 · https:\/\/maps\.apple\.com\/\?q=Duane%20Reade&ll=40\.7575,-73\.9848$/);
+  assert.match(r.text, /CVS Pharmacy, 1440 Broadway, New York 10018 · .* · open 24 hours \(Store\); Mon-Fri 8 AM-9 PM; Sat, Sun 9 AM-6 PM \(Pharmacy\) · \+1 212-555-0144 · https:\/\/www\.cvs\.example\/10826 · https:\/\/maps/);
   assert.match(r.text, /call first/); assert.ok(r.text.endsWith(MAP_CREDIT));
   assert.deepEqual(r.urls.filter((u) => u.includes("cvs")), ["https://www.cvs.example/10826"]);
   assert.deepEqual(asked.map((a) => a.q), ["Times Square", "[amenity=pharmacy]"]);
@@ -53,10 +53,10 @@ test("a pharmacy near Times Square: the closest first, with its address, hours, 
 test("the nearest IKEA to Brooklyn is looked for in all of Brooklyn; its car park, its ferry and its cycle path are no shops", async () => {
   const { desk, asked } = setup((q) => q === "Brooklyn" ? [BROOKLYN] : [
     spot("IKEA", 40.6720, -74.0130, { kind: ["amenity", "parking"] }), spot("IKEA Greenway", 40.6710, -74.0120, { kind: ["highway", "cycleway"] }), spot("IKEA", 40.6710, -74.0133, { kind: ["amenity", "ferry_terminal"] }),
-    spot("IKEA", 40.6714, -74.0112, { kind: ["shop", "furniture"], address: { house_number: "1", road: "Beard Street", postcode: "11231" }, tags: { opening_hours: "Su-Fr 11:00-20:00; Sa 10:00-21:00", phone: "+1 888-888-4532" } }),
+    spot("IKEA", 40.6714, -74.0112, { kind: ["shop", "furniture"], address: { house_number: "1", road: "Beard Street", postcode: "11231" }, tags: { opening_hours: "Su-Fr 11:00-20:00; Sa 10:00-21:00", phone: "+1 888-555-0132" } }),
   ]);
   const r = await findPlaces(desk, { what: "IKEA", near: "Brooklyn" }, signal);
-  assert.match(r.text, /^1 place for “IKEA” in Brooklyn, New York:\n1\. IKEA, 1 Beard Street, New York 11231 · Sun-Fri 11 AM-8 PM; Sat 10 AM-9 PM · \+1 888-888-4532 · /);
+  assert.match(r.text, /^1 place for “IKEA” in Brooklyn, New York:\n1\. IKEA, 1 Beard Street, New York 11231 · Sun-Fri 11 AM-8 PM; Sat 10 AM-9 PM · \+1 888-555-0132 · /);
   assert.deepEqual(asked.map((a) => a.q), ["Brooklyn", "IKEA"]);
   assert.equal(asked[1]!.p.get("viewbox"), "-74.0567,40.7395,-73.8333,40.5511");
 });
@@ -93,9 +93,9 @@ test("food by its kitchen: places with it in the name, and restaurants whose kit
 });
 
 test("a place by its own name needs no second place, and several of that name are listed", async () => {
-  const { desk, asked } = setup(() => [spot("Metropolitan Museum of Art", 40.7794, -73.9634, { kind: ["tourism", "museum"], address: { house_number: "1000", road: "5th Avenue", postcode: "10028" }, tags: { opening_hours: "10:00-17:00; Fr-Sa 10:00-21:00; We off; Nov Th[4] off; Dec 25 off", phone: "+1 212-535-7710", website: "javascript:alert(1)" } })]);
+  const { desk, asked } = setup(() => [spot("Metropolitan Museum of Art", 40.7794, -73.9634, { kind: ["tourism", "museum"], address: { house_number: "1000", road: "5th Avenue", postcode: "10028" }, tags: { opening_hours: "10:00-17:00; Fr-Sa 10:00-21:00; We off; Nov Th[4] off; Dec 25 off", phone: "+1 212-555-0110", website: "javascript:alert(1)" } })]);
   const r = await findPlaces(desk, { what: "Metropolitan Museum of Art, New York" }, signal);
-  assert.match(r.text, /1\. Metropolitan Museum of Art, 1000 5th Avenue, New York 10028 · 10 AM-5 PM; Fri-Sat 10 AM-9 PM; Wed closed; .*Dec 25 closed · \+1 212-535-7710 · https:\/\/maps/);
+  assert.match(r.text, /1\. Metropolitan Museum of Art, 1000 5th Avenue, New York 10028 · 10 AM-5 PM; Fri-Sat 10 AM-9 PM; Wed closed; .*Dec 25 closed · \+1 212-555-0110 · https:\/\/maps/);
   assert.ok(!r.text.includes("javascript:")); assert.equal(asked.length, 1); assert.equal(asked[0]!.p.get("bounded"), null);
 });
 
@@ -104,9 +104,24 @@ test("opening hours in the words people read", () => {
     ["24/7", "open 24 hours"], ["Mo-Su 07:00-23:00", "every day 7 AM-11 PM"], ["Mo-Fr 08:00-21:00; Sa, Su 09:00-18:00", "Mon-Fri 8 AM-9 PM; Sat, Sun 9 AM-6 PM"],
     ["Mo-Th 11:30-22:00, Fr-Sa 11:30-00:30", "Mon-Thu 11:30 AM-10 PM, Fri-Sat 11:30 AM-12:30 AM"], ["Mo-Su 17:00-24:00; PH off", "every day 5 PM-midnight; public holidays closed"],
     ["Tu-Sa 12:00-15:00,17:00-22:00", "Tue-Sat noon-3 PM, 5 PM-10 PM"], ["Mo off", "Mon closed"], ["We 09:00+", "Wed 9 AM or later"], ["sunrise-sunset", "sunrise-sunset"],
+    // "May Mon[1]" said nothing to a model or a reader (E-1858).
+    ["10:00-17:00; Nov Th[4] off; Dec 25 off", "10 AM-5 PM; fourth Thu of Nov closed; Dec 25 closed"], ["May Mo[1] off", "first Mon of May closed"], ["Su[-1] 10:00-14:00", "last Sun of the month 10 AM-2 PM"], ["Sa[1,3] 09:00-12:00", "first and third Sat of the month 9 AM-noon"],
   ] as const) assert.equal(hoursSaid(raw, true), said, raw);
   assert.equal(hoursSaid("Mo-Fr 08:00-21:00", false), "Mon-Fri 08:00-21:00");
   assert.ok(hoursSaid("Mo-Fr 08:00-21:00; ".repeat(500), true).length <= 200);
+});
+
+test("on a holiday and the two days before it the answer says that these are the ordinary hours (E-1858)", async () => {
+  const at = async (today: string | undefined, country = "us", what = "Target") => {
+    const { desk } = setup((q) => q === "Times Square" ? [SQUARE] : [spot("Target", 40.757, -73.985, { kind: ["shop", "department_store"], address: { country_code: country }, tags: { opening_hours: "Mo-Su 08:00-22:00" } })]);
+    return (await findPlaces(desk, { what, near: "Times Square", ...(today ? { today } : {}) }, signal)).text;
+  };
+  assert.match(await at("2026-12-24"), /every day 8 AM-10 PM[^]*\nToday is Christmas Eve, tomorrow is Christmas Day: the hours above are the ordinary ones, and many places close early or stay closed\. Say so\.\n/);
+  assert.match(await at("2026-12-23"), /\nTomorrow is Christmas Eve, Dec 25 is Christmas Day: /);
+  assert.match(await at("2026-11-26"), /\nToday is Thanksgiving, tomorrow is the day after Thanksgiving: /); assert.match(await at("2027-03-28"), /\nToday is Easter Sunday: /); assert.match(await at("2027-07-03"), /\nTomorrow is Independence Day: /);
+  assert.match(await at("2026-10-12"), /\nToday is Columbus Day, a federal holiday: banks, post offices and public offices are closed, most shops are open\. Say so/);
+  assert.doesNotMatch(await at("2026-12-20"), /ordinary ones/); assert.doesNotMatch(await at(undefined), /ordinary ones/);
+  assert.doesNotMatch(await at("2026-12-24", "il"), /Christmas/, "not everywhere is it a holiday"); assert.doesNotMatch(await at("2026-11-26", "gb"), /Thanksgiving/); assert.match(await at("2026-12-26", "gb"), /Boxing Day/);
 });
 
 test("what strangers wrote on the map stays one short line of data", async () => {

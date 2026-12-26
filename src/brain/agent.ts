@@ -1717,7 +1717,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const canRunCommands = ["shell", "run_command", "server_shell", "pc_do"].some((name) => opts.tools.get(name) !== undefined);
         // VERIFY: the plan still has open steps, or the answer claims a change no tool made in this task.
         // Send the model back once; keep this answer as the draft.
-        const candidateProblem = evidenceProblem(answer);
+        // An "OK" to an earlier check stands for the answer it confirms, and is no answer of its own.
+        const candidateProblem = evidenceProblem(draft !== undefined && isAck(r.text) ? draft : answer);
         const wrongDay = wrongWeekday(answer, now()); // E-1603
         const planNudge = open.length && plan ? (canNudgePlan ? nudgeText(open, plan) : undefined) : undefined;
         const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined

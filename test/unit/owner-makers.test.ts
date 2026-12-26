@@ -1,6 +1,7 @@
 // Small programs, calendar events and contact cards on Michael's own line (ADR-0400, E-1846, E-1847). The models are scripted; the
 // box, the files and the store they go to are real.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { groupsFor } from "../../src/brain/intent.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
@@ -105,4 +106,29 @@ test("his words load the two groups, and everyday talk does not", () => {
   for (const text of ["track the price of the ps5 pro for me", "text me when apple goes under 200", "ping me once tickets are out"]) assert.ok(wants(text, "schedule"), text);
   // A request about a code project is work for the coding tools: "random" or "script" in it is what the code is about.
   for (const text of ["fix the failing tests in src/random.ts", "refactor the shuffle function in deck.js and run the tests"]) assert.ok(!wants(text, "program"), text);
+});
+
+const ffmpeg = (kind: string, name: string) => spawnSync("ffmpeg", ["-hide_banner", kind], { encoding: "utf8" }).stdout?.includes(name) ?? false;
+const needs = { skip: ffmpeg("-decoders", "librsvg") && ffmpeg("-encoders", "libmp3lame") ? false : "ffmpeg with SVG and MP3 is not installed" };
+
+test("a GIF, a sound and a drawing of a program reach him as files, without a question (E-1857)", needs, async () => {
+  const s = owner([
+    call("1", "make_animation", { filename: "Heart.gif", seconds: 0.5, width: 100, height: 100, code: "function frame(t) { return `<circle cx=\"50\" cy=\"50\" r=\"${10 + 20 * t}\" fill=\"crimson\"/>`; }" }),
+    call("2", "make_sound", { filename: "tune.mp3", tracks: ["C4 E4 G4:2"] }),
+    { reply: "Here are the heart and the tune." },
+    call("3", "run_program", { code: "saveFile('maze.svg', '<svg viewBox=\"0 0 10 10\"><rect x=\"1\" y=\"1\" width=\"8\" height=\"8\"/></svg>'); print('done')" }),
+    { reply: "Here is the maze." },
+  ]);
+  const r = await s.say("make a gif of a beating heart and a little ringtone to go with it");
+  assert.ok(["make_animation", "make_sound"].every((n) => names(s.gemini.calls[0]!).includes(n)), "his words load them");
+  assert.deepEqual(s.files(r.text).map((f) => [f.name, f.file?.contentType]), [["Heart.gif", "image/gif"], ["tune.mp3", "audio/mpeg"]]);
+  const maze = await s.say("make me a maze i can print");
+  assert.deepEqual(s.files(maze.text).map((f) => [f.name, f.file?.contentType]), [["maze.svg", "image/svg+xml"], ["maze.png", "image/png"]]);
+  assert.equal(s.asked(), 0);
+});
+
+test("his words load the makers of moving pictures and sounds, talk and code do not", () => {
+  const all = [{ name: "moving", description: "", tools: [] }] as unknown as Parameters<typeof groupsFor>[1];
+  for (const text of ["make a gif of a rocket", "create a ringtone", "make an mp3 of rain", "a short video that says happy birthday mia"]) assert.deepEqual(groupsFor(text, all), ["moving"], text);
+  for (const text of ["sounds good", "play some music on spotify", "fix the bug in the animation component and run the tests", "what's on my calendar"]) assert.deepEqual(groupsFor(text, all), [], text);
 });

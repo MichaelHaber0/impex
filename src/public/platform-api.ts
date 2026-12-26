@@ -464,7 +464,7 @@ export function platformApi(o: PlatformOptions) {
     if (path === "/api/tasks/cancel") { const b = await input(req, S.byId); send(res, 200, { ok: jobs.cancel(account, b.id) }); return true; }
     if (path === "/api/tasks/retry") { const b = await input(req, S.byId); send(res, 200, { ok: jobs.retryDead(account, b.id) }); return true; }
     if (path === "/api/tasks/result") { const b = await input(req, S.byId); send(res, 200, { result: jobs.result(account, b.id) ?? null }); return true; }
-    if (path === "/api/export") { await input(req, S.none); limit([{ key: `export:${account}`, max: 5, window: 3_600_000 }], "Exports are limited to five an hour."); send(res, 200, { ...t.export(), tasks: jobs.list(account, 200) }); return true; }
+    if (path === "/api/export") { await input(req, S.none); limit([{ key: `export:${account}`, max: 5, window: 3_600_000 }], "Exports are limited to five an hour."); send(res, 200, { ...t.export(), lists: o.chat.lists(account), tasks: jobs.list(account, 200) }); return true; }
     if (path === "/api/account/delete") {
       const b = await input(req, S.deleteAccount);
       const pw = accounts.attach((db) => db.prepare("SELECT hash FROM passwords WHERE account = ?").get(account));

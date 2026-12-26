@@ -6,10 +6,14 @@
 import { STRESS_TOOL } from "../models/stress.ts";
 import type { ToolSpec } from "../models/types.ts";
 import { ASKS_TO_DELETE } from "./told.ts";
+import { LINK_WORDS } from "../shared/link-words.ts";
+import { LIST_WORDS } from "../shared/list-words.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { MONEY_WORDS } from "../shared/money-words.ts";
+import { NEWS_WORDS } from "../shared/news-words.ts";
 import { PICTURE_WORDS } from "../shared/picture-words.ts";
 import { PLACE_WORDS } from "../shared/place-words.ts";
+import { MOVING_WORDS, SOUND_WORDS } from "../shared/moving-words.ts";
 import { PROGRAM_WORDS } from "../shared/program-words.ts";
 import { aboutSong, saysSong } from "../shared/song-words.ts";
 import { says } from "../shared/typos.ts";
@@ -53,7 +57,10 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
   { tools: ["find_song"], words: aboutSong },
   { tools: ["schedule_job", "list_jobs", "cancel_job"], words: WATCH_WORDS },
   { tools: ["make_file"],
-    words: /\b(?:csv|tsv|json|xml|ya?ml|svg|html?|css|markdown|srt|subtitles?|javascript|typescript|python|java|sql|(?:source )?code|scripts?|(?:web|landing|one)[- ]?(?:page|site)r?s?|(?:text|code|web|html?) files?|(?:as|in|into|send|make|give) (?:me )?(?:a|an|one) (?:(?!word|excel|pdf)\w+ )?file|\.\w{2,5} files?)\b/i },
+    words: /\b(?:csv|tsv|json|xml|ya?ml|svg|html?|css|markdown|srt|subtitles?|javascript|typescript|python|java|sql|(?:source )?code|scripts?|(?:web|landing|one)[- ]?(?:page|site)r?s?|(?:text|code|web|html?) files?|(?:as|in|into|send|make|give) (?:me )?(?:a|an|one) (?:(?!word|excel|pdf)\w+ )?file|\.\w{2,5} files?|(?:make|build|create|code|design|program|write)(?: me| us)? (?:(?!word|excel|pdf)[\w'’-]+ ){0,4}(?:pages?|apps?|games?|calculators?|quiz(?:zes)?|countdowns?|stopwatch))\b/i },
+  { tools: ["make_slides"], words: /\b(?:power ?points?|pptx?|slides?|slide ?(?:shows?|decks?)|presentations?|keynote|(?:pitch|slide) decks?)\b|מצגת|\bpr[eéä]sentaci[oó]n|\bpr[eéä]sentation|\bapresenta[cç]/iu },
+  { tools: ["make_animation"], words: MOVING_WORDS },
+  { tools: ["make_sound"], words: SOUND_WORDS },
   { tools: ["make_event"], words: /\b(?:calendars?|ics|(?:calendar |meeting |party )?invit(?:e|ation)s?|events?|appointments?|(?:class|work|practice|game|training) schedules?)\b/i },
   { tools: ["make_contact"], words: /\b(?:contact (?:cards?|files?)|v-?cards?|vcf|business cards?|(?:my|to|as a|new) contacts?|save (?:\w+ ){1,4}(?:number|contact))\b/i },
   { tools: ["make_qr"], words: /\b(?:qr|bar ?codes?|scan(?:nable)? codes?)\b/i },
@@ -61,7 +68,10 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
   { tools: ["make_picture"], words: PICTURE_WORDS },
   { tools: ["run_program"], words: PROGRAM_WORDS },
   { tools: ["find_places", "directions"], words: PLACE_WORDS.test },
+  { tools: ["one_tap_link"], words: LINK_WORDS },
+  { tools: ["lists"], words: LIST_WORDS },
   { tools: ["exchange_rate"], words: MONEY_WORDS },
+  { tools: ["news"], words: NEWS_WORDS },
   { tools: [STRESS_TOOL], words: aboutModelTest },
   { tools: ["world_clock"],
     words: /\b(?:what(?:['’]?s| is)? (?:the )?(?:current |exact |local )?time(?: is it)?(?! (?:does|do|should|will|did|are|was|limit|to|for))|(?:time|clock)(?: is it| zones?| difference| now| right now)? (?:in|at|over in|between) (?!a |an |the |my |time\b|once|all\b|least)|time (?:zones?|difference)|hours? (?:ahead|behind)|(?:their|your|my|local|\w+) time,? what|(?:late|early|morning|night|awake|asleep) (?:is it )?(?:in|there|over there)|\d ?[ap]\.?m\.? (?:in|(?:[a-z]{2,4}|their) (?:time|to|in)))\b|\bawake (?:now|right now|yet)\b/i },
@@ -94,6 +104,17 @@ export function offerTools(all: readonly ToolSpec[], text: string, recent: reado
   list = list.filter((s) => mail ? isMail(s) || WITH_MAIL.includes(s.name) : !isMail(s) || MAIL_GLANCE.includes(s.name));
   if (!mail) for (const name of FIRST_OUT) { if (list.length <= max) break; list = list.filter((s) => s.name !== name); }
   return list.slice(0, max);
+}
+
+/** Tools that answer straight away what a web search only finds pages about. */
+const DIRECT: ReadonlySet<string> = new Set(["find_places", "directions", "one_tap_link", "exchange_rate", "news", "world_clock"]);
+/**
+ * Said once under a search's result when the message has a tool of its own that was not used: in the live round six searches in a
+ * row for a flight's status or a shop's hours ended without an answer, with that tool on offer all the time.
+ */
+export function directNote(text: string, offered: readonly ToolSpec[], called: ReadonlySet<string>): string {
+  const on = onTopic(text, [], true), fit = offered.filter((s) => DIRECT.has(s.name) && on.has(s.name));
+  return fit.length && !fit.some((s) => called.has(s.name)) ? `\n\nThere is a tool for exactly this: ${fit.map((s) => s.name).join(", ")}. Use it before you search again.` : "";
 }
 
 /** What does most things there is no tool of its own for, with what it is for (a second look at a "no", ADR-0399). */

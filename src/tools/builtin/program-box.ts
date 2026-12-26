@@ -6,7 +6,7 @@
 import { readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export interface BoxJob { code: string; message: string; ms: number; bytes: number; out: number; files: number; fileChars: number; west: number; seed: number[]; random: string }
 export interface BoxResult { out: string; cut: boolean; value?: string; error?: string; files: { name: string; text: string }[] }
@@ -98,7 +98,7 @@ async function run(job: BoxJob, folder: string): Promise<BoxResult> {
   return JSON.parse(String(vm.dump(all))) as BoxResult;
 }
 
-if (import.meta.main) {
+if (process.argv[1] === fileURLToPath(import.meta.url)) { // import.meta.main is not there on Node 24.0 and 24.1 (E-104); program.ts names the real path
   const job = JSON.parse(await text(process.stdin)) as BoxJob;
   const answer = await run(job, process.argv[2]!).catch((e: unknown) => ({ failed: e instanceof Error ? e.message : String(e) }));
   process.stdout.write(JSON.stringify(answer));

@@ -108,7 +108,9 @@ test("the process around the engine is walled in too: it reads its own file and 
     const r = spawnSync(process.execPath, args, { env, encoding: "utf8" });
     const [readRepo, listRepo, write, start, thread, names] = JSON.parse(r.stdout) as [string, string, string, string, string, string[]];
     assert.deepEqual([readRepo, listRepo, write, start, thread], Array(5).fill("ERR_ACCESS_DENIED"), r.stderr);
-    assert.deepEqual(names.filter((n) => n !== "SystemRoot"), []);
+    // Windows gives every process these names of the computer and its user (libuv adds what is missing); IMPEX's settings are never among them.
+    const windows = process.platform === "win32" ? ["SYSTEMROOT", "HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "PATH", "SYSTEMDRIVE", "TEMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR"] : [];
+    assert.deepEqual(names.filter((n) => !windows.includes(n.toUpperCase())), []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

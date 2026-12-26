@@ -16,7 +16,7 @@ import { aside } from "./closing.ts";
 export function clockLine(now: number, zone: string | undefined, likely?: string, job = false): string {
   const at = (z: string) => `${localWhen(now, z)} (${localIso(now, z)})`;
   if (zone) return `Current time for the user: ${at(zone)}, in ${zone}.${job ? "" : " Every time they say or hear is in that zone."}`;
-  const time = likely ? `Current time for the user, by their phone number: probably ${at(likely)}. "Today", "tonight" and "tomorrow" count from that.` : `Current time: ${new Date(now).toISOString()} (UTC).`;
+  const time = likely ? `Current time for the user, by their phone number: probably ${at(likely)}. "Today", "tonight" and "tomorrow" count from that.` : `Current time: ${new Date(now).toISOString()} (UTC, a ${new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(now)}).`;
   return job ? time : `${time} ${likely ? "Their time zone is not known for sure. It is a guess" : "The user's time zone is not known"}: before anything at a clock time, ask which city they are in and call set_timezone, but not for a calendar file: it keeps the time as they said it. "In 20 minutes" needs no city: do it at once.`;
 }
 

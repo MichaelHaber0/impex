@@ -343,6 +343,8 @@ export interface OrchestratorOptions {
   /** Holds the lines of a song in an answer against the song (ADR-0378). `since`: when he wrote; `said`, `answered`: as for `firstCall`. */
   checkAnswer?: (m: { sessionId: string; asked: string; answer: string; since: number; said: readonly string[]; answered: string }) => CheckedAnswer;
   now?: () => number;
+  /** The network the tools use; a test hands in a stand-in, so that no tool of a scripted task reaches the real one. */
+  fetch?: typeof globalThis.fetch;
 }
 
 const RECENT_SAID = 30; // messages of the conversation in which a line he typed a moment ago is looked for
@@ -615,7 +617,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const task = continuing ? session.messages.slice(Math.max(0, lastTaskStart(session.messages))) : [];
       const afterStop = continuing && (h.resume === true || wasCutOff(task, OUTCOME_UNKNOWN));
       if (afterStop) {
-        const s = await settleActions(task, opts.tools, { signal: h.signal ?? new AbortController().signal, now: opts.now ?? Date.now, fetch: globalThis.fetch, sessionId: session.id });
+        const s = await settleActions(task, opts.tools, { signal: h.signal ?? new AbortController().signal, now: opts.now ?? Date.now, fetch: opts.fetch ?? globalThis.fetch, sessionId: session.id });
         if (s.settled) { opts.logger.info("actions_settled", { sessionId: session.id, settled: s.settled, unknown: s.unknown.length }); save(); }
       }
       const turnNote = continuing ? continuingNote(quoted, carried, h.resume === true, answers) : mayAnswer ? mayAnswerNote(mayAnswer) : rejected ? LAST_ANSWER_WRONG : "";
@@ -634,7 +636,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           autonomy,
           maxTokens: opts.maxTokens, sessionId: session.id, limits: withTime(deep ? deepLimits(opts.limits) : opts.limits, h.maxTimeMs), tasksFile: opts.tasksFile,
           ...(deep ? { deep: true } : {}),
-          ...(opts.now ? { now: opts.now } : {}),
+          ...(opts.now ? { now: opts.now } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}),
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
           ...(opts.groupMisfit ? { groupMisfit: (group: string) => opts.groupMisfit!(group, query) } : {}),
           ...(opts.preload ? { groupsFor: opts.preload } : {}),

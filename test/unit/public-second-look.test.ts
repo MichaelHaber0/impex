@@ -38,7 +38,7 @@ function setup(t: TestContext, script: (req: AdapterRequest, n: number) => Step,
   const conversation = platform.store.tenant(account).createConversation("c").id;
   platform.state.set(account, "zone", "America/New_York");
   const scheduled: string[] = [];
-  platform.chat.work = { schedule: (_: string, r: { what: string }) => { scheduled.push(r.what); return { id: "job-12345678", next: Date.now() + 60_000 }; }, status: () => undefined } as unknown as WorkDesk;
+  platform.chat.work = { schedule: (_: string, r: { what: string }) => { scheduled.push(r.what); return { id: "job-12345678", next: Date.now() + 60_000 }; }, status: () => undefined, working: () => false, repeating: () => [] } as unknown as WorkDesk;
   t.after(() => { accounts.close(); rmSync(dir, { recursive: true, force: true }); });
   const say = (text: string, more: Parameters<typeof platform.chat.turn>[3] = {}) => platform.chat.turn(account, conversation, text, more);
   return { say, asked, scheduled, stored: () => platform.store.tenant(account).messages(conversation, { limit: 50 }).map((m) => `${m.role}: ${m.text}`) };

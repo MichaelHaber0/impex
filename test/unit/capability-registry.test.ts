@@ -84,7 +84,8 @@ test("E-763: a need that names a service goes to that service, and a common word
   }
   assert.match(await route("list my open GitHub issues"), /^use github_read/, "a tool that is there and names the service comes first");
   // "send" alone made "send a fax" a job for `authorize`: a word that says only what is done, not to what, is no fit.
-  for (const need of ["send a fax", "order a pizza", "get a flight's status"]) assert.doesNotMatch(await route(need), /^use /, need);
+  for (const need of ["send a fax", "order a pizza"]) assert.doesNotMatch(await route(need), /^use /, need);
+  assert.match(await route("get a flight's status"), /^use one_tap_link /, "there is a tool for it since ADR-0400: a link that opens on that flight");
   // A need made of such words alone is answered by a tool that has them all; "news" is no plural of "new".
   for (const [need, tool] of [["write a file", "workspace_write"], ["show my list", "list_show"], ["add to my list", "list_add"], ["find a book", "find_books"], ["list my last goals", "list_goals"], ["read the news", "news"]] as const) {
     assert.match(await route(need), new RegExp(`^use ${tool} `), need);

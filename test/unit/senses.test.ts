@@ -15,6 +15,7 @@ import { ProviderFailure } from "../../src/models/errors.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { findFilesIn, pcTools, type PcExecResult } from "../../src/tools/builtin/pc.ts";
 import { renderScreen, screenActScript, screenReadScript } from "../../src/tools/builtin/screen.ts";
+import { groupsFor } from "../../src/brain/intent.ts";
 import { parseFeed, worldTools } from "../../src/tools/builtin/world.ts";
 import { createToolRegistry } from "../../src/tools/registry.ts";
 import { createVoice, isPhantom, VoiceError } from "../../src/voice/voice.ts";
@@ -397,4 +398,20 @@ test("wikipedia, news and exchange_rate answer from their keyless services; read
   assert.equal((await call("exchange_rate", { from: "usd", to: "xxx" })).isError, true);
   assert.match((await call("read_feed", { url: "http://192.168.1.1/feed" })).text, /not allowed \(local or private address\)/);
   for (const t of worldTools()) assert.deepEqual([t.risk, t.group], ["read_only", "world"]);
+});
+
+test("a question about what goes on in the world loads the news, in other words too (E-1854)", () => {
+  const groups = [{ name: "world", description: "", tools: [] }] as unknown as Parameters<typeof groupsFor>[1];
+  for (const ask of ["whats going on in israel", "catch me up on the election", "did anything big happen today", "what did i miss"]) assert.deepEqual(groupsFor(ask, groups), ["world"], ask);
+  for (const ask of ["whats going on with my order", "whats happening at 5", "catch me up on this project"]) assert.deepEqual(groupsFor(ask, groups), [], ask);
+});
+
+test("news still answers when Google's feed refuses the server: from the open sources (E-1854)", async () => {
+  const week = '<div class="current-events-main x"><span class="bday dtstart">2026-12-24</span><div class="current-events-content"><p><b>Sports</b></p><ul><li>Team Ada wins the cup. <a href="https://s.example/cup" class="external text">(S)</a></li></ul></div></div>';
+  const world = (feed: () => Response) => (async (url: string | URL) => (String(url).includes("news.google.com") ? feed() : String(url).includes("Current_events") ? new Response(week) : new Response("", { status: 404 }))) as typeof fetch;
+  for (const feed of [() => new Response("no", { status: 503 }), () => { throw new TypeError("fetch failed"); }, () => new Response("<html>Before you continue</html>")]) {
+    const news = await createToolRegistry(worldTools()).execute({ id: "1", name: "news", input: {} }, { signal, now: Date.now, fetch: world(feed) });
+    assert.match(news.text, /Team Ada wins the cup\. \(S\) https:\/\/s\.example\/cup[^]*CC BY-SA/);
+    assert.deepEqual(news.urls, ["https://s.example/cup"]);
+  }
 });

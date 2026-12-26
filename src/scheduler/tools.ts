@@ -11,7 +11,7 @@ import { marksFrom } from "../execution/handover.ts";
 
 export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule"] as const; // safe without asking
 export const SCHEDULE_GROUP = "schedule";
-export const SCHEDULE_DESCRIPTION = "reminders, recurring tasks and watches that run later on their own; to-do and grocery lists";
+export const SCHEDULE_DESCRIPTION = "reminders, recurring tasks and watches that run later; to-do and grocery lists";
 
 export function scheduleTools(schedule: Schedule): Tool<any>[] {
   const input = z

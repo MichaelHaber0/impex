@@ -111,7 +111,8 @@ test("E-1887: an order that is only nodded at (\"Will do!\") goes back too; one 
   for (first of ["Is that 5 AM or 5 PM?", "I can't do that right now.", "Your iPhone is not connected yet. Text me “connect my iPhone” first."]) {
     const from = s.asked.length;
     assert.deepEqual(await s.say(alice, "remind me at 6 to feed the cat"), [first]);
-    assert.equal(s.asked.length - from, 1, first);
+    // A no that nobody tried is looked at once more, with the tools for it, and then stands (ADR-0399).
+    assert.equal(s.asked.length - from, /^I can't do/.test(first) ? 2 : 1, first);
   }
 });
 

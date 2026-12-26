@@ -5,15 +5,14 @@ import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { z } from "zod";
 import { keptPrivate, showsKept } from "../models/private-data.ts";
+import { addItems, listName, whichItem, type ListItem, type Lists } from "../shared/lists.ts";
 import type { Tool } from "../tools/registry.ts";
 import { alike, nearest } from "../shared/typos.ts";
 
-export interface ListItem { text: string; done: boolean; added: string; due?: string; /** Written by a task that held his private business data (E-1498). */ private?: true }
-type Lists = Record<string, ListItem[]>;
-
-const norm = (name: string) => name.trim().toLowerCase().replace(/\s+list$/, "").replace(/[^a-z0-9 -]/g, "").trim() || "to-do";
-const ALIASES: Record<string, string> = { todo: "to-do", todos: "to-do", "to do": "to-do", tasks: "to-do", task: "to-do", grocery: "groceries", shopping: "groceries" };
-const key = (name: string) => ALIASES[norm(name)] ?? norm(name);
+export type { ListItem } from "../shared/lists.ts";
+const key = (name: string) => listName(name, "groceries");
+/** The names a mistyped one is measured against, beside the lists that are there. */
+const USUAL = ["to-do", "todo", "todos", "tasks", "task", "groceries", "grocery", "shopping"];
 
 export function createLists(file: string, warn?: (detail: string) => void) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -21,19 +20,12 @@ export function createLists(file: string, warn?: (detail: string) => void) {
   const disk = jsonFile<Lists>(file, { holds: "lists", indent: 2, ...(warn ? { warn } : {}), parse: (data) => objectOf(data) as Lists, empty: () => ({}) });
   const lists: Lists = disk.read();
   const save = () => disk.write(lists);
-  const find = (items: ListItem[], what: string) => {
-    const w = what.trim().toLowerCase();
-    const n = Number(w);
-    if (Number.isInteger(n) && n >= 1 && n <= items.length) return n - 1;
-    const exact = items.findIndex((i) => i.text.toLowerCase() === w);
-    return exact >= 0 ? exact : items.findIndex((i) => i.text.toLowerCase().includes(w));
-  };
   /** The list he means: a mistyped name is the list that is there ("grocreies"), not a second one (E-1534). */
   const meantBy = (name: string): string => {
     const k = key(name);
     if (Object.hasOwn(lists, k)) return k;
     const near = nearest(k, Object.keys(lists));
-    const usual = new Set([...Object.keys(ALIASES), ...Object.values(ALIASES)].filter((a) => nearest(k, [a])).map(key));
+    const usual = new Set(USUAL.filter((a) => nearest(k, [a])).map(key));
     return near ?? (usual.size === 1 ? [...usual][0]! : k);
   };
   return {
@@ -42,19 +34,13 @@ export function createLists(file: string, warn?: (detail: string) => void) {
     has: (name: string) => Object.hasOwn(lists, key(name)),
     add(name: string, items: string[], due?: string) {
       const k = meantBy(name), fresh = !Object.hasOwn(lists, k);
-      const list = (lists[k] ??= []);
-      const added: string[] = [];
-      for (const t of items.map((x) => x.trim()).filter(Boolean)) {
-        if (list.some((i) => !i.done && i.text.toLowerCase() === t.toLowerCase())) continue;
-        list.push({ text: t, done: false, added: new Date().toISOString(), ...(due ? { due } : {}), ...keptPrivate(t) });
-        added.push(t);
-      }
+      const { added } = addItems((lists[k] ??= []), items, (t) => ({ ...(due ? { due } : {}), ...keptPrivate(t) }));
       save();
       return { list: k, added, fresh };
     },
     done(name: string, what: string, remove = false) {
       const list = lists[remove ? key(name) : meantBy(name)] ?? [];
-      let at = find(list, what);
+      let at = whichItem(list, what);
       // "Got the mlik" ticks off the milk. What is deleted is only what he named.
       if (at < 0 && !remove) { const near = nearest(what, list.filter((i) => !i.done).map((i) => i.text)); at = near === undefined ? -1 : list.findIndex((i) => !i.done && i.text === near); }
       if (at < 0) return undefined;

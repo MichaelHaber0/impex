@@ -15,14 +15,16 @@ import { asksForFile, fileFrom, fileTools, fileWish, makeItNow, TurnFiles, type 
 import { helpLine, namesHelpLine } from "./help-line.ts";
 import { makerTools } from "./makers.ts";
 import { MapDesk } from "../tools/builtin/open-map.ts";
+import { NewsDesk } from "../tools/builtin/open-news.ts";
 import { PictureDesk, pictureTool } from "./pictures.ts";
+import { newsTool } from "./news.ts";
 import { placeTools, rateTool } from "./places.ts";
 import type { JobQueue } from "./jobs.ts";
 import { FILES_SYSTEM, firstLook, keptFileTools, NO_FILES_NOW, PICTURE_GONE, plainName } from "./kept-files.ts";
 import { documentText, isDocument, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
 import { isPhantom } from "../voice/voice.ts";
 import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
-import { offerAgain, offerTools } from "./tool-offer.ts";
+import { directNote, offerAgain, offerTools } from "./tool-offer.ts";
 import { callItNow, DONE, forgetTool, notDeleted, onlyForgets, type Forgot, type Undone } from "./forget.ts";
 import { ASKS_TO_DELETE, ordersDeletion } from "./told.ts";
 import type { MailService } from "./mail/service.ts";
@@ -30,6 +32,7 @@ import { REMINDER_KIND, reminderTools, timerFor, type ReminderPayload } from "./
 import { fitTheDates, promisesReminder, sameTimes, standsBehind, untrueReminder, withReminder } from "./promises.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
+import { keptLists, listsBear, listTool } from "./lists.ts";
 import { asksBack, claimsDeleted, CORRECTED, outsideClaim, saysAllGone, saysForgotten, saysIDeleted, tookTheOrder, unbackedClaims, type Told } from "./claims.ts";
 import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, notTwice, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatIsUnsure, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
 import { clockLine, sayWhen, span, timezoneTool, worldClock } from "./clock.ts";
@@ -115,10 +118,10 @@ const LINE_CALL_STYLE = `This is a live voice call the user opened from this cha
 const NOTE_STYLE = `The user wants this answer as a voice note: your reply is read out and sent as one, so write exactly the words to be spoken, in plain sentences, at most 150 words. ${TEXT_PART} Never say you cannot send audio.`;
 /** A step of a longer job: nobody is there to answer. */
 const BACKGROUND_STYLE = " You are working on a job in the background: nobody can answer a question now, so decide sensibly and say what you assumed. Reply in plain text.";
-const FINDING_TOOLS = new Set(["calculate", "search_memory", "research", "web_search", "read_page", "get_weather", "exchange_rate"]);
-const MAKERS = ["make_file", "make_event", "make_contact", "make_qr", "make_chart", "make_picture", "run_program"] as const;
+const FINDING_TOOLS = new Set(["calculate", "search_memory", "research", "web_search", "read_page", "get_weather", "exchange_rate", "news"]);
+const MAKERS = ["make_file", "make_slides", "make_event", "make_contact", "make_qr", "make_chart", "make_animation", "make_sound", "make_picture", "run_program"] as const;
 /** The map is not among them: its rules allow what a person asks for now, not questions that come back by themselves. */
-const BACKGROUND_TOOLS = new Set([...FINDING_TOOLS, "make_document", "make_spreadsheet", ...MAKERS]);
+const BACKGROUND_TOOLS = new Set<string>([...FINDING_TOOLS, "lists", "make_document", "make_spreadsheet", ...MAKERS]);
 /** How long a model may take when nobody is waiting: a report of two thousand tokens took the free ones over 40 seconds (E-1617). */
 const PATIENT_MS = 110_000;
 /** Tools, those of the iPhone with their action, that leave something which comes by itself (E-1887). */
@@ -132,7 +135,7 @@ const PLAN_OUT = 1_000;
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
-export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_picture: 10, run_program: 40, find_places: 30, directions: 20, exchange_rate: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, read_document: 30, submit_feedback: 10, call_listen: 150, call_speak: 300,
+export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_slides: 15, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_animation: 10, make_sound: 10, make_picture: 10, run_program: 40, find_places: 30, directions: 20, one_tap_link: 40, lists: 200, news: 30, exchange_rate: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, read_document: 30, submit_feedback: 10, call_listen: 150, call_speak: 300,
   set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, read_file: 100, forget_file: 30, forget_memory: 20, stress_test_models: 10 } as const;
 /** A failure's words come from tools the owner's own line shares ("tell Michael plainly ..."): here the person is this user (E-1484). */
 const forThisUser = (text: string) => text.replace(/\bMichael(?: Haber)?\b/g, "the user");
@@ -140,8 +143,8 @@ const SUSPENDED = "This account is suspended. Contact support.";
 /** So much of one message is read. iMessage lets a person send 250,000 characters, and while one is read nobody else's is (E-1748). */
 const TYPED_CHARS = 40_000;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
-const TOOL_MS: Record<string, number> = { research: 130_000, forget_memory: 60_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, make_chart: 40_000, make_picture: 130_000, run_program: 45_000, find_places: 50_000, directions: 50_000, exchange_rate: 15_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
-const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600, stress_test_models: 8_000, run_program: 6_000 };
+const TOOL_MS: Record<string, number> = { research: 130_000, forget_memory: 60_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, make_chart: 40_000, make_animation: 100_000, make_sound: 60_000, make_picture: 130_000, run_program: 45_000, find_places: 50_000, directions: 50_000, one_tap_link: 45_000, news: 30_000, exchange_rate: 15_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000 };
+const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600, stress_test_models: 8_000, run_program: 6_000, news: 7_000, lists: 8_000 };
 /** The memory of a public user's program; the owner's may use twice that (PROGRAM_LIMITS). */
 const PROGRAM_BYTES = 16 * 1024 * 1024;
 /** Chats whose last web pages are held in memory: a few hundred kilobytes at most. */
@@ -203,6 +206,7 @@ export class PlatformChat {
   private readonly forecasts: Forecasts = new Map();
   private readonly pictures: PictureDesk;
   private readonly map: MapDesk;
+  private readonly news: NewsDesk;
   private readonly jobs: Pick<JobQueue, "enqueue" | "waiting" | "cancel"> | undefined;
   private readonly now: () => number;
   private readonly mail: MailService | undefined;
@@ -237,6 +241,7 @@ export class PlatformChat {
     this.fetch = o.fetch ?? publicFetch;
     this.pictures = new PictureDesk({ fetch: this.fetch });
     this.map = new MapDesk({ fetch: this.fetch, site: () => this.site });
+    this.news = new NewsDesk({ fetch: this.fetch });
   }
 
   /** One planning call for research: only the question goes out (no saved memory, no tools), through the $0 gate. */
@@ -293,7 +298,8 @@ export class PlatformChat {
       },
     };
     const w = webTools(web, this.fetch);
-    const f = fileTools(files, (x) => web.linked(x, "document"), asksForFile(request)), make = makerTools(files, { tainted: () => web.tainted, now: this.now, linked: (x) => web.linked(x, "document") }), places = placeTools({ desk: this.map, web });
+    const box = { bytes: PROGRAM_BYTES, room: () => this.memoryLimit === undefined || roomFor(this.memoryLimit) };
+    const f = fileTools(files, (x) => web.linked(x, "document"), asksForFile(request)), make = makerTools(files, { tainted: () => web.tainted, now: this.now, box, linked: (x) => web.linked(x, "document") }), places = placeTools({ desk: this.map, web, now: this.now, zone: () => this.state?.zone(t.account) });
     const abilities: Ability<any>[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
       declare({ tool: calculate, permissions: [], cost: "$0" }),
       declare({ tool: worldClock({ now: this.now, zone: () => this.state?.zone(t.account) }), permissions: ["tenant.settings"], cost: "$0" }),
@@ -306,16 +312,21 @@ export class PlatformChat {
       declare({ tool: songTool(this.songs, { conversation: () => `${t.account}:${conversation}`, outside: (words) => { web.tainted = true; return web.wrap("a music library", words); } }), permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.find_song, concurrent: 3 }),
       declare({ tool: places.find, permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.find_places, concurrent: 3 }),
       declare({ tool: places.way, permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.directions, concurrent: 3 }),
+      declare({ tool: places.link, permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.one_tap_link, concurrent: 3 }),
+      declare({ tool: newsTool({ desk: this.news, web }), permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.news, concurrent: 3 }),
       declare({ tool: rateTool, permissions: ["net.public.read"], cost: "$0", perDay: ALLOWANCES.exchange_rate, concurrent: 4 }),
       declare({ tool: f.document, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_document }),
       declare({ tool: f.spreadsheet, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_spreadsheet }),
       declare({ tool: make.file, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_file }),
+      declare({ tool: make.slides, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_slides }),
       declare({ tool: make.event, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_event }),
       declare({ tool: make.contact, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_contact }),
       declare({ tool: make.qr, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_qr }),
       declare({ tool: make.chart, permissions: ["turn.files"], cost: "$0", perDay: ALLOWANCES.make_chart, concurrent: 2 }),
+      declare({ tool: make.animation, permissions: ["program.sealed", "turn.files"], cost: "$0", perDay: ALLOWANCES.make_animation }),
+      declare({ tool: make.sound, permissions: ["program.sealed", "turn.files"], cost: "$0", perDay: ALLOWANCES.make_sound }),
       declare({ tool: pictureTool(files, { desk: this.pictures, web, userText }), permissions: ["net.public.read", "turn.files"], cost: "$0", perDay: ALLOWANCES.make_picture, concurrent: 3 }),
-      declare({ tool: programTool({ message: () => [userText, ...files.sent.map((f) => f.text)].join("\n"), zone: () => this.state?.zone(t.account), save: make.textFile, bytes: PROGRAM_BYTES, room: () => this.memoryLimit === undefined || roomFor(this.memoryLimit) }),
+      declare({ tool: programTool({ message: () => [userText, ...files.sent.map((f) => f.text)].join("\n"), zone: () => this.state?.zone(t.account), save: make.textFile, ...box }),
         permissions: ["program.sealed", "turn.files"], cost: "$0", perDay: ALLOWANCES.run_program }),
     ];
     abilities.push(declare({ tool: forgetTool({
@@ -361,6 +372,7 @@ export class PlatformChat {
       );
     }
     const zone = () => state?.zone(t.account);
+    if (state) abilities.push(declare({ tool: listTool({ account: t.account, state, web, userText }), permissions: ["tenant.memory.read", "tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.lists }));
     if (state) abilities.push(declare({ tool: timezoneTool({ account: t.account, state, tainted: () => web.tainted, now: this.now, changed: (z) => this.work?.rezone(t.account, z) }), permissions: ["tenant.settings"], cost: "$0", perDay: ALLOWANCES.set_timezone }));
     if (this.phones) {
       const p = phoneTools({ link: this.phones.of(t.account), sent: this.phones.sent(t.account), web, said: said.map((m) => m.text), zone, now: this.now });
@@ -389,6 +401,9 @@ export class PlatformChat {
     }
     return abilityRegistry(t.account, only ? abilities.filter((a) => only.has(a.tool.name)) : abilities, this.budget);
   }
+
+  /** The account's kept lists, for its own download. */
+  lists(account: string) { return this.state ? keptLists(this.state, account) : {}; }
 
   /** What the call page may do for this account now: write down speech, speak with the server's voice. */
   callAbilities(account: string, privateRequest = false): { listen: boolean; speak: boolean } {
@@ -670,14 +685,15 @@ export class PlatformChat {
       // same tool; its own words are never the answer, because a made-up line reads exactly like a real one.
       const spoken = (answer: string) => { const link = linkIn(answer); return !o.voice ? answer : o.voice === true || !link ? withoutLink(answer) : `${withoutLink(answer)}\n[text]\n${link}`; };
       const called = new Set<string>(); // tools called in this turn, whether or not they worked
-      const lookup = async (call: ToolCall, strange = false) => {
+      const lookup = async (call: ToolCall, strange = false, after = "") => {
         o.onStep?.(call.name);
         called.add(call.name);
         const out: ToolResult = strange ? { text: `${call.name} is not available in this message.`, isError: true } : await tools.execute(call, { signal: AbortSignal.any([AbortSignal.timeout(TOOL_MS[call.name] ?? 5_000), ...(o.signal ? [o.signal] : [])]), now: Date.now, fetch: this.fetch });
-        if (!out.isError) did.add(call.name);
+        // Looking at a list puts nothing on it.
+        if (!out.isError) did.add(call.name === "lists" && (call.input as { do?: unknown }).do === "show" ? "lists_seen" : call.name);
         const given = web.clip(out.isError ? forThisUser(out.text) : out.text, OUTPUT_CHARS[call.name] ?? 4000);
         steps.push({ call, text: given, failed: out.isError, ...(out.unknown ? { unknown: true } : {}) });
-        messages.push({ role: "tool", toolCallId: call.id, text: given, ...(out.isError ? { isError: true } : {}) });
+        messages.push({ role: "tool", toolCallId: call.id, text: `${given}${after}`, ...(out.isError ? { isError: true } : {}) });
         return out;
       };
       const only = bg || images.length || fileTexts.length || !aboutLast ? undefined
@@ -759,6 +775,7 @@ export class PlatformChat {
         const again = sentence === undefined ? undefined : offerAgain(usable(), text, sentence, talk, { called, tried, zoneKnown: zone !== undefined });
         return sentence === undefined || !again || (tried && !again.fit.length) ? undefined : { sentence, note: secondLookNote("the user", again.fit, again.wide) };
       };
+      let directed = false; // directNote is said once
       for (let round = 0; !(only && (reply || round >= 3)); round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         if (held && Date.now() > heldUntil) break; // there is an answer: nobody waits long for a better one
@@ -928,7 +945,9 @@ export class PlatformChat {
           if (look) read++;
           // A page can name a tool this message has nothing to do with: a model that does what it says changes nothing (E-1510).
           const strange = web.tainted && !offered.some((s) => s.name === call.name) && tools.get(call.name)?.risk !== "read_only";
-          const out = await lookup(call, strange);
+          const direct = call.name === "web_search" && !directed ? directNote(text, offered, new Set([...called, ...calls.map((c) => c.name)])) : "";
+          if (direct) directed = true;
+          const out = await lookup(call, strange, direct);
           if (only && call.name === only.name && !out.isError && out.answer) { if (out.unsure) otherwise = spoken(out.answer); else reply = spoken(out.answer); }
         }
         if (forgot.lines.length && onlyForgets(text)) { held = reply = ""; break; } // its own sentence is the whole answer
@@ -937,11 +956,15 @@ export class PlatformChat {
       if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
       unfinished ||= Boolean(written) && !reply;
       reply = `${written}${reply}`.trim();
+      // "Yes, milk is on your list" of an earlier day is judged by the list itself.
+      const bears = (r: string): ReadonlySet<string> => (this.state && listsBear(this.state, account, r) ? new Set([...did, "lists"]) : did);
       if (no) {
         const nothing = !reply || saysOk(reply);
         if (did.size > no.done) reply = nothing ? "" : reply;
-        else if (nothing || outsideClaim(reply, wished, did) || unbackedClaims(reply, did, Boolean(this.phones)).length) reply = no.reply;
+        else if (nothing || outsideClaim(reply, wished, did) || unbackedClaims(reply, bears(reply), Boolean(this.phones)).length) reply = no.reply;
       }
+      // A model's own way of naming a file it made ("sandbox:/tune.mp3") opens nowhere; the file itself is attached.
+      reply = reply.replace(/!?\[([^\]\n]{1,200})\]\(sandbox:[^)\n]{0,300}\)/g, "$1").replace(/[ \t]*\(?\bsandbox:[^\s)]{1,300}\)?/g, "");
       const sung = only || reply || held ? "" : checked("").text; // a tool found the song and no model said so
       if (sung) reply = sung;
       if (!only && (reply || held)) {
@@ -994,7 +1017,7 @@ export class PlatformChat {
       if (history.some((m) => m.role === "assistant" && m.text.includes("[Sent "))) did.add("make_document"); // it may speak of that one
       if (this.work?.status(account)) did.add("list_jobs"); // one does run or wait
       const untrue = promised(reply);
-      const claims = bg ? [] : unbackedClaims(reply, did, Boolean(this.phones), unsure, { text: typed, ...(!o.voice && [...back, text].some(ordersFile) ? { file: request, onlyThat: Boolean(madeNone()) && reply.length < 200 } : {}), known: (u) => web.vouched.has(u) || web.listed.has(u), earlier, waits: (said) => standsBehind(said, { waiting: waiting(), now: this.now(), ...(own() ? { zone: own()! } : {}) }) });
+      const claims = bg ? [] : unbackedClaims(reply, bears(reply), Boolean(this.phones), unsure, { text: typed, ...(!o.voice && [...back, text].some(ordersFile) ? { file: request, onlyThat: Boolean(madeNone()) && reply.length < 200 } : {}), known: (u) => web.vouched.has(u) || web.listed.has(u), earlier, waits: (said) => standsBehind(said, { waiting: waiting(), now: this.now(), ...(own() ? { zone: own()! } : {}) }) });
       for (const c of untrue ? withReminder(claims, untrue.note) : claims) reply = `${reply}\n\n${c}`;
       const refused = steps.some((x) => x.failed && x.call.name.startsWith("forget_")) && ![...did].some((n) => tools.get(n)?.risk !== "read_only");
       if (refused ? tried || claimsDeleted(reply) || (forgot.closest !== undefined && tookTheOrder(reply)) : left && !forgot.lines.length && standing(left, reply)) reply = `${reply}\n\n${notDeleted(left ?? forgot.undone?.(), forgot.closest, reply.includes("?"))}`;
