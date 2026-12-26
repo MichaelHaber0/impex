@@ -4,6 +4,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export const RETENTION_MS = 30 * 24 * 60 * 60_000;
+/** Before the digest of a read mark's event: it is kept so that it counts once, but he wrote nothing with it. */
+const READ_MARK = "read:";
 export const receiptDigest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 export interface PhotonWork {
@@ -66,7 +68,7 @@ export function photonReceipts(file: string): RecordPhotonReceipt {
       db.exec("BEGIN IMMEDIATE");
       db.prepare("DELETE FROM photon_inbox WHERE received_at < ?").run(now - RETENTION_MS);
       const accepted = db.prepare("INSERT OR IGNORE INTO photon_receipts VALUES (?, ?, ?)")
-        .run(receiptDigest([scope, eventId]), receiptDigest([scope, messageId]), now).changes === 1;
+        .run((work?.content.type === "message.read" ? READ_MARK : "") + receiptDigest([scope, eventId]), receiptDigest([scope, messageId]), now).changes === 1;
       const payload = JSON.stringify(work);
       const made = accepted && work ? db.prepare("INSERT INTO photon_inbox (chat, payload, received_at) VALUES (?, ?, ?)").run(work.chat, payload, now).lastInsertRowid : undefined;
       db.exec("COMMIT");
@@ -76,13 +78,13 @@ export function photonReceipts(file: string): RecordPhotonReceipt {
   };
 }
 
-/** When the last verified owner message arrived (epoch ms), or undefined when none did (or the ledger does not exist yet). */
+/** When the last verified owner message arrived (epoch ms; a read mark is none), or undefined when none did (or the ledger does not exist yet). */
 export function lastPhotonReceivedAt(file: string): number | undefined {
   let db: DatabaseSync;
   try { db = new DatabaseSync(file, { readOnly: true }); } catch { return; }
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'photon_receipts'").get()) return;
-    const row = db.prepare("SELECT MAX(received_at) AS at FROM photon_receipts").get() as { at?: number | null } | undefined;
+    const row = db.prepare("SELECT MAX(received_at) AS at FROM photon_receipts WHERE event NOT LIKE ?").get(READ_MARK + "%") as { at?: number | null } | undefined;
     return typeof row?.at === "number" ? row.at : undefined;
   } finally { db.close(); }
 }

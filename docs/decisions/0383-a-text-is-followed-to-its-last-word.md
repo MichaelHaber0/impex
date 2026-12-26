@@ -85,7 +85,7 @@ confirmation is there soon: 116 of 118 at IMPEX's first question, at most 32 sec
 ## How it was checked
 Mocked: a stand-in for Photon that answers in the shape of its documentation, read by the real SDK, the real ledger, channel and notifier
 (`photon-confirmation.test.ts`, `photon-delivery.test.ts`, `public-line-load.test.ts`, `imessage-line-view.test.ts`). Each cause has a
-test that failed before; the second copy was also tested by breaking its code in 39 ways, each noticed, and at random: in 3,200 made-up
+test that failed before; the second copy was also tested by breaking its code in 44 ways, each noticed, and at random: in 5,000 made-up
 worlds (Photon loses texts and answers late, wrongly or not at all, IMPEX is killed in the middle of requests, he reads and writes at any
 time) no text stood twice and none vanished without a word; `photon-lost-texts-random.test.ts` repeats 40 of them in every run. Live on the server since
 2026-12-24 22:40Z: the look-ups and Photon's reasons (the numbers above). Not live: the new notices, and taking a text back.

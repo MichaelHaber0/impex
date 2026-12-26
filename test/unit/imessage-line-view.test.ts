@@ -47,7 +47,10 @@ test("paired with traffic: last inbound time, last reply state, counts, and his 
     { role: "user", text: "internal nudge", internal: true },
   ]);
   photonReceipts(receiptFile)("scope", "evt1", "msg1", now());
-  advance(5 * 60_000);
+  advance(4 * 60_000);
+  assert.ok(photonReceipts(receiptFile)("scope", "evt2", "msg2", now(), { chat: "chat", messageId: "msg2", content: { type: "message.read" } }));
+  assert.ok(!photonReceipts(receiptFile)("scope", "evt2", "msg2", now(), { chat: "chat", messageId: "msg2", content: { type: "message.read" } }), "a read mark counts once, too");
+  advance(60_000);
   const row = outbox.enqueue("chat", "origin", 0, { type: "text", format: "plain", text: "hello" });
   assert.ok(row);
   const text = view.describe();

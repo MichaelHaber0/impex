@@ -26,8 +26,8 @@ function sender(t: TestContext, o: { elsewhere?: boolean; takesBack?: boolean; s
   const outbox = createPhotonOutbox(db, () => clock, o.sealed ? { notes } : {});
   const photon: {
     says: Record<string, SubmitResult>; down: boolean; refuses?: number; asked: string[]; sent: number; texts: string[]; keys: Set<string>;
-    slow: number; unsend: "works" | "accepted" | "refused" | "no answer" | "error 503" | "error 408"; takenBack: string[]; gone: Set<string>; hiccups: number;
-  } = { says: {}, down: false, asked: [], sent: 0, texts: [], keys: new Set(), slow: 0, unsend: "works", takenBack: [], gone: new Set(), hiccups: 0 };
+    slow: number; slowLook: number; unsend: "works" | "accepted" | "refused" | "no answer" | "error 503" | "error 408"; takenBack: string[]; gone: Set<string>; hiccups: number;
+  } = { says: {}, down: false, asked: [], sent: 0, texts: [], keys: new Set(), slow: 0, slowLook: 0, unsend: "works", takenBack: [], gone: new Set(), hiccups: 0 };
   const warnings: string[] = [];
   const notices: DeliveryNotice[] = [];
   const start = () => createPhotonDelivery({
@@ -41,6 +41,7 @@ function sender(t: TestContext, o: { elsewhere?: boolean; takesBack?: boolean; s
     },
     lookup: async (_chat, id) => {
       photon.asked.push(id);
+      clock += photon.slowLook;
       if (photon.down) throw new Error("fetch failed");
       return { ...(photon.says[id] ?? { status: "dispatched" }), ...(photon.gone.has(id) ? { deleted: true } : {}) };
     },
@@ -453,14 +454,15 @@ test("one chat that never confirms anything does not stop the others", async (t)
   assert.deepEqual(s.photon.texts, ["one", "one", "two", "two"]);
 });
 
-test("the parts of one reply are sent again in their order, also when Photon takes its time", async (t) => {
-  for (const unsend of ["works", "accepted"] as const) {
+test("the parts of one reply are sent again in their order, also when Photon takes its time or IMPEX was stopped as it asked", async (t) => {
+  for (const unsend of ["works", "accepted", "stopped"] as const) {
     const s = sender(t, { takesBack: true });
-    s.photon.unsend = unsend;
+    if (unsend !== "stopped") s.photon.unsend = unsend;
     await s.send(["a", "b", "c"].map((x) => (x + " ").repeat(1_400)).join("\n\n"));
     const parts = s.photon.texts.slice();
     assert.ok(parts.length >= 3, `${parts.length} parts`);
-    await s.pass(MIN);
+    if (unsend === "stopped") { for (const row of s.outbox.unconfirmed()) s.outbox.takeBack(row.key); s.off(MIN); } // Photon did it, nobody heard
+    else await s.pass(MIN);
     for (let i = 1; i <= parts.length; i++) s.photon.gone.add("m" + i);
     await s.pass(MIN);
     assert.deepEqual(s.photon.texts, [...parts, ...parts], unsend);
@@ -531,6 +533,15 @@ test("after two minutes a text cannot be taken back any more, so it is not tried
   await s.send(["a", "b", "c"].map((x) => (x + " ").repeat(1_400)).join("\n\n"));
   await s.pass(2 * MIN);
   assert.deepEqual(s.photon.takenBack, ["m2", "m3"], "the time was up before the third part");
+});
+
+test("while Photon is slow each text is taken back right after its last look, not after the looks at all of them", async (t) => {
+  const s = sender(t, { takesBack: true });
+  for (const text of ["one", "two", "three", "four"]) await s.send(text);
+  s.off(MIN);
+  s.photon.slowLook = 20_000;
+  await s.delivery.takeBackLost();
+  assert.deepEqual([s.photon.asked, s.photon.takenBack], [["m1", "m2", "m3"], ["m1", "m2"]], "no time is left after the third look, so the fourth text is not even looked at");
 });
 
 test("a text that was taken back is sent again whatever happens in between: no answer, a restart, Photon down, his own answer", async (t) => {
@@ -776,6 +787,19 @@ test("on the real line a read mark is no answer: a lost text still comes again w
   await s.pass(0);
   assert.deepEqual(s.paths.filter((p) => p.startsWith("DELETE")), ["DELETE /v1/projects/pho_prj_local/messages/pho_msg_out2"]);
   assert.deepEqual(s.texts().slice(1), ["Goal\n\nYour report is ready.", "Goal\n\nYour report is ready."]);
+});
+
+test("on the real line a read mark is no answer after a restart either", async (t) => {
+  const s = await line(t);
+  s.unsend.works = true;
+  await s.tell("Your report is ready.");
+  t.mock.timers.tick(5_000);
+  s.ingest({ type: "message.read" }, { parentMessageId: "pho_msg_out1" });
+  await s.pass(0);
+  await s.restart();
+  await s.pass(MIN);
+  await s.pass(0);
+  assert.deepEqual(s.paths.filter((p) => p.startsWith("DELETE")), ["DELETE /v1/projects/pho_prj_local/messages/pho_msg_out2"]);
 });
 
 test("on the real line the words a shortcut on his phone reads are not sent twice", async (t) => {

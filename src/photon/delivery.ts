@@ -265,12 +265,14 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
       outbox.keepOld(TAKE_BACK_WITHIN_MS);
       const retry = unclear ?? new Set(outbox.unconfirmed().flatMap((r) => r.again === "asked" ? r.key : []));
       unclear = new Set();
-      const rows = [...[...retry].flatMap((key) => outbox.get(key) ?? []), ...outbox.lost(LOST_AFTER_MS)];
-      if (rows.length) await ask(rows); // one last look
+      const rows = [...[...retry].flatMap((key) => outbox.get(key) ?? []), ...outbox.lost(LOST_AFTER_MS)].sort((a, b) => a.createdAt - b.createdAt || a.part - b.part);
+      const late = (row: OutboxRow) => outbox.now() - row.createdAt >= TAKE_BACK_WITHIN_MS;
       for (const row of rows) {
+        if (late(row)) continue;
+        await ask([row]); // one last look, for each on its own: when Photon is slow, looking at all of them first would use up the time
         // He wrote after it: he has seen it and may have answered, or he asks again himself.
         if ((deps.wroteAt?.(row.chat) ?? 0) > row.createdAt) continue;
-        if (outbox.now() - row.createdAt >= TAKE_BACK_WITHIN_MS || !outbox.takeBack(row.key)) continue;
+        if (late(row) || !outbox.takeBack(row.key)) continue;
         try { await deps.takeBack(row.chat, row.providerId!); }
         catch (error) {
           const status = (error as { status?: unknown } | null)?.status;
