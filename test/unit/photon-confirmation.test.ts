@@ -422,7 +422,7 @@ test("a second copy that Photon refuses is told at once: no sender is left who c
   assert.deepEqual(s.notices.map((n) => n.text), [`This text did not reach you:\n- 8:01 AM: "Your report is ready." (http 403)\n${ASK_AGAIN}`]);
 });
 
-test("while his phone is off only the first text goes out twice, and it starts again once something arrived", async (t) => {
+test("while his phone is off the texts after a second copy do not go out twice, and it starts again once something arrived", async (t) => {
   const s = sender(t, { takesBack: true });
   for (const text of ["one", "two", "three"]) { await s.send(text); await s.pass(20 * MIN); }
   assert.deepEqual([s.photon.takenBack, s.photon.texts], [["m1"], ["one", "one", "two", "three"]]);
@@ -594,6 +594,14 @@ test("when Photon has a hiccup as it is asked to take a text back, it is asked o
   answered.writes();
   await answered.pass(HOUR);
   assert.deepEqual([answered.photon.takenBack, answered.photon.sent], [["m1"], 1]);
+
+  const stopped = sender(t, { takesBack: true });
+  await stopped.send("Your report is ready.");
+  await stopped.pass(30_000);
+  stopped.outbox.takeBack(stopped.outbox.unconfirmed()[0]!.key); // noted, and IMPEX is stopped before Photon hears of it
+  stopped.off(30_000);
+  await stopped.pass(MIN);
+  assert.deepEqual([stopped.photon.takenBack, stopped.photon.sent], [["m1"], 2]);
 
   const late = await begin(1);
   late.photon.unsend = "refused"; // because the first request was done after all, and that shows only later

@@ -131,8 +131,9 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
   // When each open part was last asked about. In memory: after a restart every open part is asked about once.
   const asked = new Map<string, number>();
   let silent = false;
-  // Texts Photon was asked to take back without a clear answer; asked once more while there is time. In memory, like `asked`.
-  const unclear = new Set<string>();
+  // Texts Photon was asked to take back without a clear answer; asked once more while there is time. Unset until the first round, which
+  // starts with those an earlier run had noted: it may have been stopped before Photon heard of it.
+  let unclear: Set<string> | undefined;
   /** Asks Photon what became of these parts and writes down what is new; a text that is taken back by now goes out again. Returns how many had news. */
   async function ask(rows: readonly OutboxRow[]): Promise<number> {
     let news = 0;
@@ -262,8 +263,8 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
     async takeBackLost(): Promise<void> {
       if (!deps.takeBack) return;
       outbox.keepOld(TAKE_BACK_WITHIN_MS);
-      const retry = new Set(unclear);
-      unclear.clear();
+      const retry = unclear ?? new Set(outbox.unconfirmed().flatMap((r) => r.again === "asked" ? r.key : []));
+      unclear = new Set();
       const rows = [...[...retry].flatMap((key) => outbox.get(key) ?? []), ...outbox.lost(LOST_AFTER_MS)];
       if (rows.length) await ask(rows); // one last look
       for (const row of rows) {
