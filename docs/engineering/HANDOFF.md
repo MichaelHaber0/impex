@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: a Chrome that starts slowly no longer costs the browser for the session (Claude Code, branch claude/project-thread-715u7p; E-2205)
+- Changed: `src/browser/internal.ts` (`ensure`): waits 30 s instead of 15, then ends the Chrome it started itself, waits until it is gone and starts a second one; after two failures none is left on `data/browser-profile`, so the browser server's own Chrome can start there. One that IMPEX did not start is never ended.
+- Cause: read from the code and the log, not reproduced on Windows. "Already in use" can only come from the browser server's own Chrome, which runs only after `ensure` gave up.
+- Verified: four new tests, three red before; a real Chrome on Linux, stopped with its profile locked, was replaced after 7.6 s (4 s limit). Limit: where Chrome never starts, the browser tools connect up to about a minute later.
+
 ## 2026-12-27: the bugs in Grok's notes (Claude Code, branch claude/project-thread-yj3luv; E-2235, 36 GitHub issues)
 - Changed: `server.ts` (all bodies through one check, every running answer of a conversation ends with Stop), `sessions.ts` (a damaged conversation says so and harms no other), `json-store.ts` `listIn` (a file without its list is damage), `memory/store.ts` (locked and read again before each change), `skills.ts` (`removed`), `browser/internal.ts` (own Chrome known by its profile folder, ports 9333 to 9336), `agent.ts` (a "no" stays a no; a source nobody opened), `cli/here.ts`, `logger.ts`.
 - Verified: `notes-bugs.test.ts` (19) and the tests around each area. Two real Chromes side by side, the log page in a real Chrome, two real processes writing notes. Models scripted.

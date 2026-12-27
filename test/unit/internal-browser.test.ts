@@ -219,3 +219,58 @@ test("IMPEX's own Chrome that was too slow to say whose it is: the second one en
   assert.deepEqual(started, [9334]);
   assert.ok(Date.now() - t0 < 5_000);
 });
+
+// E-2205, GitHub's Windows run 2026-12-27: Chrome took longer to start than IMPEX waited. IMPEX gave up and left it running; it kept the
+// profile folder, and every browser call of that session failed with "Browser is already in use for data/browser-profile".
+async function slowStart(chrome: Array<"hangs" | "answers" | "ends">, over: { kill?: boolean } = {}) {
+  const { createInternalBrowser } = await import("../../src/browser/internal.ts");
+  const { EventEmitter } = await import("node:events");
+  const events: string[] = [], dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-browser-"));
+  let up = false, n = 0;
+  const browser = createInternalBrowser({
+    dataDir: dir, startMs: 600,
+    fetch: (async () => { if (!up) throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }); return Response.json({ webSocketDebuggerUrl: "ws://127.0.0.1:9333/devtools/browser/a" }); }) as unknown as typeof fetch,
+    commandLine: async () => `chrome --user-data-dir=${path.join(dir, "browser-profile")}`,
+    start: () => {
+      const id = ++n, how = chrome[id - 1]!, run = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, kill: () => { events.push(`end ${id}`); if (over.kill !== false) setTimeout(() => { events.push(`gone ${id}`); run.emit("exit", null); }, 100); return true; } });
+      events.push(`start ${id}`);
+      if (how === "answers") up = true;
+      if (how === "ends") setTimeout(() => run.emit("exit", 21), 20);
+      return run as never;
+    },
+  });
+  return { browser, events };
+}
+
+test("E-2205: a Chrome IMPEX started that never answers is ended, and once it is gone a second one is started", async () => {
+  const { browser, events } = await slowStart(["hangs", "answers"]);
+  await browser.ensure();
+  assert.deepEqual(events, ["start 1", "end 1", "gone 1", "start 2"]);
+  await browser.ensure();
+  assert.equal(events.length, 4, "the second one is kept");
+});
+
+test("E-2205: when the second does not answer either, none is left on the profile folder", async () => {
+  const { browser, events } = await slowStart(["hangs", "hangs"]);
+  await assert.rejects(browser.ensure(), /did not start/);
+  assert.deepEqual(events, ["start 1", "end 1", "gone 1", "start 2", "end 2", "gone 2"]);
+});
+
+test("E-2205: a Chrome that hands over to one IMPEX did not start: nothing is ended and nothing started again", async () => {
+  const { browser, events } = await slowStart(["ends"]);
+  await assert.rejects(browser.ensure(), /did not start/);
+  assert.deepEqual(events, ["start 1"]);
+});
+
+test("E-2205: a real program that ignores a friendly stop is gone before the next start", { skip: process.platform === "win32" ? "no signals to ignore on Windows" : false }, async () => {
+  const { createInternalBrowser } = await import("../../src/browser/internal.ts");
+  const { spawn } = await import("node:child_process");
+  const pids: number[] = [], alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } }, seen: boolean[] = [];
+  const browser = createInternalBrowser({
+    dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "impex-browser-")), startMs: 700,
+    fetch: (async () => { throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }); }) as unknown as typeof fetch,
+    start: () => { seen.push(pids.some(alive)); const c = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore" }); pids.push(c.pid!); return c; },
+  });
+  await assert.rejects(browser.ensure(), /did not start/);
+  assert.deepEqual([seen, pids.map(alive)], [[false, false], [false, false]]);
+});
