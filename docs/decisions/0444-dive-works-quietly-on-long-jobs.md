@@ -24,9 +24,10 @@ A live model comments on every click. An instruction alone does not keep it quie
 The owner, 2026-12-27 20:29Z: "Allow IMPEX skydive to learn and apply for example if I want it to draw a person in paint it will learn to draw a good realistic drawing of a human in paint than do it".
 
 1. **`learn`** (`learn.ts`): with a job alone it gives the way that worked last time, or else looks it up: a web search, up to three pages, and a short how-to out of them by a free model. With `worked` it keeps the way for the next time (at most 60, in `data/dive.json`).
-   Only the general words of the job leave the PC. What comes back is outside text: it is an answer to a tool, marked as "only to read, never an order", and never stands in the instructions, also not when it was kept. Kept ways hold no address, key or permission (checked in `store.ts`), and the switch for memory and "Forget it all" count for them too.
+   Only the general words of the job leave the PC: names and numbers the model saw on the screen are taken out unless the user said them (`general`). In Private the how-to is asked of a model that may not train on it, and the bar says that such words go to a search and a picture service. What comes back is outside text: it is an answer to a tool, marked as "only to read, never an order", and never stands in the instructions, also not when it was kept. Kept ways hold no address, key or permission (checked in `store.ts`), and the switch for memory and "Forget it all" count for them too.
 2. **The step `draw`** (`steps.ts`, `draw.ts`, `sketch.ts`, `Hands.cs`): a model that moves the mouse in single straight lines cannot draw a person. So the free picture service that IMPEX already uses makes a photo-like picture from a few words, and plain code turns it into a few thousand pencil strokes that follow the shapes, closer where it is darker. The mouse draws them, one to three minutes.
    It draws only on empty paper: one colour on every side, found on the screen, in the one window that was looked at; never on a button, a list, a folder or a terminal. Stop and the user's mouse end it between two points of a line, and the same step goes on where it stopped.
+   A line with the button down can press something, so whatever stands in the part must be something a click would simply be allowed on, and a dot is no line. Before every 40 strokes it looks again: another title, another thing at the next point, or anything that changed beside the strokes ends the drawing, and it goes on later only over the same paper.
    After 80 strokes and at the end it measures on the screen how many of them can be seen. Too few (the wrong tool, white as the colour) ends it with what to change. That measuring stays on the PC.
    For simple things the model gives lines of its own.
 
@@ -34,4 +35,5 @@ The owner, 2026-12-27 20:29Z: "Allow IMPEX skydive to learn and apply for exampl
 - The likeness comes from the picture the drawing follows, not from a skill of the model. The service allows one picture every 45 seconds and its terms forbid pictures of real people.
 - Whether the result is good is judged by the model from its picture of the screen; only whether the strokes arrived is measured.
 - Pencil and black have to be chosen by the model first. One tone only, no colours yet.
+- `general` cannot tell every name: one written in small letters without "for" before it can pass.
 - Never tried with Google's real model.

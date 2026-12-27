@@ -92,4 +92,9 @@ test("names and numbers the model saw on the screen do not leave with a search o
   assert.equal(general("draw Lincoln in Paint", "learn to draw lincoln"), "draw Lincoln in Paint");
   assert.equal(general("Weber@home C:\\Users\\anna", ""), "");
   assert.equal(general("a realistic old man", ""), "a realistic old man");
+  assert.equal(general("fix the invoice for anna weber in excel", ""), "fix the invoice for in excel");
+  assert.equal(general("letter to sam about a job", ""), "letter to about a job");
+  assert.equal(general("how to shade a face", ""), "how to shade a face");
+  assert.equal(general("write 給王小明的信", ""), "write");
+  assert.equal(general("draw ein Haus", "zeichne ein haus"), "draw ein Haus");
 });

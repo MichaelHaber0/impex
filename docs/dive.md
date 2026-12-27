@@ -9,7 +9,7 @@ Not tried yet with Google's real service, a real model for Private, a real micro
 2. Press **Ctrl+Shift+Space**, or right-click the IMPEX icon by the clock and choose **Open Dive**.
 3. The first time it asks who may look at your screen:
    - **Live**: sees and hears you as it happens, with Google's free Gemini. Google may keep what it gets, and people there may see it.
-   - **Private**: nothing goes to Google and no picture leaves the PC. Slower, and it only knows the names of buttons and fields.
+   - **Private**: nothing goes to Google and no picture leaves the PC. Slower, and it only knows the names of buttons and fields. When it looks something up or draws, a few general words go to a web search and the picture service.
 4. Say or type what you want. You do not have to wait until it is done: new words change the job.
 
 Does it work here? Settings, **Setup status**, row "Dive": ready or not, and what is missing. If another program holds the keys it says so there and in the bar;

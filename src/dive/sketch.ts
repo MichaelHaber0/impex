@@ -161,3 +161,17 @@ export function arrived(before: Grey, after: Grey, wanted: Uint8Array): number {
   for (let i = 0; i < wanted.length; i++) if (wanted[i]) { should++; if (Math.abs(before.d[i]! - after.d[i]!) >= 6) did++; }
   return should ? did / should : 0;
 }
+
+/** Whether anything but the strokes changed: a page, a box or a button that came there. Spots right beside a stroke do not count. */
+export function disturbed(before: Grey, after: Grey, drawn: Uint8Array): boolean {
+  const { w, h } = before;
+  let free = 0, other = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let near = false;
+    for (let b = Math.max(0, y - 1); b <= Math.min(h - 1, y + 1) && !near; b++) for (let a = Math.max(0, x - 1); a <= Math.min(w - 1, x + 1); a++) if (drawn[b * w + a]) { near = true; break; }
+    if (near) continue;
+    free++;
+    if (Math.abs(before.d[y * w + x]! - after.d[y * w + x]!) >= 6) other++;
+  }
+  return other > Math.max(12, free * 0.005);
+}

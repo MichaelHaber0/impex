@@ -5,8 +5,8 @@
 import { setTimeout as pause } from "node:timers/promises";
 import type { Autonomy } from "../governor.ts";
 import { EFFECTS, parseKeys, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
-import { COARSE, overlap, paper, readLines, sheet } from "./draw.ts";
-import { arrived, gridFor, inked, sketch, type Grey, type Stroke } from "./sketch.ts";
+import { COARSE, ends, isPress, overlap, paper, readLines, sheet } from "./draw.ts";
+import { arrived, disturbed, gridFor, inked, sketch, type Grey, type Stroke } from "./sketch.ts";
 import type { PictureMaker } from "./picture.ts";
 import { HandsError, was, type Hands, type Was } from "./hands.ts";
 import { BUTTON, changesLine, copiesHere, copiesSecret, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
@@ -29,7 +29,7 @@ export interface Draft {
   /** That was so once in this talk: Windows can keep a list of what was copied. */
   secretBefore?: boolean;
   /** A drawing that is not finished, or was just now. */
-  drawing?: { what: string; win: number | undefined; on: Rect; strokes: Stroke[]; done: number; at: number };
+  drawing?: { what: string; win: number | undefined; title: string; on: Rect; strokes: Stroke[]; done: number; at: number; before?: Grey };
 }
 export const newDraft = (): Draft => ({ wrote: new Map() });
 const DRAFT_MS = 15 * 60_000;
@@ -370,15 +370,25 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       if (there.app === "explorer" || isTerminal(there, control) || NO_CANVAS.test(control.type)) throw new Error(`There is ${quoted(control.name || control.type || there.title)}, not an empty canvas. Open a drawing program such as Paint first.`);
       return { control, front: there, at: p };
     };
-    /** Lines may go over what is drawn already, so there an empty paper proves nothing: no button, field or list may stand in the part. */
-    const onlyCanvas = async (on: Rect) => {
-      const { items } = await w.hands.controls(on);
-      const hit = items.find((c) => NO_CANVAS.test(c.type) && c.x >= on.x && c.x <= on.x + on.w && c.y >= on.y && c.y <= on.y + on.h);
-      if (hit) throw new Error(`${quoted(hit.name || hit.type)} stands in that part. Give a part of the canvas alone.`);
-      for (const fx of [0.02, 0.5, 0.98]) for (const fy of [0.02, 0.5, 0.98]) await where({ x: Math.round(on.x + fx * on.w), y: Math.round(on.y + fy * on.h) });
+    /** A line with the button down can press what is under it. So nothing may stand in the part that a click would not simply be allowed on. */
+    const harmless = async (seen: Seen) => {
+      const d = await judged({ do: "click" } as Step, seen);
+      if (d.do !== "allow" || BUTTON.test(seen.control?.type ?? "")) throw new Error(`${quoted(seen.control?.name || seen.control?.type || seen.front.title)} stands in that part, and drawing there would press it. Give a part of the canvas alone.`);
+    };
+    const onlyCanvas = async (on: Rect, points: readonly Point[]) => {
+      const { items, front: there } = await w.hands.controls(on);
+      for (const c of items) {
+        if (c.x < on.x || c.x > on.x + on.w || c.y < on.y || c.y > on.y + on.h) continue;
+        if (NO_CANVAS.test(c.type)) throw new Error(`${quoted(c.name || c.type)} stands in that part. Give a part of the canvas alone.`);
+        if (c.name) await harmless({ control: { name: c.name, type: c.type, around: [] }, front: there, at: { x: c.x, y: c.y } });
+      }
+      const nine = [0.02, 0.5, 0.98].flatMap((fx) => [0.02, 0.5, 0.98].map((fy) => ({ x: Math.round(on.x + fx * on.w), y: Math.round(on.y + fy * on.h) })));
+      for (const p of [...nine, ...points.map((q) => ({ x: on.x + q.x, y: on.y + q.y }))]) await harmless(await where(p));
     };
     const first = await where(middle);
-    if (own && box) await onlyCanvas(box);
+    const title = (f: Front) => f.title.replace(/[*•●]/g, "").trim();
+    /** The paper is as it was, but for what was drawn: no other page, box or button came there. */
+    const untouched = (before: Grey, now: Grey, on: Rect, strokes: readonly Stroke[]) => !disturbed(before, now, inked(strokes, on.w, on.h, before.w, before.h));
     const seenAt = async (): Promise<Rect | undefined> => {
       const s = w.screen();
       return paper(await w.hands.grey(s, Math.ceil(s.w / COARSE), Math.ceil(s.h / COARSE)), s, middle);
@@ -388,8 +398,12 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
 
     let job = w.draft.drawing;
     let done = 0;
-    const blank = (on: Rect): Grey => { const cols = Math.ceil(on.w / COARSE), rows = Math.ceil(on.h / COARSE); return { w: cols, h: rows, d: new Uint8Array(cols * rows).fill(255) }; };
-    if (!own && job && job.what === words && job.win === first.front.win && job.done > 0 && job.done < job.strokes.length && Date.now() - job.at < DRAFT_MS && await share(blank(job.on), job.on, job.strokes.slice(0, job.done)) > 0.6) done = job.done;
+    const goesOn = async (): Promise<boolean> => {
+      if (own || !job?.before || job.what !== words || job.win !== first.front.win || job.title !== title(first.front) || job.done === 0 || job.done >= job.strokes.length || Date.now() - job.at >= DRAFT_MS) return false;
+      const did = job.strokes.slice(0, job.done), now = await shot(job.on);
+      return untouched(job.before, now, job.on, did) && arrived(job.before, now, inked(did, job.on.w, job.on.h, now.w, now.h)) > 0.6;
+    };
+    if (await goesOn()) done = job!.done;
     else {
       const free = await seenAt();
       const on = own && box ? box : free && (box ? overlap(free, box) : own ? free : sheet(free));
@@ -404,10 +418,13 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         strokes = sketch(await w.hands.picture(file, size.w, size.h), on.w, on.h);
         if (strokes.length < 20) return { why: "The picture to draw after was almost empty. Say in more words what to draw." };
       }
-      job = { what: words, win: first.front.win, on, strokes, done: 0, at: Date.now() };
+      if (strokes.some(isPress)) strokes = strokes.filter((s) => !isPress(s));
+      if (!strokes.length) return { why: "Every line has to be at least a few points long: a dot would be a click." };
+      job = { what: words, win: first.front.win, title: title(first.front), on, strokes, done: 0, at: Date.now() };
       if (!own) w.draft.drawing = job;
     }
     const { on, strokes } = job!, from = done;
+    await onlyCanvas(on, own ? ends(strokes) : []);
     const look = async (): Promise<Seen> => {
       const [a, b] = [await where({ x: on.x + 2, y: on.y + 2 }), await where({ x: on.x + on.w - 3, y: on.y + on.h - 3 })];
       if (a.front.win !== first.front.win || b.front.win !== first.front.win) throw new Error(CHANGED);
@@ -415,12 +432,18 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     };
     let share1 = 0, bad = false;
     const did = await safely({ ...step, do: "drag" }, look, async () => {
-      const before = await shot(on);
+      const before = job!.before && from > 0 ? job!.before : await shot(on);
+      job!.before = before;
       w.pointer(toShare({ x: on.x, y: on.y }, w.screen()), step);
       while (done < strokes.length) {
         await w.untilWritten?.();
         still();
         const some = strokes.slice(done, done + AT_ONCE);
+        if (done > from) {
+          const now = await where({ x: on.x + some[0]![0]!, y: on.y + some[0]![1]! });
+          await harmless(now);
+          if (now.front.win !== first.front.win || title(now.front) !== title(first.front) || !untouched(before, await shot(on), on, strokes.slice(0, done))) throw new Error("Something else came up where the drawing is, so I stopped. Look at the screen.");
+        }
         await w.hands.strokes({ x: on.x, y: on.y }, first.front.win, some);
         done += some.length;
         job!.done = done;

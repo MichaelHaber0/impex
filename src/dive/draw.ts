@@ -43,6 +43,19 @@ export function sheet(p: Rect): Rect {
 }
 
 const MOST_LINES = 400, MOST_POINTS = 4000;
+/** Too short to be a line: with the button down it is a click. In real pixels. */
+export const isPress = (s: Stroke): boolean => {
+  let far = 0;
+  for (let i = 2; i + 1 < s.length; i += 2) far = Math.max(far, Math.abs(s[i]! - s[0]!), Math.abs(s[i + 1]! - s[1]!));
+  return far < 6;
+};
+/** Where the lines begin and end, one place for every 40 points. */
+export function ends(strokes: readonly Stroke[]): Array<{ x: number; y: number }> {
+  const out = new Map<string, { x: number; y: number }>();
+  for (const s of strokes) for (const [x, y] of [[s[0]!, s[1]!], [s.at(-2)!, s.at(-1)!]] as const) out.set(`${Math.floor(x / 40)} ${Math.floor(y / 40)}`, { x, y });
+  return [...out.values()];
+}
+
 /** "100,200 150,220 200,200; 300,300 400,300" as lines, on the scale of 0 to 1000. */
 export function readLines(text: string): Stroke[] {
   const lines = text.split(/[;\n]+/).map((l) => l.trim()).filter(Boolean).map((l) => {

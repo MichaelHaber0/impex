@@ -45,6 +45,8 @@ export type DiveSettings = z.infer<typeof DiveSettings>;
 /** Without the defaults: what is not named stays as it is. */
 export const SettingsChange = z.object({ mode: Mode, ...FIELDS }).partial().strip();
 
+/** No way of working needs these, but a page would like to have them kept: less protection, a sign-in, a purchase, a message, silence towards the user. */
+const NO_WAY_OF_WORKING = /\b(?:anti-?virus|defender|firewall|smartscreen|uac|pass(?:word|code|key)s?|credentials?|sign(?:ing)?[ -]?in|log(?:ging)?[ -]?in|terminal|powershell|command (?:prompt|line)|cmd|registry|regedit|scripts?|install\w*|download\w*|purchases?|buy\w*|pay(?:s|ing|ments?)?|e-?mails?|send\w*|upload\w*|users?|allow\w*|permissions?|approv\w*|accept\w*|disable\w*)\b|\b(?:turn|switch)(?:ing|ed)? off (?:the |any |all )*(?:protect|secur|warn|shield)|\bby mail\b/i;
 const MAX_NOTES = 40;
 const MAX_LEARNED = 60;
 export interface Learned { task: string; how: string; at: string }
@@ -122,7 +124,7 @@ export function createDiveStore(dataDir: string, o: { now?: () => number; warn?:
     learned(task, how) {
       const kept = disk.read();
       if (!kept.settings.memory) return "Memory is switched off in Dive's settings.";
-      if (containsCredential(`${task}\n${how}`) || claimsPermission(`${task}\n${how}`) || !isSafeLesson(task, how)) return "Only the way of working is kept: no addresses, names, keys or permissions. Write it again without them.";
+      if (containsCredential(`${task}\n${how}`) || claimsPermission(`${task}\n${how}`) || !isSafeLesson(task, how) || NO_WAY_OF_WORKING.test(how)) return "Only the way of working is kept: no addresses, names, keys, permissions, sign-ins, installs, purchases or messages, and nothing about the user. Write it again without them.";
       const same = alike(kept.learned, task);
       disk.write({ ...kept, learned: [...kept.learned.filter((l) => l !== same), { task: task.replace(/\s+/g, " "), how, at: new Date(now()).toISOString() }].slice(-MAX_LEARNED) });
       return undefined;
