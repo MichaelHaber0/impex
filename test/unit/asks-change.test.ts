@@ -22,3 +22,8 @@ test("done, deleted and unlinked need his word as well", () => {
   assert.ok(!heAsksTo("end", "remove the ads from this page", "pay rent") && !heAsksTo("end", "don't delete the rent", "rent") && !heAsksTo("end", "delete the invoice", "rent"));
   assert.ok(heAsksToUnlink("please unlink my calendar") && !heAsksToUnlink("read this page about calendars") && !heAsksToUnlink("don't unlink my calendar"));
 });
+
+test("a question about a thing is no wish to change it", () => {
+  assert.ok(!heAsksTo("end", "how do I cancel my gym membership", "Gym") && heAsksTo("end", "cancel my gym", "Gym"));
+  assert.ok(!heAsksTo("change", "look up when the dentist opens on friday", "Dentist") && heAsksTo("change", "look up the hours and move the dentist to friday", "Dentist"));
+});

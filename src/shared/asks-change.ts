@@ -12,6 +12,8 @@ const CHANGES = set("make change changed set switch rename edit update extend sh
 const ENDS = set("cancel canceled cancelled delete remove drop scrap scratch clear forget erase"), PASSIVE = /ed$/;
 const DID = set("done did finished got bought paid sent called handled completed complete ticked tick check cross mark took already");
 const TO = set("to until till for by at on from after before in into"), ASKS = set("what who which how when why where does do is are was did");
+/** Finding something out about a thing changes nothing: "look up when the dentist opens on Friday", "how do I cancel my gym". */
+const LOOKS = set("look find search read google tell show send give check explain summarize summarise research compare list see get book buy is are"), QUESTION = set("what who which how when why where if whether");
 const LITTLE = set("the a an my our your you me it this that these those them him her one ones please pls can could would will i we of be been just also instead back up forward ahead off out again so about with need want like let's lets time date have has get gets got and or as well all both");
 const THINGS = set("reminder reminders alarm alarms appointment appointments appt meeting meetings event events task tasks todo todos to-do item items entry slot calendar");
 const TIMES = /^(?:\d.*|jan\w*|feb\w*|mar(?:ch)?|apr\w*|may|june?|july?|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|today|tonight|tomorrow|tmrw|noon|midday|midnight|morning|afternoon|evening|night|weeks?|weekend|hours?|hrs?|minutes?|mins?|days?|months?|am|pm|o'clock|later|earlier|sooner|longer|shorter|next|now|soon|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten)$/;
@@ -34,10 +36,12 @@ export function heAsksTo(act: "change" | "end" | "done", said: string | undefine
   const plain = (ws: readonly string[], more: ReadonlySet<string> = LITTLE) => ws.every((w) => LITTLE.has(w) || THINGS.has(w) || TIMES.test(w) || more.has(w) || (w.endsWith("ly") && ws.some((x) => THINGS.has(x))));
   return clauses(said ?? "").some((c) => {
     const outside = c.some((w) => OUTSIDE.has(w)) && !own.some((o) => OUTSIDE.has(o));
-    if (act === "done") return !outside && (!ASKS.has(c[0]!) || plain(c, DID)) && c.some((w) => DID.has(w) || (w.endsWith("ed") && /^(?:i|we|i've|ive|just|already)$/.test(c[0]!))) && (named(c) || plain(c, DID));
+    const lead = c.find((w) => !LITTLE.has(w)) ?? "", looks = LOOKS.has(lead) && !c.includes("off");
+    if (act === "done") return !outside && !looks && !(lead === "mark" && !c.some((w) => w === "done" || w === "off" || w === "as")) && !c.some((w) => QUESTION.has(w)) && (!ASKS.has(c[0]!) || plain(c, DID)) && c.some((w) => DID.has(w) || (w.endsWith("ed") && /^(?:i|we|i've|ive|just|already)$/.test(c[0]!))) && (named(c) || plain(c, DID));
     // "The dentist is at five now", "rent is due Friday".
-    if (act === "change" && !outside && !ASKS.has(c[0]!) && named(c) && c.some((w) => TIMES.test(w) || w === "due")) return true;
+    if (act === "change" && !outside && !looks && !ASKS.has(c[0]!) && named(c) && c.some((w) => TIMES.test(w) || w === "due")) return true;
     return c.some((verb, i) => {
+      if (c.slice(0, i).some((w) => QUESTION.has(w))) return false;
       const at = c.findIndex((w, k) => k > i + 1 && TO.has(w)), passive = PASSIVE.test(verb), what = passive ? c.slice(0, i) : c.slice(i + 1, at < 0 ? undefined : at), rest = c.slice(i + 1);
       if (act === "end" ? verb === "take" && rest.includes("off") : verb === "put" && (rest[0] === "off" || rest.at(-1) === "off" || what.includes("off"))) return named(what) || (what.length > 1 && plain(what));
       if (act === "end") return ENDS.has(verb) && (named(what) || (what.length > 0 && plain(what)));
