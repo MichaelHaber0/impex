@@ -58,6 +58,16 @@ export function objectOf(data: unknown): Record<string, unknown> {
   return data as Record<string, unknown>;
 }
 
+/**
+ * For `parse`: the list this file is about. A file without one (`{}`, `{"jobs":"oops"}`) is damage like half a file: read as an empty
+ * list it said nothing, and the next save put the damaged one over the last good copy (GitHub 247).
+ */
+export function listIn<T>(data: unknown, name: string): T[] {
+  const list = objectOf(data)[name];
+  if (!Array.isArray(list)) throw new Error(`it has no list of ${name}`);
+  return list as T[];
+}
+
 const errorCode = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
 const stampOf = (st: fs.Stats) => `${st.mtimeMs}:${st.size}`;
 

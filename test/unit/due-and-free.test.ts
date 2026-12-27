@@ -3,7 +3,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayAt, dueNotice, momentsOf, momentOn, parseDue } from "../../src/shared/due.ts";
+import { dayAt, dueNotice, momentSaid, momentsOf, momentOn, parseDue } from "../../src/shared/due.ts";
 import { clashes, freeWindows, nearestStarts, parseBetween, sayWindows } from "../../src/shared/free-time.ts";
 import { readFeed } from "../../src/shared/ics.ts";
 
@@ -22,6 +22,18 @@ test("a due date in the user's words is the day they mean, by their own clock", 
   for (const said of ["soon", "when I can", "after the trip", "2027-02-30", "13/45", "", "the 40th"]) assert.equal(parseDue(said, NOW, NY), undefined, said);
   // Late in the evening it is already tomorrow in UTC, and still today for them.
   assert.equal(parseDue("today", Date.parse("2026-12-27T03:00:00Z"), NY)!.day, "2026-12-26");
+});
+
+test("an hour said with the time of day is the hour of that time of day", () => {
+  const cases: [string, string][] = [
+    ["tomorrow evening at 8", "2026-12-27 20:00"], ["tomorrow at 8 o'clock", "2026-12-27 08:00"], ["at 5:30 am", "2026-12-27 05:30"], ["tonight at midnight", "2026-12-26 23:59"], ["tomorrow at 8 in the evening", "2026-12-27 20:00"], ["tomorrow morning at 7", "2026-12-27 07:00"], ["tomorrow at 6 in the morning", "2026-12-27 06:00"], ["tomorrow afternoon at 2:30", "2026-12-27 14:30"],
+    ["tonight at 9", "2026-12-26 21:00"], ["this evening at 8", "2026-12-26 20:00"], ["this afternoon at 3", "2026-12-26 15:00"], ["Friday night at 10", "2027-01-01 22:00"], ["at 8 tomorrow evening", "2026-12-27 20:00"], ["tomorrow night at 12", "2026-12-27 23:59"],
+    ["tomorrow evening at 20:30", "2026-12-27 20:30"], ["Friday at 5", "2027-01-01 17:00"], ["tomorrow at 8", "2026-12-27 08:00"], ["tomorrow evening", "2026-12-27 20:00"],
+    // A date and an hour with AM or PM is his own clock, not the computer's.
+    ["2027-01-08 08:00 PM", "2027-01-08 20:00"], ["2027-01-08 02:00 PM", "2027-01-08 14:00"], ["2027-01-08 12:00 AM", "2027-01-08 00:00"], ["2027-01-08T20:00", "2027-01-08 20:00"], ["2027-01-08T20:00:00-05:00", "2027-01-08 20:00"],
+  ];
+  for (const [said, when] of cases) assert.equal(local(momentSaid(said, NOW, NY, { minutes: 540 })!), when, said);
+  for (const said of ["tonight at 2", "tomorrow night at 12:30"]) assert.equal(momentSaid(said, NOW, NY, { minutes: 540 }), undefined, `${said}: which day is meant is not clear`);
 });
 
 test("a to-do is spoken of the day before, on its day, and once when it is late", () => {

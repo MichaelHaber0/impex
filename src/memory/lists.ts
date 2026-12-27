@@ -121,6 +121,14 @@ export function createLists(file: string, warn?: (detail: string) => void) {
         return `${k}:\n${items.map((i, n) => `${n + 1}. ${i.done ? "✓ " : ""}${i.text}${i.due ? i.on ? ` (${!i.done && isLate(i.on, Date.now(), localZone()) ? "overdue, " : ""}due ${sayDue(i.on, Date.now(), localZone())})` : ` (by ${i.due})` : ""}`).join("\n")}`;
       }).join("\n\n");
     },
+    /** Every item with its place, and the way to put one back or take one away (undo, E-2232). */
+    entries: (): Array<{ list: string; index: number; item: ListItem }> => Object.entries(lists).flatMap(([list, items]) => items.map((item, index) => ({ list, index, item }))),
+    putEntry(was: { list: string; added: string; text: string }, to?: { index: number; item: ListItem }): void {
+      const items = (lists[was.list] ??= []), at = items.findIndex((i) => i.added === was.added && i.text === was.text);
+      if (at >= 0) items.splice(at, 1, ...(to ? [to.item] : []));
+      else if (to) items.splice(Math.min(to.index, items.length), 0, to.item);
+      save();
+    },
     items(name: string): ListItem[] {
       const k = key(name);
       return lists[k] ?? [];

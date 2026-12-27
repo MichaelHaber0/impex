@@ -1,5 +1,5 @@
 // In-memory GmailClient for tests (same address/header validation as the real one).
-import { buildRawMessage, type GmailClient, type Mail, type MailSummary, type OutgoingMail } from "../../src/email/gmail.ts";
+import { buildRawMessage, type GmailClient, type Mail, type MailSummary, type MailThread, type OutgoingMail } from "../../src/email/gmail.ts";
 
 export const original: Mail = {
   id: "m1", threadId: "t1", from: "Bob <bob@x.com>", to: "michael@gmail.com", cc: "", subject: "Invoice", date: "Mon, 9 Nov 2026 08:00:00 +0000",
@@ -9,7 +9,7 @@ export const original: Mail = {
 const summary = (m: Mail): MailSummary => ({ id: m.id, threadId: m.threadId, from: m.from, subject: m.subject, date: m.date, snippet: m.text.slice(0, 40), unread: m.unread });
 
 /** `inbox`: messages search returns (all of them, whatever the query) and read serves; default: just `original`. */
-export function fakeGmail(opts: { inbox?: Mail[]; address?: string } = {}) {
+export function fakeGmail(opts: { inbox?: Mail[]; address?: string; /** By the first word of the query: in:sent, in:inbox. */ threads?: Record<string, MailThread[]> } = {}) {
   const inbox = opts.inbox ?? [original];
   const calls: { search: Array<[string, number]>; sent: OutgoingMail[]; drafts: OutgoingMail[]; read: string[]; markRead: string[] } = { search: [], sent: [], drafts: [], read: [], markRead: [] };
   const gmail: GmailClient = {
@@ -27,6 +27,15 @@ export function fakeGmail(opts: { inbox?: Mail[]; address?: string } = {}) {
       const m = inbox.find((x) => x.id === id);
       if (!m) throw new Error("Gmail read failed: HTTP 404 Not Found");
       return m;
+    },
+    async threads(q, max) {
+      calls.search.push([q, max]);
+      return (opts.threads?.[q.split(" ")[0]!] ?? []).slice(0, max);
+    },
+    async thread(id) {
+      const t = Object.values(opts.threads ?? {}).flat().find((x) => x.id === id);
+      if (!t) throw new Error("Gmail thread failed: HTTP 404 Not Found");
+      return t;
     },
     async attachment(_id, file) {
       if (file.data === undefined) throw new Error("Gmail attachment failed: HTTP 404 Not Found");

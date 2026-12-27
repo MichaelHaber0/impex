@@ -44,7 +44,7 @@ export function runSetup(d: SetupDeps): number {
     out(explainLines(e));
     return 1;
   }
-  out(platform === "win32" ? "Ready. Start IMPEX with the desktop icon, start-impex.cmd, or: npm run app" : "Ready. Start IMPEX with: npm run app (the window) or npm run agent (all channels, no window)");
+  out(platform === "win32" ? "Ready. Start IMPEX with the desktop icon, start-impex.cmd, or: npm run app" : "Ready. Start IMPEX with: npm run app (the window), npm start (this terminal) or npm run agent (all channels, no window)");
   return 0;
 }
 

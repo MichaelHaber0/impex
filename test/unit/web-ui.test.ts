@@ -81,3 +81,19 @@ test("E-125: a job's report shown in an open chat says which job it is from, and
   await page.until(`document.querySelector(".sc-list").innerText.includes("Removed it.")`, "the reply in the job's own chat");
   assert.deepEqual(ta.gemini.calls.at(-1)?.messages.slice(1).map((m) => m.text), ["One import in app.ts is unused.", "Remove it"]);
 });
+
+test("GitHub 325: the window says that a conversation's file is damaged, when it is opened and when the window starts on it", { skip: findChrome() ? false : "no Chrome or Edge here", timeout: 180_000 }, async (t) => {
+  const { app } = testApp({ gemini: [], groq: [] });
+  const file = path.join(app.config.dataDir, "sessions", "trip.json"), whole = JSON.stringify({ id: "trip", title: "Boat trip", updatedAt: "2026-12-26T00:00:00Z", messages: [{ role: "user", text: "the green boat" }] });
+  fs.writeFileSync(file, whole);
+  const srv = await startHttpServer(app, { token: TOKEN, port: 0 });
+  t.after(() => srv.close());
+  const page = await openApp(t, `http://127.0.0.1:${srv.port}/#token=${TOKEN}`);
+  await page.until(`document.querySelector("#chats .chat-link")?.textContent === "Boat trip"`, "it is in the list");
+  fs.writeFileSync(file, whole.slice(0, 60));
+  const told = `document.getElementById("toasts").innerText.includes("The saved file of this conversation is damaged")`;
+  await page.until(`(document.querySelector("#chats .chat-link").click(), true)`, "he opens it");
+  await page.until(told, "told when he opens it");
+  await page.until(`(localStorage.setItem("impex.session", "trip"), location.reload(), true)`, "the window starts on it");
+  await page.until(`document.readyState === "complete" && localStorage.getItem("impex.session") === null && ${told}`, "told when the window starts on it");
+});

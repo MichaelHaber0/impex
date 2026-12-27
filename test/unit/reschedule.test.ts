@@ -101,20 +101,23 @@ test("E-2223: a daily time the clocks skip comes back to its own hour the day af
 
 test("E-2241: reminders added by several processes at the same moment are all kept", async () => {
   const file = path.join(dir(), "schedule.json"), store = new URL("../../src/scheduler/store.ts", import.meta.url).href;
-  const run = (name: string) => new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, ["--input-type=module", "-e", `const { createSchedule } = await import(${JSON.stringify(store)}); const s = createSchedule(${JSON.stringify(file)}); for (let i = 0; i < 25; i++) s.add({ objective: "${name}-" + i, at: Date.now() + 1e8, repeat: "none" });`], { stdio: ["ignore", "ignore", "inherit"] });
+  const run = (name: string, change = 's.add({ objective: name + "-" + i, at: Date.now() + 1e8, repeat: "none" })') => new Promise<void>((resolve, reject) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", `const { createSchedule } = await import(${JSON.stringify(store)}); const s = createSchedule(${JSON.stringify(file)}), name = "${name}"; for (let i = 0; i < 25; i++) ${change};`], { stdio: ["ignore", "ignore", "inherit"] });
     child.on("error", reject); child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
   });
-  await Promise.all(["a", "b", "c", "d"].map(run));
+  await Promise.all(["a", "b", "c", "d"].map((n) => run(n)));
   assert.equal(createSchedule(file).list().length, 100);
   assert.ok(!fs.existsSync(`${file}.lock`));
+  // "Undo that" puts one back in the same way (E-2232), and nothing that another process adds meanwhile is lost.
+  await Promise.all(["e", "f", "g", "h"].map((n) => run(n, "s.putBack({ id: `j_${name}${i}`, objective: name + i, repeat: 'none', nextRunAt: new Date(Date.now() + 1e8).toISOString(), createdAt: new Date().toISOString() })")));
+  assert.equal(createSchedule(file).list().length, 200);
   // A process that has just died with the lock is not waited for; one that nobody knows holds it for seconds, not for good.
   const gone = spawn(process.execPath, ["-e", ""]); await new Promise((r) => gone.on("close", r));
   fs.writeFileSync(`${file}.lock`, `${gone.pid} x`);
   const began = Date.now(); createSchedule(file).cancel("nothing"); assert.ok(Date.now() - began < 1_000 && !fs.existsSync(`${file}.lock`));
   fs.writeFileSync(`${file}.lock`, ""); fs.utimesSync(`${file}.lock`, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
   createSchedule(file).add({ objective: "after", at: Date.now() + 1e8, repeat: "none" });
-  assert.equal(createSchedule(file).list().length, 101);
+  assert.equal(createSchedule(file).list().length, 201);
 });
 
 test("a to-do with a date is texted about once each time, put off with its own later texts, and never after it is done", async () => {

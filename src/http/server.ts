@@ -46,6 +46,8 @@ import { allowedHosts, hostAllowed, hostName } from "./host-guard.ts";
 import { createWho, PROOF_NOTE, type Who } from "./who.ts";
 import os from "node:os";
 import type { App } from "../app.ts";
+import { hasInk } from "../shared/ink.ts";
+import { shownMessages } from "../memory/sessions.ts";
 import { pageFor } from "../shared/owner-name.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
@@ -55,6 +57,7 @@ import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/se
 import { submitInput as observeSubmit } from "../observer/observer.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { exportMemory } from "../memory/export.ts";
+import { backupFile, createBackup, listBackups, prepareRestore, restoreWaiting } from "../recovery/backup.ts";
 import { costReport, readUsage } from "../models/cost-report.ts";
 import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
 import { describeRepeat, REPEATS } from "../scheduler/store.ts";
@@ -97,6 +100,18 @@ const MAX_IMAGE_BODY = 12 * 1024 * 1024;
 const MAX_AUDIO_BODY = 24 * 1024 * 1024;
 const HIS_YES = "Your yes to this counts only from IMPEX's own window or your phone. Open IMPEX from its desktop icon, or answer on your phone.";
 const image = z.object({ mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]), data: z.string().min(16).max(8_000_000).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
+const aSession = z.string().min(1).max(200);
+const sessionChange = z.object({ action: z.enum(["rename", "fork", "archive", "unarchive", "delete"], { error: "action is one of rename, fork, archive, unarchive, delete." }), title: z.string().optional() });
+const promptAnswer = z.object({ id: z.string().min(1), answer: z.string().optional() });
+const reactionTo = z.object({ session: aSession, emoji: z.string().min(1), snippet: z.string().optional() });
+const stopWhat = z.object({ session: aSession });
+const steerWith = z.object({ session: aSession, text: z.string() });
+const askText = z.object({ text: z.string().default("") });
+/** The text of a JSON request that did not say it is JSON; undefined for spoken words, also ones in braces. */
+function askedInJson(raw: string): string | undefined {
+  if (!raw.trimStart().startsWith("{")) return undefined;
+  try { return askText.parse(JSON.parse(raw)).text; } catch { return undefined; }
+}
 const body = z
   .object({
     text: z.string().min(1).max(20_000),
@@ -202,6 +217,9 @@ function readBody(req: http.IncomingMessage, max = MAX_BODY): Promise<Buffer> {
   });
 }
 
+/** The body as JSON. Bytes that are no UTF-8 are refused, not turned into "\uFFFD" and answered by a model (GitHub 257). */
+const parseBody = (raw: Buffer): unknown => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+
 export const STATIC_PAGES: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
   "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
@@ -210,6 +228,7 @@ export const STATIC_PAGES: Record<string, { file: string; type: string }> = {
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
   "/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
   "/console": { file: "console.html", type: "text/html; charset=utf-8" },
+  "/console.js": { file: "console.js", type: "text/javascript; charset=utf-8" },
   "/sw.js": { file: "sw.js", type: "text/javascript; charset=utf-8" },
   "/icon-180.png": { file: "icon-180.png", type: "image/png" },
   "/apple-touch-icon.png": { file: "icon-180.png", type: "image/png" }, // where iOS looks by default
@@ -288,7 +307,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
   const phoneFiles = createPhoneFiles({ ownDirs: ownDirSpellings(path.resolve(app.config.dataDir)) });
-  const running = new Map<string, AbortController>(); // session -> the request working on it
+  const running = new Map<string, Set<AbortController>>(); // session -> the request working on it, and those that wait behind it (GitHub 236)
+  const begins = (sid: string, ac: AbortController): void => void running.set(sid, (running.get(sid) ?? new Set()).add(ac));
+  const ends = (sid: string, ac: AbortController): void => {
+    const all = running.get(sid);
+    if (all?.delete(ac) && !all.size) running.delete(sid);
+  };
   const reactions = new Map<string, Quoted[]>(); // session -> reactions not yet shown to IMPEX
   const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)
   const steerable = new Set<string>(); // sessions whose running task takes such messages (a Siri request does not)
@@ -315,7 +339,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     if (!known) return undefined;
     const data = fs.readFileSync(new URL(known.file, web));
     const named = app.config.ownerName && /^text\/(?:html|javascript)/.test(known.type);
-    return { type: known.type, data: named ? pageFor(data.toString("utf8"), app.config.ownerName) : data };
+    return { type: known.type, data: named ? Buffer.from(pageFor(data.toString("utf8"), app.config.ownerName)) : data }; // bytes: their number is the length the browser is told
   } };
   const now = () => Date.now();
   // A wrong token is answered slowly once there have been many: guessing over a tunnel gets nowhere.
@@ -474,9 +498,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       // A live call opened from iMessage (ADR-0320): its own one-time key and cookie, no IMPEX sign-in.
       if (await callRoutes(req, res, url)) return;
-      const file = req.method === "GET" ? files.get(route) : undefined;
+      const file = req.method === "GET" || req.method === "HEAD" ? files.get(route) : undefined; // HEAD: uptime checks (GitHub 256)
       if (file) {
-        res.writeHead(200, { "content-type": file.type, "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "content-security-policy": CSP });
+        res.writeHead(200, { "content-type": file.type, "content-length": file.data.length, "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "content-security-policy": CSP });
         return void res.end(file.data);
       }
       if (req.method === "GET" && (route === "/oauth/callback" || route === GOOGLE_CALLBACK)) {
@@ -520,7 +544,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       // A key pasted into a Siri Shortcut by hand may lose "Bearer", gain spaces or quotes, or come as a key header.
       const pasted = (s: string) => s.trim().replace(/^bearer\b\s*/i, "").replace(/^["'“”‘’\s]+|["'“”‘’\s]+$/g, "");
-      const given = route === "/v1/ask" ? pasted(auth || String(req.headers["x-impex-key"] ?? "")) : auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      const given = route === "/v1/ask" ? pasted(auth || String(req.headers["x-impex-key"] ?? "")) : /^bearer /i.test(auth) ? auth.slice(7) : "";
       if (!given || !sameToken(given, opts.token)) {
         if (route === "/v1/ask") {
           // What was wrong, without the key: Michael's Shortcut can then be fixed from the log.
@@ -573,7 +597,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       const json = async <T>(schema: z.ZodType<T>, hint: string, max = MAX_BODY): Promise<T | undefined> => {
         try {
-          const p = schema.safeParse(JSON.parse((await readBody(req, max)).toString("utf8")));
+          const p = schema.safeParse(parseBody(await readBody(req, max)));
           if (p.success) return p.data;
           send(res, 400, { error: p.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") });
         } catch (e) {
@@ -582,6 +606,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
         return undefined;
       };
+
+      /** A conversation that cannot be opened: 404, or that its file is damaged, which is no reason to begin another without a word (GitHub 325). */
+      const gone = (id: string, none: string) => app.sessions.damaged(id)
+        ? send(res, 422, { error: "The saved file of this conversation is damaged, so IMPEX cannot open it. It was left as it is, in data/sessions. Start a new chat to go on." })
+        : send(res, 404, { error: none });
 
       if (await diveRoutes(app.dive, req, res, route, { send, json })) return;
       if (route === "/v1/photon") {
@@ -651,6 +680,30 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-disposition": `attachment; filename="impex-memory-${new Date(at).toISOString().slice(0, 10)}.json"` });
         return void res.end(JSON.stringify(exportMemory(app.memory, at), null, 2));
       }
+      // Backups of what IMPEX knows (GitHub 303, ADR-0419): the list, a new one, one as a file to keep, and putting one back at a restart.
+      if (route === "/v1/backups" || route.startsWith("/v1/backups/")) {
+        const place = { dataDir: app.config.dataDir, dir: app.config.backups.dir };
+        const [id = "", act] = route.slice("/v1/backups/".length).split("/");
+        try {
+          if (!id && get) return send(res, 200, { daily: app.config.backups.daily, waiting: restoreWaiting(place.dataDir), backups: listBackups(place) });
+          if (!id && post) return send(res, 201, { ok: true, backup: await createBackup({ ...place, kind: "asked" }) });
+          const b = listBackups(place).find((x) => x.id === id);
+          if (!b) return send(res, 404, { error: "There is no such backup." });
+          if (!act && get) {
+            const file = fs.createReadStream(backupFile(place, b));
+            res.writeHead(200, { "content-type": "application/gzip", "content-length": b.bytes, "cache-control": "no-store", "content-disposition": `attachment; filename="impex-backup-${b.id}.tar.gz"` });
+            file.on("error", () => res.destroy());
+            return void file.pipe(res);
+          }
+          if (act === "restore" && post) {
+            if (!(await json(z.object({ confirm: z.literal(true) }).strict(), 'This replaces what IMPEX knows now. Send {"confirm": true}.'))) return;
+            await prepareRestore({ ...place, backup: b });
+            const started = app.restart("Restarted to put back a backup.");
+            return send(res, 200, { ok: true, message: started ? await started : "Ready. It is put back the next time IMPEX starts: close it and open it again." });
+          }
+          return send(res, 405, { error: "Use GET or POST." });
+        } catch (e) { return send(res, 409, { error: (e as Error).message }); }
+      }
       // The Scheduled panel (2026-11-26): every reminder, repeating task and watch, wherever it is kept (on the PC: the
       // server's schedule, so it runs while the PC is off), and adding or cancelling one.
       if (route === "/v1/schedules" && get) {
@@ -715,21 +768,21 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       // Michael's own changes to a conversation (ADR-0095): rename, fork, archive, bring back, delete.
       if (route.startsWith("/v1/sessions/") && post) {
         const id = route.slice("/v1/sessions/".length);
-        let b: { action?: unknown; title?: unknown } = {};
-        try { b = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof b; } catch { /* empty */ }
-        const action = String(b.action ?? "");
-        if (!["rename", "fork", "archive", "unarchive", "delete"].includes(action)) return send(res, 400, { error: "action is one of rename, fork, archive, unarchive, delete." });
+        const b = await json(sessionChange, "Body must be JSON: action is one of rename, fork, archive, unarchive, delete.", 4096);
+        if (!b) return;
+        const { action, title = "" } = b;
+        if (action === "rename" && !hasInk(title)) return send(res, 400, { error: "Give a title." });
         if ((action === "delete" || action === "archive") && running.has(id)) return send(res, 409, { error: "IMPEX is working in this conversation. Stop it first." });
-        if (!app.sessions.load(id)) return send(res, 404, { error: "No such conversation." });
+        if (action !== "delete" && !app.sessions.load(id)) return gone(id, "No such conversation.");
         if (action === "fork") {
           const forked = app.sessions.fork(id, app.orchestrator.createSession().id);
           return forked ? send(res, 200, { ok: true, session: forked.id, title: forked.title }) : send(res, 500, { error: "Could not fork it." });
         }
-        const ok = action === "rename" ? app.sessions.rename(id, app.safeword.clean(String(b.title ?? "")))
+        const ok = action === "rename" ? app.sessions.rename(id, app.safeword.clean(title))
           : action === "delete" ? app.sessions.remove(id)
           : app.sessions.archive(id, action === "archive");
         if (ok && action === "delete") app.processes?.stopOwner(id, "its conversation was deleted"); // nothing left running for a conversation that is gone
-        return ok ? send(res, 200, { ok: true }) : send(res, 400, { error: action === "rename" ? "Give a title." : "Could not do that." });
+        return ok ? send(res, 200, { ok: true }) : action === "delete" ? send(res, 404, { error: "No such conversation." }) : send(res, 400, { error: action === "rename" ? "Give a title." : "Could not do that." });
       }
       // Notifications on this browser (ADR-0045): the key to subscribe with, the subscription, and a test.
       if (route === "/v1/push/key" && get) return send(res, 200, { key: app.webPush.publicKey, devices: app.webPush.count() });
@@ -772,15 +825,16 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (route === "/v1/prompts") {
         if (get) return send(res, 200, { prompts: app.prompts.open() });
         if (!post) return send(res, 405, { error: "Use GET or POST." });
-        let b: { id?: unknown; answer?: unknown } = {};
-        try { b = JSON.parse((await readBody(req, 8192)).toString("utf8")) as typeof b; } catch { /* empty */ }
-        return send(res, 200, { ok: app.prompts.answer(String(b.id ?? ""), String(b.answer ?? "").slice(0, 2000)) });
+        const b = await json(promptAnswer, "Not JSON.", 8192);
+        if (!b) return;
+        return send(res, 200, { ok: app.prompts.answer(b.id, (b.answer ?? "").slice(0, 2000)) });
       }
       if (route === "/v1/react" && post) {
-        let b: { session?: unknown; emoji?: unknown; snippet?: unknown } = {};
-        try { b = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof b; } catch { /* empty */ }
-        const sid = String(b.session ?? ""), emoji = String(b.emoji ?? "").slice(0, 8), snippet = String(b.snippet ?? "").replace(/\s+/g, " ").slice(0, 160);
-        if (!sid || !emoji) return send(res, 400, { error: "session and emoji are needed." });
+        const b = await json(reactionTo, "Not JSON.", 4096);
+        if (!b) return;
+        const sid = b.session, emoji = b.emoji.trim().slice(0, 8), snippet = (b.snippet ?? "").replace(/\s+/g, " ").slice(0, 160);
+        if (!hasInk(emoji)) return send(res, 400, { error: "session and emoji are needed." });
+        if (!running.has(sid) && !app.sessions.load(sid)) return gone(sid, "No such conversation.");
         const list = reactions.get(sid) ?? [];
         list.push({ reaction: emoji, ...(snippet ? { said: snippet } : {}) });
         reactions.set(sid, list.slice(-5));
@@ -822,7 +876,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const state = app.halt.halt(typeof b.reason === "string" ? app.safeword.clean(b.reason) : "", "http");
         app.logger.warn("halt_on", { by: "http", reason: app.logger.redact(state.reason ?? "") });
         let ended = 0;
-        for (const ac of running.values()) { ac.abort(); ended++; }
+        for (const all of [...running.values()]) for (const ac of [...all]) { ac.abort(); ended++; }
         app.processes?.stopAll("Michael's emergency stop");
         return send(res, 200, { ...state, ended });
       }
@@ -838,22 +892,22 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { open: app.safeword.access.until() !== undefined, was });
       }
       if (route === "/v1/stop" && post) {
-        let sid = "";
-        try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
-        const a = running.get(sid);
-        a?.abort();
+        const b = await json(stopWhat, "Not JSON.", 4096); // "stopped: false" to a request that could not be read said that nothing was running (GitHub 263)
+        if (!b) return;
+        const sid = b.session, a = running.get(sid);
+        for (const ac of [...(a ?? [])]) ac.abort(); // what waits behind it too: he stops the conversation, and his words stay in it
         // A task that waits to be carried on after a restart is stopped too (ADR-0301).
-        const waiting = !a && sid ? app.resumes?.cancel(sid) : undefined;
+        const waiting = !a ? app.resumes?.cancel(sid) : undefined;
         // Stop ends what the task started in the background too (ADR-0095).
-        const processes = sid ? app.processes?.stopOwner(sid) ?? 0 : 0;
+        const processes = app.processes?.stopOwner(sid) ?? 0;
         return send(res, 200, { stopped: Boolean(a) || waiting !== undefined, processes });
       }
       // A message for a conversation IMPEX is working on (ADR-0095): it joins the running task at its next step.
       if (route === "/v1/steer" && post) {
-        let b: { session?: unknown; text?: unknown } = {};
-        try { b = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")) as typeof b; } catch { /* empty */ }
-        const sid = String(b.session ?? ""), text = String(b.text ?? "").trim().slice(0, 20_000);
-        if (!sid || !text) return send(res, 400, { error: "session and text are needed." });
+        const b = await json(steerWith, "Not JSON.", 64 * 1024);
+        if (!b) return;
+        const sid = b.session, text = b.text.trim().slice(0, 20_000);
+        if (!hasInk(text)) return send(res, 400, { error: "session and text are needed." });
         if (!onlyStops(text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
         const { left, ...rest } = hear(text, sid);
         const told = { ...rest, ...(left !== text ? { text: left ?? "" } : {}) };
@@ -866,11 +920,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { steered: true, ...told });
       }
       if (route.startsWith("/v1/sessions/") && get) {
-        const s = app.sessions.load(route.slice("/v1/sessions/".length));
-        if (!s) return send(res, 404, { error: "No such conversation." });
+        const id = route.slice("/v1/sessions/".length), s = app.sessions.load(id) ?? (running.has(id) ? { id, messages: [] } : undefined); // its first answer is on the way (GitHub 244)
+        if (!s) return gone(id, "No such conversation.");
         const busy = running.has(s.id);
         // What Michael and IMPEX said; tool traffic and IMPEX's notes to itself are left out.
-        const messages = s.messages.filter((m) => m.role !== "tool" && !m.internal && m.text.trim()).map((m) => ({ role: m.role, text: m.role === "user" && m.text.startsWith(STEER_PREFIX) ? m.text.slice(STEER_PREFIX.length) : m.text, ...(m.at ? { at: m.at } : {}) }));
+        const messages = shownMessages(s.messages).map((m) => ({ role: m.role, text: m.role === "user" && m.text.startsWith(STEER_PREFIX) ? m.text.slice(STEER_PREFIX.length) : m.text, ...(m.at ? { at: m.at } : {}) }));
         return send(res, 200, { id: s.id, messages, busy });
       }
       // This machine's measured specs, for the other IMPEX (the server asks the PC through the bridge, ADR-0097).
@@ -888,13 +942,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (route === "/v1/settings") {
         if (get) return send(res, 200, { settings: app.settings.get(), autonomy: app.autonomy(), levels: AUTONOMY_LEVELS, ...(app.config.ownerName ? { ownChoice: true } : {}) });
         if (!post) return send(res, 405, { error: "Use GET or POST." });
-        let patch: Record<string, unknown>;
-        try {
-          patch = JSON.parse((await readBody(req)).toString("utf8")) as Record<string, unknown>;
-          if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("not an object");
-        } catch {
-          return send(res, 400, { error: "Body must be a JSON object of settings." });
-        }
+        const patch = await json(z.record(z.string(), z.unknown()), "Body must be a JSON object of settings.");
+        if (!patch) return;
         try {
           const settings = app.settings.set(unsaid(patch));
           if ("autonomy" in patch) app.logger.warn("autonomy_changed", { level: app.autonomy() });
@@ -1097,13 +1146,14 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!post) return say(405, "Use POST.");
         let text: string;
         try {
-          const raw = (await readBody(req)).toString("utf8");
-          text = /json/i.test(req.headers["content-type"] ?? "") ? String((JSON.parse(raw) as { text?: unknown }).text ?? "") : raw;
+          const raw = await readBody(req), plain = raw.toString("utf8"), given = askedInJson(plain);
+          // A Shortcut that forgets the content type sends the same JSON; a model once answered the braces (GitHub 274).
+          text = /json/i.test(req.headers["content-type"] ?? "") ? askText.parse(parseBody(raw)).text : given ?? plain;
         } catch (e) {
           return say(e instanceof Error && e.message === "too large" ? 413 : 400, "That was too long or not readable. Try again.");
         }
         text = text.trim().slice(0, 20_000);
-        if (!text) return say(400, "I didn't catch that. Say IMPEX, then what you need.");
+        if (!hasInk(text)) return say(400, "I didn't catch that. Say IMPEX, then what you need.");
         const { left, note = "" } = strip(text);
         if (left === undefined) return say(200, note);
         text = left;
@@ -1114,7 +1164,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const sessionId = prior?.id ?? fresh!.id;
         siri = { id: sessionId, at: now() };
         const ac = new AbortController(); // a locked phone hanging up does not stop the work; Stop in the app does
-        running.set(sessionId, ac);
+        begins(sessionId, ac);
         const previous = locks.get(sessionId) ?? Promise.resolve();
         const run: Promise<Reply> = previous.catch(() => {}).then(() => {
           const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
@@ -1122,7 +1172,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         });
         locks.set(sessionId, run);
         void run.catch(() => {}).finally(() => {
-          if (running.get(sessionId) === ac) running.delete(sessionId);
+          ends(sessionId, ac);
           if (locks.get(sessionId) === run) locks.delete(sessionId);
           siri = siri?.id === sessionId ? { id: sessionId, at: now() } : siri;
         });
@@ -1151,11 +1201,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       let parsed: z.infer<typeof body>;
       try {
         const raw = await readBody(req, MAX_IMAGE_BODY);
-        const data = JSON.parse(raw.toString("utf8")) as { images?: unknown } | null;
+        const data = parseBody(raw) as { images?: unknown } | null;
         if (raw.length > MAX_BODY && !Array.isArray(data?.images)) return send(res, 413, { error: `Body larger than ${MAX_BODY} bytes.` });
         const p = body.safeParse(data);
         if (!p.success) return send(res, 400, { error: p.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") });
         parsed = p.data;
+        if (!hasInk(parsed.text) && !parsed.images?.length) return send(res, 400, { error: "text: there is nothing to read in it." });
       } catch (e) {
         if (e instanceof Error && e.message === "too large") return send(res, 413, { error: `Body larger than ${MAX_IMAGE_BODY} bytes.` });
         const length = Number(req.headers["content-length"]);
@@ -1165,7 +1216,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (!parsed.relayed && !parsed.via && !parsed.spoken && !onlyStops(parsed.text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
       if (who.money(req)) parsed.freeOnly = true;
       const fresh = parsed.session ? undefined : app.orchestrator.createSession();
-      if (parsed.session && !app.sessions.load(parsed.session)) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
+      if (parsed.session && !running.has(parsed.session) && !app.sessions.load(parsed.session)) return gone(parsed.session, `Unknown session ${parsed.session}.`);
       const sessionId = parsed.session ?? fresh!.id;
       const his = !parsed.relayed && !parsed.via;
       const { left, note, shown } = his && !parsed.spoken ? hear(parsed.text, parsed.session) : strip(parsed.text);
@@ -1192,7 +1243,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       // the conversation, where the window picks it up. Only Stop (POST /v1/stop) ends it. A client that is not
       // streaming still ends it by leaving (it has no way to fetch the answer later).
       res.on("close", () => !res.writableEnded && !parsed.stream && ac.abort());
-      running.set(sessionId, ac);
+      begins(sessionId, ac);
       // A stream sends one JSON object per line as things happen; the last line is the reply or an error.
       let ping: NodeJS.Timeout | undefined;
       const emit = (event: object) => void (parsed.stream && !res.writableEnded && res.write(`${JSON.stringify(redactValue(event, app.safeword.hide))}\n`));
@@ -1261,7 +1312,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       );
       locks.set(sessionId, run);
       void run.catch(() => {}).finally(() => {
-        if (running.get(sessionId) === ac) running.delete(sessionId);
+        ends(sessionId, ac);
         app.pcScopes.set(sessionId, undefined);
         job?.end();
       });
@@ -1276,7 +1327,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!parsed.stream) throw e;
         const kind = e instanceof ModelError ? e.kind : "INTERNAL";
         if (!(e instanceof ModelError)) app.logger.error("http_error", { detail: e instanceof Error ? e.message : String(e) });
-        emit({ type: "error", kind, error: stoppedByRestart(ac.signal) ? "IMPEX is restarting. It goes on with this by itself when it is back." : e instanceof ModelError ? app.logger.redact(e.message) : "Internal error.", attempts: e instanceof ModelError ? e.attempts : [] });
+        emit({ type: "error", kind, error: stoppedByRestart(ac.signal) ? (parsed.scopes || parsed.via === "phone" || parsed.freeOnly ? "IMPEX is restarting, so this was not finished. Your message is kept in the conversation: say \"continue\" there when it is back." : "IMPEX is restarting. It goes on with this by itself when it is back.") : e instanceof ModelError ? app.logger.redact(e.message) : "Internal error.", attempts: e instanceof ModelError ? e.attempts : [] });
         res.end();
       } finally {
         clearInterval(ping);
@@ -1305,12 +1356,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   // conversation like a message does: one at a time, shown as busy, and ended by Stop (review finding 5).
   const runner = <T,>(sessionId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
     const ac = new AbortController();
-    running.set(sessionId, ac);
+    begins(sessionId, ac);
     const previous = locks.get(sessionId) ?? Promise.resolve();
     const run = previous.catch(() => {}).then(() => work(ac.signal));
     locks.set(sessionId, run);
     void run.catch(() => {}).finally(() => {
-      if (running.get(sessionId) === ac) running.delete(sessionId);
+      ends(sessionId, ac);
       if (locks.get(sessionId) === run) locks.delete(sessionId);
     });
     return run;
@@ -1320,7 +1371,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     port, who,
     close: () =>
       new Promise((resolve) => {
-        for (const ac of running.values()) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
+        for (const all of [...running.values()]) for (const ac of [...all]) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
         photonChannel.close();
         forgetDoor();
         app.setLocalUrl(undefined);

@@ -1,3 +1,4 @@
+import { unknownZone } from "../shared/local-time.ts";
 import { ownerNameFor } from "../shared/owner-name.ts";
 import { isCopy } from "../setup/installed.ts";
 import path from "node:path";
@@ -116,6 +117,8 @@ export interface Config {
   timeoutMs: number;
   dailyBudgetUsd: number;
   dataDir: string;
+  /** Backups of what IMPEX knows (ADR-0419): another folder than data/backups, and the daily one. */
+  backups: { dir?: string; daily: boolean };
   mcpConfigFile: string;
   limits: { maxSteps: number; maxTimeMs: number; maxCostUsd: number; autoContinueMax: number };
   /** Summarize the older part of a conversation once its history exceeds this many characters (ADR-0017). */
@@ -159,6 +162,7 @@ const FIELDS = {
   IMPEX_SELF_IMPROVE: onOff,
   IMPEX_PC_CONTROL: onOff,
   IMPEX_CROSS_PROJECT_LINKS: onOff,
+  IMPEX_DAILY_BACKUP: onOff,
   IMPEX_AUTONOMY: z.enum(AUTONOMY_LEVELS),
   IMPEX_COMPACT_CHARS: int(10_000, 2_000_000),
   IMPEX_MAX_STEPS: int(1, 200),
@@ -329,6 +333,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // Services that bill per use outside the model budget (ADR-0094, E-89): off unless named here, whatever the budget.
   const paidServices = parsePaidServices(env.IMPEX_PAID_SERVICES);
   const dataDir = read("IMPEX_DATA_DIR");
+  const backupDir = clean(env.IMPEX_BACKUP_DIR);
   const mcpConfigFile = read("IMPEX_MCP_CONFIG");
   const apiPort = read("IMPEX_API_PORT");
   const httpHosts = (clean(env.IMPEX_HTTP_HOSTS) ?? "").split(",").map((h) => h.trim()).filter(Boolean);
@@ -447,6 +452,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
 
   const warnings: string[] = [...ignoredModels];
+  const zone = unknownZone(env);
+  if (zone) warnings.push(`${zone}. Write it like America/New_York.`);
   if (!keyedBrain) warnings.push("No free model key yet: IMPEX runs on open endpoints that need no sign-up. They are slower, can be busy, and your messages go to those services. A free key from Google (Gemini) takes two minutes: paste it on the Models page of the window.");
   if (Object.entries(env).some(([name, value]) => /^(?:IMPEX_)?WHATSAPP_/.test(name) && clean(value))) {
     warnings.push("The IMPEX WhatsApp integration has been retired. Its old settings are ignored.");
@@ -493,6 +500,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     dailyBudgetUsd,
     paidServices: Object.freeze(paidServices) as PaidService[],
     dataDir: path.resolve(dataDir),
+    backups: Object.freeze({ ...(backupDir ? { dir: path.resolve(backupDir) } : {}), daily: read("IMPEX_DAILY_BACKUP") !== "off" }),
     mcpConfigFile: path.resolve(mcpConfigFile),
     apiPort,
     web: Object.freeze({ hosts: Object.freeze(httpHosts) as string[], tunnel: clean(env.IMPEX_TUNNEL)?.toLowerCase() === "on", ...(trustProxySetting ? { trustProxy: trustProxySetting } : {}), ...(publicUrl ? { publicUrl } : {}), 

@@ -22,7 +22,7 @@ export function knowOwnDoor(o: { port: number; names?: Iterable<string> }): () =
 
 /** What stands behind /v1/ on IMPEX's server and on no model server. A test compares it with the server. */
 export const DOOR_ROUTES: readonly string[] = [
-  "approvals", "artifacts", "ask", "browser", "business", "connect", "costs", "execution", "full-access", "halt", "inbox", "login", "logs", "machine", "manage", "memory", "messages", "observe", "ops", "overview",
+  "approvals", "artifacts", "ask", "backups", "browser", "business", "connect", "costs", "execution", "full-access", "halt", "inbox", "login", "logs", "machine", "manage", "memory", "messages", "observe", "ops", "overview",
   "pc", "photon", "prompts", "proposals", "push", "react", "restart", "schedules", "session-findings", "sessions", "settings", "state", "status", "steer", "stop", "vault", "account", "voice", "wake", "wallpaper", "widget", "window",
 ];
 const ROUTE = new RegExp(`/v1/(?:(?:${DOOR_ROUTES.join("|")})(?![\\w-])|models/(?:key|refresh|claude)(?![\\w-]))`, "i");
@@ -85,10 +85,10 @@ export function browserAtOwnDoor(args: Record<string, unknown>): string | undefi
   return undefined;
 }
 
-const ENTRY = /(?:^|[\s"'`(=,[/\\])src[\\/]+cli[\\/]+(?:agent|app|boot|business|cloud|email|feedback-mail|index|main|mcp|schedules|serve|sync|telegram|whatsapp)\.ts(?![\w.])/i;
+const ENTRY = /(?:^|[\s"'`(=,[/\\])src[\\/]+cli[\\/]+(?:agent|app|backup|boot|business|cloud|email|feedback-mail|index|main|mcp|schedules|serve|sync|telegram|whatsapp)\.ts(?![\w.])/i;
 const STARTS = /\b(?:spawn|spawnsync|exec|execfile|execsync|execfilesync|fork|popen|subprocess|system|start-process)\b|\bimport\s*\(/i;
-const OWN_SCRIPT = /^(?:start|agent|app|serve|telegram|email|whatsapp|mcp|business|sync|cloud)$/;
-const SECOND = "Refused: this starts a second IMPEX, which would take its command line as Michael's own words and work beside this one. This is not a question to him. Do the work in this task; self_restart restarts IMPEX.";
+const OWN_SCRIPT = /^(?:start|agent|app|backup|serve|telegram|email|whatsapp|mcp|business|sync|cloud)$/;
+const SECOND = "Refused: this starts a second IMPEX, which would take its command line as Michael's own words and work beside this one. This is not a question to him. Do the work in this task; self_restart restarts IMPEX, data_backup makes backups and puts them back.";
 const SCRIPT_FILE = /\.(?:[cm]?[jt]s|py|sh|bash|zsh|ps1|psm1|bat|cmd|rb|pl|php|vbs)$/i;
 const RUNS_FILE = /^(?:(?:ba|z|da|k)?sh|source|\.|pwsh|powershell|cmd|call|start|start-process|saps|invoke-item|ii|node|nodejs|deno|bun|tsx|ts-node|python[\d.]*|py|ruby|perl|php|wscript|cscript)$/;
 const plain = (w: string) => w.replace(/["'`]/g, "");

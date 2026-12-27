@@ -19,6 +19,7 @@ import { autonomyNote } from "./commands.ts";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { takeData } from "../shared/own-files.ts";
+import { applyRestore } from "../recovery/backup.ts";
 import { childEnv } from "../tools/builtin/pc.ts";
 import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncSoon, syncTarget, syncVault, syncWordSoon } from "./sync.ts";
 import { shareClaude } from "./sync-claude.ts";
@@ -297,6 +298,9 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
     const lastSign = lastSignOfLife(dataDir); // before this start writes to the log itself
     release = takeLock(dataDir, process.pid, "impex.lock", (held) => { cutOff = held; });
     if (process.env.IMPEX_PC_TOKEN?.trim()) readyForLinkKey(dataDir); // the server: his computer may give it a key now
+    let restored: string | undefined;
+    try { restored = await applyRestore({ dataDir, dir: config.backups.dir }); } catch (e) { restored = `The backup is not back yet: ${(e as Error).message} IMPEX goes on with it at its next start.`; }
+    if (restored) console.error(restored.split(/(?<=\.) /)[0]); // the rest names reminders and mails, which no log holds
     takeData(dataDir);
     process.once("exit", release); // also when a restart ends the process with process.exit
     // Before anything else: the window starts IMPEX again every minute while the port is taken, and each of those starts brought up the
@@ -305,6 +309,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
     app = createApp(config);
     const a = app;
     noteCrashes(a.logger, { onCrash: hooks.onCrash });
+    if (restored) void a.notifier.notify(restored, { title: "IMPEX: backup", private: true });
     if (cutOff) a.logger.warn("last_run_cut_off", { startedAt: cutOff.startedAt, lastSignOfLife: lastSign });
     // Tells the executive controller (its own clone) where this IMPEX keeps its conversation reviews (ADR-0185).
     if (a.sessionLog) writeSessionPointer(a.sessionLog.dir);

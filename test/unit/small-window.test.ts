@@ -241,10 +241,10 @@ test("ADR-0384: a tool may bring its own short form; it goes out whole, also whe
   assert.doesNotMatch(JSON.stringify([big]), /Its parts/);
 });
 
-test("ADR-0282: tinyTools keeps names, types, enums and limits, and drops only notes", () => {
-  const [t] = tinyTools([{ name: "x", description: "First sentence here. Second one.", inputSchema: { type: "object", properties: { mode: { type: "string", enum: ["a", "b"], maxLength: 9, description: "How.", examples: ["a"] }, examples: { type: "array", items: { type: "string", description: "One." } } } } }]);
+test("ADR-0282: tinyTools keeps names, types, enums and number limits, and drops notes and text lengths (E-2229)", () => {
+  const [t] = tinyTools([{ name: "x", description: "First sentence here. Second one.", inputSchema: { type: "object", properties: { mode: { type: "string", enum: ["a", "b"], maxLength: 9, description: "How.", examples: ["a"] }, maxLength: { type: "integer", maximum: 5 }, examples: { type: "array", items: { type: "string", description: "One." } } } } }]);
   assert.equal(t!.description, "First sentence here.");
-  assert.deepEqual(t!.inputSchema, { type: "object", properties: { mode: { type: "string", enum: ["a", "b"], maxLength: 9 }, examples: { type: "array", items: { type: "string" } } } });
+  assert.deepEqual(t!.inputSchema, { type: "object", properties: { mode: { type: "string", enum: ["a", "b"] }, maxLength: { type: "integer", maximum: 5 }, examples: { type: "array", items: { type: "string" } } } });
 });
 
 test("ADR-0282: in the small-window form load_tools loads the basics it left out, and a standing instruction is still in the prompt", async () => {
