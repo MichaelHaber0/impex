@@ -1029,6 +1029,8 @@
      "performance.acceptance-t08-concurrent-missions-keep-their-own-context"
     ],
     "units": [
+     "test/unit/goal-command-adr0448.test.ts",
+     "test/unit/public-goal-adr0448.test.ts",
      "test/unit/goals-durable.test.ts",
      "test/unit/goals-long-run.test.ts",
      "test/unit/goals.test.ts",
