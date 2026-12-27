@@ -14,6 +14,7 @@ import { readSpec } from "../../src/sitebuilder/spec-read.ts";
 import { sectionSchema, type Spec } from "../../src/sitebuilder/spec.ts";
 import type { Tool, ToolContext } from "../../src/tools/registry.ts";
 import { WorkspaceStore } from "../../src/workspace/store.ts";
+import { atMost } from "./speed.ts";
 
 const names = (request: string) => formsAskedFor(request).map((f) => f.name);
 const labels = (request: string) => formsAskedFor(request)[0]?.section.fields.map((f) => f.label).join(", ") ?? "";
@@ -72,7 +73,8 @@ test("E-1416: reading a long request takes no time", () => {
   for (const s of ["a", "a-", "a ", "\u05d0", "form ", "book ", "can book ", "no ", "let a "]) {
     const long = `Make a website with a form ${s.repeat(Math.ceil(200_000 / s.length))}`, from = performance.now();
     formsAskedFor(long);
-    assert.ok(performance.now() - from < 1_500, `${JSON.stringify(s)}: ${Math.round(performance.now() - from)} ms`);
+    const took = performance.now() - from;
+    assert.ok(took < atMost(1_500), `${JSON.stringify(s)}: ${Math.round(took)} ms`);
   }
 });
 

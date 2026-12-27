@@ -18,15 +18,17 @@ Format:
 ```
 
 ## 2026-12-27: The last small bugs from the GitHub notes (Claude Code, branch claude/project-thread-yj3luv)
-- Changed: `src/brain/agent.ts` (a sum worked out again and again ends in the answer), `src/brain/evidence.ts` (no "check the numbers" under a
-  calculated one), `src/tools/builtin/pc.ts` `mustBeFile` (a pipe, socket or device is refused by name); E-2314, E-2315.
-- Checked: new tests in `brain-guards` and `endless-files`, both failed before; scripted models only. GitHub 338, 296, 264 pass on main 76993deb.
+- Changed: `calculate.ts` `sumAsked` (his message is one sum and nothing else), `src/brain/agent.ts` (such a sum worked out a third time is the
+  answer), `src/brain/evidence.ts` (no "check the numbers" under its right result), `src/tools/builtin/pc.ts` `mustBeFile` (a pipe, socket or
+  device is refused by name); E-2314, E-2315.
+- Checked: new tests in `brain-guards`, `handy` and `endless-files`, all failed before; scripted models only. GitHub 338, 296, 264 pass on main 76993deb.
 - Open: GitHub 231, 232, 237, 295.
 
 ## 2026-12-27: a Chrome that starts slowly no longer costs the browser for the session (Claude Code, branch claude/project-thread-715u7p; E-2205)
 - Changed: `src/browser/internal.ts` (`ensure`): waits 30 s instead of 15, then ends the Chrome it started itself, waits until it is gone and starts a second one; after two failures none is left on `data/browser-profile`, so the browser server's own Chrome can start there. One that IMPEX did not start is never ended.
 - Cause: read from the code and the log, not reproduced on Windows. "Already in use" can only come from the browser server's own Chrome, which runs only after `ensure` gave up.
 - OpenCode's review, all three points real and repaired (test first): closing IMPEX during a start starts nothing more and ends the wait at once; a Chrome that cannot be ended gets no second one beside it; the test with a real process also runs on Windows.
+- E-2206, found by the Windows check: a command of thousands of opening brackets was read in time with the square of their number (16,000: 6 s, now about 0.1 s); `placesOf` in `src/brain/code-modes.ts`.
 - Verified: eight new tests, six red before their repair; a real Chrome on Linux, stopped with its profile locked, was replaced after 7.6 s (4 s limit). Limit: where Chrome never starts, the browser tools connect up to about a minute later.
 
 ## 2026-12-27: Payments written down on two computers both count (Claude Code, branch claude/project-thread-yj3luv)
