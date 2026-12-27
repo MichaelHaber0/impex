@@ -10,6 +10,8 @@ Status: accepted (2026-12-27, feature requests #337, #259, #260, #297, #267, #26
    out in code. Who owes whom, who paid, the currency and "not paid yet" are checked
    against the person's own sentence. An amount is not: it may stand in a picture, in the message before, or be half of a bill. The answer names it.
 3. **Owner**: `data/records.json`, in the tool group `records` (offered by the words of a message), in the daily backup, and "undo that" takes an entry back.
+   Two computers with one account (ADR-0424): payments on a debt are joined one by one, never above what was owed; of any other row both changed,
+   the newer change counts (`changed`). So a habit's count raised on both between two saves keeps only the newer one (E-2313).
 4. **Public number**: the same tools over one sealed row per account (`src/public/records.ts`). It goes with the account, is in the account's download and
    holds at most 400 KB. Another account's row does not open.
 5. **A habit with an hour asks once a day**, only while it is not done: as a reminder for the owner, through the one plan timer (ADR-0422) for a public

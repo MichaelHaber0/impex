@@ -90,9 +90,16 @@ function partsOf(name: string, v: Doc): Map<string, unknown> {
   const l = LISTS[name], out = new Map<string, unknown>();
   if (name === "records") {
     // That a habit was asked about today is written by each computer for itself: no change of the habit, and nothing that takes another with it.
-    for (const [list, key] of Object.entries(BOOK)) for (const { told, ...x } of (Array.isArray(v[list]) ? v[list] : []) as Doc[]) {
+    // Each payment on a debt stands for itself too: two computers may both write one down (E-2313).
+    for (const [list, key] of Object.entries(BOOK)) for (const { told, paid, ...x } of (Array.isArray(v[list]) ? v[list] : []) as Doc[]) {
       out.set(JSON.stringify([list, x[key]]), x);
       if (told) out.set(JSON.stringify(["told", x[key]]), told);
+      const seen = new Map<string, number>();
+      for (const p of (Array.isArray(paid) ? paid : []) as Doc[]) {
+        const is = JSON.stringify(["paid", x[key], p.on, p.cents, p.at ?? 0]), n = seen.get(is) ?? 0;
+        seen.set(is, n + 1);
+        out.set(JSON.stringify([...JSON.parse(is) as unknown[], n]), p);
+      }
     }
     return out;
   }
@@ -111,10 +118,29 @@ function partsOf(name: string, v: Doc): Map<string, unknown> {
   else for (const [k, x] of Object.entries(v)) out.set(k, x);
   return out;
 }
+/** In the order they were made, and never more than was owed: "Ben paid it all", told to two computers, is one payment. */
+function withinDebt(paid: Doc[], cents: number): Doc[] {
+  let left = cents;
+  return [...paid].sort((a, b) => Number(a.at ?? 0) - Number(b.at ?? 0)).flatMap((p) => { const part = Math.min(left, Number(p.cents)); left -= part; return part > 0 ? [part === p.cents ? p : { ...p, cents: part }] : []; });
+}
 function fromParts(name: string, l: Doc, r: Doc, parts: Map<string, unknown>): Doc {
   const at = LISTS[name];
   if (name === "records") {
-    const of = (list: string) => [...parts].flatMap(([k, x]) => { const [is, key] = JSON.parse(k) as [string, string], told = parts.get(JSON.stringify(["told", key])); return is === list ? [{ ...(x as Doc), ...(list === "habits" && told ? { told } : {}) }] : []; });
+    const at = (k: string) => JSON.parse(k) as [string, string], paid = new Map<string, Doc[]>(), rows = new Map(parts);
+    for (const [k, p] of parts) if (at(k)[0] === "paid") paid.set(at(k)[1], [...(paid.get(at(k)[1]) ?? []), p as Doc]);
+    // Deleted on one computer while the other wrote down a new payment on it: the debt stays, with all that was paid.
+    const held = (d: Doc) => new Map(((Array.isArray(d.entries) ? d.entries : []) as Doc[]).map((e) => [String(e.id), e])), mine = held(l), theirs = held(r);
+    for (const id of new Set([...mine.keys(), ...theirs.keys()])) {
+      const whole = mine.has(id) && theirs.has(id) ? undefined : mine.get(id) ?? theirs.get(id), key = JSON.stringify(["entries", id]);
+      if (!whole || !Array.isArray(whole.paid) || !(rows.has(key) || paid.has(id))) continue;
+      rows.set(key, whole);
+      paid.set(id, whole.paid as Doc[]);
+    }
+    const row = (list: string, key: string, x: Doc): Doc => {
+      const told = parts.get(JSON.stringify(["told", key])), of = list === "entries" ? paid.get(key) : undefined;
+      return { ...x, ...(list === "habits" && told ? { told } : {}), ...(of ? { paid: withinDebt(of, Number(x.cents)) } : {}) };
+    };
+    const of = (list: string) => [...rows].flatMap(([k, x]) => (at(k)[0] === list ? [row(list, at(k)[1], x as Doc)] : []));
     return { ...l, ...r, ...Object.fromEntries(Object.keys(BOOK).map((list) => [list, of(list)])) };
   }
   if (at) {
@@ -191,6 +217,8 @@ export function ownHere(p: Places): string[] {
   return out;
 }
 
+/** Of a row in the book of dated entries; the day a habit was last asked about stands for itself. */
+const changedAt = (v: unknown): number | string => (isDoc(v) ? Number(v.changed ?? v.at ?? 0) : String(v));
 const when = (v: unknown): string => (isDoc(v) ? String(v.updatedAt ?? v.createdAt ?? "") : "");
 
 /** Part by part: what only one side changed since both agreed counts, a removal too; when both did, `pickOne` decides. Without a base nothing was removed. */
@@ -291,7 +319,7 @@ export function join(here: Entries, there: Entries, base: Base, mode: Mode, now:
     else if (L === B && !(name in LISTS)) theirs();
     else if (R === B) mine();
     else {
-      const newer = (x: unknown, y: unknown) => (typeof x === "string" && typeof y === "string" && name === "records" ? (x > y ? x : y) : name in LISTS ? (when(x) >= when(y) ? x : y) : mode === "quiet" ? x : y);
+      const newer = (x: unknown, y: unknown) => (name === "records" ? (changedAt(x) >= changedAt(y) ? x : y) : name in LISTS ? (when(x) >= when(y) ? x : y) : mode === "quiet" ? x : y);
       const v = fromParts(name, l.v as Doc, r.v, joinParts(partsOf(name, l.v as Doc), partsOf(name, r.v), parts, newer));
       both(L === B ? { ...v, ...pick(r.v, (k) => k !== LISTS[name]?.list) } : v);
     }

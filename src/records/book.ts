@@ -16,6 +16,8 @@ export interface Entry {
   /** The day it is about, on the person's own calendar; and when it was written down. */
   on: string;
   at: number;
+  /** When it was last changed: of two computers that both changed it, the newer one counts. */
+  changed?: number;
   /** What for, the note, the habit's name, the project, the link's title, the journal's words. */
   text: string;
   /** Written by a task that held private business data (E-1498); and one whose words others wrote. */
@@ -45,9 +47,9 @@ export interface Entry {
   tags?: string[];
   note?: string;
 }
-export interface Budget { sort: string; cents: number; currency: string }
+export interface Budget { sort: string; cents: number; currency: string; changed?: number }
 /** Neither `days` nor `times`: every day. `nudge`: minutes after midnight; `told`: the day it was last said. */
-export interface Habit { name: string; from: string; days?: number[]; times?: number; nudge?: number; told?: string; gone?: string }
+export interface Habit { name: string; from: string; days?: number[]; times?: number; nudge?: number; told?: string; gone?: string; changed?: number }
 export interface Book { entries: Entry[]; budgets: Budget[]; habits: Habit[] }
 
 const DAY = z.string().regex(/^\d{4}-\d\d-\d\d$/), WHOLE = z.number().int();

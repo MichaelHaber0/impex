@@ -7,6 +7,7 @@ import net from "node:net";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { SAVED_LIMITS } from "../../src/public/saved.ts";
+import { createRecords } from "../../src/records/owner.ts";
 import { origin, world } from "./account-world.ts";
 
 const PASSWORD = "correct horse battery";
@@ -261,4 +262,33 @@ test("when all room is taken a new box is refused, and one that is kept already 
   await assert.rejects(a.account.save(), /no room/);
   a.write("contacts.json", { contacts: [] });
   await a.account.save();
+});
+
+test("one debt changed on two computers between two saves: every payment counts, the newer change of the rest does, and then it is quiet (E-2313)", async (t) => {
+  const T = Date.parse("2026-12-26T10:00:00Z"), debt = (id: string, cents: number) => ({ id, kind: "debt" as const, on: "2026-12-20", at: T, text: "", who: "Ben", way: "to_me" as const, cents, currency: "USD" });
+  const trip = (id: string) => ({ id, kind: "time" as const, on: "2026-12-20", at: T, text: "Acme", mins: 30 });
+  let now = T;
+  const book = (c: Computer) => createRecords(c.file("records.json"), () => now);
+  const pay = (c: Computer, id: string, cents: number) => { const s = book(c), b = s.load(), e = b.entries.find((x) => x.id === id)!; (e.paid ??= []).push({ on: "2026-12-26", cents, at: now }); s.save(b); };
+  const { w, a, b } = await two(t, (c) => book(c).save({ entries: [debt("part", 10_000), debt("whole", 4_000), debt("undone", 9_000), debt("deleted", 5_000), trip("t")], budgets: [{ sort: "food", cents: 100, currency: "USD" }], habits: [] }));
+  const paid = (c: Computer, id: string) => book(c).load().entries.find((e) => e.id === id)?.paid?.map((p) => p.cents);
+  now += 1_000; pay(a, "undone", 1_000); pay(a, "deleted", 1_000);
+  await save(a, b);
+  assert.deepEqual(paid(b, "undone"), [1_000]);
+
+  now += 1_000; pay(a, "part", 2_000); pay(a, "whole", 4_000); pay(a, "undone", 3_000);
+  { const s = book(a), x = s.load(); x.entries = x.entries.filter((e) => e.id !== "deleted"); s.save(x); }
+  { const s = book(a), x = s.load(); x.entries.find((e) => e.id === "t")!.mins = 45; x.budgets[0]!.cents = 200; s.save(x); }
+  now += 1_000; pay(b, "part", 3_000); pay(b, "whole", 4_000); pay(b, "deleted", 500);
+  { const s = book(b), x = s.load(); delete x.entries.find((e) => e.id === "undone")!.paid; x.entries.find((e) => e.id === "t")!.mins = 60; x.budgets[0]!.cents = 300; s.save(x); }
+  await save(b, a, b);
+  for (const c of [a, b]) {
+    assert.deepEqual(paid(c, "part"), [2_000, 3_000]);
+    assert.deepEqual(paid(c, "whole"), [4_000], "told to both computers: never more than was owed");
+    assert.deepEqual(paid(c, "undone"), [3_000], "a payment taken back on one computer does not return from the other");
+    assert.deepEqual(paid(c, "deleted"), [1_000, 500], "a new payment keeps its debt");
+    assert.equal(book(c).load().entries.find((e) => e.id === "t")!.mins, 60, "the newer change, whichever computer saves last");
+    assert.equal(book(c).load().budgets[0]!.cents, 300);
+  }
+  assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
 });
