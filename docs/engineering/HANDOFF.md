@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: Open models on a free Oracle server of the owner's own (Claude Code, branch claude/project-thread-fcrz06, PR #361; ADR-0416)
+- Changed: `deploy/model-host/` (create.sh, install.sh, gateway.mjs, models.json with 129 models), provider `modelhost` outside the rotation (`router.ts` `complete`),
+  tool `ask_own_model`, connect and disconnect on the Models page only, `scripts/probe-own-models.ts`, workflow `model-host`.
+- Verified live: all 129 through IMPEX's adapter on GitHub's Arm machines (`docs/evals/own-models-2026-12-27.md`), install.sh on Ubuntu 24.04 Arm, IMPEX with only this
+  server, connect and disconnect in a browser. Mocked: create.sh (a stand-in for `oci`). Review by a second Claude: 7 findings, all fixed with tests.
+- Not verified: a real Oracle account, speed on 2 cores (E-2184). Next: the owner runs the one line in `docs/model-host.md`, once this is on main.
+
 ## 2026-12-27: attachments, scans and photos of paper are read (Claude Code, branch claude/project-thread-yj3luv; GitHub 214, 215; E-2225, E-2226)
 - Changed: `email_read` opens an attachment (`src/email/files.ts`, `gmail.ts`); `read_document` reads scans and pictures (`src/tools/scan.ts`); public number: the first two pages of a scanned PDF (`src/public/media.ts`, `conversation.ts`); `ModelRequest.mustSee`: the router asks only a model that sees, or says there is none.
 - Verified: `email-attachments`, `read-scan` (real pdftotext and pdftoppm, stand-in models); the whole suite in the PR's check.

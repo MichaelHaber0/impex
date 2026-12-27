@@ -7,6 +7,7 @@ import { FREE_PROVIDERS, PROVIDER_TERMS, eligibleModel, freeProvider, freePricin
 import { judge } from "../../src/models/scout.ts";
 import { modelTransports } from "../../src/billing/model-broker.ts";
 import { buildBrokerFile } from "../../src/billing/policy-builder.ts";
+import { FakeProvider } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
 import type { ProbeResult } from "../../src/models/probe.ts";
 
@@ -58,7 +59,7 @@ test("ADR-0415: none of the three gets private data, none serves the public line
   assert.match(notes.join("\n"), /vaaya: left out/);
   // Zro's free and paid use share one model name: only an account without credit keeps it at $0.
   assert.match(`${freeProvider("zro")!.keyUrl} ${freeProvider("zro")!.free}`, /no credit.*without card and credit/);
-  assert.ok(FREE_PROVIDERS.filter((p) => p.ownerOnly).every((p) => NEW.includes(p.id as (typeof NEW)[number])));
+  assert.ok(FREE_PROVIDERS.filter((p) => p.ownerOnly && !p.outside).every((p) => NEW.includes(p.id as (typeof NEW)[number])));
 });
 
 test("E-2180: OpenCode Zen's scoring model and the one with another API are left out", () => {
@@ -106,3 +107,18 @@ for (const [provider, model, ready] of LISTS) {
     app.close();
   });
 }
+
+test("ADR-0415: a paid model fixed in .env never gets into the rotation of the three new providers; a free one does", async () => {
+  for (const [name, id, model, stays] of [
+    ["ZRO", "zro", "glm-5.4", false], ["ORCAROUTER", "orcarouter", "z-ai/glm-5.3-flash", false], ["VAAYA", "vaaya", "openai/gpt-oss-120b", false], ["VAAYA", "vaaya", "openai/gpt-oss-120b:free", true],
+  ] as const) {
+    const price = stays ? "0" : "0.1";
+    const list = (async () => new Response(JSON.stringify({ data: [{ id: model, context_length: 131_072, pricing: { prompt: price, completion: price } }] }), { status: 200 })) as never;
+    const { app } = testApp({}, { [`${name}_API_KEY`]: "sk-right-000111222333", [`IMPEX_${name}_MODEL`]: model }, { fetch: list, adapters: [new FakeProvider(id, [])] });
+    const mine = () => app.models().filter((m) => m.provider === id).map((m) => m.model);
+    assert.equal(mine().includes(model) && !stays, false, `${model} before the list is read`);
+    await app.discoverModels();
+    assert.equal(mine().includes(model), stays, `${model} after the list is read`);
+    app.close();
+  }
+});

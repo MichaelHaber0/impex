@@ -15,7 +15,8 @@ const route = (r: ReturnType<typeof privateRoutes>, id: string) => r.routes.find
 
 test("E-610: the routes are exactly the free providers whose terms rule out training (no drift from PROVIDER_TERMS)", () => {
   const safe = Object.entries(PROVIDER_TERMS).filter(([id, t]) => t.dataUse === "no-training" && id !== "anthropic").map(([id]) => id).sort();
-  const listed: string[] = privateRoutes({ mode: "strict", on: on() }).routes.map((r) => r.id).sort();
+  const listed: string[] = privateRoutes({ mode: "strict", on: on("modelhost") }).routes.map((r) => r.id).sort();
+  assert.ok(!privateRoutes({ mode: "strict", on: on() }).routes.some((r) => r.id === "modelhost"), "his own model server is named only when he has one (ADR-0416)");
   assert.deepEqual(listed, [...safe, ...[] as string[]].sort(), "a provider that keeps data private has no route in the report, or the report lists one that may train");
   for (const id of ["gemini", "mistral", "openrouter", "llm7", "kilo", "zen", "pollinations", "horde"]) assert.ok(!listed.includes(id), `${id} may train and must never be a private route`);
   assert.ok(FREE_PROVIDERS.length > 0);

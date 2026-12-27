@@ -49,6 +49,8 @@ export interface Router {
 export interface RouterOptions {
   /** Where the per-model answer speed is kept between restarts. */
   speedFile?: string;
+  /** The models of the owner's own model server (ADR-0416): the one named, or the ones to ask when nobody else can answer. */
+  ownServer?: (model?: string) => CatalogEntry[];
   /** Fallback order. A function is asked before every call (credit-aware choice, ADR-0015). */
   candidates: CatalogEntry[] | (() => CatalogEntry[]);
   /**
@@ -160,7 +162,7 @@ const listed = (names: string[]): string => (names.length < 2 ? names.join("") :
 /** The free providers that may be sent private business data (S-02), for the message that says why others were not asked. */
 /** Whether this model may be sent his private business data: by its provider's terms, or his own word about his own endpoint. */
 const privateSafe = (c: CatalogEntry): boolean => c.keepsPrivate === true || keepsDataPrivate(c.provider, c.id);
-const PRIVATE_SAFE = listed(["Groq", ...FREE_PROVIDERS.filter((p) => keepsDataPrivate(p.id)).map((p) => p.name)]);
+const PRIVATE_SAFE = listed(["Groq", ...FREE_PROVIDERS.filter((p) => !p.outside && keepsDataPrivate(p.id)).map((p) => p.name)]);
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -616,7 +618,7 @@ export function createRouter(opts: RouterOptions): Router {
       }
     }
     const adapter = opts.registry.get(entry.provider);
-    const most = limitMs === "full" ? opts.timeoutMs : Math.min(opts.timeoutMs, entry.timeoutMs ?? Infinity);
+    const most = entry.patientMs ?? (limitMs === "full" ? opts.timeoutMs : Math.min(opts.timeoutMs, entry.timeoutMs ?? Infinity));
     const first = typeof limitMs === "number" ? Math.min(limitMs, most) : most;
     // A spoken answer has no use for a model that writes for half a minute: its short limit is the whole limit.
     const wait = patience(first, req.fast ? first : most);
@@ -899,7 +901,39 @@ export function createRouter(opts: RouterOptions): Router {
     return [...spent].reduce((n, [k, r]) => (k.startsWith(`${c.provider}/`) ? n + r : n), 0) / shared;
   }
 
+  /**
+   * The owner's own model server (ADR-0416) stands outside the rotation: two processor cores need minutes where the others need
+   * seconds. It is asked for a model by name, or when nobody else can answer, instead of failing the task. Never for a spoken
+   * answer, and never when the caller gave no time to wait.
+   */
   async function complete(asked: ModelRequest): Promise<ModelResponse> {
+    const own = opts.ownServer && opts.registry.has("modelhost") ? opts.ownServer : undefined;
+    const prepared = (): ModelRequest => { const { run: _run, ...kind } = opts.runKind?.() ?? {}; const req = { ...kind, ...asked }; return opts.hide ? withHidden(req, opts.hide) : req; };
+    if (asked.ownModel !== undefined) {
+      const entry = own?.(asked.ownModel)[0];
+      if (!entry) throw new ModelError("NO_PROVIDER", `Your own model server has no model named "${asked.ownModel.slice(0, 80)}", or it is not connected.`);
+      const attempts: Attempt[] = [];
+      const r = await attempt(entry, prepared(), attempts);
+      if (r) return r;
+      const said = attempts.at(-1);
+      throw new ModelError("ALL_PROVIDERS_FAILED", `Your own model server did not answer with ${entry.id}: ${said?.detail ?? "no reason given"}.`, { attempts });
+    }
+    try {
+      return await completeShared(asked);
+    } catch (e) {
+      const mine = asked.onlyProvider === undefined || asked.onlyProvider === "modelhost";
+      if (!own || !mine || !(e instanceof ModelError) || !["ALL_PROVIDERS_FAILED", "NO_PROVIDER", "BUDGET"].includes(e.kind) || asked.fast || asked.maxRateLimitWaitMs === 0 || asked.signal?.aborted) throw e;
+      const attempts: Attempt[] = [...(e.attempts ?? [])];
+      const entry = own()[0];
+      if (!entry || offWhy(entry) || cool(entry).until > now()) throw e; // it said "busy", or failed a moment ago: left to rest
+      safely("log", () => logger.info("own_model_server_asked", { model: entry.id }));
+      const r = await attempt(entry, prepared(), attempts);
+      if (r) return r;
+      throw e;
+    }
+  }
+
+  async function completeShared(asked: ModelRequest): Promise<ModelResponse> {
     // Every call of a run nobody watches counts as such, also its summaries and reviews (E-2155).
     const { run, ...kind } = opts.runKind?.() ?? {};
     let req: ModelRequest = { ...kind, ...asked };

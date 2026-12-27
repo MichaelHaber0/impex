@@ -66,6 +66,9 @@ const ON_OFF = "on | off";
 
 // One key, one model pin and one address per free provider, from the provider list itself so the two cannot drift.
 const providerSettings: Setting[] = FREE_PROVIDERS.flatMap((p): Setting[] => {
+  if (p.outside) {
+    return [{ name: p.keyEnv!, section: "models", where: "any", type: "text", values: "name-of-the-server:password", secret: true, about: "Your own model server (docs/model-host.md): the line its setup command prints." }];
+  }
   const local = p.id === "ollama";
   const up = p.id.toUpperCase();
   return [

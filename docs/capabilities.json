@@ -57,6 +57,25 @@
    "gaps": "In live runs 55 to 80 percent of calls were refused or timed out, so jobs finish but unreliably; capacity depends on the day (ADR-0175). Of the 18 everyday jobs that can be tested without a key, 14, 11 and 13 passed in three runs on 2026-12-22 and 12-23 (docs/evals/everyday-live-2026-12-2*.md). Not a defect to fix in code alone."
   },
   {
+   "id": "own-model-server",
+   "area": "models",
+   "name": "Open models on the owner's own free Oracle server",
+   "status": "partially-verified",
+   "paths": [
+    "deploy/model-host/gateway.mjs",
+    "deploy/model-host/create.sh",
+    "src/models/own-server.ts",
+    "src/models/own-probe.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/own-model-server-adr0416.test.ts"
+    ]
+   },
+   "liveEvidence": "2026-12-27: every model of the list answered on an Arm machine through IMPEX's adapter (docs/evals/own-models-2026-12-27.md); install.sh ran on Ubuntu 24.04 on Arm; IMPEX answered through the gateway with nothing else switched on.",
+   "gaps": "create.sh ran only against a stand-in for Oracle's program: no Oracle account was used. Speed on Oracle's two cores is not measured."
+  },
+  {
    "id": "keyed-free-providers",
    "area": "models",
    "name": "Keyed free providers (Groq, Gemini, Cerebras, OpenRouter, Mistral, NVIDIA, Vaaya, OrcaRouter, Zro)",

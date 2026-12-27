@@ -56,6 +56,8 @@ export interface FreeProvider {
   ownerOnly?: boolean;
   /** Its model list is open, or may be, so reading it does not prove a key: a new key is tried another way as well (`keyRefused`). */
   openList?: boolean;
+  /** Stands outside the rotation, so it is in no order and has no model or address of its own to set (ADR-0416). */
+  outside?: boolean;
 }
 
 /**
@@ -103,6 +105,7 @@ export const PROVIDER_TERMS: Readonly<Record<ProviderId, ProviderTerms>> = {
   vaaya: { verdict: "ok", dataUse: "unknown", note: "Its free page says prompts never train models, but its privacy policy keeps what is sent and answered as long as the account exists, so not treated as private. One account per person, the free allowance may not be shared or resold (never the public line). Free: ids ending :free, 200,000 tokens a day and 30 requests a minute together", url: "https://vaaya.ai/terms", checked: "2026-12-26" },
   orcarouter: { verdict: "ok", dataUse: "unknown", note: "OrcaRouter itself never trains on prompts; the hosts behind it keep their own terms, which it does not list. Free: ids ending -free, 10 requests a minute and 50 a day together. Its terms neither forbid nor name business use; its free page advises moving production traffic to the paid model because free is best effort, which is advice, not a ban", url: "https://docs.orcarouter.ai/routing/free-models", checked: "2026-12-26" },
   zro: { verdict: "ok", dataUse: "may-train", note: "Its promise not to keep or train on requests covers paid use only: requests on the Free daily allowance may be retained. Building your own agent on it is allowed, one account per person. Free: DeepSeek V4.1 Flash, a daily allowance it does not publish", url: "https://zro.moonmath.ai/terms", checked: "2026-12-26" },
+  modelhost: { verdict: "ok", dataUse: "no-training", note: "The owner's own server in his own Oracle account: open models answer there, nothing is sent on, and questions are not written to its log", url: "https://github.com/MichaelHaber0/impex/blob/main/docs/model-host.md", checked: "2026-12-27" },
   custom: { verdict: "no", dataUse: "unknown", note: "An endpoint set in .env: IMPEX does not know its terms", url: "", checked: "" },
 };
 
@@ -447,7 +450,28 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     count: 1, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
     limits: { rpm: 10 },
   },
+  {
+    // The owner's own server (deploy/model-host, ADR-0416). Its "key" is the line create.sh prints, address and password in
+    // one (`modelHostOf`). Never in the rotation: the router asks it by name, or when nobody else can answer.
+    id: "modelhost", name: "Your own model server", keyEnv: "MODELHOST_API_KEY", ownerOnly: true, outside: true,
+    baseUrl: "https://your-model-server.invalid/v1", // the real one comes with its key
+    keyUrl: "the line that IMPEX's setup command prints in Oracle's Cloud Shell (docs/model-host.md)", free: "open models on a free Oracle server of your own: no limits and private, but slow (minutes for an answer)",
+    fallbackModel: "granite4:3b",
+    prefer: [],
+    avoid: NOT_CHAT,
+    usable: (m) => m.keep === true,
+    count: 3, vision: false, requestChars: 28_000, maxOutputTokens: 4_096,
+  },
 ];
+
+/** How long one call to the owner's own model server may take: two cores read a full request and write the answer in minutes. */
+export const MODEL_HOST_PATIENCE_MS = 14 * 60_000;
+
+/** The line create.sh prints, `name-of-the-server:password`, as an address and a key; undefined when it is not one. */
+export function modelHostOf(line: string): { baseUrl: string; apiKey: string } | undefined {
+  const m = /^((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}):([A-Za-z0-9_-]{32,200})$/i.exec(line.trim());
+  return m ? { baseUrl: `https://${m[1]!.toLowerCase()}/v1`, apiKey: m[2]! } : undefined;
+}
 
 /**
  * Endpoints that cannot take a tool call, so the owner's agent never uses them (it always sends tools). Only the public

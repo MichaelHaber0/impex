@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-309 settings in use, 19 retired. 146 are read once at start by `src/config/` (Loader: yes):
+310 settings in use, 19 retired. 147 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -69,6 +69,7 @@ IMPEX never shows, logs or sends.
 | `ZRO_API_KEY` (secret) |  | an API key | PC or server | yes | Key for Zro's free tier, from zro.moonmath.ai (free account, no card, no credit); setting it switches Zro on. |
 | `IMPEX_ZRO_MODEL` |  | a model id | PC or server | yes | Fix one Zro model instead of letting IMPEX choose from its list. |
 | `IMPEX_ZRO_BASE_URL` | `https://zro.moonmath.ai/v1` | an http(s) URL | PC or server | yes | Address of Zro's OpenAI-compatible API. |
+| `MODELHOST_API_KEY` (secret) |  | name-of-the-server:password | PC or server | yes | Your own model server (docs/model-host.md): the line its setup command prints. |
 | `POLLINATIONS_API_KEY` (secret) |  | an API key | PC or server | no | Optional Pollinations key for generate_image (it can then use the Z-Image Turbo model); without it the open tier is used. |
 | `OPENAI_API_KEY` (secret) |  | an API key | PC or server | yes | OpenAI key for the ask_chatgpt tool, which OpenAI bills per call, so it stays off unless IMPEX_PAID_SERVICES names openai (E-85). |
 | `CLOUDFLARE_ACCOUNT_ID` |  | a 32-character account ID | PC or server | yes | The Cloudflare account Workers AI runs in, shown on its Workers AI page and not a secret; with CLOUDFLARE_API_TOKEN it switches Cloudflare Workers AI on (ADR-0160). |
