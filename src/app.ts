@@ -106,6 +106,7 @@ import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool }
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
+import { createScans } from "./tools/scan.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
 import { withPlaybookHolds, wordsOf } from "./playbooks/gate.ts";
@@ -1151,11 +1152,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       "generate_image", "spotify", "ask_chatgpt", SECOND_OPINION_TOOL, "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(hostOn ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
+  const scans = createScans((req) => router.complete(req)); // scanned pages and photos of paper (E-2226)
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
     const ledger = createSentLedger(path.join(config.dataDir, "email-sent.json"), now, (detail) => logger.warn("sent_ledger_damaged", { detail }));
-    const mail = access.gmail ? emailTools(mailAccounts, { ledger, ...(config.email.address ? { selfAddress: config.email.address } : {}) }).map((t) => t.name !== "email_send" ? t : {
+    const mail = access.gmail ? emailTools(mailAccounts, { ledger, scans, saveIn: path.resolve("workspace", "downloads"), ...(config.email.address ? { selfAddress: config.email.address } : {}) }).map((t) => t.name !== "email_send" ? t : {
       ...t,
       run: async (i: { to: string; cc?: string; subject: string }, ctx: Parameters<typeof t.run>[1]) => {
         const out = await t.run(i, ctx);
@@ -1323,7 +1325,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
     ...dataTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir }), ...playbookTools({ workspace: path.resolve("workspace") }),
-    ...officeTools({ ...(hostOn ? { exec: hostShell, platform } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
+    ...officeTools({ scans, ...(hostOn ? { exec: hostShell, platform } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
     ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, forgotten: talk.forgotten }),
     ...(config.selfImprove ? insightTools(insights) : []),
     ...legacyGoogleTools,

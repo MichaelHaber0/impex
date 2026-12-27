@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: attachments, scans and photos of paper are read (Claude Code, branch claude/project-thread-yj3luv; GitHub 214, 215; E-2225, E-2226)
+- Changed: `email_read` opens an attachment (`src/email/files.ts`, `gmail.ts`); `read_document` reads scans and pictures (`src/tools/scan.ts`); public number: the first two pages of a scanned PDF (`src/public/media.ts`, `conversation.ts`); `ModelRequest.mustSee`: the router asks only a model that sees, or says there is none.
+- Verified: `email-attachments`, `read-scan` (real pdftotext and pdftoppm, stand-in models); the whole suite in the PR's check.
+- Not verified: a real mailbox, a real model on a real scan (how often it misreads a digit is not measured), Windows.
+- Trap: with one free Groq key the mail tools' text decides how many mails fit in a request; 63 tokens more and `small-window.test.ts` went round in circles. The words were saved elsewhere in the same tools: keep them short.
+- Open: E-2227, E-2228. Deploy: poppler on the server has pdftoppm; the PC needs it for scanned PDFs only.
+
 ## 2026-12-27: release after PR 352 joined: PRs 346, 347, 348, 349, 351 and E-2204 (Claude Code, branch claude/project-thread-t0uwg2)
 - PR 352 is live on the server since 03:36 UTC (d3b5be8f); the owner's PC was offline and still runs bef5c599.
 - `scripts/rehearse-owner.ts` from d3b5be8f to this join and back: every check passed. Scripted models only.

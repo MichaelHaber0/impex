@@ -2,6 +2,7 @@
 // - read_document: the text of Word, Excel and PowerPoint files (they are zip archives of XML: PowerShell's .NET
 //   zip reader opens them, no Office needed) and of PDFs when pdftotext or Word is available. Off Windows (the
 //   server) a tiny zip reader in Node does the same, and PDFs need pdftotext.
+//   A PDF without text is a scan: its pages, like a picture of paper, are read by a model that can see (src/tools/scan.ts, E-2226).
 // - calendar: Michael's events from his calendar's private iCal address (Google, Outlook and Apple all give one),
 //   set as IMPEX_CALENDAR_ICS. Read-only, no sign-in, no new dependency.
 import fs from "node:fs";
@@ -14,6 +15,7 @@ import { localWhen, localZone } from "../../shared/local-time.ts";
 import { officeText } from "../../shared/office-text.ts";
 export { officeText, zipEntries } from "../../shared/office-text.ts";
 import type { Risk, Tool } from "../registry.ts";
+import type { Scans } from "../scan.ts";
 import { isSensitivePath, mustBeFile, psQuote, type PcExec } from "./pc.ts";
 
 const DOC_SCRIPT = (file: string) => `
@@ -36,6 +38,8 @@ try {
 } finally { $z.Dispose() }`;
 
 const clipDoc = (text: string) => (text.length > 18_000 ? `${text.slice(0, 18_000)}\n[truncated]` : text || "The document has no text.");
+
+const PICTURE = /\.(?:png|jpe?g|webp|gif|heic|heif)$/i, MAX_SCAN = 25 * 1024 * 1024;
 
 /** read_document off Windows: Office files in Node, PDFs with pdftotext (poppler-utils). */
 async function readDocHere(file: string, exec: PcExec, signal: AbortSignal): Promise<string> {
@@ -78,15 +82,15 @@ export function parseIcs(text: string): Array<{ start: Date; end?: Date; title: 
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function officeTools(opts: { exec?: PcExec; calendarIcs?: string; platform?: NodeJS.Platform }): Tool<any>[] {
+export function officeTools(opts: { exec?: PcExec; calendarIcs?: string; platform?: NodeJS.Platform; scans?: Scans }): Tool<any>[] {
   const tools: Tool<any>[] = [];
   if (opts.exec) {
     const exec = opts.exec;
     const windows = (opts.platform ?? process.platform) === "win32";
-    const docInput = z.object({ path: z.string().min(1).max(500).describe("A .docx, .xlsx, .pptx or .pdf file.") }).strict();
+    const docInput = z.object({ path: z.string().min(1).max(500).describe("A .docx, .xlsx, .pptx, .pdf or picture file."), from_page: z.number().int().min(1).max(5000).optional().describe("Of a long scan: the first page to read.") }).strict();
     const readDocument: Tool<z.infer<typeof docInput>> = {
       name: "read_document",
-      description: `Read the text of a Word, Excel, PowerPoint or PDF file on this ${windows ? "PC" : "server"}. To create such files, write a script with the code tools.`,
+      description: `Read the text of a Word, Excel, PowerPoint or PDF file, a scan or a photo of paper (receipt, letter, form) on this ${windows ? "PC" : "server"}. To create such files, write a script with the code tools.`,
       risk: "read_only",
       riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
       group: "pc",
@@ -94,13 +98,22 @@ export function officeTools(opts: { exec?: PcExec; calendarIcs?: string; platfor
       input: docInput,
       async run(i, ctx) {
         const file = path.resolve(i.path);
-        if (!/\.(docx|xlsx|pptx|pdf)$/i.test(file)) throw new Error("read_document reads .docx, .xlsx, .pptx and .pdf files; use read_file for text files.");
+        const picture = PICTURE.test(file);
+        if (!picture && !/\.(docx|xlsx|pptx|pdf)$/i.test(file)) throw new Error("read_document reads .docx, .xlsx, .pptx and .pdf files and pictures; use read_file for text files.");
         mustBeFile(file, { marked: true });
-        if (!windows) return clipDoc(await readDocHere(file, exec, ctx.signal));
+        const seen = async (read: (s: Scans) => Promise<string>) => ({ text: clipDoc(await read(opts.scans!)), private: true }); // his own paper; any other file by its own mark (private-files.ts)
+        const small = () => { if (fs.statSync(file).size > MAX_SCAN) throw new Error("That file is over 25 MB: too big to read as pictures here."); return readChecked(file); };
+        if (picture) {
+          if (!opts.scans) throw new Error("Pictures can't be read here.");
+          return seen((s) => s.picture(small(), path.basename(file), ctx.signal));
+        }
+        /** Text there is, or its pages are pictures. */
+        const orScan = (text: string) => (!text && opts.scans && /\.pdf$/i.test(file) ? seen((s) => s.pdf(small(), { signal: ctx.signal, ...(i.from_page ? { from: i.from_page } : {}) })) : clipDoc(text));
+        if (!windows) return orScan(await readDocHere(file, exec, ctx.signal));
         const r = await exec(DOC_SCRIPT(file), { signal: ctx.signal, timeoutMs: 90_000 });
         const text = r.stdout.replace(/\n{3,}/g, "\n\n").trim();
         if (r.code !== 0 && !text) throw new Error((r.stderr || "could not read the file").trim().slice(0, 400));
-        return clipDoc(text);
+        return orScan(text);
       },
     };
     tools.push(readDocument);

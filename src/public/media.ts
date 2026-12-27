@@ -66,7 +66,7 @@ export const memoryWarnings = (env: Record<string, string | undefined>, may = pr
  * took 380 MB and ended the line for everybody); should memory run out all the same, it goes and the line stays; it is ended
  * for good when its time is over; and it is told nothing of this service's environment, which holds keys.
  */
-async function runOnFile(program: "ffmpeg" | "pdftotext", args: string[], [data, used]: readonly [number, number], run: typeof spawn): Promise<boolean> {
+async function runOnFile(program: "ffmpeg" | "pdftotext" | "pdftoppm", args: string[], [data, used]: readonly [number, number], run: typeof spawn): Promise<boolean> {
   if (!fits(used)) return false;
   // --data counts what the program writes to; --as, used before, also counted what its threads only reserve, so an ordinary file
   // could fail on a busy machine. Small stacks: each thread's counts in full. --fsize: a small file can unpack to more than the disk has.
@@ -165,6 +165,8 @@ export function textFile(a: TurnAttachment): string | undefined {
 const GOES_ON = "\n[The file goes on; only its beginning was read.]";
 const cutFile = (text: string) => (text.length > MEDIA_LIMITS.textFileChars ? `${text.slice(0, MEDIA_LIMITS.textFileChars - GOES_ON.length)}${GOES_ON}` : text);
 
+/** The longer side of a page made into a picture: small print stays readable, and a vision model takes no more. */
+const PAGE_PIXELS = 1600;
 const PDF_PAGES = 40, OFFICE_BYTES = 6 * 1024 * 1024;
 const isOffice = (a: TurnAttachment) => /officedocument\.(?:wordprocessingml|spreadsheetml|presentationml)/.test(a.mime) || /\.(?:docx|xlsx|pptx)$/i.test(a.name ?? "");
 /** A file that has to be opened by `documentText`: each costs the server work, so an account has a number of them a day. */
@@ -174,7 +176,7 @@ export const isDocument = (a: TurnAttachment) => isOffice(a) || /^application\/p
  * any other kind of file. Office files are unpacked in memory up to a fixed size; a PDF goes through pdftotext, in the same
  * queue as ffmpeg (ADR-0345).
  */
-export async function documentText(a: TurnAttachment, run: typeof spawn = spawn): Promise<{ text: string } | { error: string } | undefined> {
+export async function documentText(a: TurnAttachment, run: typeof spawn = spawn): Promise<{ text: string } | { error: string; /** A PDF without a text layer: its pages are pictures (`pdfPages`). */ scan?: true } | undefined> {
   const name = a.name ? `“${a.name.slice(0, 60)}”` : "that file";
   if (!isDocument(a)) return undefined;
   let text: string | undefined;
@@ -183,7 +185,7 @@ export async function documentText(a: TurnAttachment, run: typeof spawn = spawn)
   if (text === undefined) return { error: `I can't read PDFs right now; send ${name} as text or a picture of the page.` };
   text = text.replace(/[ \t]{3,}/g, "  ").replace(/\n{3,}/g, "\n\n").trim();
   // Only sheet or slide headings, or nothing: a scan has no text layer.
-  if (!text.replace(/^== .*$/gm, "").trim()) return { error: `${name[0]!.toUpperCase()}${name.slice(1)} has no text in it that I can read (a scan?). Send a picture of the page instead.` };
+  if (!text.replace(/^== .*$/gm, "").trim()) return { error: `${name[0]!.toUpperCase()}${name.slice(1)} has no text in it that I can read (a scan?). Send a picture of the page instead.`, ...(isOffice(a) ? {} : { scan: true as const }) };
   return { text: cutFile(text) };
 }
 
@@ -193,6 +195,27 @@ const pdfText = (bytes: Buffer, run: typeof spawn): Promise<string | undefined> 
     const src = join(dir, "in.pdf"), dst = join(dir, "out.txt");
     writeFileSync(src, bytes, { mode: 0o600 });
     return await runOnFile("pdftotext", ["-layout", "-q", "-l", String(PDF_PAGES), src, dst], MEDIA_LIMITS.pdf, run) ? readFileSync(dst).subarray(0, 1024 * 1024).toString("utf8") : undefined;
+  } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+/**
+ * Pages of a PDF as pictures, for one that was scanned and holds no text (E-2226): from page `from` on, at most `count`. Fewer or
+ * none when it ends there; undefined when pdftoppm (it comes with pdftotext) is not installed or cannot open the file.
+ */
+export const pdfPages = (bytes: Buffer, from: number, count: number, run: typeof spawn = spawn): Promise<ImagePart[] | undefined> => inTurn(async () => {
+  const dir = mkdtempSync(join(tmpdir(), "impex-pdf-"));
+  try {
+    const src = join(dir, "in.pdf");
+    writeFileSync(src, bytes, { mode: 0o600 });
+    const pages: ImagePart[] = [];
+    // One page a run: a page nobody can draw ends the reading there, and the ones before it are kept.
+    for (let n = from; n < from + count; n++) {
+      const dst = join(dir, `page-${n}`);
+      const ok = await runOnFile("pdftoppm", ["-q", "-jpeg", "-singlefile", "-f", String(n), "-l", String(n), "-scale-to", String(PAGE_PIXELS), src, dst], MEDIA_LIMITS.pdf, run);
+      if (!ok || !existsSync(`${dst}.jpg`)) { if (!pages.length && !ok && n === 1) return undefined; break; }
+      pages.push({ mediaType: "image/jpeg", data: readFileSync(`${dst}.jpg`).toString("base64") });
+    }
+    return pages;
   } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

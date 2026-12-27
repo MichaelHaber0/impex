@@ -1,0 +1,157 @@
+// E-2226 (GitHub 215): scans and photos of paper are read by a free model that can see. Mocked: the model. Two cases run the real
+// pdftoppm and pdftotext and are skipped where they are not installed.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { findModel } from "../../src/models/catalog.ts";
+import { FakeProvider } from "../../src/models/providers/fake.ts";
+import { createRegistry } from "../../src/models/registry.ts";
+import { createRouter } from "../../src/models/router.ts";
+import type { AdapterRequest, CatalogEntry, ImagePart, ModelRequest } from "../../src/models/types.ts";
+import { createUsageTracker } from "../../src/models/usage.ts";
+import { Accounts } from "../../src/public/accounts.ts";
+import { pdfPages } from "../../src/public/media.ts";
+import { hashPasswordSync } from "../../src/public/passwords.ts";
+import { createPlatform } from "../../src/public/platform.ts";
+import { createLogger } from "../../src/shared/logger.ts";
+import { officeTools } from "../../src/tools/builtin/office.ts";
+import { createToolRegistry } from "../../src/tools/registry.ts";
+import { createScans, SCAN_PAGES } from "../../src/tools/scan.ts";
+import { GREY, imagePdf } from "./scan-kit.ts";
+
+const noPdf = spawnSync("pdftoppm", ["-v"]).error !== undefined && "pdftoppm is not installed";
+const temp = (t: { after(f: () => void): void }) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "impex-scan-")); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
+const signal = new AbortController().signal;
+const page = (n: number): ImagePart => ({ mediaType: "image/jpeg", data: `page-${n}` });
+/** A document of `total` pages, as pdfPages gives them. */
+const doc = (total: number) => async (_b: Buffer, from: number, count: number) => Array.from({ length: Math.max(0, Math.min(count, total - from + 1)) }, (_, i) => page(from + i));
+
+function model(answer: (req: ModelRequest, n: number) => string = (_r, n) => `text ${n}`) {
+  const asked: ModelRequest[] = [];
+  return { asked, ask: async (req: ModelRequest) => { asked.push(req); return { text: answer(req, asked.length), stopReason: "end" as const, provider: "groq" as const, model: "seer" }; } };
+}
+
+test("a scan is read page by page, always free, private and by a model that sees, and says how it was read", async () => {
+  const m = model(), s = createScans(m.ask, { pages: doc(2) });
+  const out = await s.pdf(Buffer.from("x"), { signal });
+  assert.match(out, /^\[A scan, read from pictures of its pages by groq\/seer: check numbers/);
+  assert.match(out, /== Page 1\ntext 1\n\n== Page 2\ntext 2$/);
+  assert.equal(m.asked.length, 2);
+  for (const r of m.asked) assert.deepEqual([r.mustSee, r.freeOnly, r.privateData, r.messages[0]!.images!.length], [true, true, true, 1]);
+});
+
+test("a long scan stops after ten pages and says how to go on; a page that is not there is said", async () => {
+  const m = model(), s = createScans(m.ask, { pages: doc(12) });
+  assert.match(await s.pdf(Buffer.from("x"), { signal }), /== Page 10\n[\s\S]*go on with from_page 11/);
+  assert.equal(m.asked.length, SCAN_PAGES);
+  const rest = await s.pdf(Buffer.from("x"), { from: 11, signal });
+  assert.match(rest, /== Page 11[\s\S]*== Page 12/);
+  assert.doesNotMatch(rest, /go on with/);
+  await assert.rejects(s.pdf(Buffer.from("x"), { from: 13, signal }), /has no page 13/);
+  await assert.rejects(createScans(m.ask, { pages: async () => undefined }).pdf(Buffer.from("x"), { signal }), /is a scan[\s\S]*pdftoppm/);
+});
+
+test("when the free models give out halfway, the pages read are kept and the stop is said; nothing read is an error", async () => {
+  const fails = (at: number) => model((_r, n) => { if (n === at) throw new Error("all free models rest"); return `text ${n}`; });
+  const out = await createScans(fails(3).ask, { pages: doc(5) }).pdf(Buffer.from("x"), { signal });
+  assert.match(out, /text 2[\s\S]*\[Stopped before page 3: all free models rest\]/);
+  await assert.rejects(createScans(fails(1).ask, { pages: doc(5) }).pdf(Buffer.from("x"), { signal }), /all free models rest/);
+  await assert.rejects(createScans(model(() => "  ").ask, { pages: doc(1) }).pdf(Buffer.from("x"), { signal }), /gave no text back/);
+});
+
+test("pictures: a small one goes as it is, a HEIC or big one is made a JPEG first, anything else is refused", async () => {
+  const m = model(), made: number[] = [];
+  const s = createScans(m.ask, { smaller: async (b) => { made.push(b.length); return Buffer.from("smaller"); } });
+  assert.match(await s.picture(GREY, "receipt.jpg", signal), /^\[Read from a picture by groq\/seer[\s\S]*text 1$/);
+  assert.equal(made.length, 0);
+  await s.picture(Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypheic"), Buffer.alloc(20)]), "a.heic", signal);
+  await s.picture(Buffer.concat([GREY, Buffer.alloc(2_000_000)]), "big.jpg", signal);
+  assert.equal(made.length, 2);
+  assert.equal(m.asked.at(-1)!.messages[0]!.images![0]!.data, Buffer.from("smaller").toString("base64"));
+  await assert.rejects(s.picture(Buffer.from("plain words"), "fake.png", signal), /not a picture I can open/);
+  await assert.rejects(createScans(m.ask, { smaller: async () => undefined }).picture(Buffer.concat([GREY, Buffer.alloc(5_000_000)]), "big.jpg", signal), /over 4 MB/);
+});
+
+test("pdfPages draws the pages of a scan and ends where the document ends", { skip: noPdf }, async () => {
+  const pdf = imagePdf([GREY, GREY, GREY], 16, 16);
+  const two = (await pdfPages(pdf, 2, 5))!;
+  assert.equal(two.length, 2);
+  assert.deepEqual([...Buffer.from(two[0]!.data, "base64").subarray(0, 3)], [0xff, 0xd8, 0xff]);
+  assert.deepEqual(await pdfPages(pdf, 4, 1), []);
+  assert.equal(await pdfPages(Buffer.from("%PDF-1.4 broken"), 1, 1), undefined);
+});
+
+test("read_document: a scanned PDF and a photo are looked at, marked private; a PDF with text asks no model", { skip: noPdf }, async (t) => {
+  const dir = temp(t), m = model();
+  let text = "";
+  const tools = createToolRegistry(officeTools({ exec: async () => ({ code: 0, stdout: text, stderr: "" }), platform: "linux", scans: createScans(m.ask) }));
+  const run = (input: object) => tools.execute({ id: "1", name: "read_document", input }, { signal, now: () => 0, fetch: globalThis.fetch });
+  const scan = path.join(dir, "scan.pdf"), photo = path.join(dir, "photo.JPG");
+  fs.writeFileSync(scan, imagePdf([GREY, GREY], 16, 16));
+  fs.writeFileSync(photo, GREY);
+  for (const [file, pages] of [[scan, 2], [photo, 1]] as const) {
+    m.asked.length = 0;
+    const r = await run({ path: file });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(r.private, true);
+    assert.equal(m.asked.length, pages);
+  }
+  assert.match((await run({ path: scan, from_page: 2 })).text, /== Page 2\n/);
+  m.asked.length = 0;
+  text = "The words of the PDF";
+  const plain = await run({ path: scan });
+  assert.equal(plain.text, text);
+  assert.equal(plain.private, undefined);
+  assert.equal(m.asked.length, 0);
+  assert.match((await run({ path: path.join(dir, "gone.png") })).text, /gone\.png/);
+  assert.match((await run({ path: path.join(dir, "a.exe") })).text, /reads \.docx/);
+});
+
+test("the router: mustSee goes to a model that can see, and with none it says so instead of dropping the picture", async (t) => {
+  const dir = temp(t), base = findModel("groq", "openai/gpt-oss-120b")!;
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const { vision: _v, ...rest } = base;
+  const blind: CatalogEntry = { ...rest, provider: "groq" }, sees: CatalogEntry = { ...rest, provider: "nvidia", id: "seer", vision: true };
+  const make = (candidates: CatalogEntry[]) => {
+    const groq = new FakeProvider("groq", [{ reply: "guess" }]), nvidia = new FakeProvider("nvidia", [{ reply: "read" }]);
+    return { groq, router: createRouter({ candidates, usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger, timeoutMs: 1000, dailyBudgetUsd: 0, registry: createRegistry([groq, nvidia]), maxRateLimitWaitMs: 0, retry: { attempts: 0, delayMs: 0 }, sleep: async () => {} }) };
+  };
+  const req = { system: "s", messages: [{ role: "user" as const, text: "copy", images: [page(1)] }], maxTokens: 10, sessionId: "s", mustSee: true, freeOnly: true };
+  const both = make([blind, sees]);
+  assert.equal((await both.router.complete(req)).text, "read");
+  assert.equal(both.groq.calls.length, 0);
+  const none = make([blind]);
+  await assert.rejects(none.router.complete(req), /No free model that can look at pictures/);
+  assert.equal(none.groq.calls.length, 0);
+});
+
+test("the public number: a scanned PDF is looked at like pictures, its first pages only, and says so", { skip: noPdf }, async () => {
+  const setup = (vision: boolean) => {
+    const accounts = new Accounts(":memory:", randomBytes(32)), requests: AdapterRequest[] = [];
+    const platform = createPlatform({
+      accounts, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "impex-scan-line-")), memoryLimit: 1e12,
+      policies: [{ provider: "fake", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 10_000, tokensPerDay: 100_000_000 } }],
+      candidates: [{ provider: "fake", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 128_000, tools: true, ...(vision ? { vision: true } : {}) }],
+      webFetch: (async () => { throw new Error("no network in tests"); }) as typeof fetch,
+      providers: () => ({ async complete(req) { requests.push(structuredClone(req)); return { text: "It is a letter.", toolCalls: [], model: "m", stopReason: "end", tokens: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0 }, native: null }; } }),
+    });
+    const id = accounts.createPasswordAccount("a@example.test", hashPasswordSync("correct horse battery"), Date.now())!;
+    platform.store.provision(id);
+    const conv = platform.store.tenant(id).conversations()[0]!.id;
+    return { requests, send: (pages: number) => platform.chat.turn(id, conv, "what does this say?", { attachments: [{ kind: "file", mime: "application/pdf", name: "letter.pdf", bytes: imagePdf(Array(pages).fill(GREY), 16, 16) }] }) };
+  };
+  const line = setup(true);
+  const long = await line.send(3);
+  assert.equal(line.requests[0]!.messages.at(-1)!.images?.length, 2);
+  assert.match(long.reply, /first 2 pages only/);
+  const short = await line.send(1);
+  assert.equal(line.requests.at(-1)!.messages.at(-1)!.images?.length, 1);
+  assert.doesNotMatch(short.reply, /only/);
+  const blind = setup(false);
+  assert.match((await blind.send(1)).reply, /has no text in it that I can read/);
+  assert.equal(blind.requests[0]?.messages.at(-1)!.images, undefined);
+});

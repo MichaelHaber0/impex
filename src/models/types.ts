@@ -125,6 +125,8 @@ export interface ModelRequest {
   recurring?: boolean;
   /** Use only models whose configured pricing is zero for every token category. */
   freeOnly?: boolean;
+  /** The answer is what stands on the picture (E-2226): a model that cannot see would make it up, so none is asked. */
+  mustSee?: boolean;
   /** Upper bound on how long this request may wait for provider quotas to reset. */
   maxRateLimitWaitMs?: number;
   /** Called outside adapter error handling, immediately before each attempt, including retries and fallback. */

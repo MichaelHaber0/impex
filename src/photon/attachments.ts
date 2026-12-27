@@ -112,10 +112,10 @@ function sniff(b: Buffer, declaredName: string): AttachmentKind {
 }
 
 /** Inspects one received attachment. `ok: false` means do not save it; tell the owner `reason`. */
-export function inspectAttachment(bytes: Buffer, declaredName = "attachment", declaredType = ""): InspectedAttachment {
+export function inspectAttachment(bytes: Buffer, declaredName = "attachment", declaredType = "", max = MAX_ATTACHMENT_BYTES): InspectedAttachment {
   const base = path.basename(declaredName.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "").replace(/[^\w.\- ]/g, "_").trim().slice(0, 100) || "attachment";
-  if (bytes.length > MAX_ATTACHMENT_BYTES) {
-    return { ok: false, reason: "The file is over 10 MB, the most iMessage files IMPEX takes.", kind: "unknown", mediaType: MEDIA.unknown[0], name: base, mismatch: false };
+  if (bytes.length > max) {
+    return { ok: false, reason: `The file is over ${Math.round(max / 1024 / 1024)} MB, the most IMPEX takes.`, kind: "unknown", mediaType: MEDIA.unknown[0], name: base, mismatch: false };
   }
   if (isExecutable(bytes)) {
     return { ok: false, reason: "That file is a program. IMPEX never saves or runs programs sent by message.", kind: "unknown", mediaType: MEDIA.unknown[0], name: base, mismatch: true };
