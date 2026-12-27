@@ -22,8 +22,21 @@ const headers = { "content-type": "application/json", ...(key ? { authorization:
 const call = (path: string, body: unknown, method = "POST") => fetch(`${url}${path}`, { method, headers, body: JSON.stringify(body) });
 const adapter = new OllamaProvider({ baseUrl: url, noThinking: true, maxContextTokens: 8_192, ...(key ? { apiKey: key } : {}) });
 
+// A server that is still starting is waited for; one that is not there is no verdict on the models (GitHub, 2026-12-27: four
+// runs wrote "failed" for 58 good models in a second, because Ollama was not up yet).
+const up = async (): Promise<boolean> => {
+  for (let n = 0; n < 60; n++) {
+    if (await fetch(`${url}${gateway ? "/health" : "/api/version"}`).then((r) => r.ok, () => false)) return true;
+    await new Promise((r) => setTimeout(r, 1_000));
+  }
+  return false;
+};
+
+let tested = 0;
 for (const model of names) {
   if (done.has(model)) continue;
+  if (!(await up())) { console.error(`${url} does not answer. Stopped after ${tested} models.`); process.exit(1); }
+  tested++;
   const pull = gateway ? '{"status":"success"}' : await call("/api/pull", { model, stream: false }).then((r) => r.text(), (e: unknown) => String(e));
   const pulled = /"status":\s*"success"/.test(pull);
   const result = pulled ? await probeOwnModel(adapter, model) : { model, verdict: "failed" as const, passed: [], loadMs: 0, answerMs: 0, detail: `pull: ${pull.slice(0, 160)}` };
