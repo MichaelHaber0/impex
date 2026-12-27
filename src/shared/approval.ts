@@ -99,6 +99,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   write_document: ["write the document {path}", "content"],
   make_shortcut: ["make the iPhone shortcut {name}", "steps"],
   create_artifact: ["make the file {name}", "content"],
+  edit_pdf: ["work on the PDF {files} | work on this PDF"], edit_photo: ["change the photo {files} | change this photo"], bring_memory: ["keep what another assistant knew about you"], watch_video: ["look at the video {path}"],
   transcribe_audio: ["write down what is said in {path}"],
   compare_documents: ['save the changes marked as "{save_as}" | compare {older} with {newer} | compare two documents'],
   data_table: ["work with the table {file} | work with this table"],

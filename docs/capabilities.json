@@ -1919,6 +1919,60 @@
    "gaps": "Scripted models only. Titles of saved pages are not fetched, no import from a bank, no undo on the public number."
   },
   {
+   "id": "pdf-work",
+   "area": "operations",
+   "name": "PDFs joined, split, turned and forms filled in, on both lines (ADR-0452)",
+   "status": "partially-verified",
+   "paths": [
+    "src/pdf/file.ts",
+    "src/pdf/form.ts",
+    "src/pdf/work.ts",
+    "src/tools/builtin/edit-files.ts",
+    "src/public/recent-files.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/edit-files.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only. Printed text cannot be changed; no password, no XFA-only forms."
+  },
+  {
+   "id": "photo-video",
+   "area": "operations",
+   "name": "Photos changed by rule and videos looked at in moments, on both lines (ADR-0453)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/photo.ts",
+    "src/shared/heic.ts",
+    "src/shared/video.ts",
+    "src/public/film.ts",
+    "src/tools/builtin/own-files.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/edit-files.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only, no real phone. Nothing is removed from or added to a photo; MP4 and MOV only; needs ffmpeg."
+  },
+  {
+   "id": "bring-memory",
+   "area": "operations",
+   "name": "What ChatGPT or Claude knows brought over, on both lines (ADR-0451)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/memory-import.ts",
+    "src/tools/builtin/own-files.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/edit-files.test.ts"
+    ]
+   },
+   "gaps": "No answer of a real ChatGPT or Claude was pasted yet."
+  },
+ {
    "id": "compare-documents",
    "area": "operations",
    "name": "What changed between two documents, on both lines (ADR-0436)",

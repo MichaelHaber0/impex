@@ -19,7 +19,7 @@ const LETTER = /[\p{L}\p{N}]/u;
 const TICK = /^\s*(?:([✓✔✅])|[✗✘❌])\ufe0f?\s*$/u;
 
 /** One byte for each letter; a letter the fonts lack is a "?", an emoji is left out. */
-function encode(text: string): string {
+export function encode(text: string): string {
   let out = "";
   for (const c of text.normalize("NFC")) {
     const n = c.codePointAt(0)!, high = HIGH.indexOf(c);

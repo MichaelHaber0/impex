@@ -102,7 +102,7 @@ export function createPlatform(c: PlatformConfig) {
     ...(c.sendCode ? { sendCode: c.sendCode } : {}), ...(c.signupOpen ? { signupOpen: c.signupOpen } : {}), ...(c.adminToken ? { adminToken: c.adminToken } : {}), ...(c.backupDir ? { backupDir: c.backupDir } : {}),
     ...(c.now ? { now: c.now } : {}),
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false),
-    onAccountDeleted: (account) => { plans.forget(account); hooks.accountDeleted?.(account); },
+    onAccountDeleted: (account) => { plans.forget(account); chat.recent.forget(account); hooks.accountDeleted?.(account); },
     ...(mail ? { onEmail: (account: string, email: string) => { mail.store.ensureAddress(account, (c.now ?? Date.now)(), email.split("@")[0] ?? ""); } } : {}),
   });
   return { store, state, plans, jobs, control, gate, chat, modelTest, api, hooks, mail, feedback };

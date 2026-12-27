@@ -96,7 +96,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   platform.chat.calls = Boolean(calls);
   platform.chat.site = o.cardUrl;
   // The chat first: an ending call texts what was not heard, and somebody who sent STOP gets nothing after the goodbye (E-1516).
-  const forget = (account: string) => { imessageOs?.forget(account); calls?.forget(account); work.forget(account); phones.forget(account); };
+  const forget = (account: string) => { imessageOs?.forget(account); calls?.forget(account); platform.chat.recent.forget(account); work.forget(account); phones.forget(account); };
   const imessage = createIMessagePilot({
     config: { mode: o.mode, projectId: o.projectId, apiKey: o.apiKey, webhookSecret: o.webhookSecret, ...(o.capacity ? { capacity: o.capacity } : {}), ...(o.seatCeiling ? { seatCeiling: o.seatCeiling } : {}), ...(o.testHandles ? { testHandles: o.testHandles } : {}) },
     accounts: o.accounts, store: platform.store, jobs: platform.jobs, chat: platform.chat, control: platform.control,
