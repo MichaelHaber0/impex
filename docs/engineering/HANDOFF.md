@@ -24,6 +24,7 @@ Format:
 
 ## 2026-12-27: release after PR 352 joined: PRs 346, 347, 348, 349, 351 and E-2204 (Claude Code, branch claude/project-thread-t0uwg2)
 - PR 352 is live on the server since 03:36 UTC (d3b5be8f); the owner's PC was offline and still runs bef5c599.
+- PR 353 is live by the updater: owner's agent 04:55 UTC, public web 05:04 UTC, both e7e4045c; the login passed a live check with a made-up account. The PC is still offline.
 - `scripts/rehearse-owner.ts` from d3b5be8f to this join and back: every check passed. Scripted models only.
 - After the owner's agent, the accounts' service: `"web"` in `deploy/live.json` (the updater of d3b5be8f knows it). Not verified live: the login, snoozing on a phone, Grok's findings with a real model.
 - Open by hand on the server: `deploy/impex-egress.service` (hosts of ADR-0415); `deploy/impex-public-memory.conf` on the public number's unit before that line moves (180 MB runs: killed without it).
