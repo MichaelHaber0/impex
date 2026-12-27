@@ -221,18 +221,17 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       continue;
     }
     if (job.check) {
-      // Mails that wait for an answer (E-2230): read by code, told as they are, silent when there is nothing.
+      // Mails that wait for an answer (E-2230), a meeting that is near (E-2323), bills that come due (E-2324): read by code, told as they are, silent when there is nothing.
       isPrivate = true;
       try {
-        if (job.check.kind === "followups" && !app.followUps) throw new Error("No Gmail account is connected.");
-        const found = job.check.kind === "meetings" ? await app.meetings.check(job.check, opts.signal) : await app.followUps!.check(job.check, opts.signal);
+        const found = await app.lookFor(job.check, opts.signal);
         app.recovery?.ok(`job:${job.id}`);
-        app.logger.info(job.check.kind === "meetings" ? "meetings_checked" : "followups_checked", { job: job.id, told: found !== undefined });
+        app.logger.info(`${job.check.kind}_checked`, { job: job.id, told: found !== undefined });
         if (found) { await send(found.text, undefined, found.text, true); found.said(); }
         if (oneOffReminder) schedule.complete(job.id);
       } catch (e) {
         if (opts.signal.aborted) { if (oneOffReminder) schedule.interrupted(job.id); continue; }
-        app.logger.warn("followups_check_failed", { job: job.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+        app.logger.warn(`${job.check.kind}_check_failed`, { job: job.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
         if (oneOffReminder) {
           if (tries <= MAX_REMINDER_TRIES) continue; // tried again in a few minutes
           await send(`${job.message} (I could not see whether it is still open: ${plainReason(e)})`, undefined, undefined, true);

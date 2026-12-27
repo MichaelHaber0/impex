@@ -1,0 +1,129 @@
+// E-2324 (GitHub 234): the list of what comes due, out of his mail. Mocked: the mailbox, the calendar and the models.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { groupsFor } from "../../src/brain/intent.ts";
+import { askedFor } from "../../src/brain/initiative.ts";
+import type { Mail } from "../../src/email/gmail.ts";
+import { runDueJobs } from "../../src/scheduler/runner.ts";
+import { fakeGmail } from "./fake-gmail.ts";
+import { testApp } from "./helpers.ts";
+
+process.env.IMPEX_TIMEZONE = "America/New_York";
+const NOW = Date.parse("2026-12-28T17:00:00Z"), DAY = 86_400_000, CONED = "Con Edison <no-reply@coned.example>";
+let n = 0;
+const mail = (from: string, subject: string, text: string, daysAgo = 1, o: Partial<Mail> = {}): Mail => ({ id: `m${++n}`, threadId: `t${n}`, from, to: "michael@gmail.com", cc: "", subject, date: "", receivedAt: NOW - daysAgo * DAY, text, attachments: [], unread: true, labels: ["INBOX", "UNREAD"], ...o });
+const BILL = () => mail(CONED, "Your electricity bill", "Your bill of $84.20 is due January 5, 2027.");
+
+function setup(inbox: Mail[], o: { dataDir?: string; events?: object[]; autonomy?: string } = {}) {
+  const clock = { t: NOW }, told: string[] = [], asked: string[] = [];
+  const g = fakeGmail({ inbox }), changing = new Proxy(g.gmail, { get(t, k) { asked.push(String(k)); return Reflect.get(t, k); } });
+  const fetch = (async () => Response.json({ items: o.events ?? [] })) as unknown as typeof globalThis.fetch;
+  const t = testApp({}, { IMPEX_AUTONOMY: o.autonomy ?? "auto", ...(o.dataDir ? { IMPEX_DATA_DIR: o.dataDir } : {}) }, { gmail: changing, now: () => clock.t, fetch } as never);
+  const ctx = { signal: new AbortController().signal, now: () => clock.t, fetch };
+  return {
+    ...t, g, inbox, clock, told, asked,
+    async run(name: string, input: object = {}, more: object = {}) { const out = await t.app.tools.get(name)!.run(input as never, { ...ctx, ...more } as never); return typeof out === "string" ? out : out.text; },
+    at: (when: number) => { clock.t = when; return runDueJobs(t.app, t.app.schedule, { deliver: async (_j, text) => { told.push(text); }, signal: ctx.signal, now: () => clock.t }); },
+  };
+}
+const idOf = (text: string, firm: string): string => new RegExp(`\\[(b_\\w+)\\][^\\n]*${firm}`).exec(text)![1]!;
+
+test("one bill, with its day, its sum and where it comes from; nothing in the mailbox is touched", async () => {
+  const s = setup([BILL(), mail("Bob Stone <bob@example.com>", "Rent", "Your half of the bill is due January 5, $84.20.")]);
+  const out = await s.run("obligations");
+  assert.match(out, /^Due in the next 14 days, by his emails:\n- \[b_\w+\] Jan 5 \(in 8 days\): Con Edison, bill, \$84\.20 \(email of Dec 27 from coned\.example\)$/);
+  assert.deepEqual([s.g.calls.sent, s.g.calls.drafts, s.g.calls.markRead], [[], [], []]);
+  assert.ok(!s.asked.some((k) => /send|draft|mark|modify/i.test(k)), s.asked.join());
+  assert.equal(s.g.calls.read.length, 2);
+  await s.run("obligations");
+  assert.equal(s.g.calls.read.length, 2, "a mail is read once");
+  const tool = s.app.tools.get("obligations")!;
+  assert.deepEqual([tool.risk, tool.untrustedOutput, tool.privateOutput], ["read_only", true, true]);
+});
+
+test("sent twice it is one; a payment settles it; next month's bill of the same sum stays open", async () => {
+  const s = setup([BILL(), mail(CONED, "Reminder: your bill", "Your bill of $84.20 is due Jan 5.", 0.5)]);
+  assert.equal((await s.run("obligations")).match(/Con Edison/g)!.length, 1);
+  s.inbox.push(mail(CONED, "Payment received", "Thank you for your payment of $84.20.", 0.1), mail(CONED, "Your electricity bill", "Your bill of $84.20 is due February 25, 2027.", 0));
+  const open = await s.run("obligations", { within_days: 90 });
+  assert.doesNotMatch(open, /Jan 5/);
+  assert.match(open, /Feb 25/);
+  assert.match(await s.run("obligations", { within_days: 90, include_done: true }), /Jan 5 .*looks paid, by a later email/);
+});
+
+test("the payment read before its bill, another sum, another firm", async () => {
+  const s = setup([mail(CONED, "Payment received", "Thank you for your payment of $84.20.", 0)]);
+  await s.run("obligations");
+  s.inbox.push(BILL(), mail("Gas <billing@gas.example>", "Bill", "Your bill of $84.20 is due January 5, 2027."), mail(CONED, "Bill", "Your bill of $90.00 is due January 5, 2027."));
+  const out = await s.run("obligations");
+  assert.match(out, /Con Edison, bill, \$90\.00/);
+  assert.match(out, /Gas, bill, \$84\.20/);
+  assert.doesNotMatch(out, /Con Edison, bill, \$84\.20/);
+});
+
+test("days, kinds and order; what is unsure stands apart", async () => {
+  const s = setup([BILL(), mail("Namely <no-reply@namely.example>", "Renewal", "impex.example will auto-renew on Dec 31 for $12.00."), mail("Shop <shipping@shop.example>", "Shipped", "Estimated delivery: Dec 30. Order #112-4455"),
+    mail("Norton <norton.billing77@gmail.com>", "Invoice", "Your renewal of $499.99 will be charged on Dec 30.")]);
+  const out = await s.run("obligations", { within_days: 7 });
+  assert.match(out, /Dec 30 \(in 2 days\): Shop, arrives, no\. 112-4455[^\n]*\n[^\n]*Dec 31 \(in 3 days\): Namely, renews, \$12\.00, paid automatically/);
+  assert.doesNotMatch(out, /Con Edison/);
+  assert.match(out, /\n\nMaybe:\n[^\n]*Norton[^\n]*from gmail\.com\); maybe: it came from a private address/);
+  assert.match(await s.run("obligations", { kind: "bill" }), /Con Edison/);
+});
+
+test("paid, put off, set aside and never again outlive a restart", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-bills-"));
+  const box = [BILL(), mail("Gym <billing@gym.example>", "Renewal", "Your membership renews on Jan 3 for $30.00."), mail("Water <billing@water.example>", "Bill", "Your bill of $20.00 is due Jan 4."), mail("Box <billing@box.example>", "Bill", "Your bill of $9.00 is due Jan 6.")];
+  const s = setup(box, { dataDir: dir }), out = await s.run("obligations");
+  assert.match(await s.run("obligation_set", { as: "paid", which: [idOf(out, "Water")] }), /^Water \$20\.00: marked as paid in this list\.$/);
+  await s.run("obligation_set", { as: "set_aside", which: ["the gym renewal"] });
+  await s.run("obligation_set", { as: "later", which: ["Con Edison"], days: 3 });
+  await s.run("obligation_set", { as: "ignore_sender", which: ["Box"] });
+  const again = setup([...box, mail("Box <billing@box.example>", "Bill", "Your bill of $9.00 is due Jan 9.", 0)], { dataDir: dir });
+  assert.match(await again.run("obligations"), /^Nothing due in the next 14 days/);
+  again.clock.t = NOW + 3 * DAY;
+  assert.match(await again.run("obligations"), /Con Edison/);
+  await assert.rejects(again.run("obligation_set", { as: "paid", which: ["the landlord"] }), /Nothing in the list/);
+});
+
+test("after reading mail only his own words change the list", async () => {
+  const s = setup([BILL()]);
+  await s.run("obligations");
+  await assert.rejects(s.run("obligation_set", { as: "paid", which: ["Con Edison"] }, { tainted: true }), /only when Michael names it himself/);
+});
+
+test("an appointment that stands in his calendar already is said to", async () => {
+  const s = setup([mail("Smile Dental <office@smile.example>", "Appointment confirmation", "Your appointment is on Friday, January 8 at 9:30 AM.")], { events: [{ id: "e1", summary: "Teeth", start: { dateTime: "2027-01-08T09:30:00-05:00" }, end: { dateTime: "2027-01-08T10:00:00-05:00" } }] });
+  assert.match(await s.run("obligations"), /Jan 8, 9:30 AM \(in 11 days\): Smile Dental, appointment .*already on his calendar as "Teeth"/);
+});
+
+test("reminders: off until he asks, once for each, and off again; the summary of the day names what is near", async () => {
+  const s = setup([BILL(), mail("Water <billing@water.example>", "Bill", "Your bill of $20.00 is due Dec 29.")]);
+  assert.equal(s.app.schedule.list().length, 0);
+  assert.match(await s.run("obligation_set", { as: "reminders_on", days: 3 }), /^On: every day at 9:00 AM/);
+  await s.at(Date.parse("2026-12-29T14:00:30Z"));
+  await s.at(Date.parse("2026-12-30T14:00:30Z"));
+  assert.deepEqual(s.told.map((t) => t.replace(/ \(email.*$/gm, "")), ["Due soon, by your emails:\n- Dec 29 (today): Water, bill, $20.00"]);
+  await s.at(Date.parse("2027-01-02T14:00:30Z"));
+  assert.match(s.told[1]!, /Jan 5 \(in 3 days\): Con Edison/);
+  assert.equal(s.told.length, 2);
+  assert.match(await s.run("obligation_set", { as: "reminders_off" }), /are off/);
+  s.clock.t = Date.parse("2027-01-04T14:00:30Z");
+  assert.match(s.app.bills.today().join(), /Jan 5 \(tomorrow\): Con Edison, bill, \$84\.20/);
+});
+
+test("many mails: the rest is read by the next look, and that is said", async () => {
+  const s = setup(Array.from({ length: 70 }, (_, i) => mail(`Firm${i} <billing@firm${i}.example>`, "Bill", `Your bill of $${i + 1}.00 is due Jan 5.`)));
+  assert.match(await s.run("obligations"), /10 more emails were not read yet/);
+  assert.doesNotMatch(await s.run("obligations"), /not read yet/);
+});
+
+test("his words bring the tools, and count as asking for the reminders", () => {
+  const groups = ["schedule", "email", "bills"].map((name) => ({ name, description: "", tools: [] }));
+  for (const w of ["what's due this week?", "what bills do I have", "when does my subscription renew", "did I pay the electric bill?", "mark the water bill paid", "what do I owe", "any packages coming", "my packages"]) assert.ok(groupsFor(w, groups).includes("bills"), w);
+  for (const w of ["remind me tomorrow to call Bob", "write a poem", "email Dana the quote"]) assert.ok(!groupsFor(w, groups).includes("bills"), w);
+  for (const w of ["remind me 3 days before bills are due", "brief me 15 minutes before every meeting"]) assert.ok(askedFor("schedule", [w]), w);
+});

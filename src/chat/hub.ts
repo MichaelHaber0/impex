@@ -189,6 +189,8 @@ export interface TodayData {
   jobs?: Array<{ objective: string; nextRunAt: string }>;
   /** Yearly days within a week, and who has waited too long (ADR-0433). */
   people?: string[];
+  /** What comes due, by his emails (E-2324). */
+  due?: string[];
 }
 
 export function buildTodaySummary(data: TodayData, now: number = Date.now()): string {
@@ -230,6 +232,7 @@ export function buildTodaySummary(data: TodayData, now: number = Date.now()): st
   if (todoLines.length) {
     sections.push(`To-dos:\n${todoLines.join("\n")}`);
   }
+  if (data.due?.length) sections.push(`Due, by your emails:\n${data.due.map((l) => `• ${l}`).join("\n")}`);
   if (data.people?.length) {
     sections.push(`People:\n${data.people.map((l) => `• ${l}`).join("\n")}`);
   }
@@ -500,9 +503,9 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         }
       }
       const todos = app.lists.items("to-do");
-      const jobs = app.schedule.list(), people = app.people.today(Date.now());
-      const text = buildTodaySummary({ events, todos, jobs, people });
-      if (events.length || people.length) app.toldPrivate(text);
+      const jobs = app.schedule.list(), people = app.people.today(Date.now()), due = app.bills.today();
+      const text = buildTodaySummary({ events, todos, jobs, people, due });
+      if (events.length || people.length || due.length) app.toldPrivate(text);
       return send(chat, text);
     }
     if (cmd === "/automations" || cmd === "/schedules") {
