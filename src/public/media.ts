@@ -197,7 +197,7 @@ export const pdfPages = (bytes: Buffer, from: number, count: number, run: typeof
       const page = await drawPage(src, n, until, run);
       if (page === undefined) break;
       if (page === "lost" && n === from && windows) {
-        const drawn = await windowsPages(src, from, count, PAGE_PIXELS, Math.max(MEDIA_LIMITS.convertMs, count * 6_000), run);
+        const drawn = await windowsPages(src, from, count, PAGE_PIXELS, until - Date.now(), run);
         if (drawn) return drawn.map((d) => Buffer.isBuffer(d) ? { mediaType: "image/jpeg", data: d.toString("base64") } : d);
       }
       if (page === "lost" && n === 1) return undefined;
@@ -205,7 +205,10 @@ export const pdfPages = (bytes: Buffer, from: number, count: number, run: typeof
       if (page === "lost") break;
     }
     return pages;
-  } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
+  } catch { return undefined; } finally {
+    // On Windows a virus scanner may hold a new picture for a moment: that must not cost him the pages.
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* the system clears its temp folder */ }
+  }
 });
 
 /** Speech from the server's voice as an iMessage voice note, or undefined when it cannot be made. */

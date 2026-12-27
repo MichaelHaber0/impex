@@ -423,9 +423,20 @@ test("a name in an old encoding is said to be one, not listed as if it opened an
   assert.match(list, /sub\uFFFD\/ \[the name holds/);
   assert.match(list, /really \uFFFD\.txt \(14 bytes\)/);
   const found = await run("find_files", { folder: dir, name: "*" });
-  assert.match(found, /ok\.txt[\s\S]*\[2 entries were not looked at: the name holds letters/);
+  assert.match(found, /ok\.txt[\s\S]*\[2 entries were not looked at in [^:]*: the name holds letters/);
   assert.match(await run("find_files", { folder: dir, name: "caf" }), /Nothing[\s\S]*2 entries were not looked at/);
   const read = await run("read_file", { path: path.join(dir, "caf\uFFFD.txt") });
   assert.match(read, /is in .*, but the name holds letters in an old encoding/);
   assert.doesNotMatch(read, /closest names/);
+  // A link to nothing is there and does not open either, and its name has nothing to do with it.
+  fs.symlinkSync("/nowhere/at-all.txt", path.join(dir, "report.txt"));
+  const link = await run("read_file", { path: path.join(dir, "report.txt") });
+  assert.match(link, /“report\.txt” in .* is a link, and what it leads to is not there/);
+  assert.doesNotMatch(link, /encoding/);
+  // Where they are: the folder he searched is not the one that shows them.
+  fs.mkdirSync(path.join(dir, "old", "scans"), { recursive: true });
+  fs.renameSync(raw("caf\xe9.txt"), Buffer.concat([Buffer.from(`${dir}/old/scans/`), Buffer.from("caf\xe9.txt", "latin1")]));
+  fs.rmdirSync(raw("sub\xff"));
+  const deep = await run("find_files", { folder: dir, name: "*" });
+  assert.ok(deep.includes(`[1 entry was not looked at in ${path.join(dir, "old", "scans")}: `), deep);
 });

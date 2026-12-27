@@ -7,10 +7,11 @@ import { doings, onlyShows } from "../brain/command-kind.ts";
 import type { TaskOrigin } from "../brain/initiative.ts";
 import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
 import { requested, toReachSomeone } from "../governor-asked.ts";
+import { needsTalk } from "../shared/common-sense.ts";
 import { ADDRESSED, ADVERBS, BOUNDARY, forbidden, heForbidsOne, SELF, SEND_VERBS, STARTS, tokens, wordsHeAllows } from "../shared/forbids.ts";
 import { means, PLAYBOOKS, type Playbook } from "./library.ts";
 import type { GoAheadStore } from "./standing.ts";
-import { clearsIt, namesReceiver, onlyRefuses, refusesIt, rulesOutRecipient, takesBackAtEnd } from "./take-back.ts";
+import { changesIt, clearsIt, meantFor, namesReceiver, onlyRefuses, refusesIt, rulesOutRecipient, takesBackAtEnd } from "./take-back.ts";
 
 /** His words that ask for each kind of action. "Draft" without "send" asks for drafts; "don't send" asks for nothing. */
 const GO: Record<DirectiveAction, RegExp> = {
@@ -92,6 +93,18 @@ const STOPS = new RegExp([
   String.raw`(?:^|[.,;:!?\n] ?|\b(?:no|nope|nah|wait|actually|h+m+|u+[hm]+|a+h+|sorry|well|oh|nvm|never ?mind|ok(?:ay)?|k|yeah|yes|thoughts?|please|pls),? )${DONT}(?: do (?:it|that))?[ .!]*$`, String.raw`\?\s?(?:no|nope|nah)(?:,? not (?:yet|now))?[ .!]*$`,
   String.raw`(?:^|[.,;:!?\n] ?|\b(?:no|nope|nah|wait|actually|please|pls|and|but|so|then|just|yes|yeah|ok|okay) )${DONT} ${SENDS} any(?:thing|one|body)\b(?! (?:else|to)\b)`, String.raw`\bI(?:['’]?ll| will| want to| can)? (?:send|e?mail|forward) (?:it|them|this|that)(?: (?!to\b)\w+){0,2} (?:myself|on my own)\b`,
 ].join("|"), "i");
+/**
+ * "Email Bob ..., but show me first", "let me check it before you send it", "run it by me": he wants to see what goes out before it does, whatever he orders
+ * beside it. Said to IMPEX, so at the head of a clause: "ask Bob to show me the draft first" is Bob's.
+ */
+const TO_SEE = "(?:it|this|that|them|everything|(?:(?:the|your|that|this) )?(?:draft|text|(?:e-?)?mail|message|reply|answer|letter|post|wording|version|result)s?)";
+const BEFORE = String.raw`(?:first\b(?! (?:how|what|where|which|who|the|my|an?)\b)|before (?:you|it|they|that|this|anything|sending|posting|publishing|mailing|replying|(?:the |that )?(?:(?:e-?)?mail|message|reply|letter|post|text)s?)\b)`, HEAD = String.raw`(?:^|[.,;!?\n(–—] ?|\b(?:but|and|then|please|just|also|so) )`;
+const SEES = "(?:see|check|read|review|approve|proofread|go over|look (?:at|over)|have a look at)", SEEN = "(?:seen|read|checked|reviewed|approved|looked at)";
+const SEE_FIRST = new RegExp([
+  String.raw`${HEAD}show (?:me (?:${TO_SEE} )?|${TO_SEE} to me )${BEFORE}`, String.raw`${HEAD}(?:let me|I(?:['’]d| would| do)?(?: really)? (?:want|like|need|have) to) (?:${SEES} ${TO_SEE}|(?:look|read) ${TO_SEE} over) ${BEFORE}`, String.raw`${HEAD}run ${TO_SEE} (?:by|past) me\b`,
+  String.raw`${HEAD}(?:check (?:${TO_SEE} )?with me ${BEFORE}|preview (?:${TO_SEE} )?first\b)`, String.raw`^(?:please )?${SENDS}\b(?:(?! (?:that|I|we|he|she|they)\b)(?:[^.,;:!?\n]|\.(?=\S))){1,80} (?:once|after|when|as soon as) I(?:['’]ve| have) ${SEEN} ${TO_SEE}\b`,
+  String.raw`${HEAD}before (?:you|it) (?:send|post|publish|(?:e-?)?mail|reply|goes?|is|gets?)\b[^.!?\n]{0,30}?\b(?:show|let) me\b`,
+].join("|"), "i");
 /** How often he writes this name: "Dan" once in "don't send it to Dan, send it to Dana". */
 const times = (who: string, words: string): number => words.toLowerCase().split(/[^\p{L}\p{N}@._+-]+/u).filter((w) => w.replace(/[._-]+$/, "") === who.toLowerCase().replace(/[._-]+$/, "")).length;
 /** "Don't send it to bob smith, send it to bob jones": two people of one first name. */
@@ -103,7 +116,8 @@ function twoOfThem(ruledOut: string, who: string, words: string): boolean {
 /** His newest message says that nothing may go out, whatever playbook or none is in force (E-2020). One that also orders a mail keeps that mail. */
 function saysNotToSend(message: string, answered?: string, about: { names?: boolean; later?: boolean } = {}): boolean {
   const words = message.replace(/[^\S\n]+/g, " ").replace(/(?: ?\n)+ ?/g, "\n").trim(); // thousands of empty lines took most of a second
-  if (STOPS.test(words.replace(/["“][^"”]{0,400}["”]/g, " "))) return true; // what he dictates in quotes is no order to IMPEX
+  const his = words.replace(/["“][^"”]{0,400}["”]/g, " "); // what he dictates in quotes is no order to IMPEX
+  if (STOPS.test(his) || SEE_FIRST.test(his)) return true;
   const rest = words.replace(OTHER_DONT, (all, who: string | undefined) => (who && times(who, words) > 1 && !twoOfThem(all, who, words) ? all : " ")), orders = ordersMail(rest);
   if (refusesIt(words, answered, { ...about, orders: SENDS_IT.test(rest) })) return true; // "not yet, I need to ask Rita" orders no mail
   if (onlyRefuses(words)) return false; // "no, not yet" to "Do they know the address?"
@@ -113,6 +127,28 @@ function saysNotToSend(message: string, answered?: string, about: { names?: bool
 /** He asked for a draft, or said not to send, in the message before: "1850" or "make it shorter" is no go-ahead (E-2210). `earlier`: what IMPEX had written before that message. */
 const stillHeld = (now: string, before: string | undefined, earlier: string | undefined): boolean =>
   before !== undefined && now.length <= 4_000 && !clearsIt(now) && !ordersMail(now) && saysNotToSend(before, earlier, { later: true });
+
+const FEW = 3, TALK = 8;
+/**
+ * The same over the whole conversation, whatever IMPEX's answers ended with: a draft he asked for, or a mail he wants to see first, stays held through "make it
+ * shorter" and "a bit warmer" until he lets it go or orders one. Right after it everything holds that is not plainly something else: a mail held once too often costs
+ * him a "send it". Later only a mail to the same person, or words that go on with it.
+ */
+function heldEarlier(now: string, earlier: TaskOrigin["earlier"], input: unknown): boolean {
+  if (now.length > 4_000 || clearsIt(now) || ordersMail(now)) return false;
+  const other = OTHER_MATTER.test(now) || (meantFor(now, input) && !/\bsame\b/i.test(now)); // "and the same to Ann": a draft for her too
+  let goesOn = !other && goesOnWithIt(now);
+  for (const [i, m] of (earlier ?? []).slice(0, TALK).entries()) {
+    if (m.text.length > 4_000) return false;
+    if (((i ? goesOn : !other) || meantFor(m.text, input)) && saysNotToSend(m.text, m.answered, { later: true })) return true;
+    if (clearsIt(m.text) || ordersMail(m.text)) return false;
+    goesOn &&= goesOnWithIt(m.text);
+  }
+  return false;
+}
+/** Something else he has done now, not another word for the mail: "invite Ann", "order a pizza"; "thank him too" is one. */
+const OTHER_MATTER = /^\W*(?:(?:please|pls|ok(?:ay)?|and|now|then|also|(?:can|could) you)\s+)*(?:invite|remind|wish|thank|congratulate|notify|inform|rsvp|book|reserve|order|confirm|cancel|pay|buy|do|run|share|submit|apply|sign up|handle|take care of|deal with|sort out|arrange|set up|follow up|get back|contact|reach out|chase|go through|check my)\b(?!\s+(?:it|this|that|him|her|them|so)\b)/i;
+const goesOnWithIt = (text: string): boolean => !OTHER_MATTER.test(text) && (text.trim().split(/\s+/).length <= FEW || /\b(?:too|also|as well)\b/i.test(text) || needsTalk(text) || changesIt(text));
 
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */
 export function playbookFor(words: string): Playbook | undefined {
@@ -157,7 +193,7 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, g
   if (!acts.size) return undefined;
   const [now = { text: "" }, before, ...older] = newestFirst(origin);
   if (!origin.unattended && (["email", "bulk_email", "messages", "posting"] as const).some((a) => acts.has(a))
-    && (saysNotToSend(now.text, now.answered, { names: namesReceiver(now.text, call.input) }) || rulesOutRecipient(now.text, [before, ...older].flatMap((m) => (m ? [m.text] : [])), call.input) || stillHeld(now.text, before?.text, before?.answered))) {
+    && ((!origin.listed && (saysNotToSend(now.text, now.answered, { names: namesReceiver(now.text, call.input) }) || stillHeld(now.text, before?.text, before?.answered) || heldEarlier(now.text, origin.earlier, call.input))) || rulesOutRecipient(now.text, [before, ...older].flatMap((m) => (m ? [m.text] : [])), call.input))) {
     return { rule: "his own words", text: "Held, not run: his message says not to send it, or not to this person. Keep it as a draft or in your reply, do not retry, and say that it was not sent." };
   }
   const words = wordsOf(origin);

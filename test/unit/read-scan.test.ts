@@ -7,6 +7,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider } from "../../src/models/providers/fake.ts";
@@ -57,7 +58,10 @@ test("a long scan stops after ten pages and says how to go on; a page that is no
   assert.match(rest, /== Page 11[\s\S]*== Page 12/);
   assert.doesNotMatch(rest, /go on with/);
   await assert.rejects(s.pdf(Buffer.from("x"), { from: 13, signal }), /has no page 13/);
-  await assert.rejects(createScans(m.ask, { pages: async () => undefined }).pdf(Buffer.from("x"), { signal }), /is a scan[\s\S]*pdftoppm/);
+  const refused = async (windows: boolean) => (await createScans(m.ask, { pages: async () => undefined, windows }).pdf(Buffer.from("x"), { signal }).catch((e: Error) => e.message));
+  assert.match(await refused(false), /is a scan[\s\S]*pdftoppm/);
+  assert.match(await refused(true), /is a scan[\s\S]*damaged or locked/); // Windows reads it itself: telling him to install something would not open a locked file
+  assert.doesNotMatch(await refused(true), /pdftoppm/);
 });
 
 test("when the free models give out halfway, the pages read are kept and the stop is said; nothing read is an error", async () => {
@@ -140,12 +144,12 @@ function bmp(ink: number, wide = 40, high = 50): Buffer {
 test("a Windows PC without pdftoppm lets Windows draw the pages (E-2316)", async () => {
   assert.deepEqual([bmpIsOneColour(bmp(0)), bmpIsOneColour(bmp(1)), bmpIsOneColour(Buffer.from("BM"))], [true, false, false]);
   /** No pdftoppm here; Windows draws a page as `page` says and ends with `code`. */
-  const pc = (page: (n: number) => "print" | "blank" | undefined, code = 0) => {
-    const seen: Array<{ program: string; env: Record<string, string> }> = [];
-    const run = ((_c: string, args: string[], o: { env: Record<string, string> }) => {
+  const pc = (page: (n: number) => "print" | "blank" | undefined, code = 0, slow = 0) => {
+    const seen: Array<{ program: string; env: Record<string, string>; timeout: number }> = [];
+    const run = ((_c: string, args: string[], o: { env: Record<string, string>; timeout: number }) => {
       const p = new EventEmitter(), program = [_c, ...args].find((a) => /pdftoppm|powershell/.test(a))!;
-      seen.push({ program, env: o.env });
-      setImmediate(() => {
+      seen.push({ program, env: o.env, timeout: o.timeout });
+      setTimeout(() => {
         if (program === "pdftoppm") return p.emit("error", new Error("ENOENT"));
         const from = Number(o.env.IMPEX_PDF_FROM);
         for (let n = from; n < from + Number(o.env.IMPEX_PDF_COUNT) && page(n); n++) {
@@ -153,7 +157,7 @@ test("a Windows PC without pdftoppm lets Windows draw the pages (E-2316)", async
           fs.writeFileSync(`${o.env.IMPEX_PDF}-${n}.jpeg`, PRINT);
         }
         p.emit("close", code);
-      });
+      }, program === "pdftoppm" ? slow : 0);
       return p;
     }) as unknown as typeof spawn;
     return { run, seen };
@@ -166,6 +170,19 @@ test("a Windows PC without pdftoppm lets Windows draw the pages (E-2316)", async
   assert.deepEqual(await of(4, 1, (n) => (n < 3 ? "print" : undefined)), ["picture", "picture", "lost"], "a page Windows cannot draw");
   assert.deepEqual([await of(3), await of(4), await of(4, 11), await of(5, 11)], [undefined, undefined, ["lost"], []]);
   assert.equal(await pdfPages(Buffer.from("x"), 1, 4, pc(() => "print").run, false), undefined, "nowhere else");
+  const late = pc(() => "print", 0, 300);
+  await pdfPages(Buffer.from("x"), 1, 9, late.run, true); // nine pages: 54 seconds for both programs together
+  assert.ok(late.seen[1]!.timeout <= 54_000 - 290, `${late.seen[1]!.timeout}`);
+});
+
+test("the pages are kept when a virus scanner still holds one of the pictures: the temp folder is swept, and what cannot go yet is left", async (t) => {
+  let dir = "", options: { maxRetries?: number } = {};
+  const held = t.mock.method(fs, "rmSync", (p: string, o: object) => { dir = p; options = o; throw Object.assign(new Error("EBUSY: resource busy or locked, rmdir"), { code: "EBUSY" }); });
+  syncBuiltinESMExports();
+  let pages: DrawnPage[] | undefined;
+  try { pages = await pdfPages(Buffer.from("x"), 1, 1, drawing(() => "print").run); } finally { held.mock.restore(); syncBuiltinESMExports(); fs.rmSync(dir, { recursive: true, force: true }); }
+  assert.deepEqual(kinds(pages), ["picture"]);
+  assert.ok(options.maxRetries! > 0, "it is tried again: a scanner lets go after a moment");
 });
 
 test("Windows itself draws a scan (real)", { skip: process.platform !== "win32" && "Windows only" }, async (t) => {
