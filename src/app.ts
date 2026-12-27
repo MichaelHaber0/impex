@@ -113,7 +113,7 @@ import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
-import { withPlaybookHolds, wordsOf } from "./playbooks/gate.ts";
+import { orderedIn, withPlaybookHolds, wordsOf } from "./playbooks/gate.ts";
 import { privateRoutes, withPrivateRouteHold, type PrivateRoutesReport } from "./models/private-routes.ts";
 import { applyGoAheadMessage, createGoAheadStore, goAheadNote } from "./playbooks/standing.ts";
 import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
@@ -1210,6 +1210,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // His own words for this task and, when he says yes to it, the question IMPEX asked; never the rest of its message or what he said before.
     const task = currentTaskOrigin(), question = /[^.!?\n]*\?\s*$/.exec(task?.answered?.slice(-600) ?? "")?.[0];
     return task && !task.unattended ? [...(task.request?.() ?? []), ...(question && task.said.slice(1).some((s) => s.endsWith(question)) ? [question] : [])] : undefined;
+  }, ordered: () => {
+    const task = currentTaskOrigin();
+    return task && !task.unattended ? orderedIn(task) : undefined;
   } });
   const recovery = createRecovery({ dataDir: config.dataDir, now, redact: (t) => logger.redact(t), warn: (d) => logger.warn("recovery_file", { detail: d }) });
   const standing = createStandingStore({ dataDir: config.dataDir, now, warn: (d) => logger.warn("authorizations_file", { detail: d }) });

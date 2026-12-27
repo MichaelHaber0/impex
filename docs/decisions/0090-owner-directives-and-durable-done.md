@@ -68,7 +68,8 @@ tell it stuff, it remembers, doesn't go against it, and follows up with me about
 ## One job, one kind, and the business workers (2026-12-27, E-2280..E-2283)
 - "Go ahead and email Bob the invoice" is an order for one job: one such action goes, in a task of his, within the hour (`once` on the rule), never a mail to
   three or more unless he says bulk; the rule stays. A send that failed uses nothing up. "You can email people again" and "resume emails" end the rule.
-  For a business he names, "you can email Kim the Saunders price list" still opens that business.
+  It belongs to the task the order is in, and to his answer when IMPEX asked about it ("looks good", "make it shorter and send it"); "never mind", another
+  request or the rule said once more ends it. "You can email Kim the Saunders price list" is one mail too: Saunders stays shut for its campaigns.
 - A rule about several kinds is split when his words open only some of them (`narrow`): "resume emails" leaves texts closed. "Lift rule 1" ends all of it.
 - "Stop the Saunders emails again" closes the business: a rule of its own, which blocks whatever another rule allows.
 - The Business OS asks the same rules before every send, spend and delete, after the emergency stop and before its own constitution. A reply held by a rule

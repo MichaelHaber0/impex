@@ -97,7 +97,8 @@ export function ruleTools(store: DirectiveStore, o: { now?: () => number; busine
       if (!open) {
         throw new Error(inFull(`Not lifted: Michael's own message does not lift rule ${d.n} ("${d.said}"). It stays in force until he says so himself, for example "lift rule ${d.n}".`));
       }
-      if (open === "once") return onceNote(d); // let through when his message was read; asking again gives no second one
+      // Let through when his message was read; asking again gives no second one.
+      if (open === "once") return d.once ? onceNote(d) : `Rule ${d.n} stays in force. His message ordered one action and nothing more may go for it now; "lift rule ${d.n}" ends the rule.`;
       const done = applyOpening(store, d, owner.said, open);
       if (done && done.kind !== "all") return done.kind === "opened" ? openedNote(done.rule) : `Rule ${d.n} changed. Now in force: ${inFull(describeRule(done.rule))}.`;
       return inFull(`Rule ${d.n} lifted ("${d.said}"). What it held back may go ahead now.`);
