@@ -2272,7 +2272,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           const input = valid.ok ? valid.input : call.input;
           const changes = callChanges(opts.tools, call.name, input);
           shown.push({ text: result.text, changes, tool: call.name, input });
-          actionReceipts.push({ tool: call.name, input, changes });
+          actionReceipts.push({ tool: call.name, input, changes, ...(call.name === "leave_by" ? { head: result.text.slice(0, 200) } : {}) });
           project.saw(call.name, call.input, result.text);
         }
         if (step.ok) for (const a of result.artifacts ?? (result.artifact ? [result.artifact] : [])) artifacts.set(a.path, a.name);

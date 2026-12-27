@@ -48,6 +48,7 @@ const LISTS: Record<string, { file: string; list: string; key: string; label: st
 const THINGS: Record<string, { file: string; label: string }> = {
   lists: { file: "lists.json", label: "lists" },
   writing: { file: "writing-style.json", label: "how you write emails" },
+  places: { file: "places.json", label: "your home and work address" },
   people: { file: "people.json", label: "birthdays and people to keep in touch with" },
   quiet: { file: "quiet-hours.json", label: "quiet hours" },
   notify: { file: "notify-prefs.json", label: "notification settings" },

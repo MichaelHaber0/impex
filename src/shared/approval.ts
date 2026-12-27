@@ -41,6 +41,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   keep_in_touch: ["change whom IMPEX reminds you to stay in touch with"],
   meeting_keep: ['keep the notes of the meeting "{title}" | keep the notes of a meeting'],
   meeting_notes: ['change your meeting notes about "{words}" | change your meeting notes'],
+  leave_by: ['set a reminder to leave in time for {about} | set a reminder to leave in time'],
   writing_style: ["change what IMPEX knows about how you write emails"],
   meeting_brief: ["change whether you get a brief before each meeting"],
   obligation_set: ["change your list of bills ({as}: {which}) | change your list of bills ({as})"],
