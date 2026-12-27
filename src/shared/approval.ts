@@ -10,7 +10,7 @@ export { almostAnswers, answersWithMore, confirms, yesOrNo } from "./yes-no.ts";
  * name, with its own description. What a tool does is not taken from that description: it is written for the model.
  */
 const DOES: Record<string, readonly [does: string, text?: string]> = {
-  email_send: ["send this email to {to}", "body"],
+  email_send: ["send this email to {to} ({at}) | send this email to {to}", "body"],
   email_draft: ["save this email to {to} as a draft", "body"],
   iphone_send_text: ["text {to} from your number", "message"],
   iphone_do: ["do this on your iPhone"],
@@ -28,6 +28,8 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   list_add: ["add {items} to the list {list}"],
   list_done: ["tick off {item} on the list {list}"],
   list_clear: ["clear the list {list}"],
+  data_backup: ['put back the backup "{which}" over what IMPEX knows now | back up what IMPEX knows'],
+  undo_change: ['take back the change "{about}" | take back what was changed last'],
   contact_save: ["save {name} in your contacts"],
   contact_note: ["add this note to {who} in your contacts", "note"],
   contact_link: ["note how {a} and {b} are connected"],

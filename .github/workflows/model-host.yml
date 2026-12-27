@@ -1,6 +1,7 @@
 # Tries deploy/model-host on the kind of machine Oracle gives for free: Ubuntu 24.04 on Arm (ADR-0416). GitHub's Arm runners
 # cost nothing for a public repository. No secrets: the password is made up for the run and dies with it.
-#  - setup: the real install.sh, then three models through the real gateway, on every change of these files.
+#  - setup: the real install.sh, then the models that are always kept through the real gateway, on every change of these files (GitHub compares
+#    a pull request with main, so a release that brings such a change runs it too).
 #  - all: every model on the list, each fetched and asked four questions; only when started by hand or with the label
 #    "model-sweep", because it downloads about 350 GB from Ollama and Hugging Face.
 name: model-host
@@ -42,13 +43,23 @@ jobs:
           test "$(curl -sk -o /dev/null -w '%{http_code}' -H 'authorization: Bearer nope' https://localhost/v1/models)" = 401
           curl -skf -H "authorization: Bearer $(cat "$RUNNER_TEMP/key")" https://localhost/v1/models | jq '.data | length'
           sudo ss -ltnp | grep -E ':(11434|8080) ' | grep -vE '127\.0\.0\.1:|\[::1\]:' && exit 1 || true
-      - name: Three models answer through HTTPS, the password and IMPEX's own adapter
+      # Caddy 2.6 handed on about one answer in thirty empty here while the gateway answered too early. 600 that need no model:
+      # each must come back whole.
+      - name: No answer is cut off on the way
+        run: |
+          printf 'header = "authorization: Bearer %s"\n' "$(cat "$RUNNER_TEMP/key")" > "$RUNNER_TEMP/curl"
+          mkdir "$RUNNER_TEMP/said"
+          seq 600 | xargs -P 20 -I{} curl -sk -K "$RUNNER_TEMP/curl" -d '{"model":"no-such-model"}' -o "$RUNNER_TEMP/said/{}" https://localhost/api/chat
+          whole=0; for f in "$RUNNER_TEMP"/said/*; do if jq -e '.error | endswith("list")' "$f" >/dev/null 2>&1; then whole=$((whole + 1)); fi; done
+          echo "$whole of 600 whole"; test "$whole" = 600
+      - name: The kept models answer through HTTPS, the password and IMPEX's own adapter
         run: |
           MODEL_HOST_KEY="$(cat "$RUNNER_TEMP/key")" NODE_TLS_REJECT_UNAUTHORIZED=0 node scripts/probe-own-models.ts --url https://localhost --gateway --out setup.jsonl \
             --models "$(jq -r '[.models[] | select(.keep)][:3] | map(.name) | join(",")' deploy/model-host/models.json)"
           jq -e -s 'length > 0 and all(.verdict == "useful")' setup.jsonl
       - if: always()
-        run: sudo journalctl -u impex-models -u caddy -u ollama --no-pager -n 60 | grep -v "Bearer" || true
+        run: |
+          for u in impex-models caddy ollama; do echo "== $u"; sudo journalctl -u "$u" --no-pager -n 60 | grep -v "Bearer" || true; done
 
   all:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'model-sweep'

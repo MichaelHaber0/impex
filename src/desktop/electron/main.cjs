@@ -324,7 +324,8 @@ function makeTray() {
   ]));
   tray.on("click", () => showWindow(false));
 }
-const atLogin = () => (INSTALLED ? { path: INSTALLED.launcher, args: ["--hidden"] } : { path: process.execPath, args: [SELF, `--node=${NODE}`, "--hidden"] });
+// Electron writes the arguments as they are: without quotes a folder with a space ("C:\\Users\\John Smith") ended the start at sign-in (GitHub 262).
+const atLogin = () => (INSTALLED ? { path: INSTALLED.launcher, args: ["--hidden"] } : { path: process.execPath, args: [`"${SELF}"`, `"--node=${NODE}"`, "--hidden"] });
 
 // The app opens sign-in pages, links and its own console: IMPEX's own pages in an app window, the rest in the browser. In every window,
 // also in one that such a page opened (E-1766).

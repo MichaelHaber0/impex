@@ -2,6 +2,7 @@
 // on its own, each a normal task under the normal limits, and tells Michael when it is done or stuck.
 // Stored in data/goals.json.
 import fs from "node:fs";
+import { listIn } from "../shared/json-store.ts";
 import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -164,8 +165,8 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
   let goals: Goal[] = [];
   const backup = `${file}.bak`;
   const read = (f: string): Goal[] => {
-    const data = JSON.parse(fs.readFileSync(f, "utf8")) as { goals?: Goal[] };
-    const goals = Array.isArray(data.goals) ? data.goals.filter((g) => g && typeof g.id === "string" && typeof g.objective === "string") : [];
+    const data = JSON.parse(fs.readFileSync(f, "utf8")) as unknown;
+    const goals = listIn<Goal>(data, "goals").filter((g) => g && typeof g.id === "string" && typeof g.objective === "string");
     for (const g of goals) {
       if (g.ask !== undefined && !g.outside) g.own = true; // before ADR-0377 only such a goal had an `ask`
       // Up to 2026-12-22 a refuted item was kept without what was found.

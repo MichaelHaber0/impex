@@ -394,6 +394,11 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
     // Asked last, with the release built: people who are talking to the service right now are never cut off, however long that takes.
     const busy = target.quiet && await talking(target);
     if (busy) throw new NotYet(`waiting for ${busy} to end`);
+    // Only told, in the log: these come from unit files placed by hand, and nobody sees otherwise that the server's differ from ours.
+    for (const s of services) {
+      const set = await ctl("show", s.unit, "-p", "OOMPolicy,MemoryMax,NeedDaemonReload").catch(() => "not readable");
+      console.log(`${s.unit} before the move: ${set.trim().split("\n").join(" ").slice(0, 200)}`);
+    }
     const stamp = new Date(now()).toISOString().replace(/[-:]|\.\d+/g, "");
     const saved = path.join(cfg.home, "backups", `${name}-${commit.slice(0, 8)}-${stamp}`);
     fs.mkdirSync(saved, { recursive: true, mode: 0o700 });

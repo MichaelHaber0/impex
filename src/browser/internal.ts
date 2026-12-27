@@ -25,7 +25,7 @@ export type BrowserAction =
 export interface BrowserFrame { jpeg: Buffer; url: string; title: string; width: number; height: number; /** Whose browser: the PC's (seen from the server) or this machine's. */ where?: "pc" | "server" }
 
 export interface InternalBrowser {
-  /** http://127.0.0.1:<port>, for Playwright's --cdp-endpoint. */
+  /** http://127.0.0.1:<port>, for Playwright's --cdp-endpoint. Settled once `ensure` has run. */
   readonly endpoint: string;
   /** Start Chrome if it is not running. */
   ensure(): Promise<void>;
@@ -102,6 +102,18 @@ export function chromeArgs(o: { port: number; profile: string; platform?: NodeJS
   if (headless) args.push("--renderer-process-limit=2", "--disable-extensions", "--disable-component-extensions-with-background-pages", "--disable-features=Translate,BackForwardCache,MediaRouter", "--js-flags=--max-old-space-size=256");
   args.push(headless ? "about:blank" : HOME_PAGE);
   return args;
+}
+
+/** Whether a Chrome with this command line runs on this profile folder. */
+export function usesProfile(commandLine: string, profile: string, platform: NodeJS.Platform = process.platform): boolean {
+  const said = /--user-data-dir=(.+?)(?=\s+--|\s+(?:about|https?):|\s*$)/.exec(commandLine.replaceAll('"', ""))?.[1];
+  if (!said) return false;
+  const same = (p: string) => {
+    let real = p;
+    try { real = fs.realpathSync.native(p); } catch { /* not there: as written */ }
+    return platform === "win32" ? path.win32.normalize(real).toLowerCase() : path.posix.normalize(real);
+  };
+  return same(said) === same(profile);
 }
 
 /** Point the Playwright MCP server at this browser instead of letting it start a Chrome of its own. */
@@ -185,9 +197,16 @@ export function createInternalBrowser(o: {
   port?: number;
   logger?: { info(event: string, detail?: Record<string, unknown>): void; warn(event: string, detail?: Record<string, unknown>): void };
   fetch?: typeof fetch;
+  /** The command line of the browser behind this DevTools address (tests). */
+  commandLine?: (ws: string) => Promise<string>;
+  /** Start Chrome on this port (tests). */
+  start?: (port: number) => ChildProcess;
 }): InternalBrowser {
-  const port = o.port ?? 9333;
-  const endpoint = `http://127.0.0.1:${port}`;
+  const first = o.port ?? 9333;
+  // The first is the usual one; the next are used when another program already sits on it (E-2235).
+  const ports = [first, first + 1, first + 2, first + 3];
+  let port = first;
+  const at = (p = port) => `http://127.0.0.1:${p}`;
   const profile = path.resolve(o.dataDir, "browser-profile");
   const get = o.fetch ?? fetch;
   let child: ChildProcess | undefined;
@@ -200,28 +219,80 @@ export function createInternalBrowser(o: {
     ? cdp.send("Emulation.setDeviceMetricsOverride", { width: view.width, height: view.height, deviceScaleFactor: view.dpr, mobile: view.width < 600 })
     : cdp.send("Emulation.clearDeviceMetricsOverride");
 
-  const alive = async () => {
-    try { return (await get(endpoint + "/json/version", { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; }
+  const commandLine = o.commandLine ?? (async (ws: string) => {
+    const cdp = await Cdp.open(ws, 3000);
+    try { return String((await cdp.send("SystemInfo.getInfo", {}, 10_000)).commandLine ?? ""); } finally { cdp.close(); } // it asks the graphics card first
+  });
+  /** The DevTools address of the running Chrome known to be IMPEX's own (it is new on every start of a Chrome). */
+  let mine: string | undefined;
+  const version = async (p: number): Promise<{ ws: string } | "free" | "taken"> => {
+    let res: Response;
+    try { res = await get(at(p) + "/json/version", { signal: AbortSignal.timeout(1500) }); } catch (e) {
+      const code = (e as { cause?: { code?: string } }).cause?.code;
+      return code === undefined && !(e instanceof DOMException) || code === "ECONNREFUSED" ? "free" : "taken";
+    }
+    if (!res.ok) return "taken";
+    const v = await res.json().catch(() => undefined) as { webSocketDebuggerUrl?: string } | undefined;
+    return v?.webSocketDebuggerUrl ? { ws: v.webSocketDebuggerUrl } : "taken";
+  };
+  /**
+   * Whose program is on this port. Another Chrome there (a developer's, a test's) has its own tabs and sign-ins: IMPEX
+   * once drove whatever answered (GitHub 227). Only a Chrome with IMPEX's own profile folder is its own.
+   */
+  const look = async (p: number): Promise<"own" | "free" | "taken"> => {
+    const v = await version(p);
+    if (typeof v === "string") return v;
+    if (v.ws === mine) return "own";
+    try {
+      if (!usesProfile(await commandLine(v.ws), profile)) return "taken";
+    } catch { return "taken"; }
+    mine = v.ws;
+    return "own";
+  };
+  const use = (p: number) => {
+    if (p === port) return;
+    port = p;
+    for (const c of conns.values()) c.close();
+    conns.clear();
+    viewOn = undefined;
   };
   const pages = async (): Promise<Target[]> => {
-    const res = await get(endpoint + "/json/list", { signal: AbortSignal.timeout(4000) });
+    const res = await get(at() + "/json/list", { signal: AbortSignal.timeout(4000) });
     return ((await res.json()) as Target[]).filter((t) => t.type === "page" && !t.url.startsWith("devtools://"));
   };
 
+  function launch(p: number): ChildProcess {
+    const exe = findChrome();
+    if (!exe) throw new Error("IMPEX's browser needs Chrome, Edge or Chromium on this computer (or IMPEX_BROWSER_PATH).");
+    fs.mkdirSync(profile, { recursive: true });
+    const plan = fencedPlan(exe, chromeArgs({ port: p, profile }), browserNeeds([profile], { bind: [[p, p]] }));
+    // childEnv: Chrome runs pages (with --no-sandbox on Linux) and never needs IMPEX's keys or tokens.
+    return spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, env: childEnv() });
+  }
+
   async function ensure(): Promise<void> {
-    if (await alive()) return;
+    if (starting) return starting;
+    if (await look(port) === "own") return;
     if (starting) return starting;
     starting = (async () => {
-      const exe = findChrome();
-      if (!exe) throw new Error("IMPEX's browser needs Chrome, Edge or Chromium on this computer (or IMPEX_BROWSER_PATH).");
-      fs.mkdirSync(profile, { recursive: true });
-      const plan = fencedPlan(exe, chromeArgs({ port, profile }), browserNeeds([profile], { bind: [[port, port]] }));
-      // childEnv: Chrome runs pages (with --no-sandbox on Linux) and never needs IMPEX's keys or tokens.
-      child = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, env: childEnv() });
-      child.on("error", (e) => o.logger?.warn("browser_failed", { detail: e.message }));
-      child.on("exit", (code) => { child = undefined; o.logger?.info("browser_exited", { code }); });
+      const seen = [];
+      for (const p of ports) {
+        const who = await look(p);
+        if (who === "own") return use(p);
+        seen.push({ p, who });
+      }
+      const free = seen.find((s) => s.who === "free")?.p;
+      if (free === undefined) throw new Error(`IMPEX's browser did not start: other programs are using ports ${ports[0]} to ${ports.at(-1)}.`);
+      if (free !== first) o.logger?.warn("browser_port_taken", { port: first, using: free });
+      use(free);
+      const run = child = (o.start ?? launch)(free);
+      run.on("error", (e) => o.logger?.warn("browser_failed", { detail: e.message }));
+      run.on("exit", (code) => { if (child === run) child = undefined; o.logger?.info("browser_exited", { code }); });
       for (let i = 0; i < 60; i++) {
-        if (await alive()) { o.logger?.info("browser_started", { port }); return; }
+        const v = await version(free);
+        if (typeof v === "object" && child === run) { mine = v.ws; o.logger?.info("browser_started", { port: free }); return; }
+        // It ended by itself, as Chrome does when another one runs on its folder: that is IMPEX's own, which was only slow to say so.
+        if (child !== run) for (const p of ports) if (p !== free && await look(p) === "own") return use(p);
         await new Promise((r) => setTimeout(r, 250));
       }
       throw new Error("IMPEX's browser did not start (another Chrome may be using its profile).");
@@ -235,7 +306,7 @@ export function createInternalBrowser(o: {
     await ensure();
     let list = await pages();
     if (!list.length) {
-      await get(endpoint + "/json/new?" + HOME_PAGE, { method: "PUT", signal: AbortSignal.timeout(4000) });
+      await get(at() + "/json/new?" + HOME_PAGE, { method: "PUT", signal: AbortSignal.timeout(4000) });
       list = await pages();
     }
     const pick = list[0];
@@ -267,7 +338,7 @@ export function createInternalBrowser(o: {
   }
 
   return {
-    endpoint,
+    get endpoint() { return at(); },
     ensure,
     async frame() {
       const { cdp, target } = await tab();
@@ -313,7 +384,7 @@ export function createInternalBrowser(o: {
     },
     async printPdf(html) {
       await ensure();
-      const res = await get(endpoint + "/json/new?about:blank", { method: "PUT", signal: AbortSignal.timeout(5000) });
+      const res = await get(at() + "/json/new?about:blank", { method: "PUT", signal: AbortSignal.timeout(5000) });
       const t = (await res.json()) as Target;
       const cdp = await Cdp.open(t.webSocketDebuggerUrl!);
       try {
@@ -325,7 +396,7 @@ export function createInternalBrowser(o: {
         return Buffer.from(pdf.data as string, "base64");
       } finally {
         cdp.close();
-        await get(endpoint + "/json/close/" + t.id, { signal: AbortSignal.timeout(3000) }).catch(() => {});
+        await get(at() + "/json/close/" + t.id, { signal: AbortSignal.timeout(3000) }).catch(() => {});
       }
     },
     close() {
@@ -351,7 +422,7 @@ export function preferRemote(local: InternalBrowser, o: { base: string; token: s
     try { return await fn(); } catch { downUntil = now() + 30_000; return undefined; } // the PC is off: ask again in a while
   };
   return {
-    endpoint: local.endpoint,
+    get endpoint() { return local.endpoint; },
     ensure: () => local.ensure(),
     async frame() {
       const f = await remote(async () => {

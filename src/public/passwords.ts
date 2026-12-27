@@ -18,21 +18,33 @@ function derive(password: string, salt: Buffer, o: ScryptOptions): Promise<Buffe
 /** Too many hashes are waiting: the caller answers "busy" instead of queueing without end. */
 export class HashBusy extends Error {}
 
-/** `reserved`: the request already proved who it is (see above); it waits in the lane strangers cannot fill. */
-export interface HashLane { reserved?: boolean }
+/** What one hash holds while it runs (128 * N * r). */
+export const HASH_BYTES = 128 * PARAMS.N * PARAMS.r;
+/**
+ * `reserved`: the request already proved who it is (see above); it waits in the lane strangers cannot fill.
+ * `room`: whether the process can hold this many bytes more. Without room for a second hash they run one at a time, without room for one the
+ * answer is "busy", because past its limit Linux ends the whole service, for everybody (E-2276).
+ */
+export interface HashLane { reserved?: boolean; room?: (bytes: number) => boolean }
 
 let running = 0;
 const waiting = { open: [] as (() => void)[], reserved: [] as (() => void)[] };
 /** Waiting places: 24 for anyone, 8 more only for proven requests (32 in all, as before the lanes). */
 export const HASH_WAITING = { open: 24, reserved: 8 } as const;
+const next = () => (waiting.reserved.shift() ?? waiting.open.shift())?.();
+const BUSY = "Sign-in is busy. Try again in a moment.";
 async function limited<T>(work: () => Promise<T>, lane: HashLane = {}): Promise<T> {
-  if (running >= 2) {
-    const line = lane.reserved ? waiting.reserved : waiting.open;
-    if (line.length >= HASH_WAITING[lane.reserved ? "reserved" : "open"]) throw new HashBusy("Sign-in is busy. Try again in a moment.");
-    await new Promise<void>((r) => line.push(r));
+  const line = lane.reserved ? waiting.reserved : waiting.open;
+  // A hash that has just started may not hold its memory yet, so the running ones are counted on top of what is measured.
+  const room = () => lane.room?.(HASH_BYTES * (running + 1)) ?? true;
+  for (let waited = false; running >= 2 || (running && !room()); waited = true) {
+    if (!waited && line.length >= HASH_WAITING[lane.reserved ? "reserved" : "open"]) throw new HashBusy(BUSY);
+    await new Promise<void>((r) => (waited ? line.unshift(r) : line.push(r)));
   }
+  if (!room()) { next(); throw new HashBusy(BUSY); }
   running++;
-  try { return await work(); } finally { running--; (waiting.reserved.shift() ?? waiting.open.shift())?.(); }
+  if (running < 2) next(); // after a time without room for two, the line goes on two at a time
+  try { return await work(); } finally { running--; next(); }
 }
 
 const encode = (salt: Buffer, key: Buffer, o: { N: number; r: number; p: number }) => `scrypt$${o.N}$${o.r}$${o.p}$${salt.toString("base64url")}$${key.toString("base64url")}`;

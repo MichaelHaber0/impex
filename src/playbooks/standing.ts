@@ -9,7 +9,7 @@
 // - it ends when he says so ("stop sending invoice reminders automatically", "lift go-ahead 1") or on the date he gave.
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-import { jsonFile, objectOf } from "../shared/json-store.ts";
+import { jsonFile, listIn, objectOf } from "../shared/json-store.ts";
 import type { DirectiveAction } from "../directives/store.ts";
 import { FORBIDS, untilIn } from "../directives/owner.ts";
 import { means, PLAYBOOKS, type Playbook } from "./library.ts";
@@ -141,10 +141,7 @@ export function createGoAheadStore(o: { dataDir: string; now?: () => number; war
   const shared = { indent: 2, mode: 0o600, now, ...(o.warn ? { warn: o.warn } : {}) };
   const goAheadDisk = jsonFile<{ goAheads: GoAhead[] }>(file, {
     ...shared, holds: "standing go-aheads",
-    parse: (data) => {
-      const list = objectOf(data).goAheads;
-      return { goAheads: Array.isArray(list) ? (list as GoAhead[]).filter((g) => g && typeof g.id === "string" && Array.isArray(g.actions)) : [] };
-    },
+    parse: (data) => ({ goAheads: listIn<GoAhead>(data, "goAheads").filter((g) => g && typeof g.id === "string" && Array.isArray(g.actions)) }),
     empty: () => ({ goAheads: [] }),
   });
   type Counts = { day?: string; used?: Record<string, number> };

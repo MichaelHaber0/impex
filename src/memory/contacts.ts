@@ -2,7 +2,7 @@
 // what was said and when. One file (data/contacts.json), synced with the server like notes and skills, so IMPEX
 // knows who someone is wherever Michael talks to it. Before writing to anyone IMPEX looks them up; after, it notes it.
 import fs from "node:fs";
-import { jsonFile, objectOf } from "../shared/json-store.ts";
+import { jsonFile, listIn } from "../shared/json-store.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -76,6 +76,8 @@ export interface ContactStore {
   /** He said yes to these addresses: whoever has them, they are no longer in question. */
   confirmEmails(addresses: readonly string[]): void;
   remove(id: string): boolean;
+  /** Puts a contact back as it was (undo, E-2232). */
+  putBack(c: Contact): void;
 }
 
 export const CONTACTS_GROUP = "contacts";
@@ -95,10 +97,7 @@ export function createContactStore(file: string, now: () => number = Date.now, w
   // A damaged file is kept aside and the last good copy restored (S-09, src/shared/json-store.ts).
   const disk = jsonFile<{ contacts: Contact[] }>(file, {
     holds: "contacts", indent: 1, now, ...(warn ? { warn } : {}),
-    parse: (data) => {
-      const d = objectOf(data);
-      return { contacts: Array.isArray(d.contacts) ? (d.contacts as Contact[]).filter((c) => c && typeof c.name === "string" && typeof c.id === "string") : [] };
-    },
+    parse: (data) => ({ contacts: listIn<Contact>(data, "contacts").filter((c) => c && typeof c.name === "string" && typeof c.id === "string") }),
     empty: () => ({ contacts: [] }),
   });
   let contacts: Contact[] = disk.read().contacts;
@@ -215,6 +214,12 @@ export function createContactStore(file: string, now: () => number = Date.now, w
         touch(c);
       }
       if (theirs.length) save();
+    },
+    putBack(c) {
+      const known = new Set([...contacts.map((x) => x.id), c.id]);
+      const back = { ...c, links: c.links.filter((l) => known.has(l.id)) };
+      contacts = contacts.some((x) => x.id === c.id) ? contacts.map((x) => (x.id === c.id ? back : x)) : [...contacts, back];
+      save();
     },
     remove(id) {
       const before = contacts.length;

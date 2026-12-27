@@ -54,6 +54,12 @@ export function evaluate(src: string, names: ReadonlyMap<string, number> = new M
     if (!take(v)) throw new Error(`Expected "${v}"`);
   };
 
+  /** Why there is no number, of the first step that had none. */
+  let why: string | undefined;
+  const no = (reason: string, x: number) => { if (!Number.isFinite(x)) why ??= reason; return x; };
+  const over = (a: number, b: number) => (b === 0 ? no(a === 0 ? "0 divided by 0 has no value" : "Division by zero has no result", a / b) : a / b);
+  const power = (a: number, b: number) => no(a < 0 && !Number.isInteger(b) ? "A negative number to a fractional power is not a real number" : a === 0 && b < 0 ? "Division by zero has no result" : "The result is too large to be a number here", Math.pow(a, b));
+
   function expr(): number {
     let x = term();
     for (;;) {
@@ -66,10 +72,11 @@ export function evaluate(src: string, names: ReadonlyMap<string, number> = new M
     let x = unary();
     for (;;) {
       if (take("*")) x *= unary();
-      else if (take("/")) x /= unary();
+      else if (take("/")) x = over(x, unary());
       else if (tokens[i]?.v === "mod") { // "a mod b", as models write it (E-1736)
         i++;
-        x = mod(x, unary());
+        const by = unary();
+        x = by === 0 ? no("Division by zero has no result", NaN) : mod(x, by);
       }
       else return x;
     }
@@ -78,7 +85,7 @@ export function evaluate(src: string, names: ReadonlyMap<string, number> = new M
     if (take("-")) return -unary();
     if (take("+")) return unary();
     const base = postfix();
-    return take("^") ? Math.pow(base, unary()) : base; // right-associative; -2^2 = -4
+    return take("^") ? power(base, unary()) : base; // right-associative; -2^2 = -4
   }
   function postfix(): number {
     let x = primary();
@@ -102,7 +109,10 @@ export function evaluate(src: string, names: ReadonlyMap<string, number> = new M
         expect(")");
         const want = ARITY[tok.v] ?? (tok.v === "min" || tok.v === "max" || (tok.v === "round" && args.length === 2) ? args.length : 1);
         if (args.length !== want) throw new Error(`${tok.v}() takes ${want} value${want === 1 ? "" : "s"}`);
-        return fn(...args);
+        const [a = 0, b = 0] = args;
+        if (tok.v === "pow") return power(a, b);
+        return no(tok.v === "sqrt" ? "The square root of a negative number is not a real number" : tok.v === "ln" || tok.v === "log" ? "A logarithm exists only of numbers above 0"
+          : tok.v === "mod" ? "Division by zero has no result" : "The result is too large to be a number here", fn(...args));
       }
       const named = names.get(tok.v);
       if (named !== undefined) return named;
@@ -114,7 +124,9 @@ export function evaluate(src: string, names: ReadonlyMap<string, number> = new M
 
   const result = expr();
   if (i < tokens.length) throw new Error(`Unexpected "${tokens[i]!.v}"`);
-  if (!Number.isFinite(result)) throw new Error("Result is not a finite number (division by zero?)");
+  if (Number.isFinite(result)) return result;
+  // What it is not, so that no model looks for a division that is not there (GitHub 265).
+  throw new Error(why ?? (Number.isNaN(result) ? "The result is not a real number" : "The result is too large to be a number here"));
   return result;
 }
 

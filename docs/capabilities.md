@@ -225,6 +225,16 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   file in `workspace/downloads`; programs are refused. Scans and photos of paper (E-2226): `read_document` and `email_read` have a free model that sees
   copy each page, always as private data, 10 pages a call; the public number reads the first 2 pages. With strict private
   routing that is Groq's `qwen/qwen3.8-27b`. Mocked only.
+- Mails for later (E-2229): `email_send` with `at`; listed, moved and cancelled with the schedule tools, sent by code at its time without a model,
+  tried again for about an hour, up to 12 hours late, else he is asked. An order that names a time is never sent at once unasked. Mocked only.
+- Who waits (E-2230): `followups` lists whom he waits for and who asked him something he has not answered, from Gmail conversations, by code;
+  `followup_set` settles, ignores or puts one off. A weekday look (chat or Automations page, off by default) tells him each one once, without a model. Mocked only.
+- Undo (E-2232, ADR-0418): "undo that" and "redo" take back or repeat what his last message changed in files, lists, notes, contacts, skills and reminders,
+  by code; `recent_changes` lists the last 30 days, `undo_change` takes back one of them. Not commands, sent mails or the public number. Mocked only.
+- Backup (E-2234, ADR-0419): what IMPEX knows as one file, made daily and when asked (`npm run backup`, `/backup`, `data_backup`, `/v1/backups`), without keys,
+  settings or permissions; put back at the next start after a yes, with a backup of how things were first. Not the public number. Mocked only.
+- Sound under damage (E-2235): a data file without its list comes back from its last good copy, two IMPEX on one folder lose no notes, a
+  damaged conversation is called damaged, a full disk ends no talk, and IMPEX drives only the Chrome with its own profile. Mocked only.
 - PC control tools (`src/tools/builtin/pc.ts`, `IMPEX_PC_CONTROL=on`, Windows) and browser control through the Playwright MCP
   server (ADR-0018); `trustedHosts` for a browser server; browser `target`s written as `link 'Next'` are resolved to snapshot
   refs (`uiControl` in `impex.mcp.json`, ADR-0087).

@@ -3,7 +3,7 @@
 // the request at hand go into the prompt, so a long list costs nothing until a lesson is relevant.
 // Stored in data/insights.json. The deterministic failure notes in experience.ts are separate and stay.
 import fs from "node:fs";
-import { jsonFile, objectOf } from "../shared/json-store.ts";
+import { jsonFile, listIn, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -74,7 +74,7 @@ export function createInsightStore(file: string, now: () => number = Date.now, o
     parse: (raw) => {
       const data = objectOf(raw);
       return {
-        insights: Array.isArray(data.insights) ? (data.insights as Insight[]).filter((i) => i && typeof i.when === "string" && typeof i.advice === "string") : [],
+        insights: listIn<Insight>(raw, "insights").filter((i) => i && typeof i.when === "string" && typeof i.advice === "string"),
         seeded: Number(data.seeded) || 0,
       };
     },

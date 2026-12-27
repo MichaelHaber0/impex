@@ -22,6 +22,7 @@ test("resource levels follow the thresholds; an unreadable disk counts as full",
   const r = measure({ memoryLimit: 1e12, dataDir: join(tmpdir(), "does-not-exist-impex"), running: 1, maxRunning: 4, thresholds: t });
   assert.equal(r.find((x) => x.name === "disk")!.level, "reject");
   assert.equal(r.find((x) => x.name === "work")!.level, "normal");
+  assert.ok(Math.abs(r.find((x) => x.name === "memory")!.used - heldMemory()) < 8e6, "the reading is what is held (Node's own file alone makes more than 8 MB of difference)");
 });
 
 test("settings changes are validated and audited; suspension is recorded", () => {

@@ -12,7 +12,7 @@ export const KEY_PATTERNS = [
   /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/g, // Stripe
   /\bnvapi-[\w-]{20,}/g, /\bcsk-\w{20,}/g, /\bhf_[A-Za-z0-9]{30,}/g, /\bxkeysib-[\w-]{20,}/g,
   /\bAIza[\w-]{30,}/g, // Google
-  /\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}/g, /\bgithub_pat_\w{30,}/g,
+  /\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{16,}/g, /\bgithub_pat_\w{16,}/g,
   /\bxox[abpr]-[\w-]{10,}/g, // Slack
   /\b\d{8,10}:AA[\w-]{30,}/g, // Telegram bot token
 ];
@@ -36,6 +36,17 @@ export function containsCredential(text: string): boolean {
   if (KEY_PATTERNS.some((p) => text.match(p) !== null) || MEMORY_PASSWORD.test(text) || /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text)) return true;
   for (const m of text.matchAll(NAMED_TOKEN)) if (looksRandom(m[1]!)) return true;
   return false;
+}
+/**
+ * The passwords and tokens a text names as such, as they are written in it. A ski pass, a gate pass or a bus pass is none (review
+ * 2026-12-02): "pass" alone counts only as a label with something generated-looking behind it ("pass: Tr0ub4dor").
+ */
+export function namedSecrets(text: string): string[] {
+  const said = [...text.matchAll(PASSWORD_WORDS)].flatMap((m) => {
+    const value = m[0].slice(m[1]!.length + m[2]!.length).replace(/^["']|["']$/g, "").replace(/[.!?]+$/, "");
+    return /^pass$/i.test(m[1]!) && (!/[:=]/.test(m[2]!) || !/^\w*[a-z]/i.test(value)) ? [] : [value];
+  });
+  return [...new Set([...said, ...[...text.matchAll(NAMED_TOKEN)].map((m) => m[1]!).filter((v) => looksRandom(v))])].filter((v) => v.length >= 8 && /\d/.test(v));
 }
 // A credential handed to a command or a config by name (security audit 2026-12-02: a server_shell step in
 // data/tasks.jsonl kept an access key and secret written inline): `AWS_SECRET_ACCESS_KEY=...`, `HF_TOKEN: ...`,
@@ -180,10 +191,15 @@ export function createLogger(opts: LoggerOptions): Logger {
   const scrub = (text: string) => redactRecord(opts.hide ? opts.hide(text) : text, opts.secrets);
   const redactJson = (value: unknown) => JSON.stringify(redactValue(value, scrub));
 
+  let lost = false;
   function write(level: LogLevel, event: string, meta: Meta = {}): void {
     if (RANK[level] < RANK[opts.level]) return;
     const line = redactJson({ ts: new Date().toISOString(), level, event, ...logContext.getStore(), ...meta });
-    fs.appendFileSync(opts.file, line + "\n", "utf8");
+    // A full disk or a folder that takes no writes must not end a talk, or the program from an event of a child process (GitHub 255).
+    try { fs.appendFileSync(opts.file, line + "\n", "utf8"); lost = false; } catch (e) {
+      if (!lost) opts.stderr?.write(`IMPEX cannot write its log (${(e as NodeJS.ErrnoException).code === "ENOSPC" ? "the disk is full" : scrub((e as Error).message)}).\n`);
+      lost = true;
+    }
     if (opts.stderr && RANK[level] >= RANK.warn) {
       const pairs = Object.entries(meta)
         .filter(([, v]) => v !== undefined)

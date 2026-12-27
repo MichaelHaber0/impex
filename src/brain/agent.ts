@@ -29,7 +29,7 @@ import { asksForShortcut } from "../shortcuts/asked.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan, type PlanEvidence } from "./plan.ts";
 import { decideCompletion, enoughPlaces, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, handedOn, requestedDeliverables } from "./deliverables.ts";
-import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
+import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, madeUpSources, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutAddresses, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, MEANING_SENT_BACK, onlyTalks, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
 import { handsOverFile, needsFromHim } from "../shared/his-answer.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
@@ -118,6 +118,7 @@ const NO_WORDS = 'None of my models gave me an answer to that. Say "try again" a
 const GOES_ALONG = "[IMPEX - automatic note, not a message from Michael] Your answer above goes out together with your next one, so do not repeat it. Answer his new message.";
 
 /** What the model is told when Michael was asked and said neither yes nor no. */
+const DECLINED = "Michael declined this action. Do not retry it; ask what he wants instead.";
 const UNANSWERED = {
   silence: "Not run: Michael did not answer the question in time. Do not ask again now. Go on with what does not need it, and say in your answer that this waits for his yes.",
   other: "Not run: instead of yes or no, Michael wrote something else. If a message of his follows, it is about this: do what it says, and ask again for the changed action. If none follows, leave this and say that it was not done.",
@@ -404,6 +405,8 @@ const CODE_GATE_MAX = 1; // times a task that changed code is sent back to run i
 const UNFETCHED = "The answer cites a URL without a successful source fetch in this task.";
 const UNWATCHED_READ = "Not run: outside text was read before, what this sends was put together since and could carry data out, and nobody is here to be asked. " +
   "For a web page use an address that a page or a search result showed you, or the same one without what follows \"?\" or \"#\".";
+const UNSEARCHED = "The answer names a web page as its source, but nothing was looked up in this task.";
+const LOOK_IT_UP = " Search the web now and answer from what you find, with the address the search gives. If you cannot search, give the answer again without any address and say that you did not look it up.";
 const CITE_READ = " Give the whole answer again and cite only addresses this task fetched, exactly as their \"Source URL:\" lines or [n] source lines give them; leave every other address out.";
 const CODE_GATE_NUDGE = (why: string) =>
   `[IMPEX code check - automatic, not a message from Michael] Not verified yet: ${why}. ` +
@@ -1133,6 +1136,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
   /** With full access: his rules he said yes to in this task (ADR-0404). */
   const agreed = new Set<string>();
+  /** What he said no to in this task, until he writes again: it is not put to him twice, and no check of IMPEX's sends the model back to it. */
+  const declined = new Set<string>();
   let userText = notHis ? typed : [...continuedTask.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => m.text), objective].map(withoutSteer).join("\n");
   if (!opts.unattended && opts.tools.get("start_goal") && goesOnWithoutHim(notHis ? typed : withoutSteer(objective))) newMessages.push({ role: "user", internal: true, text: START_A_GOAL });
   saidNow = () => userText;
@@ -1143,6 +1148,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const got = (opts.inbox?.() ?? []).map((t) => t.trim()).filter(Boolean);
     if (!got.length) return got;
     steered = true;
+    declined.clear();
     for (const t of got) {
       const delicate = saysPrivate(t);
       if (delicate) holdPrivate();
@@ -1312,6 +1318,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       && !(order === "fact" && record.steps.some((s) => s.ok && s.tool === "recall" && holdsFact(s.output, words)));
   };
   const onlyPromised = (claims: string): boolean => promisesLater(claims) && !tried() && !actionReceipts.some(runsOn) && !talk().some((e) => e.did.some((d) => d.changes !== false && runsOn(d)));
+  /** Sources that are in none of what this task was given: his words, the talk, his notes, what tools said. */
+  const fromNowhere = (text: string): string[] => madeUpSources(text, words, [objective, opts.system, ...history.map((m) => m.text), ...newMessages.filter((m) => m.role !== "assistant").map((m) => m.text)]);
   const evidenceProblem = (text: string) => {
     if (!changed && !changedEarlier && artifacts.size === 0 && (nothingGiven(words, text) || onlySaysWritten(text, hisWords, talk())) && !deliverablesOf().length) return NOTHING_GIVEN; // a file has its own check
     const claims = newClaims(text);
@@ -1329,6 +1337,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     }
     if (WEB_SEARCH_CLAIM.test(text) && !ranSearch) return SEARCH_EVIDENCE;
     if (researched && unsupportedCitations(text, sources)) return UNFETCHED;
+    if (!researched && sources.size === 0 && !interim(text) && fromNowhere(text).length) return UNSEARCHED;
     if (sourceExcerpts.size === 0 && (explicitSourceReview || needsCurrentSource) && !opts.earlier?.read.length && !interim(text)) {
       return SOURCE_EVIDENCE;
     }
@@ -1339,7 +1348,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   /** An answer whose only fault is an address this task never opened: the words stay, the address goes (E-1291). */
   const unopenedOut = (text: string): string => {
-    if (sources.size === 0 || evidenceProblem(text) !== UNFETCHED) return text;
+    const problem = evidenceProblem(text);
+    if (problem === UNSEARCHED) {
+      const bare = withoutAddresses(text, fromNowhere(text));
+      return evidenceProblem(bare) === undefined ? bare : text;
+    }
+    if (sources.size === 0 || problem !== UNFETCHED) return text;
     const clean = withoutUnopened(text, sources);
     return clean.cites && evidenceProblem(clean.text) === undefined ? clean.text : text;
   };
@@ -1365,7 +1379,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if (problem === MATH_EVIDENCE) return `The calculator says ${record.steps.findLast((s) => s.ok && s.tool === "calculate")!.output.trim()}.`;
     if (problem === DAY_EVIDENCE) return `By the system clock it is ${clockWeekday![0]!.toUpperCase()}${clockWeekday!.slice(1)}.`;
     if (problem === SEARCH_EVIDENCE) return `I did not look this up: no web search ran, so I couldn't verify it and won't give it as fact.${opts.unattended ? "" : " Say \"search the web\" and I will."}`;
-    if (problem === UNFETCHED) return "I couldn't verify my answer: it pointed to a page I never opened, so I won't give it as fact.";
+    if (problem === UNFETCHED || problem === UNSEARCHED) return "I couldn't verify my answer: it pointed to a page I never opened, so I won't give it as fact.";
     if (problem === SOURCE_EVIDENCE) return "I couldn't verify this: it needs a source I can read, and I got none. So I won't give you an answer as fact.";
     if (problem === FILE_EVIDENCE) return "I was about to name a download that was never made. There is no file yet.";
     if (problem === FILE_NOT_MADE) return `I was about to hand you something that was not made: there is no file yet.${opts.unattended ? "" : " Say \"try again\" and I'll make it."}`;
@@ -1749,12 +1763,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : candidateProblem === ORDER_EVIDENCE ? (ordered() === "fact" ? REMEMBER_NUDGE : ordered() === "forget" ? FORGET_NUDGE : ORDER_NUDGE) : candidateProblem === LATER_EVIDENCE ? LATER_NUDGE
           : candidateProblem === NOTHING_GIVEN ? GIVE_NUDGE
           : candidateProblem === FILE_NOT_MADE ? FILE_NUDGE
-          : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
+          : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : candidateProblem === UNSEARCHED ? LOOK_IT_UP : ""}`
           : quoted?.nudge ? quoted.nudge
           : wrongDay ? `[IMPEX verifier - automatic check, not a message from Michael] A weekday in your answer does not fit its date: ${calendarSays(wrongDay)} Work out the dates in the answer again${opts.tools.get("date_math") ? " with date_math" : ""} and give the whole answer again. If it already says so itself, reply with just: OK`
           : opts.tools.get("remember") && notRemembered(words, record.steps) ? REMEMBER_NUDGE // E-1608
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
-          : hesitant(besideTheText(answer, hisWords)) ? HESITATION_NUDGE
+          : !declined.size && hesitant(besideTheText(answer, hisWords)) ? HESITATION_NUDGE // his "no" is no hesitation of the model (GitHub 294)
           : undefined);
         const found = keep && !unfinished ? opts.finding?.(answer) : false;
         if (found === "settled" || (found && !planNudge)) {
@@ -1765,7 +1779,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // E-1101: "Say continue and I'll do step 2" is the model's wish for a pause, not Michael's: back to work, up to three times,
         // whatever else was sent back before (the shared nudge above is spent after one). Needs a tool that changes something.
         const goAhead = !nudgeWith && !(open.length && plan) && keep && r.stopReason === "end" && goAheadNudges < MAX_GO_AHEAD_NUDGES && !limitReached()
-          && waitsForGoAhead(answer) && (canAct ??= opts.tools.specs().some((s) => { const t = opts.tools.get(s.name); return t !== undefined && t.risk !== "read_only"; }))
+          && !declined.size && waitsForGoAhead(answer) && (canAct ??= opts.tools.specs().some((s) => { const t = opts.tools.get(s.name); return t !== undefined && t.risk !== "read_only"; }))
           ? GO_AHEAD_NUDGE : undefined;
         // Deep code: not done while the code changed after its last passing test or typecheck.
         const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepGate(record.steps) : undefined;
@@ -2162,7 +2176,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           result = { text: verdict.reason, isError: true };
           opts.logger.info("governor_refused", { taskId: record.id, tool: call.name });
         } else if (verdict.decision === "ask" && tool) {
-          if (!opts.approve) result = { text: `Denied: ${review ? ruleWords(verdict.reason) : verdict.reason} No approval channel is available here.`, isError: true };
+          if (declined.has(signature)) { approved = false; result = { text: DECLINED, isError: true }; } // he is not asked the same twice (GitHub 294)
+          else if (!opts.approve) result = { text: `Denied: ${review ? ruleWords(verdict.reason) : verdict.reason} No approval channel is available here.`, isError: true };
           else {
             const pressed = () => controlsOf(tool, valid.input, true), controls = pressed();
             const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, about: tool.description, ...(controls?.length ? { controls } : {}), signal,
@@ -2173,7 +2188,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
             if (approved && !tainted) for (const a of aside) agreed.add(a);
             if (!approved) unanswered = question.unanswered;
-            if (!approved) result = { text: unanswered ? UNANSWERED[unanswered] : "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
+            if (!approved && !unanswered) declined.add(signature);
+            if (!approved) result = { text: unanswered ? UNANSWERED[unanswered] : DECLINED, isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
             else if (JSON.stringify(pressed()) !== JSON.stringify(controls)) result = { text: "Not run: the page changed or was closed while approval was pending, so this would not press what he said yes to. Look at the page again and request approval for what it shows now.", isError: true };
             else {
@@ -2409,7 +2425,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     // Actions that already ran must stay in history, or the model may plan to repeat them. A request he waited for stays too when it
     // may still be answered: his "try again" or "go on" is about it (E-1532). Not one the models refused for its length or for what it
     // holds: every later request would carry it. A restart goes on by itself, and nobody says "try again" to an unattended run.
-    const waited = !opts.unattended && (cancelled ? !stoppedByRestart(opts.signal) : worthRetrying(e));
+    const waited = !opts.unattended && (cancelled ? !stoppedByRestart(opts.signal) || Boolean(opts.noResume) : worthRetrying(e)); // noResume: nothing carries it on (GitHub 339)
     if ((record.steps.length > 0 || waited) && err instanceof Error) {
       const kept = withoutPictures(pairUp(newMessages));
       if (waited) kept.push({ role: "user", text: cancelled ? STOPPED_BEFORE : GOT_NOTHING, internal: true });

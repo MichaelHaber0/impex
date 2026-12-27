@@ -8,6 +8,8 @@ import { createMailAccounts, type MailAccount, type MailAccounts } from "./accou
 import type { GmailClient, OutgoingMail } from "./gmail.ts";
 import { DUPLICATE_WINDOW_MS, mailKey, UNCLEAR_FOR_MS, type SentLedger } from "./sent-ledger.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
+import { laterLabel, isNow, laterThan, namesATime, type LaterMail, type LaterResult } from "./later.ts";
+import { localWhen, localZone } from "../shared/local-time.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import { markPrivateFile } from "../models/private-files.ts";
 import { fetchFile, fileLine, keepFile, pickFile, plain, readMailFile } from "./files.ts";
@@ -17,8 +19,8 @@ const accountArg = z.string().min(1).max(200).optional()
   .describe("Which Gmail account: its label or address (email_accounts lists them). Optional with one account.");
 
 const outgoing = z.object({
-  account: accountArg.describe("Which Gmail account sends: its label or address. Required when several accounts are connected, unless replyTo names the message (the reply goes from the account that received it)."),
-  to: z.string().min(3).max(1000).describe("Recipient address(es), comma-separated, e.g. 'Bob <bob@x.com>, amy@y.org'"),
+  account: accountArg.describe("The Gmail account that sends: label or address. Needed with several accounts, unless replyTo is given (the one that received it answers)."),
+  to: z.string().min(3).max(1000).describe("Comma-separated: Bob <bob@x.com>, amy@y.org"),
   cc: z.string().max(1000).optional(),
   subject: z.string().max(300),
   body: z.string().min(1).max(20_000).describe("Plain text"),
@@ -28,7 +30,8 @@ const outgoing = z.object({
 type Outgoing = z.infer<typeof outgoing>;
 
 const sendInput = outgoing.extend({
-  resend: z.boolean().optional().describe("Only when Michael's own message asks to send this same email again: an identical email sent in the last 7 days is otherwise refused."),
+  at: z.string().optional().describe("To send it later: his local time, 2027-01-08T08:00"),
+  resend: z.boolean().optional().describe("Only when his own message asks to send this same email again"),
 }).strict();
 type SendInput = z.infer<typeof sendInput>;
 
@@ -50,9 +53,13 @@ const fromMailbox = (input: Outgoing): boolean => Boolean(input.replyTo);
 
 const isAccounts = (s: GmailClient | MailAccounts): s is MailAccounts => typeof (s as MailAccounts).resolve === "function";
 
+/** Keeps a mail until its time: the schedule. `same`: whether this very mail waits already, and until when. */
+export interface LaterSends { add(at: number, m: LaterMail): { id: string }; same(m: LaterMail): { id: string; at: number } | undefined; /** What he is to know: that this computer must be on then. */ note?: string }
+export interface MailOptions { selfAddress?: string; ledger?: SentLedger; /** Reads pictures and scanned pages. */ scans?: Scans; /** Where an attachment is saved when he wants to keep it. */ saveIn?: string; later?: LaterSends }
+
 /** `selfAddress`: IMPEX's own address when set explicitly (IMPEX_EMAIL_ADDRESS); +impex addresses are always refused. */
 /** `ledger`: remembers sent emails so the same one is not sent twice by another task or after a restart (audit P8). */
-export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddress?: string; ledger?: SentLedger; /** Reads pictures and scanned pages. */ scans?: Scans; /** Where an attachment is saved when he wants to keep it. */ saveIn?: string } = {}): Tool<any>[] {
+export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions = {}): Tool<any>[] {
   const accounts = isAccounts(source) ? source : createMailAccounts({ primary: () => source });
   const self = opts.selfAddress?.toLowerCase();
   const tag = (a: MailAccount) => `Account: ${accounts.describe(a)}`;
@@ -172,7 +179,10 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
     privateOutput: true, // recipients and subject
     privateFor: fromMailbox,
     input: sendInput,
-    async run({ resend, ...input }, ctx) {
+    async run({ resend, at, ...input }, ctx) {
+      const when = laterThan(at, ctx.now());
+      const origin = currentTaskOrigin(), named = at === undefined && opts.later && origin && !origin.unattended ? namesATime(origin.said[0] ?? "") : undefined;
+      if (named) throw new NotAttempted(`Not sent yet: his message names a time ("${named}"). If the email is to go out then, call again with at; if the time only belongs to what the email says, or he wants it now, call again with at: "now".`);
       const { account, from, mail } = await compose(input, ctx.signal);
       const ledger = opts.ledger;
       const key = keyOf(input, from, mail);
@@ -194,6 +204,13 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
       if (prior?.state === "sent" && !(resend && askedAgain())) {
         throw new Error(`Not sent: this exact email (same account, recipients, subject and text) already went out at ${prior.at}${prior.id ? ` (message id ${accounts.showId(account, prior.id)})` : ""}. Sending it again would duplicate it; tell Michael it was already sent. Only if his own message asks to send it again, use resend: true.`);
       }
+      if (when !== undefined) {
+        if (!opts.later) throw new NotAttempted("Not sent and not scheduled: emails can't be kept for later here.");
+        const m: LaterMail = { address: from, mail, ...(prior ? { resend: true as const } : {}) }, waits = opts.later.same(m);
+        if (waits) return `Already scheduled as [${waits.id}]: this very email goes out ${localWhen(waits.at, localZone())}. Nothing was added. To change the time use reschedule_reminder with its id.`;
+        const { id } = opts.later.add(when, m);
+        return `Scheduled [${id}], not sent yet: ${laterLabel(m)} goes out ${localWhen(when, localZone())} from ${account.label} <${from}>, exactly as written.${opts.later.note ? ` ${opts.later.note}` : ""} Tell him the time. list_schedules shows it, cancel_schedule stops it, reschedule_reminder moves it; for other words cancel it and schedule it anew.`;
+      }
       ledger?.begin(key);
       let s: Awaited<ReturnType<GmailClient["send"]>>;
       try {
@@ -207,10 +224,11 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
       // Gmail accepting a message is not the recipient getting it (audit P28): say "sent", never "delivered" or "received".
       return `Sent from ${account.label} <${from}>: Gmail accepted the email to ${input.to}, subject "${input.subject}" (message id ${accounts.showId(account, s.id)}). Delivery to their inbox is not confirmed; a bounce would arrive later in that account's inbox.`;
     },
-    async settle({ resend, ...input }, ctx) {
+    async settle({ resend, at, ...input }, ctx) {
       const ledger = opts.ledger;
       if (!ledger) return { unknown: true };
       const { account, from, mail } = await compose(input, ctx.signal);
+      if (at !== undefined && !isNow(at)) return opts.later?.same({ address: from, mail }) ? "done" : "not_done"; // the schedule knows
       const key = keyOf(input, from, mail);
       const entry = ledger.get(key);
       if (entry?.state === "sent") return resend ? { unknown: true } : "done";

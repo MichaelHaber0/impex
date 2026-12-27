@@ -104,9 +104,18 @@ export interface WriteOptions {
   encoding?: BufferEncoding;
 }
 
+/** Told before and after a tool writes his file, so that it can be put back (E-2232). Set by the app. */
+export type WriteWatch = (file: string) => ((ok: boolean) => void) | undefined;
+let watch: WriteWatch | undefined;
+export function setWriteWatch(fn: WriteWatch | undefined): void {
+  watch = fn;
+}
+
 /** Writes a file: the folder is opened and checked, the file is opened in it without following a link, checked, and only then truncated. */
 export function writeChecked(file: string, data: string | Uint8Array, o: WriteOptions = {}): void {
-  writeThere(file, data, o);
+  const done = watch?.(file);
+  try { writeThere(file, data, o); } catch (e) { done?.(false); throw e; }
+  done?.(true);
   if (isHeld(file)) wroteOwn(file, fs.readFileSync(file)); // IMPEX's own edit, let through by its guard (ADR-0408)
 }
 

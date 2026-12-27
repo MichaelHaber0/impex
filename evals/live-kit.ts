@@ -135,6 +135,8 @@ export function mailbox(inbox: InboxMail[]): Mailbox {
       const { snippet: _snippet, ...rest } = summary(e);
       return { ...rest, to: "owner@example.test", cc: "", text: e.body, attachments: [], labels: ["INBOX", "UNREAD"] };
     },
+    threads: async (q, max) => /^in:sent/.test(q) ? [] : inbox.slice(0, max).map((e) => ({ id: `t-${e.id}`, messages: [{ id: e.id, from: e.from, to: "owner@example.test", cc: "", subject: e.subject, snippet: e.body.slice(0, 120), at: Date.parse(e.date ?? "2026-12-02"), labels: ["INBOX", "UNREAD"] }] })),
+    thread: async (id) => { throw new Error(`No conversation ${id}`); },
     attachment: async () => { throw new Error("This evaluation's mails have no attachments."); },
     send: async (mail) => { m.sent.push({ to: mail.to, subject: mail.subject, body: mail.body }); n++; return { id: `s-${n}`, threadId: mail.replyTo?.threadId ?? `t-s-${n}` }; },
     createDraft: async (mail) => { m.drafts.push({ to: mail.to, subject: mail.subject, body: mail.body }); n++; return { id: `d-${n}` }; },
