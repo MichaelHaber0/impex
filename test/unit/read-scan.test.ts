@@ -151,10 +151,11 @@ test("a Windows PC without pdftoppm lets Windows draw the pages (E-2316)", async
       seen.push({ program, env: o.env, timeout: o.timeout });
       setTimeout(() => {
         if (program === "pdftoppm") return p.emit("error", new Error("ENOENT"));
-        const from = Number(o.env.IMPEX_PDF_FROM);
-        for (let n = from; n < from + Number(o.env.IMPEX_PDF_COUNT) && page(n); n++) {
-          fs.writeFileSync(`${o.env.IMPEX_PDF}-${n}.bmp`, bmp(page(n) === "print" ? 9 : 0));
-          fs.writeFileSync(`${o.env.IMPEX_PDF}-${n}.jpeg`, PRINT);
+        const script = Buffer.from(args.at(-1)!, "base64").toString("utf16le"), number = (name: string) => Number(new RegExp(`^\\$${name} = (\\d+)$`, "m").exec(script)![1]);
+        const src = Buffer.from(/FromBase64String\('([^']+)'\)/.exec(script)![1]!, "base64").toString(), from = number("from");
+        for (let n = from; n < from + number("count") && page(n); n++) {
+          fs.writeFileSync(`${src}-${n}.bmp`, bmp(page(n) === "print" ? 9 : 0));
+          fs.writeFileSync(`${src}-${n}.jpeg`, PRINT);
         }
         p.emit("close", code);
       }, program === "pdftoppm" ? slow : 0);

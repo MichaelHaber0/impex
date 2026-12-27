@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
-/** Reads its orders from the environment, so that no path becomes part of a command. A page: .jpg, and .bmp to see whether anything is on it. */
+/** What is drawn stands in four lines before it (`orders`). A page: .jpeg, and .bmp to see whether anything is on it. */
 const SCRIPT = `
 $ErrorActionPreference = 'Stop'
 try {
@@ -15,20 +15,20 @@ try {
   $withResult = ($of | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
   $without = ($of | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' })[0]
   function Get-Result($operation, $type) { $task = $withResult.MakeGenericMethod($type).Invoke($null, @($operation)); $task.Wait(); $task.Result }
-  $file = Get-Result ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:IMPEX_PDF)) ([Windows.Storage.StorageFile])
+  $file = Get-Result ([Windows.Storage.StorageFile]::GetFileFromPathAsync($source)) ([Windows.Storage.StorageFile])
   $pdf = Get-Result ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument])
 } catch { exit 3 }
-$last = [Math]::Min([int]$pdf.PageCount, [int]$env:IMPEX_PDF_FROM + [int]$env:IMPEX_PDF_COUNT - 1)
-for ($n = [int]$env:IMPEX_PDF_FROM; $n -le $last; $n++) {
+$last = [Math]::Min([int]$pdf.PageCount, $from + $count - 1)
+for ($n = $from; $n -le $last; $n++) {
   try {
     $page = $pdf.GetPage($n - 1)
-    $scale = [int]$env:IMPEX_PDF_PIXELS / [Math]::Max($page.Size.Width, $page.Size.Height)
+    $scale = $pixels / [Math]::Max($page.Size.Width, $page.Size.Height)
     foreach ($kind in 'Bmp', 'Jpeg') {
       $how = New-Object Windows.Data.Pdf.PdfPageRenderOptions
       $how.DestinationWidth = [uint32][Math]::Max(1, $page.Size.Width * $scale)
       $how.DestinationHeight = [uint32][Math]::Max(1, $page.Size.Height * $scale)
       $how.BitmapEncoderId = [Windows.Graphics.Imaging.BitmapEncoder]::"$($kind)EncoderId"
-      $to = "$($env:IMPEX_PDF)-$n.$($kind.ToLower())"
+      $to = "$source-$n.$($kind.ToLower())"
       $stream = [System.IO.File]::Open("$to.part", 'Create', 'ReadWrite')
       try { $without.Invoke($null, @($page.RenderToStreamAsync([System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($stream), $how))).Wait(); $stream.Flush() } finally { $stream.Dispose() }
       Move-Item -LiteralPath "$to.part" -Destination $to
@@ -36,7 +36,7 @@ for ($n = [int]$env:IMPEX_PDF_FROM; $n -le $last; $n++) {
     $page.Dispose()
   } catch { exit 4 }
 }
-if ($last -lt [int]$env:IMPEX_PDF_FROM) { exit 5 }
+if ($last -lt $from) { exit 5 }
 exit 0
 `;
 
@@ -54,10 +54,11 @@ export function bmpIsOneColour(b: Buffer): boolean {
 /** The pages from `from` on, at most `count`: a JPEG, "empty" or, for the last of the list, "lost". Undefined when Windows cannot open the file or the first page asked for. */
 export async function windowsPages(src: string, from: number, count: number, pixels: number, ms: number, run: typeof spawn = spawn): Promise<(Buffer | "empty" | "lost")[] | undefined> {
   if (ms < 1) return undefined;
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:PATH|TMP|TEMP|SYSTEMROOT|SYSTEMDRIVE|WINDIR|PATHEXT|USERPROFILE|LOCALAPPDATA|APPDATA)$/i.test(k))),
-    IMPEX_PDF: src, IMPEX_PDF_FROM: String(from), IMPEX_PDF_COUNT: String(count), IMPEX_PDF_PIXELS: String(pixels) };
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:PATH|TMP|TEMP|SYSTEMROOT|SYSTEMDRIVE|WINDIR|PATHEXT|USERPROFILE|LOCALAPPDATA|APPDATA)$/i.test(k)));
+  // The path goes in as base64, so that no sign in it can be read as part of the script.
+  const orders = `$source = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(src).toString("base64")}'))\n$from = ${Math.trunc(from)}\n$count = ${Math.trunc(count)}\n$pixels = ${Math.trunc(pixels)}\n`;
   const code = await new Promise<number | undefined>((resolve) => {
-    const p = run("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(SCRIPT, "utf16le").toString("base64")], { stdio: "ignore", timeout: ms, killSignal: "SIGKILL", windowsHide: true, env });
+    const p = run("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(orders + SCRIPT, "utf16le").toString("base64")], { stdio: "ignore", timeout: ms, killSignal: "SIGKILL", windowsHide: true, env });
     p.on("error", () => resolve(undefined));
     p.on("close", (c) => resolve(c ?? undefined));
   });
