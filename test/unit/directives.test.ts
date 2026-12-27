@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../../src/tools/registry.ts";
-import { createDirectiveStore, actionsOf } from "../../src/directives/store.ts";
+import { createDirectiveStore, actionsOf, shortRules } from "../../src/directives/store.ts";
 import { applyOwnerMessage, changeNote, liftsRule, setsRule, untilIn } from "../../src/directives/owner.ts";
 import { ruleTools } from "../../src/directives/tools.ts";
 import { runWithOrigin } from "../../src/brain/initiative.ts";
@@ -600,4 +600,11 @@ test("E-2283: \"stop\" and \"again\" about something else set no rule and close 
     say(said);
     assert.deepEqual(store.active().map((d) => d.allows), [["saunders"]], said);
   }
+});
+
+test("E-2284: the rules Dive's model reads carry no address or number", () => {
+  const { store } = ruled("Don't email kim@example.com or text +1 212 555 0100 until I say so");
+  const [line] = shortRules(store.active());
+  assert.match(line!, /Don't email .*until I say so/);
+  assert.doesNotMatch(line!, /kim@|555/);
 });

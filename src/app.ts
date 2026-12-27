@@ -160,7 +160,7 @@ import { emailTools } from "./email/tools.ts";
 import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./email/accounts.ts";
 import { peopleBook } from "./governor-recipients.ts";
 import { createSentLedger } from "./email/sent-ledger.ts";
-import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
+import { createDirectiveStore, shortRules, type DirectiveStore } from "./directives/store.ts";
 import { createDive, type Dive } from "./dive/dive.ts";
 import { startHands, type HandsEvent } from "./dive/hands.ts";
 import { createLiveBrain } from "./dive/live.ts";
@@ -1962,7 +1962,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const dive = createDive({
     store: createDiveStore(config.dataDir, { now, warn: (detail) => logger.warn("dive_file", { detail }) }),
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
-    rules: () => directives.active().filter((d) => !d.business).map((d) => (d.allows?.length ? `${d.said} (except for ${d.allows.join(" and ")})` : d.said)),
+    rules: () => shortRules(directives.active()),
     rule: standingRule({ gate, directives }),
     noLive: () => (liveKey() ? undefined : "there is no Gemini key (free at aistudio.google.com/apikey; paste it on the Models page)"),
     noHands, hears: voice.canTranscribe(),

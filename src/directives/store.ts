@@ -149,6 +149,10 @@ const letOnce = (d: Directive, call: ActionCall, acts: ReadonlySet<DirectiveActi
   Boolean(d.once && ordered?.some((t) => t.includes(d.once!.said)) && !call.kind && !call.business && Date.parse(d.once.until) > now && !d.tools?.includes(call.tool.toLowerCase())
     && (!acts.has("bulk_email") || d.once.actions.includes("bulk_email")) && d.actions.every((a) => !acts.has(a) || d.once!.actions.includes(a)));
 
+/** The general rules in his words, for a model outside the router (Dive): without the addresses and numbers in them, as in every other prompt (E-2284). */
+export const shortRules = (list: readonly Directive[]): string[] =>
+  list.filter((d) => !d.business).map((d) => hideContacts(d.allows?.length ? `${d.said} (except for ${d.allows.join(" and ")})` : d.said));
+
 /** The first active rule this call would break. `asked`: what he wrote for the running task himself, if he did; `ordered`: the words an order for one action may stand in. */
 export function breaks(list: readonly Directive[], call: ActionCall, now: number, asked?: readonly string[], ordered = asked): Directive | undefined {
   const acts = actionsOf(call);
