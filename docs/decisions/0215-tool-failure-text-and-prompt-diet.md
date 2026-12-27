@@ -20,9 +20,7 @@ Ask: fix the tool and routing defects the benchmark (ADR-0190) found, each with 
    `src/brain/intent.ts` (`ultracode` stays with the code tools). The default tool specs went from 18,070 to 13,760 characters.
 
 ## Not done, and why
-- The server's 12,027 input tokens were not reproduced. In process the first call is 4,747 characters of system prompt and 13,760 of tools; JSON
-  schema text costs about 2.5 to 3 characters a token, which alone explains much of the gap against the case's chars / 4. What the server adds
-  (its own tools, MCP groups, memory and rules blocks) needs a request dump on the PC: E-419 stays open for that.
+- The server's 12,027 input tokens were not reproduced then; they were two calls of one task, about 6,000 each (ADR-0282, Limits).
 - The system prompt (4,747 characters) was not cut: its wording steers weak models and nothing here measures that offline.
 - A model that needs `team` or the lists without the words in the request must call `load_tools`; the group lines say what each holds.
 

@@ -9,7 +9,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { createBusinessOs, unsafeReason } from "../business-os/index.ts";
 import { createSettings } from "../config/settings.ts";
-import { setupSaunders } from "../business-os/saunders.ts";
 import { buildReport, reportText } from "../business-os/report.ts";
 import { importLegacyOptOuts } from "../business-os/legacy-optouts.ts";
 
@@ -22,7 +21,7 @@ os.unsafe = () => unsafeReason(control, createSettings(path.join(dataDir, "setti
 try {
   switch (command) {
     case "saunders": {
-      const p = setupSaunders(os);
+      const p = (await import("../business-os/saunders.ts")).setupSaunders(os);
       console.log(`${p.name} is set up (id ${p.id}): ${p.enabled ? "on" : "off"}, ${p.mode}, ${p.dryRun ? "dry run" : "live"}.`);
       break;
     }

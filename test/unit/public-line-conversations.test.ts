@@ -41,7 +41,7 @@ test("E-1442: the model knows whether this person's iPhone is connected, so it d
 // ---- E-1443: no free model can answer now ----
 
 /** Every model rests for so many minutes (the clock can be moved on). */
-const busyFor = (s: Awaited<ReturnType<typeof setup>>, minutes: number) => s.platform.gate.coolDown("groq", "m", Date.now() + s.clock.ahead + minutes * 60_000);
+const busyFor = (s: Awaited<ReturnType<typeof setup>>, minutes: number) => s.platform.gate.coolDown("groq", "m", s.now() + minutes * 60_000);
 const later = async (s: Awaited<ReturnType<typeof setup>>, minutes: number) => { s.clock.ahead += minutes * 60_000; await s.settle(); };
 
 test("E-1443: a message no model can answer now is kept, the person is told once, and it is answered by itself", async (t) => {
@@ -67,7 +67,7 @@ test("E-1781: a photo waits for a model that sees pictures for as long as it tak
   const s = await setup(t, (req) => ({ text: req.messages.some((m) => m.images?.length) ? "A red pixel." : "Hi!" }), { candidates: [{ provider: "groq", model: "m", ...free }, { provider: "cloudflare", model: "eyes", ...free, vision: true }] });
   await s.pair(alice);
   s.files.set("pho_att_1", { name: "photo.png", type: "image/png", bytes: PIXEL });
-  s.platform.gate.coolDown("cloudflare", "eyes", Date.now() + s.clock.ahead + 130 * 60_000); // its daily part is used up; the text model is free all the time
+  s.platform.gate.coolDown("cloudflare", "eyes", s.now() + 130 * 60_000); // its daily part is used up; the text model is free all the time
   await s.send(alice, { type: "attachment", attachmentId: "pho_att_1" });
   await until(() => { void s.line.imessageOs.kick(); return s.texts(alice).length > 0; }, "a word about it");
   assert.deepEqual(s.texts(alice), ["The free AI models that can see pictures are busy right now. I've kept your message and will answer as soon as one is free."]);
@@ -320,7 +320,7 @@ test("E-1448: \"status\" has no ids for the person; the assistant gets them from
 test("E-1448: an allowance that is used up is back in some hours, not at 00:00 UTC", async (t) => {
   const s = await setup(t, (req, last) => req.messages.at(-1)!.role === "tool" ? { text: last } : { tools: [["set_timezone", { zone: "Europe/Berlin" }]] });
   const a = await s.pair(alice);
-  s.accounts.take([{ key: `ability:set_timezone:${a}`, max: 1e6, window: 86_400_000, units: 1e6 }], Date.now());
+  s.accounts.take([{ key: `ability:set_timezone:${a}`, max: 1e6, window: 86_400_000, units: 1e6 }], s.now());
   const [said] = await s.say(alice, "i live in berlin");
   assert.match(said!, /back in \d+ (?:hours?|minutes?)/);
   assert.doesNotMatch(said!, /UTC/);
@@ -413,7 +413,7 @@ test("E-1616: \"set a timer for 5 min\" needs no model and no city, so it is set
   busyFor(s, 240);
   assert.deepEqual(await s.say(alice, "set a timer for 5 min"), ["Timer set for 5 minutes. When it is up I text you here; it won't ring like an alarm."]);
   assert.deepEqual(await s.say(alice, "Set a 20 minute timer for the pasta pls"), ["Timer set for 20 minutes. When it is up I text you here; it won't ring like an alarm."]);
-  const due = s.platform.jobs.waiting<{ text: string }>(a, "reminder").map((r) => [r.payload.text, Math.round((r.runAt - Date.now()) / 60_000)]);
+  const due = s.platform.jobs.waiting<{ text: string }>(a, "reminder").map((r) => [r.payload.text, Math.round((r.runAt - s.now()) / 60_000)]);
   assert.deepEqual(due, [["Your 5-minute timer is up.", 5], ["Your 20-minute timer for the pasta is up.", 20]]);
   assert.equal(s.asked.length, 0);
   // A connected iPhone has a real timer: that one is the model's to set there.

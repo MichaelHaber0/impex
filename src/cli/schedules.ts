@@ -4,6 +4,8 @@
 import path from "node:path";
 import { loadEnvFile } from "../config/env-file.ts";
 import { createSchedule } from "../scheduler/store.ts";
+import { createInbox } from "../notify/inbox.ts";
+import { cameFrom } from "../scheduler/reschedule.ts";
 import { handleScheduleCommand, type ScheduleCommand } from "../scheduler/remote.ts";
 
 process.chdir(path.resolve(import.meta.dirname, "../.."));
@@ -17,5 +19,7 @@ try {
   process.stdout.write(`${JSON.stringify({ ok: false, error: "The command was not valid JSON." })}\n`);
   process.exit(0);
 }
-const schedule = createSchedule(path.join(path.resolve(process.env.IMPEX_DATA_DIR?.trim() || "data"), "schedule.json"));
-process.stdout.write(`${JSON.stringify(await handleScheduleCommand(schedule, cmd))}\n`);
+const dataDir = path.resolve(process.env.IMPEX_DATA_DIR?.trim() || "data");
+const schedule = createSchedule(path.join(dataDir, "schedule.json"));
+const came = () => cameFrom(createInbox(path.join(dataDir, "inbox.json")).after(0, 200));
+process.stdout.write(`${JSON.stringify(await handleScheduleCommand(schedule, cmd, Date.now, came))}\n`);

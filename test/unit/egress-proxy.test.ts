@@ -69,6 +69,28 @@ test("fetch_url uses the egress proxy when the process runs behind one, and only
   }
 });
 
+test("E-2039: a proxy that refuses a page and then breaks the connection costs that page, not the whole program", async () => {
+  // Node left the connection open with nobody listening: its end was an error that ended the process, and until then it was one more open connection.
+  for (const breaks of [false, true]) {
+    let there: net.Socket | undefined;
+    const closed = Promise.withResolvers<string>();
+    const fake = net.createServer((c) => {
+      there = c.on("error", () => {}).on("close", () => closed.resolve("closed"));
+      c.once("data", () => { c.write("HTTP/1.1 403 Forbidden\r\n\r\n"); if (breaks) setTimeout(() => c.resetAndDestroy(), 30); });
+    });
+    await new Promise<void>((r) => fake.listen(0, "127.0.0.1", r));
+    const env = { NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: `http://127.0.0.1:${(fake.address() as net.AddressInfo).port}` };
+    try {
+      await assert.rejects(fetchPublic(new URL("https://example.com/page"), AbortSignal.timeout(5000), undefined, env), /403/);
+      assert.equal(await Promise.race([closed.promise, new Promise((r) => setTimeout(r, 3000, "still open"))]), "closed");
+      await new Promise((r) => setTimeout(r, 60)); // an error nobody hears comes a moment later
+    } finally {
+      there?.destroy();
+      fake.close();
+    }
+  }
+});
+
 test("the workspace browser's proxy hands a name it cannot resolve to the upstream proxy, which decides", async () => {
   const { startEgressProxy } = await import("../../src/workspace/egress.ts");
   let saw = "";
@@ -103,4 +125,13 @@ test("the fence's own proxy unit lets fenced processes reach package registries 
   const relay = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "deploy", "impex-egress-fence-relay.service"), "utf8");
   assert.match(relay, /IMPEX_RELAY_PORT=3129 IMPEX_RELAY_SOCKET=\/run\/impex-egress-fence\.sock/);
   assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "..", "deploy", "impex.service.d", "97-fence-egress.conf"), "utf8"), /IMPEX_FENCE_PROXY=http:\/\/127\.0\.0\.1:3129/);
+});
+
+test("the server's own way out reaches Claude, whose spending has its own stop (ADR-0401); every other paid service stays refused by name", async () => {
+  const unit = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "deploy", "impex-egress.service"), "utf8");
+  const env: Record<string, string> = {};
+  for (const m of unit.matchAll(/^Environment=(\w+)=(.*)$/gm)) env[m[1]!] = m[2]!;
+  const lookup = async () => [{ address: "93.184.215.14" }];
+  for (const policy of [proxy.policyFrom(env), proxy.policyFrom({ ...env, IMPEX_EGRESS_PUBLIC: "0" })]) assert.ok((await proxy.decide("api.anthropic.com", 443, policy, lookup)).address, "named, so it also holds with the open web switched off");
+  for (const host of ["api.openai.com", "api.twilio.com", "api.elevenlabs.io", "api.stripe.com", "api.paypal.com", "api-m.paypal.com", "api.x.ai", "api.deepseek.com", "api.together.xyz", "api.fireworks.ai"]) assert.match((await proxy.decide(host, 443, proxy.policyFrom(env), lookup)).deny ?? "allowed", /paid or blocked/, host);
 });

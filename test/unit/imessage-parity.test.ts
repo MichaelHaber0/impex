@@ -75,9 +75,10 @@ test("/approvals lists what background work is waiting on and /approve answers i
   const hub = createChatHub<number>(app, { name: "t", signal: new AbortController().signal, mapFile: path.join(dataDir, "c.json"), sendOne: async (_c, t) => void sent.push(t) });
   hub.onMessage(1, "/approvals"); await tickMs();
   assert.match(sent.at(-1)!, /Nothing is waiting/);
-  const answer = app.approvals.ask("background", { tool: "send_email", input: {}, risk: "consequential", reason: "send the invoice" }, { context: "invoice goal" });
+  const answer = app.approvals.ask("background", { tool: "email_send", input: { to: "amy@x.com", subject: "Invoice", body: "Please pay." }, risk: "consequential", reason: "send the invoice" }, { context: "the invoice goal" });
   hub.onMessage(1, "/approvals"); await tickMs();
-  assert.match(sent.at(-1)!, /1\. send_email \(invoice goal\): send the invoice/);
+  // He sees what he approves (E-1536), not only the tool's name.
+  assert.match(sent.at(-1)!, /1\. OK to send this email to amy@x\.com\?\n\nSubject: Invoice\n"Please pay\."\n\nsend the invoice\n\nThis is for: the invoice goal/);
   hub.onMessage(1, "/deny"); await tickMs();
   assert.match(sent.at(-1)!, /Declined 1 of 1/);
   assert.equal(await answer, false);

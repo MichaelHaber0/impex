@@ -1,21 +1,13 @@
 // Michael's local time for scheduling: models get absolute UTC times wrong (a reminder "in 25 seconds" was set
 // a day late, 2026-11-25), so times are shown and read in his zone, with the offset spelled out.
+import { zoneToShow } from "./zones.ts";
 
 const UTC_LIKE = /^(UTC|GMT|Etc\/(UTC|GMT|Universal|Zulu|GMT[+-]0)|Universal|Zulu)$/i;
 
-function validZone(zone: string): boolean {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** IMPEX_TIMEZONE when set, else the machine's zone; a UTC machine (the server) means Michael's America/New_York. */
+/** IMPEX_TIMEZONE when set ("EST" is the zone with its summer time), else the machine's zone; a UTC machine (the server) means Michael's America/New_York. */
 export function localZone(env: NodeJS.ProcessEnv = process.env): string {
   const set = env.IMPEX_TIMEZONE?.trim();
-  if (set && validZone(set)) return set;
+  if (set) try { return zoneToShow(set); } catch { /* no zone: the machine's own */ }
   const machine = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return !machine || UTC_LIKE.test(machine) ? "America/New_York" : machine;
 }
@@ -29,11 +21,21 @@ export function keepOwnersTime(): void {
   if (zone !== Intl.DateTimeFormat().resolvedOptions().timeZone) process.env.TZ = zone;
 }
 
+/** Making one costs 0.3 ms, using it a few microseconds; a calendar feed asks thousands of times. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function clockOf(zone: string): Intl.DateTimeFormat {
+  let f = clocks.get(zone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    if (clocks.size >= 100) clocks.clear();
+    clocks.set(zone, f);
+  }
+  return f;
+}
+
 /** The zone's offset from UTC at instant `t`, in minutes (New York in winter: -300). */
 export function zoneOffsetMin(zone: string, t: number): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-  }).formatToParts(new Date(t));
+  const parts = clockOf(zone).formatToParts(new Date(t));
   const n = (type: string) => Number(parts.find((p) => p.type === type)?.value);
   const asUtc = Date.UTC(n("year"), n("month") - 1, n("day"), n("hour"), n("minute"), n("second"));
   return Math.round((asUtc - Math.floor(t / 1000) * 1000) / 60_000);

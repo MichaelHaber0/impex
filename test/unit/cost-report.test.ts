@@ -44,6 +44,21 @@ test("E-540: spend while the budget is $0 is a breach and says so", () => {
   assert.match(r.verdict, /BREACH: the daily budget is \$0\.00 but \$0\.01 was spent on paid models/);
 });
 
+test("ADR-0401: what the two allowed Claude models cost is said apart and is no breach; any other paid call still is", () => {
+  const sonnet = { provider: "anthropic", model: "claude-sonnet-5-6" }, opus = { provider: "anthropic", model: "claude-opus-5-6" };
+  const help = [rec(0), rec(0, { ...sonnet, costUsd: 0.3 }), rec(DAY, { ...opus, costUsd: 0.2 })];
+  const r = costReport(help as never, { ...O, claude: "Claude (paid, on): $0.30 today of $2.00, $0.50 of $89.00 in all." });
+  assert.deepEqual([r.breach, r.claudeUsd, r.paidSpendUsd, r.freeCalls], [false, 0.5, 0.5, 1]);
+  assert.equal(r.verdict, "$0.50 went to the Claude models you allowed in the last 7 days (2 calls). Everything else was free: 1 call.");
+  assert.match(formatCostReport(r), /\nClaude \(paid, on\): \$0\.30 today of \$2\.00, \$0\.50 of \$89\.00 in all\.\n/);
+  const other = costReport([...help, rec(0, { provider: "anthropic", model: "claude-opus-5-5", costUsd: 0.01 })] as never, O);
+  assert.equal(other.breach, true);
+  assert.match(other.verdict, /^BREACH: the daily budget is \$0\.00 but \$0\.01 was spent on paid models in the last 7 days \(1 call\)\..* \$0\.50 went to the Claude models you allowed/);
+  const budget = costReport([...help, rec(0, { provider: "custom", model: "x", costUsd: 0.02 })] as never, { ...O, dailyBudgetUsd: 1 });
+  assert.match(budget.verdict, /^\$0\.02 was spent on paid models in the last 7 days \(1 call\); the daily budget is \$1\.00\. \$0\.50 went to the Claude models you allowed/);
+  assert.match(costReport([rec(0, { ...sonnet, costUsd: 0.0042 })] as never, O).verdict, /^\$0\.0042 went to/, "less than a cent is not nothing");
+});
+
 test("E-541: fallbacks and estimated prices are counted, never hidden", () => {
   const r = costReport([rec(0, { fallbackFrom: "anthropic" }), rec(1, { priceEstimated: true })] as never, O);
   assert.equal(r.fallbackCalls, 1);

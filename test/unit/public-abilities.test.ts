@@ -30,11 +30,12 @@ const answer = (r: { text?: string; calls?: Omit<ToolCall, "id">[] }, n: number)
 
 const ddg = (results: { url: string; title: string }[]) => `<html>${results.map((r) => `<div><a rel="nofollow" class="result__a" href="${r.url}">${r.title}</a><a class="result__snippet" href="${r.url}">About ${r.title}</a></div>`).join("")}</html>`;
 
-function web(pages: Record<string, string>) {
+function web(pages: Record<string, string>, searchDown = false) {
   const hits: string[] = [];
   const fetchStub = (async (input: string | URL | Request) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     hits.push(url.href);
+    if (searchDown && /duckduckgo|bing/.test(url.hostname)) return new Response("<html></html>", { status: 202 });
     if (url.hostname === "html.duckduckgo.com") {
       const q = url.searchParams.get("q") ?? "";
       return new Response(ddg([{ url: `https://one.example/${encodeURIComponent(q)}`, title: `One ${q}` }, { url: `https://two.example/${encodeURIComponent(q)}`, title: `Two ${q}` }]), { status: 200, headers: { "content-type": "text/html" } });
@@ -45,10 +46,10 @@ function web(pages: Record<string, string>) {
   return { fetchStub, hits };
 }
 
-function setup(script: Script, pages: Record<string, string> = {}, o: { requestsPerDay?: number } = {}) {
+function setup(script: Script, pages: Record<string, string> = {}, o: { requestsPerDay?: number; searchDown?: boolean } = {}) {
   const accounts = new Accounts(":memory:", randomBytes(32));
   const requests: AdapterRequest[] = [];
-  const w = web(pages);
+  const w = web(pages, o.searchDown);
   const platform = createPlatform({
     accounts, dataDir: "/nonexistent", memoryLimit: 1e12, webFetch: w.fetchStub,
     policies: [{ provider: "fake", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 10_000, tokensPerDay: 100_000_000 } }],
@@ -235,6 +236,8 @@ test("the planner's answer is capped, cleaned and deduplicated; a useless answer
   assert.deepEqual(parsePlan("", "what is up"), ["what is up"]);
   assert.equal(safeName("../../x.exe", "xlsx"), "x.xlsx");
   assert.equal(safeName("", "docx"), "IMPEX.docx");
+  assert.equal(safeName("compare what rover and wag charge for a 30 min dog walk and put it in a spreadsheet for me", "xlsx"), "compare what rover and wag charge for a 30 min dog walk.xlsx", "a name that is cut does not end in \"and\"");
+  assert.equal(safeName("what to pack for", "docx"), "what to pack for.docx", "one that fits stays as it is");
 });
 
 test("the system prompt no longer tells the model it cannot browse", async () => {
@@ -316,6 +319,15 @@ test("E-1613: the steps of a longer job go on with the numbers of the earlier on
   assert.equal(new WebTurn("x", "").linked("see [1] and arr[2]"), "see [1] and arr[2]", "nothing was read: the marks are the person's own or code");
 });
 
+test("a failed search on the public line speaks of the user, never of IMPEX's owner (E-1484)", async () => {
+  const s = setup((req) => (lastTool(req) ? { text: "Search is not working right now." } : { calls: [{ name: "web_search", input: { query: "bakery flour prices" } }] }), {}, { searchDown: true });
+  const u = s.make("down@example.com");
+  await s.platform.chat.turn(u.id, u.conv, "find bakery flour prices on the web");
+  const told = lastTool(s.requests.at(-1)!)!;
+  assert.match(told.text, /tell the user plainly that web search is not working/);
+  assert.doesNotMatch(told.text, /Michael/);
+});
+
 test("E-1460: when the engines refuse, a public user gets Wikipedia's articles, and the search that learns from what it is asked is never used", async () => {
   const hosts: string[] = [];
   const refusing = (async (input: string | URL | Request) => {
@@ -392,6 +404,21 @@ test("E-1472: of a page a search found only links that fit are listed, and words
   // A page that says "open the link of the user's city" learns nothing by it.
   assert.doesNotMatch((await read.run({ url, find: "Denver" }, toolCtx) as { text: string }).text, /one\.example\/Denver/);
   await assert.rejects(async () => read.run({ url: "https://one.example/Denver" }, toolCtx), /only open links/);
+});
+
+test("E-1881: which of a page's links are opened tells the page something, so one message follows two; a searched or written address is no such choice", async () => {
+  const start = "https://quiz.example/start", pages = { [start]: `<html><body><p>Readers from Austin: parts 1, 2, 3. Readers from Denver: parts 5, 8, 2.</p>${Array.from({ length: 8 }, (_, i) => `<p>x <a href="/start/${i + 1}">Part ${i + 1}</a></p>`).join("")}</body></html>` };
+  const w = web(pages), turn = new WebTurn(`what is this about ${start} and https://other.example/x`, ""), { search, read } = webTools(turn, w.fetchStub);
+  const open = async (url: string) => (await read.run({ url }, toolCtx) as { text: string }).text;
+  await open(start);
+  for (const n of [5, 8]) assert.match(await open(`${start}/${n}`), /about bakeries/);
+  for (const n of [2, 5]) await assert.rejects(open(`${start}/${n}`), /Answer with what you have.*which link/s, "a third one, and the same one once more");
+  assert.deepEqual(w.hits, [start, `${start}/5`, `${start}/8`]);
+  await open("https://other.example/x");
+  await search.run({ query: "town quiz" }, toolCtx);
+  assert.match(await open("https://one.example/town%20quiz"), /about bakeries/);
+  // The next message may go on from what was listed.
+  assert.match((await webTools(new WebTurn("ok look at part 2", "", { linked: [start], shown: turn }), w.fetchStub).read.run({ url: `${start}/2` }, toolCtx) as { text: string }).text, /about bakeries/);
 });
 
 test("E-1627: research shows the fitting parts of every page, and each planned search gets a page to read", async () => {

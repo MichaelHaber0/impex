@@ -87,9 +87,12 @@ function ownLines(lines: string[]): string[] {
   return cut < 0 ? lines : lines.slice(0, cut);
 }
 
+/** What of a request is his own words, line by line: no pasted script, no quoted or forwarded text. */
+export const hisLines = (request: string): string[] => ownLines(unfenced(request));
+
 /** The objective's explicit requirements, or none when it has no list of work. */
 export function extractRequirements(objective: string): Requirement[] {
-  const lines = ownLines(unfenced(objective));
+  const lines = hisLines(objective);
   const items = numbered(lines) ?? bulleted(lines) ?? [];
   return items.map((text, i) => ({ id: `R${i + 1}`, text }));
 }

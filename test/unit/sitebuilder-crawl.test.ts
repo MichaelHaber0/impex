@@ -3,6 +3,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { checkSite } from "../../src/sitebuilder/check.ts";
@@ -168,4 +169,75 @@ test("slow-lcp: a small page that 'loads slowly' is a busy machine (minor); a he
   assert.equal(slowLcp(6400, 2_500_000)?.severity, "major");
   assert.equal(slowLcp(3000, 2_500_000), undefined);
   assert.equal(slowLcp(5000, 0)?.severity, "major", "no byte count: not guessed away");
+});
+
+test("E-2048: a link whose request is lost once is asked again and is no dead link; one that never answers is", opts, async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "s.css"), CSS);
+  fs.writeFileSync(path.join(dir, "index.html"), doc("Home", `<a href="third.html">Never answers</a>`, `<script src="a.js"></script>`));
+  fs.writeFileSync(path.join(dir, "second.html"), doc("Second", ""));
+  fs.writeFileSync(path.join(dir, "third.html"), doc("Third", ""));
+  // What a busy computer did on GitHub: the request ends without an answer, although the page is there.
+  fs.writeFileSync(path.join(dir, "a.js"), `var real = window.fetch, lost = 0;
+window.fetch = function (u, o) { u = String(u); return /third/.test(u) || (/second/.test(u) && lost++ === 0) ? Promise.reject(new TypeError("Failed to fetch")) : real(u, o); };`);
+  const r = await checkSite({ root: dir, viewports: desktop, a11yTree: false });
+  const dead = r.findings.filter((f) => f.id === "dead-link");
+  assert.deepEqual(dead.map((f) => f.message.match(/goes to (\S+),/)![1]), ["third.html"]);
+  assert.match(dead[0]!.message, /answers nothing/);
+  assert.ok(r.crawl!.pages.includes("second.html"));
+});
+
+test("E-2172: a page that lost a request to the preview is opened again and has no fault; one whose file never comes has", opts, async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "s.css"), CSS);
+  fs.writeFileSync(path.join(dir, "index.html"), doc("Home", "", `<script src="a.js"></script>`));
+  fs.writeFileSync(path.join(dir, "second.html"), doc("Second", `<p>${"We roast small batches of coffee twice a week. ".repeat(12)}</p>`));
+  fs.writeFileSync(path.join(dir, "a.js"), `document.title = "Ready";`);
+  // What a busy computer did on GitHub, with real sockets: the connection of the script ends without an answer while the page loads for the first time.
+  const real = http.Server.prototype.emit;
+  const check = async (lose: (load: number) => boolean) => {
+    let loads = 0, lost = 0;
+    http.Server.prototype.emit = function (this: http.Server, name: string | symbol, ...a: unknown[]) {
+      const req = a[0] as http.IncomingMessage;
+      if (name === "request" && req.url === "/") loads++;
+      if (name === "request" && req.url === "/a.js" && lose(loads)) { lost++; req.socket.destroy(); return true; }
+      return Reflect.apply(real, this, [name, ...a]) as boolean;
+    } as typeof real;
+    try { const r = await checkSite({ root: dir, viewports: desktop, a11yTree: false, crawl: false }); return { r, lost }; } finally { http.Server.prototype.emit = real; }
+  };
+  const faults = (r: Awaited<ReturnType<typeof checkSite>>) => r.findings.filter((f) => f.severity === "major" || f.severity === "blocker").map((f) => f.id);
+  const once = await check((n) => n === 1);
+  assert.ok(once.lost > 0, "a request was really lost");
+  assert.deepEqual([once.r.ok, faults(once.r)], [true, []]);
+  const never = await check(() => true);
+  assert.equal(never.r.ok, false);
+  assert.ok(faults(never.r).includes("request-failed"), faults(never.r).join());
+});
+
+test("E-2204: a flow that lost a request to the preview runs again in a fresh browser; one whose file never comes fails", opts, async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "s.css"), CSS);
+  fs.writeFileSync(path.join(dir, "index.html"), doc("Home", `<button id="b" type="button">Show the hours</button><p id="o"></p>`, `<script src="a.js"></script>`));
+  fs.writeFileSync(path.join(dir, "second.html"), doc("Second", `<p>${"We roast small batches of coffee twice a week. ".repeat(12)}</p>`));
+  fs.writeFileSync(path.join(dir, "a.js"), `document.getElementById("b").onclick = function () { document.getElementById("o").textContent = "Open from nine"; };`);
+  const flow = { name: "hours", steps: [{ do: "goto", path: "/second.html" }, { do: "goto", path: "/index.html" }, { do: "click", target: "Show the hours" }, { do: "expect", text: "Open from nine" }] };
+  const real = http.Server.prototype.emit;
+  const check = async (lose: (run: number) => boolean) => {
+    let runs = 0, lost = 0; // only the flow opens /index.html by that name
+    http.Server.prototype.emit = function (this: http.Server, name: string | symbol, ...a: unknown[]) {
+      const req = a[0] as http.IncomingMessage;
+      if (name === "request" && req.url === "/index.html") runs++;
+      if (name === "request" && req.url === "/a.js" && runs && lose(runs)) { lost++; req.socket.destroy(); return true; }
+      return Reflect.apply(real, this, [name, ...a]) as boolean;
+    } as typeof real;
+    try { const r = await checkSite({ root: dir, viewports: desktop, a11yTree: false, crawl: false, flows: [flow as never] }); return { r, runs, lost }; } finally { http.Server.prototype.emit = real; }
+  };
+  const once = await check((n) => n === 1);
+  assert.ok(once.lost > 0, "a request was really lost");
+  assert.deepEqual([once.runs, once.r.flows.map((f) => f.ok), once.r.findings.filter((f) => f.severity === "major" || f.severity === "blocker").map((f) => f.id)], [2, [true], []]);
+  const never = await check(() => true);
+  assert.deepEqual([never.runs, never.r.flows.map((f) => f.ok), never.r.ok], [3, [false], false]);
+  fs.writeFileSync(path.join(dir, "a.js"), "");
+  const broken = await check(() => false);
+  assert.deepEqual([broken.runs, broken.r.flows.map((f) => f.ok)], [1, [false]], "a fault of the site is not tried again");
 });

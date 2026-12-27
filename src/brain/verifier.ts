@@ -6,6 +6,9 @@ import { OPEN_STATUSES, type Plan } from "./plan.ts";
 import type { StepRecord } from "./agent.ts";
 import type { ChatMessage } from "../models/types.ts";
 import { asksForShortcut } from "../shortcuts/asked.ts";
+import { says } from "../shared/typos.ts";
+export { calendarSays, wrongWeekday } from "../shared/weekdays.ts"; // the public line checks its answers with it too (E-1884)
+import { SHORT } from "./word-work.ts";
 
 export type Completion = { ok: true } | { ok: false; open: number[] };
 
@@ -28,9 +31,16 @@ export function nudgeText(open: number[], plan: Plan): string {
   );
 }
 
-/** The reply after a nudge only confirms the previous answer. */
+/** The reply after a nudge only confirms the previous answer. The line a goal's session has to end with may follow (E-1757). */
 export function isAck(text: string): boolean {
-  return /^\s*ok\s*[.!]?\s*$/i.test(text);
+  return /^\s*ok\s*[.!]?(?:\s*\n[ \t>*_-]*GOAL:\s*(?:done|continue|blocked)\b[^\n]*)?\s*$/i.test(text);
+}
+
+/** The answer an "OK" confirms, with its newest word on the goal: "OK / GOAL: done" was all he was told after a twelve-hour goal (E-1757). */
+export function acknowledged(draft: string, ack: string): string {
+  const lines = (text: string) => [...text.matchAll(/^[ \t>*_-]*GOAL:.*$/gim)].map((m) => m[0].trim());
+  const now = lines(ack).at(-1);
+  return now && now !== lines(draft).at(-1) ? `${draft.trimEnd()}\n${now}` : draft;
 }
 
 /** Tools that send something to someone; his own iPhone sends texts, and its setup is a message to him (ADR-0316). */
@@ -68,7 +78,17 @@ function withoutItsName(answer: string, steps: readonly { tool: string; input: u
   return text;
 }
 
-export function missingActionEvidence(said: string, successfulSteps: readonly { tool: string; input: unknown }[]): boolean {
+/**
+ * `facts`: he only asked to know something, so "the first email was sent in 1971" and "the event was cancelled in 1916" are the answer, and nobody's
+ * deed here (E-1917). `unseen`: nothing was looked up, and what was done today, on Friday or in "your calendar" no model knows by itself.
+ */
+export interface Reads { facts?: boolean; unseen?: boolean }
+const FRESH = /\b(?:was|were|been|got)\b.{0,200}\b(?:your|today|tonight|yesterday|just now|this (?:morning|afternoon|evening|week)|last (?:night|week)|(?:an?|\d+|two|three|a few) (?:minutes?|hours?|days?) ago|at (?:\d{1,2}(?::\d\d)?\s?[ap]\.?m|noon|midnight)|(?:on|for) (?:mon|tues|wednes|thurs|fri|satur|sun)day|on the \d{1,2}(?:st|nd|rd|th))\b/i;
+const isFact = (sentence: string, o: Reads): boolean => HISTORY.test(sentence) || Boolean(o.facts && !(o.unseen && FRESH.test(sentence)));
+/** "The event was cancelled in 1916": older than IMPEX, so nothing it did. */
+const HISTORY = /\b(?:in|on|since|until|from|around|by|between|and|after|before) (?:the (?:early |late )?|(?:\d{1,2}(?:st|nd|rd|th)? (?:of )?)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,? (?:\d{1,2}(?:st|nd|rd|th)?,? )?)?(?:1\d{3}|20(?:[01]\d|2[0-5]))(?:s\b|\b)|\bcentury\b/i;
+
+export function missingActionEvidence(said: string, successfulSteps: readonly { tool: string; input: unknown }[], o: Reads = {}): boolean {
   const answer = withoutItsName(said, successfulSteps);
   const shortcutMade = successfulSteps.some((s) => s.tool === MAKES_SHORTCUT);
   const firstPerson = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully|permanently)\s+)*([^.!?\n]+)/gi;
@@ -82,8 +102,9 @@ export function missingActionEvidence(said: string, successfulSteps: readonly { 
     }
   }
   if (CLOCK_CLAIM.test(answer) && !has(CLOCK_TOOL) && !has(FILE_WORK) && !(shortcutMade && ITS_WORDS.test(answer))) return true;
-  if (/\bemail (?:was |has been )?sent\b/i.test(answer) && !has(actionPatterns[0]!.tool)) return true;
-  if (/\bmessage (?:was |has been )?sent\b/i.test(answer) && !has(SENT)) return true;
+  const passive = answer.split(/(?<=[.!?])\s+|\n+/).filter((s) => /\b(?:email|message) (?:was |has been )?sent\b/i.test(s) && !isFact(s, o));
+  if (passive.some((s) => /\bemail (?:was |has been )?sent\b/i.test(s)) && !has(actionPatterns[0]!.tool)) return true;
+  if (passive.some((s) => /\bmessage (?:was |has been )?sent\b/i.test(s)) && !has(SENT)) return true;
   if (/\b(?:I|we) (?:have )?(?:sent|emailed)\b|\bemail (?:was |has been )?sent\b/i.test(answer)) {
     const recipients = [...answer.matchAll(/\bto\s+<?([\w.+-]+@[\w.-]+\.[a-z]{2,})\b/gi)].map((match) => match[1]!.toLowerCase());
     const sent = successfulSteps.filter((step) => actionPatterns[0]!.tool.test(step.tool));
@@ -113,8 +134,8 @@ const NOT_DONE_WORDS = /\b(?:not|never|no|unable|cannot|failed|haven['’]t|hasn
  * no such tool succeeded in this task, nothing was done (audit E-26): a first-person claim is not needed to be wrong.
  */
 const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: actionPatterns[0]!.tool },
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b(?! for\b)|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: actionPatterns[0]!.tool },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b(?! (?:for|to|from)\b)|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
   { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|remind|alarm/i },
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:book|reserve)\b/i, tool: actionPatterns[3]!.tool },
   // Any tool whose name says deploy or publish counts (site_publish, cloudflare_pages_publish, an MCP deploy tool); an unpublish is the opposite action and does not.
@@ -125,7 +146,7 @@ const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
 export function askedActionUndone(objective: string, successfulSteps: readonly ActionReceipt[]): boolean {
   // "A shortcut that texts Mom" asks for no text now: held against the task, a weak model would send one (ADR-0384).
   if (asksForShortcut(objective) || successfulSteps.some((s) => s.tool === MAKES_SHORTCUT)) return false;
-  return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(did(s))));
+  return askedActions.some(({ ask, tool }) => says(objective, ask) && !successfulSteps.some((s) => s.changes !== false && tool.test(did(s))));
 }
 
 // A message whose words and address he gave ("Email bob@x.test that we meet at 3"), or a reminder whose time he gave.
@@ -154,10 +175,11 @@ export function dictatedActionDone(objective: string, successfulSteps: readonly 
 // "Remember that my accountant is Dana Fox": a fact to keep. Not "remember to call her" (a reminder), "remember that trip?" (a question).
 const TO_KEEP = /^\W*(?:(?:please|kindly|hey|hi|ok(?:ay)?|impex|also|and|can you|could you|will you)\W+)*(?:remember|memori[sz]e|keep in mind|don['’]t forget)\b\s*(?::|,|(?:that|this|my|our|we|i|i['’]m)\b)|\b(?:remember|memori[sz]e) (?:that|this|it)\W*$/i;
 const ASKS_POLITELY = /^\W*(?:(?:please|hey|hi|ok(?:ay)?|impex|also|and)\W+)*(?:can|could|will) you\b/i;
-const NOT_TO_KEEP = /\b(?:pass(?:word|code|phrase)|pin(?: code| number)?|api[- ]?key|secret|card number|cvv|security code|social security|ssn)\b/i;
+/** What never goes into the memory, also when he asks. */
+export const SECRET = /\b(?:pass(?:word|code|phrase)|pin(?: code| number)?|api[- ]?key|secret|card number|cvv|security code|social security|ssn)\b/i;
 /** He asked IMPEX to remember something, and no step even tried to put it into long-term memory (E-1608). */
 export function notRemembered(objective: string, steps: readonly { tool: string }[]): boolean {
-  if (!TO_KEEP.test(objective) || NOT_TO_KEEP.test(objective) || (/\?\s*$/.test(objective) && !ASKS_POLITELY.test(objective))) return false;
+  if (!TO_KEEP.test(objective) || SECRET.test(objective) || (/\?\s*$/.test(objective) && !ASKS_POLITELY.test(objective))) return false;
   return !steps.some((s) => s.tool === "remember");
 }
 export const REMEMBER_NUDGE = "[IMPEX verifier - automatic check, not a message from Michael] He asked you to remember this, and no step kept it with `remember`. Only what is kept there is known in every later " +
@@ -168,6 +190,27 @@ export function claimsAskedAction(objective: string, answer: string, successfulS
   const reply = answer.trim();
   if (!reply || reply.length > 400 || !DONE_WORDS.test(reply) || NOT_DONE_WORDS.test(reply)) return false;
   return askedActionUndone(objective, successfulSteps);
+}
+
+// "Done." and nothing else, with the thing named at most: "I've written the poem.", "Your packing list is ready."
+const ONLY_DONE = /^\W*(?:(?:all|it(?:['’]s| is| has been)|that(?:['’]s| is)|everything(?:['’]s| is)|(?:the|your) (?<thing>(?:[\w'’-]+ ){1,4})(?:is|are|has been|have been)|(?:i|we)(?:['’]ve| have)?(?: just)?) )?(?:now |all )?(?<state>done|set|finished|completed?|ready|written|created|drafted|prepared|made)(?: (?:it|that|them|this|(?:the|your) (?<made>[\w'’-]+(?: [\w'’-]+){0,4})))?[\s.!]*$/i;
+/** A piece of writing "Done." can never be: a question, a translation, a caption or a title can be answered with one such word. */
+const PIECE = "poem|haiku|limerick|essay|letter|e-?mail|reply|answer|message|text|note|speech|toast|story|song|lyrics|article|post|list|checklist|plan|outline|agenda|itinerary|schedule|recipe|menu|summary|overview|report|comparison|review|proposal|invitation|template|script|program|code|function|query|formula|guide|tutorial|instructions|steps|description|profile|bio|quiz|joke|riddle|ideas?|tips?|suggestions?|options?|questions?|examples?|reasons?|names?";
+const LEAD_IN = "^\\W*(?:(?:please|kindly|hey|hi|impex|ok(?:ay)?|now|so|can you|could you|will you|would you|i need you to|i want you to|help me)[,\\s]+)*";
+/** The verb and what it makes, up to the first word that starts a description of it: "write a title for a poem" asks for a title. */
+const ASKS_FOR_PIECE = new RegExp(`${LEAD_IN}(?:write|draft|compose|create|make|prepare|put together|come up with|(?:give|tell|show|suggest|recommend|list)(?!.*\\b(?:text|message|note|answer|reply|description)\\b))(?:\\s+(?!(?:for|to|about|that|which|who|with|on|in|of|from|saying|where|when|if|and|or)\\b)[\\w'’-]+){0,5}?\\s+(?<piece>${PIECE})s?\\b`, "i");
+const ASKS_TO_EXPLAIN = new RegExp(`${LEAD_IN}(?:plan|outline|explain|describe|summari[sz]e|compare)\\s(?!.*(?:["“”]|\\bstatus\\b|(?<=\\s)['‘]))`, "i");
+
+/**
+ * He asked for a piece of writing and the answer only says it is done: he got nothing (E-1493). Only where that is certain, since
+ * "The backup is finished." is the right answer to a question (review of PR 207): the thing it calls done is the piece he asked
+ * for, or nothing is named, and his own words do not hold the word ("a text that the repair is completed").
+ */
+export function nothingGiven(objective: string, answer: string): boolean {
+  const said = answer.length <= 120 ? ONLY_DONE.exec(answer)?.groups : undefined;
+  if (!said || SHORT.test(objective) || new RegExp(`\\b${said.state!.replace(/d$/, "")}`, "i").test(objective)) return false;
+  const piece = ASKS_FOR_PIECE.exec(objective)?.groups?.piece, named = said.thing ?? said.made;
+  return named ? Boolean(piece && named.toLowerCase().includes(piece.toLowerCase().replace(/s$/, ""))) : Boolean(piece) || ASKS_TO_EXPLAIN.test(objective);
 }
 
 /**
@@ -191,11 +234,10 @@ const PREPOSITION = /\b(?:to|into|in|on|onto|for|with|from|about|at|under|by|via
 const DESTINATION = /\b(?:to|into|in|on|onto)\s+([^,;:]*)/gi;
 
 /** The kinds of record a claim is about: the head (last) record noun of each thing changed ("the contact and the invoice" is two), not any noun in the sentence. */
-function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
+function claimedKinds(sentence: string, o: Reads): Array<(typeof subjects)[number]> {
   const active = ACTIVE_CLAIM.exec(sentence);
-  const passive = active ? undefined : PASSIVE_CLAIM.exec(sentence);
-  const hit = active ?? passive;
-  if (!hit) return [];
+  const hit = active ?? PASSIVE_CLAIM.exec(sentence);
+  if (!hit || (!active && isFact(sentence, o))) return [];
   const after = sentence.slice(hit.index + hit[0].length);
   // The thing changed: what comes after "I added" (up to its first preposition), or what comes before "was created"
   // without a leading phrase of place or time ("After the payment, the invoice was created").
@@ -228,11 +270,11 @@ function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
   return [...new Set(kinds)];
 }
 
-export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
+export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[], o: Reads = {}): boolean {
   for (const sentence of withoutItsName(answer, successfulSteps).split(/(?<=[.!?])\s+|\n+/)) {
     if (!sentence.trim() || NOT_DONE_WORDS.test(sentence)) continue;
     if (ITS_WORDS.test(sentence) && successfulSteps.some((s) => s.tool === MAKES_SHORTCUT)) continue;
-    for (const kind of claimedKinds(sentence)) {
+    for (const kind of claimedKinds(sentence, o)) {
       if (!successfulSteps.some((s) => s.changes !== false && (kind.tool.test(did(s)) || FILE_WORK.test(s.tool)))) return true;
     }
   }
@@ -247,60 +289,10 @@ export function contradictsCalculator(answer: string, steps: readonly StepRecord
   if (!scalarNumber.test(actual)) return false;
   const receipts = steps.filter((s) => s.ok && s.tool === "calculate");
   if (receipts.length !== 1) return false;
-  const expected = receipts[0]!.output.trim().split(" = ").at(-1)!;
-  if (!scalarNumber.test(expected)) return false;
-  return Number(actual.replaceAll(",", "")) !== Number(expected.replaceAll(",", ""));
-}
-
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-/** Full names in either case, short ones only with a capital ("the sun may" is no date). The first three letters name the entry. */
-const DAY_NAME = "((?:[Ss]un|[Mm]on|[Tt]ues|[Ww]ednes|[Tt]hurs|[Ff]ri|[Ss]atur)day\\b|(?:Sun|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat)\\b\\.?)";
-const MONTH_NAME = `((?:${MONTHS.map((m) => `[${m[0]}${m[0]!.toLowerCase()}]${m.slice(1)}`).join("|")})\\b|(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\\b\\.?)`;
-const TO = "[ \\t]{0,3}(?:[\u2013\u2014/&,-]|to\\b|and\\b|or\\b|through\\b|until\\b)[ \\t]{0,3}"; // between the ends of a range, or two of a list
-const DAY_NUMBER = `(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?(?!${TO.replace(",", "")}\\d{1,2}(?!\\d))`;
-const YEAR = "(?:,?[ \\t]{1,3}(\\d{4})(?!\\d))?";
-const MONTH_FIRST = new RegExp(`${MONTH_NAME}[ \\t]{1,3}${DAY_NUMBER}${YEAR}`, "g");
-const DAY_FIRST = new RegExp(`(?<!\\d)${DAY_NUMBER}(?:[ \\t]{1,3}of)?[ \\t]{1,3}${MONTH_NAME}${YEAR}`, "g");
-const ISO_DATE = /(?<![\w-])(\d{4})-(\d\d)-(\d\d)(?![\w-])/g;
-const BESIDE = "[ \\t,(|:*_\u2013\u2014-]{1,8}"; // "Friday, ", "**Friday** (", "| Friday | "
-const DATED = "\u27e6(\\d*)-(\\d+)-(\\d+)\u27e7"; // a date found, in one form for all of them
-const DAY_THEN_DATE = new RegExp(`(?<!${DAY_NAME}${TO})${DAY_NAME}${BESIDE}(?:the )?${DATED}`, "g");
-const DATE_THEN_DAY = new RegExp(`${DATED}(?:${BESIDE}|[ \\t]{1,3}(?:is|was|falls on|fell on|will be)[ \\t]{1,3}(?:on[ \\t]{1,3})?(?:an?[ \\t]{1,3})?)${DAY_NAME}(?!${TO}${DAY_NAME})(?!${BESIDE}(?:the )?${DATED})`, "g");
-
-/** From this year on every country counts its days in one calendar. */
-const SAME_EVERYWHERE = 1924;
-
-/**
- * The first weekday in an answer that is not its date's own ("Friday, December 23, 2026" is a Wednesday, E-1603). Only a
- * weekday written right beside its date counts, never one end of a range. A date without a year may be of any year the
- * answer names, else it is the one nearest to today. An older date is left alone (E-1777): "Saturday, 14 October 1066" is right in
- * the calendar of its time, and Greece kept that one until 1923. The words returned are the calendar's, none of the model's.
- */
-export function wrongWeekday(answer: string, now: number): { date: string; is: string; not: string; yearNamed: boolean } | undefined {
-  const at = (names: readonly string[], word: string) => names.findIndex((n) => n.slice(0, 3).toLowerCase() === word.slice(0, 3).toLowerCase());
-  const mark = (year: string | undefined, month: number, day: string) => `\u27e6${year ?? ""}-${month}-${day}\u27e7`;
-  const text = answer
-    .replace(ISO_DATE, (_, y: string, m: string, d: string) => mark(y, Number(m), d))
-    .replace(MONTH_FIRST, (_, m: string, d: string, y?: string) => mark(y, at(MONTHS, m) + 1, d))
-    .replace(DAY_FIRST, (_, d: string, m: string, y?: string) => mark(y, at(MONTHS, m) + 1, d));
-  if (/\b(?:BCE?|AD|CE)\b/.test(answer)) return undefined;
-  const named = [...answer.matchAll(/(?<![\d$€£])(?:1\d|2[01])\d\d(?!\d|\s?[$€£])/g)].map((m) => Number(m[0]));
-  const pairs = [
-    ...[...text.matchAll(DAY_THEN_DATE)].map((m) => ({ at: m.index, day: m[2]!, year: m[3]!, month: Number(m[4]), date: Number(m[5]) })),
-    ...[...text.matchAll(DATE_THEN_DAY)].map((m) => ({ at: m.index, day: m[4]!, year: m[1]!, month: Number(m[2]), date: Number(m[3]) })),
-  ].sort((a, b) => a.at - b.at);
-  for (const p of pairs) {
-    const timeIn = (year: number) => Date.UTC(year, p.month - 1, p.date);
-    const thisYear = new Date(now).getUTCFullYear();
-    const nearest = [thisYear - 1, thisYear, thisYear + 1].sort((a, b) => Math.abs(timeIn(a) - now) - Math.abs(timeIn(b) - now))[0]!;
-    const years = (p.year ? [Number(p.year)] : [...named, nearest]).filter((y) => new Date(timeIn(y)).getUTCDate() === p.date && p.month >= 1 && p.month <= 12);
-    const said = at(WEEKDAYS, p.day);
-    const dayIn = (year: number) => new Date(timeIn(year)).getUTCDay();
-    if (!years.length || years.some((y) => y < SAME_EVERYWHERE || dayIn(y) === said)) continue;
-    return { date: `${MONTHS[p.month - 1]} ${p.date}, ${years[0]}`, is: WEEKDAYS[dayIn(years[0]!)]!, not: WEEKDAYS[said]!, yearNamed: p.year !== "" };
-  }
-  return undefined;
+  // Several sums in one call give a line each (E-1582): any of them may be the one that was asked for.
+  const results = receipts[0]!.output.trim().split("\n").map((l) => l.split(" = ").at(-1)!);
+  if (!results.every((r) => scalarNumber.test(r))) return false;
+  return !results.some((r) => Number(actual.replaceAll(",", "")) === Number(r.replaceAll(",", "")));
 }
 
 /**
@@ -350,8 +342,12 @@ export function unsupportedCitations(answer: string, urls: ReadonlySet<string>):
 }
 
 const fetchedKeys = (urls: ReadonlySet<string>) => new Set([...urls].map((href) => citationKey(href) ?? href));
+/** An address of the owner's own computer ("open http://localhost:8000") says how to open something; it is no source (E-2068). */
+const ownComputer = (cited: string): boolean => citedForms(cited).some((form) => {
+  try { const u = new URL(form); return /^https?:$/.test(u.protocol) && !u.username && !u.password && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname); } catch { return false; }
+});
 const wasFetched = (cited: string, fetched: ReadonlySet<string>) =>
-  citedForms(cited).map(citationKey).some((key) => key !== undefined && fetched.has(key));
+  ownComputer(cited) || citedForms(cited).map(citationKey).some((key) => key !== undefined && fetched.has(key));
 
 /**
  * The answer with every address no fetch in this task retrieved taken out (E-1291). A right answer was thrown away whole
@@ -370,7 +366,7 @@ export function withoutUnopened(answer: string, urls: ReadonlySet<string>): { te
       const core = citedForms(piece).at(-1)!;
       return LEFT_OUT + piece.slice(core.length);
     }).join("]("));
-  return { text, cites: /https?:\/\//i.test(text) };
+  return { text, cites: [...text.matchAll(/https?:\/\/[^\s<>"`]+/gi)].some((m) => m[0].split("](").some((piece) => !ownComputer(piece))) };
 }
 
 /**

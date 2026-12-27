@@ -49,7 +49,22 @@ unattended run; wrapped with `restrained` in `src/app.ts`) and `maintenance_stat
   repair goal to its product subject in the standing gate (E-870). Until then its edits ask as any goal's do.
 - The folder boundary of a repair is an instruction plus an after-the-fact diff of the product folder; nothing stops a
   repair goal from writing elsewhere (E-871).
-- No browser check (layout, console errors) yet; only the static file check, commands and http (E-872).
-- On Windows `npm` needs a shell and is refused; use `node <file>` checks there (E-873).
+- npm itself is never started: `npm test` / `npm run <x>` run the script's one node command (E-890), on Windows too (E-873).
 - Tested with a scripted stand-in repair agent (`test/unit/maintenance-acceptance.test.ts`), not a model, not a production
   app, no deploy (E-874: one live run with a free model on a real delivered site is still to do).
+
+## Amendment 2026-12-23: the pages in a real browser (E-872)
+- A `site` check may ask for `browser: true` and up to six of the flows that passed `site_check`. After the file check passes,
+  `src/maintenance/site-browser.ts` runs the site builder's own check (`checkSite`): the folder is served on this computer and
+  opened in a headless Chrome that can reach nothing else. A blocker or major finding there fails the check like a broken link
+  does: seen twice, investigated, repaired under the standing permission, and tested in the browser again.
+- The same files show the same pages, so they are opened when a file changed, after a first failure, or once a day; the result says
+  when they were really opened. A 15-minute check of an unchanged site stays a file check.
+- Not counted as broken: what nobody tested (a form without a flow, pages over the limit) and speed, which on a busy computer says
+  more about the computer.
+- No Chrome, more than 5 minutes, or a browser that broke is never a failure of the site: the file check stands, and the reason is
+  in the result, in `maintenance_status` and in the "Fixed" message.
+- Off by default: a product already watched keeps the check it has.
+
+Addendum 2026-12-23 (E-1695, ADR-0377): the repair goal starts as work after outside text, because it quotes the product's pages and logs.
+What it may do without a question is edit the product's folder; a command or a send that a page or log asks for is asked about or left out.

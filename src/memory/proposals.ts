@@ -13,11 +13,13 @@ export interface Proposal extends SkillDraft {
   from: string;
   /** "lesson" (ADR-0021): `description` is the situation and `steps` the advice. Default: a skill. */
   kind?: "skill" | "lesson";
+  /** From a task that held private business data (E-93): an accepted lesson keeps the mark. */
+  private?: true;
 }
 
 export interface ProposalStore {
   list(): Proposal[];
-  add(draft: SkillDraft, from: string, kind?: "skill" | "lesson"): Proposal | undefined;
+  add(draft: SkillDraft, from: string, kind?: "skill" | "lesson", isPrivate?: boolean): Proposal | undefined;
   /** Remove and return it. */
   take(id: string): Proposal | undefined;
 }
@@ -41,11 +43,11 @@ export function createProposalStore(file: string, now: () => number = Date.now, 
   let n = 0;
   return {
     list: () => [...items],
-    add(draft, from, kind) {
+    add(draft, from, kind, isPrivate) {
       if (items.some((p) => p.name === draft.name)) return undefined; // already waiting
       // A draft written after reading outside text must not carry a credential or a claim of permission to Michael's yes (ADR-0213).
       if (kind !== "lesson" && checkSkillText(draft).length) return undefined;
-      const p: Proposal = { ...draft, id: `${now().toString(36)}-${(n++).toString(36)}`, createdAt: new Date(now()).toISOString(), from: from.slice(0, 200), ...(kind === "lesson" ? { kind } : {}) };
+      const p: Proposal = { ...draft, id: `${now().toString(36)}-${(n++).toString(36)}`, createdAt: new Date(now()).toISOString(), from: from.slice(0, 200), ...(kind === "lesson" ? { kind } : {}), ...(isPrivate ? { private: true as const } : {}) };
       items.push(p);
       items = items.slice(-MAX);
       persist();

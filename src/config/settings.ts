@@ -30,7 +30,7 @@ const schema = z
     alwaysListen: z.boolean().optional(),
     /** The built-in voice character: "ship" is a calm, even, female ship's-computer voice. */
     voiceStyle: z.enum(["ship", "classic"]).optional(),
-    /** The local Piper voice (data/piper/voices): alan (British), ryan (American, high quality), northern (northern English). */
+    /** Not used since 2026-11-16 (one voice: data/piper/voice.onnx); kept so that older settings files still load. */
     piperVoice: z.enum(["alan", "ryan", "northern"]).optional(),
     /** Text that arrives in the message box all at once (dictation: Wispr Flow, Windows voice typing) is sent after a short pause. */
     dictationSend: z.boolean().optional(),

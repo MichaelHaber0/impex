@@ -60,7 +60,7 @@ test("on the PC the tools write to the server's schedule, so tasks run while the
   const pc = createSchedule(file(), () => NOW);
   const svc = remoteScheduleService({ local: pc, send: srv.send, now: () => NOW });
   const tools = serviceScheduleTools(pc, svc);
-  assert.deepEqual(tools.map((t) => t.name), ["schedule_task", "list_schedules", "cancel_schedule"]);
+  assert.deepEqual(tools.map((t) => t.name), ["schedule_task", "list_schedules", "cancel_schedule", "reschedule_reminder"]);
   const out = String(await tools[0]!.run({ message: "Stretch", in_seconds: 300 }, ctx()));
   assert.match(out, /I will send "Stretch".*runs even while the PC is off/);
   assert.equal(srv.remote.list().length, 1);
@@ -200,4 +200,21 @@ test("B-05: the same minted id sent twice makes one job; a bad id is refused", a
   assert.deepEqual(s.list().map((j) => j.id), ["j_minted01"]);
   const bad = await handleScheduleCommand(s, { ...cmd, id: "../etc" }, () => NOW);
   assert.ok(!bad.ok);
+});
+
+test("E-1696: a job written after outside text is kept on the server with its mark and his own words", async () => {
+  const srv = server(), pc = createSchedule(file(), () => NOW);
+  let at = NOW;
+  const service = remoteScheduleService({ local: pc, send: srv.send, now: () => at });
+  const after = { ...ctx(), tainted: true, said: "read their news and look again every day" };
+  const daily = { objective: "Read the shop's news and tell Michael what is new", cron: "0 9 * * *" };
+  assert.match(await service.tool("schedule_task", daily, after), /^Scheduled .*Kept on the IMPEX server/s);
+  assert.deepEqual(srv.remote.list().map((j) => [j.objective, j.outside, j.said]), [[daily.objective, true, after.said]]);
+  assert.match(await service.tool("schedule_task", daily, after), /^Already scheduled/);
+  srv.down();
+  assert.match(await service.tool("schedule_task", { ...daily, objective: "Count the reviews of the shop" }, after), /this PC keeps it for now/);
+  srv.upAgain();
+  at += 600_000;
+  await service.migrate();
+  assert.deepEqual([pc.list().length, srv.remote.list().map((j) => j.outside)], [0, [true, true]]);
 });

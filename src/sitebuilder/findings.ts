@@ -53,5 +53,16 @@ export const sortFindings = (list: Finding[]): Finding[] =>
 
 /** One line per finding, for the model: what, where, and the fix. */
 export function lineOf(f: Finding): string {
-  return `[${f.severity}] ${f.id}${f.page ? ` ${f.page}` : ""}${f.viewport ? ` @${f.viewport}` : ""}: ${f.message}${f.where ? ` (${f.where})` : ""}. Fix: ${f.fix}`;
+  return `[${f.severity}] ${f.id}${f.page ? ` ${f.page}` : ""}${f.viewport ? ` @${f.viewport}` : ""}: ${f.message.replace(/\.$/, "")}${f.where && !f.message.includes(f.where) ? ` (${f.where})` : ""}. Fix: ${f.fix}`;
+}
+
+/** The same finding at several widths, once, with all of them named: four equal lines told the model nothing more. */
+export function perFinding(list: readonly Finding[]): Finding[] {
+  const out = new Map<string, Finding>();
+  for (const f of list) {
+    const key = JSON.stringify([f.severity, f.id, f.page, f.where, f.message]), had = out.get(key);
+    if (!had) out.set(key, { ...f });
+    else if (f.viewport) had.viewport = had.viewport ? `${had.viewport}, ${f.viewport}` : f.viewport;
+  }
+  return [...out.values()];
 }

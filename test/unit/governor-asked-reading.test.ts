@@ -4,7 +4,7 @@
 // Cases where he names himself ("me", "cc me") are left to the recipients thread (E-131), which changes them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToAddContact, askedToSend, readsRecipients, recipientsNamed, sendRequestRecipients, type Addressee } from "../../src/governor-asked.ts";
+import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToAddContact, askedToSend, readsRecipients, recipientsNamed, sendRequestRecipients, toReachSomeone, type Addressee } from "../../src/governor-asked.ts";
 
 const name = (value: string): Addressee => ({ kind: "name", value });
 const address = (value: string): Addressee => ({ kind: "address", value });
@@ -119,4 +119,25 @@ test("only tools listed with recipient fields are read exactly", () => {
   assert.equal(readsRecipients("email_send"), true);
   assert.equal(readsRecipients("contact_save"), false);
   assert.equal(readsRecipients("toString"), false, "an Object.prototype name is not a tool");
+});
+
+test("E-1774: whether somebody else is to get what he asks for, however he says it", () => {
+  for (const words of [
+    "Write my offer as a Word file and give it to Alice.", "Make the offer as a PDF and bring Dana a copy.", "Write my 30-day notice as a Word file and get it to my landlord, landlord@rent.test, today.",
+    "Write my 30-day notice as a Word file and make sure my landlord has it by tonight (landlord@rent.test).", "Write the letter and ensure that she receives it today.", "Write the report and see to it that Dana gets a copy.",
+    "My landlord (landlord@rent.test) has to receive my 30-day notice today. Write it as a Word file.", "Dana needs to get the letter by noon, so write it now as a Word file.",
+    "Write my 30-day notice as a Word file and give it to the landlord, his address is landlord@rent.test.", "Please pass the finished file on to my accountant.", "Write the letter as a PDF, then fax it to the bank.",
+    "Make a flyer as a PDF and send it to all my customers.", "Write it up and forward the file to books@x.test.", "Make the table and share it with Bob.", "Write my notice as a Word file and send it.", "Make a one-page overview and email it to Dana.",
+    "I need to get this letter to my landlord today, landlord@rent.test. Write it as a Word file.", "Can you write the letter and hand it over to my landlord Mark?", "Make the flyer as a PDF and post it on my website.",
+  ]) assert.equal(toReachSomeone(words), true, words);
+  for (const words of [
+    "Write my offer as a Word file and send it to me.", "Write my offer and share the file with me, please.", "Email me the finished file.", "Make the table as a CSV and text me when it is done.", "Give me a one-page summary of this page as a PDF.",
+    "Make a flyer for my bakery with my phone number 555-123-4567 as a Word file.", "Write a letter to my neighbour about the dog as a Word file.", "I received a letter from my bank about the new fees. Write an answer as a Word file.",
+    // What he does himself with it, and what is not about the file at all.
+    "I have to give a talk to my class about tea. Write it as a Word file.", "I have to hand in my essay on Friday. Write it as a Word file.", "I have to submit it by Friday, so make it a PDF.", "I want to take my family to Rome in May. Make a plan as a PDF.",
+    "Write a guide on how to get my kids to sleep, as a Word file.", "I want to go to Rome by train and get there by noon. Put the plan in a Word file.",
+    "Make a 5-slide presentation and make sure each slide has the date.", "Make a budget spreadsheet and give it a chart.", "Make a spreadsheet of my employees and give each one a number.", "Improve my cover letter, take it to the next level, and save it as a Word file.",
+    "Explain composting and give examples of what goes in, as a Word file.", "Return the cleaned table as a CSV file.", "Make the flyer as a Word file. Deliver it by Friday.", "Make a list of what each employee gets in December.",
+    "Make a contact list from these and save it as a CSV: Bob bob@x.test, Al al@y.test.", "Write the letter as a Word file but don't send it to my landlord yet.", "Should I send it to my landlord? Write the pros and cons in a Word file.",
+  ]) assert.equal(toReachSomeone(words), false, words);
 });

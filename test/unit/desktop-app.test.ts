@@ -12,7 +12,7 @@ test("the desktop app starts through Electron with IMPEX's node; without Electro
   for (const f of ["main.cjs", "package.json", "icon.ico"]) assert.ok(fs.existsSync(path.join(DESKTOP_APP_DIR, f)), f);
   const main = fs.readFileSync(path.join(DESKTOP_APP_DIR, "main.cjs"), "utf8");
   assert.match(main, /requestSingleInstanceLock/); // one window, brought forward when opened again
-  assert.match(main, /fs\.watch\(dir/); // updates arrive by themselves
+  assert.match(main, /watchFolder\(dir/); // updates arrive by themselves (desktop-changes.test.ts)
 });
 
 test("the desktop app does not restart IMPEX on every new commit unless IMPEX_AUTO_RESTART is on", () => {

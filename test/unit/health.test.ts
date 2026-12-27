@@ -60,6 +60,24 @@ test("old leftovers are cleared, recent ones kept, and only what matches", () =>
   assert.ok(!fs.existsSync(old) && fs.existsSync(fresh) && fs.existsSync(other), "the last good copy is never touched");
 });
 
+test("the browser's folder: its own leftovers go after a week, what he saved or downloaded stays (E-1940, E-1941)", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "impex-browser-"));
+  const folder = path.join(root, ".playwright-mcp"), kept = path.join(root, "workspace", "downloads");
+  for (const f of [path.join(folder, "saved"), kept]) fs.mkdirSync(f, { recursive: true });
+  const stamp = "2026-11-10T09-30-00-123Z";
+  const goes = [`page-${stamp}.yml`, `page-${stamp}.png`, `element-${stamp}.jpeg`, `console-${stamp}.log`, `result-${stamp}.json`, `find-${stamp}.yml`, `request-${stamp}.txt`, `response-${stamp}.html`, `network-${stamp}.log`, `storage-state-${stamp}.json`].map((f) => path.join(folder, f));
+  // A page printed as PDF is always a wish of his: nothing prints one by itself. A download keeps the name the page gave it, and many a site puts the time into it.
+  const stays = [...["saved/notes.md", `page-${stamp}.pdf`, "bank-statement.pdf", "photo.jpg", `backup-${stamp}.json`, `my-orders-${stamp}.md`, `download-${stamp}.txt`].map((f) => path.join(folder, f)), path.join(kept, "invoice.pdf"), path.join(kept, "shop.png")];
+  const eightDaysAgo = (now - 8 * 86_400_000) / 1000;
+  for (const f of [...goes, ...stays]) { fs.writeFileSync(f, "x"); fs.utimesSync(f, eightDaysAgo, eightDaysAgo); }
+  for (const f of [path.join(folder, "saved"), kept]) fs.utimesSync(f, eightDaysAgo, eightDaysAgo);
+  const today = path.join(folder, "page-2026-11-21T12-00-00-000Z.yml");
+  fs.writeFileSync(today, "x");
+  checkHealth({ dataDir: path.join(root, "data"), root, now, where: "Your PC" });
+  assert.deepEqual(goes.filter((f) => fs.existsSync(f)), [], "the browser server's own leftovers are gone");
+  assert.deepEqual([...stays, today].filter((f) => !fs.existsSync(f)), [], "nothing of his is gone");
+});
+
 test("security: wrong sign-ins and keys left in shared files are problems (ADR-0077)", async () => {
   const { findLeakedKeys } = await import("../../src/automations/health.ts");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-sec-"));

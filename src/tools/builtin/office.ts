@@ -8,10 +8,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { readChecked } from "../../shell/opened.ts";
 import { z } from "zod";
+import { addDays, clockWords, dayAt, minuteOf, momentOn, sayDue } from "../../shared/due.ts";
+import { readFeed } from "../../shared/ics.ts";
+import { localWhen, localZone } from "../../shared/local-time.ts";
 import { officeText } from "../../shared/office-text.ts";
 export { officeText, zipEntries } from "../../shared/office-text.ts";
 import type { Risk, Tool } from "../registry.ts";
-import { isSensitivePath, psQuote, type PcExec } from "./pc.ts";
+import { isSensitivePath, mustBeFile, psQuote, type PcExec } from "./pc.ts";
 
 const DOC_SCRIPT = (file: string) => `
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -92,6 +95,7 @@ export function officeTools(opts: { exec?: PcExec; calendarIcs?: string; platfor
       async run(i, ctx) {
         const file = path.resolve(i.path);
         if (!/\.(docx|xlsx|pptx|pdf)$/i.test(file)) throw new Error("read_document reads .docx, .xlsx, .pptx and .pdf files; use read_file for text files.");
+        mustBeFile(file, { marked: true });
         if (!windows) return clipDoc(await readDocHere(file, exec, ctx.signal));
         const r = await exec(DOC_SCRIPT(file), { signal: ctx.signal, timeoutMs: 90_000 });
         const text = r.stdout.replace(/\n{3,}/g, "\n\n").trim();
@@ -110,17 +114,16 @@ export function officeTools(opts: { exec?: PcExec; calendarIcs?: string; platfor
       risk: "read_only",
       group: "schedule",
       untrustedOutput: true, // invitations are written by other people
+      privateOutput: true, // his appointments, as google_calendar_events shows them (E-1498)
       input: calInput,
       async run(i, ctx) {
         const res = await ctx.fetch(ics, { signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]) });
         if (!res.ok) throw new Error(`The calendar address answered HTTP ${res.status}.`);
-        const from = new Date(ctx.now());
-        from.setHours(0, 0, 0, 0);
-        const to = new Date(from.getTime() + (i.days ?? 7) * 86_400_000);
-        const events = parseIcs(await res.text()).filter((e) => (e.end ?? e.start) >= from && e.start < to);
-        if (!events.length) return `No events in the next ${i.days ?? 7} days.`;
-        const fmt = (d: Date) => d.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-        return events.slice(0, 80).map((e) => `- ${e.allDay ? `${e.start.toDateString()} (all day)` : fmt(e.start)}: ${e.title}${e.where ? ` @ ${e.where}` : ""}`).join("\n");
+        const zone = localZone(), now = ctx.now(), days = i.days ?? 7, from = momentOn(dayAt(now, zone), 0, zone);
+        const { events, unsure } = readFeed(await res.text(), from, momentOn(addDays(dayAt(now, zone), days), 0, zone), zone); // with the repeating ones (#251)
+        const note = unsure ? "\n(Some events could not be worked out: a rule I can't read, or too many.)" : "";
+        if (!events.length) return `No events in the next ${days} days.${note}`;
+        return events.slice(0, 80).map((e) => `- ${e.allDay ? `${sayDue({ day: dayAt(e.start, zone) }, now, zone)} (all day)` : `${localWhen(e.start, zone)} to ${clockWords(minuteOf(e.end, zone))}`}: ${e.title}${e.where ? ` @ ${e.where}` : ""}`).join("\n") + note;
       },
     };
     tools.push(calendar);

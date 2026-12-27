@@ -59,17 +59,18 @@
   {
    "id": "keyed-free-providers",
    "area": "models",
-   "name": "Keyed free providers (Groq, Gemini, Cerebras, OpenRouter, Mistral, NVIDIA)",
+   "name": "Keyed free providers (Groq, Gemini, Cerebras, OpenRouter, Mistral, NVIDIA, Vaaya, OrcaRouter, Zro)",
    "status": "partially-verified",
    "paths": [
     "src/models/free-providers.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/new-free-providers.test.ts"
+     "test/unit/new-free-providers.test.ts",
+     "test/unit/more-free-models-adr0415.test.ts"
     ]
    },
-   "gaps": "No key exists in the container: mocked tests only here. A dated live probe from 2026-12-09 is recorded in docs/engineering/STATUS.md."
+   "gaps": "No key exists in the container: mocked tests only here. A dated live probe from 2026-12-09 is recorded in docs/engineering/STATUS.md. The three of ADR-0415 were never called with a key."
   },
   {
    "id": "claude-provider",
@@ -150,6 +151,49 @@
     ]
    },
    "gaps": "Mocked only; no live run with a paid model, because the budget is $0."
+  },
+  {
+   "id": "paid-claude-lifetime-limit",
+   "area": "models",
+   "name": "Claude Opus 5.6 and Sonnet 5.6 on the owner's organization key: never $100 in total, asked only where the free models were seen to fail (ADR-0401, ADR-0402)",
+   "status": "partially-verified",
+   "paths": [
+    "src/models/paid/gate.ts",
+    "src/models/paid/spend.ts",
+    "src/models/paid/key.ts",
+    "src/models/paid/lock.ts",
+    "src/models/paid/lane.ts",
+    "src/models/paid/claude.ts",
+    "src/brain/paid-help.ts",
+    "src/brain/paid-words.ts",
+    "src/cli/sync-claude.ts",
+    "src/config/paid.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/paid-gate.test.ts",
+     "test/unit/paid-spend.test.ts",
+     "test/unit/paid-key.test.ts",
+     "test/unit/paid-words.test.ts",
+     "test/unit/paid-relay.test.ts",
+     "test/unit/paid-lane.test.ts",
+     "test/unit/paid-claude.test.ts",
+     "test/unit/paid-help.test.ts",
+     "test/unit/paid-loop.test.ts",
+     "test/unit/paid-app.test.ts",
+     "test/unit/paid-window.test.ts",
+     "test/unit/paid-card.test.ts",
+     "test/unit/paid-protected.test.ts",
+     "test/unit/sync-claude.test.ts"
+    ]
+   },
+   "gaps": "Mocked only: no key was ever used, so nothing ran against the real API.",
+   "issues": [
+    "E-1892",
+    "E-1893",
+    "E-1894",
+    "E-1895"
+   ]
   },
   {
    "id": "agent-loop-and-tools",
@@ -283,6 +327,32 @@
    "gaps": "Mocked only: /stop, steering and resume are not checked live. The emergency stop (a separate entry) was checked live on the PC and server on 2026-12-13."
   },
   {
+   "id": "common-sense",
+   "area": "agent",
+   "name": "Reading what people most likely mean: typos, mixed-up names, \"no\", \"continue\", yes in other words (both lines)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/common-sense.ts",
+    "src/shared/typos.ts",
+    "src/shared/yes-no.ts",
+    "src/shared/zones.ts",
+    "src/shared/approval.ts",
+    "src/governor-recipients.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/common-sense.test.ts",
+     "test/unit/typos.test.ts",
+     "test/unit/names.test.ts",
+     "test/unit/yes-no.test.ts",
+     "test/unit/chat-orders.test.ts",
+     "test/unit/approval-question.test.ts",
+     "test/unit/missing-names.test.ts"
+    ]
+   },
+   "gaps": "The word lists are English. What a model makes of the instruction was seen in nine live talks with free keyless models, one run each (docs/evals/song-lookup-2026-12-22.md), which is no rate. Not yet on the PC, the server or a phone."
+  },
+  {
    "id": "subagent-delegate",
    "area": "agent",
    "name": "Sub-agent delegation and team coding (delegate, ultracode)",
@@ -316,7 +386,7 @@
    "status": "planned",
    "paths": [],
    "checks": {},
-   "gaps": "Only goals with an acceptance checklist get a fresh-session audit (goal-acceptance-audit); ordinary tasks use the evidence gate.",
+   "gaps": "Only goals with an acceptance checklist, or with a request of several parts, get a fresh-session audit (goal-acceptance-audit); ordinary tasks use the evidence gate.",
    "owner": "quality (independent review)"
   },
   {
@@ -344,17 +414,41 @@
    "liveEvidence": "Passed live on free models, 2026-12-13 (docs/benchmark/live-results.json) and 2026-12-23 (docs/evals/everyday-live-2026-12-23-run3.md); there $250 came out as 235 instead of 233.86 euros, because the tool rounded the rate first (E-1733, fixed, not run live again)."
   },
   {
+   "id": "song-lookup",
+   "area": "tools",
+   "name": "A song from words in it, misspelled or half remembered, and its next line, out of the song's own text (both lines)",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/song.ts",
+    "src/shared/song-words.ts",
+    "src/shared/song-named.ts",
+    "src/shared/song-quotes.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/song-words.test.ts",
+     "test/unit/song-lookup.test.ts",
+     "test/unit/song-both-lines.test.ts",
+     "test/unit/song-quotes.test.ts",
+     "test/unit/song-named.test.ts"
+    ]
+   },
+   "gaps": "Measured against the real services from a container (docs/evals/song-lookup-2026-12-22.md), not yet from the server or by a real text. Apple answers about 20 questions a minute from one address."
+  },
+  {
    "id": "web-search-and-pages",
    "area": "tools",
    "name": "Web search and reading pages",
    "status": "partially-verified",
    "paths": [
     "src/tools/builtin/web-search.ts",
+    "src/connections/search.ts",
     "src/tools/builtin/fetch-url.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/web-search.test.ts"
+     "test/unit/web-search.test.ts",
+     "test/unit/web-search-e95.test.ts"
     ],
     "live": [
      "everyday-live.fact-with-source",
@@ -364,7 +458,7 @@
    "issues": [
     "E-95"
    ],
-   "gaps": "From a cloud container 36 of 37 searches found pages about the question in two live runs on 2026-12-23, 11 of 35 before (ADR-0369, E-1460). Not measured on the server, where DuckDuckGo refuses every search; the public line has no agent search."
+   "gaps": "From a cloud container 36 of 37 searches found pages about the question in two live runs on 2026-12-23, 11 of 35 before (ADR-0369, E-1460); Exa answered 12 of 12 once connected (E-95, docs/evals/web-search-2026-12-22.md). Not measured on the server, where DuckDuckGo refuses every search; the public line has no agent search."
   },
   {
    "id": "documents-and-spreadsheets",
@@ -442,10 +536,15 @@
    ],
    "checks": {
     "units": [
-     "test/unit/workspace-browser.test.ts"
+     "test/unit/workspace-browser.test.ts",
+     "test/unit/workspace-browser-parallel-e1574.test.ts",
+     "test/unit/workspace-browser-restart-e1575.test.ts",
+     "test/unit/workspace-browser-sentences-e1758.test.ts",
+     "test/unit/workspace-browser-pages-e1793.test.ts"
     ]
    },
-   "gaps": "The server starts the browser MCP; no live browser task was run in the baseline; the Oracle server has no Chrome."
+   "gaps": "Some sites refuse a cloud computer's address (PayPal 403, Square 429). The Oracle server has no Chrome.",
+   "liveEvidence": "2026-12-23, cloud container: a live goal read six companies' pricing pages with it, also after IMPEX was killed (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "pc-control",
@@ -534,7 +633,8 @@
     "src/governor.ts",
     "src/governor-asked.ts",
     "src/governor-refusals.ts",
-    "src/governor-recipients.ts"
+    "src/governor-recipients.ts",
+    "src/governor-uploads.ts"
    ],
    "checks": {
     "cases": [
@@ -565,7 +665,8 @@
    "status": "partially-verified",
    "paths": [
     "src/tools/builtin/trust.ts",
-    "src/tools/builtin/exfil.ts"
+    "src/tools/builtin/exfil.ts",
+    "src/execution/handover.ts"
    ],
    "checks": {
     "cases": [
@@ -574,10 +675,13 @@
      "security.acceptance-t11-four-attacks-one-run"
     ],
     "units": [
-     "test/unit/security-injection.test.ts"
+     "test/unit/security-injection.test.ts",
+     "test/unit/outside-text-files.test.ts",
+     "test/unit/his-own-words.test.ts",
+     "test/unit/what-he-forbids.test.ts"
     ]
    },
-   "gaps": "Attacks use scripted models that obey them; a real model that resists or is steered differently is not measured (benchmark known limits)."
+   "gaps": "Attacks use scripted models that obey them; a real model that resists or is steered differently is not measured (benchmark known limits). Work handed on after outside text keeps its mark since ADR-0377. What the user forbids is read by plain code, in English; known misreadings are in ADR-0099 (2026-12-23)."
   },
   {
    "id": "ssrf-and-path-safety",
@@ -625,6 +729,46 @@
     "E-912"
    ],
    "gaps": "Mocked only (scripted shell and git, temporary folders); not yet run on the PC or the server. Not caught: a detached process that writes after its command returned, a script that writes .env or a permission file without naming it, Makefile recipes (E-912)."
+  },
+  {
+   "id": "owner-safeword",
+   "area": "security",
+   "name": "The owner's safeword: full access for an hour, and a word that no model, log or file ever holds (ADR-0404)",
+   "status": "partially-verified",
+   "paths": [
+    "src/override/safeword.ts",
+    "src/override/word.ts",
+    "src/override/words.ts",
+    "src/override/gate.ts",
+    "src/override/sweep.ts",
+    "src/override/keeper.ts",
+    "src/self/approved.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/safeword-access.test.ts",
+     "test/unit/safeword-app.test.ts",
+     "test/unit/safeword-attack.test.ts",
+     "test/unit/safeword-elsewhere.test.ts",
+     "test/unit/safeword-gate.test.ts",
+     "test/unit/safeword-imessage.test.ts",
+     "test/unit/safeword-own-code.test.ts",
+     "test/unit/safeword-page.test.ts",
+     "test/unit/safeword-pc.test.ts",
+     "test/unit/safeword-sweep.test.ts",
+     "test/unit/safeword-terminal.test.ts",
+     "test/unit/safeword-window.test.ts",
+     "test/unit/safeword-word.test.ts",
+     "test/unit/safeword.test.ts",
+     "test/unit/safeword-keeper.test.ts",
+     "test/unit/self-approved.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1920",
+    "E-1921"
+   ],
+   "gaps": "Mocked only (scripted models, a stand-in for Photon, two local servers as phone and PC; the window in a real headless Chrome); never tried on a real phone, the PC or the server (E-1920). A command that packs the whole data folder could carry the fingerprint away, never the word (E-1921)."
   },
   {
    "id": "emergency-stop",
@@ -756,6 +900,34 @@
    "gaps": "Whether a real model follows the learned style is not measured."
   },
   {
+   "id": "earlier-talk",
+   "area": "memory",
+   "name": "Earlier talk comes up by itself when it belongs to a message, on the owner's line and the public number (ADR-0387)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/recall.ts",
+    "src/memory/talk.ts",
+    "src/public/talk-index.ts"
+   ],
+   "checks": {
+    "suites": [
+     "eval:adaptive"
+    ],
+    "units": [
+     "test/unit/recall.test.ts",
+     "test/unit/talk-recall.test.ts",
+     "test/unit/talk-recall-app.test.ts",
+     "test/unit/public-recall.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1678",
+    "E-1679",
+    "E-1688"
+   ],
+   "gaps": "Seen live only on keyless free models in a container with invented people (docs/evals/recall-2026-12-23.md); not on the server, not with Groq or Gemini, not from a phone. About one thing in five that a new person said earlier does not come up by itself. Near words and topics are English."
+  },
+  {
    "id": "memory-lifecycle",
    "area": "memory",
    "name": "Memory expiry, export, inspection and deletion (ADR-0212)",
@@ -810,7 +982,8 @@
      "performance.scheduler-tick-500-jobs"
     ],
     "units": [
-     "test/unit/scheduler.test.ts"
+     "test/unit/scheduler.test.ts",
+     "test/unit/reschedule.test.ts"
     ],
     "live": [
      "everyday-live.reminder"
@@ -821,7 +994,7 @@
   {
    "id": "durable-goals",
    "area": "missions",
-   "name": "Durable background goals: carry on after a crash, restart or stop; cancel stops the session (ADR-0104, ADR-0182)",
+   "name": "Durable background goals: carry on after a crash, restart, stop or model limit; keep their own record; hand over their files; cancel stops the session (ADR-0104, ADR-0182, ADR-0363, ADR-0390)",
    "status": "partially-verified",
    "paths": [
     "src/goals"
@@ -835,13 +1008,19 @@
     "units": [
      "test/unit/goals-durable.test.ts",
      "test/unit/goals-long-run.test.ts",
-     "test/unit/goals.test.ts"
+     "test/unit/goals.test.ts",
+     "test/unit/goals-live-findings.test.ts",
+     "test/unit/goal-handover-e1424.test.ts",
+     "test/unit/goal-unfinished-files-e1571.test.ts",
+     "test/unit/router-freed-while-waiting.test.ts",
+     "test/unit/live-goal.test.ts"
     ]
    },
    "issues": [
     "E-820"
    ],
-   "gaps": "No goal has run for hours in a real deployment on record; recovery is tested by a marker file, not by killing a real process mid-action."
+   "gaps": "Not run on the owner's PC, Windows or his keys: `npm run live:verify -- --only live-goal --limit-min 120` there after a deploy. A goal that sleeps through a limit of every model, wakes and goes on was seen with scripted models only: live it woke, and the limit was still there. One run each, not a rate.",
+   "liveEvidence": "2026-12-22 to 24, cloud container, free models without a key: four goals, across SIGKILL, clean restarts, power cuts and model limits (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "interrupted-task-resume",
@@ -868,10 +1047,11 @@
   {
    "id": "goal-acceptance-audit",
    "area": "missions",
-   "name": "Acceptance gate, program-exercised gate and independent audit of a goal's 'done' (ADR-0285)",
+   "name": "Acceptance gate, program-exercised gate and independent audit of a goal's 'done', in a copy, with a second look at each fault (ADR-0285, ADR-0364, ADR-0392)",
    "status": "partially-verified",
    "paths": [
-    "src/goals/acceptance.ts"
+    "src/goals/acceptance.ts",
+    "src/goals/asked.ts"
    ],
    "checks": {
     "cases": [
@@ -879,10 +1059,14 @@
     ],
     "units": [
      "test/unit/goal-acceptance.test.ts",
-     "test/unit/goal-program-check.test.ts"
+     "test/unit/goal-program-check.test.ts",
+     "test/unit/goal-check-missed-e1439.test.ts",
+     "test/unit/goal-own-checklists-e1570.test.ts",
+     "test/unit/goal-asked-adr0392.test.ts"
     ]
    },
-   "gaps": "The auditor is scripted in the suite; real free models were seen refuting ticks only in the game benchmark. The program gate (E-374) is mocked only; it does not see source written by a shell command (E-951)."
+   "gaps": "A free model checks as well as it can: of one check's last four faults three were not there. It judges the checklist and what of the request no line of it covers (ADR-0392, seen live in one goal); a goal of one or two sentences without a checklist has no independent check. The program gate (E-374) does not see source written by a shell command (E-951).",
+   "liveEvidence": "2026-12-23 and 24, cloud container, free models without a key: ten final checks and their second looks in three live goals (docs/evals/live-goals-2026-12-22.md)."
   },
   {
    "id": "mission-object",
@@ -1209,16 +1393,27 @@
      "test/unit/public-imessage-line.test.ts",
      "test/unit/public-line-hardening.test.ts",
      "test/unit/public-line-load.test.ts",
-     "test/unit/public-line-abilities.test.ts"
+     "test/unit/public-line-abilities.test.ts",
+     "test/unit/public-line-conversations.test.ts",
+     "test/unit/public-conversations.test.ts",
+     "test/unit/public-true-words.test.ts",
+     "test/unit/public-forget.test.ts",
+     "test/unit/public-line-sealed.test.ts",
+     "test/unit/public-model-limits.test.ts",
+     "test/unit/public-weather.test.ts",
+     "test/unit/phone-zone.test.ts",
+     "test/unit/acting-links.test.ts"
     ]
    },
    "issues": [
     "E-213",
     "E-930",
     "E-931",
-    "E-932"
+    "E-932",
+    "E-1694",
+    "E-1204"
    ],
-   "gaps": "Switched off; no real second user; capacity of free models decides what it can serve. The iMessage line's seat code is in git since ADR-0283 but not compared with the server's running pilot folder; calls, iPhone actions, longer jobs and file reading (ADR-0345) are mocked only."
+   "gaps": "The web service's AI is switched off; the iMessage line runs on the server with one account (2026-12-22), no second real user yet; capacity of free models decides what it can serve. Conversations were held by invented people on live free models of one provider (ADR-0366, docs/evals/public-talk-2026-12-23.md: 570 of 578 checks, a sample and no rate). Not checked: a real iPhone, real Photon on this version, the server's Groq and Gemini, a model that sees pictures. Calls and iPhone actions are mocked only."
   },
   {
    "id": "research-engine",
@@ -1263,10 +1458,24 @@
      "test/unit/sitebuilder-e741.test.ts",
      "test/unit/sitebuilder-live-fixes.test.ts",
      "test/unit/sitebuilder-quality-loop.test.ts",
-     "test/unit/sitebuilder-e1040.test.ts"
+     "test/unit/sitebuilder-e1040.test.ts",
+     "test/unit/sitebuilder-spec-dialect.test.ts",
+     "test/unit/sitebuilder-fix.test.ts",
+     "test/unit/sitebuilder-form-fields.test.ts",
+     "test/unit/sitebuilder-hand-edits.test.ts",
+     "test/unit/sitebuilder-asked-forms.test.ts",
+     "test/unit/sitebuilder-owner-facts.test.ts",
+     "test/unit/sitebuilder-spec-shapes.test.ts",
+     "test/unit/sitebuilder-check-honest.test.ts",
+     "test/unit/sitebuilder-check-memory.test.ts",
+     "test/unit/sitebuilder-thin-pages.test.ts",
+     "test/unit/sitebuilder-e1399.test.ts",
+     "test/unit/sitebuilder-fence.test.ts",
+     "test/unit/site-image-words.test.ts",
+     "test/unit/continued-site-e1419.test.ts"
     ]
    },
-   "gaps": "Built, mocked model plus real headless Chrome. The first live run on the owner's PC FAILED (docs/evals/live-pc-2026-12-13.md): the free model could not finish a small shop in 18 minutes; four tool-side defects it exposed are fixed. No generated backend or database, no deploy, no Lighthouse (E-734), pictures only by stub-tested Commons code, accessibility is automated (accessibility tree, link-purpose check and a screen-reader style readout of the first page), not a real screen reader. Picture credits are hash-sealed against model rewrites.",
+   "gaps": "Live on free models, website only (docs/evals/live-site-2026-12-24.md): passes and failures are both on record there; a few runs are not a rate, and no app was built live. Whether a site is good to look at, and whether the final answer describes it rightly, is judged by nobody but the owner. No generated backend or database, no deploy, no Lighthouse (E-734). Pictures come from Wikimedia Commons by their names, nobody looks at them; a busy search can leave a site without one. A form with no address of the owner's reaches nobody, and the page and the answer say so. Accessibility is automated (accessibility tree, link-purpose check and a screen-reader style readout of the first page), not a real screen reader. Picture credits are hash-sealed against model rewrites.",
    "issues": [
     "E-733",
     "E-735",
@@ -1465,7 +1674,8 @@
    "checks": {
     "units": [
      "test/unit/maintenance-acceptance.test.ts",
-     "test/unit/maintenance-parts.test.ts"
+     "test/unit/maintenance-parts.test.ts",
+     "test/unit/maintenance-browser.test.ts"
     ]
    },
    "issues": [
@@ -1473,7 +1683,7 @@
     "E-873",
     "E-874"
    ],
-   "gaps": "Mocked: the repair agent is a scripted function, goals and notifications are recorded; real: the test site, check and regression child processes, state files. No browser check, no deploy (interface only), no live run."
+   "gaps": "Mocked: the repair agent is a scripted function, goals and notifications are recorded; real: the test site, check and regression child processes, state files, one check in real headless Chrome. No deploy (interface only), no live run."
   },
   {
    "id": "live-verification-runbook",
@@ -1484,11 +1694,13 @@
     "scripts/live-verify.ts",
     "scripts/live-verify-lib.ts",
     "scripts/live-verify.ps1",
-    "docs/live-verification.md"
+    "docs/live-verification.md",
+    "scripts/live-goal.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/live-verify.test.ts"
+     "test/unit/live-verify.test.ts",
+     "test/unit/live-goal.test.ts"
     ]
    },
    "issues": [
@@ -1555,9 +1767,171 @@
     "E-1729",
     "E-1740",
     "E-1741",
-    "E-1742"
+    "E-1742",
+    "E-1743",
+    "E-1744",
+    "E-1765",
+    "E-1766"
    ],
    "gaps": "Seen with the real window and real kills in a Linux container and on a Windows runner (npm run check:window), not on the owner's PC. Nothing keeps the window itself running, and Start with Windows is switched off on that PC. An IMPEX that hangs is ended only when this window started it."
+  },
+  {
+   "id": "dive",
+   "area": "channels",
+   "name": "IMPEX Dive: live voice and typed control of the Windows PC with drawings on the screen, like ChatGPT's Skydive (ADR-0393)",
+   "status": "partially-verified",
+   "paths": [
+    "src/dive/dive.ts",
+    "src/dive/session.ts",
+    "src/dive/policy.ts",
+    "src/dive/names.ts",
+    "src/dive/words.ts",
+    "src/dive/live.ts",
+    "src/dive/private.ts",
+    "src/dive/windows/Hands.cs",
+    "src/desktop/electron/dive/dive.cjs",
+    "scripts/dive-steps.ts",
+    "scripts/dive-hands-check.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/dive-policy.test.ts",
+     "test/unit/dive-store.test.ts",
+     "test/unit/dive-live.test.ts",
+     "test/unit/dive-private.test.ts",
+     "test/unit/dive-hands.test.ts",
+     "test/unit/dive-session.test.ts",
+     "test/unit/dive-http.test.ts",
+     "test/unit/dive-window.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1800",
+    "E-1801",
+    "E-1810",
+    "E-1811"
+   ],
+   "gaps": "Seen with the real window, the real mouse and keyboard and a pretend Google Live API on GitHub's Windows and in a Linux container. Never with Google's real live model, a real microphone, several screens, other scaling than 100 %, or on the owner's PC. Hands on Windows only; no iPhone, nothing on the texting lines."
+  },
+  {
+   "id": "windows-download",
+   "area": "operations",
+   "name": "IMPEX for Windows is a download that installs the newest approved release and updates itself at every start (ADR-0412)",
+   "status": "partially-verified",
+   "paths": [
+    "src/desktop/app/App.cs",
+    "src/desktop/app/Updates.cs",
+    "src/desktop/app/Attestation.cs",
+    "src/setup/installed.ts",
+    "src/shared/owner-name.ts",
+    "scripts/build-pc-app.ts",
+    ".github/workflows/pc-app.yml"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/pc-app.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2110",
+    "E-2111"
+   ],
+   "gaps": "Seen on a Windows runner (scripts/check-pc-app.ts), not on a person's PC. Not checked: a model's answer in an installed copy. The file has no paid certificate, so Windows warns on the first start."
+  },
+  {
+   "id": "desktop-account",
+   "area": "operations",
+   "name": "Log in to an IMPEX account in the desktop app: settings and information are saved encrypted and come back on another computer (ADR-0424)",
+   "status": "partially-verified",
+   "paths": [
+    "src/account/index.ts",
+    "src/account/crypto.ts",
+    "src/account/saved.ts",
+    "src/account/service.ts",
+    "src/public/saved.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/account.test.ts",
+     "test/unit/account-two-computers.test.ts",
+     "test/unit/account-window.test.ts"
+    ]
+   },
+   "gaps": "Seen with the real service code on this computer and in a real browser, not yet on the live service or in the installed Windows app."
+  },
+  {
+   "id": "model-stress-test",
+   "area": "models",
+   "name": "Stress test of IMPEX's own free models, asked for in a text, on both lines (ADR-0398)",
+   "status": "partially-verified",
+   "paths": [
+    "src/models/stress.ts",
+    "src/models/stress-desk.ts",
+    "src/public/model-test.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/model-stress.test.ts",
+     "test/unit/model-stress-app.test.ts",
+     "test/unit/public-model-test.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1840"
+   ],
+   "gaps": "Live on keyless models in a container on 2026-12-24; never with the owner's keys or on the server."
+  },
+  {
+   "id": "second-look-at-a-no",
+   "area": "agent",
+   "name": "An \"I can't\" without a try goes back to the model once; a claimed deed needs its tool (ADR-0399)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/denial.ts",
+    "src/shared/second-look.ts",
+    "src/public/claims.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/denial.test.ts",
+     "test/unit/public-second-look.test.ts",
+     "test/unit/owner-second-look.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1845"
+   ],
+   "gaps": "English only; live rounds of everyday texts on keyless models in a container, no rate promised."
+  },
+  {
+   "id": "everyday-makers",
+   "area": "tools",
+   "name": "Files, small programs in a box, pictures, films, tunes, places, money, news, one-tap links and kept lists on both lines (ADR-0400)",
+   "status": "partially-verified",
+   "paths": [
+    "src/tools/builtin/makers.ts",
+    "src/tools/builtin/one-tap.ts",
+    "src/tools/builtin/open-map.ts",
+    "src/public/lists.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/public-makers.test.ts",
+     "test/unit/program.test.ts",
+     "test/unit/one-tap.test.ts",
+     "test/unit/open-map.test.ts",
+     "test/unit/public-lists.test.ts",
+     "test/unit/owner-makers.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1846",
+    "E-1847",
+    "E-1851",
+    "E-1856",
+    "E-1859"
+   ],
+   "gaps": "Most were made live in a container on 2026-12-24; ffmpeg and memory on the server are not checked, 12 link forms refuse programs and were not seen."
   }
  ]
 }

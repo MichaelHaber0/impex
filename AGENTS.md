@@ -40,7 +40,7 @@ settle disagreements. Findings: `docs/engineering/ISSUES.md`.
   anything needing `.env`, real keys, the owner's accounts or network.
 
 ## Permanent rules
-- $0: never add, enable or call anything that costs money; free models and services only.
+- $0: never add, enable or call what costs money; free models and services only (but see ADR-0401).
 - No credentials or private data (keys, tokens, passwords, emails, customer data) in code, tests, logs, commits, PRs, docs or
   prompts; never create or edit `.env`, `data/`, `*.key`, `model-keys.json`. Free hosted models may log or train on prompts:
   OpenCode gets no secrets, `.env`, `data/` or customer data.

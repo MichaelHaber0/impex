@@ -11,8 +11,9 @@ import { OUTCOME_UNKNOWN } from "../../src/brain/agent.ts";
 import { recoverInterrupted, openTasksFile } from "../../src/brain/open-tasks.ts";
 import { createResumeDesk } from "../../src/cli/resume.ts";
 import { createGoalStore, GOAL_RUN, interruptedWait, MAX_INTERRUPTED } from "../../src/goals/store.ts";
-import { endsInRound, errorWaitMs, goalPrompt, inertCommand, parseOutcome, recoverGoals, resumePrompt, runGoalRound } from "../../src/goals/worker.ts";
+import { endsInRound, errorWaitMs, goalPrompt, parseOutcome, recoverGoals, resumePrompt, runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { inertCommand } from "../../src/shared/inert-command.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { testApp } from "./helpers.ts";
 
@@ -286,6 +287,29 @@ test("E-882 review: only an inert command is settled by a later check, and only 
   const sent = { tool: "send_message", input: {}, ok: true, risk: "consequential" as const, output: "", latencyMs: 0 };
   assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [slow, sent] }, { repeatable }).state, "continue", "a later send proves nothing about the sleep");
   assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [slow, read] }, { repeatable }).state, "done");
+});
+
+test("E-888: a wait that ran into its time limit, then a check that worked: the goal is finished and its message does not say 'Not done'", async () => {
+  const shell: Tool<any> = { // eslint-disable-line @typescript-eslint/no-explicit-any
+    name: "run_command", description: "Run a command (test).", risk: "consequential", untrustedOutput: true, input: z.object({ command: z.string() }).strict(),
+    run: async ({ command }: { command: string }) => { if (/^sleep/.test(command)) throw new Error("timed out after 60s"); return "exit code 0\n42 orders"; },
+  };
+  const look: Tool<any> = { name: "read_export", description: "Read the export (test).", risk: "read_only", input: z.object({}).strict(), run: async () => "42 orders" }; // eslint-disable-line @typescript-eslint/no-explicit-any
+  for (const check of [toolCall("2", "read_export", {}), toolCall("2", "run_command", { command: "cat export.txt" })]) {
+    const { app } = testApp({ gemini: [toolCall("1", "run_command", { command: "sleep 180" }), check, ...Array.from({ length: 6 }, () => ({ reply: "The export holds 42 orders.\nGOAL: done" }))] },
+      { IMPEX_PC_CONTROL: "off", IMPEX_AUTONOMY: "full" }, { extraTools: [shell, look] });
+    const goal = app.goals.add({ title: "Orders", objective: "Wait for the export, then say how many orders it holds.", maxRounds: 5 });
+    await runGoalRound(app, goal, { signal, restMs: 0 });
+    const told = app.inbox.after(0).find((x) => /Goal finished/.test(x.title ?? ""));
+    assert.equal(app.goals.get(goal.id)!.status, "done", app.goals.get(goal.id)!.notes);
+    assert.match(told?.text ?? "", /42 orders/);
+    assert.doesNotMatch(told?.text ?? "", /Not done|outcome unknown/);
+  }
+});
+
+test("E-888: `timeout 60 <program>` runs a program, so it is not a command that only waits", () => {
+  for (const c of ["timeout 60 node deploy.js", "timeout 60 curl -X POST https://api.example/charge", "git diff --output=notes.txt"]) assert.equal(inertCommand({ command: c }), false, c);
+  for (const c of ["timeout /t 30", "timeout /t 30 /nobreak", "timeout 30"]) assert.equal(inertCommand({ command: c }), true, c);
 });
 
 test("E-891: a goal that quotes untrusted evidence carries only its own instruction as the request, so the evidence never counts as Michael's words", async () => {

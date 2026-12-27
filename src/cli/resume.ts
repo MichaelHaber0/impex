@@ -37,6 +37,7 @@ export interface ResumeEntry {
   sessionId: string;
   objective: string;
   mode?: TaskMode;
+  freeOnly?: boolean;
   /** When it was found cut off: anything he wrote after this comes first. */
   cutAt: string;
   lastAt: string;
@@ -55,7 +56,7 @@ export interface ResumeEntry {
 /** What one try came to. `again`: nothing to say yet, try again after this long. Neither: it ended without a word (he stopped it). */
 export interface Outcome { reply?: Reply; say?: string; again?: number }
 
-export type ResumeOptions = Pick<HandleOptions, "signal" | "approve" | "onStep" | "onPlan" | "systemHint"> & {
+export type ResumeOptions = Pick<HandleOptions, "signal" | "approve" | "ask" | "onStep" | "onPlan" | "systemHint" | "quoted"> & {
   /** A line to him before the result: that it goes on now, or why it waits. */
   say?: (text: string, about: "start" | "waiting") => void;
 };
@@ -137,7 +138,7 @@ export function createResumeDesk(app: DeskApp, o: { signal: AbortSignal; now?: (
       const fresh = now() - Date.parse(lastAt) < MAX_AGE_MS;
       // A schedule, watch or job from elsewhere is never carried on from its saved request: that text is not his (ADR-0095).
       if (!fresh || r.unattended || r.noResume || !r.objective.trim()) { report.push(r); continue; }
-      const e: ResumeEntry = { id: r.id, sessionId: r.sessionId, objective: r.objective, ...(r.mode ? { mode: r.mode } : {}), cutAt: new Date(now()).toISOString(), lastAt, cuts: 1, stalled: progress ? 0 : 1, acted };
+      const e: ResumeEntry = { id: r.id, sessionId: r.sessionId, objective: r.objective, ...(r.mode ? { mode: r.mode } : {}), ...(r.freeOnly ? { freeOnly: true } : {}), cutAt: new Date(now()).toISOString(), lastAt, cuts: 1, stalled: progress ? 0 : 1, acted };
       entries.push(e);
       seen.add(e);
     }
@@ -215,9 +216,9 @@ export function createResumeDesk(app: DeskApp, o: { signal: AbortSignal; now?: (
       e.running = true;
       save();
       app.logger.info("task_resumed", { taskId: e.id, sessionId: e.sessionId, cuts: e.cuts, unknown: before.length });
-      const { say: _say, signal: _signal, ...rest } = opts;
+      const { say: _say, signal: _signal, quoted, ...rest } = opts;
       const mode = e.mode === "deepcode" ? { deepcode: true } : e.mode === "ultracode" ? { ultracode: true } : {};
-      const reply = await app.orchestrator.handle(session, there ? "continue" : e.objective, { ...rest, ...mode, signal, ...(there ? { resume: true, carriedOn: true } : {}) });
+      const reply = await app.orchestrator.handle(session, there ? "continue" : e.objective, { ...rest, ...mode, ...(e.freeOnly ? { freeOnly: true } : {}), signal, ...(there ? { resume: true, carriedOn: true } : quoted?.length ? { quoted } : {}) }); // carried on, the conversation has the quote
       drop(e);
       app.recovery.ok(`task:${e.id}`);
       const open = before.filter((a) => !reply.text.includes(`${a.tool}: outcome unknown`)); // the answer's own record names it already

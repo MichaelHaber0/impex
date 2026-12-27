@@ -42,6 +42,7 @@ export class Accounts {
   private db: DatabaseSync;
   private key: Buffer;
   private snapshots = new WeakMap<Account, string>();
+  private readonly deleted: ((account: string) => void)[] = [];
 
   constructor(file: string, key: Buffer) {
     if (key.length !== 32) throw new Error("Public IMPEX needs a 32-byte account encryption key.");
@@ -393,7 +394,10 @@ export class Accounts {
       this.db.prepare("DELETE FROM registrations WHERE phone = (SELECT phone FROM accounts WHERE id = ?)").run(id);
       this.db.prepare("DELETE FROM accounts WHERE id = ?").run(id);
     });
+    for (const f of this.deleted) f(id);
   }
+  /** Is told of every account that was deleted, to let go what is held in memory about it. */
+  whenDeleted(f: (account: string) => void) { this.deleted.push(f); }
 
   queue(id: string, sender: string, text: string, now: number, receivedAt?: number) {
     this.db.prepare("INSERT OR IGNORE INTO whatsapp_jobs (id, payload, created, ready) VALUES (?, ?, ?, ?)")

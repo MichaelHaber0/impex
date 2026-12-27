@@ -18,6 +18,8 @@ import { authorizationUrl, discoverAuth, exchangeCode, pkce, refreshTokens, regi
 import { mcpTools } from "../mcp/tools.ts";
 import type { Logger } from "../shared/logger.ts";
 import type { Tool, ToolRegistry } from "../tools/registry.ts";
+import { keepSitePrivate } from "../models/private-data.ts";
+import { findApi } from "./apis.ts";
 import { findInCatalog } from "./catalog.ts";
 import { apiBase, apiBaseTools, apiMethod, apiTool, isPublicApiUrl, probeApi, type ApiBase, type ApiMethod, type ProbeResult } from "./api.ts";
 import { createDeviceStore } from "./device-store.ts";
@@ -431,6 +433,7 @@ export function createConnections(o: ConnectionsOptions): Connections {
     if (state.formSeenAt || state.signedInAt) {
       const signedInAt = state.signedInAt ?? at;
       device.setBrowser(c.name, { ...state, signedInAt });
+      keepSitePrivate(c.url);
       const first = l.status !== "connected";
       Object.assign(l, { status: "connected", evidence: { kind: "sign_in_seen", at, credentialPresented: false } });
       delete l.error;
@@ -618,6 +621,12 @@ export function createConnections(o: ConnectionsOptions): Connections {
     };
   }
 
+  /** E-93: what a service answers to his key or sign-in is his business data, unless it is known to hold none. */
+  const marked = <T extends Tool<any>>(c: StoredConnection, tools: T[]): T[] => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const known = c.api || c.apiMethod ? findApi(c.url) : findInCatalog(c.url);
+    return (c.credentialHeader || c.auth?.tokens) && !known?.notPrivate ? tools.map((t) => ({ ...t, privateOutput: true })) : tools;
+  };
+
   async function connect(c: StoredConnection, allowSignIn: boolean, prepared?: Prepared, probed?: ProbeResult): Promise<void> {
     drop(c.name);
     clearPending(c.name);
@@ -651,6 +660,7 @@ export function createConnections(o: ConnectionsOptions): Connections {
         if (!o.browser) Object.assign(l, { status: "error", error: "IMPEX's browser is not available on this computer." });
         else if (seen.signedInAt) {
           Object.assign(l, { status: "connected", evidence: { kind: "sign_in_seen", at: seen.signedInAt, credentialPresented: false } });
+          keepSitePrivate(c.url);
           delete l.error;
         } else {
           const pc = o.canUsePc?.() ? " While the PC is on, IMPEX can use the PC's browser instead." : "";
@@ -662,7 +672,7 @@ export function createConnections(o: ConnectionsOptions): Connections {
       if (c.api) {
         if (header) credentialValue(c);
         const base = apiOptions(c, l);
-        const tools = apiBaseTools(base).filter((t) => !o.tools.get(t.name));
+        const tools = marked<Tool<any>>(c, apiBaseTools(base)).filter((t) => !o.tools.get(t.name)); // eslint-disable-line @typescript-eslint/no-explicit-any
         if (!tools.length) throw new Error(noTools);
         o.tools.add(tools);
         o.tools.describeGroup(c.name, c.about);
@@ -691,7 +701,7 @@ export function createConnections(o: ConnectionsOptions): Connections {
             }
           },
         });
-        o.tools.add([tool]);
+        o.tools.add(marked(c, [tool]));
         o.tools.describeGroup(c.name, c.about);
         registerHint(c.name, [c.name, c.title]);
         Object.assign(l, { status: "configured", toolNames: [tool.name] });
@@ -761,7 +771,7 @@ export function createConnections(o: ConnectionsOptions): Connections {
       }, (tool, why) => { if (!header) o.logger.warn("mcp_tool_skipped", { server: c.name, tool, reason: why }); });
       if (!current(c, l)) return;
       // A stored connection may clash with a tool that appeared since: keep what does not clash.
-      const fresh = all.filter((t) => !o.tools.get(t.name));
+      const fresh = marked(c, all).filter((t) => !o.tools.get(t.name));
       if (fresh.length === 0) throw new Error(noTools);
       const primary = fresh[0]?.group ?? c.name;
       const groups = [primary];

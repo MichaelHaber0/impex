@@ -19,6 +19,8 @@ const server = z
     trustedHosts: z.array(z.string().regex(/^[a-z0-9.-]{3,100}$/i, "a host name like console.groq.com")).max(60).optional(),
     /** The server drives a UI (a browser): its clicks and key presses are the user's own request when he asked for them (ADR-0087), and descriptive targets are resolved to snapshot refs. */
     uiControl: z.boolean().optional(),
+    /** Whether what it returns is his private business data (E-93). Default: true when `env` hands it a ${VAR} (a key of his). */
+    private: z.boolean().optional(),
   })
   .strict();
 
@@ -64,6 +66,7 @@ export function loadMcpConfig(path: string, env: Record<string, string | undefin
     const missing: string[] = [];
     if (cfg.env) c.env = Object.fromEntries(Object.entries(cfg.env).map(([k, v]) => [k, expand(v, env, missing)]));
     if (missing.length) c.missingEnv = missing;
+    if (cfg.private ?? Object.values(cfg.env ?? {}).some((v) => /\$\{\w+\}/.test(v))) c.private = true;
     out[name] = c;
   }
   return out;

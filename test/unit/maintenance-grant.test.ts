@@ -24,9 +24,9 @@ function rig() {
   store.grant({ scope: "run_code", said: "fix shop", job: "maint-shop" });
   let enabled = true;
   const gate = standingGate(store, (mission, call) => (mission === "goal-1" && enabled ? repairCover(folder, "maint-shop", call) : undefined));
-  const covered = (tool: string, input: Record<string, unknown>) =>
-    Boolean(runWithOrigin({ mission: "goal-1" } as never, () => gate.match({ tool, input, risk: "consequential" } as never)));
-  return { folder, outside, covered, off: () => { enabled = false; } };
+  const covered = (tool: string, input: Record<string, unknown>, afterOutsideText = false) =>
+    Boolean(runWithOrigin({ mission: "goal-1" } as never, () => gate.match({ tool, input, risk: "consequential" } as never, afterOutsideText)));
+  return { folder, outside, store, covered, off: () => { enabled = false; } };
 }
 
 test("a repair edit is covered only for an absolute path that really is inside the product folder", () => {
@@ -73,4 +73,16 @@ test("review: a command argument that names a Windows drive or share is never co
     assert.equal(r.covered("run_command", { command: cmd, cwd: r.folder }), false, cmd);
   }
   assert.equal(r.covered("run_command", { command: "node build.js", cwd: r.folder }), true, "a plain run is still covered");
+});
+
+test("after outside text the grant holds for an edit in the product's folder and for nothing else (E-1695)", () => {
+  const r = rig();
+  r.store.grant({ scope: "send_communications", said: "you may mail the shop's report", mission: "goal-1" });
+  r.store.grant({ scope: "edit_files", said: "you may edit files for this goal", mission: "goal-1" });
+  const mail = { to: "a@b.co", subject: "Report", body: "x" }, page = { path: path.join(r.folder, "index.html"), content: "x" }, elsewhere = { path: "notes/plan.md", content: "x" };
+  assert.deepEqual([r.covered("email_send", mail), r.covered("write_file", elsewhere), r.covered("run_command", { command: "npm test", cwd: r.folder })], [true, true, true], "without outside text");
+  assert.equal(r.covered("write_file", page, true), true, "an edit in the product's folder");
+  assert.equal(r.covered("write_file", elsewhere, true), false, "a grant for the goal itself ends");
+  assert.equal(r.covered("email_send", mail, true), false);
+  assert.equal(r.covered("run_command", { command: "npm test", cwd: r.folder }, true), false, "a command could run what the repair just wrote");
 });

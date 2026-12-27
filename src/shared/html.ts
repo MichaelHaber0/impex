@@ -1,5 +1,6 @@
 // HTML → plain text for web pages (one line) and email (paragraphs kept). No dependency, no DOM:
 // good enough for reading, not a sanitizer — the result is still untrusted text.
+import { mayAct } from "./acting-links.ts";
 
 const ENTITIES: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", euro: "€", copy: "©", reg: "®",
@@ -91,7 +92,7 @@ export interface PageLink { text: string; url: string }
 const MAX_LINKS = 12;
 const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
 
-/** Where the page's own text points: absolute addresses, at most a dozen, those that share words with the title first. */
+/** Where the page's own text points to read on: absolute addresses, at most a dozen, those that share words with the title first. */
 function linksOf(html: string, base: string, title: string): PageLink[] {
   const own = new URL(base);
   own.hash = "";
@@ -112,7 +113,7 @@ function linksOf(html: string, base: string, title: string): PageLink[] {
     url.hash = ""; // names a place on the page; it is not part of what is fetched
     if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.href === own.href || url.href.length > 200) continue;
     const text = htmlToText(inner).slice(0, 80).trim();
-    if (text.length < 2 || found.has(url.href)) continue;
+    if (text.length < 2 || found.has(url.href) || mayAct(text, url, own)) continue;
     found.set(url.href, { text, url: url.href, score: [...words(text)].filter((w) => about.has(w)).length });
   }
   return [...found.values()].sort((a, b) => b.score - a.score).slice(0, MAX_LINKS).map(({ text, url }) => ({ text, url }));

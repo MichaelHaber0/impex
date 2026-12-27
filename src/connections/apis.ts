@@ -30,6 +30,8 @@ export interface ApiEntry {
   docs: string;
   /** The API can move or spend money: every request that is not a read asks first, whatever the autonomy level. */
   money?: boolean;
+  /** Designs, code, hosting or public data only: see CatalogEntry.notPrivate (E-93). */
+  notPrivate?: true;
 }
 
 const bearer = { header: "authorization", prefix: "Bearer " } as const;
@@ -111,7 +113,7 @@ export const API_CATALOG: readonly ApiEntry[] = [
     about: "Webflow sites, CMS collections and items", keywords: ["webflow"],
     keyLabel: "Webflow site API token", keyUrl: "https://developers.webflow.com/data/reference/authentication/site-token", docs: "https://developers.webflow.com/data/reference/rest-introduction",
     help: "In the site's settings: Apps and integrations, API access, generate a token." },
-  { id: "figma", title: "Figma", base: "https://api.figma.com", header: "x-figma-token", probe: "/v1/me",
+  { id: "figma", notPrivate: true, title: "Figma", base: "https://api.figma.com", header: "x-figma-token", probe: "/v1/me",
     about: "Figma files, comments and components (read)", keywords: ["figma"],
     keyLabel: "Figma personal access token", keyUrl: "https://www.figma.com/settings", docs: "https://www.figma.com/developers/api",
     help: "Settings, Security: generate a personal access token." },
@@ -119,11 +121,11 @@ export const API_CATALOG: readonly ApiEntry[] = [
     about: "a Discord bot's servers, channels and messages", keywords: ["discord"],
     keyLabel: "Discord bot token", keyUrl: "https://discord.com/developers/applications", docs: "https://discord.com/developers/docs/reference",
     help: "Create an application, add a bot, copy the bot token and invite the bot to your server." },
-  { id: "bitly", title: "Bitly", base: "https://api-ssl.bitly.com/v4", ...bearer, probe: "/user",
+  { id: "bitly", notPrivate: true, title: "Bitly", base: "https://api-ssl.bitly.com/v4", ...bearer, probe: "/user",
     about: "Bitly short links and click statistics", keywords: ["bitly", "bit.ly"],
     keyLabel: "Bitly access token", keyUrl: "https://app.bitly.com/settings/api/", docs: "https://dev.bitly.com/api-reference",
     help: "Settings, API: generate an access token." },
-  { id: "gitlab", title: "GitLab", base: "https://gitlab.com/api/v4", ...bearer, probe: "/user",
+  { id: "gitlab", notPrivate: true, title: "GitLab", base: "https://gitlab.com/api/v4", ...bearer, probe: "/user",
     about: "GitLab projects, issues, merge requests and pipelines", keywords: ["gitlab"],
     keyLabel: "GitLab personal access token", keyUrl: "https://gitlab.com/-/user_settings/personal_access_tokens", docs: "https://docs.gitlab.com/api/rest/",
     help: "Choose read_api for reading only, or api for full access." },
@@ -135,11 +137,11 @@ export const API_CATALOG: readonly ApiEntry[] = [
     about: "PagerDuty incidents, services and on-call schedules", keywords: ["pagerduty"],
     keyLabel: "PagerDuty API key", keyUrl: "https://docs.pagerduty.com/account-admin/api-access-keys", docs: "https://developer.pagerduty.com/api-reference/",
     help: "Integrations, API Access Keys: create a key (read-only if IMPEX should only look)." },
-  { id: "cloudflare", title: "Cloudflare", base: "https://api.cloudflare.com/client/v4", ...bearer, probe: "/user/tokens/verify",
+  { id: "cloudflare", notPrivate: true, title: "Cloudflare", base: "https://api.cloudflare.com/client/v4", ...bearer, probe: "/user/tokens/verify",
     about: "Cloudflare zones, DNS records, Workers and settings", keywords: ["cloudflare"],
     keyLabel: "Cloudflare API token", keyUrl: "https://dash.cloudflare.com/profile/api-tokens", docs: "https://developers.cloudflare.com/api/",
     help: "Create a token from a template or with only the permissions and zones IMPEX needs." },
-  { id: "vercel", title: "Vercel", base: "https://api.vercel.com", ...bearer, probe: "/v2/user",
+  { id: "vercel", notPrivate: true, title: "Vercel", base: "https://api.vercel.com", ...bearer, probe: "/v2/user",
     about: "Vercel projects, deployments, domains and logs", keywords: ["vercel"],
     keyLabel: "Vercel access token", keyUrl: "https://vercel.com/account/settings/tokens", docs: "https://vercel.com/docs/rest-api",
     help: "Create a token scoped to your account or one team." },
@@ -147,7 +149,7 @@ export const API_CATALOG: readonly ApiEntry[] = [
     about: "Netlify sites, deploys and forms", keywords: ["netlify"],
     keyLabel: "Netlify personal access token", keyUrl: "https://app.netlify.com/user/applications", docs: "https://open-api.netlify.com/",
     help: "User settings, Applications: new access token." },
-  { id: "render", title: "Render", base: "https://api.render.com/v1", ...bearer, probe: "/owners",
+  { id: "render", notPrivate: true, title: "Render", base: "https://api.render.com/v1", ...bearer, probe: "/owners",
     about: "Render services, deploys and logs", keywords: ["render.com"],
     keyLabel: "Render API key", keyUrl: "https://dashboard.render.com/u/settings", docs: "https://api-docs.render.com/reference/introduction",
     help: "Account settings, API Keys: create a key." },
@@ -155,11 +157,11 @@ export const API_CATALOG: readonly ApiEntry[] = [
     about: "Supabase projects and their settings (the management API)", keywords: ["supabase"],
     keyLabel: "Supabase access token", keyUrl: "https://supabase.com/dashboard/account/tokens", docs: "https://supabase.com/docs/reference/api/introduction",
     help: "Account, Access Tokens: generate a token." },
-  { id: "digitalocean", title: "DigitalOcean", base: "https://api.digitalocean.com", ...bearer, probe: "/v2/account", money: true,
+  { id: "digitalocean", notPrivate: true, title: "DigitalOcean", base: "https://api.digitalocean.com", ...bearer, probe: "/v2/account", money: true,
     about: "DigitalOcean droplets, apps, domains and billing", keywords: ["digitalocean", "digital ocean"],
     keyLabel: "DigitalOcean personal access token", keyUrl: "https://cloud.digitalocean.com/account/api/tokens", docs: "https://docs.digitalocean.com/reference/api/",
     help: "Choose read scope unless IMPEX should create things: new droplets cost money, so IMPEX asks you before any change." },
-  { id: "apify", title: "Apify", base: "https://api.apify.com/v2", ...bearer, probe: "/users/me", money: true,
+  { id: "apify", notPrivate: true, title: "Apify", base: "https://api.apify.com/v2", ...bearer, probe: "/users/me", money: true,
     about: "Apify actors, runs and datasets", keywords: ["apify"],
     keyLabel: "Apify API token", keyUrl: "https://console.apify.com/settings/integrations", docs: "https://docs.apify.com/api/v2",
     help: "Settings, API and Integrations: copy a token. Actor runs use your Apify credits, so IMPEX asks you before starting one." },

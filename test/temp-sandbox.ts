@@ -14,6 +14,9 @@ if (tooOld) {
   process.exit(1);
 }
 
+// Tests start IMPEX's programs with settings of their own, also when IMPEX itself runs them (run_checks): that is no second IMPEX (ADR-0408).
+delete process.env.IMPEX_STARTED_BY;
+
 const realTmp = os.tmpdir();
 const sandbox = fs.mkdtempSync(path.join(realTmp, "impex-test-run-"));
 

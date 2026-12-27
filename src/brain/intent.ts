@@ -3,6 +3,17 @@
 // mean a minute's wait, that turn is worth saving. Deterministic: a word list per group, nothing learned.
 import type { ToolGroup } from "../tools/registry.ts";
 import { aboutShortcuts, asksForShortcut } from "../shortcuts/asked.ts";
+import { LINK_WORDS } from "../shared/link-words.ts";
+import { aboutModelTest } from "../shared/model-test-words.ts";
+import { MONEY_WORDS } from "../shared/money-words.ts";
+import { MOVING_OR_SOUND } from "../shared/moving-words.ts";
+import { NEWS_WORDS } from "../shared/news-words.ts";
+import { PICTURE_WORDS } from "../shared/picture-words.ts";
+import { PLACE_WORDS } from "../shared/place-words.ts";
+import { PROGRAM_WORDS } from "../shared/program-words.ts";
+import { aboutSong } from "../shared/song-words.ts";
+import { readable } from "../shared/typos.ts";
+import { WATCH_WORDS } from "../shared/watch-words.ts";
 
 const HINTS: Record<string, { test(text: string): boolean }> = {
   // iPhone shortcuts people ask for (ADR-0384), not the ones IMPEX uses to work his phone (group iphone).
@@ -15,9 +26,14 @@ const HINTS: Record<string, { test(text: string): boolean }> = {
   toolmaker: /\b((create|write|make|build)\s+(yourself\s+)?(a\s+|your own\s+)?(new\s+)?(tool|script)|custom tool|your own tools?|run_tool|create_tool)\b/i,
   adapters: /\b(adapters?|no tool (?:for|to)|missing (?:tool|capability|capabilities)|build (?:yourself )?an? (?:integration|connector|adapter)|(?:a|the) tool (?:for|that) (?:\w+ ){0,3}(?:doesn.t|does not) exist)\b/i,
   iphone: /\b(i ?phones?|my (?:phone|cell)(?:'s)?|alarms?|timers?|flash ?light|torch|brightness|low power|do not disturb|from my (?:own )?(?:phone )?number|where am i)\b/i,
-  goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone)|while (my |the )?(pc|computer|laptop) is (off|asleep|closed))\b/i,
+  goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|sleeping|out|gone|driving|at (work|school)|in (class|a meeting))|while (my |the )?(pc|computer|laptop) is (off|asleep|closed))\b/i,
   contacts: /\b(contacts?|customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?|who is|who's|who was|relationship|crm|address book|phone number|email address|follow[- ]?up with|last (talked|spoke|emailed|heard)|introduce|reach out|write to|email (him|her|them)|my (brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i,
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?|owes?|owed|owing|overdue|unpaid|receivables?|expenses?|transactions?|bank statements?|kpis?|content calendar|posting plan)\b/i,
+  // Exact work for a small program, and calendar or contact files for his phone (ADR-0400).
+  program: PROGRAM_WORDS,
+  moving: MOVING_OR_SOUND,
+  links: LINK_WORDS,
+  cards: /\b(?:ics|v-?cards?|vcf|(?:contact|business) cards?|contact files?|invit(?:e|ation)s?|calendar (?:files?|events?|invites?|entr(?:y|ies))|(?:add|put|save|send|make|create|export|turn|block)\b[^.?!\n]{0,80}\b(?:calendars?|events?|appointments?|contacts?))\b/i,
   // The website and app builder (ADR-0245): building, previewing and testing a site in a real browser.
   // Read-only business analyses over files in a workspace (ADR-0270): pricing, stock, orders, supplier quotes, reconciliation, competitor prices.
   bizops: /\b(pricing (?:analysis|review|check|strategy|report)|(?:my|our) (?:pricing|prices|margins?|inventory)|(?:check|review|analy[sz]e|optimi[sz]e) (?:my |our |the )?(?:prices|pricing|margins?)|(?:profit|gross|minimum) margins?|markups?|inventory (?:report|levels?|check|analysis|count)|stock ?levels?|stock[- ]?outs?|out of stock|reorder\w*|dead stock|days of cover|orders? report|report on (?:my |our |the )?orders|(?:late|stuck|overdue) orders|supplier quotes?|(?:compare|rank) (?:the |my |our )?(?:supplier|vendor) (?:quotes|prices|offers)|landed cost|reconcil(?:e|ed|ing|iation)s?\b[^.?!]{0,60}\b(?:books|bank|accounts?|ledger|statements?|payments?|invoices?|spreadsheets?|transactions?)|bank statements? (?:against|vs\.?|with) (?:the |my |our )?(?:ledger|books|accounts)|competitors?'? (?:prices|pricing|price changes|monitoring)|(?:monitor|track|watch) (?:my |our |the )?competitors?)\b/i,
@@ -39,7 +55,7 @@ const HINTS: Record<string, { test(text: string): boolean }> = {
   code: /\b(downloads?|open[- ]source|libraries|library|packages?|clone|github|repos?|cod(e|ing)|program(s|ming)?|scripts?|functions?|bugs?|debug\w*|compil\w*|refactor\w*|repo(sitory|s)?|git(hub)?|commits?|pull requests?|typescript|javascript|python|java|c\+\+|c#|rust|golang|html|css|react|next\.?js|node(\.?js)?|npm|pip|sql|apis?|endpoints?|unit tests?|test suite|lint\w*|stack ?trace|exceptions?|implement\w*|web ?(site|page|app)s?|front[- ]?end|back[- ]?end|database|algorithms?|regex\w*|json|yaml|docker|deploy\w*|software|developer|source|dev ?server|localhost|background process(es)?)\b/i,
   self: /\b(tell claude|report (it|this|that|the (bug|problem|error)) to claude|(have|get|ask) claude to|claude (should )?(fix|look at)|your(self| own)? ?(code|source|program|software)|(edit|change|improve|update|upgrade|modify|fix|rewrite|extend|patch|restart|rebuild) (yourself|impex)|(edit|change|improve|update|upgrade|modify|fix|rewrite|extend) your (own )?(code|source|ui|interface|website|window|tools?|prompt|design|look)|self[- ]?(edit|update|modif\w+|upgrade|improve\w*)|impex('s)? (code|source|ui|repo|window|website)|to (yourself|impex)\b|undo (your|the) (last )?(change|update|edit)s?)\b/i,
   library: /\b(skill library|find a skill|search (the )?skills|plugins?|last time|earlier conversation|past conversations?|we (discussed|talked about)|what did (i|we) (say|ask|decide)|remember when|do you remember)\b/i,
-  schedule: /\b(to-?do|(tick|cross|check)(ed)? off|grocer(y|ies)|shopping|checklist|(my|the|a|new) (\w+ )?list\b|calendar|my (day|week|schedule|meetings?)|meetings?|appointments?|events?|remind(er)?s?|schedul\w*|every (day|morning|evening|night|hour|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+ ?(min|minutes?|hours?))|tomorrow|tonight|daily|weekly|hourly|alarm|timer|later today|in \d+ ?(min|minutes?|hours?|days?)|at \d{1,2}(:\d{2})? ?(am|pm)?|watch|monitor|keep an eye|let me know when|tell me when|notify me|alert me|whenever|as soon as|goes down|is down|comes back up|price (drops|changes)|cancel (the|my)|briefing)\b/i,
+  schedule: /\b(snooz\w*|postpon\w*|re-?schedul\w*|(move|push|shift|bump) (it|that|this|my|the)|(remind|tell|ask) me (again|later)|(am|are|when|if) (i|we) (\w+ )?(free|busy|available)|availab\w+|free (time|slots?)|double[- ]?book\w*|clash\w*|overdue|deadlines?|due|to-?do|(tick|cross|check)(ed)? off|grocer(y|ies)|shopping|checklist|(my|the|a|new) (\w+ )?list\b|calendar|my (day|week|schedule|meetings?)|meetings?|appointments?|events?|remind(er)?s?|schedul\w*|every (day|morning|evening|night|hour|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+ ?(min|minutes?|hours?))|tomorrow|tonight|daily|weekly|hourly|alarm|timer|later today|in \d+ ?(min|minutes?|hours?|days?)|at \d{1,2}(:\d{2})? ?(am|pm)?|watch|monitor|keep an eye|let me know when|tell me when|notify me|alert me|whenever|as soon as|goes down|is down|comes back up|price (drops|changes)|cancel (the|my)|briefing)\b/i,
 };
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -63,14 +79,36 @@ export function registerNeeds(group: string, needs: string[]): void {
 const CODING_TASK = /\b(npm (?:run )?test|node --test|pytest|unit tests?|test suite|failing tests?|tests? (?:pass|fail)\w*|(?:write|add|run) (?:the |some |your )?tests?|source code|the code\b|refactor\w*|debug\w*|stack ?trace|bugs?\b|\w+\.(?:js|ts|tsx|jsx|py|rs|go|java|rb|php|cs|cpp|sh)\b)/i;
 /** For a coding request, the words a group needs to be wanted at all (the group's general words are too common in code). */
 const OWN_WORDS: Record<string, RegExp> = {
+  program: /\b(sudokus?|simulat\w+|dice|(?:random|strong) (?:\w+ )?(?:passwords?|numbers?|names?|winners?)|secret santa|raffles?)\b/i,
+  moving: /\b(gifs?|mp3|mp4|ring ?tones?)\b/i,
+  links: /\b(uber|lyft|doordash|my (?:package|parcel)|(?:get|call|book|order|find) me an? \w+)\b/i,
   bizops: /\b(pricing|margins?|inventory|stock ?levels?|reorder\w*|suppliers?|competitors?|reconcil\w*)\b/i,
   maintenance: /\b(uptime|keep (it|my \w+|the \w+) (running|working|healthy|up)|monitor (my |the )?(site|app|api|website|product)s?|(site|app|website|product) maintenance)\b/i,
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|datasets?|data ?set|pivot|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|bank statements?|dedupe|de-?duplicate)\b/i,
   lookup: /\b(directions?|translat\w*|dictionary|synonyms?|holidays?|qr ?codes?|whois|stocks?|bitcoin|ethereum|crypto\w*|air quality|wayback|research|papers?|books?)\b/i,
-  goals: /\b(goals?|missions?|in the background|overnight|keep working|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone))\b/i,
+  goals: /\b(goals?|missions?|in the background|overnight|keep working|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|sleeping|out|gone|driving|at (work|school)|in (class|a meeting)))\b/i,
+  // A log, a settings page, an event, a customer record, a rule or a plugin is what the code is about: on the live coding run of
+  // 2026-12-22 "reads a web server log" sent the 21 dashboard tools with every call (E-1540). These need a job for IMPEX itself,
+  // for his calendar, his people or his accounts.
+  dashboard: /\b(quiet hours|do not disturb|private routing|set ?up status|event log|autonomy|morning briefing|evening recap|news watch|model health|your (own )?(logs?|settings?|vault|memory)|impex(?:'s)? (?:\w+ )?(?:logs?|settings?)|(?:pending|open|waiting) approvals?|proposed (?:skills?|lessons?)|fix (?:the |your )?(?:setup|env)\b)/i,
+  schedule: /\b(remind me|(?:set|add|make) (?:me )?(?:an? |the )?(?:reminder|alarm|timer)|(?:my|our) (?:\w+ )?(?:calendar|day|week|schedule|meetings?|to-?do|(?:shopping|grocery) list)|grocer(?:y|ies)|shopping list|appointments?|every (?:day|morning|evening|night|weekday|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|tomorrow|tonight|later today|keep an eye|let me know when|(?:tell|notify|alert) me (?:when|if)|schedule (?:it|this|that|a (?:daily|weekly|nightly|run|task)))\b/i,
+  connections: /\b(connect (?:my|to my|me to|yourself|impex)|link (?:my|your)|hook (?:it |this |my \w+ )?up|sign in to my|mcp servers?|integrat\w* (?:it |this )?with my|(?:in|on|to|from) (?:my )?(?:notion|slack|linear|canva|jira|asana|trello|discord|dropbox|figma|hubspot|salesforce|airtable|zapier)|my (?:notion|slack|linear|canva|stripe|jira|asana|trello|discord|dropbox|figma|spotify|hubspot|salesforce|shopify|airtable|zapier)|(?:another|second|other|new) (?:g|e-?)mail account)\b/i,
+  contacts: /\b(my contacts?|address book|phone number of|follow[- ]?up with|reach out to|last (?:talked|spoke|emailed|heard)|(?:email|write to|text|call) (?:him|her|them|(?:the|my|our|all|every|each) (?:\w+ )?(?:customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?))|my (?:brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i,
+  rules: /\b(from now on|going forward|until (?:i say|i tell you|further notice)|standing (?:rules?|instructions?|orders?)|unmute|(?:stop|quit|no more) (?:\w+ ){0,2}(?:remind\w*|notif\w*|alert\w*|telling me|bugging me)|what did i tell you not|pre-?approv\w*|your rules?|(?:a |new )?rules? for you)\b/i,
+  models: /\b(groq|gemini|openrouter|cerebras|mistral|ollama|free (?:tier|apis?|llms?|models?|brains?)|your (?:models?|providers?|quota|limits?)|which (?:ai )?models? (?:are|do|can) you|out of (?:credits?|usage|tokens)|(?:token |your )?usage limits?)\b/i,
+  learning: /\b(improve yourself|self[- ]improve|post-?mortem|what went wrong|lessons? learned|learn from (?:this|that|it|your)|your (?:lessons?|mistakes?))\b/i,
+  library: /\b(skill library|find a skill|search (?:the )?skills|last time|earlier conversation|past conversations?|we (?:discussed|talked about)|what did (?:i|we) (?:say|ask|decide)|remember when|do you remember)\b/i,
+  business: /\b((?:my|our|the|his|her) (?:\w+ )?business(?:es)?(?! (?:logic|rules?|layer|objects?|cases?))|saunders|brevo|prospects?|emergency stop|stop everything)\b/i,
+  research: /\b(research|fact[- ]?check|(?:primary|reliable|credible) sources?|citations?|due diligence|market analysis|competitor analysis|literature review|how reliable)\b/i,
+  world: /\b(ask (?:chatgpt|claude)|second opinion|(?:generate|make|draw) (?:me )?an? (?:image|picture|logo)|wikipedia|(?:the|any|latest|today'?s) (?:news|headlines?)|exchange rate|who (?:is|was) [A-Z]?\w+)\b/i,
+  observe: /\b(observers?|watch[- ]only|instructure|homework|my (?:grades?|due dates?|canvas)|pairing code)\b/i,
+  delegation: /\b(sub-?agents?|delegat\w* (?:it|this|the)|team of|specialists?|deep (?:dive|research)|research|ultracode|in parallel)\b/i,
+  toolmaker: /\b(custom tool|your own tools?|run_tool|create_tool|(?:tool|script) for yourself|yourself (?:an? )?(?:new )?(?:tool|script))\b/i,
+  pet: /\b(desktop pet|(?:my|your|impex'?s?) pet)\b/i,
   // A timer, an alarm screen or an iPhone app is what the code is about; only a job for his own phone loads its tools (E-1190).
   iphone: /\b((?:on|from|to|with) my (?:i ?phone|phone|cell)|connect my i ?phone|do not disturb|flash ?light|low power|(?:set|start) (?:an? |the |my )?(?:alarm|timer) (?:for|at))\b(?!['’]s| app)/i,
   machines: /\b(cloud|computer use|which (machine|computer)|how much (ram|memory)|cpus?)\b/i,
+  songs: /\b(lyrics|(?:what|which|name (?:this|that|the)) song|sings?)\b/i,
   // Not checkout, login or sign up: in a coding request those name a function or a bug (E-407); a site's own name still loads it.
   browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|youtube|amazon|ebay|linkedin|twitter|facebook|instagram|reddit)\b/i,
   // The managed project workspaces (a sandbox with its own files) are for building deliverables; "your workspace" or "the project"
@@ -81,24 +119,47 @@ const OWN_WORDS: Record<string, RegExp> = {
 
 /** The groups whose tools this request will clearly need. Unknown groups (any MCP server) match by their own name. */
 export function groupsFor(text: string, groups: ToolGroup[]): string[] {
-  const t = text.slice(0, 2000);
+  // As typed, and as it was meant: "remnid me" wants the reminder tools as much as "remind me" does (E-1529).
+  const typed = text.slice(0, 2000), read = readable(typed);
+  const t = read === typed ? typed : `${typed}\n.\n${read}`;
   const names = new Set(groups.map((g) => g.name));
   // What a shortcut is to do ("texts Mom", "plays my playlist", "opens the site") is its content, not work for the contact,
   // music or browser tools, and with those in reach a model does the thing instead of making the shortcut.
   if (names.has("shortcuts") && asksForShortcut(t)) return ["shortcuts"];
   const wanted = groups
-    .filter((g) => (HINTS[g.name] ? HINTS[g.name]!.test(t) : new RegExp(`\\b${escape(g.name)}\\b`, "i").test(t)))
+    .filter((g) => (g.name === "songs" ? aboutSong(typed) || aboutSong(typed.split("\n", 1)[0]!) // the request a "continue" goes on with comes first
+      : HINTS[g.name] ? HINTS[g.name]!.test(t) : new RegExp(`\\b${escape(g.name)}\\b`, "i").test(t)))
     .map((g) => g.name);
+  // "Stress test every ai u got": his models, whatever he calls them (E-1840).
+  if (names.has("models") && !wanted.includes("models") && aboutModelTest(t)) wanted.push("models");
+  if (names.has("schedule") && !wanted.includes("schedule") && WATCH_WORDS.test(t)) wanted.push("schedule");
+  if (!CODING_TASK.test(t)) {
+    if (names.has("world") && !wanted.includes("world") && (PICTURE_WORDS.test(t) || MONEY_WORDS.test(t) || NEWS_WORDS.test(t))) wanted.push("world");
+    if (names.has("lookup") && !wanted.includes("lookup") && PLACE_WORDS.test(t)) wanted.push("lookup"); // "sushi near union square" (E-1851)
+  }
   // A request that is plainly about code mentions invoices, totals, packages and folders as the thing it builds, and
   // everyday words must not load the data, lookup, goals, machines and browser tools on top of the coding ones: on the
   // coding evaluation (2026-12-09) that was half of every model call (about 33K of 70K characters) and the free models'
   // allowances ran out within one task (E-324). Such a group still loads when its own, specific words are there.
-  if (wanted.includes("code") && CODING_TASK.test(t)) {
+  const coding = CODING_TASK.test(t);
+  // A source file, a failing test or `npm test` says so as plainly as the word "code" does (E-1541).
+  if (coding && names.has("code") && !wanted.includes("code")) wanted.push("code");
+  if (coding) {
+    const narrow = wanted.includes("code") ? Object.keys(OWN_WORDS) : ["program", "moving", "links"];
     for (let i = wanted.length - 1; i >= 0; i--) {
-      const own = OWN_WORDS[wanted[i]!];
-      if (own && !own.test(t)) wanted.splice(i, 1);
+      if (narrow.includes(wanted[i]!) && !OWN_WORDS[wanted[i]!]!.test(t)) wanted.splice(i, 1);
     }
   }
   for (const g of [...wanted]) for (const also of NEEDS[g] ?? []) if (names.has(also) && !wanted.includes(also)) wanted.push(also);
   return wanted;
+}
+
+/**
+ * A request about code in the user's own folder, with no word that wants IMPEX's sandboxed project store (a document, a site, a
+ * sandbox, a workspace id). A model that loads the store anyway writes the program where the user does not find it, and then needs
+ * a shell command for every file it fetches back (E-1542, first seen as E-322).
+ */
+export function wantsOwnFolder(text: string): boolean {
+  const t = text.slice(0, 2000);
+  return CODING_TASK.test(t) && !OWN_WORDS.workspace!.test(t) && !OWN_WORDS.site!.test(t);
 }

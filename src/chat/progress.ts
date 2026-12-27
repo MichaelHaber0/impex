@@ -3,6 +3,7 @@
 // beyond the plan titles the model wrote for the person, so a web page cannot put words into a progress message.
 import type { StepRecord } from "../brain/agent.ts";
 import type { Plan } from "../brain/plan.ts";
+import { taskHoldsPrivate } from "../models/private-data.ts";
 
 const PHRASES: Array<[RegExp, string]> = [
   [/^(?:web_search|search_web|research|deep_research)/, "searching the web"],
@@ -38,6 +39,8 @@ export interface Progress {
   planLine(): string | undefined;
   /** One line for the person: where the work stands, with no tool output in it. */
   line(): string;
+  /** The same for the prompt of another conversation: the steps of a task that holds his private data are not named there (E-1498). */
+  lineElsewhere(): string;
 }
 
 export function createProgress(): Progress {
@@ -46,13 +49,22 @@ export function createProgress(): Progress {
   let failed = 0;
   let last: string | undefined;
   const live = () => (plan?.steps ?? []).filter((s) => s.status !== "superseded" && s.status !== "skipped");
-  const planLine = () => {
+  let isPrivate = false;
+  const planLine = (named = true) => {
     const all = live();
     if (!all.length) return undefined;
     const done = all.filter((s) => s.status === "done").length;
     const current = all.find((s) => s.status === "in_progress") ?? all.find((s) => s.status === "pending");
-    const title = current ? cleanTitle(current.title) : "";
+    const title = current && named ? cleanTitle(current.title) : "";
     return `${done} of ${all.length} steps done${title ? `, now: ${title}` : ""}`;
+  };
+  const line = (named = true) => {
+    const parts: string[] = [];
+    const p = planLine(named);
+    if (p) parts.push(p);
+    if (last) parts.push(`last: ${last}`);
+    if (!parts.length) return steps ? `${steps} actions so far` : "just getting started";
+    return parts.join("; ") + (steps > 3 ? ` (${steps} actions so far)` : "");
   };
   return {
     onStep(step) {
@@ -60,16 +72,10 @@ export function createProgress(): Progress {
       if (!step.ok && !step.denied) failed++;
       last = stepPhrase(step.tool);
     },
-    onPlan(next) { plan = next; },
+    onPlan(next) { plan = next; isPrivate ||= taskHoldsPrivate(); },
     counts: () => ({ steps, failed }),
-    planLine,
-    line() {
-      const parts: string[] = [];
-      const p = planLine();
-      if (p) parts.push(p);
-      if (last) parts.push(`last: ${last}`);
-      if (!parts.length) return steps ? `${steps} actions so far` : "just getting started";
-      return parts.join("; ") + (steps > 3 ? ` (${steps} actions so far)` : "");
-    },
+    planLine: () => planLine(),
+    line: () => line(),
+    lineElsewhere: () => line(!isPrivate),
   };
 }

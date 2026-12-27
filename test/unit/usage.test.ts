@@ -88,6 +88,28 @@ test("todaySpentUsd sums only today's lines from an existing file", () => {
   assert.equal(usage.todaySpentUsd(), 1);
 });
 
+test("the paid Claude help stands in the record of the day, not in what the daily budget is held against, also after a restart", () => {
+  const today = new Date(2026, 10, 9, 9, 30).toISOString();
+  const paid = JSON.stringify({ ...JSON.parse(line(today, 0.4)), provider: "anthropic", model: "claude-sonnet-5-6" });
+  const { usage } = setup(`${line(today, 0.25)}\n${paid}\n`);
+  assert.equal(usage.todaySpentUsd(), 0.25);
+  assert.equal(usage.today().costUsd, 0.65);
+  usage.record(response({ provider: "anthropic", model: "claude-opus-5-6", costUsd: 0.1 }), "s");
+  assert.equal(usage.todaySpentUsd(), 0.25);
+  assert.equal(usage.today().costUsd, 0.75);
+});
+
+test("a new day begins with the whole daily budget", () => {
+  let now = new Date(2026, 10, 9, 23, 0).getTime();
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-usage-")), "usage.jsonl");
+  const usage = createUsageTracker({ file, logger: { warn: () => {} } as never, now: () => now });
+  usage.record(response({ costUsd: 0.25 }), "s");
+  assert.equal(usage.todaySpentUsd(), 0.25);
+  now += 2 * 3_600_000;
+  assert.equal(usage.todaySpentUsd(), 0);
+  assert.equal(usage.today().costUsd, 0);
+});
+
 test("malformed line warns with its line number and is skipped", () => {
   const today = new Date(2026, 10, 9, 9, 30).toISOString();
   const { usage, warnings } = setup(`${line(today, 0.5)}\n{"ts": broken\n${line(today, 0.25)}\n`);

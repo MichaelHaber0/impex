@@ -11,7 +11,8 @@ import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { Photon } from "@photon-ai/api";
-import { createAggregator, isStopInstruction, replyContextLine } from "../photon/aggregate.ts";
+import { createAggregator, isStopInstruction } from "../photon/aggregate.ts";
+import { replyContextLine } from "../shared/quoted.ts";
 import { assertPhotonSendBody, photonRequestAllowed } from "../photon/capabilities.ts";
 import { inspectAttachment } from "../photon/attachments.ts";
 import { createPhotonDelivery } from "../photon/delivery.ts";
@@ -92,8 +93,8 @@ export interface PublicIMessageOptions {
 export interface Delivered { origin?: string; exact?: boolean; files?: readonly TurnFile[] }
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-/** A checked incoming attachment: voice notes are "audio", pictures "image", anything else that passed the checks "file". */
-export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string }
+/** A checked incoming attachment: voice notes and sound files (`shared`) are "audio", pictures "image", anything else that passed the checks "file". */
+export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string; shared?: boolean }
 export interface TurnFile { name: string; mime: string; bytes: Buffer }
 /**
  * `voice`: the reply as a voice note, with the words it says (texted instead when the note cannot be sent); `reply` is then
@@ -148,7 +149,7 @@ const KEPT_NOTE_MS = 10 * 60_000, WAKES = 4;
 const LOG_MS = 10 * 60_000;
 /** A turn that is still using its tools after this long says once what it is doing. */
 const PROGRESS_MS = 25_000;
-const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", read_page: "Still reading up on this.", make_document: "I'm writing the document now.", make_shortcut: "Still building your shortcut.", writing: "I'm writing it now. A long text takes me a minute or two." };
+const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", find_places: "Still looking on the map.", find_song: "Still looking for that song.", read_page: "Still reading up on this.", make_document: "I'm writing the document now.", make_picture: "I'm drawing it. It can take a minute.", make_shortcut: "Still building your shortcut.", writing: "I'm writing it now. A long text takes me a minute or two." };
 const BUSY = "I'm still on your last message; I'll answer this one next. Send stop to cancel.";
 const NOTHING_RUNS = "Nothing is running. To disconnect IMPEX and delete your data here, text STOP in capitals.";
 const NO_ANSWER = "I couldn't answer that just now. Send it again in a minute.";
@@ -302,7 +303,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     if (!checked.ok) return checked.reason ?? "I could not use that file.";
     const kind = voice || AUDIO_KINDS.has(checked.kind) ? "audio" : IMAGE_KINDS.has(checked.kind) ? "image" : "file";
     if (kind === "image" && bytes.length > IMAGE_MAX) return PICTURE_TOO_BIG;
-    return { kind, mime: checked.mediaType, bytes, name: checked.name };
+    return { kind, mime: checked.mediaType, bytes, name: checked.name, ...(kind === "audio" && !voice ? { shared: true } : {}) };
   }
 
   async function typing(chat: string) {

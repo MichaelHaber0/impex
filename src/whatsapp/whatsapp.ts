@@ -4,6 +4,7 @@
 // - Only allowlisted sender numbers (wa_id) for our own phone number id are served; strangers are logged and ignored.
 // - Conversation handling (sessions, queue, /new, yes/no approvals) is shared with Telegram (src/chat/hub.ts).
 // - The historical transport requires explicit injection and has no live default.
+import { readStart } from "../shared/read-start.ts";
 import http from "node:http";
 import path from "node:path";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -45,8 +46,8 @@ export function createWhatsAppApi(o: { token: string; phoneNumberId: string; ver
       return { data: Buffer.from(await res.arrayBuffer()), mime: info.mime_type ?? "application/octet-stream" };
     },
     async sendFile(to, file, caption) {
-      const fsm = await import("node:fs");
-      const data = fsm.readFileSync(file);
+      const { data, more } = readStart(file, 100 * 1024 * 1024); // WhatsApp's own limit for a document
+      if (more) throw new Error("That file is larger than 100 MB.");
       const image = /\.(png|jpe?g)$/i.test(file) && data.length < 5 * 1024 * 1024;
       const mime = image ? (/\.png$/i.test(file) ? "image/png" : "image/jpeg") : "application/octet-stream";
       const form = new FormData();
@@ -150,7 +151,7 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
         if (!app.voice.canTranscribe()) return void (await hub.send(from, "I cannot listen to voice notes in this setup. Please type it."));
         const text = await app.voice.transcribe(data, mime.split(";")[0]!, opts.signal);
         if (!text) return void (await hub.send(from, "I could not make out any words in that recording."));
-        if (forwarded(m)) { const held = holdForwarded(inbox, text); return hub.onMessage(from, held.text, held.attachments); }
+        if (forwarded(m)) { const held = holdForwarded(inbox, app.safeword.clean(text)); return hub.onMessage(from, held.text, held.attachments); }
         return hub.onMessage(from, text);
       }
       const fsm = await import("node:fs");
@@ -160,7 +161,7 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
       const saved = path.join(folder, `${Date.now().toString(36)}-${(media!.filename ?? `file.${ext}`).replace(/[^\w.\- ]/g, "_")}`);
       fsm.writeFileSync(saved, data);
       const image = /^image\/(png|jpeg|webp)$/.test(mime) && data.length < 5 * 1024 * 1024 ? { mediaType: mime as "image/png" | "image/jpeg" | "image/webp", data: data.toString("base64") } : undefined;
-      const held = forwarded(m) && media!.caption?.trim() ? holdForwarded(inbox, media!.caption.trim()) : undefined;
+      const held = forwarded(m) && media!.caption?.trim() ? holdForwarded(inbox, app.safeword.clean(media!.caption.trim())) : undefined;
       hub.onMessage(from, held?.text ?? media!.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved, ...(held?.attachments.files ?? [])] });
     } catch (e) {
       app.logger.warn("whatsapp_media_failed", { detail: e instanceof Error ? e.message : String(e) });
@@ -230,7 +231,7 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
           }
           if (forwarded(m)) {
             app.logger.info("whatsapp_forwarded_held", {});
-            const held = holdForwarded(inbox, text);
+            const held = holdForwarded(inbox, app.safeword.clean(text));
             hub.onMessage(m.from, held.text, held.attachments);
           } else hub.onMessage(m.from, text);
         }

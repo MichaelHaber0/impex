@@ -3,6 +3,9 @@
 // spec is checked before anything is written: placeholder text, unknown links, bad addresses and pictures without alt
 // text come back as plain errors the model fixes, so they never reach a page.
 import { z } from "zod";
+import { attributesIn, formTargets, type FormTarget } from "./markup.ts";
+import { ownersWords } from "./owner-words.ts";
+import { unfinished } from "./unfinished.ts";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const slugRe = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -24,25 +27,40 @@ export const imageSchema = z.object({
   height: z.number().int().min(16).max(8000),
 }).strict();
 
-const action = z.object({ label: text(40), href: text(300), style: z.enum(["primary", "secondary", "accent"]).optional() }).strict();
-const base = { id: z.string().regex(slugRe).max(40).optional(), title: text(120).optional(), sample: z.boolean().optional().describe("true when the content is an example the owner has not given: it is shown with a visible 'Sample content' notice and the site is not publish-ready.") };
+// The limits are a fence against runaway text, not a rule of taste: a page wraps a long title, and a refusal costs a free model a minute (E-1403).
+const action = z.object({ label: text(80), href: text(500), style: z.enum(["primary", "secondary", "accent"]).optional() }).strict();
+const base = { id: z.string().regex(slugRe).max(40).optional(), title: text(200).optional(), sample: z.boolean().optional().describe("true when the content is an example the owner has not given: it is shown with a visible 'Sample content' notice and the site is not publish-ready.") };
+/** Every section but the hero and the call to action also takes a line under its title and buttons at its end. */
+const usual = { ...base, intro: text(6000).optional(), actions: z.array(action).max(3).optional() };
+
+/** One field of a form (E-1404). There is no password, card or file field: a static site must not ask for those. */
+const fieldSchema = z.object({
+  label: text(600), type: z.enum(["text", "email", "tel", "textarea", "select", "checkbox", "number", "date", "url"]).default("text"),
+  required: z.boolean().optional(), options: z.array(text(300)).min(1).max(300).optional(), hint: text(1000).optional(), group: text(160).optional().describe("The heading of this part of the form; the fields after one another with the same group stand under it."),
+}).strict().refine((f) => f.type !== "select" || f.options !== undefined, "a select needs options");
+export type FormField = z.infer<typeof fieldSchema>;
 
 export const sectionSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("hero"), ...base, eyebrow: text(60).optional(), text: text(400).optional(), actions: z.array(action).max(3).optional(), image: imageSchema.optional(), layout: z.enum(["center", "split"]).optional() }).strict(),
-  z.object({ type: z.literal("features"), ...base, intro: text(400).optional(), items: z.array(z.object({ title: text(80), text: text(400), icon: z.string().max(4).optional() }).strict()).min(1).max(12) }).strict(),
-  z.object({ type: z.literal("steps"), ...base, intro: text(400).optional(), items: z.array(z.object({ title: text(80), text: text(400) }).strict()).min(2).max(8) }).strict(),
-  z.object({ type: z.literal("stats"), ...base, items: z.array(z.object({ value: text(20), label: text(80) }).strict()).min(2).max(6) }).strict(),
-  z.object({ type: z.literal("pricing"), ...base, intro: text(400).optional(), plans: z.array(z.object({ name: text(40), price: text(30), period: text(20).optional(), features: z.array(text(120)).min(1).max(10), cta: action.optional(), featured: z.boolean().optional() }).strict()).min(1).max(4) }).strict(),
-  z.object({ type: z.literal("testimonials"), ...base, items: z.array(z.object({ quote: text(500), name: text(60), role: text(80).optional() }).strict()).min(1).max(6) }).strict(),
-  z.object({ type: z.literal("faq"), ...base, items: z.array(z.object({ q: text(200), a: text(1200) }).strict()).min(1).max(15) }).strict(),
-  z.object({ type: z.literal("gallery"), ...base, images: z.array(imageSchema.extend({ caption: text(160).optional() }).strict()).min(1).max(24) }).strict(),
-  z.object({ type: z.literal("cta"), ...base, text: text(300).optional(), action }).strict(),
-  z.object({ type: z.literal("contact"), ...base, intro: text(400).optional(), form: z.boolean().optional().describe("A message form (needs contact.email or contact.formEndpoint). Default true."), submitLabel: text(30).optional() }).strict(),
-  z.object({ type: z.literal("text"), ...base, body: text(8000).describe("Paragraphs separated by a blank line; a line starting with '- ' is a bullet, '## ' a sub-heading, '1. ' a numbered item.") }).strict(),
-  z.object({ type: z.literal("team"), ...base, items: z.array(z.object({ name: text(60), role: text(80), bio: text(300).optional(), image: imageSchema.optional() }).strict()).min(1).max(12) }).strict(),
-  z.object({ type: z.literal("list"), ...base, intro: text(400).optional(), items: z.array(z.object({ name: text(80), text: text(300).optional(), price: text(30).optional(), image: imageSchema.optional() }).strict()).min(1).max(60) }).strict(),
-  z.object({ type: z.literal("info"), ...base, groups: z.array(z.object({ label: text(60), lines: z.array(text(160)).min(1).max(12) }).strict()).min(1).max(6) }).strict(),
-  z.object({ type: z.literal("html"), ...base, html: text(20000).describe("Your own markup for a section the other types cannot express. No <script>, no style attribute (the security policy blocks both): use classes from the stylesheet or assets/custom.css.") }).strict(),
+  z.object({ type: z.literal("hero"), ...base, eyebrow: text(120).optional(), text: text(1500).optional(), actions: z.array(action).max(3).optional(), image: imageSchema.optional(), layout: z.enum(["center", "split"]).optional() }).strict(),
+  z.object({ type: z.literal("features"), ...usual, items: z.array(z.object({ title: text(160), text: text(1500).optional(), icon: z.string().max(8).optional() }).strict()).min(1).max(40) }).strict(),
+  z.object({ type: z.literal("steps"), ...usual, items: z.array(z.object({ title: text(160), text: text(1500).optional() }).strict()).min(1).max(30) }).strict(),
+  z.object({ type: z.literal("stats"), ...usual, items: z.array(z.object({ value: text(40), label: text(160) }).strict()).min(1).max(24) }).strict(),
+  z.object({ type: z.literal("pricing"), ...usual, plans: z.array(z.object({ name: text(80), price: text(60).optional(), period: text(60).optional(), features: z.array(text(300)).max(30).optional(), cta: action.optional(), featured: z.boolean().optional() }).strict()).min(1).max(12) }).strict(),
+  z.object({ type: z.literal("testimonials"), ...usual, items: z.array(z.object({ quote: text(2000), name: text(100).optional(), role: text(160).optional() }).strict()).min(1).max(40) }).strict(),
+  z.object({ type: z.literal("faq"), ...usual, items: z.array(z.object({ q: text(400), a: text(5000) }).strict()).min(1).max(60) }).strict(),
+  z.object({ type: z.literal("gallery"), ...usual, images: z.array(imageSchema.extend({ caption: text(400).optional() }).strict()).min(1).max(60) }).strict(),
+  z.object({ type: z.literal("cta"), ...base, text: text(1500).optional(), action, actions: z.array(action).max(2).optional().describe("More buttons beside it.") }).strict(),
+  z.object({
+    type: z.literal("contact"), ...usual,
+    form: z.boolean().optional().describe("A message form, sent to contact.formEndpoint or contact.email. Default true."),
+    formTitle: text(160).optional(), submitLabel: text(60).optional(), formNote: text(3000).optional(),
+    fields: z.array(fieldSchema).min(1).max(40).optional().describe("The form's own fields; without them it asks for name, email and message."),
+  }).strict(),
+  z.object({ type: z.literal("text"), ...usual, body: text(20_000).describe("Paragraphs separated by a blank line; a line starting with '- ' is a bullet, '## ' a sub-heading, '1. ' a numbered item."), image: imageSchema.optional() }).strict(),
+  z.object({ type: z.literal("team"), ...usual, items: z.array(z.object({ name: text(100), role: text(160).optional(), bio: text(1500).optional(), image: imageSchema.optional() }).strict()).min(1).max(60) }).strict(),
+  z.object({ type: z.literal("list"), ...usual, items: z.array(z.object({ name: text(160), text: text(1500).optional(), price: text(60).optional(), image: imageSchema.optional() }).strict()).min(1).max(200) }).strict(),
+  z.object({ type: z.literal("info"), ...usual, groups: z.array(z.object({ label: text(120), lines: z.array(text(400)).min(1).max(40) }).strict()).min(1).max(24) }).strict(),
+  z.object({ type: z.literal("html"), ...usual, html: text(20000).describe("Your own markup for a section the other types cannot express. No <script>, no style attribute (the security policy blocks both): use classes from the stylesheet or assets/custom.css.") }).strict(),
 ]);
 export type Section = z.infer<typeof sectionSchema>;
 
@@ -64,40 +82,49 @@ export function sectionFields(types?: ReadonlySet<string>): string[] {
     const { type, id: _id, title: _title, sample: _sample, ...rest } = s.properties ?? {};
     const name = String(type?.const ?? type?.enum?.[0]);
     if (types && !types.has(name)) return [];
+    if (name !== "hero" && name !== "cta") { delete rest.intro; delete rest.actions; }
     return [`${name}: ${shapeOf({ type: "object", properties: rest, required: s.required ?? [] }).slice(2, -2)}`];
   });
 }
 
 export const pageSchema = z.object({
   slug: z.string().max(40).refine((s) => s === "" || slugRe.test(s), "lowercase words joined by '-', or empty for the home page"),
-  title: text(80),
-  description: text(200).optional().describe("The search-result description of the page (about 120 to 160 characters)."),
+  title: text(160),
+  description: text(500).optional().describe("The search-result description of the page (about 120 to 160 characters)."),
   nav: z.boolean().optional().describe("Show in the menu (default true)."),
-  sections: z.array(sectionSchema).min(1).max(20),
+  sections: z.array(sectionSchema).min(1).max(60),
 }).strict();
 export type Page = z.infer<typeof pageSchema>;
 
+/** One plain https address: it goes into a security header, a robots file and a form, where a blank, a quote or a ";" would start something else. */
+export function plainAddress(address: string): boolean {
+  if (/[\s\u0000-\u0020\u007f-\u00a0"'`<>\\]/.test(address) || !URL.canParse(address)) return false;
+  const u = new URL(address);
+  return u.protocol === "https:" && /^[a-z0-9.-]+$/.test(u.hostname) && !u.username && !u.password;
+}
+const PLAIN_ADDRESS = "one plain https:// address, without blanks, quotes or a password";
+
 const contactSchema = z.object({
   email: z.string().email().max(120).optional(),
-  phone: text(40).optional(),
-  address: text(200).optional(),
-  hours: z.array(text(80)).max(10).optional(),
-  formEndpoint: z.string().url().startsWith("https://").max(300).optional().describe("An https address that receives the form (a free form service the owner has set up). Without it the form opens the visitor's email program."),
+  phone: text(80).optional(),
+  address: text(300).optional(),
+  hours: z.array(text(160)).max(30).optional(),
+  formEndpoint: z.string().max(300).refine(plainAddress, PLAIN_ADDRESS).optional().describe("An https address that receives the form (a free form service the owner has set up). Without it the form opens the visitor's email program."),
   source: z.enum(["owner", "research", "sample"]).optional().describe("Where the email, phone, address and hours come from (required when any is given): owner = the owner wrote them in the request; research = found on the business's own real page (give sourceUrl); sample = you made them up as an example (the site then shows a Sample content notice and is not publish-ready; a sample email must be on example.com). Never invent facts and call them the owner's."),
   sourceUrl: z.string().url().startsWith("https://").max(300).optional().describe("The page the details were read from, when source is research."),
 }).strict();
 
 const common = {
-  name: text(80),
-  tagline: text(160).optional(),
-  description: text(300).optional(),
+  name: text(120),
+  tagline: text(400).optional(),
+  description: text(1000).optional(),
   lang: z.string().regex(/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/).default("en"),
-  baseUrl: z.string().url().startsWith("https://").max(200).optional().describe("The final address, when it is known: enables canonical links, the sitemap and social tags."),
+  baseUrl: z.string().max(200).refine(plainAddress, PLAIN_ADDRESS).optional().describe("The final address, when it is known: enables canonical links, the sitemap and social tags."),
   design: designSchema.optional(),
   contact: contactSchema.optional(),
   footer: z.object({
-    text: text(300).optional(),
-    links: z.array(z.object({ label: text(40), href: text(300) }).strict()).max(12).optional(),
+    text: text(1000).optional(),
+    links: z.array(z.object({ label: text(80), href: text(500) }).strict()).max(40).optional(),
   }).strict().optional(),
 };
 
@@ -105,7 +132,7 @@ export const siteSchema = z.object({
   kind: z.literal("site").default("site"),
   ...common,
   headerAction: action.optional().describe("A button in the header (for example Book now)."),
-  pages: z.array(pageSchema).min(1).max(14),
+  pages: z.array(pageSchema).min(1).max(50),
 }).strict();
 
 export const appSchema = z.object({
@@ -118,44 +145,6 @@ export const appSchema = z.object({
   }).strict()).min(1).max(10),
 }).strict();
 
-/**
- * What a model wrote in another form with one clear meaning, put in the form the schema has (E-1296): live, four builds were
- * refused for hours sent as one text, a home page called "index", `description` for an item's `text`, one button in `actions`
- * and `title`/`text` for an info group. Nothing is dropped or guessed: a field with two readings stays as it is and is refused.
- */
-export function tidySpec(v: unknown): unknown {
-  type Obj = Record<string, unknown>;
-  const isObj = (x: unknown): x is Obj => !!x && typeof x === "object" && !Array.isArray(x);
-  const rename = (x: Obj, from: string, to: string): Obj => {
-    if (typeof x[from] !== "string" || x[to] !== undefined) return x;
-    const { [from]: said, ...rest } = x;
-    return { ...rest, [to]: said };
-  };
-  const each = (x: unknown, f: (o: Obj) => Obj): unknown => (Array.isArray(x) ? x.map((e) => (isObj(e) ? f(e) : e)) : x);
-  const lines = (t: string): string[] => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (!isObj(v)) return v;
-  const spec: Obj = { ...v };
-  if (isObj(spec.contact) && typeof spec.contact.hours === "string" && spec.contact.hours.trim()) spec.contact = { ...spec.contact, hours: lines(spec.contact.hours) };
-  if (!Array.isArray(spec.pages)) return spec;
-  const home = spec.pages.some((p) => isObj(p) && p.slug === "");
-  spec.pages = each(spec.pages, (p) => ({
-    ...p,
-    ...(!home && p.slug === "index" ? { slug: "" } : {}),
-    ...(Array.isArray(p.sections) ? { sections: each(p.sections, (s) => {
-      if (s.type === "features" || s.type === "steps" || s.type === "list") return { ...s, ...(s.items !== undefined ? { items: each(s.items, (it) => rename(it, "description", "text")) } : {}) };
-      if (s.type === "cta" && s.action === undefined && Array.isArray(s.actions) && s.actions.length === 1) { const { actions, ...rest } = s; return { ...rest, action: (actions as unknown[])[0] }; }
-      if (s.type === "info" && s.groups !== undefined) return { ...s, groups: each(s.groups, (g) => {
-        const named = rename(g, "title", "label");
-        if (named.lines !== undefined || typeof named.text !== "string") return named;
-        const { text: said, ...rest } = named;
-        return { ...rest, lines: lines(said as string) };
-      }) };
-      return s;
-    }) } : {}),
-  }));
-  return spec;
-}
-
 /** The schema is chosen by `kind` before parsing, so an error names the real problem and not "Invalid input" (a union hides every issue). */
 export const specSchema = {
   safeParse: (v: unknown) => ((v && typeof v === "object" && (v as { kind?: unknown }).kind === "app") ? appSchema.safeParse(v) : siteSchema.safeParse(v)),
@@ -167,15 +156,6 @@ export type Spec = SiteSpec | AppSpec;
 
 // ------------------------------------------------------------------ checks that need the whole spec
 
-const PLACEHOLDERS: Array<[RegExp, string]> = [
-  [/\blorem ipsum\b|\bdolor sit amet\b/i, "Lorem ipsum"],
-  [/\[(?:insert|your|company|client|name|address|phone|email|business)[^\]\n]{0,40}\]/i, "a bracketed field such as [Your name]"],
-  [/\b(?:your|company|business) (?:name|text|tagline|logo|address) here\b|\binsert (?:text|content|image|logo|copy) here\b|\bplaceholder\b/i, "placeholder wording"],
-  [/\b(?:123 main st|1234 main street|555-?(?:01\d\d|1234|0100))\b/i, "an invented address or phone number"],
-  [/\b(?:john|jane) (?:doe|smith)\b/i, "an invented person (John Doe)"],
-  [/\bexample\.(?:com|org|net)\b/i, "an example.com address"],
-  [/\b(?:xxx[- ]xxx|000[- ]0000|\(?555\)? ?555)/i, "an invented phone number"],
-];
 /** A number that is an example, not a line: the reserved fictional 555-01xx range, a 555 exchange, a counted run of digits. */
 export const inventedPhone = (phone: string): boolean => {
   const d = phone.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
@@ -183,10 +163,12 @@ export const inventedPhone = (phone: string): boolean => {
   if (d.length === 7 && /^555/.test(d)) return true;
   return /^(?:123456789\d?|1234567|0123456789|9876543210|0000000|1111111|0{3,}|(\d)\1{6,})$/.test(d) || /1234567/.test(d);
 };
-/** An address on a domain nobody owns: example.com/org/net, .test, .example, .invalid, .localhost. */
-export const exampleDomain = (email: string): boolean => /@(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|[a-z0-9-]+\.(?:test|example|invalid|localhost)|example|test|invalid|localhost)$/i.test(email.trim());
-export const placeholderIn = (s: string): string | undefined => PLACEHOLDERS.find(([re]) => re.test(s))?.[1];
-
+/** A domain nobody owns: example.com/org/net, .test, .example, .invalid, .localhost. */
+export const exampleHost = (host: string): boolean => /^(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|[a-z0-9-]+\.(?:test|example|invalid|localhost)|example|test|invalid|localhost)$/i.test(host.trim());
+export const exampleDomain = (email: string): boolean => /@/.test(email) && exampleHost(email.slice(email.lastIndexOf("@") + 1));
+/** An address nobody can own, given as a real one. Not `.test`: that is a staging address, and what the tests use for a real one. */
+const nobodysHost = (host: string): boolean => exampleHost(host) && !/\.test$/i.test(host.trim());
+export const nobodysEmail = (email: string): boolean => /@/.test(email) && nobodysHost(email.slice(email.lastIndexOf("@") + 1));
 /** Every string the spec shows a visitor, with where it is. */
 function* strings(v: unknown, at: string): Generator<[string, string]> {
   if (typeof v === "string") yield [at, v];
@@ -221,17 +203,43 @@ export const scriptUrl = (raw: string): boolean => /^(?:javascript|vbscript|live
 export function htmlProblem(html: string): string | undefined {
   if (/<\s*script\b/i.test(html)) return "may not hold <script> (the security policy blocks it). Put code in assets/main.js.";
   if (/<\s*style\b/i.test(html)) return "may not hold a <style> element (the security policy blocks it). Use classes and assets/custom.css.";
-  if (/[\s"'\/]style\s*=/i.test(html)) return "may not hold style attributes (the security policy blocks them). Use classes and assets/custom.css.";
-  if (/[\s"'\/]on[a-z]+\s*=/i.test(html)) return "may not hold on* handlers such as onclick (the security policy blocks them). Attach them in assets/main.js with addEventListener (or App.on).";
-  if (/[\s"'\/]data-impex-/i.test(html)) return "may not use data-impex-* attributes (they mark what the builder generated).";
-  if (/<\s*(?:iframe|object|embed|base|frame)\b|http-equiv/i.test(html)) return "may not hold iframe, object, embed, base or meta refresh elements.";
-  const attr = /([^\s"'<>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-  for (let m: RegExpExecArray | null; (m = attr.exec(html));) {
-    const v = m[2] ?? m[3] ?? m[4] ?? "";
-    if (/^(?:href|src|action|formaction|xlink:href|poster|data|srcdoc|background|cite|ping)$/i.test(m[1]!) && scriptUrl(v)) return `may not hold javascript: links (found in ${m[1]}, also when written with character references or spaces). Use a real address or a button with code in assets/main.js.`;
+  const attrs = attributesIn(html), set = attrs.filter((a) => a.value !== undefined);
+  if (set.some((a) => a.name === "style")) return "may not hold style attributes (the security policy blocks them). Use classes and assets/custom.css.";
+  if (set.some((a) => /^on[a-z]+$/.test(a.name))) return "may not hold on* handlers such as onclick (the security policy blocks them). Attach them in assets/main.js with addEventListener (or App.on).";
+  if (attrs.some((a) => a.name.startsWith("data-impex-"))) return "may not use data-impex-* attributes (they mark what the builder generated).";
+  if (/<\s*(?:iframe|object|embed|base|frame)\b/i.test(html) || attrs.some((a) => a.name === "http-equiv")) return "may not hold iframe, object, embed, base or meta refresh elements. Write a link to the map or video instead.";
+  for (const { name, value = "" } of set) {
+    // An animation in a drawing sets an address, too: values="#;javascript:...".
+    const addresses = /^(?:href|src|action|formaction|xlink:href|poster|data|srcdoc|background|cite|ping)$/.test(name) ? [value] : /^(?:values|to|from|by)$/.test(name) ? urlAsBrowserReads(value).split(";").slice(0, 200) : [];
+    if (addresses.some(scriptUrl)) return `may not hold javascript: links (found in ${name}, also when written with character references or spaces). Use a real address or a button with code in assets/main.js.`;
   }
   return undefined;
 }
+
+/**
+ * An address for a form that nobody set up (E-1413): live a model wrote https://formspree.io/f/sample-endpoint, and the check
+ * called the form sent. Judged by what such an address is made of; one that looks real is still only as good as its owner says.
+ */
+export function exampleEndpoint(address: string): boolean {
+  let u: URL;
+  try { u = new URL(address); } catch { return true; }
+  if (nobodysHost(u.hostname)) return true;
+  const rest = decodeURIComponent(u.pathname.replace(/%(?![0-9a-f]{2})/gi, "%25")), parts = rest.split("/").filter(Boolean), last = parts.at(-1) ?? "";
+  if (/[{}<>[\]]|\.\.\.|your[-_ ]?(?:unique|own|form|id|end|code|key|name|user|e?mail|address|token)|(?:sample|example|placeholder|dummy|fake|change[-_]?me|replace[-_]?(?:me|this)|form[-_]?id)(?![a-z])|x{5,}|1234567?|abc[-_]?123|abcdef|your@/i.test(rest)) return true;
+  if (/@/.test(last)) return nobodysEmail(last);
+  if (/^(?:demo|test|todo|foo|bar|endpoint|id|form)$/i.test(last)) return true;
+  // Formspree names every form with eight letters the service makes up.
+  return /(?:^|\.)formspree\.io$/i.test(u.hostname) && !/^\/(?:f\/)?[a-z]{7,9}\/?$/.test(u.pathname);
+}
+
+export const hasForm = (s: Section): boolean => s.type === "contact" && s.form !== false;
+/** Where the forms in a page's or view's own markup send to. `which`: only those of markup it accepts. */
+export const markupTargets = (spec: Spec, which: (html: string) => boolean = () => true): Array<FormTarget & { file: string }> => (spec.kind === "app" ? spec.views.flatMap((v) => (which(v.html) ? formTargets(v.html).map((t) => ({ file: "index.html", ...t })) : [])) : spec.pages.flatMap((p) => p.sections.flatMap((s) => (s.type === "html" && which(s.html) ? formTargets(s.html).map((t) => ({ file: pageFile(p.slug), ...t })) : []))));
+/** An address that reaches nobody: none, or a made-up one (E-1413). One on the site itself is judged with its pages (`siteTakes`). */
+export const reachesNobody = (to: string): boolean => to === "" || (/^mailto:/i.test(to) ? nobodysEmail(mailOf(to)) : /^https?:/i.test(to) && exampleEndpoint(to));
+export const mailOf = (to: string): string => /^mailto:([^?]*)/i.exec(to)?.[1] ?? "";
+/** A form with no address, or only an example one: built and marked as an example, it reaches nobody. */
+export const unconnected = (spec: Spec, s: Section): boolean => hasForm(s) && !spec.contact?.formEndpoint && (!spec.contact?.email || spec.contact.source === "sample");
 
 export const pageFile = (slug: string): string => (slug === "" ? "index.html" : `${slug}.html`);
 export const sectionId = (s: Section, i: number): string => s.id ?? `${s.type}-${i + 1}`;
@@ -239,54 +247,55 @@ export const sectionId = (s: Section, i: number): string => s.id ?? `${s.type}-$
 export interface SpecProblem { at: string; message: string }
 
 /** Everything wrong with a parsed spec that the schema alone cannot say. Empty means it can be built. */
-export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => boolean; /** Pictures recorded as stock (assets/img/credits.json). */ stock?: Set<string> } = {}): SpecProblem[] {
-  const out: SpecProblem[] = [];
+export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => boolean; /** Pictures recorded as stock (assets/img/credits.json). */ stock?: Set<string>; /** What the owner is known to have said. */ said?: string } = {}): SpecProblem[] {
+  const out: SpecProblem[] = [], owner = o.said ? ownersWords(o.said) : undefined;
   const add = (at: string, message: string) => out.push({ at, message });
   const sampleAt = new Set<string>();
   if (spec.kind === "site") {
     const slugs = spec.pages.map((p) => p.slug);
-    if (!slugs.includes("")) add("pages", 'One page needs slug "" (the home page).');
-    if (new Set(slugs).size !== slugs.length) add("pages", "Two pages share a slug.");
-    if (slugs.some((x) => x === "index" || x === "404")) add("pages", 'The slugs "index" and "404" are reserved (the home page has slug "", and 404.html is generated).');
+    if (!slugs.includes("")) add("pages[0].slug", 'One page needs slug "" (the home page).');
+    const twice = slugs.findIndex((x, i) => slugs.indexOf(x) !== i), reserved = slugs.findIndex((x) => x === "index" || x === "404");
+    if (twice >= 0) add(`pages[${twice}].slug`, `Two pages share a slug ("${slugs[twice]}").`);
+    if (reserved >= 0) add(`pages[${reserved}].slug`, 'The slugs "index" and "404" are reserved (the home page has slug "", and 404.html is generated).');
     spec.pages.forEach((p, pi) => {
       const ids = new Set<string>();
       p.sections.forEach((s, si) => {
         const id = sectionId(s, si);
-        if (ids.has(id)) add(`pages[${pi}].sections[${si}]`, `Two sections on "${p.title}" share the id "${id}".`);
+        if (ids.has(id)) add(`pages[${pi}].sections[${si}].id`, `Two sections on "${p.title}" share the id "${id}".`);
         ids.add(id);
         if (s.sample) sampleAt.add(`pages[${pi}].sections[${si}]`);
-        if (s.type === "contact" && s.form !== false && !spec.contact?.email && !spec.contact?.formEndpoint) add(`pages[${pi}].sections[${si}]`, "A contact form needs contact.email or contact.formEndpoint (a static site cannot receive a message otherwise). Set form: false to show details only.");
+        if (!s.sample && unconnected(spec, s)) add(`pages[${pi}].sections[${si}]`, "A contact form needs contact.email or contact.formEndpoint (a static site cannot receive a message otherwise). Without either, mark the section sample: true: the form then says that it is not connected. Set form: false to show details only.");
         // A stock picture never stands for a real person of the business (E-736).
         if (s.type === "team") s.items.forEach((m, mi) => { if (m.image && o.stock?.has(m.image.src.replace(/^\.?\//, ""))) add(`pages[${pi}].sections[${si}].items[${mi}].image`, `${m.image.src} is a stock picture (assets/img/credits.json): it cannot show ${m.name}. Use their real photograph or none.`); });
-        if (s.type === "html") { const bad = htmlProblem(s.html); if (bad) add(`pages[${pi}].sections[${si}]`, `An html section ${bad}`); }
+        if (s.type === "html") { const bad = htmlProblem(s.html); if (bad) add(`pages[${pi}].sections[${si}].html`, `An html section ${bad}`); }
       });
       // Link targets on this page.
       const known = new Set(spec.pages.map((q) => pageFile(q.slug)));
       p.sections.forEach((s, si) => {
-        const links: string[] = [];
-        if (s.type === "hero") links.push(...(s.actions ?? []).map((a) => a.href));
-        if (s.type === "cta") links.push(s.action.href);
-        if (s.type === "pricing") links.push(...s.plans.flatMap((pl) => (pl.cta ? [pl.cta.href] : [])));
-        for (const h of links) badLink(spec, known, h, `pages[${pi}].sections[${si}]`, add);
+        const links: Array<[string, string]> = (s.actions ?? []).map((a, i) => [`actions[${i}]`, a.href]);
+        if (s.type === "cta") links.push(["action", s.action.href]);
+        if (s.type === "pricing") links.push(...s.plans.flatMap((pl, i): Array<[string, string]> => (pl.cta ? [[`plans[${i}].cta`, pl.cta.href]] : [])));
+        for (const [where, h] of links) badLink(known, h, `pages[${pi}].sections[${si}].${where}.href`, add);
       });
     });
-    if (spec.headerAction) badLink(spec, new Set(spec.pages.map((q) => pageFile(q.slug))), spec.headerAction.href, "headerAction", add);
-    for (const l of spec.footer?.links ?? []) badLink(spec, new Set(spec.pages.map((q) => pageFile(q.slug))), l.href, "footer.links", add);
+    const files = new Set(spec.pages.map((q) => pageFile(q.slug)));
+    if (spec.headerAction) badLink(files, spec.headerAction.href, "headerAction.href", add);
+    (spec.footer?.links ?? []).forEach((l, i) => badLink(files, l.href, `footer.links[${i}].href`, add));
   } else {
     const slugs = spec.views.map((v) => v.slug);
     if (new Set(slugs).size !== slugs.length) add("views", "Two views share a slug.");
     // A view's markup goes into the page exactly like an html section: the same rules (E-741).
-    spec.views.forEach((v, vi) => { const bad = htmlProblem(v.html); if (bad) add(`views[${vi}]`, `A view's html ${bad}`); });
+    spec.views.forEach((v, vi) => { const bad = htmlProblem(v.html); if (bad) add(`views[${vi}].html`, `A view's html ${bad}`); });
   }
   // Contact facts: where they came from (E-897). A model made up a phone number, an address and opening hours and the check
   // called the site publish-ready; patterns cannot tell a true fact from a false one, so the spec has to say who gave it.
   const k = spec.contact;
   if (k?.source === "sample") sampleAt.add("contact");
   if (k && (k.email || k.phone || k.address || k.hours?.length)) {
-    if (!k.source) add("contact", 'Say where the contact details come from: contact.source "owner" (the owner wrote them in the request), "research" (read on the business\'s own real page; add contact.sourceUrl) or "sample" (you made them up as an example: the site shows a Sample content notice and is not publish-ready). Never invent a phone number, address or hours and call them the owner\'s.');
-    else if (k.source === "research" && !k.sourceUrl) add("contact", 'contact.source "research" needs contact.sourceUrl: the page the details were read from.');
+    if (!k.source) add("contact.source", 'Say where the contact details come from: contact.source "owner" (the owner wrote them in the request), "research" (read on the business\'s own real page; add contact.sourceUrl) or "sample" (you made them up as an example: the site shows a Sample content notice and is not publish-ready). Never invent a phone number, address or hours and call them the owner\'s.');
+    else if (k.source === "research" && !k.sourceUrl) add("contact.sourceUrl", 'contact.source "research" needs contact.sourceUrl: the page the details were read from.');
     if (k.source === "sample" && k.email && !exampleDomain(k.email)) add("contact.email", `A sample email must be on a reserved example domain (hello@example.com), not "${k.email}": a made-up address on a real domain can reach a real company.`);
-    if (k.source !== "sample" && k.phone && inventedPhone(k.phone)) add("contact.phone", `The phone number "${k.phone}" looks made up (an example or fictional number). Use the real one from the owner, or set contact.source to "sample".`);
+    if (k.source !== "sample" && k.phone && inventedPhone(k.phone) && !owner?.phone(k.phone)) add("contact.phone", `The phone number "${k.phone}" looks made up (an example or fictional number). Use the real one from the owner, or set contact.source to "sample".`);
   }
   // Pictures: they must exist, and say what they show.
   const images: Array<[string, { src: string; alt: string }]> = [];
@@ -304,24 +313,25 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
     else if (o.fileExists && !o.fileExists(img.src)) add(at, `Picture ${img.src} does not exist in the site folder. Save it there first (workspace_write or an image tool) or leave the picture out.`);
     if (!img.alt.trim() && !/(?:^|\.)(?:decor\w*|bg|background)\b/i.test(at)) add(at, `Picture ${img.src} has no alt text. Say what it shows (empty alt only for pure decoration).`);
   }
-  // Placeholder text, outside sections marked as sample.
+  // Unfinished text, outside sections marked as sample. What a form asks and hints is a question to the visitor.
   for (const [at, s] of strings(spec, "")) {
-    const inSample = [...sampleAt].some((p) => at.startsWith(p));
-    if (inSample) continue;
-    const found = placeholderIn(s);
-    if (found) add(at, `${found} ("${s.slice(0, 50)}"). Use the owner's real facts, or mark the section sample: true.`);
+    if (at.includes(".fields[")) continue;
+    // The "..." of an example that was sent back as it stands (E-1976) says nothing, in an example section neither.
+    if (/^[\s[\](){}<>"'*_-]*(?:\.{2,}|\u2026|\.\s\.\s\.)[\s.\u2026[\](){}<>"'*_-]*$/.test(s.slice(0, 40)) && s.length <= 40) { add(at, `Only dots ("${s.trim()}"). Write the text that belongs there, or leave the part out.`); continue; }
+    if ([...sampleAt].some((p) => at.startsWith(p))) continue;
+    const found = unfinished(s, owner)[0];
+    if (found) add(at, `${found.what} ("${found.words}"). ${!at.includes(".sections[") ? "Write what belongs there." : found.kind ? "Use the owner's real facts, or mark the section sample: true." : "Write the real text; where only the owner knows it, mark the section sample: true."}`);
   }
   return out;
 }
 
-function badLink(spec: SiteSpec, known: Set<string>, href: string, at: string, add: (at: string, m: string) => void): void {
+function badLink(known: Set<string>, href: string, at: string, add: (at: string, m: string) => void): void {
   if (!safeHref(href)) { add(at, `The link "${href.slice(0, 60)}" is not allowed (use a page like about.html, #section, mailto:, tel: or https://).`); return; }
   if (/^(?:https:|mailto:|tel:|#)/.test(href) || href === "") return;
   const file = href.replace(/^\.?\//, "").replace(/#.*$/, "");
   const target = file === "" || file === "/" ? "index.html" : file.endsWith("/") ? `${file}index.html` : file;
   if (!known.has(target) && !/\.[a-z0-9]{2,5}$/i.test(target)) add(at, `The link "${href}" goes to no page of this site (pages: ${[...known].join(", ")}).`);
   else if (!known.has(target) && target.endsWith(".html")) add(at, `The link "${href}" goes to no page of this site (pages: ${[...known].join(", ")}).`);
-  void spec;
 }
 
 /**

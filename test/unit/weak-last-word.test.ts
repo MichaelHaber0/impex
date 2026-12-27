@@ -74,6 +74,16 @@ test("E-99: after a tool step, the rest of the task goes to a stronger free mode
   assert.equal(r.record.status, "done");
 });
 
+test("E-950: after a tool step the stronger model is asked first, but not to think harder than the request needs", async () => {
+  const { opts, groq } = setup([WEAK, STRONG], [call("t1", "lookup", { q: "checking" }), { reply: "Your checking balance is 41.20." }], [lookup]);
+  await runTask(opts, [], "what's on my checking account");
+  assert.deepEqual(groq.calls.map((c) => [c.model.id, c.effort]), [[WEAK.id, "medium"], [STRONG.id, "medium"]]);
+  // Work that needs thought keeps its effort through its tool steps.
+  const hard = setup([STRONG], [call("t1", "lookup", { q: "savings" }), { reply: "Savings pay more." }], [lookup]);
+  await runTask(hard.opts, [], "compare my checking and savings accounts");
+  assert.deepEqual(hard.groq.calls.map((c) => c.effort), ["high", "high"]);
+});
+
 test("E-99: when only a small model answered a task that acted, the reply leads with the record and labels the model's words", async () => {
   // Live 2026-12-05: the draft went to landlord@flats.test, the 1.7B model's answer said landmark@flats.test.
   const { opts } = setup([WEAK], [call("d1", "email_draft", { to: "landlord@flats.test", body: "The leak is back." }), { reply: "I drafted a reply to landmark@flats.test." }], [draft]);

@@ -3,7 +3,7 @@
 // It never changes a value that is already there and never writes a key (provider keys are pasted in the window).
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import { parseEnv } from "node:util";
+import { parseSettings } from "../config/env-file.ts";
 
 /** Decode a .env the way Windows editors save it, and remember how, so an append keeps the same encoding. */
 export function readEnvFile(file: string): { text: string; utf16: boolean; exists: boolean } {
@@ -45,7 +45,7 @@ export interface FirstRun {
 /** Create or complete `file`. Safe to run any number of times. */
 export function ensureEnvFile(file: string, o: { newToken?: () => string; platform?: NodeJS.Platform } = {}): FirstRun {
   const { text, utf16, exists } = readEnvFile(file);
-  const lines = firstRunSettings(parseEnv(text), o.newToken ?? (() => randomBytes(24).toString("base64url")), { platform: o.platform });
+  const lines = firstRunSettings(parseSettings(text), o.newToken ?? (() => randomBytes(24).toString("base64url")), { platform: o.platform });
   if (lines.length) {
     const addition = `${text.length && !text.endsWith("\n") ? "\r\n" : ""}${lines.join("\r\n")}\r\n`;
     if (exists) fs.appendFileSync(file, utf16 ? Buffer.from(addition, "utf16le") : addition);
@@ -60,6 +60,6 @@ export function ensureEnvFile(file: string, o: { newToken?: () => string; platfo
  */
 export function ensureFirstRun(file: string, env: Record<string, string | undefined> = process.env, o: { newToken?: () => string; platform?: NodeJS.Platform } = {}): FirstRun {
   const { text } = readEnvFile(file);
-  if (!isFreshInstall({ ...parseEnv(text), ...(env.IMPEX_API_TOKEN?.trim() ? { IMPEX_API_TOKEN: env.IMPEX_API_TOKEN } : {}) })) return { created: false, added: [] };
+  if (!isFreshInstall({ ...parseSettings(text), ...(env.IMPEX_API_TOKEN?.trim() ? { IMPEX_API_TOKEN: env.IMPEX_API_TOKEN } : {}) })) return { created: false, added: [] };
   return ensureEnvFile(file, o);
 }

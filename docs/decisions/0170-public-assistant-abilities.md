@@ -57,9 +57,9 @@ research 2, search 3, page reads 4 at once.
 - The public process has no provider keys (ADR-0100), so pictures and voice notes go through the model broker: a
   completion message may carry `images` (at most 2, png/jpeg/webp/gif, 12 MB body), accepted only for a model listed
   with `"vision": true` in the broker's own provider file; `POST /v1/speech/transcribe` (`{ provider, mime, audio
-  (base64), private? }`, 15 MB body) uses the broker's speech transport (Groq Whisper `whisper-large-v3` with
+  (base64), private? }`, 15 MB body) uses the broker's speech transport (Groq Whisper, since E-1512 `whisper-large-v3-turbo`, with
   `IMPEX_BROKER_GROQ_API_KEY`, fixed URL), only for a provider reviewed for end users and, for a private account, one
-  that does not train. One request from that provider's pool, two at a time. `src/public/index.ts` wires
+  that does not train. A daily count of its own (E-1512), two at a time. `src/public/index.ts` wires
   `brokerSpeech()` when `IMPEX_PUBLIC_MODEL_BROKER=1`.
 - A model re-ran an earlier turn's `set_reminder` from the history (E-277): the same words within two hours of a
   waiting reminder are that reminder, and the prompt says earlier requests were already handled.

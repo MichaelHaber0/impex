@@ -128,7 +128,7 @@ test("the server only ever receives the sealed file: no passphrase, key or secre
       assert.equal(text.includes(plain), false, `the server was sent "${plain}"`);
     }
     const parsed = JSON.parse(text) as Record<string, unknown>;
-    assert.deepEqual(Object.keys(parsed).sort(), ["ciphertext", "nonce", "rev", "salt", "tag", "updatedAt", "version"]);
+    assert.deepEqual(Object.keys(parsed).sort(), ["ciphertext", "id", "kdf", "nonce", "rev", "tag", "updatedAt", "version", "wrap"]);
   }
   // a device with the wrong passphrase gets nothing from the file
   const other = tmp();

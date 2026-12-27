@@ -33,7 +33,7 @@ const URL_IN_TEXT = /\bhttps?:\/\/[^\s<>"'`)\]]+/gi;
 export function urlsIn(text: string): string[] {
   const out: string[] = [];
   for (const m of text.match(URL_IN_TEXT) ?? []) {
-    try { out.push(new URL(m.replace(/[.,;:!?]+$/, "")).href); } catch { /* not a URL */ }
+    try { out.push(new URL(m.replace(/(?<![.,;:!?])[.,;:!?]+$/, "")).href); } catch { /* not a URL */ }
   }
   return out;
 }
@@ -47,9 +47,12 @@ export class WebTurn {
   readonly vouched = new Set<string>();
   /**
    * Links that stood on a page read here, as they stood there: for read_page only (E-1472). They were there before the model
-   * wrote anything, so they carry nothing out; which of them are listed is never chosen by words from the user's notes.
+   * wrote anything, so no address carries what it knows; which of them are listed is never chosen by words from the user's
+   * notes, and those that do something when opened are not among them (shared/acting-links.ts).
    */
   readonly listed = new Set<string>();
+  /** How many of them were opened: which one it is, is still a choice that a page can ask for and learn a little from (E-1881). */
+  followed = 0;
   /** Words of the user's saved memory and of earlier messages that are not in this message. */
   private readonly privateWords: Set<string>;
   private readonly userWords: Set<string>;
@@ -61,6 +64,8 @@ export class WebTurn {
   get lookingFor(): string { return `${this.search} ${this.asked}`; }
   /** Pages the user linked, in this message or in the last ones of the chat. */
   readonly own: ReadonlySet<string>;
+  /** What a source's licence asks to stand wherever its data is shown, by the source's name. */
+  readonly credits = new Map<string, string>();
   private readonly marker = randomBytes(9).toString("hex");
 
   /** `linked`: the person's last messages; `shown`: what the turns before found and listed. A question about it comes next (E-1789). */
@@ -106,7 +111,7 @@ export class WebTurn {
     if (!this.numbers.size) return text;
     const pages = new Map([...this.numbers].map(([url, n]) => [n, url])), missing = new Set<number>();
     const parts = text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/); // code is left as it is
-    const out = parts.map((part, i) => (i % 2 ? part : part.replace(/([ \t]*)\[(\d{1,3}(?:[ \t]*,[ \t]*\d{1,3})*)\](?!\()/g, (_, space: string, marks: string) => {
+    const out = parts.map((part, i) => (i % 2 ? part : part.replace(/((?<![ \t])[ \t]*)\[(\d{1,3}(?:[ \t]*,[ \t]*\d{1,3})*)\](?!\()/g, (_, space: string, marks: string) => {
       const real = marks.split(",").map(Number).filter((n) => pages.has(n));
       if (!real.length || as === "speech") return "";
       for (const n of real) if (!text.includes(pages.get(n)!.replace(/\/$/, ""))) missing.add(n);
@@ -115,6 +120,12 @@ export class WebTurn {
     if (!missing.size) return out;
     const list = [...missing].sort((a, b) => a - b).map((n) => `[${n}] ${pages.get(n)}`);
     return as === "chat" ? `${out.trimEnd()}\n\n${list.join("\n")}` : `${out.trimEnd()}\n\n${/^#+\s.*\b(?:sources|references)\b/im.test(out) ? "" : "## Sources\n\n"}${list.map((l) => `- ${l}`).join("\n")}`;
+  }
+
+  /** The reply with the credits it owes and does not give itself. */
+  credited(reply: string): string {
+    const owed = [...this.credits].filter(([name]) => !reply.toLowerCase().includes(name.toLowerCase())).map(([, line]) => line);
+    return owed.length ? `${reply}\n\n${owed.join("\n")}` : reply;
   }
 
   /** Web text for the model: wrapped in a marker no page can know, so it cannot fake the end of its own block. */
@@ -152,7 +163,7 @@ const readInput = z.object({
 /** How much of a page is looked through, and what is shown of it: more of one the user linked, whose beginning matters most. */
 const PAGE_CHARS = 60_000, FOUND = { chars: 5_000, share: 0.4 }, OWN = { chars: 9_000, share: 0.65 };
 /** Links listed under a page, and the room they may take of it. A site's own page often has the answer one page further. */
-const LINKS = { found: 3, own: 8, chars: 900 };
+const LINKS = { found: 3, own: 8, chars: 900, followed: 2 };
 const site = (host: string) => host.replace(/^www\./, "");
 
 /** Of a page's links ("- Menu: https://…") those that fit what is looked for, the best first; of a page the user linked (`host`) also others of its site. */
@@ -176,6 +187,7 @@ export function webTools(turn: WebTurn, fetchImpl: typeof fetch = publicFetch) {
     let href: string;
     try { href = new URL(url).href; } catch { throw new Error("Not a valid URL."); }
     if (!turn.vouched.has(href) && !turn.listed.has(href)) throw new Error("I can only open links from a web_search result or that the user wrote, and those listed under a page. Search first.");
+    if (!turn.vouched.has(href) && ++turn.followed > LINKS.followed) throw new Error("Two links of pages were followed for this message, no more are. Answer with what you have; if the answer is likely on another page, say on which link and offer to look there next.");
     const hushed = Boolean(o.find && turn.leaks(o.find)); // asked before this page taints the turn
     const out = await fetchUrl.run({ url: href, maxChars: PAGE_CHARS }, ctxFor(ctx));
     const r = typeof out === "string" ? { text: out } : out;
@@ -203,7 +215,8 @@ export function webTools(turn: WebTurn, fetchImpl: typeof fetch = publicFetch) {
     const r = typeof out === "string" ? { text: out } : out;
     for (const u of r.urls ?? []) { try { turn.vouched.add(new URL(u).href); } catch { /* skip */ } }
     turn.tainted = true;
-    return { text: r.text, urls: r.urls ?? [], failed: Boolean(r.failed) };
+    // When it was looked up is London's time, and every evening in America another day than the one the prompt names (E-1884).
+    return { text: r.text.replace(/^Search retrieved at \S+(?: \(requested past \w+\))?\. /m, ""), urls: r.urls ?? [], failed: Boolean(r.failed) };
   }
   const search: Tool<z.infer<typeof searchInput>> = {
     name: "web_search",

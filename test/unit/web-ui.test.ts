@@ -2,12 +2,17 @@
 // the pages Michael asked for are one click away. Unit tests that never load the page cannot see a dead button.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { findChrome } from "../../src/browser/internal.ts";
 import { startHttpServer } from "../../src/http/server.ts";
 import { checkUi, uiReport } from "../../src/http/ui-check.ts";
+import { runDueJobs } from "../../src/scheduler/runner.ts";
 import { testApp } from "./helpers.ts";
+import { openApp } from "./open-app.ts";
 
 const TOKEN = "u".repeat(32);
 
@@ -57,4 +62,22 @@ test("E-170: an app whose script never finishes is reported as not starting, wit
   assert.match(r.problems.join("\n"), /did not finish starting within 4 s/);
   assert.match(r.problems.join("\n"), /app\.js broke while starting/);
   assert.doesNotMatch(r.problems.join("\n"), /does nothing/);
+});
+
+test("E-125: a job's report shown in an open chat says which job it is from, and \"Answer\" goes to that job's own chat", { skip: findChrome() ? false : "no Chrome or Edge here", timeout: 180_000 }, async (t) => {
+  const ta = testApp({ gemini: [{ reply: "One import in app.ts is unused." }, { reply: "Removed it." }] });
+  const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0 });
+  t.after(() => srv.close());
+  const page = await openApp(t, `http://127.0.0.1:${srv.port}/#token=${TOKEN}`);
+  await page.until(`localStorage.getItem("impex.inbox") !== null`, "the window's first look at the inbox");
+  ta.app.schedule.add({ objective: "Tell me what to clean up", at: Date.now() - 1000, repeat: "none" });
+  assert.equal(await runDueJobs(ta.app, ta.app.schedule, { signal: new AbortController().signal, deliver: async () => {} }), 1);
+  assert.equal(await page.until(`document.querySelector("#msgs .msg.it .tag")?.textContent`, "the report's label"), "Scheduled: Tell me what to clean up");
+  // Typed in the open chat, "remove it" would reach a conversation that has never heard of the import.
+  await page.until(`(() => { const b = [...document.querySelectorAll("#msgs .msg.it button")].find((x) => x.textContent === "Answer"); b?.click(); return Boolean(b); })()`, "the Answer button");
+  await page.until(`(() => { const list = document.querySelector(".sc-list"), box = document.querySelector(".sc-form textarea");
+    if (!list?.innerText.includes("One import in app.ts is unused.")) return false;
+    box.value = "Remove it"; box.form.requestSubmit(); return true; })()`, "the job's own chat");
+  await page.until(`document.querySelector(".sc-list").innerText.includes("Removed it.")`, "the reply in the job's own chat");
+  assert.deepEqual(ta.gemini.calls.at(-1)?.messages.slice(1).map((m) => m.text), ["One import in app.ts is unused.", "Remove it"]);
 });

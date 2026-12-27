@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { acceptanceVerdict, checklistItems, discoverDocs, diskReaders, mergeDocs, parseAudit, reopen, specFiles, specUnits, writtenDocs } from "../../src/goals/acceptance.ts";
+import { acceptanceVerdict, checklistItems, auditVerdict, discoverDocs, diskReaders, MAX_AUDITS, mergeDocs, reopen, specFiles, specUnits, writtenDocs } from "../../src/goals/acceptance.ts";
 import { runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
@@ -72,7 +72,8 @@ test("with every box ticked the same 'GOAL: done' is accepted", async () => {
   const dir = tmp();
   const doc = path.join(dir, "design.md");
   fs.writeFileSync(doc, "## Acceptance\n- [x] soak test\n");
-  const { app } = testApp({ gemini: [calc, { reply: "Finished.\nGOAL: done" }] });
+  // Its audit is part of the script since E-1439: before, the script ran out there and an audit that failed counted as passed.
+  const { app } = testApp({ gemini: [calc, { reply: "Finished.\nGOAL: done" }, toolCall("1"), toolCall("2"), toolCall("3"), { reply: "AUDIT: 0 failed of 1" }] });
   const goal = app.goals.add({ title: "Ship it", objective: "Build a small program and ship it", maxRounds: 3 });
   app.goals.update(goal.id, { docs: [doc] });
   await runGoalRound(app, app.goals.get(goal.id)!, { signal, restMs: 0 });
@@ -122,9 +123,10 @@ test("a checklist written by a shell command is found by its change time, and a 
 
 test("audit lines are parsed and only the named ticked items are reopened", () => {
   const reply = "I checked.\nFAIL: Settings menu with audio volume - no settings code in src\n* FAIL: Fullscreen toggle\nAUDIT: 2 failed of 3";
-  assert.deepEqual(parseAudit(reply), ["Settings menu with audio volume", "Fullscreen toggle"]);
+  const failed = auditVerdict(reply)!.failed.map((f) => f.item);
+  assert.deepEqual(failed, ["Settings menu with audio volume", "Fullscreen toggle"]);
   const text = "## Acceptance\n- [x] Settings menu with audio volume (verified)\n- [x] Pause menu\n- [x] Fullscreen toggle\n";
-  const r = reopen(text, parseAudit(reply));
+  const r = reopen(text, failed);
   assert.equal(r.reopened, 2);
   assert.equal(r.text, "## Acceptance\n- [ ] Settings menu with audio volume (verified)\n- [x] Pause menu\n- [ ] Fullscreen toggle\n");
 });
@@ -158,7 +160,7 @@ test("an audit that looked at nothing reopens nothing, and a goal whose audits a
 
   const spent = testApp({ gemini: [calc, { reply: "Done.\nGOAL: done" }] });
   const b = spent.app.goals.add({ title: "B", objective: "Build a small program and ship it", maxRounds: 4 });
-  spent.app.goals.update(b.id, { docs: [doc], audits: 2 });
+  spent.app.goals.update(b.id, { docs: [doc], disputes: MAX_AUDITS });
   await runGoalRound(spent.app, spent.app.goals.get(b.id)!, { signal, restMs: 0 });
   assert.equal(spent.app.goals.get(b.id)!.status, "done");
 });
@@ -168,7 +170,7 @@ test("audits used up while the last one's refutations stand: 'done' is reported 
   fs.writeFileSync(doc, "## Acceptance\n- [x] Boss battles\n- [x] Pause menu\n");
   const { app } = testApp({ gemini: [calc, { reply: "Done.\nGOAL: done" }] });
   const g = app.goals.add({ title: "C", objective: "Build a small program and ship it", maxRounds: 4 });
-  app.goals.update(g.id, { docs: [doc], audits: 2, unproven: ["Boss battles"] });
+  app.goals.update(g.id, { docs: [doc], disputes: MAX_AUDITS, unproven: [{ item: "Boss battles", found: "" }] });
   await runGoalRound(app, app.goals.get(g.id)!, { signal, restMs: 0 });
   const after = app.goals.get(g.id)!;
   assert.equal(after.status, "blocked");

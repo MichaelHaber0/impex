@@ -93,7 +93,7 @@ test("keyboard types text literally, needs exactly one of text or keys, and asks
   const { call, verdict, scripts } = setup();
   assert.equal(verdict("keyboard", { text: "hi" }), "ask");
   await call("keyboard", { text: "50% (a+b)\nok" });
-  assert.match(scripts[0]!, /SendWait\('50\{%\} \{\(\}a\{\+\}b\{\)\}\{ENTER\}ok'\)/);
+  assert.match(scripts[0]!, /=@\('50\{%\} \{\(\}a\{\+\}b\{\)\}','\{ENTER\}','ok'\);/); // in pieces, with a look at the window before each (ADR-0408)
   assert.equal((await call("keyboard", {})).isError, true);
   assert.equal((await call("keyboard", { text: "a", keys: "^c" })).isError, true);
   assert.equal(sendKeysLiteral("{x}"), "{{}x{}}");

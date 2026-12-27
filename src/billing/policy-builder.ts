@@ -5,7 +5,7 @@
 // "unreviewed" (nothing is served from it until the owner changes that one word), and a provider that is in the file
 // keeps its review, source and pools exactly as written. Models the probe no longer sees answering are left in the file
 // untouched (a model resting for one run is not a reason to drop it) and listed in the notes.
-import { PROVIDER_TERMS } from "../models/free-providers.ts";
+import { freeProvider, PROVIDER_TERMS } from "../models/free-providers.ts";
 import type { ProbeResult } from "../models/probe.ts";
 import type { ProviderId } from "../models/types.ts";
 import { providerPolicies, type Candidate, type ProviderPolicy } from "../public/model-gate.ts";
@@ -83,6 +83,10 @@ export function buildBrokerFile(results: readonly ProbeResult[], o: BuildOptions
   for (const r of answered) byProvider.set(r.provider, [...(byProvider.get(r.provider) ?? []), r]);
 
   for (const [provider, list] of byProvider) {
+    if (freeProvider(provider)?.ownerOnly) {
+      notes.push(`${provider}: left out: its terms give the free allowance to one person for his own use, so the public line never uses it (ADR-0415)`);
+      continue;
+    }
     const fresh: Candidate[] = list.map((r) => {
       const pool = modelPool(provider, r.model);
       return { provider, model: r.model, price: { input: 0, output: 0 }, tier: tierOf(r.model), context: r.context ?? contextOf(provider), tools: r.tools === true, ...(r.vision ? { vision: true } : {}), ...(pool ? { pool } : {}) };

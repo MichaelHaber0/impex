@@ -138,7 +138,7 @@ test("E-741: an app view's html gets the same script, handler and style checks a
   for (const html of [`<script>alert(1)</script>`, `<button onclick="go()">Go</button>`, `<p style="color:red">x</p>`, `<a href="javascript:alert(1)">x</a>`, `<style>p{}</style>`]) {
     const spec = specSchema.parse({ ...todoApp(), views: [{ slug: "home", title: "Tasks", html }] });
     const problems = specProblems(spec);
-    assert.ok(problems.some((p) => p.at === "views[0]" && /script|style|handler|javascript/i.test(p.message)), `${html}: ${JSON.stringify(problems)}`);
+    assert.ok(problems.some((p) => p.at === "views[0].html" && /script|style|handler|javascript/i.test(p.message)), `${html}: ${JSON.stringify(problems)}`);
   }
   assert.deepEqual(specProblems(todoApp()), [], "the clean app still builds");
 });

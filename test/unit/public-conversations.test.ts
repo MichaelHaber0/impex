@@ -172,6 +172,20 @@ test("E-1447: a corrected time moves the reminder, a second one is added, and a 
   assert.equal(two.platform.jobs.waiting(two.account, "reminder").length, 2, "both were asked for in one message");
 });
 
+test("E-2038: one request that the models set twice in other words is one reminder; two things for the same minute stay two", async (t) => {
+  const after = async (text: string, ...set: [string, number][]) => {
+    const s = chat(t, ({ req }) => { const n = req.messages.filter((m) => m.role === "tool").length; return n < set.length ? { tools: [["set_reminder", { text: set[n]![0], in_minutes: set[n]![1] }]] } : { text: "Set." }; });
+    await s.say(text);
+    return s.platform.jobs.waiting<{ text: string }>(s.account, "reminder").map((j) => j.payload.text).sort();
+  };
+  for (const again of ["Call mom now", "Time to call mom!", "Reminder: call your mom", "It's time to call Mom", "please call mom", "Don't forget to call mom"]) assert.deepEqual(await after("remind me in 20 minutes to call mom", ["call mom", 20], [again, 20]), ["call mom"], again);
+  assert.deepEqual(await after("remind me in 20 min to call mom about dinner", ["call mom about dinner", 20], ["call mom", 20]), ["call mom about dinner"]);
+  assert.deepEqual(await after("remind me in 20 min to call mom about dinner", ["call mom", 20], ["Call mom about dinner", 20]), ["Call mom about dinner"], "the fuller words stay");
+  assert.deepEqual(await after("remind me in 20 min to call mom and call mom's doctor", ["call mom", 20], ["call mom's doctor", 20]), ["call mom", "call mom's doctor"]);
+  assert.deepEqual(await after("remind me in 20 min to take pill a and pill b", ["take pill a", 20], ["take pill b", 20]), ["take pill a", "take pill b"]);
+  assert.deepEqual(await after("remind me in 20 and 40 minutes to drink water", ["drink water", 20], ["Drink water now", 40]), ["Drink water now", "drink water"], "another time is another reminder");
+});
+
 // ---- E-1441: a document stays with the conversation ----
 
 const doc = (name: string, text: string): TurnAttachment => ({ kind: "file", mime: "text/plain", name, bytes: Buffer.from(text) });
@@ -383,7 +397,7 @@ test("E-1449: a fact is kept in the person's own words when the model writes it 
   assert.deepEqual(mine(), three);
   for (const [question, fact] of [["any birthday soon?", "march 9"], ["my sister", "march 9"], ["the combination?", "14-32-7"], ["peanuts ok?", "allergic"]] as const) {
     await s.say(question);
-    assert.ok(s.asked.at(-1)!.messages[0]!.text.includes(fact), `${question} -> ${fact}`);
+    assert.ok(s.asked.at(-1)!.messages.some((m) => m.text.startsWith("Saved context") && m.text.includes(fact)), `${question} -> ${fact}`);
   }
   await s.say(both);
   assert.deepEqual(mine(), three, "said again, kept once");
@@ -481,14 +495,14 @@ test("E-1456: what the person said long ago in the same chat is found again when
   const s = chat(t, () => ({ text: "ok" }));
   await s.say("my dog rex is a 9 year old beagle");
   await s.say("rex sleeps a lot lately");
-  const context = () => { const m = s.asked.at(-1)!.messages[0]!.text; return m.startsWith("Saved context") ? m : ""; };
+  const context = () => s.asked.at(-1)!.messages.filter((m) => m.role === "user" && m.text.startsWith("Saved context")).map((m) => m.text).join("\n");
   await s.say("what food is good for rex");
   assert.doesNotMatch(context(), /beagle/, "still in the talk itself");
   for (const n of ["one", "two", "three", "four", "five", "six"]) await s.say(`tell me a joke number ${n}`);
   assert.doesNotMatch(context(), /rex/i, "not what this message is about");
   await s.say("and what food is good for rex now");
-  assert.ok(!s.asked.at(-1)!.messages.slice(2).some((m) => /beagle/.test(m.text)), "no longer in the talk");
-  assert.match(context(), /\[earlier\] my dog rex is a 9 year old beagle/);
+  assert.ok(!s.asked.at(-1)!.messages.some((m) => /beagle/.test(m.text) && !m.text.startsWith("Saved context")), "no longer in the talk");
+  assert.match(context(), /\[earlier\] \(.*my dog rex is a 9 year old beagle/);
   assert.equal(context().match(/and what food is good/g), null, "not the question itself");
 });
 
@@ -664,7 +678,7 @@ test("E-1788: what the person asks for now is not saved as a fact about them; ho
   const saved = async (said: string, note: string) => {
     const s = chat(t, ({ n }) => (n === 1 ? { tools: [["remember", { text: note }]] } : { text: "Ok." }));
     const r = await s.say(said);
-    return { ids: r.memorySaved?.length ?? 0, reply: r.reply, told: s.asked.at(-1)!.messages.at(-1)!.text };
+    return { ids: r.memorySaved?.length ?? 0, reply: r.reply, told: s.asked.at(-1)!.messages.findLast((m) => m.role === "tool")!.text };
   };
   for (const [said, note] of [
     ["plan a 5 day road trip through yellowstone in june for 2 adults and 2 kids. send it to me as a pdf", "User requested a 5-day road trip plan through Yellowstone in June for 2 adults and 2 kids, as a PDF"],
@@ -705,7 +719,7 @@ test("E-1628: a long text gets the time and the room of one from the first try, 
   assert.deepEqual([s.asked.map((r) => r.patient ?? false), steps], [[true, true, true, true], ["writing", "writing", "writing", "writing"]]);
   for (const text of ["who wrote the story of the three pigs", "describe bees in under 100 words", "what's a good essay topic", "my article is due tomorrow, remind me"]) await turn(text);
   await turn("write me a 1500 word essay on phones", { voice: "line" });
-  assert.deepEqual(s.asked.slice(4).map((r) => r.patient ?? false), [false, false, false, false, false]);
+  assert.deepEqual([s.asked.length, s.asked.slice(4).filter((r) => r.patient).length], [10, 0], "the reminder nobody set is asked for a second time (E-1887)");
 });
 
 test("E-1629: a file made twice under one name in the same message goes out once, as it was made last", async (t) => {

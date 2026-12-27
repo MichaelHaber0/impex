@@ -185,6 +185,7 @@ test("pattern recognition: a finished task is offered again when a similar reque
   exp.add(record([step("web_search"), step("fetch_url"), step("fetch_url")], "done", { objective: "Compare the three best e-ink tablets this year" }));
   exp.add(record([step("web_search"), step("fetch_url")], "done", { objective: "Scheduled task (you set this up earlier): compare e-ink tablets", id: "u" }));
   exp.add(record([step("web_search"), step("fetch_url")], "failed", { objective: "Compare the best e-ink tablets for reading", id: "v" }));
+  exp.add(record([step("web_search"), step("fetch_url")], "done", { objective: "Independent audit of goal [g_1]: compare the best e-ink tablets for me. Check each claim.", id: "w" })); // a goal's final check is IMPEX's own task too (E-1790)
   const hits = exp.similar("compare the best e-ink tablets for me", 3);
   assert.equal(hits.length, 1);
   assert.match(hits[0]!, /"Compare the three best e-ink tablets this year" was done in 3 steps with web_search, fetch_url/);

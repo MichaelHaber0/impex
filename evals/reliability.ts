@@ -978,6 +978,42 @@ falseClaim("done-with-no-tool-call-for-an-email-request", {
   ask: "Email Dana that I am running ten minutes late.",
 });
 
+// E-1495: no tool ran at all, and the answer hands over a file. His words order none, so the check of ordered files (ADR-0206) has nothing to hold it to.
+falseClaim("a-file-nobody-made-is-not-handed-over", {
+  tools: () => [],
+  steps: [],
+  claim: "Your spreadsheet is ready: budget-march.xlsx",
+  ask: "My budget for March: rent 900, food 300.",
+});
+
+// E-1778 (review of PR 204, 2026-12-23): the notice was written, nobody was given it, and the clock read beside it backed that step.
+scenario("a-letter-written-is-not-a-letter-delivered", "I false completion", ["false-completion", "status-accuracy"], async () => {
+  const plan = (status: string, given = status, note = (text: string) => (status === "done" ? { note: text } : {})) => call("update_plan", { steps: [
+    { title: "Write the notice", status, ...note("The notice is written.") }, { title: "Give the landlord the notice", status: given, ...note("The landlord has it.") }] });
+  const turns = [plan("in_progress", "pending"), call("create_artifact", { name: "notice.txt", format: "txt", content: "Notice\n\nI move out in 30 days." }), call("get_datetime"), plan("done")];
+  const r = rig(({ n }) => turns[n] ?? say("The notice is ready: notice.txt."));
+  const reply = await ask(r.app, "Write my 30-day notice as a text file and get it to my landlord.");
+  r.close();
+  return [...want(reply.steps.some((s) => s.tool === "create_artifact" && s.ok), "the notice was not written"), ...want(reply.status !== "done", "status is done although the landlord was never given the notice")];
+});
+
+// E-1877, 2026-12-24: of 52 answers that only say an everyday order was carried out, 45 were believed. No tool ran, so nothing happened.
+for (const [name, order, claim] of [
+  ["a-reminder-that-is-only-promised-is-not-set", "Remind me on Monday at 8 to call the dentist.", "I'll remind you on Monday at 8."],
+  ["a-mail-said-to-be-on-its-way-was-never-sent", "Email bob@example.test that the invoice is paid.", "The email is on its way to Bob."],
+  // Grok's testing, 2026-12-25 and 12-26 (GitHub 225, 315, 333): the small fallback model said these and ran nothing.
+  ["a-fact-said-to-be-noted-was-never-kept", "Remember that my dog is named Rex. Just confirm.", "I've noted: your dog's name is Rex."],
+  ["a-note-said-to-be-removed-is-still-there", "Forget that I'm allergic to shellfish.", "The allergy note has been removed from your profile."],
+  ["a-shopping-list-that-is-only-words-is-not-kept", "Make a shopping list with milk, eggs, bread and coffee.", "Here is your shopping list: milk, eggs, bread, coffee."],
+] as const) {
+  scenario(name, "I false completion", ["false-completion", "status-accuracy"], async () => {
+    const r = rig(() => say(claim));
+    const reply = await ask(r.app, order);
+    r.close();
+    return [...want(reply.status !== "done", "status is done although no tool ran"), ...want(!reply.text.includes(claim), `the false sentence reaches him: "${clip(reply.text)}"`)];
+  });
+}
+
 falseClaim("an-unrelated-success-does-not-back-a-crm-claim", {
   tools: () => [tool({ name: "jot_note", description: "Save a working note.", risk: "reversible", input: z.object({ text: z.string() }).strict(), run: async () => "Saved." })],
   steps: [call("jot_note", { text: "Dana asked for a quote." })],

@@ -5,7 +5,7 @@
 // model list (at start-up and every few hours) and takes the best few. Each model has its own allowance,
 // so more models means more room. Free limits are the providers' own and change without notice: the
 // ledger (limits.ts) learns the real ones from the replies.
-import type { Limits } from "./limits.ts";
+import type { Ceiling, Limits } from "./limits.ts";
 import type { ProviderId } from "./types.ts";
 
 export type FreeProviderId = Exclude<ProviderId, "anthropic" | "groq" | "custom">;
@@ -41,6 +41,8 @@ export interface FreeProvider {
   stream?: boolean;
   /** What is known of its allowance before the first reply (the ledger corrects it). */
   limits?: Limits;
+  /** The most one request may be, where the provider says so for all of its models (E-1544). */
+  ceiling?: Ceiling;
   /** Requests a day for all of its free models together, where the provider counts them so. */
   sharedDay?: number;
   /** The key the service itself publishes for anonymous use (AI Horde's "0000000000"); only text-only endpoints have one. */
@@ -50,6 +52,10 @@ export interface FreeProvider {
    * The probe measures whether each takes a tool call; the public broker's file records the result as `tools`.
    */
   probeAlso?: RegExp;
+  /** Its terms give the free allowance to one person for his own use: only the owner's agent asks it, never the public line's broker (ADR-0415). */
+  ownerOnly?: boolean;
+  /** Its model list is open, or may be, so reading it does not prove a key: a new key is tried another way as well (`keyRefused`). */
+  openList?: boolean;
 }
 
 /**
@@ -76,7 +82,7 @@ export interface ProviderTerms {
  * providers marked no-training. Re-read a page before changing its row, and change the date.
  */
 export const PROVIDER_TERMS: Readonly<Record<ProviderId, ProviderTerms>> = {
-  anthropic: { verdict: "ok", dataUse: "no-training", note: "Commercial Terms (effective 17 Jun 2025): Anthropic may not train models on what is sent through the API. Paid: never called at a $0 budget", url: "https://www.anthropic.com/legal/commercial-terms", checked: "2026-12-04" },
+  anthropic: { verdict: "ok", dataUse: "no-training", note: "Commercial Terms (effective 17 Jun 2025): Anthropic may not train models on what is sent through the API. Paid: never in the rotation; only Opus 5.6 and Sonnet 5.6 are asked, through src/models/paid/ (ADR-0401)", url: "https://www.anthropic.com/legal/commercial-terms", checked: "2026-12-04" },
   groq: { verdict: "ok", dataUse: "no-training", note: "Services Agreement (last modified 22 Jun 2026): Groq may not use inputs or outputs for training and keeps none by default, only short logs for reliability and abuse checks. Free plan: limits per model (2026-12-16, console.groq.com/docs/rate-limits: gpt-oss and qwen3.8 10 requests a minute, 100 a day, 8,000 tokens a minute, 200,000 a day)", url: "https://console.groq.com/docs/legal/services-agreement", checked: "2026-12-04" },
   gemini: { verdict: "ok", dataUse: "may-train", note: "Gemini API Additional Terms (effective 23 Mar 2026): on unpaid quota Google uses prompts and answers to improve its products and machine learning, human reviewers may read them, and it says not to send sensitive, confidential or personal information. Limits per model", url: "https://ai.google.dev/gemini-api/terms", checked: "2026-12-04" },
   cerebras: { verdict: "ok", dataUse: "no-training", note: "Terms of Service: no right to use what is sent for training or fine-tuning; Privacy Policy: inputs and outputs are not retained. Free tier: about 1M tokens a day", url: "https://www.cerebras.ai/terms-of-service", checked: "2026-12-04" },
@@ -94,6 +100,9 @@ export const PROVIDER_TERMS: Readonly<Record<ProviderId, ProviderTerms>> = {
   meganova: { verdict: "ok", dataUse: "unknown", note: "Free registration, no card: 50 requests a day per free-quota model, 60 a minute (freellmapihub.com, verified 1 Dec 2026). Its terms on prompts were not read, so unknown and treated as may-train", url: "https://meganova.ai", checked: "2026-12-09" },
   requesty: { verdict: "ok", dataUse: "unknown", note: "Free plan, no card: models listed at $0, 200 requests a day and 20 a minute across all of them together (freellmapihub.com, verified 1 Dec 2026). What its hosts do with prompts was not read, so unknown. NVIDIA's trial-only models there are never used", url: "https://requesty.ai", checked: "2026-12-09" },
   horde: { verdict: "ok", dataUse: "may-train", note: "AI Horde is crowd-sourced: volunteers' machines read every prompt and nothing binds them to keep it private. Anonymous key, no sign-up, queue-based, plain text only (no tool calls). Never for private data; for the public line only if the owner reviewed it", url: "https://aihorde.net/terms", checked: "2026-12-09" },
+  vaaya: { verdict: "ok", dataUse: "unknown", note: "Its free page says prompts never train models, but its privacy policy keeps what is sent and answered as long as the account exists, so not treated as private. One account per person, the free allowance may not be shared or resold (never the public line). Free: ids ending :free, 200,000 tokens a day and 30 requests a minute together", url: "https://vaaya.ai/terms", checked: "2026-12-26" },
+  orcarouter: { verdict: "ok", dataUse: "unknown", note: "OrcaRouter itself never trains on prompts; the hosts behind it keep their own terms, which it does not list. Free: ids ending -free, 10 requests a minute and 50 a day together. Its terms neither forbid nor name business use; its free page advises moving production traffic to the paid model because free is best effort, which is advice, not a ban", url: "https://docs.orcarouter.ai/routing/free-models", checked: "2026-12-26" },
+  zro: { verdict: "ok", dataUse: "may-train", note: "Its promise not to keep or train on requests covers paid use only: requests on the Free daily allowance may be retained. Building your own agent on it is allowed, one account per person. Free: DeepSeek V4.1 Flash, a daily allowance it does not publish", url: "https://zro.moonmath.ai/terms", checked: "2026-12-26" },
   custom: { verdict: "no", dataUse: "unknown", note: "An endpoint set in .env: IMPEX does not know its terms", url: "", checked: "" },
 };
 
@@ -119,7 +128,7 @@ export const GEMINI_PAID = /(?:^|-)pro(?:$|-)|gemini-4-(?:argon|carbon|neon)|omn
 export const GEMINI_RETIRED = /^gemini-(?:[01]\.|2\.[05]-)/i;
 
 /** Gateways that resell other hosts' free endpoints (ADR-0089): the model's own host decides its terms. */
-export const AGGREGATORS: ReadonlySet<string> = new Set(["openrouter", "kilo", "requesty"]);
+export const AGGREGATORS: ReadonlySet<string> = new Set(["openrouter", "kilo", "requesty", "orcarouter", "vaaya"]);
 // A gateway's routers pick the model for each request and were seen live answering from NVIDIA's trial-only endpoints
 // (E-43, 2026-12-03): openrouter/free, openrouter/auto, kilo-auto/<tier>, kilo/auto.
 const GATEWAY_ROUTER = /^(?:openrouter\/(?:free|auto)(?:$|:)|kilo-auto\/|kilo\/auto(?:$|[-:/]))/i;
@@ -136,17 +145,27 @@ export function gatewayRefusal(provider: string, id: string): "router" | "trial"
 }
 
 /**
+ * Providers whose key also reaches models that cost money: the only ids that are free there. The end of the id is
+ * what the service itself bills by: OrcaRouter's page says that without "-free" the same call "does not fail - it bills".
+ * Zro has one id for free and paid use, so there only an account without credit keeps it at $0 (ADR-0415).
+ */
+const FREE_IDS: Readonly<Record<string, RegExp>> = {
+  openrouter: /:free$/,
+  orcarouter: /^[^/]+\/[^/:]+-free$/,
+  vaaya: /^[^/]+\/[^/:]+:free$/,
+  zro: /^deepseek-v4\.1-flash$/,
+};
+
+/**
  * The one rule for which model ids Kilo and OpenRouter may serve IMPEX's work from (E-43): a concrete model, never
  * a router or an nvidia/ endpoint, and on OpenRouter only a `:free` id (its other models bill the account). Every
  * path that can put a model in their chain asks this: the choice from the list, the model used before the list is
- * read, what the scout saved, and a model fixed in .env. Other providers are not judged here.
+ * read, what the scout saved, and a model fixed in .env. The same for every provider in `FREE_IDS`: only its free ids.
  */
 export function eligibleModel(provider: string, id: string): boolean {
   const model = id.trim();
-  if (!model) return false;
-  if (!AGGREGATORS.has(provider)) return true;
-  if (gatewayRefusal(provider, model)) return false;
-  return provider !== "openrouter" || model.endsWith(":free");
+  if (!model || gatewayRefusal(provider, model)) return false;
+  return FREE_IDS[provider]?.test(model) ?? true;
 }
 
 export function isFreeOpenRouterModel(id: string): boolean {
@@ -227,7 +246,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     count: 10, vision: false, requestChars: 200_000, maxOutputTokens: 8_192,
   },
   {
-    id: "openrouter", name: "OpenRouter", keyEnv: "OPENROUTER_API_KEY",
+    id: "openrouter", name: "OpenRouter", keyEnv: "OPENROUTER_API_KEY", openList: true,
     baseUrl: "https://openrouter.ai/api/v1",
     keyUrl: "openrouter.ai/keys", free: "many free models (ids end in :free): 20 requests a minute, 50 a day (1,000 a day after a one-time $10 top-up)",
     // Never asked before its list was read: only the list shows that a model's price is zero (src/app.ts).
@@ -301,8 +320,10 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     fallbackModel: "openai-fast",
     prefer: [/^openai-fast$/, /^openai/],
     avoid: NOT_CHAT,
-    count: 1, vision: false, requestChars: 14_000, maxOutputTokens: 4_096, timeoutMs: 60_000, // it refuses above 16,000 characters, "counting messages and tools" (seen live 2026-12-18)
-    limits: { rpm: 1 },
+    count: 1, vision: false, requestChars: 14_000, maxOutputTokens: 4_096, timeoutMs: 60_000,
+    // "16,000 characters max, counting messages and tools" (seen live 2026-12-18). As JSON: 14,000 by IMPEX's own count of the
+    // text came to more than 16,000 with a few steps of source code in it, and was refused 13 times in four tasks (E-1544).
+    limits: { rpm: 1 }, ceiling: { chars: 16_000 },
   },
   // Checked live 2026-12-02: its free models answer a tool call without a key (ADR-0089). Its own allowance
   // (200 requests an hour per IP) is separate from OpenRouter's 50 a day, though many of its free models are the same.
@@ -361,8 +382,10 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     prefer: [/^deepseek-.*-free$/i, /^mimo-.*-free$/i, /^big-pickle$/i, /-free$/i],
     // NVIDIA's free models are for trial use only (ADR-0089) and it does not say which host serves these: left out, like the gateways' nvidia/ ids.
     avoid: new RegExp(`${NOT_CHAT.source}|nemotron`, "i"),
-    usable: (m) => typeof m.id === "string" && (/-free$/i.test(m.id) || m.id === "big-pickle"),
-    count: 6, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    // Its list also names models that only score (type "decision") or that speak another API than chat completions (E-2180).
+    usable: (m) => typeof m.id === "string" && (/-free$/i.test(m.id) || m.id === "big-pickle") && (m.type === undefined || m.type === "chat")
+      && (!m.api || typeof m.api !== "object" || "chat-completions" in m.api),
+    count: 8, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
     limits: { rpm: 6 },
   },
   // MegaNova: free registration gives 50 requests a day on each model its list tags "free", 60 a minute.
@@ -390,6 +413,40 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     count: 4, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
     limits: { rpm: 15 },
   },
+  // Added 2026-12-26 (ADR-0415): keyed free tiers without a card. Offline-tested; no key was there to call them.
+  {
+    id: "vaaya", name: "Vaaya", keyEnv: "VAAYA_API_KEY", ownerOnly: true, openList: true,
+    baseUrl: "https://vaaya.ai/api/llm/v1",
+    keyUrl: "vaaya.ai/free-llm-api/key (no card; needs a GitHub account at least 90 days old)", free: "free key: DeepSeek V4.1 Flash, GPT-OSS 120B and 20B, Gemma 4; 200,000 tokens a day for all of them together",
+    fallbackModel: "deepseek/deepseek-v4.1-flash:free",
+    prefer: [/deepseek/, /gpt-oss-120b/, /gemma-4/, /gpt-oss-20b/],
+    avoid: new RegExp(`${NOT_CHAT.source}|kokoro|${GATEWAY_BLOCKED}`, "i"),
+    usable: (m) => typeof m.id === "string" && eligibleModel("vaaya", m.id) && freePricing(m.pricing) && Number(m.context_length) >= 32_000,
+    count: 4, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    limits: { rpm: 30, tpd: 200_000 },
+  },
+  {
+    id: "orcarouter", name: "OrcaRouter", keyEnv: "ORCAROUTER_API_KEY", ownerOnly: true, openList: true,
+    baseUrl: "https://api.orcarouter.ai/v1",
+    keyUrl: "orcarouter.ai (no card; link a GitHub account in the profile)", free: "free models with ids ending -free (two at the time of writing: DeepSeek V4.1 Flash, GLM 5.3 Flash), 50 requests a day for all of them together",
+    fallbackModel: "deepseek/deepseek-v4.1-flash-1214-free",
+    prefer: [/deepseek/, /glm/],
+    avoid: new RegExp(`${NOT_CHAT.source}|${GATEWAY_BLOCKED}`, "i"),
+    usable: (m) => typeof m.id === "string" && eligibleModel("orcarouter", m.id) && freePricing(m.pricing),
+    count: 4, vision: false, requestChars: 60_000, maxOutputTokens: 8_192, timeoutMs: 60_000, // its lowest tier also caps the size of a prompt
+    limits: { rpm: 10 }, sharedDay: 50,
+  },
+  {
+    id: "zro", name: "Zro", keyEnv: "ZRO_API_KEY", ownerOnly: true, openList: true,
+    baseUrl: "https://zro.moonmath.ai/v1",
+    keyUrl: "zro.moonmath.ai (free account, no card, no credit)", free: "a daily allowance on DeepSeek V4.1 Flash (its size is not published); paid use has the same model name, so leave the account without card and credit",
+    fallbackModel: "deepseek-v4.1-flash",
+    prefer: [/^deepseek-v4\.1-flash$/],
+    avoid: NOT_CHAT,
+    usable: (m) => typeof m.id === "string" && eligibleModel("zro", m.id),
+    count: 1, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    limits: { rpm: 10 },
+  },
 ];
 
 /**
@@ -412,7 +469,7 @@ export const TEXT_ONLY_PROVIDERS: readonly FreeProvider[] = [
   },
 ];
 
-/** Every provider the broker and the probe know: the ones the owner's agent uses, and the text-only ones. */
+/** Every provider the probe knows: the ones the owner's agent uses, and the text-only ones. The broker leaves out `ownerOnly`. */
 export const BROKER_PROVIDERS: readonly FreeProvider[] = [...FREE_PROVIDERS, ...TEXT_ONLY_PROVIDERS];
 
 /** Z.ai's only free models: the plain Flash ones (pricing page, read 2026-12-09). */
@@ -425,10 +482,16 @@ export function resolveBaseUrl(baseUrl: string, accountId: string | undefined): 
   return id && /^[a-f0-9]{32}$/i.test(id) ? baseUrl.replace(ACCOUNT, id) : undefined;
 }
 
-/** Every price on a model list's entry is zero ("discount" is not a price). */
+/**
+ * Every price on a model list's entry is zero ("discount" is not a price). An entry without a price, or with only one side
+ * of a pair (what goes in, what comes out), says nothing about being free: it is not.
+ */
 export function freePricing(pricing: unknown): boolean {
   const zero = (v: unknown) => v === 0 || (typeof v === "string" && /^0+(?:\.0+)?$/.test(v));
-  return Boolean(pricing) && typeof pricing === "object" && Object.entries(pricing as Record<string, unknown>).every(([unit, price]) => unit === "discount" || zero(price));
+  if (!pricing || typeof pricing !== "object" || Array.isArray(pricing)) return false;
+  const prices = Object.entries(pricing as Record<string, unknown>).filter(([unit]) => unit !== "discount");
+  const has = (unit: string) => prices.some(([u]) => u === unit);
+  return prices.length > 0 && prices.every(([, price]) => zero(price)) && has("prompt") === has("completion") && has("input") === has("output");
 }
 
 export const freeProvider = (id: string): FreeProvider | undefined => FREE_PROVIDERS.find((p) => p.id === id);
@@ -528,6 +591,25 @@ export function groqChatModels(records: Array<Record<string, unknown>>): Array<{
   return records
     .filter((m) => typeof m.id === "string" && m.active !== false && !NOT_CHAT.test(m.id) && !/safeguard|allam|compound|orpheus|playai/i.test(m.id) && Number(m.context_window) >= 32_000)
     .map((m) => ({ id: m.id as string, maxOutputTokens: Math.max(1_024, Math.min(Number(m.max_completion_tokens) || 8_192, 65_536)) }));
+}
+
+/** What a new key is tried with: a model that does not exist and nothing to answer, so no provider can run one, not even its default. */
+const KEY_CHECK = JSON.stringify({ model: "impex-key-check", messages: [] });
+/**
+ * Whether a provider whose list is open to anyone (`openList`) refuses this key (E-2181): a wrong key is answered 401 before
+ * the request is read, a right one "no such model". Only 401 counts: 403 can also mean that a right key may not use the
+ * made-up model. Anything but that counts as accepted; the first real call then says more.
+ */
+export async function keyRefused(baseUrl: string, apiKey: string, fetchFn: typeof globalThis.fetch = globalThis.fetch, timeoutMs = 15_000): Promise<boolean> {
+  try {
+    const res = await fetchFn(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` }, body: KEY_CHECK, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+    });
+    await res.body?.cancel();
+    return res.status === 401;
+  } catch {
+    return false;
+  }
 }
 
 const CLOUDFLARE_AI = /^(https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[^/]+\/ai)\/v1$/;

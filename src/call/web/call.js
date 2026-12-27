@@ -49,10 +49,13 @@ const playAudio = (audio) => new Promise((done) => {
   playing = () => { try { s.stop(); } catch { /* not started */ } finish(); };
   s.onended = finish; s.start(); sounding = true;
 });
-const playDevice = (text) => new Promise((done) => {
+// `home`: private words, so only a voice that runs on this phone, not an online one (E-1481).
+const playDevice = (text, home) => new Promise((done) => {
   const synth = window.speechSynthesis;
   if (!synth) return done();
-  const u = new SpeechSynthesisUtterance(text), v = bestVoice(synth.getVoices());
+  const own = synth.getVoices().filter((x) => !home || x.localService), u = new SpeechSynthesisUtterance(text);
+  const v = bestVoice(own) ?? (home ? own.find((x) => /^en/i.test(x.lang)) : undefined);
+  if (home && !v && synth.getVoices().length) return done(); // only online voices here: the words stay on the screen
   if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-US";
   u.rate = 1.03;
   const tick = setInterval(() => { level = Math.max(level, .05 + Math.random() * .09); }, 90);
@@ -99,7 +102,7 @@ async function speakAll() {
       if (mine !== epoch || !on) break;
       if (ctx.state !== "running") await Promise.race([ctx.resume().catch(() => {}), wait(500)]);
       via = audio ? "server" : "phone";
-      await (audio ? playAudio(audio) : playDevice(pieces[i]));
+      await (audio ? playAudio(audio) : playDevice(pieces[i], item.private === true));
     }
     if (item.id && on) void post(`/call/heard?id=${item.id}&via=${via}&sound=${ctx.state}`).catch(() => {});
   }

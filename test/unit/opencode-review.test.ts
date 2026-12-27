@@ -140,7 +140,7 @@ test("the OpenCode config leaves the model read, grep, glob and list, one provid
       for (const tool of ["edit", "bash", "webfetch", "websearch", "task", "skill", "external_directory", "doom_loop", "question"]) assert.equal(perm[tool], "deny", `${tool} must be denied`);
       assert.deepEqual([perm.grep, perm.glob, perm.list], ["allow", "allow", "allow"]);
       assert.equal(perm.read["*"], "allow");
-      for (const secret of [".git/*", "*/.git/*", ".env", "*/.env.*", "*model-keys.json", "data/*"]) assert.equal(perm.read[secret], "deny", `read of ${secret}`);
+      for (const secret of [".git/*", "*/.git/*", ".env", "*/.env.*", "*model-keys.json", "*paid-claude*.json", "data/*"]) assert.equal(perm.read[secret], "deny", `read of ${secret}`);
     }
     assert.ok(!/key|token|secret/i.test(Object.keys(cfg.provider[p.opencodeId].options).join()), "no credential in the config");
   }

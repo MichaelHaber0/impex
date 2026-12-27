@@ -198,7 +198,7 @@
       "liveCases": [],
       "gaps": [
         "The product is a real generated test site and the checks and regression commands are real child processes, but the repair agent is a scripted function standing in for the model, goals are recorded by a fake port, and notifications are recorded, not sent.",
-        "No browser check in maintenance (E-872), Windows npm checks fail (E-873), no live evidence (E-874), and deploying a repair is an interface only: it says 'ready, needs your word'."
+        "Checks also open the site in a real browser when they ask for it (E-872; one test runs real Chrome, the rest a stand-in). No live evidence (E-874), and deploying a repair is an interface only: it says 'ready, needs your word'."
       ]
     },
     {

@@ -15,7 +15,10 @@ const { spawn, execFile, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createAddress, createSettings } = require("./address.cjs");
+const { watchFolder } = require("./changes.cjs");
+const { installedAt, NEWER } = require("./installed.cjs");
 const { createKeeper, createOutput, helperAtWork, nodeProgram } = require("./keeper.cjs");
+const { createDive } = require("./dive/dive.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const WEB = path.join(ROOT, "src", "http", "web");
@@ -24,19 +27,26 @@ const ICON = path.join(SELF, "icon.png");
 const WINDOW_BACKGROUND = "#151515";
 const arg = (name) => { const a = process.argv.find((x) => x.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : undefined; };
 
-const APP_ID = "IMPEX.Desktop";
+delete process.env.IMPEX_STARTED_BY; // opened by a program of IMPEX: the IMPEX this app starts is still his (ADR-0408)
+const handedKey = process.env.IMPEX_WINDOW_KEY; // from the IMPEX that opened this app: its requests show it (address.cjs)
+delete process.env.IMPEX_WINDOW_KEY; // no program this app starts finds it, but IMPEX
+
+const INSTALLED = installedAt(ROOT); // the downloaded app (ADR-0412): its launcher starts and updates it
+const APP_ID = INSTALLED ? "IMPEX.App" : "IMPEX.Desktop";
 app.setAppUserModelId(APP_ID);
 app.setName("IMPEX");
+if (INSTALLED) app.setPath("userData", path.join(app.getPath("appData"), "IMPEX-App")); // beside a checkout on the same PC it is an app of its own
 nativeTheme.themeSource = "dark"; // a dark title bar to match the app
 
 // ---------- IMPEX's settings, read each time (the token stays on this PC; it goes after "#" and is never sent) ----------
 const setting = createSettings(path.join(ROOT, ".env"));
-const address = createAddress({ setting });
+const address = createAddress({ setting, key: handedKey });
 const NODE = arg("node") || process.env.IMPEX_NODE || "node";
 const output = createOutput(path.join(app.getPath("userData"), "impex-output.log")); // what IMPEX prints when this app started it
 
 // ---------- one app ----------
-if (!app.requestSingleInstanceLock()) { app.quit(); return; }
+// `--key`: IMPEX only gives the open window its key; without an open window there is nothing to do.
+if (!app.requestSingleInstanceLock(handedKey ? { key: handedKey } : {}) || process.argv.includes("--key")) { app.quit(); return; }
 let win = null;
 let tray = null;
 let quitting = false;
@@ -47,7 +57,11 @@ let said = { state: "starting" }; // what the keeper said last
 let waitingFor = ""; // what the waiting page says
 
 // Opened again (the icon, the pet, the wake word): bring the window forward with the newest version of the app.
-app.on("second-instance", (_e, argv) => openAgain(argv.includes("--wake")));
+app.on("second-instance", (_e, argv, _folder, data) => {
+  address.take(data?.key);
+  if (argv.includes("--dive")) dive.open();
+  else if (!argv.includes("--key")) openAgain(argv.includes("--wake"));
+});
 function openAgain(wake) {
   showWindow(wake);
   if (!wake && win && !win.isDestroyed() && atImpex(win.webContents.getURL())) win.webContents.reloadIgnoringCache();
@@ -59,7 +73,7 @@ function startImpex() {
   const out = output.open();
   try {
     const child = spawn(nodeProgram(NODE), [path.join(ROOT, "src", "cli", "app.ts")], {
-      cwd: ROOT, detached: true, stdio: ["ignore", out, out], windowsHide: true, env: { ...process.env, IMPEX_NO_WINDOW: "1" },
+      cwd: ROOT, detached: true, stdio: ["ignore", out, out], windowsHide: true, env: { ...process.env, ...address.fresh(), IMPEX_NO_WINDOW: "1" },
     });
     child.unref();
     return child;
@@ -68,8 +82,10 @@ function startImpex() {
   }
 }
 
-/** IMPEX is restarting itself. The data folder is read from .env each time: it can move while this app runs. */
-const restarting = () => helperAtWork(path.join(path.resolve(ROOT, setting("IMPEX_DATA_DIR") || "data"), "relaunch-last.log"));
+/** Read from .env each time: it can move while this app runs. */
+const dataDir = () => path.resolve(ROOT, setting("IMPEX_DATA_DIR") || "data");
+/** IMPEX is restarting itself. */
+const restarting = () => helperAtWork(path.join(dataDir(), "relaunch-last.log"));
 
 const TEXT = {
   starting: "Starting…",
@@ -107,13 +123,17 @@ function openApp(again = false) {
 }
 
 let notice = null; // kept, or a click on it does nothing once it is swept away
-function notify(title, body) {
+function notify(title, body, clicked = () => openAgain(false)) {
   if (quitting || !Notification.isSupported()) return;
   notice = new Notification({ title, body, icon: ICON });
-  notice.on("click", () => openAgain(false));
+  notice.on("click", clicked);
   notice.show();
 }
 const tellOwner = (why) => notify("IMPEX does not answer", `${why.split("\n")[0] || "It stops or does not start."} IMPEX keeps trying by itself.`);
+
+// IMPEX Dive (ADR-0393): talks with the user about their screen and works on it, from anywhere, with its own keys.
+const dive = createDive({ address, dataDir, tell: notify });
+const DIVE_LINK = "impex://dive"; // the button in the app's page
 
 const keeper = createKeeper({ healthy: address.healthy, start: startImpex, restarting, why: output.lastWords, runs: output.runs, show: showState, tell: tellOwner });
 
@@ -133,7 +153,7 @@ function createWindow(wake) {
     win.setAppDetails({
       appId: APP_ID,
       appIconPath: path.join(SELF, "shortcut.ico"),
-      relaunchCommand: [process.execPath, SELF, '--node=' + NODE].map((part) => '"' + part + '"').join(" "),
+      relaunchCommand: (INSTALLED ? [INSTALLED.launcher] : [process.execPath, SELF, '--node=' + NODE]).map((part) => '"' + part + '"').join(" "),
       relaunchDisplayName: "IMPEX",
     });
   }
@@ -141,13 +161,6 @@ function createWindow(wake) {
   win.once("ready-to-show", () => { if (!process.argv.includes("--hidden")) win.show(); });
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
   win.on("session-end", () => { quitting = true; keeper.stop(); }); // Windows is shutting down: IMPEX is not started again on the way
-  // The app opens sign-in pages, links and its own console: IMPEX's own pages in an app window, the rest in the browser.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (atImpex(url)) return { action: "allow", overrideBrowserWindowOptions: { icon: ICON, autoHideMenuBar: true, backgroundColor: WINDOW_BACKGROUND } };
-    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
-    return { action: "deny" };
-  });
-  win.webContents.on("will-navigate", (e, url) => { if (!atImpex(url) && !url.startsWith("data:")) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); } });
   // The app's page could not be loaded (IMPEX is gone or restarting): the waiting page says so, and the keeper goes on.
   win.webContents.on("did-fail-load", (_e, code, _d, url, mainFrame) => {
     if (code === -3 || !mainFrame || !atImpex(url)) return;
@@ -186,26 +199,18 @@ const quiet = () => !win || win.isDestroyed() || !win.isVisible() || !win.isFocu
 
 function applyWaiting() {
   if (quitting) return;
-  if (relaunchWaiting && quiet()) {
+  if (relaunchWaiting && quiet() && !dive.isOpen()) {
     const visible = win && !win.isDestroyed() && win.isVisible();
     quitting = true;
-    app.relaunch({ args: process.argv.slice(1).filter((a) => a !== "--hidden").concat(visible ? [] : ["--hidden"]) });
+    Object.assign(process.env, address.given()); // the app that starts now goes on with the key IMPEX knows
+    app.relaunch({ args: process.argv.slice(1).filter((a) => a !== "--hidden" && a !== "--dive").concat(visible ? [] : ["--hidden"]) });
     app.exit(0);
     return;
   }
   if (reloadWaiting && quiet() && win && !win.isDestroyed()) { reloadWaiting = false; win.webContents.reloadIgnoringCache(); }
 }
 
-function watch(dir, onChange) {
-  let t = null;
-  try {
-    fs.watch(dir, { recursive: true }, (_ev, file) => {
-      if (!file || /(^|[\\/])\.|~$|\.tmp$/.test(String(file))) return;
-      clearTimeout(t);
-      t = setTimeout(onChange, 1500); // a save is often several writes
-    });
-  } catch { /* no watching: "Check for updates" still works */ }
-}
+function watch(dir, onChange) { try { watchFolder(dir, onChange); } catch { /* no watching: "Check for updates" still works */ } }
 
 function autoRestartOn() { return /^(on|1|true|yes)$/i.test(setting("IMPEX_AUTO_RESTART")); }
 
@@ -266,7 +271,28 @@ function publishPhoneInBackground() {
   publishPhoneUpdate()?.catch((error) => console.warn(`IMPEX phone update: ${error.message}`));
 }
 
+/** Leaves IMPEX to its launcher: `--after` brings the newest version and opens it, `--end` ends IMPEX as well. */
+function handOver(...args) {
+  spawn(INSTALLED.launcher, args, { detached: true, stdio: "ignore", cwd: path.dirname(INSTALLED.launcher) }).unref();
+  quitting = true;
+  app.quit();
+}
+const update = () => handOver("--after", String(process.pid));
+
+let offered = false; // once while the window runs: the next start brings the update anyway
+/** The installed app: is there a newer release? Its launcher knows, and checks where it comes from. */
+function lookForRelease(byHand) {
+  execFile(INSTALLED.launcher, ["--check", "--quiet"], { timeout: 60_000 }, (error) => {
+    if (error?.code === NEWER) {
+      if (byHand) return update();
+      if (!offered) notify("A new version of IMPEX is ready", "Click here to update now, or it comes the next time you start IMPEX.", update);
+      offered = true;
+    } else if (byHand) notify("IMPEX", error ? "Could not look for a new version. Check the internet connection." : "IMPEX is up to date.");
+  });
+}
+
 async function checkForUpdates(byHand) {
+  if (INSTALLED) return lookForRelease(byHand);
   reloadWaiting = true;
   const restart = await restartImpexIfNew(byHand);
   if (byHand) {
@@ -288,29 +314,55 @@ function makeTray() {
   tray.setToolTip("IMPEX");
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open IMPEX", click: () => showWindow(false) },
+    { label: "Open Dive", click: () => dive.open() },
     { label: "Check for updates", click: () => checkForUpdates(true) },
     { label: "Restart IMPEX", click: () => void restartByHand().then((why) => { if (why) notify("IMPEX did not restart", why); }) },
     { type: "separator" },
-    { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings({ args: loginArgs() }).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, path: process.execPath, args: loginArgs() }) },
+    { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings(atLogin()).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, ...atLogin() }) },
     { type: "separator" },
-    { label: "Quit the app (IMPEX keeps running)", click: () => { quitting = true; app.quit(); } },
+    INSTALLED ? { label: "Quit IMPEX", click: () => handOver("--end") } : { label: "Quit the app (IMPEX keeps running)", click: () => { quitting = true; app.quit(); } },
   ]));
   tray.on("click", () => showWindow(false));
 }
-const loginArgs = () => [SELF, `--node=${NODE}`, "--hidden"];
+const atLogin = () => (INSTALLED ? { path: INSTALLED.launcher, args: ["--hidden"] } : { path: process.execPath, args: [SELF, `--node=${NODE}`, "--hidden"] });
+
+// The app opens sign-in pages, links and its own console: IMPEX's own pages in an app window, the rest in the browser. In every window,
+// also in one that such a page opened (E-1766).
+app.on("web-contents-created", (_e, page) => {
+  page.setWindowOpenHandler(({ url }) => {
+    if (url === DIVE_LINK && atImpex(page.getURL())) { dive.toggle(); return { action: "deny" }; }
+    if (atImpex(url)) return { action: "allow", overrideBrowserWindowOptions: { icon: ICON, autoHideMenuBar: true, backgroundColor: WINDOW_BACKGROUND } };
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  page.on("will-navigate", (e, url) => { if (!atImpex(url) && !url.startsWith("data:")) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); } });
+});
+
+/** From IMPEX's own page to IMPEX. A site it published, a page in a frame and a page from elsewhere have another origin: they get no key. */
+const fromOwnPage = ({ url, frame }) => { try { return atImpex(url) && Boolean(frame) && !frame.parent && atImpex(frame.origin); } catch { return false; } }; // the frame may be gone by now
 
 app.whenReady().then(() => {
+  session.defaultSession.webRequest.onBeforeSendHeaders((d, go) => go({ requestHeaders: fromOwnPage(d) ? { ...d.requestHeaders, ...address.proof() } : d.requestHeaders }));
+  session.defaultSession.webRequest.onHeadersReceived((d, go) => {
+    if (fromOwnPage(d)) address.answered(Object.entries(d.responseHeaders ?? {}).find(([name]) => name.toLowerCase() === "x-impex-window")?.[1]);
+    go({});
+  });
   // The microphone, notifications and the clipboard for IMPEX's own pages only.
   session.defaultSession.setPermissionRequestHandler((wc, perm, ok) => ok(atImpex(wc.getURL()) && ["media", "notifications", "clipboard-sanitized-write", "clipboard-read", "fullscreen"].includes(perm)));
   session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => atImpex(origin) && ["media", "notifications", "clipboard-sanitized-write", "clipboard-read"].includes(perm));
   makeTray();
   createWindow(process.argv.includes("--wake"));
+  dive.start();
+  if (process.argv.includes("--dive")) dive.open();
+  // A right click on IMPEX in the taskbar.
+  if (process.platform === "win32") app.setUserTasks([{ program: process.execPath, arguments: `"${SELF}" --node="${NODE}" --dive`, iconPath: path.join(SELF, "shortcut.ico"), iconIndex: 0, title: "Open Dive", description: "Talk to IMPEX about your screen" }]);
   watch(WEB, () => { reloadWaiting = true; applyWaiting(); publishPhoneInBackground(); });
   watch(SELF, () => { relaunchWaiting = true; applyWaiting(); });
   // IMPEX no longer restarts itself on every new commit: with several people and sessions committing in this checkout it
   // restarted again and again, in the middle of work. "Check for updates" in the tray still restarts it on demand;
   // IMPEX_AUTO_RESTART=on in .env brings the old behaviour back.
   setInterval(() => { applyWaiting(); if (autoRestartOn()) restartImpexIfNew(false); publishPhoneInBackground(); }, 30_000);
+  if (INSTALLED) setInterval(() => lookForRelease(false), 6 * 3_600_000);
   if (win) { win.on("blur", applyWaiting); win.on("hide", applyWaiting); }
 });
 app.on("window-all-closed", (e) => e.preventDefault()); // the tray keeps the app

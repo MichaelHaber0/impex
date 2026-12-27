@@ -72,6 +72,7 @@ export function setupStatus(app: App): StatusReport {
     voice: { transcribe: voice.canTranscribe(), speech: voice.speechEngine() ?? null, problem: voice.speechProblem() ?? null },
     channels: app.notifier.channels(),
     dataWritable: writable(app.config.dataDir),
+    ...(app.claude.line() ? { claude: app.claude.status() } : {}),
     ...(syncServiceOf(app.config.dataDir) ? { dataSynced: syncServiceOf(app.config.dataDir)! } : {}),
     chores: findChores({ ...choreContext(app), ...(lastScan ? { credentials: lastScan } : {}) }),
     ...(last ? { probes: last.findings, checkedAt: last.at } : {}),

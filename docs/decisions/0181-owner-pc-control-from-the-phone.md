@@ -70,7 +70,8 @@ Ask (owner, 2026-12-10, his words): "Allow IMPEX to use my computer from iMessag
    approved, files returned, the job's length and a 10-character fingerprint. Never the words of a job or of a result.
    "what did you do on my pc" shows the last ten. The file keeps its newest 500 lines.
 9. **Hard limits are unchanged**: $0, excluded domains, credentials never in chat, the PC's own governor and taint rules.
-   A PC that has not been updated yet gets the plain request it always got (the server retries without the new fields).
+   A PC that has not been updated yet gets the plain request it always got (the server retries without the new fields), but only
+   for his own message in a task that has read no outside text; anything else it would take for his words, so nothing is sent (ADR-0377).
 
 ## Not done, on purpose
 

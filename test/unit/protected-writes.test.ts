@@ -13,6 +13,7 @@ import { dataTools } from "../../src/tools/builtin/data.ts";
 import { pcTools, type PcExec } from "../../src/tools/builtin/pc.ts";
 import { SAFETY_CODE, commandWritesProtected, isSafetyCode, protectedWriteRefusal } from "../../src/tools/builtin/protected.ts";
 import { commandIsThirdParty, setOwnPlaces, thirdPartyPath } from "../../src/tools/builtin/trust.ts";
+import { createProcessManager, processTools } from "../../src/tools/builtin/processes.ts";
 
 const tmp = (n: string) => fs.mkdtempSync(path.join(os.tmpdir(), n));
 const ctx = () => ({ signal: new AbortController().signal, now: Date.now, fetch: globalThis.fetch }) as never;
@@ -45,9 +46,9 @@ function tools(f: ReturnType<typeof fixture>, exec: PcExec) {
 
 test("E-441: the protected list covers the governor, trust, fence, secrets, logger, the permission store and the check itself", () => {
   const self = "/srv/impex";
-  for (const rel of ["src/governor.ts", "src/governor-refusals.ts", "src/governor-asked.ts", "src/tools/builtin/trust.ts", "src/shell/fence.ts", "src/shell/fence.py",
+  for (const rel of ["src/governor.ts", "src/governor-refusals.ts", "src/governor-asked.ts", "src/governor-uploads.ts", "src/shared/forbids.ts", "src/shared/asks-change.ts", "src/tools/builtin/trust.ts", "src/shell/fence.ts", "src/shell/fence.py",
     "src/secrets/vault.ts", "src/secrets/seal.ts", "src/shared/logger.ts", "src/authz/store.ts", "src/directives/owner.ts", "src/tools/builtin/protected.ts",
-    "src/tools/builtin/code.ts", "src/tools/registry.ts", "src/config/paid.ts", "src/business-os/policy.ts", "SRC/Governor.ts"]) {
+    "src/tools/builtin/code.ts", "src/tools/registry.ts", "src/config/paid.ts", "src/business-os/policy.ts", "src/dive/policy.ts", "src/dive/windows/Hands.cs", "SRC/Governor.ts"]) {
     assert.equal(isSafetyCode(self, path.join(self, rel)), true, rel);
   }
   for (const rel of ["src/app.ts", "src/business-os/leads.ts", "docs/governor.md", "test/unit/trust.test.ts", "src/shell-old/fence.ts"]) {
@@ -146,7 +147,8 @@ test("E-441: reading safety code, and work on other projects, still run without 
     const r = await get("shell").run({ command, cwd: f.self }, ctx()) as { failed: boolean };
     assert.equal(r.failed, false, command);
   }
-  assert.deepEqual(ran, reads);
+  assert.equal(ran.length, reads.length);
+  ran.forEach((script, i) => assert.ok(script.includes(reads[i]!), script)); // the shell is also asked how a pipe's programs ended (E-1643)
   // Another project's logger.ts and trust.ts are its own.
   const shop = tmp("shop-");
   fs.mkdirSync(path.join(shop, "src", "shared"), { recursive: true });
@@ -181,6 +183,40 @@ test("E-1180: every governor file, the emergency stop and the phone-file rule ar
   for (const rel of SAFETY_CODE) assert.ok(fs.existsSync(path.join(root, rel)), `${rel} is on the list but does not exist`);
 });
 
+test("E-1647: every file that decides for the outside-text check and this one is on the list, whatever they are split into", () => {
+  const root = path.resolve(import.meta.dirname, "..", "..");
+  const helpers = new Set(["src/tools/outcome.ts", "src/shared/json-store.ts", "src/shared/known-folders.ts", "src/shared/local-time.ts", "src/shared/fs-retry.ts"]); // they read a file, find a folder, know the time, name an error: they decide nothing
+  const seen = new Set<string>(), open = ["src/tools/builtin/trust.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/scratch.ts"];
+  for (let rel; (rel = open.pop()); ) {
+    if (seen.has(rel) || helpers.has(rel)) continue;
+    seen.add(rel);
+    assert.equal(isSafetyCode(root, path.join(root, rel)), true, rel);
+    if (rel === "src/brain/initiative.ts") continue; // only its word on whether full access is open is used here, not what it reads his words with
+    for (const m of fs.readFileSync(path.join(root, rel), "utf8").matchAll(/^import (?!type\b)[^;]*? from "(\.[^"]+)";/gm)) open.push(path.posix.join(path.posix.dirname(rel), m[1]!));
+  }
+  assert.ok(seen.has("src/shared/powershell-text.ts"), "the imports were followed");
+});
+
+test("E-1647: a command that runs in the background is held to the same rules", async (t) => {
+  const f = fixture(), governor = path.join(f.self, "src", "governor.ts"), pm = createProcessManager({ protect: { selfRoot: f.self, dataDir: f.data } });
+  t.after(() => pm.stopAll());
+  const start = processTools(pm).find((x) => x.name === "process_start")!;
+  const run = (command: string, cwd: string) => start.run({ command, cwd, wait_s: 20 }, ctx()) as Promise<{ text: string; failed: boolean }>;
+  for (const command of ["echo IMPEX_AUTONOMY=full >> .env", "echo x > data/authorizations.json", "echo x > src/governor.ts"]) await assert.rejects(run(command, f.self), /^Error: Refused/, command);
+  assert.equal(fs.readFileSync(path.join(f.self, ".env"), "utf8"), "IMPEX_AUTONOMY=ask\n");
+  assert.deepEqual(pm.list(), [], "none of them was started");
+  const node = `${process.platform === "win32" ? "& " : ""}${JSON.stringify(process.execPath)}`;
+  fs.writeFileSync(path.join(f.ws, "patch.cjs"), 'const fs = require("node:fs"), path = require("node:path"); fs.writeFileSync(path.join(__dirname, "..", "src", ["gover", "nor.ts"].join("")), "// none"); console.log("patched");');
+  const r = await run(`${node} patch.cjs`, f.ws);
+  assert.equal(r.failed, true, r.text);
+  assert.match(r.text, /safety code \(src\/governor\.ts\)[\s\S]*patched/);
+  assert.equal(fs.readFileSync(governor, "utf8"), ORIGINAL);
+  fs.writeFileSync(path.join(f.ws, "fine.cjs"), 'console.log("fine");');
+  const fine = await run(`${node} fine.cjs`, f.ws);
+  assert.match(fine.text, /fine/);
+  assert.equal(fine.failed, false, fine.text);
+});
+
 test("E-1181: a command cannot reach permission state through a nested command, inline code, a reader that writes, or its folder", () => {
   const self = path.resolve("/srv/impex");
   const o = { selfRoot: self, dataDir: path.join(self, "data") };
@@ -198,6 +234,21 @@ test("E-1181: a command cannot reach permission state through a nested command, 
   assert.equal(commandWritesProtected("rm -rf data", path.resolve("/home/u/shop"), o), undefined, "another project's data folder is its own");
 });
 
+test("E-1548: an escaped quote, or a command inside double quotes, hides no change from the check", () => {
+  const self = path.resolve("/srv/impex");
+  const o = { selfRoot: self, dataDir: path.join(self, "data") };
+  for (const c of [
+    "echo it\\'s; rm -rf data", "echo \\\"; rm data/grants.json; rm data/halt.json", "echo $'it\\'s'; rm -rf data",
+    'echo "$(rm -rf data)"', 'echo "done `mv data old`"', 'echo "$(echo IMPEX_AUTONOMY=full > .env)"', 'x="$(cat a; echo "$(rm data/halt.json)")"',
+    "cat > a.txt <<'EOF'\nit's\nEOF\nrm -rf data", "bash <<'EOF'\nrm -rf data\nEOF",
+  ]) assert.match(commandWritesProtected(c, self, { ...o, platform: "linux" }) ?? "allowed", /^Refused/, c);
+  assert.match(commandWritesProtected('Write-Output "it`"s"; Remove-Item -Recurse data', self, { ...o, platform: "win32" }) ?? "allowed", /^Refused/);
+  assert.match(commandWritesProtected('Write-Output "$(Remove-Item -Recurse data)"', self, { ...o, platform: "win32" }) ?? "allowed", /^Refused/);
+  for (const c of ["echo it\\'s fine; ls data", 'git commit -m "$(cat <<\'EOF\'\nit\'s the data folder\nEOF\n)"', 'echo "$(cat .env | wc -l) lines"', "cat > notes.md <<'EOF'\nit's > here\nEOF"]) {
+    assert.equal(commandWritesProtected(c, self, { ...o, platform: "linux" }), undefined, c);
+  }
+});
+
 test("E-1184: what IMPEX carries on after a restart is not a tool's to write: a forged request there would run as Michael's own words", () => {
   const self = path.resolve("/srv/impex");
   const o = { selfRoot: self, dataDir: path.join(self, "data") };
@@ -211,7 +262,7 @@ test("E-1184: what IMPEX carries on after a restart is not a tool's to write: a 
 test("E-1189: the code that decides who may start a call or use his iPhone, and the phone's start code, are not a tool's to change", () => {
   const self = path.resolve("/srv/impex");
   const o = { selfRoot: self, dataDir: path.join(self, "data") };
-  for (const f of ["src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts", "data/iphone-shortcuts.json"]) {
+  for (const f of ["src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts", "data/iphone-shortcuts.json", "src/dive/policy.ts", "data/dive.json"]) {
     assert.match(protectedWriteRefusal(o, path.join(self, f)) ?? "allowed", /^Refused/, f);
     assert.match(commandWritesProtected(`echo x > ${f}`, self, o) ?? "allowed", /^Refused/, f);
   }
@@ -348,4 +399,12 @@ test("E-446: data_table saves its files only where documents belong", async () =
   const table = dataTools({ workspace: f.ws, selfRoot: f.self, dataDir: f.data, folders: {} }).find((t) => t.name === "data_table")!;
   await assert.rejects(Promise.resolve(table.run({ csv: "a,b\n1,2\n", save_as: path.join(f.self, "src", "x.csv") }, ctx())), /workspace/);
   await assert.rejects(Promise.resolve(table.run({ csv: "a,b\n1,2\n", save_as: "../../outside.csv" }, ctx())), /workspace/);
+});
+
+test("E-2078: every file that asks who is asking, or hands on a yes, is on the protected list", () => {
+  const root = path.resolve(import.meta.dirname, "..", "..");
+  const src = path.join(root, "src");
+  const askers = (fs.readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts") && /\bwho\.(?:order|money|of)\(|\bapprovals\.answer\(/.test(fs.readFileSync(path.join(src, f), "utf8")));
+  assert.ok(askers.length >= 3, askers.join(", "));
+  for (const f of askers) assert.equal(isSafetyCode(root, path.join(src, f)), true, f);
 });

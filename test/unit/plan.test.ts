@@ -82,9 +82,9 @@ test("the nudge names step numbers and statuses but never model-written titles",
   assert.match(text, /reply with just: OK/);
 });
 
-test("isAck accepts a bare OK only", () => {
-  for (const t of ["OK", "ok", " OK. ", "Ok!"]) assert.equal(isAck(t), true, t);
-  for (const t of ["OK, here is more", "", "Done"]) assert.equal(isAck(t), false, t);
+test("isAck accepts a bare OK only, or one with the line a goal's session ends with (E-1757)", () => {
+  for (const t of ["OK", "ok", " OK. ", "Ok!", "OK\nGOAL: done", "OK.\n\n**GOAL: done**", "ok\nGOAL: blocked: his bank's login"]) assert.equal(isAck(t), true, t);
+  for (const t of ["OK, here is more", "", "Done", "OK\nI also changed the README.\nGOAL: done", "GOAL: done"]) assert.equal(isAck(t), false, t);
 });
 
 test("done means verified: a step that was open cannot be marked done without a successful tool step since it opened (audit P4)", () => {
@@ -205,8 +205,9 @@ test("E-1462: a done step without a note stands when the record backs it, and on
   for (const s of [step("Clean it", "skipped"), step("Clean it", "failed")]) {
     assert.equal(applyPlanUpdate(open.plan, { steps: [step("Read the file", "done"), s] }, { okSteps: 5, openedAt }).ok, false, "only the model knows why it left a step out");
   }
-  const answer = applyPlanUpdate(undefined, { steps: [step("Summarize for Michael", "done")] }, { okSteps: 5, openedAt: new Map() });
-  assert.equal(answer.ok, false, "a step the record cannot judge still needs the model's own note");
+  const told = (title: string, okChanges: number) => applyPlanUpdate(undefined, { steps: [step(title, "done")] }, { okSteps: 5, okChanges, openedAt: new Map() }).ok;
+  assert.equal(told("Write the report", 5), false, "a step the record cannot judge still needs the model's own note (an answer to Michael is its own evidence: E-1872)");
+  assert.deepEqual([told("Reply to Dana", 0), told("Reply to Dana", 1)], [false, true], "one that goes to somebody is judged by the record (E-983)");
 });
 
 test("E-1462: a finished step sent again without its note keeps it", () => {

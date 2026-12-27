@@ -10,7 +10,7 @@ import type { FileKind } from "./files.ts";
 /** Rounds in which a turn may use its tools, and tries after them for the answer alone. */
 export const ROUNDS = 6, CLOSING_TRIES = 3, CLOSING_MS = 30_000;
 /** Reading the web: at most this many rounds of it, or this long. A caller hears silence meanwhile, so sooner on a call. */
-export const LOOKUPS: ReadonlySet<string> = new Set(["web_search", "read_page", "research"]);
+export const LOOKUPS: ReadonlySet<string> = new Set(["web_search", "read_page", "research", "find_song", "find_places", "directions", "news"]);
 export const LOOKUP_ROUNDS = 4, LOOKUP_MS = 60_000, CALL_LOOKUP_MS = 20_000;
 /** On a call a model that hangs is given up after this long and another is asked, which may then take its time (E-1457). */
 export const CALL_FIRST_MS = 12_000;
@@ -28,12 +28,12 @@ export const NOT_YET = "Not done yet: too many at once. Call it again if it is s
 export interface Step { call: ToolCall; text: string; failed: boolean; unknown?: boolean }
 
 /** Tools that change something for the person. The first line of their result is a sentence they can read as it is. */
-const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send", "forget_file", "forget_memory"]);
+const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "move_reminder", "todo", "calendar", "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send", "forget_file", "forget_memory"]);
 /** Ids in these tools' results are handles for the model; the person knows a reminder by its words. */
-const HANDLES: ReadonlySet<string> = new Set(["set_reminder", "list_reminders", "start_job", "schedule_job", "list_jobs"]);
+const HANDLES: ReadonlySet<string> = new Set(["set_reminder", "list_reminders", "move_reminder", "todo", "calendar", "start_job", "schedule_job", "list_jobs"]);
 /** What a tool tells the model alone: taken out again when a small model repeats the result word for word. */
 export const aside = (note: string): string => `(For you only, never for the user: ${note})`;
-const ASIDE = /[ \t]*\(For you only, never for the user: [^\n]*\)/gi;
+const ASIDE = /(?<![ \t])[ \t]*\(For you only, never for the user: [^\n]*\)/gi;
 /** Characters of results in the closing request: what goes to Groq is fitted to 17,000 with everything else (E-1367). */
 const RESULTS = 11_000;
 
@@ -44,7 +44,7 @@ function shares(lengths: readonly number[], room: number): number[] {
   return out;
 }
 
-const NAMED: Record<FileKind, string> = { pdf: "PDF", docx: "Word file", xlsx: "spreadsheet" };
+const NAMED: Record<FileKind, string> = { pdf: "PDF", docx: "Word file", xlsx: "spreadsheet", pptx: "presentation" };
 /**
  * The last request of a turn: the message, what was done for it, and nothing left to do but answer. `file`: the kind of file
  * that was asked for and that no tool has made yet. IMPEX then makes it from the reply (E-1626): told only that it has no
@@ -134,7 +134,7 @@ export function added(before: string, next: string): string {
 export function shortened(text: string, max: number): string {
   if (text.length <= max) return text;
   const sources = (/(?:\n\[\d{1,3}\] https?:\/\/\S+)+\s*$/.exec(text)?.[0].trimEnd() ?? "").slice(0, max / 2);
-  return `${text.slice(0, max - sources.length - 1).replace(/\s+\S{0,40}$/, "")}…${sources}`;
+  return `${text.slice(0, max - sources.length - 1).replace(/(?<!\s)\s+\S{0,40}$/, "")}…${sources}`;
 }
 
 /** What the chat says of a text that is in a file as a whole: its beginning, without the tables and without a heading that had nothing but one. */
@@ -143,7 +143,7 @@ export const inShort = (text: string) => shortened(text
   .replace(/^\|.*\|[ \t]*\n?/gm, "").replace(/\n{3,}/g, "\n\n"), 900);
 
 const LONG_TEXT = /\b(?:write|draft|compose|create|make|do|prepare|generate|need|want|give me)\b[^.?!\n]{0,80}?\b(?:essay|story|speech|article|blog ?post|report|paper|chapter|script|screenplay|proposal|(?:business|lesson|marketing) plan|case study|study guide|handbook|guide|manual)\b/i;
-const HOW_LONG = /\b(\d{1,3}(?:[,.]\d{3})+|\d{1,5})[ -]?(words?|pages?|paragraphs?)\b/gi, LONG_FROM: Record<string, number> = { word: 500, page: 2, paragraph: 5 };
+const HOW_LONG = /\b(\d{1,3}(?:[,.]\d{3}){1,3}|\d{1,5})[ -]?(words?|pages?|paragraphs?)\b/gi, LONG_FROM: Record<string, number> = { word: 500, page: 2, paragraph: 5 };
 const ABOUT_ONE = /\b(?:remind\w*|how (?:do|does|can|could|should|to)|who|what(?:['’]s| is| are| was| makes)|which|when|where|why|did|already|under|at most|no more than|less than|max(?:imum)?)\b/i;
 /** Is a text longer than a chat answer to be written? A free model needs more than the usual time for one, also at the first try (E-1628). */
 export function wantsLongText(words: string): boolean {
@@ -151,7 +151,8 @@ export function wantsLongText(words: string): boolean {
     || (/\b(?:write|draft|compose|give me|make|need|want)\b/i.test(part) && [...part.matchAll(HOW_LONG)].some((m) => Number(m[1]!.replace(/[,.]/g, "")) >= LONG_FROM[m[2]!.toLowerCase().replace(/s$/, "")]!))));
 }
 
-const DENIES = /(?<=^|\n|[.!?][ \t])(?:[^.!?\n]*\bI(?:['’]m| am)?\b[^.!?\n]{0,40}(?:\bcan['’]?t|\bcannot|\bunable\b|\bnot able\b|\bdon['’]?t have|\bdo not have)\b[^.!?\n]*\b(?:pdfs?|files?|documents?|docx|word|spreadsheets?|excel|attach\w*)\b[^.!?\n]*?)(?:[,;:]? but\b[^.!?\n]*)?[.!?:]+[ \t]*/gi;
+/** Each part is bounded: a sentence of "I can't file I can't file …" took minutes (E-1750). */
+const DENIES = /(?<=^|\n|[.!?][ \t])(?:[^.!?\n]{0,200}\bI(?:['’]m| am)?\b[^.!?\n]{0,40}(?:\bcan['’]?t|\bcannot|\bunable\b|\bnot able\b|\bdon['’]?t have|\bdo not have)\b[^.!?\n]{0,200}\b(?:pdfs?|files?|documents?|docx|word|spreadsheets?|excel|attach\w*)\b[^.!?\n]{0,200}?)(?:[,;:]? but\b[^.!?\n]{0,400})?[.!?:]+[ \t]*/gi;
 /** The same for a text whose file IMPEX makes itself: that it cannot make one is not true, and a greeting is no part of it (E-1626). */
 export function asDocument(text: string): string {
   const told = text.replace(DENIES, ""), title = /^#{1,2} /m.exec(told);
@@ -160,20 +161,21 @@ export function asDocument(text: string): string {
 
 /** The names the tools have inside say nothing to a person: a bracket about one goes, anywhere else it becomes words (E-1625). */
 export function withoutToolNames(reply: string, names: readonly string[], asked: string): string {
-  const inside = names.filter((n) => n.includes("_") && !asked.includes(n)).join("|");
-  if (!inside || !new RegExp(`\\b(?:${inside})\\b`).test(reply)) return reply;
-  const bracket = new RegExp(`[ \\t]*\\([^()\\n]*\\b(?:${inside})\\b[^()\\n]*\\)`, "g"), bare = new RegExp(`\`?\\b(${inside})\\b(?:\\(\\))?\`?`, "g");
-  return reply.split(/(```[\s\S]*?(?:```|$))/).map((part, i) => i % 2 ? part : part.replace(bracket, "").replace(bare, (_all, name: string) => name.replaceAll("_", " "))).join("");
+  const inside = names.filter((n) => n.includes("_") && !asked.includes(n)).join("|"), named = new RegExp(`\\b(?:${inside})\\b`);
+  if (!inside || !named.test(reply)) return reply;
+  const bare = new RegExp(`\`?\\b(${inside})\\b(?:\\(\\))?\`?`, "g");
+  return reply.split(/(```[\s\S]*?(?:```|$))/).map((part, i) => i % 2 ? part : part.replace(/(?<![ \t])[ \t]*\([^()\n]*\)/g, (all) => named.test(all) ? "" : all)
+    .replace(bare, (_all, name: string) => name.replaceAll("_", " "))).join("");
 }
 
+/** "(id c8b6863d)", and "ID: `c8b6863d`" or the bare id with the words before it. Gaps and marks count up to a length, so that thousands of them take no time (E-1750). */
+const ID_IN_BRACKETS = /(?<![ \t])[ \t]*[(\[][^()\[\]\n]{0,30}\b([0-9a-f]{8})\b[^()\[\]\n]{0,10}[)\]]/gi;
+const ID = /(?:[,;:]?[ \t]{0,9}(?:\b(?:with|and|its|the|reminder|job)[ \t]{1,9}){0,6}[*_]{0,3}\bid\b[ \t:#*_]{0,9}(?:is[ \t]{1,9})?|(?<![ \t])[ \t]*)[`*"“]{0,9}\b([0-9a-f]{8})\b[`*"”]*/gi;
 /** The reply without what the turn's tools told the model alone: small models repeat a result word for word (E-1446, E-1448). */
 export function withoutHandles(reply: string, steps: readonly Step[]): string {
-  const ids = new Set(steps.filter((s) => HANDLES.has(s.call.name)).flatMap((s) => [...s.text.matchAll(/\bid ([0-9a-f]{8})\b/gi)].map((m) => m[1]!)));
-  let out = reply.replace(ASIDE, "");
-  if (!ids.size && out === reply) return reply;
-  for (const id of ids) {
-    out = out.replace(new RegExp(`[ \\t]*[(\\[][^()\\[\\]\\n]{0,30}\\b${id}\\b[^()\\[\\]\\n]{0,10}[)\\]]`, "gi"), "") // "(id c8b6863d)"
-      .replace(new RegExp(`(?:[,;:]?[ \\t]*(?:\\b(?:with|and|its|the|reminder|job)[ \\t]+)*[*_]*\\bid\\b[ \\t:#*_]*(?:is[ \\t]+)?|[ \\t]*)[\`*"“]*\\b${id}\\b[\`*"”]*`, "gi"), ""); // "ID: `c8b6863d`", or the bare id
-  }
-  return out.replace(/[ \t]+$/gm, "").trim();
+  const ids = new Set(steps.filter((s) => HANDLES.has(s.call.name)).flatMap((s) => [...s.text.matchAll(/\bid ([0-9a-f]{8})\b/gi)].map((m) => m[1]!.toLowerCase())));
+  const kept = reply.replace(ASIDE, "");
+  if (!ids.size && kept === reply) return reply;
+  const gone = (all: string, id: string) => (ids.has(id.toLowerCase()) ? "" : all);
+  return kept.replace(ID_IN_BRACKETS, gone).replace(ID, gone).replace(/(?<![ \t])[ \t]+$/gm, "").trim();
 }

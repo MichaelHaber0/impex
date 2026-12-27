@@ -1,8 +1,10 @@
 // The platform's HTTP API (ADR-0096): email + password accounts, conversations, memory, background tasks, export,
 // account deletion, and the operator's console. Mounted by publicServer under /api/ (same-origin POST, session cookie,
 // SameSite=Strict) and /admin/ (operator bearer token). The account always comes from the session cookie.
+import { PLAN_KIND, type PlanDesk } from "./plans.ts";
 import { REMINDER_KIND, type ReminderPayload } from "./reminders.ts";
 import type { Job } from "./jobs.ts";
+import { savedBoxes } from "./saved.ts";
 import { STEP_KIND } from "./work.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
@@ -84,6 +86,7 @@ export interface PlatformOptions {
   accounts: Accounts;
   store: TenantStore;
   chat: PlatformChat;
+  plans: PlanDesk;
   jobs: JobQueue;
   control: Control;
   gate: ModelGate;
@@ -135,6 +138,7 @@ export function platformApi(o: PlatformOptions) {
     return () => { if (done) return; done = true; turns.running--; turns.waiting.shift()?.(); };
   }
   const provisioned = new Set<string>();
+  const saved = savedBoxes(accounts);
   const started = now();
   const latency: number[] = [];
   let requests = 0, errors = 0;
@@ -173,9 +177,10 @@ export function platformApi(o: PlatformOptions) {
     const lvl = resources().level;
     const short = lvl === "restrict" || lvl === "reject";
     // Only the kinds this worker answers: the iMessage line's jobs ("imessage") go back through its own outbox.
-    const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>(short ? [REMINDER_KIND] : ["turn", REMINDER_KIND], [STEP_KIND]);
+    const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>(short ? [REMINDER_KIND, PLAN_KIND] : ["turn", REMINDER_KIND, PLAN_KIND], [STEP_KIND]);
     if (!job) return;
     if (job.kind === REMINDER_KIND) { void remind(job as unknown as Job<ReminderPayload>); return; }
+    if (job.kind === PLAN_KIND) { void plan(job as unknown as Job); return; }
     working = true;
     const beat = setInterval(() => { if (!jobs.heartbeat(job) || jobs.isCancelled(job)) abort.abort(); }, Math.max(1000, jobs.limits.leaseMs / 3));
     const abort = new AbortController();
@@ -193,12 +198,22 @@ export function platformApi(o: PlatformOptions) {
   /** A due reminder: kept in the account's newest conversation (seen on the web) and sent to its own chat. */
   async function remind(job: Job<ReminderPayload>) {
     try {
-      const t = store.tenant(job.account);
-      const conv = t.conversations()[0];
-      const text = `Reminder: ${job.payload.text}`;
-      if (conv) { try { t.addMessage(conv.id, "assistant", text); } catch { /* storage full: the chat send still goes */ } }
-      // Well inside the 60 s lease, so a slow send is never handed out (and sent) a second time.
-      const sent = o.deliver ? await Promise.race([o.deliver(job.account, text).catch(() => false), new Promise<boolean>((r) => setTimeout(() => r(false), 20_000).unref?.())]) : false;
+      const sent = await tell(job.account, `Reminder: ${job.payload.text}`);
+      jobs.complete(job, { sent });
+    } catch (e) { jobs.fail(job, e instanceof Error ? e.name : "error"); }
+  }
+  async function tell(account: string, text: string): Promise<boolean> {
+    const t = store.tenant(account), conv = t.conversations()[0];
+    if (conv) { try { t.addMessage(conv.id, "assistant", text); } catch { /* storage full: the chat send still goes */ } }
+    // Well inside the 60 s lease, so a slow send is never handed out (and sent) a second time.
+    return o.deliver ? await Promise.race([o.deliver(account, text).catch(() => false), new Promise<boolean>((r) => setTimeout(() => r(false), 20_000).unref?.())]) : false;
+  }
+  /** To-dos that are due and events that begin (ADR-0422): what there is to say is decided now, so one that was ticked off says nothing. */
+  async function plan(job: Job) {
+    try {
+      const due = o.plans.due(job.account);
+      const sent = due ? await tell(job.account, due.text) : false;
+      due?.said(); // first: if this process ends here, the job runs once more, finds nothing to say and sets the next timer
       jobs.complete(job, { sent });
     } catch (e) { jobs.fail(job, e instanceof Error ? e.name : "error"); }
   }
@@ -269,6 +284,14 @@ export function platformApi(o: PlatformOptions) {
     }
     if (req.method !== "POST") return false;
     const s = control.settings();
+    // The desktop app's login and what it keeps sealed here (ADR-0424). Its own proof (a bearer token), never the cookie.
+    if (path.startsWith("/api/saved/")) {
+      await saved.handle(req, res, path, {
+        now, source, network, signupsPaused: s.signupsPaused || s.maintenance, full: s.maintenance || resources().level === "reject",
+        suspended: (account) => control.isSuspended(account), onAccountDeleted: o.onAccountDeleted,
+      });
+      return true;
+    }
 
     // ---- Accounts ----
     // Codes are bound to the browser that asked (a __Host- cookie); emails are sent in the background and every answer
@@ -465,7 +488,7 @@ export function platformApi(o: PlatformOptions) {
     if (path === "/api/tasks/cancel") { const b = await input(req, S.byId); send(res, 200, { ok: jobs.cancel(account, b.id) }); return true; }
     if (path === "/api/tasks/retry") { const b = await input(req, S.byId); send(res, 200, { ok: jobs.retryDead(account, b.id) }); return true; }
     if (path === "/api/tasks/result") { const b = await input(req, S.byId); send(res, 200, { result: jobs.result(account, b.id) ?? null }); return true; }
-    if (path === "/api/export") { await input(req, S.none); limit([{ key: `export:${account}`, max: 5, window: 3_600_000 }], "Exports are limited to five an hour."); send(res, 200, { ...t.export(), tasks: jobs.list(account, 200) }); return true; }
+    if (path === "/api/export") { await input(req, S.none); limit([{ key: `export:${account}`, max: 5, window: 3_600_000 }], "Exports are limited to five an hour."); send(res, 200, { ...t.export(), lists: o.chat.lists(account), tasks: jobs.list(account, 200) }); return true; }
     if (path === "/api/account/delete") {
       const b = await input(req, S.deleteAccount);
       const pw = accounts.attach((db) => db.prepare("SELECT hash FROM passwords WHERE account = ?").get(account));

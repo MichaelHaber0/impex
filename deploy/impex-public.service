@@ -33,6 +33,7 @@ ProtectProc=invisible
 SystemCallFilter=~ptrace process_vm_readv process_vm_writev pidfd_getfd
 CapabilityBoundingSet=
 TasksMax=32
+# Install impex-public-memory.conf with it: how this much is enough.
 MemoryMax=180M
 
 [Install]

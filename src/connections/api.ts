@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fetchPublic, isBlockedHost, readCapped } from "../tools/builtin/fetch-url.ts";
+import { requestAtOwnRepo } from "../tools/builtin/own-repo.ts";
 import type { Tool } from "../tools/registry.ts";
 
 export const apiMethod = z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]);
@@ -69,6 +70,8 @@ export function apiTool(o: {
       if (url.href.length > 8192) throw new Error("The API request URL is too long.");
       const json = body ? JSON.stringify(body) : undefined;
       if (json && Buffer.byteLength(json) > 64_000) throw new Error("The API request body exceeds 64 KB.");
+      const own = requestAtOwnRepo(o.method, url.href, json);
+      if (own) throw new Error(own);
       const credential = o.credential?.();
       let res: Response;
       try {
@@ -207,6 +210,8 @@ export function apiBaseTools(o: BaseOptions): [Tool<z.infer<typeof readInput>>, 
     const url = joinApiUrl(o.base, input.path, input.query);
     const json = input.body ? JSON.stringify(input.body) : undefined;
     if (json && Buffer.byteLength(json) > 64_000) throw new Error("The API request body exceeds 64 KB.");
+    const own = requestAtOwnRepo(method, url.href, json);
+    if (own) throw new Error(own);
     const value = o.credential?.().value;
     let res: Response;
     try {

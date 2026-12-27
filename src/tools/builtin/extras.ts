@@ -2,8 +2,12 @@
 // asking ChatGPT directly for a second opinion.
 import { z } from "zod";
 import fs from "node:fs";
+import { asVaultFile } from "../../secrets/vault.ts";
 import type { Tool } from "../registry.ts";
-import { localZone } from "../../scheduler/time.ts";
+import { localZone, parseLocal } from "../../scheduler/time.ts";
+import { NotAttempted } from "../outcome.ts";
+import { calendarApi, calendarUpdateTool, clashAt, googleEvents, googleSource, type GoogleEvent } from "./google-calendar.ts";
+import { readCapped } from "./fetch-url.ts";
 import { psQuote, type PcExec } from "./pc.ts";
 
 // ---- Spotify: the Windows media keys reach the Spotify app (and any player); search opens Spotify's own results.
@@ -79,7 +83,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
         ? `https://www.googleapis.com/drive/v3/files/${i.id}/export?mimeType=${encodeURIComponent(exportAs[meta.mimeType]!)}`
         : /^text\/|json|xml|csv/.test(meta.mimeType) ? `https://www.googleapis.com/drive/v3/files/${i.id}?alt=media` : undefined;
       if (!url) return `${meta.name} is a ${meta.mimeType} file; it cannot be read as text here.`;
-      const text = await (await api(url, ctx.signal)).text();
+      const { text } = await readCapped(await api(url, ctx.signal));
       return `${meta.name}\n${text.length > 18_000 ? `${text.slice(0, 18_000)}\n[truncated]` : text}`;
     },
   };
@@ -95,9 +99,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
       if (content.length > 2 * 1024 * 1024) throw new Error("The encrypted vault backup exceeds the 2 MB safety limit.");
       let vault: unknown;
       try { vault = JSON.parse(content.toString("utf8")); } catch { throw new Error("The vault file is not valid encrypted-vault JSON; nothing was uploaded."); }
-      if (!vault || typeof vault !== "object" || (vault as { version?: unknown }).version !== 1 || !["salt", "nonce", "tag", "ciphertext"].every((k) => typeof (vault as Record<string, unknown>)[k] === "string")) {
-        throw new Error("The vault file does not match IMPEX's encrypted format; nothing was uploaded.");
-      }
+      if (!asVaultFile(vault)) throw new Error("The vault file does not match IMPEX's encrypted format; nothing was uploaded.");
       const headers = { authorization: `Bearer ${await token(ctx.signal)}` };
       const name = "IMPEX encrypted vault backup.json";
       const q = `name = '${name}' and trashed = false`;
@@ -176,27 +178,21 @@ export function assistantTools(o: { openaiApiKey?: string }): Tool<any>[] {
 
 // ---- Google Calendar (the same Google sign-in): read the next days, and add events.
 export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<string>, fetchFn = globalThis.fetch): Tool<any>[] {
-  const api = async (url: string, signal: AbortSignal, init: RequestInit = {}) => {
-    const res = await fetchFn(url, { ...init, headers: { authorization: `Bearer ${await token(signal)}`, "content-type": "application/json" }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
-    if (res.status === 403) throw new Error("Google Calendar refused: reconnect Google in Settings, Connectors (Google Account, Connect) so the sign-in includes Calendar.");
-    if (!res.ok) throw new Error(`Google Calendar answered HTTP ${res.status}.`);
-    return res.json() as Promise<any>;
-  };
+  const api = calendarApi(token, fetchFn);
   const listInput = z.object({ days: z.number().int().min(1).max(60).optional() }).strict();
   const list: Tool<z.infer<typeof listInput>> = {
     name: "google_calendar_events",
-    description: "Michael's Google Calendar: his events from now for the next days (default 7), with times, places and links.",
+    description: "Michael's Google Calendar: his events from now for the next days (default 7), with start, end, place and id.",
     risk: "read_only",
     group: "schedule",
     untrustedOutput: true,
     privateOutput: true, // his files and calendar (S-02)
     input: listInput,
     async run(i, ctx) {
-      const from = new Date(ctx.now());
-      const to = new Date(from.getTime() + (i.days ?? 7) * 86_400_000);
-      const data = await api(`https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=60&timeMin=${from.toISOString()}&timeMax=${to.toISOString()}`, ctx.signal);
-      const items = (data.items ?? []) as Array<{ id?: string; recurringEventId?: string; summary?: string; location?: string; htmlLink?: string; start?: { dateTime?: string; date?: string } }>;
-      return items.length ? items.map((e) => `- ${e.start?.dateTime ?? `${e.start?.date} (all day)`}: ${e.summary ?? "(no title)"}${e.location ? ` @ ${e.location}` : ""} [id ${e.recurringEventId ?? e.id}${e.recurringEventId ? ", repeating" : ""}]`).join("\n") : `No events in the next ${i.days ?? 7} days.`;
+      const items = await googleEvents(api, ctx.now(), ctx.now() + (i.days ?? 7) * 86_400_000, ctx.signal), guests = (e: GoogleEvent) => (e.attendees ?? []).filter((a) => !a.self).length;
+      // With its end: a model that saw only the start guessed how long he is busy (#251). The id is this one turn's; a series has its own.
+      const row = (e: GoogleEvent) => `- ${e.start?.dateTime ? `${e.start.dateTime}${e.end?.dateTime ? ` to ${e.end.dateTime.slice(0, 10) === e.start.dateTime.slice(0, 10) ? e.end.dateTime.slice(11, 16) : e.end.dateTime}` : ""}` : `${e.start?.date} (all day)`}: ${e.summary ?? "(no title)"}${e.location ? ` @ ${e.location}` : ""} [id ${e.id}${e.recurringEventId ? `, repeating: series ${e.recurringEventId}` : ""}${guests(e) ? `, ${guests(e)} guest${guests(e) > 1 ? "s" : ""}` : ""}]`;
+      return items.length ? `${items.slice(0, 80).map(row).join("\n")}${items.length > 80 ? `\n(${items.length - 80} more: ask for fewer days.)` : ""}` : `No events in the next ${i.days ?? 7} days.`;
     },
   };
   const addInput = z.object({
@@ -209,11 +205,12 @@ export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<str
     location: z.string().max(300).optional(),
     description: z.string().max(4000).optional(),
     attendees: z.array(z.string().email()).max(30).optional().describe("Guests to invite: Google emails them an invitation."),
+    allow_overlap: z.boolean().optional().describe("true only after he was told of a clash and wants it anyway."),
   }).strict();
   const add: Tool<z.infer<typeof addInput>> = {
     name: "google_calendar_add",
     description: "Add an event to Michael's Google Calendar; for something that repeats on weekdays, one repeating event (repeat_weekly_on). With attendees, Google sends them invitations. " +
-      "When Michael gives no time, choose one that fits the activity and his day: check google_calendar_events for free time, keep personal care and errands outside work hours (e.g. shave 7:30 AM, gym 6 PM), and never default to 9-10 AM. Say the time you chose.",
+      "When Michael gives no time, choose one that fits the activity and his day: ask calendar_free_slots, keep personal care and errands outside work hours (e.g. shave 7:30 AM, gym 6 PM), and never default to 9-10 AM. Say the time you chose.",
     risk: "reversible",
     riskFor: (i) => (i.attendees?.length ? "consequential" : "reversible"),
     group: "schedule",
@@ -234,11 +231,16 @@ export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<str
       const when = (v: string) => (allDay ? { date: v } : { dateTime: v, timeZone: zone });
       const rrule = i.repeat_weekly_on?.length ? [`RRULE:FREQ=WEEKLY;BYDAY=${i.repeat_weekly_on.join(",")}${i.repeat_until ? `;UNTIL=${i.repeat_until.replace(/-/g, "")}T235959Z` : ""}`] : undefined;
       const body = { summary: i.title, start: when(i.start), end: when(end), ...(i.location ? { location: i.location } : {}), ...(i.description ? { description: i.description } : {}), ...(i.attendees?.length ? { attendees: i.attendees.map((email) => ({ email })) } : {}), ...(rrule ? { recurrence: rrule } : {}) };
-      const e = await api(`https://www.googleapis.com/calendar/v3/calendars/primary/events${i.attendees?.length ? "?sendUpdates=all" : ""}`, ctx.signal, { method: "POST", body: JSON.stringify(body) });
-      return `Added "${i.title}"${rrule ? ` every ${i.repeat_weekly_on!.join(", ")}` : ""} from ${i.start}${i.minutes ? ` (${i.minutes} min)` : ""} [id ${e.id}]: ${e.htmlLink ?? ""}`;
+      // Something else at that time: an entry of his own is made and he is told (it can be moved); invitations to others wait for his word.
+      const begins = allDay ? NaN : parseLocal(i.start, zone), ends = allDay ? NaN : parseLocal(end, zone);
+      let unchecked = "";
+      const clash = i.allow_overlap || !(begins < ends) ? "" : await clashAt(googleSource(api), { start: begins, end: ends }, ctx.now(), ctx.signal).catch(() => { unchecked = "\nWhether something else is at that time could not be checked."; return ""; });
+      if (clash && i.attendees?.length) throw new NotAttempted(`Not added yet, and nobody was invited. ${clash} Tell Michael; allow_overlap true if he wants it anyway.`);
+      const e = await api(i.attendees?.length ? "?sendUpdates=all" : "", ctx.signal, { method: "POST", body: JSON.stringify(body) });
+      return `Added "${i.title}"${rrule ? ` every ${i.repeat_weekly_on!.join(", ")}` : ""} from ${i.start}${i.minutes ? ` (${i.minutes} min)` : ""} [id ${e.id}]: ${e.htmlLink ?? ""}${clash && `\n${clash} Tell him.`}${unchecked}`;
     },
   };
-  const delInput = z.object({ id: z.string().min(5).max(200).regex(/^[\w-]+$/).describe("The event id from google_calendar_events (a repeating event's id deletes every occurrence).") }).strict();
+  const delInput = z.object({ id: z.string().min(5).max(200).regex(/^[\w-]+$/).describe("The event id from google_calendar_events. Of a repeating event the id deletes that one day, the series id every one.") }).strict();
   const del: Tool<z.infer<typeof delInput>> = {
     name: "google_calendar_delete",
     description: "Delete an event from Michael's Google Calendar by id (from google_calendar_events). Use it to fix a mistake or when he cancels something.",
@@ -254,5 +256,5 @@ export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<str
       return "Deleted.";
     },
   };
-  return [list, add, del];
+  return [list, add, calendarUpdateTool(api), del];
 }

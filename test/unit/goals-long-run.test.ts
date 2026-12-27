@@ -2,11 +2,16 @@
 // few hours of provider trouble; it is bounded by wall-clock time, and real progress starts every clock again.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { z } from "zod";
 import { loadConfig } from "../../src/config/index.ts";
 import { goalTools } from "../../src/goals/tools.ts";
-import { PASSING_OUTAGE_MS, runGoalRound } from "../../src/goals/worker.ts";
+import { createGoalStore } from "../../src/goals/store.ts";
+import { PASSING_OUTAGE_MS, runGoalRound, runGoals } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
+import { missionRow } from "../../src/ops/snapshot.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { testApp } from "./helpers.ts";
 
@@ -40,6 +45,98 @@ test("a goal past its wall-clock allowance pauses and says so; resume gives it a
   assert.equal(again.maxHours, 24, "its own hours are kept");
 });
 
+test("E-1792: hours in which IMPEX was off, or its computer slept, are not hours a goal worked", async () => {
+  // Live: a goal with twelve hours, on a machine that was off for four of them, would have been told "It worked for its 12-hour allowance".
+  const H = 3_600_000, file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-goals-off-")), "goals.json"), start = Date.now() - 30 * H;
+  let now = start;
+  const clock = () => now;
+  const first = createGoalStore(file, clock);
+  const { id } = first.add({ title: "Game", objective: "Build and finish a small game", maxRounds: 50, maxHours: 24 });
+  for (; now < start + 10 * H; now += 60_000) first.beat(); // ten hours of work, then the power is cut
+  assert.equal(first.get(id)!.offMs, undefined, "an hour with a sign of life counts");
+  now = start + 25 * H; // the next morning
+  const { app } = testApp({ gemini: [{ reply: "More done.\nGOAL: continue" }, { reply: "More done.\nGOAL: continue" }] });
+  const goals = createGoalStore(file, clock), stop = new AbortController();
+  (app as { goals: unknown }).goals = goals;
+  await runGoals(app, { signal: stop.signal, restMs: 0, now: clock, sleep: async () => { stop.abort(); } });
+  assert.deepEqual([goals.get(id)!.status, goals.get(id)!.rounds], ["active", 1], goals.get(id)!.needs);
+  assert.ok(Math.abs(goals.get(id)!.offMs! - 15 * H) < 5 * 60_000, String(goals.get(id)!.offMs));
+  // The lid is closed for eight hours: no restart, only a long gap between two signs of life.
+  now += 8 * H;
+  goals.beat();
+  assert.ok(Math.abs(goals.get(id)!.offMs! - 23 * H) < 5 * 60_000);
+  for (const end = now + 14 * H + 10 * 60_000; now < end; now += 60_000) goals.beat();
+  await runGoalRound(app, goals.get(id)!, { signal, restMs: 0, now: clock });
+  assert.deepEqual([goals.get(id)!.status, /24-hour allowance/.test(goals.get(id)!.needs ?? "")], ["blocked", true], "24 hours of work are the end all the same");
+  goals.resume(id);
+  assert.equal(goals.get(id)!.offMs, undefined);
+});
+
+test("E-1796: hours a goal stood still because he paused it, or stopped everything, are not hours it worked either", async () => {
+  // "pause goal" on Friday and "resume goal" on Tuesday: "It worked for its 72-hour allowance without finishing."
+  const H = 3_600_000, file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-goals-still-")), "goals.json"), start = Date.now() - 200 * H;
+  let now = start;
+  const clock = () => now;
+  const { app } = testApp({ gemini: Array.from({ length: 4 }, () => ({ reply: "More done.\nGOAL: continue" })) });
+  const goals = createGoalStore(file, clock);
+  (app as { goals: unknown }).goals = goals;
+  const { id } = goals.add({ title: "Game", objective: "Build and finish a small game", maxRounds: 50, maxHours: 24 });
+  const worked = (hours: number) => { for (const end = now + hours * H; now < end; now += 60_000) goals.beat(); };
+  const off = () => Math.round((goals.get(id)!.offMs ?? 0) / H);
+  worked(2);
+  // Paused for 30 hours, in ten of which the computer was off as well: no hour is taken off twice.
+  goals.pause(id);
+  worked(10);
+  now += 10 * H;
+  worked(10);
+  goals.resume(id);
+  assert.equal(off(), 30);
+  await runGoalRound(app, goals.get(id)!, { signal, restMs: 0, now: clock });
+  assert.deepEqual([goals.get(id)!.status, goals.get(id)!.rounds], ["active", 1], goals.get(id)!.needs);
+  // The emergency stop for 30 hours, with IMPEX running: the first look after it takes them off before any goal is measured.
+  app.halt.halt("stop", "test");
+  const stop = new AbortController();
+  let naps = 0;
+  await runGoals(app, { signal: stop.signal, restMs: 0, now: clock, sleep: async () => {
+    if (++naps < 30) now += H;
+    else if (naps === 30) { now += H; app.halt.resume("test"); } else stop.abort();
+  } });
+  assert.equal(off(), 60);
+  assert.deepEqual([goals.get(id)!.status, goals.get(id)!.rounds], ["active", 2], goals.get(id)!.needs);
+  // What it shows him counts the same hours.
+  assert.equal(missionRow(goals.get(id)!, now, 72).hoursUsed, 2);
+  worked(23);
+  await runGoalRound(app, goals.get(id)!, { signal, restMs: 0, now: clock });
+  assert.deepEqual([goals.get(id)!.status, /24-hour allowance/.test(goals.get(id)!.needs ?? "")], ["blocked", true], "24 hours of work are the end all the same");
+  app.close();
+});
+
+test("E-1796: an outage is not a day old because the computer was off for a day", async () => {
+  // The last thing before the lid was closed was a failed call, the first thing after the weekend another one (the network was not up yet): "Goal stopped".
+  const H = 3_600_000, file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-goals-outage-")), "goals.json"), start = Date.now() - 100 * H;
+  let now = start;
+  const clock = () => now;
+  const down = Array.from({ length: 30 }, (): FakeStep => ({ fail: { status: 503 } }));
+  const { app } = testApp({ gemini: down, groq: down });
+  const goals = createGoalStore(file, clock);
+  (app as { goals: unknown }).goals = goals;
+  const { id } = goals.add({ title: "Outage", objective: "Keep building through trouble with the models", maxRounds: 50 });
+  const session = () => runGoalRound(app, goals.get(id)!, { signal, now: clock });
+  goals.beat();
+  await session();
+  now += H;
+  goals.beat(); // an hour without a sign of life
+  now += 60 * H; // the weekend
+  goals.beat();
+  await session();
+  assert.equal(goals.get(id)!.status, "active", goals.get(id)!.needs);
+  assert.ok(now - Date.parse(goals.get(id)!.faultSince!) < 60_000, "neither hour was one in which a model was asked");
+  for (const end = now + PASSING_OUTAGE_MS; now < end; now += 60_000) goals.beat();
+  await session();
+  assert.equal(goals.get(id)!.status, "failed", "a day of real trouble is the end all the same");
+  app.close();
+});
+
 test("start_goal takes its own hours, within the machine's limit", async () => {
   const { app } = testApp({ gemini: [] });
   const start = goalTools(app.goals, { maxRounds: 100, maxHours: 72 }).find((t) => t.name === "start_goal")!;
@@ -61,7 +158,8 @@ test("a session the watchdog stops after real work is a long session, not a hang
 
 test("an outage after real work restarts the outage clock; one with no work in it ends the goal after a day", async () => {
   const outage: FakeStep = { fail: { status: 503 } };
-  const { app } = testApp({ gemini: [toolCall("1", "build", {}), outage, outage, outage], groq: [outage, outage, outage, outage, outage] }, {}, { extraTools: [ok] });
+  const down = Array.from({ length: 20 }, () => outage); // a provider that is down is waited for and asked again (E-1709)
+  const { app } = testApp({ gemini: [toolCall("1", "build", {}), ...down], groq: down }, {}, { extraTools: [ok] });
   let now = Date.parse("2026-12-10T10:00:00Z");
   const goal = app.goals.add({ title: "Outage", objective: "Keep building through trouble with the models", maxRounds: 50 });
   await runGoalRound(app, goal, { signal, now: () => now });

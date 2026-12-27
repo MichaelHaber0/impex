@@ -97,8 +97,8 @@ export function judge(provider: string, r: Record<string, unknown>, trial: "skip
   // A gateway's router is not a model: it picks one per request and can answer from a trial-only endpoint (E-43).
   const refusal = gatewayRefusal(provider, model);
   if (refusal === "router") return no("unsuitable", "a router that picks the model per request");
-  if (provider === "openrouter" && !model.endsWith(":free")) return no("not-free", "not a free model");
-  if (provider === "openrouter" && !allZero(r.pricing)) return no("not-free", "its listed price is not zero");
+  if (!refusal && !eligibleModel(provider, model)) return no("not-free", "not a free model");
+  if (["openrouter", "orcarouter", "vaaya"].includes(provider) && !allZero(r.pricing)) return no("not-free", "its listed price is not zero");
   if (provider === "kilo" && !(r.isFree === true && allZero(r.pricing))) return no("not-free", "not a free model");
   if (provider === "llm7" && r.usage_based_only === true) return no("not-free", "usage-based only");
   const trialOnly = (TERMS[provider] ?? UNKNOWN_TERMS).verdict === "trial" || saysTrialOnly(r);
@@ -128,11 +128,12 @@ export interface ProbeRequest {
 }
 export type ProbeReply =
   | { ok: true; text: string; toolCalls?: ToolCall[]; native?: unknown; rate?: RateInfo; ms: number }
-  | { ok: false; kind: ErrorKind; status?: number; message: string; rate?: RateInfo; ms: number };
+  | { ok: false; kind: ErrorKind; status?: number; message: string; retryAfterMs?: number; rate?: RateInfo; ms: number };
 /** One call to exactly this model (no fallback to another). */
 export type ProbeCall = (provider: string, model: string, req: ProbeRequest) => Promise<ProbeReply>;
 
-function addedRight(call: ToolCall | undefined): boolean {
+/** The add tool was called with these two numbers, in either order. */
+export function calledAdd(call: ToolCall | undefined, x: number, y: number): boolean {
   if (!call || call.name !== PROBE_TOOL.name) return false;
   let input = call.input;
   if (typeof input === "string") {
@@ -143,7 +144,7 @@ function addedRight(call: ToolCall | undefined): boolean {
     }
   }
   const { a, b } = (input ?? {}) as { a?: unknown; b?: unknown };
-  return [Number(a), Number(b)].sort((x, y) => x - y).join() === "17,25";
+  return (Number(a) === x && Number(b) === y) || (Number(a) === y && Number(b) === x);
 }
 
 /** A refusal that means "not on this account's free tier", from its kind and the provider's own words. */
@@ -169,7 +170,7 @@ export async function testModel(call: ProbeCall, provider: string, model: string
   if (!first.ok) return refused(first, 1);
   const toolCall = first.toolCalls?.[0];
   if (!toolCall) return { status: "failed", reason: "did not call the tool", calls: 1, latencyMs: first.ms, ...(first.rate ? { rate: first.rate } : {}) };
-  if (!addedRight(toolCall)) return { status: "failed", reason: "called the tool with the wrong arguments", calls: 1, latencyMs: first.ms };
+  if (!calledAdd(toolCall, 17, 25)) return { status: "failed", reason: "called the tool with the wrong arguments", calls: 1, latencyMs: first.ms };
   if (!full) return { status: "verified", calls: 1, latencyMs: first.ms, ...(first.rate ? { rate: first.rate } : {}) };
   const second = await call(provider, model, {
     ...req,
@@ -384,7 +385,7 @@ export function scoutChoice(state: ScoutState | undefined, provider: string, tri
   return undefined;
 }
 
-const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo", cloudflare: "Cloudflare", zai: "Z.ai", zen: "OpenCode Zen", meganova: "MegaNova", requesty: "Requesty", horde: "AI Horde" };
+const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo", cloudflare: "Cloudflare", zai: "Z.ai", zen: "OpenCode Zen", meganova: "MegaNova", requesty: "Requesty", horde: "AI Horde", vaaya: "Vaaya", orcarouter: "OrcaRouter", zro: "Zro" };
 
 /** One short paragraph for Michael: how many models are usable, and what changed. */
 export function summarize(report: ScoutReport): string {
@@ -415,4 +416,8 @@ export const BUDGETS: Readonly<Record<string, { daily: number; sweep: number; ga
   meganova: { daily: 8, sweep: 12, gapMs: 3_000 },
   requesty: { daily: 4, sweep: 6, gapMs: 4_000 },
   zen: { daily: 4, sweep: 6, gapMs: 10_000 },
+  // Vaaya, OrcaRouter and Zro: one small day for all their models together.
+  vaaya: { daily: 4, sweep: 4, gapMs: 3_000 },
+  orcarouter: { daily: 2, sweep: 4, gapMs: 7_000 },
+  zro: { daily: 1, sweep: 1, gapMs: 7_000 },
 };

@@ -83,3 +83,13 @@ test("E-1291: only the address that was never opened leaves the answer; the word
     assert.equal(unsupportedCitations(withoutUnopened(odd, fetched).text, fetched), false, odd);
   }
 });
+
+test("E-2068, live 2026-12-24: the address of the owner's own computer is an instruction, not a source", () => {
+  // The run instructions of a finished app named http://localhost:8000, and the whole answer was withheld as "cites a URL without a source".
+  for (const a of ["Run `python3 -m http.server 8000`, then open `http://localhost:8000`.", "Open http://127.0.0.1:4100/index.html.", "Open [the app](http://localhost:3000/) now."]) {
+    assert.equal(unsupportedCitations(a, fetched), false, a);
+    assert.equal(withoutUnopened(a, fetched).text, a);
+  }
+  assert.equal(withoutUnopened("Open http://localhost:3000/", fetched).cites, false, "it shows no source either");
+  for (const a of ["See http://localhost.example/x", "See http://localhost@evil.example/", "See https://127.0.0.1.example/"]) assert.equal(unsupportedCitations(a, fetched), true, a);
+});

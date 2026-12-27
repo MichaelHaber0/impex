@@ -25,7 +25,7 @@ export interface IMessageLineOptions {
   seatCeiling?: number;
   testHandles?: readonly string[];
   accounts: Accounts;
-  platform: Pick<ReturnType<typeof createPlatform>, "store" | "state" | "jobs" | "chat" | "control" | "hooks" | "api">;
+  platform: Pick<ReturnType<typeof createPlatform>, "store" | "state" | "jobs" | "chat" | "modelTest" | "control" | "hooks" | "api">;
   /** The conversation layer's own SQLite file (receipts, inbox, outbox, routes). */
   dbFile: string;
   /** The website named on IMPEX's contact card. */
@@ -74,7 +74,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   });
   const work = o.accounts.attach((db, key) => new WorkDesk({
     db, key, jobs: platform.jobs, state: platform.state, ...clock, log,
-    step: (account, s) => platform.chat.turn(account, "", s.prompt, { signal: s.signal, background: { said: s.said, earlier: s.earlier, urls: s.urls, files: s.files } }),
+    step: (account, s) => s.run === "models" ? platform.modelTest.step(account, s) : platform.chat.turn(account, "", s.prompt, { signal: s.signal, background: { said: s.said, earlier: s.earlier, urls: s.urls, files: s.files } }),
     deliver: async (account, text, d) => {
       const there = await imessageOs?.deliver(account, text, d) ?? false, c = there && d.files?.length ? imessage.conversation(account) : undefined;
       if (c) platform.chat.keepMade(account, c, d.files!);
@@ -87,14 +87,16 @@ export function createIMessageLine(o: IMessageLineOptions) {
   const calls = o.callOrigin ? createPublicCalls({ origin: o.callOrigin, chat: platform.chat, line: (account) => imessageOs?.callLine(account), log, ...clock }) : undefined;
   const callRoutes = calls ? createCallRoutes({ desk: calls, voice: calls.voice, opensAMinute: 120, readBody, logger: calls.logger }) : undefined;
   const abilities = lineAbilities({
-    state: platform.state, chat: platform.chat, work, ...(calls ? { calls } : {}), ...(o.layer?.encodeVoice ? { encode: o.layer.encodeVoice } : {}),
+    state: platform.state, chat: platform.chat, work, modelTest: platform.modelTest, ...(calls ? { calls } : {}), ...(o.layer?.encodeVoice ? { encode: o.layer.encodeVoice } : {}),
     background: async (account, choice) => await imessageOs?.background(account, choice) ?? false,
   });
   platform.chat.phones = phones;
   platform.chat.work = work;
+  platform.chat.modelTest = platform.modelTest;
   platform.chat.calls = Boolean(calls);
   platform.chat.site = o.cardUrl;
-  const forget = (account: string) => { calls?.forget(account); work.forget(account); phones.forget(account); imessageOs?.forget(account); };
+  // The chat first: an ending call texts what was not heard, and somebody who sent STOP gets nothing after the goodbye (E-1516).
+  const forget = (account: string) => { imessageOs?.forget(account); calls?.forget(account); work.forget(account); phones.forget(account); };
   const imessage = createIMessagePilot({
     config: { mode: o.mode, projectId: o.projectId, apiKey: o.apiKey, webhookSecret: o.webhookSecret, ...(o.capacity ? { capacity: o.capacity } : {}), ...(o.seatCeiling ? { seatCeiling: o.seatCeiling } : {}), ...(o.testHandles ? { testHandles: o.testHandles } : {}) },
     accounts: o.accounts, store: platform.store, jobs: platform.jobs, chat: platform.chat, control: platform.control,
@@ -135,6 +137,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   platform.hooks.deliver = (account, text) => layer.deliver(account, text);
   platform.hooks.accountDeleted = forget;
   platform.chat.forgotten = (account, says) => layer.forgot(account, says);
+  platform.chat.likelyZone = (account) => imessage.likelyZone(account);
   return {
     imessage, imessageOs: layer, work, ...(calls ? { calls } : {}), ...(callRoutes ? { callRoutes } : {}),
     /** Before the web server closes: an open call page would keep it from ever closing, and what a caller has not heard is texted. */

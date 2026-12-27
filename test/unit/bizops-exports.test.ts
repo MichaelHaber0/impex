@@ -119,7 +119,7 @@ test("E-851: a columns map names headers the matching does not know; wrong maps 
   assert.throws(() => readTable("b.csv", csv, BANK_COLUMNS), /missing the column\(s\) date, description\. .*Give a columns map/);
   const t = readTable("b.csv", csv, BANK_COLUMNS, { columns: { date: "Booked On", description: "payee text" } });
   assert.deepEqual(t.rows[0]!.cells, Object.assign(Object.create(null), { date: "2026-12-01", description: "Rent", amount: "-900.00" }));
-  assert.throws(() => readTable("b.csv", csv, BANK_COLUMNS, { columns: { when: "Booked On" } }), /"when" is not a column this analysis reads; it reads date, amount, description, id, credit, debit/);
+  assert.throws(() => readTable("b.csv", csv, BANK_COLUMNS, { columns: { when: "Booked On" } }), /"when" is not a column this analysis reads; it reads date, amount, description, id, currency, credit, debit/);
   assert.throws(() => readTable("b.csv", csv, BANK_COLUMNS, { columns: { date: "Posted" } }), /missing the column\(s\) date \(no header "posted"\)/);
   // A map wins over the automatic match: here Posted Date instead of Transaction Date.
   const both = readTable("b.csv", "Transaction Date,Posted Date,Description,Amount\n2026-12-01,2026-12-03,x,1.00\n", BANK_COLUMNS, { columns: { date: "Posted Date" } });

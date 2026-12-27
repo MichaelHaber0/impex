@@ -55,7 +55,15 @@ and models, retrieve only what a request needs, and never let memory become a pe
 
 - No extra model call and ~0.25 ms per request (eval). The reader is a phrase list: it misses paraphrases and other
   languages (the model's `remember` still covers those) and its labelled set was written with it, so its 100% is a
-  regression guard, not a measure of generalisation (ISSUES E-211).
+  regression guard, not a measure of generalisation.
+- Measured on 271 messages by another author (a free model, 2026-12-23, E-211): the first reader understood 10 of 95
+  wishes, misread an eleventh and took 5 of the 176 other messages for a wish. A wrong reading changes every later
+  answer, so a phrase now counts only where the words around it say it is about IMPEX's answers: its clause starts with
+  it, names nothing else, and no other clause is about something else; words that name the answers ("your answers are too
+  long") and facts about himself count beside any request; somebody else's words and pasted letters never do. First
+  reading of the two halves by the new reader: 0 wrong of 176, 12 of 95 wishes. General phrases from both halves were
+  added afterwards (63 of 95), so that figure is a guard too: expect new wording to be missed far more often than
+  misread. The eval fails under 95% precision.
 - Whether a real free model follows the style it is given is not measured offline (E-212); run a live eval after deploy.
 - An independent review (fresh Claude, 2026-12-09) found one P1 and three P2s before merge, all fixed with tests that
   failed first: standing instructions were cut by the budget (now exempt); negated or topical wording ("don't stop asking

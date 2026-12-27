@@ -39,7 +39,7 @@ not re-run here (shown with its date, and it may be stale); **C** = read from co
 | Evidence-based completion (no "done" without step records), false-claim checks | **Verified** | B: 29 false-completion cases, 0 failures. One defect: a docs-only edit after a green run makes a true claim false (E-404). |
 | Requirements and replanning (ADR-0125) | **Unreliable** | B: 24 planning cases pass. L: `plan-dates` ended `incomplete` on a real model (see RESULTS); an injected list in an email becomes requirements (E-406). |
 | Planning graph: dependencies, critical path, parallel steps | **Partial** | B: dependencies, cycles, critical path and ready steps are computed and checked. Nothing runs ready steps in parallel except read-only calls (max 6); no resource estimation, no cost estimate per plan. |
-| Context compaction and token budget | **Verified** | B: `cost-efficiency.compaction-bounds-request-size` (the 60th request is no larger than the 10th: 27 KB vs 35 KB). A plain question carries 24 tool specs, about 5,600 tokens, in-process. A booted server still sent 12,027 tokens for a one-line question (E-419). |
+| Context compaction and token budget | **Verified** | B: `cost-efficiency.compaction-bounds-request-size` (the 60th request is no larger than the 10th: 27 KB vs 35 KB). A plain question carries 18 tool specs, about 5,600 tokens a call, in process and on a booted server alike (E-419: the 12,027 tokens once read there were two calls). |
 | Sub-agent `delegate` | **Untested (live)** | `src/brain/delegate.ts` has no direct test (C). |
 | Steering a running task, cancel, resume after restart | **Verified** | B: `steering`, `resume`, restart eval cases. Defect: the status reply's "stop" does nothing (E-410). |
 | Initiative (finding missing steps, opportunities unprompted) | **Partial** | `IMPEX_INITIATIVE` defaults to `never`; reflective lessons exist; there is no deliverable-completeness check beyond the plan and evidence (directive section 10). |
@@ -76,7 +76,7 @@ not re-run here (shown with its date, and it may be stale); **C** = read from co
 | Long-term notes: add, correct, retire, forget, restart | **Verified** | B: 9 of 10 native memory cases pass (one phrasing gap, E-405) and `eval:adaptive` holds; L: `remember-and-recall`, `shopping-list` passed. |
 | Adaptive preferences and notes per request (ADR-0135) | **Verified (offline)** | B: `eval:adaptive` all ceilings hold. Whether a real model follows the style is not measured. |
 | Separation of working, conversation, personal, project, procedural, operational memory | **Partial** | Notes, saved sessions, lessons, skills and task journals exist as separate stores; no explicit project memory, no expiry, no per-note sensitivity beyond `private`. |
-| Memory inspection, correction, deletion, export | **Partial** | List, correct, forget exist; export of the owner's notes does not (E-418). |
+| Memory inspection, correction, deletion, export | **Untested (live)** | List, correct, forget; export since ADR-0212 (`memory_export`, `GET /v1/memory/export`, private notes marked; E-418 closed 2026-12-23). |
 | Procedural memory / skills | **Partial** | 31 seeded skills and 8 playbooks, but only seeded when `IMPEX_SELF_IMPROVE=on` (default off) and skills are not re-validated before reuse. |
 
 ## Scheduling, goals, long-running work
