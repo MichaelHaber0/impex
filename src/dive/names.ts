@@ -31,10 +31,15 @@ const IN_FINANCE = /^(?:convert|trade|swap|exchange|request|submit|set ?up now|a
 /** Sites and programs where a press can move money or order something, also when the button only says "Send" or "Approve". */
 const MONEY_PLACE = new RegExp(`${FINANCE.source}|\\b(?:zelle|stripe|klarna|afterpay|affirm|western union|remitly|moneygram|phantom|ledger live|opensea|stake|payments?|purchase|order|subscription|google ads|ads? manager|aws|ec2|azure|google cloud|digitalocean|hetzner|linode|vultr|godaddy|namecheap|uber|lyft|doordash|instacart|grubhub|fiverr|upwork|ebay|etsy|auction|gofundme|patreon|ko-fi|onlyfans|ticketmaster|stubhub|airbnb|booking\\.com|expedia|chase|wells fargo|citi|capital one)\\b`, "i");
 const MOVES_MONEY = /^(?:send|sign|approve|accept|submit|confirm|authori[sz]e|publish|launch|create|start|finish|complete|request|swap|place|proceed|renew|hire|extend|reserve|join|bid|make|yes|ok|okay|do(?:ne)?|agree|allow|slide|swipe|hold)\b/i;
-const COSTS = /^(?:super (?:chat|thanks|sticker)|(?:send|give) (?:a |the )?(?:gift|tip|money|cash|funds|payment|coins?|crypto|stars|bits|diamonds?)|renew\b|request (?:a )?(?:ride|trip|driver)|submit (?:your |the )?(?:order|payment|bid|offer)|accept (?:the )?offer|make (?:an? )?offer|hire\b|launch (?:an? )?instance|create (?:an? )?(?:droplet|instance|server|cluster)|(?:publish|launch|start|boost|promote) (?:your |the |this )?(?:campaign|ads?|post|promotion)|boost\b|promote\b|extend (?:rental|subscription|plan))/i;
+const COSTS = /^(?:super (?:chat|thanks|sticker)|(?:send|give) (?:a |the )?(?:gift|tip|money|cash|funds|payment|coins?|crypto|stars|bits|diamonds?)|renew\b|request (?:a )?(?:ride|trip|driver)|submit (?:your |the )?(?:order|payment|bid|offer)|accept (?:the )?offer|make (?:an? )?offer|hire\b|launch (?:an? )?instance|create (?:an? )?(?:droplet|instance|server|cluster)|(?:publish|launch|start|boost|promote) (?:your |the |this )?(?:campaign|ads?|post|promotion)|boost (?!volume|bass|audio|sound|brightness|mode)|promote\b|place (?:an? |the |your )?bets?\b|gift (?:an? |\d+ )?subs?\b|cheer\b|extend (?:rental|subscription|plan))/i;
 /** Without questions nobody looks at each press any more, so whatever may cost something counts as money: one yes too many is cheaper. */
-export const mayCost = (raw: string, title: string, holds: boolean): boolean => !holds && plain(raw).some((n) => COSTS.test(n) || (MOVES_MONEY.test(n) && MONEY_PLACE.test(title)) || (/^continue\b/i.test(n) && /\b(?:review|confirm)\b.*\b(?:order|purchase|payment|booking)\b/i.test(title)));
-export const moneyPlace = (title: string): boolean => MONEY_PLACE.test(title);
+const NO_ORDER = /^(?:submit|create|publish|send|start|make|complete|finish|request)\s+(?:an? |the |your |my |new )*(?:reviews?|comment|reply|message|e-?mail|pull request|merge request|issue|feedback|rating|discussion|branch|repository|note|document|folder|file|question|answer|report|changes|list|table|chart|draft|event|meeting)\b/i;
+/** A file in an editor, or the messages of a shop. */
+const NO_SHOP = /\.(?:xlsx?|csv|docx?|pptx?|pdf|txt|md|ods|odt|[jt]sx?|py|json)\b|\b(?:messages?|inbox|chat|conversations?|pull requests?|issues?)\b/i;
+export const mayCost = (raw: string, title: string, holds: boolean): boolean => !holds && !plain(raw).some((n) => NO_ORDER.test(n)) && plain(raw).some((n) => COSTS.test(n) || (/^boost$/i.test(n) && /\b(?:facebook|instagram|meta|tiktok|linkedin)\b/i.test(title)) || (MOVES_MONEY.test(n) && moneyPlace(title)) || (/^continue\b/i.test(n) && /\b(?:review|confirm)\b.*\b(?:order|purchase|payment|booking)\b/i.test(title)));
+/** Sending something with this button, or by enter in this field, sends money. */
+export const sendsMoney = (name: string, title: string): boolean => moneyPlace(title) && !plain(name).some((n) => NO_ORDER.test(n));
+function moneyPlace(title: string): boolean { return MONEY_PLACE.test(title) && (FINANCE.test(title) || !NO_SHOP.test(title)); }
 const WITH_A_PRICE = /^(?:get|rent|order|reserve|book|give|tip|send|transfer|unlock|continue|confirm|start|try|join|claim|place|add (?!to\b)|play|watch|download|activate|enroll|register|submit|accept|bid|yes|ok)\b/i;
 
 const HARMLESS_CLEAR = /^(?:clear|remove|reset|discard|replace|delete)\s+(?:the |all |this |my |current )?(?:search(?:es)?|query|text(?: field)?|field|input|entry|filters?|formatting|format|styles?|selection|highlight(?:ing|s)?|zoom|view|layout|columns?|sort(?:ing)?|link|hyperlink|bold|notifications?|badge|recent searches|from (?:cart|basket|bag|favou?rites|playlist|queue|watchlist|wish ?list|list|saved)|tab)\b/i;
@@ -154,7 +159,8 @@ export function meaning(raw: string, at: Place): Meaning | undefined {
   if (any(PASSWORDS)) return { kind: "password" };
   // YouTube's "Subscribe" costs nothing, and Amazon's "Buy again" is a page.
   const free = (isCalled(at.title, /(?:^|\s-\s)youtube$/i) && /^subscribe\b/i.test(name)) || (/^(?:your )?amazon\.[a-z]/i.test(at.title) && /^buy (?:it )?again$/i.test(name));
-  if (any(MONEY) && !free) return { kind: "money" };
+  const loud = /^boost$/i.test(name) && /\b(?:volume|audio|sound|mixer|equali[sz]er|bass)\b/i.test(at.title);
+  if (any(MONEY) && !free && !loud) return { kind: "money" };
   if (!holds && PRICE.test(name) && !PRICE_FILTER.test(name) && (any(WITH_A_PRICE) || (/^(?:Button|SplitButton)$/i.test(at.type ?? "") && !NO_PRICE.test(name)))) return { kind: "money" };
   if (!holds && FINANCE.test(at.title) && any(IN_FINANCE)) return { kind: "money" };
   for (const [r, verbs] of DELETES) if (any(r)) return !verbs.size || harmless() ? undefined : { kind: "delete", verbs };

@@ -23,6 +23,9 @@ Format:
 - Checked: `edit-files.test.ts` (real PDF work, real ffmpeg, scripted models); by hand 12 real PDFs, a real W-9 filled in, five real HEIC photos, films of 1080 and 2160 lines.
 - Not checked: a live model, a phone, a real answer of ChatGPT or Claude to the request, Windows by hand.
 - Built on PR 393's head: merge after it.
+- Reviewed: yes, with repairs that are in (limits for what one file may cost, copies at hand, brought memory, false notes).
+
+## 2026-12-27: IMPEX Dive without permission questions, with goals and password managers (Claude Code, branch claude/project-thread-ldmy06; ADR-0394, 0442, 0443)
 
 ## 2026-12-27: IMPEX for Mac (Claude Code, branch claude/project-thread-s25pvr; E-2400, ADR-0445)
 - Changed: `src/desktop/mac/` (starter, updates, proof), `scripts/build-mac-app.ts`, `scripts/check-mac-app.ts`, `.github/workflows/pc-app.yml` (Mac jobs; a
@@ -38,10 +41,12 @@ Format:
 - Not verified: a new run on the PC with this change.
 
 ## 2026-12-27: IMPEX Dive without permission questions (Claude Code, branch claude/project-thread-ldmy06; ADR-0394)
+
 - Changed: `judge` in `src/dive/policy.ts` (`unasked`, kind `pay`, `go`), `keepsForThemselves` in `words.ts`, `steps.ts`, setting `asks` in `store.ts` and the bar, the prompt. The hint about taken keys is said once.
 - Verified: unit tests of Dive, the real window on Linux with a pretend Google; GitHub's Windows closes Notepad without a yes.
-- Not verified: the owner's PC with Google's real model.
-- Open: password managers and password fields are still refused; that part comes next.
+- Also: `src/dive/goal.ts`, steps `hold`, `turn`, a click where the mouse is, programs on the desktop by name; `mayBeNamed` and `copies` in `policy.ts`; Google's model is asked again after a refusal.
+- Not verified: the owner's PC with Google's real model, a real password manager, any game played through.
+- Trap: a new way to copy or show text in a password window needs a look at `copies` and `mayBeNamed` first.
 
 ## 2026-12-27: compare documents, flashcards, rehearsal, folder watch (Claude Code, branch claude/project-thread-yj3luv; GitHub 298, 287, 216, 218; E-2340..E-2343, ADR-0431, ADR-0436..0438)
 - Changed: `src/shared/compare-text.ts`, `src/study/`, `src/brain/rehearsal.ts` (`orchestrator.ts`: a registry in front of the tools, and `playback` in place of a model), `src/scheduler/folder-watch.ts`;
@@ -341,3 +346,10 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Joined with d19b5e51 on 2026-12-25 (main 55231de3 and PRs 282, 290). While full access is open, `watchProgram` looks after `MONEY_CODE` as well as `SAFETY_CODE`. A question with `hisOwn` (money, a stored secret, anything asked while full access is open) takes a yes only from his window or phone, also in an IMPEX that knows no window. The server's word about full access to the PC now carries the PC's key (`pcFetch`); without it "close full access" from the phone would not have arrived. Verified: typecheck clean; 5,632 tests in 521 files, 17 skipped; five failed in the full run and pass now: four stand-ins of the safeword tests that did not know the new `/health` question and the new check of orders, and one timing test of the public line that passes alone; all seven evals pass. All mocked, the window in a real headless Chrome.
 - Not verified: anything live, no real phone, PC or server (E-1920).
 - Open: merge and deploy on the owner's word; then he sets a new word himself, the first one stands in a chat. E-1921, E-1922 (the desktop pet never gets an answer, on main). Holds before the deploy: the reviewer's word on the joined commit. Next free: E-1924, ADR 0405.
+
+## 2026-12-25: The server reaches the owner's PC, and deploys 18 to 20 (Claude Code, deploy thread, branch claude/project-thread-t0uwg2; E-2045)
+- Changed: two units in `deploy/` that lead from IMPEX's own network to the tunnel's port, `src/bridge.ts` (real cause in the record), `src/shell/fence.ts` (a server without its fence starts no program, E-2046; workspace programs, product checks and ffmpeg run in it too, E-2077), two benchmark cases whose stand-in model said "done" without doing anything.
+- Verified: both ends with a real systemd on GitHub's machine, also after a restart of IMPEX; unit tests. Not verified yet: on the server (needs the owner's yes; what to prove: `docs/zero-cost-egress.md`).
+- Live: 18 = 1ef2dde8, 19 = 8815500c (big release, also the public line), 20 = 390de87e (who is asking) on the server 05:42Z and the PC 05:48Z. After 20: health, tokens, fence, `check:browser` 15 of 15 good; the sign-in code alone may give no orders on the PC.
+- Learned: port 7700 belongs to `impex-ingress.socket`: start it before waiting for health.
+- Open: cloud_do, a real call and a real text on this version; the paid models with a real key.
