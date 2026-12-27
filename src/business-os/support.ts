@@ -234,7 +234,7 @@ export class Support {
     const invalid = validateReply(draft, this.ctx.profile());
     if (invalid) return done(this.escalate(m, `the drafted answer was rejected: ${invalid}`, now));
     const verdict = this.d.policy.decide({ business: this.ctx.id, kind: "support.reply", tool: "support_reply", input: {}, content: draft, recipients: [email], risk: "consequential", origin: "worker" });
-    if (verdict.decision === "deny") return done(this.escalate(m, verdict.reason, now, /advisory|not switched on/.test(verdict.reason) ? draft : undefined));
+    if (verdict.decision === "deny") return done(this.escalate(m, verdict.reason, now, verdict.rule === "standing" || /advisory|not switched on/.test(verdict.reason) ? draft : undefined));
     if (verdict.decision === "ask") return done(this.escalate(m, verdict.reason, now, draft));
     return done(await this.send(m, draft, customer?.id, now));
   }
@@ -253,8 +253,15 @@ export class Support {
       const payload = JSON.parse(String(this.ctx.db.sql.prepare("SELECT payload FROM approvals WHERE id = ?").get(a.id)?.payload ?? "{}")) as { message?: Inbound; text?: string };
       if (!payload.message || !payload.text || approvalState(this.ctx, a.key) !== "approved") continue;
       // The owner's yes covers the mode, not the constitution: the content and the recipient are checked again.
-      const v = this.d.policy.decide({ business: this.ctx.id, kind: "support.reply", tool: "support_reply", input: {}, content: payload.text, recipients: [payload.message.from], risk: "consequential", origin: "owner" });
-      if (v.decision === "deny") continue;
+      const v = this.d.policy.decide({ business: this.ctx.id, kind: "support.reply", tool: "support_reply", input: {}, content: payload.text, recipients: [payload.message.from], risk: "consequential", origin: "owner" }, this.ctx.db.get(`rule_told:${a.key}`) ? "deny" : "all");
+      if (v.decision === "deny") {
+        // He said yes to this reply and a standing rule holds it: told once, and it goes when he lifts the rule.
+        if (v.rule === "standing" && !this.ctx.db.get(`rule_told:${a.key}`)) {
+          this.ctx.db.set(`rule_told:${a.key}`, now);
+          this.d.notify?.(`${this.ctx.profile().name}: the reply you approved waits. ${v.reason}`, false);
+        }
+        continue;
+      }
       const customer = this.ctx.crm.find({ email: payload.message.from });
       out[(await this.send(payload.message, payload.text, customer?.id, now)).status]++;
     }

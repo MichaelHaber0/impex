@@ -23,7 +23,7 @@ test("a plain question's tool specs carry no long regex patterns and stay inside
   for (const t of req.tools ?? []) walk(t, t.name);
   assert.deepEqual(long, [], "a date-time regex is validated by the server; the model needs only its format");
   const chars = JSON.stringify(req.tools ?? []).length;
-  assert.ok(chars <= 14_400, `the tool specs are ${chars} characters (budget 14,400, up 100 for the two groups of ADR-0270 and ADR-0273; was 18,070)`);
+  assert.ok(chars <= 14_450, `the tool specs are ${chars} characters (budget 14,450: up 100 for the two groups of ADR-0270 and ADR-0273, 50 for the one of ADR-0384; was 18,070)`);
   // Up 470 for the common sense rule the owner asked for on 2026-12-22 (ADR-0379): it has to go with every request.
   // Measured with the longest date there is: the same prompt was 5,264 characters in the morning and 5,271 before midnight.
   const longest = req.system.replace(/(?<=\nRight now it is )\w+, \w+ \d+, \d+ at [\d:]+ [AP]M/, "Wednesday, September 23, 2026 at 11:50 PM");
@@ -53,7 +53,7 @@ test("over the real server the request is no larger, and the reply's token count
 test("the load_tools listing says what each group is for in a short line, not a paragraph (E-419)", async () => {
   const req = await firstRequest("What is 18% of 2,450 plus 300?");
   const lt = req.tools!.find((t) => t.name === "load_tools")!;
-  assert.ok(lt.description.length <= 2_550, `the load_tools description is ${lt.description.length} characters`);
+  assert.ok(lt.description.length <= 2_600, `the load_tools description is ${lt.description.length} characters (budget 2,600: up 50 for the group of ADR-0384)`);
   // Every group is still named, with enough words to choose by.
   const groups = (lt.inputSchema as { properties: { group: { enum: string[] } } }).properties.group.enum;
   for (const g of groups) assert.ok(lt.description.includes(`${g} (`), `group ${g} is described`);

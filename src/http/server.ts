@@ -71,7 +71,7 @@ import { redactValue } from "../shared/logger.ts";
 import { OPENED } from "../shared/approval.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
-import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
+import { ARTIFACT_PATH, downloadHeader, readArtifact } from "../tools/builtin/artifacts.ts";
 import { onlyStops } from "../chat/plain-ops.ts";
 import { TYPED_MYSELF } from "../tools/builtin/hands.ts";
 import { knowOwnDoor } from "../tools/builtin/own-door.ts";
@@ -555,7 +555,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!file) return send(res, 404, { error: "Artifact not found." });
         res.writeHead(200, {
           "content-type": file.contentType,
-          "content-disposition": `attachment; filename="${file.name}"`,
+          "content-disposition": downloadHeader(file.name),
           "content-length": file.bytes.length,
           "cache-control": "private, no-store",
           "x-content-type-options": "nosniff",

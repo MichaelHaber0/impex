@@ -393,12 +393,26 @@ public static class ImpexHands
     }
     /** Alt and tab, Windows and tab, and the little pictures above the taskbar show windows that are minimized or behind others. */
     static readonly Regex switcher = new Regex("^(?:XamlExplorerHostIslandWindow|MultitaskingViewFrame|TaskSwitcherWnd|TaskListThumbnailWnd|TaskSwitcherOverlayWnd)$");
+    /** Every window from the front to the back. A walk ends early when the window it stands on is closed or put behind the others, and then says
+     *  nothing about the rest (E-1837): only two walks that are the same count. */
+    static List<IntPtr> Windows()
+    {
+        List<IntPtr> before = null;
+        for (int i = 0; i < 100; i++)
+        {
+            var all = new List<IntPtr>();
+            for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero && all.Count < 20000; h = GetWindow(h, 2)) all.Add(h);
+            if (before != null && all.SequenceEqual(before)) return all;
+            before = all;
+        }
+        throw new HandsProblem("The windows do not stand still.", "failed");
+    }
     static string SecretInPreview()
     {
         // Windows and tab: that window is in no list of windows, but it is the one in front.
         bool open = switcher.IsMatch(ClassOf(GetForegroundWindow()));
         string secret = null;
-        for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2))
+        foreach (IntPtr h in Windows())
         {
             if (!IsWindowVisible(h)) continue;
             string title = TitleOf(h);
@@ -415,7 +429,7 @@ public static class ImpexHands
         IntPtr covered = CreateRectRgn(0, 0, 0, 0), rgn = CreateRectRgn(0, 0, 0, 0);
         try
         {
-            for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2))
+            foreach (IntPtr h in Windows())
             {
                 if (!IsWindowVisible(h) || IsIconic(h)) continue;
                 if (Cloaked(h)) continue;
@@ -463,7 +477,8 @@ public static class ImpexHands
         lock (secretLock)
         {
             double from = Now() - Math.Max(0, (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds - since);
-            if (secretAt >= 0 && secretAt >= from) return Map("secret", secretName);
+            // What was seen since the question came always counts: the two clocks can be some milliseconds apart, or one was just set back (E-1837).
+            if (secretAt >= 0 && secretAt >= Math.Min(from, asked)) return Map("secret", secretName);
             if (secretSince < 0 || secretSince > from) throw new HandsProblem("It has not looked for that long.", "failed");
             return Map("secret", "");
         }

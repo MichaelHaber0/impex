@@ -28,6 +28,10 @@ export function fakeGmail(opts: { inbox?: Mail[]; address?: string } = {}) {
       if (!m) throw new Error("Gmail read failed: HTTP 404 Not Found");
       return m;
     },
+    async attachment(_id, file) {
+      if (file.data === undefined) throw new Error("Gmail attachment failed: HTTP 404 Not Found");
+      return Buffer.from(file.data, "base64url");
+    },
     async send(mail) {
       buildRawMessage(mail); // same validation as the real client
       calls.sent.push(mail);

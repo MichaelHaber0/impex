@@ -28,6 +28,8 @@ export interface ToolSpec {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** The tool's own form for a small window (ADR-0384); a function, so what counts a request's characters passes it by. */
+  brief?: () => ToolSpec;
 }
 
 export interface ToolCall {
@@ -131,6 +133,8 @@ export interface ModelRequest {
   recurring?: boolean;
   /** Use only models whose configured pricing is zero for every token category. */
   freeOnly?: boolean;
+  /** The answer is what stands on the picture (E-2226): a model that cannot see would make it up, so none is asked. */
+  mustSee?: boolean;
   /** Upper bound on how long this request may wait for provider quotas to reset. */
   maxRateLimitWaitMs?: number;
   /** Called outside adapter error handling, immediately before each attempt, including retries and fallback. */
@@ -206,6 +210,8 @@ export interface ProviderAdapter {
   readonly id: ProviderId;
   /** The most one request to this provider is made to weigh when nothing better is known. */
   readonly maxRequestChars?: number;
+  /** What a picture counts against this provider's allowance, in characters of text. */
+  readonly pictureChars?: number;
   /** Its answers come in pieces, each told to `alive`: a silence is the model's own, not the wait for a whole answer. */
   readonly streams?: boolean;
   complete(req: AdapterRequest): Promise<AdapterResult>;

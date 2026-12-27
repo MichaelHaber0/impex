@@ -22,8 +22,10 @@ import { noteFiles, readsPrivateFile } from "../models/private-files.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
+import { besideCard, notSaid } from "../shared/reply-files.ts";
 import { type AskHim, isPlainObject, resultIsPrivate, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { currentTaskOrigin } from "./initiative.ts";
+import { asksForShortcut } from "../shortcuts/asked.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan, type PlanEvidence } from "./plan.ts";
 import { decideCompletion, enoughPlaces, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, handedOn, requestedDeliverables } from "./deliverables.ts";
@@ -809,6 +811,10 @@ export const BASICS_GROUP = "basics";
 /** How long a group's line is in the small-window form's load_tools listing. At 44 with 30 groups a private job of five long mails
  *  lost its first reads to the space the listing took, and read them again and again (E-1863). The weather stands first in `basics`. */
 const SMALL_GROUP_LINE = 34;
+/** The room of all lines and names together, so that one more group makes the lines a little shorter and never the request longer (E-2175). */
+const SMALL_LISTING = 1_620;
+export const smallLine = (groups: ReadonlyArray<{ name: string }>): number =>
+  Math.max(20, Math.min(SMALL_GROUP_LINE, Math.floor((SMALL_LISTING - groups.reduce((n, g) => n + 2 * g.name.length + 8, 0)) / groups.length)));
 
 /** A rule's own words, for the model: whom it is about is left out where any model may answer, as in the list of rules it always gets (E-93). */
 const ruleWords = (text: string): string => (taskHoldsPrivate() ? text : hideContacts(text));
@@ -885,7 +891,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const left = base.filter((t) => !SMALL_WINDOW_CORE.has(t.name));
     const groups = [...opts.tools.groups(), ...(left.length && !basicsLoaded ? [{ name: BASICS_GROUP, description: left.map((t) => t.name).sort((a, b) => Number(b === "get_weather") - Number(a === "get_weather")).join(", "), tools: left.map((t) => t.name) }] : [])];
     const kept = opts.tools.specsFor(active).filter((t) => basicsLoaded || SMALL_WINDOW_CORE.has(t.name) || !base.some((b) => b.name === t.name));
-    return [...kept, PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups, SMALL_GROUP_LINE)] : [])];
+    return [...kept, PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups, smallLine(groups))] : [])];
   };
   let compactSpecs: { of: ToolSpec[]; list: ToolSpec[] } | undefined;
   const compactTools = () => {
@@ -979,7 +985,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // Not for a run nobody is watching: a goal session has its own acceptance gate (ADR-0183), a scheduled task a fixed job.
   const finishedMeans = opts.continues || opts.unattended ? undefined : acceptanceNote(objective);
   if (finishedMeans) newMessages.push({ role: "user", internal: true, text: finishedMeans });
-  const canMakeFiles = () => ["workspace_make", "write_document", "create_artifact", "workspace_write", "write_code", "write_file"].some((n) => opts.tools.get(n) !== undefined);
+  const canMakeFiles = () => (asksForShortcut(objective) ? ["make_shortcut"] : ["workspace_make", "write_document", "create_artifact", "workspace_write", "write_code", "write_file"]).some((n) => opts.tools.get(n) !== undefined);
   // Going on with a task ("continue", the fact IMPEX asked for), the file ordered then still counts, and so does what was made for it before (E-2012).
   const newFile = requestedDeliverables(objective).some((d) => d.requiresFile), fileOrder = opts.askedFor && !newFile ? opts.askedFor : objective;
   const orderWords = opts.askedFor && opts.askedFor !== objective ? `${opts.askedFor}\n${objective}` : words; // which playbook is in force does not hang on "go ahead"
@@ -1154,6 +1160,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const sources = new Set<string>([...(opts.earlier?.read ?? []), ...fetchedBefore(continuedTask)]); // pages this task read before it was continued, or an earlier session of its goal did
   const sourceExcerpts = new Map<string, string>();
   const artifacts = new Map<string, string>();
+  const cards = new Map<string, string>(); // a tool's own words that go out under the answer (ADR-0384), by name
   let researched = false;
   let ranSearch = false;
   const actionReceipts: ActionReceipt[] = [...(opts.earlier?.did ?? []), ...continuedTask.flatMap((message) =>
@@ -1403,9 +1410,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return said.replace(new RegExp(`\\[[^\\]\\n]*${id}[^\\]\\n]*\\](?=\\()`, "g"), () => `[${name}]`)
       .replace(new RegExp(`[^\\s()[\\]<>"'\`|*]{0,200}${id}(?:[./?#][^\\s()[\\]<>"'\`|*]*[\\p{L}\\p{N}])?`, "gu"), () => at);
   }, text);
-  const withDownloads = (text: string) => {
+  const withDownloads = (said: string) => {
+    const text = besideCard(said, [...cards.values()]);
     const missing = [...filesMade()].filter(([, path]) => !text.includes(path)).map(([name, path]) => `[${name}](${path})`);
-    return missing.length ? [text, ...missing].filter(Boolean).join("\n\n") : text;
+    for (const card of cards.values()) missing.push(notSaid(card, text));
+    return missing.some(Boolean) ? [text, ...missing].filter(Boolean).join("\n\n") : text;
   };
   // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out
   // that is not the normal finish: a limit, or a model call that failed while checking the answer or finishing a cut-off
@@ -1851,7 +1860,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         // ADR-0399: "I can't do that" while nothing was tried, or while a group of tools for it was left out: back once, with
         // those loaded. The first answer stays the draft; the checks below read what comes of it like any other answer.
-        const look = !nudgeWith && !(open.length && plan) && keep && r.stopReason === "end" && !lookedAgain && !limitReached()
+        // It goes before the note about a needless question: "I can't. Shall I ...?" lacks a tool, not courage (E-1864).
+        const look = (!nudgeWith || nudgeWith === HESITATION_NUDGE) && !(open.length && plan) && keep && r.stopReason === "end" && !lookedAgain && !limitReached()
           ? lookAgain({ answer, said: userText, steps: record.steps, tools: opts.tools, wanted: opts.groupsFor ?? (() => []) }) : undefined;
         if (look) {
           newMessages.push(hesitantAnswer = { ...assistant, internal: true });
@@ -1907,7 +1917,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const said = withDownloads(problem ? instead(problem, proposed) : led!.text) + note + deliverableNote(askingHim ? deliverables.filter((d) => d.made) : deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
-        if (keep) newMessages.push(problem || note || answer !== wrote || artifacts.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
+        if (keep) newMessages.push(problem || note || answer !== wrote || artifacts.size || cards.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
           ? { role: "assistant", text: said + setupLinks }
           : { ...assistant, text: assistant.text + setupLinks });
         else if (nudge && newMessages.at(-1) === nudge) {
@@ -2239,6 +2249,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           project.saw(call.name, call.input, result.text);
         }
         if (step.ok) for (const a of result.artifacts ?? (result.artifact ? [result.artifact] : [])) artifacts.set(a.path, a.name);
+        if (step.ok && result.card) cards.set(result.card.name, result.card.text);
         // A control that counts what really ran (a playbook go-ahead's daily limit, ADR-0105) hears it here, after the
         // governor and approval, never for a call that was held, refused or declined. An unknown outcome counts.
         if (ran && !priorAttempt && valid.ok) {
@@ -2276,7 +2287,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             } else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
           }
         }
-        const untrusted = ran && (result.outside === true || (tool?.untrustedOutput && valid.ok && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)))));
+        const untrusted = ran && (result.outside === true || (tool?.untrustedOutput && valid.ok && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && (!result.isError || tool.ownErrors) && !safeBool(() => !tool.trustedResult!(result.text)))));
         if (untrusted) {
           tainted = true;
           record.tainted = true;

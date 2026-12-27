@@ -17,12 +17,38 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: standing rules: one job, one kind, business workers (Claude Code, branch claude/project-thread-5vph5f; E-2280..E-2283)
+- Changed: `src/directives/` (`once`, `narrow`, `holds`), `src/business-os/` (`policy.ts`, `support.ts`, `index.ts`), `orderedIn` in `src/playbooks/gate.ts`, wiring in `src/app.ts`, ADR-0090; Dive reads the rules like every other prompt (E-2284).
+- Verified, all mocked: sixteen new tests, the tests around the rules and the Business OS, an independent review with 593 new wordings (its changes are in), the evals playbooks, business and reliability. The whole suite is left to GitHub's check.
+- Not verified: a live model, phone or campaign. Known: unusual wording stays shut; "lift rule 1" always works.
+
 ## 2026-12-27: Open models on a free Oracle server of the owner's own (Claude Code, branch claude/project-thread-fcrz06, PR #361; ADR-0416)
 - Changed: `deploy/model-host/` (create.sh, install.sh, gateway.mjs, models.json with 129 models), provider `modelhost` outside the rotation (`router.ts` `complete`),
   tool `ask_own_model`, connect and disconnect on the Models page only, `scripts/probe-own-models.ts`, workflow `model-host`.
 - Verified live: all 129 through IMPEX's adapter on GitHub's Arm machines (`docs/evals/own-models-2026-12-27.md`), install.sh on Ubuntu 24.04 Arm, IMPEX with only this
   server, connect and disconnect in a browser. Mocked: create.sh (a stand-in for `oci`). Review by a second Claude: 7 findings, all fixed with tests.
 - Not verified: a real Oracle account, speed on 2 cores (E-2184). Next: the owner runs the one line in `docs/model-host.md`, once this is on main.
+
+## 2026-12-27: attachments, scans and photos of paper are read (Claude Code, branch claude/project-thread-yj3luv; GitHub 214, 215; E-2225, E-2226)
+- Changed: `email_read` opens an attachment (`src/email/files.ts`, `gmail.ts`); `read_document` reads scans and pictures (`src/tools/scan.ts`); public number: the first two pages of a scanned PDF (`src/public/media.ts`, `conversation.ts`); `ModelRequest.mustSee`: the router asks only a model that sees, or says there is none.
+- Verified: `email-attachments`, `read-scan` (real pdftotext and pdftoppm, stand-in models); the whole suite in the PR's check.
+- Not verified: a real mailbox, a real model on a real scan (how often it misreads a digit is not measured), Windows.
+- Trap: with one free Groq key the mail tools' text decides how many mails fit in a request; 63 tokens more and `small-window.test.ts` went round in circles. The words were saved elsewhere in the same tools: keep them short.
+- After the independent review: more kinds of scan are drawn (48 and 140 MB where that fits), a page that cannot be drawn is named, large files are looked at in part, and Groq's `qwen/qwen3.8-27b` is marked as seeing and gets the pictures (`groq.ts`): before, no private scan could be read under strict routing.
+- Open: E-2227, E-2228, E-2233; one real try with a made-up page before GitHub 215 is closed. Deploy: poppler on the server has pdftoppm; the PC needs it for scanned PDFs only.
+
+## 2026-12-27: IMPEX Dive no longer misses a password window while other windows come and go (Claude Code, branch claude/project-thread-ldmy06, PR #362)
+- Changed: `src/dive/windows/Hands.cs` (two equal walks through the windows, what is seen after the question counts), `session.ts` ("remember"), `scripts/dive-hands-check.ts` (E-1837, E-1838).
+- Verified on GitHub's Windows: without the repair 13 of 7,573 questions missed the window, with it none in the same 5 s trial, and none of 58,986 in the reviewer's minute with three such programs (156 of 61,748 without). Dive's unit tests pass.
+- Not verified: the owner's PC, Google's real model, a real microphone (E-1800).
+
+## 2026-12-27: iPhone shortcuts people ask for, made, described and explained (Claude Code, branch claude/project-thread-nxokao, PR 209; ADR-0384, E-1650..E-1659)
+- Changed: new `src/shortcuts/` (plan, checks, Apple's file, signing, reader, tools) and `src/public/shortcuts.ts`; both lines offer `make_shortcut` and `read_shortcut`. A tool may give a `card` (its own words for the person, added by the code) and a `brief` (its short form for a small window). The public loop: `conversation.ts` (one nudge, two more rounds, another model), `model-gate.ts` (`hard`).
+- Verified (joined tree, 637 test files: 7,168 pass, 19 skipped, 0 fail; type check); the seven offline evals. Models and signer are mocked in the tests. On 12-24 `test/live/shortcuts.live.test.ts` 9 of 10: Wikipedia answered 429 (its limit on the shared address of the container).
+- Live, in a container without a key: the signer, the data addresses, 90 wishes on two small free models (`docs/evals/shortcuts-live-2026-12-24.md`), the owner's agent twice.
+- Not verified: a real iPhone (E-1654), the deployed pool of models, the server.
+- Deploy: egress hosts sign.shortcuty.app, www.icloud.com, cvws.icloud-content.com (`deploy/impex-egress.service`). Setting `IMPEX_SHORTCUT_SIGNER` (default on, `off` = words only). No migration. The public line and the owner's line both change; the broker does not.
+- Independent review of 12-27: its points are in with `test/unit/shortcut-safety.test.ts` (E-1657; what stays is E-1658). Joined with the release commit 82e54c0c (PR 357). While a shortcut is planned the instructions no longer name tools that are not offered then. Next free: E-1660, ADR 0385.
 
 ## 2026-12-27: what the public line's own lists show is known to the web tools (Claude Code, branch claude/project-thread-yx0ody; E-2243)
 - Changed: `src/public/plans.ts`, `reminders.ts`, `snooze.ts`, `work.ts`, wired in `conversation.ts`. PR 254 carries the `plans.ts` part too: the same lines, keep one.
@@ -37,17 +63,25 @@ Format:
 - Not verified: the owner's PC, the server, his keys, a phone; whether 180 MB leave room for the program box.
 - 2026-12-26: joined with 1e34f7e1 (PR 314). Main's rules lead where both changed a place: memory limits for ffmpeg (now `src/shared/convert.ts`), private list items, claims judged by the record, the closing round. An "OK" after the second look stands for the answer it confirms. E-1860 (a test that ended with the calendar), E-1861 (GIFs in 60 MB).
 - 2026-12-27: joined with 822c36ae (PR 357). Main's `todo` (ADR-0422) replaces this branch's `lists` tool on the public line, so there is one tool for lists; `undo` and marking single items as copied from a page went with it. Without librsvg there are no GIFs, videos or charts and drawings go out as SVG, without libmp3lame tunes are WAV files; each answer says so.
-- Open: editing a photo the user sends. Next free: E-1864. Merge PR 254 as a squash: an early commit holds 13 MB of packages that nothing uses.
+- Follow-up E-1864: an "I can't" that ends in an offer now gets the second look with the missing tools too (`agent.ts`).
+- Open: editing a photo the user sends. Next free: E-1865. Merge PR 254 as a squash: an early commit holds 13 MB of packages that nothing uses.
 
 ## 2026-12-27: "resume emails for Saunders" opens only Saunders (Claude Code, branch claude/project-thread-5vph5f; E-2029)
 - Changed: `src/directives/` (`allows` on a rule, `opens` in `owner.ts`, the rule tools), wiring in `src/app.ts`, ADR-0090.
 - Verified, all mocked: five new tests that failed before, the tests around the rules and the types; independent review with about 790 wordings, its cure is in. The whole suite is left to GitHub's check.
 - Not verified: a live model or phone. Known: a scheduled job that writes for Saunders with the general mail tool stays held until the rule is lifted.
 
+## 2026-12-27: "busy" from a web service that is not, and a rehearsal from a release with accounts (Claude Code, branch claude/project-thread-395u7f)
+- Changed: `src/public/control.ts` (`heldMemory`, E-2275): the memory reading no longer counts Node's own file pages beyond 32 MB, because Linux takes them back near the limit. `scripts/rehearse-public-web.ts`: works from a release with or without the desktop app's accounts, checks that a login made on the older one survives there and back, and asks 400 times before new accounts are made.
+- Verified: the rehearsal from 0cbd3cd and from e7e4045c, all checks pass (before: 4 failed from e7e4045c); 662 tests of the public service and the accounts pass. All on a cloud computer with made-up people.
+- Not verified / assumed: the reading on the real server, and how often a real person got the wrong "busy".
+- Open: goes live with a later release of the public web service; the public number uses the same reading.
+
 ## 2026-12-27: release after PR 352 joined: PRs 346, 347, 348, 349, 351 and E-2204 (Claude Code, branch claude/project-thread-t0uwg2)
 - PR 352 is live on the server since 03:36 UTC (d3b5be8f); the owner's PC was offline and still runs bef5c599.
 - PR 353 is live by the updater: owner's agent 04:55 UTC, public web 05:04 UTC, both e7e4045c; the login passed a live check with a made-up account. The PC is still offline.
 - `scripts/rehearse-owner.ts` from d3b5be8f to this join and back: every check passed. Scripted models only.
+- PR 357 (254, 354, 359) is live for the owner's agent since 08:05 UTC (82e54c0c). The public web runs it too. The next release joins 209, 356, 358, 360 to 364, E-2175 and E-2174 (a request to test the models is cleaned like every message); rehearsed from 82e54c0c.
 - After the owner's agent, the accounts' service: `"web"` in `deploy/live.json` (the updater of d3b5be8f knows it). Not verified live: the login, snoozing on a phone, Grok's findings with a real model.
 - Open by hand on the server: `deploy/impex-egress.service` (hosts of ADR-0415); `deploy/impex-public-memory.conf` on the public number's unit before that line moves (180 MB runs: killed without it).
 
@@ -235,10 +269,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Merged with the big release (8815500c): both sides kept in 28 files. `chat/hub.ts` has two open questions: `state.question` is a yes-or-no approval, `state.wants` is what a task asked. A correction of a site built from outside text keeps that mark (`outside` in `sitebuilder/tools.ts`).
 - Not verified: the owner's PC, a phone (E-1410), pictures at a busy time, anyone but a test looking at a finished site.
 - Open: E-1412 (half in PR 201), E-733 (a rate, not single runs), E-734, E-740. No free id left in the block. Small apps on free models: still slow (18 to 27 min) and one pass in eight; the faults seen are fixed (E-2067 to E-2069, E-2130 to E-2134), the rate afterwards is unknown.
-
-## 2026-12-24: IMPEX for Windows, a download that updates itself (Claude Code, branch claude/project-thread-1og5wy, PR 270; ADR-0412, E-2110, E-2111)
-- Why: the owner wants a download on the site, always the latest version, that updates when it is started.
-- Changed: `src/desktop/app/` (installer and updater, C#), `scripts/build-pc-app.ts`, `scripts/check-pc-app.ts`, `.github/workflows/pc-app.yml`, `deploy/live-pc.json`, installed mode in `main.cjs`, `IMPEX_OWNER_NAME` (`src/shared/owner-name.ts`), the button on the public page.
-- Verified: update logic 261 checks, one with a real Sigstore proof; the rest on a Windows runner in PR 270 (its checks say what passed).
-- Not verified: a person's own PC, the Windows warning, a model's answer in an installed copy.
-- Owner said yes 2026-12-24 23:15Z. Open: the first release BEFORE the page goes on the site, or the button leads nowhere.

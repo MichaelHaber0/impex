@@ -1,5 +1,5 @@
 // Programs that open a stranger's file or draw one, for both of IMPEX's lines: ffmpeg for pictures, sounds and moving pictures,
-// pdftotext for PDFs. On a temporary file with fixed arguments, a time limit and a memory limit, one at a time, so a few users
+// pdftotext and pdftoppm for PDFs. On a temporary file with fixed arguments, a time limit and a memory limit, one at a time, so a few users
 // cannot fill the 1 GB server (ADR-0170, E-1501; its own file since E-1857).
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -41,18 +41,19 @@ export const memoryWarnings = (env: Record<string, string | undefined>, may = pr
 /**
  * Runs a program that opens a stranger's file (E-1501). It has the memory ordinary files need and no more (a prepared PDF of 74 KB
  * took 380 MB and ended the line for everybody); should memory run out all the same, it goes and the line stays; it is ended
- * for good when its time is over; and it is told nothing of this service's environment, which holds keys.
+ * for good when its time is over; and it is told nothing of this service's environment, which holds keys. Gives back its exit code,
+ * -1 for a crash, undefined when it did not run or was ended.
  */
-export async function runOnFile(program: "ffmpeg" | "pdftotext", args: string[], [data, used]: readonly [number, number], run: typeof spawn): Promise<boolean> {
-  if (!fits(used)) return false;
+export async function runOnFile(program: "ffmpeg" | "pdftotext" | "pdftoppm", args: string[], [data, used]: readonly [number, number], run: typeof spawn, ms: number = CONVERT_LIMITS.convertMs): Promise<number | undefined> {
+  if (!fits(used)) return undefined;
   // --data counts what the program writes to; --as, used before, also counted what its threads only reserve, so an ordinary file
   // could fail on a busy machine. Small stacks: each thread's counts in full. --fsize: a small file can unpack to more than the disk has.
   const command = [...(choom ? ["choom", "-n", "1000", "--"] : []), ...(prlimit ? ["prlimit", `--data=${data * 1024 * 1024}`, "--stack=1048576", "--fsize=16777216", "--"] : []), program, ...args];
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(?:PATH|TMPDIR|TMP|TEMP|LANG|LC_\w+|SYSTEMROOT|PATHEXT)$/i.test(k)));
   return await new Promise((resolve) => {
-    const p = run(command[0]!, command.slice(1), { stdio: "ignore", timeout: CONVERT_LIMITS.convertMs, killSignal: "SIGKILL", env });
-    p.on("error", () => resolve(false));
-    p.on("close", (code) => resolve(code === 0));
+    const p = run(command[0]!, command.slice(1), { stdio: "ignore", timeout: ms, killSignal: "SIGKILL", env });
+    p.on("error", () => resolve(undefined));
+    p.on("close", (code, signal) => resolve(code ?? (signal === "SIGKILL" ? undefined : -1)));
   });
 }
 
@@ -72,7 +73,7 @@ export function convert(source: Source, out: Target, run: typeof spawn = spawn):
       // -filter_threads 1 too (E-278): under a memory cap the scale filter's extra threads sometimes failed to start on a
       // busy machine ("Resource temporarily unavailable"), turning an ordinary picture into "couldn't open".
       const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(CONVERT_LIMITS.maxPixels), ...(one ? [] : ["-framerate", String(source.perSecond)]), ...(out.before ?? []), "-i", src, ...out.args, "-y", dst];
-      return await runOnFile("ffmpeg", args, out.memory ?? (/^(?:jpg|png)$/.test(out.ext) ? CONVERT_LIMITS.picture : CONVERT_LIMITS.voice), run) ? readFileSync(dst) : undefined;
+      return await runOnFile("ffmpeg", args, out.memory ?? (/^(?:jpg|png)$/.test(out.ext) ? CONVERT_LIMITS.picture : CONVERT_LIMITS.voice), run) === 0 ? readFileSync(dst) : undefined;
     } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 }

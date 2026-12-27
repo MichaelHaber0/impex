@@ -165,6 +165,11 @@ function linesOf(input: Record<string, unknown>): string[] {
 /** Whether an edit, made in the text that another one was to replace, leaves what that one was to put there: "2.9%" to "3.3%" is "Square,2.9%" to "Square,3.3%" (E-1795). */
 const makes = (edit: Record<string, unknown>, other: Record<string, unknown>): boolean =>
   edit.find !== "" && String(other.find).includes(String(edit.find)) && String(other.find).replace(String(edit.find), () => String(edit.replace ?? "")) === String(other.replace ?? "");
+const sharesWord = (a: unknown, b: unknown): boolean => {
+  const words = (v: unknown) => new Set(String(v ?? "").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter((w) => !/^(?:the|and|for|you|your|with|shortcut)$/.test(w)));
+  const there = words(b);
+  return [...words(a)].some((w) => there.has(w));
+};
 /**
  * Whether a later call does the job of one that was refused for its input (E-96, E-1643): it acts on whoever that one
  * named, and is about the same thing: the same id, name or path, or the same content under another name. A second file that
@@ -179,6 +184,8 @@ function sameJob(refused: StepRecord, later: StepRecord): boolean {
   if (named && sameName(a, b)) return true;
   if (edit && (makes(b, a) || makes(a, b))) return true;
   const there = new Set(linesOf(b)), found = lines.filter((l) => there.has(l)).length;
+  // A plan for a shortcut comes back for its name as well, so the good one often has another: half its lines or a word of the name tell.
+  if (refused.tool === "make_shortcut" && (found * 2 >= Math.max(lines.length, 1) || sharesWord(a.name, b.name))) return true;
   return found > 0 && (named ? found === lines.length : found * 2 >= lines.length);
 }
 

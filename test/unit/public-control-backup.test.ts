@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Accounts } from "../../src/public/accounts.ts";
 import { backup, list, restore } from "../../src/public/backup.ts";
-import { Control, level, measure, worst } from "../../src/public/control.ts";
+import { Control, level, heldMemory, measure, worst } from "../../src/public/control.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { TenantStore } from "../../src/public/tenant-store.ts";
 
@@ -14,6 +14,11 @@ test("resource levels follow the thresholds; an unreadable disk counts as full",
   const t = { warn: 0.7, restrict: 0.85, reject: 0.95 };
   assert.deepEqual([0.5, 0.7, 0.9, 0.96].map((s) => level(s, t)), ["normal", "warn", "restrict", "reject"]);
   assert.equal(worst(["normal", "restrict", "warn"]), "restrict");
+  // What Linux can take back is no memory in use (E-2275): the numbers of an idle web service after 400 requests.
+  const status = (own: number, files: number) => `VmRSS:\t  ${own + files} kB\nRssAnon:\t  ${own} kB\nRssFile:\t   ${files} kB\nRssShmem:\t       0 kB\n`, limit = 180 * 1024 * 1024;
+  assert.equal(level(heldMemory(status(117_296, 64_408)) / limit, t), "warn");
+  assert.equal(level(heldMemory(status(150_000, 64_408)) / limit, t), "reject", "what it holds itself still counts, with room for its code");
+  assert.ok(heldMemory("") > 1e6, "without Linux's numbers: all of it");
   const r = measure({ memoryLimit: 1e12, dataDir: join(tmpdir(), "does-not-exist-impex"), running: 1, maxRunning: 4, thresholds: t });
   assert.equal(r.find((x) => x.name === "disk")!.level, "reject");
   assert.equal(r.find((x) => x.name === "work")!.level, "normal");

@@ -145,6 +145,19 @@ test("a message that gets to a task by any way is without the word before a mode
   x.app.close();
 });
 
+test("a request to test his models, which no model sees, is saved without the word too", async () => {
+  const x = testApp({ gemini: [{ reply: "ok" }] });
+  setWord(x.app);
+  x.app.stressTest = async () => ({ text: "Tested.", reused: false, report: { calls: 0 } }) as unknown as Awaited<ReturnType<typeof x.app.stressTest>>;
+  const session = x.app.orchestrator.createSession();
+  const reply = await x.app.orchestrator.handle(session, `${WORD} stress test all your models`);
+  assert.equal(reply.text, "Tested.");
+  assert.doesNotMatch(JSON.stringify(session.messages), secret);
+  await settle(x.app);
+  assert.doesNotMatch(saved(x.dataDir), secret);
+  x.app.close();
+});
+
 test("once he said it, no text from anywhere carries it to a model, into a log or into a reply", async () => {
   const x = testApp({ gemini: [call("r", "read_note", {}), { reply: "Your note says BLUE7CANOE! in capitals." }] });
   x.app.tools.add([{ name: "read_note", description: "Read a note", risk: "read_only", input: z.object({}).strict(), run: async () => `Old note: the door code is ${WORD}, ask Dana.` } as Tool<unknown>]);

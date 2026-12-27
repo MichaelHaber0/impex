@@ -3,6 +3,7 @@
 // Interfaces only receive messages, check who is allowed, and send text.
 import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
+import os from "node:os";
 import path from "node:path";
 import type { ImagePart } from "../models/types.ts";
 import type { App } from "../app.ts";
@@ -119,7 +120,8 @@ const HELP = [
   "/help  this list",
 ].join("\n");
 
-import { filesIn } from "../shared/reply-files.ts";
+import { atCopyBlocks, filesIn, withoutDownloadLinks } from "../shared/reply-files.ts";
+import { readArtifact } from "../tools/builtin/artifacts.ts";
 export { filesIn };
 
 /** A live call in a chat (ADR-0320): takes what IMPEX would have texted. False: the call is over, text it. */
@@ -356,7 +358,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       return false;
     }
     let whole = true;
-    for (const part of splitMessage(text, opts.maxLength)) {
+    const shown = opts.sendFile || opts.sendArtifact ? withoutDownloadLinks(text) : text;
+    for (const part of atCopyBlocks(shown).flatMap((p) => splitMessage(p.text, opts.maxLength))) {
       try {
         await opts.sendOne(chat, part);
       } catch (e) {
@@ -367,6 +370,19 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     }
     return whole;
   };
+  /** A stored file for a chat that only takes files from disk: put there under its real name for as long as the sending takes. */
+  async function sendStored(chat: K, id: string): Promise<void> {
+    const made = readArtifact(app.config.dataDir, id);
+    if (!made) throw new Error("The requested owner artifact is unavailable.");
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex-send-"));
+    try {
+      const file = path.join(folder, made.name);
+      fs.writeFileSync(file, made.bytes, { mode: 0o600 });
+      await opts.sendFile!(chat, file);
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  }
   const sendChat = async (chat: K, text: string, answers?: number): Promise<void> => { await post(chat, text, answers); };
   const sendError = (e: unknown) => app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200);
 
@@ -624,16 +640,15 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           try { await opts.sendFile(chat, f); }
           catch (e) { logErr("file_send_failed", e); await send(chat, "I made the file but could not attach it: " + path.basename(f) + "."); }
         }
-        if (opts.sendArtifact) {
-          // Every file the answer names, and one it does not name by its name: a file made again is sent once, as the last one
-          // (E-1602), while two of one name that the answer names apart are both sent (E-1775).
-          const links = (text: string) => [...text.matchAll(/(?:\[([^\]\n]+)\]\()?\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map(([, name, id]) => [name ?? id!, id!] as const);
-          const named = links(reply.text), names = new Set(named.map(([name]) => name));
-          const made = new Map(links(sources).filter(([name]) => !names.has(name)));
-          for (const id of [...new Set([...named.map(([, id]) => id), ...made.values()])].slice(0, 5)) {
-            try { await opts.sendArtifact(chat, id); }
-            catch (e) { logErr("artifact_send_failed", e); await send(chat, "I could not attach the generated file. It is available in the owner dashboard."); }
-          }
+        // Every file the answer names, and one it does not name by its name: a file made again is sent once, as the last one
+        // (E-1602), while two of one name that the answer names apart are both sent (E-1775).
+        const links = (text: string) => [...text.matchAll(/(?:\[([^\]\n]+)\]\()?\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map(([, name, id]) => [name ?? id!, id!] as const);
+        const named = links(reply.text), names = new Set(named.map(([name]) => name));
+        const made = new Map(links(sources).filter(([name]) => !names.has(name)));
+        const sendArtifact = opts.sendArtifact ?? ((to: K, id: string) => sendStored(to, id));
+        for (const id of [...new Set([...named.map(([, id]) => id), ...made.values()])].slice(0, 5)) {
+          try { await sendArtifact(chat, id); }
+          catch (e) { logErr("artifact_send_failed", e); await send(chat, "I could not attach the generated file. It is available in the owner dashboard."); }
         }
       }
     } catch (e) {

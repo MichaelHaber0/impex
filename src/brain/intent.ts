@@ -2,6 +2,7 @@
 // already say which group the task needs, load it up front (ADR-0021): on the free models, where a call can
 // mean a minute's wait, that turn is worth saving. Deterministic: a word list per group, nothing learned.
 import type { ToolGroup } from "../tools/registry.ts";
+import { aboutShortcuts, asksForShortcut } from "../shortcuts/asked.ts";
 import { LINK_WORDS } from "../shared/link-words.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { MONEY_WORDS } from "../shared/money-words.ts";
@@ -14,11 +15,13 @@ import { aboutSong } from "../shared/song-words.ts";
 import { readable } from "../shared/typos.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
-const HINTS: Record<string, RegExp> = {
+const HINTS: Record<string, { test(text: string): boolean }> = {
+  // iPhone shortcuts people ask for (ADR-0384), not the ones IMPEX uses to work his phone (group iphone).
+  shortcuts: { test: aboutShortcuts },
   research: /\b(research|fact[- ]?check|cross[- ]?check|verify (?:the |whether |that )?\w*|(?:primary|reliable|credible|original|good) sources?|cite|citations?|credib\w*|contradict\w*|evidence|due diligence|market (?:research|analysis)|competitor (?:research|analysis)|literature review|how reliable)\b/i,
   business: /\b(business(es)?|saunders|leads?|prospects?|campaigns?|brevo|revenue|wholesale|emergency stop|stop everything)\b/i,
   rules: /\b(rules?|directives?|mute[ds]?|unmute|(?:stop|quit|no more) (?:\w+ ){0,2}(?:remind\w*|notif\w*|alert\w*|telling me|bugging me)|standing (rules?|instructions?|orders?)|until i say( so)?|until (i tell you|further notice)|from now on|going forward|lift (the |that |rule)|what did i tell you not|authori[sz]\w*|pre-?approv\w*|revoke|take back (?:the |that )?(?:permission|approval))\b/i,
-  pc: /\b(spotify|music|song|playlist|play|pause|skip|next track|previous track|volume|opera( gx)?|files?|folders?|directory|desktop|downloads?|documents|open|launch|start|run|install|uninstall|apps?|programs?|windows?|click|type|press|screenshot|screen|pc|computer|laptop|powershell|command|terminal|clipboard|process(es)?|shut ?down|restart|volume|wi-?fi|bluetooth|settings|delete|rename|move|copy|notepad|chrome|edge|excel|word|spotify|say|speak|aloud|read (it |this )?out)\b/i,
+  pc: /\b(spotify|music|song|playlist|play|pause|skip|next track|previous track|volume|opera( gx)?|files?|folders?|directory|desktop|downloads?|documents|open|launch|start|run|install|uninstall|apps?|programs?|windows?|click|type|press|screenshot|screen|pc|computer|laptop|powershell|command|terminal|clipboard|process(es)?|shut ?down|restart|volume|wi-?fi|bluetooth|settings|delete|rename|move|copy|notepad|chrome|edge|excel|word|spotify|say|speak|aloud|read (it |this )?out|scanned|(?:the|this|that|my|a) scan|receipts?|handwrit\w*|(?:[\w-]+\.)(?:pdf|docx|pptx|xlsx|png|jpe?g|heic|webp))\b/i,
   browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|sign ?up|log ?in|login|register|fill (in|out)|forms?|book|order|buy|purchase|checkout|cart|youtube|google|amazon|ebay|linkedin|twitter|facebook|instagram|reddit|online)\b/i,
   toolmaker: /\b((create|write|make|build)\s+(yourself\s+)?(a\s+|your own\s+)?(new\s+)?(tool|script)|custom tool|your own tools?|run_tool|create_tool)\b/i,
   adapters: /\b(adapters?|no tool (?:for|to)|missing (?:tool|capability|capabilities)|build (?:yourself )?an? (?:integration|connector|adapter)|(?:a|the) tool (?:for|that) (?:\w+ ){0,3}(?:doesn.t|does not) exist)\b/i,
@@ -120,6 +123,9 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   const typed = text.slice(0, 2000), read = readable(typed);
   const t = read === typed ? typed : `${typed}\n.\n${read}`;
   const names = new Set(groups.map((g) => g.name));
+  // What a shortcut is to do ("texts Mom", "plays my playlist", "opens the site") is its content, not work for the contact,
+  // music or browser tools, and with those in reach a model does the thing instead of making the shortcut.
+  if (names.has("shortcuts") && asksForShortcut(t)) return ["shortcuts"];
   const wanted = groups
     .filter((g) => (g.name === "songs" ? aboutSong(typed) || aboutSong(typed.split("\n", 1)[0]!) // the request a "continue" goes on with comes first
       : HINTS[g.name] ? HINTS[g.name]!.test(t) : new RegExp(`\\b${escape(g.name)}\\b`, "i").test(t)))
