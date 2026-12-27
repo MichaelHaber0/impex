@@ -1437,3 +1437,43 @@ test("a no of the user, a stop or a hearing problem is no giving up", async (t) 
   ev.thinking(true); ev.said("I can't do that.", true); ev.thinking(false);
   assert.equal(d.brains[0]!.told.filter((x) => x.includes("Do not answer")).length, 0);
 });
+test("only a job is pushed on: no question, no thanks, no \"just look\", and never an older job", async (t) => {
+  const tries = async (words: string, answer: string, before?: string) => {
+    const d = start(t, { autonomy: "full", settings: { asks: false } }), ev = d.brains[0]!.ev;
+    const says = (text: string) => { ev.thinking(true); ev.said(text, false); ev.said("", true); ev.thinking(false); };
+    ev.ready();
+    if (before) { d.session.from({ t: "text", text: before }); await sleep(5); await d.act({ do: "click", x: 5, y: 5 }); says("Done."); }
+    d.session.from({ t: "text", text: words });
+    await sleep(5);
+    says(answer);
+    return { pushed: d.brains[0]!.told.filter((x) => x.includes("Do not answer that you cannot")), said: d.of("said").map((m) => m.text).join("") };
+  };
+  for (const [q, a] of [
+    ["can I cancel this order without paying a fee?", "It is not possible without the fee."],
+    ["are there any typos in my letter?", "I couldn't find any."],
+    ["just look, don't click anything: is the invoice paid?", "I can't see a payment for it."],
+    ["tell me whether Sam has written", "I can't find a mail from Sam."],
+    ["do you know this man?", "I can't tell who he is."],
+  ] as const) {
+    const r = await tries(q, a);
+    assert.deepEqual(r.pushed, [], q);
+    assert.ok(r.said.includes(a), `${q}: the answer is heard`);
+  }
+  for (const thanks of ["thank you", "ok great"]) assert.deepEqual((await tries(thanks, "You're welcome. I can't see whether it was read.", "send Sam a mail that I am late")).pushed, [], thanks);
+  for (const job of ["play chess", "do my homework", "can you rename my photos by date?", "find out what this song is called"]) {
+    const { pushed } = await tries(job, "I'm sorry, I can't do that.", "delete the photos in this folder");
+    assert.equal(pushed.length, 1, job);
+    assert.ok(pushed[0]!.includes(job) && !pushed[0]!.includes("delete the photos"), pushed[0]);
+  }
+});
+test("no push when they speak over \"I can't\" or IMPEX is halted", async (t) => {
+  let halted: string | undefined;
+  const d = start(t, { autonomy: "full", settings: { asks: false }, parts: { halted: () => halted } }), ev = d.brains[0]!.ev;
+  ev.ready();
+  d.session.from({ t: "text", text: "rename all my photos by date" });
+  await sleep(5);
+  ev.thinking(true); ev.said("I can't do that because", false); ev.cancelled(); ev.said("", true); ev.thinking(false);
+  halted = "the emergency stop";
+  ev.thinking(true); ev.said("I can't do that.", true); ev.thinking(false);
+  assert.equal(d.brains[0]!.told.filter((x) => x.includes("Do not answer")).length, 0);
+});

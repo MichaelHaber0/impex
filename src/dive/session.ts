@@ -16,7 +16,7 @@ import { general, type Teacher, NOTHING_FOUND } from "./learn.ts";
 import type { PictureMaker } from "./picture.ts";
 import { newDraft, runSteps, type Answer, type Review } from "./steps.ts";
 import { SettingsChange, type DiveSettings, type DiveStore } from "./store.ts";
-import { isSound, meansMany, newJob, saysNo, saysNothing, saysStop, saysYes, takesBack, turnsRound, wantsKept } from "./words.ts";
+import { isJob, isSound, meansMany, newJob, saysNo, saysNothing, saysStop, saysYes, takesBack, turnsRound, wantsKept } from "./words.ts";
 
 const pixel = z.number().int().min(-100_000).max(100_000);
 const ScreenShape = z.object({ x: pixel, y: pixel, w: z.number().int().min(1).max(100_000), h: z.number().int().min(1).max(100_000) });
@@ -341,13 +341,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (first && !acting) void look(undefined, true); // what they mean is what is on the screen now
   }
 
-  /** They said something new: what was counted for the wish before no longer counts. */
-  // "I can't do that" before it really tried: twice for a wish it is sent back to work, then its words count.
+  // "I can't do that" before it really tried: twice for a wish it is sent back to work, then its words count. Only for the user's very last sentence, and
+  // only when that is a job: an answer to a question is no giving up, and an older job never comes back this way.
   let saying = "", refuses = false, pushed = 0, saidNo = false;
   const PUSHES = 2;
+  const mayPush = () => pushed < PUSHES && !acting && hands && !handsGone && !saidNo && !passwords && !stopped && !parts.halted() && (!goal.on || goal.byItself) && isJob(said.at(-1)?.text ?? "");
   function listens(text: string, done: boolean): void {
     saying = (saying + text).slice(-600);
-    if (!refuses && pushed < PUSHES && !acting && hands && !handsGone && !saidNo && !passwords && (!goal.on || goal.byItself) && wish() && !takesBack(wish()) && givesUp(saying)) {
+    if (!refuses && givesUp(saying) && mayPush()) {
       refuses = true;
       say({ t: "hush" });
       quiet.works(); // the rest of that sentence is not for the user
@@ -357,12 +358,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   function pushOn(): void {
     refuses = false;
     saying = "";
+    if (!mayPush()) return;
     pushed++;
     quiet.works();
     ownTry = true;
     if (forWish > 0) pickedUp = true; // what was sent or deleted for it already is not done twice
-    brain?.tell(`(From IMPEX, not the user.) Do not answer that you cannot. You have the mouse, the keyboard and the whole computer. What the user wants: "${wish().slice(0, 1000)}".${done()} Try it now with act, and when a way fails take another one (keys, a menu, another program, the web, learn). Only if it would harm somebody, or only the user can do that part, say so in one sentence.`);
+    brain?.tell(`(From IMPEX, not the user.) Do not answer that you cannot. You have the mouse, the keyboard and the whole computer. What the user wants: "${said.at(-1)!.text.trim().slice(0, 1000)}".${forWish > 0 ? done() : ""} Try it now with act, and when a way fails take another one (keys, a menu, another program, the web, learn). Only if it would harm somebody, or only the user can do that part, say so in one sentence.`);
   }
+  /** They said something new: what was counted for the wish before no longer counts. */
   function newWish(): void { pushed = 0; refuses = saidNo = false; saying = ""; forWish = 0; cut = ownTry = pickedUp = false; }
 
   /** "Send it" is a yes to sending, not to deleting. */
@@ -749,6 +752,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       cancelled() { // what it asked for is void there, so it must not happen here either
         if (!current()) return;
         fresh = true;
+        refuses = false;
+        saying = "";
         answerAll("words");
         quiet.drop();
         say({ t: "hush" });

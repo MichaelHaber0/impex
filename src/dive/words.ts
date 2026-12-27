@@ -170,3 +170,16 @@ export function wishedToSend(words: string, by: "send" | "post" | "submit" | "ca
 export const meansMany = (words: string): boolean => /\b(?:all|every|each|both|these|those|them|everyone|one by one|two|three|four|five|six|seven|eight|nine|ten|[2-9]|\d{2,})\b/i.test(words);
 /** "never run a command", "don't use the terminal". */
 export const forbids = (words: string, verb: RegExp): boolean => words.split(/\n+/).some((l) => new RegExp(`\\b(?:don['’]?t|do not|never|not)\\s+(?:\\w+\\s+){0,3}?(?:${verb.source})`, "i").test(l));
+
+const COURTESY = /^(?:\W|(?:hey|hi|hello|impex|dive|please|ok|okay|so|now|then|and|well|um+|uh+|alright)\b)+/i;
+const THANKS = /^(?:\W|(?:thanks?|thank|you|so|very|much|a lot|ok|okay|great|good|nice|perfect|cool|awesome|amazing|wow|fine|yes|yeah|yep|no|nope|right|sure|job|work|done|well|love|it|that|this|is|was|bye|hello|hi|hey|impex|dive)\b)*$/i;
+const ONLY_LOOK = /\b(?:(?:just|only) (?:look|tell|show|explain|answer|say|check)|(?:don['’]?t|do not|without) (?:\w+ )?(?:click|press|touch|do(?:ing)?|open|chang|typ|mov)\w*)\b/i;
+const ASKS_YOU = /^(?:can|could|will|would) you\b(?! (?:please )?(?:see|hear|tell|explain|say|read|describe|remember|know|understand)\b)/i;
+const ASKS = /^(?:who|whom|whose|what|which|when|where|why|how|is|are|am|was|were|does|did|has|had|(?:do|have) (?:i|you|we|they|he|she|these|those|people|any)|tell me|explain|describe|i wonder|i(?:['’]d| would)? (?:want|like) to know|can|could|will|would|should|shall|may|might|must|isn|aren|doesn|didn|any)\b(?! it\b(?!.*\?))/i;
+/** Something to be done, not a question to be answered, a thank you, or "just look". */
+export function isJob(words: string): boolean {
+  const t = words.replace(COURTESY, "").trim();
+  if (!t || saysNothing(t) || THANKS.test(t) || takesBack(t) || ONLY_LOOK.test(t)) return false;
+  if (ASKS_YOU.test(t)) return true;
+  return !ASKS.test(t) && !/\?\s*$/.test(t);
+}
