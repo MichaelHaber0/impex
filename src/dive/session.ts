@@ -11,6 +11,7 @@ import type { Eyes, Hands, HandsEvent } from "./hands.ts";
 import { isPasswordWindow, mayBeNamed, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
 import { createGoal, pursues } from "./goal.ts";
+import { createQuiet } from "./quiet.ts";
 import { newDraft, runSteps, type Answer, type Review } from "./steps.ts";
 import { SettingsChange, type DiveSettings, type DiveStore } from "./store.ts";
 import { isSound, meansMany, newJob, saysNo, saysNothing, saysStop, saysYes, takesBack, turnsRound, wantsKept } from "./words.ts";
@@ -104,6 +105,8 @@ const BACK_MS = 60_000, BACK_LONGEST_MS = 15 * 60_000;
 const LISTED = 90;
 /** A picture is a moment older than the time it came onto the film. */
 const FILM_MS = 1000;
+/** So many steps for one wish are a long job: it becomes a goal, so that nothing ends it halfway. */
+const LONG_JOB = 12;
 /** A sentence is over when nothing was added for so long: Google's words come in pieces, and no piece says that it is the last. */
 const SENTENCE_MS = 1200;
 
@@ -143,10 +146,16 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const say = (m: ToWindow) => { if (closed) return; if (m.t === "note") noted = m.text; send(m); };
   const show = (s: State) => { if (s !== state) { state = s; say({ t: "state", state: s }); } };
   const rest = () => { if (!closed && !stopped && !acting && !reviews.size) show(thinking ? "thinking" : "listening"); };
+  const quiet = createQuiet({
+    text: (text) => say({ t: "said", text, done: false }), done: () => say({ t: "said", text: "", done: true }),
+    voice: (pcm) => { if (settings.speak) say({ t: "voice", d: pcm.toString("base64") }); },
+  });
+  let forWish = 0; // steps done since they last asked for something
   const goal = createGoal({
     now, free: () => !closed && !stopped && !acting && !thinking && !reviews.size && !writing && !taken && brain !== undefined && up && perMinute() < TIGHT,
-    nudge: (text) => void look().then(() => { if (!closed && !stopped && goal.on) brain?.tell(text); }),
+    nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); brain?.tell(text); }),
     ended(how, why, o) {
+      quiet.open();
       parts.logger.info("dive_goal", { how, ...o });
       const work = `${o.steps} steps, ${o.minutes} min`;
       say({ t: "note", text: how === "reached" ? `Done (${work}).` : `I could not finish it (${work}): ${why.slice(0, 200) || "no way was left"}.` });
@@ -236,6 +245,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (closed) return;
     stopped = true;
     goal.clear();
+    quiet.drop();
     hands?.stop();
     acting?.abort();
     answerAll("no");
@@ -273,6 +283,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (saysStop(utterance)) { if (sentence) said.splice(said.indexOf(sentence), 1); sentence = undefined; return stop(); }
     if (!utterance.trim()) return;
     if (reviews.size) return overheard(more);
+    quiet.asked(utterance, early);
+    if (!early) { forWish = 0; cut = false; }
     if (!sentence) said.push(sentence = { at: now(), text: "" });
     sentence.at = now();
     sentence.text = utterance;
@@ -322,6 +334,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const toQuestion = reviews.size > 0 && saysNo(text) && !takesBack(text); // a no to the question is none to the goal
     answerAll(saysNo(text) ? "no" : "words");
     said.push({ at: now(), text });
+    if (!toQuestion) { quiet.asked(text); forWish = 0; }
     if (!asGoal && !toQuestion) onGoal(text);
     if (asGoal) { from.add(text.trim()); refused.clear(); goal.set(text); }
     wake(true, turnsRound(text));
@@ -500,6 +513,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const asked_ = wish();
     if ((!goal.on || newJob(asked_)) && !from.has(asked_) && pursues(asked_)) { from.add(asked_); refused.clear(); goal.set(asked_); }
     const mine = (acting = new AbortController());
+    quiet.works();
     fresh = took = false;
     early = utterance !== ""; // the sentence that asked for this
     show("working");
@@ -516,6 +530,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         ...(parts.rule ? { rule: parts.rule } : {}),
       });
       steps += out.done;
+      forWish += out.done;
+      if (!goal.on && forWish >= LONG_JOB && !from.has(asked_) && asked_ && !takesBack(asked_)) { from.add(asked_); refused.clear(); goal.set(asked_); }
       goal.did(out.done);
       if (stopped || closed) return { error: "The user pressed Stop. Do nothing and say nothing until they ask for something new." };
       await sleep(350); // what a click opens needs a moment to be there
@@ -530,6 +546,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       return out.all ? { result: lines.join("\n") } : { error: lines.join("\n") };
     } finally {
       if (acting === mine) acting = undefined;
+      if (cut && !thinking) void sleep(0).then(pickUp);
       if (mine.signal.aborted && !stopped && !closed) void arm();
       say({ t: "acted", ...(took ? { taken: true } : {}) });
       rest();
@@ -573,6 +590,15 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     }, backMs);
     back.unref();
   }
+  let cut = false; // the connection or the model changed in the middle of a job
+  /** The new one is told what the job is, once the step that still ran is over. A goal does that by itself. */
+  function pickUp(): void {
+    if (!cut || closed || acting || !brain || !up) return;
+    cut = false;
+    if (stopped || goal.on || !wish()) return;
+    quiet.works();
+    brain.tell(`(From IMPEX, not the user.) The connection was renewed in the middle of your work. What the user wants: "${wish().slice(0, 1000)}". Look at the screen as it is now and go on; if it is done already, say so in a few words.`);
+  }
   /** `again_`: a new try after a refusal, of which the user has heard already. */
   function think(forced?: "private", why?: string, again_ = false): void {
     if (closed) return;
@@ -595,26 +621,43 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     let worked = 0;
     const current = () => !closed && brain !== undefined && brain === mine;
     const events: BrainEvents = {
-      ready(note) { if (!current()) return; if (mode === "live") worked = now(); if (note) say({ t: "note", text: note }); thinking = false; rest(); void look(); },
+      ready(note) {
+        if (!current()) return;
+        cut ||= worked > 0 && (thinking || acting !== undefined);
+        if (mode === "live") worked = now();
+        if (note) say({ t: "note", text: note });
+        thinking = false;
+        rest();
+        void look().then(pickUp);
+      },
       heard: (text, more) => { if (current()) heard(text, more); },
-      said(text, done) { if (current() && !stopped) say({ t: "said", text, done }); },
-      voice(pcm) { if (current() && !stopped && settings.speak) say({ t: "voice", d: pcm.toString("base64") }); },
+      said(text, done) { if (current() && !stopped) quiet.said(text, done); },
+      voice(pcm) { if (current() && !stopped) quiet.voice(pcm); },
+      failed(why) {
+        if (!current() || stopped) return;
+        goal.held();
+        const text = `The free models do not answer right now (${why.slice(0, 160)}).${goal.on ? " I go on by myself as soon as one does." : ""}`;
+        if (noted !== text) say({ t: "note", text });
+      },
       call: (c) => (current() ? call(c) : Promise.resolve({ error: "It is closed." })),
       cancelled() { // what it asked for is void there, so it must not happen here either
         if (!current()) return;
         fresh = true;
         answerAll("words");
+        quiet.drop();
         say({ t: "hush" });
       },
-      thinking(on) { if (!current()) return; thinking = on; goal.busy(); rest(); },
+      thinking(on) { if (!current()) return; thinking = on; goal.busy(); if (!on && !acting) quiet.rests(goal.on); rest(); },
       used(tokens) { spent.push({ at: now(), tokens }); },
       ended(reason, gone) {
         if (!current()) return;
         brain = undefined;
         if (worked && now() - worked > 5 * 60_000) backMs = BACK_MS;
         parts.logger.warn("dive_brain_ended", { mode, detail: reason.slice(0, 200) });
-        if (mode === "live" && (gone || goal.on)) backSoon();
-        if (mode === "live" && (gone || goal.on)) return think("private", again_ ? undefined : `Google's free live model does not answer now (${reason.slice(0, 160)}). I go on without it: I read the window's controls instead of looking, so I'm slower.`);
+        cut ||= thinking || acting !== undefined;
+        const goesOn = gone || goal.on || thinking || acting !== undefined;
+        if (mode === "live" && goesOn) backSoon();
+        if (mode === "live" && goesOn) return think("private", again_ ? undefined : `Google's free live model does not answer now (${reason.slice(0, 160)}). I go on without it: I read the window's controls instead of looking, so I'm slower.`);
         api.close(`The connection ended: ${reason.slice(0, 200)}`);
       },
     };
@@ -630,14 +673,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (why) say({ t: "note", text: why });
   }
 
-  const quiet = setInterval(() => {
+  const lull = setInterval(() => {
     say({ t: "ping" });
     const quietFor = settings.asks === false ? QUIET_FREE_MS : QUIET_END_MS;
     if (now() - lastWords > quietFor && !acting && !goal.on) api.close(`Closed after ${quietFor / 60_000} quiet minutes.`);
   }, 20_000);
   const goOn = setInterval(() => goal.tick(), 1000);
   goOn.unref();
-  quiet.unref();
+  lull.unref();
   /** The emergency stop ends all of it: the hands, the pictures and the sound. */
   const alarm = setInterval(() => { const why = parts.halted(); if (why) api.close(why); }, 500);
   alarm.unref();
@@ -664,7 +707,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (closed) return;
       say({ t: "end", why });
       closed = true;
-      clearInterval(quiet);
+      clearInterval(lull);
       clearInterval(alarm);
       clearInterval(goOn);
       clearTimeout(back);

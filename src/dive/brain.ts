@@ -17,6 +17,8 @@ export interface BrainEvents {
   /** It no longer wants what it asked for, or was interrupted by the user speaking. */
   cancelled(): void;
   thinking(on: boolean): void;
+  /** It could not answer this time (the free allowance of the hour, no network), but is still there. */
+  failed(why: string): void;
   /** Tokens the last answer cost (Google's own count). */
   used(tokens: number): void;
   /** It is over. `gone`: nothing this brain can do anything about (no quota, wrong key, no model). */

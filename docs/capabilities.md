@@ -396,7 +396,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   keeps what IMPEX printed, and every end leaves a line in `data/log.jsonl`. After "Quit the app" a stop stays a stop; nothing keeps the
   window itself running. `npm run check:window` drives the real window and its tray with a real IMPEX, on Windows in CI too
   (`.github/workflows/windows.yml`). On the owner's PC since 2026-12-24: ended by force twice, back after 28 s and 23 s.
-- IMPEX Dive (ADR-0393, `src/dive/`, `src/desktop/electron/dive/`, guide `docs/dive.md`): what ChatGPT's Skydive does, free. `/goal` keeps it going until it is reached (ADR-0442). Ctrl+Shift+Space opens a
+- IMPEX Dive (ADR-0393, `src/dive/`, `src/desktop/electron/dive/`, guide `docs/dive.md`): what ChatGPT's Skydive does, free. `/goal` keeps it going until it is reached (ADR-0442); it says the main idea and the result and no word between the steps, and long jobs outlast a renewed connection or an hour without a free model (ADR-0444, `quiet.ts`; mocked only). Ctrl+Shift+Space opens a
   bar over everything: talk or type, IMPEX sees the screen, moves the real mouse, types, answers in words on the screen and draws arrows, circles
   and notes. Two brains, chosen before the first use: Google's free live model (`gemini-4-live`; Google may keep what it gets), or the private way
   (router with private data, names of controls instead of pictures). Stop, Esc twice, or moving the mouse ends or pauses it; a send, a delete for

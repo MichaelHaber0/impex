@@ -1807,6 +1807,7 @@
     "src/dive/dive.ts",
     "src/dive/session.ts",
     "src/dive/goal.ts",
+    "src/dive/quiet.ts",
     "src/dive/policy.ts",
     "src/dive/names.ts",
     "src/dive/words.ts",

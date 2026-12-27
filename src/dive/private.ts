@@ -82,8 +82,7 @@ export function createPrivateBrain(o: PrivateOptions): Brain {
       }
     } catch (e) {
       if (signal.aborted) return;
-      ev.said(`I can't go on right now: ${redact(e instanceof Error ? e.message : String(e))}`, false);
-      ev.said("", true);
+      ev.failed(redact(e instanceof Error ? e.message : String(e)));
     } finally {
       if (work === ac) work = undefined;
       ev.thinking(false);

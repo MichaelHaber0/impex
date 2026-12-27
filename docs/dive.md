@@ -20,10 +20,16 @@ Open Dive from the tray and choose other keys, or close that program and IMPEX t
 - "Where do I turn on dark mode here?" It draws an arrow and a note and leaves the click to you.
 - "Rename these files the way the first one is named." "No, the other column." "Stop."
 
+## It works quietly
+Before a job it says at most one sentence: the main idea. Then it works without a word and tells you the result, or a real problem that only you can solve. What it does you see on the screen.
+Ask "how far are you?" at any time. If you want to hear every step, say so ("talk me through it", "step by step"); "stop telling me each step" ends that.
+
 ## A goal
 Say what you want and that it should go on to the end ("play this game until you win", "fill in the whole form"), or type `/goal` and the goal. Dive then goes on by
 itself: it looks, acts, checks, and tries another way when one fails. It ends when it has seen twice that the goal is reached, when it finds no way after several tries, or when you press
 Stop. There is no limit on time or steps, but Google's free allowance has one: when it is used up Dive goes on slowly without pictures and tries Google again every few minutes.
+If no free model answers at all it says so once, waits longer and longer (up to a quarter of an hour) and goes on by itself; only after half a day without any answer it gives up.
+A job that takes more than twelve steps becomes a goal by itself. Google ends each connection after about an hour: Dive finishes the step it is at, connects again and goes on with the job.
 
 **Games.** It can hold keys down, turn the view with the mouse and click where the mouse is. It gets about one picture a second and needs a second or more to think, so card, board, puzzle,
 turn-based and slow point-and-click games are what it is made for. Shooters, racing and anything that needs quick reactions are too fast for it. Games with a guard against

@@ -1003,3 +1003,99 @@ test("a no to paying holds for as long as the goal does (ADR-0442)", async (t) =
   for (let i = 0; i < 100 && d.of("review").length === n; i++) await sleep(10);
   assert.ok(d.of("review").length > n, "their new words lift it");
 });
+
+test("it works quietly: the idea first, the result at the end, no word between the steps (ADR-0444)", async (t) => {
+  const d = start(t, { settings: { asks: false, speak: true } });
+  const ev = d.brains[0]!.ev, words = () => d.of("said").map((m) => m.text).filter(Boolean);
+  ev.ready();
+  d.session.from({ t: "text", text: "sort my notes" });
+  ev.thinking(true);
+  const says = (x: string) => { ev.voice(Buffer.from(x)); ev.said(x, false); ev.said("", true); };
+  says("I'll sort them by date.");
+  for (const x of ["Now the first one.", "Now the second one."]) { await d.act({ do: "click", x: 500, y: 500 }); says(x); }
+  assert.deepEqual(words(), ["I'll sort them by date."]);
+  await d.act({ do: "click", x: 500, y: 500 });
+  says("Sorted.");
+  ev.thinking(false);
+  assert.deepEqual(words(), ["I'll sort them by date.", "Sorted."]);
+  assert.equal(d.of("voice").length, 2);
+});
+
+test("many steps for one wish become a goal by themselves, and a new wish counts anew (ADR-0444)", async (t) => {
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); } };
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } });
+  const told = () => d.brains[0]!.told.filter((x) => x.includes("From IMPEX"));
+  const six = () => d.act(...Array.from({ length: 6 }, () => ({ do: "move", x: 5, y: 5 })));
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "rename these pictures by their date" });
+  await six();
+  d.session.from({ t: "text", text: "put the old ones in a folder" });
+  await six();
+  await on(20_000);
+  assert.deepEqual(told(), []);
+  await six();
+  await on(6000);
+  assert.match(told()[0] ?? "", /"put the old ones in a folder"/);
+});
+
+test("the connection is renewed in the middle of a job: it is told what the job is and goes on; not after Stop, not when it was done", async (t) => {
+  const d = start(t, { settings: { asks: false } });
+  const ev = d.brains[0]!.ev, told = () => d.brains[0]!.told.filter((x) => x.includes("From IMPEX"));
+  ev.ready();
+  d.session.from({ t: "text", text: "sort my notes by date" });
+  ev.thinking(true);
+  await d.act({ do: "click", x: 500, y: 500 });
+  ev.thinking(false);
+  ev.ready();
+  await sleep(50);
+  assert.deepEqual(told(), [], "it was done");
+  d.session.from({ t: "text", text: "now the other folder please" });
+  ev.thinking(true);
+  await d.act({ do: "click", x: 500, y: 500 });
+  ev.cancelled(); ev.ready();
+  await sleep(50);
+  assert.equal(told().length, 1);
+  assert.match(told()[0]!, /"now the other folder please"/);
+  ev.thinking(true);
+  d.session.from({ t: "stop" });
+  ev.ready();
+  await sleep(50);
+  assert.equal(told().length, 1);
+});
+
+test("the live model goes away in the middle of a job: the other one takes the job over", async (t) => {
+  const d = start(t, { settings: { asks: false } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "sort my notes by date" });
+  d.brains[0]!.ev.thinking(true);
+  await d.act({ do: "click", x: 500, y: 500 });
+  d.brains[0]!.ev.ended("the network was gone", false);
+  assert.equal(d.brains.length, 2);
+  d.brains[1]!.ev.ready();
+  await sleep(50);
+  assert.match(d.brains[1]!.told.at(-1) ?? "", /"sort my notes by date"/);
+});
+
+test("no free model answers for a while: a goal waits and goes on, and says it once", async (t) => {
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const on = async (ms: number) => { for (let i = 0; i < ms / 60_000; i++) { clock += 60_000; t.mock.timers.tick(60_000); await sleep(1); } };
+  const d = start(t, { settings: { mode: "private", asks: false }, parts: { now: () => clock } });
+  const ev = d.brains[0]!.ev, told = () => d.brains[0]!.told.filter((x) => x.includes("From IMPEX")).length;
+  ev.ready();
+  d.session.from({ t: "text", text: "/goal sort these pictures" });
+  // Every time it is asked to go on, no model answers.
+  const refusing = async (hours: number) => { const from = told(); let last = from; for (let i = 0; i < hours * 60; i++) { await on(60_000); if (told() > last) { last = told(); ev.failed("at the limit"); } } return last - from; };
+  const tries = await refusing(8);
+  assert.ok(tries > 25 && tries < 45, `asked ${tries} times in eight hours`);
+  assert.equal(d.of("note").filter((n) => /do not answer/.test(n.text)).length, 1);
+  await d.act({ do: "click", x: 500, y: 500 });
+  const before = told();
+  await on(60_000);
+  assert.ok(told() > before, "at once again");
+  assert.equal(d.of("note").some((n) => /could not finish/.test(n.text)), false);
+  await refusing(13);
+  assert.match(d.of("note").filter((n) => /could not finish/.test(n.text)).at(-1)!.text, /no free model answered for half a day/);
+});

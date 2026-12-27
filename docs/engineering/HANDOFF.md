@@ -21,6 +21,7 @@ Format:
 - Changed: `judge` in `src/dive/policy.ts` (`unasked`, kind `pay`, `go`), `keepsForThemselves` in `words.ts`, `steps.ts`, setting `asks` in `store.ts` and the bar, the prompt. The hint about taken keys is said once.
 - Verified: unit tests of Dive, the real window on Linux with a pretend Google; GitHub's Windows closes Notepad without a yes.
 - Also: `src/dive/goal.ts`, steps `hold`, `turn`, a click where the mouse is, programs on the desktop by name; `mayBeNamed` and `copies` in `policy.ts`; Google's model is asked again after a refusal.
+- Also (ADR-0444): `quiet.ts` keeps back what it says between steps, long jobs outlast a renewed connection and hours without a free model.
 - Not verified: the owner's PC with Google's real model, a real password manager, any game played through.
 - Trap: a new way to copy or show text in a password window needs a look at `copies` and `mayBeNamed` first.
 

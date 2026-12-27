@@ -9,6 +9,8 @@ export const pursues = (words: string): boolean => PURSUES.test(words);
 /** Asked so often in a row without one step done: it is stuck, whatever it says. */
 const NO_STEPS = 10;
 const FIRST_MS = 4000, LONGEST_MS = 60_000;
+/** Without any answer from a model: from a minute to a quarter of an hour between two tries, and the end after half a day. */
+const HELD_MS = 60_000, HELD_LONGEST_MS = 15 * 60_000, HELD_END_MS = 12 * 3_600_000;
 
 export interface GoalParts {
   now(): number;
@@ -28,6 +30,8 @@ export interface Goal {
   did(steps: number): void;
   /** The model spoke, thought or acted: it is not asked in the middle of that. */
   busy(): void;
+  /** No model answers now (the free allowance is used up, no network): it waits longer and longer, and that does not count as being stuck. */
+  held(): void;
   claim(state: "reached" | "stuck", why: string): { ends: boolean; say: string };
   tick(): void;
   clear(): void;
@@ -36,6 +40,7 @@ export interface Goal {
 export function createGoal(p: GoalParts): Goal {
   let words = "", began = 0, last = 0, steps = 0, nudges = 0, idle = 0, sinceNudge = 0;
   let since: string[] = [];
+  let holds = 0, heldAt = 0, until = 0;
   let claimed: { state: string; steps: number } | undefined, stuckAt = 0;
   function end(how: "reached" | "stuck" | "given up", why: string): void {
     const o = { minutes: Math.round((p.now() - began) / 60_000), steps, nudges };
@@ -52,13 +57,21 @@ export function createGoal(p: GoalParts): Goal {
       steps = nudges = idle = sinceNudge = stuckAt = 0;
       claimed = undefined;
       since = [];
+      holds = until = 0;
     },
     heard(text) {
+      until = 0;
       const t = text.trim().slice(0, 200);
       if (words && t && t !== words) { since = [...since, t].slice(-4); last = p.now(); idle = 0; }
     },
-    did(n) { if (words && n > 0) { steps += n; sinceNudge += n; idle = 0; last = p.now(); } },
+    did(n) { if (words && n > 0) { steps += n; sinceNudge += n; idle = holds = until = 0; last = p.now(); } },
     busy() { last = p.now(); },
+    held() {
+      if (!words) return;
+      if (!holds) heldAt = p.now();
+      until = p.now() + Math.min(HELD_LONGEST_MS, HELD_MS * 2 ** holds++);
+      idle = 0;
+    },
     claim(state, why) {
       last = p.now();
       if (state === "reached") {
@@ -72,7 +85,8 @@ export function createGoal(p: GoalParts): Goal {
       return { ends: false, say: "Do not give up yet: look again and try another way (keys instead of the mouse, a menu, the controls list, another place). Only if no way is left, call goal with stuck again." };
     },
     tick() {
-      if (!words || !p.free()) return;
+      if (!words || !p.free() || p.now() < until) return;
+      if (holds && p.now() - heldAt > HELD_END_MS) return end("given up", "no free model answered for half a day");
       if (p.now() - last < Math.min(LONGEST_MS, FIRST_MS * 2 ** idle)) return;
       if (idle >= NO_STEPS) return end("given up", "the model took no more steps");
       if (!sinceNudge) idle++;
