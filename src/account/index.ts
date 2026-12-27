@@ -7,7 +7,7 @@ import type { Sealer } from "../secrets/seal.ts";
 import { writeFileAtomic } from "../shared/json-store.ts";
 import { readOwn } from "../shared/own-files.ts";
 import { accountName, easyToGuess, keysFrom, MAX_PASSWORD, MIN_PASSWORD, newDataKey, newRecoveryCode, openBox, recoveryCode, sealBox, unwrapKey, wrapKey } from "./crypto.ts";
-import { asEntries, basisOf, factsHere, join, ownHere, printOf, readHere, signOf, stillOdd, trimmed, writeHere, type Base, type Entries, type Mode, type Odd, type Places } from "./saved.ts";
+import { asEntries, basisOf, factsHere, join, lentHere, ownHere, printOf, readHere, signOf, stillOdd, trimmed, writeHere, type Base, type Entries, type Mode, type Odd, type Places } from "./saved.ts";
 import { ServiceError, type AccountService } from "./service.ts";
 
 /** Below the service's own 4 MB. */
@@ -30,6 +30,8 @@ interface State {
   rev: number;
   base: Base;
   odd?: Odd;
+  /** Names, never values, of the model keys that stood only in .env at the last save: when .env is gone, they were not removed (E-2277). */
+  lent?: string[];
   /** The account's vault and the one here were made separately. */
   vaults?: true;
   savedAt?: string;
@@ -193,7 +195,7 @@ export function createAccount(o: AccountOptions): Account {
       const at = got?.rev ?? 0;
       if (at < state.rev) throw new AccountProblem(OLDER);
       // From here to the writing nothing waits, so no task changes a file in between.
-      const j = join(readHere(o), there, state.base, mode, o.now(), { ...factsHere(o), odd: state.odd ?? {}, offered });
+      const j = join(readHere(o), there, state.base, mode, o.now(), { ...factsHere(o), odd: state.odd ?? {}, offered, lent: Array.isArray(state.lent) ? state.lent : [] });
       const w = writeHere(o, j, mode, asideNow(mode));
       offered = true;
       if (w.changed.length) o.onChanged?.();
@@ -202,6 +204,7 @@ export function createAccount(o: AccountOptions): Account {
       state.rev = at;
       state.base = basisOf(there);
       state.odd = stillOdd(o, { ...state.odd, ...w.odd });
+      state.lent = lentHere(o);
       if (j.vaults) state.vaults = true; else delete state.vaults;
       keep();
       const all = trimmed(j.all, BOX_AIM);

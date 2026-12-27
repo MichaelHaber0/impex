@@ -207,6 +207,9 @@ export function readHere(p: Places): Entries {
   return out;
 }
 
+/** Names of the model keys that stand only in .env. */
+export const lentHere = (p: Places): string[] => { const had = readDoc(path.join(p.dataDir, KEYS)) ?? {}; return Object.keys(setKeys(p.env)).filter((k) => !(k in had)); };
+
 /** Changes whenever one of the files does, without reading them. */
 export function signOf(p: Places): string {
   const stamp = (file: string) => { try { const s = fs.statSync(path.join(p.dataDir, file)); return `${s.mtimeMs}:${s.size}`; } catch { return "-"; } };
@@ -262,6 +265,8 @@ export interface Facts {
   odd: Odd;
   /** What this IMPEX could not take is offered once after each start: it may be a newer one now. */
   offered: boolean;
+  /** Names of model keys that stood only in .env when this computer last saved. */
+  lent: readonly string[];
 }
 
 /** Three ways: what stands here, what the account holds, and what both last agreed on. Nothing that only one side has is ever dropped, unless the other
@@ -322,7 +327,9 @@ export function join(here: Entries, there: Entries, base: Base, mode: Mode, now:
       if (printOf(next) !== L) change[name] = { at: now, v: next };
     }
     else if (name === "keys") {
-      const doc = Object.fromEntries(joinParts(partsOf(name, l.v as Doc), partsOf(name, ourKeys(r.v)), parts, (x) => x));
+      const mineNow = partsOf(name, l.v as Doc), others = partsOf(name, ourKeys(r.v));
+      for (const k of f.lent) if (!mineNow.has(k) && others.has(k)) mineNow.set(k, others.get(k)); // .env is gone or another one: missing, not removed, so it is kept in the store from now on
+      const doc = Object.fromEntries(joinParts(mineNow, others, parts, (x) => x));
       const whole = { ...pick(r.v, (k) => !KEY_NAMES.includes(k)), ...doc }; // a provider only a newer IMPEX knows
       all[name] = printOf(whole) === R ? r : { at: now, v: whole };
       if (printOf(doc) !== L) change[name] = { at: now, v: doc };

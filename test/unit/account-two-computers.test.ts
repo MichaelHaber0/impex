@@ -128,6 +128,32 @@ test("the model keys in .env are in the account too, are not written down twice 
   assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
 });
 
+test("a lost .env takes no model key out of the account, and a key kept that way can be removed (E-2277)", async (t) => {
+  const env = { GROQ_API_KEY: "gsk_dot_env", MISTRAL_API_KEY: "mistral" };
+  for (const store of [undefined, { GEMINI_API_KEY: "entered" }]) {
+    const { w, a, b } = await two(t, (x) => { if (store) x.write("model-keys.json", store); Object.assign(x.env, env); });
+    const all = { ...env, ...store };
+    assert.deepEqual(b.read("model-keys.json"), all);
+    assert.ok(!fs.readFileSync(a.file("account.json"), "utf8").includes("gsk_dot_env"), "names only");
+    for (const k of Object.keys(env)) delete a.env[k];
+    if (!store) a.write("model-keys.json", { ZAI_API_KEY: "new" }); // a new installation where he entered another one
+    await save(a, b, a, b);
+    const now = store ? all : { ...all, ZAI_API_KEY: "new" };
+    for (const c of [a, b]) assert.deepEqual(c.read("model-keys.json"), now);
+    a.write("model-keys.json", { GROQ_API_KEY: "gsk_dot_env" });
+    await save(a, b);
+    assert.deepEqual(b.read("model-keys.json"), { GROQ_API_KEY: "gsk_dot_env" }, "taken out of the store is removed");
+    assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
+  }
+  // The other way round: the one that logged in loses its own.
+  const { a, b } = await two(t, (x, y) => { x.write("model-keys.json", { GEMINI_API_KEY: "entered" }); y.env.GROQ_API_KEY = "gsk_b"; });
+  await save(a);
+  assert.deepEqual(a.read("model-keys.json"), { GEMINI_API_KEY: "entered", GROQ_API_KEY: "gsk_b" });
+  delete b.env.GROQ_API_KEY;
+  await save(b, a);
+  for (const c of [a, b]) assert.deepEqual(c.read("model-keys.json"), { GEMINI_API_KEY: "entered", GROQ_API_KEY: "gsk_b" });
+});
+
 test("a key that came from the store when IMPEX started does not count as one from .env (E-2277)", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-keys-")), was = { ...process.env };
   t.after(() => { for (const k of ["IMPEX_DATA_DIR", "GROQ_API_KEY", "MISTRAL_API_KEY"]) if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; fs.rmSync(dir, { recursive: true, force: true }); });

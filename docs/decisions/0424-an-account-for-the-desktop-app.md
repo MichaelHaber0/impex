@@ -36,7 +36,11 @@ Status: accepted (2026-12-26, owner: "add save information and all settings a lo
 - A new password or recovery code does not change the data key: who once had the key and gets hold of a later box can open it. The first guesses of
   every password list are refused, a weak password beyond them is not noticed.
 - Of a conversation continued on two computers at once the newer one stays; the other is in `account-before` (last ten).
-- A model key in `.env` is used by that computer as long as it stands there, so removing it on another computer brings it back; take it out of `.env` first.
+- A model key in `.env` is used by that computer as long as it stands there, so removing it on another computer brings it back. When `.env` is gone or loses
+  the key, IMPEX takes it from the account into `data/model-keys.json`, because a lost file looks the same as a line taken out on purpose. To remove a key
+  for good, take it out of `.env` and then out of that file (for his own model server: Disconnect on the Models page, once more).
+- Once a key was entered on the Models page, a newer one in `.env` is used on that computer but does not reach the account.
+- `CLOUDFLARE_ACCOUNT_ID` is a setting, not a key, and stays: on a new computer it has to be set again beside the Cloudflare token.
 - A box the account does not take whole keeps the newest conversations; the others stay on the computers. A key removed on one computer goes from the
   other's file at its next save, and out of its running IMPEX at the next start.
 - After "Delete account" copies stay in the service's encrypted backups for up to 7 days.
