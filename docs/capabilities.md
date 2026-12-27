@@ -488,7 +488,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `main.js` are never overwritten; unknown facts are marked `sample: true` and shown as such), `site_preview` (127.0.0.1 only,
   and the workspace browser's `web_go` can open it, E-490), `site_check` (file checks plus real headless Chrome at 360, 768,
   1280 and 1920, dark mode, a keyboard walk, emulated Slow 4G, console and network errors, and click-through `flows`; PASS means
-  no blocker or major finding; with no browser it reads files only and says so; the browser refuses downloads and can reach only the preview), `site_package`
+  no blocker or major finding; with no browser that works it reads files only and says so, also in the package; the browser refuses downloads and can reach only the preview), `site_package`
   (refuses an untested, partial, files-only or changed site; ZIP with the test report, `stage: true` for `site_publish`). Nothing publishes by itself.
   The deliverable gate reads its record. Tested with a real Chrome and scripted models; live on free models a few times (E-733, below); no deployment (E-737).
   A flow step that opens another page waits for it to load, and a stop ends the check at once, not after the load time limit (ADR-0290, E-1040, E-1041).
