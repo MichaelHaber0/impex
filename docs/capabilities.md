@@ -436,6 +436,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `contact_import` (dry run, undo), `contact_export`.
 - Before a meeting (ADR-0435, mocked): `meeting_prep` names who comes, notes, last emails, open answers and to-dos (`src/tools/builtin/meeting-prep.ts`); `meeting_brief` sends it before each
   meeting, off by default. What is due: `obligations` reads bills, renewals, appointments, deliveries and returns out of automated mail by code (`src/email/bills.ts`), reminders off by default.
+- Notes of meetings (ADR-0439, mocked, both lines): `meeting_keep` keeps decisions and actions only with a quote that code finds in the source, his own go on the to-do list after his yes;
+  `meeting_notes` shows, searches and ticks off (`src/shared/meeting-notes.ts`). Mails in his own style (ADR-0440, mocked, his own IMPEX): `writing_style`, counted by code from his sent
+  mails, his "never" words checked in the finished mail (`src/email/writing-style.ts`). When to leave (ADR-0441, mocked, both lines): `leave_by`, way and arithmetic by code, then a normal
+  reminder; home and work are kept (`src/tools/builtin/leave-by.ts`).
 - What he said decides, not the fields a small model filled in (E-2210..E-2224, mocked): a refusal or take-back holds the mail, a delay that misses the
   clock time he named is refused, a pattern decides the first run, and "remember", "forget" and "make a list with ..." are not done until a tool did them.
 - Scheduled tasks (one at a time; a reminder never waits for a long one, and one that finds no end stops after `IMPEX_GOAL_SESSION_MIN`, E-1489, E-412); watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task

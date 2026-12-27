@@ -226,6 +226,16 @@ const lasts = (s: number) => { const step = s < 1_800 ? 1 : 5, m = Math.max(1, M
  */
 const drives = (s: number) => { const [quick, slow] = [lasts(s * 0.8), lasts(s)]; return quick === slow ? slow : `${quick} to ${slow}`; };
 
+/** How long one way takes, for a reminder to leave (leave-by.ts); `unknown`: the place the map does not have. */
+export async function travel(desk: MapDesk, i: { from: string; to: string; by: "car" | "foot" | "bike" }, signal: AbortSignal, via?: typeof fetch): Promise<{ from: string; to: string; seconds: number; far: string; url: string } | { unknown: string } | undefined> {
+  const a = await locate(desk, i.from, signal, via);
+  if (!a) return { unknown: i.from };
+  const b = await locate(desk, i.to, signal, via);
+  if (!b) return { unknown: i.to };
+  const r = await desk.route(i.by, a, b, signal, via);
+  return r && { from: called(a), to: called(b), seconds: r.seconds, far: far(r.metres / 1000), url: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(i.from)}&destination=${encodeURIComponent(i.to)}&travelmode=${BY[i.by][1]}` };
+}
+
 /** Distance and time from one place to another, and a link that leads there. */
 export async function wayBetween(desk: MapDesk, i: { from: string; to: string; by?: keyof typeof BY | undefined }, signal: AbortSignal, via?: typeof fetch): Promise<{ text: string; urls: string[] }> {
   const by = i.by ?? "car", [how, mode] = BY[by];

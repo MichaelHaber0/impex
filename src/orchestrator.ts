@@ -311,6 +311,8 @@ export interface OrchestratorOptions {
   lessonsBlock?: (objective: string, sessionId?: string) => string;
   onTaskRecord?: (record: TaskRecord) => void;
   /** Long-term memory rendered for the prompt; empty string when there is none. `request`: an unattended run's request, without IMPEX's own instructions around it. `asked`: absent for work that runs without him. */
+  /** Before a task: what its instructions need and is not there yet, for a few seconds at most (how he writes mails, ADR-0440). */
+  prepare?: (request: string, signal?: AbortSignal) => Promise<void>;
   memoryBlock?: (objective: string, sessionId?: string, request?: string, asked?: Asked) => string;
   /**
    * The same in the small-window form (ADR-0282): the clock, fewer notes and the standing rules, never fewer rules. Unset:
@@ -541,6 +543,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         opts.onSessionUpdated?.(session);
         return { text: told, ...(holds ? { private: true as const } : {}), provider: "impex", model: "no model", stopReason: "end", status: "done", tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, latencyMs: 0, notices: [], steps: [] };
       }
+      try { await opts.prepare?.(rawText, h.signal); } catch (e) { opts.logger.warn("prepare_failed", { detail: e instanceof Error ? e.name : "error" }); }
       // "ultracode ..." / "deepcode ..." at the start of a message turn the modes on from any chat (Telegram too).
       const modes = codeModes(rawText);
       const text = modes.text;

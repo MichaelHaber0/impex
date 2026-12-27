@@ -58,7 +58,17 @@ function server(env: Record<string, string> = {}, talking = false) {
     prepare: (mark = print) => run(join(SCRIPTS, "prepare.sh"), OLD, NEW, at("release.tgz"), mark),
     switchOver() { writeFileSync(join(backup(), "media-ok"), ""); const r = run(join(backup(), "switch.sh")); return { code: r.status, result: readFileSync(join(backup(), "result"), "utf8").trim() }; },
     /** What really runs, by unit. */
-    runs: () => [LINE, BROKER].map((u) => { try { return /main-(\w+)/.exec(readFileSync(`/proc/${readFileSync(at(`pid.${u}`), "utf8").trim()}/cmdline`, "utf8"))![1]; } catch { return "nothing"; } }),
+    runs: () => [LINE, BROKER].map((u) => {
+      // A program that was started a moment ago may not have its own name yet (seen on a busy machine, 2026-12-27): it gets half a second for that.
+      for (let i = 0; i < 20; i++) {
+        let name: string;
+        try { name = readFileSync(`/proc/${readFileSync(at(`pid.${u}`), "utf8").trim()}/cmdline`, "utf8"); } catch { return "nothing"; }
+        const m = /main-(\w+)/.exec(name);
+        if (m) return m[1];
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      }
+      return "nothing";
+    }),
     calls: () => readFileSync(at("calls"), "utf8").trim().split("\n"),
     end() { sys("stop", LINE); sys("stop", BROKER); rmSync(root, { recursive: true, force: true }); },
   };

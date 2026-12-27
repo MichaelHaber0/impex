@@ -205,7 +205,7 @@ export function createMeetingPrep(o: PrepOptions) {
 }
 export type MeetingPrep = ReturnType<typeof createMeetingPrep>;
 
-export const MEETINGS_GROUP = "meetings", MEETINGS_DESCRIPTION = "brief before a meeting";
+export const MEETINGS_GROUP = "meetings", MEETINGS_DESCRIPTION = "meeting briefs and notes";
 /** What a scheduled look at the calendar needs to know. */
 export interface MeetingCheck { kind: "meetings"; minutes: number }
 export const MEETING_BRIEFS = "A brief before each meeting";

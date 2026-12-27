@@ -733,9 +733,9 @@ function targetWords(s: StepRecord): string {
 
 /** What the tool itself says of the outcome where the name alone misleads: when a reminder really comes (E-2220), and that an item was only ticked off (E-2217). */
 function outcomeWords(s: StepRecord): string {
-  if (s.tool === "schedule_task") {
+  if (s.tool === "schedule_task" || s.tool === "leave_by") {
     const m = /^(?:Scheduled|Already scheduled as) \[[\w-]+\] (.{3,120}?)(?: \(\d{4}-\d\d-\d\dT|: )/.exec(s.output);
-    return m ? ` (${m[1]})` : /^Set up \[/.test(s.output) ? " (a watch, not a reminder at a time)" : "";
+    return m ? ` (${m[1]})` : /^Set up \[/.test(s.output) ? " (a watch, not a reminder at a time)" : s.tool === "leave_by" && /No reminder is set/.test(s.output) ? " (told the time, set no reminder)" : "";
   }
   if (s.tool === "list_done") return /^Done: /.test(s.output) ? " (ticked off, still on the list)" : /^Removed: /.test(s.output) ? " (removed from the list)" : "";
   return "";

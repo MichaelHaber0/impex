@@ -43,10 +43,13 @@ const LISTS: Record<string, { file: string; list: string; key: string; label: st
   mutes: { file: "alert-mutes.json", list: "mutes", key: "id", label: "muted alerts" },
   records: { file: "records.json", list: "entries", key: "id", label: "money, habits, hours, links and journal" },
   flashcards: { file: "flashcards.json", list: "cards", key: "id", label: "flashcards" },
+  meetings: { file: "meetings.json", list: "meetings", key: "id", label: "meeting notes" },
   connections: { file: "connections.json", list: "connections", key: "name", label: "the list of connections" },
 };
 const THINGS: Record<string, { file: string; label: string }> = {
   lists: { file: "lists.json", label: "lists" },
+  writing: { file: "writing-style.json", label: "how you write emails" },
+  places: { file: "places.json", label: "your home and work address" },
   people: { file: "people.json", label: "birthdays and people to keep in touch with" },
   quiet: { file: "quiet-hours.json", label: "quiet hours" },
   notify: { file: "notify-prefs.json", label: "notification settings" },

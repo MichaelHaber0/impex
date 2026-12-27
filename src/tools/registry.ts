@@ -32,6 +32,8 @@ export interface ToolContext {
   said?: string;
   /** The same for as long as he has not said anything new: what a tool asked him in this turn cannot be answered in it (ADR-0437). */
   turn?: string;
+  /** What this conversation read with its tools and still holds: a file, a transcript, a mail (`from`: the file it came out of). */
+  read?(): readonly { text: string; from?: string }[];
   /** Addresses this task may open without a question; a helper it starts gets the same ones. */
   knownUrls?: ReadonlySet<string>;
 }
