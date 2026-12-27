@@ -8,12 +8,14 @@ import { currentOrigin } from "./origin.ts";
 import { nearlySame } from "../brain/initiative.ts";
 import { showsKept } from "../models/private-data.ts";
 import { marksFrom } from "../execution/handover.ts";
+import { RESCHEDULE, rescheduleTool, type Came } from "./reschedule.ts";
 
-export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule"] as const; // safe without asking
+export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule", RESCHEDULE] as const; // safe without asking
 export const SCHEDULE_GROUP = "schedule";
 export const SCHEDULE_DESCRIPTION = "reminders, recurring tasks and watches that run later on their own; to-do and grocery lists";
 
-export function scheduleTools(schedule: Schedule): Tool<any>[] {
+/** `came`: reminders that have gone off lately, to be put off (reschedule.ts). */
+export function scheduleTools(schedule: Schedule, came?: () => readonly Came[]): Tool<any>[] {
   const input = z
     .object({
       objective: z.string().min(3).max(1000).optional().describe("What to do, written as a complete request (it runs later without this conversation). Not needed for a plain reminder with message."),
@@ -141,5 +143,5 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
     },
   };
 
-  return [scheduleTask, listSchedules, cancelSchedule].map((t) => ({ ...t, group: SCHEDULE_GROUP }));
+  return [scheduleTask, listSchedules, cancelSchedule, rescheduleTool(schedule, came)].map((t) => ({ ...t, group: SCHEDULE_GROUP }));
 }

@@ -2,14 +2,14 @@
 // one: of one that had gone off the model had to write the words again from memory, and of a daily one there was no other time for
 // just today. Here code finds which one is meant, among what waits, what came lately and what repeats; when several fit, it asks.
 import { z } from "zod";
-import { addDays, dayAt, minuteOf, momentOn, parseDue } from "../shared/due.ts";
-import { parseLocal } from "../shared/local-time.ts";
+import { addDays, dayAt, minuteOf, momentOn, momentSaid } from "../shared/due.ts";
+import { meantBy, namesNone } from "../shared/which-one.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import { minutesIn, momentOf, sayWhen, SPAN } from "./clock.ts";
 import { aside } from "./closing.ts";
 import type { JobQueue } from "./jobs.ts";
-import { meantBy, type PlanDesk } from "./plans.ts";
+import type { PlanDesk } from "./plans.ts";
 import { REMINDER_KIND, type ReminderPayload } from "./reminders.ts";
 import { ROUTINE_KIND, type WorkDesk } from "./work.ts";
 
@@ -39,8 +39,6 @@ export function snoozeFor(text: string): { in_minutes?: number; at?: string } | 
   if (span) { const minutes = Math.round(minutesIn(span)); return minutes >= 1 ? { in_minutes: minutes } : undefined; }
   return /\bsnooze\b/i.test(text) ? { in_minutes: BARE_SNOOZE } : undefined; // "later" and "again" alone may be about anything
 }
-
-const PART: [RegExp, number][] = [[/\bmorning\b/i, 9 * 60], [/\bafternoon\b/i, 14 * 60], [/\b(?:evening|tonight|night)\b/i, 20 * 60]];
 
 export interface SnoozeOptions {
   account: string; jobs: Pick<JobQueue, "enqueue" | "waiting" | "move" | "recent">; desk: PlanDesk; work?: Pick<WorkDesk, "repeating" | "move"> | undefined;
@@ -86,8 +84,7 @@ export function moveReminderTool(o: SnoozeOptions): Tool<z.infer<typeof input>> 
       if (todo.length === 1) return { kind: "todos", id: todo[0]!.id, ids: [todo[0]!.id], text: todo[0]!.text, at: o.now() };
       const back = meantBy(about, before, (t) => t.text).filter((t, i, all) => all.findIndex((x) => x.text === t.text) === i);
       if (back.length) return pick(back);
-      // "It", "the reminder" and the like name none.
-      if (!/^(?:it|this|that|(?:the|my|that|this|last) (?:last )?(?:reminder|one|alarm))$/i.test(about)) throw new NotAttempted(`Nothing moved: no reminder about “${about}” waits or came lately.${waiting.length ? ` Waiting: ${waiting.slice(0, 8).map(one).join("; ")}.` : ""}`);
+      if (!namesNone(about)) throw new NotAttempted(`Nothing moved: no reminder about “${about}” waits or came lately.${waiting.length ? ` Waiting: ${waiting.slice(0, 8).map(one).join("; ")}.` : ""}`);
     }
     const lately = before.filter((t) => t.at >= o.now() - LATELY), quoted = o.quoted === undefined ? undefined : lately.find((t) => o.quoted!.includes(t.text));
     if (quoted) return again(quoted);
@@ -106,10 +103,10 @@ export function moveReminderTool(o: SnoozeOptions): Tool<z.infer<typeof input>> 
     if (!at) throw new NotAttempted("Nothing moved: say when. Ask the user, or for a plain “snooze” use in_minutes 10.");
     const zone = o.zone();
     if (!zone) throw new NotAttempted("Nothing moved: the user's time zone is not known, so a clock time would be a guess. Ask which city they are in and call set_timezone, or use in_minutes.");
-    if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(at)) { const x = /(?:Z|[+-]\d\d:?\d\d)$/i.test(at) ? momentOf(at, o.userText, zone) : parseLocal(at, zone); if (Number.isFinite(x)) return x; }
-    const part = PART.find(([words]) => words.test(at)), due = parseDue(at.replace(/^(?:this )?(?:morning|afternoon|evening)$/i, "today"), o.now(), zone);
-    if (!due) throw new NotAttempted(`Nothing moved: “${at}” is no time I can read. Use the user's local time, like 2027-01-08T15:00.`);
-    return momentOn(due.day, part && !/\d/.test(at) ? part[1] : due.time ?? (t.kind === "todos" ? 9 * 60 : minuteOf(t.at, zone)), zone);
+    const exact = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d.*(?:Z|[+-]\d\d:?\d\d)$/i.test(at) ? momentOf(at, o.userText, zone) : NaN;
+    const to = Number.isFinite(exact) ? exact : momentSaid(at, o.now(), zone, t.kind === "todos" ? { minutes: 9 * 60 } : { minutes: minuteOf(t.at, zone), ...(t.kind === "waiting" || t.kind === "repeats" ? { day: dayAt(t.at, zone) } : {}) });
+    if (to === undefined) throw new NotAttempted(`Nothing moved: “${at}” is no time I can read. Use the user's local time, like 2027-01-08T15:00.`);
+    return to;
   }
 
   return {

@@ -1,5 +1,6 @@
 // Scheduled tasks: objectives IMPEX runs on its own at a given time (data/schedule.json).
 import fs from "node:fs";
+import { withFileLock } from "../shared/file-lock.ts";
 import { JsonFileUnreadable, jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -38,6 +39,10 @@ export interface Job {
   attempts?: number;
   /** The conversation of a one-off's first try: a retry carries it on, so what it did is not done twice. */
   sessionId?: string;
+  /** Its next turn was moved by hand: the time it had. The turn after it is counted from there, and that one is not made up for (ADR-0421). */
+  movedFrom?: string;
+  /** Daily and weekly: a turn at the hour that was asked for. Counted from the last turn, one the clocks had pushed from 2:30 to 3:30 stayed there (E-2240). */
+  anchorAt?: string;
   /** A repeating job that failed for a passing reason is tried again at this time, without moving its schedule (ADR-0243). */
   retryAt?: string;
   /** When a run of it last broke off in the middle because its share of the free models was used up (E-2160). */
@@ -91,6 +96,8 @@ export interface Schedule {
   /** A deferred one-off whose run was cut off by IMPEX shutting down: the try is given back and the job is due again
    * at once, keeping its conversation for the carry-on (E-114 review). */
   interrupted(id: string): void;
+  /** Another time for a job (ADR-0421): of a repeating one only its next turn, or with `every` all of them. `cron` is that schedule with its new hour. */
+  move(id: string, at: number, o?: { every?: boolean; cron?: string }): Job | undefined;
   /** Try a repeating job again at `at` (ADR-0243), keeping its next occurrence where it is. */
   retryLater(id: string, at: number): void;
   /** The retry a pass saw is taken by it: false when it was already taken or changed. */
@@ -154,7 +161,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
     seen = stamp();
   };
 
-  return {
+  const store: Schedule = {
     add({ id, objective, message, at, repeat, chatId, everyMs, quiet, cron, trigger, private: priv, outside, said }) {
       load();
       if (id !== undefined && !JOB_ID.test(id)) throw new Error(`Not a job id: ${id}`);
@@ -194,7 +201,11 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       const job = jobs.find((j) => j.id === id);
       if (!job || (dueAt !== undefined && job.nextRunAt !== dueAt)) return false;
       delete job.retryAt; // its next occurrence takes over from a pending retry
-      const next = job.cron ? nextCron(job.cron, Math.max(now(), Date.parse(job.nextRunAt))) : nextRun(Date.parse(job.nextRunAt), job.repeat, now(), job.everyMs);
+      const was = Date.parse(job.movedFrom ?? job.nextRunAt), after = Math.max(now(), job.movedFrom ? was : 0);
+      const byClock = !job.cron && !job.everyMs && (job.repeat === "daily" || job.repeat === "weekly");
+      if (byClock) job.anchorAt ??= new Date(was).toISOString();
+      const next = job.cron ? nextCron(job.cron, Math.max(after, Date.parse(job.nextRunAt))) : nextRun(byClock ? Date.parse(job.anchorAt!) : was, job.repeat, after, job.everyMs);
+      delete job.movedFrom;
       if (next === undefined) jobs = jobs.filter((j) => j.id !== id);
       else job.nextRunAt = new Date(next).toISOString();
       save();
@@ -209,6 +220,19 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       job.nextRunAt = new Date(now() + delayMs).toISOString();
       save();
       return job.attempts;
+    },
+    move(id, at, { every, cron } = {}) {
+      load();
+      const job = jobs.find((j) => j.id === id);
+      if (!job) return undefined;
+      const repeats = job.repeat !== "none" || Boolean(job.everyMs) || Boolean(job.cron);
+      if (repeats && !every) job.movedFrom ??= job.nextRunAt;
+      else { delete job.movedFrom; delete job.anchorAt; if (cron) job.cron = cron; }
+      job.nextRunAt = new Date(at).toISOString();
+      delete job.retryAt;
+      delete job.attempts;
+      save();
+      return { ...job };
     },
     retryLater(id, at) {
       load();
@@ -280,6 +304,12 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       else delete job.lastOutside;
       save();
     },
+  };
+  // Every change is a read, a change and a write, and no other process comes in between (E-2241).
+  const alone = <A extends unknown[], R>(change: (...a: A) => R) => (...a: A): R => withFileLock(file, () => change(...a));
+  return {
+    ...store, add: alone(store.add), complete: alone(store.complete), defer: alone(store.defer), move: alone(store.move), cancel: alone(store.cancel), interrupted: alone(store.interrupted), retryLater: alone(store.retryLater),
+    takeRetry: alone(store.takeRetry), setResult: alone(store.setResult), setTriggerState: alone(store.setTriggerState), brokeOff: alone(store.brokeOff), importJobs: alone(store.importJobs),
   };
 }
 

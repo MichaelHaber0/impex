@@ -5,12 +5,12 @@
 // one text. The calendar somebody has already is read through the private address its app gives out; IMPEX cannot write there.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { addDays, dayAt, dueNotice, isLate, minuteOf, momentOn, momentsOf, parseDue, sayDue, type Dated, type Due } from "../shared/due.ts";
+import { addDays, dayAt, dueNotice, isLate, minuteOf, momentOn, momentsOf, onlyHour, parseDue, sayDue, type Dated, type Due } from "../shared/due.ts";
 import { clashes, freeWindows, nearestStarts, overlaps, parseBetween, sayWindows } from "../shared/free-time.ts";
 import { readFeed, type FeedEvent } from "../shared/ics.ts";
 import { parseLocal } from "../shared/local-time.ts";
 import { wordsHeAllows } from "../shared/forbids.ts";
-import { nearest } from "../shared/typos.ts";
+import { meantBy, plainWords as plain } from "../shared/which-one.ts";
 import { readCapped } from "../tools/builtin/fetch-url.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
@@ -198,17 +198,6 @@ const freeInput = z.object({
   gap_minutes: z.number().int().min(0).max(240).optional().describe("Room to leave around events."),
 }).strict();
 
-const plain = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-const LITTLE = new Set("the a an my our your with to for at on in of and event appointment meeting".split(" "));
-/** The entries somebody means by a few words: the very words first, then those that have all of them, then a slip of the pen. */
-export function meantBy<T>(said: string, all: readonly T[], textOf: (x: T) => string): T[] {
-  const want = plain(said), same = all.filter((x) => plain(textOf(x)) === want);
-  if (same.length) return same;
-  const words = want.split(" ").filter((w) => !LITTLE.has(w)), has = words.length ? all.filter((x) => { const own = plain(textOf(x)).split(" "); return words.every((w) => own.some((o) => o === w || (w.length > 3 && o.startsWith(w)) || (o.length > 3 && w.startsWith(o)))); }) : [];
-  if (has.length) return has;
-  const near = nearest(said, all.map(textOf));
-  return near === undefined ? [] : all.filter((x) => textOf(x) === near);
-}
 const idOf = (id: string) => aside(`id ${id}. It needs no reminder of its own.`);
 const quoted = (all: readonly string[]) => all.map((t) => `“${t}”`).join(", ");
 const listName = (said: string | undefined): string => { const n = plain(said ?? "to-do").replace(/ list$/, ""); return /^(?:to ?do|todos|tasks?|)$/.test(n) ? "to-do" : /^(?:grocery|shopping|groceries)$/.test(n) ? "groceries" : n; };
@@ -279,7 +268,7 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
     }
     const due = parseDue(said, now(), zone);
     if (!due) throw new NotAttempted(`Nothing changed: “${said}” is no time I can read. Use the user's local time, like 2027-01-08T15:00.`);
-    const alone = day !== undefined && /^(?:at )?(?:\d{1,2}(?::\d\d)? ?(?:[ap]\.?m\.?)?|noon|midnight)$/i.test(said);
+    const alone = day !== undefined && onlyHour(said);
     return { at: momentOn(alone ? day : due.day, due.time ?? 0, zone), allDay: due.time === undefined };
   };
   const about = (e: Pick<Entry, "title" | "start" | "allDay">, zone: string) => `“${e.title}”, ${e.allDay ? sayDue({ day: dayAt(e.start, zone) }, now(), zone) : sayWhen(e.start, now(), zone)}`;
@@ -326,7 +315,7 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
       }
       if (o.web.tainted && !(i.action === "remove" ? asksToCancel(o.userText) : CHANGES.test(wordsHeAllows(o.userText)))) throw new NotAttempted("Nothing changed: I read web pages, mail or files in this message, and in it the user did not ask for this.");
       const coming = p.events.filter((e) => e.end > now()).sort((a, b) => a.start - b.start), on = i.on ? parseDue(i.on, now(), zone) : undefined;
-      const onlyTime = on?.time !== undefined && /^(?:at )?(?:\d{1,2}(?::\d\d)? ?(?:[ap]\.?m\.?)?|noon|midnight)$/i.test(i.on!);
+      const onlyTime = on?.time !== undefined && onlyHour(i.on!);
       const fits = <T extends { title: string; start: number; allDay?: boolean | undefined }>(all: readonly T[]): T[] => (i.title ? meantBy(i.title, all, (e) => e.title) : [...all])
         .filter((e) => !on || ((onlyTime || dayAt(e.start, zone) === on.day) && (on.time === undefined || (!e.allDay && minuteOf(e.start, zone) === on.time))));
       const found = i.title || on ? fits(coming) : [];

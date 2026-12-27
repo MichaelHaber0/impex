@@ -60,7 +60,7 @@ test("on the PC the tools write to the server's schedule, so tasks run while the
   const pc = createSchedule(file(), () => NOW);
   const svc = remoteScheduleService({ local: pc, send: srv.send, now: () => NOW });
   const tools = serviceScheduleTools(pc, svc);
-  assert.deepEqual(tools.map((t) => t.name), ["schedule_task", "list_schedules", "cancel_schedule"]);
+  assert.deepEqual(tools.map((t) => t.name), ["schedule_task", "list_schedules", "cancel_schedule", "reschedule_reminder"]);
   const out = String(await tools[0]!.run({ message: "Stretch", in_seconds: 300 }, ctx()));
   assert.match(out, /I will send "Stretch".*runs even while the PC is off/);
   assert.equal(srv.remote.list().length, 1);

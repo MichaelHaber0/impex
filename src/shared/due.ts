@@ -1,6 +1,6 @@
 // To-dos with a date (ADR-0421): what "by Friday" means on somebody's calendar, and when IMPEX speaks up about it. Pure code for
 // both lines; the lists and the sending are theirs. A to-do is spoken of the morning before, on its day, and once when it is late.
-import { localIso, wallToInstant, zoneOffsetMin } from "./local-time.ts";
+import { localIso, parseLocal, wallToInstant, zoneOffsetMin } from "./local-time.ts";
 
 /** "2027-03-01", and the clock time in minutes when one was said. */
 export interface Due { day: string; time?: number }
@@ -93,6 +93,20 @@ export function parseDue(said: string, now: number, zone: string): Due | undefin
     for (let k = 0; k < 4; k++) { const month = monthsOn(first, k), day = real(Number(month.slice(0, 4)), Number(month.slice(5, 7)), d); if (day && day >= today) return on(day); }
   }
   return undefined;
+}
+
+const PART: [RegExp, number][] = [[/\bmorning\b/i, 9 * 60], [/\bafternoon\b/i, 14 * 60], [/\b(?:evening|tonight|night)\b/i, 20 * 60]];
+/** Only an hour, and no day: "3pm", "at 15:30", "noon". */
+export const onlyHour = (said: string): boolean => /^(?:at )?(?:\d{1,2}(?::\d\d)? ?(?:[ap]\.?m\.?)?|noon|midday|midnight)$/i.test(said.trim());
+/**
+ * The moment a new time for something names: "2027-01-08T15:00", "Friday" (at the minutes it had), "tomorrow morning" (nine), "8pm".
+ * `day`: its own day, where it still waits: the reminder of Tuesday three o'clock moved "to 4pm" stays on Tuesday.
+ */
+export function momentSaid(said: string, now: number, zone: string, had: { minutes: number; day?: string }): number | undefined {
+  if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(said)) { const at = parseLocal(said, zone); if (Number.isFinite(at)) return at; }
+  const part = PART.find(([words]) => words.test(said)), bare = /^(?:the )?(?:morning|afternoon|evening)$/i.test(said);
+  const due = parseDue(bare ? "today" : said.replace(/^this (?:morning|afternoon|evening)$/i, "today"), now, zone);
+  return due && momentOn(had.day && (bare || onlyHour(said)) ? had.day : due.day, part && !/\d/.test(said) ? part[1] : due.time ?? had.minutes, zone);
 }
 
 /** The same day so many months on; the 31st becomes the last day of a shorter month. */

@@ -5,10 +5,16 @@ import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { z } from "zod";
 import { keptPrivate, showsKept } from "../models/private-data.ts";
-import type { Tool } from "../tools/registry.ts";
+import { NotAttempted } from "../tools/outcome.ts";
+import type { Tool, ToolContext } from "../tools/registry.ts";
 import { alike, nearest } from "../shared/typos.ts";
+import { dayAt, dueNotice, isLate, momentsOf, parseDue, sayDue, type Dated, type Due } from "../shared/due.ts";
+import { localWhen, localZone } from "../shared/local-time.ts";
+import { meantBy as whichOne } from "../shared/which-one.ts";
 
-export interface ListItem { text: string; done: boolean; added: string; due?: string; /** Written by a task that held his private business data (E-1498). */ private?: true }
+export interface ListItem { text: string; done: boolean; added: string; due?: string; /** Written by a task that held his private business data (E-1498). */ private?: true;
+  /** The day `due` names, worked out when it was added; null: none, or it came out of what others wrote, which sets no reminder (ADR-0422). */ on?: Due | null;
+  /** So many days before it he is told; 1 when he did not say. When the last text about it went out, and until when he put it off. */ lead?: number; told?: number; again?: number }
 type Lists = Record<string, ListItem[]>;
 
 const norm = (name: string) => name.trim().toLowerCase().replace(/\s+list$/, "").replace(/[^a-z0-9 -]/g, "").trim() || "to-do";
@@ -21,6 +27,13 @@ export function createLists(file: string, warn?: (detail: string) => void) {
   const disk = jsonFile<Lists>(file, { holds: "lists", indent: 2, ...(warn ? { warn } : {}), parse: (data) => objectOf(data) as Lists, empty: () => ({}) });
   const lists: Lists = disk.read();
   const save = () => disk.write(lists);
+  /** What an open item with a day is reminded of. Those from before ADR-0422 have the words only: read as of the day they were written, and never when that day is over already. */
+  const dated = (i: ListItem, now: number, zone: string): Dated | undefined => {
+    if (i.done || !i.due || i.on === null) return undefined;
+    const since = Date.parse(i.added), due = i.on ?? parseDue(i.due, since, zone);
+    return !due || (!i.on && i.told === undefined && isLate(due, now, zone)) ? undefined : { due, since, ...(i.told === undefined ? {} : { told: i.told }), ...(i.again === undefined ? {} : { again: i.again }), ...(i.lead === undefined ? {} : { lead: i.lead }) };
+  };
+  const open = (now: number, zone: string) => Object.values(lists).flat().flatMap((item) => { const d = dated(item, now, zone); return d ? [{ item, d }] : []; });
   const find = (items: ListItem[], what: string) => {
     const w = what.trim().toLowerCase();
     const n = Number(w);
@@ -40,13 +53,37 @@ export function createLists(file: string, warn?: (detail: string) => void) {
     meantBy,
     names: () => Object.keys(lists).filter((k) => lists[k]!.length),
     has: (name: string) => Object.hasOwn(lists, key(name)),
-    add(name: string, items: string[], due?: string) {
+    /** What there is to say about to-dos now: one text for all of them. `said` writes down that it went out. */
+    dueNow(now: number, zone = localZone()): { text: string; key: string; private?: true; said(): void } | undefined {
+      const ready = open(now, zone).filter(({ d }) => momentsOf(d, zone).some((t) => t <= now));
+      if (!ready.length) return undefined;
+      return {
+        text: dueNotice(ready.map(({ item, d }) => ({ text: item.text, due: d.due })), now, zone), key: ready.map(({ item, d }) => `${item.added}|${item.text}|${d.told ?? 0}`).join("\n"), ...(ready.some(({ item }) => item.private) ? { private: true as const } : {}),
+        said() { for (const { item } of ready) { item.told = now; if (item.again !== undefined && item.again <= now) delete item.again; } save(); },
+      };
+    },
+    /** When he is told about an item, for the answer to "add ...". */
+    moments: (item: ListItem, now: number, zone = localZone()): number[] => { const d = dated(item, now, zone); return d ? momentsOf(d, zone).filter((t) => dayAt(t, zone) <= d.due.day) : []; },
+    /** The items the last text was about, if it came within a day. */
+    lastTold(now: number): { at: number; items: ListItem[] } | undefined {
+      const told = Object.values(lists).flat().filter((i) => !i.done && i.told !== undefined && i.told > now - 86_400_000), at = Math.max(...told.map((i) => i.told!));
+      return told.length ? { at, items: told.filter((i) => i.told === at) } : undefined;
+    },
+    /** Open to-dos with a day that these words mean. */
+    datedAs: (words: string, now: number): ListItem[] => whichOne(words, open(now, localZone()).map((x) => x.item), (i) => i.text),
+    /** Nothing is said about these before `at`. */
+    putOff(items: readonly ListItem[], at: number): void { for (const i of items) i.again = at; save(); },
+    late: (i: ListItem, now: number): boolean => { const d = dated(i, now, localZone()); return d !== undefined && isLate(d.due, now, localZone()); },
+    add(name: string, items: string[], due?: string, how: { on?: Due | null; lead?: number } = {}) {
       const k = meantBy(name), fresh = !Object.hasOwn(lists, k);
       const list = (lists[k] ??= []);
       const added: string[] = [];
       for (const t of items.map((x) => x.trim()).filter(Boolean)) {
-        if (list.some((i) => !i.done && i.text.toLowerCase() === t.toLowerCase())) continue;
-        list.push({ text: t, done: false, added: new Date().toISOString(), ...(due ? { due } : {}), ...keptPrivate(t) });
+        const there = list.find((i) => !i.done && i.text.toLowerCase() === t.toLowerCase());
+        // The same thing with a day now, or another one: that one is changed.
+        if (there && due && due !== there.due) { delete there.told; delete there.again; delete there.lead; Object.assign(there, { due, added: new Date().toISOString(), ...how }); added.push(t); }
+        if (there) continue;
+        list.push({ text: t, done: false, added: new Date().toISOString(), ...(due ? { due, ...how } : {}), ...keptPrivate(t) });
         added.push(t);
       }
       save();
@@ -80,7 +117,7 @@ export function createLists(file: string, warn?: (detail: string) => void) {
         const items = lists[k] ?? [];
         if (!items.length) return `${k}: empty`;
         showsKept(...items);
-        return `${k}:\n${items.map((i, n) => `${n + 1}. ${i.done ? "✓ " : ""}${i.text}${i.due ? ` (by ${i.due})` : ""}`).join("\n")}`;
+        return `${k}:\n${items.map((i, n) => `${n + 1}. ${i.done ? "✓ " : ""}${i.text}${i.due ? i.on ? ` (${!i.done && isLate(i.on, Date.now(), localZone()) ? "overdue, " : ""}due ${sayDue(i.on, Date.now(), localZone())})` : ` (by ${i.due})` : ""}`).join("\n")}`;
       }).join("\n\n");
     },
     items(name: string): ListItem[] {
@@ -93,7 +130,7 @@ export function createLists(file: string, warn?: (detail: string) => void) {
 export type ListStore = ReturnType<typeof createLists>;
 
 export function listTools(store: ListStore): Tool<any>[] {
-  const addIn = z.object({ list: z.string().max(40).describe('Which list, e.g. "to-do", "groceries", "movies". Default to-do.'), items: z.array(z.string().min(1).max(200)).min(1).max(30), due: z.string().max(40).optional() }).strict();
+  const addIn = z.object({ list: z.string().max(40).describe('Which list, e.g. "to-do", "groceries", "movies". Default to-do.'), items: z.array(z.string().min(1).max(200)).min(1).max(30), due: z.string().max(40).optional().describe("When it is due, as he said it (Friday, March 1, tomorrow 5pm) or 2027-03-01: he is reminded the day before and that day, so set no reminder as well."), remind_days_before: z.number().int().min(0).max(60).optional().describe("Only if he asks for it.") }).strict();
   const doneIn = z.object({ list: z.string().max(40), item: z.string().min(1).max(200).describe("The item's text (or part of it) or its number."), remove: z.boolean().optional().describe("Delete it instead of ticking it off.") }).strict();
   const showIn = z.object({ list: z.string().max(40).optional().describe("Leave out to show every list.") }).strict();
   /** What there is instead of a name that is not there. */
@@ -103,7 +140,16 @@ export function listTools(store: ListStore): Tool<any>[] {
   const clearIn = z.object({ list: z.string().max(40), everything: z.boolean().optional().describe("true deletes the whole list; default removes only ticked-off items.") }).strict();
   return [
     { name: "list_add", description: "Add items to one of Michael's lists (to-do, groceries, or any name). Shared across all his channels.", risk: "reversible", keepsText: true, input: addIn,
-      run: async (i: z.infer<typeof addIn>) => { const others = store.names().length; const r = store.add(i.list, i.items, i.due); return r.added.length ? `Added to ${r.list}${r.fresh && others ? " (a new list)" : ""}: ${r.added.join(", ")}.` : `Already on ${r.list}.`; } },
+      run: async (i: z.infer<typeof addIn>, ctx: ToolContext) => {
+        const others = store.names().length, now = ctx.now?.() ?? Date.now(), zone = localZone(), own = !ctx.tainted || Boolean(ctx.said && i.due && ctx.said.toLowerCase().includes(i.due.toLowerCase()));
+        const on = i.due ? parseDue(i.due, now, zone) ?? null : undefined;
+        if (on && isLate(on, now, zone)) throw new NotAttempted(`Not added: ${sayDue(on, now, zone)} is over. Ask which day he means.`);
+        const r = store.add(i.list, i.items, i.due, on === undefined ? {} : { on: own ? on : null, ...(i.remind_days_before === undefined ? {} : { lead: i.remind_days_before }) });
+        if (!r.added.length) return `Already on ${r.list}.`;
+        const item = store.items(r.list).findLast((x) => x.text.toLowerCase() === r.added[0]!.toLowerCase())!, at = store.moments(item, now, zone);
+        const due = !on ? i.due ? ` "${i.due}" names no day I can tell, so I will not remind him of it.` : "" : ` Due ${sayDue(on, now, zone)}.${at.length ? ` I remind him ${at.map((t) => localWhen(t, zone)).join(" and ")}.` : " No reminder: the date came from what others wrote."}`;
+        return `Added to ${r.list}${r.fresh && others ? " (a new list)" : ""}: ${r.added.join(", ")}.${due}`;
+      } },
     { name: "list_done", description: "Tick off (or delete) an item on one of Michael's lists. Use it when he says he got or did something (\"got the milk\").", risk: "reversible", input: doneIn,
       run: async (i: z.infer<typeof doneIn>) => {
         const t = store.done(i.list, i.item, i.remove);
