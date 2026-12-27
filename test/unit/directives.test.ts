@@ -236,5 +236,8 @@ test("E-2026: what he dictates to somebody is no rule for IMPEX, and what he say
   for (const u of ["tell a ", "tell bob ", 'email "', "email bob that we ", "a "]) { const from = performance.now(); setsRule(u.repeat(4000)); assert.ok(performance.now() - from < 300, u); }
   const his = fresh();
   applyOwnerMessage(his, "Don't email customers for Saunders until I say so", o);
+  for (const text of ["Tell Saunders not to resume emails", "Ask Saunders whether they can resume emails", "Tell Saunders we will resume emails in May", "Text Saunders staff: you can resume emails", "Tell Saunders to stay quiet, tell Bob you can email me again"]) {
+    assert.equal(applyOwnerMessage(his, text, o), undefined, text);
+  }
   assert.equal(applyOwnerMessage(his, "Tell Saunders to resume emails", o)?.kind, "lift", "his business is IMPEX's to act for, here too");
 });

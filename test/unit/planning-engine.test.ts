@@ -417,6 +417,7 @@ test("E-2024: a shop only the model had picked may be swapped once the answer gi
   assert.deepEqual(reasons("Get price at Micro Center"), []);
   assert.deepEqual(reasons("Get price at Best Buy", ASK.replace("the price", "the best price")), []);
   assert.deepEqual(reasons("Get price at Best Buy", ASK.replace("three online shops", "three shops (bestbuy, walmart, target)")), open);
+  assert.deepEqual(reasons("Get price at Micro Center Dallas", ASK.replace("three online shops", "three shops, including Micro Center")), open, "a shop he named, said more exactly");
   assert.deepEqual(reasons("Get price at Micro Center", ASK, {}, false), open);
   assert.deepEqual(reasons("Get price at Micro Center", `${ASK} One of them must be Micro Center.`), open, "a shop he named");
   assert.deepEqual(reasons("Get price at Micro Center", ASK, { req: ["R1"] }), open);

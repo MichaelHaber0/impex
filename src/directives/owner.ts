@@ -39,6 +39,9 @@ const DICTATED = [
   new RegExp(`${NOT_FORBIDDEN}\\b(?:e-?mail|text|message|write|let) ${TO_WHOM} (?:know )?that (?:I|we|he|she|they|it|the|our|my)\\b[^.!?;,:(&\\n]*?${DICTATED_END}`, "gi"),
 ];
 const toBusiness = (part: string, businesses: readonly string[]): boolean => businesses.some((b) => new RegExp(`^\\S+ (?:to )?${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(part));
+/** "Tell Saunders to resume emails" and nothing more: not "not to", no person of that name, no later day, no question. */
+const ordersBusiness = (part: string, businesses: readonly string[]): boolean => businesses.some((b) => new RegExp(`^(?:tell|ask) ${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} to (?:please )?(?:resume|restart|start|continue|go back to)\\b`, "i").test(part))
+  && !/\b(?:not|never|no|me|us|my|tell|ask|if|whether|when|once|after|until|unless|in|on|from|next|tomorrow|later)\b|n['’]t\b/i.test(part.replace(/^\w+ /, ""));
 const without = (text: string, dictated: RegExp, businesses: readonly string[]): string => text.replace(dictated, (part) => (toBusiness(part, businesses) ? part : " "));
 /** His message without what he dictates in it. Words to one of his businesses are for IMPEX, which does its mail: "Tell Saunders to stop emailing customers until I say so". */
 export const saidToImpex = (text: string, businesses: readonly string[] = []): string =>
@@ -88,7 +91,7 @@ export function namesRule(text: string, d: Directive): boolean {
 
 /** Can these words lift that rule? Read by plain code from Michael's own message only. */
 export function liftsRule(said: string, d: Directive): boolean {
-  const his = d.business ? [d.business] : [], text = without(saidToImpex(said, his), MAYBE_DICTATED, his);
+  const his = d.business ? [d.business] : [], text = saidToImpex(said.replace(MAYBE_DICTATED, (part) => (ordersBusiness(part, his) ? `${part.replace(/^.*?\bto /i, "")} for ${his[0]}` : part))).replace(MAYBE_DICTATED, " ");
   // A message that also forbids something for good is a new or changed rule ("you can email them, but no bulk email until
   // I say so"): not read as a lift; rule_set with replaces changes the rule instead.
   if (FORBIDS.test(text) && STANDING.test(text)) return false;
