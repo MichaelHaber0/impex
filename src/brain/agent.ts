@@ -34,7 +34,7 @@ import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, forSomebody, messageAlone, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
 import { asksAboutTheWorld, asksInGeneral, asksToKnow, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
 import { delivers, saysItWentOut } from "./went-out.ts";
-import { besideTheOrder, carriesOut, notDone, type Order, orderOf, promisesLater, readsAsDone, runsOn, saysForgotten, saysItWasDone, withoutPromises } from "./orders.ts";
+import { besideTheOrder, carriesOut, holdsFact, notDone, type Order, orderOf, promisesLater, readsAsDone, runsOn, saysForgotten, saysItWasDone, withoutPromises } from "./orders.ts";
 import { asksAboutPast, lookedUp, lookupShows, standsIn } from "./past-claims.ts";
 import { filesClaimed, withoutClaims } from "./file-claims.ts";
 import { nearlySame } from "./initiative.ts";
@@ -1293,7 +1293,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const tried = () => record.steps.some((s) => !s.ok && s.risk !== undefined && s.risk !== "read_only" && !s.rejected);
   const onlySaid = (claims: string): boolean => {
     const order = readsAsDone(claims) || saysForgotten(claims) ? ordered() : undefined;
-    return order !== undefined && readsAsDone(claims, order) && !tried() && !actionReceipts.some((s) => carriesOut(order, asked, s));
+    return order !== undefined && readsAsDone(claims, order) && !tried() && !actionReceipts.some((s) => carriesOut(order, asked, s))
+      && !(order === "fact" && record.steps.some((s) => s.ok && s.tool === "recall" && holdsFact(s.output, words)));
   };
   const onlyPromised = (claims: string): boolean => promisesLater(claims) && !tried() && !actionReceipts.some(runsOn) && !talk().some((e) => e.did.some((d) => d.changes !== false && runsOn(d)));
   const evidenceProblem = (text: string) => {
@@ -1301,7 +1302,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const claims = newClaims(text);
     if ((!changed && !changedEarlier && CLAIMS_ACTION.test(claims)) || missingActionEvidence(claims, actionReceipts, reads(claims)) || claimsUnrelatedAction(claims, actionReceipts, reads(claims))
       || (!interim(text) && ((!reads(claims).facts && asked.some((o) => claimsAskedAction(o, claims, actionReceipts))) || neverSent(claims)))) return ACTION_EVIDENCE;
-    if (onlySaid(claims)) return ORDER_EVIDENCE;
+    // "Make a packing list: gloves, socks", "It is on your packing list": the words of the list are his, that it is kept is a claim (E-2215).
+    if (onlySaid(claims) || (claims !== text && ordered() === "list" && saysItWasDone(text) && onlySaid(text))) return ORDER_EVIDENCE;
     if (!opts.unattended && onlyPromised(claims)) return LATER_EVIDENCE;
     if (contradictsCalculator(text, record.steps)) return MATH_EVIDENCE;
     if (clockWeekday) {
@@ -1341,6 +1343,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if (problem === ORDER_EVIDENCE) {
       const did = recordAccount(record.steps).filter((line) => line.endsWith(": done"));
       const { what, again } = notDone(ordered(), asked);
+      if (ordered() === "fact") return "I saved nothing new in my memory for this. Say \"try again\" and I'll do it."; // it may be there already
       return `That is not done: ${what}.${did.length ? ` What was done instead:\n${did.join("\n")}` : again ? " Say \"try again\" and I'll do it." : ""}`;
     }
     if (problem === LATER_EVIDENCE) return "Nothing is set up to do that later. Say \"set it up\" and I will.";

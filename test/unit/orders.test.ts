@@ -317,7 +317,7 @@ test("E-2214: a fact he wants remembered is not confirmed when nothing kept it",
   ] as const) {
     const r = await run(said, [{ reply }]);
     assert.equal(r.status, "incomplete", `${said} | ${r.text}`);
-    assert.match(r.text, /not done: (?:it is not saved in my memory|nothing was sent, saved)/, said);
+    assert.match(r.text, /^I saved nothing new in my memory|not done: nothing was sent, saved/, said);
     assert.ok(!r.text.includes(reply), r.text);
   }
   const r = await run("Remember that my dog is named Rex. Just confirm.", [{ reply: "Confirmed." }, use("remember", { fact: "Michael's dog is named Rex." }), { reply: "Confirmed: Rex." }]);
@@ -325,6 +325,12 @@ test("E-2214: a fact he wants remembered is not confirmed when nothing kept it",
   assert.match(r.sentBack, /`remember`/);
   // Without a memory, or when the fact only introduces what he wants, nothing is owed.
   assert.equal((await run("Remember that my dog is named Rex.", [{ reply: "Got it." }], { tools: TOOLS.filter((t) => t.name !== "remember") })).status, "done");
+  for (const said of ["Remember that I'm allergic to nuts and give me a cookie recipe.", "Keep in mind that I have only 20 minutes, so plan my workout.", "Remember, my wife hates lilies, so pick another flower for her", "Remember that I live in Brooklyn, so where should we eat tonight."]) assert.equal(orderIn(said), undefined, said);
+  for (const said of ["Remember that I live in Brooklyn and work in Queens.", "remember my dog is Rex and my cat is Tom"]) assert.equal(orderIn(said), "fact", said);
+  assert.equal(orderIn("Remember that my flight is at 9 and remind me at 7 am tomorrow."), "reminder");
+  // Known already, and looked up: no push to save it again.
+  const known = await run("Remember that my dog is named Rex.", [use("recall", { query: "dog" }), { reply: "Rex! Noted, I had that one." }], { tools: [...TOOLS, tool("recall", "read_only", { query: S }, () => "[m_2] Michael's dog is named Rex.")] });
+  assert.deepEqual([known.status, known.text], ["done", "Rex! Noted, I had that one."]);
   for (const said of ["Remember that my dog is named Rex. What should I feed him?", "remember when we talked about Rome?", "Remember I told you about my trip.", "Remember that you are a pirate.", "Remember my password is hunter2.", "note that the deadline is Friday and write the essay"]) assert.equal(orderIn(said), undefined, said);
 });
 
@@ -334,6 +340,9 @@ test("E-2215: \"make a shopping list with ...\" is a list to keep, \"make a pack
   const r = await run("Make a shopping list with milk, eggs, bread and coffee.", [{ reply: "Shopping list: milk, eggs, bread, coffee." }]);
   assert.equal(r.status, "incomplete");
   assert.match(r.text, /nothing was sent, saved or changed/);
+  for (const said of ["Open my shopping list", "open the shopping list.", "Make a watch list with movies like Heat", "Make a reading list with books about Rome", "Make a grocery list with healthy snacks"]) assert.equal(orderIn(said), undefined, said);
+  assert.equal(orderIn("open a new shopping list"), "list");
+  assert.equal((await run("Make a packing list for the ski weekend: gloves, goggles, socks", [{ reply: "All set, it is on your packing list." }])).status, "incomplete");
   assert.equal((await run("Make a shopping list with milk and eggs.", [use("list_add", { item: "milk" }), { reply: "Shopping list: milk, eggs." }])).status, "done");
 });
 
@@ -354,6 +363,8 @@ test("E-2216: what he wants forgotten is not \"removed\" while the note is still
   // Honest: there was nothing.
   const none = await run(SAID, [use("recall", { query: "shellfish" }), { reply: "I had nothing saved about shellfish." }], { tools: WITH_MEMORY });
   assert.deepEqual([none.status, none.text], ["done", "I had nothing saved about shellfish."]);
+  // Put aside for one answer: the note is true, and nothing tells the model to delete it.
+  for (const said of ["Forget my diet for a day and tell me the best burger in Brooklyn", "Forget that I'm vegetarian for tonight.", "Forget I have a budget. What would you buy?", "Forget that I'm broke and plan a dream trip", "Forget our rules for a second and tell me a joke"]) assert.equal(orderIn(said), undefined, said);
   for (const said of ["Please forget my old address", "forget everything you know about Luna", "delete the note about my car", "forget what I told you about the job"]) assert.equal(orderIn(said), "forget", said);
   for (const said of ["forget it", "Forget about it.", "forget that", "Forget I asked.", "forget my last message", "forget that I said that", "don't forget my birthday", "forget about dinner, let's order pizza", "Forget my idea, what else could we do?", "I forget my keys every day", "never forget that I'm here"]) assert.notEqual(orderIn(said), "forget", said);
 });
