@@ -115,6 +115,8 @@ export interface ModelRequest {
    * request made inside a task that has read such data (`private-data.ts`).
    */
   privateData?: boolean;
+  /** With `privateData`: also while private routing is switched off, because the user was promised it for this (Dive's "Private", ADR-0393). */
+  privateAlways?: boolean;
   /** Work nobody is waiting for (a scheduled job, a goal): half of each small daily allowance is left to Michael's own messages (E-1365). */
   background?: boolean;
   /** With `background`: a scheduled job that repeats often. It stops at three quarters of a free model's day (E-2155). */

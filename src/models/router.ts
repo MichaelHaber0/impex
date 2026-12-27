@@ -601,7 +601,7 @@ export function createRouter(opts: RouterOptions): Router {
       return null;
     }
     // The same rule as the candidate list (S-02), asked again at the call: no other path may hand private data to such a model.
-    if ((opts.privateRouting?.() ?? "strict") !== "off" && !privateSafe(entry) && carriesPrivate(req)) {
+    if (keepsPrivate(req) && !privateSafe(entry) && carriesPrivate(req)) {
       attempts.push({ ...base, outcome: "skipped", detail: "may train on business data", latencyMs: 0 });
       return null;
     }
@@ -888,6 +888,9 @@ export function createRouter(opts: RouterOptions): Router {
     return response;
   }
 
+  /** Private business data (S-02), or what the user was promised stays private whatever the switch says. */
+  const keepsPrivate = (req: ModelRequest) => (req.privateAlways || (opts.privateRouting?.() ?? "strict") !== "off");
+
   /** How much of its day a free model has used, 0 to 1: requests or tokens, whichever is further; 0 where no daily limit is known. */
   function dayUsed(c: CatalogEntry, spent: Map<string, number>): number {
     const shared = freeProvider(c.provider)?.sharedDay;
@@ -908,7 +911,7 @@ export function createRouter(opts: RouterOptions): Router {
     // held back are named when nothing else can answer, as paid models held back at $0 are.
     let privateHeld: string[] = [];
     // Held to the private-safe models, whether or not one that may train was configured to hold back (E-109).
-    const privateOnly = (opts.privateRouting?.() ?? "strict") !== "off" && carriesPrivate(req);
+    const privateOnly = keepsPrivate(req) && carriesPrivate(req);
     if (privateOnly) {
       privateHeld = [...new Set(candidates.filter((c) => !privateSafe(c)).map((c) => providerName(c.provider)))];
       candidates = candidates.filter(privateSafe);
@@ -916,7 +919,7 @@ export function createRouter(opts: RouterOptions): Router {
     // The way out, in plain words: a free key that keeps the data private and is not added yet, or else only waiting.
     const keyless = (["groq", "cloudflare"] as const).filter((p) => !opts.registry.has(p)).map(providerName);
     const privateNote = privateOnly
-      ? `${privateHeld.length ? ` Your business data was kept off ${listed(privateHeld)}: their free terms allow training on what they are sent or human review, or do not rule it out.` : " This request holds your business data, so only a model that keeps it private may take it."} ${PRIVATE_SAFE} keep it private. ${keyless.length ? `To keep it private and still get answers, add a free ${keyless.join(" or ")} key on the Models page, or switch private routing off there.` : "To get an answer now, switch private routing off on the Models page; otherwise try again later."}`
+      ? `${privateHeld.length ? ` Your business data was kept off ${listed(privateHeld)}: their free terms allow training on what they are sent or human review, or do not rule it out.` : " This request holds your business data, so only a model that keeps it private may take it."} ${PRIVATE_SAFE} keep it private. ${keyless.length ? `To keep it private and still get answers, add a free ${keyless.join(" or ")} key on the Models page${req.privateAlways ? "" : ", or switch private routing off there"}.` : req.privateAlways ? "Try again later." : "To get an answer now, switch private routing off on the Models page; otherwise try again later."}`
       : "";
     const priced = (c: CatalogEntry) => !isFree(c) || Boolean(c.longPrompt && Object.values(c.longPrompt.priceUsdPerMTok).some((price) => price > 0));
     // Paid models this request may not use, so a failure can say why they were not tried (ADR-0094: never a silent
