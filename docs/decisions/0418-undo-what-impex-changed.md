@@ -4,7 +4,7 @@ Status: accepted (2026-12-27, from Grok's notes, GitHub 213 and 323). Issue E-22
 
 ## Decision
 1. **One journal for both** (`data/changes.json`, 500 changes, 30 days). For a file it keeps the old bytes in `data/changes/` (50 MB a file, 100 MB in
-   all, since the server's updater copies the data folder at every release; oldest copies go first); for a list item, note, contact, skill or reminder the record before and after.
+   all, since the server's updater copies the data folder at every release; the same bytes once, the oldest copies go first, and none while something is taken back); for a list item, note, contact, skill or reminder the record before and after.
 2. **Written where the writing happens.** Files: `writeChecked` (`src/shell/opened.ts`), which every file tool uses. Records: the stores a tool may
    touch (`TOUCHES` in `src/undo/stores.ts`) are compared before and after its call, and the window's buttons do the same (`src/manage.ts`). So contacts
    learned from mail, learned preferences, sync and a reminder that fires are not in it. A new tool that changes a store needs a row in `TOUCHES`.
