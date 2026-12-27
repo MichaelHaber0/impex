@@ -14,7 +14,7 @@ import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { realish } from "../shared/realpath.ts";
 
 const DAY = 86_400_000;
-const MAX_CHANGES = 500, KEEP_MS = 30 * DAY, MAX_FILE = 50 * 1024 * 1024, MAX_FILES = 500 * 1024 * 1024;
+const MAX_CHANGES = 500, KEEP_MS = 30 * DAY, MAX_FILE = 50 * 1024 * 1024, /** The server's updater copies the data folder at every release. */ MAX_FILES = 100 * 1024 * 1024;
 
 /** One of IMPEX's own stores, as entries by key. */
 export interface Records {

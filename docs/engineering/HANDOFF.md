@@ -35,6 +35,7 @@ Format:
 - Verified: `undo.test.ts` (14) with real files and stores, scripted models; the tests of the touched parts.
 - Not verified: Windows, a live model with `undo_change`.
 - Trap: a new tool that changes a store needs a row in `TOUCHES` (`src/undo/stores.ts`), or its change cannot be undone. The `load_tools` listing is 7 characters under its limit: a new group has to take its words from others.
+- After its review (E-2236): the old copies take at most 100 MB instead of 500, because the server's updater copies them at every release; `undo.test.ts`, 18 pass.
 
 ## 2026-12-27: emails for later, and who waits for an answer (Claude Code, branch claude/project-thread-yj3luv; GitHub 332, 217; E-2229, E-2230)
 - Changed: `email_send` takes `at` (`src/email/later.ts`; the mail is frozen in the schedule and sent by code); `followups`, `followup_set` and the weekday look (`src/email/followups.ts`, `Job.check`, preset `waiting-emails`); `GmailClient.threads`/`thread`; `tinyTools` leaves text lengths out of the small-window form.

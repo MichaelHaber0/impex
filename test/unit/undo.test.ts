@@ -216,6 +216,18 @@ test("old copies go when there are too many, a damaged record is no danger, and 
   assert.equal(s.app.lists.items("groceries").length, 2);
 });
 
+test("E-2236: the kept copies stay within 100 MB, because each release copies them; the newest can still be taken back", async () => {
+  const s = setup(), files = [1, 2, 3].map((n) => s.file(`${n}.txt`)), kept = path.join(s.dataDir, "changes");
+  for (const [i, f] of files.entries()) {
+    fs.writeFileSync(f, Buffer.alloc(45 * 1024 * 1024, 65 + i));
+    await s.write(["write_file", { path: f, content: "short" }]);
+  }
+  assert.equal(fs.readdirSync(kept).length, 2);
+  await s.say("undo that");
+  assert.equal(fs.statSync(files[2]!).size, 45 * 1024 * 1024);
+  assert.equal(fs.readFileSync(files[0]!, "utf8"), "short");
+});
+
 test("after a message that also did something outside this record, a model answers; another conversation is not meant", async () => {
   const s = setup();
   await s.say("add milk", ["list_add", { list: "groceries", items: ["milk"] }]);
