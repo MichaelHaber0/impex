@@ -54,12 +54,15 @@ $clock = New-Object Windows.Forms.Timer; $clock.Interval = 200; $clock.Add_Tick(
 const user = powershell("user", `
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace U -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);'
+Add-Type -Namespace T -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr FindWindowW(IntPtr c, [MarshalAs(UnmanagedType.LPWStr)] string title); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);'
 [Console]::Out.WriteLine('ready')
 while ($null -ne ($l = [Console]::In.ReadLine())) {
   $a = $l.Split(' ')
   if ($a[0] -eq 'move') { 1..6 | % { [U.I]::mouse_event(1, [int]$a[1], [int]$a[2], 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 } }
   if ($a[0] -eq 'click') { [void][U.I]::SetCursorPos([int]$a[1], [int]$a[2]); Start-Sleep -Milliseconds 60; [U.I]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [U.I]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
   if ($a[0] -eq 'key') { [U.I]::keybd_event([byte]$a[1], 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30; [U.I]::keybd_event([byte]$a[1], 0, 2, [UIntPtr]::Zero) }
+  # GitHub's Windows sometimes opens this by itself (about its paging file), and it stays in front of the test window.
+  if ($a[0] -eq 'tidy') { 1..5 | % { $h = [T.I]::FindWindowW([IntPtr]::Zero, 'System Properties'); if ($h -ne [IntPtr]::Zero) { [void][T.I]::PostMessageW($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Milliseconds 300 } } }
   if ($a[0] -eq 'shot') { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save($l.Substring(5)); $g.Dispose(); $i.Dispose() }
   [Console]::Out.WriteLine('did')
 }
@@ -580,6 +583,7 @@ document.querySelector("#ask").addEventListener("click", () => setTimeout(() => 
 try {
   for (const [name, run] of steps) {
     const t = Date.now();
+    if (did > 0) await theUser("tidy").catch(() => {});
     try { const said = await run(); console.log(`PASS  ${name}${said ? `: ${said}` : ""} (${Date.now() - t} ms)`); } catch (e) {
       failed++;
       console.log(`FAIL  ${name}: ${e instanceof Error ? e.message : String(e)}`);
