@@ -560,11 +560,8 @@ while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $
     form.kill(); edge?.kill(); // they stand in front of everything
     await sleep(500);
     await arm([], "fast");
-    const file = path.join(folder, "face.jpg");
-    // Something round with a shadow, eyes and a mouth: no picture of anybody.
-    await new Promise<void>((resolve) => powershell("face", `Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 600, 800; $g = [Drawing.Graphics]::FromImage($b); $g.SmoothingMode = 'AntiAlias'; $g.Clear([Drawing.Color]::White)
-$p = New-Object Drawing.Drawing2D.GraphicsPath; $p.AddEllipse(110, 90, 380, 520); $r = New-Object Drawing.Drawing2D.PathGradientBrush $p; $r.CenterPoint = New-Object Drawing.PointF 240, 260; $r.CenterColor = [Drawing.Color]::FromArgb(245, 245, 245); $r.SurroundColors = @([Drawing.Color]::FromArgb(60, 60, 60)); $g.FillPath($r, $p)
-$k = [Drawing.Brushes]::Black; $g.FillEllipse($k, 200, 290, 60, 30); $g.FillEllipse($k, 340, 290, 60, 30); $g.DrawArc((New-Object Drawing.Pen ([Drawing.Color]::Black), 12), 220, 400, 160, 90, 20, 140); $b.Save('${file}', [Drawing.Imaging.ImageFormat]::Jpeg)`).on("exit", () => resolve()));
+    // A person who does not exist, made by the picture service Dive uses ("realistic portrait of an invented woman").
+    const file = path.join(import.meta.dirname, "..", "test", "fixtures", "dive-portrait.jpg");
     try { await hands.open("Paint"); } catch (e) { return `no Paint on this Windows (${e instanceof Error ? e.message : String(e)}): not checked`; }
     await sleep(3000);
     await hands.keys([["win", "up"]]);
