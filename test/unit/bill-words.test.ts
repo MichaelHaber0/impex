@@ -41,6 +41,9 @@ test("renewals, appointments, deliveries and returns", () => {
 test("paid, and taken back", () => {
   assert.equal(said(mail(CONED, "Payment received", "Thank you for your payment of $84.20 on Jan 3.")), "paid Con Edison $84.20");
   assert.equal(said(mail(CONED, "Thanks", "We've received your payment. Amount: $84.20")), "paid Con Edison $84.20");
+  const both = readBill(mail(CONED, "Your January bill", "Thank you for your payment of $84.20 on Dec 3. Amount due: $91.00. Due date: Jan 5, 2027."), true);
+  assert.ok(both?.is === "paid" && both.money!.cents === 8420 && both.next!.money!.cents === 9100 && both.next!.due === "2027-01-05");
+  assert.equal(said(mail(CONED, "Receipt", "Your payment of $84.20 was received. Your next payment of $84.20 is due Feb 5.")), "paid Con Edison $84.20");
   assert.match(said(mail(CONED, "Reminder", "We have not received your payment of $84.20, due Jan 5.")), /^bill /);
   assert.match(said(mail(CONED, "Payment failed", "We could not process your payment. Amount due $84.20 by Jan 5.")), /^bill /);
   assert.equal(said(mail("Smile Dental <office@smile.example>", "Your appointment has been cancelled", "See you another time.")), "off Smile Dental appointment");

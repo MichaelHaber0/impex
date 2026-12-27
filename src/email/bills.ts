@@ -76,6 +76,7 @@ export function createBills(o: BillOptions) {
       const p: Payment = { merchant: r.merchant, domain: r.domain, ...(r.money ? { money: r.money } : {}), at: from.at };
       const open = k.items.filter((i) => i.due || i.money).sort((a, b) => (a.due ?? "9").localeCompare(b.due ?? "9"));
       if (!open.some((i) => settle(i, p))) k.payments.push(p); // its bill may be read later
+      if (r.next) take(k, { is: "due", found: r.next }, from);
       return;
     }
     if (r.is === "off") {

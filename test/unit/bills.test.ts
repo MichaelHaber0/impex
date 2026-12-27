@@ -64,6 +64,13 @@ test("the payment read before its bill, another sum, another firm", async () => 
   assert.doesNotMatch(out, /Con Edison, bill, \$84\.20/);
 });
 
+test("a new bill that thanks for the last payment settles the old one and is listed", async () => {
+  const s = setup([mail(CONED, "Your December bill", "Your bill of $84.20 is due Dec 20.", 20), mail(CONED, "Your January bill", "Payment received, thank you: $84.20. Amount due: $91.00. Due date: Jan 5, 2027.")]);
+  const out = await s.run("obligations");
+  assert.match(out, /Con Edison, bill, \$91\.00/);
+  assert.doesNotMatch(out, /84\.20/);
+});
+
 test("days, kinds and order; what is unsure stands apart", async () => {
   const s = setup([BILL(), mail("Namely <no-reply@namely.example>", "Renewal", "impex.example will auto-renew on Dec 31 for $12.00."), mail("Shop <shipping@shop.example>", "Shipped", "Estimated delivery: Dec 30. Order #112-4455"),
     mail("Norton <norton.billing77@gmail.com>", "Invoice", "Your renewal of $499.99 will be charged on Dec 30.")]);

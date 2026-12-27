@@ -13,7 +13,7 @@ export interface Found {
   /** A day as it stands there, when it can be read in two ways. */
   written?: string; number?: string; auto?: true; maybe?: string; /** The words it was read from. */ line: string;
 }
-export type Reading = { is: "due"; found: Found } | { is: "paid"; merchant: string; domain: string; money?: Money } | { is: "off"; merchant: string; domain: string; kind?: BillKind } | undefined;
+export type Reading = { is: "due"; found: Found } | { is: "paid"; merchant: string; domain: string; money?: Money; /** The next bill, when the same mail names one. */ next?: Found } | { is: "off"; merchant: string; domain: string; kind?: BillKind } | undefined;
 
 // --- Who sent it ---
 
@@ -135,10 +135,18 @@ export function readBill(m: MailWords, us: boolean): Reading {
   const subject = one(m.subject.slice(0, 300)), text = `${subject} . ${one(ownWords(m.text.slice(0, 12_000)))}`.slice(0, 8_000), sums = moneyIn(text), firm = { merchant: who.merchant, domain: who.domain };
   if (OFF.test(subject)) return { is: "off", ...firm, ...(/appointment|reservation|booking|visit/i.test(subject) ? { kind: "appointment" as const } : /subscription|membership|renew|plan|trial/i.test(subject) ? { kind: "renewal" as const } : /order|delivery|shipment|parcel|package/i.test(subject) ? { kind: "delivery" as const } : {}) };
   const paid = PAID.exec(text);
-  if (paid && !NOT_PAID.test(text.slice(Math.max(0, paid.index - 60), paid.index + paid[0].length + 60)) && !NOT_PAID.test(subject)) {
-    const sum = [...sums].sort((a, b) => Math.abs(a.at - paid.index) - Math.abs(b.at - paid.index))[0]?.what;
-    return { is: "paid", ...firm, ...(sum ? { money: sum } : {}) };
+  if (paid && !NOT_PAID.test(text.slice(Math.max(0, paid.index - 60), paid.index + paid[0].length + 60).replace(/\bdue\b.*$/i, "")) && !NOT_PAID.test(subject)) {
+    const sum = [...sums].sort((a, b) => Math.abs(a.at - paid.index) - Math.abs(b.at - paid.index))[0]?.what, next = dueIn(m, us, who, subject, text, sums);
+    // A new bill often thanks for the last payment. The same sum in a mail that is no bill is that payment once more.
+    return { is: "paid", ...firm, ...(sum ? { money: sum } : {}), ...(next && next.kind === "bill" && next.due && next.money && (BILL_SUBJECT.test(subject) || next.money.cents !== sum?.cents) ? { next } : {}) };
   }
+  const found = dueIn(m, us, who, subject, text, sums);
+  return found && { is: "due", found };
+}
+
+/** The one day in the words of a mail that matters most, and what is due then. */
+function dueIn(m: MailWords, us: boolean, who: ReturnType<typeof senderOf>, subject: string, text: string, sums: readonly At<Money>[]): Found | undefined {
+  const firm = { merchant: who.merchant, domain: who.domain };
   const days = daysIn(text, m.day, us);
   let best: { kind: BillKind; cue: number; d: At<Day>; score: number } | undefined;
   for (const kind of BILL_KINDS) {
@@ -170,13 +178,13 @@ export function readBill(m: MailWords, us: boolean): Reading {
     const { kind, d } = best, sum = kind === "bill" || kind === "renewal" ? sumNear(text, d.at, sums) : undefined;
     const from = Math.max(text.lastIndexOf(". ", Math.min(best.cue, d.at)) + 1, Math.min(best.cue, d.at) - 60, 0), line = text.slice(from, Math.max(d.end, best.cue) + 40).trim().slice(0, 180);
     const maybe = doubt ?? (d.what.day === undefined ? `the day is written ${d.what.written}` : kind === "bill" && !sum && !BILL_SUBJECT.test(text) ? "no amount is given" : undefined);
-    return { is: "due", found: { ...base, kind, line, ...(sum ? { money: sum } : {}), ...(d.what.day ? { due: d.what.day } : { written: d.what.written! }), ...(d.what.time !== undefined ? { time: d.what.time } : {}), ...(maybe ? { maybe } : {}) } };
+    return { ...base, kind, line, ...(sum ? { money: sum } : {}), ...(d.what.day ? { due: d.what.day } : { written: d.what.written! }), ...(d.what.time !== undefined ? { time: d.what.time } : {}), ...(maybe ? { maybe } : {}) };
   }
   // A bill whose day is only in its attachment, or nowhere.
   const pdf = m.attachments?.find((a) => /\.pdf$/i.test(a));
   if (!m.promotion && BILL_SUBJECT.test(subject) && READY.test(subject) && !AD.test(subject) && (sums.length || pdf || /\bstatement\b/i.test(subject))) {
     const sum = sumNear(text, 0, sums);
-    return { is: "due", found: { ...base, kind: "bill", line: subject.slice(0, 180), ...(sum ? { money: sum } : {}), maybe: doubt ?? (pdf ? `the day it is due may be in the attachment ${one(pdf).slice(0, 80)}` : "the email names no day") } };
+    return { ...base, kind: "bill", line: subject.slice(0, 180), ...(sum ? { money: sum } : {}), maybe: doubt ?? (pdf ? `the day it is due may be in the attachment ${one(pdf).slice(0, 80)}` : "the email names no day") };
   }
   return undefined;
 }
