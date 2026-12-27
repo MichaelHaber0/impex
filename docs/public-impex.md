@@ -45,7 +45,7 @@ Wiring (in git since ADR-0283, `src/public/imessage-line.ts`): the line passes `
 
 ## Accounts of the desktop app (ADR-0424)
 `POST /api/saved/{hello,create,login,recover,password,recovery,rev,get,put,logout,delete}` (`src/public/saved.ts`), on whenever the platform is. No setting. The service
-keeps encrypted boxes it cannot open: 4 MB each, 128 MB in all, three moving at a time, one for each address; `saved_accounts`, `saved_pieces` and `saved_devices` go with the account's row.
+keeps encrypted boxes it cannot open: 4 MB each, 128 MB in all (192 MB for boxes that are already kept), three moving at a time, one for each address; `saved_accounts`, `saved_pieces` and `saved_devices` go with the account's row.
 
 ## The iMessage line (ADR-0112, in git since ADR-0283)
 Off unless `IMPEX_PUBLIC_IMESSAGE` is `operator` (only `IMPEX_PUBLIC_IMESSAGE_TEST_HANDLES` may start) or `public` (also needs

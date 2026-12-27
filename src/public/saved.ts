@@ -18,6 +18,8 @@ export const SAVED_LIMITS = {
   box: 4 * 1024 * 1024,
   /** Everybody's boxes together: the daily backup copies them and seven are kept. */
   all: 128 * 1024 * 1024,
+  /** Up to here a box that is already kept may still grow, so that strangers who fill the room above take nobody's saves away. */
+  grown: 192 * 1024 * 1024,
   /** Boxes that travel at once, one for each address; the next ones wait this long for their turn. */
   atOnce: 3,
   wait: 10_000,
@@ -231,8 +233,8 @@ export function savedBoxes(accounts: Accounts) {
           const had = db.prepare("SELECT rev, bytes FROM saved_accounts WHERE account = ?").get(account);
           const newer = () => send(res, 409, { error: "Another computer has saved since." });
           if (Number(had?.rev) !== on) { req.resume(); return newer(); }
-          const all = Number(db.prepare("SELECT COALESCE(SUM(bytes), 0) n FROM saved_accounts").get()!.n);
-          if (all - Number(had!.bytes) + size > SAVED_LIMITS.all) { req.resume(); throw new HttpError(507, "IMPEX has no room for more saved information right now. Everything stays on your computer."); }
+          const mine = Number(had!.bytes), all = Number(db.prepare("SELECT COALESCE(SUM(bytes), 0) n FROM saved_accounts").get()!.n);
+          if (size > mine && all - mine + size > (mine ? SAVED_LIMITS.grown : SAVED_LIMITS.all)) { req.resume(); throw new HttpError(507, "IMPEX has no room for more saved information right now. Everything stays on your computer."); }
           const add = db.prepare("INSERT INTO saved_pieces VALUES (?, ?, ?, ?)"), rev = on + 1;
           try {
             const held = Buffer.allocUnsafeSlow(Math.min(SAVED_LIMITS.piece, size));

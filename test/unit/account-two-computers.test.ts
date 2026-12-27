@@ -218,3 +218,47 @@ test("one address with slow uploads holds one place, and everybody else is serve
     await a.account.save();
   } finally { for (const c of slow) c.destroy(); }
 });
+
+test("a setting that was refused once, was taken later and then cleared stays cleared (E-2272)", async (t) => {
+  const { a, b } = await two(t), real = b.settings.set;
+  b.settings.set = (p) => { if (p.friendliness != null) throw new Error("unknown"); return real(p); };
+  a.settings.set({ friendliness: 70, responseLength: 20 });
+  await save(a, b, a, b);
+  b.settings.set = real;
+  b.settings.set({ friendliness: 70 });
+  await save(b, a, b);
+  b.settings.set({ friendliness: null });
+  await save(b, a, b, a);
+  assert.deepEqual([a.settings.get(), b.settings.get()], [{ responseLength: 20 }, { responseLength: 20 }]);
+});
+
+test("a deleted note is gone as text on both computers, also when the other one had changed it or joins later (E-2273)", async (t) => {
+  const ids: Record<string, string> = { keep: "m_00000001", secret: "m_00000002", one: "m_00000003" }; // as store.ts makes them
+  const note = (name: string, text = name) => ({ id: ids[name], text, createdAt: "2026-12-20T00:00:00Z" });
+  const { a, b } = await two(t, (x, y) => { x.write("memory.json", { items: [note("keep"), note("secret"), note("one")] }); y.write("memory.json", { items: [note("keep")], deletedIds: [ids.secret] }); });
+  await save(a, b, a);
+  assert.deepEqual([a.notes(), b.notes()], [["keep", "one"], ["keep", "one"]]);
+  a.write("memory.json", { items: [note("keep")], deletedIds: [ids.one, ids.secret] });
+  b.write("memory.json", { items: [note("keep"), note("one", "one, changed")], deletedIds: [ids.secret] });
+  await save(a, b, a);
+  assert.deepEqual([a.notes(), b.notes()], [["keep"], ["keep"]]);
+});
+
+test("when all room is taken a new box is refused, and one that is kept already still grows (E-2274)", async (t) => {
+  const { w, a } = await two(t), more = w.computer("c", { ip: "198.51.100.5" }), db = w.accounts.attach((d) => d);
+  const way = (c: string) => ({ auth: c.repeat(43), wrap: "w".repeat(80) });
+  const r = await w.fetcher("198.51.100.9")(`${origin}/api/saved/create`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ name: "stranger", password: way("A"), recovery: way("B") }) });
+  assert.equal(r.status, 200);
+  const fill = (n: number) => db.prepare("UPDATE saved_accounts SET bytes = ? WHERE rev = 0").run(n); // the stranger's row stands for all of them
+  fill(SAVED_LIMITS.all);
+  more.write("contacts.json", { contacts: [{ id: "1", name: "Ann" }] });
+  await more.account.create("anna", PASSWORD);
+  assert.match((await more.account.status()).problem ?? "", /no room/);
+  a.write("contacts.json", { contacts: [{ id: "1", name: randomBytes(3_000).toString("hex") }] });
+  await a.account.save();
+  fill(SAVED_LIMITS.grown);
+  a.write("contacts.json", { contacts: [{ id: "1", name: randomBytes(6_000).toString("hex") }] });
+  await assert.rejects(a.account.save(), /no room/);
+  a.write("contacts.json", { contacts: [] });
+  await a.account.save();
+});

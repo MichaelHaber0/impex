@@ -8,7 +8,7 @@ Status: accepted (2026-12-26, owner: "add save information and all settings a lo
    checked) and a password. Forgetting the password is what the **recovery code** is for: shown once, 25 signs.
 2. **Encrypted before it leaves the computer** (`src/account/crypto.ts`). scrypt makes two keys from name and password: one proves who he is, the
    other opens the data key and never leaves. The service keeps a blinded name, fingerprints of the proofs, the wrapped data key and one encrypted
-   box (4 MB a person, 128 MB in all). Whoever has the service's database can guess passwords, one scrypt each, and nothing else.
+   box (4 MB a person, 128 MB in all; boxes that are already kept may grow up to 192 MB). Whoever has the service's database can guess passwords, one scrypt each, and nothing else.
 3. **The computer's files stay the working copy** (`src/account/saved.ts`). Everything works without an account and while the service is away. Saving is by
    itself: after 20 s, then every 5 minutes when something changed. Two computers are joined in three ways (here, there, what both last agreed on).
    In the background what he did here counts; at a login the account's settings count, and what they replace is kept in `data/account-before/` (last 10).

@@ -101,7 +101,10 @@ function partsOf(name: string, v: Doc): Map<string, unknown> {
 }
 function fromParts(name: string, l: Doc, r: Doc, parts: Map<string, unknown>): Doc {
   const at = LISTS[name];
-  if (at) return { ...mergeDocs(l, r, at.list, at.key), [at.list]: [...parts.values()] };
+  if (at) {
+    const doc = mergeDocs(l, r, at.list, at.key), deleted = new Set(Array.isArray(doc.deletedIds) ? doc.deletedIds.map(String) : []);
+    return { ...doc, [at.list]: [...parts].filter(([id]) => !deleted.has(id)).map(([, item]) => item) }; // a deleted note is not kept as text either
+  }
   if (name !== "lists") return Object.fromEntries(parts);
   const out: Record<string, unknown[]> = {};
   for (const [k, item] of parts) { const [list, text] = JSON.parse(k) as [string, string?]; if (text === undefined) out[list] ??= []; else (out[list] ??= []).push(item); }
@@ -281,6 +284,11 @@ export function join(here: Entries, there: Entries, base: Base, mode: Mode, now:
 }
 
 const weights = new Map<string, number>();
+/** Of the settings this IMPEX could not take, those that still stand here as they did: what has another value now was taken, or he set it. */
+export function stillOdd(p: Places, odd: Odd): Odd {
+  const is = p.settings.get() as Doc;
+  return Object.fromEntries(Object.entries(odd).filter(([k, was]) => (k in is ? printOf(is[k]) : "") === was));
+}
 /** What an entry takes in the box, about. */
 function weightOf(e: Entry): number {
   const text = JSON.stringify(e), k = createHash("sha256").update(text).digest("base64url");

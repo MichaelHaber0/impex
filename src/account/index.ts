@@ -7,7 +7,7 @@ import type { Sealer } from "../secrets/seal.ts";
 import { writeFileAtomic } from "../shared/json-store.ts";
 import { readOwn } from "../shared/own-files.ts";
 import { accountName, easyToGuess, keysFrom, MAX_PASSWORD, MIN_PASSWORD, newDataKey, newRecoveryCode, openBox, recoveryCode, sealBox, unwrapKey, wrapKey } from "./crypto.ts";
-import { asEntries, basisOf, factsHere, join, ownHere, printOf, readHere, signOf, trimmed, writeHere, type Base, type Entries, type Mode, type Odd, type Places } from "./saved.ts";
+import { asEntries, basisOf, factsHere, join, ownHere, printOf, readHere, signOf, stillOdd, trimmed, writeHere, type Base, type Entries, type Mode, type Odd, type Places } from "./saved.ts";
 import { ServiceError, type AccountService } from "./service.ts";
 
 /** Below the service's own 4 MB. */
@@ -201,7 +201,7 @@ export function createAccount(o: AccountOptions): Account {
       done.restart ||= w.restart;
       state.rev = at;
       state.base = basisOf(there);
-      state.odd = { ...state.odd, ...w.odd };
+      state.odd = stillOdd(o, { ...state.odd, ...w.odd });
       if (j.vaults) state.vaults = true; else delete state.vaults;
       keep();
       const all = trimmed(j.all, BOX_AIM);
