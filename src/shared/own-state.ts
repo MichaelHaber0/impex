@@ -52,6 +52,7 @@ const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "ins
 
 /** Files in the data folder a change of which says nothing in his name, or that others write on purpose. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {
+  "dive-phone.json": "IMPEX's window alone writes it (ADR-0457); put back, a phone that was forgotten could see the screen again",
   "dive.key": "IMPEX's window writes it anew at each start, from its own process (ADR-0393); put back, Dive would refuse its own window",
   "log.jsonl": "record", "usage.jsonl": "record", "tasks.jsonl": "record", "strategy.jsonl": "record", "pc-audit.jsonl": "record", "safeword-audit.jsonl": "record", "notify-history.json": "record",
   "claude-spend.jsonl": "a count that only grows, checked against its second copy and the other computer", "claude-spend.json": "the same",

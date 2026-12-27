@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="content-security-policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>Use Dive from my iPhone</title>
+<link rel="stylesheet" href="setup.css">
+<main>
+  <h1>Use Dive from my iPhone</h1>
+  <section id="scan">
+    <p>Point your iPhone's camera at this code and open the link in Safari. Your Face ID then opens this PC's screen on your phone, and nothing else does.</p>
+    <canvas id="qr" width="300" height="300" aria-label="Code for the iPhone's camera"></canvas>
+    <button id="again">New code</button>
+  </section>
+  <section id="code" hidden>
+    <p>Your iPhone is connected. Now text this to IMPEX from that iPhone, so the chat knows which PC is yours:</p>
+    <p id="words"></p>
+  </section>
+  <section id="done" hidden>
+    <p>All set. Text <b>FaceTime me</b> to IMPEX whenever you want to see this PC. It has to be on, with IMPEX running.</p>
+  </section>
+  <p id="note" role="status"></p>
+  <button id="forget" hidden>Forget all phones</button>
+</main>
+<script src="setup.js"></script>
+</html>

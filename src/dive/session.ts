@@ -40,6 +40,8 @@ export const FromWindow = z.discriminatedUnion("t", [
   /** The user is writing into the bar's box: the keyboard is theirs until it says off. What they wrote goes before that. */
   z.object({ t: z.literal("typing"), on: z.boolean() }),
   z.object({ t: z.literal("stop") }),
+  /** The screen is shown on the user's phone from now on, or no longer (ADR-0457): `cover` says when it must not be. */
+  z.object({ t: z.literal("phone"), on: z.boolean() }),
   z.object({ t: z.literal("review"), id: z.number(), ok: z.boolean() }),
   z.object({ t: z.literal("settings"), change: SettingsChange }),
 ]);
@@ -66,6 +68,8 @@ export type ToWindow =
   /** The steps are over. `taken`: the user has the mouse or keyboard themselves, so the bar must not take the keyboard. */
   | { t: "acted"; taken?: true }
   | { t: "note"; text: string }
+  /** While the screen is on the phone: passwords can be seen on it, or nobody can say whether some can. */
+  | { t: "cover"; on: boolean }
   | { t: "settings"; settings: DiveSettings }
   | { t: "ping" }
   | { t: "end"; why: string };
@@ -111,6 +115,8 @@ const BACK_MS = 60_000, BACK_LONGEST_MS = 15 * 60_000;
 const LISTED = 90;
 /** A picture is a moment older than the time it came onto the film. */
 const FILM_MS = 1000;
+/** How often it is asked whether the phone may show the screen. */
+const COVER_MS = 400;
 /** What cannot be done twice. */
 const DONE: Partial<Record<Kind, string>> = { send: "sent", delete: "deleted", pay: "paid", end: "ended" };
 /** So many steps for one wish are a long job: it becomes a goal, so that nothing ends it halfway. */
@@ -167,7 +173,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const rest = () => { if (!closed && !stopped && !acting && !reviews.size) show(thinking ? "thinking" : "listening"); };
   const quiet = createQuiet({
     text: (text) => say({ t: "said", text, done: false }), done: () => say({ t: "said", text: "", done: true }),
-    voice: (pcm) => { if (settings.speak) say({ t: "voice", d: pcm.toString("base64") }); },
+    voice: (pcm) => { if (settings.speak || onPhone) say({ t: "voice", d: pcm.toString("base64") }); },
   });
   let ownTry = false; // IMPEX, not the user, asked the model to go on
   let forWish = 0; // steps done since they last asked for something
@@ -259,6 +265,24 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     acting?.abort();
     say({ t: "note", text: `The Windows helper ${when}. Without it I ${hands ? "can't use the mouse and keyboard, and I " : ""}don't look at the screen, because I couldn't tell whether your passwords are on it. Close and open me to try again.` });
     isUp();
+  }
+  function openEyes(): void {
+    if (eyes || !(eyes = parts.eyes?.(onHands))) return;
+    starting();
+    void eyes.secret(now()).then(isUp, (e: unknown) => lost(e instanceof Error ? e.message : String(e), "did not start"));
+  }
+  /** What the phone shows is a film, so it is asked again and again; other people may be in that call. */
+  let onPhone = false, covered: boolean | undefined, asks: NodeJS.Timeout | undefined;
+  async function watchFilm(): Promise<void> {
+    clearTimeout(asks);
+    if (closed || !onPhone) return;
+    openEyes();
+    const cover = eyes ? handsGone !== undefined || (await eyes.secret(now()).then(Boolean, () => true)) : false;
+    if (closed || !onPhone) return;
+    if (cover !== covered) say({ t: "cover", on: covered = cover });
+    clearTimeout(asks);
+    asks = setTimeout(() => void watchFilm(), COVER_MS);
+    asks.unref();
   }
   const arm = () => hands?.arm({ own: open.own, speed: settings.mouseSpeed }).catch((e: unknown) => lost(e instanceof Error ? e.message : String(e), "did not start")).finally(isUp);
 
@@ -719,10 +743,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     show("connecting");
     const mode = forced ?? settings.mode ?? "private"; // the window asks before the first time; without an answer nothing goes to Google
     const withHands = Boolean(hands && !handsGone);
-    if (mode === "live" && !eyes && (eyes = parts.eyes?.(onHands))) { // only now somebody looks
-      starting();
-      void eyes.secret(now()).then(isUp, (e: unknown) => lost(e instanceof Error ? e.message : String(e), "did not start"));
-    }
+    if (mode === "live") openEyes(); // only now somebody looks
     const setup: BrainSetup = {
       hands: withHands, speed: settings.modelSpeed,
       instructions: divePrompt({
@@ -815,6 +836,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         case "text": typed(m.text, m.from === "phone"); break;
         case "typing": writes(m.on); break;
         case "stop": stop(); break;
+        case "phone": onPhone = m.on; covered = undefined; void watchFilm(); break;
         case "review": reviews.get(m.id)?.answer(m.ok ? "yes" : "no"); break;
         case "settings": try { change(m.change); } catch (e) { say({ t: "note", text: e instanceof Error ? e.message : String(e) }); } break;
       }

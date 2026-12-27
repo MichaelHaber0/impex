@@ -28,6 +28,36 @@ test("E-1320: \"stop\" means what IMPEX is doing; only STOP in capitals disconne
   assert.match(s.texts(alice).at(-1)!, /disconnected and this conversation's IMPEX data is deleted/);
 });
 
+// ---- The person's own PC on their iPhone (ADR-0457) ----
+
+test("\"FaceTime me\" is about the person's own PC: tied by its code, their texts go to it during a call, and STOP ends the tie", async (t) => {
+  const s = await setup(t, async () => ({ text: "from the model" })), PC = "/call/pc", signal = AbortSignal.timeout(20_000);
+  const account = await s.pair(alice); await s.pair(bob);
+  const pc = async (method: string, route: string, name?: { id: string; secret: string }, body?: object) => (await fetch(`${s.base}${PC}/${route}`, { method, signal, headers: { "x-impex-client-ip": "203.0.113.7", ...(name ? { authorization: `Bearer ${name.id}.${name.secret}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) })).json() as Promise<any>;
+  assert.match((await s.say(alice, "FaceTime me"))[0]!, /Connect it once/);
+  const mine = await pc("POST", "register", undefined, {}), { code } = await pc("POST", "code", mine, {});
+  assert.match((await s.say(alice, `my pc ${code}`))[0]!, /Your PC is connected/);
+  assert.deepEqual((await pc("GET", "wait", mine)).items, [{ t: "tied" }]);
+  assert.ok((await s.say(alice, "FaceTime me"))[0]!.includes(`${origin}${PC}#${mine.id}`));
+  assert.match((await s.say(bob, "FaceTime me"))[0]!, /Connect it once/, "nobody else's PC");
+  await pc("POST", "live", mine, { on: true });
+  const answers = s.texts(alice).length, models = s.asked.length;
+  await s.text(alice, "open the calculator");
+  assert.deepEqual((await pc("GET", "wait", mine)).items, [{ t: "text", text: "open the calculator" }]);
+  await s.text(alice, "stop");
+  assert.deepEqual((await pc("GET", "wait", mine)).items, [{ t: "text", text: "stop" }]);
+  await s.settle();
+  assert.deepEqual([s.texts(alice).length, s.asked.length], [answers, models], "no text back, and no model saw it");
+  assert.equal((await s.say(bob, "open the calculator"))[0], "from the model");
+  const page = await fetch(`${s.base}${PC}`, { signal });
+  assert.match(page.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  assert.match(await page.text(), /Your PC on your iPhone/);
+  assert.equal(s.line.pc!.tied(account), true);
+  await s.text(alice, "STOP");
+  await s.settle();
+  assert.equal(s.line.pc!.tied(account), false);
+});
+
 // ---- Calls ----
 
 /** The call page's own requests, with the host and origin the proxy passes on. */

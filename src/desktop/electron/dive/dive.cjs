@@ -14,8 +14,8 @@ const FONT = path.join(__dirname, "..", "..", "..", "http", "web", "font.woff2")
 const LEAVES_OUT = process.platform !== "win32" || Number(os.release().split(".")[2]) >= 19041;
 const MIC_SETTINGS = { win32: "ms-settings:privacy-microphone", darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone" };
 
-/** `address`: how to ask IMPEX; `dataDir()`: its data folder; `tell`: a notification. */
-function createDive({ address, dataDir, tell }) {
+/** `address`: how to ask IMPEX; `dataDir()`: its data folder; `tell`: a notification. `closed()`: it closed while the phone showed it. */
+function createDive({ address, dataDir, tell, closed = () => {}, setUpPhone }) {
   let bar = null, glass = null, link = null;
   let shown = null; // the display that is watched
   let top = false, moved, wayTimer = null;
@@ -27,6 +27,7 @@ function createDive({ address, dataDir, tell }) {
   let retry = null;
   let silentSince = 0, talkingSince = 0; // no answer from IMPEX, or a session with it
   let ready = false; // the bar's page listens
+  let phone = null; // tells the owner's phone what goes on, while it shows this screen (ADR-0457)
   const code = randomBytes(32).toString("hex");
   const askImpex = (route, init) => address.ask(route, { ...init, headers: { "x-impex-window": code } });
 
@@ -79,16 +80,24 @@ function createDive({ address, dataDir, tell }) {
   async function watchScreen(look) {
     clearInterval(listTimer);
     lists = [];
+    if (phone) void showPhone();
     if (!live) return toBar({ t: "watch" });
     if (LISTS) { await listWindows(); clearInterval(listTimer); listTimer = setInterval(() => void listWindows(), 700); }
     try {
-      const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
-      const all = displays();
-      const source = sources.find((s) => s.display_id === String(shown.id)) ?? sources[Math.max(0, all.findIndex((d) => d.id === shown.id))] ?? sources[0];
-      if (!source) throw new Error("no screen to watch");
-      const p = pixels(shown);
-      toBar({ t: "watch", source: source.id, w: p.w, h: p.h, ...(look === undefined ? {} : { look }) });
+      toBar({ t: "watch", ...await sourceOf(shown), ...(look === undefined ? {} : { look }) });
     } catch { toBar({ t: "note", text: "I can't see the screen: Windows gave no picture of it." }); }
+  }
+  async function sourceOf(display) {
+    const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
+    const source = sources.find((s) => s.display_id === String(display.id)) ?? sources[Math.max(0, displays().findIndex((d) => d.id === display.id))] ?? sources[0];
+    if (!source) throw new Error("no screen to watch");
+    const p = pixels(display);
+    return { source: source.id, w: p.w, h: p.h };
+  }
+  /** The phone gets the screen by its own film, also when no picture goes to Google. */
+  async function showPhone() {
+    const to = phone;
+    try { const source = await sourceOf(shown); if (phone === to) to?.({ t: "source", source }); } catch { to?.({ t: "note", text: "This PC gives no picture of its screen." }); }
   }
   // Before a picture goes to Google IMPEX makes sure that no window with passwords could be seen in it. On Windows its helper watches the
   // screen; elsewhere it gets the titles of all windows, as they were before and after. A Wayland desktop asks the user each time a program
@@ -140,9 +149,10 @@ function createDive({ address, dataDir, tell }) {
         live = false;
         toBar({ t: "watch" });
         toGlass({ t: "clear" });
+        phone?.({ t: "cover", on: true }); // nobody says now whether passwords can be seen
         if (talkingSince && Date.now() - talkingSince > 30_000) silentSince = 0; // one that breaks at once again and again is not up
         talkingSince = 0;
-        if (said) toBar({ t: "ended", text: why });
+        if (said) over(why);
         else tryAgain(connect, why);
       },
     });
@@ -150,13 +160,17 @@ function createDive({ address, dataDir, tell }) {
     void mine.open({ screen: pixels(shown), screens: displays().length, all: shapes(), own: [process.pid] });
   }
 
+  /** It is the user's turn. On the phone too. */
+  function over(text) { toBar({ t: "ended", text }); phone?.({ t: "state", state: "stopped" }); phone?.({ t: "note", text }); }
+
   /** IMPEX is starting, restarting or was updated: a while of trying, then it is the user's turn. */
   function tryAgain(what, why) {
     if (!alive(bar)) return;
     silentSince ||= Date.now();
     const text = waiting(Date.now() - silentSince);
-    if (!text) return toBar({ t: "ended", text: why });
+    if (!text) return over(why);
     toBar({ t: "offline", text });
+    phone?.({ t: "note", text });
     retry = setTimeout(what, 2000);
   }
 
@@ -166,11 +180,11 @@ function createDive({ address, dataDir, tell }) {
     writeCode(dataDir(), code);
     try { const a = await askImpex("/v1/dive"); if (a.ok) status = await a.json(); else if (a.status === 403) refused = (await a.json()).error; } catch { /* not up yet */ }
     if (!alive(bar)) return;
-    if (refused) return toBar({ t: "ended", text: refused });
+    if (refused) return over(refused);
     if (!status) return tryAgain(begin, "IMPEX does not answer.");
     use(status.settings);
     toBar({ t: "status", status: { ...status, keys: keys() } });
-    if (!status.settings.mode) return; // the first time: the user chooses who looks at the screen, before anything is sent
+    if (!status.settings.mode) return void phone?.({ t: "note", text: "Dive has to be set up once at the PC: choose there who looks at the screen." }); // the first time: the user chooses who looks at the screen, before anything is sent
     connect();
   }
 
@@ -180,9 +194,14 @@ function createDive({ address, dataDir, tell }) {
     toGlass({ t: "settings", settings: next });
   }
 
+  const FOR_PHONE = ["voice", "hush", "state", "heard", "said", "note", "pointer", "review", "reviewed", "cover"];
   function heard(m) {
+    if (phone && FOR_PHONE.includes(m.t)) phone(m);
+    // During a call the owner is not in this room: neither its loudspeaker nor its microphone is used.
+    if (phone && m.t === "voice") return;
     switch (m.t) {
-      case "open": talkingSince = Date.now(); use(m.settings); break;
+      case "cover": return;
+      case "open": talkingSince = Date.now(); use(m.settings); if (phone) link.send({ t: "phone", on: true }); break;
       case "settings": use(m.settings); break;
       case "mode": live = m.mode === "live"; void watchScreen(); break;
       case "look": {
@@ -196,8 +215,29 @@ function createDive({ address, dataDir, tell }) {
       case "acted": if (!m.taken) acted(); break; // they have the keyboard: the rest of what they type must not land here
       case "hush": toGlass({ t: "clear" }); break;
     }
-    toBar(m);
+    toBar(phone && m.settings ? { ...m, settings: { ...m.settings, mic: false } } : m);
   }
+
+  // ---------- on the owner's phone ----------
+  /** From now on `to` hears what goes on, and this screen's microphone and loudspeaker rest. */
+  function showOn(to) {
+    phone = to;
+    if (!alive(bar)) open(); else if (link) link.send({ t: "phone", on: true }); else { clearTimeout(retry); silentSince = 0; void begin(); }
+    toBar({ t: "mic", on: false });
+    void showPhone();
+  }
+  function hide() {
+    if (!phone) return;
+    phone = null;
+    link?.send({ t: "phone", on: false });
+    toBar({ t: "mic", on: Boolean(link && settings.mic) });
+  }
+  /** Written on the phone. A yes in it lets nothing go that waits for a click here (src/dive/session.ts). */
+  function text(words) {
+    typedLast = false;
+    if (link) link.send({ t: "text", text: words, from: "phone" }); else { clearTimeout(retry); silentSince = 0; void begin(); phone?.({ t: "note", text: "Dive is starting again. Say that once more in a moment." }); }
+  }
+  const sound = (bytes) => link?.send({ t: "audio", d: bytes.toString("base64") });
   const share = (p) => ({ x: ((p.x - shown.bounds.x) / shown.bounds.width) * 1000, y: ((p.y - shown.bounds.y) / shown.bounds.height) * 1000 });
 
   /** The hands are about to press where the bar is: it goes to the other end of the screen, and back a little after the job. */
@@ -239,9 +279,12 @@ function createDive({ address, dataDir, tell }) {
     link?.close();
     link = null;
     live = false;
+    const calling = phone;
+    phone = null;
     const old = [bar, glass];
     bar = glass = null;
     for (const w of old) if (alive(w)) w.destroy();
+    if (calling) closed(); // the call ends with it
   }
   const isOpen = () => alive(bar);
   const toggle = () => (isOpen() ? close() : open());
@@ -283,16 +326,18 @@ function createDive({ address, dataDir, tell }) {
     switch (m.t) {
       case "ready": if (!ready) { ready = true; place(); bar.show(); bar.focus(); glass.showInactive(); silentSince = 0; void begin(); } break;
       case "size": size = { w: Math.ceil(m.w), h: Math.ceil(m.h) }; place(); break;
-      case "sound": link?.send({ t: "audio", d: Buffer.from(m.d).toString("base64") }); break;
+      case "sound": if (!phone) link?.send({ t: "audio", d: Buffer.from(m.d).toString("base64") }); break;
       case "picture": void picture(m).then(() => { if (m.all) { together?.(); together = null; } }); break;
       case "text": typedLast = true; if (link) link.send({ t: "text", text: m.text }); break;
       case "spoken": typedLast = false; break;
       case "busy": busy = Boolean(m.on); break;
-      case "mic": case "stop": case "review": case "typing": link?.send(m); break;
+      case "mic": if (phone) { if (m.on) toBar({ t: "mic", on: false }); } else link?.send(m); break;
+      case "stop": case "review": case "typing": link?.send(m); break;
       case "settings": change(m.change); break;
       case "forget": void ask("/v1/dive/forget", {}); break;
       case "again": clearTimeout(retry); silentSince = 0; void begin(); break;
       case "mic-settings": if (MIC_SETTINGS[process.platform]) void shell.openExternal(MIC_SETTINGS[process.platform]); break;
+      case "phone": setUpPhone?.(); break;
       case "close": close(); break;
     }
   });
@@ -324,7 +369,7 @@ function createDive({ address, dataDir, tell }) {
     app.on("will-quit", () => { globalShortcut.unregisterAll(); });
     app.on("before-quit", close);
   }
-  return { start, up, open, close, toggle, isOpen, shortcut: () => shortcut };
+  return { start, up, open, close, toggle, isOpen, shortcut: () => shortcut, phone: { isOpen, close, show: showOn, hide, text, sound } };
 }
 
 module.exports = { createDive };

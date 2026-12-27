@@ -40,6 +40,8 @@ on:
       # IMPEX Dive (ADR-0393): its hands are Windows' own mouse and keyboard.
       - "src/dive/**"
       - "scripts/dive-*.ts"
+      - "scripts/check-phone.ts"
+      - "src/phone/**"
       - "scripts/fake-live.ts"
       - "test/unit/dive-*.test.ts"
       - "test/unit/start-and-end.test.ts"
@@ -131,6 +133,28 @@ jobs:
         with:
           name: dive-pictures
           path: dive-pictures
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Dive on the owner's iPhone (ADR-0457): the call's window in the real Electron, with stand-ins for Apple's page and the phone.
+  phone:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm install --no-save --no-audit --no-fund playwright-core@1.57.0
+      - run: node scripts/check-phone.ts --shots phone-pictures
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: phone-pictures
+          path: phone-pictures
           if-no-files-found: ignore
           retention-days: 7
 

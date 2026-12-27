@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Your PC on your iPhone</title>
+<link rel="stylesheet" href="/call/pc/pc.css">
+<main id="main">
+  <h1 id="title">Your PC on your iPhone</h1>
+  <p id="says" role="status">One moment…</p>
+
+  <section id="pair" hidden>
+    <button id="connect" class="go">Connect with Face ID</button>
+  </section>
+
+  <section id="code" hidden>
+    <p id="words"></p>
+    <button id="copy" class="go">Copy it</button>
+  </section>
+
+  <section id="start" hidden>
+    <div id="new" hidden>
+      <p>I need a FaceTime link from you, only this once. In the FaceTime app tap <b>New FaceTime</b>, then <b>Create Link</b> (or <b>Create Link</b> at the top) and <b>Copy</b>. Paste it here:</p>
+      <input id="link" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://facetime.apple.com/join#…" aria-label="Your FaceTime link">
+    </div>
+    <button id="facetime" class="go">Show it on FaceTime</button>
+    <button id="here">Show it here instead</button>
+    <button id="other" class="plain" hidden>Use another FaceTime link</button>
+  </section>
+
+  <section id="calling" hidden>
+    <a id="join" class="go" hidden>Open FaceTime</a>
+    <ol id="how" hidden>
+      <li>Join the call.</li>
+      <li>When <b>IMPEX</b> asks to join, tap the check mark.</li>
+      <li>Say what to do, or text it in your chat with IMPEX.</li>
+    </ol>
+  </section>
+
+  <section id="live" hidden>
+    <video id="screen" autoplay playsinline></video>
+    <form id="tell"><input id="text" autocomplete="off" maxlength="8000" enterkeyhint="send" placeholder="Tell it what to do" aria-label="Tell it what to do"><button class="go">Send</button></form>
+    <div class="row"><button id="mic" aria-pressed="false">Microphone is off</button><button id="end">End</button></div>
+  </section>
+
+  <button id="again" class="go" hidden>Try again</button>
+</main>
+<script src="/call/pc/pc.js"></script>
+</html>

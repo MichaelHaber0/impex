@@ -1822,10 +1822,15 @@
     "src/dive/windows/Hands.cs",
     "src/desktop/electron/dive/dive.cjs",
     "scripts/dive-steps.ts",
-    "scripts/dive-hands-check.ts"
+    "scripts/dive-hands-check.ts",
+    "src/phone/relay.ts",
+    "src/desktop/electron/dive/phone/phone.cjs",
+    "scripts/check-phone.ts"
    ],
    "checks": {
     "units": [
+     "test/unit/phone-pc.test.ts",
+     "test/unit/phone-words.test.ts",
      "test/unit/dive-policy.test.ts",
      "test/unit/dive-goal.test.ts",
      "test/unit/dive-store.test.ts",
@@ -1843,7 +1848,7 @@
     "E-1810",
     "E-1811"
    ],
-   "gaps": "Seen with the real window, the real mouse and keyboard and a pretend Google Live API on GitHub's Windows and in a Linux container. Never with Google's real live model, a real microphone, several screens, other scaling than 100 %, or on the owner's PC. Hands on Windows only; no iPhone, nothing on the texting lines."
+   "gaps": "On an iPhone (ADR-0457) never with a real phone or past Apple's waiting room. Seen with the real window, the real mouse and keyboard and a pretend Google Live API on GitHub's Windows and in a Linux container. Never with Google's real live model, a real microphone, several screens, other scaling than 100 %, or on the owner's PC. Hands on Windows only; no iPhone, nothing on the texting lines."
   },
   {
    "id": "windows-download",

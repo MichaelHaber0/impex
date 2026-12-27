@@ -19,6 +19,7 @@ const { watchFolder } = require("./changes.cjs");
 const { installedAt, NEWER } = require("./installed.cjs");
 const { createKeeper, createOutput, helperAtWork, nodeProgram } = require("./keeper.cjs");
 const { createDive } = require("./dive/dive.cjs");
+const { createPhone } = require("./dive/phone/phone.cjs");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const WEB = path.join(ROOT, "src", "http", "web");
@@ -135,7 +136,8 @@ function notify(title, body, clicked = () => openAgain(false)) {
 const tellOwner = (why) => notify("IMPEX does not answer", `${why.split("\n")[0] || "It stops or does not start."} IMPEX keeps trying by itself.`);
 
 // IMPEX Dive (ADR-0393): talks with the user about their screen and works on it, from anywhere, with its own keys.
-const dive = createDive({ address, dataDir, tell: notify });
+const dive = createDive({ address, dataDir, tell: notify, closed: () => phone.end(), setUpPhone: () => phone.open() });
+const phone = createPhone({ dataDir, dive: dive.phone, tell: notify }); // the same, seen and heard on the owner's iPhone (ADR-0457)
 const DIVE_LINK = "impex://dive"; // the button in the app's page
 
 const keeper = createKeeper({ healthy: address.healthy, start: startImpex, restarting, why: output.lastWords, runs: output.runs, show: showState, tell: tellOwner });
@@ -327,7 +329,7 @@ function makeTray() {
   tray.setToolTip("IMPEX");
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open IMPEX", click: () => showWindow(false) },
-    ...(MAC ? [] : [{ label: "Open Dive", click: () => dive.open() }]), // Dive is not tried on a Mac yet
+    ...(MAC ? [] : [{ label: "Open Dive", click: () => dive.open() }, { label: "Use Dive from my iPhone", click: () => phone.open() }]), // Dive is not tried on a Mac yet
     { label: "Check for updates", click: () => checkForUpdates(true) },
     { label: "Restart IMPEX", click: () => void restartByHand().then((why) => { if (why) notify("IMPEX did not restart", why); }) },
     { type: "separator" },
@@ -367,7 +369,7 @@ app.whenReady().then(() => {
   makeTray();
   createWindow(process.argv.includes("--wake"));
   if (MAC) app.on("activate", () => showWindow(false)); // its icon in the Dock
-  else dive.start();
+  else { dive.start(); phone.start(); }
   if (!MAC && process.argv.includes("--dive")) dive.open();
   // A right click on IMPEX in the taskbar.
   if (process.platform === "win32") app.setUserTasks([{ program: process.execPath, arguments: `"${SELF}" --node="${NODE}" --dive`, iconPath: path.join(SELF, "shortcut.ico"), iconIndex: 0, title: "Open Dive", description: "Talk to IMPEX about your screen" }]);
