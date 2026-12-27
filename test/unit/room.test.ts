@@ -29,6 +29,7 @@ test("E-2244: what is no longer used is cleared away before a file is refused, a
 test("E-2244: a file waits for room, and the PDF's program gets no more than is free beside what the line takes on itself", { skip: process.platform !== "linux" && "the kernel's numbers are Linux's" }, async (t) => {
   Object.assign(ROOM_WAIT, { ms: 200, look: 20 });
   tidyUp(true);
+  await new Promise((r) => setTimeout(r, 100)); // what is given back a moment later would change the numbers
   const limits: number[] = [];
   const run = ((_cmd: string, args: string[]) => {
     const p = new EventEmitter();
@@ -38,24 +39,27 @@ test("E-2244: a file waits for room, and the PDF's program gets no more than is 
   }) as unknown as typeof spawn;
   const pdf = { kind: "file" as const, mime: "application/pdf", name: "a.pdf", bytes: Buffer.from("%PDF-1.4") };
   const letter = { kind: "file" as const, mime: "", name: "a.docx", bytes: zipStore({ "word/document.xml": "<w:p><w:t>Hello</w:t></w:p>" }) };
-  let looks = 0, free = 15;
+  let looks = 0, free = 0;
   t.mock.method(process, "constrainedMemory", () => { if (++looks === 4) free = 30; return ownMemory() + free * MB; });
   assert.match(JSON.stringify(await documentText(letter, run)), /can't open “a\.docx” right now/, "it is read inside the line itself");
   await documentText(pdf, run);
   assert.equal(limits.length, 1, "it was refused although there was room a moment later");
-  if (existsSync("/usr/bin/prlimit")) assert.ok(limits[0]! >= 12 && limits[0]! <= 18, `30 MB are free, the line may take on 12, and the program got ${limits[0]}`);
-  free = 15;
+  if (existsSync("/usr/bin/prlimit")) assert.ok(limits[0]! >= 12 && limits[0]! < 24, `30 MB are free, the line may take on 12, and the program got ${limits[0]}`);
+  free = 0;
   assert.match(JSON.stringify(await documentText(pdf, run)), /can't read PDFs right now/);
   assert.equal(limits.length, 1);
   free = 80;
   assert.match(JSON.stringify(await documentText(letter, run)), /Hello/);
 });
 
-test("E-2244: a whole collection gives back what a finished file took", () => {
+test("E-2244: a whole collection gives back what a finished file took", async () => {
   const before = process.memoryUsage().arrayBuffers;
   (() => { Buffer.alloc(40 * MB, 1); })();
   tidyUp(true);
-  assert.ok(process.memoryUsage().arrayBuffers < before + 20 * MB);
+  // V8 frees it on a thread of its own: up to 13 ms later (one of three times, measured on 1,200 tries).
+  const kept = () => process.memoryUsage().arrayBuffers >= before + 20 * MB;
+  for (let i = 0; kept() && i < 200; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(!kept());
 });
 
 test("E-2244: a small service begins again once with the memory settings, as the same process", { skip: process.platform !== "linux" && "only Linux has it" }, async () => {

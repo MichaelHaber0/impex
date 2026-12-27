@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { inspectAttachment } from "../../src/photon/attachments.ts";
 import { documentText, MEDIA_LIMITS, toJpeg, toVoiceNote } from "../../src/public/media.ts";
 import { ROOM_WAIT } from "../../src/shared/convert.ts";
-import { MEMORY_SETTINGS, SMALL_FLAGS, smallServiceStart, tidyUp } from "../../src/shared/room.ts";
+import { MEMORY_SETTINGS, ownMemory, SMALL_FLAGS, smallServiceStart } from "../../src/shared/room.ts";
 import { zipStore } from "./zip-helper.ts";
 
 ROOM_WAIT.ms = 0; // a file that does not fit is refused at once here
@@ -114,16 +114,14 @@ test("E-1501: the programs that open strangers' files get little memory, none of
 });
 
 test("E-1502: a program that would not fit beside the service is not started: the sender is told, and the line stays", { skip: process.platform !== "linux" && "the kernel's numbers are Linux's" }, async (t) => {
-  tidyUp(true); // what the tests before left behind would be cleared away and make room
-  const own = Number(/RssAnon:\s+(\d+)/.exec(readFileSync("/proc/self/status", "utf8"))![1]) * 1024;
-  let may = own + 15 * MB; // what the service may use in all
+  let may = 20 * MB; // less than Node alone takes: this process gives back up to 20 MB while the test runs, so a tight number would sometimes fit
   t.mock.method(process, "constrainedMemory", () => may);
   const { started, run } = fakeRun(5);
   assert.match(JSON.stringify(await documentText(pdf, run)), /can't read PDFs right now/);
   assert.equal(await toJpeg(Buffer.from("heic"), run), undefined);
   assert.equal(await toVoiceNote(Buffer.from("wav"), run), undefined);
   assert.equal(started.length, 0, "a program that needs more than is left ends the whole service on the server");
-  for (may of [own + 200 * MB, 0]) { // room enough; no limit known
+  for (may of [ownMemory() + 200 * MB, 0]) { // room enough; no limit known
     await documentText(pdf, run);
     assert.ok(started.pop(), "with room it is read");
   }
