@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { hideContacts } from "../shared/hide-contacts.ts";
-import { jsonFile, objectOf } from "../shared/json-store.ts";
+import { jsonFile, listIn, objectOf } from "../shared/json-store.ts";
 import { ownerName } from "../shared/owner.ts";
 import type { Risk } from "../tools/registry.ts";
 
@@ -194,7 +194,7 @@ export function createDirectiveStore(o: { dataDir: string; asked?: () => readonl
     ...shared, holds: "standing rules",
     parse: (data) => {
       const doc = objectOf(data);
-      const list = Array.isArray(doc.directives) ? (doc.directives as Directive[]).filter((d) => d && typeof d.id === "string" && Array.isArray(d.actions)) : [];
+      const list = listIn<Directive>(doc, "directives").filter((d) => d && typeof d.id === "string" && Array.isArray(d.actions));
       return { ...doc, directives: list };
     },
     empty: () => ({ directives: [] }),

@@ -1,11 +1,19 @@
 // Bugs from Grok's notes on GitHub (E-2235). Mocked: models. The server and the files are real, in a temporary folder.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { formatError, processLine } from "../../src/cli/commands.ts";
+import { mergeDocs } from "../../src/cli/sync.ts";
+import { discoverDocs } from "../../src/goals/acceptance.ts";
+import { savedForm } from "../../src/memory/saved-form.ts";
+import { createSkillStore, seedSkills } from "../../src/memory/skills.ts";
+import { createMemoryStore } from "../../src/memory/store.ts";
+import { createSchedule } from "../../src/scheduler/store.ts";
+import { redactRecord } from "../../src/shared/logger.ts";
 import { hereNote, pathsIn } from "../../src/cli/here.ts";
 import { STATIC_PAGES, startHttpServer } from "../../src/http/server.ts";
 import { ModelError } from "../../src/models/errors.ts";
@@ -185,4 +193,103 @@ test("a damaged conversation harms no other one and is called damaged (GitHub 22
   assert.equal((await get("/v1/sessions/never")).status, 404);
   const log = fs.readFileSync(path.join(app.config.dataDir, "log.jsonl"), "utf8");
   assert.equal(log.match(/session_damaged/g)?.length, 4, "each one told once");
+});
+
+test("GitHub 247: a data file without its list is damage: the last good copy comes back and is never written over", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-shape-"));
+  for (const bad of ['{"items":"oops","jobs":"oops"}', "{}", '{"items":{},"jobs":{}}']) {
+    const warned: string[] = [], warn = (d: string) => void warned.push(d);
+    const notes = path.join(dir, "memory.json"), jobs = path.join(dir, "schedule.json");
+    const m = createMemoryStore(notes, Date.now, warn);
+    m.add("Sam likes tea", "fact");
+    m.add("The office is in Austin", "fact");
+    fs.writeFileSync(notes, bad);
+    const again = createMemoryStore(notes, Date.now, warn);
+    assert.ok(again.list().some((x) => x.text === "Sam likes tea"), bad);
+    again.add("The car is blue", "fact");
+    assert.doesNotMatch(fs.readFileSync(`${notes}.bak`, "utf8"), /oops/);
+    assert.ok(createMemoryStore(notes).list().length >= 2);
+
+    fs.writeFileSync(`${jobs}.bak`, JSON.stringify({ jobs: [{ id: "j_1", objective: "water the plants", nextRunAt: "2030-01-01T00:00:00Z" }] }));
+    fs.writeFileSync(jobs, bad);
+    assert.deepEqual(createSchedule(jobs, Date.now, warn).list().map((j) => j.id), ["j_1"], bad);
+    assert.equal(warned.length, 2, "and he is told");
+    fs.rmSync(dir, { recursive: true });
+    fs.mkdirSync(dir);
+  }
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("GitHub 248: two processes that add notes at the same time lose none", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-two-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "memory.json"), store = new URL("../../src/memory/store.ts", import.meta.url).href;
+  const one = (who: string) => new Promise<void>((resolve, reject) => {
+    const code = `import { createMemoryStore } from ${JSON.stringify(store)}; const m = createMemoryStore(${JSON.stringify(file)});
+      await new Promise((r) => setTimeout(r, 300)); for (let i = 0; i < 20; i++) { m.add("${who} number " + i + " is a colour", "fact"); await new Promise((r) => setTimeout(r, 5)); }`;
+    spawn(process.execPath, ["--input-type=module-typescript", "-e", code], { stdio: "inherit" }).on("exit", (c) => (c === 0 ? resolve() : reject(new Error(`exit ${c}`))));
+  });
+  await Promise.all([one("Alpha"), one("Beta")]);
+  const kept = createMemoryStore(file).list().map((m) => m.text);
+  assert.equal(kept.filter((x) => x.startsWith("Alpha")).length, 20);
+  assert.equal(kept.filter((x) => x.startsWith("Beta")).length, 20);
+});
+
+test("GitHub 324: a built-in skill he deleted stays deleted, until he wants it back", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-skill-")), file = path.join(dir, "skills.json");
+  const start = () => { const s = createSkillStore(file); seedSkills(s); return s; };
+  const first = start(), n = first.list().length, name = first.list().find((s) => s.origin === "builtin" && s.name !== "improve-yourself")!.name, kept = first.get(name)!;
+  assert.equal(first.remove(name), true);
+  assert.equal(start().get(name), undefined);
+  assert.equal(start().list().length, n - 1);
+  const other = mergeDocs(JSON.parse(fs.readFileSync(file, "utf8")), { version: 1, skills: [kept] }, "skills", "name"); // his other machine still has it
+  fs.writeFileSync(file, JSON.stringify(other));
+  assert.equal(start().get(name), undefined);
+  start().putBack(kept);
+  assert.equal(start().get(name)?.steps, kept.steps);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("GitHub 285: a checklist written in the same moment as the goal counts as the goal's", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-doc-")), at = Date.now(), file = path.join(dir, "acceptance.md");
+  fs.writeFileSync(file, "- [x] done\n");
+  fs.utimesSync(file, new Date(at - 8), new Date(at - 8));
+  assert.deepEqual(discoverDocs([dir], at), [file]);
+  fs.utimesSync(file, new Date(at - 60_000), new Date(at - 60_000));
+  assert.deepEqual(discoverDocs([dir], at), [], "one from before is not");
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("GitHub 246: a password he named is not kept where a model's thoughts repeat it", () => {
+  const bare = "fake values (FakeWifi-QA-1122, ghp_FAKEtest1234567890)";
+  const said = savedForm({ messages: [
+    { role: "user" as const, text: "Remember that my wifi password is FakeWifi-QA-1122 and my GitHub token is ghp_FAKEtest1234567890." },
+    { role: "assistant" as const, text: "I keep no passwords.", native: { provider: "groq" as const, content: { reasoning: bare, reasoning_details: [{ text: bare }] } } },
+  ] }, (t) => redactRecord(t, []), (t) => t);
+  assert.doesNotMatch(JSON.stringify(said), /FakeWifi|FAKEtest/);
+  const plain = { messages: [{ role: "user" as const, text: "The password is required. Is the token bucket full? The year 2026 counts." }, { role: "assistant" as const, text: "The bucket is full in 2026; required." }] };
+  assert.deepEqual(savedForm(plain, (t) => redactRecord(t, []), (t) => t), plain);
+});
+
+test("GitHub 244, 339: a new conversation can be written to before its first answer, and a restart keeps what he wrote", async () => {
+  const slow = { delayMs: 20_000, then: { reply: "never" } };
+  const { app } = testApp({ gemini: [slow, slow], groq: [slow, slow] });
+  const srv = await startHttpServer(app, { token: TOKEN, port: 0 });
+  const post = (route: string, body: object) => fetch(`http://127.0.0.1:${srv.port}${route}`, { method: "POST", headers: HEADERS, body: JSON.stringify(body) });
+  const first = await post("/v1/messages", { text: "Write a story about Mira.", stream: true, freeOnly: true });
+  const reader = first.body!.getReader(), text = new TextDecoder();
+  let seen = "";
+  while (!seen.includes("\n")) seen += text.decode((await reader.read()).value);
+  const session = (JSON.parse(seen.split("\n")[0]!) as { session: string }).session;
+  const now = await (await fetch(`http://127.0.0.1:${srv.port}/v1/sessions/${session}`, { headers: HEADERS })).json() as { busy: boolean };
+  assert.equal(now.busy, true);
+  const second = await post("/v1/messages", { text: "What is her name?", session, stream: true, freeOnly: true });
+  assert.equal(second.status, 200);
+  await wait(300);
+  await srv.close();
+  for (;;) { const { value, done } = await reader.read(); if (done) break; seen += text.decode(value); }
+  assert.match(seen, /Your message is kept in the conversation/);
+  await second.text().catch(() => "");
+  const kept = app.sessions.load(session)?.messages.filter((m) => m.role === "user" && !m.internal).map((m) => m.text);
+  assert.ok(kept?.includes("Write a story about Mira."), JSON.stringify(kept));
 });

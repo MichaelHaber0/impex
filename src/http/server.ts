@@ -920,7 +920,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { steered: true, ...told });
       }
       if (route.startsWith("/v1/sessions/") && get) {
-        const id = route.slice("/v1/sessions/".length), s = app.sessions.load(id);
+        const id = route.slice("/v1/sessions/".length), s = app.sessions.load(id) ?? (running.has(id) ? { id, messages: [] } : undefined); // its first answer is on the way (GitHub 244)
         if (!s) return gone(id, "No such conversation.");
         const busy = running.has(s.id);
         // What Michael and IMPEX said; tool traffic and IMPEX's notes to itself are left out.
@@ -1215,7 +1215,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (!parsed.relayed && !parsed.via && !parsed.spoken && !onlyStops(parsed.text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
       if (who.money(req)) parsed.freeOnly = true;
       const fresh = parsed.session ? undefined : app.orchestrator.createSession();
-      if (parsed.session && !app.sessions.load(parsed.session)) return gone(parsed.session, `Unknown session ${parsed.session}.`);
+      if (parsed.session && !running.has(parsed.session) && !app.sessions.load(parsed.session)) return gone(parsed.session, `Unknown session ${parsed.session}.`);
       const sessionId = parsed.session ?? fresh!.id;
       const his = !parsed.relayed && !parsed.via;
       const { left, note, shown } = his && !parsed.spoken ? hear(parsed.text, parsed.session) : strip(parsed.text);
@@ -1326,7 +1326,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!parsed.stream) throw e;
         const kind = e instanceof ModelError ? e.kind : "INTERNAL";
         if (!(e instanceof ModelError)) app.logger.error("http_error", { detail: e instanceof Error ? e.message : String(e) });
-        emit({ type: "error", kind, error: stoppedByRestart(ac.signal) ? "IMPEX is restarting. It goes on with this by itself when it is back." : e instanceof ModelError ? app.logger.redact(e.message) : "Internal error.", attempts: e instanceof ModelError ? e.attempts : [] });
+        emit({ type: "error", kind, error: stoppedByRestart(ac.signal) ? (parsed.scopes || parsed.via === "phone" || parsed.freeOnly ? "IMPEX is restarting, so this was not finished. Your message is kept in the conversation: say \"continue\" there when it is back." : "IMPEX is restarting. It goes on with this by itself when it is back.") : e instanceof ModelError ? app.logger.redact(e.message) : "Internal error.", attempts: e instanceof ModelError ? e.attempts : [] });
         res.end();
       } finally {
         clearInterval(ping);

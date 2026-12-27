@@ -152,7 +152,7 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
         messages: session.messages,
       };
       // Flushed and renamed into place (S-09). No backup copy: one per conversation would double the folder.
-      writeFileAtomic(file(session.id), JSON.stringify(record));
+      writeFileAtomic(file(session.id), JSON.stringify(record), 0o600);
     },
 
     load(id) {

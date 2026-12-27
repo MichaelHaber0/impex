@@ -56,7 +56,10 @@ export function mergeDocs(local: Doc | undefined, remote: Doc | undefined, list:
     ? [...new Set([...memoryDeletionIds(local?.deletedIds), ...memoryDeletionIds(remote?.deletedIds)])].sort()
     : [];
   for (const id of deletedIds) byKey.delete(id);
-  return { ...(remote ?? {}), ...(local ?? {}), ...(seeded ? { seeded } : {}), ...(deletedIds.length ? { deletedIds } : {}), [list]: [...byKey.values()] };
+  // Built-in skills he deleted on either machine (GitHub 324).
+  const names = (d: Doc | undefined) => (list === "skills" && Array.isArray(d?.removed) ? d.removed.filter((n): n is string => typeof n === "string") : []);
+  const removed = [...new Set([...names(local), ...names(remote)])].sort();
+  return { ...(remote ?? {}), ...(local ?? {}), ...(seeded ? { seeded } : {}), ...(deletedIds.length ? { deletedIds } : {}), ...(removed.length ? { removed } : {}), [list]: [...byKey.values()] };
 }
 
 /** Why a file must not be merged this time, or undefined. connections.json: a copy by older code still holds sign-ins. */

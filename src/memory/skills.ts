@@ -2,7 +2,7 @@
 // Only names and one-line descriptions go into the prompt; the steps are loaded on demand with
 // use_skill, so many skills cost almost nothing until one is needed. Stored in data/skills.json.
 import fs from "node:fs";
-import { jsonFile, objectOf } from "../shared/json-store.ts";
+import { jsonFile, listIn, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
@@ -37,6 +37,8 @@ export interface SkillStore {
   get(name: string): Skill | undefined;
   save(name: string, description: string, steps: string, origin?: Skill["origin"], isPrivate?: boolean): { skill: Skill; created: boolean };
   remove(name: string): boolean;
+  /** A built-in skill he deleted: it does not come back by itself. */
+  removed(name: string): boolean;
   /** Puts a skill back as it was (undo, E-2232). */
   putBack(s: Skill): void;
   /** Count a use (most-used skills are listed first). */
@@ -54,18 +56,22 @@ const said = (s: Skill, text: string): string => (s.origin === "builtin" ? own(t
 export function createSkillStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): SkillStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // A damaged file is kept aside for inspection and the last good copy restored (S-09, src/shared/json-store.ts).
-  const disk = jsonFile<{ version?: number; skills: Skill[] }>(file, {
+  const disk = jsonFile<{ version?: number; skills: Skill[]; removed?: string[] }>(file, {
     holds: "skills", indent: 2, now, ...(warn ? { warn } : {}),
     parse: (data) => {
-      const d = objectOf(data);
-      return { skills: Array.isArray(d.skills) ? (d.skills as Skill[]) : [] };
+      const { removed } = objectOf(data);
+      const names = Array.isArray(removed) ? removed.filter((n): n is string => typeof n === "string") : [];
+      return { skills: listIn<Skill>(data, "skills").filter((s) => s && typeof s.name === "string" && !(s.origin === "builtin" && names.includes(s.name))), removed: names };
     },
     empty: () => ({ skills: [] }),
   });
-  let skills: Skill[] = disk.read().skills;
+  const start = disk.read();
+  let skills: Skill[] = start.skills;
+  /** Built-in skills he deleted: IMPEX brings its own skills with it at every start, and brought these back too (GitHub 324). */
+  let removed = start.removed ?? [];
 
   function persist(): void {
-    disk.write({ version: 1, skills });
+    disk.write({ version: 1, skills, ...(removed.length ? { removed } : {}) });
   }
 
   const ranked = () => [...skills].sort((a, b) => b.uses - a.uses || b.updatedAt.localeCompare(a.updatedAt));
@@ -82,6 +88,7 @@ export function createSkillStore(file: string, now: () => number = Date.now, war
     save(name, description, steps, origin, isPrivate = taskHoldsPrivate()) {
       const updatedAt = new Date(now()).toISOString();
       const existing = skills.find((s) => s.name === name);
+      removed = removed.filter((n) => n !== name);
       if (existing) {
         const changed = existing.description !== description.trim() || existing.steps !== steps.trim();
         Object.assign(existing, { description: description.trim(), steps: steps.trim(), ...(changed ? { updatedAt, version: (existing.version ?? 1) + 1 } : {}), ...(origin ? { origin } : {}) });
@@ -93,14 +100,18 @@ export function createSkillStore(file: string, now: () => number = Date.now, war
     },
 
     remove(name) {
-      const before = skills.length;
-      skills = skills.filter((s) => s.name !== name);
-      if (skills.length === before) return false;
+      const gone = skills.find((s) => s.name === name);
+      if (!gone) return false;
+      skills = skills.filter((s) => s !== gone);
+      if (gone.origin === "builtin") removed = [...removed, name];
       persist();
       return true;
     },
 
+    removed: (name) => removed.includes(name),
+
     putBack(s) {
+      removed = removed.filter((n) => n !== s.name);
       skills = skills.some((x) => x.name === s.name) ? skills.map((x) => (x.name === s.name ? s : x)) : [...skills, s];
       persist();
     },
@@ -252,11 +263,11 @@ export function seedSkills(store: SkillStore): void {
   // The routine as it was seeded before lessons and connections existed is brought up to date; an edited one is left alone.
   // (Twice so far: when lessons and connections arrived, and when it learned to change its own code with self_check, ADR-0029.)
   const stale = mine !== undefined && mine.steps.includes("Never merge, push, change approval rules or autonomy, or touch .env") && (!mine.steps.includes("learn_lesson") || !mine.steps.includes("self_check"));
-  if (!mine || stale) store.save(IMPROVE_SKILL.name, IMPROVE_SKILL.description, IMPROVE_SKILL.steps, "builtin");
+  if ((!mine && !store.removed(IMPROVE_SKILL.name)) || stale) store.save(IMPROVE_SKILL.name, IMPROVE_SKILL.description, IMPROVE_SKILL.steps, "builtin");
   // The business playbooks (ADR-0101) are built-in skills too.
   for (const s of [...SEED_SKILLS, ...PLAYBOOKS]) {
     const stored = store.get(s.name);
     const unedited = stored !== undefined && stored.steps !== s.steps && (FORMER_SEED_STEPS[s.name] ?? []).includes(stored.steps);
-    if (!stored || unedited) store.save(s.name, s.description, s.steps, "builtin");
+    if ((!stored && !store.removed(s.name)) || unedited) store.save(s.name, s.description, s.steps, "builtin");
   }
 }

@@ -657,7 +657,7 @@ async function goalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<vo
   if (out.state === "done") {
     const found = discoverDocs(places.workspaces.map((w) => w.filesDir), Date.parse(goal.createdAt));
     // A project opened only in this session may hold the brief too: a file older than the goal, which the goal did not write.
-    const older = (p: string) => { try { return places.given(p) && fs.statSync(places.locate(p)!).mtimeMs < Date.parse(goal.createdAt); } catch { return false; } };
+    const older = (p: string) => { try { return places.given(p) && fs.statSync(places.locate(p)!).mtimeMs < Date.parse(goal.createdAt) - 50; } catch { return false; } };
     const briefs = mergeDocs(specs, briefFiles(goal.objective, wrotePaths(nowRecord.did), older));
     const verdict = acceptanceVerdict({ objective: objectiveOf(goal), docs: [...docs, ...found], specs: briefs, read: places.read, exists: places.exists });
     // Its own checklist leaves things out: when the request asks for several, what no line covers is checked in the request's own words

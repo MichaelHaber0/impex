@@ -1,7 +1,7 @@
 // Scheduled tasks: objectives IMPEX runs on its own at a given time (data/schedule.json).
 import fs from "node:fs";
 import { withFileLock } from "../shared/file-lock.ts";
-import { JsonFileUnreadable, jsonFile, objectOf } from "../shared/json-store.ts";
+import { JsonFileUnreadable, jsonFile, listIn } from "../shared/json-store.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { describeCron, nextCron } from "./cron.ts";
@@ -149,8 +149,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   const disk = jsonFile<{ jobs: Job[] }>(file, {
     holds: "reminders", indent: 2, now, ...(warn ? { warn } : {}),
     parse: (data) => {
-      const list = objectOf(data).jobs;
-      return { jobs: Array.isArray(list) ? (list as Job[]).filter((j) => j && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt))) : [] };
+      return { jobs: listIn<Job>(data, "jobs").filter((j) => j && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt))) };
     },
     // A damaged file with no good copy left keeps the jobs in memory (as before), which the next save writes back.
     empty: () => ({ jobs }),

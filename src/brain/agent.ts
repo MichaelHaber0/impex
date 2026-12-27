@@ -2404,7 +2404,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     // Actions that already ran must stay in history, or the model may plan to repeat them. A request he waited for stays too when it
     // may still be answered: his "try again" or "go on" is about it (E-1532). Not one the models refused for its length or for what it
     // holds: every later request would carry it. A restart goes on by itself, and nobody says "try again" to an unattended run.
-    const waited = !opts.unattended && (cancelled ? !stoppedByRestart(opts.signal) : worthRetrying(e));
+    const waited = !opts.unattended && (cancelled ? !stoppedByRestart(opts.signal) || Boolean(opts.noResume) : worthRetrying(e)); // noResume: nothing carries it on (GitHub 339)
     if ((record.steps.length > 0 || waited) && err instanceof Error) {
       const kept = withoutPictures(pairUp(newMessages));
       if (waited) kept.push({ role: "user", text: cancelled ? STOPPED_BEFORE : GOT_NOTHING, internal: true });
