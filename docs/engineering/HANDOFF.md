@@ -33,7 +33,8 @@ Format:
 ## 2026-12-27: meeting notes, his own mail style, when to leave (Claude Code, branch claude/project-thread-yx0ody; GitHub 318, 319, 336; E-2360..E-2362, ADR-0439..0441)
 - Changed: `src/shared/meeting-notes.ts`, `src/memory/meetings.ts`, `src/public/meetings.ts`; `src/email/writing-style.ts`; `src/tools/builtin/leave-by.ts`, `src/memory/places.ts`, `src/public/leave.ts`; `orchestrator` option `prepare`; one map desk for all owner tools. Joined: the updater's check (PR 383) and E-2331.
 - Verified: the new tests and 143 test files around them (2,089 pass, 0 fail), types. Scripted models, made-up mailbox, map and calendar.
-- Reviewed independently: ten corrections are in, five new tests failed before. Open and small: an event that is deleted leaves its reminder to leave.
+- Reviewed independently: ten corrections are in, five new tests failed before.
+- After PR 387: a deleted event names its reminder to leave (E-2365); two repairs of `writing-style.ts` from OpenCode's review (E-2363, E-2364). 227 test files around them: 3,729 pass, 0 fail.
 - Not verified: a live model, his real mails, the real map with `leave_by`, a phone, Windows by hand.
 - Trap: the governor reads words in a tool's NAME (save, note, learn, remember, schedule, ...) and refuses such a tool at `full` after outside text; a tool with a narrower check of its own needs another name.
 
