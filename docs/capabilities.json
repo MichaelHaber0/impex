@@ -1849,6 +1849,24 @@
     ]
    },
    "gaps": "Scripted models only; not tried on Windows. Not what commands or connectors change, and not on the public number."
+  },
+  {
+   "id": "data-backup",
+   "area": "operations",
+   "name": "Back up what IMPEX knows and put it back (ADR-0419)",
+   "status": "partially-verified",
+   "paths": [
+    "src/recovery/backup.ts",
+    "src/shared/tar.ts",
+    "src/cli/backup.ts",
+    "src/tools/builtin/backup.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/backup.test.ts"
+    ]
+   },
+   "gaps": "Real files, scripted models; the restart that puts a backup back was not seen on the owner's server or on Windows. Not the public number."
   }
  ]
 }

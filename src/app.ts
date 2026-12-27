@@ -205,6 +205,7 @@ import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
 import { setOpenCheck, setWriteWatch } from "./shell/opened.ts";
 import { createChanges, type Changes } from "./undo/changes.ts";
 import { recordStores, TOUCHES } from "./undo/stores.ts";
+import { backupTools } from "./tools/builtin/backup.ts";
 import { undoCommand, undoTools, UNDO_DESCRIPTION, UNDO_GROUP } from "./undo/tools.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, pcFetch, serverShellTool, tellPc } from "./bridge.ts";
 import { createPcControl, type PcControl } from "./pc-control.ts";
@@ -2182,6 +2183,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
   })]);
   tools.add(dashboardTools(app));
+  tools.add(backupTools({ dataDir: config.dataDir, dir: config.backups.dir, now, group: DASHBOARD_GROUP, restart: (note) => app.restart(note) }));
   tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs, claude: () => claude.line() }));
   return app;
 }

@@ -1,3 +1,4 @@
+import { backupCommand } from "./backup.ts";
 import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
@@ -26,7 +27,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks", "status", "export", "find", "skills", "goals", "connections", "inbox"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks", "status", "export", "find", "skills", "goals", "connections", "inbox", "backup"]);
 
 export const USAGE = [
   "Usage:",
@@ -57,6 +58,7 @@ const HELP = [
   "  /ops                  missions, queue, what is waiting for you, cost and the emergency stop in one view",
   "  /halt [why]           emergency stop: nothing that changes anything runs until /unhalt",
   "  /unhalt               lift the emergency stop",
+  "  /backup               back up what IMPEX knows; /backup list, /backup restore <id>",
   "  /connections          outside services IMPEX is connected to",
   "  /inbox                the latest messages IMPEX sent you on its own",
   "  /resume [id]          continue a saved conversation (default: the most recent other one)",
@@ -377,6 +379,17 @@ export const notPaidHere = (app: App, text: string): string[] =>
   namedHelper(text) && app.claude.status().state === "on" ? ["Claude answers only in the IMPEX window and on your phone, not in a terminal: a free model did this."] : [];
 
 /** Handle one REPL line. Never throws for model failures; prints them instead. */
+/** /backup, also as the one thing IMPEX is started for (ADR-0419). A restore is put in place at the next start: this IMPEX has the data open. */
+export async function runBackup(app: App, arg: string | undefined, io: CliIO, approve?: (req: ApprovalRequest) => Promise<boolean>): Promise<number> {
+  const words = (arg ?? "").split(/\s+/).filter(Boolean);
+  const ask = async (question: string) => {
+    io.out(question);
+    if (!approve) io.out("To say yes here, add --yes.");
+    return approve && (await approve({ tool: "data_backup", risk: "consequential", input: { action: "restore", which: words[1] } } as ApprovalRequest)) ? "yes" : "";
+  };
+  try { return await backupCommand({ dataDir: app.config.dataDir, dir: app.config.backups.dir }, words, { out: io.out, ask, open: true }); } catch (e) { io.err((e as Error).message); return 1; }
+}
+
 export async function processLine(
   app: App,
   state: CliState,
@@ -388,6 +401,7 @@ export async function processLine(
 ): Promise<"continue" | "exit"> {
   const input = parseInput(line);
   if (input.type === "empty") return "continue";
+  if (input.type === "command" && input.name === "backup") { await runBackup(app, input.arg, io, approve); return "continue"; }
   if (input.type === "command") return runCommand(app, state, input, io);
   const heard = app.safeword.hear(input.text, state.piped ? "elsewhere" : "terminal"); // his safeword counts here (ADR-0404)
   const note = heard.act?.();

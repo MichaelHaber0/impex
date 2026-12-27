@@ -9,6 +9,7 @@ import path from "node:path";
 import type { App } from "../app.ts";
 import { startEmailWatch } from "./email-watch.ts";
 import { startHealth } from "./health.ts";
+import { dailyBackup } from "../recovery/backup.ts";
 import { BusinessRuntime } from "../business-os/runtime.ts";
 
 const LOG_MAX = 20 * 1024 * 1024;
@@ -124,6 +125,14 @@ export function startAutomations(app: App): void {
     app.onClose(stop);
   }
   if (primary) app.logger.info("automations_started", { meetingAlerts: meetingAlerts && Boolean(app.googleToken), emailAlerts });
+  // A backup of what IMPEX knows, once a day (ADR-0419): 10 minutes after the start, then looked at every hour.
+  if (app.config.backups.daily) {
+    const back = () => void dailyBackup({ dataDir: app.config.dataDir, dir: app.config.backups.dir }).then((b) => { if (b) app.logger.info("daily_backup", { id: b.id, bytes: b.bytes }); }, (e: unknown) => app.logger.warn("daily_backup_failed", { detail: e instanceof Error ? e.message : String(e) }));
+    timers.push(setInterval(back, 3_600_000));
+    const first = setTimeout(back, 600_000);
+    first.unref();
+    app.onClose(() => clearTimeout(first));
+  }
   // The daily health check (ADR-0070): a message only when something needs attention.
   if (process.env.IMPEX_HEALTH !== "off") app.onClose(startHealth(app));
   // The Business OS (ADR-0091): off unless switched on for this machine. Switch it on on one machine only.

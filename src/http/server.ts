@@ -55,6 +55,7 @@ import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/se
 import { submitInput as observeSubmit } from "../observer/observer.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { exportMemory } from "../memory/export.ts";
+import { backupFile, createBackup, listBackups, prepareRestore, restoreWaiting } from "../recovery/backup.ts";
 import { costReport, readUsage } from "../models/cost-report.ts";
 import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
 import { describeRepeat, REPEATS } from "../scheduler/store.ts";
@@ -650,6 +651,30 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const at = Date.now();
         res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-disposition": `attachment; filename="impex-memory-${new Date(at).toISOString().slice(0, 10)}.json"` });
         return void res.end(JSON.stringify(exportMemory(app.memory, at), null, 2));
+      }
+      // Backups of what IMPEX knows (GitHub 303, ADR-0419): the list, a new one, one as a file to keep, and putting one back at a restart.
+      if (route === "/v1/backups" || route.startsWith("/v1/backups/")) {
+        const place = { dataDir: app.config.dataDir, dir: app.config.backups.dir };
+        const [id = "", act] = route.slice("/v1/backups/".length).split("/");
+        try {
+          if (!id && get) return send(res, 200, { daily: app.config.backups.daily, waiting: restoreWaiting(place.dataDir), backups: listBackups(place) });
+          if (!id && post) return send(res, 201, { ok: true, backup: await createBackup({ ...place, kind: "asked" }) });
+          const b = listBackups(place).find((x) => x.id === id);
+          if (!b) return send(res, 404, { error: "There is no such backup." });
+          if (!act && get) {
+            const file = fs.createReadStream(backupFile(place, b));
+            res.writeHead(200, { "content-type": "application/gzip", "content-length": b.bytes, "cache-control": "no-store", "content-disposition": `attachment; filename="impex-backup-${b.id}.tar.gz"` });
+            file.on("error", () => res.destroy());
+            return void file.pipe(res);
+          }
+          if (act === "restore" && post) {
+            if (!(await json(z.object({ confirm: z.literal(true) }).strict(), 'This replaces what IMPEX knows now. Send {"confirm": true}.'))) return;
+            await prepareRestore({ ...place, backup: b });
+            const started = app.restart("Restarted to put back a backup.");
+            return send(res, 200, { ok: true, message: started ? await started : "Ready. It is put back the next time IMPEX starts: close it and open it again." });
+          }
+          return send(res, 405, { error: "Use GET or POST." });
+        } catch (e) { return send(res, 409, { error: (e as Error).message }); }
       }
       // The Scheduled panel (2026-11-26): every reminder, repeating task and watch, wherever it is kept (on the PC: the
       // server's schedule, so it runs while the PC is off), and adding or cancelling one.

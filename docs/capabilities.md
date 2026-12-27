@@ -227,6 +227,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `followup_set` settles, ignores or puts one off. A weekday look (chat or Automations page, off by default) tells him each one once, without a model. Mocked only.
 - Undo (E-2232, ADR-0418): "undo that" and "redo" take back or repeat what his last message changed in files, lists, notes, contacts, skills and reminders,
   by code; `recent_changes` lists the last 30 days, `undo_change` takes back one of them. Not commands, sent mails or the public number. Mocked only.
+- Backup (E-2234, ADR-0419): what IMPEX knows as one file, made daily and when asked (`npm run backup`, `/backup`, `data_backup`, `/v1/backups`), without keys,
+  settings or permissions; put back at the next start after a yes, with a backup of how things were first. Not the public number. Mocked only.
 - PC control tools (`src/tools/builtin/pc.ts`, `IMPEX_PC_CONTROL=on`, Windows) and browser control through the Playwright MCP
   server (ADR-0018); `trustedHosts` for a browser server; browser `target`s written as `link 'Next'` are resolved to snapshot
   refs (`uiControl` in `impex.mcp.json`, ADR-0087).

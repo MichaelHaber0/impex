@@ -20,6 +20,7 @@
     "app": "node src/cli/app.ts",
     "setup": "node src/cli/setup.ts",
     "setup:desktop": "node src/cli/desktop-setup.ts",
+    "backup": "node src/cli/backup.ts",
     "doctor": "node src/cli/doctor.ts",
     "live:verify": "node scripts/live-verify.ts",
     "check:window": "node scripts/window-check.ts",

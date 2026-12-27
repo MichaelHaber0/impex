@@ -1,11 +1,13 @@
 import readline from "node:readline";
 import { connectMcp, createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
+import { applyRestore } from "../recovery/backup.ts";
+import { heldByRunningImpex } from "../setup/data-folder.ts";
 import { explainLines } from "../setup/friendly.ts";
 import { onlyStops } from "../chat/plain-ops.ts";
 import { ModelError, type ApprovalRequest, type HandleOptions } from "../orchestrator.ts";
 import { OPENED, questionOf } from "../shared/approval.ts";
-import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, notPaidHere, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
+import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, notPaidHere, parseInput, planPrinter, processLine, runBackup, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 import { OWN_MARK } from "../shared/own-window.ts";
 import { TYPED_MYSELF } from "../tools/builtin/hands.ts";
 
@@ -28,6 +30,11 @@ export async function main(argv: string[], deps: MainDeps): Promise<number> {
     deps.err(explainLines(e));
     return 1;
   }
+  // A backup he asked to put back, before anything opens the data (ADR-0419); a running IMPEX does it at its own next start.
+  try {
+    const restored = heldByRunningImpex(config.dataDir) ? undefined : await applyRestore({ dataDir: config.dataDir, dir: config.backups.dir });
+    if (restored) deps.err(restored);
+  } catch (e) { deps.err(`! The backup is not back yet: ${(e as Error).message}`); }
   const app = (deps.makeApp ?? ((c: Config) => createApp(c)))(config);
   const io: CliIO = { out: deps.out, err: deps.err };
   for (const w of config.warnings) io.err(`! ${w}`);
@@ -52,6 +59,7 @@ async function oneShot(app: App, text: string, io: CliIO): Promise<number> {
   const input = parseInput(text);
   const state: CliState = { session: app.orchestrator.createSession() };
   if (input.type === "command") {
+    if (input.name === "backup") return runBackup(app, input.arg, io);
     runCommand(app, state, input, io);
     return COMMANDS.has(input.name) ? 0 : 1;
   }

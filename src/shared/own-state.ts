@@ -40,6 +40,7 @@ export const OWN_STATE: readonly string[] = [
   "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", "pc-bridge.key", "pc-bridge.ready", // what IMPEX is connected to
   "account.json", "account.key", // his IMPEX account and this computer's login to it (ADR-0424)
   "paid-claude.json", // the locked key and the switch of the paid Claude models
+  "backups/index.json", "restore/ready.json", // which backups are IMPEX's own, and the one that is put back at the next start (ADR-0419)
   "changes.json", // what "undo that" puts back (ADR-0418); the copies beside it are checked against it
   "outside-text.json", "private-files.json", // which files hold text from outside, and which hold something private
   "maintenance/products.json", "adapters/index.json", "tools/index.json", "businesses/stop.json", "businesses/constitution.json",

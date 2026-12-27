@@ -28,6 +28,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   list_add: ["add {items} to the list {list}"],
   list_done: ["tick off {item} on the list {list}"],
   list_clear: ["clear the list {list}"],
+  data_backup: ['put back the backup "{which}" over what IMPEX knows now | back up what IMPEX knows'],
   undo_change: ['take back the change "{about}" | take back what was changed last'],
   contact_save: ["save {name} in your contacts"],
   contact_note: ["add this note to {who} in your contacts", "note"],
