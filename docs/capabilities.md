@@ -220,6 +220,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Attachments of his mails (E-2225): `email_read` with `attachment` reads PDF, Office, text, web page and calendar invite, up to 25 MB; `save` keeps the
   file in `workspace/downloads`; programs are refused. Scans and photos of paper (E-2226): `read_document` and `email_read` have a free model that sees
   copy each page, always as private data, 10 pages a call; the public number reads the first 2 pages. Mocked only.
+- Mails for later (E-2229): `email_send` with `at`; listed, moved and cancelled with the schedule tools, sent by code at its time without a model,
+  tried again for about an hour, up to 12 hours late, else he is asked. An order that names a time is never sent at once unasked. Mocked only.
 - PC control tools (`src/tools/builtin/pc.ts`, `IMPEX_PC_CONTROL=on`, Windows) and browser control through the Playwright MCP
   server (ADR-0018); `trustedHosts` for a browser server; browser `target`s written as `link 'Next'` are resolved to snapshot
   refs (`uiControl` in `impex.mcp.json`, ADR-0087).

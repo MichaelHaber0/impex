@@ -10,7 +10,7 @@ export { almostAnswers, answersWithMore, confirms, yesOrNo } from "./yes-no.ts";
  * name, with its own description. What a tool does is not taken from that description: it is written for the model.
  */
 const DOES: Record<string, readonly [does: string, text?: string]> = {
-  email_send: ["send this email to {to}", "body"],
+  email_send: ["send this email to {to} ({at}) | send this email to {to}", "body"],
   email_draft: ["save this email to {to} as a draft", "body"],
   iphone_send_text: ["text {to} from your number", "message"],
   iphone_do: ["do this on your iPhone"],

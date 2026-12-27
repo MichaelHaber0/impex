@@ -78,6 +78,7 @@ function bareSchema(node: unknown): unknown {
   for (const [k, v] of Object.entries(node)) {
     // Only a schema's own notes go: a property may be called "description" or "examples" too (`properties` keeps every name).
     if ((k === "description" || k === "examples") && (typeof v === "string" || Array.isArray(v))) continue;
+    if ((k === "minLength" || k === "maxLength") && typeof v === "number") continue; // the registry holds them all the same, and says so
     out[k] = k === "properties" && v && typeof v === "object" && !Array.isArray(v)
       ? Object.fromEntries(Object.entries(v).map(([name, s]) => [name, bareSchema(s)]))
       : bareSchema(v);
@@ -87,7 +88,7 @@ function bareSchema(node: unknown): unknown {
 
 /**
  * The tool list for a model with a small per-minute window (ADR-0282): each tool's description cut to its first sentence
- * (at most 100 characters), the parameter notes left out (names, types, enums and limits stay). Free Groq counts about
+ * (at most 100 characters), the parameter notes left out (names, types, enums and number limits stay). Free Groq counts about
  * one token per 2.6 characters of a tool list, and the full list of a mail step was about 22,000 characters. `keep`: tools
  * sent as they are (the caller already made load_tools' group listing short).
  */

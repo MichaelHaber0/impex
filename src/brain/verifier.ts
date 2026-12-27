@@ -5,6 +5,7 @@
 import { OPEN_STATUSES, type Plan } from "./plan.ts";
 import type { StepRecord } from "./agent.ts";
 import type { ChatMessage } from "../models/types.ts";
+import { isNow } from "../email/later.ts";
 import { says } from "../shared/typos.ts";
 export { calendarSays, wrongWeekday } from "../shared/weekdays.ts"; // the public line checks its answers with it too (E-1884)
 import { SHORT } from "./word-work.ts";
@@ -46,7 +47,7 @@ export function acknowledged(draft: string, ack: string): string {
 const SENT = /^(?:email_send|send_email|iphone_(?:send_text|setup)|(?:.+__)?send_(?:mail|message))$/;
 const actionPatterns: Array<{ claim: RegExp; tool: RegExp }> = [
   { claim: /\bemailed\b/i, tool: /^(?:email_send|send_email|(?:.+__)?send_(?:mail|message))$/ },
-  { claim: /\b(?:scheduled|set (?:a |the )?reminder)\b/i, tool: /^schedule_task$|^iphone_(?:reminder|event|alarm)$/ },
+  { claim: /\b(?:scheduled|set (?:a |the )?reminder)\b/i, tool: /^schedule_task$|^email_later$|^iphone_(?:reminder|event|alarm)$/ },
   { claim: /\bremembered\b|\bsaved\b.*\bin memory\b/i, tool: /^remember$/ },
   { claim: /\b(?:booked|reserved)\b/i, tool: /(?:^|__)(?:book|reserve)(?:_|$)/ },
   { claim: /\bdeployed\b/i, tool: /(?:^|__)(?:deploy|publish_site)(?:_|$)/ },
@@ -56,7 +57,8 @@ const actionPatterns: Array<{ claim: RegExp; tool: RegExp }> = [
 /** What a step did, by name: iphone_do is thirteen actions in one tool, so "alarm" proves an alarm and nothing else (ADR-0316). */
 const did = (step: { tool: string; input: unknown }): string => {
   const action = step.tool === "iphone_do" ? (step.input as { action?: unknown } | undefined)?.action : undefined;
-  return typeof action === "string" ? `iphone_${action}` : step.tool;
+  const at = step.tool === "email_send" ? (step.input as { at?: unknown } | undefined)?.at : undefined; // a mail for later has not gone out (E-2229)
+  return typeof action === "string" ? `iphone_${action}` : typeof at === "string" && !isNow(at) ? "email_later" : step.tool;
 };
 
 /** "I've set your alarm for 7", "I added a reminder to call Dana": not "the timer interval" or "a timer component" (E-1190). */
@@ -89,7 +91,7 @@ export function missingActionEvidence(answer: string, successfulSteps: readonly 
   if (passive.some((s) => /\bmessage (?:was |has been )?sent\b/i.test(s)) && !has(SENT)) return true;
   if (/\b(?:I|we) (?:have )?(?:sent|emailed)\b|\bemail (?:was |has been )?sent\b/i.test(answer)) {
     const recipients = [...answer.matchAll(/\bto\s+<?([\w.+-]+@[\w.-]+\.[a-z]{2,})\b/gi)].map((match) => match[1]!.toLowerCase());
-    const sent = successfulSteps.filter((step) => actionPatterns[0]!.tool.test(step.tool));
+    const sent = successfulSteps.filter((step) => actionPatterns[0]!.tool.test(did(step)));
     for (const address of recipients) {
       if (!sent.some((step) => {
         const to = (step.input as { to?: unknown } | undefined)?.to;
@@ -116,8 +118,8 @@ const NOT_DONE_WORDS = /\b(?:not|never|no|unable|cannot|failed|haven['’]t|hasn
  * no such tool succeeded in this task, nothing was done (audit E-26): a first-person claim is not needed to be wrong.
  */
 const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b(?! for\b)|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: actionPatterns[0]!.tool },
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b(?! (?:for|to|from)\b)|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b(?! for\b)|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: /^(?:email_send|email_later|send_email|(?:.+__)?send_(?:mail|message))$/ },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b(?! (?:for|to|from)\b)|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|email_later|telegram|whatsapp|sms/i },
   { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|remind|alarm/i },
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:book|reserve)\b/i, tool: actionPatterns[3]!.tool },
   // Any tool whose name says deploy or publish counts (site_publish, cloudflare_pages_publish, an MCP deploy tool); an unpublish is the opposite action and does not.

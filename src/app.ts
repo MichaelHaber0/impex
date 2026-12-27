@@ -1,4 +1,5 @@
 // Composition root: the only module that knows about concrete providers.
+import { isDeepStrictEqual } from "node:util";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -106,6 +107,7 @@ import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool }
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
+import { deliverLater, isNow, laterLabel, type LaterMail, type LaterResult } from "./email/later.ts";
 import { createScans } from "./tools/scan.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
@@ -329,6 +331,8 @@ export interface App {
   lists: ListStore;
   /** Puts what there is to say about due to-dos into the schedule; the loop that runs the schedule calls it (ADR-0422). */
   dueTodos?(): void;
+  /** Sends a mail he ordered for later, when its time has come (E-2229). */
+  sendLater?(m: LaterMail, o: { ordered: number; signal: AbortSignal; look?: boolean }): Promise<LaterResult | undefined>;
   /** Pop-up questions for Michael that a task is waiting on (ADR-0051). */
   prompts: Prompts;
   /** A Google access token (Gmail, Drive, Calendar) when Michael's Google account is connected. */
@@ -1076,7 +1080,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (!t) return localScheduleService(schedule, cameHere);
     return remoteScheduleService({
       local: schedule, send: sshTransport(t), logger, now,
-      keepLocal: (j) => workflows.list().some((w) => w.scheduleId === j.id), // workflows are this PC's (data/workflows.json)
+      keepLocal: (j) => j.mail !== undefined || workflows.list().some((w) => w.scheduleId === j.id), // workflows are this PC's (data/workflows.json)
     });
   })();
   const vault = createSecretVault(path.join(config.dataDir, "vault.json"), { seal: overrides.vaultSeal ?? windowsSealer() ?? serverKeySealer() });
@@ -1153,14 +1157,28 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   const scans = createScans((req) => router.complete(req)); // scanned pages and photos of paper (E-2226)
+  const sentLedger = createSentLedger(path.join(config.dataDir, "email-sent.json"), now, (detail) => logger.warn("sent_ledger_damaged", { detail }));
+  const laterSends = {
+    same: (m: LaterMail) => { const j = schedule.list().find((x) => x.mail?.address === m.address && isDeepStrictEqual(x.mail.mail, m.mail)); return j && { id: j.id, at: Date.parse(j.nextRunAt) }; },
+    add: (at: number, m: LaterMail) => schedule.add({ objective: laterLabel(m), message: laterLabel(m), mail: m, at, repeat: "none" }),
+    ...(schedules.remote ? { note: "It goes out from this computer, which must be on then; up to 12 hours late it still goes, after that I ask him." } : {}),
+  };
+  const sendLater = async (m: LaterMail, o: { ordered: number; signal: AbortSignal; look?: boolean }) => {
+    const call = { tool: "email_send", input: { account: m.address, ...m.mail }, risk: "consequential" as const };
+    const r = await deliverLater(m, { accounts: mailAccounts, ledger: sentLedger, now, held: () => gate.check(call)?.text }, o);
+    if (r?.state !== "sent") return r;
+    gate.ran?.(call, true);
+    try { recordEmail(contacts, [m.mail.to, m.mail.cc].filter(Boolean).join(", "), m.mail.subject, config.email.address, false); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
+    return r;
+  };
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
-    const ledger = createSentLedger(path.join(config.dataDir, "email-sent.json"), now, (detail) => logger.warn("sent_ledger_damaged", { detail }));
-    const mail = access.gmail ? emailTools(mailAccounts, { ledger, scans, saveIn: path.resolve("workspace", "downloads"), ...(config.email.address ? { selfAddress: config.email.address } : {}) }).map((t) => t.name !== "email_send" ? t : {
+    const mail = access.gmail ? emailTools(mailAccounts, { ledger: sentLedger, later: laterSends, scans, saveIn: path.resolve("workspace", "downloads"), ...(config.email.address ? { selfAddress: config.email.address } : {}) }).map((t) => t.name !== "email_send" ? t : {
       ...t,
-      run: async (i: { to: string; cc?: string; subject: string }, ctx: Parameters<typeof t.run>[1]) => {
+      run: async (i: { to: string; cc?: string; subject: string; at?: string }, ctx: Parameters<typeof t.run>[1]) => {
         const out = await t.run(i, ctx);
+        if (i.at && !isNow(i.at)) return out; // he has not written to them yet
         try { recordEmail(contacts, [i.to, i.cc].filter(Boolean).join(", "), i.subject, config.email.address, ctx.tainted === true); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
         return out;
       },
@@ -1958,7 +1976,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     dive, config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, dueTodos: () => sayDueTodos(lists, schedule, now()), webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, sendLater, dueTodos: () => sayDueTodos(lists, schedule, now()), webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },

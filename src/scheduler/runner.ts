@@ -8,12 +8,14 @@ import { priorActions } from "../brain/carry-on.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { withLogContext } from "../shared/logger.ts";
 import { filesIn } from "../shared/reply-files.ts";
+import { localWhen, localZone } from "../shared/local-time.ts";
 import { pause } from "../shared/sleep.ts";
 import type { Job, Schedule } from "./store.ts";
 import { repeatsOften } from "./store.ts";
 import { checkTrigger, describeTrigger } from "./triggers.ts";
 import { reminderWords } from "./words.ts";
 import { own, ownerName } from "../shared/owner.ts";
+import { laterLabel, worthAnotherTry } from "../email/later.ts";
 import { inTaskScope } from "../models/private-data.ts";
 
 export interface RunnerOptions {
@@ -77,6 +79,9 @@ export const CARRY_ON =
   "[IMPEX note, not a message from Michael] This scheduled task was cut off by a temporary model failure and is being carried on. Everything above already happened; nothing was undone and none of it is to be repeated. " +
   "An action marked \"Outcome unknown\" may or may not have happened: check the real state with a tool that only reads before doing it again. Finish the task now; your reply is delivered to Michael as the message, as before.";
 
+/** A mail that he ordered for later (E-2229): tried again over about an hour, and not sent by itself once it is this late. */
+const MAIL_RETRY_MIN = [2, 11, 15, 30], MAIL_TOO_LATE_MS = 12 * 3_600_000, MAIL_LATE_MS = 5 * 60_000;
+
 const claimed = new WeakMap<Schedule, Set<string>>();
 
 /** A job that needs no model: a reminder's words, or a watch that only tells him what plain code found. */
@@ -133,7 +138,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
     if (opts.signal.aborted) break;
     // Michael's emergency stop (ADR-0200): a plain reminder is only a message and still goes out; anything that needs the
     // model, a trigger check or a tool waits, still due, and runs after the resume.
-    if (app.halt?.refusal("background") && reminderText(job) === undefined) continue;
+    if (app.halt?.refusal("background") && (reminderText(job) === undefined || job.mail)) continue;
     if (!claim(job.id)) continue;
     // Advance first: a crash or failure never causes a tight retry loop. A one-off model run is kept instead, a few
     // minutes on, and removed once it has run or has failed for good (below).
@@ -151,10 +156,11 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
     // A one-off plain reminder is the same: kept, two minutes on, until it has been handed on, so a kill between taking
     // it and delivering it brings it again instead of losing it for good (E-462). Repeating ones advance first as before:
     // their next run is their retry. A delivery cut off MAX_REMINDER_TRIES times is dropped, never looped.
-    const oneOffReminder = job.repeat === "none" && !job.everyMs && !job.cron && !job.trigger && reminderText(job) !== undefined;
+    const oneOffReminder = job.repeat === "none" && !job.everyMs && !job.cron && !job.trigger && !job.mail && reminderText(job) !== undefined;
+    if (job.mail) tries = schedule.defer(job.id, MAIL_RETRY_MIN[Math.min(job.attempts ?? 0, MAIL_RETRY_MIN.length - 1)]! * 60_000, undefined, job.nextRunAt);
     if (oneOffReminder) tries = schedule.defer(job.id, REMINDER_RETRY_MS, undefined, job.nextRunAt);
     // A retry of a failed repeating job (ADR-0243) is taken without moving its schedule; any other pass advances it first.
-    const current = oneOffModelRun || oneOffReminder ? tries > 0 : job.retryOnly && job.retryAt ? schedule.takeRetry(job.id, job.retryAt) : schedule.complete(job.id, job.nextRunAt);
+    const current = oneOffModelRun || oneOffReminder || job.mail ? tries > 0 : job.retryOnly && job.retryAt ? schedule.takeRetry(job.id, job.retryAt) : schedule.complete(job.id, job.nextRunAt);
     if (!current) {
       app.logger.info("schedule_stale_skipped", { job: job.id });
       continue;
@@ -191,6 +197,27 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         app.logger.warn("push_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
     };
+    if (job.mail) {
+      const it = laterLabel(job.mail), late = (opts.now ?? Date.now)() - Date.parse(job.nextRunAt), tooLate = late > MAIL_TOO_LATE_MS;
+      const text = `\n\nIts text:\n${job.mail.mail.body}`;
+      try {
+        if (!app.sendLater) throw new Error("Refused: no mail account is connected here.");
+        const r = await app.sendLater(job.mail, { ordered: Date.parse(job.createdAt), signal: opts.signal, ...(tooLate ? { look: true } : {}) });
+        app.logger.info("scheduled_mail", { job: job.id, state: r?.state ?? "too_late", tries });
+        if (r?.state === "sent") await send(`${r.text}${late > MAIL_LATE_MS && tries === 1 ? ` It went out later than planned (${localWhen(Date.parse(job.nextRunAt), localZone())}), because IMPEX was off or stopped then.` : ""}`);
+        else if (r) await send(`Not sent: ${it}. ${r.text}${text}`, undefined, undefined, undefined, "problem");
+        else await send(`Not sent: ${it} was to go out ${localWhen(Date.parse(job.nextRunAt), localZone())}, and IMPEX was off or stopped for more than 12 hours. Tell me if it should still go out.${text}`, undefined, undefined, undefined, "problem");
+      } catch (e) {
+        if (opts.signal.aborted) { schedule.interrupted(job.id); continue; }
+        if (worthAnotherTry(e) && tries <= MAIL_RETRY_MIN.length) {
+          app.logger.warn("scheduled_mail_retry", { job: job.id, tries, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+          continue;
+        }
+        await send(`Not sent: ${it}. ${app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300)}${text}`, undefined, undefined, undefined, "problem");
+      }
+      schedule.complete(job.id);
+      continue;
+    }
     // A plain reminder needs no model: a model run took 3-10 s, invented details, and failed when models were down.
     const words = reminderText(job);
     if (words) {
