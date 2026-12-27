@@ -270,9 +270,9 @@ test("ADR-0416: the test of a model judges by code: right answers, not nice word
 });
 
 /** `oci` as a small program: it answers from a table and writes down what it was asked to make. */
-function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string; broken?: string; lost?: boolean; there?: boolean; rules?: number; unattended?: boolean; paid?: boolean; a1?: number }) {
+function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string; broken?: string; lost?: boolean; there?: boolean; rules?: number; unattended?: boolean; paid?: boolean; a1?: number; copies?: number; assigned?: boolean }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-oci-"));
-  const server = { id: "ocid1.instance.micro", "display-name": "main", "lifecycle-state": "RUNNING", shape: "VM.Standard.E2.1.Micro" };
+  const server = { id: "ocid1.instance.micro", "display-name": "main", "lifecycle-state": "RUNNING", shape: "VM.Standard.E2.1.Micro", "compartment-id": "ocid1.tenancy", "availability-domain": "AD-1" };
   const arm = { id: "ocid1.instance.arm", "display-name": "other", "lifecycle-state": "STOPPED", shape: "VM.Standard.A1.Flex", "shape-config": { ocpus: 1, "memory-in-gbs": 6 } };
   const made = { ...arm, id: "ocid1.instance.new", "display-name": "impex-models", "lifecycle-state": "PROVISIONING" };
   const data = (d: unknown) => JSON.stringify({ data: d });
@@ -286,6 +286,10 @@ function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: strin
     ["compute image list", data([{ id: "ocid1.image" }])],
     ["limits value list", data([{ name: "standard-a1-core-count", value: o.a1 ?? 2 }, { name: "standard-e2-1-micro-count", value: 2 }, { name: "gpu-a10-count", value: 0 }, { name: "standard-e4-core-count", value: o.paid ? 6 : 0 }])],
     ["os bucket list", ""], ["os bucket create", "{}"], ["iam dynamic-group list", ""], ["iam dynamic-group create", "{}"], ["iam policy list", ""],
+    ["compute boot-volume-attachment list", data([{ "lifecycle-state": "ATTACHED", "boot-volume-id": "ocid1.bootvolume.micro" }])],
+    ["get-volume-backup-policy-asset-assignment", o.assigned ? data([{ id: "a" }]) : ""],
+    ["bv boot-volume-backup list", data([...Array(o.copies ?? 0).fill({ "lifecycle-state": "AVAILABLE" }), { "lifecycle-state": "TERMINATED" }])], ["bv backup list", ""],
+    ["bv volume-backup-policy list", ""], ["bv volume-backup-policy create", data({ id: "ocid1.policy" })], ["bv volume-backup-policy-assignment create", "{}"],
   ];
   const cases = table.map(([k, v]) => `  *"${k}"*) printf '%s' '${v}';;`).join("\n");
   fs.writeFileSync(path.join(dir, "oci"), `#!/bin/bash
@@ -393,6 +397,31 @@ test("ADR-0416: create.sh --unattended gives no right in an account that may hav
   assert.match(cores.stderr, /standard-a1-core-count=80/);
   for (const r of [paid, unsure, cores]) assert.ok(!r.changes.some((c) => /bucket|object|policy|dynamic-group/.test(c)), "nothing was made for it");
   assert.equal(oracle({ unattended: true, there: true }).stdout.trim().split("\n").at(-1), LINE, "the same line prints the last line once the server is there");
+});
+
+test("ADR-0416: create.sh --unattended lets Oracle copy the running server's disk, never more than the 5 free copies, and nothing else waits for it", { skip: bash ? false : "needs bash, jq and openssl" }, () => {
+  const of = (r: ReturnType<typeof oracle>) => r.changes.filter((c) => c.includes("volume-backup"));
+  const done = oracle({ unattended: true, copies: 1 });
+  assert.equal(done.status, 0, done.stderr);
+  assert.match(done.stdout, /copies your running server's whole disk/);
+  assert.match(of(done)[1]!, /assignment create --asset-id ocid1\.bootvolume\.micro --policy-id ocid1\.policy/);
+  const plan = JSON.parse(/--schedules (\[.*\])/.exec(of(done)[0]!)![1]!) as Array<{ period: string; retentionSeconds: number }>;
+  const every: Record<string, number> = { ONE_DAY: 86_400, ONE_WEEK: 604_800 };
+  assert.ok(plan.reduce((n, x) => n + Math.floor(x.retentionSeconds / every[x.period]!) + 1, 0) + 1 <= 5, "with one copy of his own still inside the 5");
+  for (const [o, why] of [[{ copies: 2 }, /2 of the 5/], [{ assigned: true }, /set up already/]] as const) {
+    const r = oracle({ unattended: true, ...o });
+    assert.deepEqual(of(r), []);
+    assert.match(r.stdout, why);
+  }
+  for (const broken of ["boot-volume-attachment list", "asset-assignment", "bv boot-volume-backup list", "bv backup list", "bv volume-backup-policy list", "bv volume-backup-policy create"]) {
+    const r = oracle({ unattended: true, broken });
+    assert.equal(r.status, 0, broken);
+    assert.ok(!r.changes.some((c) => c.includes("assignment create")), broken);
+    assert.match(r.stdout, /could not be set up this time[\s\S]*THAT IS ALL/, broken);
+  }
+  assert.equal(of(oracle({ unattended: true, there: true })).length, 2, "also when the line is pasted the second time");
+  assert.deepEqual(of(oracle({ unattended: true, there: true, paid: true })), []);
+  assert.deepEqual(of(oracle({})), []);
 });
 
 const memory = () => { let v: Kept = {}; return { get: () => v, set: (n: Kept) => { v = n; } }; };
