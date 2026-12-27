@@ -128,6 +128,20 @@ test("login, wrong password, logout everywhere, password reset ends old sessions
   assert.equal((await post("/api/password/reset", { email: "c@example.test", code, password: "third password!!" }, browser)).status, 400); // once only
 });
 
+test("without room for a password hash the answer is busy, and a reset code is not used up (E-2276)", async (t) => {
+  const { post, register, codes, platform } = await setup(t);
+  await register("f@example.test", "first password!");
+  const browser = (await post("/api/password/forgot", { email: "f@example.test" })).code, code = codes.at(-1)!.code;
+  const thresholds = platform.control.settings().thresholds, login = () => post("/api/login", { email: "f@example.test", password: "first password!" });
+  const reset = () => post("/api/password/reset", { email: "f@example.test", code, password: "second password!" }, browser);
+  platform.control.update("test", { thresholds: { warn: 1e-11, restrict: 1e-10, reject: 1e-9 } }); // 1000 bytes: any process holds more
+  assert.equal((await login()).status, 503);
+  assert.equal((await reset()).status, 503);
+  platform.control.update("test", { thresholds });
+  assert.equal((await login()).status, 200);
+  assert.equal((await reset()).status, 200);
+});
+
 test("an existing email gets the same answer and no code; a used signup code does not work twice", async (t) => {
   const { post, register, codes } = await setup(t);
   await register("d@example.test");
