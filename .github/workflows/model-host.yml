@@ -54,7 +54,8 @@ jobs:
           sudo install -D -m 0644 deploy/model-host/ask.mjs /usr/local/libexec/impex-model-ask.mjs
           sudo install -m 0644 deploy/model-host/impex-model-ask.service /etc/systemd/system/
           sudo install -m 0644 deploy/model-host/impex-model-ask.timer /etc/systemd/system/
-          sudo systemctl daemon-reload; sudo systemctl enable --now impex-model-ask.timer; sudo systemctl start impex-model-ask
+          sudo systemctl daemon-reload; sudo systemctl enable --now impex-model-ask.timer; /usr/bin/node --version
+          sudo systemctl start impex-model-ask || { sudo journalctl -u impex-model-ask --no-pager | tail -20; exit 1; }
           sudo -u nobody cat /var/lib/impex-model-ask.json
           sudo -u nobody jq -e '.state == "asking" or .state == "waiting"' /var/lib/impex-model-ask.json
           sudo journalctl -u impex-model-ask --no-pager | tail -5; systemctl list-timers impex-model-ask.timer --no-pager
