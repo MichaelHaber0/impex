@@ -629,7 +629,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       };
       const memory = [opts.memoryBlock?.(query, session.id, h.request, asked) ?? "", skillsText, opts.lessonsBlock?.(query, session.id) ?? ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): fewer notes, the skills and playbooks on offer, no lessons (advice, not rules).
-      const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id, h.request), skillsText].filter(Boolean).join("\n\n") : memory;
+      const compactNotes = compactBase === undefined ? "" : opts.compactMemoryBlock?.(query, session.id, h.request) ?? memory;
+      const compactMemory = compactBase === undefined || !opts.compactMemoryBlock ? compactNotes : [compactNotes, skillsText].filter(Boolean).join("\n\n");
       const earlier = (asked && opts.earlierTalk?.(asked, session.id, memory)) || "";
       // A long conversation: replace its older part with a summary before going on. Failing to
       // summarize never blocks the task; the full history is simply used once more.
@@ -707,6 +708,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           router: opts.router, tools: trial?.tools ?? opts.tools, logger: opts.logger,
           system: [system, memory, turnNote].filter(Boolean).join("\n\n"),
           ...(compactStatic !== undefined ? { compactSystem: [compactStatic, compactMemory, turnNote].filter(Boolean).join("\n\n") } : {}),
+          // For a question answered without tools (ADR-0402): his notes and rules, not what is said about tools, groups and skills.
+          ...(compactBase !== undefined && !ultra && !deep ? { plainSystem: [mine(compactBase), h.systemHint ?? "", ruleNote ?? "", h.spoken ? mine(SPOKEN_PROMPT) : "", compactNotes, turnNote].filter(Boolean).join("\n\n") } : {}),
           ...(earlier ? { earlierTalk: earlier } : {}),
           ...(opts.grants ? { grants: opts.grants } : {}),
           autonomy,

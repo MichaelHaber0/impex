@@ -56,6 +56,63 @@ test("app: the model he names answers once his key is in; before that nothing is
   assert.equal(k.app.claude.status().spent.totalUsd, r.costUsd, "what the reply says it cost is what was counted");
 });
 
+test("app: a plain question to a model he names goes without the tool list, and nothing is paid for keeping it", async () => {
+  const k = setup([]);
+  await k.enter();
+  await k.app.orchestrator.handle(k.app.orchestrator.createSession(), ASKED);
+  const b = k.wire.paid[0]!.body! as { tools: { name: string }[]; output_config: unknown; cache_control?: unknown };
+  assert.deepEqual(b.tools.map((x) => x.name), ["use_tools"]);
+  assert.deepEqual(b.output_config, { effort: "low" });
+  assert.equal(b.cache_control, undefined, "a question asked once is never read again from the cache");
+  assert.ok(JSON.stringify(b).length < 4_500, `it was 10,615 characters: ${JSON.stringify(b).length}`);
+});
+
+test("app: when the question needs a tool after all, the same model gets the whole list, and he is told what both calls cost", async () => {
+  const k = setup([], { claude: [{ toolCalls: [{ name: "use_tools", input: {} }] }, { toolCalls: [{ name: "calculate", input: { expression: "17*23" } }] }, { text: "391." }] });
+  await k.enter();
+  const r = await k.app.orchestrator.handle(k.app.orchestrator.createSession(), ASKED);
+  assert.equal(r.text, "391.");
+  assert.equal(k.wire.paid.length, 3);
+  const second = k.wire.paid[1]!.body! as { tools: { name: string }[]; messages: unknown[]; cache_control?: unknown };
+  assert.ok(second.tools.some((x) => x.name === "calculate") && !second.tools.some((x) => x.name === "use_tools"));
+  assert.equal(second.messages.length, 1, "the first reply was only the wish for tools: it is not part of the task");
+  assert.ok(second.cache_control);
+  assert.equal(r.costUsd, k.app.claude.status().spent.totalUsd, "every call is in the cost of the task");
+  assert.match(r.notices.join("\n"), /3 calls/);
+});
+
+test("app: a question goes without tools also when an earlier message had loaded some, and its size is written down", async () => {
+  const k = setup([uses(call("load_tools", { group: "code" })), { reply: "Loaded." }]);
+  await k.enter();
+  const s = k.app.orchestrator.createSession();
+  await k.app.orchestrator.handle(s, "Load the code tools");
+  await k.app.orchestrator.handle(s, ASKED);
+  const b = k.wire.paid[0]!.body! as { system: string; tools: unknown[] };
+  assert.equal(b.tools.length, 1);
+  const row = JSON.parse(k.read("usage.jsonl").trim().split("\n").at(-1)!) as { sent: { system: number; tools: number } };
+  assert.equal(row.sent.system, b.system.length);
+  assert.ok(row.sent.tools > 0);
+});
+
+test("app: when the call with the tools fails, the first one is still told and counted in the task", async () => {
+  const k = setup([{ reply: "The free answer." }], { claude: [{ toolCalls: [{ name: "use_tools", input: {} }] }, { error: { status: 400, type: "invalid_request_error", message: "No." } }] });
+  await k.enter();
+  const r = await k.app.orchestrator.handle(k.app.orchestrator.createSession(), ASKED);
+  assert.match(r.text, /The free answer\./);
+  assert.equal(k.wire.paid.length, 2);
+  assert.ok(r.costUsd > 0);
+  assert.equal(r.costUsd, k.app.claude.status().spent.totalUsd);
+  assert.match(r.notices.join("\n"), /Sonnet 5\.6 helped with this task \(you asked for it\): 1 call,.* Then Claude did not take the request/);
+});
+
+test("app: a request to a named model that is work from the start gets its tools at once", async () => {
+  const k = setup([]);
+  await k.enter();
+  await k.app.orchestrator.handle(k.app.orchestrator.createSession(), "Use Opus 5.6 to fix the failing tests in a.ts");
+  const names = (k.wire.paid[0]!.body! as { tools: { name: string }[] }).tools.map((x) => x.name);
+  assert.ok(names.length > 5 && !names.includes("use_tools"));
+});
+
 test("app: free models that failed their tests twice get Sonnet's help, and are not praised for it", async () => {
   const fixes: WireReply[] = [{ toolCalls: [{ name: "edit_code", input: { text: "right" } }, { name: "run_checks", input: {} }] }];
   const k = setup([
