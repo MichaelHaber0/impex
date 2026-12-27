@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: IMPEX for Mac (Claude Code, branch claude/project-thread-s25pvr; E-2400, ADR-0445)
+- Changed: `src/desktop/mac/` (starter, updates, proof), `scripts/build-mac-app.ts`, `scripts/check-mac-app.ts`, `.github/workflows/pc-app.yml` (Mac jobs; a
+  release needs Windows and Mac green), `src/desktop/electron/main.cjs` (Mac menu, quit, no Dive), host commands on a Mac, paths compared without case there.
+- Verified: `mac-app.test.ts` (power cut at every step, forged proofs); the whole way on GitHub's Macs in the workflow.
+- Not verified: a person's Mac, a model's answer, notifications.
+- Open: the first release with Mac files, only then the buttons on the site.
+
 ## 2026-12-27: the first website on the PC with a working Chrome passes, and what it showed (Claude Code, branch claude/project-thread-715u7p; E-2207)
 - Live on the PC, free models, main 947905ed: PASS in 482 s, 28 model calls, $0, one build and two checks (2026-12-26: failed after 849 s, 78 calls). One run, no rate. Three of four photo searches were refused, Wikimedia Commons was busy.
 - Changed: the "Sample content" note can be read in the colour band, says its meaning once a page and is short after that (`src/sitebuilder/render.ts`, `design.ts`). It cost that run its first check and one repair round.
