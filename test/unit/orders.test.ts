@@ -325,7 +325,7 @@ test("E-2214: a fact he wants remembered is not confirmed when nothing kept it",
   assert.match(r.sentBack, /`remember`/);
   // Without a memory, or when the fact only introduces what he wants, nothing is owed.
   assert.equal((await run("Remember that my dog is named Rex.", [{ reply: "Got it." }], { tools: TOOLS.filter((t) => t.name !== "remember") })).status, "done");
-  for (const said of ["Remember that I'm allergic to nuts and give me a cookie recipe.", "Keep in mind that I have only 20 minutes, so plan my workout.", "Remember, my wife hates lilies, so pick another flower for her", "Remember that I live in Brooklyn, so where should we eat tonight."]) assert.equal(orderIn(said), undefined, said);
+  for (const said of ["Remember that my wife is vegan when you plan dinner", "Remember that I'm allergic to nuts and give me a cookie recipe.", "Keep in mind that I have only 20 minutes, so plan my workout.", "Remember, my wife hates lilies, so pick another flower for her", "Remember that I live in Brooklyn, so where should we eat tonight."]) assert.equal(orderIn(said), undefined, said);
   for (const said of ["Remember that I live in Brooklyn and work in Queens.", "remember my dog is Rex and my cat is Tom"]) assert.equal(orderIn(said), "fact", said);
   assert.equal(orderIn("Remember that my flight is at 9 and remind me at 7 am tomorrow."), "reminder");
   // Known already, and looked up: no push to save it again.

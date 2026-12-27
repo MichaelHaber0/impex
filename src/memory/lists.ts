@@ -105,7 +105,7 @@ function wantsItGone(item: string): boolean {
 /** He names a list by a word of his own, "my movie list", "the list of movies"; not "my list", "the whole list". */
 const NAMES_A_LIST = /(?<![\p{L}\p{N}-])(?!(?:my|the|that|this|your|our|a|an|whole|entire|full|complete|only|old|same|and|on|from|off|to|of|in|clear|delete|empty|erase|wipe|reset) )[\p{L}\p{N}-]+ list\b|\blists? (?:of|for|called|named|with)\b/u;
 /** He names a list to leave it alone. */
-const SPARES = /\b(?:keep|except|other than|all but|but not|not the|not my|other list|leave)\b/;
+const SPARES = /\b(?:keep|keeps|except|other than|all but|but not|not the|not my|(?:the|my) other(?: list| one)?|leave|stays?|(?:do not|don t|dont|without) (?:touch|touching|delete|deleting|clear|remove|empty|erase|wipe|change))\b/;
 
 /** "Delete everything on my calendar": no list is meant. */
 const NOT_A_LIST = /^(?!.*\blists?\b).*\b(?:calendar|inbox|e-?mails?|mails?|reminders?|alarms?|files?|folders?|notes?|photos?|chats?|history|contacts?|downloads|schedule)\b/;
