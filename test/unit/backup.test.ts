@@ -110,7 +110,7 @@ test("no key, sign-in, permission, .env or browser profile is in a backup, and t
   assert.deepEqual([...all.keys()].sort(), ["memory.json", "vault.json"]);
   assert.ok(![...all.values()].some((v) => v.includes(SECRET)));
   assert.ok(b.vault);
-  assert.equal(fs.statSync(backupFile(p.o, b)).mode & 0o077, 0, "only he can read it");
+  if (process.platform !== "win32") assert.equal(fs.statSync(backupFile(p.o, b)).mode & 0o077, 0, "only he can read it"); // Windows has no such bits: the folder of his account keeps others out
 });
 
 test("every file IMPEX keeps in its data folder is backed up or left out for a reason", () => {
@@ -235,7 +235,7 @@ test("a list without fingerprints, dates or counts, or with an entry that lies e
 
 /** What stands in the data folder, without the backups and the unpacked one. */
 function standing(dataDir: string): Record<string, string> {
-  return Object.fromEntries((fs.readdirSync(dataDir, { recursive: true }) as string[]).filter((f) => !/^(?:backups|restore)\b/.test(f) && fs.statSync(path.join(dataDir, f)).isFile()).sort().map((f) => [f, fs.readFileSync(path.join(dataDir, f), "utf8")]));
+  return Object.fromEntries((fs.readdirSync(dataDir, { recursive: true }) as string[]).filter((f) => !/^(?:backups|restore)\b/.test(f) && fs.statSync(path.join(dataDir, f)).isFile()).sort().map((f) => [f.replaceAll("\\", "/"), fs.readFileSync(path.join(dataDir, f), "utf8")]));
 }
 /** An older state in a backup that he wants back, and a newer one that is there now. */
 async function twoStates(t: TestContext) {

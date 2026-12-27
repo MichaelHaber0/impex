@@ -22,6 +22,7 @@ Format:
 - Verified: `notes-bugs.test.ts` (19) and the tests around each area. Two real Chromes side by side, the log page in a real Chrome, two real processes writing notes. Models scripted.
 - Not verified: Windows (the sign-in entry of 262 and Chrome's command line are tested as text), a full disk on a real machine.
 - Reviewed independently, 18 repairs in (with the pieces before it: later mails, undo, backup), each with a test that failed before.
+- GitHub's Windows check found three red tests: two compared Unix paths and file modes, one was a real fault (E-2238, a kept connection hung after a 413).
 - Open: GitHub 231, 232, 237, 295, 248 for the other data files, `create_artifact` takes a text with a password in it (a wifi flyer needs one). 221: the same call is already stopped after a few times.
 
 ## 2026-12-27: backup and restore of the data folder (Claude Code, branch claude/project-thread-yj3luv; GitHub 303; E-2234, ADR-0419)
