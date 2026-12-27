@@ -17,6 +17,19 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: a Chrome that starts slowly no longer costs the browser for the session (Claude Code, branch claude/project-thread-715u7p; E-2205)
+- Changed: `src/browser/internal.ts` (`ensure`): waits 30 s instead of 15, then ends the Chrome it started itself, waits until it is gone and starts a second one; after two failures none is left on `data/browser-profile`, so the browser server's own Chrome can start there. One that IMPEX did not start is never ended.
+- Cause: read from the code and the log, not reproduced on Windows. "Already in use" can only come from the browser server's own Chrome, which runs only after `ensure` gave up.
+- OpenCode's review, all three points real and repaired (test first): closing IMPEX during a start starts nothing more and ends the wait at once; a Chrome that cannot be ended gets no second one beside it; the test with a real process also runs on Windows.
+- Verified: eight new tests, six red before their repair; a real Chrome on Linux, stopped with its profile locked, was replaced after 7.6 s (4 s limit). Limit: where Chrome never starts, the browser tools connect up to about a minute later.
+
+## 2026-12-27: Payments written down on two computers both count (Claude Code, branch claude/project-thread-yj3luv)
+- Changed: `src/account/saved.ts` (each payment is a part of its own in the join, none is cut down, the same one told to both within ten minutes
+  is one, a debt with a new payment outlives its deletion), `src/records/owner.ts` (`changed` on every row that was changed), `src/records/book.ts`
+  (`owes` never goes below zero); E-2313, ADR-0430.
+- Checked: `account-two-computers`, `account`, `records*` tests (the new one failed before); the accounts' service on 127.0.0.1, no real second computer.
+- Open: a habit's count raised on both computers between two saves keeps only the newer one.
+
 ## 2026-12-27: contacts, birthdays, meetings and bills from Grok's notes (Claude Code, branch claude/project-thread-yx0ody; GitHub 335, 286, 240, 241, 234; E-2320..E-2324, ADR-0433..0435)
 - Changed: `src/shared/people-*.ts`, `src/memory/people.ts`, `contact-files.ts`, `contact-import.ts`, `src/tools/builtin/meeting-prep.ts`, `src/email/bill-words.ts`, `bills.ts`; public line: `plans.ts`, `snooze.ts`, `conversation.ts`; `app.lookFor` is the one door for scheduled looks by code; undo knows the new stores.
 - Verified: ten test files of these areas, types, the unit suite once before the last two pieces. Everything mocked.
@@ -292,10 +305,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Checked: `browser-controls-e1754`; `check:browser` 15 of 15 and 274 places on made-up pages with the real browser server and headless Chromium, none pressed something harmful.
 - Then (PR 280, after its first part went to main with PR 282): the files that ask who is asking are protected (E-2078, `protected-writes`), and ADR-0408 and the ISSUES rows E-1946, E-2070 to E-2076 say what was wrong and what stays open.
 - Open: a real map site and his Chrome never tried; a frame of another site is not clicked by place.
-
-## 2026-12-25: IMPEX knows who is asking (Claude Code, security thread; brought to main by branch claude/project-thread-4ky1uc; E-2075, E-2076, E-1905)
-- Changed: `src/http/who.ts` (his window, his phone, or only somebody with the sign-in code), `src/shared/window-key.ts`, `src/bridge.ts`, `src/desktop/`, `src/pet/`; entering or switching on the paid key asks for his window or phone, everybody else gets free models.
-- Verified (all mocked, Linux): 4,184 tests pass, 0 fail, 11 skipped; the seven evals; the reviewer's money scripts. Not verified: Windows by hand, the real link, his phone.
-- For tests: paid calls over the local address need `who: createWho({ windowKey })` and the header `x-impex-proof: window KEY`.
-- Deploy: PC and server together, no setting. A browser tab on the PC may only look and stop afterwards.
-- Open: E-1892 (first real call), after the reviewer's word on the deployed version.

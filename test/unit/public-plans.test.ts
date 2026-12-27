@@ -374,7 +374,7 @@ test("an answer about birthdays and people in touch: true ones stay as they are,
   ];
   const wrong: Case[] = [
     [false, "my sister's bday is june 3", "Got it, saved!"], [true, "add Bob's birthday, June 1", "Saved Bob's birthday."], [true, "change eve's birthday to May 8", "I've updated Eve's birthday to May 8.", D({ action: "show" })],
-    [true, "forget eve's birthday", "Done, I deleted Eve's birthday."], [true, "remove eve's birthday", "Done, I removed Eve's birthday.", D({ action: "show" })], [true, "stop keeping track of Dana", "Done, I removed Dana from your keep-in-touch list."],
+    [true, "forget eve's birthday", "Done, I deleted Eve's birthday."], [true, "I met Dana for lunch", "I logged that you met Dana."], [false, "I called mom", "Logged your call with Mom."], [true, "remove eve's birthday", "Done, I removed Eve's birthday.", D({ action: "show" })], [true, "stop keeping track of Dana", "Done, I removed Dana from your keep-in-touch list."],
   ];
   for (const c of right) assert.equal(await corrected(c), false, `${c[1]} / ${c[2]}`);
   for (const c of wrong) assert.equal(await corrected(c), true, `${c[1]} / ${c[2]}`);

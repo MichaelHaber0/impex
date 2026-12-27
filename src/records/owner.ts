@@ -16,11 +16,23 @@ import { recordTools, type Keeper } from "./tools.ts";
 
 export const RECORDS_GROUP = "records", RECORDS_DESCRIPTION = "money owed, spending, habits, hours, saved links, journal";
 
+/** That a habit was asked about is no change of his, and neither is the time of a change. */
+const sameRow = (a: unknown, b: unknown): boolean => { const bare = (x: unknown) => ({ ...(x as object), told: undefined, changed: undefined }); return isDeepStrictEqual(bare(a), bare(b)); };
+
 export function createRecords(file: string, now: () => number, warn?: (detail: string) => void) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const disk = jsonFile<Book>(file, { holds: "records", indent: 1, mode: 0o600, ...(warn ? { warn } : {}), parse: readBook, empty: emptyBook });
   // Read anew for every call: what another IMPEX process wrote meanwhile stays, and a call that is refused half way leaves nothing behind.
-  const load = (): Book => structuredClone(disk.read()), save = (b: Book) => disk.write(b);
+  const load = (): Book => structuredClone(disk.read()), save = (b: Book) => {
+    const was = disk.read(), stamp = <T extends { changed?: number }>(list: T[], before: T[], key: (x: T) => string, dated: boolean) => {
+      const old = new Map(before.map((x) => [key(x), x]));
+      for (const x of list) { const o = old.get(key(x)); if (o ? !sameRow(o, x) : !dated) x.changed = now(); }
+    };
+    stamp(b.entries, was.entries, (e) => e.id, true); // a new entry has its time in `at`
+    stamp(b.budgets, was.budgets, (x) => x.sort, false);
+    stamp(b.habits, was.habits, (h) => h.name, false);
+    disk.write(b);
+  };
   const words = (key: string, x: unknown): string => {
     const today = dayAt(now(), localZone());
     if (key.startsWith("budget:")) { const b = x as Budget; return `The limit of ${sayMoney(b.cents, b.currency)} a month ${b.sort === "all" ? "in all" : `for ${b.sort}`}`; }
@@ -42,8 +54,7 @@ export function createRecords(file: string, now: () => number, warn?: (detail: s
       else b.entries = into(b.entries, (x) => x.id === key);
       save(b);
     },
-    // That a habit was asked about is no change of his.
-    same: (a, b) => { const bare = (x: unknown) => ({ ...(x as object), told: undefined }); return isDeepStrictEqual(bare(a), bare(b)); },
+    same: sameRow,
     words: (a, b) => { const x = b ?? a, key = "kind" in (x as object) ? "" : "from" in (x as object) ? "habit:" : "budget:"; return `${words(key, x)} was ${a === undefined ? "written down" : b === undefined ? "deleted" : "changed"}`; },
   };
   return { load, save, undo, entries: (): Entry[] => disk.read().entries };

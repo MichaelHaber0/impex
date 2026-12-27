@@ -1278,7 +1278,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     about(c) {
       const p = people.read(), today = dayAt(now(), localZone()), t = p.touch.find((x) => x.ref === c.id);
-      return [...comingUp(p.dates.filter((d) => d.ref === c.id), today, 21).map((x) => dateLine(x.date, x.on, today)), ...(t?.last && t.last.at > Date.parse(c.lastContact?.at ?? "") ? [`Last in touch: ${sayDue({ day: dayAt(t.last.at, localZone()) }, now(), localZone())} (${t.last.how})`] : [])];
+      return [...comingUp(p.dates.filter((d) => d.ref === c.id), today, 21).map((x) => dateLine(x.date, x.on, today)), ...(t?.last && (!c.lastContact || t.last.at > Date.parse(c.lastContact.at)) ? [`Last in touch: ${sayDue({ day: dayAt(t.last.at, localZone()) }, now(), localZone())} (${t.last.how})`] : [])];
     },
   };
   const prep = createMeetingPrep(prepOptions);
@@ -1318,10 +1318,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const meetings = {
     async check(c: MeetingCheck, signal: AbortSignal): Promise<{ text: string; said(): void } | undefined> {
       const mark = (m: Meeting) => ({ key: `meeting/${m.id ?? m.title}`, last: new Date(m.start).toISOString() });
-      const news = (await prep.soon(c.minutes, signal)).filter((m) => { const k = mark(m); return !followUpOptions.store.told(k.key, k.last); });
+      const news = (await prep.soon(c.minutes, signal)).filter((m) => { const k = mark(m); return !followUpOptions.store.told(k.key, k.last); }).slice(0, 3); // the rest at the next look
       if (!news.length) return undefined;
       const parts: string[] = [];
-      for (const m of news.slice(0, 3)) parts.push(await prep.brief(m, signal, false));
+      for (const m of news) parts.push(await prep.brief(m, signal, false));
       return { text: `Your next meeting${news.length > 1 ? "s" : ""}:\n${parts.join("\n\n---\n\n")}`, said: () => followUpOptions.store.tell(news.map(mark)) };
     },
   };

@@ -201,6 +201,8 @@ export function createInternalBrowser(o: {
   commandLine?: (ws: string) => Promise<string>;
   /** Start Chrome on this port (tests). */
   start?: (port: number) => ChildProcess;
+  /** How long a started Chrome may take to answer (tests). */
+  startMs?: number;
 }): InternalBrowser {
   const first = o.port ?? 9333;
   // The first is the usual one; the next are used when another program already sits on it (E-2235).
@@ -211,6 +213,8 @@ export function createInternalBrowser(o: {
   const get = o.fetch ?? fetch;
   let child: ChildProcess | undefined;
   let starting: Promise<void> | undefined;
+  let stuck: ChildProcess | undefined; // the one started here that could not be ended: no other is started while it runs
+  let stops = 0; // `close` calls: a start that is under way starts no second Chrome after one
   const conns = new Map<string, Cdp>();
   // The Browser panel's size: the page is laid out for it (and again on each tab it shows). Undefined: Chrome's own.
   let view: { width: number; height: number; dpr: number } | undefined;
@@ -270,10 +274,27 @@ export function createInternalBrowser(o: {
     return spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, env: childEnv() });
   }
 
+  const patience = o.startMs ?? 30_000;
+  /** A Chrome that did not answer in time and is left running keeps the profile folder: every later browser call of the session
+   * then fails with "Browser is already in use" (E-2205). Back once it is gone, so that the next one finds the folder free; false: it still runs. */
+  async function end(run: ChildProcess): Promise<boolean> {
+    const gone = new Promise<void>((r) => run.once("exit", () => r()));
+    const within = (ms: number) => new Promise<boolean>((r) => { const t = setTimeout(() => r(false), ms); void gone.then(() => { clearTimeout(t); r(true); }); });
+    for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+      try { run.kill(signal); } catch { /* gone */ }
+      if (await within(Math.min(3_000, patience))) return true;
+    }
+    stuck = run;
+    o.logger?.warn("browser_not_ended", { pid: run.pid });
+    return false;
+  }
+
   async function ensure(): Promise<void> {
     if (starting) return starting;
+    const stopped = stops;
     if (await look(port) === "own") return;
     if (starting) return starting;
+    const failed = () => new Error("IMPEX's browser did not start (another Chrome may be using its profile).");
     starting = (async () => {
       const seen = [];
       for (const p of ports) {
@@ -285,17 +306,24 @@ export function createInternalBrowser(o: {
       if (free === undefined) throw new Error(`IMPEX's browser did not start: other programs are using ports ${ports[0]} to ${ports.at(-1)}.`);
       if (free !== first) o.logger?.warn("browser_port_taken", { port: first, using: free });
       use(free);
-      const run = child = (o.start ?? launch)(free);
-      run.on("error", (e) => o.logger?.warn("browser_failed", { detail: e.message }));
-      run.on("exit", (code) => { if (child === run) child = undefined; o.logger?.info("browser_exited", { code }); });
-      for (let i = 0; i < 60; i++) {
-        const v = await version(free);
-        if (typeof v === "object" && child === run) { mine = v.ws; o.logger?.info("browser_started", { port: free }); return; }
-        // It ended by itself, as Chrome does when another one runs on its folder: that is IMPEX's own, which was only slow to say so.
-        if (child !== run) for (const p of ports) if (p !== free && await look(p) === "own") return use(p);
-        await new Promise((r) => setTimeout(r, 250));
+      if (stuck && stuck === child && !(await end(stuck))) throw failed();
+      for (let tries = 1; tries <= 2 && stops === stopped; tries++) {
+        const run = child = (o.start ?? launch)(free), t0 = Date.now();
+        run.on("error", (e) => { if (child === run && run.pid === undefined) child = undefined; o.logger?.warn("browser_failed", { detail: e.message }); }); // no pid: it never ran, there is nothing to end
+        run.on("exit", (code) => { if (child === run) child = undefined; o.logger?.info("browser_exited", { code }); });
+        while (stops === stopped && Date.now() - t0 < (child === run ? patience : patience / 2)) {
+          const v = await version(free);
+          if (typeof v === "object" && child === run) { mine = v.ws; o.logger?.info("browser_started", { port: free }); return; }
+          // It ended by itself, as Chrome does when another one runs on its folder: that is IMPEX's own, which was only slow to say so.
+          if (child !== run) for (const p of ports) if (p !== free && await look(p) === "own") return use(p);
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        // Only the one started here is ended, never the one it handed over to.
+        if (child !== run) break;
+        o.logger?.warn("browser_start_slow", { ms: Date.now() - t0, tries });
+        if (!(await end(run))) break;
       }
-      throw new Error("IMPEX's browser did not start (another Chrome may be using its profile).");
+      throw failed();
     })().finally(() => { starting = undefined; });
     return starting;
   }
@@ -400,6 +428,7 @@ export function createInternalBrowser(o: {
       }
     },
     close() {
+      stops++;
       for (const c of conns.values()) c.close();
       conns.clear();
       if (child) { try { child.kill(); } catch { /* gone */ } child = undefined; }
