@@ -17,7 +17,7 @@ export const PRIVATE_WAIT_MS = 10 * 60_000;
 /** A task makes a handful of model calls: a route that allows fewer requests a day than this cannot carry one. */
 export const MIN_REQUESTS_PER_DAY = 10;
 
-export type RouteId = "ollama" | "groq" | "cerebras" | "cloudflare" | "ovh" | "custom";
+export type RouteId = "ollama" | "groq" | "cerebras" | "cloudflare" | "ovh" | "modelhost" | "custom";
 export type RouteState =
   /** A model on it can take a business step now (or within minutes). */
   | "usable"
@@ -124,6 +124,8 @@ const SPECS: readonly Spec[] = [
   // which is a rest in practice, not a route.
   { id: "ovh", name: "OVHcloud (no key)", typicalRpd: 1 },
 ];
+/** Named only when he has one: it is asked when none of the others can answer (ADR-0416). */
+const OWN_SERVER: Spec = { id: "modelhost", name: "Your own model server" };
 const OWN_ENDPOINT: Spec = {
   id: "custom", name: "Your own model endpoint",
   add: "If nobody but you sees what your own endpoint is sent (a model on your own computer), add the line IMPEX_CUSTOM_PRIVATE=on to .env and restart IMPEX.",
@@ -173,7 +175,7 @@ function routeOf(spec: Spec, input: PrivateRoutesInput): PrivateRoute {
 }
 
 export function privateRoutes(input: PrivateRoutesInput): PrivateRoutesReport {
-  const routes = [...SPECS, ...(input.on.has("custom") ? [OWN_ENDPOINT] : [])].map((s) => routeOf(s, input));
+  const routes = [...SPECS, ...(input.on.has("modelhost") ? [OWN_SERVER] : []), ...(input.on.has("custom") ? [OWN_ENDPOINT] : [])].map((s) => routeOf(s, input));
   const live = input.models !== undefined;
   const usable = routes.filter((r) => r.state === "usable");
   const tight = routes.filter((r) => r.state === "tight");

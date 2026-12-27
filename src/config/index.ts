@@ -3,7 +3,7 @@ import { isCopy } from "../setup/installed.ts";
 import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
-import { FREE_PROVIDERS, gatewayRefusal, resolveBaseUrl, isClaudeModel, isFreeOpenRouterModel, type FreeProviderId } from "../models/free-providers.ts";
+import { FREE_PROVIDERS, gatewayRefusal, modelHostOf, resolveBaseUrl, isClaudeModel, isFreeOpenRouterModel, type FreeProviderId } from "../models/free-providers.ts";
 import { isEmailAddress } from "../shared/address.ts";
 import { AUTONOMY_LEVELS, type Autonomy } from "../governor.ts";
 import { paidAllowed, parsePaidServices, type PaidService } from "./paid.ts";
@@ -268,6 +268,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   for (const p of FREE_PROVIDERS) {
     const upper = p.id.toUpperCase();
     const apiKey = p.keyEnv ? cleanKey(env[p.keyEnv]) : undefined;
+    if (p.id === "modelhost") {
+      const host = apiKey ? modelHostOf(apiKey) : undefined;
+      if (apiKey && !host) ignoredModels.push("MODELHOST_API_KEY is not the line the setup command printed (name-of-the-server:password), so your own model server stays off.");
+      if (host) freeProviders.push({ id: p.id, ...host });
+      continue;
+    }
     const modelEnv = p.id === "ollama" ? "OLLAMA_MODEL" : `IMPEX_${upper}_MODEL`;
     const requestedModel = clean(env[modelEnv]);
     // Kilo and OpenRouter never serve production from a router or an nvidia/ endpoint (E-43), also when one is set

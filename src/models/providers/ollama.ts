@@ -13,6 +13,8 @@ import { parseToolArgs, toolCallName } from "./tool-args.ts";
 export interface OllamaOptions {
   /** Ollama's address as configured (OLLAMA_BASE_URL), with or without its OpenAI-compatible `/v1`. */
   baseUrl: string;
+  /** The key of an Ollama of the owner's own on another computer, which stands behind a gateway that asks for it (ADR-0416). */
+  apiKey?: string;
   fetch?: typeof globalThis.fetch;
   /** Send only the newest history that fits. */
   maxHistoryChars?: number;
@@ -21,6 +23,11 @@ export interface OllamaOptions {
   /** This computer's memory in bytes (for tests). */
   totalMemoryBytes?: number;
   id?: ProviderId;
+  /**
+   * Asked to answer without thinking first (ADR-0416: on two processor cores a small model thinks for minutes before its
+   * first word). A model that cannot switch it off thinks all the same.
+   */
+  noThinking?: boolean;
 }
 
 const GIB = 1024 ** 3;
@@ -122,12 +129,16 @@ export class OllamaProvider implements ProviderAdapter {
   private readonly url: string;
   private readonly fetchFn: typeof globalThis.fetch;
   private readonly cap: number;
+  private readonly noThinking: boolean;
+  private readonly headers: Record<string, string>;
 
   constructor(opts: OllamaOptions) {
     this.id = opts.id ?? "ollama";
     this.url = nativeChatUrl(opts.baseUrl);
     this.fetchFn = opts.fetch ?? globalThis.fetch;
+    this.headers = { "content-type": "application/json", ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) };
     this.maxRequestChars = opts.maxHistoryChars ?? 28_000;
+    this.noThinking = opts.noThinking ?? false;
     const max = opts.maxContextTokens ?? "auto";
     // "auto" judges this computer's memory, so an Ollama on another computer keeps its own setting unless a size is set.
     this.cap = max !== "auto" ? max : onThisComputer(opts.baseUrl) ? autoContextCap(opts.totalMemoryBytes) : 0;
@@ -137,7 +148,7 @@ export class OllamaProvider implements ProviderAdapter {
     const fitted = fitToBudget(req.system, req.messages, req.tools, Math.min(this.maxRequestChars, req.budgetChars ?? Infinity));
     const numCtx = contextFor(fitted.chars, req.maxTokens, this.cap, fitted.messages.reduce((n, m) => n + (m.images?.length ?? 0), 0));
     // Thinking stays each model's own default (a model that cannot think refuses `think: true`); gpt-oss takes a level.
-    const think = req.effort && /gpt-oss/i.test(req.model.id) ? (req.effort === "low" ? "low" : req.effort === "medium" ? "medium" : "high") : undefined;
+    const think = req.effort && /gpt-oss/i.test(req.model.id) ? (req.effort === "low" ? "low" : req.effort === "medium" ? "medium" : "high") : this.noThinking ? false : undefined;
     const body = {
       model: req.model.id,
       messages: toNative(req.system, fitted.messages),
@@ -151,7 +162,7 @@ export class OllamaProvider implements ProviderAdapter {
     let res: Response;
     let raw: string;
     try {
-      res = await this.fetchFn(this.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: req.signal });
+      res = await this.fetchFn(this.url, { method: "POST", headers: this.headers, body: JSON.stringify(body), signal: req.signal });
       raw = await res.text();
     } catch (e) {
       const aborted = req.signal.aborted || (e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError"));

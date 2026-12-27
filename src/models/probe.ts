@@ -117,7 +117,7 @@ export async function enumerateTargets(o: ProbeOptions): Promise<{ targets: Prob
   const sources: Array<{ p: FreeProvider; baseUrl: string; apiKey?: string; keyed: boolean }> = [];
   for (const on of o.providers) {
     const p = BROKER_PROVIDERS.find((f) => f.id === on.id);
-    if (p && p.id !== "ollama" && want(p.id)) sources.push({ p, baseUrl: on.baseUrl, ...(on.apiKey ? { apiKey: on.apiKey } : {}), keyed: Boolean(on.apiKey) && !p.keyless });
+    if (p && p.id !== "ollama" && p.id !== "modelhost" && want(p.id)) sources.push({ p, baseUrl: on.baseUrl, ...(on.apiKey ? { apiKey: on.apiKey } : {}), keyed: Boolean(on.apiKey) && !p.keyless });
   }
   // Text-only endpoints are not in the owner's provider list; the probe tries them with their own anonymous key.
   for (const p of BROKER_PROVIDERS) {

@@ -1,0 +1,32 @@
+# ADR-0416: Open models on a free Oracle server of the owner's own
+
+Date: 2026-12-27. Status: accepted. Extends ADR-0111 (local Ollama) and ADR-0415.
+
+## Context
+The owner asked for 100 or more further models, open-source ones that Oracle Cloud can run, each proven to work. Limits: $0 (Always Free only, no
+upgrade), the present 1 GB server also carries the public number and must not be touched, business work needs licences that allow it.
+Oracle's Always Free today (docs.oracle.com, read 2026-12-27; halved in June 2026): 2 Arm cores with 12 GB of memory, 200 GB of disk in all.
+
+## Decision
+- **A second server** (`VM.Standard.A1.Flex`, 2 cores, 12 GB, up to 150 GB of disk), never the one that runs IMPEX. `create.sh` runs in Oracle's Cloud Shell,
+  counts what the account uses first, and makes nothing that would pass the free amount. No billing upgrade is ever asked for.
+- **Ollama behind a small gateway.** Ollama has no password, so it listens on the machine only. `gateway.mjs` (plain Node, no packages) asks for a 256-bit
+  key, lets through the model list and chat, nothing else, works on one question at a time, and writes no question or answer to its log. Caddy puts
+  HTTPS before it, under a name made from the address (sslip.io), because IMPEX's own egress proxy takes names on port 443 only.
+- **The list is larger than the disk.** The server fills its disk with the best ones and fetches any other when it is asked for, removing the one used
+  longest ago; the ones marked `keep` always stay.
+- **Which models:** open weights of up to 9 GB, licence Apache-2.0 or MIT as their makers publish it, and right answers in at least two of three small
+  tasks through IMPEX's own adapter (`src/models/own-probe.ts`). Llama, Gemma 1 to 3, Falcon and "research only" licences are left out.
+- **Outside the rotation.** An answer takes minutes there and seconds elsewhere, so the router asks it only by name (`ownModel`, tool `ask_own_model`) or when
+  every other model failed, up to 14 minutes a call; never for a spoken answer. It may take private data. The public line never uses it.
+- Thinking is switched off there: on processors small models thought for minutes before the first word.
+
+## What it is worth, plainly
+A hundred small models do not add up to a good one. All are weaker than the free hosted models IMPEX uses already; the gain is work that must stay
+private, and an answer on the days when every free allowance is used up. Hundreds more would not change that; more memory would.
+
+## Consequences
+- Oracle takes idle free servers back (under 20% of processor, network and memory for 7 days). The kept model stays in memory, which is above that line.
+- Free Arm servers are often sold out; `create.sh` keeps asking.
+- sslip.io is a public name service: were it to lie about the address, Caddy's certificate could be made elsewhere. A name of the owner's own
+  can be used instead (`MODEL_HOST_NAME`).

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Sets up IMPEX's own model server on a fresh Ubuntu 24.04 machine (ADR-0416). create.sh hands it to the new Oracle server,
+# which runs it once by itself; it can be run again without harm. Needs: MODEL_HOST_KEY (the password), and optionally
+# MODEL_HOST_NAME (its name; by default made from its public address) and MODEL_HOST_FROM (where these files are).
+set -euo pipefail
+FROM="${MODEL_HOST_FROM:-https://raw.githubusercontent.com/MichaelHaber0/impex/main/deploy/model-host}"
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
+[ "${#MODEL_HOST_KEY}" -ge 32 ] || { echo "MODEL_HOST_KEY must have 32 signs or more"; exit 1; }
+export DEBIAN_FRONTEND=noninteractive
+
+if [ -z "${MODEL_HOST_NAME:-}" ]; then
+  IP=""
+  for _ in $(seq 1 30); do IP="$(curl -4fsS --max-time 10 https://checkip.amazonaws.com || true)"; [ -n "$IP" ] && break; sleep 5; done
+  [[ "$IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "no public address found"; exit 1; }
+  MODEL_HOST_NAME="${IP//./-}.sslip.io"
+fi
+
+apt-get update -q
+apt-get install -yq curl ca-certificates zstd nodejs caddy unattended-upgrades
+
+# 4 GB of swap, so a big model beside the system slows down instead of being killed.
+if ! swapon --show | grep -q /swapfile; then
+  [ -f /swapfile ] || { fallocate -l 4G /swapfile; chmod 600 /swapfile; mkswap /swapfile >/dev/null; }
+  swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+# Ollama, from its makers. It listens on this computer only and keeps one model loaded.
+curl -fsSL https://ollama.com/install.sh | sh
+mkdir -p /etc/systemd/system/ollama.service.d
+cat > /etc/systemd/system/ollama.service.d/impex.conf <<'UNIT'
+[Service]
+Environment=OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_NO_CLOUD=1 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_FLASH_ATTENTION=1
+UNIT
+
+install -d -m 755 /opt/impex-models
+for f in gateway.mjs models.json; do curl -fsSL --retry 5 "$FROM/$f" -o "/opt/impex-models/$f.new"; mv "/opt/impex-models/$f.new" "/opt/impex-models/$f"; done
+id impex-models >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin impex-models
+install -d -m 750 -o root -g impex-models /etc/impex-models
+(umask 077; printf '%s\n' "$MODEL_HOST_KEY" > /etc/impex-models/key)
+chown root:impex-models /etc/impex-models/key; chmod 640 /etc/impex-models/key
+
+cat > /etc/systemd/system/impex-models.service <<'UNIT'
+[Unit]
+Description=IMPEX model server: the door before Ollama (ADR-0416)
+After=network-online.target ollama.service
+Wants=network-online.target ollama.service
+[Service]
+User=impex-models
+StateDirectory=impex-models
+ExecStart=/usr/bin/node /opt/impex-models/gateway.mjs
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=300M
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > /etc/caddy/Caddyfile <<CADDY
+$MODEL_HOST_NAME {
+	reverse_proxy 127.0.0.1:8080 {
+		flush_interval -1
+	}
+}
+CADDY
+
+# Oracle's Ubuntu closes every port but 22 in the machine itself as well: open the two web ports, before its closing rule.
+for p in 80 443; do
+  iptables -C INPUT -p tcp --dport "$p" -m state --state NEW -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p tcp --dport "$p" -m state --state NEW -j ACCEPT
+done
+mkdir -p /etc/iptables && iptables-save > /etc/iptables/rules.v4
+
+systemctl daemon-reload
+systemctl enable ollama impex-models caddy
+systemctl restart ollama impex-models caddy
+echo "IMPEX model server is set up at https://$MODEL_HOST_NAME"

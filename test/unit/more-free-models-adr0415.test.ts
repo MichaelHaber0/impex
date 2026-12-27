@@ -58,7 +58,7 @@ test("ADR-0415: none of the three gets private data, none serves the public line
   assert.match(notes.join("\n"), /vaaya: left out/);
   // Zro's free and paid use share one model name: only an account without credit keeps it at $0.
   assert.match(`${freeProvider("zro")!.keyUrl} ${freeProvider("zro")!.free}`, /no credit.*without card and credit/);
-  assert.ok(FREE_PROVIDERS.filter((p) => p.ownerOnly).every((p) => NEW.includes(p.id as (typeof NEW)[number])));
+  assert.ok(FREE_PROVIDERS.filter((p) => p.ownerOnly && !p.outside).every((p) => NEW.includes(p.id as (typeof NEW)[number])));
 });
 
 test("E-2180: OpenCode Zen's scoring model and the one with another API are left out", () => {

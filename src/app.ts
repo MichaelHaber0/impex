@@ -11,12 +11,13 @@ import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
 import { OllamaProvider } from "./models/providers/ollama.ts";
-import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, PROVIDER_TERMS, eligibleModel, resolveBaseUrl, freeProvider, groqChatModels, isClaudeModel, keyRefused, listModelRecords, modelVision, pickModels, secondNames, strength, type FreeProviderId } from "./models/free-providers.ts";
+import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, MODEL_HOST_PATIENCE_MS, PROVIDER_TERMS, eligibleModel, resolveBaseUrl, freeProvider, groqChatModels, isClaudeModel, keyRefused, listModelRecords, modelHostOf, modelVision, pickModels, secondNames, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { classifyError } from "./models/errors.ts";
 import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
 import { storeKey } from "./config/keys.ts";
 import { DASHBOARD_DESCRIPTION, DASHBOARD_GRANTED, DASHBOARD_GROUP, dashboardTools } from "./tools/builtin/dashboard.ts";
+import { hostModel, ownModelTools, type HostModel } from "./models/own-server.ts";
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
 import { createRegistry } from "./models/registry.ts";
 import { OPEN_MODELS } from "./models/open-models.ts";
@@ -488,6 +489,8 @@ export function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: s
   const fp = freeProvider(p.id);
   // The local Ollama through its own API, the only one that takes a context size per request (E-129, ADR-0111).
   if (p.id === "ollama") return new OllamaProvider({ baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, maxContextTokens: ollamaContext, ...(fetchFn ? { fetch: fetchFn } : {}) });
+  // The owner's own model server speaks the same API behind its key; it sets the context itself (ADR-0416).
+  if (p.id === "modelhost") return new OllamaProvider({ id: "modelhost", noThinking: true, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, maxContextTokens: 0, ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
   const disableParallel = fp?.id === "ovh"; // OVHcloud only supports one tool call at a time
   return new OpenAiCompatProvider({ id: p.id, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, parallelToolCalls: !disableParallel, ...(fp!.stream ? { stream: true } : {}), ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
 }
@@ -651,10 +654,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const mayCall = (e: CatalogEntry): boolean => !AGGREGATORS.has(e.provider) || (eligibleModel(e.provider, e.id) && (freeChosen.get(e.provider) ?? []).includes(e.id));
   let openRouterVision = new Map<string, boolean>();
   let installedOllama = new Set<string>();
-  const freeEntry = (id: string): CatalogEntry[] => {
+  /** Everything the owner's own model server offers (ADR-0416); its few best ones are its "choice", asked when nobody else can. */
+  let hostModels: HostModel[] = [];
+  const freeEntry = (id: string, only?: string[]): CatalogEntry[] => {
     const p = freeProvider(id);
     if (!p) return [];
-    return (freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: (p.id === "openrouter" ? openRouterVision.get(model) : undefined) ?? (p.vision || modelVision(model) || /omni|gemma-?3|qwen.*vl|kimi-vl/i.test(model)), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
+    return (only ?? freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: (p.id === "openrouter" ? openRouterVision.get(model) : undefined) ?? (p.vision || modelVision(model) || /omni|gemma-?3|qwen.*vl|kimi-vl/i.test(model)), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
   };
   const modelCandidates = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
   // Runtime settings (ADR-0020): Michael's own switches in the chat window, some of which the router reads.
@@ -665,6 +670,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     speedFile: path.join(config.dataDir, "model-speed.json"),
     candidates: process.env.IMPEX_OLLAMA_ONLY === "1" ? () => freeEntry("ollama") : modelCandidates,
     mayCall,
+    ownServer: (model) => freeEntry("modelhost", model === undefined ? undefined : hostModels.filter((m) => m.id === model).map((m) => m.id)).map((e) => ({ ...e, patientMs: MODEL_HOST_PATIENCE_MS })),
     effort: () => modelPlan().effort,
     registry,
     usage,
@@ -730,6 +736,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const scouted = p.model ? undefined : scoutSays(p.id)?.filter((model) => offered.has(model) && !again.has(model));
       const best = p.model ? (listed.has(p.model) ? [p.model] : []) : scouted ?? pickModels(meta, ids.filter((model) => !isClaudeModel(model) && !again.has(model)));
       if (p.id === "ollama") installedOllama = new Set(ids);
+      if (p.id === "modelhost") hostModels = records.flatMap(hostModel);
       if (p.id === "openrouter") openRouterVision = new Map(best.map((model) => [model, modelVision(model, listed.get(model) ?? records.find((m) => m.id === model))]));
       // A gateway whose list was read and offers nothing eligible is left with no model: its fallback is not on that
       // list, so nothing says it is free and concrete there (E-43).
@@ -1211,8 +1218,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const privateReport = (o: { ollamaSeen?: readonly string[] } = {}): PrivateRoutesReport => privateRoutes({
     ...(o.ollamaSeen?.length ? { ollamaSeen: o.ollamaSeen } : {}),
     mode: settings.get().privateRouting ?? "strict",
-    on: new Set((["ollama", "groq", "cerebras", "cloudflare", "ovh", "custom"] as const).filter((id) => registry.has(id))),
-    models: router.models().map((m) => ({ provider: m.provider, model: m.model, state: m.state, readyInMs: m.readyInMs, keepsPrivate: m.keepsPrivate, limits: ledger.limitsOf(`${m.provider}/${m.model}`), ...(m.reason ? { reason: m.reason } : {}) })),
+    on: new Set((["ollama", "groq", "cerebras", "cloudflare", "ovh", "modelhost", "custom"] as const).filter((id) => registry.has(id))),
+    // His own model server stands outside the rotation and has no allowance to use up (ADR-0416).
+    models: [...(registry.has("modelhost") ? freeEntry("modelhost").map((e) => ({ provider: e.provider, model: e.id, state: "ready" as const, readyInMs: 0, keepsPrivate: true })) : []), ...router.models().map((m) => ({ provider: m.provider, model: m.model, state: m.state, readyInMs: m.readyInMs, keepsPrivate: m.keepsPrivate, limits: ledger.limitsOf(`${m.provider}/${m.model}`), ...(m.reason ? { reason: m.reason } : {}) }))],
   });
   // A task that is about to read mail, contacts or customer records is stopped first, plainly, while no model that keeps
   // them private can answer: it used to read them, hold them, and only then find no model to think with (E-610).
@@ -1822,6 +1830,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.add(documentTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
   async function installProviderKey(providerId: string, rawKey: string, storage: "legacy" | "vault" | "memory"): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
     const key = rawKey.trim();
+    const host = providerId === "modelhost" ? modelHostOf(key) : undefined;
+    if (providerId === "modelhost" && !host) return { ok: false, error: "That is not the line the setup command printed. It looks like 1-2-3-4.sslip.io:a-long-password." };
     if (providerId === "pollinations") {
       if (storage !== "vault" || vault.state() !== "unlocked") return { ok: false, error: "Unlock the encrypted vault first with /vault unlock; the Pollinations key is stored only in the vault." };
       if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like a Pollinations API key." };
@@ -1837,10 +1847,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like an API key." };
     // A provider whose key was refused is not "active": a new key replaces it, and the router forgets the refusal.
     if (registry.has(providerId as ProviderId) && router.providerStatus()[providerId as ProviderId] !== "disabled") return { ok: false, error: "That provider is already active." };
-    const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? resolveBaseUrl(meta!.baseUrl, config.cloudflareAccountId));
+    const baseUrl = host ? host.baseUrl : providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? resolveBaseUrl(meta!.baseUrl, config.cloudflareAccountId));
     if (!baseUrl) return { ok: false, error: `${meta!.name} also needs its account ID: set CLOUDFLARE_ACCOUNT_ID (the 32-character ID on the Workers AI page; it is not a secret), then add the token again.` };
     try {
-      await listModelRecords(baseUrl, key, overrides.fetch);
+      await listModelRecords(baseUrl, host?.apiKey ?? key, overrides.fetch);
       if (meta?.openList && await keyRefused(baseUrl, key, overrides.fetch)) throw new Error("HTTP 401");
     } catch (e) {
       const detail = e instanceof Error ? e.message : String(e);
@@ -1848,7 +1858,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }
     if (storage === "vault") vault.put(`provider.${providerId}`, key);
     else if (storage === "legacy") storeKey(config.dataDir, keyEnv, key);
-    secrets.push(key); // never in a log line or a reply
+    secrets.push(key, ...(host ? [host.apiKey] : [])); // never in a log line or a reply
     if (providerId === "groq") {
       groqKeyAdded = key;
       registry.add(new GroqProvider({ apiKey: key, reasoningEffort: GROQ_EFFORT[config.modelEffort], timeoutMs: config.timeoutMs, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
@@ -1856,7 +1866,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       logger.info("provider_added", { provider: "groq" });
       return { ok: true, models: groqChain.map((m) => m.id) };
     }
-    const mine = { id: meta!.id, baseUrl, apiKey: key };
+    const mine = { id: meta!.id, baseUrl, apiKey: host?.apiKey ?? key };
     const at = freeOn.findIndex((p) => p.id === mine.id);
     if (at >= 0) freeOn[at] = mine;
     else freeOn.push(mine);
@@ -2112,6 +2122,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
   })]);
   tools.add(dashboardTools(app));
+  tools.add(ownModelTools({
+    on: () => registry.has("modelhost"),
+    list: async () => { const p = freeOn.find((x) => x.id === "modelhost"); if (p) await discoverFree(p); return hostModels; },
+    ask: async (model, question, ctx) => (await router.complete({ ownModel: model, system: "Answer the question. Be clear and brief.", messages: [{ role: "user", text: question }], maxTokens: 2_048, sessionId: ctx.sessionId ?? "own-model", signal: ctx.signal })).text,
+  }));
   tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs, claude: () => claude.line() }));
   return app;
 }
