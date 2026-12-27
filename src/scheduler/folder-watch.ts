@@ -38,7 +38,7 @@ export function folderRefusal(p: string, o: FolderPlaces = {}): string | undefin
   if (!path.isAbsolute(p)) return "the full path of the folder is needed";
   if ([OWN_ROOT, o.selfRoot, o.dataDir].some((own) => own && within(own, p))) return "IMPEX's own folder is not watched";
   const full = written(p);
-  for (const at of new Set([path.resolve(p), realish(p), ...(/^[\\/]{2}/.test(full) ? [] : [full])])) {
+  for (const at of new Set([...(/^[\\/]{2}/.test(full) ? [] : [full]), path.resolve(p), realish(p)])) { // where it really leads first: that is the reason he is told
     if (/^[\\/]{2}/.test(at)) return "it leads to another computer";
     if (at === path.parse(at).root) return "a whole drive is not watched; name a folder on it";
     for (let d = at; d !== path.dirname(d); d = path.dirname(d)) if (isSensitivePath(d)) return "passwords, keys or browser data are kept there";
