@@ -4,7 +4,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { addDays } from "../shared/due.ts";
-import { slips } from "../shared/typos.ts";
 
 export type Grade = "again" | "hard" | "good" | "easy";
 export interface Card {
@@ -85,31 +84,50 @@ export function mark(c: Card, g: Grade, today: string, now: number): Card {
 
 // ---- Is the answer right? ----
 
-/** As it counts for an answer: no accents, capitals or marks. A word of marks only ("+") stays. */
+/** As it counts for an answer: no accents, capitals or marks; "-5" and "x > 5" keep their signs, "1,000" is 1000. A word of marks only ("+") stays. */
 export function bare(s: string): string {
-  const t = s.normalize("NFKD").replace(/(?<=\p{Script=Latin})\p{M}+/gu, "").normalize("NFC").toLowerCase().replace(/ß/g, "ss").replace(/['’`]/g, "");
-  return t.replace(/[^\p{L}\p{M}\p{N}+%$€£]+/gu, " ").trim() || s.trim().toLowerCase();
+  const t = s.normalize("NFKD").replace(/(?<=\p{Script=Latin})\p{M}+/gu, "").normalize("NFC").toLowerCase().replace(/ß/g, "ss").replace(/['’`]/g, "")
+    .replace(/(?<![\p{L}\p{N}])[-−–](?=[$€£]?[.\d])/gu, " minus ").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").replace(/<=/g, "≤").replace(/>=/g, "≥").replace(/[-=]+>/g, " ");
+  return t.replace(/[^\p{L}\p{M}\p{N}+%$€£<>≤≥≠]+/gu, " ").replace(/ (?=%)/g, "").replace(/ ?([<>≤≥≠]) ?/g, " $1 ").trim() || s.trim().toLowerCase();
 }
 const ARTICLE = /^(?:the|an?|to|el|la|los|las|un|una|der|die|das|ein|eine|le|les|une|il|lo|gli|uno|o|os|as|um|uma) (?=\S)/;
-const forms = (s: string): string[] => { const t = bare(s); return [...new Set([t, t.replace(ARTICLE, "")])]; };
+const COUNT = "zero one two three four five six seven eight nine ten eleven twelve".split(" ");
+const forms = (s: string): string[] => { const t = bare(s); return [...new Set([t, t.replace(ARTICLE, ""), t.split(" ").map((w) => (COUNT.includes(w) ? COUNT.indexOf(w) : w)).join(" ")])]; };
 /** "I think it's dog?" is "dog". */
 const answered = (s: string): string[] => { const t = bare(s).replace(/^(?:(?:um+|uh+|hm+|is it|its|it is|that is|thats|i think|i guess|i believe|maybe|probably|the answer is|answer) )+/, "").replace(/(?: (?:i think|i guess|i believe|maybe|probably|right|please))+$/, ""); return [...new Set([...forms(s), ...forms(t)])]; };
-/** What counts as the other side: all of it, without what stands in brackets, or one of several short ones ("dog / hound"). */
+const outside = (back: string): string => back.replace(/\([^()]*\)|\[[^[\]]*\]/g, " ");
+/** What counts as the other side: all of it, without what stands in brackets, or one of several short ones ("dog / hound", "dog, hound"). Of three or more with commas none is all. */
 function sides(back: string): string[] {
-  const open = back.replace(/\([^()]*\)|\[[^[\]]*\]/g, " "), parts = open.split(/\s*(?:[/;,|]|\bor\b)\s*/i).filter((p) => p.trim());
-  return [...new Set([back, open, ...(parts.length > 1 && parts.every((p) => bare(p).split(" ").length <= 3) && !/\d,\d/.test(open) ? parts : [])].filter((s) => s.trim()).flatMap(forms))];
+  const open = outside(back), parts = open.split(/[/;|]|\bor\b/i).map((p) => p.replace(/^[\s,]+|[\s,]+$/g, "")).flatMap((p) => (p.split(",").length === 2 && !/\d,\d/.test(p) ? p.split(",") : [p])).filter((p) => p.trim());
+  return [...new Set([back, open, ...(parts.length > 1 && parts.every((p) => bare(p).split(" ").length <= 3 && p.split(",").length === 1) ? parts : [])].filter((s) => s.trim()).flatMap(forms))];
 }
-/** One slip in a word from five letters on, two from eight; a number has to be the number. */
-const near = (a: string, b: string): boolean => {
-  const x = a.split(" "), y = b.split(" ");
-  return x.length === y.length && x.every((w, i) => { const v = y[i]!; if (w === v) return true; if (/\d/.test(w + v)) return false; const most = v.length >= 8 ? 2 : v.length >= 5 ? 1 : 0; return most > 0 && slips(w, v, most) <= most; });
-};
-/** "right", "typo" (right but for a slip), "wrong", or "judge": a long text said in other words, which no code can mark. */
+/** The way it sounds: "ph" is "f", "licence" is "license", two letters are one. */
+const sound = (w: string): string => w.replace(/(\p{L})\1+/gu, "$1").replace(/ph/g, "f").replace(/rh/g, "r").replace(/[ao]e/g, "e").replace(/our/g, "or").replace(/(?<=\w{4})iz(?=[aei])/g, "is").replace(/c(?=[eiy])/g, "s").replace(/ck?(?!h)/g, "k").replace(/y/g, "i").replace(/(\p{L})\1+/gu, "$1");
+const VOWEL = /^[aeiouyаеёиоуыэюяαεηιουω]$/;
+/**
+ * A slip of the pen, from five letters on: it sounds the same, or two neighbours are swapped; inside a longer word also one letter
+ * missing or too many, or another vowel. At either end, in the ending of "nitrate" and for a consonant it is another word: decrease,
+ * employee, habla, nitrite, adduction.
+ */
+function slip(w: string, v: string): boolean {
+  if (v.length < 5 || /\d/.test(w + v)) return false;
+  if (sound(w) === sound(v)) return true;
+  let i = 0, j = 0;
+  while (i < w.length && w[i] === v[i]) i++;
+  while (j < Math.min(w.length, v.length) - i && w.at(-1 - j) === v.at(-1 - j)) j++;
+  const x = w.slice(i, w.length - j), y = v.slice(i, v.length - j);
+  if (x.length === 2 && y === `${x[1]}${x[0]}`) return true;
+  return v.length > 5 && i > 1 && j > 0 && (x.length + y.length === 1 || (VOWEL.test(x) && VOWEL.test(y) && !(j === 2 && /[^aeiouy]e$/.test(v))));
+}
+const near = (a: string, b: string): boolean => { const x = a.split(" "), y = b.split(" "); return x.length === y.length && x.every((w, i) => w === y[i] || slip(w, y[i]!)); };
+/** "right", "typo" (right but for a slip), "wrong", or "judge": what no code can mark, a long text said in other words or some of the things on a list. */
 export function check(answer: string, back: string, others: readonly string[]): "right" | "typo" | "wrong" | "judge" {
-  const said = answered(answer), want = sides(back);
-  if (said.some((s) => want.includes(s))) return "right";
+  const said = answered(answer), want = sides(back), joined = (s: string) => ` ${bare(s)} `.replaceAll(" and ", " ");
+  if (said.some((s) => want.includes(s)) || joined(answer) === joined(outside(back))) return "right";
   // A slip that makes another card's answer is that answer.
   if (said.some((s) => want.some((w) => near(s, w))) && !others.some((o) => sides(o).some((w) => said.includes(w)))) return "typo";
+  const listed = outside(back).split(/,|\band\b/i).map(bare).filter(Boolean);
+  if (listed.length > 2 && listed.some((p) => joined(answer).includes(` ${p} `))) return "judge";
   return bare(back).split(" ").length > 4 && bare(answer).split(" ").length > 1 ? "judge" : "wrong";
 }
 

@@ -20,8 +20,9 @@ Format:
 ## 2026-12-27: compare documents, flashcards, rehearsal, folder watch (Claude Code, branch claude/project-thread-yj3luv; GitHub 298, 287, 216, 218; E-2340..E-2343, ADR-0431, ADR-0436..0438)
 - Changed: `src/shared/compare-text.ts`, `src/study/`, `src/brain/rehearsal.ts` (`orchestrator.ts`: a registry in front of the tools, and `playback` in place of a model), `src/scheduler/folder-watch.ts`;
   the first two on the public number too. New: `ToolContext.turn` (a quiz takes one answer per message of his), `data/rehearsals.json`, `App.folderPlaces`.
-- Checked: `compare-documents`, `flashcards`, `rehearsal`, `folder-trigger` (40 tests), and the tests around them: real files and app, scripted models, made-up mailbox.
-- Not checked: a live model, a phone, Windows by hand. Open: scheduled runs do not rehearse; a watch does not look into subfolders.
+- Checked: `compare-documents`, `flashcards`, `rehearsal`, `folder-trigger`, and the tests around them: real files and app, scripted models, made-up mailbox.
+- Reviewed independently: faults in each of the four, each repaired with tests that failed before (rehearsal, folder watch, flashcards, comparing); the whole unit suite passed on Linux with them.
+- Not checked: a live model, a phone, Windows by hand. Open: scheduled runs do not rehearse; a watch does not look into subfolders; E-2344.
 
 ## 2026-12-27: The last small bugs from the GitHub notes (Claude Code, branch claude/project-thread-yj3luv)
 - Changed: `calculate.ts` `sumAsked` (his message is one sum and nothing else), `src/brain/agent.ts` (such a sum worked out a third time is the

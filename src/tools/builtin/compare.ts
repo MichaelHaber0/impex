@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { readChecked, writeChecked } from "../../shell/opened.ts";
-import { compareTexts, MOST_CHARS, sayChanges, type Compared, type Source } from "../../shared/compare-text.ts";
+import { compareTexts, MOST_CHARS, sayChanges, sayTracked, type Compared, type Source } from "../../shared/compare-text.ts";
 import { htmlToText } from "../../shared/html.ts";
 import { officeText } from "../../shared/office-text.ts";
 import { GIVE_ITS_PATH } from "../../shared/reply-files.ts";
@@ -54,7 +54,8 @@ export function compareTool(o: PlaceOptions & { exec?: PcExec; windows: boolean 
     const text = pdf ? await documentText(file, o.exec!, o.windows, signal) : PAPER.test(file) ? officeText(readChecked(file), undefined, MOST_CHARS + 1) : readChecked(file).toString("utf8");
     if (text.includes("\0")) throw new NotAttempted(`${path.basename(file)} is no text file.`);
     if (!text.trim()) throw new Error(/\.pdf$/i.test(file) ? `${path.basename(file)} has no text layer: its pages are pictures (a scan). Read it with read_document and compare the two texts, and say that they were read from a picture.` : `${path.basename(file)} holds no text.`);
-    return { text: WEB.test(file) ? htmlToText(text) : text, wrapped: !/\.(?:docx|pptx|html?)$/i.test(file) };
+    const words = WEB.test(file) ? htmlToText(text) : text;
+    return { text: words, wrapped: !/\.(?:docx|pptx|html?)$/i.test(file), cut: words.length > MOST_CHARS };
   }
   return {
     name: "compare_documents",
@@ -90,7 +91,8 @@ export function compareTool(o: PlaceOptions & { exec?: PcExec; windows: boolean 
         noteWritten(out, true); // it holds the words of the two files
         saved = `\nWrote the marked version: ${out}. ${GIVE_ITS_PATH}`;
       }
-      return `${sayChanges(c, names, { more: "save_as writes a file with all of them" })}${cut}${saved}`;
+      const tracked = sayTracked([{ name: names.older, text: older.text }, { name: names.newer, text: newer.text }]);
+      return `${sayChanges(c, names, { more: "save_as writes a file with all of them", part: long.length > 0 })}${tracked}${cut}${saved}`;
     },
   };
 }

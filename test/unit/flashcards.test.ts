@@ -7,12 +7,14 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { groupsFor } from "../../src/brain/intent.ts";
-import type { AdapterRequest } from "../../src/models/types.ts";
+import type { AdapterRequest, ToolSpec } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { createPlatform } from "../../src/public/platform.ts";
+import { offerTools } from "../../src/public/tool-offer.ts";
 import { STUDY_WORDS } from "../../src/shared/study-words.ts";
 import { check, mark, newCard, readLines } from "../../src/study/cards.ts";
 import { createCards, ownerStudyTools } from "../../src/study/owner.ts";
+import { testApp } from "./helpers.ts";
 
 const NOW = Date.UTC(2026, 11, 28, 15), DAY = 86_400_000;
 type Extra = { said?: string; turn?: string; now?: number; tainted?: boolean };
@@ -55,10 +57,61 @@ test("what counts as right: capitals, accents, an article or a slip do not matte
   for (const [a, b] of [["Dog", "dog"], ["the dog!", "dog"], ["i think it's dog", "dog"], ["nino", "niño"], ["hound", "dog / hound"], ["dog", "dog (animal)"], ["to run", "run"], ["1945", "1945"], ["собака", "Собака"], ["$1,200", "$1,200"]]) assert.equal(is(a!, b!), "right", `${a} | ${b}`);
   assert.equal(is("elefant", "elephant"), "typo");
   assert.equal(is("huose", "house"), "typo");
-  assert.equal(is("horse", "house"), "typo"); // said to them as a slip, with the right word
   assert.equal(is("horse", "house", ["horse"]), "wrong");
   for (const [a, b] of [["1946", "1945"], ["cat", "cut"], ["", "dog"], ["cat", "dog"], ["$1,200", "$1,300"], ["+", "-"], ["1,200", "1,200,000"]]) assert.equal(is(a!, b!), "wrong", `${a} | ${b}`);
   assert.equal(is("it makes energy for the cell", "The organelle that produces the energy of a cell"), "judge");
+});
+
+test("another word is no slip of the pen: opposites, endings and names a letter or two away are wrong, everyday misspellings are not", () => {
+  for (const [back, other] of [["increase", "decrease"], ["hypertension", "hypotension"], ["internal", "external"], ["possible", "impossible"], ["macroeconomics", "microeconomics"], ["interstate", "intrastate"], ["abduction", "adduction"], ["afferent", "efferent"], ["employer", "employee"],
+    ["nitrate", "nitrite"], ["butane", "butene"], ["stalactite", "stalagmite"], ["Slovenia", "Slovakia"], ["Australia", "Austria"], ["house", "horse"], ["world", "word"], ["hablo", "habla"], ["puerto", "puerta"]]) for (const [a, b] of [[back, other], [other, back]]) assert.equal(check(a!, b!, []), "wrong", `${a} | ${b}`);
+  for (const [back, answer] of [["photosynthesis", "photosynthsis"], ["photosynthesis", "photosyntehsis"], ["receive", "recieve"], ["beginning", "begining"], ["February", "Febuary"], ["Mississippi", "Missisippi"], ["definitely", "definately"], ["separate", "seperate"], ["independent", "independant"], ["mitochondria", "mitochondira"],
+    ["Tuesday", "tusday"], ["physics", "phisics"], ["consensus", "concensus"], ["color", "colour"], ["license", "licence"], ["organize", "organise"], ["necessary", "neccesary"], ["rhythm", "rythm"], ["government", "goverment"], ["George Washington", "George Washingtn"]]) assert.equal(check(answer!, back!, []), "typo", `${answer} | ${back}`);
+});
+
+test("a sign, a thousand, a number in words, and a list of which one part is not the answer", () => {
+  for (const [a, b] of [["1000", "1,000"], ["$1000", "$1,000"], ["4", "four"], ["four", "4"], ["-5", "minus 5"], ["−5", "-5"], ["dog", "dog, hound"], ["hound", "dog, hound"], ["1918", "1914 or 1918"], ["red white and blue", "red, white, blue"], ["red, white and blue", "red, white, and blue"], ["50 %", "50%"], ["x>5", "x > 5"], ["x <= 5", "x ≤ 5"], ["A to B", "A to B"]]) assert.equal(check(a!, b!, []), "right", `${a} | ${b}`);
+  for (const [a, b] of [["5", "-5"], ["-5", "5"], ["100", "1,000"], ["five", "4"], ["green", "red, white, blue"], ["x < 5", "x > 5"], ["B", "A and B"]]) assert.equal(check(a!, b!, []), "wrong", `${a} | ${b}`);
+  // One of three is no whole answer, and another order can matter: the model compares, with both before it.
+  for (const [a, b] of [["executive", "legislative, executive, judicial"], ["blue, white, red", "red, white, blue"], ["to talk", "to speak, to talk, to chat"]]) assert.equal(check(a!, b!, []), "judge", `${a} | ${b}`);
+});
+
+test("\"stop\", \"next\" and \"pass\" can be the answer; otherwise they stop the quiz or say \"I don't know\"", async (t) => {
+  for (const [front, back] of [["para", "stop"], ["siguiente", "next"], ["bastante", "enough"], ["hecho", "done"], ["fin", "the end"], ["aprobar", "to pass"]] as const) {
+    const s = mine(t), word = back.replace(/^(?:the|to) /, ""); await s.cards({ action: "add", deck: "S", lines: `${front} = ${back}\nazul = blue` });
+    await s.say("quiz me", {});
+    assert.match(await s.say(word, word === "stop" || word === "enough" ? { stop: true } : { answer: word }), new RegExp(`^Right: ${front} = ${back}\\.`), word);
+    assert.match(await s.say(word), word === "next" || word === "pass" ? /^The answer: azul = blue/ : /^Stopped\. 1 of 1/, `${word} at another card`);
+  }
+  const s = mine(t); await s.cards({ action: "add", deck: "S", lines: "perro = dog\nazul = the colour of the sky on a clear day" }); await s.say("quiz me", {}); await s.say("dog");
+  for (const said of ["I have no idea", "no idea sorry", "I give up", "I can't remember", "not a clue", "tell me", "what is it?", "show me the answer", "next one"]) assert.match(await s.say(said), /^The answer: azul = /, said);
+});
+
+test("the list of a deck does not tell the answer to the card that is asked now, the rest it shows", async (t) => {
+  const s = mine(t); await s.cards(SPANISH); await s.say("quiz me", {});
+  const list = await s.cards({ action: "cards", deck: "Spanish" }); assert.doesNotMatch(list, /dog/); assert.match(list, /perro/); assert.match(list, /gato = cat/);
+  await s.say("no idea"); assert.match(await s.cards({ action: "cards", deck: "Spanish" }), /perro = dog/);
+  await s.say("stop"); await s.say("quiz me the other way", { reverse: true });
+  const back = await s.cards({ action: "cards", deck: "Spanish" }); assert.doesNotMatch(back, /perro/); assert.match(back, /dog/);
+});
+
+test("on the owner's own line a card asks for no permission, whatever he allows", async (t) => {
+  const a = testApp({ gemini: [], groq: [] }, { IMPEX_AUTONOMY: "ask" }, { platform: "linux" }), session = a.app.orchestrator.createSession(); t.after(() => a.app.close());
+  let asked = 0, n = 0;
+  const turn = async (text: string, name: string, input: object, end: string) => {
+    for (const m of [a.gemini, a.groq]) { const left = (m as unknown as { steps: unknown[] }).steps; left.length = 0; left.push({ reply: "", stopReason: "tool_use", toolCalls: [{ id: `c${++n}`, name, input }] }, ...[1, 2, 3].map(() => ({ reply: end }))); }
+    const r = await a.app.orchestrator.handle(session, text, { approve: async () => { asked++; return true; } }); return r.steps.map((x) => x.output).join("\n");
+  };
+  await turn("save these flashcards: perro = dog, gato = cat", "flashcards", { action: "add", deck: "Spanish", lines: "perro = dog\ngato = cat" }, "Saved.");
+  await turn("quiz me", "quiz", {}, "perro?"); assert.match(await turn("dog", "quiz", { answer: "dog" }, "Right! gato?"), /^Right: perro = dog/); assert.match(await turn("cat", "quiz", { answer: "cat" }, "Right! That was all."), /over\. 2 of 2/);
+  assert.equal(asked, 0);
+  await turn("delete my Spanish flashcards", "flashcards", { action: "delete", deck: "Spanish" }, "Deleted."); assert.equal(asked, 1, "a deck that goes still asks");
+});
+
+test("the quiz keeps its place among the tools while a question is open, whatever else was talked about", () => {
+  const names = ["web_search", "read_page", "calculate", "get_datetime", "remember", "search_memory", "read_file", "list_files", "set_reminder", "cancel_reminder", "list_reminders", "make_document", "make_spreadsheet", "submit_feedback", "todo", "calendar", "find_free_time", "get_weather", "exchange_rate", "news", "make_chart", "make_qr", "compare_files", "spending", "flashcards", "quiz"];
+  const all = names.map((name) => ({ name, description: "", inputSchema: {} }) as unknown as ToolSpec), talk = ["put milk on my list, find a free slot in my calendar, the weather, news, 20 euros in dollars, a chart and a qr code, what changed between the two versions, log $20 for lunch", "Done, all of it."];
+  const on = offerTools(all, "dog\nquiz", talk); assert.equal(on.length, 16); assert.ok(on.some((x) => x.name === "quiz"), on.map((x) => x.name).join(" "));
 });
 
 test("the quiz of the request: one front at a time, never the other side before the answer, and a true score at the end", async (t) => {

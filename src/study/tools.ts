@@ -53,8 +53,8 @@ const quizIn = z.object({
 }).strict();
 
 const GONE = /\b(?:delet\w*|remov\w*|eras\w*|clear|trash|drop|scrap|throw|get rid|wipe|forget)\b/i;
-const IDK = /^\W*(?:i\s+)?(?:(?:really\s+)?(?:do\s?n['’]?t|dont|do not)\s+(?:know|remember)|dunno|idk|no (?:idea|clue)|not sure|pass|skip|next|forgot|i forgot(?: it)?|\?+)(?:\s+(?:it|that|this(?: one)?|sorry))?\W*$/i;
-const ENOUGH = /^\W*(?:(?:ok(?:ay)?|please|let['’]?s|i want to|can we)\s+)?(?:stop|quit|enough|end(?: (?:it|the quiz))?|that['’]?s (?:enough|it|all)|i['’]?m done|done|no more)(?:\s+(?:the quiz|quiz(?:zing)?|now|here|for (?:now|today)|please|thanks?(?: you)?))*\W*$/i;
+const IDK = /^\W*(?:(?:um+|uh+|hm+|well|sorry),?\s+)?(?:i\s+)?(?:(?:(?:really|just)\s+)?(?:do\s?n['’]?t|dont|do not|ca\s?n['’]?t|cannot)\s+(?:know|remember|recall)|dunno|idk|(?:have\s+)?(?:no|not a|not the)\s+(?:idea|clue)|not sure|pass|skip|next|(?:give|gave) up|forgot|(?:(?:just|please)\s+)?(?:tell|show) me|what(?:['’]?s| is) (?:it|the answer)|\?+)(?:,?\s+(?:it|that|this|one|card|the answer|please|sorry))*\W*$/i;
+const ENOUGH = /^\W*(?:(?:ok(?:ay)?|please|let['’]?s|i want to|can we)\s+)?(?:stop|quit|enough|end(?: (?:it|the quiz))?|that['’]?s (?:enough|it|all)|i['’]?m (?:done|finished)|done|no more)(?:\s+(?:the quiz|quiz(?:zing)?|now|here|for (?:now|today)|please|thanks?(?: you)?))*\W*$/i;
 const plural = (n: number, what: string) => `${n.toLocaleString("en-US")} ${what}${n === 1 ? "" : "s"}`;
 const one = (s: string) => s.replace(/\s+/g, " ").trim();
 const when = (due: string, today: string) => { const n = daysBetween(today, due); return n <= 0 ? "today" : n === 1 ? "tomorrow" : n < 60 ? `in ${n} days` : `in ${Math.round(n / 30)} months`; };
@@ -114,7 +114,11 @@ export function studyTools(k: CardKeeper): Tool<any>[] { // eslint-disable-line 
         if (!GONE.test(words) || (name && decks(b).length > 1 && !` ${bare(words)} `.includes(` ${bare(name)} `))) throw no(`Nothing deleted. Ask them first: "Shall I delete ${what} for good?"`);
       };
       switch (i.action) {
-        case "cards": { const shown = mine.slice(0, 100); return out(`${deck}, ${plural(mine.length, "card")}:\n${shown.map((c) => `- ${one(c.front)} = ${one(c.back)}${c.suspended ? " (set aside)" : ` (${when(c.due, day)})`}`).join("\n")}${mine.length > 100 ? `\n[${mine.length - 100} more: export gives all.]` : ""}`, shown); }
+        case "cards": {
+          // What the quiz asks right now is not told by the list beside it.
+          const shown = mine.slice(0, 100), q = b.quiz && !b.quiz.shown && ctx.now() - b.quiz.at < QUIZ_LASTS ? b.quiz : undefined, side = (c: Card, s: "front" | "back") => (c.id === q?.card && (s === "front") === Boolean(q.reverse) ? "(asked now)" : one(c[s]));
+          return out(`${deck}, ${plural(mine.length, "card")}:\n${shown.map((c) => `- ${side(c, "front")} = ${side(c, "back")}${c.suspended ? " (set aside)" : ` (${when(c.due, day)})`}`).join("\n")}${mine.length > 100 ? `\n[${mine.length - 100} more: export gives all.]` : ""}`, shown);
+        }
         case "export": k.shows?.(mine); return k.file(`${deck.replace(/[^\p{L}\p{N} _-]+/gu, " ").trim() || "flashcards"}.csv`, { columns: ["front", "back", "due", "reps"], rows: mine.map((c) => [c.front, c.back, c.due, c.reps]) });
         case "rename": {
           const name = deckName(i.new_name ?? ""); if (!name) throw no("Say the new name.");
@@ -166,6 +170,9 @@ export function studyTools(k: CardKeeper): Tool<any>[] { // eslint-disable-line 
         return ask(cards, q2, `${words} ${g === "again" ? "It comes again in this quiz." : `It comes back ${when(next.due, day)}.`}`, [c]);
       };
       const open = running?.card ? b.cards.find((c) => c.id === running.card) : undefined;
+      // His own words first: "stop" and "next" can be what stands on the card, whatever the model made of them.
+      const others = open ? b.cards.filter((c) => c.id !== open.id && sameName(c.deck, open.deck)).map((c) => other(c, running!)) : [];
+      if (open && running!.said !== stamp && !i.deck && !i.grade && !i.show && check(last, other(open, running!), others) === "right") return settle(open, running!, "good", `Right: ${one(open.front)} = ${one(open.back)}.`);
       if (i.stop || (running && !i.grade && ENOUGH.test(last))) { if (!running) return "No quiz is running."; put(b.cards, undefined); return `Stopped. ${score(b.cards, running)}`; }
 
       if (i.answer !== undefined && running && open) {
@@ -173,7 +180,7 @@ export function studyTools(k: CardKeeper): Tool<any>[] { // eslint-disable-line 
         if (running.said === stamp) throw no("They have not answered yet: this question was only just asked. Send it to them and wait for their next message.");
         const answer = his || last.length > 2_000 ? i.answer : last, back = other(open, running), both = `${one(open.front)} = ${one(open.back)}`;
         if (IDK.test(answer)) return settle(open, running, "again", `The answer: ${both}.`);
-        const verdict = check(answer, back, b.cards.filter((c) => c.id !== open.id && sameName(c.deck, open.deck)).map((c) => other(c, running)));
+        const verdict = check(answer, back, others);
         if (verdict === "judge") {
           put(b.cards, { ...running, at: now, shown: true, judge: true, said: stamp });
           return out(`Not word for word the same. The card says: ${one(back)}\nTheir answer: ${one(answer)}${aside('Compare the meaning only, strictly. Call quiz now with grade "good" if it says the same, "hard" if it is only partly right, "again" if not, and tell them what was missing.')}`, [open]);

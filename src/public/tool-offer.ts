@@ -142,6 +142,9 @@ export function offerTools(all: readonly ToolSpec[], text: string, recent: reado
   const mail = all.some(isMail) && aboutMail(text, recent); // without mail there is nothing to make room for (E-1629)
   list = list.filter((s) => mail ? isMail(s) || WITH_MAIL.includes(s.name) || SHORTCUTS.includes(s.name) : !isMail(s) || MAIL_GLANCE.includes(s.name));
   if (!mail) for (const name of FIRST_OUT) { if (list.length <= max) break; list = list.filter((s) => s.name !== name); }
+  // What this message itself is about stays; the last of the others go (the quiz that waits for its answer was the seventeenth).
+  const own = onTopic(text, [], true);
+  while (list.length > max && list.some((s) => !own.has(s.name))) list = list.toSpliced(list.findLastIndex((s) => !own.has(s.name)), 1);
   return list.slice(0, max);
 }
 

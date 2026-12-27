@@ -201,7 +201,7 @@ export interface TaskRecord {
 }
 
 /** The mode Michael asked for with the message; a task carried on after a restart keeps it. */
-export type TaskMode = "ultracode" | "deepcode";
+export type TaskMode = "ultracode" | "deepcode" | "rehearsal";
 
 export interface TaskOptions {
   /** Spoken: ask the fastest models (ADR-0060). */
@@ -310,6 +310,8 @@ export interface TaskOptions {
   /** IMPEX goes on by itself, no message from Michael: the note that starts the run is kept out of his conversation. */
   carriedOn?: boolean;
   mode?: TaskMode;
+  /** Nothing in this task is done (ADR-0438): the yes to its calls is not his, so none is kept, and a call that was written down is progress. */
+  rehearsal?: boolean;
   noResume?: boolean;
   /** No paid help, also not when a restart carries the task on (ADR-0402). */
   freeOnly?: boolean;
@@ -915,7 +917,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // His own words, the report he answers, or the private job or goal this runs for: the conversation keeps the mark from here on.
   // It says so itself, also when the history says it already: of a message answered beside another task only this part is kept (src/chat/hub.ts).
   const privateFromStart = taskHoldsPrivate();
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true || opts.mayAnswer !== undefined, ...(opts.carriedOn ? { internal: true } : {}), ...(opts.unattended || opts.outside ? { request: opts.traceWords ?? "" } : {}), ...(opts.outside ? { untrusted: true } : {}), ...(privateFromStart ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true || opts.mayAnswer !== undefined, ...(opts.rehearsal ? { rehearsal: true } : {}), ...(opts.carriedOn ? { internal: true } : {}), ...(opts.unattended || opts.outside ? { request: opts.traceWords ?? "" } : {}), ...(opts.outside ? { untrusted: true } : {}), ...(privateFromStart ? { privateData: true } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }];
   const pointsAt = quotedNote(opts.quoted);
   if (pointsAt) newMessages.push({ role: "user", internal: true, text: pointsAt });
   const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
@@ -1651,7 +1653,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           continue;
         }
         let text: string;
-        let tail = ownNote();
+        let tail = opts.rehearsal ? "" : ownNote(); // what was only written down is no failure
         if (draft !== undefined) {
           const led = ledBy(draft, draftBy);
           text = `${led?.text ?? checked(draft)}\n\n(Note: I stopped at the ${limitHit} while checking ${checking}.${stillOpen(openSteps())})`;
@@ -1660,7 +1662,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           // The cost limit is a hard stop: no further paid call, not even for the report.
           const report = limitHit.startsWith("cost limit") ? undefined : await finalReport();
           const left = stillOpen(openSteps());
-          const led = report !== undefined ? ledBy(report, last) : undefined;
+          const led = report !== undefined && !opts.rehearsal ? ledBy(report, last) : undefined;
           text = report !== undefined
             ? `${led?.text ?? report}\n\n(Stopped at the ${limitHit}.${left})`
             : `Stopped: reached the ${limitHit} before finishing.${left} Say continue and I will pick it up where I left off.`;
@@ -2208,7 +2210,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             else if (JSON.stringify(pressed()) !== JSON.stringify(controls)) result = { text: "Not run: the page changed or was closed while approval was pending, so this would not press what he said yes to. Look at the page again and request approval for what it shows now.", isError: true };
             else {
               // He saw whom it goes to and said yes: he is not asked about the same address again, here or later (E-1487).
-              if (valid.ok) {
+              if (valid.ok && !opts.rehearsal) {
                 saidYesTo = recipientsOf(tool, valid.input);
                 traceBase.confirm(saidYesTo.join("\n"));
                 try { opts.people?.confirm?.(saidYesTo); } catch (e) { opts.logger.warn("contact_confirm_failed", { taskId: record.id, detail: opts.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
@@ -2289,6 +2291,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (step.ok && call.name === "connect_service") for (const link of result.urls ?? []) connectionLinks.add(link);
         sincePlan += 1;
         window += 1;
+        if (result.planned) windowChanged = true;
         if (step.ok && tool && valid.ok) {
           let risk: Risk = tool.risk;
           try {

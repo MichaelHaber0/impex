@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { knownFolders, type KnownFolders } from "../shared/known-folders.ts";
-import { realish } from "../shared/realpath.ts";
+import { realish, written } from "../shared/realpath.ts";
 import { isSensitivePath, notThere } from "../tools/builtin/pc.ts";
 import { nameFits } from "../tools/builtin/protected.ts";
 import { localWhen, localZone } from "./time.ts";
@@ -30,18 +30,19 @@ const SYSTEM = process.platform === "win32"
   ? /^[a-z]:\\(?:windows|program files(?: \(x86\))?|programdata|recovery|\$recycle\.bin|system volume information)(?:\\|$)/i
   : /^\/(?:etc|usr|bin|sbin|lib\w*|proc|sys|dev|boot|run|var|root|System|Library|private\/(?:etc|var))(?:\/|$)/;
 
-const within = (dir: string, p: string): boolean => { const rel = path.relative(realish(dir), realish(p)); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
+const within = (dir: string, p: string): boolean => { const rel = path.relative(written(dir), written(p)); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
 
 /** Why this folder is not watched, judged where links really lead; undefined when it may be. */
 export function folderRefusal(p: string, o: FolderPlaces = {}): string | undefined {
   if (/^[\\/]{2}/.test(p)) return "a folder on another computer is watched only through a drive letter or a mounted folder";
   if (!path.isAbsolute(p)) return "the full path of the folder is needed";
   if ([OWN_ROOT, o.selfRoot, o.dataDir].some((own) => own && within(own, p))) return "IMPEX's own folder is not watched";
-  for (const at of new Set([path.resolve(p), realish(p)])) {
+  const full = written(p);
+  for (const at of new Set([path.resolve(p), realish(p), ...(/^[\\/]{2}/.test(full) ? [] : [full])])) {
     if (/^[\\/]{2}/.test(at)) return "it leads to another computer";
     if (at === path.parse(at).root) return "a whole drive is not watched; name a folder on it";
     for (let d = at; d !== path.dirname(d); d = path.dirname(d)) if (isSensitivePath(d)) return "passwords, keys or browser data are kept there";
-    const rest = within(os.tmpdir(), at) ? path.relative(realish(os.tmpdir()), realish(at)) : at;
+    const rest = within(os.tmpdir(), at) ? path.relative(written(os.tmpdir()), full) : at;
     if (rest === at && SYSTEM.test(at)) return "it belongs to the system";
     if (rest.split(/[\\/]/).some((s) => /^\.[^.]|^(?:appdata|node_modules)$/i.test(s))) return "it is where programs keep their own files";
   }
@@ -76,7 +77,10 @@ export function checkFolder(p: string, o: FolderPlaces = {}): void {
   if (!there) throw notThere(p, { folder: true });
 }
 
-const patterns = (t: FolderTrigger) => (t.pattern ?? "*").toLowerCase().split(/[,;\s]+/).filter(Boolean).map((p) => (/^\.?\w+$/.test(p) ? `*.${p.replace(/^\./, "")}` : p));
+const ENDING = /^(?:\*?\.\w+|pdf|docx?|xlsx?|pptx?|csv|txt|md|rtf|od[ts]|jpe?g|png|gif|heic|webp|bmp|tiff?|svg|mp[34]|m4a|wav|mov|zip|rar|7z|json|xml|html?|eml|ics|epub)$/;
+/** "*.pdf, *.docx", "pdf docx", "PDF files"; "Bank statement*.pdf" is one name with its spaces, and a plain "invoice" a part of one. */
+const patterns = (t: FolderTrigger): string[] => (t.pattern ?? "*").toLowerCase().split(/[,;\n]+/).map((p) => p.trim().replace(/\s+files?$/, "")).filter(Boolean)
+  .flatMap((p) => (p.split(/\s+/).every((w) => ENDING.test(w)) ? p.split(/\s+/).map((w) => `*.${w.replace(/^\*?\./, "")}`) : p === "*.*" ? "*" : /[*?[]|\.\w{1,5}$/.test(p) ? p : `*${p}*`));
 export function describeFolder(t: FolderTrigger): string {
   return `when ${t.pattern && t.pattern !== "*" ? `a file like ${t.pattern}` : "a file"} ${t.event === "changed" ? "is new or changes" : "arrives"} in ${t.path}`;
 }
@@ -86,49 +90,60 @@ const keyOf = (name: string) => crypto.createHash("sha256").update(process.platf
 const shown = (name: string) => name.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " ").toWellFormed();
 const sized = (n: number) => (n < 1024 ? `${n} bytes` : n < 1_048_576 ? `${Math.round(n / 1024)} KB` : `${(n / 1_048_576).toFixed(1)} MB`);
 
-/** The names that count. A network drive that hangs is a folder that is not there. */
+/** What a drive was asked and has not answered. One that hangs keeps one of Node's few threads for every question, so it is asked nothing more until then. */
+const open = new Map<string, Promise<unknown>>();
+/** A network drive that hangs is a folder that is not there. */
+async function answered<T>(dir: string, ask: () => Promise<T>): Promise<T> {
+  let late: NodeJS.Timeout | undefined;
+  const clock = new Promise<never>((_, no) => { late = setTimeout(() => no(new Error("it does not answer")), 15_000); });
+  try {
+    await Promise.race([open.get(dir), clock]);
+    const answer = ask(), over = answer.then(() => {}, () => {}).then(() => { if (open.get(dir) === over) open.delete(dir); });
+    open.set(dir, over);
+    return await Promise.race([answer, clock]);
+  } finally { clearTimeout(late); }
+}
+
+/** The names that count. */
 async function names(t: FolderTrigger): Promise<string[]> {
   const like = patterns(t);
-  let late: NodeJS.Timeout | undefined;
-  const all = await Promise.race([
-    fs.promises.readdir(t.path, { withFileTypes: true }),
-    new Promise<never>((_, no) => { late = setTimeout(() => no(new Error("it does not answer")), 15_000); }),
-  ]).finally(() => clearTimeout(late));
+  const all = await answered(t.path, () => fs.promises.readdir(t.path, { withFileTypes: true }));
   const out = all.filter((e) => e.isFile() && !NOT_A_FILE.test(e.name) && like.some((p) => nameFits(p, e.name.toLowerCase()))).map((e) => e.name);
   if (out.length > FILES_MAX) throw new Error(`more than ${FILES_MAX} files are in it, too many to watch; a pattern such as *.pdf makes it fewer`);
   return out;
 }
 
 /** Size and time of last change, short; undefined for a file that is gone, still empty, or held by the program that writes it. */
-async function look(file: string): Promise<{ stamp: string; size: number; at: number } | undefined> {
+async function look(dir: string, name: string): Promise<{ stamp: string; size: number; at: number } | undefined> {
   try {
-    const s = await fs.promises.stat(file);
+    const s = await answered(dir, () => fs.promises.stat(path.join(dir, name)));
     return s.size > 0 ? { stamp: `${s.size.toString(36)}.${Math.round(s.mtimeMs).toString(36)}`, size: s.size, at: s.mtimeMs } : undefined;
-  } catch { return undefined; }
+  } catch (e) { if (code(e)) return undefined; throw e; }
 }
-async function held(file: string): Promise<boolean> {
-  try { await (await fs.promises.open(file, "r")).close(); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "EBUSY"; }
+async function held(dir: string, name: string): Promise<boolean> {
+  try { await answered(dir, async () => (await fs.promises.open(path.join(dir, name), "r")).close()); return false; } catch (e) { if (code(e)) return code(e) === "EBUSY"; throw e; }
 }
 
+const code = (e: unknown): string | undefined => (e as NodeJS.ErrnoException).code;
 const why = (e: unknown): string => {
-  const code = (e as NodeJS.ErrnoException).code;
-  if (code === "ENOENT" || code === "ENOTDIR") return "it is not there any more (moved, renamed, or its drive is not plugged in)";
-  if (code === "EACCES" || code === "EPERM") return "Windows or the system does not let me read it";
-  return code ? `it cannot be read (${code})` : (e as Error).message;
+  if (code(e) === "ENOENT" || code(e) === "ENOTDIR") return "it is not there any more (moved, renamed, or its drive is not plugged in)";
+  if (code(e) === "EACCES" || code(e) === "EPERM") return "Windows or the system does not let me read it";
+  return code(e) ? `it cannot be read (${code(e)})` : (e as Error).message;
 };
 
 /** One look at the folder. `again`: look once more after so many milliseconds, a file is still settling. */
 export async function lookAtFolder(t: FolderTrigger, prev: TriggerState, now: number, o: FolderPlaces = {}): Promise<TriggerResult> {
-  let here: string[];
-  try {
-    const no = folderRefusal(t.path, o); // what the name leads to can have changed since
-    if (no) throw new Error(no);
-    here = await names(t);
-  } catch (e) {
+  try { return await lookOnce(t, prev, now, o); } catch (e) {
     // Once is a drive that wakes up; twice is a folder that is gone. He hears of it once, and it goes on by itself.
     const fails = (prev.fails ?? 0) + 1, tell = fails >= 2 && !prev.reported;
     return { fired: false, state: { ...prev, fails, reported: prev.reported === true || tell }, ...(tell ? { tell: `I paused watching ${t.path}: ${why(e)}. I go on by myself once it can be read again. If you no longer need it, tell me to stop watching it.` } : {}) };
   }
+}
+
+async function lookOnce(t: FolderTrigger, prev: TriggerState, now: number, o: FolderPlaces): Promise<TriggerResult> {
+  const here = await names(t); // first: the check below waits for the drive with everything else, and this shows that it answers
+  const no = folderRefusal(t.path, o); // what the name leads to can have changed since
+  if (no) throw new Error(no);
   const known = new Map((prev.files ?? []).map((f): [string, string | undefined] => { const [key = "", stamp] = f.split(":"); return [key, stamp]; }));
   const changes = t.event === "changed", settle = (t.settleS ?? SETTLE_S) * 1000;
   const files: string[] = [], waiting: NonNullable<TriggerState["waiting"]> = {};
@@ -136,7 +151,7 @@ export async function lookAtFolder(t: FolderTrigger, prev: TriggerState, now: nu
   for (const name of here) {
     const key = keyOf(name), had = known.has(key);
     if (prev.ready && had && !changes) { files.push(key); continue; }
-    const is = !prev.ready && !changes ? undefined : await look(path.join(t.path, name));
+    const is = !prev.ready && !changes ? undefined : await look(t.path, name);
     if (!prev.ready) { files.push(is ? `${key}:${is.stamp}` : key); continue; } // the baseline
     const was = known.get(key);
     if (!is) { if (had) files.push(was ? `${key}:${was}` : key); continue; }
@@ -144,7 +159,7 @@ export async function lookAtFolder(t: FolderTrigger, prev: TriggerState, now: nu
     if (had) files.push(was ? `${key}:${was}` : key); // as it was, until the change is told
     const before = prev.waiting?.[key], same = before?.stamp === is.stamp;
     waiting[key] = { stamp: is.stamp, at: same ? before!.at : now, since: before?.since ?? now };
-    if (same && now - before!.at >= settle && !(await held(path.join(t.path, name)))) came.push({ name, key, ...is, isNew: !had, since: waiting[key]!.since });
+    if (same && now - before!.at >= settle && !(await held(t.path, name))) came.push({ name, key, ...is, isNew: !had, since: waiting[key]!.since });
   }
   const more = Object.keys(waiting).length > came.length;
   const state: TriggerState = { files, ready: true, ...(Object.keys(waiting).length ? { waiting } : {}) };
@@ -177,7 +192,7 @@ export async function ownWork(t: FolderTrigger, state: TriggerState, wrote: stri
   for (const name of here) {
     const key = keyOf(name);
     if ((files.has(key) && t.event !== "changed") || !has.includes(` ${plain(name)} `)) continue;
-    const is = t.event === "changed" ? await look(path.join(t.path, name)) : undefined;
+    const is = t.event === "changed" ? await look(t.path, name) : undefined;
     files.set(key, is ? `${key}:${is.stamp}` : key);
   }
   return { ...state, files: [...files.values()] };

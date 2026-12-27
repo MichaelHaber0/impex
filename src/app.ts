@@ -224,6 +224,7 @@ import { createPeople, ownerPeopleTools, type PeopleStore } from "./memory/peopl
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { createRecords, ownerRecordTools, RECORDS_DESCRIPTION, RECORDS_GROUP, sayHabitNudges, type RecordStore } from "./records/owner.ts";
 import { createCards, ownerStudyTools, STUDY_DESCRIPTION, STUDY_GROUP } from "./study/owner.ts";
+import { STUDY_TOOLS } from "./study/tools.ts";
 import { linuxFence, programsOff, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
 import { setOpenCheck, setWriteWatch } from "./shell/opened.ts";
@@ -1233,7 +1234,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     [
       "create_artifact", "workspace_deliver", "make_shortcut",
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...OBSERVE_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", SECOND_OPINION_TOOL, "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(hostOn ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", SECOND_OPINION_TOOL, "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", ...STUDY_TOOLS, "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(hostOn ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   const scans = createScans((req) => router.complete(req)); // scanned pages and photos of paper (E-2226)

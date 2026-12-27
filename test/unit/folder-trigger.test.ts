@@ -11,6 +11,7 @@ import { remoteScheduleService } from "../../src/scheduler/remote.ts";
 import { runDueJobs } from "../../src/scheduler/runner.ts";
 import { createSchedule } from "../../src/scheduler/store.ts";
 import type { TriggerResult, TriggerState } from "../../src/scheduler/triggers.ts";
+import { askedFor } from "../../src/brain/initiative.ts";
 import { groupsFor } from "../../src/brain/intent.ts";
 import { testApp } from "./helpers.ts";
 
@@ -162,4 +163,99 @@ test("just telling needs no model; the emergency stop holds it; a folder of the 
   await s.after(1); put(s.scans, "a.png"); s.app.halt.halt("test", "test"); await s.after(120); await s.after(10); assert.equal(s.delivered.length, 0);
   s.app.halt.resume("test"); await s.after(120); await s.after(10);
   assert.match(s.delivered[0]!, /Tell him about new scans\n\n1 new file in .*\n- a\.png/); assert.equal(s.models(), 0);
+});
+
+test("a pattern with a space in it is one name; a plain word is an ending or a part of the name", async (t) => {
+  const fits = async (pattern: string, name: string): Promise<boolean> => {
+    const dir = desk(t), look = watch({ kind: "folder", path: dir, pattern }); await look(); put(dir, name); await look(120); return (await look(10)).fired;
+  };
+  for (const [pattern, name] of [["Bank statement*.pdf", "Bank statement May.pdf"], ["*bank statement*", "Bank Statement 05.pdf"], ["scan 1.pdf", "Scan 1.pdf"], ["Rechnung (*).pdf", "Rechnung (7).pdf"], ["invoice", "Invoice 7.pdf"], ["bank statement", "2026 bank statement.pdf"],
+    ["*.*", "README"], ["*.jpg *.png", "b.png"], ["pdf docx", "a.docx"], [".pdf, .docx", "a.docx"], ["*.pdf; Bank statement*", "Bank statement.csv"], ["PDF files", "x.pdf"]] as const) assert.equal(await fits(pattern, name), true, `${pattern}: ${name}`);
+  for (const [pattern, name] of [["Bank statement*.pdf", "statement.pdf"], ["pdf", "pdf notes.txt"], ["scan 1.pdf", "scan 12.pdf"], ["*.jpg *.png", "a.gif"], ["invoice", "photo.jpg"]] as const) assert.equal(await fits(pattern, name), false, `${pattern}: ${name}`);
+});
+
+test("a file that comes right after the order counts, however late the first look is", async (t) => {
+  const s = setup(t), session = s.app.orchestrator.createSession();
+  put(s.scans, "old.pdf");
+  s.script([["schedule_task", { objective: "Tell him about new scans", trigger: { kind: "folder", path: s.scans, notify_only: true } }]], "It is set.");
+  await s.app.orchestrator.handle(session, "when a file lands in my Scans folder, tell me", { approve: async () => true });
+  put(s.scans, "first.pdf");
+  await s.after(400); await s.after(10); await s.after(120);
+  assert.equal(s.delivered.length, 1); assert.match(s.delivered[0]!, /1 new file in [^\n]*\n- first\.pdf/);
+});
+
+test("no model is free while a file is worked on: it is worked on later, he hears of it once, and not twice when something was done already", async (t) => {
+  const s = setup(t), limit = (n: number) => { for (const m of [s.gemini, s.groq]) { const left = (m as unknown as { steps: unknown[] }).steps; left.length = 0; for (let i = 0; i < n; i++) left.push({ fail: { status: 429, retryAfterMs: 30_000 } }); } };
+  s.app.schedule.add({ objective: "Say what it is", at: s.clock.t, repeat: "none", everyMs: 120_000, trigger: { kind: "folder", path: s.scans } });
+  await s.after(1); put(s.scans, "letter.pdf"); await s.after(120);
+  limit(40); await s.after(10);
+  const tries = s.models();
+  await s.after(130); await s.after(130); assert.equal(s.models(), tries, "it does not ask again at every look");
+  s.script([], "It is a letter."); for (let i = 0; i < 6; i++) await s.after(130);
+  assert.equal(s.delivered.length, 1, s.delivered.join("\n---\n")); assert.match(s.delivered[0]!, /It is a letter\./);
+  assert.match(s.prompts().at(-1)! + s.prompts().join("\n"), /letter\.pdf/);
+  // Down for a day: told once, with the name; then it goes on by itself.
+  put(s.scans, "bill.pdf"); await s.after(120); limit(400); await s.after(10); for (let i = 0; i < 200; i++) await s.after(130);
+  assert.equal(s.delivered.length, 2, s.delivered.slice(1).join("\n---\n")); assert.match(s.delivered[1]!, /failed after \d tries[\s\S]*bill\.pdf/);
+  s.script([], "It is a bill."); for (let i = 0; i < 35; i++) await s.after(130);
+  assert.ok(s.delivered.some((d) => /It is a bill\./.test(d)), s.delivered.slice(2).join("\n---\n"));
+  // Something was done with it before the models ran out: said at once, with the name, and not begun again.
+  const told = s.delivered.length; put(s.scans, "note.pdf"); await s.after(120);
+  const move = { reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "m", name: "write_file", input: { path: path.join(s.scans, "list.txt"), content: "note.pdf" } }] };
+  for (const m of [s.gemini, s.groq]) { const left = (m as unknown as { steps: unknown[] }).steps; left.length = 0; left.push({ ...move }, { ...move }, ...Array.from({ length: 30 }, () => ({ fail: { status: 429, retryAfterMs: 30_000 } }))); }
+  await s.after(10); assert.ok(fs.existsSync(path.join(s.scans, "list.txt")));
+  assert.equal(s.delivered.length, told + 1); assert.match(s.delivered.at(-1)!, /failed[\s\S]*note\.pdf/);
+  s.script([], "Again."); for (let i = 0; i < 40; i++) await s.after(130);
+  assert.ok(!s.delivered.slice(told).some((d) => /Again\./.test(d)), s.delivered.slice(told).join("\n---\n"));
+});
+
+test("IMPEX is closed while it works on a file: it is new again at the next start", async (t) => {
+  const s = setup(t), stop = new AbortController();
+  s.app.schedule.add({ objective: "Say what it is", at: s.clock.t, repeat: "none", everyMs: 120_000, trigger: { kind: "folder", path: s.scans } });
+  await s.after(1); put(s.scans, "letter.pdf"); await s.after(120); s.clock.t += 10_000; s.script([["list_directory", { path: s.scans }]], "It is a letter.");
+  const undo = [s.gemini, s.groq].map((m) => { const real = m.complete; m.complete = async function (this: typeof m, ...x: Parameters<typeof real>) { stop.abort(); return real.apply(this, x); }; return () => { m.complete = real; }; });
+  await runDueJobs(s.app, s.app.schedule, { signal: stop.signal, now: () => s.clock.t, deliver: async (_j, text) => void s.delivered.push(text) }).catch(() => undefined);
+  for (const f of undo) f();
+  s.script([], "It is a letter."); for (let i = 0; i < 4; i++) await s.after(130);
+  assert.deepEqual(s.delivered.map((d) => /It is a letter\./.test(d)), [true], s.delivered.join("\n---\n"));
+});
+
+test("a run whose command makes a file under another name counts as one that comes again and again", async (t) => {
+  const s = setup(t), rows: Array<number | undefined> = [], row = () => (s.app.schedule.list()[0]!.triggerState as { row?: number }).row;
+  let made = 0;
+  for (const m of [s.gemini, s.groq]) { const real = m.complete; m.complete = async function (this: typeof m, ...x: Parameters<typeof real>) { if (made < 5) put(s.scans, `made ${made++}.jpg`); return real.apply(this, x); }; } // stands for what a command leaves there
+  s.app.schedule.add({ objective: "Make a small copy beside it", at: s.clock.t, repeat: "none", everyMs: 120_000, trigger: { kind: "folder", path: s.scans } });
+  await s.after(1); put(s.scans, "a.jpg");
+  for (let i = 0; i < 5; i++) { s.script([], "Made it."); await s.after(120); await s.after(10); rows.push(row()); }
+  assert.deepEqual(rows, [1, 2, 3, 4, 5], "looks in a row at which it ran");
+  s.script([], "Made it."); for (let i = 0; i < 3; i++) await s.after(120);
+  assert.equal(row(), 0, "one quiet look ends the row");
+});
+
+test("Windows' short names and a temp folder written short lead where they really lead", (t) => {
+  const dir = desk(t), native = fs.realpathSync.native, own = path.join(dir, "impex-core", "data");
+  fs.mkdirSync(own, { recursive: true }); fs.mkdirSync(path.join(dir, "Got"));
+  const system = process.platform === "win32" ? "C:\\Windows" : "/usr/share", short: Record<string, string> = { "SYSTEM~1": system, "IMPEX-~1": path.join(dir, "impex-core") };
+  t.mock.method(fs.realpathSync, "native", (p: string) => { const part = path.relative(dir, p).split(path.sep), to = short[part[0]!]; return to ? native(path.join(to, ...part.slice(1))) : native(p); });
+  assert.match(folderRefusal(path.join(dir, "SYSTEM~1")) ?? "watched", /system/);
+  assert.match(folderRefusal(path.join(dir, "IMPEX-~1", "data"), { dataDir: own }) ?? "watched", /own folder/);
+  assert.equal(folderRefusal(path.join(dir, "Got"), { dataDir: own }), undefined);
+  if (process.platform === "win32") for (const p of ["C:\\PROGRA~1", "C:\\PROGRA~3", "c:/progra~1/x"]) assert.ok(folderRefusal(p), p);
+});
+
+test("a drive that hangs holds up nothing: no call that waits for it, and it is asked once", async (t) => {
+  const dir = desk(t), look = watch({ kind: "folder", path: dir }); await look();
+  const list = t.mock.method(fs.promises, "readdir", () => new Promise(() => {}));
+  const real = fs.realpathSync, waited: string[] = [];
+  t.mock.method(fs, "realpathSync", Object.assign((p: string) => { waited.push(String(p)); return real(p); }, { native: (p: string) => { waited.push(String(p)); return real.native(p); } }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const late = async (seconds: number) => { const r = look(seconds); for (let i = 0; i < 20; i++) await Promise.resolve(); t.mock.timers.tick(60_000); return r; };
+  assert.equal((await late(120)).tell, undefined); assert.match((await late(120)).tell!, /it does not answer/); await late(120);
+  assert.deepEqual(waited.filter((p) => p.startsWith(dir)), []); assert.equal(list.mock.callCount(), 1);
+});
+
+test("everyday words for such an order are his own wish", () => {
+  for (const said of ["when I save a photo in Pictures, resize it", "every time a new file shows up in D:\\Scans rename it", "when something new is in my Downloads folder, tell me", "if there is a new invoice in Documents/Invoices, extract the total", "when new files come into my Scans folder, rename them",
+    "for every PDF that lands in Downloads, write me a summary", "summarize each new PDF in my Downloads folder as it arrives", "look out for new files in Downloads", "when I put a CSV in the reports folder, make a chart"]) assert.equal(askedFor("schedule", [said]), true, said);
+  for (const said of ["put the invoice in the Documents folder", "what is in my Downloads folder?", "I saved a photo in Pictures, can you resize it", "if you find a PDF in my Downloads, summarize it", "clean up my Downloads folder", "make a new folder in Documents", "save it in a new folder on my desktop"]) assert.equal(askedFor("schedule", [said]), false, said);
 });

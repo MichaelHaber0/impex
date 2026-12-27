@@ -470,6 +470,8 @@ export class PlatformChat {
 
   /** Their home and work address, for the same. */
   places(account: string) { return this.plans?.places(account) ?? {}; }
+  /** Their flashcards, for the same. */
+  cards(account: string) { return (this.plans?.cards(account).cards ?? []).map(({ deck, front, back, due }) => ({ deck, front, back, due })); }
   /** The notes of their meetings, for the same. */
   meetings(account: string) { return this.plans?.meetings(account) ?? []; }
 

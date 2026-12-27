@@ -3,7 +3,7 @@ import type { Tool } from "../tools/registry.ts";
 import { REPEATS, describeRepeat, type Schedule } from "./store.ts";
 import { nextCron, parseCron } from "./cron.ts";
 import { checkTriggerUrl, describeTrigger, type Trigger } from "./triggers.ts";
-import { checkFolder, FOLDER_MINUTES, folderFrom, namedByHim, type FolderPlaces } from "./folder-watch.ts";
+import { checkFolder, FOLDER_MINUTES, folderFrom, lookAtFolder, namedByHim, type FolderPlaces } from "./folder-watch.ts";
 import { localIso, localWhen, localZone, parseLocal, relative, wallToInstant, zoneOffsetMin } from "./time.ts";
 import { currentOrigin } from "./origin.ts";
 import { currentTaskOrigin, nearlySame } from "../brain/initiative.ts";
@@ -89,6 +89,8 @@ export function scheduleTools(schedule: Schedule, came?: () => readonly Came[], 
         }
         const from = currentOrigin();
         const job = schedule.add({ objective, at: ctx.now(), repeat: "none", everyMs: minutes * 60_000, trigger: t, ...(from?.channel === "telegram" ? { chatId: from.chatId } : {}), ...marksFrom(ctx) });
+        // What is there now is noted now: the first look can be minutes away, and a file that comes until then is news.
+        if (t.kind === "folder") schedule.setTriggerState(job.id, (await lookAtFolder(t, {}, ctx.now(), places)).state);
         return `Set up [${job.id}]: ${describeTrigger(t)}, checked every ${minutes} minutes, ${t.notifyOnly ? "I tell Michael" : `I then: ${objective}`}. ${t.kind === "folder" ? "What is there now does not count." : "The first check only takes a baseline."}`;
       }
       if (cron) parseCron(cron); // a bad schedule is refused now, with the reason

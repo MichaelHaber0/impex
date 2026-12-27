@@ -35,7 +35,7 @@ import { settleActions, wasCutOff } from "./brain/carry-on.ts";
 export type { Plan, PlanStep } from "./brain/plan.ts";
 import { applyPlanUpdate, planFromObjective, PLAN_TOOL, type Plan } from "./brain/plan.ts";
 import { checkCompletion, describeOpen } from "./brain/verifier.ts";
-import { amends, asksToRehearse, goesAhead, playback, REHEARSAL_PROMPT, rehearsing, showPlan, type Rehearsals, type Rehearsed } from "./brain/rehearsal.ts";
+import { asksToRehearse, goesAhead, playback, REHEARSAL_PROMPT, rehearsing, showPlan, somethingElse, stillRehearsal, type Rehearsals, type Rehearsed } from "./brain/rehearsal.ts";
 import { DEEP_CODE_PROMPT, ULTRA_CODE_PROMPT, codeModes, deepLimits } from "./brain/code-modes.ts";
 import { own, ownerName } from "./shared/owner.ts";
 export { PROVIDER_NAMES };
@@ -514,6 +514,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
     }, clearOldResults([...session.messages, { role: "user", text: rawText, continuation: false }]).slice(0, -1), rawText)).catch((e: unknown) => {
       const done = e instanceof Error ? (e as Error & { completed?: ChatMessage[] }).completed : undefined;
       if (done?.length) { session.messages.push(...done); opts.onSessionUpdated?.(session); }
+      // Stopped in the middle: "go on with the rest" is still about this list, which stays the last thing IMPEX said.
+      const rest = play.stopped(); if (rest.steps.some((s) => !s.done && wants(s.n))) opts.rehearsals!.store.keep(rest);
       throw e;
     });
     const at = new Date().toISOString(), rest = play.done();
@@ -529,12 +531,23 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
     async handle(session, rawText, h = {}) {
       // "Show me first what you would do", and "go ahead" on what was shown (ADR-0438). Only what he writes himself starts either.
       const his = Boolean(opts.rehearsals) && !h.unattended && !h.carriedOn && !h.outside && !h.resume;
-      const showed = his ? opts.rehearsals!.store.open(session.id, session.messages.findLast((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text) : undefined;
-      const goes = showed && !h.rehearse && !h.images?.length ? goesAhead(rawText) : undefined;
-      const rehearse = his && !goes && (h.rehearse === true || asksToRehearse(rawText) || (showed !== undefined && amends(rawText)));
-      if (showed && goes) return playOut(session, rawText, h, showed, goes);
+      // "ultracode ..." / "deepcode ..." at the start of a message turn the modes on from any chat (Telegram too).
+      const modes = codeModes(rawText);
+      const text = modes.text;
+      const previous = lastTasks.get(session.id);
+      const taskStart = lastTaskStart(session.messages);
+      const replied = repliedTo(h.quoted);
+      const elsewhere = replied.length > 0 && !replied.some((q) => answersLastTask(q, text, session.messages, taskStart));
+      // An inline reply to something else is about that, whatever its words.
+      const showed = his && !elsewhere ? opts.rehearsals!.store.open(session.id, session.messages.findLast((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text) : undefined;
+      const begun = Boolean(opts.rehearsals) && session.messages[taskStart]?.rehearsal === true;
+      const goes = showed && !h.rehearse && !h.images?.length ? goesAhead(rawText, showed.asks) ?? (!begun && isContinuation(rawText) ? () => true : undefined) : undefined;
+      if (showed && goes && showed.steps.some((s) => !s.done && goes(s.n))) return playOut(session, rawText, h, showed, goes);
+      const first = his && (h.rehearse === true || asksToRehearse(rawText));
+      // What he wanted to see first is not done unseen: until he lets it go, what he says is about it, unless it is plainly something else.
+      const about = his && !elsewhere && (showed !== undefined || stillRehearsal(session.messages[taskStart])) && !somethingElse(rawText);
       const [told, holds] = await inTaskScope(false, async () => {
-        const said = h.unattended || h.carriedOn || h.images?.length || goes || rehearse ? undefined : await opts.command?.(rawText, { freeOnly: Boolean(h.freeOnly || h.onlyProvider), sessionId: session.id });
+        const said = h.unattended || h.carriedOn || h.images?.length || goes || first ? undefined : await opts.command?.(rawText, { freeOnly: Boolean(h.freeOnly || h.onlyProvider), sessionId: session.id });
         return [said, taskHoldsPrivate()] as const;
       });
       if (told !== undefined) {
@@ -544,27 +557,23 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         return { text: told, ...(holds ? { private: true as const } : {}), provider: "impex", model: "no model", stopReason: "end", status: "done", tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, latencyMs: 0, notices: [], steps: [] };
       }
       try { await opts.prepare?.(rawText, h.signal); } catch (e) { opts.logger.warn("prepare_failed", { detail: e instanceof Error ? e.name : "error" }); }
-      // "ultracode ..." / "deepcode ..." at the start of a message turn the modes on from any chat (Telegram too).
-      const modes = codeModes(rawText);
-      const text = modes.text;
-      const ultra = !rehearse && (Boolean(h.ultracode) || modes.ultracode);
-      const deep = !rehearse && (Boolean(h.deepcode) || modes.deepcode);
-      const trial = rehearse ? rehearsing(opts.tools, { roots: opts.rehearsals!.roots, ...(h.approve ? { approve: h.approve } : {}) }) : undefined;
-      const autonomy = autonomyNow();
-      const access = h.unattended || h.carriedOn || rehearse ? undefined : h.fullAccess;
-      const levelPrompt = access?.open() ? `${AUTONOMY_PROMPT.full}\n\n${FULL_ACCESS_PROMPT}` : AUTONOMY_PROMPT[autonomy];
+      const wantsUltra = !first && (Boolean(h.ultracode) || modes.ultracode), wantsDeep = !first && (Boolean(h.deepcode) || modes.deepcode);
       const since = (opts.now ?? Date.now)();
-      const previous = lastTasks.get(session.id);
-      const taskStart = lastTaskStart(session.messages);
-      const replied = repliedTo(h.quoted);
-      const elsewhere = replied.length > 0 && !replied.some((q) => answersLastTask(q, text, session.messages, taskStart));
-      const firstCall = rehearse || h.unattended || h.outside || h.carriedOn || h.resume || h.images?.length || ultra || deep || elsewhere ? undefined : firstCallFor(session, text, h.talk);
+      const firstCall = first || h.unattended || h.outside || h.carriedOn || h.resume || h.images?.length || wantsUltra || wantsDeep || elsewhere ? undefined : firstCallFor(session, text, h.talk);
       const last = session.messages.at(-1);
       const unanswered = last?.internal === true && (last.text === GOT_NOTHING || last.text === STOPPED_BEFORE); // kept by the task that got no answer (E-1532)
       // The fact IMPEX asked for goes on with what he ordered: its tools, its plan and its check of what was made (E-2012).
-      const given = !firstCall && !rehearse && taskStart >= 0 && !elsewhere && !h.unattended && !h.outside && !h.carriedOn && !h.resume && !session.messages[taskStart]!.untrusted && last?.role === "assistant" && !last.internal && answersQuestion(text, last.text, session.messages[taskStart]!.text) || undefined;
+      const given = !firstCall && !first && taskStart >= 0 && !elsewhere && !h.unattended && !h.outside && !h.carriedOn && !h.resume && !session.messages[taskStart]!.untrusted && last?.role === "assistant" && !last.internal && answersQuestion(text, last.text, session.messages[taskStart]!.text) || undefined;
       const answers = given === "yes", mayAnswer = given === "maybe" ? session.messages[taskStart]!.text : undefined;
-      const continuing = !firstCall && !rehearse && taskStart >= 0 && (h.resume === true || ((isContinuation(text, previous, unanswered) || answers) && !elsewhere));
+      const continuing = !firstCall && !first && taskStart >= 0 && (h.resume === true || ((isContinuation(text, previous, unanswered) || answers) && !elsewhere));
+      // What began as a rehearsal goes on as one: his answer to its question, "continue", a restart.
+      const rehearse = first || (about && !firstCall) || (begun && (continuing || mayAnswer !== undefined));
+      const ultra = !rehearse && wantsUltra, deep = !rehearse && wantsDeep;
+      const trial = rehearse ? rehearsing(opts.tools, { roots: opts.rehearsals!.roots, ...(h.approve ? { approve: h.approve } : {}) }) : undefined;
+      if (continuing && (!showed || showed.asks)) trial?.goesOn(session.messages.slice(taskStart)); // a change to a whole list makes a new one
+      const autonomy = autonomyNow();
+      const access = h.unattended || h.carriedOn || rehearse ? undefined : h.fullAccess;
+      const levelPrompt = access?.open() ? `${AUTONOMY_PROMPT.full}\n\n${FULL_ACCESS_PROMPT}` : AUTONOMY_PROMPT[autonomy];
       // For a continuation, recall and preload work from what is being continued, not from the word "continue".
       const objective = continuing ? session.messages[taskStart]!.text : text;
       const quoted = continuing && session.messages[taskStart]!.untrusted ? "the job above" : objective; // the instructions quote only what he wrote (ADR-0377)
@@ -716,7 +725,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(opts.checkAnswer ? { checkAnswer: (answer: string) => opts.checkAnswer!({ sessionId: h.talk ?? session.id, asked: continuing ? `${objective}\n${text}` : text, answer, since, said: saidBefore, answered: lastAnswer }) } : {}),
           ...(afterStop ? { afterStop: true } : {}),
           ...(continuing && h.carriedOn ? { carriedOn: true } : {}),
-          ...(deep || ultra ? { mode: deep ? "deepcode" as const : "ultracode" as const } : {}),
+          ...(deep || ultra ? { mode: deep ? "deepcode" as const : "ultracode" as const } : trial ? { mode: "rehearsal" as const, rehearsal: true } : {}),
           ...(h.noResume ? { noResume: true } : {}),
           ...(h.freeOnly ? { freeOnly: true } : {}),
           ...(h.spoken || chit ? { fast: true } : h.unattended ? {} : { careful: true }),
@@ -728,7 +737,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(opts.paid && !rehearse && !h.freeOnly && !h.onlyProvider && (!h.unattended || (h.unattended === GOAL_RUN && h.mission)) ? { paid: { lane: opts.paid, ...(h.unattended ? { goal: h.mission!, asks: h.request ?? "" } : {}), ...(h.handed ? { handed: h.handed } : {}) } } : {}),
           ...(h.inbox ? { inbox: () => steered(h.inbox!()) } : {}),
           ...(opts.directives ? { directives: opts.directives.gate } : {}),
-          ...(opts.standing && !trial ? { standing: opts.standing } : {}),
+          ...(opts.standing ? { standing: trial ? { ...opts.standing, use: () => {} } : opts.standing } : {}), // what he allowed in advance is not used up by a rehearsal
           ...(opts.people ? { people: opts.people } : {}),
           // Known addresses are read from the whole saved conversation; the model's copy has old results shortened (E-256).
           traceFrom: session.messages, ...(opts.beforeSummary ? { beforeSummary: () => opts.beforeSummary!(session.id) } : {}),
@@ -769,10 +778,10 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         throw e;
       });
       if (trial?.steps.length) {
-        r.text = showPlan(trial.steps, r.text);
+        const words = r.text; r.text = showPlan(trial.steps, words, !h.fullAccess?.open());
         const last = r.messages.findLast((m) => m.role === "assistant" && !m.toolCalls?.length);
         if (last) last.text = r.text; else r.messages.push({ role: "assistant", text: r.text });
-        opts.rehearsals!.store.keep({ session: session.id, said: [showed?.said, text].filter(Boolean).join("\n").slice(-20_000), shown: r.text, steps: trial.steps, ...(r.record.tainted || showed?.outside ? { outside: true as const } : {}), ...(r.record.private ? { private: true as const } : {}) });
+        opts.rehearsals!.store.keep({ session: session.id, said: [showed?.said ?? (begun ? hisWords().join("\n") : ""), text].filter(Boolean).join("\n").slice(-20_000), shown: r.text, steps: trial.steps, ...(askedSomething(words) ? { asks: true as const } : {}), ...(r.record.tainted || showed?.outside ? { outside: true as const } : {}), ...(r.record.private ? { private: true as const } : {}) });
       }
       const at = new Date().toISOString();
       session.messages.push(...r.messages.map((m) => (m.at ? m : { ...m, at }))); // append-only; each with its time

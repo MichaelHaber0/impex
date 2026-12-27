@@ -30,6 +30,8 @@ export interface TriggerState {
   waiting?: Record<string, { stamp: string; at: number; since: number }>;
   /** The baseline is taken. */
   ready?: boolean;
+  /** folder: a run failed because no model was free; what came is worked on once this moment has passed. */
+  rest?: number;
   /** Looks in a row that fired: a page that changes every time is a job that runs every time (E-2155). */
   row?: number;
 }

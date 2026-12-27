@@ -274,6 +274,8 @@ export interface ToolResult {
   outside?: boolean;
   private?: boolean;
   unsure?: boolean;
+  /** A rehearsal wrote this call down instead of making it (ADR-0438): progress there, though nothing was done. */
+  planned?: boolean;
 }
 
 export interface ToolGroup {
