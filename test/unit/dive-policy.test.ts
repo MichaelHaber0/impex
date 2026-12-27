@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Act, forGoogle, MAX_STEPS, parseKeys, Step, toolsFor, toPixel, toShare } from "../../src/dive/actions.ts";
-import { copies, enterSends, isPasswordWindow, judge, mayBeNamed, mustSay, standingRule, takesLines, type Control, type Decision, type FileThere, type Situation } from "../../src/dive/policy.ts";
+import { copiesSecret, enterSends, isPasswordWindow, judge, mayBeNamed, mustSay, standingRule, takesLines, type Control, type Decision, type FileThere, type Situation } from "../../src/dive/policy.ts";
 import { meansMany, saysNo, saysStop, saysYes, wantsKept } from "../../src/dive/words.ts";
 import { createDirectiveStore, type DirectiveAction } from "../../src/directives/store.ts";
 
@@ -719,14 +719,16 @@ const vault = { app: "keepassxc", title: "Safe.kdbx - KeePassXC" }, field = { na
 test("without questions Dive works in a password manager and at a sign-in, and no password gets into the open (ADR-0443)", () => {
   const free = { unasked: true, words: "sign me in to GitHub" };
   for (const name of ["GitHub", "Copy password", "Auto-Type", "Unlock", "Copy username"]) { assert.equal(click(name, { front: vault, ...free }).do, "allow", name); assert.equal(click(name, { front: vault }).do, "refuse", `${name} with questions`); }
-  for (const name of ["Show password", "Reveal password", "Toggle password visibility"]) assert.equal(click(name, { front: vault, ...free }).do, "refuse", name);
+  for (const name of ["Show password", "Reveal password", "Toggle password visibility", "Reveal", "Show", "Unmask", "Toggle visibility", "Large type", "Show QR code", "Password history"]) assert.equal(click(name, { front: vault, ...free }).do, "refuse", name);
   assert.equal(click("Copy password", { ...free }).do, "allow", "the manager's little window in a page");
   assert.equal(click("Export vault", { front: vault, ...free }).do, "review");
   const paste = { step: { do: "keys", keys: "ctrl+v" }, ...free, secretCopied: true };
   assert.equal(at({ ...paste, control: field }).do, "allow");
   assert.equal(at({ ...paste, control: { name: "Search", type: "Edit" } }).do, "refuse", "there the picture would show it");
   assert.equal(at({ ...paste, control: undefined }).do, "refuse");
-  assert.equal(click("Paste", { ...free, secretCopied: true }).do, "refuse");
+  for (const name of ["Paste", "Keep Text Only (T)", "Insert from clipboard", "Match destination formatting", "Einfügen"]) assert.equal(click(name, { ...free, secretCopied: true }).do, "refuse", name);
+  assert.equal(at({ step: { do: "keys", keys: "win+v" }, ...free, secretBefore: true }).do, "refuse", "the list shows what was copied before");
+  for (const name of ["View item", "Show all items", "Edit entry"]) assert.equal(click(name, { front: vault, ...free }).do, "allow", name);
   assert.equal(at({ ...paste, secretCopied: false, control: { name: "Search", type: "Edit" } }).do, "allow");
   assert.equal(at({ step: { do: "keys", keys: "ctrl+c" }, ...free, control: field }).do, "refuse", "nothing is copied out of it");
   assert.equal(at({ step: { do: "keys", keys: "ctrl+v" }, control: field }).do, "refuse", "with questions");
@@ -736,12 +738,11 @@ test("without questions Dive works in a password manager and at a sign-in, and n
 });
 
 test("what a click copies, and which names out of a password manager go to a model", () => {
-  assert.equal(copies(vault, "Copy username"), "plain");
-  assert.equal(copies(vault, "Copy password"), "secret");
-  assert.equal(copies(vault, "GitHub"), "secret", "a click on a line can copy it");
-  assert.equal(copies({ app: "chrome", title: "Page" }, "Copy password"), "secret");
-  assert.equal(copies({ app: "chrome", title: "Page" }, "Copy link"), "plain");
-  assert.equal(copies({ app: "chrome", title: "Page" }, "Settings"), undefined);
-  for (const n of ["GitHub", "Copy password", "sam@example.com", "accounts.example.com", "Auto-Type", "Unlock with Windows Hello", "New entry", "Search vault…", "Add item (Ctrl+N)"]) assert.equal(mayBeNamed(n), true, n);
-  for (const n of ["Tr0ub4dor&3", "xK9$mQ2vLp", "horse-staple-battery-lamp", "123 456", "Code 987654", "password: hunter2secret", "GitHub, sam, aB3dE6gH9"]) assert.equal(mayBeNamed(n), false, n);
+  const page = { app: "chrome", title: "Page" };
+  for (const n of ["Copy username", "Copy URL", "Copy e-mail address"]) assert.equal(copiesSecret(vault, n), false, n);
+  for (const n of ["Copy password", "GitHub", "", "Copy URL with token", "Copy email key"]) assert.equal(copiesSecret(vault, n), true, n || "without a name");
+  for (const n of ["Copy password", "Copy credentials", "Copy code"]) assert.equal(copiesSecret(page, n), true, n);
+  for (const n of ["Copy link", "Settings"]) assert.equal(copiesSecret(page, n), false, n);
+  for (const n of ["GitHub", "Copy password", "sam@example.com", "accounts.example.com", "Auto-Type", "Unlock with Windows Hello", "New entry", "Search vault…", "Add item (Ctrl+N)", "1Password", "Windows 11", "Login (12)", "Copy one-time password", "john1984@example.com", "Auto-fill"]) assert.equal(mayBeNamed(n), true, n);
+  for (const n of ["Tr0ub4dor&3", "xK9$mQ2vLp", "horse-staple-battery-lamp", "123 456", "Code 987654", "password: hunter2secret", "GitHub, sam, aB3dE6gH9", "P@ssw0rd123", "hunter@2024", "my.Pass1234", "12345678", "1234 5678", "PIN 4821", "CVV 123", "4111 1111 1111 1111", "https://x:Secret99@site.com", "Passwort: Sommerwind", "abcde-fghij", "ctrl+Hunter22x", "MyDogRex", "letmein!"]) assert.equal(mayBeNamed(n), false, n);
 });

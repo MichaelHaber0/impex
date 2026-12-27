@@ -139,12 +139,12 @@ const LOOK: ToolSpec = {
   description: "Get a fresh picture of the screen, or move to another screen of the computer.",
   inputSchema: { type: "object", properties: { screen: num("the number of the screen to watch from now on") } },
 };
-export const GOAL_STATES = ["set", "reached", "stuck"] as const;
+export const GOAL_STATES = ["set", "reached", "stuck", "dropped"] as const;
 export const GoalCall = z.object({ state: z.enum(GOAL_STATES), why: some(z.string().transform((s) => s.slice(0, 400))) }).strip();
 const GOAL: ToolSpec = {
   name: "goal",
   description: "For anything that takes more than a few steps, such as a game, a long form or a whole list. set: at the start; from then on IMPEX lets you go on by yourself until it is done. "
-    + "reached: only when you see on the screen that all of it is done. stuck: only when no way is left.",
+    + "reached: only when you see on the screen that all of it is done. stuck: only when no way is left. dropped: the user no longer wants it, or asked for something else instead.",
   inputSchema: { type: "object", required: ["state"], properties: { state: str("", GOAL_STATES), why: str("reached: what on the screen shows it. stuck: what is in the way") } },
 };
 const REMEMBER: ToolSpec = {

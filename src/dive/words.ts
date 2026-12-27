@@ -37,6 +37,13 @@ export function saysYes(words: string, kind: string): boolean {
 /** Words in the middle of a job that turn it round, also when they only go on with the sentence that began it. */
 export const turnsRound = (words: string): boolean => /\b(?:no|nope|not|don['’]?t|stop|wait|hold on|hang on|never ?mind|actually|instead|rather|wrong|cancel|undo|other one|leave (?:it|that))\b/i.test(words);
 
+const END = String.raw`(?=\W*$|\W+(?:now|for (?:now|today)|please|thanks?|thank you|impex|any ?more)\b)`;
+const TAKES_BACK = new RegExp(String.raw`\b(?:never ?mind(?! (?:the|about|that|if|what|how)\b)|forget (?:about )?(?:it|that|this|(?:the|this|that) (?:game|goal|job|task|whole thing|rest))\b|leave it(?: at that)?${END}|(?:that['’]?s|that is|it['’]?s) (?:enough|all|it)${END}|enough (?:now|for (?:now|today))\b|(?:stop|quit|cancel|end|drop) (?:it|that|this|playing|working|trying|(?:the|this|that) (?:game|goal|job|task|whole thing))${END}|give (?:it )?up${END}|no more${END}|call it a day|(?:don['’]?t|do not) (?:want|need) (?:it|this|that|you to (?:do|play|go on|continue|finish)(?: (?:it|this|that))?)${END}|changed my mind)`, "i");
+/** They no longer want what is being worked on. "Don't give up", "forget about the tutorial" and "leave it open" say something else. */
+export const takesBack = (words: string): boolean => words.length < 120 && TAKES_BACK.test(words.replace(/\b(?:don['’]?t|do not|never|not|until|till|before|if) (?:\w+ )?(?:forget|give|leave|stop|quit|drop|end|cancel)\b/gi, " "));
+/** A new job, and not a word on the one they are at. */
+export const newJob = (words: string): boolean => NEW_JOB.test(words);
+
 // ---------- what to keep for the next time ----------
 const KEEP = [
   /\b(?:remember|don['’]?t forget|keep in mind|note|make a note) that\b/i, /\bremember (?:my|our|i|we|to|this|these|the)\b/i, /^\W*(?:please )?(?:remember|keep in mind|note)\W*:/i,

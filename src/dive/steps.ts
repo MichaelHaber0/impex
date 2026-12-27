@@ -6,7 +6,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { Autonomy } from "../governor.ts";
 import { EFFECTS, parseKeys, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
 import { HandsError, was, type Hands, type Was } from "./hands.ts";
-import { BUTTON, changesLine, copies, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
+import { BUTTON, changesLine, copiesHere, copiesSecret, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
 
 export interface Review { kind: Kind; what: string; hold: boolean; seconds: number }
 /** "words": instead of an answer they said something else, which goes before the step. */
@@ -20,8 +20,11 @@ export interface Draft {
   line?: { in: string; text: string | undefined };
   /** In a folder: the file that was clicked last, whose menu can be open now. */
   item?: { win: number; control: Control };
-  /** What was copied last may be a password. */
-  secret?: boolean;
+  /** Something was pressed in a window with passwords, or a "Copy password" elsewhere: from then on what was copied last may be one, until something
+   *  else was copied outside. `clip`: Windows' number for the clipboard before that press; as long as it is the same nothing was copied. */
+  secret?: { clip: number | undefined };
+  /** That was so once in this talk: Windows can keep a list of what was copied. */
+  secretBefore?: boolean;
 }
 export const newDraft = (): Draft => ({ wrote: new Map() });
 const DRAFT_MS = 15 * 60_000;
@@ -139,6 +142,24 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     return step.x === undefined || step.y === undefined ? undefined : toPixel({ x: step.x, y: step.y }, w.screen());
   }
 
+  function secretCopied(f: Front): boolean { const s = w.draft.secret; return Boolean(s && (s.clip === undefined || f.clip === undefined || s.clip !== f.clip)); }
+  /** Before a press: from now on it may be a password. */
+  function mayCopy(seen: Seen): void {
+    if (!copiesSecret(seen.front, seen.control?.name ?? "")) return;
+    if (!secretCopied(seen.front)) w.draft.secret = { clip: seen.front.clip };
+    w.draft.secretBefore = true;
+  }
+  /** After a press that copies: only when Windows says that the clipboard is another one now, what was there before is gone. */
+  async function copied(step: Step, seen: Seen): Promise<void> {
+    const name = seen.control?.name ?? "";
+    if (!w.draft.secret || seen.front.clip === undefined || copiesSecret(seen.front, name) || !copiesHere(step, name)) return;
+    for (let i = 0; i < 6; i++) {
+      const clip = (await w.hands.front().catch(() => undefined))?.clip;
+      if (clip !== undefined && clip !== seen.front.clip) { w.draft.secret = undefined; return; }
+      await sleep(100);
+    }
+  }
+
   function composed(f: Front): boolean { return Date.now() - (w.draft.wrote.get(windowOf(f)) ?? -Infinity) < DRAFT_MS; }
   function line(f: Front): string | undefined { return w.draft.line?.in === windowOf(f) ? w.draft.line.text : undefined; }
 
@@ -149,7 +170,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       const command = line(seen.front);
       const d = judge({
         step, ...(seen.control ? { control: seen.control } : {}), front: seen.front, ...(seen.to ? { to: seen.to } : {}), ...(seen.listed ? { listed: seen.listed } : {}), ...(seen.item ? { item: seen.item } : {}), composed: composed(seen.front), ...(command !== undefined ? { command } : {}),
-        words: (kind) => w.words(kind), autonomy: w.autonomy(), ...(w.unasked?.() ? { unasked: true } : {}), ...(w.draft.secret ? { secretCopied: true } : {}), lacks: (what) => { lacks ??= what; },
+        words: (kind) => w.words(kind), autonomy: w.autonomy(), ...(w.unasked?.() ? { unasked: true } : {}), ...(secretCopied(seen.front) ? { secretCopied: true } : {}), ...(w.draft.secretBefore ? { secretBefore: true } : {}), lacks: (what) => { lacks ??= what; },
       });
       if (!lacks || !seen.control || got.has(lacks)) return d;
       got.add(lacks);
@@ -188,11 +209,13 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       }
       await w.untilWritten?.();
       still();
+      mayCopy(seen);
       try { await go(seen, was(seen, d.do === "allow")); } catch (e) {
         if (!(e instanceof HandsError) || e.code !== "changed") throw e;
         if (d.do === "review" || tries >= 2) return CHANGED;
         continue;
       }
+      await copied(stepFor(seen), seen);
       if (d.do === "review") w.used?.(d.kind);
       if (d.do === "review" && d.kind === "send") w.draft.wrote.delete(windowOf(seen.front));
       return { seen, ...(d.do === "review" ? { reviewed: d.kind } : {}) };
@@ -222,8 +245,6 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     });
     if (typeof did === "string") return { why: did };
     chosen(did.seen);
-    const got = step.do === "right_click" || toWrite ? undefined : copies(did.seen.front, did.seen.control?.name || step.target || "");
-    if (got) w.draft.secret = got === "secret";
     return `${named(step, did.seen.control)}: done.${did.seen.control?.name || !step.target ? "" : " Windows does not say what is there; check the picture."}`;
   }
 
@@ -244,7 +265,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       const ok = await safely({ ...step, keys: keyed(group) }, focus, (_seen, was) => w.hands.keys(group, was));
       if (typeof ok === "string") return not(group[0]!, ok);
       did.push(...group);
-      for (const c of group) { if (c.includes("ctrl") && /^[cxb]$/.test(c.at(-1)!)) w.draft.secret = isPasswordWindow(ok.seen.front); wrote(ok.seen, c); chosen(ok.seen, c); }
+      for (const c of group) { wrote(ok.seen, c); chosen(ok.seen, c); }
       i += group.length;
     }
     return undefined;

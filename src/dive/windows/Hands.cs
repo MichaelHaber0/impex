@@ -66,6 +66,7 @@ public static class ImpexHands
     [DllImport("user32.dll")] static extern int GetWindowRgn(IntPtr h, IntPtr rgn);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int size, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretAt; }
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO i);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
@@ -534,7 +535,7 @@ public static class ImpexHands
         IntPtr root = GetAncestor(h, 2);
         if (root != IntPtr.Zero) h = root;
         uint pid = PidOf(h);
-        m["app"] = NameOf(pid); m["title"] = TitleOf(h); m["win"] = h.ToInt64();
+        m["app"] = NameOf(pid); m["title"] = TitleOf(h); m["win"] = h.ToInt64(); m["clip"] = (long)GetClipboardSequenceNumber();
         object high;
         if (m.TryGetValue("h", out high)) { uint dpi = 96; try { dpi = GetDpiForWindow(h); } catch (EntryPointNotFoundException) { } m["high"] = (int)high * 96 / (int)Math.Max(96, dpi); }
         if (IsOwn(pid)) m["own"] = true;

@@ -947,3 +947,59 @@ test("a password manager in front: no picture, but the names of its buttons with
   assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", x: 1, y: 1, target: "the second line" })), /Tr0ub4dor/);
   assert.match(String((await start(t, { world }).act({ do: "click", x: 1, y: 1 })).error), /holds passwords/, "with questions it stays closed");
 });
+
+test("a copied password stays out of open fields until something else was really copied outside (ADR-0443)", async (t) => {
+  const vault = { app: "keepassxc", title: "Safe.kdbx - KeePassXC" }, notes = { app: "notepad", title: "Notes" };
+  const paste = (d: ReturnType<typeof start>) => d.act({ do: "keys", keys: "ctrl+v" });
+  const begin = async (press: object, focus = "Entries") => {
+    const d = start(t, { settings: { asks: false }, world: { front: { ...vault, clip: 7 }, under: { name: "Copy password", type: "Button" }, focus: { name: focus, type: "List" } } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "sign me in" });
+    await d.act(press);
+    d.world.front = { ...notes, clip: 8 }; // the manager copied something
+    d.world.focus = { name: "Body", type: "Edit" };
+    return d;
+  };
+  for (const press of [{ do: "click", x: 1, y: 1 }, { do: "keys", keys: "ctrl+p" }, { do: "keys", keys: "enter" }, { do: "hold", keys: "ctrl+c", amount: 0.1 }]) assert.match(String((await paste(await begin(press))).error), /password may have been copied/, JSON.stringify(press));
+  const d = await begin({ do: "click", x: 1, y: 1 });
+  await d.act({ do: "keys", keys: "ctrl+c" }); // nothing was chosen: the number stays
+  await d.act({ do: "keys", keys: "ctrl+b" });
+  assert.match(String((await paste(d)).error), /password may have been copied/);
+  assert.match(String((await d.act({ do: "keys", keys: "win+v" })).error), /can show a password/);
+  d.world.before = (op) => { if (op === "keys") d.world.front = { ...notes, clip: 9 }; };
+  await d.act({ do: "keys", keys: "ctrl+c" });
+  assert.match(String((await paste(d)).result), /done/, "now it is what was copied here");
+  const only = await begin({ do: "keys", keys: "down" });
+  only.world.front = { ...notes, clip: 7 };
+  assert.match(String((await paste(only)).result), /done/, "nothing was copied in the manager at all");
+});
+
+test("a goal ends when it is taken back, and later words go along with it (ADR-0442)", async (t) => {
+  for (const words of ["never mind, forget about the game", "forget it", "leave it", "ok that's enough now, thank you"]) {
+    const d = start(t, { settings: { asks: false } });
+    d.brains[0]!.ev.ready();
+    d.session.from({ t: "text", text: "/goal play the whole game to the end" });
+    d.session.from({ t: "text", text: words });
+    assert.ok(d.of("note").some((n) => /dropped the goal/.test(n.text)), words);
+    const r = await d.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "reached" } });
+    assert.match(String(r.result), /Tell the user/, "there is none any more");
+  }
+});
+
+test("a no to paying holds for as long as the goal does (ADR-0442)", async (t) => {
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Shop" }, under: { name: "Buy now", type: "Button" } } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "/goal play the whole game to the end" });
+  const buy = () => d.act({ do: "click", x: 1, y: 1, effect: "pays" });
+  const first = buy();
+  for (let i = 0; i < 100 && !d.of("review").length; i++) await sleep(10);
+  d.session.from({ t: "review", id: d.of("review").at(-1)!.id, ok: false });
+  assert.match(String((await first).error), /said no/);
+  const n = d.of("review").length;
+  assert.match(String((await buy()).error), /said no/);
+  assert.equal(d.of("review").length, n, "not asked a second time");
+  d.session.from({ t: "text", text: "ok, buy it after all" });
+  void buy();
+  for (let i = 0; i < 100 && d.of("review").length === n; i++) await sleep(10);
+  assert.ok(d.of("review").length > n, "their new words lift it");
+});

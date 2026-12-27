@@ -7,9 +7,10 @@ The owner, 2026-12-27 18:26Z: "alllow it to interact with private things anywher
 
 ## Decision
 1. Windows of password managers may be clicked and written in. No picture goes out while one can be seen (as before); Dive works there by the list of controls.
-2. From such a window the model gets no title, no text, and no name that looks like a password, key or one-time code (`mayBeNamed`). User names and the names of entries it does get.
-3. "Copy password" is allowed, "Show password" is not. After a copy that may be a password (`copies`: any click in such a window, except "Copy username" and the like) ctrl+v works only in a password field
-   or in the password window itself: anywhere else the next picture would show it.
+2. From such a window the model gets no title, no text, and no name that looks like a password, key or one-time code (`mayBeNamed`: when in doubt it is left out, for example every number from four digits on). User names and the names of entries it does get.
+3. "Copy password" is allowed; "Show password", "Reveal", "Large type", "Password history" and the like are not. After any press or key in such a window (except on what Windows itself calls "Copy username"
+   and the like) what is on the clipboard counts as a password (`copiesSecret`), and pasting, by whatever key or menu, works only in a password field or in the password window itself: anywhere else the
+   next picture would show it. That ends only when something else was copied outside and Windows' number for the clipboard (`GetClipboardSequenceNumber`) changed with it. The list of win+v stays closed too.
 4. A password field takes: the manager's own filling, ctrl+v, or words the user said in this talk. Nothing is copied out of it.
 5. "Export", "Share" and "Print" there are shown first, unless his words asked.
 

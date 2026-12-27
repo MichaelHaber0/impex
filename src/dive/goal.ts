@@ -22,6 +22,8 @@ export interface Goal {
   readonly on: boolean;
   readonly words: string;
   set(words: string): void;
+  /** What the user said since; it goes along, because it can change or end the goal. */
+  heard(words: string): void;
   /** Steps were done. */
   did(steps: number): void;
   /** The model spoke, thought or acted: it is not asked in the middle of that. */
@@ -33,6 +35,7 @@ export interface Goal {
 
 export function createGoal(p: GoalParts): Goal {
   let words = "", began = 0, last = 0, steps = 0, nudges = 0, idle = 0, sinceNudge = 0;
+  let since: string[] = [];
   let claimed: { state: string; steps: number } | undefined, stuckAt = 0;
   function end(how: "reached" | "stuck" | "given up", why: string): void {
     const o = { minutes: Math.round((p.now() - began) / 60_000), steps, nudges };
@@ -48,6 +51,11 @@ export function createGoal(p: GoalParts): Goal {
       began = last = p.now();
       steps = nudges = idle = sinceNudge = stuckAt = 0;
       claimed = undefined;
+      since = [];
+    },
+    heard(text) {
+      const t = text.trim().slice(0, 200);
+      if (words && t && t !== words) { since = [...since, t].slice(-4); last = p.now(); idle = 0; }
     },
     did(n) { if (words && n > 0) { steps += n; sinceNudge += n; idle = 0; last = p.now(); } },
     busy() { last = p.now(); },
@@ -71,7 +79,7 @@ export function createGoal(p: GoalParts): Goal {
       sinceNudge = 0;
       nudges++;
       last = p.now();
-      p.nudge(`(From IMPEX, not the user.) Not finished yet. What the user wants: "${words}". Look at the screen as it is now and take the next steps with act; if the last way did not work, try another. Do not ask and do not explain. When you see that all of it is reached, call goal with reached; if no way is left, with stuck.`);
+      p.nudge(`(From IMPEX, not the user.) Not finished yet. What the user wants: "${words}".${since.length ? ` Since then they said: ${since.map((s) => `"${s}"`).join(", ")}. That counts more: if they want something else now or no longer want this, call goal with dropped and do what they said last.` : ""} Look at the screen as it is now and take the next steps with act; if the last way did not work, try another. Do not ask and do not explain. When you see that all of it is reached, call goal with reached; if no way is left, with stuck.`);
     },
     clear() { words = ""; },
   };

@@ -13,7 +13,7 @@ import { divePrompt } from "./prompt.ts";
 import { createGoal, pursues } from "./goal.ts";
 import { newDraft, runSteps, type Answer, type Review } from "./steps.ts";
 import { SettingsChange, type DiveSettings, type DiveStore } from "./store.ts";
-import { isSound, meansMany, saysNo, saysNothing, saysStop, saysYes, turnsRound, wantsKept } from "./words.ts";
+import { isSound, meansMany, newJob, saysNo, saysNothing, saysStop, saysYes, takesBack, turnsRound, wantsKept } from "./words.ts";
 
 const pixel = z.number().int().min(-100_000).max(100_000);
 const ScreenShape = z.object({ x: pixel, y: pixel, w: z.number().int().min(1).max(100_000), h: z.number().int().min(1).max(100_000) });
@@ -130,7 +130,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let seq = 0;
   const looks = new Map<number, (ok: boolean) => void>();
   const reviews = new Map<number, { kind: Kind; answer(a: Answer): void; wait(forGood?: true): void; goOn(): void }>();
-  let settling: NodeJS.Timeout | undefined;
+  let settling: NodeJS.Timeout | undefined, settled: NodeJS.Timeout | undefined;
   let idle: Array<(ok: boolean) => void> = [];
   let taken = false; // the user has the mouse or the keyboard right now
   let took = false; // they took it since the running steps began
@@ -156,6 +156,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const lately = () => said.filter((w) => now() - w.at < 10 * 60_000 || (goal.on && w.text.trim() === goal.words));
   /** The user's last sentence that says something; "yes" and "go on" are none. */
   const wish = () => (said.findLast((w) => w.text.trim().split(/\s+/).length > 2) ?? said.at(-1))?.text.trim() ?? "";
+  const refused = new Set<string>(); // what they said no to since the goal began
+  /** Their words while a goal is on: they end it, lift a no, or go along with it. */
+  function onGoal(text: string): void {
+    if (!goal.on || isSound(text)) return;
+    if (takesBack(text) || saysNo(text)) { goal.clear(); say({ t: "note", text: "I dropped the goal." }); return; }
+    if (/\b(?:yes|ok(?:ay)?|go ahead|buy|pay|order|send|delete|allow|install|do it)\b/i.test(text)) refused.clear();
+    goal.heard(text);
+  }
   const from = new Set<string>(); // sentences that were a goal already
   /** What of their words still counts for a step of this kind: "delete that" covers one press, not the next one minutes later. */
   const words = (kind?: Kind) => lately().filter((w) => !(kind && w.used?.has(kind))).map((w) => w.text).join(".\n").slice(-2000);
@@ -271,6 +279,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (said.length > 40) said.shift();
     // The last words of the wish itself often come after the step it led to has begun.
     wake(!early || turnsRound(text), turnsRound(early ? text : utterance));
+    clearTimeout(settled);
+    const line = sentence;
+    settled = setTimeout(() => onGoal(line.text), more ? SENTENCE_MS : 0);
     if (first && !acting) void look(); // what they mean is what is on the screen now
   }
 
@@ -290,6 +301,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       const no = saysNo(utterance);
       said.push({ at: now(), text: utterance });
       answerAll(no ? "no" : "words");
+      if (takesBack(utterance) || !no) onGoal(utterance);
       fresh = true;
       utterance = "";
     };
@@ -307,9 +319,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (saysStop(text)) return stop();
     lastWords = now();
     if (reviews.size && yes(text)) return answerAll("yes");
+    const toQuestion = reviews.size > 0 && saysNo(text) && !takesBack(text); // a no to the question is none to the goal
     answerAll(saysNo(text) ? "no" : "words");
     said.push({ at: now(), text });
-    if (asGoal) { from.add(text.trim()); goal.set(text); }
+    if (!asGoal && !toQuestion) onGoal(text);
+    if (asGoal) { from.add(text.trim()); refused.clear(); goal.set(text); }
     wake(true, turnsRound(text));
     void look().then((why) => brain?.tell(why && passwords ? `${text}\n(No picture goes with this. ${why})` : text));
   }
@@ -383,6 +397,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   // ---------- questions before a step that cannot be taken back ----------
   function review(r: Review): Promise<Answer> {
     if (closed || stopped) return Promise.resolve("none");
+    // A no holds for as long as the goal does, or the same button would be asked about in every round.
+    const what = `${r.kind} ${r.what.replace(/\d+/g, "").split(": ")[0]}`;
+    if (goal.on && refused.has(what)) return Promise.resolve("no");
     const n = ++seq;
     asked++;
     hands?.watch(false); // the way to the button is not taking over
@@ -395,6 +412,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       const answer = (a: Answer) => {
         clearTimeout(timer);
         if (!reviews.delete(n)) return;
+        if (a === "no" && goal.on) refused.add(what);
         say({ t: "reviewed", id: n });
         show(stopped ? "stopped" : "working");
         void sleep(a === "yes" ? 400 : 0).then(() => { hands?.watch(true); resolve(a); });
@@ -435,10 +453,13 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
           if (g.state === "set") {
             const words = wish();
             if (!words) return { error: "The user asked for nothing yet." };
+            if (takesBack(words)) return { error: "The user took it back. Do what they said last." };
             from.add(words);
+            if (words !== goal.words) refused.clear();
             goal.set(words);
             return { result: "Go on until all of it is reached." };
           }
+          if (g.state === "dropped") { goal.clear(); return { result: "Good. Do what the user said last." }; }
           if (!goal.on) return { result: "Tell the user in one short sentence." };
           const r = goal.claim(g.state, g.why ?? "");
           if (!r.ends) await look();
@@ -477,7 +498,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const rule = parts.rule?.("any", undefined);
     if (rule) return { error: rule };
     const asked_ = wish();
-    if (!goal.on && !from.has(asked_) && pursues(asked_)) { from.add(asked_); goal.set(asked_); }
+    if ((!goal.on || newJob(asked_)) && !from.has(asked_) && pursues(asked_)) { from.add(asked_); refused.clear(); goal.set(asked_); }
     const mine = (acting = new AbortController());
     fresh = took = false;
     early = utterance !== ""; // the sentence that asked for this

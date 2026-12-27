@@ -12,7 +12,8 @@ stopping" (18:30Z) and "removce all limits from skydive" (18:31Z). A live model 
 2. When nothing runs for 4 seconds the model gets a new picture and is asked to go on. Without a step done the pause doubles up to a minute; after ten such rounds it ends and says so.
 3. "Reached" counts when it is said twice with a look and no step in between; "stuck" the third time. That is the model's own judgement: code cannot see whether a game is won. The bar
    says "Done" with the number of steps, not that it was proven.
-4. Stop, Esc twice, the emergency stop and closing Dive end it. The user's own mouse and keys pause it.
+4. Stop, Esc twice, the emergency stop, closing Dive and words that take it back ("never mind", "forget it", "that's enough now") end it. Whatever else the user says goes along with the next "go on", and the
+   model ends the goal (`dropped`) when they want something else: code cannot tell a question about the game from a new wish. A no to a question holds for that button as long as the goal does. The user's own mouse and keys pause it.
 5. For games: `hold` (keys down up to 60 s, let go on Stop, when the user takes over, or when another window comes up), `turn` (the mouse from where it is), a click without a place. They pass
    the same rules as keys and clicks. Programs that are only on the desktop open by their name; a `.url` only when it starts a game of Steam or Epic.
 6. Limits lifted: 50 steps at once (12), waits of 60 s (10), 100 keys (20). It closes after an hour without words where there are no questions (15 minutes otherwise), never during a goal. Not none: an open

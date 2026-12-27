@@ -178,6 +178,19 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     expect(b.x < a.x - 40 && b.y > a.y + 15, `the mouse went from ${JSON.stringify(a)} to ${JSON.stringify(b)}`);
     return `held ${long} ms; let go ${stopped} ms after the start by Stop; turned by ${b.x - a.x}, ${b.y - a.y}`;
   }],
+  ["Windows' number for the clipboard changes with a copy, and only then", async () => {
+    await arm();
+    await hands.click(mid("One line"), "left", 1);
+    await hands.type("copy this", "enter");
+    const clip = async () => { await sleep(200); return (await hands.front()).clip; };
+    const none = await clip();
+    await hands.keys([["ctrl", "c"], ["ctrl", "b"]]);
+    const still = await clip();
+    await hands.keys([["ctrl", "a"], ["ctrl", "c"]]);
+    const now = await clip();
+    expect(none !== undefined && still === none && now !== undefined && now > none, `${none}, nothing chosen: ${still}, copied: ${now}`);
+    return `${none}, ${still}, ${now}`;
+  }],
   ["a program whose sign is only on the desktop is opened by its name", async () => {
     const make = spawn("powershell.exe", ["-NoProfile", "-Command", "$d = [Environment]::GetFolderPath('Desktop'); $l = (New-Object -ComObject WScript.Shell).CreateShortcut(\"$d\\Zebra Quest.lnk\"); $l.TargetPath = \"$env:WINDIR\\System32\\charmap.exe\"; $l.Save()"], { windowsHide: true });
     await new Promise((r) => make.on("exit", r));
