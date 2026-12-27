@@ -22,7 +22,8 @@ Format:
   `src/memory/lists.ts`, `src/tools/builtin/google-calendar.ts`. Shared: `src/shared/due.ts`, `free-time.ts`, `ics.ts`, `which-one.ts`, `file-lock.ts`. Fixed on the way: E-2241. Joined with the bug-fix branch (PR 348), whose `Job.meant` replaces this branch's own cure of #326.
 - Verified, all mocked: 6,080 tests, 6 failed: two of them fixed and passing now, four fail on `main` f70db4e3 too (their dates ran out on 12-26, PR 314 repairs them). Seven evals pass.
 - Not verified: a real phone, Google account, calendar link or live free model.
-- Open: after the deploy, one try of each on the public number. Merge after PR 348. Next free: E-2242, no ADR left.
+- Open: after the deploy, one try of each on the public number. Merge after PR 348. Rehearsed there and back from 273d91a4 with `scripts/rehearse-public-line.ts`, which now goes forward twice with an event, a to-do and a linked calendar: nothing lost or said twice.
+  Under 180 MB: 100 people at once restart old and new alike without `deploy/impex-public-memory.conf`, neither with it (old 126 MB, new 137). Next free: E-2243, no ADR left.
 
 ## 2026-12-27: what Grok's testing found in mails, "done" and reminders (Claude Code, branch claude/project-thread-yj3luv, PR PRNUM; E-2210..E-2223)
 - Why: Grok files what it finds as GitHub issues; fourteen of them let a taken-back mail go, called something done that nothing did, or stored a reminder for another time.

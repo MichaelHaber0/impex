@@ -1,4 +1,6 @@
 // Dates in the user's words, when a to-do is spoken of, free time, and calendar feeds (ADR-0421, ADR-0422). Pure functions, no network.
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dayAt, dueNotice, momentsOf, momentOn, parseDue } from "../../src/shared/due.ts";
@@ -86,4 +88,18 @@ test("no feed holds the process: a person can send any, and it answers everybody
   })) { const { ms } = read(body); assert.ok(ms < 1_500, `${name}: ${Math.round(ms)} ms`); }
   assert.ok(read(rep(20_000, (i) => ev(i, "DTSTART;TZID=America/New_York:20261201T100000\nRRULE:FREQ=DAILY"))).f.unsure > 0, "what is left out is counted");
   assert.deepEqual(read(ev(1, "DTSTART:20261228T100000Z\nRRULE:FREQ=WEEKLY;BYDAY=MO,MO;COUNT=2")).f.events.map((e) => new Date(e.start).toISOString().slice(0, 10)), ["2026-12-28", "2027-01-04"]);
+});
+
+test("a calendar that was read does not stay in memory because of a title in it (E-2242)", async () => {
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc") as () => void, now = Date.now(), soon = new Date(now + 86_400_000).toISOString().replace(/[-:]|\.\d+/g, "");
+  const kept: unknown[] = [], used = async () => { for (let i = 0; i < 3; i++) { gc(); await new Promise((r) => setImmediate(r)); } const m = process.memoryUsage(); return (m.heapUsed + m.external) / 1_048_576; }, before = await used();
+  for (let i = 0; i < 10; i++) {
+    const body = Buffer.from(`BEGIN:VCALENDAR\r\n${`X-NOTE:${"x".repeat(70)}${i}\r\n`.repeat(20_000)}BEGIN:VEVENT\r\nDTSTART:${soon}\r\nSUMMARY:Teambesprechungstermin\r\nLOCATION:Hauptverwaltungsgebaeude\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`).toString();
+    const { events } = readFeed(body, now, now + 7 * 86_400_000, NY);
+    assert.deepEqual(events.map((e) => [e.title, e.where]), [["Teambesprechungstermin", "Hauptverwaltungsgebaeude"]]);
+    kept.push(events);
+  }
+  const grew = await used() - before;
+  assert.ok(grew < 5, `${grew.toFixed(1)} MB kept for ${kept.length} short titles`);
 });

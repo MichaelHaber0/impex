@@ -61,7 +61,9 @@ function understood(rule: Map<string, string>, first: string): boolean {
   return !rule.has("BYMONTH") || (freq === "YEARLY" && Number(rule.get("BYMONTH")) === Number(first.slice(5, 7)));
 }
 
-const plain = (v: string) => v.replace(/\\n/gi, " ").replace(/\\([,;\\])/g, "$1").replace(/\s+/g, " ").trim().slice(0, 300);
+/** A copy of its own: a piece cut from a text keeps the whole text in memory, and one title kept a calendar of 2 MB (E-2242). */
+const alone = (s: string) => Buffer.from(s, "utf16le").toString("utf16le");
+const plain = (v: string) => alone(v.replace(/\\n/gi, " ").replace(/\\([,;\\])/g, "$1").replace(/\s+/g, " ").trim().slice(0, 300));
 
 /** What an event is read for; any other line of it is passed over. */
 const WANTED = new Set(["DTSTART", "DTEND", "DURATION", "SUMMARY", "LOCATION", "STATUS", "TRANSP", "UID", "RRULE", "EXDATE", "RECURRENCE-ID"]);
