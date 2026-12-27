@@ -35,12 +35,13 @@ Format:
 - Not verified: his PC, a real phone, Windows by hand, a goal over days.
 - Limits: quality is judged by free models. On the public number a goal makes text only, one for each person, 24 turns a day.
 
-## 2026-12-27: the last release of the day: scans on Windows, "email me", repairs of the notes' features (Claude Code, branch claude/project-thread-yj3luv; E-2316..E-2319, E-2345..E-2349)
+## 2026-12-27: the last release of the day: scans on Windows, "email me", repairs of the notes' features (Claude Code, branch claude/project-thread-yj3luv; E-2316..E-2319, E-2345..E-2350)
 - Changed: `src/shared/windows-pdf.ts` (Windows draws a scanned page itself), "me" is his own address in mail tools (`spelledOut`, `learnHim`), `command-files.ts` (one list for what was taken out of a command), `governor-asked.ts`.
-- Joined: the repairs of the free models, PR 396, the nightly copy of the server's disk, PR 398; what else came is in the PR's text.
+- Joined: the repairs of the free models, PR 396, the nightly copy of the server's disk, PRs 395, 397, 398, 403 and 704440c8 (Mac); what else came is in the PR's text. Six lists of words are read in one way only (E-2350).
 - Verified: a real try on the owner's PC with a copy of his data: a photo of a receipt, undo of a later mail, backup and restore, the drawing of a scan. The rest with scripted models.
 - Not verified: "email me tomorrow" with a real model after the repair; the public number by phone.
 - Trap: a name in the environment that `src/` reads, also inside a PowerShell text, belongs into the settings table; give a script its orders as lines in front of it.
+- Trap: in a pattern like `(?:sign|word)*` nothing may be readable in two ways, or a text that repeats it is tried in 2^n ways (E-2350); try each new pattern on runs of its own words.
 
 ## 2026-12-27: work on PDFs, photos and videos, memory from ChatGPT or Claude (Claude Code, branch claude/project-thread-j3m8dy; E-2440..E-2442, ADR-0451..0453)
 - Changed: new `src/pdf/`, `src/shared/{photo,jpeg,heic,video,edit-words,memory-import}.ts`, `src/tools/builtin/{edit-files,own-files}.ts`, `src/public/{recent-files,film}.ts`; `conversation.ts`, `claims.ts`,
