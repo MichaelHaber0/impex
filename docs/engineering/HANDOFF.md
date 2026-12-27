@@ -214,6 +214,7 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Verified: update logic 261 checks, one with a real Sigstore proof; the rest on a Windows runner in PR 270 (its checks say what passed).
 - Not verified: a person's own PC, the Windows warning, a model's answer in an installed copy.
 - Owner said yes 2026-12-24 23:15Z. Open: the first release BEFORE the page goes on the site, or the button leads nowhere.
+- 2026-12-27: 1.0.47 = d537da62 is out (PR 355). PR 358: `try` also uses the login in the installed app (`scripts/check-pc-login.ts`, all steps passed). Its Node must lie outside the installation: `--end` stops every program inside.
 
 ## 2026-12-24: the paid Claude help after its independent review (Claude Code, branch claude/project-thread-4ky1uc, PR 253; E-1900..E-1909)
 - Why: the reviewer found rare cases in which the total could be passed, and unclear rules about whose words count and how the key is kept. No key was ever entered.
