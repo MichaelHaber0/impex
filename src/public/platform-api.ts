@@ -420,7 +420,7 @@ export function platformApi(o: PlatformOptions) {
     if (path === "/api/conversations/create") { const b = await input(req, S.create); send(res, 200, quota(() => t.createConversation(b.title))); return true; }
     if (path === "/api/conversations/rename") { const b = await input(req, S.rename); send(res, 200, { ok: quota(() => t.renameConversation(b.id, b.title)) }); return true; }
     if (path === "/api/conversations/archive") { const b = await input(req, S.archive); send(res, 200, { ok: t.archiveConversation(b.id, b.archived) }); return true; }
-    if (path === "/api/conversations/delete") { const b = await input(req, S.byId); send(res, 200, { ok: t.deleteConversation(b.id) }); return true; }
+    if (path === "/api/conversations/delete") { const b = await input(req, S.byId); const ok = t.deleteConversation(b.id); if (ok) o.chat.recent.forget(`${account}:${b.id}`); send(res, 200, { ok }); return true; }
     if (path === "/api/messages") { const b = await input(req, S.messages); send(res, 200, t.messages(b.id, b.before ? { before: b.before } : {})); return true; }
     if (path === "/api/say") {
       const b = await input(req, S.say);

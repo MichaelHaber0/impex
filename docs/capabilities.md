@@ -426,6 +426,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   "skip 2" and "go on with the rest" too (`src/brain/rehearsal.ts`; `rehearse: true` on `POST /v1/messages`).
 - "When a PDF lands in Downloads, do X" (ADR-0431, mocked): a watch on a folder of the computer IMPEX runs on, looked at by code (`src/scheduler/folder-watch.ts`).
 - Two versions of a document compared by code (ADR-0436, mocked): `compare_documents`, on the public number `compare_files`; numbers, dates and words like "not" first; the owner can have a redline.
+- PDFs, photos, videos and memory from elsewhere (ADR-0451..0453, scripted models, both lines): `edit_pdf` joins, picks, removes, turns and splits pages, makes a PDF of photos and fills in forms
+  (`src/pdf/`, no library); `edit_photo` crops, turns, sizes, recolours, writes on and puts two side by side (`src/shared/photo.ts`), iPhone HEIC too; a video is looked at in up to 12 moments and
+  heard (`src/shared/video.ts`; `watch_video` on his own IMPEX, by itself on the public number); "import my memory from ChatGPT" gives a text to paste there and keeps the answer, by rule.
 - Flashcards and a quiz marked by code (ADR-0437, mocked): decks from text or a file, due again after 1 day, then 3, then longer as they are known (`src/study/`, `src/public/study.ts`).
 - "What did you do today?" is answered from the step records (`src/memory/activity.ts`, E-2300, mocked).
 - Putting off and moving (ADR-0421..0423, mocked, no real phone, Google account or calendar link): `reschedule_reminder` moves a waiting reminder or sets the one that just

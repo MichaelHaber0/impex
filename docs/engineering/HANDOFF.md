@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: work on PDFs, photos and videos, memory from ChatGPT or Claude (Claude Code, branch claude/project-thread-j3m8dy; E-2440..E-2442, ADR-0451..0453)
+- Changed: new `src/pdf/`, `src/shared/{photo,jpeg,heic,video,edit-words,memory-import}.ts`, `src/tools/builtin/{edit-files,own-files}.ts`, `src/public/{recent-files,film}.ts`; `conversation.ts`, `claims.ts`,
+  `tool-offer.ts`; the public number takes six photos in one message instead of two (the model looks at two).
+- Checked: `edit-files.test.ts` (real PDF work, real ffmpeg, scripted models); by hand 12 real PDFs, a real W-9 filled in, five real HEIC photos, films of 1080 and 2160 lines.
+- Not checked: a live model, a phone, a real answer of ChatGPT or Claude to the request, Windows by hand.
+- Built on PR 393's head: merge after it.
+- Reviewed: yes, with repairs that are in (limits for what one file may cost, copies at hand, brought memory, false notes).
+
 ## 2026-12-27: IMPEX Dive without permission questions, with goals and password managers (Claude Code, branch claude/project-thread-ldmy06; ADR-0394, 0442, 0443)
 
 ## 2026-12-27: IMPEX for Mac (Claude Code, branch claude/project-thread-s25pvr; E-2400, ADR-0445)

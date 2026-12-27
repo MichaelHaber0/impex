@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Work on PDFs, photos and videos somebody has, and memory from ChatGPT or Claude, on both lines (ADR-0451..0453, E-2440..E-2442) | Claude (abilities thread) | review | branch `claude/project-thread-j3m8dy`, on top of PR 393; `edit-files.test.ts`; scripted models only; next: independent review, tonight's release |
 | iPhone shortcuts people ask for, on the owner's line and the public number: made as a file, described, explained (ADR-0384, E-1650..E-1659) | Claude | review | branch `claude/project-thread-nxokao`, draft PR 209; `test/unit/shortcut-*.test.ts`, `docs/evals/shortcuts-live-2026-12-24.md`; next: the release after PR 357, then a real iPhone |
 | Log in to an IMPEX account in the desktop app; settings and information saved with it (ADR-0424, E-2260..E-2279) | Claude (login thread) | review | branch `claude/project-thread-395u7f`; `account.test.ts`, `account-window.test.ts`; live only after the public web service is updated |
 | Grok's requests #252, #235, #331, #251: put off or move a reminder, to-dos that remind before they are due, move a calendar event, find free time, on both lines (ADR-0421..0423, E-2241, E-2242) | Claude (snooze thread) | review | branch `claude/project-thread-yx0ody`; `reschedule`, `google-calendar-update`, `due-and-free`, `public-plans` tests; mocked only; next: independent review, then the deploy thread's order |

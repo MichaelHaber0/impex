@@ -11,6 +11,7 @@ import type { ImagePart } from "../models/types.ts";
 import { convert, CONVERT_LIMITS, fits, inTurn, runOnFile } from "../shared/convert.ts";
 import { officeWords } from "../shared/office-text.ts";
 import { windowsPages } from "../shared/windows-pdf.ts";
+import { smallerPhoto } from "../shared/photo.ts";
 import { checkWav } from "./call.ts";
 
 /** `shared`: a sound file passed on, not a voice note the person just spoke: what is said in it is somebody's, like a file's text (E-1511). */
@@ -35,8 +36,9 @@ const VISION_READY = new Set<ImagePart["mediaType"]>(["image/png", "image/jpeg",
 
 export const toSpeechWav = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "wav", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-ac", "1", "-ar", "16000", "-f", "wav"] }, run);
 /** For an engine reached over the network: five minutes are 1.8 MB instead of the WAV's 9.6 MB (E-1302). AAC is built into every ffmpeg. */
-const toSpeechM4a = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "m4a", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "48k", "-f", "ipod"] }, run);
-export const toJpeg = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "jpg", args: ["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2", "-f", "image2"] }, run);
+export const toSpeechM4a = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "m4a", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "48k", "-f", "ipod"] }, run);
+/** Upright, and from an iPhone's HEIC too (E-2441). */
+export const toJpeg = (b: Buffer, run?: typeof spawn) => smallerPhoto(b, 1600, (source, target) => convert(source, target, run));
 
 /** How long the sound in our own ffmpeg's M4A is, from its header; undefined when that is not where it should be. */
 const m4aSeconds = (b: Buffer) => { const at = b.indexOf("mvhd"); return at < 0 || at + 24 > b.length ? undefined : b.readUInt32BE(at + 20) / Math.max(1, b.readUInt32BE(at + 16)); };
