@@ -57,6 +57,15 @@ async function readDocHere(file: string, exec: PcExec, signal: AbortSignal): Pro
   return officeText(readChecked(file)).replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/** All the text of a Word, PowerPoint or PDF file, not only what a model is shown of it: empty when a PDF holds pictures of pages. */
+export async function documentText(file: string, exec: PcExec, windows: boolean, signal: AbortSignal): Promise<string> {
+  if (!windows) return readDocHere(file, exec, signal);
+  const r = await exec(DOC_SCRIPT(file), { signal, timeoutMs: 90_000 });
+  const text = r.stdout.replace(/\n{3,}/g, "\n\n").trim();
+  if (r.code !== 0 && !text) throw new Error((r.stderr || "could not read the file").trim().slice(0, 400));
+  return text;
+}
+
 /** Events of an iCalendar file: start, end, title, place. Times are kept as the calendar gives them. */
 export function parseIcs(text: string): Array<{ start: Date; end?: Date; title: string; where?: string; allDay: boolean }> {
   const unfolded = text.replace(/\r?\n[ \t]/g, "");
@@ -109,11 +118,7 @@ export function officeTools(opts: { exec?: PcExec; calendarIcs?: string; platfor
         }
         /** Text there is, or its pages are pictures. */
         const orScan = (text: string) => (!text && opts.scans && /\.pdf$/i.test(file) ? seen((s) => s.pdf(small(), { signal: ctx.signal, ...(i.from_page ? { from: i.from_page } : {}) })) : clipDoc(text));
-        if (!windows) return orScan(await readDocHere(file, exec, ctx.signal));
-        const r = await exec(DOC_SCRIPT(file), { signal: ctx.signal, timeoutMs: 90_000 });
-        const text = r.stdout.replace(/\n{3,}/g, "\n\n").trim();
-        if (r.code !== 0 && !text) throw new Error((r.stderr || "could not read the file").trim().slice(0, 400));
-        return orScan(text);
+        return orScan(await documentText(file, exec, windows, ctx.signal));
       },
     };
     tools.push(readDocument);

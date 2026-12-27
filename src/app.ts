@@ -122,6 +122,7 @@ import { BILL_REMINDERS, BILLS_DESCRIPTION, BILLS_GROUP, billTools, createBills,
 import { createFollowUps, createFollowUpStore, followUpTools, MORNING_LOOK, type FollowUpOptions, type FollowUps } from "./email/followups.ts";
 import { deliverLater, isNow, laterLabel, type LaterMail, type LaterResult, type LaterRun } from "./email/later.ts";
 import { createScans } from "./tools/scan.ts";
+import { compareTool } from "./tools/builtin/compare.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
 import { orderedIn, withPlaybookHolds, wordsOf } from "./playbooks/gate.ts";
@@ -2061,6 +2062,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
+  tools.add([compareTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, windows: platform === "win32", ...(hostOn ? { exec: hostShell } : {}) })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
   async function installProviderKey(providerId: string, rawKey: string, storage: "legacy" | "vault" | "memory"): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
     const key = rawKey.trim();

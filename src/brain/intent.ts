@@ -4,6 +4,7 @@
 import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import type { ToolGroup } from "../tools/registry.ts";
 import { aboutShortcuts, asksForShortcut } from "../shortcuts/asked.ts";
+import { COMPARE_WORDS } from "../shared/compare-words.ts";
 import { LINK_WORDS } from "../shared/link-words.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { MONEY_WORDS } from "../shared/money-words.ts";
@@ -31,7 +32,7 @@ const HINTS: Record<string, { test(text: string): boolean }> = {
   iphone: /\b(i ?phones?|my (?:phone|cell)(?:'s)?|alarms?|timers?|flash ?light|torch|brightness|low power|do not disturb|from my (?:own )?(?:phone )?number|where am i)\b/i,
   goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|sleeping|out|gone|driving|at (work|school)|in (class|a meeting))|while (my |the )?(pc|computer|laptop) is (off|asleep|closed))\b/i,
   contacts: either(/\b(contacts?|customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?|who is|who's|who was|relationship|crm|address book|phone number|email address|follow[- ]?up with|last (talked|spoke|emailed|heard)|introduce|reach out|write to|email (him|her|them)|my (brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i, DAY_WORDS, TOUCH_WORDS),
-  data: /\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?|owes?|owed|owing|overdue|unpaid|receivables?|expenses?|transactions?|bank statements?|kpis?|content calendar|posting plan)\b/i,
+  data: either(/\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?|owes?|owed|owing|overdue|unpaid|receivables?|expenses?|transactions?|bank statements?|kpis?|content calendar|posting plan)\b/i, COMPARE_WORDS),
   // Exact work for a small program, and calendar or contact files for his phone (ADR-0400).
   program: PROGRAM_WORDS,
   moving: MOVING_OR_SOUND,

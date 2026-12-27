@@ -11,6 +11,7 @@ import { LINK_WORDS } from "../shared/link-words.ts";
 import { LIST_WORDS } from "../shared/list-words.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { MONEY_WORDS } from "../shared/money-words.ts";
+import { COMPARE_WORDS } from "../shared/compare-words.ts";
 import { NEWS_WORDS } from "../shared/news-words.ts";
 import { PICTURE_WORDS } from "../shared/picture-words.ts";
 import { PLACE_WORDS } from "../shared/place-words.ts";
@@ -70,6 +71,8 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
     words: /\b(?:weather|forecasts?|rain(?:s|ing|y|coat)?|snow(?:s|ing|y|fall)?|storms?|stormy|thunder\w*|hurricanes?|tornado(?:es)?|blizzards?|umbrella|jacket|coat|sunny|cloudy|windy|humid\w*|temperatures?|degrees|(?:hot|cold|warm|cool|chilly|freezing|icy|nice|wet|dry) (?:out|outside|today|tonight|tomorrow|there|this)|how (?:hot|cold|warm)|clima|pron[oó]stico|llov\w+|llover|lluvia|llueve|nieve|nevar|qu[eé] tiempo|m[eé]t[eé]o|pluie|pleuvoir|pleut|neige|quel temps|wetter|regnet|regnen|regen|schnee|schneit)\b/i },
   { tools: ["find_song"], words: aboutSong },
   { tools: ["schedule_job", "list_jobs", "cancel_job"], words: WATCH_WORDS },
+  // What changed between two versions of a text (ADR-0436).
+  { tools: ["compare_files"], words: COMPARE_WORDS },
   { tools: ["make_file"],
     words: /\b(?:csv|tsv|json|xml|ya?ml|svg|html?|css|markdown|srt|subtitles?|javascript|typescript|python|java|sql|(?:source )?code|scripts?|(?:web|landing|one)[- ]?(?:page|site)r?s?|(?:text|code|web|html?) files?|(?:as|in|into|send|make|give) (?:me )?(?:a|an|one) (?:(?!word|excel|pdf)\w+ )?file|\.\w{2,5} files?|(?:make|build|create|code|design|program|write)(?: me| us)? (?:(?!word|excel|pdf)[\w'’-]+ ){0,4}(?:pages?|apps?|games?|calculators?|quiz(?:zes)?|countdowns?|stopwatch))\b/i },
   { tools: ["make_slides"], words: /\b(?:power ?points?|pptx?|slides?|slide ?(?:shows?|decks?)|presentations?|keynote|(?:pitch|slide) decks?)\b|מצגת|\bpr[eéä]sentaci[oó]n|\bpr[eéä]sentation|\bapresenta[cç]/iu },
