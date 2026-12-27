@@ -427,7 +427,7 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
       }
       const old = found[0]!;
       asked(i.action === "remove" ? "end" : "change", [old.title]);
-      if (i.action === "remove") { desk.write(account, { ...p, events: p.events.filter((e) => e.id !== old.id) }); return `Off the calendar: ${about(old, zone)}.`; }
+      if (i.action === "remove") { desk.write(account, { ...p, events: p.events.filter((e) => e.id !== old.id) }); return `Off the calendar: ${about(old, zone)}.${leaveStillAt(old.title, desk.leaving(account), (at) => sayWhen(at, now(), zone), true)}`; }
       if (i.start === undefined && i.shift_minutes === undefined && i.minutes === undefined && !i.new_title && i.where === undefined && i.remind_minutes === undefined) throw new NotAttempted("Nothing changed: say what it should be instead.");
       let start = old.start, allDay = old.allDay === true;
       if (i.shift_minutes !== undefined && i.start === undefined) start += i.shift_minutes * MINUTE;

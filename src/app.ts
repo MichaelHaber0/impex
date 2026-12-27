@@ -206,7 +206,7 @@ import { createInbox, type Inbox } from "./notify/inbox.ts";
 import { createCourier, hhmmCron, weeklyCron } from "./notify/courier.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
 import { createQuiet, type Quiet } from "./notify/quiet.ts";
-import { localIso, localWhen, localZone } from "./scheduler/time.ts";
+import { localIso, localZone } from "./scheduler/time.ts";
 import { ownerShortcutTools } from "./shortcuts/owner.ts";
 import { SHORTCUTS_DESCRIPTION, SHORTCUTS_GROUP } from "./shortcuts/tools.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
@@ -215,9 +215,8 @@ import { createNtfyChannel } from "./notify/ntfy.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { contactFileTools } from "./memory/contact-import.ts";
-import { leaveStillAt } from "./tools/builtin/leave-by.ts";
 import { MapDesk } from "./tools/builtin/open-map.ts";
-import { createPlaces, leaveReminders, ownerLeaveTool } from "./memory/places.ts";
+import { createPlaces, ownerLeaveTool, withLeaveNote } from "./memory/places.ts";
 import { createMeetings, notesWith, ownerMeetingTools, type MeetingStore } from "./memory/meetings.ts";
 import { createPeople, ownerPeopleTools, type PeopleStore } from "./memory/people.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
@@ -1340,13 +1339,6 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const placesStore = createPlaces(path.join(config.dataDir, "places.json"), (detail) => logger.warn("places_damaged", { detail })); // when he has to leave (ADR-0441)
   const mapDesk = new MapDesk({ fetch: (...a) => fetch(...a) }); // one for every tool, so that all questions to the free map wait in one line
   const styleFor = (request: string, sessionId?: string) => orNothing(() => (tools.get("email_draft") ? writingStyle.note(request, { private: sessionHoldsPrivate(sessionId) }) : ""));
-  /** An event that moved: the reminder to leave for it stays where it was, and he is told so. */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const withLeaveNote = (t: Tool<any>): Tool<any> => (t.name !== "google_calendar_update" ? t : { ...t, async run(i: unknown, ctx: Parameters<typeof t.run>[1]) {
-    const out = await t.run(i, ctx);
-    if (typeof out !== "string" || !out.startsWith("Moved ")) return out;
-    try { return out + leaveStillAt(out, leaveReminders((await schedules.jobs()).jobs), (at) => localWhen(at, localZone())); } catch { return out; }
-  } });
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
@@ -1361,7 +1353,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }) : [];
     const drive = driveTools((signal) => client.token(signal), { backupFile: path.join(config.dataDir, "vault.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
       .filter((t) => t.name === "drive_vault_backup" ? access.driveFile : access.driveRead);
-    return [...mail, ...(access.gmail ? [writingStyle.tool] : []), ...(access.gmail ? [...followUpTools(followUps, followUpOptions), ...billTools(bills, billOptions, billJobs)].map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch).map(withLeaveNote) : [])];
+    return [...mail, ...(access.gmail ? [writingStyle.tool] : []), ...(access.gmail ? [...followUpTools(followUps, followUpOptions), ...billTools(bills, billOptions, billJobs)].map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch).map((t) => withLeaveNote(t, schedules)) : [])];
   }
   // Work IMPEX would give itself (ADR-0086): a reminder, task, goal or list item Michael did not ask for needs his yes
   // at every autonomy level, a run nobody watches cannot create one, and each of IMPEX's own ideas is counted and told.
