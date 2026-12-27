@@ -1195,7 +1195,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }) : t;
   };
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
-  const directives = createDirectiveStore({ dataDir: config.dataDir, now });
+  const directives = createDirectiveStore({ dataDir: config.dataDir, now, asked: () => {
+    // His own words for this task and, when he says yes to it, the question IMPEX asked; never the rest of its message or what he said before.
+    const task = currentTaskOrigin(), question = /[^.!?\n]*\?\s*$/.exec(task?.answered?.slice(-600) ?? "")?.[0];
+    return task && !task.unattended ? [...(task.request?.() ?? []), ...(question && task.said.slice(1).some((s) => s.endsWith(question)) ? [question] : [])] : undefined;
+  } });
   const recovery = createRecovery({ dataDir: config.dataDir, now, redact: (t) => logger.redact(t), warn: (d) => logger.warn("recovery_file", { detail: d }) });
   const standing = createStandingStore({ dataDir: config.dataDir, now, warn: (d) => logger.warn("authorizations_file", { detail: d }) });
   const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
@@ -1311,7 +1315,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   const webSearch = createWebSearch(searchService);
   const tools = createToolRegistry([
-    ...ruleTools(directives, { now }),
+    ...ruleTools(directives, { now, businesses: () => businessIds() }),
     ...research.tools,
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
@@ -1637,7 +1641,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const revoked = applyAuthMessage(standing, text);
     if (revoked) logger.info("authorization_revoked", { count: revoked.items.length });
     const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
-    if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
+    if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : [...change.rules, ...(change.opened ?? [])].map((d) => d.n) });
     // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
     const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
     if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
@@ -1937,7 +1941,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const dive = createDive({
     store: createDiveStore(config.dataDir, { now, warn: (detail) => logger.warn("dive_file", { detail }) }),
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
-    rules: () => directives.active().filter((d) => !d.business).map((d) => d.said),
+    rules: () => directives.active().filter((d) => !d.business).map((d) => (d.allows?.length ? `${d.said} (except for ${d.allows.join(" and ")})` : d.said)),
     rule: standingRule({ gate, directives }),
     noLive: () => (liveKey() ? undefined : "there is no Gemini key (free at aistudio.google.com/apikey; paste it on the Models page)"),
     noHands, hears: voice.canTranscribe(),

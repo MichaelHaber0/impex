@@ -9,7 +9,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../../src/tools/registry.ts";
 import { createDirectiveStore, actionsOf } from "../../src/directives/store.ts";
-import { applyOwnerMessage, liftsRule, setsRule, untilIn } from "../../src/directives/owner.ts";
+import { applyOwnerMessage, changeNote, liftsRule, setsRule, untilIn } from "../../src/directives/owner.ts";
 import { ruleTools } from "../../src/directives/tools.ts";
 import { runWithOrigin } from "../../src/brain/initiative.ts";
 import { mergeDocs } from "../../src/cli/sync.ts";
@@ -256,4 +256,152 @@ test("E-2026: what he dictates to somebody is no rule for IMPEX, and what he say
   const call = fresh(), its = { businesses: ["on call plumbing"], now: T0 };
   applyOwnerMessage(call, "Don't email customers for On Call Plumbing until I say so", its);
   assert.equal(applyOwnerMessage(call, "Tell On Call Plumbing to resume emails", its)?.kind, "lift");
+});
+
+test("E-2029: allowing one business keeps a rule about everybody for the rest", async () => {
+  let said: string[] | undefined;
+  const dir = tmp(), o = { businesses: ["saunders", "maple"], now: T0 }, ANYONE = "Don't email anyone until I say so";
+  const open = (d = dir) => createDirectiveStore({ dataDir: d, now: () => T0, asked: () => said });
+  const mail = (body: string) => ({ tool: "send_email", input: { to: "kim@example.com", subject: "Hello", body }, risk: "consequential" as const });
+  const store = open();
+  applyOwnerMessage(store, ANYONE, o);
+  const change = applyOwnerMessage(store, "resume emails for Saunders", o)!;
+  assert.equal(store.active().length, 1, "the rule stands");
+  assert.match(changeNote(change), /rule 1 .*only for saunders.*everybody else/i);
+  const outreach = (business: string) => ({ tool: "send_email", input: {}, risk: "consequential" as const, kind: "bulk_email" as const, business });
+  for (const s of [store, open()]) { // also after a restart
+    said = ["Send Kim the Saunders price list"];
+    assert.equal(s.check(outreach("saunders")), undefined, "his business's own sending goes");
+    assert.equal(s.check(mail("The Saunders price list")), undefined, "a mail he orders for it goes");
+    assert.ok(s.check(outreach("maple")), "another business waits");
+    assert.ok(s.check(mail("See you on Friday")), "a mail about something else waits");
+    said = ["Send Kim my regards"];
+    assert.ok(s.check(mail("Regards. By the way, Saunders")), "the name in the mail alone, which a model or a page can write, opens nothing");
+    said = undefined;
+    assert.ok(s.check(mail("Saunders news")), "nor in a run nobody sent");
+  }
+  assert.match(store.promptBlock(), /except for saunders/);
+  applyOwnerMessage(store, "you can email for Maple again", o);
+  assert.equal(store.check(outreach("maple")), undefined);
+  assert.equal(store.check(outreach("saunders")), undefined, "one more business does not close the first");
+  assert.equal(applyOwnerMessage(store, ANYONE, o)?.kind, "set");
+  assert.ok(store.check(outreach("saunders")), "said again, the rule holds for everybody");
+  assert.equal(store.active().length, 1);
+
+  const after = (text: string) => { const s = open(tmp()); applyOwnerMessage(s, ANYONE, o); applyOwnerMessage(s, text, o); const [d] = s.active(); return d ? (d.allows ?? []).join("+") : "lifted"; };
+  for (const [text, want] of [
+    ["Resume Saunders emails", "saunders"], ["Tell Saunders to resume emails", "saunders"], ["You can email again but only for Saunders", "saunders"], ["You can email Saunders and Maple customers again", "saunders+maple"], ["lift rule 1 for Saunders", "saunders"],
+    ["You can email people again, but not for Saunders", ""], ["You can email again except for Saunders", ""], ["resume emails, just don't for Saunders", ""], ["Tell Saunders not to resume emails", ""], ["Tell Bob you can email Saunders again", ""],
+    ["resume emails", "lifted"], ["You can email people again", "lifted"], ["lift rule 1", "lifted"], ["You can email again. Tell Saunders you can call me", "lifted"],
+  ] as const) assert.equal(after(text), want, text);
+
+  // Beside a rule of the business's own, that one ends and the wide one opens for it alone.
+  const both = open(tmp());
+  applyOwnerMessage(both, "Don't email customers for Saunders until I say so", o);
+  applyOwnerMessage(both, ANYONE, o);
+  const c = applyOwnerMessage(both, "resume emails for Saunders", o)!;
+  assert.deepEqual(both.active().map((d) => [d.n, d.allows]), [[2, ["saunders"]]]);
+  assert.match(changeNote(c), /lifted standing rule 1\b.*rule 2/s);
+
+  // The model's tool reads his words the same way.
+  const byTool = open(tmp());
+  applyOwnerMessage(byTool, ANYONE, o);
+  const lift = ruleTools(byTool, { now: () => T0, businesses: () => o.businesses })[2]!;
+  const ctx = { signal: new AbortController().signal, now: () => T0, fetch: globalThis.fetch };
+  assert.match(String(await runWithOrigin({ said: ["resume emails for Saunders"] }, () => lift.run({ rule: 1 }, ctx))), /only for saunders/i);
+  assert.deepEqual(byTool.active().map((d) => d.allows), [["saunders"]]);
+  await assert.rejects(runWithOrigin({ said: ["You can email again, but not for Saunders"] }, () => lift.run({ rule: 1 }, ctx)), /Not lifted/);
+});
+
+test("E-2029: in the app, \"resume emails for Saunders\" leaves the rule in force for everybody else", async () => {
+  const mail = fakeMailTools();
+  const { app } = testApp({ gemini: [{ reply: "Noted." }, { reply: "Saunders is open again." }, call("1", "send_email", { to: "kim@example.com", subject: "Friday", body: "See you" }), { reply: "It waits." },
+    call("2", "send_email", { to: "kim@example.com", subject: "Saunders prices", body: "The Saunders price list" }), { reply: "Sent." }] }, { IMPEX_AUTONOMY: "full" });
+  app.tools.add(mail.tools);
+  const s = app.orchestrator.createSession();
+  await app.orchestrator.handle(s, "Don't email anyone until I say so");
+  await app.orchestrator.handle(s, "resume emails for Saunders");
+  assert.deepEqual(app.directives.active().map((d) => d.allows), [["saunders"]]);
+  await app.orchestrator.handle(s, "Email kim@example.com that I see her on Friday");
+  assert.deepEqual(mail.sent, []);
+  await app.orchestrator.handle(s, "Email kim@example.com the Saunders price list");
+  assert.deepEqual(mail.sent, ["kim@example.com"]);
+});
+
+// Independent review of PR 354: the sentences and calls that got past the first version of E-2029.
+test("E-2029: an opening is an order that allows and then names the business; whatever else he says about it opens nothing", () => {
+  const o = { businesses: ["saunders", "maple", "on-call-plumbing", "sun", "no-limits"], now: T0 };
+  const after = (text: string, rule = "Don't email anyone until I say so"): string => {
+    const s = createDirectiveStore({ dataDir: tmp(), now: () => T0 });
+    applyOwnerMessage(s, rule, o); applyOwnerMessage(s, text, o);
+    const [d] = s.active(); return d ? (d.allows ?? []).join("+") : "lifted";
+  };
+  for (const [text, want] of [
+    // The business he leaves out was the only one opened.
+    ["You can email people again. Saunders stays paused.", ""], ["resume emails, skip saunders", ""], ["you can email again, saunders isnt ready", ""], ["resume emails and stop the saunders ones", ""], ["lift rule 1 and keep it for saunders", ""],
+    ["resume emails for maple, saunders waits", ""], ["resume emails for maple and leave saunders off", "maple"], ["resume emails to all stores and saunders remains blocked", ""],
+    // A name of more than one word was not seen, so the whole rule went.
+    ["resume emails for On Call Plumbing", "on-call-plumbing"], ["You can email people again, but not for On Call Plumbing", ""], ["resume emails for Saunders and On-Call Plumbing", "saunders+on-call-plumbing"], ["resume emails for No Limits", "no-limits"],
+    // So did a name he mistyped, or one IMPEX does not know.
+    ["resume emails for sanders", ""], ["resume emails for rita's bakery", ""],
+    // A question, a report and a later time are no order.
+    ["should we resume emails for saunders?", ""], ["Rita says you can email saunders again", ""], ["remind me to resume emails for saunders", ""], ["resume emails for saunders tomorrow", ""], ["you can stop emailing for saunders", ""],
+    // And what he does order still opens.
+    ["ok you can email saunders customers again", "saunders"], ["Please resume emails for Saunders. Thanks!", "saunders"], ["resume emails for saunders and keep the rest off", "saunders"], ["resume emails for saunders, not for anyone else", "saunders"], ["lift rule 1, but only for Saunders", "saunders"],
+    ["you can email kim@example.com the saunders price list", "saunders"], ["could you resume emails for saunders?", "saunders"], ["resume emails for everybody", "lifted"], ["You can email my customers again", "lifted"], ["resume emails for now", "lifted"],
+  ] as const) assert.equal(after(text), want, text);
+  // Mail only mentioned ended the whole rule, and the rule about one business too.
+  for (const text of ["go ahead and check my email", "you can read my emails now", "restart the server and email me when it is up", "resume the report and email it to me", "you can delete that email", "go ahead and draft an email to kim"]) assert.equal(after(text), "", text);
+  // Somebody no rule can hold, and a later day, keep it whole; "no" or "not" about something else does not.
+  for (const text of ["You can email again, but not for Kim", "you can email everyone except kim", "resume emails, just dont email kim", "resume emails tomorrow", "you can email people again when the site is back"]) assert.equal(after(text), "", text);
+  for (const text of ["no problem, you can email people again", "you can email people again, but keep it short", "nothing is broken anymore, resume emails"]) assert.equal(after(text), "lifted", text);
+  const SAUNDERS = "Don't bulk email for Saunders until I say so";
+  for (const text of ["you can read the saunders emails", "go ahead and check the saunders email", "should i resume emails for saunders?", "resume the saunders report and email it to me"]) assert.equal(after(text, SAUNDERS), "", text);
+  for (const text of ["you can email the saunders stores again", "go ahead with the saunders emails", "tell saunders to resume emails", "you can go ahead and email the saunders stores", "drop the saunders rule", "lift rule 1"]) assert.equal(after(text, SAUNDERS), "lifted", text);
+  for (const text of ["go ahead and email people again", "you can go back to emailing", "you can turn the emails back on", "lift the no email rule", "Ok, you can email people again. Thanks."]) assert.equal(after(text), "lifted", text);
+  // The exception inside the rule itself: everybody else waits, not Saunders.
+  assert.equal(after("thanks", "Don't email anyone except Saunders until I say so"), "saunders");
+  assert.equal(after("thanks", "Don't email anyone but On Call Plumbing until I say so"), "on-call-plumbing");
+  // A long text costs no time (the tool reads messages of any length).
+  for (const unit of ["resume emails for saunders ", "saunders and ", "resume emails \n", "you can "]) {
+    const from = performance.now(); after(unit.repeat(Math.ceil(20_000 / unit.length)));
+    assert.ok(performance.now() - from < 3000, unit);
+  }
+});
+
+test("E-2029: a call is for the business only when the whole name is in it and in his words", () => {
+  let said: string[] = [];
+  const o = { businesses: ["sun", "maple", "on-call-plumbing"], now: T0 };
+  const held = (business: string, order: string, body: string, tool = "send_email"): boolean => {
+    const s = createDirectiveStore({ dataDir: tmp(), now: () => T0, asked: () => said });
+    applyOwnerMessage(s, "Don't email anyone until I say so", o); applyOwnerMessage(s, `resume emails for ${business}`, o); said = [order];
+    assert.deepEqual(s.active()[0]?.allows?.length, 1, business);
+    return s.check({ tool, input: { to: "kim@example.com", subject: "Hello", body }, risk: "consequential" }) !== undefined;
+  };
+  assert.equal(held("Sun", "Email kim@example.com that I see her on Sunday", "See you on Sunday"), true, "Sun is not Sunday");
+  assert.equal(held("Maple", "Email kim@example.com the way to 5 Maplewood Road", "5 Maplewood Road"), true);
+  assert.equal(held("Sun", "Email kim@example.com the Sun prices", "Hi Kim,\nSun prices are below"), false, "the name at the start of a line");
+  assert.equal(held("On Call Plumbing", "Email kim@example.com the On Call Plumbing prices", "The On Call Plumbing prices"), false);
+  assert.equal(held("On Call Plumbing", "Email kim@example.com that I see her on Friday", "See you on Friday"), true);
+  assert.equal(held("Sun", "Email kim@example.com that I am late", "I am late", "sunset_email_send"), true, "nor a tool whose name only holds those letters");
+});
+
+test("E-2029: in the app, only his own words of this task and the question he says yes to name the business", async () => {
+  const signed = "I am late.\n\nMichael\nSaunders Wholesale", prices = "The new Saunders price list";
+  const send = (id: string, body: string): FakeStep => call(id, "send_email", { to: "kim@example.com", subject: "Hello", body });
+  const talk = async (steps: FakeStep[], messages: string[], name?: string) => {
+    const mail = fakeMailTools(), { app } = testApp({ gemini: [{ reply: "Noted." }, { reply: "Okay." }, ...steps] }, { IMPEX_AUTONOMY: "full" });
+    app.tools.add(mail.tools);
+    if (name) app.businessOs.registry.create({ id: app.businessOs.registry.idFor(name), name });
+    const s = app.orchestrator.createSession();
+    let last;
+    for (const m of ["Don't email anyone until I say so", `resume emails for ${name ?? "Saunders"}`, ...messages]) last = await app.orchestrator.handle(s, m);
+    const said = last!.steps.find((x) => x.tool === "send_email")?.output ?? "never tried";
+    return mail.sent.length ? "sent" : /breaks a standing rule/.test(said) ? "held by the rule" : said;
+  };
+  assert.equal(await talk([{ reply: "Four orders today. Anything else?" }, send("1", signed), { reply: "It waits." }], ["how are the saunders sales?", "email kim@example.com that im late"]), "held by the rule", "what he asked before is not this mail");
+  assert.equal(await talk([{ reply: "Saunders is down 10%. Do you want me to email kim@example.com that you are late?" }, send("1", signed), { reply: "It waits." }], ["anything new today?", "yes"]), "held by the rule", "nor is what IMPEX said around its question");
+  assert.equal(await talk([{ reply: `Down 10%. Do you want me to email kim@example.com ${prices.toLowerCase()}?` }, send("1", prices), { reply: "Sent." }], ["anything new today?", "yes do that"]), "sent", "a yes to that very question is");
+  assert.equal(await talk([send("1", "See you on Friday"), { reply: "It waits." }], ["Email kim@example.com that I see her on Friday"], "On Call Plumbing"), "held by the rule");
+  assert.equal(await talk([send("1", "The On Call Plumbing price list"), { reply: "Sent." }], ["Email kim@example.com the On Call Plumbing price list"], "On Call Plumbing"), "sent");
 });
