@@ -3,12 +3,16 @@
 # Run it in Oracle's Cloud Shell (the >_ button at the top of the Oracle page), which is signed in as you already:
 #   bash <(curl -fsSL https://raw.githubusercontent.com/MichaelHaber0/impex/main/deploy/model-host/create.sh)
 #
+# With --unattended at the end it does not wait for a free server itself: it lets your running server ask (ask.mjs), so the page
+# can be closed.
+#
 # It never goes above the free allowance: 2 Arm cores and 12 GB of memory in all, and 200 GB of disk in all, counting what
 # you have already. If that is used up, it stops and says so. It changes nothing of the servers you have.
 set -euo pipefail
 NAME=impex-models
 FREE_CORES=2; FREE_MEMORY=12; FREE_DISK=200; LEAST_DISK=50; MOST_DISK=150
 FROM="${MODEL_HOST_FROM:-https://raw.githubusercontent.com/MichaelHaber0/impex/main/deploy/model-host}"
+UNATTENDED=""; [ "${1:-}" != --unattended ] || UNATTENDED=yes
 PAUSE="${MODEL_HOST_PAUSE:-60}"; TRIES="${MODEL_HOST_TRIES:-600}"
 say() { printf '\n%s\n' "$*"; }
 stop() { printf '\nSTOPPED: %s\n' "$*" >&2; exit 1; }
@@ -116,6 +120,45 @@ for i in 1 2 3 4 5 6; do
   sleep 60
 done
 START
+
+# Lets the account's running servers ask for this one server, for 30 days, and nothing else. The exact order lies in a private bucket.
+unattended() {
+  local limits paid until rule group policy when askers
+  # Whoever may ask for a server could ask for a bigger one. So only in an account that cannot have one that costs money.
+  limits="$(list limits value list --compartment-id "$TENANCY" --service-name compute)" || stop "$UNSURE"
+  paid="$(jq -r '[.data[] | select((.name | test("(core|gpu|bm|dvh|vm).*count")) and (.name | test("-a1-|micro|reserv|regional") | not) and (.value // 0) > 0) | .name] | unique | join(" ")' <<<"$limits")" || stop "$UNSURE"
+  [ -z "$paid" ] || stop "this account may also have servers that cost money ($paid), so your server gets no right to ask. Nothing was made. Tell IMPEX's developer this line; the way with the open page still works."
+  until="$(date -u -d '+30 days' +%Y-%m-%dT%H:%MZ)"
+  askers="$(jq -r '[.[] | select(."lifecycle-state"=="RUNNING") | "instance.id = '"'"'\(.id)'"'"'"] | join(", ")' <<<"$SERVERS")"
+  jq -n --arg c "$TENANCY" --arg n "$NAME" --arg image "$IMAGE" --arg subnet "$SUBNET" --arg group "$GROUP" --arg until "$until" --arg zones "$ZONES" --arg parts "$COMPARTMENTS" \
+    --argjson cores "$FREE_CORES" --argjson memory "$FREE_MEMORY" --argjson size "$SIZE" --rawfile ssh "$HOME/.ssh/$NAME.pub" --arg start "$(base64 -w0 "$DIR/start.sh")" '
+    {until: $until, zones: ($zones | split("\n") | map(select(. != ""))), compartments: ($parts | split(" ") | map(select(. != "")) | unique),
+     order: {compartmentId: $c, displayName: $n, shape: "VM.Standard.A1.Flex", shapeConfig: {ocpus: $cores, memoryInGBs: $memory},
+       sourceDetails: {sourceType: "image", imageId: $image, bootVolumeSizeInGBs: $size},
+       createVnicDetails: {subnetId: $subnet, assignPublicIp: true, nsgIds: [$group]}, metadata: {ssh_authorized_keys: $ssh, user_data: $start}}}' > "$DIR/job.json"
+
+  say "Letting your running server ask for the free one, and for nothing else, until $until ..."
+  [ -n "$(list os bucket list --compartment-id "$TENANCY" | jq -r --arg n "$NAME" '.data[] | select(.name==$n) | .name')" ] || o os bucket create --compartment-id "$TENANCY" --name "$NAME" --public-access-type NoPublicAccess >/dev/null
+  o os object put --bucket-name "$NAME" --name job.json --file "$DIR/job.json" --force >/dev/null 2> "$DIR/error.txt" || { cat "$DIR/error.txt" >&2; stop "Oracle did not take the order, for the reason above. Paste the same line again in a few minutes."; }
+  rule="Any {$askers}"
+  group="$(list iam dynamic-group list --compartment-id "$TENANCY" --name "$NAME-ask" | jq -r '.data[0].id // empty')"
+  if [ -z "$group" ]; then o iam dynamic-group create --name "$NAME-ask" --description "The server that asks for IMPEX's free model server" --matching-rule "$rule" >/dev/null
+  else o iam dynamic-group update --dynamic-group-id "$group" --matching-rule "$rule" --force >/dev/null; fi
+  when="request.utc-timestamp before '$until'"
+  # What Oracle's own table names for making a server, no more. Only the making itself may be tied to the one request: the parts
+  # (network card, subnet, rule group) are asked for by Oracle's server service under names of its own.
+  jq -n --arg g "Allow dynamic-group $NAME-ask to" --arg w "$when" --arg n "$NAME" '[
+    "\($g) read objects in tenancy where all {target.bucket.name = \u0027\($n)\u0027, \($w)}", "\($g) read instance-family in tenancy where \($w)",
+    "\($g) manage instances in tenancy where all {request.operation = \u0027LaunchInstance\u0027, \($w)}",
+    "\($g) use subnets in tenancy where \($w)", "\($g) use vnics in tenancy where \($w)", "\($g) use network-security-groups in tenancy where \($w)"]' > "$DIR/policy.json"
+  policy="$(list iam policy list --compartment-id "$TENANCY" --name "$NAME-ask" | jq -r '.data[0].id // empty')"
+  if [ -z "$policy" ]; then o iam policy create --compartment-id "$TENANCY" --name "$NAME-ask" --description "May ask for IMPEX's free model server until $until" --statements "file://$DIR/policy.json" >/dev/null
+  else o iam policy update --policy-id "$policy" --statements "file://$DIR/policy.json" --version-date "" --force >/dev/null; fi
+  say "THAT IS ALL. You can close this page: your server asks Oracle every minute now, day and night. When the free server is there, IMPEX tells you;
+then paste this same line once more, and it prints the last line for IMPEX."
+  exit 0
+}
+[ -z "$UNATTENDED" ] || unattended
 
 say "Asking Oracle for the free server (2 Arm cores, 12 GB, $SIZE GB of disk). Free ones are often all taken; then this asks again every minute. Leave the page open."
 FIRST=yes

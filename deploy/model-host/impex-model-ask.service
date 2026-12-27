@@ -1,0 +1,39 @@
+# On the owner's server: asks Oracle for the free model server (ask.mjs, ADR-0416). Installed by hand:
+#   install -m 0644 ask.mjs /usr/local/libexec/impex-model-ask.mjs
+#   install -m 0644 impex-model-ask.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now impex-model-ask
+# Does nothing until `create.sh --unattended` was run in Oracle's Cloud Shell. State, without a secret: /run/impex-model-ask/state.json.
+[Unit]
+Description=Ask Oracle for IMPEX's free model server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/node --lite-mode --max-old-space-size=24 --max-semi-space-size=1 /usr/local/libexec/impex-model-ask.mjs
+Restart=always
+RestartSec=60
+RuntimeDirectory=impex-model-ask
+RuntimeDirectoryMode=0755
+StateDirectory=impex-model-ask
+DynamicUser=yes
+# The first to go and the last to be served: the machine has 1 GB, and other people's messages come first.
+MemoryMax=80M
+OOMScoreAdjust=1000
+Nice=19
+CPUWeight=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

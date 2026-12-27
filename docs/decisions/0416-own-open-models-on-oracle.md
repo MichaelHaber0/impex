@@ -27,7 +27,12 @@ private, and an answer on the days when every free allowance is used up. Hundred
 
 ## Consequences
 - Oracle takes idle free servers back (under 20% of processor, network and memory for 7 days). The kept model stays in memory, which is above that line.
-- Free Arm servers are often sold out; `create.sh` keeps asking.
+- Free Arm servers are often sold out (2026-12-27: his first real run got that far), and Cloud Shell closes after 20 quiet minutes. So `create.sh
+  --unattended` lays the exact order into a private bucket and lets the server that runs already send it (`ask.mjs`, signed as that machine, no key
+  kept). The right covers only making a server, ends by itself after 30 days, and is given only when the account's limits allow no kind of server
+  that costs money: a right to make one cannot name its size. The program looks for any Arm server before every try and reuses Oracle's retry
+  mark after an unclear answer. Programs with a network of their own there (IMPEX, the public number) cannot reach the machine's pass.
+  The order holds the new server's password, so whoever reads that bucket has it; only the owner and that machine can.
 - The line is connected and disconnected only on the Models page, never by a tool: it names where private work goes, and text from a web page must not be
   able to change that. When the server is deleted its address goes to a stranger, so it is disconnected first.
 - The gateway waits half a second after a question before its first byte. Without that, Ubuntu's Caddy 2.6.2 passed on an empty answer as a whole one in one
