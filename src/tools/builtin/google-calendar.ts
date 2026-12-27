@@ -30,13 +30,21 @@ interface Person { email?: string; displayName?: string; self?: boolean; respons
 export interface GoogleEvent {
   id: string; status?: string; summary?: string; location?: string; description?: string; htmlLink?: string; etag?: string; recurringEventId?: string; recurrence?: string[]; start?: When; end?: When;
   attendees?: Person[]; attendeesOmitted?: boolean; organizer?: Person; guestsCanModify?: boolean; transparency?: string; eventType?: string;
+  hangoutLink?: string; conferenceData?: { entryPoints?: Array<{ entryPointType?: string; uri?: string }> };
 }
+
+const CALL_LINK = /https:\/\/(?:[\w-]+\.)*(?:zoom\.us|teams\.microsoft\.com|teams\.live\.com|meet\.google\.com|webex\.com|whereby\.com)\/[^\s<>"')\]]+/i;
+/** The address to join an event by: the calendar's own, else one of a known service in its place or text. */
+export const joinLink = (e: Pick<GoogleEvent, "hangoutLink" | "conferenceData" | "location" | "description">): string | undefined =>
+  e.hangoutLink ?? e.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? CALL_LINK.exec(`${e.location ?? ""} ${e.description ?? ""}`.slice(0, 20_000))?.[0];
+/** What stands in an event's text, without the marks of a web page. */
+export const plainText = (html: string | undefined, max: number): string => { const t = (html ?? "").slice(0, 20_000).replace(/<[^<>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim(); return t.length > max ? `${t.slice(0, max).trimEnd()}…` : t; };
 /** An event as the sums here need it. `free`: it does not take his time (shown as free, or he said no). */
-export interface Taken { id?: string; title: string; start: number; end: number; allDay: boolean; free?: boolean }
+export interface Taken { id?: string; title: string; start: number; end: number; allDay: boolean; where?: string; free?: boolean }
 export type CalendarSource = (from: number, to: number, signal: AbortSignal) => Promise<{ events: Taken[]; unsure: number }>;
 
 const momentOf = (w: When | undefined, zone: string): number => (w?.dateTime ? Date.parse(w.dateTime) : momentOn(w?.date ?? "", 0, zone));
-const others = (e: GoogleEvent): Person[] => (e.attendees ?? []).filter((a) => !a.self && a.email !== undefined);
+export const others = (e: GoogleEvent): Person[] => (e.attendees ?? []).filter((a) => !a.self && a.email !== undefined);
 export const takenBy = (e: GoogleEvent, zone: string): Taken => ({
   id: e.id, title: e.summary ?? "(no title)", start: momentOf(e.start, zone), end: momentOf(e.end ?? e.start, zone), allDay: e.start?.date !== undefined,
   ...(e.transparency === "transparent" || e.eventType === "workingLocation" || e.attendees?.some((a) => a.self && a.responseStatus === "declined") ? { free: true } : {}),

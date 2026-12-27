@@ -29,6 +29,8 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/approvals": cmds("/approvals", "/approve", "/deny"),
   "/v1/sessions": cmds("/chats", "/switch", "/new"),
   "/v1/sessions/": cmds("/chats", "/switch", "/new"),
+  "/v1/sessions/deleted": cmds("/deleted", "/restore"),
+  "/v1/activity": tools("activity_history"),
   "/v1/state": tools("self_status", "capabilities", "system_health"),
   "/v1/overview": tools("list_goals", "list_schedules", "list_skills", "list_lessons", "list_connections", "recall", "workflow_manage"),
   "/v1/schedules": tools("list_schedules", "schedule_task", "cancel_schedule", "automation_preset"),

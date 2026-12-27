@@ -25,7 +25,7 @@ test("the words of a list and of the calendar may not leave in a search after a 
 test("the words of reminders and jobs may not leave in a search after a page was read", async () => {
   const now = Date.parse("2026-12-28T15:00:00Z"), said = "which reminders do I have", ctx = { signal: new AbortController().signal, now: () => now } as never;
   const jobs = { waiting: (_: string, kind: string) => (kind === "reminder" ? [{ id: "abcdef12", payload: { text: "Refill lithium" }, runAt: now + 3_600_000 }] : []), recent: () => [], enqueue: () => "x", cancel: () => true, move: () => true } as never;
-  const desk = { read: () => ({ todos: [], events: [] }), lastNotice: () => undefined, dayZone: () => "America/New_York" } as never;
+  const desk = { read: () => ({ todos: [], events: [] }), lastPeople: () => undefined, lastNotice: () => undefined, dayZone: () => "America/New_York" } as never;
   const work = { status: () => "- “Compare fertility clinics”, step 1 of 3 (id 1234)" } as never;
   for (const run of [
     (seen: (x: string) => void) => reminderTools({ account: "a", jobs, userText: said, tainted: () => false, now: () => now, seen }).list.run({}, ctx),

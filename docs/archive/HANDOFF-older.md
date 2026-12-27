@@ -3,6 +3,13 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-25: what was asked is done or said not to be done (Claude Code, branch claude/project-thread-5vph5f, follow-up to PR 204; E-492, E-1495, E-1877..E-1879, E-2010..E-2018)
+- Changed: `src/shared/his-answer.ts` (the fact given after IMPEX's question goes on with the order, both lines), `src/brain/orders.ts` ("done" against the record), `file-claims.ts`, `deliverables.ts` (ordered or perhaps), `src/public/{claims,conversation,files,reminders}.ts` (a missing file goes back once).
+- Verified: whole suite on the joined code (main 390de87e) 5,334 pass, 0 fail, 14 skipped; the seven evals (reliability 54/54). Models mocked.
+- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed. Merged 2026-12-25; E-2022..E-2027 merged after it (PRs 291, 310). E-2018, E-2024 and E-2026 (layout question, swapped shop, dictated rule) are on the same branch; mocked only.
+- Live: one talk of the public line on free models: PDF and weather after a question came, the spreadsheet did not (E-2018). One talk is no rate; the 20 everyday jobs were not run again on this code.
+- Not verified: PC, server, mailbox jobs. Known misses: a request with two orders of which one was done passes.
+
 ## 2026-12-25: "forget that" after long answers, part two (Claude Code, branch claude/project-thread-308tf2, PR 283, E-2140..E-2142)
 - Why: the independent review of PR 205 left two findings for after the release (205-27, 205-28).
 - Changed: `src/public/forget.ts` (`spokenOf` looks words up in an index and knows "near"; IMPEX's own long sentence must be about the note for half of its words, else it asks; the same in a short answer, E-2142), `src/public/conversation.ts` (a bare "Okay." after a refused deletion gets the question).

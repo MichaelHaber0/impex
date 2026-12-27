@@ -19,7 +19,7 @@ import { listCheckpoints, restoreCheckpoint } from "./checkpoint.ts";
 import { cleanEnv } from "./restart.ts";
 
 export const SELF_GROUP = "self";
-export const SELF_DESCRIPTION = "your own source code: its layout and rules, checking a change (typecheck, tests, start-up), restarting into it, undoing it";
+export const SELF_DESCRIPTION = "your own source code: its layout, checking a change, restarting into it, undoing it";
 export const SELF_GRANTED = ["self_check", "self_undo", "ui_check"];
 
 export type Runner = (file: string, args: string[], opts: { cwd: string; signal: AbortSignal; timeoutMs: number; env: Record<string, string> }) => Promise<PcExecResult>;

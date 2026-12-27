@@ -51,7 +51,7 @@ import { makerGroups } from "./brain/deliverables.ts";
 import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
 import { nextCron } from "./scheduler/cron.ts";
-import { calendarApi, freeSlotsTool, googleSource, icsSource } from "./tools/builtin/google-calendar.ts";
+import { calendarApi, freeSlotsTool, googleEvents, googleSource, icsSource } from "./tools/builtin/google-calendar.ts";
 import { cameFrom, sayDueTodos, withTodos } from "./scheduler/reschedule.ts";
 import { SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./scheduler/tools.ts";
 import { localScheduleService, remoteScheduleService, serviceScheduleTools, sshTransport, type ScheduleService } from "./scheduler/remote.ts";
@@ -90,7 +90,7 @@ import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunn
 import { createLogger, redactCode, type Logger } from "./shared/logger.ts";
 import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
-import { keepCarriersIn, setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
+import { keepCarriersIn, noteWritten, setOwnGitOwners, setOwnPlaces } from "./tools/builtin/trust.ts";
 import { keptPrivate, sincePrivate, taskHoldsPrivate } from "./models/private-data.ts";
 import { keepPrivateFilesIn } from "./models/private-files.ts";
 import { createToolRegistry, resultIsPrivate, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
@@ -99,7 +99,7 @@ import { loadMcpConfig } from "./mcp/config.ts";
 import { createInternalBrowser, preferRemote, useInternalBrowser, type InternalBrowser } from "./browser/internal.ts";
 import { preferLocalInstall } from "./mcp/local-install.ts";
 import { mcpTools } from "./mcp/tools.ts";
-import { createArtifactTool } from "./tools/builtin/artifacts.ts";
+import { artifactName, createArtifactTool, storeArtifact } from "./tools/builtin/artifacts.ts";
 import { CARDS_DESCRIPTION, CARDS_GROUP, MOVING_DESCRIPTION, MOVING_GROUP, ownerMakers, PROGRAM_DESCRIPTION, PROGRAM_GROUP } from "./tools/builtin/makers.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
@@ -115,6 +115,10 @@ import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool }
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
+import { createMeetingPrep, fromFeed, fromGoogle, LOOK_MINUTES, MEETING_BRIEFS, MEETINGS_DESCRIPTION, MEETINGS_GROUP, meetingPrepTools, type Meeting, type MeetingCheck, type PrepOptions } from "./tools/builtin/meeting-prep.ts";
+import { dayAt, minuteOf, momentOn, sayDue } from "./shared/due.ts";
+import { comingUp, dateLine } from "./shared/people-dates.ts";
+import { BILL_REMINDERS, BILLS_DESCRIPTION, BILLS_GROUP, billTools, createBills, type BillOptions, type Bills } from "./email/bills.ts";
 import { createFollowUps, createFollowUpStore, followUpTools, MORNING_LOOK, type FollowUpOptions, type FollowUps } from "./email/followups.ts";
 import { deliverLater, isNow, laterLabel, type LaterMail, type LaterResult, type LaterRun } from "./email/later.ts";
 import { createScans } from "./tools/scan.ts";
@@ -209,12 +213,16 @@ import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
+import { contactFileTools } from "./memory/contact-import.ts";
+import { createPeople, ownerPeopleTools, type PeopleStore } from "./memory/people.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
+import { createRecords, ownerRecordTools, RECORDS_DESCRIPTION, RECORDS_GROUP, sayHabitNudges, type RecordStore } from "./records/owner.ts";
 import { linuxFence, programsOff, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
 import { setOpenCheck, setWriteWatch } from "./shell/opened.ts";
 import { createChanges, type Changes } from "./undo/changes.ts";
 import { recordStores, TOUCHES } from "./undo/stores.ts";
+import { type ActivityLog, activityTool, createActivityLog } from "./tools/builtin/activity.ts";
 import { backupTools } from "./tools/builtin/backup.ts";
 import { undoCommand, undoTools, UNDO_DESCRIPTION, UNDO_GROUP } from "./undo/tools.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, pcFetch, serverShellTool, tellPc } from "./bridge.ts";
@@ -263,6 +271,8 @@ export interface App {
   insights: InsightStore;
   /** Task history, newest first (data/tasks.jsonl). */
   recentTasks(limit: number): TaskRecord[];
+  /** What IMPEX did, from its records (GitHub 304). */
+  activity: ActivityLog;
   schedule: Schedule;
   /** Where scheduled tasks live: on the PC this is the server's schedule (so they run while the PC is off), with
    * this PC's own file as the fallback; on the server, its own. The tools and the Scheduled panel use it. */
@@ -353,7 +363,11 @@ export interface App {
   gate: DirectiveGate;
   /** Michael's lists: to-dos, groceries and others (ADR-0056). */
   lists: ListStore;
-  /** Puts what there is to say about due to-dos into the schedule; the loop that runs the schedule calls it (ADR-0422). */
+  /** Yearly days and whom he wants to stay in touch with (ADR-0433). */
+  people: PeopleStore;
+  /** Who owes whom, spending, habits, hours, saved links and his journal, by day (ADR-0430). */
+  records?: RecordStore;
+  /** Puts what there is to say about due to-dos and habits into the schedule; the loop that runs the schedule calls it (ADR-0422). */
   dueTodos?(): void;
   /** What IMPEX changed in his files and its own records, for "undo that" (E-2232). */
   changes?: Changes;
@@ -361,6 +375,9 @@ export interface App {
   sendLater?(m: LaterMail, o: LaterRun): Promise<LaterResult | undefined>;
   /** The look at mails that wait for an answer, for its scheduled jobs (E-2230). */
   followUps?: FollowUps;
+  /** A scheduled look by plain code at his mail or calendar: what there is to tell him now (E-2230, E-2323, E-2324). */
+  lookFor(c: NonNullable<import("./scheduler/store.ts").Job["check"]>, signal: AbortSignal): Promise<{ text: string; said(): void } | undefined>;
+  bills: Pick<Bills, "today">;
   /** Pop-up questions for Michael that a task is waiting on (ADR-0051). */
   prompts: Prompts;
   /** A Google access token (Gmail, Drive, Calendar) when Michael's Google account is connected. */
@@ -943,6 +960,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...goals.list().flatMap((g) => (g.private ? [g.title, g.needs ?? "", g.notes ?? ""] : [])),
     ...schedule.list().flatMap((j) => (j.private ? [j.message ?? j.objective] : [])),
     ...lists.all().flatMap((i) => (i.private ? [i.text] : [])),
+    ...records.entries().flatMap((e) => (e.private ? [[e.text, e.who, e.note].filter(Boolean).join(" ")] : [])),
   ]);
   const speaksPrivate = (text: string): boolean => {
     if (settings.get().privateRouting === "off") return false;
@@ -964,6 +982,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now, (detail) => logger.warn("session_damaged", { detail }));
+  const records = createRecords(path.join(config.dataDir, "records.json"), now, (detail) => logger.warn("records_damaged", { detail }));
   const lists = reloading(path.join(config.dataDir, "lists.json"), () => createLists(path.join(config.dataDir, "lists.json")));
   /** E-93: the conversation, or the task it runs in, already holds Michael's private business data, so private notes may be shown in it. */
   function sessionHoldsPrivate(id?: string): boolean {
@@ -981,6 +1000,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const learner = createPreferenceLearner({ memory: () => memory, file: path.join(config.dataDir, "learning.json"), mode: () => config.memoryLearning, now, who: config.ownerName });
   const skills = reloading(path.join(config.dataDir, "skills.json"), () => createSkillStore(path.join(config.dataDir, "skills.json"), now));
   const contacts = reloading(path.join(config.dataDir, "contacts.json"), () => createContactStore(path.join(config.dataDir, "contacts.json"), now));
+  const people = reloading(path.join(config.dataDir, "people.json"), () => createPeople(path.join(config.dataDir, "people.json"), contacts));
   const proposals = createProposalStore(path.join(config.dataDir, "skill-proposals.json"), now);
   // The starter lessons and the built-in skills come with self-improvement (ADR-0021, ADR-0025).
   const insights = reloading(path.join(config.dataDir, "insights.json"), () => createInsightStore(path.join(config.dataDir, "insights.json"), now, { seed: config.selfImprove }));
@@ -1064,13 +1084,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         // The backups hold what stood there before, and one of them put back would bring it again (ADR-0419).
         const copies = r.common ? { cleaned: 0, removed: 0, left: 0 } : await cleanBackups({ dataDir: config.dataDir, dir: config.backups.dir, clean: withoutWord(word), ...(since ? { since } : {}) });
         const n = (k: number, what: string) => `${k} ${what}${k === 1 ? "" : "s"}`, where = [r.places ? n(r.places, "place") : "", copies.cleaned ? n(copies.cleaned, "backup") : ""].filter(Boolean).join(" and ");
-        if (where || copies.removed) {
+        if (where || copies.removed || copies.left) {
           logger.info("safeword_cleaned", { places: r.places, files: r.files, left: r.common, backups: copies.cleaned, backupsRemoved: copies.removed, backupsLeft: copies.left });
           const text = r.common
             ? `Your safeword stands ${r.places} times in what I have saved, so it is a word you use. I left those texts as they are. A rarer word is safer: say "change my safeword".`
             : [
               where ? `Your safeword stood in what I had saved before (chats, notes, logs), and I took it out of ${where}.` : "",
-              copies.left ? `It may still be in ${n(copies.left, "backup")} that I could not read or write anew just now. I try again the next time you say it.` : "",
+              copies.left ? `${where ? "It" : "Your safeword"} may still be in ${n(copies.left, "backup")} that I could not read or write anew just now. I try again the next time you say it.` : "",
               copies.removed ? `I also found ${n(copies.removed, "damaged backup")} that could not be put back any more, and deleted ${copies.removed === 1 ? "it" : "them"}, because your safeword may be in there.` : "",
               "What your phone and other apps keep of those messages is out of my reach: delete them there, or change your safeword.",
             ].filter(Boolean).join(" ");
@@ -1212,11 +1232,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const r = await deliverLater(m, { accounts: mailAccounts, ledger: sentLedger, now, held: () => { const h = gate.check(call); return h?.his ? `It is held, because ${h.his}.` : h?.text; } }, o);
     if (r?.state !== "sent") return r;
     gate.ran?.(call, true);
+    const at = new Date(now()).toISOString(); // no model and no task sent it, so it is written down here (E-2300)
+    appendTask(tasksFile, { id: randomUUID(), sessionId: "schedule", objective: laterLabel(m), status: "done", startedAt: at, endedAt: at, modelCalls: 0, tokens: { input: 0, output: 0 }, costUsd: 0, unattended: "schedule",
+      steps: [{ tool: "email_send", input: { to: m.mail.to, ...(m.mail.cc ? { cc: m.mail.cc } : {}), subject: m.mail.subject }, ok: true, output: "Sent at its time.", latencyMs: 0, risk: "consequential" }] }, (t) => logger.redact(t));
     try { recordEmail(contacts, [m.mail.to, m.mail.cc].filter(Boolean).join(", "), m.mail.subject, config.email.address, false); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
     return r;
   };
   // Who waits for an answer, by mail (E-2230): its morning look is off until he switches it on.
-  const morningLook = () => schedule.list().find((j) => j.check && !j.check.thread);
+  const morningLook = () => schedule.list().find((j) => j.check?.kind === "followups" && !j.check.thread);
   const followUpOptions: FollowUpOptions = {
     accounts: mailAccounts, now,
     store: createFollowUpStore(path.join(config.dataDir, "followups.json"), now, (detail) => logger.warn("followups_damaged", { detail })),
@@ -1234,11 +1257,74 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       },
       stopMorning() { const on = morningLook(); return on !== undefined && schedule.cancel(on.id); },
       again: (at, w) => void schedule.add({ objective: w.words, message: w.words, check: w.check, at, repeat: "none", private: true }),
-      forget(thread, account) { for (const j of schedule.list()) if (j.check?.thread?.id === thread && j.check.thread.account === account) schedule.cancel(j.id); },
+      forget(thread, account) { for (const j of schedule.list()) if (j.check?.kind === "followups" && j.check.thread?.id === thread && j.check.thread.account === account) schedule.cancel(j.id); },
       ...(schedules.remote ? { note: "This computer does it, so it must be on then." } : {}),
     },
   };
   const followUps = createFollowUps(followUpOptions);
+  // What is known before a meeting (ADR-0435), and the same by itself before each one: off until he asks for it.
+  const prepOptions: PrepOptions = {
+    now, contacts,
+    meetings: () => tools.get("google_calendar_events") && activeGoogleClient
+      ? async (from, to, signal) => (await googleEvents(calendarApi((s) => activeGoogleClient!.token(s), overrides.fetch), from, to, signal)).map((e) => fromGoogle(e, localZone()))
+      : config.calendarIcs ? async (from, to, signal) => (await icsSource(config.calendarIcs!, overrides.fetch)(from, to, signal)).events.map(fromFeed) : undefined,
+    get talks() { return mailAccounts.list().length ? followUps.withPerson : undefined; },
+    todos: () => lists.entries().filter((e) => !e.item.done).map(({ list, item }) => ({ text: item.text, list, ...(item.due ? { due: item.due } : {}) })),
+    async past(words, signal) {
+      const tool = tools.get("recall_past");
+      if (!tool) return [];
+      const out = await tool.run({ query: words, max_results: 6 }, { signal, now, fetch: overrides.fetch ?? globalThis.fetch });
+      return (typeof out === "string" ? out : out.text).split("\n").filter((l) => /^(?:- )?\S/.test(l) && !/\b(?:prep|brief)\w* me\b|^Nothing in past/i.test(l)).map((l) => l.replace(/^- /, ""));
+    },
+    about(c) {
+      const p = people.read(), today = dayAt(now(), localZone()), t = p.touch.find((x) => x.ref === c.id);
+      return [...comingUp(p.dates.filter((d) => d.ref === c.id), today, 21).map((x) => dateLine(x.date, x.on, today)), ...(t?.last && t.last.at > Date.parse(c.lastContact?.at ?? "") ? [`Last in touch: ${sayDue({ day: dayAt(t.last.at, localZone()) }, now(), localZone())} (${t.last.how})`] : [])];
+    },
+  };
+  const prep = createMeetingPrep(prepOptions);
+  const briefJob = () => schedule.list().find((j) => j.check?.kind === "meetings");
+  const briefJobs = {
+    on(minutes: number) {
+      this.off();
+      schedule.add({ objective: MEETING_BRIEFS, message: MEETING_BRIEFS, check: { kind: "meetings", minutes }, at: now() + 60_000, repeat: "none", everyMs: LOOK_MINUTES * 60_000, private: true });
+    },
+    off() { const on = briefJob(); return on !== undefined && schedule.cancel(on.id); },
+    ...(schedules.remote ? { note: "This computer does it, so it must be on then." } : {}),
+  };
+  // Bills, renewals, appointments and deliveries out of the automated mail (E-2324): read when he asks, and once a day while he wants reminders.
+  const billOptions: BillOptions = {
+    file: path.join(config.dataDir, "obligations.json"), accounts: mailAccounts, now, own: followUpOptions.own!, muted: (from) => Boolean(mutes.muted(from)),
+    warn: (detail) => logger.warn("obligations_damaged", { detail }),
+    async onCalendar(day, signal) { const from = momentOn(day, 0, localZone()); return (await prepOptions.meetings()?.(from, from + 86_400_000, signal) ?? []).map((m) => ({ title: m.title, minute: m.allDay ? -1 : minuteOf(m.start, localZone()) })); },
+  };
+  const bills = createBills(billOptions);
+  const billJob = () => schedule.list().find((j) => j.check?.kind === "bills");
+  const billJobs = {
+    on(days: number, hour: number) {
+      this.off();
+      const cron = `0 ${hour} * * *`, at = nextCron(cron, now());
+      schedule.add({ objective: BILL_REMINDERS, message: BILL_REMINDERS, check: { kind: "bills", days }, at, repeat: "none", cron, private: true });
+      return at;
+    },
+    off() { const on = billJob(); return on !== undefined && schedule.cancel(on.id); },
+    ...(schedules.remote ? { note: "This computer does it, so it must be on then." } : {}),
+  };
+  const lookFor: App["lookFor"] = (c, signal) => {
+    if (c.kind === "meetings") return meetings.check(c, signal);
+    if (!mailAccounts.list().length) throw new Error("No Gmail account is connected.");
+    return c.kind === "bills" ? bills.check(c, signal) : followUps.check(c, signal);
+  };
+  /** The scheduled look: the meetings that are near and that he was not told of. */
+  const meetings = {
+    async check(c: MeetingCheck, signal: AbortSignal): Promise<{ text: string; said(): void } | undefined> {
+      const mark = (m: Meeting) => ({ key: `meeting/${m.id ?? m.title}`, last: new Date(m.start).toISOString() });
+      const news = (await prep.soon(c.minutes, signal)).filter((m) => { const k = mark(m); return !followUpOptions.store.told(k.key, k.last); });
+      if (!news.length) return undefined;
+      const parts: string[] = [];
+      for (const m of news.slice(0, 3)) parts.push(await prep.brief(m, signal, false));
+      return { text: `Your next meeting${news.length > 1 ? "s" : ""}:\n${parts.join("\n\n---\n\n")}`, said: () => followUpOptions.store.tell(news.map(mark)) };
+    },
+  };
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
@@ -1253,7 +1339,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }) : [];
     const drive = driveTools((signal) => client.token(signal), { backupFile: path.join(config.dataDir, "vault.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
       .filter((t) => t.name === "drive_vault_backup" ? access.driveFile : access.driveRead);
-    return [...mail, ...(access.gmail ? followUpTools(followUps, followUpOptions).map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch) : [])];
+    return [...mail, ...(access.gmail ? [...followUpTools(followUps, followUpOptions), ...billTools(bills, billOptions, billJobs)].map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch) : [])];
   }
   // Work IMPEX would give itself (ADR-0086): a reminder, task, goal or list item Michael did not ask for needs his yes
   // at every autonomy level, a run nobody watches cannot create one, and each of IMPEX's own ideas is counted and told.
@@ -1263,10 +1349,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const m = process.env.IMPEX_INITIATIVE?.trim().toLowerCase();
     return m === "ask" || m === "allow" ? m : "never";
   };
-  const DESCRIBE: Record<string, { kind: InitiativeKind; describe: (i: Record<string, unknown>) => string }> = {
+  const DESCRIBE: Record<string, { kind: InitiativeKind; sets?: (i: Record<string, unknown>) => boolean; describe: (i: Record<string, unknown>) => string }> = {
     schedule_task: { kind: "schedule", describe: (i) => `${i.cron || i.repeat || i.every_minutes || i.trigger ? "a repeating task" : "a reminder"}: ${String(i.message ?? i.objective ?? "")}` },
     start_goal: { kind: "goal", describe: (i) => `a background goal "${String(i.title ?? "")}"` },
     followup_set: { kind: "schedule", describe: (i) => (i.as === "later" ? "a later look at an email" : i.as === "morning_check_on" ? "a morning check of emails that wait" : `mark emails as ${String(i.as)}`) },
+    meeting_brief: { kind: "schedule", sets: (i) => i.minutes !== 0, describe: (i) => `a brief ${String(i.minutes)} minutes before every meeting` },
+    obligation_set: { kind: "schedule", sets: (i) => i.as === "reminders_on", describe: () => "a daily look at his emails for bills that come due" },
+    important_dates: { kind: "people", sets: (i) => i.action === "add", describe: (i) => `keep ${[i.who, i.what ?? "birthday"].filter(Boolean).join(": ")}, ${String(i.date ?? "")}` },
+    keep_in_touch: { kind: "people", sets: (i) => i.action === "set", describe: (i) => `remind him to stay in touch with ${String(i.who ?? "")}` },
     list_add: { kind: "list", describe: (i) => `add to the ${String(i.list ?? "to-do")} list: ${Array.isArray(i.items) ? i.items.join(", ") : ""}` },
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1412,13 +1502,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // What IMPEX changes in his files and its own records, so that "undo that" can take it back (E-2232, ADR-0418).
   const ownFolder = path.resolve("workspace");
   const changes = createChanges({
-    dir: config.dataDir, now, touches: TOUCHES, stores: recordStores({ lists, memory, contacts, skills, schedule, now }),
+    dir: config.dataDir, now, touches: TOUCHES, stores: recordStores({ lists, memory, contacts, skills, schedule, people, bills, records, now }),
     skips: (file) => isInside(config.dataDir, file) || isOwnProgram(selfRoot, file),
     secret: isSensitivePath,
     refusal: (file) => fileWriteRefusal({ selfRoot, dataDir: config.dataDir }, file),
     warn: (event, detail) => logger.warn(event, { detail: logger.redact(detail).slice(0, 200) }),
   });
   setWriteWatch((file) => changes.writing(file));
+  const activity = createActivityLog({ file: tasksFile, now, changes: () => changes.list(), redact: (t) => logger.redact(t) });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now, businesses: () => businessIds() }),
     ...research.tools,
@@ -1426,8 +1517,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), ...ownerMakers({ dataDir: config.dataDir, said: hisWords }), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
-    ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off" }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
-    ...serviceScheduleTools(schedule, schedules).map((t) => withTodos(t, lists, schedule, cameHere)).map(restrain), freeSlotsTool(() => (tools.get("google_calendar_events") && activeGoogleClient ? googleSource(calendarApi((signal) => activeGoogleClient!.token(signal), overrides.fetch)) : config.calendarIcs ? icsSource(config.calendarIcs, overrides.fetch) : undefined)), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace"), keepsHere), songTool(songs, { keepsHere: (words) => keepsHere() && keptPrivate(words).private === true }),
+    ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off" }), ...contactTools(contacts), ...ownerPeopleTools(people, contacts).map(restrain),
+    ...contactFileTools({ store: contacts, people, workspace: path.resolve("workspace"), keep(f) {
+      const name = artifactName(f.name), kept = storeArtifact(config.dataDir, { name, bytes: f.bytes, contentType: f.mime, tenant: "owner" });
+      noteWritten(kept.path, f.outside);
+      return { text: `[${name}](${kept.path})`, artifact: { name, path: kept.path } };
+    } }), ...skillTools(skills), ...notifyTools(notifier, quiet),
+    ...serviceScheduleTools(schedule, schedules).map((t) => withTodos(t, lists, schedule, cameHere)).map(restrain), freeSlotsTool(() => (tools.get("google_calendar_events") && activeGoogleClient ? googleSource(calendarApi((signal) => activeGoogleClient!.token(signal), overrides.fetch)) : config.calendarIcs ? icsSource(config.calendarIcs, overrides.fetch) : undefined)), ...meetingPrepTools(prep, briefJobs).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace"), keepsHere), songTool(songs, { keepsHere: (words) => keepsHere() && keptPrivate(words).private === true }),
     ...ownerShortcutTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), signer: config.shortcutSigner, zone: localZone, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
@@ -1441,6 +1537,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...githubTools({ protect, reposDir: path.resolve("workspace", "repos"), getToken: () => vault.state() === "unlocked" ? vault.get("github-token") : undefined }), // private reads use a read-only token held in the encrypted vault
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
+    ...ownerRecordTools(records, { dataDir: config.dataDir }),
     ...listTools(lists).map(restrain).map((t) => ({ ...t, group: SCHEDULE_GROUP })), // to-do and grocery lists load with the schedule group (E-419)
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
     ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({
@@ -1461,7 +1558,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...pc.map(guardFolder), ...code.map(guardFolder), ...(selfOn ? selfEdit : []), ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
     ...workspace.map((t) => inItsDescription(t, (id) => workspaceStore.forTenant("owner").get(id))), ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-    ...undoTools(changes, { now, inside: (file) => isInside(ownFolder, file) && !isSensitivePath(file) }),
+    activityTool(activity, UNDO_GROUP), ...undoTools(changes, { now, inside: (file) => isInside(ownFolder, file) && !isSensitivePath(file) }),
   ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect), around: (tool, run) => changes.around(tool, run) });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
@@ -1497,6 +1594,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(MOVING_GROUP, MOVING_DESCRIPTION);
   tools.describeGroup(CARDS_GROUP, CARDS_DESCRIPTION);
   tools.describeGroup(CONTACTS_GROUP, CONTACTS_DESCRIPTION);
+  tools.describeGroup(MEETINGS_GROUP, MEETINGS_DESCRIPTION);
+  tools.describeGroup(BILLS_GROUP, BILLS_DESCRIPTION);
   tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);
   tools.describeGroup(WORLD_GROUP, WORLD_DESCRIPTION);
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
@@ -1504,6 +1603,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(LINKS_GROUP, LINKS_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(UNDO_GROUP, UNDO_DESCRIPTION);
+  tools.describeGroup(RECORDS_GROUP, RECORDS_DESCRIPTION);
   tools.describeGroup(SHORTCUTS_GROUP, SHORTCUTS_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
@@ -1854,6 +1954,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
     command: async (text, { freeOnly, sessionId }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) })
+      ?? activity.answer(text)
       // After an email or anything else that left the computer, "undo that" may mean that: the model says what can be done.
       ?? (halt.refusal("background") ? undefined : undoCommand(changes, sessionId, text, (recorded) => lastRecord.get(sessionId)?.steps.some((s) =>
         s.ok && (!recorded.has(s.tool) || (s.tool === "email_send" && isNow((s.input as { at?: string } | undefined)?.at ?? ""))) && tools.get(s.tool)?.risk === "consequential") === true)),
@@ -2081,7 +2182,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     dive, config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, changes, sendLater, followUps, dueTodos: () => sayDueTodos(lists, schedule, now()), webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
@@ -2199,7 +2300,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     settled: async () => {
       while (reflecting.size) await Promise.all(reflecting);
     },
-    recentTasks: (limit) => recentTasks(tasksFile, limit),
+    recentTasks: (limit) => recentTasks(tasksFile, limit), activity,
     setLocalUrl: (url) => void (localUrl = url),
     localUrl: () => localUrl,
     windowSeen: () => void (windowSeenAt = now()),

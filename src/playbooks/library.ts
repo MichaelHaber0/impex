@@ -60,8 +60,8 @@ export const PLAYBOOKS: readonly Playbook[] = [
   },
   {
     name: "chase-invoices",
-    description: "When Michael asks who owes him money, about overdue, unpaid or outstanding invoices or payments, receivables, or to chase, collect or remind customers to pay.",
-    when: /\b(overdue|unpaid|outstanding|late|owed|owing|past due)\b[\w\s',-]{0,30}\b(invoices?|bills?|payments?|money|customers?|clients?|accounts?)\b|\b(chase|chasing|collect|follow up on|remind)\b[\w\s',-]{0,30}\b(invoices?|payments?|debts?|money|customers? to pay|clients? to pay)\b|\breceivables?\b|\bpayment reminders?\b|\bwho owes\b/i,
+    description: "When Michael asks which customers owe him, about overdue, unpaid or outstanding invoices or payments, receivables, or to chase, collect or remind customers to pay.",
+    when: /\b(overdue|unpaid|outstanding|late|owed|owing|past due)\b[\w\s',-]{0,30}\b(invoices?|bills?|payments?|money|customers?|clients?|accounts?)\b|\b(chase|chasing|collect|follow up on|remind)\b[\w\s',-]{0,30}\b(invoices?|payments?|debts?|money|customers? to pay|clients? to pay)\b|\breceivables?\b|\bpayment reminders?\b|\bwho owes\b[^.!?\n]{0,60}\b(?:invoices?|bills?|customers?|clients?|accounts?|receivables?|\w+\.(?:xlsx|csv))\b|\b(?:invoices?|customers?|clients?|\w+\.(?:xlsx|csv))\b[^.!?\n]{0,60}\b(?:who owes|owes? (?:me|us))\b/i,
     not: new RegExp(String.raw`\bremind me to\b[^.!?\n]{0,200}|\bmy late (?!(?:invoices?|bills?|payments?|customers?|clients?|accounts?)\b)\w+|${FORMULA}`, "gi"),
     holds: OUTBOUND,
     result: { tools: ["receivables_aging"], what: "the exact aging from receivables_aging on the invoices file (load_tools data first)" },

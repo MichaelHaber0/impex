@@ -212,7 +212,10 @@ test("built-in skills include the playbooks, added once and never over Michael's
 });
 
 const REQUESTS: Array<[string, string | undefined]> = [
-  ["who owes me money?", "chase-invoices"],
+  ["who owes me money?", undefined], // money between people: the book of ADR-0430 answers (GitHub 337)
+  ["which customers owe me money?", "chase-invoices"],
+  ["who owes me on the open invoices?", "chase-invoices"],
+  ["who owes what in receivables.xlsx?", "chase-invoices"],
   ["chase my overdue invoices", "chase-invoices"],
   ["go through the unpaid invoices in invoices.xlsx and remind customers to pay", "chase-invoices"],
   ["go through my customer emails and draft replies", "customer-inbox"],

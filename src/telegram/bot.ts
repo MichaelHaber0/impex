@@ -136,6 +136,8 @@ export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetc
       await call("setMyCommands", { commands: [
         { command: "new", description: "Start a fresh conversation" },
         { command: "chats", description: "Recent conversations" },
+        { command: "deleted", description: "Deleted conversations; /restore N brings one back" },
+        { command: "history", description: "What IMPEX did today" },
         { command: "automations", description: "What IMPEX runs on a schedule" },
         { command: "status", description: "System, model and budget status" },
         { command: "screen", description: "A picture of IMPEX's browser right now" },
@@ -363,7 +365,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   const HELP = [
     "IMPEX uses the same agent and tools here as in the desktop app. Ask naturally; tool groups load on demand to keep model calls smaller.",
     "Send text, voice notes, photos or files. Actions that change things keep IMPEX's normal approval rules.",
-    "/new · /chats · /switch N · /stop · /reset",
+    "/new · /chats · /switch N · /deleted · /restore N · /history · /stop · /reset",
     "/status · /tools · /models · /goals · /connections · /automations · /today · /list",
     "/screen (see IMPEX's browser) · /browse <site or search>",
     "/settings · /autonomy ask|auto|full confirm",

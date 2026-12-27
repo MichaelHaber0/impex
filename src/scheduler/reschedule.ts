@@ -144,7 +144,7 @@ export function withTodos(tool: Tool<any>, lists: ListStore, schedule: Schedule,
 }
 
 /** Texts about to-dos that are due go out as reminders do: kept in the schedule until they are handed on, to every channel he has (ADR-0422). */
-export function sayDueTodos(lists: ListStore, schedule: Schedule, now: number): void {
+export function sayDueTodos(lists: Pick<ListStore, "dueNow">, schedule: Schedule, now: number): void {
   const due = lists.dueNow(now);
   if (!due) return;
   // The same id for the same text: if this process ends before it is written down as said, it does not come twice.

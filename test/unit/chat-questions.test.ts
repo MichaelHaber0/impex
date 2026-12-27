@@ -46,7 +46,7 @@ async function answer(kind: "text" | "done", text: string, files?: Attachments):
 
 test("a command is no answer: what only shows something is shown at once, and the question goes on waiting", async () => {
   const x = await asked();
-  for (const [word, shows] of [["/help", /\/stop/], ["/today", /Enjoy it|Today/], ["/list", /list|empty|nothing/i], ["/chats", /conversations|No conversations/], ["/automations", /automations/i]] as const) {
+  for (const [word, shows] of [["/help", /\/stop/], ["/today", /Enjoy it|Today/], ["/list", /list|empty|nothing/i], ["/chats", /conversations|No conversations/], ["/automations", /automations/i], ["/deleted", /No deleted conversations/], ["/history", /nothing|today/i], ["/restore 3", /No deleted conversations/]] as const) {
     const before = x.sent.length;
     x.say(word);
     await until(() => x.sent.length > before, `the answer to ${word}`);

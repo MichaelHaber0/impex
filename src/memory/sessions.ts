@@ -26,6 +26,9 @@ export interface SessionSummary {
   snippet?: string;
 }
 
+/** `key`: its file in data/sessions/deleted/, since the same conversation can be deleted twice. */
+export interface DeletedSession { key: string; id: string; title: string; deletedAt: string; messages: number }
+
 export interface SessionStore {
   save(session: StoredSession): void;
   load(id: string): StoredSession | undefined;
@@ -40,6 +43,10 @@ export interface SessionStore {
   archive(id: string, archived: boolean): boolean;
   /** Moves the conversation to data/sessions/deleted/: out of IMPEX, never destroyed. */
   remove(id: string): boolean;
+  /** The deleted ones, newest deletion first (GitHub 301). A file that is no conversation is left out. */
+  deleted(limit: number): DeletedSession[];
+  /** Brings a deleted one back under its old id and name, never over a conversation that is there. */
+  restore(key: string): { id: string; title: string } | "unknown" | "damaged" | "taken";
   /** A copy under `newId` that goes its own way from here. */
   fork(id: string, newId: string): SessionSummary | undefined;
   /** Names a conversation IMPEX started for separate work, under the one it came from (ADR-0095). */
@@ -142,6 +149,13 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
   }
 
   const exists = (id: string) => safeId(id) && fs.existsSync(file(id));
+  const bin = path.join(dir, "deleted");
+  /** Of the conversation in that file, or undefined: named as `remove` names it, or by the id alone when the account's sync put it there. */
+  function binned(key: string) {
+    const s = safeId(key) ? read(path.join(bin, `${key}.json`)) : undefined;
+    return s && safeId(s.id) && (key === s.id || (key.startsWith(`${s.id}-`) && /^\d+$/.test(key.slice(s.id.length + 1)))) ? s : undefined;
+  }
+  const nameOf = (s: { title: string }, meta: ThreadMeta | undefined) => meta?.title || s.title || "Untitled";
 
   return {
     save(session) {
@@ -215,11 +229,39 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
 
     remove(id) {
       if (!exists(id)) return false;
-      const bin = path.join(dir, "deleted");
+      const key = `${id}-${now()}`, { title, parent } = readMeta()[id] ?? {};
       fs.mkdirSync(bin, { recursive: true });
-      renameRetry(file(id), path.join(bin, `${id}-${now()}.json`));
+      renameRetry(file(id), path.join(bin, `${key}.json`));
       patchMeta(id, undefined);
+      if (title || parent) patchMeta(key, { ...(title ? { title } : {}), ...(parent ? { parent } : {}) }); // the name he gave it, should he want it back
       return true;
+    },
+
+    deleted(limit) {
+      let names: string[];
+      try { names = fs.readdirSync(bin).filter((n) => n.endsWith(".json")); } catch { return []; }
+      const at = (n: string) => Number(/-(\d{12,14})\.json$/.exec(n)?.[1]) || fs.statSync(path.join(bin, n), { throwIfNoEntry: false })?.mtimeMs || 0;
+      const meta = readMeta(), out: DeletedSession[] = [];
+      for (const { n, t } of names.map((n) => ({ n, t: at(n) })).sort((a, b) => b.t - a.t)) {
+        if (out.length >= limit) break;
+        const key = n.slice(0, -5), s = binned(key);
+        if (s) out.push({ key, id: s.id, title: nameOf(s, meta[key]), deletedAt: new Date(t).toISOString(), messages: shownMessages(s.messages).length });
+      }
+      return out;
+    },
+
+    restore(key) {
+      const from = path.join(bin, `${key}.json`);
+      if (!safeId(key) || !fs.existsSync(from)) return "unknown";
+      const s = binned(key);
+      if (!s) return "damaged";
+      if (exists(s.id)) return "taken";
+      // Written as IMPEX's own file and not moved: its guard puts aside what others lay into this folder.
+      writeFileAtomic(file(s.id), readOwn(from).toString("utf8"), 0o600);
+      fs.rmSync(from, { force: true });
+      const { title, parent } = readMeta()[key] ?? {};
+      if (title || parent) { patchMeta(s.id, { ...(title ? { title } : {}), ...(parent ? { parent } : {}) }); patchMeta(key, undefined); }
+      return { id: s.id, title: title ?? (s.title || "Untitled") };
     },
 
     fork(id, newId) {
