@@ -12,6 +12,7 @@ import { PICTURE_WORDS } from "../shared/picture-words.ts";
 import { PLACE_WORDS } from "../shared/place-words.ts";
 import { PROGRAM_WORDS } from "../shared/program-words.ts";
 import { aboutSong } from "../shared/song-words.ts";
+import { aboutRecords } from "../shared/record-words.ts";
 import { readable } from "../shared/typos.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
@@ -33,6 +34,8 @@ const HINTS: Record<string, { test(text: string): boolean }> = {
   program: PROGRAM_WORDS,
   moving: MOVING_OR_SOUND,
   links: LINK_WORDS,
+  // Who owes him, spending, habits, hours, saved links, the journal (ADR-0430).
+  records: { test: aboutRecords },
   cards: /\b(?:ics|v-?cards?|vcf|(?:contact|business) cards?|contact files?|invit(?:e|ation)s?|calendar (?:files?|events?|invites?|entr(?:y|ies))|(?:add|put|save|send|make|create|export|turn|block)\b[^.?!\n]{0,80}\b(?:calendars?|events?|appointments?|contacts?))\b/i,
   // The website and app builder (ADR-0245): building, previewing and testing a site in a real browser.
   // Read-only business analyses over files in a workspace (ADR-0270): pricing, stock, orders, supplier quotes, reconciliation, competitor prices.
@@ -84,6 +87,7 @@ const CODING_TASK = /\b(npm (?:run )?test|node --test|pytest|unit tests?|test su
 const OWN_WORDS: Record<string, RegExp> = {
   program: /\b(sudokus?|simulat\w+|dice|(?:random|strong) (?:\w+ )?(?:passwords?|numbers?|names?|winners?)|secret santa|raffles?)\b/i,
   moving: /\b(gifs?|mp3|mp4|ring ?tones?)\b/i,
+  records: /\b(owes? me|i owe|i spent|my (?:spending|habits?|streak|journal|diary|hours|time ?sheet)|(?:start|stop) timing|habit streak)\b/i,
   links: /\b(uber|lyft|doordash|my (?:package|parcel)|(?:get|call|book|order|find) me an? \w+)\b/i,
   bizops: /\b(pricing|margins?|inventory|stock ?levels?|reorder\w*|suppliers?|competitors?|reconcil\w*)\b/i,
   maintenance: /\b(uptime|keep (it|my \w+|the \w+) (running|working|healthy|up)|monitor (my |the )?(site|app|api|website|product)s?|(site|app|website|product) maintenance)\b/i,
@@ -148,7 +152,7 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   // A source file, a failing test or `npm test` says so as plainly as the word "code" does (E-1541).
   if (coding && names.has("code") && !wanted.includes("code")) wanted.push("code");
   if (coding) {
-    const narrow = wanted.includes("code") ? Object.keys(OWN_WORDS) : ["program", "moving", "links"];
+    const narrow = wanted.includes("code") ? Object.keys(OWN_WORDS) : ["program", "moving", "links", "records"];
     for (let i = wanted.length - 1; i >= 0; i--) {
       if (narrow.includes(wanted[i]!) && !OWN_WORDS[wanted[i]!]!.test(t)) wanted.splice(i, 1);
     }

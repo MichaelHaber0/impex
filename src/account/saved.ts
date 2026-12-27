@@ -41,6 +41,7 @@ const LISTS: Record<string, { file: string; list: string; key: string; label: st
   contacts: { file: "contacts.json", list: "contacts", key: "id", label: "contacts" },
   rules: { file: "directives.json", list: "directives", key: "id", label: "standing rules" },
   mutes: { file: "alert-mutes.json", list: "mutes", key: "id", label: "muted alerts" },
+  records: { file: "records.json", list: "entries", key: "id", label: "money, habits, hours, links and journal" },
   connections: { file: "connections.json", list: "connections", key: "name", label: "the list of connections" },
 };
 const THINGS: Record<string, { file: string; label: string }> = {

@@ -6,7 +6,7 @@ import { localWhen, localZone, parseLocal } from "../shared/local-time.ts";
 import { linesFromEnd } from "../shared/tail.ts";
 import type { Change } from "../undo/changes.ts";
 
-export const KINDS = ["sent", "files", "reminders", "memory", "lists", "calendar", "goals", "settings", "other"] as const;
+export const KINDS = ["sent", "files", "reminders", "memory", "lists", "records", "calendar", "goals", "settings", "other"] as const;
 export type Kind = (typeof KINDS)[number];
 export type Outcome = "done" | "failed" | "declined" | "held" | "unclear";
 export interface Activity {
@@ -37,6 +37,7 @@ const SAID: Readonly<Record<string, readonly [Kind, string, ...string[]]>> = {
   start_goal: ["goals", "Started a goal", "title", "objective"], cancel_goal: ["goals", "Cancelled a goal"], pause_goal: ["goals", "Paused a goal"], resume_goal: ["goals", "Went on with a goal"],
   settings_change: ["settings", "Changed a setting", "changes"], quiet_hours: ["settings", "Set quiet hours", "hours"], notification_preferences: ["settings", "Changed what you are told of"], set_timezone: ["settings", "Set your time zone", "zone"],
   rule_set: ["settings", "Set a standing rule", "text", "rule"], rule_lift: ["settings", "Lifted a standing rule"], authorize: ["settings", "Kept a permission", "scope"], revoke_authorization: ["settings", "Took back a permission"], connect_service: ["settings", "Connected a service", "service"], disconnect_service: ["settings", "Disconnected a service", "service"],
+  owed: ["records", "Money owed"], spending: ["records", "Spending"], habit: ["records", "Habit"], time_log: ["records", "Time worked"], saved_links: ["records", "Saved link"], journal: ["records", "Journal"],
   undo_change: ["other", "Took back a change", "about"], data_backup: ["other", "Backup", "action"], run_command: ["other", "Ran a command", "command"], shell: ["other", "Ran a command", "command"], server_shell: ["other", "Ran a command on the server", "command"], git: ["other", "Ran git", "args"],
 };
 /** How IMPEX works on a task: no result he would ask for. */
@@ -45,7 +46,7 @@ const BOTH = new Set(["list_add", "list_done", "workspace_move", "contact_note",
 /** Asked in the words a person uses for them. */
 const KIND_WORDS: ReadonlyArray<readonly [Kind, RegExp]> = [
   ["sent", /^(?:send|sent|e-?mail(?:ed)?|text(?:ed)?|message(?:d)?)$/], ["files", /^(?:files?|write|wrote|written|documents?|save(?:d)?|ma[dk]e|created?)$/], ["reminders", /^(?:reminders?|remind|schedule(?:d)?)$/],
-  ["memory", /^(?:memory|notes?|noted|remember(?:ed)?)$/], ["lists", /^lists?$/], ["calendar", /^calendar$/], ["goals", /^goals?$/], ["settings", /^settings?$/], ["other", /^other$/],
+  ["memory", /^(?:memory|notes?|noted|remember(?:ed)?)$/], ["lists", /^lists?$/], ["records", /^(?:records?|money|spending|habits?|hours|journal)$/], ["calendar", /^calendar$/], ["goals", /^goals?$/], ["settings", /^settings?$/], ["other", /^other$/],
 ];
 export const kindOf = (word: string): Kind | undefined => KIND_WORDS.find(([, re]) => re.test(word.toLowerCase()))?.[0];
 

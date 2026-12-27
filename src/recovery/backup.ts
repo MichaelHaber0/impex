@@ -18,7 +18,7 @@ import { BadArchive, readTar, TAR_END, tarHeader, tarPadding, tarReader } from "
 
 /** Files of `data/` that go in and come back as they were. */
 export const BACKED_UP: readonly string[] = [
-  "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", "forgotten-talk.json",
+  "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", "records.json", "forgotten-talk.json",
   "schedule.json", "goals.json", "workflows.json", "opportunities.json", "followups.json", "inbox.json", "quiet-hours.json", "notify-prefs.json", "voice-replies.json", "window-look.json",
 ];
 /** These go in too and come back only where there is none, as on a new computer: an older one must not lift a rule he gave since, forget a private file, or replace a vault that holds more. */

@@ -16,6 +16,7 @@ export const TOUCHES: Readonly<Record<string, readonly string[]>> = {
   remember: ["memory"], forget: ["memory"], memory_correct: ["memory"],
   contact_save: ["contacts"], contact_note: ["contacts"], contact_link: ["contacts"], contact_forget: ["contacts"],
   save_skill: ["skills"], delete_skill: ["skills"],
+  owed: ["records"], spending: ["records"], habit: ["records"], time_log: ["records"], saved_links: ["records"], journal: ["records"],
   schedule_task: ["schedule"], cancel_schedule: ["schedule"], reschedule_reminder: ["schedule", "lists"], followup_set: ["schedule"], email_send: ["schedule"],
 };
 
@@ -26,9 +27,10 @@ const did = (what: string, before: unknown, after: unknown, there = "saved", gon
 
 interface Entry { list: string; index: number; item: ListItem }
 
-export function recordStores(o: { lists: ListStore; memory: MemoryStore; contacts: ContactStore; skills: SkillStore; schedule: Schedule; now: () => number }): Record<string, Records> {
+export function recordStores(o: { lists: ListStore; memory: MemoryStore; contacts: ContactStore; skills: SkillStore; schedule: Schedule; records?: { undo: Records }; now: () => number }): Record<string, Records> {
   const keyed = <T>(items: readonly T[], key: (x: T) => string) => new Map<string, unknown>(items.map((x) => [key(x), x]));
   return {
+    ...(o.records ? { records: o.records.undo } : {}),
     lists: {
       all: () => keyed(o.lists.entries(), (e) => JSON.stringify([e.list, e.item.added, e.item.text])),
       put(key, value) {

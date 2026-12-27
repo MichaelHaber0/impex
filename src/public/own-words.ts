@@ -4,17 +4,9 @@
 // a page iMessage does not have, and was never used (E-1449). So the person's own sentence is what is kept, and what they did
 // not say themselves is asked about.
 import { zoneOffsetMin } from "../shared/local-time.ts";
+import { numbers, within, words } from "../shared/own-words.ts";
 
-const parts = (t: string): string[] => t.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-const words = (t: string) => parts(t).filter((w) => w.length > 2);
-const numbers = (t: string) => new Set(parts(t).join(" ").match(/\d+/g) ?? []);
-const within = (a: Set<string>, b: Set<string>) => [...a].every((x) => b.has(x));
-
-/** A text the model writes is the user's only when every content word and every number in it is theirs, from this message. */
-export function inUsersWords(memory: string, userText: string): boolean {
-  const said = new Set(words(userText)), m = words(memory);
-  return m.length > 0 && m.every((w) => said.has(w)) && within(numbers(memory), numbers(userText));
-}
+export { inUsersWords } from "../shared/own-words.ts";
 
 export interface Said { text: string; at: number }
 
