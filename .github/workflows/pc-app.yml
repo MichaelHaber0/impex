@@ -159,7 +159,8 @@ jobs:
       # As a person: the card, "Not now", a test account made, kept by Windows, deleted (ADR-0424).
       - shell: pwsh
         run: |
-          & "$env:LOCALAPPDATA\Programs\IMPEX\app\runtime\node.exe" scripts/check-pc-login.ts
+          Copy-Item "$env:LOCALAPPDATA\Programs\IMPEX\app\runtime\node.exe" "$env:RUNNER_TEMP\node.exe" # --end stops every program inside the installation
+          & "$env:RUNNER_TEMP\node.exe" scripts/check-pc-login.ts
           if ($LASTEXITCODE) { throw "the login does not work in the installed app" }
 
       # The same app as the release before this one left it: its next start has to bring the newest version.

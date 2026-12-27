@@ -1,6 +1,6 @@
 // The login in the installed Windows app (ADR-0412, ADR-0424), as a person does it: the card at the first start, "Not now", an account made,
 // kept by Windows through a restart, logged out and in, deleted. For a fresh computer that is thrown away afterwards (GitHub's), never the owner's:
-// it asks the live service and deletes its test account. Run with the app's own runtime: node check-pc-login.ts
+// it asks the live service and deletes its test account. Run with a Node outside the installation: `IMPEX.exe --end` stops every program inside it.
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
