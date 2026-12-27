@@ -308,3 +308,9 @@ test("E-2205: a real program that ignores a friendly stop (Windows has none) is 
   await assert.rejects(browser.ensure(), /did not start/);
   assert.deepEqual([seen, pids.map(alive)], [[false, false], [false, false]]);
 });
+
+test("on a Mac the browser has no window: macOS would bring one from outside the screen back in front (E-2401)", () => {
+  const args = chromeArgs({ port: 1, profile: "/p", platform: "darwin" });
+  assert.ok(args.includes("--headless=new") && !args.some((a) => a.startsWith("--window-position")));
+  assert.ok(!chromeArgs({ port: 1, profile: "C:\\p", platform: "win32" }).includes("--headless=new"));
+});

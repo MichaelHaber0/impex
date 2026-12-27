@@ -2,11 +2,13 @@
 // create.sh. What the models really answered is in docs/evals/own-models-2026-12-27.md; nothing here proves that.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { createHash, createPublicKey, createVerify, X509Certificate } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { asker, run, wrongOrder, type Kept } from "../../deploy/model-host/ask.mjs";
 import { createGateway } from "../../deploy/model-host/gateway.mjs";
 import { loadConfig } from "../../src/config/index.ts";
 import { storedKeys } from "../../src/config/keys.ts";
@@ -15,7 +17,7 @@ import { eligibleModel, freeProvider, keepsDataPrivate, modelHostOf } from "../.
 import { ProviderFailure } from "../../src/models/errors.ts";
 import { FakeProvider } from "../../src/models/providers/fake.ts";
 import { OllamaProvider } from "../../src/models/providers/ollama.ts";
-import { findHostModel, hostModel, ownModelTools } from "../../src/models/own-server.ts";
+import { askNews, findHostModel, hostModel, ownModelTools } from "../../src/models/own-server.ts";
 import { probeOwnModel, verdictOf } from "../../src/models/own-probe.ts";
 import { modelTransports } from "../../src/billing/model-broker.ts";
 import type { AdapterRequest } from "../../src/models/types.ts";
@@ -268,7 +270,7 @@ test("ADR-0416: the test of a model judges by code: right answers, not nice word
 });
 
 /** `oci` as a small program: it answers from a table and writes down what it was asked to make. */
-function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string; broken?: string; lost?: boolean; there?: boolean; rules?: number }) {
+function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string; broken?: string; lost?: boolean; there?: boolean; rules?: number; unattended?: boolean; paid?: boolean; a1?: number }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-oci-"));
   const server = { id: "ocid1.instance.micro", "display-name": "main", "lifecycle-state": "RUNNING", shape: "VM.Standard.E2.1.Micro" };
   const arm = { id: "ocid1.instance.arm", "display-name": "other", "lifecycle-state": "STOPPED", shape: "VM.Standard.A1.Flex", "shape-config": { ocpus: 1, "memory-in-gbs": 6 } };
@@ -282,6 +284,8 @@ function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: strin
     ["compute instance list-vnics", data([{ "subnet-id": "ocid1.subnet", "public-ip": "203.0.113.9" }])],
     ["network subnet get", data({ "vcn-id": "ocid1.vcn" })], ["network nsg list", data([])], ["network nsg create", data({ id: "ocid1.nsg" })], ["network nsg rules list", o.rules ? data(Array(o.rules).fill({})) : ""], ["network nsg rules add", "{}"],
     ["compute image list", data([{ id: "ocid1.image" }])],
+    ["limits value list", data([{ name: "standard-a1-core-count", value: o.a1 ?? 2 }, { name: "standard-e2-1-micro-count", value: 2 }, { name: "gpu-a10-count", value: 0 }, { name: "standard-e4-core-count", value: o.paid ? 6 : 0 }])],
+    ["os bucket list", ""], ["os bucket create", "{}"], ["iam dynamic-group list", ""], ["iam dynamic-group create", "{}"], ["iam policy list", ""],
   ];
   const cases = table.map(([k, v]) => `  *"${k}"*) printf '%s' '${v}';;`).join("\n");
   fs.writeFileSync(path.join(dir, "oci"), `#!/bin/bash
@@ -298,17 +302,20 @@ case "$* " in
     if [ "$n" -lt ${o.full ?? 0} ]; then echo '{"status": 500, "message": "Out of host capacity."}' >&2; exit 1; fi
     for a in "$@"; do [ "$last" = --user-data-file ] && cp "$a" "${dir}/start.sh"; last="$a"; done
     printf '%s' '${data({ id: "ocid1.instance.new" })}';;
+  *"os object put"*|*"iam policy create"*) for a in "$@"; do a="\${a#file://}"; case "$a" in */job.json) cp "$a" "${dir}/job";; */policy.json) cp "$a" "${dir}/policy";; esac; done; echo '{}';;
 ${cases}
   *) echo "not expected: $*" >&2; exit 9;;
 esac
 `, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, "ssh-keygen"), '#!/bin/bash\n# As the real Cloud Shell did on 2026-12-27.\n[[ "$*" != *ed25519* ]] || { echo "ED25519 keys are not allowed in FIPS mode" >&2; exit 255; }\nwhile [ $# -gt 1 ]; do shift; done; echo key > "$1"; echo pub > "$1.pub"\n', { mode: 0o755 });
   if (o.there) fs.writeFileSync(path.join(dir, ".impex-models-key"), `${KEY}\n`);
-  const run = spawnSync("bash", [path.resolve("deploy/model-host/create.sh")], { encoding: "utf8", timeout: 60_000, env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir, OCI_TENANCY: "ocid1.tenancy", MODEL_HOST_PAUSE: "0", MODEL_HOST_TRIES: "3" } });
+  const run = spawnSync("bash", [path.resolve("deploy/model-host/create.sh"), ...(o.unattended ? ["--unattended"] : [])], { encoding: "utf8", timeout: 60_000, env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir, OCI_TENANCY: "ocid1.tenancy", MODEL_HOST_PAUSE: "0", MODEL_HOST_TRIES: "3" } });
   const asked = fs.readFileSync(path.join(dir, "asked"), "utf8").split("\n");
   const start = fs.existsSync(path.join(dir, "start.sh")) ? fs.readFileSync(path.join(dir, "start.sh"), "utf8") : "";
+  const left = (name: string) => (fs.existsSync(path.join(dir, name)) ? JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) : undefined);
+  const job = left("job"), policy = left("policy") as string[] | undefined;
   fs.rmSync(dir, { recursive: true, force: true });
-  return { ...run, launches: asked.filter((l) => l.includes("instance launch")), changes: asked.filter((l) => / (create|add|launch|update|delete|terminate)\b/.test(l)), start };
+  return { ...run, job, policy, launches: asked.filter((l) => l.includes("instance launch")), changes: asked.filter((l) => / (create|add|launch|put|update|delete|terminate)\b/.test(l)), start };
 }
 const bash = process.platform !== "win32" && spawnSync("jq", ["--version"]).status === 0 && spawnSync("openssl", ["version"]).status === 0;
 
@@ -357,4 +364,198 @@ test("ADR-0416: create.sh finds the server of a launch that only seemed to fail,
   assert.equal(there.stdout.trim().split("\n").at(-1), LINE);
   assert.equal(oracle({}).changes.filter((c) => c.includes("rules add")).length, 1);
   assert.equal(oracle({ rules: 2 }).changes.filter((c) => c.includes("rules add")).length, 0);
+});
+
+test("ADR-0416: create.sh --unattended makes no server; it lays down the exact free order and lets the running server send only that, for 30 days", { skip: bash ? false : "needs bash, jq and openssl" }, () => {
+  const r = oracle({ unattended: true });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.launches, []);
+  assert.equal(wrongOrder(r.job), undefined);
+  assert.deepEqual(r.job.zones, ["AD-1", "AD-2"]);
+  assert.deepEqual(r.job.order.createVnicDetails, { subnetId: "ocid1.subnet", assignPublicIp: true, nsgIds: ["ocid1.nsg"] });
+  assert.match(Buffer.from(r.job.order.metadata.user_data, "base64").toString(), /^#!\/bin\/bash\nexport MODEL_HOST_KEY='[0-9a-f]{64}'/);
+  const days = (Date.parse(r.job.until) - Date.now()) / 86_400_000;
+  assert.ok(days > 29 && days <= 30.01, String(days));
+  assert.ok(r.changes.some((c) => c.includes("bucket create") && c.includes("NoPublicAccess")));
+  assert.ok(r.changes.some((c) => c.includes("dynamic-group create") && c.includes("Any {instance.id = 'ocid1.instance.micro'}")));
+  assert.ok(r.policy!.every((p) => p.includes(`request.utc-timestamp before '${r.job.until}'`)), "every right ends by itself");
+  assert.deepEqual(r.policy!.map((p) => /-ask to (.*?) in tenancy/.exec(p)?.[1]), ["read objects", "read instances", "{INSTANCE_CREATE, INSTANCE_IMAGE_READ, VNIC_CREATE, VNIC_ATTACH, SUBNET_ATTACH, NETWORK_SECURITY_GROUP_UPDATE_MEMBERS, VNIC_ASSOCIATE_NETWORK_SECURITY_GROUP}"]);
+  assert.doesNotMatch(r.stdout + r.stderr, /[0-9a-f]{64}/, "the password is not shown");
+});
+
+test("ADR-0416: create.sh --unattended gives no right in an account that may have servers that cost money, or when Oracle does not say", { skip: bash ? false : "needs bash, jq and openssl" }, () => {
+  const paid = oracle({ unattended: true, paid: true });
+  assert.equal(paid.status, 1);
+  assert.match(paid.stderr, /standard-e4-core-count/);
+  const unsure = oracle({ unattended: true, broken: "limits value list" });
+  assert.equal(unsure.status, 1);
+  const cores = oracle({ unattended: true, a1: 80 });
+  assert.match(cores.stderr, /standard-a1-core-count=80/);
+  for (const r of [paid, unsure, cores]) assert.ok(!r.changes.some((c) => /bucket|object|policy|dynamic-group/.test(c)), "nothing was made for it");
+  assert.equal(oracle({ unattended: true, there: true }).stdout.trim().split("\n").at(-1), LINE, "the same line prints the last line once the server is there");
+});
+
+const memory = () => { let v: Kept = {}; return { get: () => v, set: (n: Kept) => { v = n; } }; };
+/** Oracle and the machine's own page as one small program: it checks every signature with the key it was told, like the real one. */
+async function stubOracle(o: { job?: unknown; arms?: () => unknown[] | number; launch?: (n: number) => { status: number; body: unknown } }) {
+  const cert = fs.mkdtempSync(path.join(os.tmpdir(), "impex-cert-"));
+  spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", `${cert}/k`, "-out", `${cert}/c`, "-days", "2", "-subj", "/CN=ocid1.instance.micro/OU=opc-tenant:ocid1.tenancy.oc1..t"]);
+  const pem = fs.readFileSync(`${cert}/c`, "utf8"), key = fs.readFileSync(`${cert}/k`, "utf8");
+  fs.rmSync(cert, { recursive: true, force: true });
+  let sessionKey = "";
+  const launches: Array<{ body: Record<string, any>; mark: string }> = [], bad: string[] = [];
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    const url = req.url!, say = (status: number, b: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(typeof b === "string" ? b : JSON.stringify(b)); };
+    if (url.startsWith("/opc/")) {
+      if (req.headers.authorization !== "Bearer Oracle") return say(403, "");
+      if (url.endsWith("regionInfo")) return say(200, { regionIdentifier: "us-home-1" });
+      return say(200, url.endsWith("key.pem") ? key : pem);
+    }
+    const a = Object.fromEntries([...req.headers.authorization!.matchAll(/(\w+)="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
+    const text = a.headers!.split(" ").map((h) => `${h}: ${h === "(request-target)" ? `${req.method!.toLowerCase()} ${url}` : req.headers[h]}`).join("\n");
+    const pub = url === "/v1/x509" ? new X509Certificate(pem).publicKey : createPublicKey(sessionKey);
+    if (!createVerify("RSA-SHA256").update(text).verify(pub, a.signature!, "base64")) { bad.push(url); return say(401, { code: "NotAuthenticated" }); }
+    if (body && req.headers["x-content-sha256"] !== createHash("sha256").update(body).digest("base64")) bad.push(`${url} body`);
+    if (url === "/v1/x509") {
+      sessionKey = `-----BEGIN PUBLIC KEY-----\n${JSON.parse(body).publicKey}\n-----END PUBLIC KEY-----`;
+      return say(200, { token: `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 1200 })).toString("base64url")}.s` });
+    }
+    if (url === "/n") return say(200, '"space"');
+    if (url === "/n/space/b/impex-models/o/job.json") return o.job ? say(200, o.job) : say(404, { code: "BucketNotFound" });
+    if (req.method === "GET" && url.startsWith("/20160918/instances?")) { const r = o.arms?.() ?? []; return typeof r === "number" ? say(r, { code: "x" }) : say(200, r); }
+    if (req.method === "POST" && url === "/20160918/instances") {
+      launches.push({ body: JSON.parse(body), mark: String(req.headers["opc-retry-token"]) });
+      const r = o.launch?.(launches.length) ?? { status: 200, body: { id: "ocid1.instance.new" } };
+      return say(r.status, r.body);
+    }
+    say(404, { code: "NotFound" });
+  });
+  const base = await listen(server);
+  return { launches, bad, base, close: () => server.close(), ask: (kept = memory()) => asker({ meta: `${base}/opc/v2`, service: () => base, kept }) };
+}
+const JOB = {
+  until: new Date(Date.now() + 86_400_000).toISOString(), zones: ["AD-1", "AD-2"], compartments: ["ocid1.tenancy"],
+  order: { compartmentId: "ocid1.tenancy", displayName: "impex-models", shape: "VM.Standard.A1.Flex", shapeConfig: { ocpus: 2, memoryInGBs: 12 }, sourceDetails: { sourceType: "image", imageId: "i", bootVolumeSizeInGBs: 100 } },
+};
+const FULL = { status: 500, body: { code: "InternalError", message: "Out of host capacity." } };
+const noSsl = spawnSync("openssl", ["version"]).status === 0 ? false : "needs openssl";
+
+test("ADR-0416: the server asks Oracle by itself: zone after zone while it is full, and never again once the server is there", { skip: noSsl }, async () => {
+  let there: unknown[] = [];
+  const s = await stubOracle({ job: JOB, arms: () => there, launch: (n) => (n < 3 ? FULL : { status: 200, body: { id: "new" } }) });
+  try {
+    const kept = memory(), round = () => run(s.ask(kept).round, 0); // each run is a new program that knows only what was written down
+    assert.deepEqual(await round(), { state: "asking", why: "no free server right now" });
+    assert.equal(s.launches.length, 2, "one run asks each zone once");
+    assert.deepEqual(await round(), { state: "made", id: "new" });
+    assert.deepEqual(s.launches.map((l) => l.body.availabilityDomain), ["AD-1", "AD-2", "AD-1"]);
+    assert.equal(new Set(s.launches.map((l) => l.mark)).size, 3, "each new try has a mark of its own");
+    there = [{ id: "new", displayName: "impex-models", shape: "VM.Standard.A1.Flex", lifecycleState: "PROVISIONING" }];
+    assert.deepEqual(await round(), { state: "made", id: "new" });
+    there = [];
+    assert.equal((await round()).state, "ended", "he took it away: it is not made again");
+    assert.equal(s.launches.length, 3);
+    assert.deepEqual(s.bad, [], "every call was signed as Oracle checks it");
+  } finally { s.close(); }
+});
+
+test("ADR-0416: the server that asks makes nothing when it cannot be sure it is free", { skip: noSsl }, async () => {
+  const arm = { id: "a", displayName: "other", shape: "VM.Standard.A1.Flex", lifecycleState: "STOPPED" };
+  const order = (o: object) => ({ ...JOB, order: { ...JOB.order, ...o } });
+  const cases: Array<[string, Parameters<typeof stubOracle>[0], string | RegExp]> = [
+    ["no order yet", {}, "waiting"],
+    ["another Arm server, even a stopped one", { job: JOB, arms: () => [arm] }, "refused"],
+    ["a bigger server", { job: order({ shapeConfig: { ocpus: 4, memoryInGBs: 24 } }) }, "refused"],
+    ["another kind of server", { job: order({ shape: "VM.Standard.E4.Flex" }) }, "refused"],
+    ["a bigger disk", { job: order({ sourceDetails: { bootVolumeSizeInGBs: 201 } }) }, "refused"],
+    ["a faster disk", { job: order({ sourceDetails: { ...JOB.order.sourceDetails, bootVolumeVpusPerGB: 120 } }) }, "refused"],
+    ["one more disk", { job: order({ launchVolumeAttachments: [{}] }) }, "refused"],
+    ["the time is over", { job: { ...JOB, until: "2026-01-01T00:00Z" } }, "ended"],
+    ["Oracle does not list the servers", { job: JOB, arms: () => 500 }, /did not say which servers/],
+  ];
+  await Promise.all(cases.map(async ([why, o, want]) => {
+    const s = await stubOracle(o);
+    try {
+      const { round } = s.ask();
+      if (typeof want === "string") assert.equal((await round()).state, want, why);
+      else await assert.rejects(round(), want, why);
+      assert.deepEqual(s.launches, [], why);
+    } finally { s.close(); }
+  }));
+});
+
+test("ADR-0416: after an unclear answer the same order goes out with the same mark, so Oracle cannot make two; a real refusal ends it", { skip: noSsl }, async () => {
+  const s = await stubOracle({ job: JOB, launch: (n) => (n === 1 ? { status: 503, body: {} } : n === 2 ? { status: 429, body: {} } : { status: 400, body: { code: "LimitExceeded", message: "no" } }) });
+  try {
+    const kept = memory(), round = () => run(s.ask(kept).round, 0);
+    assert.equal((await round()).state, "asking");
+    assert.equal((await round()).state, "asking");
+    assert.deepEqual(await round(), { state: "refused", why: "Oracle refused (400 LimitExceeded)" });
+    assert.equal(new Set(s.launches.map((l) => `${l.mark} ${l.body.availabilityDomain}`)).size, 1);
+    assert.equal((await round()).state, "refused");
+    assert.equal(s.launches.length, 3, "a real no is not asked again");
+  } finally { s.close(); }
+});
+
+test("ADR-0416: he hears once that Oracle gave the server, also after a restart, and nothing while it is still asked for or already connected", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-ask-")), state = path.join(dir, "state.json"), told = path.join(dir, "told");
+  const say = (s: object, connected = false) => { fs.writeFileSync(state, JSON.stringify(s)); return askNews(state, told, connected); };
+  assert.equal(askNews(state, told, false), undefined, "no such program here");
+  assert.equal(say({ state: "asking", why: "no free server right now" }), undefined);
+  assert.equal(say({ state: "made", id: "a" }, true), undefined);
+  assert.match(say({ state: "made", id: "a" })!, /gave you the free server[\s\S]*Settings, Models/);
+  assert.equal(say({ state: "made", id: "a" }), undefined);
+  assert.match(say({ state: "refused", why: "Oracle refused (400 LimitExceeded)" })!, /not asking.*LimitExceeded/);
+  const no = (denied: number) => say({ state: "asking", why: "not allowed (404)", denied });
+  assert.equal(no(Date.now() - 3_600_000), undefined, "a new permission takes a while to arrive");
+  const day = Date.now() - 25 * 3_600_000;
+  assert.match(no(day)!, /permission is missing/);
+  assert.equal(no(day), undefined, "once");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("ADR-0416: a mark of an older order, or one Oracle calls used up, does not hold the next try", { skip: noSsl }, async () => {
+  const s = await stubOracle({ job: JOB, launch: (n) => (n === 1 ? { status: 409, body: { code: "InvalidatedRetryToken" } } : n === 2 ? { status: 503, body: {} } : FULL) });
+  try {
+    const kept = memory();
+    await run(s.ask(kept).round, 0); // used up
+    await run(s.ask(kept).round, 0); // no clear answer: kept
+    kept.set({ ...kept.get(), retry: { ...kept.get().retry!, until: "2026-01-01T00:00Z" } }); // as if it were from an older order
+    await run(s.ask(kept).round, 0);
+    assert.equal(new Set(s.launches.map((l) => l.mark)).size, s.launches.length);
+    assert.ok(s.launches.length >= 3);
+  } finally { s.close(); }
+});
+
+test("ADR-0416: the program itself, with the very flags of its unit, gets the server; then it asks nobody any more", { skip: noSsl || process.platform === "win32" }, async () => {
+  const flags = /^ExecStart=\/usr\/bin\/node (.*) \S+\.mjs$/m.exec(fs.readFileSync("deploy/model-host/impex-model-ask.service", "utf8"))![1]!.split(" ");
+  let looks = 0;
+  const s = await stubOracle({ job: JOB, arms: () => { looks++; return []; } }), dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-askrun-"));
+  const start = () => new Promise<string>((done) => {
+    execFile(process.execPath, [...flags, path.resolve("deploy/model-host/ask.mjs")], { env: { STATE_DIRECTORY: dir, MODEL_ASK_META: `${s.base}/opc/v2`, MODEL_ASK_SERVICE: s.base }, timeout: 60_000 }, (e, out) => done(e ? String(e) : out));
+  });
+  try {
+    for (let i = 0; i < 2; i++) assert.deepEqual(JSON.parse(await start()), { state: "made", id: "ocid1.instance.new" });
+    assert.equal(s.launches.length, 1);
+    assert.equal(looks, 1, "the second start answers from what it wrote down");
+  } finally { s.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("ADR-0416: the program writes down since when Oracle does not allow it, and forgets it when Oracle does", { skip: noSsl }, async () => {
+  let launch: { status: number; body: unknown } = { status: 404, body: { code: "NotAuthorizedOrNotFound" } };
+  const s = await stubOracle({ job: { ...JOB, zones: ["AD-1"] }, launch: () => launch });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-denied-"));
+  const program = () => new Promise<Record<string, unknown>>((done) => {
+    execFile(process.execPath, ["deploy/model-host/ask.mjs"], { env: { PATH: process.env.PATH, STATE_DIRECTORY: dir, MODEL_ASK_META: `${s.base}/opc/v2`, MODEL_ASK_SERVICE: s.base } }, (_e, out) => done(JSON.parse(out)));
+  });
+  try {
+    const first = await program(), second = await program();
+    assert.equal(first.why, "not allowed (404)");
+    assert.ok(Number(first.denied) > 0);
+    assert.equal(second.denied, first.denied, "the first time counts");
+    launch = FULL;
+    assert.deepEqual(await program(), { state: "asking", why: "no free server right now" });
+  } finally { s.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

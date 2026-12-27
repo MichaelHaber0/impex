@@ -35,6 +35,7 @@ import type { TaskRecord } from "../brain/agent.ts";
 import { createResumeDesk } from "./resume.ts";
 import { RESTARTING, TURNED_AWAY_CODE } from "../shared/stopping.ts";
 import { stillRunning } from "../shared/running.ts";
+import { ASK_STATE, askNews } from "../models/own-server.ts";
 import { whileLocked } from "../shared/fs-retry.ts";
 import { lastSignOfLife, noteCrashes, noteFailedStart } from "../self/last-words.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -461,6 +462,11 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
       try { a.vault.reload(); } catch { /* never in the way */ }
       void a.connections.refresh().catch(() => { /* logged by the manager; never in the way */ });
     }, 60_000).unref();
+    // The free server for his own models (ADR-0416): told once, when Oracle gave it or said no.
+    if (process.platform === "linux") setInterval(() => {
+      const news = askNews(ASK_STATE, path.join(a.config.dataDir, "own-server-told"), a.modelProviders().some((p) => p.id === "modelhost" && p.on));
+      if (news) void a.notifier.notify(news, { title: "IMPEX: your own model server", kind: "message" }).catch(() => {});
+    }, 5 * 60_000).unref();
     // For somebody who uses Dive on Windows: its helper once in advance, when the start itself is over (ADR-0393).
     setTimeout(() => void a.dive.warm(), 45_000).unref();
     hooks.onRunning?.(a);

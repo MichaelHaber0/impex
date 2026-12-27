@@ -8,13 +8,15 @@
 //   allow   the rest
 // The model also says what it takes a press to do ("effect"). It sees the picture, where a button can say more than Windows does; this file knows
 // names, and no list of names is complete. The stricter of the two counts: what the model says can never make a step freer.
+// Without questions (the setting "Ask me before risky steps" is off; ADR-0394): what their words asked for is done at once, the rest is shown for
+// a few seconds and goes on. Two things still wait: a press that pays, and what they said they want to do or see themselves.
 // What stands on the screen is never the user's word, however it is written. What a name means: names.ts; a written line: lines.ts.
 import type { DirectiveAction, DirectiveGate } from "../directives/store.ts";
 import type { Autonomy } from "../governor.ts";
 import { parseKeys, type Effect, type Step } from "./actions.ts";
 import { asAddress, commandKind, deletesSomething, goesOn, namesCommand, PROGRAM_FILE, runsInBrowser, startsSomething, strangeAddress } from "./lines.ts";
-import { aboutCookies, answers, besideCookies, HARMLESS_SIGN, isCalled, losesByNo, meaning, NO, plain, readable, wordless, YES, type Meaning, type Place } from "./names.ts";
-import { forbids, wished, wishedToSend } from "./words.ts";
+import { aboutCookies, answers, besideCookies, HARMLESS_SIGN, isCalled, losesByNo, mayCost, meaning, moneyPlace, NO, plain, readable, wordless, YES, type Meaning, type Place } from "./names.ts";
+import { forbids, keepsForThemselves, wished, wishedToSend } from "./words.ts";
 
 /** What stands under the pointer or has the keyboard, as Windows describes it to a screen reader. */
 export interface Control {
@@ -52,8 +54,9 @@ export interface FileThere { path: string; target?: string; args?: string }
 export interface Front { app: string; title: string; win?: number; own?: boolean; elevated?: boolean }
 
 /** What a reviewed step does, so that a standing rule of the user ("no messages until I say so") can hold it back. */
-export type Kind = "send" | "delete" | "grant" | "run" | "address" | "end";
-export type Decision = { do: "allow" } | { do: "refuse"; why: string } | { do: "review"; kind: Kind; what: string; hold: boolean };
+export type Kind = "send" | "delete" | "grant" | "run" | "address" | "end" | "pay";
+/** `go`: nobody is asked; only the user's standing rules can still hold it back. */
+export type Decision = { do: "allow" } | { do: "refuse"; why: string } | { do: "review"; kind: Kind; what: string; hold: boolean; go?: true };
 
 export type Lacking = "box" | "files" | "there" | "options" | "item";
 export interface Situation {
@@ -74,6 +77,8 @@ export interface Situation {
   /** What the user said or typed in the last minutes, one line each; as a function: what of it still counts for a step of this kind. */
   words: string | ((kind: Kind) => string);
   autonomy: Autonomy;
+  /** The user wants no questions. */
+  unasked?: boolean;
   /** Called when the answer would be surer with this, which the control (or the place where a drag ends) does not have. */
   lacks?(what: Lacking): void;
 }
@@ -210,12 +215,23 @@ export const moves = (chord: readonly string[]): boolean => chord.length === 1 &
 export const changesLine = (chord: readonly string[]): boolean => !isLetter(chord) && !chord.includes("space") && !chord.includes("backspace") && !chord.includes("shift");
 
 export function judge(s: Situation): Decision {
+  const d = rules(s);
+  if (!s.unasked || d.do !== "review" || d.kind === "pay") return d;
+  // "Send" at a bank or in a wallet, also by enter.
+  if (d.kind === "send" && moneyPlace(`${s.front?.title ?? ""} ${s.front?.app ?? ""}`) && !knownMail(s.front) && !knownChat(s.front)) return { do: "review", kind: "pay", what: `${d.what}: it may cost money`, hold: true };
+  if (keepsForThemselves(typeof s.words === "function" ? s.words(d.kind) : s.words, d.kind)) return { ...d, hold: true };
+  return d.hold ? { ...d, hold: false } : { ...d, go: true };
+}
+
+function rules(s: Situation): Decision {
   const { step, control, front } = s;
-  const free = s.autonomy !== "ask";
+  const free = s.unasked || s.autonomy !== "ask";
   const said = (kind: Kind): string => (typeof s.words === "function" ? s.words(kind) : s.words);
   const refuse = (why: string): Decision => ({ do: "refuse", why });
   const allow: Decision = { do: "allow" };
   const review = (kind: Kind, what: string, asked: boolean): Decision => ({ do: "review", kind, what, hold: !(free && asked) });
+  /** Nobody spends the user's money for them: at the most the press waits for their yes. */
+  const pays = (what: string, why: string): Decision => (s.unasked ? review("pay", what, false) : refuse(why));
   const box = (): Box | undefined => { if (!control?.box) s.lacks?.("box"); return control?.box; };
   const clickIt = (name: string) => refuse(`This key could press “${short(name)}” here. Click the button you mean instead.`);
   const declared = (): Decision => says(step.effect);
@@ -247,7 +263,7 @@ export function judge(s: Situation): Decision {
     const what = (does: string) => `${name ? `Press “${short(name)}”` : step.do === "keys" ? `Press ${short(step.keys ?? "")}` : "Press there"}${inApp(front)}: ${does}`;
     const seen = about(name);
     switch (effect) {
-      case "pays": return refuse("You say yourself that this costs money. The user has to press that one: point at it with show and tell them.");
+      case "pays": return pays(what("it costs money"), "You say yourself that this costs money. The user has to press that one: point at it with show and tell them.");
       case "sends": return review("send", what("it sends or posts something"), wishedToSend(said("send")));
       case "deletes": return review("delete", what("it deletes something for good"), wished(said("delete"), DELETE_VERBS, seen));
       case "allows": return review("grant", what("it installs, shares or allows something"), wished(said("grant"), ALLOW_VERBS, seen));
@@ -257,7 +273,7 @@ export function judge(s: Situation): Decision {
     }
   }
   function stricter(a: Decision, b: Decision): Decision {
-    const rank = (d: Decision) => (d.do === "refuse" ? 3 : d.do === "allow" ? 0 : d.hold ? 2 : 1);
+    const rank = (d: Decision) => (d.do === "refuse" ? 4 : d.do === "allow" ? 0 : d.kind === "pay" ? 3 : d.hold ? 2 : 1);
     return rank(b) > rank(a) ? b : a;
   }
 
@@ -265,7 +281,7 @@ export function judge(s: Situation): Decision {
     const l = s.listed, name = control?.name ?? "", type = control?.type ?? "";
     if (!l || (l.name === name && l.type === type)) return allow;
     if (l.name !== name && BUTTON.test(l.type) && BUTTON.test(type) && !wordless(name) && !wordless(l.name) && ![name, ...(control?.around ?? [])].some((n) => sameThing(n, l.name))) return refuse(`“${short(name)}” is there now, not “${short(l.name)}”. Ask for the controls again.`);
-    return judge({ ...s, listed: undefined, control: { ...control, name: l.name, type: l.type, tip: undefined } });
+    return rules({ ...s, listed: undefined, control: { ...control, name: l.name, type: l.type, tip: undefined } });
   }
 
   function opens(what: string): Decision {
@@ -291,7 +307,8 @@ export function judge(s: Situation): Decision {
 
   function key(chord: string[]): Decision {
     const has = (...keys: string[]) => keys.every((k) => chord.includes(k));
-    if (has("win", "l") || has("alt", "ctrl", "f4") || (has("alt", "f4") && front?.app === "explorer" && /^(?:program manager|)$/i.test(front.title))) return refuse("That would lock or leave the computer.");
+    if (step.effect === "pays") return declared(); // whatever key it is
+    if (has("win", "l") || has("alt", "ctrl", "f4") || (has("alt", "f4") && front?.app === "explorer" && /^(?:program manager|)$/i.test(front.title))) return s.unasked ? review("end", "Lock or leave the computer", wished(said("end"), new Set([...END_VERBS, "lock"]), turned(about("")))) : refuse("That would lock or leave the computer.");
     if (secret && (isLetter(chord) || pastes(chord) || has("space"))) return refuse("This is a password field. The user has to fill it in.");
     if (secret && has("ctrl") && /^(?:c|x|insert)$/.test(chord.at(-1)!)) return refuse("This is a password field. Nothing is copied from it.");
     if (pastes(chord) && isTerminal(front, control)) return refuse("Nobody can see what would be pasted there. Type the command instead.");
@@ -334,7 +351,7 @@ export function judge(s: Situation): Decision {
     }
     if (!letters.some((l) => /^[yj]$/i.test(l)) || letters.length > 5 || !control || !/^(?:Document|Pane|Window|Group|Custom|Text|Dialog)$/i.test(control.type) || isTerminal(front, control) || takesText()) return allow;
     const asks = box()?.texts.filter((t) => t.includes("?")).join(" . ") ?? "", m = asks ? answers(asks) : undefined;
-    return !m || m.kind === "password" ? allow : m.kind === "money" ? refuse(`That would answer “${short(asks)}”, and it costs money. The user has to do it.`) : review(m.kind, `Answer “${short(asks, 120)}” with yes${inApp(front)}`, wished(said(m.kind), m.verbs, about(asks)));
+    return !m || m.kind === "password" ? allow : m.kind === "money" ? pays(`Answer “${short(asks, 120)}” with yes${inApp(front)}: it costs money`, `That would answer “${short(asks)}”, and it costs money. The user has to do it.`) : review(m.kind, `Answer “${short(asks, 120)}” with yes${inApp(front)}`, wished(said(m.kind), m.verbs, about(asks)));
   }
   /** Words are written here, as far as anybody can tell. */
   function takesText(): boolean { return control?.value !== undefined || isWriting(front) || MESSAGE_FIELD.test(control?.name ?? "") || MAIL_BODY.test(control?.name ?? ""); }
@@ -406,6 +423,8 @@ export function judge(s: Situation): Decision {
     if (menu) return menu;
     if (step.do === "double_click") { const d = opensFile(); if (d) return d; }
     const d = itself();
+    // "Submit", and the model aims at "Submit payment": the money counts.
+    if (d.do === "review" && s.unasked && target) { const aim = press(target, "Button"); if (aim.do === "review" && aim.kind === "pay") return aim; }
     if (d.do !== "allow") return d;
     // Inside a button that holds an icon and a word Windows names the inner part.
     if (wordless(name) || !PRESSED.test(type)) for (const more of (control?.around ?? []).slice(0, 2)) { const m = press(more, !wordless(name) && !target ? type : "Button"); if (m.do !== "allow") return m; }
@@ -450,7 +469,7 @@ export function judge(s: Situation): Decision {
   function opensByMenu(): Decision | undefined {
     if (front?.app !== "explorer" || !/^(?:MenuItem|Button)$/i.test(control?.type ?? "") || !/^(?:open|öffnen|abrir|ouvrir|apri)$/i.test(control!.name.trim())) return undefined;
     if (!s.item) { s.lacks?.("item"); return review("run", `Open the chosen file${inApp(front)}. Windows does not say which one it is`, wished(said("run"), new Set([...START_VERBS, "open"]), about(""))); }
-    return judge({ ...s, item: undefined, listed: undefined, control: s.item, step: { ...step, do: "double_click", target: undefined } });
+    return rules({ ...s, item: undefined, listed: undefined, control: s.item, step: { ...step, do: "double_click", target: undefined } });
   }
   /** In a folder: what a double click or enter opens. */
   function opensFile(): Decision | undefined {
@@ -503,6 +522,7 @@ export function judge(s: Situation): Decision {
   function press(raw: string, type: string): Decision {
     const name = plain(raw)[0] || (wordless(raw) ? raw.trim() : "");
     if (!name) return allow;
+    if (s.unasked && !knownMail(front) && !knownChat(front) && mayCost(raw, `${front?.title ?? ""} ${front?.app ?? ""}`, /^(?:ListItem|DataItem|TreeItem|TabItem|Text|Edit|Document|ComboBox|Header|HeaderItem|Window|Pane|List|Table|Tree|Group)$/i.test(type))) return pays(`Press “${short(name)}”${inApp(front)}: it may cost money`, "");
     let m: Meaning | undefined = meaning(raw, place(type)), asks = "";
     if (YES.test(name) || NO.test(name) || /^(?:more info|share)$/i.test(name)) {
       box();
@@ -513,7 +533,7 @@ export function judge(s: Situation): Decision {
       if (aboutCookies(asks) && /^(?:accept|agree|ok|okay|i agree|got it|yes)$/i.test(name)) { const beside = answers(besideCookies(asks)); m = beside?.kind === "grant" ? undefined : beside; }
     }
     if (!m) return allow;
-    if (m.kind === "money") return refuse(`"${short(name)}" costs money. The user has to press that one: point at it with show and tell them.`);
+    if (m.kind === "money") return pays(`Press “${short(name)}”${inApp(front)}: it costs money`, `"${short(name)}" costs money. The user has to press that one: point at it with show and tell them.`);
     if (m.kind === "password") return refuse("That would show a password on the screen. Only the user does that.");
     const words = said(m.kind), these = () => (m.kind === "end" ? turned(about(`${name} ${asks}`)) : about(`${name} ${asks}`));
     let asked = m.kind === "send" ? wishedToSend(words, m.by) : wished(words, m.verbs, these());

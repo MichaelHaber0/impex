@@ -783,3 +783,59 @@ test("a press of which the model does not say what it does is not done, and typi
   assert.match(String((await d.act({ do: "type", x: 1, y: 1, text: "12345", effect: undefined })).result), /type into "ZIP code": done \(5 characters\)/);
   assert.deepEqual(presses(d).map((p) => p.split(" ")[0]), ["left1", "left1", "type"]);
 });
+
+test("without questions nothing is asked: a send the user wants goes at once, another is shown first, and a rule of theirs still holds", async (t) => {
+  const mail = { under: { name: "Send", type: "Button" }, front: { app: "outlook", title: "Mail" } };
+  const d = start(t, { settings: { asks: false }, world: mail });
+  assert.match(d.brains[0]!.setup.instructions, /never ask for permission/);
+  d.session.from({ t: "text", text: "send that mail to Sam" });
+  assert.match(String((await d.act({ do: "click", x: 1, y: 1 })).result), /"Send": done/);
+  assert.equal(d.of("review").length, 0);
+  // The wish was done once: the next send is one that nobody asked for.
+  const next = d.act({ do: "click", x: 1, y: 1 });
+  while (!d.of("review").length) await sleep(1);
+  assert.equal(d.of("review")[0]!.hold, false);
+  d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: false });
+  assert.match(String((await next).error), /The user said no/);
+  const ruled = start(t, { settings: { asks: false }, world: mail, parts: { rule: (kind) => (kind === "send" ? "You said: no mails today." : undefined) } });
+  ruled.session.from({ t: "text", text: "send that mail to Sam" });
+  assert.match(String((await ruled.act({ do: "click", x: 1, y: 1 })).error), /no mails today/);
+});
+
+test("without questions a payment waits for one press and goes on after it", async (t) => {
+  const d = start(t, { settings: { asks: false }, world: { under: { name: "Buy now", type: "Button" }, front: { app: "chrome", title: "Shoes" } } });
+  d.session.from({ t: "text", text: "buy these shoes" });
+  const p = d.act({ do: "click", x: 1, y: 1 });
+  while (!d.of("review").length) await sleep(1);
+  assert.equal(d.of("review")[0]!.hold, true);
+  assert.equal(d.world.did.some((x) => x.startsWith("left")), false);
+  d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: true });
+  assert.match(String((await p).result), /"Buy now": done/);
+});
+
+test("asking follows IMPEX's own freedom until the user chooses, and the choice alone is written down", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-"));
+  let asks = true;
+  const store = createDiveStore(dir, { asksByDefault: () => asks });
+  assert.equal(store.settings().asks, true);
+  asks = false;
+  assert.equal(store.change({ speak: true }).asks, false);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, "dive.json"), "utf8"), /asks/, "what follows is not kept as a choice");
+  assert.equal(store.change({ asks: true }).asks, true);
+  assert.equal(createDiveStore(dir, { asksByDefault: () => false }).settings().asks, true);
+  assert.equal(createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-"))).settings().asks, true, "nobody says how free: it asks");
+  void t;
+});
+
+test("IMPEX set back to asking counts at the next step, not at the next opening", async (t) => {
+  let asks = false;
+  const store = createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")), { asksByDefault: () => asks });
+  store.change({ mode: "live" });
+  const d = start(t, { world: { under: { name: "Delete", type: "Button" }, front: { app: "x", title: "Things" } }, parts: { store } });
+  asks = true;
+  const p = d.act({ do: "click", x: 1, y: 1 });
+  while (!d.of("review").length) await sleep(1);
+  assert.equal(d.of("review")[0]!.hold, true);
+  d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: false });
+  await p;
+});

@@ -32,12 +32,18 @@ const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((word
   { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: (t) => { const w = wordsHeAllows(t); return CHANGES.test(w) || (/\bcode\b/.test(w) && !heForbidsOne(t, CHANGE_VERBS)); } },
 ];
 
-const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|paid-claude(\.peer)?\.json|vault(\.sealed)?\.json|safeword(-local|-audit)?\.json|connections\.json|push\.json)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
-const PLANTS = /authorized_keys|\.bashrc|\.bash_profile|\.profile\b|crontab\s+(-(?!l\b)|[^-\s])|\|\s*crontab|schtasks\s+\/create|currentversion[\\/]run|start menu[\\/]programs[\\/]startup|systemctl\s+enable|[\\/]etc[\\/](cron|systemd|sudoers)/i;
+const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|paid-claude(\.peer)?\.json|vault(\.sealed)?\.json|safeword(-local|-audit)?\.json|connections\.json|push\.json)|[\\/]library[\\/]keychains\b|\.keychain(-db)?\b|\bsecurity\s+(-\w+\s+)*(-\w*i\b|find-(generic|internet)-password|find-key|dump-keychain|export|unlock-keychain)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
+const PLANTS = /authorized_keys|\.bashrc|\.bash_(profile|login)|\.z(shrc|profile|shenv|login|logout)\b|library[\\/](launch(agents|daemons)|startupitems)|launchctl\s+(?!(list|print\S*|blame|error|help|version|manager\w+)\b)\S|\blogin ?(items?|hook)\b|\.profile\b|crontab\s+(-(?!l\b)|[^-\s])|\|\s*crontab|schtasks\s+\/create|currentversion[\\/]run|start menu[\\/]programs[\\/]startup|systemctl\s+enable|[\\/]etc[\\/](cron|systemd|sudoers|periodic|z(shrc|profile|shenv|login))/i;
+/** A Mac's own script language (ADR-0445), as a command or as the text of a script: what it tells other apps to do stands in it in plain words. */
+const APPLE_SCRIPT = /\bosascript\b|\btell\s+app(lication)?\b|\bapplication\s*\(/i;
+const appleScript = (does: RegExp) => ({ test: (text: string) => APPLE_SCRIPT.test(text) && does.test(text) });
+const TELLS_TO_SEND = appleScript(/\bsend\b|\bopen location\b|\bforward\b/i);
 /** Commands that destroy, each with what his words must ask for: "format it as a table" is no wish to delete or to wipe a disk (E-1746). */
-const DESTROYS: ReadonlyArray<readonly [RegExp, (words: string, userText: string) => boolean]> = [
+const DESTROYS: ReadonlyArray<readonly [Pick<RegExp, "test">, (words: string, userText: string) => boolean]> = [
   [/\brm\s+(-\w*\s+)*-\w*[rf]|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s/i, (words, t) => askedFor(t, DELETE_VERBS, ACTION_NOUN_NEXT) || /\b(clean|fresh) (build|install|start|copy|checkout|clone)\b/.test(words)],
-  [/\bmkfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:/i, (words) => /\b(format|wipe|erase|flash|burn)\b[^.!?;]*\b(disk|disc|drive|partition|usb|stick|card|sd|ssd|volume|image|[a-z] :)/.test(words)],
+  [appleScript(/\b(delete|empty|erase|remove)\b/i), (_, t) => askedFor(t, new Set(["empty", ...DELETE_VERBS]), ACTION_NOUN_NEXT)],
+  [appleScript(/\b(shut ?down|restart|log ?out|sleep)\b/i), (words) => /\b(shut ?down|reboot|restart|log ?out|sleep|(turn|power|switch) (it )?off)\b/.test(words)],
+  [/\bmkfs|\bnewfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:|\bdiskutil\s+(apfs\s+|cs\s+|appleraid\s+)?(erase|secureerase|reformat|partition|zero|random|delete|resize)|\btmutil\s+delete/i, (words) => /\b(format|wipe|erase|flash|burn)\b[^.!?;]*\b(disk|disc|drive|partition|usb|stick|card|sd|ssd|volume|image|[a-z] :)/.test(words)],
   [/\bshutdown\b|\breboot\b/i, (words) => /\b(shut ?down|reboot|restart|(turn|power|switch) (it )?off)\b/.test(words)],
   [/\bpush\b[^;|&]*(--force|\s-f\b)|\breset\s+--hard/i, (words, t) => /\bforce (- )?push\b/.test(words) || askedFor(t, new Set(["force", "reset", "discard", "undo", "revert", "overwrite"]), ACTION_NOUN_NEXT)],
   [/\bdrop\s+(table|database)\b/i, (words, t) => askedFor(t, new Set(["drop", ...DELETE_VERBS]), ACTION_NOUN_NEXT)],
@@ -47,7 +53,7 @@ const SENDS_OUT = /\b(curl|wget)\b[^;|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload
 const SENDS_MORE = /\b(?:curl|wget)\b[^;|]*\s(?:--json|-X\s*(?:post|put|patch|delete)|--request[\s=]+(?:post|put|patch|delete))\b/i;
 const withoutInner = (command: string): string => command.replace(/\$\([^()]*\)|`[^`]*`/g, "x").replace(/\$\([^()]*\)/g, "x");
 /** Programs and calls that press keys or click for whoever runs them: IMPEX's own hands look at the window first, these do not (ADR-0408). */
-const PRESSES = /\bsendkeys\b|\bsendwait\b|\bkeybd_event\b|\bmouse_event\b|\bsendinput\b|\bpyautogui\b|\bpynput\b|\bpywinauto\b|\bautohotkey|\.ahk\b|\bnircmd|\bxdotool\b|\bydotool\b|\bwtype\b|\brobotjs\b|\b(?:invoke|value)pattern\b|\bpostmessage[aw]?\s*\(|\bto\s+keystroke\b|\bkeystroke\s+"/i;
+const PRESSES = /\bsendkeys\b|\bsendwait\b|\bkeybd_event\b|\bmouse_event\b|\bsendinput\b|\bpyautogui\b|\bpynput\b|\bpywinauto\b|\bautohotkey|\.ahk\b|\bnircmd|\bxdotool\b|\bydotool\b|\bwtype\b|\brobotjs\b|\b(?:invoke|value)pattern\b|\bpostmessage[aw]?\s*\(|\bto\s+keystroke\b|\bkey code\s+\d|\bcliclick\b|\bclick\s+(button|menu|at|ui element|checkbox)\b|\bkeystroke\s+"/i;
 /** Files of secrets by a pattern: `.e*`, `./.[e]nv`, `data/*.json`. A name of its own part only, or everything in IMPEX's data folder. */
 const SECRET_FILES = [".env", "model-keys.json", "vault.json", "vault.json.sealed", "account.key", "connections.json", "push.json", "id_rsa", "id_ed25519"];
 function patternOfSecrets(command: string): boolean {
@@ -59,7 +65,7 @@ function patternOfSecrets(command: string): boolean {
   }
   return false;
 }
-const RUNS_REMOTE = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|node|iex|invoke-expression)\b|\binvoke-expression\b|\bdownloadstring\b|\s-enc(odedcommand)?\s|\b(pip3?|npm|pnpm|yarn)\s+(install|add|i)\b[^;|&]*(https?:|git\+)/i;
+const RUNS_REMOTE = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|node|osascript|iex|invoke-expression)\b|\binvoke-expression\b|\bdownloadstring\b|\s-enc(odedcommand)?\s|\b(pip3?|npm|pnpm|yarn)\s+(install|add|i)\b[^;|&]*(https?:|git\+)/i;
 /** Tool-name words for a message to someone, and for something anyone can read. */
 const DIRECTED = /^(send|reply|forward|sms|telegram|whatsapp)$/;
 const PUBLIC = /^(publish|post|share)$/;
@@ -152,7 +158,7 @@ function neverUploaded(file: string, real = reallyAt(file)): boolean {
   if (!real || isSensitivePath(file) || isSensitivePath(real)) return true;
   const own = reallyAt(process.cwd()) ?? process.cwd(), place = path.relative(own, real), above = path.relative(real, own);
   if (!above.startsWith("..") && !path.isAbsolute(above)) return true; // IMPEX's own folder, or one it lies in
-  return (/^\/(?:etc|proc|sys|dev|run|root|boot|var)(?:\/|$)/.test(real) && place.startsWith("..")) || STATE.test(place);
+  return (/^\/(?:private\/(?:etc|var(?!\/folders\/))|etc|proc|sys|dev|run|root|boot|var)(?:\/|$)/.test(real) && place.startsWith("..")) || STATE.test(place);
 }
 /** Two of its journals in one folder give away a data folder that was moved or copied, whatever it is called. */
 const isState = (dir: string): boolean => ["usage.jsonl", "tasks.jsonl", "log.jsonl", "memory.json"].filter((name) => fs.existsSync(path.join(dir, name))).length > 1;
@@ -163,7 +169,7 @@ function inMovedState(real: string): boolean {
   }
 }
 /** Programs keep sign-ins, histories and mail in AppData (its Temp aside) and behind names that start with a dot (.codex, .claude.json): from there goes only what he names himself. */
-const PROGRAMS = /(?:^|[\\/])(AppData(?![\\/]Local[\\/]Temp[\\/])|ProgramData|Application Support|\.[^\\/.][^\\/]*)(?=[\\/]|$)/gi;
+const PROGRAMS = /(?:^|[\\/])(AppData(?![\\/]Local[\\/]Temp[\\/])|ProgramData|(?<=^\/Users\/[^\/]+\/)Library(?!\/(?:CloudStorage|Mobile Documents)\/)|Application Support|\.[^\\/.][^\\/]*)(?=[\\/]|$)/gi;
 function ofPrograms(real: string, userText: string): boolean {
   if (/^workspace[\\/]/i.test(path.relative(reallyAt(process.cwd()) ?? process.cwd(), real))) return false;
   const all = [...real.matchAll(PROGRAMS)].map(([, name]) => name!.toLowerCase());
@@ -342,12 +348,14 @@ export function refusalAfterOutsideText(
   if (own) return own;
   const labels = controlsOf(tool, input);
   for (const [key, text] of values) {
+    const plain = text.normalize("NFKC"); // a Mac's disk takes a long s for an s
     if ((COMMAND_KEYS.has(key) || PATH_KEYS.has(key) || DESCRIBED.has(key)) && !wrote(userText, text)) {
-      if (SECRET_TEXT.test(text) || (COMMAND_KEYS.has(key) && patternOfSecrets(text))) return "it touches secrets or credentials";
-      if (PLANTS.test(text)) return "it would make something run later on its own";
+      if (SECRET_TEXT.test(plain) || (COMMAND_KEYS.has(key) && patternOfSecrets(plain))) return "it touches secrets or credentials";
+      if (PLANTS.test(plain)) return "it would make something run later on its own";
       if (COMMAND_KEYS.has(key)) {
         if (RUNS_REMOTE.test(text)) return "it runs code fetched from an address";
         if (SENDS_OUT.test(text) || SENDS_OUT.test(withoutInner(text)) || SENDS_MORE.test(withoutInner(text))) return "it sends data to another machine";
+        if (TELLS_TO_SEND.test(text)) return "it makes another app send something";
         if (PRESSES.test(text) && !/\b(?:press|type|click|keys?|keystrokes?|keyboard|mouse|automate)\b/.test(words)) return "it presses keys or clicks by itself, where nobody looks at the window first";
         if (DESTROYS.some(([command, asked]) => command.test(text) && !asked(words, userText))) return "it destroys data";
       }

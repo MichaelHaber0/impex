@@ -24,7 +24,7 @@ const free = (provider: string, model: string): Candidate => ({ provider, model,
 const ok = (text = "hello"): AdapterResult => ({ text, model: "m", stopReason: "end", tokens: { input: 40, output: 10, cacheRead: 0, cacheWrite: 0 }, native: { secret: "raw provider answer" } });
 const ask = (o: Record<string, unknown> = {}) => ({ provider: "p1", model: "m", system: "be brief", messages: [{ role: "user", text: "hi" }], maxTokens: 200, ...o });
 
-function setup(o: { policies?: ProviderPolicy[]; candidates?: Candidate[]; transports?: string[]; reply?: (req: AdapterRequest) => Promise<AdapterResult>; maxInFlight?: number; timeoutMs?: number } = {}) {
+function setup(o: { policies?: ProviderPolicy[]; candidates?: Candidate[]; transports?: string[]; reply?: (req: AdapterRequest) => Promise<AdapterResult>; maxInFlight?: number; timeoutMs?: number; log?: (line: string) => void } = {}) {
   let now = T0;
   const calls: AdapterRequest[] = [];
   const db = new DatabaseSync(":memory:");
@@ -32,7 +32,7 @@ function setup(o: { policies?: ProviderPolicy[]; candidates?: Candidate[]; trans
   const transport = { complete: async (req: AdapterRequest) => { calls.push(req); return (o.reply ?? (async () => ok()))(req); } };
   const broker = modelBroker({
     policies: () => ({ policies: o.policies ?? [allowed("p1")], candidates: o.candidates ?? [free("p1", "m")] }),
-    transports: new Map((o.transports ?? ["p1"]).map((id) => [id, transport])), pool, now: () => now, ...(o.maxInFlight ? { maxInFlight: o.maxInFlight } : {}), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
+    transports: new Map((o.transports ?? ["p1"]).map((id) => [id, transport])), pool, now: () => now, ...(o.maxInFlight ? { maxInFlight: o.maxInFlight } : {}), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), ...(o.log ? { log: o.log } : {}),
   });
   return { broker, calls, pool, tick: (ms: number) => { now += ms; } };
 }
@@ -110,6 +110,18 @@ test("provider errors map to statuses the conversation already understands", asy
     const { broker } = setup({ reply: async () => { throw err; } });
     assert.equal((await broker.complete(ask())).status, status, err.message);
   }
+});
+
+test("E-2185: a failed call says why, in the answer and in one line of the log, without a word of what was said", async () => {
+  const said: string[] = [];
+  const why = async (reply: (req: AdapterRequest) => Promise<AdapterResult>) => {
+    const { broker } = setup({ reply, timeoutMs: 40, log: (l: string) => { said.push(l); } });
+    const r = await broker.complete(ask());
+    return "reason" in r.body && r.body.reason;
+  };
+  assert.equal(await why(async () => { throw new ProviderFailure("overloaded: SECRET TEXT", { status: 503 }); }), "the provider said 503");
+  assert.equal(await why((req) => new Promise((_, no) => { req.signal.addEventListener("abort", () => no(new ProviderFailure("SECRET TEXT", { transport: "abort" }))); })), "no answer in 0.04 s");
+  assert.deepEqual(said, ["model call failed: p1/m: the provider said 503", "model call failed: p1/m: no answer in 0.04 s"]);
 });
 
 test("calls in flight per provider are limited", async () => {

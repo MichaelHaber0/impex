@@ -541,7 +541,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // An inline reply to something else is about that, whatever its words.
       const showed = his && !elsewhere ? opts.rehearsals!.store.open(session.id, session.messages.findLast((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text) : undefined;
       const begun = Boolean(opts.rehearsals) && session.messages[taskStart]?.rehearsal === true;
-      const goes = showed && !h.rehearse && !h.images?.length ? goesAhead(rawText, showed.asks) ?? (!begun && isContinuation(rawText) ? () => true : undefined) : undefined;
+      const goes = showed && !h.rehearse && !h.images?.length ? goesAhead(rawText, showed.asks, Math.max(...showed.steps.map((s) => s.n))) ?? (!begun && isContinuation(rawText) ? () => true : undefined) : undefined;
       if (showed && goes && showed.steps.some((s) => !s.done && goes(s.n))) return playOut(session, rawText, h, showed, goes);
       const first = his && (h.rehearse === true || asksToRehearse(rawText));
       // What he wanted to see first is not done unseen: until he lets it go, what he says is about it, unless it is plainly something else.
