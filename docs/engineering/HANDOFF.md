@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: a build goes on until it is done (Claude Code, branch claude/project-thread-715u7p; E-2460..E-2470, ADR-0454)
+- Cause of the owner's game that stopped on the PC: IMPEX's reader of shell commands threw on a command inside a command, and one exception ended the job. The command was not logged: very likely, not proven.
+- Changed: `src/models/command-files.ts` (the deploy thread); `src/brain/agent.ts` (`pastFault`, `waitForModel`, `pushOn`, cut-offs counted in a row), option `persist` from `src/app.ts`.
+- Verified: 14 new tests, nine red before; all 640 unit test files and the seven offline evals (scripted models).
+- After the review (E-2463..E-2470): bounds for the whole job, results and marks of a call that a fault hit, one message on the phone while it waits, an honest end when no model answers any more; 18 more tests, 17 red before.
+- Open: a price watch on the server ends when Groq's day is used up (a scheduled task, not part of this).
+
 ## 2026-12-27: the account also saves the model keys from `.env` (Claude Code, branch claude/project-thread-395u7f; E-2277, ADR-0424)
 - Changed: `src/account/saved.ts`, `setKeys` in `src/config/keys.ts`. Only the free providers' names (`KEY_NAMES`); no other line of `.env` goes along, the paid Claude key neither. A lost `.env` takes no key out of the account: `account.json` holds the names (never values) that stood only there. Sealed on the PC like everything in the account.
 - Verified: account tests with the real service on 127.0.0.1 and made-up keys. Not verified: the owner's own account, not made yet.

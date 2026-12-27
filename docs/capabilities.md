@@ -481,6 +481,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - `start_goal` `where: cloud` puts a goal on the server over the cloud link (`src/cli/cloud.ts goal`, `/v1/manage` goal add,
   `addGoal`) so it runs with the PC off (ADR-0100).
 - Restart journals (`<channel>-queue.json`, `data/tasks-open.jsonl`, task status `interrupted`, ADR-0086).
+- A building job goes on by itself until it is done (ADR-0454, `src/brain/agent.ts`): past a fault in IMPEX's own code, free models at
+  their limit (it waits, up to 24 h), cut-off replies, an answer with work open and failed steps; it ends when nothing new happens, and says what is missing.
 - Interrupted tasks go on by themselves (ADR-0301, `src/cli/resume.ts`, `src/brain/carry-on.ts`; mocked model, real process kills,
   not deployed): his own recent task continues in the chat, window or email thread it came from; finished steps are not repeated, a
   cut-off email is looked up in SENT, and an action nobody can settle is left and named to him. The emergency stop, /stop, model

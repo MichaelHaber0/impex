@@ -101,6 +101,8 @@ export interface Attachments {
   files?: string[];
 }
 
+/** Longer than one model call waits for a model by itself (IMPEX_MAX_WAIT_MIN, 3 by default): only then is he told. */
+const LONG_WAIT_MS = 4 * 60_000;
 const HELP = [
   "IMPEX here: everything the window does works in this chat.",
   "Send text, voice notes, photos (I can see them) or files (I save and use them).",
@@ -581,6 +583,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       let count = 0;
       const update = () => {
         if (taskSignal.aborted || (item.call && state.call)) return; // on a call the page itself says it is still working
+        if (progressOf.waitsUntil()) return tellOfWait();
         count++;
         const where = progressOf.line();
         void send(chat, count === 1
@@ -592,6 +595,15 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       progressRepeat.unref?.();
     }, opts.progressAfterMs ?? 60_000);
     progress.unref?.();
+    // A job that waits for a model says so once, with the time; again only after an hour, then two, four, eight (E-2467).
+    let toldOfWait = 0, tellAgain = 0;
+    const tellOfWait = () => {
+      const until = progressOf.waitsUntil();
+      if (!until || taskSignal.aborted || (item.call && state.call) || Date.now() < tellAgain) return;
+      tellAgain = Date.now() + 3_600_000 * 2 ** toldOfWait++;
+      void send(chat, `None of my models can answer right now: they are at their limits or busy. I try again at about ${localWhen(until, localZone())} and go on by myself. /stop cancels it.`);
+    };
+    const onWait = (_provider: unknown, ms: number) => { if (ms >= LONG_WAIT_MS) { progressOf.onWait(ms); tellOfWait(); } };
     let rejectAbort!: (reason: Error) => void;
     const aborted = new Promise<never>((_resolve, reject) => { rejectAbort = reject; });
     const onAbort = () => rejectAbort(new Error(timedOut ? "Chat task timed out." : "Chat task stopped."));
@@ -617,6 +629,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         signal: taskSignal,
         onStep: progressOf.onStep,
         onPlan: progressOf.onPlan,
+        onWait,
         // The follow-up note is out of band: code that reads his words (rules, authorizations) never sees it as his text.
         ...(instructions || followNote ? { systemHint: [instructions, followNote].filter(Boolean).join("\n\n") } : {}),
         ...(quoted.length ? { quoted } : {}),

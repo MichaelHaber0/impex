@@ -301,6 +301,7 @@ test("main connects MCP servers from IMPEX_MCP_CONFIG and shows their tools", as
 test("a rate-limit wait is shown in the REPL", async () => {
   const { formatWait } = await import("../../src/cli/commands.ts");
   assert.equal(formatWait("groq", 16_995), "  ... Groq is rate-limited; waiting 17s (Ctrl+C to cancel)");
+  assert.equal(formatWait("groq", 5 * 3_600_000), "  ... Groq is rate-limited; waiting 5 h (Ctrl+C to cancel)"); // a job that waits for hours (ADR-0454)
 });
 
 test("/schedule lists scheduled tasks", async () => {

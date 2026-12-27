@@ -37,6 +37,20 @@ export function mayRepeat(tool: Tool | undefined, name: string, input: unknown):
   return risk !== "consequential" && !tool?.noReplay;
 }
 
+/**
+ * What a second try, with this tool or another, would do twice outside IMPEX: a message, a payment, an upload. A file written here
+ * is the same file when it is written again, and a program that was cut off is no such thing unless its line says so.
+ */
+export function outward(tool: Tool | undefined, name: string, input: unknown): boolean {
+  if (WRITES_FILES.test(name) || mayRepeat(tool, name, input)) return false;
+  const i = input as { command?: unknown; args?: unknown } | null;
+  return !(COMMAND_TOOLS.has(name) || name === "git") || OUTWARD.test(String(i?.command ?? i?.args ?? ""));
+}
+
+const WRITES_FILES = /^(?:write|edit)_(?:file|code|document)$/;
+/** Sent again, this leaves the same file here: nothing to look up first. */
+export const sameFileAgain = (name: string, input: unknown): boolean => WRITES_FILES.test(name) && (input as { append?: unknown } | null)?.append !== true;
+
 export interface PriorAction {
   tool: string;
   input: unknown;
