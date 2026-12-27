@@ -43,6 +43,8 @@ function read(b: Buffer): Heic | undefined {
   if ([offSize, lenSize, baseSize, indexSize].some((n) => n > 6 && n !== 8)) return undefined;
   const long = (n: number) => { const x = n === 8 ? Number(b.readBigUInt64BE(at)) : uint(at, n); at += n; return x; };
   at += 2;
+  // A few bytes can name the same piece thousands of times over: a real photo has one piece an item, and none twice.
+  let pieces = 0, taken = 0;
   for (let left = long(v < 2 ? 2 : 4); left > 0; left--) {
     const id = long(v < 2 ? 2 : 4), how = v ? long(2) & 15 : 0;
     at += 2;
@@ -50,7 +52,7 @@ function read(b: Buffer): Heic | undefined {
     for (let n = long(2); n > 0; n--) {
       if (indexSize) at += indexSize;
       const from = base + long(offSize) + (how === 1 && idat ? idat.at : 0), length = long(lenSize);
-      if (how > 1 || from + length > b.length) return undefined;
+      if (how > 1 || from + length > b.length || ++pieces > 20_000 || (taken += length) > 2 * b.length) return undefined;
       parts.push(b.subarray(from, from + length));
     }
     places.set(id, parts.length === 1 ? parts[0]! : Buffer.concat(parts));

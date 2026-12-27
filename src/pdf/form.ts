@@ -15,15 +15,15 @@ export interface Field {
 }
 interface Found extends Field { num: number; dict: Dict; inherited: Dict; boxes: { num: number; dict: Dict }[]; flags: number }
 
-const MOST_FIELDS = 2_000;
+/** A name or value that many fields share stands with each of them here, so it is cut; the file keeps the whole of it. */
+const MOST_FIELDS = 2_000, MOST_BOXES = 20_000, MOST_OPTIONS = 2_000, MOST_LETTERS = 2_000, MOST_SIZE = 144;
 const READ_ONLY = 1, REQUIRED = 2, LONG = 1 << 12, PASSWORD = 1 << 13, RADIO = 1 << 15, BUTTON = 1 << 16, EDITABLE = 1 << 18, COMB = 1 << 24;
 
 const wide = (bytes: string) => bytes.startsWith("\xfe\xff");
 export const fromPdf = (s: Str): string => {
-  if (!wide(s.bytes)) return s.bytes;
-  let out = "";
-  for (let i = 2; i + 1 < s.bytes.length; i += 2) out += String.fromCharCode(s.bytes.charCodeAt(i) * 256 + s.bytes.charCodeAt(i + 1));
-  return out;
+  if (!wide(s.bytes)) return s.bytes.slice(0, MOST_LETTERS);
+  const b = Buffer.from(s.bytes.slice(2, 2 + 2 * MOST_LETTERS), "latin1");
+  return b.subarray(0, b.length & ~1).swap16().toString("utf16le");
 };
 const toPdf = (s: string): Str => {
   if (/^[\t\n\r -~]*$/.test(s)) return new Str(s);
@@ -37,19 +37,21 @@ function find(f: PdfFile): Found[] {
   const form = f.dict(f.root.get("AcroForm")), out: Found[] = [], seen = new Set<number>(), pages = new Map<number, number>();
   if (!form) return [];
   f.pages.forEach((p, i) => { for (const a of f.list(p.dict.get("Annots"))) if (a instanceof Ref) pages.set(a.num, i + 1); });
-  const say = (v: Value | undefined): string => { const x = f.get(v); return x instanceof Str ? fromPdf(x) : x instanceof Name ? x.name : x instanceof Stream ? "" : Array.isArray(x) ? x.map(say).join(", ") : ""; };
+  const say = (v: Value | undefined): string => { const x = f.get(v); return x instanceof Str ? fromPdf(x) : x instanceof Name ? x.name : x instanceof Stream ? "" : Array.isArray(x) ? x.slice(0, 200).map(say).join(", ").slice(0, MOST_LETTERS) : ""; };
+  let count = 0;
   const walk = (v: Value, before: string, from: Dict, depth: number) => {
     const d = f.get(v);
     if (!(d instanceof Map) || !(v instanceof Ref) || seen.has(v.num) || depth > 20 || out.length >= MOST_FIELDS) return;
     seen.add(v.num);
-    const own = f.get(d.get("T")), name = own instanceof Str ? [before, fromPdf(own)].filter(Boolean).join(".") : before, here: Dict = new Map(from);
+    const own = f.get(d.get("T")), name = own instanceof Str ? [before, fromPdf(own).slice(0, 1_000)].filter(Boolean).join(".") : before, here: Dict = new Map(from);
     for (const k of ["FT", "Ff", "V", "DA", "Q", "MaxLen", "Opt", "TU"]) if (d.has(k)) here.set(k, d.get(k)!);
     const kids = f.list(d.get("Kids")).filter((k): k is Ref => k instanceof Ref), named = kids.filter((k) => f.dict(k)?.has("T"));
     if (named.length) { for (const k of kids) walk(k, name, here, depth + 1); return; }
     const type = f.name(here.get("FT")), flags = f.number(here.get("Ff")) ?? 0;
     if (!type || (type === "Btn" && flags & BUTTON)) return;
     const boxes = (kids.length ? kids : [v]).flatMap((k) => { const b = f.get(k); return b instanceof Map ? [{ num: k.num, dict: b }] : []; });
-    const label = say(here.get("TU")).trim(), opts = f.list(here.get("Opt"));
+    if ((count += boxes.length) > MOST_BOXES) throw new PdfError("This form has more boxes than I can work on.");
+    const label = say(here.get("TU")).trim(), opts = f.list(here.get("Opt")).slice(0, MOST_OPTIONS);
     const base = { num: v.num, dict: d, inherited: here, boxes, flags, name, ...(label && label !== name ? { label } : {}), ...(flags & REQUIRED ? { required: true } : {}), ...(flags & (READ_ONLY | PASSWORD) ? { locked: true } : {}), ...(boxes[0] && pages.has(boxes[0].num) ? { page: pages.get(boxes[0].num)! } : {}) };
     if (type === "Tx") { const most = f.number(here.get("MaxLen")); out.push({ ...base, kind: "text", value: say(here.get("V")), ...(flags & LONG ? { long: true } : {}), ...(most ? { most } : {}) }); return; }
     if (type === "Ch") { out.push({ ...base, kind: "choice", value: say(here.get("V")), options: opts.map((o) => { const pair = f.list(o); return say(pair.length ? pair[1] ?? pair[0] : o); }) }); return; }
@@ -62,7 +64,7 @@ function find(f: PdfFile): Found[] {
   return out;
 }
 /** The name of a box's state when it is on. */
-function stateOf(f: PdfFile, box: Dict): string { return [...(f.dict(f.dict(box.get("AP"))?.get("N"))?.keys() ?? [])].find((k) => k !== "Off") ?? "Yes"; }
+function stateOf(f: PdfFile, box: Dict): string { for (const k of f.dict(f.dict(box.get("AP"))?.get("N"))?.keys() ?? []) if (k !== "Off") return k; return "Yes"; }
 /** Some files number the states and keep their words in a list. */
 const shownState = (f: PdfFile, opts: readonly Value[], state: string): string => { const o = /^\d+$/.test(state) ? f.get(opts[Number(state)]) : null; return o instanceof Str ? fromPdf(o) : state; };
 
@@ -179,7 +181,7 @@ function lines(text: string, size: number, width: number): string[] {
     for (const word of encode(part).split(" ")) {
       let rest = word;
       if (line && textWidth(`${line} ${rest}`, "F1", size) > width) { out.push(line); line = ""; }
-      while (!line && rest.length > 1 && textWidth(rest, "F1", size) > width) { let k = 1; while (k < rest.length && textWidth(rest.slice(0, k + 1), "F1", size) <= width) k++; out.push(rest.slice(0, k)); rest = rest.slice(k); }
+      while (!line && rest.length > 1) { let k = 1; while (k < rest.length && textWidth(rest.slice(0, k + 1), "F1", size) <= width) k++; if (k >= rest.length) break; out.push(rest.slice(0, k)); rest = rest.slice(k); }
       line = line ? `${line} ${rest}` : rest;
     }
     out.push(line);
@@ -188,7 +190,7 @@ function lines(text: string, size: number, width: number): string[] {
 }
 
 function drawn(f: PdfFile, x: Found, box: Dict, text: string): Ref {
-  const { w, h, turn } = sizeOf(f, box), da = f.get(x.inherited.get("DA")), how = da instanceof Str ? da.bytes : "", said = Number(/([\d.]+)\s+Tf\b/.exec(how)?.[1] ?? 0);
+  const { w, h, turn } = sizeOf(f, box), da = f.get(x.inherited.get("DA")), how = da instanceof Str ? da.bytes.slice(0, 500) : "", said = Math.min(MOST_SIZE, Number(/([\d.]+)\s+Tf\b/.exec(how)?.[1] ?? 0));
   const color = /(?:-?[\d.]+\s+){1,4}(?:rg|g|k)\b/.exec(how.replace(/^.*\bTf\b/s, ""))?.[0] ?? /(?:-?[\d.]+\s+){1,4}(?:rg|g|k)\b/.exec(how)?.[0] ?? "0 g";
   const side = f.number(x.inherited.get("Q")) ?? 0, pad = 2, room = Math.max(1, w - 2 * pad), rows: string[] = [];
   const at = (s: string, size: number, y: number, left = pad, width = room) => { const free = width - textWidth(s, "F1", size); if (s) rows.push(`1 0 0 1 ${n(left + Math.max(0, side === 1 ? free / 2 : side === 2 ? free : 0))} ${n(y)} Tm ${literal(s)} Tj`); };

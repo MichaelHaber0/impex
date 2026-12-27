@@ -14,6 +14,8 @@ export class RecentFiles {
   private readonly now: () => number;
   private timer: NodeJS.Timeout | undefined;
   private turns = 0;
+  /** What was forgotten, and which messages were under way then: the work of one of them brings nothing back (STOP while a photo is cut). */
+  private readonly over = new Map<string, number>();
   constructor(now: () => number = Date.now) { this.now = now; }
 
   /** One number for all files of one message. */
@@ -23,6 +25,7 @@ export class RecentFiles {
   put(chat: string, f: { name: string; bytes: Buffer }, turn: number, made = false): string | undefined {
     const seen = inspectAttachment(f.bytes, f.name, "", Infinity).kind, kind = seen === "pdf" ? "pdf" : PHOTO_KINDS.includes(seen) ? "photo" : undefined;
     if (!kind || f.bytes.length > RECENT_LIMITS.chatBytes) return undefined;
+    for (const [who, last] of this.over) if (turn <= last && (chat === who || chat.startsWith(`${who}:`))) return undefined;
     this.sweep();
     const list = this.chats.get(chat) ?? [], called = plainName(f.name);
     let name = called;
@@ -69,9 +72,16 @@ export class RecentFiles {
     return (together.length > 1 ? together : fit.length > 1 && what === "either" ? fit : together).map(given);
   }
 
-  /** Everything of one account, or of all chats. */
-  forget(account?: string): void {
-    for (const [chat, list] of this.chats) if (account === undefined || chat.startsWith(`${account}:`)) this.drop(list, [...list]);
+  /** Everything of one account, of one of its chats ("account:chat"), or of all chats. */
+  forget(who?: string): void {
+    for (const [chat, list] of this.chats) if (who === undefined || chat === who || chat.startsWith(`${who}:`)) this.drop(list, [...list]);
+    if (who !== undefined) { this.over.delete(who); this.over.set(who, this.turns); if (this.over.size > 500) this.over.delete(this.over.keys().next().value!); }
+    this.tidy();
+  }
+  /** The one of this name, when they have the file of that name deleted. */
+  forgetOne(chat: string, name: string): void {
+    const list = this.chats.get(chat);
+    if (list) this.drop(list, list.filter((f) => f.name.toLowerCase() === plainName(name).toLowerCase()));
     this.tidy();
   }
 

@@ -395,7 +395,7 @@ export class PlatformChat {
     }), permissions: ["tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.forget_memory }));
     abilities.push(declare({ tool: compareFilesTool({ tenant: t, conversation: filesOf, web, files, hidden: cut.hidden }), permissions: ["tenant.files"], cost: "$0", perDay: ALLOWANCES.compare_files })); // pasted texts need no file
     if (filesOf) {
-      const k = keptFileTools({ tenant: t, conversation: filesOf, web, userText, hidden: cut.hidden });
+      const k = keptFileTools({ tenant: t, conversation: filesOf, web, userText, hidden: cut.hidden, gone: (name) => this.recent.forgetOne(chat, name) });
       abilities.push(
         declare({ tool: k.read, permissions: ["tenant.files"], cost: "$0", perDay: ALLOWANCES.read_file }),
         declare({ tool: k.forget, permissions: ["tenant.files"], cost: "$0", perDay: ALLOWANCES.forget_file }),
@@ -1237,7 +1237,7 @@ export class PlatformChat {
       if (this.work?.status(account)) did.add("list_jobs"); // one does run or wait
       const toBeClear = (r: string): string[] => {
         const untrue = promised(r);
-        const claims = bg ? [] : unbackedClaims(r, bears(r), Boolean(this.phones), unsure, { text: typed, ...(!o.voice && [...back, text].some(ordersFile) ? { file: request, onlyThat: Boolean(madeNone()) && r.length < 200 } : {}), known: (u) => web.vouched.has(u) || web.listed.has(u), earlier, waits: (said) => standsBehind(said, { waiting: waiting(), now: this.now(), ...(own() ? { zone: own()! } : {}) }) });
+        const claims = bg ? [] : unbackedClaims(r, bears(r), Boolean(this.phones), unsure, { text: typed, photos: handy.length > 0 || PDF_WORDS.test(text) || PHOTO_WORDS.test(text), ...(!o.voice && [...back, text].some(ordersFile) ? { file: request, onlyThat: Boolean(madeNone()) && r.length < 200 } : {}), known: (u) => web.vouched.has(u) || web.listed.has(u), earlier, waits: (said) => standsBehind(said, { waiting: waiting(), now: this.now(), ...(own() ? { zone: own()! } : {}) }) });
         return untrue ? withReminder(claims, untrue.note) : claims;
       };
       const modelSaid = card ? reply : undefined; // what the model said: the card's own words claim nothing

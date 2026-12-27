@@ -15,7 +15,7 @@ import { asksToBeReminded, sameTimes } from "./promises.ts";
 const DENIES = /\b(?:not|never|cannot|unable|if|would|want|should|shall|could)\b|\b(?:do|does|did|have|has|had|is|are|was|were|wo|ca|would|could|should)n['’]?t\b|\?/i;
 const NOT = new RegExp(`${DENIES.source}|\\b(?:once|when|need|before|after you|to set|earlier|already)\\b`, "i");
 /** The chat before this message: an alarm of an earlier one is still set, and a text sent yesterday was sent (E-1887). */
-export interface Before { text: string; /** Their words that ask for a file. */ file?: string; /** The whole answer is short and none was made: "Sent!" and "It's coming up" can only be about it. */ onlyThat?: boolean; /** Is this the address of a page that was found, or that they sent? */ known?: (url: string) => boolean; earlier: () => readonly Told[]; waits: (said: string) => boolean }
+export interface Before { text: string; /** Their words that ask for a file. */ file?: string; /** The whole answer is short and none was made: "Sent!" and "It's coming up" can only be about it. */ onlyThat?: boolean; /** Is a photo or PDF at hand, or do they write about one? */ photos?: boolean; /** Is this the address of a page that was found, or that they sent? */ known?: (url: string) => boolean; earlier: () => readonly Told[]; waits: (said: string) => boolean }
 /** An answer of the chat, and the message it answered. */
 export interface Told { text: string; asked?: string }
 const ABOUT_THEN = /^\W*(?:(?:so|and|ok|okay|wait|hey|hi|but)\W+)*(?:did|have|has|had|was|were|is|are|what|who|whom|why|(?:when|how) (?:did|was|were|is|are|have|has|do|does))\b/i;
@@ -104,6 +104,16 @@ const PEOPLE_TOOLS = ["important_dates", "keep_in_touch"], KEEPS = [...RECORD_TO
 const CUT = "(?:short ?cuts?|automations?)", OF_ONE = "(?:[\\w'’-]+ ){0,6}";
 /** The words for Apple's own builder were made and no file (ADR-0384). */
 const ONLY_WORDS = { did: "shortcut_words", told: /\b(?:paste|words)\b|\bdescribe a shortcut\b/i, note: "To be clear: there is no file this time, only the words to paste." };
+// The thing that was changed is the file itself: "I edited the caption for your photo", "I split the bill for the photos", "I turned your notes
+// into three pages" and "here is the edited version of your email" are about words.
+const WORKED = "(?:cropped|merged|combined|joined|rotated|turned|resized|brightened|darkened|sharpened|blurred|compressed|split|removed|taken out|filled (?:in|out)|edited|flipped|straightened)";
+const FILE_NOUN = "(?:pdfs?|photos?|pictures?|images?|forms?)\\b(?!['’]s|[ -](?:reminders?|captions?|shops?|days?|albums?|letters?|texts?|names?|titles?|ideas?|plans?|lists?|links?|events?|shoots?|books?|descriptions?|prompts?|night|of address|you (?:described|mentioned|listed))\\b)";
+const FILE_CHANGED = new RegExp([
+  `\\bI(?:['’]ve| have)? (?:just |now |also )*${WORKED} (?:(?!(?:of|for|from|about|with|in|on|to|at|into|by|and|or|through|over|as|so|bill|gaps?|text)\\b)[\\w-]+ ){0,4}(?:of )?(?:(?:your|the|these|those) )?${FILE_NOUN}`,
+  `\\bI(?:['’]ve| have)? (?:just |now |also )*(?:removed|taken out|rotated|turned|split) (?:(?:the )?(?:first|last|second|third) pages?\\b|(?:the )?pages? \\d)`,
+  `\\bhere(?:['’]s| is| are) (?:your|the) (?:[\\w-]+ ){0,2}(?:cropped|merged|combined|rotated|resized|edited|brighter|filled[- ](?:in|out)|black[- ]and[- ]white|compressed) (?:[\\w-]+ ){0,2}(?:${FILE_NOUN}|versions?\\b(?=\\W*$| of (?:your|the|this|that|both|all) (?:[\\w-]+ )?${FILE_NOUN}))`,
+  `\\b(?:your|the|both|all(?: the)?) (?:pdfs?|photos?|pictures?|images?|forms?|pages?) (?:is|are|has been|have been) (?:now |all )?(?:cropped|merged|combined|rotated|resized|brighter|filled[- ](?:in|out)|compressed)\\b`,
+].join("|"), "i");
 /**
  * `also`: other words for it, which say so only to someone who asked for that. `found`: what is handed over is a page, not something made here.
  * `instead`: another tool did something like it; the person is told what it is, unless the reply (`told`) says so itself.
@@ -111,7 +121,7 @@ const ONLY_WORDS = { did: "shortcut_words", told: /\b(?:paste|words)\b|\bdescrib
  * `news`: read also where the answer repeats what they told: "Logged! $9 for coffee" is of what they said and of what was done.
  * `cut`: about an iPhone shortcut, whose own doings may follow with a "when": only what stands before the claim can take it back.
  */
-const CLAIMS: { says: RegExp; also?: (sentence: string, before?: Before) => boolean; found?: typeof isFound; needs: readonly string[]; note: string; anywhere?: true; news?: true; cut?: true; instead?: { did: string; told: RegExp; note: string }; before?: { orders: (text: string) => boolean; same: (said: string, then: Told, about: boolean) => boolean; waits?: true } }[] = [
+const CLAIMS: { says: RegExp; /** Only where a photo or PDF is talked about. */ files?: true; also?: (sentence: string, before?: Before) => boolean; found?: typeof isFound; needs: readonly string[]; note: string; anywhere?: true; news?: true; cut?: true; instead?: { did: string; told: RegExp; note: string }; before?: { orders: (text: string) => boolean; same: (said: string, then: Told, about: boolean) => boolean; waits?: true } }[] = [
   { says: /\b(?:alarm|timer)\b[^.!?\n]{0,40}\b(?:is|has been|was|are)\b[^.!?\n]{0,12}\b(?:set|started|running|on)\b|\bI(?:'ve| have)? (?:just )?(?:set|started)\b[^.!?\n]{0,30}\b(?:alarm|timer)\b/i,
     needs: ["iphone_do", "time_log"], note: "To be clear: no alarm or timer was set on your iPhone.", before: { orders: asksToBeReminded, same: sameAlarm, waits: true },
     instead: { did: "set_reminder", told: /\b(?:texts?|messages?|remind\w*|in this chat)\b/i, note: "It comes as a text in this chat, not as a ringing alarm." } },
@@ -126,7 +136,7 @@ const CLAIMS: { says: RegExp; also?: (sentence: string, before?: Before) => bool
   { says: /(?:\bI(?:['’]ve| have)? (?:just |now |also )?(?:made|created|drawn|drew|designed|generated|attached)|\bhere(?:['’]s| is) (?:your|the))\b[^.!?\n]{0,40}?\b(?:pictures?|images?|drawings?|illustrations?|logos?|wallpapers?|qr codes?|gifs?|animations?|mp3s?|ring ?tones?|sound files?|calendar (?:files?|events?|invites?)|contact cards?)\b(?! (?:ideas?|prompts?|descriptions?|concepts?|suggestions?|you|that you|i (?:see|saw)))/i,
     needs: MAKES, note: "To be clear: no such file was made. Text “make it as a file” and I'll make it.", anywhere: true },
   // Work on a file they sent (ADR-0451): "I cropped your photo", "Here is the filled-in form".
-  { says: /\bI(?:['’]ve| have)? (?:just |now |also )?(?:cropped|merged|combined|joined|rotated|turned|resized|brightened|darkened|sharpened|blurred|compressed|split|removed|taken out|filled (?:in|out)|edited|flipped)\b[^.!?\n]{0,50}\b(?:pdfs?|photos?|pictures?|images?|pages?|forms?)\b|\bhere(?:['’]s| is| are) (?:your|the) (?:[\w-]+ ){0,2}(?:cropped|merged|combined|rotated|resized|edited|brighter|filled[- ](?:in|out)|black[- ]and[- ]white|compressed) (?:[\w-]+ ){0,2}(?:pdfs?|photos?|pictures?|images?|pages?|forms?|versions?)\b/i,
+  { says: FILE_CHANGED, files: true,
     needs: ["edit_pdf", "edit_photo", "make_document", "make_picture", "file_before"], note: "To be clear: the file was not changed. Send it again with what to change, and I'll do it.", anywhere: true },
   { says: LIST_CLAIM,
     needs: ["todo", "saved_links", ...PEOPLE_TOOLS], note: "To be clear: no list was changed just now." },
@@ -224,6 +234,7 @@ export function unbackedClaims(reply: string, did: ReadonlySet<string>, line = t
   const cutNow = did.has("make_shortcut") || did.has("read_shortcut"), its = (s: string) => (cutNow || did.has("shortcut_before")) && OF_A_SHORTCUT.test(s) || cutNow && /^\W*it\b/i.test(s);
   const ofCut = (c: typeof CLAIMS[number], s: string) => { const m = c.says.exec(s); return m !== null && aboutShortcuts(s) && !NOT.test(s.slice(0, m.index)) && !s.trim().endsWith("?"); };
   for (const c of CLAIMS) {
+    if (c.files && before?.photos === false) continue;
     if (!(line || c.anywhere) || c.needs.some((n) => did.has(n) || unsure.has(n))) continue;
     const claimed = (text: string) => sentencesOf(text).filter((s, i, all) => (c.cut ? ofCut(c, s) : ((c.says.test(s) && !NOT.test(s)) || c.also?.(s, before)) && !its(s)) && !c.found?.(s, all[i + 1], before));
     const said = claimed(c.news ? plain : own).filter((s) => c.anywhere || !facts || /\b(?:I|we|your)\b/i.test(s));
