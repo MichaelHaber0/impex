@@ -7,7 +7,8 @@ export type FakeStep =
   | { reply: string; tokens?: Partial<TokenCounts>; model?: string; stopReason?: StopReason; warnings?: string[]; toolCalls?: ToolCall[]; native?: unknown; rate?: RateInfo; sentChars?: number }
   | { fail: { status?: number; retryAfterMs?: number; transport?: Exclude<Transport, "abort">; message?: string; badOutput?: boolean; rate?: RateInfo; sentChars?: number } }
   | { crash: string } // simulates a bug in adapter code (plain TypeError)
-  | { delayMs: number; then: FakeStep };
+  | { delayMs: number; then: FakeStep }
+  | { after: Promise<unknown>; then: FakeStep }; // answers when the test says so: no race with a slow machine
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -38,6 +39,10 @@ export class FakeProvider implements ProviderAdapter {
   private async run(step: FakeStep, req: AdapterRequest): Promise<AdapterResult> {
     if ("delayMs" in step) {
       await sleep(step.delayMs, req.signal);
+      return this.run(step.then, req);
+    }
+    if ("after" in step) {
+      await step.after;
       return this.run(step.then, req);
     }
     if ("crash" in step) throw new TypeError(step.crash);

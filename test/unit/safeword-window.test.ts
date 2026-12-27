@@ -118,11 +118,13 @@ test("typed while a question waits, it answers that question and nobody else's; 
 });
 
 test("typed with more words while a task runs, only the words join it; with nothing running the page sends what is left", async (t) => {
-  const x = await server(t, [{ delayMs: 250, then: call("a", "get_datetime", {}) }, { reply: "Il est midi." }]);
+  const said = Promise.withResolvers<void>(); // the model waits until the words are in: checking the safeword took longer than a fixed pause once (E-2171)
+  const x = await server(t, [{ after: said.promise, then: call("a", "get_datetime", {}) }, { reply: "Il est midi." }]);
   await x.setWord();
   const run = await x.stream("What time is it?");
   const session = await x.until(() => run.events.find((e) => e.type === "session")?.session);
   const joined = (await x.post("/v1/steer", { session, text: `${WORD} answer in French` })).data;
+  said.resolve();
   assert.equal(joined.steered, true);
   assert.equal(joined.text, "answer in French");
   await run.done;
