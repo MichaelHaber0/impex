@@ -22,8 +22,10 @@ import { noteFiles, readsPrivateFile } from "../models/private-files.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
+import { besideCard, notSaid } from "../shared/reply-files.ts";
 import { type AskHim, isPlainObject, resultIsPrivate, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { currentTaskOrigin } from "./initiative.ts";
+import { asksForShortcut } from "../shortcuts/asked.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan, type PlanEvidence } from "./plan.ts";
 import { decideCompletion, enoughPlaces, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, handedOn, requestedDeliverables } from "./deliverables.ts";
@@ -979,7 +981,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // Not for a run nobody is watching: a goal session has its own acceptance gate (ADR-0183), a scheduled task a fixed job.
   const finishedMeans = opts.continues || opts.unattended ? undefined : acceptanceNote(objective);
   if (finishedMeans) newMessages.push({ role: "user", internal: true, text: finishedMeans });
-  const canMakeFiles = () => ["workspace_make", "write_document", "create_artifact", "workspace_write", "write_code", "write_file"].some((n) => opts.tools.get(n) !== undefined);
+  const canMakeFiles = () => (asksForShortcut(objective) ? ["make_shortcut"] : ["workspace_make", "write_document", "create_artifact", "workspace_write", "write_code", "write_file"]).some((n) => opts.tools.get(n) !== undefined);
   // Going on with a task ("continue", the fact IMPEX asked for), the file ordered then still counts, and so does what was made for it before (E-2012).
   const newFile = requestedDeliverables(objective).some((d) => d.requiresFile), fileOrder = opts.askedFor && !newFile ? opts.askedFor : objective;
   const orderWords = opts.askedFor && opts.askedFor !== objective ? `${opts.askedFor}\n${objective}` : words; // which playbook is in force does not hang on "go ahead"
@@ -1154,6 +1156,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const sources = new Set<string>([...(opts.earlier?.read ?? []), ...fetchedBefore(continuedTask)]); // pages this task read before it was continued, or an earlier session of its goal did
   const sourceExcerpts = new Map<string, string>();
   const artifacts = new Map<string, string>();
+  const cards = new Map<string, string>(); // a tool's own words that go out under the answer (ADR-0384), by name
   let researched = false;
   let ranSearch = false;
   const actionReceipts: ActionReceipt[] = [...(opts.earlier?.did ?? []), ...continuedTask.flatMap((message) =>
@@ -1403,9 +1406,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return said.replace(new RegExp(`\\[[^\\]\\n]*${id}[^\\]\\n]*\\](?=\\()`, "g"), () => `[${name}]`)
       .replace(new RegExp(`[^\\s()[\\]<>"'\`|*]{0,200}${id}(?:[./?#][^\\s()[\\]<>"'\`|*]*[\\p{L}\\p{N}])?`, "gu"), () => at);
   }, text);
-  const withDownloads = (text: string) => {
+  const withDownloads = (said: string) => {
+    const text = besideCard(said, [...cards.values()]);
     const missing = [...filesMade()].filter(([, path]) => !text.includes(path)).map(([name, path]) => `[${name}](${path})`);
-    return missing.length ? [text, ...missing].filter(Boolean).join("\n\n") : text;
+    for (const card of cards.values()) missing.push(notSaid(card, text));
+    return missing.some(Boolean) ? [text, ...missing].filter(Boolean).join("\n\n") : text;
   };
   // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out
   // that is not the normal finish: a limit, or a model call that failed while checking the answer or finishing a cut-off
@@ -1908,7 +1913,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const said = withDownloads(problem ? instead(problem, proposed) : led!.text) + note + deliverableNote(askingHim ? deliverables.filter((d) => d.made) : deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
-        if (keep) newMessages.push(problem || note || answer !== wrote || artifacts.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
+        if (keep) newMessages.push(problem || note || answer !== wrote || artifacts.size || cards.size || (draft !== undefined && isAck(r.text)) || proposed !== written || (led && led.text !== proposed)
           ? { role: "assistant", text: said + setupLinks }
           : { ...assistant, text: assistant.text + setupLinks });
         else if (nudge && newMessages.at(-1) === nudge) {
@@ -2240,6 +2245,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           project.saw(call.name, call.input, result.text);
         }
         if (step.ok) for (const a of result.artifacts ?? (result.artifact ? [result.artifact] : [])) artifacts.set(a.path, a.name);
+        if (step.ok && result.card) cards.set(result.card.name, result.card.text);
         // A control that counts what really ran (a playbook go-ahead's daily limit, ADR-0105) hears it here, after the
         // governor and approval, never for a call that was held, refused or declined. An unknown outcome counts.
         if (ran && !priorAttempt && valid.ok) {
@@ -2277,7 +2283,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             } else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
           }
         }
-        const untrusted = ran && (result.outside === true || (tool?.untrustedOutput && valid.ok && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)))));
+        const untrusted = ran && (result.outside === true || (tool?.untrustedOutput && valid.ok && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && (!result.isError || tool.ownErrors) && !safeBool(() => !tool.trustedResult!(result.text)))));
         if (untrusted) {
           tainted = true;
           record.tainted = true;
