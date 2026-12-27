@@ -8,7 +8,9 @@ const CAP_S = 30;
 /** Runs `code` in its own process (`src` is the address of the source folder); resolves with what it printed, or with "ended" when it took more than it may. `flags` are Node's; `mb` is for a test that itself makes large files in there. */
 export function underCap(code: string, seconds = CAP_S, flags: readonly string[] = [], mb = CAP_MB): Promise<{ out: string; end: string }> {
   const src = new URL("../../src/", import.meta.url).href;
-  const child = spawn(process.execPath, [...flags, "--input-type=module", "-e", `const src = ${JSON.stringify(src)};\n${code}`], { stdio: ["ignore", "pipe", "pipe"] });
+  // Without V8's background threads: Node 24 can hang in process.exit() for good when one of them waits for a clean-up of memory that only the main
+  // thread can do (E-2278, nodejs/node#54918). Under load that was 8 of 176 runs, and 0 of 315 with this.
+  const child = spawn(process.execPath, ["--single-threaded", ...flags, "--input-type=module", "-e", `const src = ${JSON.stringify(src)};\n${code}`], { stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   let end = "";
   child.stdout.on("data", (d: Buffer) => { out += d; });
