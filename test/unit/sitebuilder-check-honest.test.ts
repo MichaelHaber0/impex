@@ -163,3 +163,32 @@ test("E-1980 review: a note that says what is not real yet is there for its read
   put({ "assets/main.js": "", "index.html": home.replaceAll('<p class="notice"', '<p hidden class="notice"') });
   assert.match((await hidden()).join("\n"), /^major 1 of the 2 notes/);
 });
+
+test("E-2207, live on Windows 2026-12-27: the builder's own sample notes can be read wherever they stand, the colour band included", opts, async () => {
+  for (const [mood, brand] of [["warm", "#7a3f22"], ["bold", "#1d4ed8"], ["elegant", "#f2c94c"]] as const) {
+    const spec = specSchema.parse({
+      name: "Sample Roast Co.", description: "Sample website for a small coffee roaster.", design: { mood, brand },
+      pages: [{ slug: "", title: "Home", description: "Small-batch coffee roasted fresh.", sections: [
+        { type: "hero", sample: true, title: "Coffee roasted in small batches", text: "A placeholder roaster." },
+        { type: "features", sample: true, title: "Why our coffee", items: [{ title: "Roasted to order", text: "Within 24 hours." }, { title: "Single origin", text: "From named farms." }] },
+        { type: "cta", sample: true, title: "Serve our coffee in your cafe", text: "Weekly delivery for cafes.", action: { label: "See why", href: "#features-2" } },
+      ] }],
+    });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "site-notes-")); roots.push(root);
+    const { files, starters } = renderSite(spec, { now: new Date("2026-12-24T00:00:00Z") });
+    for (const [f, text] of [...files, ...starters]) { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text); }
+    const found = (await quick(root)).findings.filter((f) => /contrast|notice-hidden/.test(f.id));
+    assert.deepEqual(found.map((f) => `${f.id}: ${f.message}`), [], `${mood} ${brand}`);
+  }
+});
+
+test("E-2207: a page says once what a sample note means; the sections after it carry the short one, and each still says it", () => {
+  const spec = specSchema.parse({ name: "Roast", description: "A sample roaster.", pages: ["", "about"].map((slug) => ({ slug, title: slug || "Home", description: "A sample page.", sections: [
+    { type: "hero", sample: true, title: "Coffee" }, { type: "text", sample: true, title: "Story", body: "A placeholder story." }, { type: "cta", sample: true, title: "Visit", action: { label: "Home", href: "/index.html" } }] })) });
+  const { files } = renderSite(spec, { now: new Date("2026-12-24T00:00:00Z") });
+  for (const f of ["index.html", "about.html"]) {
+    const html = files.get(f)!;
+    assert.equal(html.match(/<strong>Sample content\.<\/strong>/g)?.length, 3, f);
+    assert.equal(html.match(/Replace this with real information before publishing/g)?.length, 1, f);
+  }
+});
