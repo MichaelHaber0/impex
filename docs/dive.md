@@ -20,6 +20,15 @@ Open Dive from the tray and choose other keys, or close that program and IMPEX t
 - "Where do I turn on dark mode here?" It draws an arrow and a note and leaves the click to you.
 - "Rename these files the way the first one is named." "No, the other column." "Stop."
 
+## A goal
+Say what you want and that it should go on to the end ("play this game until you win", "fill in the whole form"), or type `/goal` and the goal. Dive then goes on by
+itself: it looks, acts, checks, and tries another way when one fails. It ends when it has seen twice that the goal is reached, when it finds no way after several tries, or when you press
+Stop. There is no limit on time or steps, but Google's free allowance has one: when it is used up Dive goes on slowly without pictures and tries Google again every few minutes.
+
+**Games.** It can hold keys down, turn the view with the mouse and click where the mouse is. It gets about one picture a second and needs a second or more to think, so card, board, puzzle,
+turn-based and slow point-and-click games are what it is made for. Shooters, racing and anything that needs quick reactions are too fast for it. Games with a guard against
+cheating programs may block it or your account: do not use it in online games. No game has been played through with it yet.
+
 ## You stay in charge
 | You want | Do this |
 |-|-|
@@ -34,10 +43,12 @@ Open Dive from the tray and choose other keys, or close that program and IMPEX t
 - **With questions**: if you asked for exactly this send or delete yourself, it goes on after 5 seconds unless you say no. If you did not ask for it, it waits for your click, or for "yes" typed into its box. A "yes" that it only hears does not count, because a video could say it.
 - When you click or type somewhere else while it asks, it waits until you come back.
 - While you type into its box it does nothing. Send your words and it goes on with them.
-- It never types passwords, never opens password managers and never presses in IMPEX's own window, where its own limits stand. A payment needs one click from you.
-- It does not look while a password manager or a page with passwords can be seen anywhere on the screen, and says so. It looks again by itself once that is gone.
+- **Passwords**: without questions it works in your password manager and on sign-in pages. It lets the manager fill the fields, or copies the password there and pastes it into the
+  password field; it pastes it nowhere else, and never presses "Show password". It types a password only if you said it yourself. With questions it leaves all of this to you.
+- It never presses in IMPEX's own window, where its own limits stand. A payment needs one click from you.
+- It gets no picture while a password manager or a page with passwords can be seen anywhere on the screen, and says so. Without questions it goes on by the names of the buttons, which is slower; what looks like a password is left out of them. It looks again by itself once that is gone.
 - It keeps nothing it saw or heard. If you say "remember that I use Firefox", it keeps that sentence; the settings can forget all of them.
-- After 15 quiet minutes it closes by itself. When IMPEX restarts, Dive finds it again for ten minutes; after that, press Enter to connect.
+- After 15 quiet minutes it closes by itself, without questions after an hour, and never while it works on a goal. When IMPEX restarts, Dive finds it again for ten minutes; after that, press Enter to connect.
 
 ## What it needs
 - To see and draw: the IMPEX window. For Live also the free Gemini key that IMPEX already uses (`GEMINI_API_KEY`). It costs nothing as long as
@@ -46,7 +57,7 @@ Open Dive from the tray and choose other keys, or close that program and IMPEX t
   not see either: IMPEX cannot tell there whether passwords are on the screen.
 
 ## What it cannot do
-- It looks about once a second, so it misses things that move fast. There is one mouse, so you see your own pointer move.
+- It looks about once a second, so it misses things that move fast, and it does not win fast games. There is one mouse, so you see your own pointer move.
 - Work on the iPhone or by text message. Apple lets no app see or press other apps, and a text message has no screen.
 - Know every button. It reads names, best in English. If a button lies about what it does, or has only a picture, watch the step and press Stop.
 - Go on when Google's free allowance is used up: it then says so and goes on in the private way.

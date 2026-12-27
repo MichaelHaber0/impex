@@ -45,6 +45,7 @@ function start(t: TestContext, o: { autonomy?: Autonomy; settings?: z.input<type
     move: async (p) => { await op("move"); world.did.push(`move ${p.x},${p.y}`); }, drag: async () => { await op("drag"); world.did.push("drag"); }, scroll: async (_p, n) => { await op("scroll"); world.did.push(`scroll ${n}`); },
     type: async (text, nl, was) => { await op("type"); still(was, world.focus); world.did.push(`type ${text} (${nl})`); return text.length; }, keys: async (c, was) => { await op("keys"); still(was, world.focus); world.did.push(`keys ${c.map((k) => k.join("+")).join(" ")}`); },
     at: async (p) => { await world.before?.("at"); return { ...world.under, ...p, front: world.front }; }, focus: async () => { await world.before?.("focus"); return { ...(world.focus ? { control: world.focus } : {}), front: world.front }; },
+    hold: async (c, ms, was) => { await op("hold"); still(was, world.focus); world.did.push(`hold ${c.join("+")} ${ms}`); }, turn: async (x, y) => { await op("turn"); world.did.push(`turn ${x},${y}`); }, cursor: async () => ({ x: 7, y: 8 }),
     front: async () => world.front, controls: async () => ({ front: world.front, items: world.items?.map((i) => ({ ...i, x: 500, y: 250, on: true })) ?? [{ name: "Save", type: "Button", x: 500, y: 250, on: true }, { name: "Old", type: "Button", x: 10, y: 10, on: false }] }),
     open: async (w) => { await op("open"); world.did.push(`open ${w}`); return w; }, close: () => void world.did.push("close"),
   };
@@ -838,4 +839,111 @@ test("IMPEX set back to asking counts at the next step, not at the next opening"
   assert.equal(d.of("review")[0]!.hold, true);
   d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: false });
   await p;
+});
+
+test("a goal: it is asked to go on until it sees twice that it is reached, and the goal is the user's own sentence", async (t) => {
+  let clock = 1_000_000;
+  const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); } };
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const g = start(t, { settings: { asks: false }, parts: { now: () => clock } });
+  const ev = g.brains[0]!.ev, told = () => g.brains[0]!.told.filter((x) => x.includes("From IMPEX"));
+  ev.ready();
+  g.session.from({ t: "text", text: "play the whole game to the end" });
+  await g.act({ do: "click", x: 500, y: 500, target: "Save" });
+  await on(6000);
+  assert.equal(told().length, 1);
+  assert.match(told()[0]!, /"play the whole game to the end"/);
+  ev.thinking(true);
+  await on(30_000);
+  assert.equal(told().length, 1, "never in the middle of its thinking");
+  ev.thinking(false);
+  const goal = (state: string) => ev.call({ id: "g", name: "goal", args: { state, why: "the credits run" } });
+  assert.match(String((await goal("reached")).result), /Look at the screen/);
+  await g.act({ do: "click", x: 500, y: 500, target: "Save" });
+  assert.match(String((await goal("reached")).result), /Look at the screen/, "something was done in between: it looks again");
+  assert.match(String((await goal("reached")).result), /Tell the user/);
+  await on(60_000);
+  assert.equal(told().length, 1, "reached: nobody asks any more");
+  assert.match(g.of("note").at(-1)!.text, /^Done \(2 steps, \d+ min\)\.$/);
+  assert.equal(g.logs.some((l) => JSON.stringify(l).includes("credits")), false, "nothing of it in the log");
+  await g.act({ do: "click", x: 500, y: 500, target: "Save" });
+  await on(20_000);
+  assert.equal(told().length, 1, "the same sentence does not begin again by itself");
+});
+
+test("a goal ends honestly when nothing moves, and at once with Stop", async (t) => {
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const on = async (ms: number) => { for (let i = 0; i < ms / 1000; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); } };
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } });
+  const told = () => d.brains[0]!.told.filter((x) => x.includes("From IMPEX")).length;
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "fill in this long form for me" });
+  await d.brains[0]!.ev.call({ id: "g", name: "goal", args: { state: "set" } });
+  await on(12 * 60_000);
+  assert.ok(told() >= 9 && told() <= 11, String(told()));
+  assert.match(d.of("note").at(-1)!.text, /I could not finish it .*no more steps/);
+  d.session.from({ t: "text", text: "keep playing until you win" });
+  await d.act({ do: "click", x: 500, y: 500, target: "Save" });
+  d.session.from({ t: "text", text: "/goal sort these pictures" });
+  await on(6000);
+  assert.match(d.brains[0]!.told.at(-1)!, /"sort these pictures"/);
+  const before = told();
+  d.session.from({ t: "stop" });
+  d.session.from({ t: "text", text: "what time is it" });
+  await on(60_000);
+  assert.equal(told(), before);
+});
+
+test("for a game: keys held down, the mouse turned from where it is, a click where it is", async (t) => {
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "game", title: "A game" }, under: { name: "", type: "Pane" }, focus: { name: "A game", type: "Window" } } });
+  const r = await d.act({ do: "hold", keys: "shift+w", amount: 2.5 }, { do: "turn", dx: -300, dy: 20 }, { do: "click" });
+  assert.match(String(r.result), /1\. hold shift\+w for 2\.5 s: done\.\n2\. turn: done\.\n3\. click.*done/);
+  assert.deepEqual(d.world.did.slice(-3), ["hold shift+w 2500", "turn -300,20", "left1 7,8"]);
+  assert.match(String((await d.act({ do: "click", target: "Start" })).error), /Give x and y/, "it aims at something and says no place");
+  assert.match(String((await d.act({ do: "hold", keys: "w a" })).error), /down together/);
+  d.world.focus = { name: "Send", type: "Button" };
+  assert.match(String((await d.act({ do: "hold", keys: "y" })).error ?? ""), /./, "held keys are judged like pressed ones");
+});
+
+test("Google's live model refuses in the middle: it goes on without it and comes back later", async (t) => {
+  const d = start(t);
+  d.brains[0]!.ev.ready();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  d.brains[0]!.ev.ended("quota exhausted", true);
+  assert.deepEqual(d.brains.map((b) => b.kind), ["live", "private"]);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(d.brains.map((b) => b.kind), ["live", "private", "live"]);
+  const notes = d.of("note").length;
+  d.brains[2]!.ev.ended("quota exhausted", true);
+  assert.deepEqual([d.brains.length, d.of("note").length], [4, notes], "again without it, and the user is not told a second time");
+  t.mock.timers.tick(60_000);
+  assert.equal(d.brains.length, 4, "it waits longer each time");
+  t.mock.timers.tick(60_000);
+  assert.equal(d.brains.length, 5);
+});
+
+test("a password manager in front: no picture, but the names of its buttons without anything secret, and the step is done", async (t) => {
+  const items = [{ name: "GitHub", type: "ListItem" }, { name: "Tr0ub4dor&3", type: "ListItem" }, { name: "Copy password", type: "Button" }];
+  const world = { front: { app: "keepassxc", title: "Safe.kdbx - KeePassXC" }, under: { name: "Copy password", type: "Button" }, items };
+  const d = start(t, { settings: { asks: false }, world });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "sign me in to GitHub" });
+  await sleep(20);
+  const before = d.brains[0]!.seen;
+  const r = String((await d.act({ do: "click", x: 500, y: 500, target: "Copy password" })).result);
+  assert.match(r, /"Copy password": done/);
+  assert.match(r, /no picture for now[^]*1\. ListItem "GitHub"[^]*2\. Button "Copy password"/);
+  assert.doesNotMatch(r, /Tr0ub4dor|kdbx/);
+  assert.equal(d.brains[0]!.seen, before, "no picture went out");
+  // What was copied goes into the password field and nowhere else.
+  d.world.front = { app: "chrome", title: "Sign in to GitHub" };
+  d.world.focus = { name: "Username", type: "Edit" };
+  assert.match(String((await d.act({ do: "keys", keys: "ctrl+v" })).error), /password may have been copied/);
+  d.world.focus = { name: "Password", type: "Edit", password: true };
+  assert.match(String((await d.act({ do: "keys", keys: "ctrl+v" })).result), /done/);
+  d.world.front = world.front;
+  d.world.under = { name: "Tr0ub4dor&3", type: "ListItem" };
+  assert.doesNotMatch(JSON.stringify(await d.act({ do: "click", x: 1, y: 1, target: "the second line" })), /Tr0ub4dor/);
+  assert.match(String((await start(t, { world }).act({ do: "click", x: 1, y: 1 })).error), /holds passwords/, "with questions it stays closed");
 });

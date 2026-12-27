@@ -1151,6 +1151,25 @@ public static class ImpexHands
         t.IsBackground = true;
         t.Start();
         t.Join(15000);
+        list.AddRange(OnDesktop());
+        return list;
+    }
+    /** Games and programs whose sign is only on the desktop. A link to a page or anything else than a program is left out. */
+    static List<KeyValuePair<string, string>> OnDesktop()
+    {
+        var list = new List<KeyValuePair<string, string>>();
+        foreach (var place in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory })
+        {
+            try
+            {
+                foreach (string f in Directory.GetFiles(Environment.GetFolderPath(place)))
+                {
+                    string end = Path.GetExtension(f).ToLowerInvariant();
+                    if (end == ".lnk" || (end == ".url" && Regex.IsMatch(File.ReadAllText(f), @"(?im)^URL=(?:steam://rungameid/|com\.epicgames\.launcher://apps/)"))) list.Add(new KeyValuePair<string, string>(Clean(Path.GetFileNameWithoutExtension(f)), f));
+                }
+            }
+            catch (Exception) { }
+        }
         return list;
     }
     static string Open(string what)
@@ -1176,8 +1195,10 @@ public static class ImpexHands
                 return new { a, score };
             }).Where(r => r.score < 9);
             var best = ranked.OrderBy(r => r.score).ThenBy(r => r.a.Key.Length).FirstOrDefault();
+            if (best == null) { apps = InStartMenu(); best = ranked.OrderBy(r => r.score).ThenBy(r => r.a.Key.Length).FirstOrDefault(); } // installed meanwhile
             if (best == null) throw new HandsProblem("No app called \"" + Cut(what, 80) + "\" is installed.", "failed");
-            Process.Start(new ProcessStartInfo("explorer.exe", "shell:AppsFolder\\" + best.a.Value) { UseShellExecute = false });
+            // What stands on the desktop is a file, what stands in the Start menu an id.
+            Process.Start(new ProcessStartInfo("explorer.exe", Path.IsPathRooted(best.a.Value) && File.Exists(best.a.Value) ? "\"" + best.a.Value + "\"" : "shell:AppsFolder\\" + best.a.Value) { UseShellExecute = false });
             opened = best.a.Key;
         }
         // Until its window is there, at most a few seconds; an app that was open already comes to the front.
@@ -1289,7 +1310,7 @@ public static class ImpexHands
             {
                 if (!Bool(m, "here")) Glide(x, y);
                 int n = Int(m, "notches");
-                for (int i = 0; i < Math.Min(30, Math.Abs(n)); i++) { Check(); Send(Mouse(WHEEL, 0, 0, n > 0 ? -120 : 120)); Thread.Sleep(speed == 2 ? 12 : 35); }
+                for (int i = 0; i < Math.Min(100, Math.Abs(n)); i++) { Check(); Send(Mouse(WHEEL, 0, 0, n > 0 ? -120 : 120)); Thread.Sleep(speed == 2 ? 12 : 35); }
                 return null;
             }
             case "type":
@@ -1344,6 +1365,30 @@ public static class ImpexHands
                 }
                 return null;
             }
+            case "hold":
+            {
+                KeysOutside();
+                Follows(GetForegroundWindow());
+                StillThere(m, delegate() { return AutomationElement.FocusedElement; }, GetForegroundWindow());
+                IntPtr where = GetForegroundWindow();
+                var down = new List<ushort>();
+                try
+                {
+                    foreach (object k in (IEnumerable)m["chord"]) foreach (ushort vk in KeysOf(Convert.ToString(k))) if (!down.Contains(vk)) { down.Add(vk); Send(Key(vk, 0)); }
+                    // Another window that comes up must not get the key.
+                    for (long until = Now() + Math.Min(60000, Int(m, "ms")); Now() < until && GetForegroundWindow() == where; ) Pause((int)Math.Max(1, Math.Min(30, until - Now())));
+                }
+                finally { for (int i = down.Count - 1; i >= 0; i--) Send(Key(down[i], KEY_UP)); }
+                return null;
+            }
+            case "turn":
+            {
+                KeysOutside();
+                int dx = Int(m, "dx"), dy = Int(m, "dy"), parts = Math.Max(1, Math.Min(60, (Math.Abs(dx) + Math.Abs(dy)) / 25)), atX = 0, atY = 0;
+                for (int i = 1; i <= parts; i++) { Check(); int nx = dx * i / parts, ny = dy * i / parts; Send(Mouse(MOVE, nx - atX, ny - atY, 0)); atX = nx; atY = ny; Thread.Sleep(8); }
+                return null;
+            }
+            case "cursor": { POINT c; GetCursorPos(out c); return Map("x", c.X, "y", c.Y); }
             case "open": return Map("opened", Open(Str(m, "what")));
             default: throw new HandsProblem("Unknown request.", "failed");
         }

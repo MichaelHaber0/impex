@@ -17,11 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-27: IMPEX Dive without permission questions (Claude Code, branch claude/project-thread-ldmy06; ADR-0394)
+## 2026-12-27: IMPEX Dive without permission questions, with goals and password managers (Claude Code, branch claude/project-thread-ldmy06; ADR-0394, 0442, 0443)
 - Changed: `judge` in `src/dive/policy.ts` (`unasked`, kind `pay`, `go`), `keepsForThemselves` in `words.ts`, `steps.ts`, setting `asks` in `store.ts` and the bar, the prompt. The hint about taken keys is said once.
 - Verified: unit tests of Dive, the real window on Linux with a pretend Google; GitHub's Windows closes Notepad without a yes.
-- Not verified: the owner's PC with Google's real model.
-- Open: password managers and password fields are still refused; that part comes next.
+- Also: `src/dive/goal.ts`, steps `hold`, `turn`, a click where the mouse is, programs on the desktop by name; `mayBeNamed` and `copies` in `policy.ts`; Google's model is asked again after a refusal.
+- Not verified: the owner's PC with Google's real model, a real password manager, any game played through.
+- Trap: a new way to copy or show text in a password window needs a look at `copies` and `mayBeNamed` first.
 
 ## 2026-12-27: the status page says whether IMPEX Dive works here (Claude Code, branch claude/project-thread-ldmy06; E-1839)
 - Changed: `src/desktop/electron/dive/dive.cjs` (`up`, `report`), `POST /v1/dive/keys` in `src/dive/dive.ts`, row "Dive" in `src/setup/status.ts`, the bar, a hint in `src/http/web/app.js`.

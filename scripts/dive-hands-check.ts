@@ -39,6 +39,7 @@ $one = New-Object Windows.Forms.TextBox; $one.AccessibleName = 'One line'; $one.
 $f.Controls.AddRange(@($name, $secret, $press, $delete, $ask, $list, $one))
 $press.Add_MouseUp({ param($s, $e) Say @{ e = 'click'; b = "$($e.Button)" } })
 $name.Add_TextChanged({ Say @{ e = 'text'; v = $name.Text } })
+$f.KeyPreview = $true; $f.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'F7') { Say @{ e = 'keydown' } } }); $f.Add_KeyUp({ param($s, $e) if ($e.KeyCode -eq 'F7') { Say @{ e = 'keyup' } } })
 $list.Add_MouseWheel({ param($s, $e) Say @{ e = 'wheel'; v = $e.Delta } })
 $f.Add_LocationChanged({ Say @{ e = 'at'; x = $f.Left; y = $f.Top } })
 $f.Add_Shown({ [void][F.I]::ShowWindow($f.Handle, 1); [void][F.I]::ShowWindow($f.Handle, 5); [void][F.I]::SetForegroundWindow($f.Handle); $f.Activate(); # a program started hidden has its window hidden too
@@ -152,6 +153,41 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await until("the window moved", 3000, () => { const a = seen.findLast((s) => s.e === "at"); return Boolean(a) && Math.abs(a!.x - 210) <= 3 && Math.abs(a!.y - 140) <= 3; }).catch(() => { throw new Error(`it is at ${JSON.stringify(seen.findLast((s) => s.e === "at"))}`); });
     await hands.drag({ x: title.x + 90, y: title.y + 60 }, title);
     await sleep(300);
+  }],
+  ["for games: a key stays down as long as it should and is let go with Stop, and the mouse turns from where it is (ADR-0442)", async () => {
+    await arm();
+    await hands.click(mid("One line"), "left", 1);
+    const of = (e: string) => seen.filter((s) => s.e === e).length;
+    let began = Date.now();
+    await hands.hold(["f7"], 900);
+    const long = Date.now() - began;
+    await until("down and up", 3000, () => of("keydown") >= 1 && of("keyup") === 1);
+    expect(long >= 880 && long < 4000, `held for ${long} ms`);
+    began = Date.now();
+    const held = code(hands.hold(["f7"], 20_000));
+    await until("down again", 5000, () => of("keydown") >= 2);
+    hands.stop();
+    expect(await held === "stopped", "Stop did not end it");
+    await until("let go", 2000, () => of("keyup") === 2);
+    const stopped = Date.now() - began;
+    await arm();
+    const a = await hands.cursor();
+    await hands.turn(-120, 60);
+    await sleep(100);
+    const b = await hands.cursor();
+    expect(b.x < a.x - 40 && b.y > a.y + 15, `the mouse went from ${JSON.stringify(a)} to ${JSON.stringify(b)}`);
+    return `held ${long} ms; let go ${stopped} ms after the start by Stop; turned by ${b.x - a.x}, ${b.y - a.y}`;
+  }],
+  ["a program whose sign is only on the desktop is opened by its name", async () => {
+    const make = spawn("powershell.exe", ["-NoProfile", "-Command", "$d = [Environment]::GetFolderPath('Desktop'); $l = (New-Object -ComObject WScript.Shell).CreateShortcut(\"$d\\Zebra Quest.lnk\"); $l.TargetPath = \"$env:WINDIR\\System32\\charmap.exe\"; $l.Save()"], { windowsHide: true });
+    await new Promise((r) => make.on("exit", r));
+    await arm();
+    const opened = await hands.open("Zebra Quest");
+    const front = await hands.front();
+    expect(opened === "Zebra Quest" && front.app === "charmap", `${opened}: ${JSON.stringify(front)}`);
+    await hands.keys([["alt", "f4"]]);
+    await sleep(500);
+    return "the shortcut made a moment ago";
   }],
   ["the user takes the mouse: it lets go at once, and says when they are done", async () => {
     await arm([], "deliberate");

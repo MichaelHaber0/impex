@@ -4,8 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Act, forGoogle, parseKeys, Step, toolsFor, toPixel, toShare } from "../../src/dive/actions.ts";
-import { enterSends, isPasswordWindow, judge, mustSay, standingRule, takesLines, type Control, type Decision, type FileThere, type Situation } from "../../src/dive/policy.ts";
+import { Act, forGoogle, MAX_STEPS, parseKeys, Step, toolsFor, toPixel, toShare } from "../../src/dive/actions.ts";
+import { copies, enterSends, isPasswordWindow, judge, mayBeNamed, mustSay, standingRule, takesLines, type Control, type Decision, type FileThere, type Situation } from "../../src/dive/policy.ts";
 import { meansMany, saysNo, saysStop, saysYes, wantsKept } from "../../src/dive/words.ts";
 import { createDirectiveStore, type DirectiveAction } from "../../src/directives/store.ts";
 
@@ -137,7 +137,7 @@ test("places, keys and the tool list", () => {
   assert.deepEqual(parseKeys("ctrl++"), [["ctrl", "+"]]);
   assert.throws(() => parseKeys("banana"), /no key "banana"/);
   assert.equal(Act.parse({ steps: [{ do: "click", x: "1200", y: -4, target: null }] }).steps[0]!.x, 1000, "a slip beside the screen is brought back to its edge");
-  assert.throws(() => Act.parse({ steps: Array.from({ length: 13 }, () => ({ do: "wait" })) }));
+  assert.throws(() => Act.parse({ steps: Array.from({ length: MAX_STEPS + 1 }, () => ({ do: "wait" })) }));
   assert.deepEqual(toolsFor({ hands: false, pictures: false }).map((t) => t.name), ["show", "remember", "style"]);
   const g = JSON.stringify(forGoogle(toolsFor({ hands: true, pictures: true }), "BLOCKING"));
   assert.match(g, /"type":"OBJECT"/);
@@ -700,4 +700,48 @@ test("without questions \"ask me first\" in any words keeps the step for the use
     ["just draft a mail to Sam", "send"], ["write Sam a mail without sending it", "send"], ["write the message to Sam and show it to me", "send"], ["get the mail to Sam ready to send", "send"], ["stop before you press send", "send"], ["check with me before deleting the photos", "delete"]];
   for (const [words, kind] of kept) { const d = click(names[kind], { words, unasked: true, composed: true }); assert.ok(d.do === "review" && d.hold, words); }
   for (const [words, kind] of [["send Sam a mail that I'm late", "send"], ["delete the old photos", "delete"], ["show me the weather and then send Sam a mail", "send"], ["restart the computer", "end"]] as const) { const d = click(names[kind], { words, unasked: true, composed: true }); assert.ok(d.do === "review" && !d.hold, words); }
+});
+
+test("without questions \"don't ask me\" and what somebody else is told keep nothing back, and an amount of money does", () => {
+  const goes = (words: string, title = "Compose - Example") => { const d = click("Send", { front: { app: "chrome", title }, words, unasked: true, composed: true }); return d.do === "review" && !d.hold; };
+  for (const w of ["don't ask me, just send it", "send it, no need to ask me", "just write Sam that I'm late and send it", "tell Sam to wait for me and send it", "text Sam: ask me tomorrow", "email Sam and don't forget to share the link", "send it without asking me again"]) assert.ok(goes(w), w);
+  for (const w of ["write to Sam but hold it", "write to Sam and stop there", "send it at six", "mail to Sam, but not now", "get my ok before the mail goes", "tell Sam to come at six but ask me first", "send mom 50 dollars", "send $20 to Sam"]) assert.ok(!goes(w), w);
+  assert.ok(goes("send Sam a mail that he owes me 20 dollars", "Inbox - Gmail - Google Chrome"), "a mail about money is a mail");
+});
+
+test("without questions a review, a pull request, a list and the volume cost nothing", () => {
+  const costs = (name: string, title: string) => { const d = click(name, { front: { app: "chrome", title }, unasked: true, composed: true }); return d.do === "review" && d.kind === "pay"; };
+  for (const [name, title] of [["Submit review", "Fix payment rounding by sam - Pull Request #4 - GitHub"], ["Create pull request", "Comparing order-form - GitHub"], ["Send", "Messages - eBay"], ["Send", "Messages with Anna - Etsy"], ["OK", "Purchase list.xlsx - Excel"], ["Boost", "Volume mixer"]] as const) assert.equal(costs(name, title), false, `${name} on ${title}`);
+  for (const [name, title] of [["Send", "PayPal: Send - messages"], ["Boost", "Your page - Facebook"], ["Submit", "Payment - City of Austin"]] as const) assert.equal(costs(name, title), true, `${name} on ${title}`);
+});
+
+const vault = { app: "keepassxc", title: "Safe.kdbx - KeePassXC" }, field = { name: "Password", type: "Edit", password: true };
+test("without questions Dive works in a password manager and at a sign-in, and no password gets into the open (ADR-0443)", () => {
+  const free = { unasked: true, words: "sign me in to GitHub" };
+  for (const name of ["GitHub", "Copy password", "Auto-Type", "Unlock", "Copy username"]) { assert.equal(click(name, { front: vault, ...free }).do, "allow", name); assert.equal(click(name, { front: vault }).do, "refuse", `${name} with questions`); }
+  for (const name of ["Show password", "Reveal password", "Toggle password visibility"]) assert.equal(click(name, { front: vault, ...free }).do, "refuse", name);
+  assert.equal(click("Copy password", { ...free }).do, "allow", "the manager's little window in a page");
+  assert.equal(click("Export vault", { front: vault, ...free }).do, "review");
+  const paste = { step: { do: "keys", keys: "ctrl+v" }, ...free, secretCopied: true };
+  assert.equal(at({ ...paste, control: field }).do, "allow");
+  assert.equal(at({ ...paste, control: { name: "Search", type: "Edit" } }).do, "refuse", "there the picture would show it");
+  assert.equal(at({ ...paste, control: undefined }).do, "refuse");
+  assert.equal(click("Paste", { ...free, secretCopied: true }).do, "refuse");
+  assert.equal(at({ ...paste, secretCopied: false, control: { name: "Search", type: "Edit" } }).do, "allow");
+  assert.equal(at({ step: { do: "keys", keys: "ctrl+c" }, ...free, control: field }).do, "refuse", "nothing is copied out of it");
+  assert.equal(at({ step: { do: "keys", keys: "ctrl+v" }, control: field }).do, "refuse", "with questions");
+  assert.equal(at({ step: { do: "type", text: "made-up-one" }, ...free, control: field }).do, "refuse", "a model writes no password of its own");
+  assert.equal(at({ step: { do: "type", text: "made-up-one" }, unasked: true, words: "the password is made-up-one", control: field }).do, "allow", "the user said it");
+  assert.equal(at({ step: { do: "type", text: "made-up-one" }, words: "the password is made-up-one", control: field }).do, "refuse", "with questions");
+});
+
+test("what a click copies, and which names out of a password manager go to a model", () => {
+  assert.equal(copies(vault, "Copy username"), "plain");
+  assert.equal(copies(vault, "Copy password"), "secret");
+  assert.equal(copies(vault, "GitHub"), "secret", "a click on a line can copy it");
+  assert.equal(copies({ app: "chrome", title: "Page" }, "Copy password"), "secret");
+  assert.equal(copies({ app: "chrome", title: "Page" }, "Copy link"), "plain");
+  assert.equal(copies({ app: "chrome", title: "Page" }, "Settings"), undefined);
+  for (const n of ["GitHub", "Copy password", "sam@example.com", "accounts.example.com", "Auto-Type", "Unlock with Windows Hello", "New entry", "Search vault…", "Add item (Ctrl+N)"]) assert.equal(mayBeNamed(n), true, n);
+  for (const n of ["Tr0ub4dor&3", "xK9$mQ2vLp", "horse-staple-battery-lamp", "123 456", "Code 987654", "password: hunter2secret", "GitHub, sam, aB3dE6gH9"]) assert.equal(mayBeNamed(n), false, n);
 });

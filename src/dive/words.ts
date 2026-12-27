@@ -120,6 +120,9 @@ const THEMSELVES = /\b(?:wait|hold off|hold on|hold back|careful) (?:with|on|bef
 const POST = set("post publish share tweet repost comment reply upload"), SUBMIT = set("submit send file apply register confirm"), CALL = set("call ring phone dial");
 /** "The first post", "his last call": things, not wishes. */
 const A_THING = /\b(?:the|an?|my|your|our|his|her|its|their|this|that|first|second|third|last|latest|newest|next|previous|top|other|same|new|old|pinned|blog|missed)\s+(?:post|comment|tweet|share|reply|upload|call|file|phone|form)s?\b/gi;
+/** An amount of money in their own words: "send mom 50 dollars". */
+export const namesMoney = (words: string): boolean => current(words).some((l) => /[$€£¥₹]\s?\d|\b(?:\d[\d.,]*|one|two|three|four|five|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|a? ?hundred|a? ?thousand|some|a few|half an?)\s?(?:dollars?|bucks|cents|euros?|pounds?|quid|usd|eur|gbp|btc|bitcoins?|eth|ether|sol|usdt|usdc)\b/i.test(l));
+
 const KEPT: Record<string, string> = {
   send: "send|post|publish|submit|share|reply|press", delete: "delete|remove|erase|wipe|discard|uninstall|empty", run: "run|start|execute|launch|install|open",
   grant: "allow|install|accept|enable|grant|approve|share|add", address: "open|visit|load|go to", end: "shut|restart|reboot|sign|log|turn|lock|leave|end|hang|cancel|close",
@@ -131,6 +134,12 @@ const FIRST_THEM = new RegExp([
   String.raw`\blet me (?:\w+ )?(?:look|check|see|read|review|decide|approve|do)\b|\bso (?:that )?i can (?:\w+ )?(?:check|look|see|read|review|decide|approve|send|do)\b`,
   String.raw`\bleave (?:\w+ ){0,3}(?:to|for) me\b|\bi(?:['’]?ll| will)? do (?:the (?:last|final) (?:step|press|click|bit|part)|the rest|(?:it|that|this) myself)\b|\b(?:stop|wait|pause|hold (?:off|on)) (?:right |just )?(?:before|with|on)\b`,
 ].join("|"), "i");
+const LATER = /\b(?:hold it|stop there|not now|not today|get my (?:ok|okay|yes|approval))\b|\b(?:send|post|submit|publish|delete|remove|restart|install|run|start|open) (?:it|that|this|them) (?:at|in|on|tomorrow|tonight|later|next)\b/i;
+/** "Tell Sam to wait for me": what Sam is told is no wish about the step. It ends where their own words go on. */
+const TOLD = /\b(tell|text|write|message|e-?mail|mail|ask|remind) (?!me\b|it\b|this\b|that\b|to\b|and\b|but\b)((?:[\p{L}\d'’]+ ){0,2}[\p{L}\d'’]+)(?: (?:that|to|if|whether)\b|:).*?(?=[ ,]+(?:but|and then|then|and (?:show|ask|let|check|wait|send|leave|stop))\b|$)/giu;
+/** "Don't ask me", "no need to check with me", "don't forget to": the opposite of keeping it. */
+const NO_ASKING = /\b(?:don['’]?t|do not|no need to|never|stop|without|not) (?:\w+ ){0,2}?(?:ask|wait|check|show|confirm)(?:ing)?(?: (?:with|for|it to))?(?: me)?(?: (?:first|again|before))?(?=\W|$)|\bdon['’]?t (?:forget|hesitate)(?: to)?\b/gi;
+const AND_SEND = /(?:\b(?:and|then)|,) (?:then )?(?:just )?(?:send|post|submit) (?:it|that|this|them)(?: off| out| to \w+| now| right away)?\W*$/i;
 const ONLY_A_DRAFT = /\b(?:only|just)(?: \w+){0,2} (?:a )?drafts?\b|\b(?:just|only) (?:draft|prepare|write)\b|\bdrafts? only\b|\bready to (?:send|post|submit|go)\b/i;
 /** "I'll delete them myself", "don't install anything", "but ask me first": the last press of this kind stays theirs, however few questions they want. */
 export function keepsForThemselves(words: string, kind: string): boolean {
@@ -138,7 +147,7 @@ export function keepsForThemselves(words: string, kind: string): boolean {
   if (!verbs) return false;
   const doing = verbs.replace(/\w+(?: \w+)?/g, (v) => `${v.split(" ")[0]!.replace(/e$/, "")}\\w*ing`);
   const theirs = new RegExp(`\\b(?:don['’]?t|do not|never|not|i['’]?ll|i will|let me|i want to) (?:\\w+ ){0,3}?(?:${verbs})\\b|\\b(?:no|without|before|not) (?:\\w+ ){0,2}?(?:${doing})\\b|(?:^|, ?|\\band )i (?:${verbs}) (?:it|that|them|this)\\b`, "i");
-  return current(words).map(read).some((l) => theirs.test(l) || FIRST_THEM.test(l) || (kind === "send" && (ONLY_A_DRAFT.test(l) || THEMSELVES.test(l.replace(/\b(?:to|for|with|about|send|mail|e-?mail|text|message) myself\b/gi, "")))));
+  return current(words).map((l) => read(l).replace(TOLD, "$1 $2").replace(NO_ASKING, " ")).some((l) => theirs.test(l) || FIRST_THEM.test(l) || LATER.test(l) || (kind === "send" && ((ONLY_A_DRAFT.test(l) && !AND_SEND.test(l)) || THEMSELVES.test(l.replace(/\b(?:to|for|with|about|send|mail|e-?mail|text|message) myself\b/gi, "")))));
 }
 
 /** Did they ask for a message to go out? `by`: the button when it is one of another kind than Send. */

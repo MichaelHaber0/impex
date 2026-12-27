@@ -6,7 +6,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { Autonomy } from "../governor.ts";
 import { EFFECTS, parseKeys, toPixel, toShare, type Point, type Rect, type Step } from "./actions.ts";
 import { HandsError, was, type Hands, type Was } from "./hands.ts";
-import { BUTTON, changesLine, enterSends, isLauncher, isTerminal, judge, LOOKUP_FIELD, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
+import { BUTTON, changesLine, copies, enterSends, isLauncher, isPasswordWindow, isTerminal, judge, LOOKUP_FIELD, mayBeNamed, moves, mustSay, notWritten, presses, takesLines, writes, type Control, type Decision, type Front, type Kind, type Lacking, type RuleOf } from "./policy.ts";
 
 export interface Review { kind: Kind; what: string; hold: boolean; seconds: number }
 /** "words": instead of an answer they said something else, which goes before the step. */
@@ -20,6 +20,8 @@ export interface Draft {
   line?: { in: string; text: string | undefined };
   /** In a folder: the file that was clicked last, whose menu can be open now. */
   item?: { win: number; control: Control };
+  /** What was copied last may be a password. */
+  secret?: boolean;
 }
 export const newDraft = (): Draft => ({ wrote: new Map() });
 const DRAFT_MS = 15 * 60_000;
@@ -96,7 +98,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   for (const [i, step] of steps.entries()) {
     const label = `${i + 1}. ${step.do.replace("_", " ")}`;
     const stopHere = (why: string): Outcome => {
-      lines.push(`${label}: NOT done. ${why}`);
+      lines.push(`${label}: NOT done. ${clean(why)}`);
       if (i + 1 < steps.length) lines.push(`The other ${steps.length - i - 1 === 1 ? "step was" : `${steps.length - i - 1} steps were`} not tried.`);
       return { lines, done, all: false, ...(front ? { front } : {}) };
     };
@@ -104,7 +106,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       await w.untilWritten?.();
       still();
       const said = await one(step);
-      if (typeof said === "string") { lines.push(`${label}${said}`); done++; } else return stopHere(said.why);
+      if (typeof said === "string") { lines.push(`${label}${clean(said)}`); done++; } else return stopHere(said.why);
     } catch (e) {
       if (e instanceof HandsError && e.code === "taken") {
         const back = await w.untilIdle();
@@ -117,6 +119,8 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
   }
   return { lines, done, all: true, ...(front ? { front } : {}) };
 
+  /** What stands in a password manager is named to no model. */
+  function clean(text: string): string { return isPasswordWindow(front) ? text.replace(/["“]([^"“”]+)["”]/g, (all: string, name: string) => (mayBeNamed(name) ? all : "(something private)")) : text; }
   /** Asked before every step and again right before anything moves: to find out what is there, or to ask the user, can take seconds. */
   function still(): void {
     const halted = w.halted();
@@ -145,7 +149,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       const command = line(seen.front);
       const d = judge({
         step, ...(seen.control ? { control: seen.control } : {}), front: seen.front, ...(seen.to ? { to: seen.to } : {}), ...(seen.listed ? { listed: seen.listed } : {}), ...(seen.item ? { item: seen.item } : {}), composed: composed(seen.front), ...(command !== undefined ? { command } : {}),
-        words: (kind) => w.words(kind), autonomy: w.autonomy(), ...(w.unasked?.() ? { unasked: true } : {}), lacks: (what) => { lacks ??= what; },
+        words: (kind) => w.words(kind), autonomy: w.autonomy(), ...(w.unasked?.() ? { unasked: true } : {}), ...(w.draft.secret ? { secretCopied: true } : {}), lacks: (what) => { lacks ??= what; },
       });
       if (!lacks || !seen.control || got.has(lacks)) return d;
       got.add(lacks);
@@ -218,6 +222,8 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
     });
     if (typeof did === "string") return { why: did };
     chosen(did.seen);
+    const got = step.do === "right_click" || toWrite ? undefined : copies(did.seen.front, did.seen.control?.name || step.target || "");
+    if (got) w.draft.secret = got === "secret";
     return `${named(step, did.seen.control)}: done.${did.seen.control?.name || !step.target ? "" : " Windows does not say what is there; check the picture."}`;
   }
 
@@ -238,7 +244,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       const ok = await safely({ ...step, keys: keyed(group) }, focus, (_seen, was) => w.hands.keys(group, was));
       if (typeof ok === "string") return not(group[0]!, ok);
       did.push(...group);
-      for (const c of group) { wrote(ok.seen, c); chosen(ok.seen, c); }
+      for (const c of group) { if (c.includes("ctrl") && /^[cxb]$/.test(c.at(-1)!)) w.draft.secret = isPasswordWindow(ok.seen.front); wrote(ok.seen, c); chosen(ok.seen, c); }
       i += group.length;
     }
     return undefined;
@@ -311,7 +317,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
 
   async function one(step: Step): Promise<string | { why: string }> {
     switch (step.do) {
-      case "wait": await sleep(Math.min(10, Math.max(0.1, Math.abs(step.amount ?? 1))) * 1000); return ": done.";
+      case "wait": await sleep(Math.min(60, Math.max(0.1, Math.abs(step.amount ?? 1))) * 1000); return ": done.";
       case "open": {
         const what = step.text?.trim() || step.target?.trim();
         if (!what) return { why: "Say in text which app or address to open." };
@@ -322,7 +328,8 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         return ` ${quoted(opened)}: done.`;
       }
       case "click": case "double_click": case "right_click": case "drag": {
-        const at = place(step);
+        // Where the mouse is: a game that has caught it knows no places.
+        const at = place(step) ?? (step.do !== "drag" && !step.target ? await w.hands.cursor() : undefined);
         return at ? press(step, at) : { why: "Give x and y (0 to 1000), or the number of a control." };
       }
       case "move": {
@@ -331,6 +338,18 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
         w.pointer(toShare(at, w.screen()), step);
         await w.hands.move(at);
         return ": done.";
+      }
+      case "hold": {
+        const chords = parseKeys(step.keys ?? step.text ?? "");
+        if (chords.length > 1) return { why: "hold takes the keys that are down together, for example w or shift+w; one hold after the other for the rest." };
+        const seconds = Math.min(60, Math.max(0.05, Math.abs(step.amount ?? 1)));
+        const ok = await safely({ ...step, do: "keys", keys: keyed(chords) }, focus, (_seen, was) => w.hands.hold(chords[0]!, Math.round(seconds * 1000), was));
+        return typeof ok === "string" ? { why: ok } : ` ${keyed(chords)} for ${seconds} s: done.`;
+      }
+      case "turn": {
+        if (!step.dx && !step.dy) return { why: "Give dx or dy: how far the mouse goes in pixels." };
+        const ok = await safely(step, async () => ({ front: await w.hands.front() }), () => w.hands.turn(step.dx ?? 0, step.dy ?? 0));
+        return typeof ok === "string" ? { why: ok } : ": done.";
       }
       case "scroll": {
         const at = place(step);

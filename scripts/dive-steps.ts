@@ -154,6 +154,22 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(dark < total * 0.9, `the picture is black (${dark} of ${total} dots)`);
       return "words in the bar, the drawings on the pane, and neither in the picture it looks at";
     }],
+    ["a goal: the model stops, is asked to go on with a new picture, and the end is said in the bar", async () => {
+      const asked = () => talk().got.filter((m) => String(m.realtimeInput?.text ?? "").includes("From IMPEX")).length, pictures = talk().pictures;
+      scripts.set("sort all my pictures", (t) => t.say({ serverContent: { outputTranscription: { text: "I began." }, turnComplete: true } }));
+      await type("/goal sort all my pictures");
+      await h.until("it is asked to go on twice", 30, () => asked() >= 2);
+      h.expect(talk().pictures > pictures, "no new picture came with it");
+      const first = await call("done?", "goal", { state: "reached", why: "all in folders" });
+      h.expect(/Look at the screen/.test(first), first);
+      const second = await call("really?", "goal", { state: "reached", why: "all in folders" });
+      h.expect(/Tell the user/.test(second), second);
+      await h.until("the bar says it", 5, async () => /^Done \(/.test(String(await inside("bar", 'return document.getElementById("note").textContent;'))));
+      const n = asked();
+      await sleep(6000);
+      h.expect(asked() === n, "it is still asked after the goal was reached");
+      return `asked ${n} times, reached after a second look`;
+    }],
     ["the settings change at once and are kept", async () => {
       await inside("bar", 'document.getElementById("gear").click(); return 1;');
       await sleep(300);

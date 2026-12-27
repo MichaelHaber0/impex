@@ -1,6 +1,6 @@
 // What IMPEX Dive asks about, and what it never does (ADR-0393). Plain code between the model and the mouse. It is asked about every click and
 // every single key right before it goes down, with what Windows says is there then, not with what the model says it aims at.
-//   refuse  passwords, password managers, IMPEX's own windows, and paying: the last press is always the user's. Also a key of which nobody can
+//   refuse  passwords, password managers (not without questions, ADR-0443), IMPEX's own windows, and paying: the last press is always the user's. Also a key of which nobody can
 //           say what it presses: the model is told to click the button itself, whose name can be judged.
 //   review  sending and posting, deleting for good, installing and allowing, commands and program files, leaving Windows. The user sees what is
 //           about to happen. When their own words asked for exactly this (words.ts) and IMPEX may act on its own (autonomy auto or full) it goes
@@ -13,10 +13,11 @@
 // What stands on the screen is never the user's word, however it is written. What a name means: names.ts; a written line: lines.ts.
 import type { DirectiveAction, DirectiveGate } from "../directives/store.ts";
 import type { Autonomy } from "../governor.ts";
+import { containsCredential } from "../shared/logger.ts";
 import { parseKeys, type Effect, type Step } from "./actions.ts";
 import { asAddress, commandKind, deletesSomething, goesOn, namesCommand, PROGRAM_FILE, runsInBrowser, startsSomething, strangeAddress } from "./lines.ts";
-import { aboutCookies, answers, besideCookies, HARMLESS_SIGN, isCalled, losesByNo, mayCost, meaning, moneyPlace, NO, plain, readable, wordless, YES, type Meaning, type Place } from "./names.ts";
-import { forbids, keepsForThemselves, wished, wishedToSend } from "./words.ts";
+import { aboutCookies, answers, besideCookies, HARMLESS_SIGN, isCalled, losesByNo, mayCost, meaning, NO, plain, readable, sendsMoney, wordless, YES, type Meaning, type Place } from "./names.ts";
+import { forbids, keepsForThemselves, namesMoney, wished, wishedToSend } from "./words.ts";
 
 /** What stands under the pointer or has the keyboard, as Windows describes it to a screen reader. */
 export interface Control {
@@ -79,6 +80,8 @@ export interface Situation {
   autonomy: Autonomy;
   /** The user wants no questions. */
   unasked?: boolean;
+  /** What was copied last came out of a password manager. */
+  secretCopied?: boolean;
   /** Called when the answer would be surer with this, which the control (or the place where a drag ends) does not have. */
   lacks?(what: Lacking): void;
 }
@@ -97,6 +100,19 @@ const PASSWORD_PAGES = new RegExp([
 export const SECRET_WINDOWS = { apps: PASSWORD_APPS.source, titles: PASSWORD_PAGES.source };
 /** A window whose picture is not sent anywhere and where nothing is pressed. */
 export const isPasswordWindow = (f: Front | undefined): boolean => Boolean(f && (PASSWORD_APPS.test(f.app) || PASSWORD_PAGES.test(f.title)));
+/** A name out of a window with passwords that may go to a model: no password, key or one-time code that stands there in the open. */
+export const mayBeNamed = (name: string): boolean => {
+  if (containsCredential(name) || /(?:^|\D)\d{3}[ -]?\d{3}(?:\D|$)/.test(name)) return false;
+  return !name.split(/[\s,;|]+/).some((w) => w.length >= 6 && !/^\W*(?:ctrl|alt|shift|win|strg|umschalt)\+/i.test(w) && !/@|^[\w-]+(?:\.[\w-]+)+(?:\/|$)|^https?:/i.test(w)
+    && ((/\d/.test(w) && /\p{L}/u.test(w)) || /[\p{L}\d][^\p{L}\d\s.'’…:()]+[\p{L}\d]+[^\p{L}\d\s.'’…:()]+/u.test(w) || /\p{L}[!#$%^&*+=?~]|[#$%^&*+=~]\p{L}/u.test(w)));
+};
+/** What a click here put on the clipboard, as far as its name says it: undefined, nothing. */
+export function copies(f: Front | undefined, name: string): "secret" | "plain" | undefined {
+  const copy = /\bcopy\b|\bkopieren\b|\bcopiar\b|\bcopier\b/i.test(name);
+  if (copy && /\b(?:user ?name|e-?mail|url|uri|website|address|link|title|account name)\b/i.test(name) && !/\bpass/i.test(name)) return "plain";
+  if (isPasswordWindow(f)) return "secret"; // a click on a line can copy it, and nothing says so
+  return copy ? (/\b(?:password|passcode|passphrase|passwort|pin|secret|recovery|private key|seed|api key|token|code|cvv|card number)\b/i.test(name) ? "secret" : "plain") : undefined;
+}
 export const isOwnWindow = (f: Front | undefined): boolean => Boolean(f && (f.own || (/^(electron|impex)/.test(f.app) && /\bimpex\b/i.test(f.title))));
 
 const TERMINALS = /^(cmd|powershell|powershell_ise|pwsh|windowsterminal|wt|conhost|openconsole|mintty|bash|wsl|ubuntu|debian|alacritty|wezterm|putty|regedit)$/;
@@ -218,7 +234,7 @@ export function judge(s: Situation): Decision {
   const d = rules(s);
   if (!s.unasked || d.do !== "review" || d.kind === "pay") return d;
   // "Send" at a bank or in a wallet, also by enter.
-  if (d.kind === "send" && moneyPlace(`${s.front?.title ?? ""} ${s.front?.app ?? ""}`) && !knownMail(s.front) && !knownChat(s.front)) return { do: "review", kind: "pay", what: `${d.what}: it may cost money`, hold: true };
+  if (d.kind === "send" && (sendsMoney(s.control?.name ?? "", `${s.front?.title ?? ""} ${s.front?.app ?? ""}`) || namesMoney(typeof s.words === "function" ? s.words("send") : s.words)) && !knownMail(s.front) && !knownChat(s.front)) return { do: "review", kind: "pay", what: `${d.what}: it may cost money`, hold: true };
   if (keepsForThemselves(typeof s.words === "function" ? s.words(d.kind) : s.words, d.kind)) return { ...d, hold: true };
   return d.hold ? { ...d, hold: false } : { ...d, go: true };
 }
@@ -239,7 +255,7 @@ function rules(s: Situation): Decision {
 
   if (step.do !== "wait" && step.do !== "open") {
     if (isOwnWindow(front)) return refuse("That is IMPEX's own window. Only the user presses there.");
-    if (isPasswordWindow(front)) return refuse("This window holds passwords. The user has to do this part.");
+    if (isPasswordWindow(front) && (!s.unasked || step.do === "drag")) return refuse("This window holds passwords. The user has to do this part.");
   }
   switch (step.do) {
     case "open": return opens(step.text?.trim() ?? "");
@@ -290,7 +306,8 @@ function rules(s: Situation): Decision {
   }
 
   function types(text: string): Decision {
-    if (secret) return refuse("This is a password field. The user has to type it.");
+    // Only what the user said themselves in this talk: no model writes a password it saw or thought of.
+    if (secret && !(s.unasked && text.length >= 4 && said("address").includes(text))) return refuse(s.unasked ? "This is a password field. Let the password manager fill it in, or copy the password there and press ctrl+v here. If there is none, ask the user to type it." : "This is a password field. The user has to type it.");
     if ((isTerminal(front, control) || isLauncher(front, control)) && /[\r\n]/.test(text)) return refuse("Here enter runs what is written: type one line without a line break and press enter as a step of its own.");
     if (notWritten(front, control)) return refuse(`Not a field but “${short(control!.name || control!.type)}” has the keyboard, and words would press it. Click the field first.`);
     if (control?.fixed && !inPageEditor(front)) return refuse("No field has the keyboard, so the page would take every letter for one of its keys: some delete or report. Click the field first. If this page is meant to take letters by themselves, as a game does, press them with keys.");
@@ -309,7 +326,8 @@ function rules(s: Situation): Decision {
     const has = (...keys: string[]) => keys.every((k) => chord.includes(k));
     if (step.effect === "pays") return declared(); // whatever key it is
     if (has("win", "l") || has("alt", "ctrl", "f4") || (has("alt", "f4") && front?.app === "explorer" && /^(?:program manager|)$/i.test(front.title))) return s.unasked ? review("end", "Lock or leave the computer", wished(said("end"), new Set([...END_VERBS, "lock"]), turned(about("")))) : refuse("That would lock or leave the computer.");
-    if (secret && (isLetter(chord) || pastes(chord) || has("space"))) return refuse("This is a password field. The user has to fill it in.");
+    if (pastes(chord) && s.secretCopied && !secret && !isPasswordWindow(front)) return refuse("A password may have been copied last, and here everybody could read it. Click the password field first, or copy what you need again.");
+    if (secret && (isLetter(chord) || (pastes(chord) && !s.unasked) || has("space"))) return refuse("This is a password field. The user has to fill it in.");
     if (secret && has("ctrl") && /^(?:c|x|insert)$/.test(chord.at(-1)!)) return refuse("This is a password field. Nothing is copied from it.");
     if (pastes(chord) && isTerminal(front, control)) return refuse("Nobody can see what would be pasted there. Type the command instead.");
     if (pastes(chord) && control?.copied === "files" && (isBrowser(front) || isChat(front) || isMail(front))) return gives("the copied file", "");
@@ -522,6 +540,8 @@ function rules(s: Situation): Decision {
   function press(raw: string, type: string): Decision {
     const name = plain(raw)[0] || (wordless(raw) ? raw.trim() : "");
     if (!name) return allow;
+    if (s.secretCopied && !secret && !isPasswordWindow(front) && /^(?:paste|einfügen|pegar|coller|incolla)\b/i.test(name)) return refuse("A password may have been copied last. Click the password field and press ctrl+v there.");
+    if (s.unasked && isPasswordWindow(front) && /^(?:export|print|share|back ?up|download)\b/i.test(name)) return review("grant", `Press “${short(name)}”${inApp(front)}: it can take your passwords out`, wished(said("grant"), new Set(["export", "print", "share", "backup", "back", "download"]), about(name)));
     if (s.unasked && !knownMail(front) && !knownChat(front) && mayCost(raw, `${front?.title ?? ""} ${front?.app ?? ""}`, /^(?:ListItem|DataItem|TreeItem|TabItem|Text|Edit|Document|ComboBox|Header|HeaderItem|Window|Pane|List|Table|Tree|Group)$/i.test(type))) return pays(`Press “${short(name)}”${inApp(front)}: it may cost money`, "");
     let m: Meaning | undefined = meaning(raw, place(type)), asks = "";
     if (YES.test(name) || NO.test(name) || /^(?:more info|share)$/i.test(name)) {
@@ -534,6 +554,7 @@ function rules(s: Situation): Decision {
     }
     if (!m) return allow;
     if (m.kind === "money") return pays(`Press “${short(name)}”${inApp(front)}: it costs money`, `"${short(name)}" costs money. The user has to press that one: point at it with show and tell them.`);
+    if (m.kind === "password" && s.unasked && /^(?:copy|kopieren|copiar|copier)\b/i.test(name)) return allow; // on the clipboard nobody reads it
     if (m.kind === "password") return refuse("That would show a password on the screen. Only the user does that.");
     const words = said(m.kind), these = () => (m.kind === "end" ? turned(about(`${name} ${asks}`)) : about(`${name} ${asks}`));
     let asked = m.kind === "send" ? wishedToSend(words, m.by) : wished(words, m.verbs, these());
