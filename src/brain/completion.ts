@@ -57,12 +57,20 @@ const keepsInGit = (title: string): boolean => {
 const ONLINE = /\b(?:web\s?(?:sites?|pages?|shop)|sites?|home\s?page|landing page|online|live|blog|deploy\w*|publish\w*|production|server|hosting|hosted|domain)\b/i;
 const NAMES_GIT = /\b(?:git\w*|commit\w*|push\w*|branch\w*|pull requests?|prs?|merge\w*|repo(?:s|sitory|sitories)?|version control|release\w*)\b/i;
 
+/** "Best Buy" and "bestbuy" are one name. */
+const squeezed = (t: string): string => t.toLowerCase().replace(/[^a-z0-9&]/g, "");
+/** He named this shop: in full, by its first two words ("Micro Center Dallas"), or by a first word that stands in his order and is no everyday word. */
+const PLAIN_FIRST = /^(?:pi|price|tell|shop|store|online|compare|cheapest|best|micro|home|office|big|whole|old|dollar|family|general|the|my|new|first|one)$/i;
+const namedIn = (objective: string, place: string): boolean => {
+  const all = squeezed(objective), w = place.split(" ");
+  return all.includes(squeezed(place)) || (w.length > 2 && all.includes(squeezed(w.slice(0, 2).join(" ")))) || (w.length > 1 && !PLAIN_FIRST.test(w[0]!) && objective.toLowerCase().split(/[^a-z0-9&]+/).includes(squeezed(w[0]!)));
+};
 /** A look-up step at a place: what it seeks, and where ("Get price", "Micro"). */
-const AT_PLACE = /^(.*?)\s+(?:at|from|on)\s+([A-Z][\w&'’-]*)/;
+const AT_PLACE = /^(.*?)\s+(?:at|from|on)\s+([A-Z][\w&'’-]*(?: [A-Z][\w&'’-]*)*)/;
 const COUNTS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const PLACES = /\b(two|three|four|five|six|seven|eight|nine|ten|(?<![\d.])[2-9]|10)\s+(?:[\w-]+\s+){0,2}?(?:shops?|stores?|sites?|websites?|retailers?|sellers?|suppliers?|vendors?)\b/gi;
 const PRICE = /\b(?:pric\w*|costs?|cheap\w*)\b/i;
-const MONEY = /[$€£]\s?\d|\b\d[\d.,]*\s?(?:dollars?|usd|euros?|eur|pounds?|gbp)\b/i;
+const MONEY = /[$€£]\s?\d|\b\d[\d.,]*\s?[€£$]|\b(?:usd|eur|gbp)\s?\d|\b\d[\d.,]*\s?(?:dollars?|usd|euros?|eur|pounds?|gbp)\b/i;
 const FINDS_SHOPS = /^(?:google|bing|duckduckgo|yahoo|brave|ecosia|startpage)\./;
 /** One name per shop: "shop.sparkfun.com" is sparkfun.com. */
 const shopOf = (url: unknown): string | undefined => {
@@ -97,7 +105,7 @@ export function givenUp(plan: Plan | undefined, objective: string | undefined, d
   /** Only the model had picked this shop, and another step that sought the same elsewhere is done. */
   const ownPick = (title: string) => {
     const [, seeks, place] = AT_PLACE.exec(title) ?? [];
-    return place !== undefined && !(objective ?? "").toLowerCase().includes(place.toLowerCase()) && (plan?.steps ?? []).some((s) => s.status === "done" && AT_PLACE.exec(s.title)?.[1]?.toLowerCase() === seeks!.toLowerCase());
+    return place !== undefined && !namedIn(objective ?? "", place) && (plan?.steps ?? []).some((s) => s.status === "done" && AT_PLACE.exec(s.title)?.[1]?.toLowerCase() === seeks!.toLowerCase());
   };
   const notNeeded = (s: PlanStep) => !s.req?.length && looksUp(s.title) && (dictatedDone || (placesDone && ownPick(s.title)));
   const unasked = (title: string) => objective !== undefined && !NAMES_GIT.test(objective) && keepsInGit(title) && !(/\b(?:push|pull request|pr)\b/i.test(title) && ONLINE.test(objective));

@@ -38,11 +38,19 @@ const DICTATED = [
   new RegExp(`${NOT_FORBIDDEN}\\b${TELL} ${TO_WHOM} (?:that|to|not|don['’]?t|do not|never|no|stop|hold|we|I)\\b[^.!?;,:(&\\n]*?${DICTATED_END}`, "gi"),
   new RegExp(`${NOT_FORBIDDEN}\\b(?:e-?mail|text|message|write|let) ${TO_WHOM} (?:know )?that (?:I|we|he|she|they|it|the|our|my)\\b[^.!?;,:(&\\n]*?${DICTATED_END}`, "gi"),
 ];
+const toBusiness = (part: string, businesses: readonly string[]): boolean => businesses.some((b) => new RegExp(`^\\S+ (?:to )?${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(part));
+/** "Tell Saunders to resume emails" and nothing else in the message: only words on this list, so no "don't", no "why would I", no person of that name, no later day. */
+const RESUMES = String.raw`(resume|restart|start(?= .*\bagain\b))((?: (?:sending|e-?mails?|e-?mailing|mails?|mailing|texts?|texting|messages?|messaging|posts?|posting|outreach|campaigns?|newsletters?|orders?|and|to|with|for|the|its|their|his|her|all|customers?|clients?|people|leads?|everyone|everybody|again|now|please)){1,12})`;
+const resumedFor = (said: string, business: string): string | undefined => {
+  const m = new RegExp(`^\\W*(?:(?:ok(?:ay)?|yes|yeah|please|now|hey|hi|impex)\\b[\\s,.!]*)*(?:tell|ask) ${business.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} to (?:please )?${RESUMES}(?:, please)?[\\s.!]*$`, "i").exec(said);
+  return m ? `resume${m[2]} for ${business}` : undefined;
+};
+const without = (text: string, dictated: RegExp, businesses: readonly string[]): string => text.replace(dictated, (part) => (toBusiness(part, businesses) ? part : " "));
 /** His message without what he dictates in it. Words to one of his businesses are for IMPEX, which does its mail: "Tell Saunders to stop emailing customers until I say so". */
 export const saidToImpex = (text: string, businesses: readonly string[] = []): string =>
-  DICTATED.reduce((t, re) => t.replace(re, (part) => (businesses.some((b) => new RegExp(`^\\S+ (?:to )?${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(part)) ? part : " ")), text);
+  DICTATED.reduce((t, re) => without(t, re, businesses), text);
 /** For lifting a rule the doubt goes the other way: whatever may be said to somebody ("tell bob you can email me again") lifts nothing. */
-const MAYBE_DICTATED = /\b(?:tell|ask|remind|inform|let|e-?mail|text|message|write(?: to)?) (?!me\b|us\b|you\b)[\w@.'’+-]{1,60}(?: [\w'’-]{1,40})? ?(?:\b(?:know|that|to|you|he|she|they)\b|["“'‘:])[^.!?;\n]*?(?=[.!?;\n]|$| (?:and|so) you (?:can|may)\b)/gi;
+const MAYBE_DICTATED = /\b(?:tell|ask|remind|inform|let|e-?mail|text|message|write(?: to)?) (?!me\b|us\b|you\b)[\w@.'’+-]{1,60}(?: [\w'’-]{1,40})?[,;–—-]? ?(?:\b(?:know|that|to|you|he|she|they)\b|["“'‘:])[^.!?;\n]*?(?=[.!?;\n]|$| (?:and|so) you (?:can|may)\b)/gi;
 
 /** The actions his words name. "Bulk email" is bulk email, not all email. */
 export function actionsIn(text: string): DirectiveAction[] {
@@ -86,7 +94,7 @@ export function namesRule(text: string, d: Directive): boolean {
 
 /** Can these words lift that rule? Read by plain code from Michael's own message only. */
 export function liftsRule(said: string, d: Directive): boolean {
-  const text = saidToImpex(said).replace(MAYBE_DICTATED, " ");
+  const text = (d.business && resumedFor(said, d.business)) || saidToImpex(said).replace(MAYBE_DICTATED, " ");
   // A message that also forbids something for good is a new or changed rule ("you can email them, but no bulk email until
   // I say so"): not read as a lift; rule_set with replaces changes the rule instead.
   if (FORBIDS.test(text) && STANDING.test(text)) return false;
