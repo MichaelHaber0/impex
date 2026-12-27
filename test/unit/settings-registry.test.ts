@@ -16,7 +16,7 @@ const ROOT = path.resolve(import.meta.dirname, "../..");
 const FIX = "add a row to src/config/registry.ts (and read a new setting through loadConfig in src/config/index.ts), then run npm run settings:docs";
 
 /** Variables of the operating system, Node, systemd or Electron: not IMPEX settings. */
-const PLATFORM = new Set([
+const PLATFORM = new Set(["GIT_CONFIG_COUNT", 
   "ALL_PROXY", "APPDATA", "CI", "COMPUTERNAME", "COMSPEC", "DISPLAY", "ELECTRON_RUN_AS_NODE", "HOME", "HTTPS_PROXY", "HTTP_PROXY",
   "INVOCATION_ID", "LANG", "LISTEN_FDS", "LISTEN_PID", "LOCALAPPDATA", "MALLOC_ARENA_MAX", "NODE_ENV", "NODE_EXTRA_CA_CERTS", "NODE_OPTIONS",
   "NODE_USE_ENV_PROXY", "NO_PROXY", "PATH", "PATHEXT", "PROGRAMFILES", "SHELL", "STATE_DIRECTORY", "SYSTEMROOT", "TEMP", "TERM",

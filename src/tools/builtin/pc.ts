@@ -18,7 +18,7 @@ import { realish } from "../../shared/realpath.ts";
 import { fencedPlan } from "../../shell/fence.ts";
 import type { Risk, Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
-import { CREDENTIAL_NAME, URL_WITH_PASSWORD } from "../../shared/child-env.ts";
+import { CREDENTIAL_NAME, GIT_WALL, URL_WITH_PASSWORD } from "../../shared/child-env.ts";
 import { alike, nearest } from "../../shared/typos.ts";
 import { NotAttempted } from "../outcome.ts";
 import { createHands, keysScript, lookFirst, type Hands } from "./hands.ts";
@@ -140,7 +140,7 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env, fromFiles: Readon
     if (CREDENTIAL_NAME.test(k) || URL_WITH_PASSWORD.test(v)) continue; // E-443
     out[k] = v;
   }
-  return out;
+  return Object.assign(out, GIT_WALL);
 }
 
 /** The same for what a model starts (a command, a script it wrote): with a mark, so an IMPEX that such a program starts does not take it for him (ADR-0408). */

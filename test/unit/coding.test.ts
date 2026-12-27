@@ -497,9 +497,9 @@ test("project memory stays with the project and coding tasks prefer the coding m
 });
 
 test("programs IMPEX starts never see its keys, and checkpoints can be listed and restored (ADR-0035)", async () => {
-  const { childEnv } = await import("../../src/tools/builtin/pc.ts");
+  const { childEnv } = await import("../../src/tools/builtin/pc.ts"), { GIT_WALL } = await import("../../src/shared/child-env.ts");
   const env = childEnv({ PATH: "p", GROQ_API_KEY: "k", TELEGRAM_BOT_TOKEN: "t", IMPEX_API_PORT: "1", FROM_FILE: "x", HOME: "h" }, new Set(["FROM_FILE"]));
-  assert.deepEqual(env, { PATH: "p", HOME: "h" });
+  assert.deepEqual(env, { PATH: "p", HOME: "h", ...GIT_WALL }); // and git's own no to a push into IMPEX's repository (E-2091)
   const { checkpoint, listCheckpoints, restoreCheckpoint } = await import("../../src/self/checkpoint.ts");
   const { spawnSync } = await import("node:child_process");
   const repo = tmp("impex-git-");

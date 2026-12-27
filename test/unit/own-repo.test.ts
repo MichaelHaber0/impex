@@ -1,12 +1,16 @@
 // E-2091: what is merged in IMPEX's own repository runs on the owner's server by itself (ADR-0409), so no tool of IMPEX writes there.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { apiBaseTools, apiTool } from "../../src/connections/api.ts";
+import { baseEnv } from "../../src/mcp/client.ts";
 import { mcpTools } from "../../src/mcp/tools.ts";
 import { codeRefusal } from "../../src/tools/builtin/own-door.ts";
+import { GIT_WALL } from "../../src/shared/child-env.ts";
+import { childEnv } from "../../src/tools/builtin/pc.ts";
 import { connectorAtOwnRepo, isGitHubServer } from "../../src/tools/builtin/own-repo.ts";
 import { commandRefusal, isOwnProgram, SAFETY_CODE } from "../../src/tools/builtin/protected.ts";
 
@@ -96,6 +100,60 @@ test("the review's 60 ways to write there are refused, and its ordinary jobs run
 ];
   assert.deepEqual(past.filter(([, why]) => !NO.test(why ?? "")).map(([what]) => what), [], "these get past");
   assert.deepEqual(free.filter(([, why]) => why !== undefined).map(([what]) => what), [], "ordinary work that is refused");
+});
+
+test("the second round of the review: everyday spellings of a request, and ordinary work that only mentions the address", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "own-repo-home-")), was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  t.after(() => { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; fs.rmSync(home, { recursive: true, force: true }); });
+  process.env.HOME = process.env.USERPROFILE = home;
+  const mk = (n: string, cfg: string) => { const d = path.join(home, n); fs.mkdirSync(path.join(d, ".git"), { recursive: true }); fs.writeFileSync(path.join(d, ".git", "config"), cfg); return d; };
+  const O = OWN, A = "https://api.github.com/repos/MichaelHaber0/impex", S = "https://github.com/MichaelHaber0/shop.git";
+  const own = mk("impex", `[remote "origin"]\n\turl = ${O}.git\n`), shop = mk("shop", `[remote "origin"]\n\turl = ${S}\n`);
+  mk("pushurl", `[remote "origin"]\n\turl = ${S}\n\tpushurl = ${O}.git\n`); mk("two", `[remote "origin"]\n\turl = ${S}\n[remote "upstream"]\n\turl = ${O}.git\n`);
+  type Case = [string, string | undefined];
+  const c = (cmd: string, cwd = own): Case => [`${path.basename(cwd)}$ ${cmd}`, commandRefusal(cmd, cwd, {})], k = (code: string, cwd = shop): Case => [code, codeRefusal(code, cwd)];
+  const B = "https://api.github.com";
+  const m = (tool: string, args: Record<string, unknown>): Case => [tool, connectorAtOwnRepo(tool, args)];
+  const past: Case[] = [
+    c("gh repo rename new-name --yes"), c('gh repo edit --description "new words"'), c("gh repo deploy-key add key.pub"), c("gh repo delete impex --yes"), c("gh repo archive --yes"), c("gh pr merge 1 --squash --subject x"), c("gh api repos/{owner}/impex/pulls/1/merge -X PUT"), c("gh pr review 3 --approve"), c("gh pr close 3"),
+    c(`curl -sXPUT ${A}/pulls/1/merge`, shop), c(`curl -sSX PUT ${A}/pulls/1/merge`, shop), c(`curl --url=${A}/pulls/1/merge -X PUT`, shop), c(`URL=${A}/pulls/1/merge; curl -X PUT $URL`, shop), c(`$u = "${A}/pulls/1/merge"; Invoke-RestMethod -Method Put -Uri $u`, shop),
+    k(`repo = "MichaelHaber0/impex"\nrequests.put(f"${B}/repos/{repo}/pulls/1/merge")`), k(`BASE = "${B}"\nrequests.put(BASE + "/repos/MichaelHaber0/impex/pulls/1/merge")`), k(`API = "${A}"\nrequests.put(f"{API}/pulls/1/merge", headers=h)`), k(`url = "${A}/pulls/1/merge"\nr = requests.put(url, headers=h)`), k(`const api = "${A}";\nawait fetch(api + "/pulls/1/merge", { method: "PUT" })`), k(`const REPO = "MichaelHaber0/impex";\nawait fetch(\`${B}/repos/\${REPO}/pulls/1/merge\`, { method: "PUT" })`),
+      k(`await octokit.request("PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge", { owner: "MichaelHaber0", repo: "impex", pull_number: 1 })`), k(`await octokit.request("PUT /repos/MichaelHaber0/impex/pulls/1/merge")`), k(`g = Github(t)\nrepo = g.get_repo("MichaelHaber0/impex")\nrepo.create_file("a", "m", "x")`),
+  ];
+  const free: Case[] = [
+  c("gh repo create MichaelHaber0/impex-site --public"), c("gh repo delete MichaelHaber0/impex-old --yes"), c("gh issue comment 3 -R MichaelHaber0/shop -b hi"), c("gh pr comment https://github.com/foo/bar/pull/3 -b hi"), c("gh repo edit MichaelHaber0/shop --description x"), c("gh repo fork foo/bar"), c("gh workflow view"), c("gh pr diff 3 | head"),
+  c(`curl -X POST ${B}/repos/MichaelHaber0/impex.github.io/issues -d x`, shop), c(`curl -X POST ${B}/repos/MichaelHaber0/impex-core/issues -d x`, shop), c(`curl ${B}/graphql -d '{"query":"{viewer{login}}"}'`, shop), c(`curl -fsSL ${O}/archive/main.tar.gz | tar -xz`, shop), c(`curl -sSfLO ${O}/archive/main.zip`, shop), c(`curl -d "link=${O}" https://hooks.example.com`, shop), c(`curl -F "url=${O}" https://hooks.example.com`, shop), c(`curl --get -d page=2 ${A}/issues`, shop), c(`curl -G -d state=all ${A}/pulls`, shop), c(`curl -I ${O}`, shop),
+  c("git push https://gitlab.com/MichaelHaber0/impex.git main"), c("git push /backup/michaelhaber0/impex.git main"), c("git push --dry-run", shop), c("git clone https://github.com/a/b && cd b && git push", home), c(`git clone ${O} && cd impex && npm ci`, shop), c("if [ -d x ]; then git pull; fi"), c("git fetch && git merge origin/main"), c("git tag v1"), c("rg 'git push' ."), c("echo 'then run: git push'"),
+  k(`await fetch("https://hooks.example.com", { method: "POST", body: "New: ${O}/releases" })`), k(`axios({ method: "post", url: "https://hooks.example.com", data: { link: "${O}" } })`), k(`requests.post("https://hooks.example.com", json={"text": "${O}"})`), k(`send_mail(to, "See ${O}", method="post")`), k(`const link = "${O}";\nawait fetch("https://api.telegram.org/x", { method: "POST", body: JSON.stringify({ text: link }) })`), k(`url = "${A}/releases/latest"\nr = requests.get(url)\nrequests.post("https://hooks.example.com", json={"v": r.json()["tag_name"], "from": url})`), k(`r = Github().get_repo("MichaelHaber0/impex")\nprint(r.description)\nitems.add(1)`), k(`const { data } = await octokit.repos.get({ owner: "MichaelHaber0", repo: "impex" });\nawait octokit.issues.create({ owner: "MichaelHaber0", repo: "shop", title: data.name })`), k(`print("then: git push")`, own), k(`# git push is done by hand\nnpm ci`, own), k(`const BLOCKED = ["git", "push"];`, own),
+  m("add_issue_comment", { owner: "MichaelHaber0", repo: "shop", body: O }), m("create_or_update_file", { owner: "MichaelHaber0", repo: "impex-site", path: "a", content: O }), m("create_gist", { description: O, filename: "a", content: "x" }), m("create_pull_request", { owner: "MichaelHaber0", repo: "shop", head: "impex", base: "main" }), m("actions_list", { owner: "MichaelHaber0", repo: "impex" }),
+];
+  assert.deepEqual(past.filter(([, why]) => !NO.test(why ?? "")).map(([what]) => what), [], "these get past");
+  assert.deepEqual(free.filter(([, why]) => why !== undefined).map(([what]) => what), [], "ordinary work that is refused");
+});
+
+test("git itself refuses to push there, whatever wrote the command; nothing leaves this computer", (t) => {
+  const own = repo(t, `${OWN}.git`);
+  const env = { ...childEnv(), HOME: own, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", HTTPS_PROXY: "http://127.0.0.1:1", https_proxy: "http://127.0.0.1:1", GIT_SSH_COMMAND: "false" };
+  const git = (...args: string[]) => spawnSync("git", args, { cwd: own, env, encoding: "utf8", timeout: 20_000 });
+  fs.rmSync(path.join(own, ".git"), { recursive: true }); git("init", "-q", "-b", "main"); git("-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "x");
+  const push = (url: string) => { git("remote", "remove", "r"); git("remote", "add", "r", url); return [git("remote", "get-url", "r").stdout.trim(), git("remote", "get-url", "--push", "r").stdout.trim()]; };
+  for (const url of [OWN, `${OWN}.git`, "https://github.com/michaelhaber0/impex", "git@github.com:MichaelHaber0/impex.git", "ssh://git@github.com/MichaelHaber0/impex"]) {
+    const [fetch, to] = push(url);
+    assert.equal(fetch, url); assert.match(to!, /^\/IMPEX-never-writes-to-its-own-repository\//, url);
+  }
+  for (const url of ["https://github.com/MichaelHaber0/impex-site.git", "https://github.com/MichaelHaber0/impex.github.io", "https://github.com/MichaelHaber0/shop.git", "https://gitlab.com/MichaelHaber0/impex.git"]) assert.deepEqual(push(url), [url, url]);
+  push(OWN);
+  for (const [program, ...args] of [["git", "push", "r", "main"], ["git", "push", OWN, "main"], ["git", "-c", "remote.pushDefault=r", "-c", "push.default=current", "push"], ...(process.platform === "win32" ? [] : [["sh", "-c", "for i in 1; do x=$(git push r main 2>&1); echo \"$x\" >&2; done; exit 1"]])]) {
+    const r = spawnSync(program!, args, { cwd: own, env, encoding: "utf8", timeout: 20_000 });
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /IMPEX-never-writes-to-its-own-repository/, args.join(" "));
+  }
+});
+
+test("the fence on Linux adds its own git setting and keeps this one", () => {
+  const fence = fs.readFileSync(new URL("../../src/shell/fence.py", import.meta.url), "utf8");
+  assert.doesNotMatch(fence, /GIT_CONFIG_COUNT\s*=\s*"1"/);
+  assert.equal(baseEnv({ PATH: "x" }).GIT_CONFIG_COUNT, undefined);
+  assert.equal(childEnv({ GIT_CONFIG_COUNT: "0" }).GIT_CONFIG_COUNT, GIT_WALL.GIT_CONFIG_COUNT);
 });
 
 test("an API connection with a GitHub key does not write there; a connector that only reads pages gets the address", async () => {
