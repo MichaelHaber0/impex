@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: contacts, birthdays, meetings and bills from Grok's notes (Claude Code, branch claude/project-thread-yx0ody; GitHub 335, 286, 240, 241, 234; E-2320..E-2324, ADR-0433..0435)
+- Changed: `src/shared/people-*.ts`, `src/memory/people.ts`, `contact-files.ts`, `contact-import.ts`, `src/tools/builtin/meeting-prep.ts`, `src/email/bill-words.ts`, `bills.ts`; public line: `plans.ts`, `snooze.ts`, `conversation.ts`; `app.lookFor` is the one door for scheduled looks by code; undo knows the new stores.
+- Verified: ten test files of these areas, types, the unit suite once before the last two pieces. Everything mocked.
+- Not verified: a real Google account, a real phone's contact file, real bills, a live model, Windows.
+- Trap: the `load_tools` listing is at its limit again (2,600 characters); a tool with `DESCRIBE` in `app.ts` missing is not restrained, `restrain()` lets it pass silently.
+
 ## 2026-12-27: the bugs in Grok's notes (Claude Code, branch claude/project-thread-yj3luv; E-2235, 36 GitHub issues)
 - Changed: `server.ts` (all bodies through one check, every running answer of a conversation ends with Stop), `sessions.ts` (a damaged conversation says so and harms no other), `json-store.ts` `listIn` (a file without its list is damage), `memory/store.ts` (locked and read again before each change), `skills.ts` (`removed`), `browser/internal.ts` (own Chrome known by its profile folder, ports 9333 to 9336), `agent.ts` (a "no" stays a no; a source nobody opened), `cli/here.ts`, `logger.ts`.
 - Verified: `notes-bugs.test.ts` (19) and the tests around each area. Two real Chromes side by side, the log page in a real Chrome, two real processes writing notes. Models scripted.
@@ -285,10 +291,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - For tests: paid calls over the local address need `who: createWho({ windowKey })` and the header `x-impex-proof: window KEY`.
 - Deploy: PC and server together, no setting. A browser tab on the PC may only look and stop afterwards.
 - Open: E-1892 (first real call), after the reviewer's word on the deployed version.
-
-## 2026-12-25: what was asked is done or said not to be done (Claude Code, branch claude/project-thread-5vph5f, follow-up to PR 204; E-492, E-1495, E-1877..E-1879, E-2010..E-2018)
-- Changed: `src/shared/his-answer.ts` (the fact given after IMPEX's question goes on with the order, both lines), `src/brain/orders.ts` ("done" against the record), `file-claims.ts`, `deliverables.ts` (ordered or perhaps), `src/public/{claims,conversation,files,reminders}.ts` (a missing file goes back once).
-- Verified: whole suite on the joined code (main 390de87e) 5,334 pass, 0 fail, 14 skipped; the seven evals (reliability 54/54). Models mocked.
-- Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed. Merged 2026-12-25; E-2022..E-2027 merged after it (PRs 291, 310). E-2018, E-2024 and E-2026 (layout question, swapped shop, dictated rule) are on the same branch; mocked only.
-- Live: one talk of the public line on free models: PDF and weather after a question came, the spreadsheet did not (E-2018). One talk is no rate; the 20 everyday jobs were not run again on this code.
-- Not verified: PC, server, mailbox jobs. Known misses: a request with two orders of which one was done passes.

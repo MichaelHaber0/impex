@@ -93,6 +93,8 @@ test("after reading mail only his own words change the list", async () => {
   const s = setup([BILL()]);
   await s.run("obligations");
   await assert.rejects(s.run("obligation_set", { as: "paid", which: ["Con Edison"] }, { tainted: true }), /only when Michael names it himself/);
+  await assert.rejects(s.run("obligation_set", { as: "paid", which: ["Con Edison"] }, { tainted: true, said: "what bills do I have?" }), /names it himself/);
+  assert.match(await s.run("obligation_set", { as: "paid", which: ["Con Edison"] }, { tainted: true, said: "mark the con edison bill paid" }), /marked as paid/);
 });
 
 test("an appointment that stands in his calendar already is said to", async () => {

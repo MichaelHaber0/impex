@@ -2,6 +2,9 @@
 import type { ContactStore, Contact } from "../memory/contacts.ts";
 import type { ListItem, ListStore } from "../memory/lists.ts";
 import type { Skill, SkillStore } from "../memory/skills.ts";
+import type { PeopleStore } from "../memory/people.ts";
+import { dateName, type InTouch, type KeptDate } from "../shared/people-dates.ts";
+import type { Bill, Bills } from "../email/bills.ts";
 import type { MemoryItem, MemoryStore } from "../memory/store.ts";
 import { nextCron } from "../scheduler/cron.ts";
 import { nextRun, type Job, type Schedule } from "../scheduler/store.ts";
@@ -17,6 +20,7 @@ export const TOUCHES: Readonly<Record<string, readonly string[]>> = {
   contact_save: ["contacts"], contact_note: ["contacts"], contact_link: ["contacts"], contact_forget: ["contacts"],
   save_skill: ["skills"], delete_skill: ["skills"],
   schedule_task: ["schedule"], cancel_schedule: ["schedule"], reschedule_reminder: ["schedule", "lists"], followup_set: ["schedule"], email_send: ["schedule"],
+  meeting_brief: ["schedule"], obligation_set: ["obligations", "schedule"], important_dates: ["people"], keep_in_touch: ["people", "contacts"],
 };
 
 const q = (s: string) => `"${s.replace(/\s+/g, " ").trim().slice(0, 120)}"`;
@@ -26,9 +30,26 @@ const did = (what: string, before: unknown, after: unknown, there = "saved", gon
 
 interface Entry { list: string; index: number; item: ListItem }
 
-export function recordStores(o: { lists: ListStore; memory: MemoryStore; contacts: ContactStore; skills: SkillStore; schedule: Schedule; now: () => number }): Record<string, Records> {
+export function recordStores(o: { lists: ListStore; memory: MemoryStore; contacts: ContactStore; skills: SkillStore; schedule: Schedule; people: Pick<PeopleStore, "read" | "write">; bills: Pick<Bills, "records" | "putBack">; now: () => number }): Record<string, Records> {
   const keyed = <T>(items: readonly T[], key: (x: T) => string) => new Map<string, unknown>(items.map((x) => [key(x), x]));
+  const touchKey = (t: InTouch) => `touch:${t.ref ?? t.name}`;
   return {
+    people: {
+      all: () => { const p = o.people.read(); return new Map<string, unknown>([...p.dates.map((d) => [d.id, d] as const), ...p.touch.map((t) => [touchKey(t), t] as const)]); },
+      put(key, value) {
+        const p = o.people.read(), was = structuredClone(value);
+        if (key.startsWith("touch:")) o.people.write({ ...p, touch: [...p.touch.filter((t) => touchKey(t) !== key), ...(was ? [was as InTouch] : [])] });
+        else o.people.write({ ...p, dates: [...p.dates.filter((d) => d.id !== key), ...(was ? [was as KeptDate] : [])] });
+      },
+      same: (a, b) => isDeepStrictEqual(without(a as KeptDate & InTouch, "told", "twice"), without(b as KeptDate & InTouch, "told", "twice")),
+      words: (a, b) => { const x = (b ?? a) as KeptDate | InTouch; return "everyDays" in x ? did(`Keeping in touch with ${q(x.name)}`, a, b, "set up", "ended") : did(q(dateName(x)), a, b); },
+    },
+    obligations: {
+      all: () => o.bills.records(),
+      put: (key, value) => o.bills.putBack(key, structuredClone(value)),
+      same: (a, b) => isDeepStrictEqual(without(a as Bill, "told"), without(b as Bill, "told")),
+      words: (a, b) => { const x = (b ?? a) as Bill; return x.id === undefined ? did(`"Nothing from ${x.merchant.slice(0, 60)}"`, a, b, "set", "lifted") : did(`${q(x.merchant)} among what is due`, a, b, "added", "taken off"); },
+    },
     lists: {
       all: () => keyed(o.lists.entries(), (e) => JSON.stringify([e.list, e.item.added, e.item.text])),
       put(key, value) {

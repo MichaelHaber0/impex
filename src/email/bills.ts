@@ -3,7 +3,6 @@
 // until he asks for them); nothing runs otherwise. Reading is all: no mail is marked, moved, answered or followed, and nothing is paid.
 import crypto from "node:crypto";
 import { z } from "zod";
-import { requestWords } from "../brain/initiative.ts";
 import { addDays, clockWords, dayAt, daysBetween } from "../shared/due.ts";
 import { jsonFile } from "../shared/json-store.ts";
 import { localZone } from "../shared/local-time.ts";
@@ -168,6 +167,14 @@ export function createBills(o: BillOptions) {
       disk.write(k);
       return hit;
     },
+    /** Every entry and every firm he wants nothing from, by a name of its own, and the way to put one back (undo, E-2232). */
+    records: (): Map<string, unknown> => { const k = disk.read(); return new Map<string, unknown>([...k.items.map((i) => [i.id, i] as const), ...k.ignored.map((x) => [`no:${x.merchant}`, x] as const)]); },
+    putBack(key: string, value: unknown): void {
+      const k = disk.read();
+      if (key.startsWith("no:")) { k.ignored = k.ignored.filter((x) => `no:${x.merchant}` !== key); if (value) k.ignored.push(value as Kept["ignored"][number]); }
+      else { k.items = k.items.filter((i) => i.id !== key); if (value) k.items.push(value as Bill); }
+      disk.write(k);
+    },
     ignore(i: Pick<Bill, "merchant" | "domain">): void {
       const k = disk.read();
       k.ignored.push({ merchant: i.merchant, domain: i.domain });
@@ -241,7 +248,7 @@ export function billTools(b: Bills, o: BillOptions, jobs: { on(days: number, hou
         if (!found.length) throw new NotAttempted(`Nothing in the list is "${w}". Look with obligations first.`);
         if (found.length > 1) throw new NotAttempted(`Several fit "${w}": ask Michael which one.\n${found.slice(0, 8).map((i) => b.line(i, on)).join("\n")}`);
         // Mails have been read in this task: only his own words may take one of these off the list.
-        if (ctx.tainted && !heSays(as, requestWords(), found[0]!)) throw new NotAttempted(`After reading emails, this is changed only when Michael names it himself. Ask him: "${found[0]!.merchant}, ${as.replace("_", " ")}?"`);
+        if (ctx.tainted && !heSays(as, ctx.said ?? "", found[0]!)) throw new NotAttempted(`After reading emails, this is changed only when Michael names it himself. Ask him: "${found[0]!.merchant}, ${as.replace("_", " ")}?"`);
         hit.push(found[0]!);
       }
       const names = hit.map((i) => `${i.merchant}${i.money ? ` ${sayMoney(i.money)}` : ""}`).join(", ");

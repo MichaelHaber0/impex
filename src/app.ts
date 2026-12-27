@@ -1491,7 +1491,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // What IMPEX changes in his files and its own records, so that "undo that" can take it back (E-2232, ADR-0418).
   const ownFolder = path.resolve("workspace");
   const changes = createChanges({
-    dir: config.dataDir, now, touches: TOUCHES, stores: recordStores({ lists, memory, contacts, skills, schedule, now }),
+    dir: config.dataDir, now, touches: TOUCHES, stores: recordStores({ lists, memory, contacts, skills, schedule, people, bills, now }),
     skips: (file) => isInside(config.dataDir, file) || isOwnProgram(selfRoot, file),
     secret: isSensitivePath,
     refusal: (file) => fileWriteRefusal({ selfRoot, dataDir: config.dataDir }, file),
