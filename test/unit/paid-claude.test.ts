@@ -72,6 +72,7 @@ test("paid claude: a personal sign-in, an admin key, or anything that is no API 
   const words: Array<[string, string, RegExp]> = [
     [`sk-ant-oat01-${"x".repeat(40)}`, ORG, /personal sign-in/],
     [`sk-ant-ort01-${"x".repeat(40)}`, ORG, /personal sign-in/],
+    [`sk-ant-sid01-${"x".repeat(40)}`, ORG, /personal sign-in/],
     [`sk-ant-admin01-${"x".repeat(40)}`, ORG, /admin key/],
     ["gsk_somethingelse1234567890", ORG, /starts with sk-ant-/],
     ["", ORG, /starts with sk-ant-/],

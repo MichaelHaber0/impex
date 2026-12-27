@@ -205,7 +205,7 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
     async enter(first, second) {
       let [key, organization] = [pasted(first), pasted(second)];
       if (isOrganizationId(key) && isClaudeKey(organization)) [key, organization] = [organization, key]; // the boxes were swapped
-      if (/^sk-ant-(?:oat|ort)/.test(key)) return failure("This is a personal sign-in to Claude, not an API key, and I must not use it. Make an API key in your organization at platform.claude.com/keys/api-keys.");
+      if (/^sk-ant-(?:oat|ort|sid)/.test(key)) return failure("This is a personal sign-in to Claude, not an API key, and I must not use it. Make an API key in your organization at platform.claude.com/keys/api-keys.");
       if (/^sk-ant-admin/.test(key)) return failure("This is an admin key, which can change your organization. I only need an API key: platform.claude.com/keys/api-keys.");
       if (/^sk-ant-.*(?:\.\.\.|…|\*\*)/.test(key)) return failure("This is only the short form of the key that the Console shows in its list. The whole key is shown once, when you make it: make a new one at platform.claude.com/keys/api-keys and copy it there.");
       if (!isClaudeKey(key)) return failure("That is not a whole Claude API key: one starts with sk-ant- and is much longer. You make it at platform.claude.com/keys/api-keys.");
