@@ -76,7 +76,8 @@ test("a calendar invite is told in his own time, what is still to come first", a
 });
 
 test("PDF: its text; a scan goes to the reader of scans, and a damaged one says so", { skip: noPdf && "pdftotext is not installed" }, async () => {
-  const words = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 100]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>endobj 4 0 obj<</Length 44>>stream\nBT /F 12 Tf 10 50 Td (Invoice total 77) Tj ET\nendstream endobj 5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj trailer<</Root 1 0 R>>\n%%EOF");
+  // Each object on a line of its own: the pdftotext that Git brings on Windows finds them only so.
+  const words = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 100]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>endobj\n4 0 obj<</Length 44>>stream\nBT /F 12 Tf 10 50 Td (Invoice total 77) Tj ET\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF");
   const scan = imagePdf([GREY], 16, 16);
   let looked = 0;
   const s = setup([file("a.pdf", words), file("b.pdf", scan), file("c.pdf", "%PDF-1.4 nothing")], { scans: { ...seen, pdf: async (_b, { goOn }) => { looked++; return `[scan] ${goOn}`; } } });
