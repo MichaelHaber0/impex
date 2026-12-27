@@ -1815,11 +1815,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     async handle(session, text, h) {
       inFlight++;
       try {
-        // A test of his models is run by IMPEX itself: a model that is asked for it may be the one that is down (E-1840).
-        const test = h?.unattended || h?.resume || h?.images?.length ? undefined : asksForModelTest(text);
-        if (test) return await testModels(session, text, test, h);
         // The last place his safeword is taken out, whichever way the text came (ADR-0404); the chats did it before.
-        const reply = await handle(session, safeword.clean(text), h && remembering(h.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h));
+        const said = safeword.clean(text);
+        // A test of his models is run by IMPEX itself: a model that is asked for it may be the one that is down (E-1840).
+        const test = h?.unattended || h?.resume || h?.images?.length ? undefined : asksForModelTest(said);
+        if (test) return await testModels(session, said, test, h);
+        const reply = await handle(session, said, h && remembering(h.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h));
         if (reply.private) privateWords.note(reply.text);
         const own = guardChangesIn(reply.steps, selfRoot);
         return { ...reply, text: safeword.hide(reply.text), ...(own.length ? { notices: [...reply.notices, guardChanged(own)] } : {}) };
