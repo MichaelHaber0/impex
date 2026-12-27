@@ -39,6 +39,7 @@ $one = New-Object Windows.Forms.TextBox; $one.AccessibleName = 'One line'; $one.
 $f.Controls.AddRange(@($name, $secret, $press, $delete, $ask, $list, $one))
 $press.Add_MouseUp({ param($s, $e) Say @{ e = 'click'; b = "$($e.Button)" } })
 $name.Add_TextChanged({ Say @{ e = 'text'; v = $name.Text } })
+$f.KeyPreview = $true; $f.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'F7') { Say @{ e = 'keydown' } } }); $f.Add_KeyUp({ param($s, $e) if ($e.KeyCode -eq 'F7') { Say @{ e = 'keyup' } } })
 $list.Add_MouseWheel({ param($s, $e) Say @{ e = 'wheel'; v = $e.Delta } })
 $f.Add_LocationChanged({ Say @{ e = 'at'; x = $f.Left; y = $f.Top } })
 $f.Add_Shown({ [void][F.I]::ShowWindow($f.Handle, 1); [void][F.I]::ShowWindow($f.Handle, 5); [void][F.I]::SetForegroundWindow($f.Handle); $f.Activate(); # a program started hidden has its window hidden too
@@ -53,12 +54,15 @@ $clock = New-Object Windows.Forms.Timer; $clock.Interval = 200; $clock.Add_Tick(
 const user = powershell("user", `
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace U -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);'
+Add-Type -Namespace T -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr FindWindowW(IntPtr c, [MarshalAs(UnmanagedType.LPWStr)] string title); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);'
 [Console]::Out.WriteLine('ready')
 while ($null -ne ($l = [Console]::In.ReadLine())) {
   $a = $l.Split(' ')
   if ($a[0] -eq 'move') { 1..6 | % { [U.I]::mouse_event(1, [int]$a[1], [int]$a[2], 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 15 } }
   if ($a[0] -eq 'click') { [void][U.I]::SetCursorPos([int]$a[1], [int]$a[2]); Start-Sleep -Milliseconds 60; [U.I]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [U.I]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
   if ($a[0] -eq 'key') { [U.I]::keybd_event([byte]$a[1], 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30; [U.I]::keybd_event([byte]$a[1], 0, 2, [UIntPtr]::Zero) }
+  # GitHub's Windows sometimes opens this by itself (about its paging file), and it stays in front of the test window.
+  if ($a[0] -eq 'tidy') { 1..5 | % { $h = [T.I]::FindWindowW([IntPtr]::Zero, 'System Properties'); if ($h -ne [IntPtr]::Zero) { [void][T.I]::PostMessageW($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Milliseconds 300 } } }
   if ($a[0] -eq 'shot') { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save($l.Substring(5)); $g.Dispose(); $i.Dispose() }
   [Console]::Out.WriteLine('did')
 }
@@ -152,6 +156,58 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await until("the window moved", 3000, () => { const a = seen.findLast((s) => s.e === "at"); return Boolean(a) && Math.abs(a!.x - 210) <= 3 && Math.abs(a!.y - 140) <= 3; }).catch(() => { throw new Error(`it is at ${JSON.stringify(seen.findLast((s) => s.e === "at"))}`); });
     await hands.drag({ x: title.x + 90, y: title.y + 60 }, title);
     await sleep(300);
+  }],
+  ["for games: a key stays down as long as it should and is let go with Stop, and the mouse turns from where it is (ADR-0442)", async () => {
+    await arm();
+    await hands.click(mid("One line"), "left", 1);
+    const of = (e: string) => seen.filter((s) => s.e === e).length;
+    let began = Date.now();
+    await hands.hold(["f7"], 900);
+    const long = Date.now() - began;
+    await until("down and up", 3000, () => of("keydown") >= 1 && of("keyup") === 1);
+    expect(long >= 880 && long < 4000, `held for ${long} ms`);
+    began = Date.now();
+    const held = code(hands.hold(["f7"], 20_000));
+    await until("down again", 5000, () => of("keydown") >= 2);
+    hands.stop();
+    expect(await held === "stopped", "Stop did not end it");
+    await until("let go", 2000, () => of("keyup") === 2);
+    const stopped = Date.now() - began;
+    await arm();
+    const a = await hands.cursor();
+    await hands.turn(-120, 60);
+    await sleep(100);
+    const b = await hands.cursor();
+    expect(b.x < a.x - 40 && b.y > a.y + 15, `the mouse went from ${JSON.stringify(a)} to ${JSON.stringify(b)}`);
+    return `held ${long} ms; let go ${stopped} ms after the start by Stop; turned by ${b.x - a.x}, ${b.y - a.y}`;
+  }],
+  ["Windows' number for the clipboard changes with a copy, and only then", async () => {
+    await arm();
+    await hands.click(mid("One line"), "left", 1);
+    await hands.type("copy this", "enter");
+    const clip = async () => { await sleep(200); return (await hands.front()).clip; };
+    const all = [["home"], ["shift", "end"]]; // this old kind of field does not know Ctrl+A
+    // The first copy: before it Windows has no number (0), and Dive then takes whatever is copied for a password.
+    await hands.keys([...all, ["ctrl", "c"]]);
+    const first = await clip();
+    await hands.keys([["end"], ["ctrl", "c"], ["ctrl", "b"]]);
+    const still = await clip();
+    await hands.keys([...all, ["ctrl", "c"]]);
+    const second = await clip();
+    await hands.keys([...all, ["delete"]]);
+    expect(first !== undefined && still === first && second !== undefined && second > first, `copied: ${first}, nothing chosen: ${still}, copied again: ${second}`);
+    return `${first}, ${still}, ${second}`;
+  }],
+  ["a program whose sign is only on the desktop is opened by its name", async () => {
+    const make = spawn("powershell.exe", ["-NoProfile", "-Command", "$d = [Environment]::GetFolderPath('Desktop'); $l = (New-Object -ComObject WScript.Shell).CreateShortcut(\"$d\\Zebra Quest.lnk\"); $l.TargetPath = \"$env:WINDIR\\System32\\charmap.exe\"; $l.Save()"], { windowsHide: true });
+    await new Promise((r) => make.on("exit", r));
+    await arm();
+    const opened = await hands.open("Zebra Quest");
+    const front = await hands.front();
+    expect(opened === "Zebra Quest" && front.app === "charmap", `${opened}: ${JSON.stringify(front)}`);
+    await hands.keys([["alt", "f4"]]);
+    await sleep(500);
+    return "the shortcut made a moment ago";
   }],
   ["the user takes the mouse: it lets go at once, and says when they are done", async () => {
     await arm([], "deliberate");
@@ -531,6 +587,7 @@ document.querySelector("#ask").addEventListener("click", () => setTimeout(() => 
 try {
   for (const [name, run] of steps) {
     const t = Date.now();
+    if (did > 0) await theUser("tidy").catch(() => {});
     try { const said = await run(); console.log(`PASS  ${name}${said ? `: ${said}` : ""} (${Date.now() - t} ms)`); } catch (e) {
       failed++;
       console.log(`FAIL  ${name}: ${e instanceof Error ? e.message : String(e)}`);
