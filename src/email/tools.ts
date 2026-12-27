@@ -72,15 +72,25 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
    * "me" is Michael himself: his main mailbox, else the one that sends. Looking his address up in the inbox made the task one that
    * read outside text, and then the mail to himself was refused (E-2319). To himself alone the main account sends without being asked for.
    */
-  async function toHim<T extends Outgoing>(input: T, signal: AbortSignal): Promise<T> {
-    const lists = [input.to, input.cc ?? ""].map(splitAddresses), other = lists.flat().filter((a) => !HIMSELF.test(a));
-    if (other.length === lists.flat().length) return input;
-    const account = input.account ?? (other.length || input.replyTo ? undefined : accounts.defaultLabel());
-    await accounts.learnAddresses(signal);
-    const his = accounts.list().find((a) => a.primary)?.address ?? await accounts.verify((await accounts.resolve({ ...(account ? { account } : {}), ...(input.replyTo ? { id: input.replyTo } : {}), purpose: "send" }, signal)).account, signal);
-    const [to, cc] = lists.map((l) => [...new Set(l.map((a) => (HIMSELF.test(a) ? his : a)))].join(", "));
+  const receivers = (i: Outgoing) => [i.to, i.cc ?? ""].flatMap(splitAddresses), forHim = (i: Outgoing) => receivers(i).some((a) => HIMSELF.test(a));
+  const senderOf = (i: Outgoing) => i.account ?? (i.replyTo || receivers(i).some((a) => !HIMSELF.test(a)) || accounts.list().length < 2 ? undefined : accounts.defaultLabel());
+  function withHis<T extends Outgoing>(input: T, his: string): T {
+    const [to, cc] = [input.to, input.cc ?? ""].map((l) => [...new Set(splitAddresses(l).map((a) => (HIMSELF.test(a) ? his : a)))].join(", ")), account = senderOf(input);
     return { ...input, to: to!, ...(cc ? { cc } : {}), ...(account ? { account } : {}) };
   }
+  const hisAddress = () => { const all = accounts.list(); return (all.find((a) => a.primary) ?? (all.length === 1 ? all[0] : undefined))?.address; };
+  async function toHim<T extends Outgoing>(input: T, signal: AbortSignal): Promise<T> {
+    if (!forHim(input)) return input;
+    await accounts.learnAddresses(signal);
+    const account = senderOf(input);
+    return withHis(input, hisAddress() ?? await accounts.verify((await accounts.resolve({ ...(account ? { account } : {}), ...(input.replyTo ? { id: input.replyTo } : {}), purpose: "send" }, signal)).account, signal));
+  }
+  /** Before anything looks at the call, once his address is known: with "me" in it he was asked "OK to send this email to me?", and "sent to <his address>" was taken for an untrue answer. */
+  const spelledOut = (input: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined => {
+    if (typeof input.to !== "string" || !["string", "undefined"].includes(typeof input.cc)) return undefined;
+    const i = input as unknown as Outgoing, his = forHim(i) ? hisAddress() : undefined;
+    return his ? withHis(i, his) : undefined;
+  };
 
   async function compose(input: Outgoing, signal: AbortSignal): Promise<{ account: MailAccount; from: string; mail: OutgoingMail }> {
     // Mail to IMPEX's own inbox would come back as a command from Michael's own account (ADR-0010).
@@ -177,7 +187,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
     noReplay: true,
     privateOutput: true, // recipients and subject
     privateFor: fromMailbox,
-    input: outgoing,
+    input: outgoing, spelledOut,
     async run(given, ctx) {
       const input = await toHim(given, ctx.signal), { account, from, mail } = await compose(input, ctx.signal);
       opts.style?.check(from, input.body, `${ctx.said ?? ""}\n${requestWords()}`);
@@ -197,7 +207,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
     noReplay: true,
     privateOutput: true, // recipients and subject
     privateFor: fromMailbox,
-    input: sendInput,
+    input: sendInput, spelledOut,
     async run({ resend, at, ...given }, ctx) {
       const when = laterThan(at, ctx.now());
       const origin = currentTaskOrigin(), named = at === undefined && opts.later && origin && !origin.unattended ? namesATime(origin.said[0] ?? "") : undefined;

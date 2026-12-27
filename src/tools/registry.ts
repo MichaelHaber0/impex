@@ -185,6 +185,8 @@ export interface Tool<I = unknown> {
     /** The tool that looks at the page again and gives today's refs (default browser_snapshot). */
     look?: string;
   };
+  /** The call as the model wrote it, with what stands for something written out ("me" is his address, E-2319), so that it is judged, asked about, run and recorded as what it is. */
+  spelledOut?(input: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined;
   /** For the question he gets before this runs: what a value of the input means to him, by its key ("b_7f2" is the gym's bill). */
   inHisWords?(input: I): Readonly<Record<string, string>>;
   /** The URLs in this tool's output come from a search engine, not from page content. */

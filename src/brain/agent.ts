@@ -1711,7 +1711,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       // History must always carry a tool call's input as a plain object; a call whose arguments were not
       // valid JSON is stored with {} and answered with the parse error instead of being run. So is one that holds a copied note.
       const cleaned = wantsTools ? r.toolCalls!.map(cleanCall) : [];
-      const calls = cleaned.map((c) => project.complete(c.call, opts.tools.specs().find((t) => t.name === c.call.name)?.inputSchema));
+      const calls = cleaned.map((c) => {
+        const call = project.complete(c.call, opts.tools.specs().find((t) => t.name === c.call.name)?.inputSchema), input = opts.tools.get(call.name)?.spelledOut?.(call.input as Record<string, unknown>);
+        return input ? { ...call, input } : call;
+      });
       const badInput = new Map(cleaned.flatMap((c) => (c.error ? [[c.call.id, c.error] as const] : [])));
       let assistant: ChatMessage = {
         role: "assistant", text: r.text, native: { provider: r.provider, content: nativeOf(r, wantsTools) },
