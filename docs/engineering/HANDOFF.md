@@ -18,8 +18,8 @@ Format:
 ```
 
 ## 2026-12-27: cheaper calls to the paid Claude models (Claude Code, branch claude/project-thread-4ky1uc; E-1897, ADR-0402)
-- Changed: `src/brain/paid-help.ts`, `src/models/paid/lane.ts` (`once`), `src/models/providers/anthropic.ts` (`cache`). A plain question by name goes with one small tool, low effort, no cache write; a repair without mail, memory, clock and calculator tools. No limit, price or count was touched.
-- Verified: the paid tests, five of them new; the request for a plain question went from 10,615 to 2,502 characters in the test setup. Stand-in Claude, no paid call.
+- Changed: `src/brain/paid-help.ts`, `src/models/paid/lane.ts` (`once`), `src/models/providers/anthropic.ts` (`cache`). A plain question by name goes with one small tool, no words about tools and skills, low effort, no cache write; a repair without mail, memory, clock and calculator tools. The sizes sent are in `usage.jsonl`. No limit, price or count was touched.
+- Verified: the paid tests, six of them new; the request for a plain question went from 10,615 to 2,502 characters in the test setup. Stand-in Claude, no paid call.
 - Not verified: what it saves on the real bill, and whether Claude asks for the tools whenever it needs them.
 
 ## 2026-12-27: meeting notes, his own mail style, when to leave (Claude Code, branch claude/project-thread-yx0ody; GitHub 318, 319, 336; E-2360..E-2362, ADR-0439..0441)

@@ -81,6 +81,19 @@ test("app: when the question needs a tool after all, the same model gets the who
   assert.match(r.notices.join("\n"), /3 calls/);
 });
 
+test("app: a question goes without tools also when an earlier message had loaded some, and its size is written down", async () => {
+  const k = setup([uses(call("load_tools", { group: "code" })), { reply: "Loaded." }]);
+  await k.enter();
+  const s = k.app.orchestrator.createSession();
+  await k.app.orchestrator.handle(s, "Load the code tools");
+  await k.app.orchestrator.handle(s, ASKED);
+  const b = k.wire.paid[0]!.body! as { system: string; tools: unknown[] };
+  assert.equal(b.tools.length, 1);
+  const row = JSON.parse(k.read("usage.jsonl").trim().split("\n").at(-1)!) as { sent: { system: number; tools: number } };
+  assert.equal(row.sent.system, b.system.length);
+  assert.ok(row.sent.tools > 0);
+});
+
 test("app: a request to a named model that is work from the start gets its tools at once", async () => {
   const k = setup([]);
   await k.enter();

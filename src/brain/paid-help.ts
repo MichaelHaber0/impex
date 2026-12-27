@@ -179,8 +179,8 @@ export interface PaidMoment {
   said: string;
   /** The code tools are loaded. */
   coding: boolean;
-  /** A group of tools is loaded: his words, or the conversation, are about work with them. */
-  loaded: boolean;
+  /** The prompt for an answer without tools. Absent when his words call for tools. */
+  plain?: string;
   /** Progress checks in a row without progress. */
   circles: number;
   /** What the answer was just sent back for, when it was. */
@@ -290,7 +290,7 @@ export function createPaidHelp(o: PaidHelpOptions): PaidHelp {
     return all.filter((t) => !needless!.has(t.name));
   };
   let asking = false; // the first call to a model he named was made
-  const plainQuestion = (why: Why, m: PaidMoment) => why === "asked" && !asking && !m.loaded && !m.coding && !hard(m) && !m.plan && !m.steps.length && m.sentBack === undefined;
+  const plainQuestion = (why: Why, m: PaidMoment) => why === "asked" && !asking && m.plain !== undefined && !hard(m) && !m.plan && !m.steps.length && m.sentBack === undefined;
 
   // --- what he is told ---
   let calls = 0;
@@ -312,8 +312,8 @@ export function createPaidHelp(o: PaidHelpOptions): PaidHelp {
       };
       const light = plainQuestion(why, m);
       if (why === "asked") asking = true;
-      let r = light ? await send(`${m.system}\n\n${LIGHT_BRIEF}`, [USE_TOOLS], "low", true) : undefined;
-      const wish = r?.toolCalls?.length ? r : undefined;
+      let r = light ? await send(`${m.plain}\n\n${LIGHT_BRIEF}`, [USE_TOOLS], "low", true) : undefined;
+      const wish = r?.toolCalls?.some((c) => c.name === USE_TOOLS.name) ? r : undefined;
       if (!light || wish) r = await send(`${m.system}\n\n${brief(why)}`, toolsFor(why, m), why === "free-down" ? "low" : "medium", false);
       if (r && wish) r = { ...r, costUsd: r.costUsd + wish.costUsd, tokens: sum(r.tokens, wish.tokens) };
       if (r) {
