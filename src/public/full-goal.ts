@@ -9,7 +9,7 @@ import { fileWish } from "./files.ts";
 export const GOAL_LIMITS = {
   /** A person has one such goal at a time, and it takes so many turns of the free models a day: the chat of everybody needs them too. */
   turnsADay: 24, parts: 5, partChars: 6_000, resultChars: 14_000,
-  /** Checks in a row that find as much as the one before, checks without a verdict, and turns nobody could answer, before it ends and says so. */
+  /** Checks in a row that find no less than the best version had, checks without a verdict, and turns nobody could answer, before it ends and says so. */
   stuck: 5, misses: 5, dead: 24, checks: 20,
 };
 
@@ -26,8 +26,8 @@ export interface FullGoal {
   /** That check settled every point: when nothing of what it found stands, the result has passed. */
   whole?: boolean;
   checks: number; stuck: number; misses: number; dead: number;
-  /** How many points the check before the last one left standing. */
-  before?: number;
+  /** The version with the fewest points left standing, and those points: what they get when it ends in doubt (E-2423). */
+  best?: { result: string; faults: Refuted[] };
   /** Why the last turn said that it cannot be done; the second time it ends. */
   cannot?: string;
 }
@@ -103,9 +103,11 @@ export function afterTurn(goal: string, was: FullGoal, reply: string): After {
   // Nothing of it stands: it has passed when the check had settled the rest, and is checked once more when it had not.
   if (!faults.length && g.whole) return { end: "done", result: g.result };
   if (!faults.length) return g.misses + 1 >= GOAL_LIMITS.misses ? { end: "doubted", result: g.result, why: "my check of it did not come to an end" } : { go: { ...g, faults, checks, phase: "check", misses: g.misses + 1 } };
-  const stuck = g.before !== undefined && faults.length >= g.before ? g.stuck + 1 : 0;
-  if (stuck >= GOAL_LIMITS.stuck || checks >= GOAL_LIMITS.checks) return { end: "doubted", result: g.result, doubts: faults };
-  return { go: { ...g, faults, checks, stuck, before: faults.length, phase: "make" }, ...(checks === 1 ? { say: "improving" as const } : {}) };
+  // Held against the best so far, not the last one: 1, 4, 3, 1, 3 points is a circle, though every other check is "better" (E-2423).
+  const stuck = g.best && faults.length >= g.best.faults.length ? g.stuck + 1 : 0;
+  const best = g.best && faults.length > g.best.faults.length ? g.best : { result: g.result, faults };
+  if (stuck >= GOAL_LIMITS.stuck || checks >= GOAL_LIMITS.checks) return { end: "doubted", result: best.result, doubts: best.faults };
+  return { go: { ...g, faults, checks, stuck, best, phase: "make" }, ...(checks === 1 ? { say: "improving" as const } : {}) };
 }
 
 /** How far it is, in a few words. */

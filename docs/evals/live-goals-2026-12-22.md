@@ -124,7 +124,8 @@ Cloud container, free models without a key, $0, one run each. Judged by reading 
 |-|-|-|
 | A school bake sale on 16 January 2027: plan, budget, flyer | own IMPEX, window's way in | **Done** in 42 min, 3 sessions, 2 checks, 155 answered calls. The first check found that the closing message gave other times than the plan; the next session put that right. 16 costs add up to the $93.25 it says, revenue $630.00, no date in the past. One slip passed both checks: "3 lb (3 x 12 oz bags)" is 2.25 lb |
 | Compare three free ways to learn Spanish, four week plan | made-up person on the public line | **Done** in about 10 min, first check. With sources; it says itself which two facts it could not look up |
-| One page cat guide as a PDF | the same | **Done** in about 10 min after one round of mending, 32 cans is right, but the file was called "What I did" and began with a report of the model (E-2421). Fixed; the same goal again: SECOND_RUN |
+| One page cat guide as a PDF | the same | **Done** in about 10 min after one round of mending, 32 cans is right, but the file was called "What I did" and began with a report of the model (E-2421). Fixed |
+| The same cat guide twice more | the same | First: **stuck** when the text got long, because the request was over the broker's limit (E-2422, fixed). Second: used up its 24 turns of the day, said so, went on by itself after midnight (clock moved forward), and was still being mended after nine checks: 1, 4, 3, 1, 3 points left. That circle had no early end (E-2423, fixed with a scripted test; not run live again) |
 
 On the owner's PC: the course goal of 2026-12-25 did not finish. Its work was done in 10 minutes (54 calls, all files there, quality not judged); then its check found no free model
 twice and the PC went off. No verdict, so a goal on the PC is still **not proven**. Not seen either: a `/goal` over a night, on a phone, or one that ends with "cannot be done" live.
