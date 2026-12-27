@@ -233,12 +233,16 @@ const RUN_NOTES = /\nWhere you left off \(your own notes|\n\nThe scheduled time 
 export const hisPart = (m: { text: string; request?: string }): string => m.request ?? (/^(?:Background goal \[|Scheduled task \()/.test(m.text) ? m.text.split(RUN_NOTES)[0]! : m.text);
 
 /**
- * A line of IMPEX's own earlier words begins like this wherever it is shown again: his other conversations in the system
- * prompt (`recentElsewhere` in src/app.ts), an old answer (recall_past), a message it sent him, a goal's notes. What it said
- * there is as much a model's text as what it says here (E-1496).
+ * A line of IMPEX's own earlier words begins like this wherever it is shown again: his other conversations and earlier talk
+ * (src/memory/talk.ts), an old answer (recall_past), a message it sent him, a goal's notes. What it said there is as much a
+ * model's text as what it says here (E-1496, E-1681).
  */
 export const OWN_LINE = "  You: ";
+/** Of an exchange that `recall` opens whole, all after this line is IMPEX's answer. */
+export const OWN_ANSWER = "\nYour answer then:\n";
 export const withoutOwnLines = (text: string): string => text.split("\n").filter((line) => !line.startsWith(OWN_LINE)).join("\n");
+/** What a tool's result tells of the world. */
+const toldBy = (tool: string | undefined, text: string): string => withoutOwnLines(tool === "recall" ? text.split(OWN_ANSWER)[0]! : text);
 
 /**
  * The addresses a conversation can trace, read in order (E-256): his own messages add theirs (of a message IMPEX wrote to
@@ -270,7 +274,7 @@ export function traceAddresses(messages: ReadonlyArray<{ role: string; text: str
       }
     } else if (m.role === "tool") {
       if (m.addresses?.length) into.confirm(m.addresses.join("\n")); // he saw whom this call goes to and said yes
-      if (!m.isError && fromWorld(calledAs.get(m.toolCallId ?? ""))) into.addResult(withoutOwnLines(m.text));
+      if (!m.isError && fromWorld(calledAs.get(m.toolCallId ?? ""))) into.addResult(toldBy(calledAs.get(m.toolCallId ?? ""), m.text));
     }
     if (m.images?.length) into.picture();
   }
@@ -304,7 +308,7 @@ export function isGuessedNumber(number: string, messages: Parameters<typeof trac
       if (holds(hisPart(m)) || (saysYesTo(m.text, asked) && holds(asked))) return false;
       asked = "";
     } else if (m.role === "user") given ||= (m.addresses ?? []).some(holds);
-    else if (m.role === "tool" && !m.isError && !byModel && fromWorld(calledAs.get(m.toolCallId ?? ""))) given ||= holds(withoutOwnLines(m.text));
+    else if (m.role === "tool" && !m.isError && !byModel && fromWorld(calledAs.get(m.toolCallId ?? ""))) given ||= holds(toldBy(calledAs.get(m.toolCallId ?? ""), m.text));
   }
   let unsure: readonly string[] = [];
   try { unsure = people?.unsurePhones?.() ?? []; } catch { /* an unreadable contact book proves nothing */ }

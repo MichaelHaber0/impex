@@ -10,6 +10,9 @@ export function setOwnerName(name: string): void { owner = name === FIRST || nam
 /** For a template that also holds the person's own words. */
 export const ownerName = (): string => owner || FIRST;
 
+/** What a note or a search may call them: the whole name and the first one ("Dana Ruiz", "Dana"). */
+export const ownerNames = (): string[] => { const full = owner || FULL, first = full.split(" ")[0]!; return first !== full && /^\p{Lu}/u.test(first) ? [full, first] : [full]; };
+
 /** A text IMPEX wrote, with the owner's name in it (a folder in a path keeps its name). */
 export const own = (text: string): string => owner ? text.replace(/(?<![\\/])\bMichael(?: Haber)?\b(?![\\/])/g, () => owner) : text;
 

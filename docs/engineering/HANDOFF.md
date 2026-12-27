@@ -27,6 +27,18 @@ Format:
 - Changed: `src/models/paid/key.ts`, `claude.ts`: every kind of key that may call Claude (not only sk-ant-api), and all of them are taken out of texts; a paste loses spaces, line breaks, hidden signs.
 - Verified: new tests failed before, 323 tests of the paid models and "who asks" pass, types clean. All mocked, with made-up keys.
 - Not verified: the owner's own key (nobody saw it; its kind is concluded from the message he got). Open: deploy on PC and server, both, then E-1892.
+## 2026-12-24: what was said earlier comes up by itself, on both lines (Claude Code, branch claude/project-thread-vmxtw2, draft PR; ADR-0387, E-1670..E-1689)
+- Why: the owner asked for "better active recall in chat". On his line old talk was in no prompt and `recall` read notes only; the public number went by exact words.
+- Changed: one engine (`src/shared/{recall,words,days,lasting,meaning,notes}.ts`, table `meaning.br`, 1.6 MB, MIT); owner's line `src/memory/talk.ts`, `memory/tools.ts`, `orchestrator.ts`
+  (`earlierTalk`), `agent.ts` (`earlierTalk`: right before his message, never saved), `app.ts`; public line `src/public/talk-index.ts`, `tenant-store.ts`, `conversation.ts`. `forget` now also covers his other
+  chats and `recall_past` (E-1687). An address or number that only IMPEX had written in old talk is not a known one (E-1681).
+- Joined on 2026-12-26 with PR 314 (1e34f7e1). Where both had changed a place main's rule stands: text handed over from elsewhere (`outside`) is not looked up as his words, `recall_past` uses main's `past-index.ts`, which now also carries the marks of what he asked to be forgotten.
+- Verified: mocked: every row has a test that was red before; three made-up people in `eval:adaptive`; the full run is in the PR. Live with keyless free models and invented people, both lines, with and
+  without the change: `docs/evals/recall-2026-12-23.md`.
+- Not verified: the server, the PC, a phone, Groq and Gemini.
+- Deploy: install `deploy/impex-public-memory.conf` (PR 203) on the public line FIRST: under 180 MB the kernel ends it otherwise. The line makes the tables `talk`, `talk_terms`, `talk_replies` at the first start and reads old messages in 200 at a time; about 10 MB more memory under
+  load (142 to 149 MB). Way back rehearsed: the older version ignores the tables, and its deletes still clear them.
+- Open: E-1688 (`recall_past` keeps a second index, after PR 207), E-1678, E-1679.
 
 ## 2026-12-24: a coding task no longer uses up the free models, and "done" and "own" are judged by facts (Claude Code, branch claude/project-thread-bbk8rp, draft PR 201; E-320, E-1540..E-1549, E-1580..E-1589, E-1640..E-1649, E-1990..E-1994)
 - Why: one coding job used up the keyless allowance of an hour, asked for its own scratch files, and called finished work "incomplete". The independent review then found 15 faults in the first version, some of them older than this branch.
