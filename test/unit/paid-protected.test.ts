@@ -98,6 +98,7 @@ test("protected: Claude is reached through the gate and nowhere else, and the pu
   assert.ok(his.has(path.join(ROOT, "src/models/paid/gate.ts")), "the walk finds the gate from his own IMPEX");
   for (const entry of ["src/public/index.ts", "src/billing/broker-index.ts", "src/billing/broker-relay.ts"]) {
     const got = [...loads(entry)].map((f) => path.relative(ROOT, f).split(path.sep).join("/"));
+    assert.ok(entry !== "src/public/index.ts" || got.includes("src/public/conversation.ts"), "the walk goes on through the late import");
     assert.deepEqual(got.filter((f) => f.startsWith("src/models/paid/") || f === "src/models/providers/anthropic.ts" || f === "src/brain/paid-help.ts" || f === "src/app.ts"), [], entry);
   }
 });
