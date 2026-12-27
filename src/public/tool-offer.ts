@@ -136,7 +136,7 @@ const WIDE: readonly [string, string][] = [
  */
 export function offerAgain(all: readonly ToolSpec[], text: string, no: string, recent: readonly string[], o: { called: ReadonlySet<string>; tried: boolean; zoneKnown: boolean }, max = MAX_OFFERED_TOOLS): { tools: ToolSpec[]; fit: string[]; wide: string[] } {
   const about = `${text}\n${no}`, here = new Set(all.map((s) => s.name));
-  const topical = TOPICS.flatMap((t) => t.tools), on = onTopic(about, recent, o.zoneKnown), named = o.tried ? onTopic(no, [], true) : on;
+  const topical = [...new Set(TOPICS.flatMap((t) => t.tools))], on = onTopic(about, recent, o.zoneKnown), named = o.tried ? onTopic(no, [], true) : on;
   // aboutSong reads widely, for a person's words only: "the web search does not answer" is no line of a song.
   const fit = topical.filter((n) => here.has(n) && named.has(n) && !o.called.has(n) && (n !== "find_song" || aboutSong(text) || saysSong(no)));
   const wide = WIDE.map(([names, what]) => ({ names: names.split(" and "), what })).filter((w) => w.names.every((n) => here.has(n)));
