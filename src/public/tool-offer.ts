@@ -22,6 +22,7 @@ import { PROGRAM_WORDS } from "../shared/program-words.ts";
 import { aboutSong, saysSong } from "../shared/song-words.ts";
 import { says } from "../shared/typos.ts";
 import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
+import { STUDY_WORDS } from "../shared/study-words.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
 /** The most tools one request carries. The smallest limit measured on the free models (E-355). */
@@ -89,6 +90,7 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
   { tools: ["todo"], words: LIST_WORDS },
   // The book of dated entries (ADR-0430). "Done" may answer the question IMPEX asked about a habit.
   ...RECORD_TOOLS.map((name) => ({ tools: [name], words: name === "habit" ? new RegExp(`${RECORD_WORDS.habit.source}|\\bhave you done “|\\bnot done yet today:`, "iu") : RECORD_WORDS[name] })),
+  { tools: ["flashcards", "quiz"], words: STUDY_WORDS }, // ADR-0437; an open quiz offers them too (conversation.ts)
   { tools: ["exchange_rate"], words: MONEY_WORDS },
   { tools: ["news"], words: NEWS_WORDS },
   { tools: [STRESS_TOOL], words: aboutModelTest },

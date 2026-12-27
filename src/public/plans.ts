@@ -10,6 +10,7 @@ import { clashes, freeWindows, nearestStarts, overlaps, parseBetween, sayWindows
 import { emptyBook, nextNudge, nudgesDue, nudgeText, readBook, type Book } from "../records/book.ts";
 import { readFeed, type FeedEvent } from "../shared/ics.ts";
 import { parseLocal } from "../shared/local-time.ts";
+import { asking, noCards, readCards, type Cards } from "../study/cards.ts";
 import { dateName } from "../shared/people-dates.ts";
 import { nobody, peopleDue, peopleMoments, peopleShape, peopleTools, type People } from "../shared/people-tools.ts";
 import { heAsksTo, heAsksToUnlink } from "../shared/asks-change.ts";
@@ -78,6 +79,12 @@ export class PlanDesk {
   /** The account's book of dated entries (ADR-0430). One that does not open is an error, never an empty book that would be written over it. */
   book(account: string): Book { const v = this.o.state.get(account, "records"); return v === undefined || v === null ? emptyBook() : readBook(v); }
   keep(account: string, b: Book): void { this.o.state.set(account, "records", b); this.sync(account); }
+  /** Their flashcards and the quiz that runs (ADR-0437), in a row of their own; one that does not open is an error too. */
+  cards(account: string): Cards { const v = this.o.state.get(account, "cards"); return v === undefined || v === null ? noCards() : readCards(v); }
+  keepCards(account: string, b: Cards): void { this.o.state.set(account, "cards", b); }
+  hasCards(account: string): boolean { try { return this.cards(account).cards.length > 0; } catch { return true; } }
+  /** A quiz waits for an answer: "dog" is one. */
+  quizzing(account: string): boolean { try { return asking(this.cards(account), this.now()); } catch { return false; } }
   /** Habits are asked about only where the hour is known, or likely from their number. */
   private nudges(account: string): { book: Book; zone: string } | undefined {
     const zone = this.dayZone(account);

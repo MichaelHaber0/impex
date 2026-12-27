@@ -19,7 +19,7 @@ export const TOUCHES: Readonly<Record<string, readonly string[]>> = {
   remember: ["memory"], forget: ["memory"], memory_correct: ["memory"],
   contact_save: ["contacts"], contact_note: ["contacts"], contact_link: ["contacts"], contact_forget: ["contacts"],
   save_skill: ["skills"], delete_skill: ["skills"],
-  owed: ["records"], spending: ["records"], habit: ["records"], time_log: ["records"], saved_links: ["records"], journal: ["records"],
+  owed: ["records"], spending: ["records"], habit: ["records"], time_log: ["records"], saved_links: ["records"], journal: ["records"], flashcards: ["cards"],
   schedule_task: ["schedule"], cancel_schedule: ["schedule"], reschedule_reminder: ["schedule", "lists"], followup_set: ["schedule"], email_send: ["schedule"],
   meeting_brief: ["schedule"], obligation_set: ["obligations", "schedule"], important_dates: ["people"], keep_in_touch: ["people", "contacts"],
 };
@@ -31,7 +31,7 @@ const did = (what: string, before: unknown, after: unknown, there = "saved", gon
 
 interface Entry { list: string; index: number; item: ListItem }
 
-export function recordStores(o: { lists: ListStore; memory: MemoryStore; contacts: ContactStore; skills: SkillStore; schedule: Schedule; people: Pick<PeopleStore, "read" | "write">; bills: Pick<Bills, "records" | "putBack">; records?: { undo: Records }; now: () => number }): Record<string, Records> {
+export function recordStores(o: { lists: ListStore; memory: MemoryStore; contacts: ContactStore; skills: SkillStore; schedule: Schedule; people: Pick<PeopleStore, "read" | "write">; bills: Pick<Bills, "records" | "putBack">; records?: { undo: Records }; cards?: { undo: Records }; now: () => number }): Record<string, Records> {
   const keyed = <T>(items: readonly T[], key: (x: T) => string) => new Map<string, unknown>(items.map((x) => [key(x), x]));
   const touchKey = (t: InTouch) => `touch:${t.ref ?? t.name}`;
   return {
@@ -51,7 +51,7 @@ export function recordStores(o: { lists: ListStore; memory: MemoryStore; contact
       same: (a, b) => isDeepStrictEqual(without(a as Bill, "told"), without(b as Bill, "told")),
       words: (a, b) => { const x = (b ?? a) as Bill; return x.id === undefined ? did(`"Nothing from ${x.merchant.slice(0, 60)}"`, a, b, "set", "lifted") : did(`${q(x.merchant)} among what is due`, a, b, "added", "taken off"); },
     },
-    ...(o.records ? { records: o.records.undo } : {}),
+    ...(o.records ? { records: o.records.undo } : {}), ...(o.cards ? { cards: o.cards.undo } : {}),
     lists: {
       all: () => keyed(o.lists.entries(), (e) => JSON.stringify([e.list, e.item.added, e.item.text])),
       put(key, value) {

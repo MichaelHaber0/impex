@@ -16,6 +16,7 @@ import { PROGRAM_WORDS } from "../shared/program-words.ts";
 import { aboutSong } from "../shared/song-words.ts";
 import { aboutRecords } from "../shared/record-words.ts";
 import { readable } from "../shared/typos.ts";
+import { STUDY_WORDS } from "../shared/study-words.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
 const either = (...all: readonly RegExp[]) => ({ test: (t: string) => all.some((r) => r.test(t)) });
@@ -39,6 +40,7 @@ const HINTS: Record<string, { test(text: string): boolean }> = {
   links: LINK_WORDS,
   // Who owes him, spending, habits, hours, saved links, the journal (ADR-0430).
   records: { test: aboutRecords },
+  study: STUDY_WORDS,
   cards: /\b(?:ics|v-?cards?|vcf|(?:contact|business) cards?|contact files?|invit(?:e|ation)s?|calendar (?:files?|events?|invites?|entr(?:y|ies))|(?:add|put|save|send|make|create|export|turn|block)\b[^.?!\n]{0,80}\b(?:calendars?|events?|appointments?|contacts?))\b/i,
   // The website and app builder (ADR-0245): building, previewing and testing a site in a real browser.
   // Read-only business analyses over files in a workspace (ADR-0270): pricing, stock, orders, supplier quotes, reconciliation, competitor prices.

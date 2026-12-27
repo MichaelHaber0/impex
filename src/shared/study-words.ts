@@ -1,0 +1,2 @@
+// Words about flashcards and being quizzed (ADR-0437), for both lines. A slide deck, a deck chair and a business card are no such thing.
+export const STUDY_WORDS = /\b(?:flash ?-?cards?|quiz(?:z?e[sd]|zing)?\b(?! ?(?:night|show))|test me on|drill me|(?:study|review|learn|practi[sc]e|revise|memori[sz]e) (?:\w+ ){0,3}(?:cards?|decks?|vocab\w*|words)|(?<!\b(?:pitch|slide|sales|investor|business) )decks?\b(?! (?:chairs?|of slides|out|on))|vocab(?:ulary)?|spaced repetition|anki)\b/i;

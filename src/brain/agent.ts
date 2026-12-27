@@ -859,10 +859,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let urlsNow = (): ReadonlySet<string> | undefined => undefined;
   // Read when a tool runs (E-131, E-1487, E-1205: a contact saved after outside text, or with an address or number nobody
   // confirmed, is marked so; `said` and `knownUrls` go on with work it hands over, ADR-0377); they are set further down.
+  const thisTask = randomUUID();
   const toolCtx = {
     signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, talk: opts.talk ?? opts.sessionId,
     canAsk: Boolean(opts.approve ?? opts.ask), ...(opts.ask ? { ask: opts.ask } : {}),
-    get tainted() { return taintedNow(); }, get said() { return saidNow(); }, get knownUrls() { return urlsNow(); },
+    get tainted() { return taintedNow(); }, get said() { return saidNow(); }, get turn() { return `${thisTask}:${saidNow()?.length ?? 0}`; }, get knownUrls() { return urlsNow(); },
     isGuess: (address: string) => guessNow(address), isGuessedNumber: (number: string) => guessedNumberNow(number),
   };
   // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
