@@ -14,8 +14,8 @@ other free model can answer, or when you name one of its models ("ask qwen3 8b: 
    ```
    It looks at what your account uses, and stops if a new server would go above the free allowance. Free servers are often all taken; it then
    asks again every minute. Leave the page open, and press a key in it now and then (Cloud Shell closes after 20 quiet minutes). If it closed,
-   paste the same line again.
-3. When it says DONE it prints one last line, an address and a password. About 10 minutes later open IMPEX, **Models** page, **Your own model
+   paste the same line again; it finds a server it already made and prints the last line again.
+3. When it says DONE it prints one last line, an address and a password. About 10 minutes later open IMPEX, **Settings**, **Models**, **Your own model
    server**, and paste that line there. Put it nowhere else: whoever has it can use your server.
 
 The server then downloads its models by itself for about an hour.
@@ -28,4 +28,4 @@ at a time), `models.json` (the checked list). Decision and limits: [ADR-0416](de
 ## When something is wrong
 - "in use already": the account has an Arm server. "only N GB are left": old disks take up the 200 free GB. Nothing was made in either case.
 - The Models page cannot reach it after 20 minutes: in Cloud Shell, `ssh -i ~/.ssh/impex-models ubuntu@<address>` and `sudo tail -50 /var/log/impex-models-install.log`.
-- To remove it: Oracle page, Compute, Instances, `impex-models`, Terminate, with "permanently delete the attached boot volume".
+- To remove it: first press **Disconnect** on IMPEX's Models page (Oracle gives the address to somebody else later). Then Oracle page, Compute, Instances, `impex-models`, Terminate, with "permanently delete the attached boot volume".

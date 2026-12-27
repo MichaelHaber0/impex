@@ -947,8 +947,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       if (route === "/v1/models/key") {
         if (!post) return send(res, 405, { error: "Use POST." });
-        const b = await json(z.object({ provider: z.string().min(2).max(30), key: z.string().min(8).max(500) }).strict(), 'Body must be JSON: {"provider": "...", "key": "..."}.');
+        const b = await json(z.union([z.object({ provider: z.string().min(2).max(30), key: z.string().min(8).max(500) }).strict(), z.object({ provider: z.literal("modelhost"), off: z.literal(true) }).strict()]), 'Body must be JSON: {"provider": "...", "key": "..."}.');
         if (!b) return;
+        if ("off" in b) { const r = app.disconnectModelHost(); return send(res, r.ok ? 200 : 409, r); }
         const r = await app.addKey(b.provider, b.key); // the key itself is never sent back or logged
         return send(res, r.ok ? 200 : 400, r.ok ? { ok: true, models: r.models } : { error: r.error });
       }

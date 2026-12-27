@@ -28,5 +28,7 @@ private, and an answer on the days when every free allowance is used up. Hundred
 ## Consequences
 - Oracle takes idle free servers back (under 20% of processor, network and memory for 7 days). The kept model stays in memory, which is above that line.
 - Free Arm servers are often sold out; `create.sh` keeps asking.
+- The line is connected and disconnected only on the Models page, never by a tool: it names where private work goes, and text from a web page must not be
+  able to change that. When the server is deleted its address goes to a stranger, so it is disconnected first.
 - sslip.io is a public name service: were it to lie about the address, Caddy's certificate could be made elsewhere. A name of the owner's own
   can be used instead (`MODEL_HOST_NAME`).

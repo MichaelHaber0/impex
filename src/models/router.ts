@@ -924,7 +924,7 @@ export function createRouter(opts: RouterOptions): Router {
       if (!own || !mine || !(e instanceof ModelError) || !["ALL_PROVIDERS_FAILED", "NO_PROVIDER", "BUDGET"].includes(e.kind) || asked.fast || asked.maxRateLimitWaitMs === 0 || asked.signal?.aborted) throw e;
       const attempts: Attempt[] = [...(e.attempts ?? [])];
       const entry = own()[0];
-      if (!entry || providerDown("modelhost") || offWhy(entry)) throw e;
+      if (!entry || offWhy(entry) || cool(entry).until > now()) throw e; // it said "busy", or failed a moment ago: left to rest
       safely("log", () => logger.info("own_model_server_asked", { model: entry.id }));
       const r = await attempt(entry, prepared(), attempts);
       if (r) return r;

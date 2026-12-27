@@ -49,7 +49,21 @@ export function createGateway(o) {
     used[name] = Date.now();
     if (o.stateFile) try { fs.writeFileSync(o.stateFile, JSON.stringify(used)); } catch { /* the order is a convenience */ }
   };
-  const call = (route, body, method = "POST", signal) => fetch(`${ollama}${route}`, { method, ...(signal ? { signal } : {}), ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
+  const call = (route, body, method = "POST") => fetch(`${ollama}${route}`, { method, ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
+  /**
+   * A question to Ollama. Not with fetch: Ollama sends nothing before a whole answer is there, and Node's fetch gives up
+   * after 5 minutes without a first sign ("fetch failed").
+   */
+  const question = (body, signal) => new Promise((resolve, reject) => {
+    const req = http.request(`${ollama}/api/chat`, { method: "POST", signal, headers: { "content-type": "application/json" } }, (r) => {
+      const parts = [];
+      r.on("data", (c) => parts.push(c));
+      r.on("end", () => resolve({ status: r.statusCode, text: Buffer.concat(parts).toString("utf8") }));
+      r.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end(JSON.stringify(body));
+  });
   // Ollama writes a name without a tag with ":latest", and a Hugging Face name in its own spelling.
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   async function onDisk() {
@@ -119,13 +133,12 @@ export function createGateway(o) {
         note(model.name);
         const options = body.options && typeof body.options === "object" ? body.options : {};
         const context = o.context ?? 16_384; // more does not fit beside the bigger models in 12 GB
-        const r = await call("/api/chat", {
+        const { status, text: said } = await question({
           model: model.name, messages: body.messages, stream: false, truncate: false,
           ...(Array.isArray(body.tools) ? { tools: body.tools } : {}), ...(body.think !== undefined ? { think: body.think } : {}),
           options: { ...options, num_ctx: Math.min(Number(options.num_ctx) || context, context) }, keep_alive: model.keep ? -1 : "30m",
-        }, "POST", gone.signal);
-        const said = await r.text();
-        try { JSON.parse(said); return said; } catch { return JSON.stringify({ error: `the model server gave no answer (HTTP ${r.status})` }); }
+        }, gone.signal);
+        try { JSON.parse(said); return said; } catch { return JSON.stringify({ error: `the model server gave no answer (HTTP ${status})` }); }
       });
       log(`answered ${model.name} in ${Math.round((Date.now() - start) / 1000)} s`);
       res.end(text);

@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { createGateway } from "../../deploy/model-host/gateway.mjs";
 import { loadConfig } from "../../src/config/index.ts";
+import { storedKeys } from "../../src/config/keys.ts";
 import { DEFAULT_MODEL_ORDER } from "../../src/config/registry.ts";
 import { eligibleModel, freeProvider, keepsDataPrivate, modelHostOf } from "../../src/models/free-providers.ts";
 import { ProviderFailure } from "../../src/models/errors.ts";
@@ -113,6 +114,41 @@ test("ADR-0416: one question at a time, the line is kept open meanwhile, and a r
   assert.equal((chats[0]!.body.options as { num_ctx: number }).num_ctx, 16_384);
 });
 
+test("ADR-0416: an answer that takes longer than fetch's five minutes still arrives: the question goes to Ollama without fetch", async (t) => {
+  const ollama = await stubOllama(["best:3b"]);
+  const real = globalThis.fetch;
+  globalThis.fetch = ((u: string, i?: RequestInit) => (String(u) === `${ollama.url}/api/chat` ? Promise.reject(new TypeError("fetch failed")) : real(u, i))) as never; // what Node does after 300 s
+  const { server } = createGateway({ key: KEY, models, ollama: ollama.url, freeBytes: () => 100e9, log: () => {} });
+  t.after(() => { globalThis.fetch = real; server.close(); ollama.server.close(); });
+  assert.equal((await new OllamaProvider({ id: "modelhost", baseUrl: await listen(server), apiKey: KEY }).complete(ask("best:3b"))).text, "hello from best:3b");
+});
+
+test("ADR-0416: a server that said it is busy is left to rest, not asked again by every task", async () => {
+  const host = new FakeProvider("modelhost", Array.from({ length: 9 }, () => ({ fail: { status: 429, message: "busy", retryAfterMs: 600_000 } })));
+  const app = await appWith(new FakeProvider("groq", Array.from({ length: 40 }, () => down)), host);
+  for (let i = 0; i < 4; i++) await assert.rejects(app.router.complete(request));
+  assert.equal(host.calls.length, 1);
+  app.close();
+});
+
+test("ADR-0416: only he connects his server: no tool takes its line, whoever asks, and he can take it out again", async () => {
+  const { app } = testApp({}, { IMPEX_KEYLESS: "off" }, { fetch: (async () => hostList()) as never });
+  const ctx = { signal: AbortSignal.timeout(10_000), now: Date.now, fetch: globalThis.fetch };
+  for (const provider of ["modelhost", "ModelHost", " modelhost "]) await assert.rejects(async () => app.tools.get("add_model_key")!.run({ provider, key: LINE }, ctx), /only by himself, on the Models page/);
+  assert.equal((await app.addVaultKey("modelhost", LINE)).ok, false);
+  const on = () => app.modelProviders().find((p) => p.id === "modelhost")!.on;
+  assert.equal(on(), false);
+  assert.equal(app.disconnectModelHost().ok, false);
+  assert.equal((await app.addKey("modelhost", LINE)).ok, true);
+  assert.equal(on(), true);
+  assert.deepEqual(app.disconnectModelHost(), { ok: true });
+  assert.equal(on(), false);
+  assert.equal(storedKeys(app.config.dataDir).MODELHOST_API_KEY, undefined, "and it stays out after a restart");
+  await assert.rejects(app.router.complete({ ...request, ownModel: "best:3b" }), /not connected/);
+  assert.equal((await app.addKey("modelhost", LINE.replace("203-0-113-9", "203-0-113-10"))).ok, true, "a new server takes its place");
+  app.close();
+});
+
 test("ADR-0416: the printed line is an address and a password; anything else keeps the server off", () => {
   assert.deepEqual(modelHostOf(` ${LINE}\n`), { baseUrl: "https://203-0-113-9.sslip.io/v1", apiKey: KEY });
   for (const bad of ["", KEY, `http://x.sslip.io:${KEY}`, `127.0.0.1:${KEY}`, `localhost:${KEY}`, `a.sslip.io:short`, `a.sslip.io/x:${KEY}`, `a.sslip.io:${KEY}@evil.com`]) assert.equal(modelHostOf(bad), undefined, bad);
@@ -212,30 +248,33 @@ test("ADR-0416: the test of a model judges by code: right answers, not nice word
 });
 
 /** `oci` as a small program: it answers from a table and writes down what it was asked to make. */
-function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string }) {
+function oracle(o: { arm?: boolean; disk?: number; full?: number; refuse?: string; broken?: string; lost?: boolean; there?: boolean; rules?: number }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-oci-"));
   const server = { id: "ocid1.instance.micro", "display-name": "main", "lifecycle-state": "RUNNING", shape: "VM.Standard.E2.1.Micro" };
   const arm = { id: "ocid1.instance.arm", "display-name": "other", "lifecycle-state": "STOPPED", shape: "VM.Standard.A1.Flex", "shape-config": { ocpus: 1, "memory-in-gbs": 6 } };
+  const made = { ...arm, id: "ocid1.instance.new", "display-name": "impex-models", "lifecycle-state": "PROVISIONING" };
   const data = (d: unknown) => JSON.stringify({ data: d });
   const table: Array<[string, string]> = [
     ["iam region-subscription list", data([{ "is-home-region": false, "region-name": "us-x-1" }, { "is-home-region": true, "region-name": "us-home-1" }])],
     ["iam compartment list", ""], // Oracle's program prints nothing at all for an empty list
     ["iam availability-domain list", data([{ name: "AD-1" }, { name: "AD-2" }])],
-    ["compute instance list ", data([server, ...(o.arm ? [arm] : [])])],
     ["bv volume list", ""],
     ["compute instance list-vnics", data([{ "subnet-id": "ocid1.subnet", "public-ip": "203.0.113.9" }])],
-    ["network subnet get", data({ "vcn-id": "ocid1.vcn" })], ["network nsg list", data([])], ["network nsg create", data({ id: "ocid1.nsg" })], ["network nsg rules add", "{}"],
+    ["network subnet get", data({ "vcn-id": "ocid1.vcn" })], ["network nsg list", data([])], ["network nsg create", data({ id: "ocid1.nsg" })], ["network nsg rules list", o.rules ? data(Array(o.rules).fill({})) : ""], ["network nsg rules add", "{}"],
     ["compute image list", data([{ id: "ocid1.image" }])],
   ];
   const cases = table.map(([k, v]) => `  *"${k}"*) printf '%s' '${v}';;`).join("\n");
   fs.writeFileSync(path.join(dir, "oci"), `#!/bin/bash
 echo "$*" >> "${dir}/asked"
 case "$* " in
+  *"${o.broken ?? "no such call"}"*) echo '{"status": 429, "code": "TooManyRequests"}' >&2; exit 1;;
+  *"compute instance list "*) if [ -f "${dir}/lost" ]; then printf '%s' '${data([server, made])}'; else printf '%s' '${data([server, ...(o.arm ? [arm] : []), ...(o.there ? [made] : [])])}'; fi;;
   *"bv boot-volume list"*"AD-1"*) printf '%s' '${data([{ "lifecycle-state": "AVAILABLE", "size-in-gbs": o.disk ?? 47 }])}';;
   *"bv boot-volume list"*) ;;
   *"compute instance launch"*)
     n=$(cat "${dir}/n" 2>/dev/null || echo 0); echo $((n+1)) > "${dir}/n"
     if [ -n "${o.refuse ?? ""}" ]; then echo '${o.refuse ?? ""}' >&2; exit 1; fi
+    if [ -n "${o.lost ? "yes" : ""}" ]; then touch "${dir}/lost"; echo 'The request timed out' >&2; exit 1; fi
     if [ "$n" -lt ${o.full ?? 0} ]; then echo '{"status": 500, "message": "Out of host capacity."}' >&2; exit 1; fi
     for a in "$@"; do [ "$last" = --user-data-file ] && cp "$a" "${dir}/start.sh"; last="$a"; done
     printf '%s' '${data({ id: "ocid1.instance.new" })}';;
@@ -244,6 +283,7 @@ ${cases}
 esac
 `, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, "ssh-keygen"), '#!/bin/bash\nwhile [ $# -gt 1 ]; do shift; done; echo key > "$1"; echo pub > "$1.pub"\n', { mode: 0o755 });
+  if (o.there) fs.writeFileSync(path.join(dir, ".impex-models-key"), `${KEY}\n`);
   const run = spawnSync("bash", [path.resolve("deploy/model-host/create.sh")], { encoding: "utf8", timeout: 60_000, env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir, OCI_TENANCY: "ocid1.tenancy", MODEL_HOST_PAUSE: "0", MODEL_HOST_TRIES: "3" } });
   const asked = fs.readFileSync(path.join(dir, "asked"), "utf8").split("\n");
   const start = fs.existsSync(path.join(dir, "start.sh")) ? fs.readFileSync(path.join(dir, "start.sh"), "utf8") : "";
@@ -275,4 +315,26 @@ test("ADR-0416: create.sh makes nothing when it would go above what is free, or 
   assert.equal(no.status, 1);
   assert.equal(no.launches.length, 1, "a real refusal is not asked again");
   assert.match(no.stderr, /LimitExceeded[\s\S]*No server was made/);
+});
+
+test("ADR-0416: create.sh stops when Oracle does not answer a question about what is used, whichever it is", { skip: bash ? false : "needs bash, jq and openssl" }, () => {
+  for (const broken of ["iam compartment list", "iam availability-domain list", "compute instance list ", "bv volume list", "bv boot-volume list", "network nsg rules list"]) {
+    const r = oracle({ broken });
+    assert.equal(r.status, 1, broken);
+    assert.deepEqual(r.launches, [], broken);
+    assert.match(r.stderr, /did not answer/, broken);
+  }
+});
+
+test("ADR-0416: create.sh finds the server of a launch that only seemed to fail, or of a run that was cut off, and makes no second one", { skip: bash ? false : "needs bash, jq and openssl" }, () => {
+  const lost = oracle({ lost: true });
+  assert.equal(lost.status, 0, lost.stderr);
+  assert.equal(lost.launches.length, 1);
+  assert.ok(modelHostOf(lost.stdout.trim().split("\n").at(-1)!));
+  const there = oracle({ there: true });
+  assert.equal(there.status, 0, there.stderr);
+  assert.deepEqual(there.changes, []);
+  assert.equal(there.stdout.trim().split("\n").at(-1), LINE);
+  assert.equal(oracle({}).changes.filter((c) => c.includes("rules add")).length, 1);
+  assert.equal(oracle({ rules: 2 }).changes.filter((c) => c.includes("rules add")).length, 0);
 });

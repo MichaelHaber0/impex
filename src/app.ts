@@ -15,7 +15,7 @@ import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, MODEL_HOST_PATIE
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { classifyError } from "./models/errors.ts";
 import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
-import { storeKey } from "./config/keys.ts";
+import { storeKey, storedKeys, storeKeys } from "./config/keys.ts";
 import { DASHBOARD_DESCRIPTION, DASHBOARD_GRANTED, DASHBOARD_GROUP, dashboardTools } from "./tools/builtin/dashboard.ts";
 import { hostModel, ownModelTools, type HostModel } from "./models/own-server.ts";
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
@@ -291,6 +291,8 @@ export interface App {
   openModels(): OpenModelRow[];
   /** Switch a provider on with a key Michael pasted. It is checked against the provider first and kept in data/model-keys.json. */
   addKey(provider: string, key: string): Promise<{ ok: true; models: string[] } | { ok: false; error: string }>;
+  /** Take the owner's own model server out: nothing is sent there any more (its address may belong to somebody else later). */
+  disconnectModelHost(): { ok: true; note?: string } | { ok: false; error: string };
   /** Telegram key setup: store the key only in the unlocked encrypted vault. */
   addVaultKey(provider: string, key: string): Promise<{ ok: true; models: string[] } | { ok: false; error: string }>;
   /** Activate model-provider keys already stored in the unlocked vault. */
@@ -1831,6 +1833,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   async function installProviderKey(providerId: string, rawKey: string, storage: "legacy" | "vault" | "memory"): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
     const key = rawKey.trim();
     const host = providerId === "modelhost" ? modelHostOf(key) : undefined;
+    if (host && storage !== "legacy") return { ok: false, error: "Your own model server is connected on the Models page of the IMPEX window only." };
     if (providerId === "modelhost" && !host) return { ok: false, error: "That is not the line the setup command printed. It looks like 1-2-3-4.sslip.io:a-long-password." };
     if (providerId === "pollinations") {
       if (storage !== "vault" || vault.state() !== "unlocked") return { ok: false, error: "Unlock the encrypted vault first with /vault unlock; the Pollinations key is stored only in the vault." };
@@ -2040,6 +2043,19 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       });
     },
     addKey: (provider, key) => installProviderKey(provider, key, "legacy"),
+    disconnectModelHost() {
+      if (!registry.remove("modelhost")) return { ok: false, error: "Your own model server is not connected." };
+      const at = freeOn.findIndex((p) => p.id === "modelhost");
+      if (at >= 0) freeOn.splice(at, 1);
+      freeChosen.delete("modelhost");
+      hostModels = [];
+      const { MODELHOST_API_KEY: kept, ...rest } = storedKeys(config.dataDir);
+      if (kept) storeKeys(config.dataDir, rest);
+      logger.info("provider_removed", { provider: "modelhost" });
+      // A line in .env is his own file: IMPEX says so instead of changing it.
+      const written = process.env.MODELHOST_API_KEY?.trim();
+      return { ok: true, ...(written && written !== kept ? { note: "It is off until IMPEX restarts: its line is in the .env file (MODELHOST_API_KEY). Take it out there." } : {}) };
+    },
     async addVaultKey(provider, key) {
       if (vault.state() !== "unlocked") return { ok: false, error: "Unlock the encrypted vault first with /vault unlock <passphrase>." };
       return installProviderKey(provider, key, "vault");

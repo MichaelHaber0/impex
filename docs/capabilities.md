@@ -30,6 +30,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Groq default `openai/gpt-oss-120b`, then the other free Groq models. Models are added via `src/models/catalog.ts` (prices, optional
   long-prompt tier, `serverFallback`). The credit-aware choice of a Claude model (ADR-0015) is no longer in use.
 - A custom OpenAI-compatible provider (`IMPEX_CUSTOM_*`, ADR-0020 to 0026).
+- The owner's own model server (ADR-0416, `deploy/model-host/`, `docs/model-host.md`): open models on a second free Oracle Arm machine, behind a password. Outside the rotation: asked by name
+  (`ask_own_model`) or when every other model failed; may take private data, never the public line. Set up for real on GitHub's Arm machine; real models answered IMPEX through it in a container; no Oracle account was used yet.
 - The local Ollama through its own API with a context sized to each request (ADR-0111, `src/models/providers/ollama.ts`,
   `IMPEX_OLLAMA_CONTEXT`: auto by this computer's memory, 0 for Ollama's own setting); mocked only, not yet live-checked.
 - ADR-0027: requests are fitted to small models (`src/models/providers/fit.ts`, error kind `TOO_LARGE` moves to the next
