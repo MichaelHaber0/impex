@@ -17,7 +17,7 @@ import { egressWarnings } from "./egress-check.ts";
 import { feedbackFromEnv } from "./feedback.ts";
 import { FREE_CAPACITY, type PilotMode } from "./imessage.ts";
 import { createIMessageLine } from "./imessage-line.ts";
-import { memoryWarnings } from "./media.ts";
+import { memoryWarnings } from "../shared/convert.ts";
 import { httpsOrigin, proxyWarnings, publicServer } from "./server.ts";
 
 process.umask(0o077);

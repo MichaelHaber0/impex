@@ -234,7 +234,7 @@ test("no spelling of a calendar's private address reaches a model or the stored 
 
 test("after a page: nothing that is there is ticked off, moved, dated or unlinked unless the person asks for it", async (t) => {
   const s = setup(t, { feed: () => new Response("BEGIN:VCALENDAR\r\nEND:VCALENDAR") });
-  const run = async (name: "todo" | "calendar", said: string, input: object, tainted = true) => { const x = planTools({ account: s.id, desk: s.platform.plans, userText: said, web: { tainted, wrap: (_: string, v: string) => v } as never })[name]; const r = await x.run(x.input.parse(input) as never, { signal: new AbortController().signal } as never); return typeof r === "string" ? r : r.text; };
+  const run = async (name: "todo" | "calendar", said: string, input: object, tainted = true) => { const x = planTools({ account: s.id, desk: s.platform.plans, userText: said, web: { addPrivate: () => {}, tainted, wrap: (_: string, v: string) => v } as never })[name]; const r = await x.run(x.input.parse(input) as never, { signal: new AbortController().signal } as never); return typeof r === "string" ? r : r.text; };
   await run("todo", "", { action: "add", items: ["pay rent"], due: "Friday" }, false);
   await run("calendar", "", { action: "add", title: "Dentist", start: "2026-12-30T10:00" }, false);
   await s.say(GOOGLE);

@@ -17,6 +17,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-24: IMPEX tests its own models from iMessage, and "I can't" needs a try (Claude Code, branch claude/project-thread-new2k3, draft PR 254; ADR-0398..0400, E-1840, E-1845..E-1863)
+- Why: the owner asked over iMessage for a stress test of all models and read "can't do"; it should be able to do that and everything else.
+- Changed: `src/models/stress*.ts`; `src/shared/{denial,second-look}.ts` in both loops; one set of tools for both lines in `src/tools/builtin/` (makers, program box, slides, animation, sounds, open-map, open-rates, open-news, one-tap) with thin public wrappers; kept lists in `src/public/lists.ts`; `src/public/{tool-offer,claims,conversation}.ts`.
+- Needs at a deploy: `npm ci` (new dependency `quickjs-wasi`); ffmpeg with librsvg and libmp3lame on the server; PR 203's memory file; new hosts image.pollinations.ai, nominatim.openstreetmap.org, routing.openstreetmap.de, api.frankfurter.dev, hn.algolia.com, en.wikipedia.org (covered by `IMPEX_EGRESS_PUBLIC=1`); broker before line.
+- Verified: see PR 254 for the last full run. Live on keyless models in a container: the stress test on both lines, three rounds of everyday texts.
+- Not verified: the owner's PC, the server, his keys, a phone; whether 180 MB leave room for the program box.
+- 2026-12-26: joined with 1e34f7e1 (PR 314). Main's rules lead where both changed a place: memory limits for ffmpeg (now `src/shared/convert.ts`), private list items, claims judged by the record, the closing round. An "OK" after the second look stands for the answer it confirms. E-1860 (a test that ended with the calendar), E-1861 (GIFs in 60 MB).
+- 2026-12-27: joined with 822c36ae (PR 357). Main's `todo` (ADR-0422) replaces this branch's `lists` tool on the public line, so there is one tool for lists; `undo` and marking single items as copied from a page went with it. Without librsvg there are no GIFs, videos or charts and drawings go out as SVG, without libmp3lame tunes are WAV files; each answer says so.
+- Open: editing a photo the user sends. Next free: E-1864. Merge PR 254 as a squash: an early commit holds 13 MB of packages that nothing uses.
+
 ## 2026-12-27: "resume emails for Saunders" opens only Saunders (Claude Code, branch claude/project-thread-5vph5f; E-2029)
 - Changed: `src/directives/` (`allows` on a rule, `opens` in `owner.ts`, the rule tools), wiring in `src/app.ts`, ADR-0090.
 - Verified, all mocked: five new tests that failed before, the tests around the rules and the types; independent review with about 790 wordings, its cure is in. The whole suite is left to GitHub's check.

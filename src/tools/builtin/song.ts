@@ -13,7 +13,7 @@ import { mended, slips } from "../../shared/typos.ts";
 import { readCapped } from "./fetch-url.ts";
 
 export const SONG_GROUP = "songs";
-export const SONG_DESCRIPTION = "a song from its words, the next line of its lyrics";
+export const SONG_DESCRIPTION = "a song from its words, its next line";
 
 const UA = { "user-agent": "IMPEX/1.0 (personal assistant)", accept: "application/json" };
 const TIMEOUT_MS = 8_000;
