@@ -38,7 +38,8 @@ Format:
 - Not verified: the owner's PC, the server, his keys, a phone; whether 180 MB leave room for the program box.
 - 2026-12-26: joined with 1e34f7e1 (PR 314). Main's rules lead where both changed a place: memory limits for ffmpeg (now `src/shared/convert.ts`), private list items, claims judged by the record, the closing round. An "OK" after the second look stands for the answer it confirms. E-1860 (a test that ended with the calendar), E-1861 (GIFs in 60 MB).
 - 2026-12-27: joined with 822c36ae (PR 357). Main's `todo` (ADR-0422) replaces this branch's `lists` tool on the public line, so there is one tool for lists; `undo` and marking single items as copied from a page went with it. Without librsvg there are no GIFs, videos or charts and drawings go out as SVG, without libmp3lame tunes are WAV files; each answer says so.
-- Open: editing a photo the user sends. Next free: E-1864. Merge PR 254 as a squash: an early commit holds 13 MB of packages that nothing uses.
+- Follow-up E-1864: an "I can't" that ends in an offer now gets the second look with the missing tools too (`agent.ts`).
+- Open: editing a photo the user sends. Next free: E-1865. Merge PR 254 as a squash: an early commit holds 13 MB of packages that nothing uses.
 
 ## 2026-12-27: "resume emails for Saunders" opens only Saunders (Claude Code, branch claude/project-thread-5vph5f; E-2029)
 - Changed: `src/directives/` (`allows` on a rule, `opens` in `owner.ts`, the rule tools), wiring in `src/app.ts`, ADR-0090.
