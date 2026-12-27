@@ -209,7 +209,9 @@ function readBody(req: http.IncomingMessage, max = MAX_BODY): Promise<Buffer> {
       size += c.length;
       if (size > max) {
         reject(new Error("too large"));
-        req.pause(); // stop reading; the 413 is still sent
+        // The rest is read and thrown away: left unread, it held up the next request on this connection for 5 s and then cut it off.
+        chunks.length = 0;
+        if (size > max + 16 * 1024 * 1024) req.destroy();
       } else chunks.push(c);
     });
     req.on("end", () => resolve(Buffer.concat(chunks)));
