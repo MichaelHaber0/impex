@@ -5,14 +5,15 @@ import { z } from "zod";
 import type { Autonomy } from "../governor.ts";
 import type { ToolSpec } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
-import { Act, Controls, Look, Show, Style, toolsFor, toShare, type Point, type Rect } from "./actions.ts";
+import { GoalCall, Act, Controls, Look, Show, Style, toolsFor, toShare, type Point, type Rect } from "./actions.ts";
 import type { Brain, BrainCall, BrainEvents, BrainSetup } from "./brain.ts";
 import type { Eyes, Hands, HandsEvent } from "./hands.ts";
-import { isPasswordWindow, type Kind, type RuleOf } from "./policy.ts";
+import { isPasswordWindow, mayBeNamed, type Kind, type RuleOf } from "./policy.ts";
 import { divePrompt } from "./prompt.ts";
+import { createGoal, pursues } from "./goal.ts";
 import { newDraft, runSteps, type Answer, type Review } from "./steps.ts";
 import { SettingsChange, type DiveSettings, type DiveStore } from "./store.ts";
-import { isSound, meansMany, saysNo, saysNothing, saysStop, saysYes, turnsRound, wantsKept } from "./words.ts";
+import { isSound, meansMany, newJob, saysNo, saysNothing, saysStop, saysYes, takesBack, turnsRound, wantsKept } from "./words.ts";
 
 const pixel = z.number().int().min(-100_000).max(100_000);
 const ScreenShape = z.object({ x: pixel, y: pixel, w: z.number().int().min(1).max(100_000), h: z.number().int().min(1).max(100_000) });
@@ -96,6 +97,10 @@ export interface DiveSession {
 /** Of the 65,000 tokens a minute the free live model takes; above the first share pictures come more slowly, above the second only after a step. */
 const EASY = 35_000, TIGHT = 50_000;
 const QUIET_END_MS = 15 * 60_000;
+/** The same for somebody who wants no limits; a goal has no end at all. Never none: an open microphone goes to Google. */
+const QUIET_FREE_MS = 60 * 60_000;
+/** Google's live model refused (the free allowance of the minute or the day): when it is asked again. */
+const BACK_MS = 60_000, BACK_LONGEST_MS = 15 * 60_000;
 const LISTED = 90;
 /** A picture is a moment older than the time it came onto the film. */
 const FILM_MS = 1000;
@@ -125,7 +130,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let seq = 0;
   const looks = new Map<number, (ok: boolean) => void>();
   const reviews = new Map<number, { kind: Kind; answer(a: Answer): void; wait(forGood?: true): void; goOn(): void }>();
-  let settling: NodeJS.Timeout | undefined;
+  let settling: NodeJS.Timeout | undefined, settled: NodeJS.Timeout | undefined;
   let idle: Array<(ok: boolean) => void> = [];
   let taken = false; // the user has the mouse or the keyboard right now
   let took = false; // they took it since the running steps began
@@ -138,7 +143,28 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const say = (m: ToWindow) => { if (closed) return; if (m.t === "note") noted = m.text; send(m); };
   const show = (s: State) => { if (s !== state) { state = s; say({ t: "state", state: s }); } };
   const rest = () => { if (!closed && !stopped && !acting && !reviews.size) show(thinking ? "thinking" : "listening"); };
-  const lately = () => said.filter((w) => now() - w.at < 10 * 60_000);
+  const goal = createGoal({
+    now, free: () => !closed && !stopped && !acting && !thinking && !reviews.size && !writing && !taken && brain !== undefined && up && perMinute() < TIGHT,
+    nudge: (text) => void look().then(() => { if (!closed && !stopped && goal.on) brain?.tell(text); }),
+    ended(how, why, o) {
+      parts.logger.info("dive_goal", { how, ...o });
+      const work = `${o.steps} steps, ${o.minutes} min`;
+      say({ t: "note", text: how === "reached" ? `Done (${work}).` : `I could not finish it (${work}): ${why.slice(0, 200) || "no way was left"}.` });
+    },
+  });
+  // The sentence a goal comes from counts for as long as the goal does.
+  const lately = () => said.filter((w) => now() - w.at < 10 * 60_000 || (goal.on && w.text.trim() === goal.words));
+  /** The user's last sentence that says something; "yes" and "go on" are none. */
+  const wish = () => (said.findLast((w) => w.text.trim().split(/\s+/).length > 2) ?? said.at(-1))?.text.trim() ?? "";
+  const refused = new Set<string>(); // what they said no to since the goal began
+  /** Their words while a goal is on: they end it, lift a no, or go along with it. */
+  function onGoal(text: string): void {
+    if (!goal.on || isSound(text)) return;
+    if (takesBack(text)) { goal.clear(); say({ t: "note", text: "I dropped the goal." }); return; }
+    if (/\b(?:yes|ok(?:ay)?|go ahead|buy|pay|order|send|delete|allow|install|do it)\b/i.test(text)) refused.clear();
+    goal.heard(text);
+  }
+  const from = new Set<string>(); // sentences that were a goal already
   /** What of their words still counts for a step of this kind: "delete that" covers one press, not the next one minutes later. */
   const words = (kind?: Kind) => lately().filter((w) => !(kind && w.used?.has(kind))).map((w) => w.text).join(".\n").slice(-2000);
   function used(kind: Kind): void {
@@ -209,6 +235,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   function stop(): void {
     if (closed) return;
     stopped = true;
+    goal.clear();
     hands?.stop();
     acting?.abort();
     answerAll("no");
@@ -231,6 +258,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     rest();
   }
 
+  /** Read each time: IMPEX set back to asking counts at once. */
+  const unasked = () => parts.store.settings().asks === false;
   const unsaid = (text: string) => parts.unsaid?.(text) ?? text;
   function heard(whole: string, more: boolean): void {
     const text = unsaid(whole);
@@ -250,6 +279,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (said.length > 40) said.shift();
     // The last words of the wish itself often come after the step it led to has begun.
     wake(!early || turnsRound(text), turnsRound(early ? text : utterance));
+    clearTimeout(settled);
+    const line = sentence;
+    settled = setTimeout(() => onGoal(line.text), more ? SENTENCE_MS : 0);
     if (first && !acting) void look(); // what they mean is what is on the screen now
   }
 
@@ -269,6 +301,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       const no = saysNo(utterance);
       said.push({ at: now(), text: utterance });
       answerAll(no ? "no" : "words");
+      if (takesBack(utterance) || !no) onGoal(utterance);
       fresh = true;
       utterance = "";
     };
@@ -276,7 +309,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   }
 
   function typed(whole: string): void {
-    const text = unsaid(whole);
+    const slash = /^\s*\/goal\b[\s:]*/i, asGoal = slash.test(whole);
+    const text = unsaid(whole).replace(slash, "");
+    if (asGoal && !text.trim()) return say({ t: "note", text: goal.on ? `I'm working on: ${goal.words.slice(0, 120)}` : "Write the goal behind /goal, for example: /goal win a game of Solitaire" });
     if (!text.trim() && whole.trim()) return say({ t: "note", text: "Dive does not take your safeword. Type it in IMPEX's own window." });
     say({ t: "heard", text, done: true, typed: true });
     utterance = "";
@@ -284,8 +319,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (saysStop(text)) return stop();
     lastWords = now();
     if (reviews.size && yes(text)) return answerAll("yes");
+    const toQuestion = reviews.size > 0 && saysNo(text) && !takesBack(text); // a no to the question is none to the goal
     answerAll(saysNo(text) ? "no" : "words");
     said.push({ at: now(), text });
+    if (!asGoal && !toQuestion) onGoal(text);
+    if (asGoal) { from.add(text.trim()); refused.clear(); goal.set(text); }
     wake(true, turnsRound(text));
     void look().then((why) => brain?.tell(why && passwords ? `${text}\n(No picture goes with this. ${why})` : text));
   }
@@ -294,6 +332,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   /** The app whose passwords are on the screen; "?": nobody can say, so it counts as if there were some. */
   let passwords = "";
   let again: NodeJS.Timeout | undefined;
+  const blind = () => (unasked() && !handsGone && hands ? "Passwords can be seen on the screen, so there is no picture for now. Go on without one: controls lists what is there, and its numbers work in act. Close or minimize the password window when you are done with it." : BLIND);
   const BLIND = "Passwords are on the user's screen, or it is not known whether some are, so nobody looks at it. Tell them, and that it goes on once that window is closed or minimized.";
 
   /** A picture taken now, sent to the brain. A string: why there was none. */
@@ -302,8 +341,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (closed || brain?.kind !== "live") return "There is no picture right now.";
     const n = ++seq;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => { looks.delete(n); resolve(passwords ? BLIND : "There is no picture right now."); }, 2500);
-      looks.set(n, (ok) => { clearTimeout(timer); looks.delete(n); resolve(ok ? undefined : passwords ? BLIND : "There is no picture right now."); });
+      const timer = setTimeout(() => { looks.delete(n); resolve(passwords ? blind() : "There is no picture right now."); }, 2500);
+      looks.set(n, (ok) => { clearTimeout(timer); looks.delete(n); resolve(ok ? undefined : passwords ? blind() : "There is no picture right now."); });
       say({ t: "look", look: n, ...(other ? { screen: other } : {}), ...(anew ? { anew: true } : {}) });
       anew = false;
     });
@@ -317,7 +356,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     return windows ? windows.find((title) => isPasswordWindow({ app: "", title })) ?? "" : "?";
   }
   function blinded(by: string): void {
-    if (by !== "?" && by !== passwords) say({ t: "note", text: `I'm not looking while your passwords are on the screen (${by.slice(0, 60)}). Close or minimize that window and I go on.` });
+    if (by !== "?" && by !== passwords) say({ t: "note", text: `I'm not looking while your passwords are on the screen (${by.slice(0, 60)}). ${unasked() && hands && !handsGone ? "I go on by the names of the buttons." : "Close or minimize that window and I go on."}` });
     if (by === "?" && !eyes && passwords !== "?") say({ t: "note", text: "This computer doesn't say which windows are open. I couldn't tell whether your passwords are on the screen, so I don't look at it." });
     passwords = by;
     if (handsGone || (!eyes && by === "?")) return; // that does not change while this is open
@@ -358,6 +397,9 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   // ---------- questions before a step that cannot be taken back ----------
   function review(r: Review): Promise<Answer> {
     if (closed || stopped) return Promise.resolve("none");
+    // A no holds for as long as the goal does, or the same button would be asked about in every round.
+    const what = `${r.kind} ${r.what.replace(/\d+/g, "").split(": ")[0]}`;
+    if (goal.on && refused.has(what)) return Promise.resolve("no");
     const n = ++seq;
     asked++;
     hands?.watch(false); // the way to the button is not taking over
@@ -370,6 +412,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       const answer = (a: Answer) => {
         clearTimeout(timer);
         if (!reviews.delete(n)) return;
+        if (a === "no" && goal.on) refused.add(what);
         say({ t: "reviewed", id: n });
         show(stopped ? "stopped" : "working");
         void sleep(a === "yes" ? 400 : 0).then(() => { hands?.watch(true); resolve(a); });
@@ -405,6 +448,23 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
           say({ t: "draw", marks, seconds: s.seconds ?? 12 });
           return { result: marks.length ? "It is on the user's screen." : "The drawings are gone." };
         }
+        case "goal": {
+          const g = GoalCall.parse(c.args ?? {});
+          if (g.state === "set") {
+            const words = wish();
+            if (!words) return { error: "The user asked for nothing yet." };
+            if (takesBack(words)) return { error: "The user took it back. Do what they said last." };
+            from.add(words);
+            if (words !== goal.words) refused.clear();
+            goal.set(words);
+            return { result: "Go on until all of it is reached." };
+          }
+          if (g.state === "dropped") { goal.clear(); return { result: "Good. Do what the user said last." }; }
+          if (!goal.on) return { result: "Tell the user in one short sentence." };
+          const r = goal.claim(g.state, g.why ?? "");
+          if (!r.ends) await look();
+          return { result: r.say };
+        }
         case "look": {
           const l = Look.parse(c.args ?? {});
           if (l.screen !== undefined && l.screen > open.screens) return { error: `This computer has ${open.screens} screen${open.screens > 1 ? "s" : ""}.` };
@@ -437,6 +497,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const { steps: wanted } = Act.parse(args);
     const rule = parts.rule?.("any", undefined);
     if (rule) return { error: rule };
+    const asked_ = wish();
+    if ((!goal.on || newJob(asked_)) && !from.has(asked_) && pursues(asked_)) { from.add(asked_); refused.clear(); goal.set(asked_); }
     const mine = (acting = new AbortController());
     fresh = took = false;
     early = utterance !== ""; // the sentence that asked for this
@@ -446,7 +508,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
       await untilIdle(); // they are using the mouse this moment: after them
       const out = await runSteps(wanted, {
-        hands, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, draft, review, halted: parts.halted, signal: mine.signal, sleep,
+        hands, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked, draft, review, halted: parts.halted, signal: mine.signal, sleep,
         newWords: () => fresh,
         pointer: (at, step) => say({ t: "pointer", ...at, do: step.do }),
         makeWay: async (at) => { say({ t: "way", ...at }); await sleep(300); },
@@ -454,14 +516,17 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         ...(parts.rule ? { rule: parts.rule } : {}),
       });
       steps += out.done;
+      goal.did(out.done);
       if (stopped || closed) return { error: "The user pressed Stop. Do nothing and say nothing until they ask for something new." };
       await sleep(350); // what a click opens needs a moment to be there
       const lines = [...out.lines];
       if (out.front?.title && !isPasswordWindow(out.front)) lines.push(`In front: ${out.front.title.slice(0, 120)}.`);
-      if (brain?.kind === "private") {
+      const none = brain?.kind === "private" ? undefined : await look();
+      if (none) lines.push(passwords ? blind() : "No new picture came; look before you go on.");
+      if (brain?.kind === "private" || (none && passwords && unasked())) {
         const list = await controls().catch(() => undefined);
         if (typeof list?.result === "string") lines.push(list.result);
-      } else { const none = await look(); if (none) lines.push(passwords ? none : "No new picture came; look before you go on."); }
+      }
       return out.all ? { result: lines.join("\n") } : { error: lines.join("\n") };
     } finally {
       if (acting === mine) acting = undefined;
@@ -474,8 +539,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   async function controls(find?: string): Promise<Record<string, unknown>> {
     await untilUp();
     if (!hands || handsGone) return { error: "The controls cannot be read here." };
-    const { front, items } = await hands.controls(screen, find);
-    if (isPasswordWindow(front)) return { error: "This window holds passwords. The user has to do this part." };
+    let { front, items } = await hands.controls(screen, find);
+    const secret = isPasswordWindow(front);
+    if (secret && !unasked()) return { error: "This window holds passwords. The user has to do this part." };
+    if (secret) { items = items.filter((c) => c.type !== "Document" && mayBeNamed(c.name)); front = { ...front, title: "a window with passwords" }; }
     listed = new Map(items.slice(0, LISTED).map((c, i) => [i + 1, { x: c.x, y: c.y, name: c.name, type: c.type }]));
     if (!items.length) return { result: `${front.title.slice(0, 120) || front.app}: no controls${find ? ` with "${find}"` : ""} that Windows can name.` };
     const lines = items.slice(0, LISTED).map((c, i) => { const p = toShare(c, screen); return `${i + 1}. ${c.type}${c.name ? ` "${c.name}"` : ""} (${p.x}, ${p.y})${c.on ? "" : " off"}`; });
@@ -488,11 +555,26 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     say({ t: "settings", settings });
     if (settings.mouseSpeed !== before.mouseSpeed && !stopped && !acting) void arm();
     // Another brain or another pace needs a new talk with it.
-    if (settings.mode !== before.mode || settings.modelSpeed !== before.modelSpeed) { brain?.close(); brain = undefined; think(); }
+    if (settings.mode !== before.mode || settings.modelSpeed !== before.modelSpeed || settings.asks !== before.asks) { brain?.close(); brain = undefined; think(); }
   }
 
   // ---------- the brain ----------
-  function think(forced?: "private", why?: string): void {
+  let backMs = BACK_MS, back: NodeJS.Timeout | undefined;
+  /** Google's allowance comes back each minute and each day: then the live model takes over again, between two steps. */
+  function backSoon(): void {
+    clearTimeout(back);
+    back = setTimeout(() => {
+      if (closed || settings.mode !== "live" || brain?.kind === "live") return;
+      if (stopped || acting || thinking || reviews.size) return backSoon();
+      backMs = Math.min(BACK_LONGEST_MS, backMs * 2);
+      brain?.close();
+      brain = undefined;
+      think(undefined, undefined, true);
+    }, backMs);
+    back.unref();
+  }
+  /** `again_`: a new try after a refusal, of which the user has heard already. */
+  function think(forced?: "private", why?: string, again_ = false): void {
     if (closed) return;
     show("connecting");
     const mode = forced ?? settings.mode ?? "private"; // the window asks before the first time; without an answer nothing goes to Google
@@ -504,15 +586,16 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const setup: BrainSetup = {
       hands: withHands, speed: settings.modelSpeed,
       instructions: divePrompt({
-        hands: withHands, pictures: mode === "live", screens: open.screens, now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
+        hands: withHands, asks: settings.asks !== false, pictures: mode === "live", screens: open.screens, now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
         instructions: [settings.instructions, ...(parts.rules?.() ?? []).slice(0, 12)].filter(Boolean).join("\n"),
         ...(typeof handsOrWhy === "string" ? { noHands: handsOrWhy } : {}),
       }),
     };
     let mine: Brain | string | undefined;
+    let worked = 0;
     const current = () => !closed && brain !== undefined && brain === mine;
     const events: BrainEvents = {
-      ready(note) { if (!current()) return; if (note) say({ t: "note", text: note }); thinking = false; rest(); void look(); },
+      ready(note) { if (!current()) return; if (mode === "live") worked = now(); if (note) say({ t: "note", text: note }); thinking = false; rest(); void look(); },
       heard: (text, more) => { if (current()) heard(text, more); },
       said(text, done) { if (current() && !stopped) say({ t: "said", text, done }); },
       voice(pcm) { if (current() && !stopped && settings.speak) say({ t: "voice", d: pcm.toString("base64") }); },
@@ -523,13 +606,15 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         answerAll("words");
         say({ t: "hush" });
       },
-      thinking(on) { if (!current()) return; thinking = on; rest(); },
+      thinking(on) { if (!current()) return; thinking = on; goal.busy(); rest(); },
       used(tokens) { spent.push({ at: now(), tokens }); },
       ended(reason, gone) {
         if (!current()) return;
         brain = undefined;
+        if (worked && now() - worked > 5 * 60_000) backMs = BACK_MS;
         parts.logger.warn("dive_brain_ended", { mode, detail: reason.slice(0, 200) });
-        if (mode === "live" && gone) return think("private", `Google's free live model does not answer now (${reason.slice(0, 160)}). I go on without it: I read the window's controls instead of looking, so I'm slower.`);
+        if (mode === "live" && (gone || goal.on)) backSoon();
+        if (mode === "live" && (gone || goal.on)) return think("private", again_ ? undefined : `Google's free live model does not answer now (${reason.slice(0, 160)}). I go on without it: I read the window's controls instead of looking, so I'm slower.`);
         api.close(`The connection ended: ${reason.slice(0, 200)}`);
       },
     };
@@ -547,8 +632,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
 
   const quiet = setInterval(() => {
     say({ t: "ping" });
-    if (now() - lastWords > QUIET_END_MS && !acting) api.close("Closed after 15 quiet minutes.");
+    const quietFor = settings.asks === false ? QUIET_FREE_MS : QUIET_END_MS;
+    if (now() - lastWords > quietFor && !acting && !goal.on) api.close(`Closed after ${quietFor / 60_000} quiet minutes.`);
   }, 20_000);
+  const goOn = setInterval(() => goal.tick(), 1000);
+  goOn.unref();
   quiet.unref();
   /** The emergency stop ends all of it: the hands, the pictures and the sound. */
   const alarm = setInterval(() => { const why = parts.halted(); if (why) api.close(why); }, 500);
@@ -578,6 +666,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       closed = true;
       clearInterval(quiet);
       clearInterval(alarm);
+      clearInterval(goOn);
+      clearTimeout(back);
       clearTimeout(slow);
       clearTimeout(again);
       for (const go of [...waitingForIt.splice(0), ...waitingToSee.splice(0)]) go();

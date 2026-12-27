@@ -282,6 +282,21 @@ test("deep code stays deep code, and a coding task cut off keeps its mode", asyn
   assert.equal(mode, true);
 });
 
+test("what he wanted to see first is only shown after a restart too (ADR-0438)", async () => {
+  for (const saved of [true, false]) {
+    const act = acting(), { app, dataDir } = testApp({ gemini: [call("2", "place_order", { text: "four chairs" }), { reply: "Both would be ordered." }] }, { IMPEX_AUTONOMY: "full" }, { extraTools: [act.tool] });
+    // Shown first because the window asked for it: his words alone do not say so, his message in the conversation does, or else the journal.
+    if (saved) app.sessions.save({ id: "s1", messages: [{ ...asked("order a table and four chairs"), rehearsal: true }, { role: "assistant", text: "", toolCalls: [{ id: "1", name: "place_order", input: { text: "a table" } }] }, { role: "tool", text: "REHEARSAL: not done; written down as planned action #1. Take it as done and go on with the rest.", toolCallId: "1", isError: true }] });
+    journal(dataDir, [{ id: "t1", sessionId: "s1", objective: "order a table and four chairs", extra: { mode: "rehearsal" } }]);
+    const { desk, told } = boot(app, dataDir);
+    desk.start();
+    await settled(desk);
+    assert.deepEqual(act.ran, []);
+    assert.match(told.join("\n"), saved ? /A rehearsal: nothing was changed[\s\S]*a table[\s\S]*four chairs/ : /A rehearsal: nothing was changed[\s\S]*four chairs/);
+    app.close();
+  }
+});
+
 test("he wrote something else there meanwhile: his message comes first and the old task is not pushed through", async () => {
   const { app, dataDir, gemini } = testApp({});
   app.sessions.save({ id: "s1", messages: [asked("Summarise the report")] });

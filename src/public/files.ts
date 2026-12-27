@@ -29,9 +29,9 @@ export function safeName(raw: string, ext: keyof typeof MIME | "csv"): string {
 export class TurnFiles {
   readonly files: TurnFile[] = [];
   /** The text of the files the user sent with this message. */
-  readonly sent: readonly { name: string; text: string }[];
+  readonly sent: readonly { name: string; text: string; whole?: boolean }[];
   private bytes = 0;
-  constructor(sent: readonly { name: string; text: string }[] = []) { this.sent = sent; }
+  constructor(sent: readonly { name: string; text: string; whole?: boolean }[] = []) { this.sent = sent; }
   add(f: TurnFile): string {
     // Made again under its name, with something changed: the newer one goes (E-1629).
     const at = this.files.findIndex((x) => x.name === f.name), before = this.files[at]?.bytes.length ?? 0;

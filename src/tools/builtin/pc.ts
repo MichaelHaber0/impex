@@ -35,6 +35,7 @@ export type PcExec = (script: string, opts: { signal: AbortSignal; timeoutMs: nu
 
 export const PC_GROUP = "pc";
 export const PC_GROUP_DESCRIPTION = "this Windows PC: commands, files, apps, reading and operating windows, keyboard, mouse, clipboard, screenshots, speech";
+export const MAC_GROUP_DESCRIPTION = "this Mac: bash commands (open also starts apps, files and web pages), files, system info";
 export const SERVER_GROUP_DESCRIPTION = "this always-on Ubuntu server: bash commands, files, system info (the Windows desktop is reached through pc_do)";
 
 export interface PcOptions {
@@ -197,7 +198,7 @@ export function sendKeysLiteral(text: string): string {
 }
 
 // Files whose contents are secrets: reading them sends them to the model provider, so it asks first.
-const SENSITIVE = /(^|[\\/])(\.env[^\\/]*|\.ssh|\.aws|\.gnupg|\.kube|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx)|login data[^\\/]*|web data[^\\/]*|local state|logins\.json|key[34]\.db|cookies[^\\/]*|credentials[^\\/]*|[^\\/]*wallet[^\\/]*|[^\\/]*password[^\\/]*|\.npmrc|\.netrc|\.git-credentials|\.pypirc|application_default_credentials[^\\/]*|client_secret[^\\/]*|service[-_]?account[^\\/]*\.json|\.credentials[^\\/]*|oauth_creds\.json|access_tokens\.db|msal_token_cache[^\\/]*|rclone\.conf|\.(bash|zsh|sh|python|psql|mysql|node_repl)_history|consolehost_history\.txt|token\.json)([\\/]|$)|[\\/]\.docker[\\/]config\.json$|[\\/]\.codex[\\/]auth\.json$|[\\/](\.config[\\/]gh|github cli)[\\/]hosts\.yml$/i;
+const SENSITIVE = /(^|[\\/])(\.env[^\\/]*|keychains|[^\\/]*\.keychain(-db)?|\.ssh|\.aws|\.gnupg|\.kube|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx)|login data[^\\/]*|web data[^\\/]*|local state|logins\.json|key[34]\.db|cookies[^\\/]*|credentials[^\\/]*|[^\\/]*wallet[^\\/]*|[^\\/]*password[^\\/]*|\.npmrc|\.netrc|\.git-credentials|\.pypirc|application_default_credentials[^\\/]*|client_secret[^\\/]*|service[-_]?account[^\\/]*\.json|\.credentials[^\\/]*|oauth_creds\.json|access_tokens\.db|msal_token_cache[^\\/]*|rclone\.conf|\.(bash|zsh|sh|python|psql|mysql|node_repl)_history|consolehost_history\.txt|token\.json)([\\/]|$)|[\\/]\.docker[\\/]config\.json$|[\\/]\.codex[\\/]auth\.json$|[\\/](\.config[\\/]gh|github cli)[\\/]hosts\.yml$/i;
 
 // IMPEX's own secret stores (keys, vault, OAuth tokens, push subscriptions, the sales mailbox login), found by name wherever the folder is.
 const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|paid-claude[^\\/]*\.json[^\\/]*|vault[^\\/]*\.json[^\\/]*|safeword[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*|data[\\/](?:email|email-sent|hooks)\.json[^\\/]*)$|[\\/]data[\\/](?:sessions|account-before|backups|restore)([\\/]|$)|(^|[\\/])impex-backup-[^\\/]*\.tar(?:\.gz)?[^\\/]*$/i;
@@ -254,6 +255,9 @@ export function mustBeFolder(dir: string, o: { marked?: boolean } = {}): void {
 export function mustBeFile(file: string, o: { marked?: boolean } = {}): void {
   if (isFolder(file)) throw new NotAttempted(`${file} is a folder, not a file.`);
   if (!fs.existsSync(file)) throw notThere(file, o);
+  // Such a one has no beginning and no end; read as a file it looks empty (GitHub 238).
+  const is = fs.statSync(file);
+  if (is.isFIFO() || is.isSocket() || is.isCharacterDevice() || is.isBlockDevice()) throw new NotAttempted(`${file} is ${is.isFIFO() ? "a named pipe" : is.isSocket() ? "a socket" : "a device"}, not a file, so it was not read.`);
 }
 
 /** The apps in the Start menu, one a line: the name, a tab, and the id Windows opens it by. */
@@ -276,7 +280,8 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   const desktop = platform === "win32";
   const exec = opts.exec ?? hostExec(platform);
   const now = opts.now ?? Date.now;
-  const where = desktop ? "the PC" : "this server";
+  const mac = platform === "darwin";
+  const where = desktop ? "the PC" : mac ? "this Mac" : "this server";
   const guarded: ProtectedOptions = { selfRoot: opts.selfRoot, dataDir: opts.dataDir, linked: opts.linked, keep: opts.keep };
   /** Opening something, and hands on the keyboard and the mouse, can start a program too. */
   const starts = (ctx: ToolContext, run: () => Promise<string>): Promise<ToolOutput> =>
@@ -293,6 +298,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     name: "run_command",
     description: desktop
       ? "Run a PowerShell command on Michael's Windows PC and return its output and exit code. Use it to install, build, move files, query the system, or start programs. This is Windows PowerShell 5.1, not bash: no head, tail, grep, ls -la, find or &&; use Select-Object -First N, Select-String, Get-ChildItem, and ; to chain."
+      : mac ? "Run a bash command on Michael's Mac (this computer) and return its output and exit code. Use it to install, build, move files, query the system, or open something (open -a Name, open file, open URL). It is macOS: BSD tools and an old bash, no apt, no GNU options."
       : "Run a bash command on IMPEX's own always-on Ubuntu server (this computer) and return its output and exit code. Use it to install, build, move files, query the system, or start programs. Michael's Windows PC is reached only through pc_do.",
     risk: "consequential",
     untrustedOutput: true,
@@ -613,11 +619,12 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     name: "system_info",
     description: desktop
       ? "This PC at a glance: Windows version, uptime, processor load, memory, free disk space, battery and network."
+      : mac ? "This Mac at a glance: macOS version, uptime, load, processor, memory, free disk space, battery and network."
       : "This server at a glance: Linux version, uptime, processor load, memory, free disk space and network.",
     risk: "read_only",
     input: none,
     async run(_i, ctx) {
-      return run(exec, desktop ? SYSTEM_INFO : LINUX_SYSTEM_INFO, ctx.signal, 45_000);
+      return run(exec, desktop ? SYSTEM_INFO : mac ? MAC_SYSTEM_INFO : LINUX_SYSTEM_INFO, ctx.signal, 45_000);
     },
   };
 
@@ -665,6 +672,17 @@ const SYSTEM_INFO =
   "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { \"Disk $($_.DeviceID) $([math]::Round($_.FreeSpace / 1GB, 1)) GB free of $([math]::Round($_.Size / 1GB, 1)) GB\" };" +
   "$bat = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1; if ($bat) { \"Battery: $($bat.EstimatedChargeRemaining)%$(if ($bat.BatteryStatus -eq 2) { ', charging' } else { '' })\" } else { 'Battery: none (desktop PC)' };" +
   "$ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notmatch '^(127|169\\.254)\\.' } | Select-Object -First 1; \"Network: $(if ($ip) { \"$($ip.InterfaceAlias) $($ip.IPAddress)\" } else { 'not connected' })\"";
+
+const MAC_SYSTEM_INFO = [
+  'echo "macOS $(sw_vers -productVersion), $(uname -m)"',
+  'echo "Computer: $(scutil --get ComputerName 2>/dev/null || hostname), user $(id -un)"',
+  'echo "$(uptime | sed "s/^ *//")"',
+  'echo "Processor: $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores"',
+  "echo \"Memory: $(($(sysctl -n hw.memsize) / 1073741824)) GB, $(memory_pressure -Q 2>/dev/null | awk '/free percentage/ { print $NF }') free\"",
+  "df -h / | awk 'NR == 2 { print \"Disk: \" $4 \" free of \" $2 }'",
+  "pmset -g batt | awk -F'\\t' 'NR == 2 { print \"Battery: \" $2 }'",
+  'echo "Network: $(ipconfig getifaddr "$(route -n get default 2>/dev/null | awk "/interface:/ { print \\$2 }")" 2>/dev/null || echo "not connected")"',
+].join("\n");
 
 const LINUX_SYSTEM_INFO = [
   '. /etc/os-release 2>/dev/null; echo "Linux: ${PRETTY_NAME:-$(uname -s)}, kernel $(uname -r)"',

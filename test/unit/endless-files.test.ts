@@ -24,7 +24,7 @@ const signal = new AbortController().signal;
 const codeTool = (name: string, input: object) => `
   const { codeTools } = await import(src + "tools/builtin/code.ts");
   const tool = codeTools({ workspace: "/tmp", exec: async () => ({ stdout: "", stderr: "", code: 0 }) }).find((t) => t.name === ${JSON.stringify(name)});
-  const r = await tool.run(${JSON.stringify(input)}, { signal: new AbortController().signal, now: Date.now, fetch });
+  const r = await tool.run(${JSON.stringify(input)}, { signal: new AbortController().signal, now: Date.now, fetch }).catch((e) => e.message);
   console.log(typeof r === "string" ? r : r.text);`;
 
 test("E-1767: find_files looks for words past a system file that never ends", { skip: only }, async () => {
@@ -126,13 +126,15 @@ test("E-1962: a pipe that nobody writes to holds nothing up, and read_file shows
   const pc = (name: string, input: object) => `
     const { pcTools } = await import(src + "tools/builtin/pc.ts");
     const tool = pcTools({ workspace: ${JSON.stringify(dir)}, exec: async () => ({ stdout: "", stderr: "", code: 0 }) }).find((t) => t.name === ${JSON.stringify(name)});
-    console.log(await tool.run(${JSON.stringify(input)}, { signal: new AbortController().signal, now: Date.now, fetch }));`;
+    console.log(await tool.run(${JSON.stringify(input)}, { signal: new AbortController().signal, now: Date.now, fetch }).catch((e) => e.message)); // refusing is an answer too`;
   for (const [what, code] of Object.entries({
     read_file: pc("read_file", { path: pipe }),
     find_files: pc("find_files", { folder: dir, contains: "any words" }),
     read_code: codeTool("read_code", { path: pipe }),
     code_search: codeTool("code_search", { path: pipe, pattern: "any words" }),
   })) assert.equal((await underCap(code, 10)).end, "exit 0", what);
+  // "No output" is what an empty file says too (GitHub 238).
+  for (const code of [pc("read_file", { path: pipe }), codeTool("read_code", { path: pipe })]) assert.match((await underCap(code, 10)).out, /notes\.txt is a named pipe, not a file, so it was not read/);
   const status = await underCap(pc("read_file", { path: "/proc/self/status" })); // reports 0 bytes
   assert.match(status.out, /^Name:\t/);
 });

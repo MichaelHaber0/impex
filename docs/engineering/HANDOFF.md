@@ -17,10 +17,53 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: IMPEX Dive without permission questions, with goals and password managers (Claude Code, branch claude/project-thread-ldmy06; ADR-0394, 0442, 0443)
+
+## 2026-12-27: IMPEX for Mac (Claude Code, branch claude/project-thread-s25pvr; E-2400, ADR-0445)
+- Changed: `src/desktop/mac/` (starter, updates, proof), `scripts/build-mac-app.ts`, `scripts/check-mac-app.ts`, `.github/workflows/pc-app.yml` (Mac jobs; a
+  release needs Windows and Mac green), `src/desktop/electron/main.cjs` (Mac menu, quit, no Dive), host commands on a Mac, paths compared without case there.
+- Verified: `mac-app.test.ts` (power cut at every step, forged proofs); the whole way on GitHub's Macs in the workflow.
+- Not verified: a person's Mac, a model's answer, notifications.
+- Open: the first release with Mac files, only then the buttons on the site.
+
+## 2026-12-27: the first website on the PC with a working Chrome passes, and what it showed (Claude Code, branch claude/project-thread-715u7p; E-2207)
+- Live on the PC, free models, main 947905ed: PASS in 482 s, 28 model calls, $0, one build and two checks (2026-12-26: failed after 849 s, 78 calls). One run, no rate. Three of four photo searches were refused, Wikimedia Commons was busy.
+- Changed: the "Sample content" note can be read in the colour band, says its meaning once a page and is short after that (`src/sitebuilder/render.ts`, `design.ts`). It cost that run its first check and one repair round.
+- Verified: two new tests, red before; the same site rebuilt here from the run's own description and looked at 1280 and 390 wide.
+- Not verified: a new run on the PC with this change.
+
+## 2026-12-27: IMPEX Dive without permission questions (Claude Code, branch claude/project-thread-ldmy06; ADR-0394)
+
+- Changed: `judge` in `src/dive/policy.ts` (`unasked`, kind `pay`, `go`), `keepsForThemselves` in `words.ts`, `steps.ts`, setting `asks` in `store.ts` and the bar, the prompt. The hint about taken keys is said once.
+- Verified: unit tests of Dive, the real window on Linux with a pretend Google; GitHub's Windows closes Notepad without a yes.
+- Also: `src/dive/goal.ts`, steps `hold`, `turn`, a click where the mouse is, programs on the desktop by name; `mayBeNamed` and `copies` in `policy.ts`; Google's model is asked again after a refusal.
+- Not verified: the owner's PC with Google's real model, a real password manager, any game played through.
+- Trap: a new way to copy or show text in a password window needs a look at `copies` and `mayBeNamed` first.
+
+## 2026-12-27: compare documents, flashcards, rehearsal, folder watch (Claude Code, branch claude/project-thread-yj3luv; GitHub 298, 287, 216, 218; E-2340..E-2343, ADR-0431, ADR-0436..0438)
+- Changed: `src/shared/compare-text.ts`, `src/study/`, `src/brain/rehearsal.ts` (`orchestrator.ts`: a registry in front of the tools, and `playback` in place of a model), `src/scheduler/folder-watch.ts`;
+  the first two on the public number too. New: `ToolContext.turn` (a quiz takes one answer per message of his), `data/rehearsals.json`, `App.folderPlaces`.
+- Checked: `compare-documents`, `flashcards`, `rehearsal`, `folder-trigger`, and the tests around them: real files and app, scripted models, made-up mailbox.
+- Reviewed independently: faults in each of the four, each repaired with tests that failed before (rehearsal, folder watch, flashcards, comparing); the whole unit suite passed on Linux with them.
+- Not checked: a live model, a phone, Windows by hand. Open: scheduled runs do not rehearse; a watch does not look into subfolders; E-2344.
+
+## 2026-12-27: The last small bugs from the GitHub notes (Claude Code, branch claude/project-thread-yj3luv)
+- Changed: `calculate.ts` `sumAsked` (his message is one sum and nothing else), `src/brain/agent.ts` (such a sum worked out a third time is the
+  answer), `src/brain/evidence.ts` (no "check the numbers" under its right result), `src/tools/builtin/pc.ts` `mustBeFile` (a pipe, socket or
+  device is refused by name); E-2314, E-2315.
+- Checked: new tests in `brain-guards`, `handy` and `endless-files`, all failed before; scripted models only. GitHub 338, 296, 264 pass on main 76993deb.
+- Open: GitHub 231, 232, 237, 295.
+
+## 2026-12-27: the status page says whether IMPEX Dive works here (Claude Code, branch claude/project-thread-ldmy06; E-1839)
+- Changed: `src/desktop/electron/dive/dive.cjs` (`up`, `report`), `POST /v1/dive/keys` in `src/dive/dive.ts`, row "Dive" in `src/setup/status.ts`, the bar, a hint in `src/http/web/app.js`.
+- Verified: unit tests; the real window on Linux with a pretend holder of the keys. GitHub's Windows uses a real second program: see the PR's `dive` job.
+- Not verified: the owner's PC. The row never says "verified": whether Google's model answers shows only a real talk.
+
 ## 2026-12-27: meeting notes, his own mail style, when to leave (Claude Code, branch claude/project-thread-yx0ody; GitHub 318, 319, 336; E-2360..E-2362, ADR-0439..0441)
 - Changed: `src/shared/meeting-notes.ts`, `src/memory/meetings.ts`, `src/public/meetings.ts`; `src/email/writing-style.ts`; `src/tools/builtin/leave-by.ts`, `src/memory/places.ts`, `src/public/leave.ts`; `orchestrator` option `prepare`; one map desk for all owner tools. Joined: the updater's check (PR 383) and E-2331.
 - Verified: the new tests and 143 test files around them (2,089 pass, 0 fail), types. Scripted models, made-up mailbox, map and calendar.
-- Reviewed independently: ten corrections are in, five new tests failed before. Open and small: an event that is deleted leaves its reminder to leave.
+- Reviewed independently: ten corrections are in, five new tests failed before.
+- After PR 387: a deleted event names its reminder to leave (E-2365); two repairs of `writing-style.ts` from OpenCode's review (E-2363, E-2364). 227 test files around them: 3,729 pass, 0 fail.
 - Not verified: a live model, his real mails, the real map with `leave_by`, a phone, Windows by hand.
 - Trap: the governor reads words in a tool's NAME (save, note, learn, remember, schedule, ...) and refuses such a tool at `full` after outside text; a tool with a narrower check of its own needs another name.
 
@@ -99,6 +142,8 @@ Format:
 - Not verified: a real Oracle account, speed on 2 cores (E-2184). Next: the owner runs the one line in `docs/model-host.md`, once this is on main.
 - Added after #361: Caddy starts again by itself (its unit gave up when port 443 was taken for a moment); the setup job holds the port and kills Caddy to prove it.
 - First real run, 2026-12-27 18:04Z: Oracle's Cloud Shell runs in FIPS mode and refused the ed25519 key; `create.sh` makes an RSA key now. Every `oci` call of the script was parsed by the real program (3.99.1).
+- Oracle has no free Arm server at the moment, so `create.sh --unattended` lets the owner's server ask by itself (`ask.mjs`, `impex-model-ask.service`, installed by hand). Signature compared with Oracle's own SDK (same), the rest against a stand-in; never run on Oracle yet.
+- The public line's broker may use Vaaya and OrcaRouter once it has their keys (ADR-0415); Zro stays the owner's, its terms forbid serving others. No key was tried yet.
 
 ## 2026-12-27: attachments, scans and photos of paper are read (Claude Code, branch claude/project-thread-yj3luv; GitHub 214, 215; E-2225, E-2226)
 - Changed: `email_read` opens an attachment (`src/email/files.ts`, `gmail.ts`); `read_document` reads scans and pictures (`src/tools/scan.ts`); public number: the first two pages of a scanned PDF (`src/public/media.ts`, `conversation.ts`); `ModelRequest.mustSee`: the router asks only a model that sees, or says there is none.
@@ -300,17 +345,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Live: 18 = 1ef2dde8, 19 = 8815500c (big release, also the public line), 20 = 390de87e (who is asking) on the server 05:42Z and the PC 05:48Z. After 20: health, tokens, fence, `check:browser` 15 of 15 good; the sign-in code alone may give no orders on the PC.
 - Learned: port 7700 belongs to `impex-ingress.socket`: start it before waiting for health.
 - Open: cloud_do, a real call and a real text on this version; the paid models with a real key.
-
-## 2026-12-25: long goals on free models, second part (Claude Code, branch claude/project-thread-gamt8u, follow-up to PR 200; ADR-0392, E-1796..E-1799, E-1950..E-1959, E-1995, E-1996, E-1998, E-1999, E-2005, E-2008, E-2009)
-- Changed: `src/goals/` (`asked.ts`: the check also judges the pieces of the request; `words.ts`: resume, pause, cancel without a model; `acceptance.ts`, `worker.ts`), `src/shared/office-text.ts` (Word, Excel,
-  PowerPoint for project files), `src/workspace/browser.ts`, `deliver.ts`, `src/brain/{agent,intent}.ts` ("in the background" starts a goal). No new setting or dependency.
-- Live (cloud container, keyless free models, $0): goals 5 and 6 finished, 26 and 29 of 30 checks; goal 6 from a chat message, on code without the last joins, through two stops. All else is scripted models.
-- Not verified: the owner's PC and phone, Windows with a live model, a goal that sleeps through a limit of every model; E-2008 is open.
-- After the joins: "resume goal" keeps the rule about who may cause costs; a file that a goal or a scheduled task makes later is not missing in the chat (`handedOn` in `src/brain/deliverables.ts`).
-- This block of E numbers is used up; ADR 0407 is free.
-
-## 2026-12-25: Clicks by place in his browser after outside text (Claude Code, branch claude/project-thread-4w5f33)
-- Changed: `src/mcp/browser-target.ts`, `src/mcp/tools.ts`, `scripts/browser-check.ts`; ADR-0087, E-1949. Right before a click by position the page is asked what lies there.
-- Checked: `browser-controls-e1754`; `check:browser` 15 of 15 and 274 places on made-up pages with the real browser server and headless Chromium, none pressed something harmful.
-- Then (PR 280, after its first part went to main with PR 282): the files that ask who is asking are protected (E-2078, `protected-writes`), and ADR-0408 and the ISSUES rows E-1946, E-2070 to E-2076 say what was wrong and what stays open.
-- Open: a real map site and his Chrome never tried; a frame of another site is not clicked by place.

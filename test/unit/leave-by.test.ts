@@ -6,10 +6,11 @@ import path from "node:path";
 import { test } from "node:test";
 import { groupsFor } from "../../src/brain/intent.ts";
 import { runWithOrigin } from "../../src/brain/initiative.ts";
-import { createPlaces, leaveReminders, ownerLeaveTool } from "../../src/memory/places.ts";
+import { createPlaces, leaveReminders, ownerLeaveTool, withLeaveNote } from "../../src/memory/places.ts";
 import { localScheduleService } from "../../src/scheduler/remote.ts";
 import { createSchedule } from "../../src/scheduler/store.ts";
 import { LEAVE_WORDS, wantsReminder } from "../../src/shared/leave-words.ts";
+import { googleCalendarTools } from "../../src/tools/builtin/extras.ts";
 import { leaveStillAt, type LeaveEvent } from "../../src/tools/builtin/leave-by.ts";
 import { MapDesk } from "../../src/tools/builtin/open-map.ts";
 import { testApp } from "./helpers.ts";
@@ -187,4 +188,19 @@ test("how long the way takes is only what he says of it, and an address beside a
   await go(e("Call Center Plaza, 5 Main St")); await assert.rejects(go(e("Zoom 812 555")), /it is online/); await assert.rejects(go(e("Phone call")), /it is online/);
   const theirs = e("5 Main St, ask for the pin", true); await go(theirs);
   assert.match(String(theirs.jobs()[0]![0]), /^Leave now for review\. About/, "words of others do not stand in it");
+});
+
+test("E-2365: a deleted event of Google's calendar names the reminders to leave that still wait; without any, nothing is added", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
+  const s = setup(), del = withLeaveNote(googleCalendarTools(async () => "token").find((x) => x.name === "google_calendar_delete")!, s.schedules);
+  const run = () => del.run({ id: "event1" }, { signal: new AbortController().signal, now: () => NOW, fetch } as never);
+  assert.equal(await run(), "Deleted.");
+  await s.run(ASK, L1);
+  assert.match(String(await run()), /^Deleted\.\nReminders to leave that still wait: .*2:40 PM.* \[id [\w-]+\]\. If one was for this event, tell him, and cancel it/);
+});
+
+test("E-2365: \"the dentist\" in a reminder is the event \"Dentist appointment\"; the way to work is no event of that name", () => {
+  const text = (goal: string) => [{ at: 1, text: `Leave now for ${goal}. About 10 min driving, plus 10 min spare, to arrive by 3:00 PM.` }];
+  for (const [goal, title] of [["the dentist (350 5th Avenue, New York)", "Dentist"], ["the dentist", "Dentist appointment"], ["my haircut", "Haircut"]] as const) assert.match(leaveStillAt(title, text(goal), () => "at 2:40 PM", true), /still comes at 2:40 PM: tell them/, title);
+  for (const [goal, title] of [["work", "Work party"], ["the dentist", "Lunch with Dana"]] as const) assert.equal(leaveStillAt(title, text(goal), () => "at 2:40 PM", true), "", title);
 });

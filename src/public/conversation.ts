@@ -20,6 +20,7 @@ import { PictureDesk, pictureTool } from "./pictures.ts";
 import { newsTool } from "./news.ts";
 import { placeTools, rateTool } from "./places.ts";
 import type { JobQueue } from "./jobs.ts";
+import { compareFilesTool } from "./compare.ts";
 import { FILES_SYSTEM, firstLook, keptFileTools, NO_FILES_NOW, PICTURE_GONE, plainName } from "./kept-files.ts";
 import { documentText, pdfPages, isDocument, MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
 import { isPhantom } from "../voice/voice.ts";
@@ -32,6 +33,7 @@ import { calendarLinkIn, linkCalendar, planTools, type PlanDesk } from "./plans.
 import { publicLeaveTool } from "./leave.ts";
 import { publicMeetingTools } from "./meetings.ts";
 import { keptIn, onlyLooks, publicRecordTools } from "./records.ts";
+import { publicStudyTools } from "./study.ts";
 import { RECORD_TOOLS } from "../records/tools.ts";
 import { aboutRecords } from "../shared/record-words.ts";
 import { cameLately, moveReminderTool, snoozeFor, type SnoozeOptions } from "./snooze.ts";
@@ -161,7 +163,7 @@ const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search que
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
 export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_slides: 15, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_animation: 10, make_sound: 10, make_picture: 10, run_program: 40, find_places: 30, directions: 20, one_tap_link: 40, news: 30, exchange_rate: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, read_document: 30, submit_feedback: 10, call_listen: 150, call_speak: 300,
-  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, move_reminder: 40, owed: 80, spending: 120, habit: 120, time_log: 120, saved_links: 80, journal: 60, todo: 80, calendar: 60, find_free_time: 40, important_dates: 80, keep_in_touch: 80, leave_by: 20, meeting_keep: 30, meeting_notes: 60, read_file: 100, forget_file: 30, forget_memory: 20, stress_test_models: 10, make_shortcut: 30, read_shortcut: 40 } as const;
+  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, move_reminder: 40, owed: 80, spending: 120, habit: 120, time_log: 120, saved_links: 80, journal: 60, todo: 80, calendar: 60, find_free_time: 40, important_dates: 80, keep_in_touch: 80, leave_by: 20, meeting_keep: 30, meeting_notes: 60, read_file: 100, compare_files: 40, flashcards: 60, quiz: 400, forget_file: 30, forget_memory: 20, stress_test_models: 10, make_shortcut: 30, read_shortcut: 40 } as const;
 /** A failure's words come from tools the owner's own line shares ("tell Michael plainly ..."): here the person is this user (E-1484). */
 const forThisUser = (text: string) => text.replace(/\bMichael(?: Haber)?\b/g, "the user");
 const SUSPENDED = "This account is suspended. Contact support.";
@@ -169,7 +171,7 @@ const SUSPENDED = "This account is suspended. Contact support.";
 const TYPED_CHARS = 40_000;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
 const TOOL_MS: Record<string, number> = { research: 130_000, forget_memory: 60_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, calendar: 25_000, find_free_time: 25_000, make_chart: 40_000, make_animation: 100_000, make_sound: 60_000, make_picture: 130_000, run_program: 45_000, find_places: 50_000, directions: 50_000, leave_by: 60_000, one_tap_link: 45_000, news: 30_000, exchange_rate: 15_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000, make_shortcut: 90_000, read_shortcut: 45_000 };
-const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600, stress_test_models: 8_000, run_program: 6_000, news: 7_000, read_shortcut: 9_600 };
+const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600, compare_files: 9_600, stress_test_models: 8_000, run_program: 6_000, news: 7_000, read_shortcut: 9_600 };
 /** The memory of a public user's program; the owner's may use twice that (PROGRAM_LIMITS). */
 const PROGRAM_BYTES = 16 * 1024 * 1024;
 /** Chats whose last web pages are held in memory: a few hundred kilobytes at most. */
@@ -373,8 +375,9 @@ export class PlatformChat {
       tenant: t, userText, tainted: () => web.tainted, forgot, now: clock, before: [said[1]?.text, mailCtx.lastReply], gone: (says) => this.forgotten?.(t.account, says),
       zone: () => { const had = state?.zone(t.account) !== undefined; if (had) state!.set(t.account, "zone", null); return had; },
       fresh: () => { const own = new Set(saved.filter((id) => !asks.includes(id))); return t.allMemories().filter((m) => own.has(m.id) && inUsersWords(m.text, userText)); },
-      stays: () => { const n = this.jobs?.waiting(t.account, REMINDER_KIND, 200).length ?? 0, w = this.work?.status(t.account) ? 1 : 0, kept = this.plans?.read(t.account); return [...(n ? [`${n} reminder${n > 1 ? "s" : ""}`] : []), ...(w ? ["your background jobs"] : []), ...(kept?.todos.some((x) => !x.done) ? ["your to-do list"] : []), ...(kept?.events.length ? ["your calendar"] : []), ...((k) => (k && k.dates.length + k.touch.length ? ["your yearly days and keep-in-touch list"] : []))(this.plans?.people(t.account)), ...(this.plans?.hasMeetings(t.account) ? ["your meeting notes"] : []), ...(Object.keys(this.plans?.places(t.account) ?? {}).length ? ["your home and work address"] : []), ...keptIn(() => this.plans?.book(t.account))]; },
+      stays: () => { const n = this.jobs?.waiting(t.account, REMINDER_KIND, 200).length ?? 0, w = this.work?.status(t.account) ? 1 : 0, kept = this.plans?.read(t.account); return [...(n ? [`${n} reminder${n > 1 ? "s" : ""}`] : []), ...(w ? ["your background jobs"] : []), ...(kept?.todos.some((x) => !x.done) ? ["your to-do list"] : []), ...(kept?.events.length ? ["your calendar"] : []), ...((k) => (k && k.dates.length + k.touch.length ? ["your yearly days and keep-in-touch list"] : []))(this.plans?.people(t.account)), ...(this.plans?.hasMeetings(t.account) ? ["your meeting notes"] : []), ...(Object.keys(this.plans?.places(t.account) ?? {}).length ? ["your home and work address"] : []), ...keptIn(() => this.plans?.book(t.account)), ...(this.plans?.hasCards(t.account) ? ["your flashcards"] : [])]; },
     }), permissions: ["tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.forget_memory }));
+    abilities.push(declare({ tool: compareFilesTool({ tenant: t, conversation: filesOf, web, files, hidden: cut.hidden }), permissions: ["tenant.files"], cost: "$0", perDay: ALLOWANCES.compare_files })); // pasted texts need no file
     if (filesOf) {
       const k = keptFileTools({ tenant: t, conversation: filesOf, web, userText, hidden: cut.hidden });
       abilities.push(
@@ -401,6 +404,7 @@ export class PlatformChat {
         declare({ tool: p.touch, permissions: ["tenant.plans"], cost: "$0", perDay: ALLOWANCES.keep_in_touch }),
       );
       for (const tool of publicRecordTools({ account: t.account, desk: this.plans, userText: request, asked: mailCtx.lastReply, files, web })) abilities.push(declare({ tool, permissions: ["tenant.records", "turn.files"], cost: "$0", perDay: ALLOWANCES[tool.name as keyof typeof ALLOWANCES] }));
+      for (const tool of publicStudyTools({ account: t.account, desk: this.plans, userText: request, asked: mailCtx.lastReply, files, web })) abilities.push(declare({ tool, permissions: ["tenant.records", "turn.files"], cost: "$0", perDay: ALLOWANCES[tool.name as keyof typeof ALLOWANCES] }));
       const kept = () => (filesOf ? t.files(filesOf).filter((f) => !cut.hidden.has(f.id)).flatMap((f) => { const text = t.fileText(f.id); return text === undefined ? [] : [{ name: f.name, text }]; }) : []);
       for (const tool of publicMeetingTools({ account: t.account, desk: this.plans, userText: request, web, said: said.map((m) => m.text), files: () => [...files.sent, ...kept()] })) abilities.push(declare({ tool, permissions: ["tenant.plans"], cost: "$0", perDay: ALLOWANCES[tool.name as keyof typeof ALLOWANCES] }));
       if (this.jobs) abilities.push(declare({ tool: publicLeaveTool({ account: t.account, desk: this.plans, jobs: this.jobs, map: this.map, userText: request, web }), permissions: ["tenant.reminders", "tenant.plans", "net.public.read"], cost: "$0", perDay: ALLOWANCES.leave_by, concurrent: 2 }));
@@ -466,6 +470,8 @@ export class PlatformChat {
 
   /** Their home and work address, for the same. */
   places(account: string) { return this.plans?.places(account) ?? {}; }
+  /** Their flashcards, for the same. */
+  cards(account: string) { return (this.plans?.cards(account).cards ?? []).map(({ deck, front, back, due }) => ({ deck, front, back, due })); }
   /** The notes of their meetings, for the same. */
   meetings(account: string) { return this.plans?.meetings(account) ?? []; }
 
@@ -618,8 +624,9 @@ export class PlatformChat {
         return { ...(help ? { urgent: true } : {}), reply: [help, why, again === undefined && notes.length ? `(${notes.join(" ")})` : "", thanks()].filter(Boolean).join("\n\n"), limited: reason, ...(again === undefined ? {} : { again, ...(vision ? { vision } : {}) }), ...(bg && retryAt !== undefined ? { retryAt } : {}) };
       };
       /** Somebody's text, not the person's own words: kept for later questions (E-1441) and shown to the model as untrusted. */
-      const fileText = (name: string, words: string) => {
-        let kept = true;
+      const fileText = (called: string, words: string) => {
+        let kept = true, name = called;
+        for (let n = 2; fileTexts.some((f) => f.name === name); n++) name = called.replace(/(\.\w{1,8})?$/, (end) => ` (${n})${end}`); // two of one name in one message are two files (ADR-0436)
         try { t.keepFile(conversation, name, words, this.now()); } catch (e) { if (!(e instanceof QuotaError)) throw e; kept = false; } // still answered now
         fileTexts.push({ name, ...firstLook(words, kept) });
         marks.push(`[file ${name}]`);
@@ -908,7 +915,7 @@ export class PlatformChat {
         const looked = lookups >= LOOKUP_ROUNDS || (lookups > 0 && !bg && this.now() - began >= (onCall ? CALL_LOOKUP_MS : LOOKUP_MS));
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         // The tool list counts too: it is often the largest part, and a small model was picked for what it cannot hold (E-1367).
-        const offered = only ? tools.specs().filter((x) => x.name === only.name) : toolsOn && !closing ? (no ? offerAgain(usable(), text, no.sentence, talk, { called, tried: false, zoneKnown: zone !== undefined }).tools : offerTools(usable(), bg ? `${bg.said}\n${text}` : planning ? text : meant, talk, undefined, zone !== undefined, cut)).filter((x) => !looked || !LOOKUPS.has(x.name)) : [];
+        const offered = only ? tools.specs().filter((x) => x.name === only.name) : toolsOn && !closing ? (no ? offerAgain(usable(), text, no.sentence, talk, { called, tried: false, zoneKnown: zone !== undefined }).tools : offerTools(usable(), bg ? `${bg.said}\n${text}` : planning ? text : this.plans?.quizzing(account) ? `${meant}\nquiz` : meant, talk, undefined, zone !== undefined, cut)).filter((x) => !looked || !LOOKUPS.has(x.name)) : [];
         const guide = !offered.length ? "" : planning ? HOW_TO_PLAN : cut ? aboutShortcutsHint(connected) : "";
         const estTokens = Math.ceil((system.length + guide.length + (offered.length ? JSON.stringify(offered).length : 0) + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
         // One message is one request of the user's allowance: only until a model has answered in this turn.

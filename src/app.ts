@@ -79,6 +79,7 @@ import { knowOwnDoor } from "./tools/builtin/own-door.ts";
 import { fileWriteRefusal, ownChangeNote, guardedRunner, isOwnProgram, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import { isInside, isSensitivePath } from "./tools/builtin/pc.ts";
 import { onLateChange, releaseOwn } from "./shared/own-files.ts";
+import { createRehearsals } from "./brain/rehearsal.ts";
 import { DELEGATION_DESCRIPTION, DELEGATION_GROUP, delegateTool, teamTool } from "./brain/delegate.ts";
 import { ultracodeTool } from "./brain/ultracode.ts";
 import { healthTool } from "./automations/health.ts";
@@ -107,7 +108,7 @@ import { createWebSearch, searchUrls } from "./tools/builtin/web-search.ts";
 import { connectedSearch, heldBackFrom, SEARCH_HELD_BACK, SEARCH_OFFER } from "./connections/search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
-import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec, runProcess } from "./tools/builtin/pc.ts";
+import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, MAC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec, runProcess } from "./tools/builtin/pc.ts";
 import { createHands, type Hands } from "./tools/builtin/hands.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
 import { LINKS_DESCRIPTION, LINKS_GROUP, LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
@@ -122,6 +123,7 @@ import { BILL_REMINDERS, BILLS_DESCRIPTION, BILLS_GROUP, billTools, createBills,
 import { createFollowUps, createFollowUpStore, followUpTools, MORNING_LOOK, type FollowUpOptions, type FollowUps } from "./email/followups.ts";
 import { deliverLater, isNow, laterLabel, type LaterMail, type LaterResult, type LaterRun } from "./email/later.ts";
 import { createScans } from "./tools/scan.ts";
+import { compareTool } from "./tools/builtin/compare.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
 import { orderedIn, withPlaybookHolds, wordsOf } from "./playbooks/gate.ts";
@@ -206,7 +208,7 @@ import { createInbox, type Inbox } from "./notify/inbox.ts";
 import { createCourier, hhmmCron, weeklyCron } from "./notify/courier.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
 import { createQuiet, type Quiet } from "./notify/quiet.ts";
-import { localIso, localWhen, localZone } from "./scheduler/time.ts";
+import { localIso, localZone } from "./scheduler/time.ts";
 import { ownerShortcutTools } from "./shortcuts/owner.ts";
 import { SHORTCUTS_DESCRIPTION, SHORTCUTS_GROUP } from "./shortcuts/tools.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
@@ -215,13 +217,14 @@ import { createNtfyChannel } from "./notify/ntfy.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { contactFileTools } from "./memory/contact-import.ts";
-import { leaveStillAt } from "./tools/builtin/leave-by.ts";
 import { MapDesk } from "./tools/builtin/open-map.ts";
-import { createPlaces, leaveReminders, ownerLeaveTool } from "./memory/places.ts";
+import { createPlaces, ownerLeaveTool, withLeaveNote } from "./memory/places.ts";
 import { createMeetings, notesWith, ownerMeetingTools, type MeetingStore } from "./memory/meetings.ts";
 import { createPeople, ownerPeopleTools, type PeopleStore } from "./memory/people.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { createRecords, ownerRecordTools, RECORDS_DESCRIPTION, RECORDS_GROUP, sayHabitNudges, type RecordStore } from "./records/owner.ts";
+import { createCards, ownerStudyTools, STUDY_DESCRIPTION, STUDY_GROUP } from "./study/owner.ts";
+import { STUDY_TOOLS } from "./study/tools.ts";
 import { linuxFence, programsOff, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
 import { setOpenCheck, setWriteWatch } from "./shell/opened.ts";
@@ -247,6 +250,8 @@ import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.t
 
 export interface App {
   config: Config;
+  /** IMPEX's own folders, which no folder watch may look into (ADR-0431). */
+  folderPlaces: { selfRoot?: string | undefined; dataDir: string };
   /** The owner's own iMessage line, once its channel runs (E-357): what the web chat can say about it. */
   imessage?: { describe(): string; summary(): { state: string; replies: Record<string, number>; neverDelivered: number } };
   /** A saved contact by name, email or id: who a text from his iPhone goes to (ADR-0316). */
@@ -969,6 +974,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...lists.all().flatMap((i) => (i.private ? [i.text] : [])),
     ...meetingStore.read().flatMap((n) => (n.private ? [n.title, n.summary ?? "", ...[...n.decisions, ...n.actions].map((x) => x.text)] : [])),
     ...records.entries().flatMap((e) => (e.private ? [[e.text, e.who, e.note].filter(Boolean).join(" ")] : [])),
+    ...cards.cards().flatMap((c) => (c.private ? [`${c.front} ${c.back}`] : [])),
   ]);
   const speaksPrivate = (text: string): boolean => {
     if (settings.get().privateRouting === "off") return false;
@@ -991,6 +997,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now, (detail) => logger.warn("session_damaged", { detail }));
   const records = createRecords(path.join(config.dataDir, "records.json"), now, (detail) => logger.warn("records_damaged", { detail }));
+  const cards = createCards(path.join(config.dataDir, "flashcards.json"), (detail) => logger.warn("flashcards_damaged", { detail }));
   const meetingStore = createMeetings(path.join(config.dataDir, "meetings.json"), (detail) => logger.warn("meetings_damaged", { detail }));
   const lists = reloading(path.join(config.dataDir, "lists.json"), () => createLists(path.join(config.dataDir, "lists.json")));
   /** E-93: the conversation, or the task it runs in, already holds Michael's private business data, so private notes may be shown in it. */
@@ -1015,13 +1022,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const insights = reloading(path.join(config.dataDir, "insights.json"), () => createInsightStore(path.join(config.dataDir, "insights.json"), now, { seed: config.selfImprove }));
   if (config.selfImprove) seedSkills(skills);
   // PC control (ADR-0018): the whole desktop on Windows; on the Linux server (IMPEX_PC_CONTROL=on or
-  // IMPEX_SERVER_CONTROL=on) everything that works headless (commands, files, code, self-edit), in bash.
+  // IMPEX_SERVER_CONTROL=on) and on a Mac (ADR-0445) everything that works headless (commands, files, code, self-edit), in bash.
   const platform = overrides.platform ?? process.platform;
   const pcOn = config.pcControl && platform === "win32";
   const codex = pcOn && !overrides.opinionSource ? codexCommand() : [];
   const opinionSource: OpinionSource | undefined = overrides.opinionSource ?? (codex.length ? new CodexAgent("gpt", { command: codex, sandbox: "read-only", textOnly: true }) : undefined);
   const serverOn = platform === "linux" && (config.pcControl || process.env.IMPEX_SERVER_CONTROL === "on");
-  const hostOn = pcOn || serverOn;
+  const macOn = platform === "darwin" && config.pcControl;
+  const hostOn = pcOn || serverOn || macOn;
   const onServerHere = Boolean(process.env.IMPEX_PUBLIC_URL?.trim());
   // Computer control on the server (ADR-0091, ADR-0408): every process IMPEX starts is fenced by the kernel from its rules,
   // keys and state, and its own tools refuse those paths. Where it cannot be proven the server starts no program at all (E-2046),
@@ -1130,8 +1138,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     void notifier.notify(note, { title: "A program changed IMPEX's own files", kind: "alert" }).catch(() => {});
   });
   const baseShell = overrides.pcExec ?? hostExec(platform);
-  // On the server IMPEX's own code changes only through edit_code and self_check, never a shell edit (as server_shell).
-  const hostShell: PcExec = serverOn
+  // On the server and on a Mac IMPEX's own code changes only through edit_code and self_check, never a shell edit (as server_shell).
+  const hostShell: PcExec = serverOn || macOn
     ? (script, o) => (editsOwnCode(script) ? Promise.reject(new Error(OWN_CODE_REFUSAL)) : baseShell(script, o))
     : baseShell;
   // Self-written tools run code on this computer, so they need both switches (ADR-0019).
@@ -1147,12 +1155,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const workflows = new WorkflowStore(config.dataDir);
   workflows.ensureScheduled(schedule, now());
   // One schedule, on the always-on server (2026-11-26): the PC reaches it over the sync SSH link.
+  const folderPlaces = { selfRoot: ownRoot, dataDir: path.resolve(config.dataDir) };
   const cameHere = () => cameFrom(inbox.after(0, 200));
   const schedules: ScheduleService = (() => {
     const t = process.env.IMPEX_PUBLIC_URL?.trim() || process.env.IMPEX_SCHEDULE_ON_SERVER === "off" ? undefined : syncTarget();
-    if (!t) return localScheduleService(schedule, cameHere);
+    if (!t) return localScheduleService(schedule, cameHere, folderPlaces);
     return remoteScheduleService({
-      local: schedule, send: sshTransport(t), logger, now,
+      local: schedule, send: sshTransport(t), logger, now, places: folderPlaces,
       keepLocal: (j) => j.mail !== undefined || j.check !== undefined || workflows.list().some((w) => w.scheduleId === j.id), // workflows are this PC's (data/workflows.json)
     });
   })();
@@ -1226,7 +1235,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     [
       "create_artifact", "workspace_deliver", "make_shortcut",
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...OBSERVE_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", SECOND_OPINION_TOOL, "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(hostOn ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", SECOND_OPINION_TOOL, "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", ...STUDY_TOOLS, "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(hostOn ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   const scans = createScans((req) => router.complete(req)); // scanned pages and photos of paper (E-2226)
@@ -1340,13 +1349,6 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const placesStore = createPlaces(path.join(config.dataDir, "places.json"), (detail) => logger.warn("places_damaged", { detail })); // when he has to leave (ADR-0441)
   const mapDesk = new MapDesk({ fetch: (...a) => fetch(...a) }); // one for every tool, so that all questions to the free map wait in one line
   const styleFor = (request: string, sessionId?: string) => orNothing(() => (tools.get("email_draft") ? writingStyle.note(request, { private: sessionHoldsPrivate(sessionId) }) : ""));
-  /** An event that moved: the reminder to leave for it stays where it was, and he is told so. */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const withLeaveNote = (t: Tool<any>): Tool<any> => (t.name !== "google_calendar_update" ? t : { ...t, async run(i: unknown, ctx: Parameters<typeof t.run>[1]) {
-    const out = await t.run(i, ctx);
-    if (typeof out !== "string" || !out.startsWith("Moved ")) return out;
-    try { return out + leaveStillAt(out, leaveReminders((await schedules.jobs()).jobs), (at) => localWhen(at, localZone())); } catch { return out; }
-  } });
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
@@ -1361,7 +1363,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }) : [];
     const drive = driveTools((signal) => client.token(signal), { backupFile: path.join(config.dataDir, "vault.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
       .filter((t) => t.name === "drive_vault_backup" ? access.driveFile : access.driveRead);
-    return [...mail, ...(access.gmail ? [writingStyle.tool] : []), ...(access.gmail ? [...followUpTools(followUps, followUpOptions), ...billTools(bills, billOptions, billJobs)].map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch).map(withLeaveNote) : [])];
+    return [...mail, ...(access.gmail ? [writingStyle.tool] : []), ...(access.gmail ? [...followUpTools(followUps, followUpOptions), ...billTools(bills, billOptions, billJobs)].map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch).map((t) => withLeaveNote(t, schedules)) : [])];
   }
   // Work IMPEX would give itself (ADR-0086): a reminder, task, goal or list item Michael did not ask for needs his yes
   // at every autonomy level, a run nobody watches cannot create one, and each of IMPEX's own ideas is counted and told.
@@ -1525,7 +1527,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // What IMPEX changes in his files and its own records, so that "undo that" can take it back (E-2232, ADR-0418).
   const ownFolder = path.resolve("workspace");
   const changes = createChanges({
-    dir: config.dataDir, now, touches: TOUCHES, stores: recordStores({ lists, memory, contacts, skills, schedule, people, bills, records, meetings: meetingStore, style: styleStore, places: placesStore, now }),
+    dir: config.dataDir, now, touches: TOUCHES, stores: recordStores({ lists, memory, contacts, skills, schedule, people, bills, records, cards, meetings: meetingStore, style: styleStore, places: placesStore, now }),
     skips: (file) => isInside(config.dataDir, file) || isOwnProgram(selfRoot, file),
     secret: isSensitivePath,
     refusal: (file) => fileWriteRefusal({ selfRoot, dataDir: config.dataDir }, file),
@@ -1561,6 +1563,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
     ...ownerRecordTools(records, { dataDir: config.dataDir }),
+    ...ownerStudyTools(cards, { dataDir: config.dataDir }),
     ...listTools(lists).map(restrain).map((t) => ({ ...t, group: SCHEDULE_GROUP })), // to-do and grocery lists load with the schedule group (E-419)
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
     ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({
@@ -1607,7 +1610,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // What another program wrote into the file with the fingerprint is put back soon, whether he writes or not.
   const wordWatch = setInterval(() => safeword.check(), 30_000);
   wordWatch.unref();
-  tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
+  tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : macOn ? MAC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
   tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
   tools.describeGroup(ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION);
   tools.describeGroup(SCHEDULE_GROUP, SCHEDULE_DESCRIPTION);
@@ -1627,6 +1630,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(UNDO_GROUP, UNDO_DESCRIPTION);
   tools.describeGroup(RECORDS_GROUP, RECORDS_DESCRIPTION);
+  tools.describeGroup(STUDY_GROUP, STUDY_DESCRIPTION);
   tools.describeGroup(SHORTCUTS_GROUP, SHORTCUTS_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
@@ -1891,6 +1895,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const workspaceLine = `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.`;
   const workspaceFor = (objective: string) => hostOn && /\bworkspace\b/i.test(objective) && !groupsFor(objective, tools.groups()).some((g) => g === CODE_GROUP || g === SELF_GROUP) ? workspaceLine : "";
   const inner = createOrchestrator({
+    rehearsals: { store: createRehearsals(path.join(config.dataDir, "rehearsals.json"), now, (detail) => logger.warn("rehearsals_damaged", { detail })), roots: [path.resolve("workspace"), process.cwd()] },
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits, paid: claude.lane, ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     tasksFile,
     ...(config.ownerName ? { ownerName: config.ownerName } : {}),
@@ -1973,7 +1978,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     firstCall: ({ sessionId, ...m }) => songCall(songs, sessionId, m, now()),
     checkAnswer: ({ sessionId, ...m }) => songCheck(songs, sessionId, m, now()),
     preload: (objective) => {
-      const wanted = groupsFor(objective, tools.groups());
+      // "dog" is an answer while a quiz waits for one (ADR-0437).
+      const wanted = [...new Set([...groupsFor(objective, tools.groups()), ...(cards.asking(now()) ? [STUDY_GROUP] : [])])];
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
     command: async (text, { freeOnly, sessionId }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) })
@@ -2085,6 +2091,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
+  tools.add([compareTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, windows: platform === "win32", ...(hostOn ? { exec: hostShell } : {}) })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
   async function installProviderKey(providerId: string, rawKey: string, storage: "legacy" | "vault" | "memory"): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
     const key = rawKey.trim();
@@ -2185,7 +2192,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const liveKey = () => (registry.has("gemini") ? freeOn.find((p) => p.id === "gemini" && p.apiKey) : undefined);
   const noHands = pcOn ? undefined : platform === "win32" ? "computer control is off: IMPEX_PC_CONTROL=on in .env" : "the mouse and keyboard work only on Windows";
   const dive = createDive({
-    store: createDiveStore(config.dataDir, { now, warn: (detail) => logger.warn("dive_file", { detail }) }),
+    store: createDiveStore(config.dataDir, { now, asksByDefault: () => autonomy() !== "full", warn: (detail) => logger.warn("dive_file", { detail }) }),
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
     rules: () => shortRules(directives.active()),
     rule: standingRule({ gate, directives }),
@@ -2205,7 +2212,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
 
   const app: App = {
-    dive, config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
+    dive, config, folderPlaces, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, meetings: meetingStore, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),

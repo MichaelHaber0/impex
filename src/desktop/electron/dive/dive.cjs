@@ -23,7 +23,7 @@ function createDive({ address, dataDir, tell }) {
   let settings = { keepFocus: "automatic" };
   let typedLast = false; // the last wish was typed, so the text box gets the keyboard back
   let live = false;
-  let shortcut = "";
+  let shortcut = "", held = false; // the keys, and whether Windows gave them to this window
   let retry = null;
   let silentSince = 0, talkingSince = 0; // no answer from IMPEX, or a session with it
   let ready = false; // the bar's page listens
@@ -156,7 +156,7 @@ function createDive({ address, dataDir, tell }) {
     if (refused) return toBar({ t: "ended", text: refused });
     if (!status) return tryAgain(begin, "IMPEX does not answer.");
     use(status.settings);
-    toBar({ t: "status", status });
+    toBar({ t: "status", status: { ...status, keys: keys() } });
     if (!status.settings.mode) return; // the first time: the user chooses who looks at the screen, before anything is sent
     connect();
   }
@@ -233,13 +233,33 @@ function createDive({ address, dataDir, tell }) {
   const toggle = () => (isOpen() ? close() : open());
 
   function register(wanted) {
-    if (shortcut) globalShortcut.unregister(shortcut);
+    if (held) globalShortcut.unregister(shortcut);
     shortcut = wanted;
-    let ok = false;
-    try { ok = globalShortcut.register(wanted, toggle); } catch { /* not a key here */ }
+    held = take();
     const words = wanted.replaceAll("Control", "Ctrl").replaceAll("Super", "Windows");
-    if (!ok) tell("Dive's keys are taken", `Another program uses ${words}. Open Dive from the tray and choose other keys in its settings.`);
-    return ok;
+    if (!held) tell("Dive's keys are taken", `Another program uses ${words}. Open Dive from the tray and choose other keys in its settings.`);
+    toBar({ t: "keys", ...keys() });
+    void report();
+  }
+  function take() { try { return globalShortcut.register(shortcut, toggle); } catch { return false; } } // not a key here
+  const keys = () => ({ shortcut, ok: held });
+
+  /** IMPEX answers: it hears whether the keys work, for its status page and its log. Keys that were taken are asked for again. */
+  function up() {
+    if (shortcut && !held && (held = take())) toBar({ t: "keys", ...keys() });
+    void report();
+  }
+  let reporting = false, newer = false; // newer: it changed while the last word was on its way
+  async function report() {
+    if (!shortcut) return;
+    if (reporting) { newer = true; return; }
+    reporting = true;
+    newer = false;
+    try {
+      const send = () => askImpex("/v1/dive/keys", { method: "POST", body: JSON.stringify(keys()) });
+      if ((await send()).status === 403) { writeCode(dataDir(), code); await send(); } // it does not know this window yet
+    } catch { /* not up: it is told when it is */ } finally { reporting = false; }
+    if (newer) void report();
   }
 
   // ---------- what the bar says ----------
@@ -268,7 +288,7 @@ function createDive({ address, dataDir, tell }) {
       const answer = await a.json();
       if (!a.ok) return toBar({ t: "note", text: answer.error ?? "That did not work." });
       use(answer.settings);
-      toBar({ t: "status", status: answer });
+      toBar({ t: "status", status: { ...answer, keys: keys() } });
       return answer;
     } catch { toBar({ t: "note", text: "IMPEX does not answer." }); }
   }
@@ -290,7 +310,7 @@ function createDive({ address, dataDir, tell }) {
     app.on("will-quit", () => { globalShortcut.unregisterAll(); });
     app.on("before-quit", close);
   }
-  return { start, open, close, toggle, isOpen, shortcut: () => shortcut };
+  return { start, up, open, close, toggle, isOpen, shortcut: () => shortcut };
 }
 
 module.exports = { createDive };

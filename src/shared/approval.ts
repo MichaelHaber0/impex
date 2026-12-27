@@ -35,6 +35,8 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   habit: ['change your habit "{name}" | change your habits'],
   time_log: ["change your hours on {project} | change your hours"],
   saved_links: ["change your saved links", "url"],
+  flashcards: ['delete the flashcard deck "{deck}" with all its cards | change your flashcards'],
+  quiz: ["mark a flashcard of the quiz"],
   journal: ["write or change something in your journal", "text"],
   contact_save: ["save {name} in your contacts"],
   important_dates: ["change the birthdays and yearly days IMPEX keeps"],
@@ -98,6 +100,7 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   make_shortcut: ["make the iPhone shortcut {name}", "steps"],
   create_artifact: ["make the file {name}", "content"],
   transcribe_audio: ["write down what is said in {path}"],
+  compare_documents: ['save the changes marked as "{save_as}" | compare {older} with {newer} | compare two documents'],
   data_table: ["work with the table {file} | work with this table"],
   download_file: ["download {url}"],
   install_repo: ["download and install the GitHub project {repo}"],
@@ -177,7 +180,7 @@ function field(key: string, value: unknown, most: number): string {
 
 const SAME: Record<string, string> = { has: "have", is: "are", was: "were", does: "do", goes: "go" };
 /** A sentence about him, said to him: "Michael wrote" is "you wrote", "the owner's yes" is "your yes". */
-function toYou(text: string): string {
+export function toYou(text: string): string {
   return text
     .replace(/\bIMPEX wants to set one up on its own\b/g, "I would like to set one up on my own").replace(/\bIts reason:/g, "My reason:")
     .replace(/\b(?:Michael|the owner)['’]s\b/gi, "your")

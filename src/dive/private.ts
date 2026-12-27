@@ -19,7 +19,7 @@ export interface PrivateOptions {
   redact?: (s: string) => string;
 }
 
-const ROUNDS = 25;
+const ROUNDS = 100;
 /** The conversation is kept short: the free private models take about 8,000 tokens a minute. */
 const KEEP_MESSAGES = 24;
 const OLD_LIST = "(an older list of controls; ask for a new one)";

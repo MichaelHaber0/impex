@@ -102,9 +102,9 @@ export const PROVIDER_TERMS: Readonly<Record<ProviderId, ProviderTerms>> = {
   meganova: { verdict: "ok", dataUse: "unknown", note: "Free registration, no card: 50 requests a day per free-quota model, 60 a minute (freellmapihub.com, verified 1 Dec 2026). Its terms on prompts were not read, so unknown and treated as may-train", url: "https://meganova.ai", checked: "2026-12-09" },
   requesty: { verdict: "ok", dataUse: "unknown", note: "Free plan, no card: models listed at $0, 200 requests a day and 20 a minute across all of them together (freellmapihub.com, verified 1 Dec 2026). What its hosts do with prompts was not read, so unknown. NVIDIA's trial-only models there are never used", url: "https://requesty.ai", checked: "2026-12-09" },
   horde: { verdict: "ok", dataUse: "may-train", note: "AI Horde is crowd-sourced: volunteers' machines read every prompt and nothing binds them to keep it private. Anonymous key, no sign-up, queue-based, plain text only (no tool calls). Never for private data; for the public line only if the owner reviewed it", url: "https://aihorde.net/terms", checked: "2026-12-09" },
-  vaaya: { verdict: "ok", dataUse: "unknown", note: "Its free page says prompts never train models, but its privacy policy keeps what is sent and answered as long as the account exists, so not treated as private. One account per person, the free allowance may not be shared or resold (never the public line). Free: ids ending :free, 200,000 tokens a day and 30 requests a minute together", url: "https://vaaya.ai/terms", checked: "2026-12-26" },
-  orcarouter: { verdict: "ok", dataUse: "unknown", note: "OrcaRouter itself never trains on prompts; the hosts behind it keep their own terms, which it does not list. Free: ids ending -free, 10 requests a minute and 50 a day together. Its terms neither forbid nor name business use; its free page advises moving production traffic to the paid model because free is best effort, which is advice, not a ban", url: "https://docs.orcarouter.ai/routing/free-models", checked: "2026-12-26" },
-  zro: { verdict: "ok", dataUse: "may-train", note: "Its promise not to keep or train on requests covers paid use only: requests on the Free daily allowance may be retained. Building your own agent on it is allowed, one account per person. Free: DeepSeek V4.1 Flash, a daily allowance it does not publish", url: "https://zro.moonmath.ai/terms", checked: "2026-12-26" },
+  vaaya: { verdict: "ok", dataUse: "unknown", note: "Its free page says prompts never train models, but its privacy policy keeps what is sent and answered as long as the account exists, so not treated as private. One account per person, the free allowance may not be shared or resold; its free page allows it in production for small apps, so the public line may use it (read again 2026-12-27). Free: ids ending :free, 200,000 tokens a day and 30 requests a minute together", url: "https://vaaya.ai/terms", checked: "2026-12-26" },
+  orcarouter: { verdict: "ok", dataUse: "unknown", note: "OrcaRouter itself never trains on prompts; the hosts behind it keep their own terms, which it does not list. Free: ids ending -free, 10 requests a minute and 50 a day together. Its terms neither forbid nor name business use; its free page advises moving production traffic to the paid model because free is best effort, which is advice, not a ban. Its terms (read 2026-12-27) say nothing against an app with users", url: "https://docs.orcarouter.ai/routing/free-models", checked: "2026-12-26" },
+  zro: { verdict: "ok", dataUse: "may-train", note: "Its promise not to keep or train on requests covers paid use only: requests on the Free daily allowance may be retained. Building your own agent on it is allowed, one account per person; offering it to others through another service is not, without their written word (never the public line). Free: DeepSeek V4.1 Flash, a daily allowance it does not publish", url: "https://zro.moonmath.ai/terms", checked: "2026-12-26" },
   modelhost: { verdict: "ok", dataUse: "no-training", note: "The owner's own server in his own Oracle account: open models answer there, nothing is sent on, and questions are not written to its log", url: "https://github.com/MichaelHaber0/impex/blob/main/docs/model-host.md", checked: "2026-12-27" },
   custom: { verdict: "no", dataUse: "unknown", note: "An endpoint set in .env: IMPEX does not know its terms", url: "", checked: "" },
 };
@@ -418,7 +418,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
   },
   // Added 2026-12-26 (ADR-0415): keyed free tiers without a card. Offline-tested; no key was there to call them.
   {
-    id: "vaaya", name: "Vaaya", keyEnv: "VAAYA_API_KEY", ownerOnly: true, openList: true,
+    id: "vaaya", name: "Vaaya", keyEnv: "VAAYA_API_KEY", openList: true,
     baseUrl: "https://vaaya.ai/api/llm/v1",
     keyUrl: "vaaya.ai/free-llm-api/key (no card; needs a GitHub account at least 90 days old)", free: "free key: DeepSeek V4.1 Flash, GPT-OSS 120B and 20B, Gemma 4; 200,000 tokens a day for all of them together",
     fallbackModel: "deepseek/deepseek-v4.1-flash:free",
@@ -429,7 +429,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     limits: { rpm: 30, tpd: 200_000 },
   },
   {
-    id: "orcarouter", name: "OrcaRouter", keyEnv: "ORCAROUTER_API_KEY", ownerOnly: true, openList: true,
+    id: "orcarouter", name: "OrcaRouter", keyEnv: "ORCAROUTER_API_KEY", openList: true,
     baseUrl: "https://api.orcarouter.ai/v1",
     keyUrl: "orcarouter.ai (no card; link a GitHub account in the profile)", free: "free models with ids ending -free (two at the time of writing: DeepSeek V4.1 Flash, GLM 5.3 Flash), 50 requests a day for all of them together",
     fallbackModel: "deepseek/deepseek-v4.1-flash-1214-free",

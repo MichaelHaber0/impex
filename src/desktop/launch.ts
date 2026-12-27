@@ -5,19 +5,22 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { electronExecutable } from "../pet/launcher.ts";
+import { installedAt } from "../setup/installed.ts";
 import { cleanEnv } from "../self/restart.ts";
 import { WINDOW_KEY, WINDOW_KEY_NAME } from "../shared/window-key.ts";
 
 export const DESKTOP_APP_DIR = path.resolve(import.meta.dirname, "electron");
 
 /** How to start the desktop app: the program and its arguments, or undefined without Electron. */
-export function desktopCommand(o: { electron?: string | undefined; node?: string; wake?: boolean; hidden?: boolean } = {}): { file: string; args: string[] } | undefined {
+export function desktopCommand(o: { electron?: string | undefined; node?: string; wake?: boolean; hidden?: boolean; root?: string; platform?: NodeJS.Platform } = {}): { file: string; args: string[] } | undefined {
+  const flags = [...(o.wake ? ["--wake"] : []), ...(o.hidden ? ["--hidden"] : [])];
+  if ((o.platform ?? process.platform) === "darwin") { // the downloaded Mac app is its own Electron (ADR-0445)
+    const mac = installedAt(o.root ?? path.resolve(import.meta.dirname, "../.."), "darwin");
+    if (mac) return { file: mac.launcher, args: flags };
+  }
   const exe = "electron" in o ? o.electron : electronExecutable();
   if (!exe) return undefined;
-  const args = [DESKTOP_APP_DIR, `--node=${o.node ?? process.execPath}`];
-  if (o.wake) args.push("--wake");
-  if (o.hidden) args.push("--hidden");
-  return { file: exe, args };
+  return { file: exe, args: [DESKTOP_APP_DIR, `--node=${o.node ?? process.execPath}`, ...flags] };
 }
 
 /** A browser that can show the page as its own window (no tabs or address bar). */

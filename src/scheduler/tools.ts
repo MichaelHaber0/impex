@@ -3,6 +3,7 @@ import type { Tool } from "../tools/registry.ts";
 import { REPEATS, describeRepeat, type Schedule } from "./store.ts";
 import { nextCron, parseCron } from "./cron.ts";
 import { checkTriggerUrl, describeTrigger, type Trigger } from "./triggers.ts";
+import { checkFolder, FOLDER_MINUTES, folderFrom, lookAtFolder, namedByHim, type FolderPlaces } from "./folder-watch.ts";
 import { localIso, localWhen, localZone, parseLocal, relative, wallToInstant, zoneOffsetMin } from "./time.ts";
 import { currentOrigin } from "./origin.ts";
 import { currentTaskOrigin, nearlySame } from "../brain/initiative.ts";
@@ -25,7 +26,7 @@ const sameAgain = (a: string, b: string): boolean => nearlySame(a, b) && marks(a
 const PLACEHOLDER = /^https?:\/\/(?:[\w-]+\.)*(?:example\.(?:com|org|net)|(?:your|my)-?(?:site|url|page|website)\.\w+)(?:[:/?#]|$)/i;
 
 /** `came`: reminders that have gone off lately, to be put off (reschedule.ts). */
-export function scheduleTools(schedule: Schedule, came?: () => readonly Came[]): Tool<any>[] {
+export function scheduleTools(schedule: Schedule, came?: () => readonly Came[], places?: FolderPlaces): Tool<any>[] {
   const input = z
     .object({
       objective: z.string().min(3).max(1000).optional().describe("What to do, written as a complete request (it runs later without this conversation). Not needed for a plain reminder with message."),
@@ -37,13 +38,17 @@ export function scheduleTools(schedule: Schedule, came?: () => readonly Came[]):
       every_minutes: z.number().int().min(5).max(43_200).optional().describe("Repeat every this many minutes instead of `repeat`, e.g. 15 for a frequent check."),
       quiet: z.boolean().optional().describe("true only for a repeating watch: Michael is then messaged only when a run finds something new. Never for a reminder."),
       trigger: z.object({
-        kind: z.enum(["web", "feed", "email", "uptime"]).describe("web: a page changes. feed: an RSS/Atom feed has a new item. email: a new Gmail message matches a search. uptime: a site goes down or comes back."),
+        kind: z.enum(["web", "feed", "email", "uptime", "folder"]).describe("web: a page changes. feed: an RSS/Atom feed has a new item. email: a new Gmail message matches a search. uptime: a site goes down or comes back. folder: a file arrives in a folder he named."),
         url: z.string().max(500).optional().describe("The page, feed or site (web, feed, uptime)."),
         query: z.string().max(300).optional().describe('A Gmail search for kind email, e.g. "from:acme.com" or "subject:(quote OR pricing) bamboo".'),
         account: z.string().max(200).optional().describe("kind email: which Gmail account to watch (its label or address); default: the default account."),
         contains: z.string().max(100).optional().describe("web: watch only the lines with this text (e.g. a price or product name). feed: only items about this."),
+        path: z.string().max(500).optional().describe('kind folder: "Downloads", "Documents/Invoices" or a full path.'),
+        pattern: z.string().max(100).optional().describe('kind folder: only such names, e.g. "*.pdf" or "*.jpg, *.png".'),
+        event: z.enum(["added", "changed"]).optional().describe("kind folder: added (default), or changed: also when a file there is saved again."),
+        settle_s: z.number().int().min(5).max(600).optional(),
         notify_only: z.boolean().optional().describe("true: just tell Michael what happened, without a model run. false (default): run the objective with what happened."),
-      }).strict().optional().describe("Run only when something happens (\"when X happens, do Y\"): checked for free by code every every_minutes (default 15; 5 for uptime), and the objective runs only when it fires, with what happened. No time needed."),
+      }).strict().optional().describe("Run only when something happens (\"when X happens, do Y\"): checked for free by code every every_minutes (default 15; uptime 5, folder 2), and the objective runs only when it fires, with what happened. No time needed."),
     })
     .strict();
 
@@ -51,7 +56,7 @@ export function scheduleTools(schedule: Schedule, came?: () => readonly Came[]):
     name: "schedule_task",
     description:
       "Schedule a task for IMPEX to run on its own later (once or repeating); the result is sent to Michael in the IMPEX window and via phone notifications. " +
-      "Use it for reminders and recurring reports. A reminder ALWAYS uses message (the words to send) and, for \"in N minutes\", in_seconds. For \"tell me when / if / whenever / as soon as X\" about a web page or price changing, a feed or site posting something new, an email arriving, or a site going down: ALWAYS use trigger (checked free by code, no time needed); quiet=true watches are only for things no trigger can see. Michael is asked to approve each new schedule.",
+      "Use it for reminders and recurring reports. A reminder ALWAYS uses message (the words to send) and, for \"in N minutes\", in_seconds. For \"tell me when / if / whenever / as soon as X\" about a web page or price changing, a feed or site posting something new, an email arriving, a file landing in a folder, or a site going down: ALWAYS use trigger (checked free by code, no time needed); quiet=true watches are only for things no trigger can see. Michael is asked to approve each new schedule.",
     risk: "reversible", // not granted: creating future autonomous work always asks
     keepsText: true,
     input,
@@ -65,11 +70,18 @@ export function scheduleTools(schedule: Schedule, came?: () => readonly Came[]):
         const said = currentTaskOrigin()?.said ?? [];
         if (trigger.url && PLACEHOLDER.test(trigger.url) && !(said.length ? said : [objective]).some((s) => /example|\b(?:your|my)-?(?:site|url|page|website)\./i.test(s))) throw new Error(`Not set up: ${trigger.url} is a placeholder, not a page he named. For a reminder at a time, call again without trigger; to watch a page, use its real address, or ask him for it.`);
         if (trigger.kind === "email") { if (!trigger.query) throw new Error("An email trigger needs a Gmail search (query)."); }
+        else if (trigger.kind === "folder") {
+          if (!trigger.path) throw new Error("A folder trigger needs path: the folder he named.");
+          trigger.path = folderFrom(trigger.path, places);
+          if (said.length && !namedByHim(trigger.path, said)) throw new Error(`Not set up: he did not name the folder ${trigger.path}. Ask him which folder to watch.`);
+          checkFolder(trigger.path, places);
+        }
         else { if (!trigger.url) throw new Error(`A ${trigger.kind} trigger needs a url.`); checkTriggerUrl(trigger.url); }
         const t: Trigger = trigger.kind === "email"
           ? { kind: "email", query: trigger.query!, ...(trigger.account ? { account: trigger.account.trim().toLowerCase() } : {}), ...(trigger.notify_only ? { notifyOnly: true } : {}) }
+          : trigger.kind === "folder" ? { kind: "folder", path: trigger.path!, ...(trigger.pattern?.trim() ? { pattern: trigger.pattern.trim() } : {}), ...(trigger.event === "changed" ? { event: "changed" as const } : {}), ...(trigger.settle_s ? { settleS: trigger.settle_s } : {}), ...(trigger.notify_only ? { notifyOnly: true } : {}) }
           : { kind: trigger.kind, url: trigger.url!, ...(trigger.contains && trigger.kind !== "uptime" ? { contains: trigger.contains } : {}), ...(trigger.notify_only ? { notifyOnly: true } : {}) } as Trigger;
-        const minutes = every_minutes ?? (t.kind === "uptime" ? 5 : 15);
+        const minutes = every_minutes ?? (t.kind === "uptime" ? 5 : t.kind === "folder" ? FOLDER_MINUTES : 15);
         const same = schedule.list().find((j) => j.trigger && JSON.stringify(j.trigger) === JSON.stringify(t) && sameAgain(j.objective, objective));
         if (same) {
           showsKept(same);
@@ -77,7 +89,9 @@ export function scheduleTools(schedule: Schedule, came?: () => readonly Came[]):
         }
         const from = currentOrigin();
         const job = schedule.add({ objective, at: ctx.now(), repeat: "none", everyMs: minutes * 60_000, trigger: t, ...(from?.channel === "telegram" ? { chatId: from.chatId } : {}), ...marksFrom(ctx) });
-        return `Set up [${job.id}]: ${describeTrigger(t)}, checked every ${minutes} minutes, ${t.notifyOnly ? "I tell Michael" : `I then: ${objective}`}. The first check only takes a baseline.`;
+        // What is there now is noted now: the first look can be minutes away, and a file that comes until then is news.
+        if (t.kind === "folder") schedule.setTriggerState(job.id, (await lookAtFolder(t, {}, ctx.now(), places)).state);
+        return `Set up [${job.id}]: ${describeTrigger(t)}, checked every ${minutes} minutes, ${t.notifyOnly ? "I tell Michael" : `I then: ${objective}`}. ${t.kind === "folder" ? "What is there now does not count." : "The first check only takes a baseline."}`;
       }
       if (cron) parseCron(cron); // a bad schedule is refused now, with the reason
       const zone = localZone();

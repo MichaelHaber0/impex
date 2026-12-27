@@ -68,6 +68,7 @@ export function setupStatus(app: App): StatusReport {
     models: app.models().map((m) => ({ provider: m.provider, model: m.model, state: m.state, calls: m.calls, ...(m.reason ? { reason: m.reason } : {}) })),
     autonomy: app.autonomy(),
     pcControl: app.tools.groups().some((g) => g.name === "pc"),
+    dive: app.dive.status(),
     gmail: Boolean(app.gmail),
     voice: { transcribe: voice.canTranscribe(), speech: voice.speechEngine() ?? null, problem: voice.speechProblem() ?? null },
     channels: app.notifier.channels(),

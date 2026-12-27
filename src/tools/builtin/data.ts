@@ -20,7 +20,7 @@ export type Cell = string | number | null;
 export interface Table { columns: string[]; rows: Cell[][] }
 
 export const DATA_GROUP = "data";
-export const DATA_DESCRIPTION = "tables: CSV, Excel and JSON cleaned, deduped, grouped, summed, joined, saved as CSV or Excel; overdue invoices, comparisons, dated plans, Word and PDF files";
+export const DATA_DESCRIPTION = "tables: CSV, Excel and JSON cleaned, deduped, grouped, summed, joined, saved; overdue invoices, comparisons, dated plans, Word and PDF files";
 
 const MAX_BYTES = 60 * 1024 * 1024;
 const MAX_ROWS = 300_000;

@@ -1,4 +1,4 @@
-# The downloadable Windows app (ADR-0412). A pull request that touches it is checked end to end on a real Windows. A change of
+# The downloadable apps for Windows (ADR-0412) and Mac (ADR-0445). A pull request that touches them is checked end to end on real ones. A change of
 # deploy/live-pc.json on main, which names the approved commit, builds that commit, checks it the same way and publishes it: every installed
 # app gets it at its next start. No key is kept anywhere: GitHub signs the release for this file on main, and the app takes nothing else.
 name: pc-app
@@ -14,6 +14,9 @@ on:
       - "scripts/build-pc-app.ts"
       - "scripts/check-pc-app.ts"
       - "scripts/check-pc-login.ts"
+      - "scripts/build-mac-app.ts"
+      - "scripts/check-mac-app.ts"
+      - "scripts/pc-app-authority.ts"
       - "test/pc-app/**"
       - "deploy/pc-app/**"
       - "src/setup/**"
@@ -106,9 +109,68 @@ jobs:
           compression-level: 0
           retention-days: 3
 
+  # Both kinds of Mac are checked; the one with an Apple chip builds for both.
+  mac:
+    needs: approved
+    if: always() && (github.event_name == 'pull_request' || needs.approved.outputs.commit != '')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: macos-latest, builds: true }
+          - { on: macos-15-intel, builds: false }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      SIGNS: ${{ matrix.builds && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.approved.outputs.commit }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/check-mac-app.ts
+      - run: node scripts/check-pc-login.ts # in the app that is installed now
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-${{ matrix.on }}
+          path: dist/mac-app-pictures/
+          if-no-files-found: ignore
+          retention-days: 3
+      - if: matrix.builds
+        run: node scripts/build-mac-app.ts --version=1.0.${{ github.run_number }}
+      - id: sign
+        if: env.SIGNS == 'true'
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/mac-app/manifest-mac.json
+      - if: env.SIGNS == 'true'
+        env:
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" dist/mac-app/manifest-mac.sigstore.json
+          node scripts/check-mac-app.ts --proof=dist/mac-app "--workflow=$GITHUB_WORKFLOW_REF"
+      - if: matrix.builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-app
+          path: dist/mac-app/
+          compression-level: 0
+          retention-days: 3
+
+  # One release for both: the apps look for the newest one, so it always has to hold the files of both. To go back, revert on main and name
+  # that commit: one from before the Mac app (ADR-0445) has no scripts for it, and nothing is published.
   publish:
-    needs: [approved, windows]
-    if: always() && github.event_name == 'push' && needs.windows.result == 'success'
+    needs: [approved, windows, mac]
+    if: always() && github.event_name == 'push' && needs.windows.result == 'success' && needs.mac.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -118,14 +180,40 @@ jobs:
         with:
           name: pc-app
           path: pc-app
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-app
+          path: pc-app
       # All files are there before the release becomes the latest one.
       - env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ needs.approved.outputs.commit }}
           TAG: pc-v1.0.${{ github.run_number }}
         run: |
-          gh release create "$TAG" pc-app/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "IMPEX for Windows 1.0.${{ github.run_number }}" --notes "Download IMPEX-Setup.exe. An IMPEX that is installed already brings this version by itself at its next start." --draft
+          gh release create "$TAG" pc-app/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "IMPEX 1.0.${{ github.run_number }}" --notes "Windows: IMPEX-Setup.exe. Mac with an Apple chip: IMPEX-Mac.dmg. Mac with an Intel chip: IMPEX-Mac-Intel.dmg. An IMPEX that is installed already brings this version by itself at its next start." --draft
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+  try-mac:
+    needs: publish
+    if: always() && (needs.publish.result == 'success' || github.event_name == 'pull_request')
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/check-mac-app.ts --published
+      - run: if [ -d /Applications/IMPEX.app ]; then node scripts/check-pc-login.ts; fi
 
   # What a visitor does: the published file, from its public address, on a Windows that never saw IMPEX.
   try:

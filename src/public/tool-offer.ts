@@ -13,6 +13,7 @@ import { LINK_WORDS } from "../shared/link-words.ts";
 import { LIST_WORDS } from "../shared/list-words.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { MONEY_WORDS } from "../shared/money-words.ts";
+import { COMPARE_WORDS } from "../shared/compare-words.ts";
 import { NEWS_WORDS } from "../shared/news-words.ts";
 import { PICTURE_WORDS } from "../shared/picture-words.ts";
 import { PLACE_WORDS } from "../shared/place-words.ts";
@@ -23,6 +24,7 @@ import { PROGRAM_WORDS } from "../shared/program-words.ts";
 import { aboutSong, saysSong } from "../shared/song-words.ts";
 import { says } from "../shared/typos.ts";
 import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
+import { STUDY_WORDS } from "../shared/study-words.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
 /** The most tools one request carries. The smallest limit measured on the free models (E-355). */
@@ -76,6 +78,8 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
     words: /\b(?:weather|forecasts?|rain(?:s|ing|y|coat)?|snow(?:s|ing|y|fall)?|storms?|stormy|thunder\w*|hurricanes?|tornado(?:es)?|blizzards?|umbrella|jacket|coat|sunny|cloudy|windy|humid\w*|temperatures?|degrees|(?:hot|cold|warm|cool|chilly|freezing|icy|nice|wet|dry) (?:out|outside|today|tonight|tomorrow|there|this)|how (?:hot|cold|warm)|clima|pron[oó]stico|llov\w+|llover|lluvia|llueve|nieve|nevar|qu[eé] tiempo|m[eé]t[eé]o|pluie|pleuvoir|pleut|neige|quel temps|wetter|regnet|regnen|regen|schnee|schneit)\b/i },
   { tools: ["find_song"], words: aboutSong },
   { tools: ["schedule_job", "list_jobs", "cancel_job"], words: WATCH_WORDS },
+  // What changed between two versions of a text (ADR-0436).
+  { tools: ["compare_files"], words: COMPARE_WORDS },
   { tools: ["make_file"],
     words: /\b(?:csv|tsv|json|xml|ya?ml|svg|html?|css|markdown|srt|subtitles?|javascript|typescript|python|java|sql|(?:source )?code|scripts?|(?:web|landing|one)[- ]?(?:page|site)r?s?|(?:text|code|web|html?) files?|(?:as|in|into|send|make|give) (?:me )?(?:a|an|one) (?:(?!word|excel|pdf)\w+ )?file|\.\w{2,5} files?|(?:make|build|create|code|design|program|write)(?: me| us)? (?:(?!word|excel|pdf)[\w'’-]+ ){0,4}(?:pages?|apps?|games?|calculators?|quiz(?:zes)?|countdowns?|stopwatch))\b/i },
   { tools: ["make_slides"], words: /\b(?:power ?points?|pptx?|slides?|slide ?(?:shows?|decks?)|presentations?|keynote|(?:pitch|slide) decks?)\b|מצגת|\bpr[eéä]sentaci[oó]n|\bpr[eéä]sentation|\bapresenta[cç]/iu },
@@ -92,6 +96,7 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
   { tools: ["todo"], words: LIST_WORDS },
   // The book of dated entries (ADR-0430). "Done" may answer the question IMPEX asked about a habit.
   ...RECORD_TOOLS.map((name) => ({ tools: [name], words: name === "habit" ? new RegExp(`${RECORD_WORDS.habit.source}|\\bhave you done “|\\bnot done yet today:`, "iu") : RECORD_WORDS[name] })),
+  { tools: ["flashcards", "quiz"], words: STUDY_WORDS }, // ADR-0437; an open quiz offers them too (conversation.ts)
   { tools: ["exchange_rate"], words: MONEY_WORDS },
   { tools: ["news"], words: NEWS_WORDS },
   { tools: [STRESS_TOOL], words: aboutModelTest },
@@ -137,6 +142,9 @@ export function offerTools(all: readonly ToolSpec[], text: string, recent: reado
   const mail = all.some(isMail) && aboutMail(text, recent); // without mail there is nothing to make room for (E-1629)
   list = list.filter((s) => mail ? isMail(s) || WITH_MAIL.includes(s.name) || SHORTCUTS.includes(s.name) : !isMail(s) || MAIL_GLANCE.includes(s.name));
   if (!mail) for (const name of FIRST_OUT) { if (list.length <= max) break; list = list.filter((s) => s.name !== name); }
+  // What this message itself is about stays; the last of the others go (the quiz that waits for its answer was the seventeenth).
+  const own = onTopic(text, [], true);
+  while (list.length > max && list.some((s) => !own.has(s.name))) list = list.toSpliced(list.findLastIndex((s) => !own.has(s.name)), 1);
   return list.slice(0, max);
 }
 
