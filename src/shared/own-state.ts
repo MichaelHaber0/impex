@@ -27,13 +27,14 @@ const stopsNoLess = (now: Buffer, was: Buffer | undefined): boolean => {
 export const PERMISSION_STATE: readonly string[] = [
   "authorizations.json", "directives.json", "directives-held.json", "alert-mutes.json", "pc-control.json", "playbook-go-aheads.json",
   "playbook-go-ahead-counts.json", "halt.json", "settings.json", "hooks.json", "task-resume.json", "tasks-open.jsonl", "iphone-shortcuts.json",
+  "dive.json", // who may look at his screen, and his wishes for it (ADR-0393)
   "safeword.json", "safeword-local.json", // the fingerprint of his safeword (ADR-0404)
 ];
 
 export const OWN_STATE: readonly string[] = [
   ...PERMISSION_STATE,
   "schedule.json", "goals.json", "workflows.json", "opportunities.json", "observers.json", "initiative.json", "recovery.json", // what is planned
-  "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", // what IMPEX knows of him
+  "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", "forgotten-talk.json", // what IMPEX knows of him, and what it is not to bring up again
   "photon-queue.json", "telegram-queue.json", "whatsapp-queue.json", "photon-chats.json", "telegram.json", "whatsapp.json", "email.json", // his messages
   "inbox.json", "quiet-held.json", "quiet-hours.json", "notify-prefs.json", "push.json", "email-sent.json", // what reaches him, and what was sent
   "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", "pc-bridge.key", "pc-bridge.ready", // what IMPEX is connected to
@@ -48,6 +49,7 @@ const FROM_THE_PC = new Set(["schedule.json", "memory.json", "skills.json", "ins
 
 /** Files in the data folder a change of which says nothing in his name, or that others write on purpose. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {
+  "dive.key": "IMPEX's window writes it anew at each start, from its own process (ADR-0393); put back, Dive would refuse its own window",
   "log.jsonl": "record", "usage.jsonl": "record", "tasks.jsonl": "record", "strategy.jsonl": "record", "pc-audit.jsonl": "record", "safeword-audit.jsonl": "record", "notify-history.json": "record",
   "claude-spend.jsonl": "a count that only grows, checked against its second copy and the other computer", "claude-spend.json": "the same",
   "code-scores.json": "measured", "model-limits.json": "measured", "model-rotation.json": "measured", "model-scout.json": "measured", "model-speed.json": "measured",

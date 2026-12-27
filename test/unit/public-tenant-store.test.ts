@@ -35,7 +35,7 @@ test("conversations and memories of one account are not found from another", () 
   assert.equal(B.recall("Saunders launch").messages.length, 0);
   assert.equal(B.conversations().length, 1); // only B's own default conversation
   assert.equal(A.recall("saunders").relevant[0]!.id, memory.id);
-  assert.match(A.recall("launch March").messages[0]!.text, /launch date/);
+  assert.match(A.recall("launch March").messages[0]!.talk.said, /launch date/);
 });
 
 test("a row moved to another account cannot be opened", (t) => {

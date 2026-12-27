@@ -82,6 +82,8 @@ if (fromHash) {
 const token = store.get("impex.token");
 
 const desktopShell = /\bElectron\//.test(navigator.userAgent);
+// IMPEX Dive is part of the desktop app (ADR-0393): it catches this address and opens its bar.
+if (desktopShell && $("dive-btn")) { $("dive-btn").hidden = false; $("dive-btn").onclick = () => window.open("impex://dive"); }
 function addWebLogo(target, size) {
   if (desktopShell) return;
   const logo = new Image(size, size);

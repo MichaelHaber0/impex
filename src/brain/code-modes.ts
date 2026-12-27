@@ -406,6 +406,20 @@ export function checkRun(s: StepRecord): CheckRun | undefined {
 /** A step's check passed (undefined: it ran none, or nothing shows how it ended). */
 export const checkPassed = (s: StepRecord): boolean | undefined => checkRun(s)?.passed;
 
+/** What runs all tests there are. With a file, a folder or a pattern behind it (`pytest test_b.py`, `npx jest -t sum`), or as a script of another name (`npm run test:b`), it runs some of them. */
+const ALL_TESTS = /^(?:\w+=\S* )*(?:(?:npm|pnpm|yarn|bun|deno) (?:run )?(?:test|t)|node --test|(?:npx )?(?:vitest|jest|mocha)(?: run)?|(?:python3? -m )?pytest|python3? -m unittest(?: discover)?|cargo test|go test \.\/\.\.\.|dotnet test|make (?:test|check))(?: (?:--(?= |$)|--?(?!-|(?:t|k|m|run|filter|grep|only|select|test[\w-]*)\b)[\w-]+(?:=\S*)?))*$/i;
+function ranAll(s: StepRecord): boolean {
+  const i = inputOf(s), given = (v: unknown) => typeof v === "string" && v.trim() !== "";
+  if (s.tool === "run_checks") return String(i.kind ?? "test") === "test" && !given(i.filter);
+  return s.tool === "self_check" ? !given(i.tests) : ALL_TESTS.test(testRunOf(s)?.words ?? "");
+}
+/** All tests ran and failed, and since then only some of them passed: "npm test passes" is not what the record says. The same script typed out is all of them, too: npm prints it. */
+export function onlySomeAgain(steps: readonly StepRecord[]): boolean {
+  const at = steps.findLastIndex((s) => checkPassed(s) === false && ranAll(s)), failed = steps[at];
+  const since = failed ? steps.slice(at + 1).filter((s) => checkPassed(s) === true) : [];
+  return since.length > 0 && !since.some((s) => ranAll(s) || checkRun(s)!.base === checkRun(failed!)!.base || failed!.output.includes(`\n> ${testRunOf(s)?.words}\n`));
+}
+
 /** The test commands of a step that ran but whose result nothing shows, for the model and the note to name; else undefined. */
 export function hiddenCheck(s: StepRecord): string | undefined {
   const run = testRunOf(s);

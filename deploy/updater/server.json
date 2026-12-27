@@ -165,6 +165,46 @@
           "release": "/opt/impex-imessage-line-main-[0-9a-f]+|/opt/impex-releases/line-[0-9a-f]+"
         }
       ]
+    },
+    "web": {
+      "services": [
+        {
+          "unit": "impex-public",
+          "dropIn": "/etc/systemd/system/impex-public.service.d/98-photon-release.conf",
+          "data": {
+            "path": "/var/lib/private/impex-public",
+            "counts": {
+              "file": "accounts.sqlite",
+              "tables": [
+                "accounts",
+                "conversations",
+                "messages",
+                "memories"
+              ]
+            }
+          },
+          "front": [
+            "impex-public-ingress.socket"
+          ],
+          "after": [
+            "impex-public-broker-relay"
+          ],
+          "healthSeconds": 120,
+          "health": [
+            {
+              "name": "health",
+              "url": "http://127.0.0.1:7710/health",
+              "status": 200
+            },
+            {
+              "name": "web page",
+              "url": "http://127.0.0.1:7710/",
+              "status": 200
+            }
+          ],
+          "release": "/opt/impex-public-releases/main-[0-9a-f]+|/opt/impex-releases/web-[0-9a-f]+"
+        }
+      ]
     }
   }
 }

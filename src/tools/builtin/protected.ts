@@ -20,6 +20,7 @@ import { lettersAway, splitCommand } from "../../shared/command-text.ts";
 import { settingsFiles } from "../../config/env-file.ts";
 import { fenceOn } from "../../shell/fence.ts";
 import { doorRefusal } from "./own-door.ts";
+import { repoRefusal } from "./own-repo.ts";
 import { commandSegments } from "./trust.ts";
 
 /**
@@ -34,10 +35,11 @@ export const SAFETY_CODE: readonly string[] = [
   "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts",
   "src/tools/registry.ts", "src/tools/engine-folder.ts", "src/mcp/browser-target.ts", "src/mcp/tools.ts",
   "src/tools/builtin/trust.ts", "src/tools/builtin/scratch.ts", "src/tools/builtin/code-reach.ts", "src/tools/builtin/new-files.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/processes.ts", "src/tools/builtin/fetch-url.ts",
-  "src/tools/builtin/hands.ts", "src/tools/builtin/own-door.ts", "src/config/own-secrets.ts", "src/config/env-file.ts",
+  "src/tools/builtin/hands.ts", "src/tools/builtin/own-door.ts", "src/tools/builtin/own-repo.ts", "src/config/own-secrets.ts", "src/config/env-file.ts",
   "src/shared/realpath.ts", "src/shared/read-start.ts", "src/shared/command-text.ts", "src/shared/command-parts.ts", "src/shared/command-marks.ts", "src/shared/powershell-text.ts", "src/shared/logger.ts", "src/shared/halt.ts", "src/shared/child-env.ts", "src/shared/own-files.ts", "src/shared/own-state.ts", "src/workspace/egress.ts", "src/pc-files.ts",
   "src/http/server.ts", "src/http/login-guard.ts", "src/http/host-guard.ts", "src/http/who.ts", "src/chat/hub.ts", "src/shared/window-key.ts", "src/notify/approvals.ts", "src/desktop/electron/address.cjs", "src/desktop/electron/main.cjs", "src/call/desk.ts", "src/call/routes.ts", "src/iphone/jobs.ts", "src/iphone/tools.ts",
   "src/config/paid.ts", "src/config/registry.ts", "src/override/", "src/brain/initiative.ts", // the last one says whether full access is open
+  "src/dive/policy.ts", "src/dive/names.ts", "src/dive/words.ts", "src/dive/lines.ts", "src/dive/steps.ts", "src/dive/session.ts", "src/dive/hands.ts", "src/dive/windows/",
   "src/models/paid/", "src/models/providers/anthropic.ts", "src/brain/paid-help.ts", "src/brain/paid-words.ts", "src/cli/sync-claude.ts", "src/chat/claude-key.ts", // what Michael's Claude credit may be spent on (ADR-0401)
 ];
 
@@ -56,8 +58,9 @@ const GUARD: readonly string[] = [...SAFETY_CODE, ...MONEY_CODE];
 
 /** The files in IMPEX's data folder that say what IMPEX may do: grants, rules, mutes, go-aheads, PC control, the emergency stop, settings and hooks;
  *  and what a restart carries on as Michael's own request (ADR-0301), which a forged line would turn into his words (E-1184);
- *  and the code that starts the shortcuts on his iPhone (ADR-0316, E-1189). */
-const PERMISSION_FILES = new Set([...PERMISSION_STATE,
+ *  and the code that starts the shortcuts on his iPhone (ADR-0316, E-1189);
+ *  and who may look at his screen in Dive, with his wishes for it, and the code its window shows (ADR-0393). */
+const PERMISSION_FILES = new Set([...PERMISSION_STATE, "dive.key",
   "usage.jsonl"]); // what was spent today: refused by name only, because it grows for ever and the running IMPEX counts in memory
 /** What a program could change and nothing puts back whole: his conversations, the copies IMPEX heals itself from, the businesses, the inbox of his line. */
 const CLOSED_FOLDERS = ["sessions", "self-heal", "self-backups", "businesses"];
@@ -353,9 +356,9 @@ function snapshot(selfRoot: string, what: readonly string[] = SAFETY_CODE): Map<
   return out;
 }
 
-/** Why a command does not start: it speaks to IMPEX's own address, starts a second IMPEX (own-door.ts), or would write a protected file it names. */
+/** Why a command does not start: it speaks to IMPEX's own address, starts a second IMPEX (own-door.ts), would change its own code on GitHub (own-repo.ts), or would write a protected file it names. */
 export const commandRefusal = (command: string, cwd: string, o: ProtectedOptions): string | undefined =>
-  doorRefusal(command, cwd, o.selfRoot, readsOnly) ?? commandWritesProtected(command, cwd, o);
+  doorRefusal(command, cwd, o.selfRoot, readsOnly) ?? repoRefusal(command, cwd) ?? commandWritesProtected(command, cwd, o);
 
 /** The terminal chat or the MCP server beside a running IMPEX: that one writes the state files all the time, and it looks after them. */
 function ownedByAnother(dataDir: string): boolean {

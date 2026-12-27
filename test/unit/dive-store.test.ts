@@ -1,0 +1,38 @@
+// What IMPEX Dive keeps between two times (ADR-0393).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { createDiveStore } from "../../src/dive/store.ts";
+
+const folder = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-"));
+
+test("settings are kept, and one that no longer fits does not cost the others", () => {
+  const dir = folder();
+  const store = createDiveStore(dir);
+  assert.equal(store.settings().mode, undefined, "nobody chose yet");
+  assert.equal(store.settings().shortcut, "Control+Shift+Space");
+  store.change({ mode: "live", mouseSpeed: "fast" });
+  store.change({ textColor: "white" });
+  assert.deepEqual([store.settings().mode, store.settings().mouseSpeed, store.settings().textColor], ["live", "fast", "white"]);
+  assert.throws(() => store.change({ shortcut: "Space" }), /Ctrl, Alt, Shift/);
+  const file = path.join(dir, "dive.json");
+  const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { settings: Record<string, unknown> };
+  raw.settings.mouseSpeed = "warp";
+  fs.writeFileSync(file, JSON.stringify(raw));
+  const again = createDiveStore(dir).settings();
+  assert.deepEqual([again.mode, again.mouseSpeed, again.textColor], ["live", "balanced", "white"]);
+});
+
+test("notes: kept once, never a password, none while memory is off, all gone on reset", () => {
+  const store = createDiveStore(folder());
+  assert.equal(store.remember("My mail is in Outlook"), undefined);
+  assert.equal(store.remember("my mail is in  outlook"), undefined);
+  assert.deepEqual(store.notes(), ["my mail is in outlook"]);
+  assert.match(store.remember(`my key is ${"gsk" + "_"}abcdefghijklmnopqrstuvwxyz0123456789ABCD`) ?? "", /never kept/);
+  store.change({ memory: false });
+  assert.match(store.remember("x likes y") ?? "", /switched off/);
+  assert.equal(store.forgetAll(), 1);
+  assert.deepEqual(store.notes(), []);
+});

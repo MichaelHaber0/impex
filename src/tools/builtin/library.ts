@@ -58,6 +58,8 @@ export interface LibraryOptions {
   reposDir: string;
   /** IMPEX's data folder: sessions/ and tasks.jsonl. */
   dataDir: string;
+  /** Did Michael ask for an exchange with these marks to be forgotten (E-1687)? */
+  forgotten?: (marks: readonly string[]) => boolean;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -130,7 +132,7 @@ export function libraryTools(opts: LibraryOptions): Tool<any>[] {
     async run(i) {
       const q = ftsQuery(i.query);
       if (!q) return "Give a few words to search for.";
-      const rows = await (past ??= createPastIndex(opts.dataDir)).search(q, i.max_results ?? 8);
+      const rows = await (past ??= createPastIndex(opts.dataDir)).search(q, i.max_results ?? 8, opts.forgotten);
       showsKept(...rows.map((r) => ({ private: r.private === 1 })));
       // An old answer of IMPEX is a model's text, so an address or a number in it is no proof of one (E-1496). One he gave
       // stays in one piece: the marks around the words that matched are taken out of it.

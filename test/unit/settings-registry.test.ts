@@ -16,12 +16,12 @@ const ROOT = path.resolve(import.meta.dirname, "../..");
 const FIX = "add a row to src/config/registry.ts (and read a new setting through loadConfig in src/config/index.ts), then run npm run settings:docs";
 
 /** Variables of the operating system, Node, systemd or Electron: not IMPEX settings. */
-const PLATFORM = new Set([
+const PLATFORM = new Set(["GIT_CONFIG_COUNT", 
   "ALL_PROXY", "APPDATA", "CI", "COMPUTERNAME", "COMSPEC", "DISPLAY", "ELECTRON_RUN_AS_NODE", "HOME", "HTTPS_PROXY", "HTTP_PROXY",
   "INVOCATION_ID", "LANG", "LISTEN_FDS", "LISTEN_PID", "LOCALAPPDATA", "MALLOC_ARENA_MAX", "NODE_ENV", "NODE_EXTRA_CA_CERTS", "NODE_OPTIONS",
   "NODE_USE_ENV_PROXY", "NO_PROXY", "PATH", "PATHEXT", "PROGRAMFILES", "SHELL", "STATE_DIRECTORY", "SYSTEMROOT", "TEMP", "TERM",
   "TMP", "TMPDIR", "TZ", "USERNAME", "USERPROFILE", "WINDIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
-  "XDG_STATE_HOME",
+  "XDG_SESSION_TYPE", "XDG_STATE_HOME",
 ]);
 
 /**
@@ -122,7 +122,9 @@ test("every free provider's key name (keyEnv) and the broker's copy of it have a
   for (const p of FREE_PROVIDERS) {
     if (!p.keyEnv) continue;
     assert.equal(settingNamed(p.keyEnv)?.secret, true, `${p.id}: ${p.keyEnv}`);
-    if (!p.keyless && p.id !== "ollama") assert.ok(settingNamed(`IMPEX_BROKER_${p.keyEnv}`), `${p.id}: IMPEX_BROKER_${p.keyEnv}`);
+    // A key that may serve only the owner (ADR-0415) has no copy for the broker, which serves the public line.
+    if (p.ownerOnly) assert.equal(settingNamed(`IMPEX_BROKER_${p.keyEnv}`), undefined, p.id);
+    else if (!p.keyless && p.id !== "ollama") assert.ok(settingNamed(`IMPEX_BROKER_${p.keyEnv}`), `${p.id}: IMPEX_BROKER_${p.keyEnv}`);
   }
   for (const n of ["ZAI_API_KEY", "CLOUDFLARE_API_TOKEN"]) assert.ok(LOADER.has(n) && settingNamed(n), n);
 });

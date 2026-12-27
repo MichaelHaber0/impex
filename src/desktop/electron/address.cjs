@@ -64,8 +64,8 @@ function createAddress({ setting, key: handed }) {
   const answers = async (base) => {
     try { return (await fetch(`${base}/health`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; }
   };
-  const ask = (route, as, { ms = 10_000, ...init } = {}) =>
-    fetch(at + route, { ...init, headers: { authorization: `Bearer ${as}`, "content-type": "application/json", ...proof() }, signal: AbortSignal.timeout(ms) });
+  const ask = (route, as, { ms = 10_000, signal = AbortSignal.timeout(ms), ...init } = {}) =>
+    fetch(at + route, { ...init, headers: { ...init.headers, authorization: `Bearer ${as}`, "content-type": "application/json", ...proof() }, signal });
   /** What an answer says about the key (its header, one or several): "unknown", and IMPEX is asked for the right one. */
   const answered = (note) => {
     if (![note].flat().includes("unknown")) return false;

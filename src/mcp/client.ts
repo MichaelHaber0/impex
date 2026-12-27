@@ -7,7 +7,7 @@ import { planSpawn } from "./spawn.ts";
 import os from "node:os";
 import path from "node:path";
 import { browserNeeds, fencedPlan, type FenceExtra } from "../shell/fence.ts";
-import { URL_WITH_PASSWORD } from "../shared/child-env.ts";
+import { GIT_WALL, URL_WITH_PASSWORD } from "../shared/child-env.ts";
 
 /** What a server needs beyond a shell inside the fence: a browser's profile and settings folders. */
 function fenceNeeds(args: string[], cwd = process.cwd()): FenceExtra {
@@ -115,7 +115,7 @@ export class McpClient {
     if (cfg.missingEnv?.length) {
       throw new Error(`MCP server "${name}" needs ${cfg.missingEnv.join(", ")} (referenced in impex.mcp.json but not set in the environment or .env).`);
     }
-    const env = { ...baseEnv(), ...cfg.env };
+    const env = { ...baseEnv(), ...GIT_WALL, ...cfg.env };
     const planned = planSpawn(cfg.command, cfg.args ?? [], env);
     const plan = { ...planned, ...fencedPlan(planned.file, planned.args, { ...fenceNeeds(cfg.args ?? [], cfg.cwd), egress: "service" }) };
     const child = spawn(plan.file, plan.args, {

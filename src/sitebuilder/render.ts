@@ -6,7 +6,7 @@ import { designTokens, heroArt, stylesheet, type Tokens } from "./design.ts";
 import type { Credit } from "./images.ts";
 import { esc, markdownLite, rich, says, small } from "./markdown.ts";
 import { plainWords } from "./words.ts";
-import { hasForm, markupTargets, pageFile, plainAddress, safeHref, sectionId, unconnected, type AppSpec, type FormField, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
+import { exampleDomain, hasForm, markupTargets, pageFile, plainAddress, safeHref, sectionId, unconnected, type AppSpec, type FormField, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
 
 export interface Rendered {
   /** Every generated file, by path inside the site folder. They are rewritten on every build. */
@@ -133,8 +133,9 @@ function questions(fields: readonly FormField[], one: (i: number) => string): st
   });
   return `${out}${open === undefined ? "" : "</fieldset>\n"}`;
 }
-/** Where a form goes that nobody has given an address for: it can be filled in and tried, and says that it reaches nobody (E-1413). */
-const NOBODY = "mailto:hello@example.com";
+/** Where a form goes that nobody has given an address for: it can be filled in and tried, and says that it reaches nobody (E-1413).
+ * The example address of the contact details when there is one: with another in the form, no correction ever showed (E-2201). */
+export const nobodysAddress = (k: Spec["contact"]): string => (k?.email && exampleDomain(k.email) ? k.email : "hello@example.com");
 function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: string): string {
   const k = c.spec.contact ?? {};
   const details: string[] = [];
@@ -144,7 +145,7 @@ function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: stri
   if (k.hours?.length) details.push(`<dt>Hours</dt>${k.hours.map((x) => `<dd>${mark(c.spec, esc(x))}</dd>`).join("")}`);
   const list = details.length ? `<dl class="info">${details.join("")}</dl>` : "";
   if (!hasForm(s)) return `<div class="prose">${list}</div>`;
-  const nobody = unconnected(c.spec, s), post = k.formEndpoint ? `method="post" action="${esc(k.formEndpoint)}"` : `method="post" action="${nobody ? NOBODY : `mailto:${esc(k.email!)}`}" enctype="text/plain"`;
+  const nobody = unconnected(c.spec, s), post = k.formEndpoint ? `method="post" action="${esc(k.formEndpoint)}"` : `method="post" action="mailto:${esc(nobody ? nobodysAddress(k) : k.email!)}" enctype="text/plain"`;
   const fields = s.fields ?? PLAIN_FORM, names = fieldNames(fields), usual = ["name", "email", "message"];
   const form = `<form class="form" data-impex-form="contact" ${post} aria-labelledby="${id}-form-title">
 ${small(s.title !== undefined, esc(s.formTitle ?? "Send a message"), ` id="${id}-form-title"`)}

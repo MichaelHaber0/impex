@@ -1,0 +1,18 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; cursor: default; }
+#marks { position: fixed; inset: 0; width: 100%; height: 100%; overflow: visible; }
+#marks g { animation: in .22s cubic-bezier(.2, .8, .2, 1); }
+#marks g.out { opacity: 0; transition: opacity .35s; }
+#marks .line { fill: none; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 0; animation: draw .45s ease-out; }
+#marks .under { fill: none; stroke: rgba(0, 0, 0, .55); stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
+#marks rect.label { fill: rgba(0, 0, 0, .86); }
+#marks text { font: 600 17px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+@keyframes in { from { opacity: 0; } }
+@keyframes draw { from { stroke-dashoffset: 1; } }
+/* IMPEX's own pointer: it goes ahead of the real one, so the user sees who moves it and where to. */
+#hand { position: fixed; left: 0; top: 0; width: 0; height: 0; will-change: transform; transition: opacity .4s; }
+#hand svg { position: absolute; left: -4px; top: -3px; width: 30px; height: 30px; fill: #ffd700; stroke: #000; stroke-width: 1.6; stroke-linejoin: round; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .55)); }
+#hand i { position: absolute; left: -24px; top: -24px; width: 48px; height: 48px; border-radius: 50%; background: radial-gradient(circle, rgba(255, 215, 0, .38), rgba(255, 215, 0, 0) 70%); }
+#hand.press i { animation: press .5s ease-out; }
+#hand.gone { opacity: 0; }
+@keyframes press { 0% { transform: scale(.4); box-shadow: 0 0 0 3px #ffd700; } 100% { transform: scale(1.5); box-shadow: 0 0 0 1px rgba(255, 215, 0, 0); } }
+@media (prefers-reduced-motion: reduce) { #marks g, #marks .line { animation: none; } }

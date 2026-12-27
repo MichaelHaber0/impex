@@ -3,6 +3,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { checkSite } from "../../src/sitebuilder/check.ts";
@@ -184,4 +185,31 @@ window.fetch = function (u, o) { u = String(u); return /third/.test(u) || (/seco
   assert.deepEqual(dead.map((f) => f.message.match(/goes to (\S+),/)![1]), ["third.html"]);
   assert.match(dead[0]!.message, /answers nothing/);
   assert.ok(r.crawl!.pages.includes("second.html"));
+});
+
+test("E-2172: a page that lost a request to the preview is opened again and has no fault; one whose file never comes has", opts, async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "s.css"), CSS);
+  fs.writeFileSync(path.join(dir, "index.html"), doc("Home", "", `<script src="a.js"></script>`));
+  fs.writeFileSync(path.join(dir, "second.html"), doc("Second", `<p>${"We roast small batches of coffee twice a week. ".repeat(12)}</p>`));
+  fs.writeFileSync(path.join(dir, "a.js"), `document.title = "Ready";`);
+  // What a busy computer did on GitHub, with real sockets: the connection of the script ends without an answer while the page loads for the first time.
+  const real = http.Server.prototype.emit;
+  const check = async (lose: (load: number) => boolean) => {
+    let loads = 0, lost = 0;
+    http.Server.prototype.emit = function (this: http.Server, name: string | symbol, ...a: unknown[]) {
+      const req = a[0] as http.IncomingMessage;
+      if (name === "request" && req.url === "/") loads++;
+      if (name === "request" && req.url === "/a.js" && lose(loads)) { lost++; req.socket.destroy(); return true; }
+      return Reflect.apply(real, this, [name, ...a]) as boolean;
+    } as typeof real;
+    try { const r = await checkSite({ root: dir, viewports: desktop, a11yTree: false, crawl: false }); return { r, lost }; } finally { http.Server.prototype.emit = real; }
+  };
+  const faults = (r: Awaited<ReturnType<typeof checkSite>>) => r.findings.filter((f) => f.severity === "major" || f.severity === "blocker").map((f) => f.id);
+  const once = await check((n) => n === 1);
+  assert.ok(once.lost > 0, "a request was really lost");
+  assert.deepEqual([once.r.ok, faults(once.r)], [true, []]);
+  const never = await check(() => true);
+  assert.equal(never.r.ok, false);
+  assert.ok(faults(never.r).includes("request-failed"), faults(never.r).join());
 });

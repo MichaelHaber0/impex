@@ -38,6 +38,7 @@ test("it gets nothing of the owner's: no key, no setting, no file git does not k
     assert.equal(seen.env.IMPEX_API_TOKEN, own.api.token);
     assert.deepEqual([seen.env.IMPEX_PC_CONTROL, seen.env.IMPEX_DESKTOP_NOTIFY, seen.env.IMPEX_SELF_IMPROVE, seen.env.GROQ_API_KEY], ["off", "off", "off", undefined]);
     assert.ok(seen.home.startsWith(own.folder));
+    assert.ok(fs.existsSync(path.join(own.folder, "home/AppData/Local")), "without it Chrome does not start on Windows (E-2170)");
     assert.ok(!seen.files.includes("his-notes.txt"));
     await own.stop();
     await assert.rejects(fetch(`${own.api.base}/health`));

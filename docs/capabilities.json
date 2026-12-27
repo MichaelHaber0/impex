@@ -59,17 +59,18 @@
   {
    "id": "keyed-free-providers",
    "area": "models",
-   "name": "Keyed free providers (Groq, Gemini, Cerebras, OpenRouter, Mistral, NVIDIA)",
+   "name": "Keyed free providers (Groq, Gemini, Cerebras, OpenRouter, Mistral, NVIDIA, Vaaya, OrcaRouter, Zro)",
    "status": "partially-verified",
    "paths": [
     "src/models/free-providers.ts"
    ],
    "checks": {
     "units": [
-     "test/unit/new-free-providers.test.ts"
+     "test/unit/new-free-providers.test.ts",
+     "test/unit/more-free-models-adr0415.test.ts"
     ]
    },
-   "gaps": "No key exists in the container: mocked tests only here. A dated live probe from 2026-12-09 is recorded in docs/engineering/STATUS.md."
+   "gaps": "No key exists in the container: mocked tests only here. A dated live probe from 2026-12-09 is recorded in docs/engineering/STATUS.md. The three of ADR-0415 were never called with a key."
   },
   {
    "id": "claude-provider",
@@ -899,6 +900,34 @@
    "gaps": "Whether a real model follows the learned style is not measured."
   },
   {
+   "id": "earlier-talk",
+   "area": "memory",
+   "name": "Earlier talk comes up by itself when it belongs to a message, on the owner's line and the public number (ADR-0387)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/recall.ts",
+    "src/memory/talk.ts",
+    "src/public/talk-index.ts"
+   ],
+   "checks": {
+    "suites": [
+     "eval:adaptive"
+    ],
+    "units": [
+     "test/unit/recall.test.ts",
+     "test/unit/talk-recall.test.ts",
+     "test/unit/talk-recall-app.test.ts",
+     "test/unit/public-recall.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1678",
+    "E-1679",
+    "E-1688"
+   ],
+   "gaps": "Seen live only on keyless free models in a container with invented people (docs/evals/recall-2026-12-23.md); not on the server, not with Groq or Gemini, not from a phone. About one thing in five that a new person said earlier does not come up by itself. Near words and topics are English."
+  },
+  {
    "id": "memory-lifecycle",
    "area": "memory",
    "name": "Memory expiry, export, inspection and deletion (ADR-0212)",
@@ -1715,6 +1744,44 @@
     "E-1766"
    ],
    "gaps": "Seen with the real window and real kills in a Linux container and on a Windows runner (npm run check:window), not on the owner's PC. Nothing keeps the window itself running, and Start with Windows is switched off on that PC. An IMPEX that hangs is ended only when this window started it."
+  },
+  {
+   "id": "dive",
+   "area": "channels",
+   "name": "IMPEX Dive: live voice and typed control of the Windows PC with drawings on the screen, like ChatGPT's Skydive (ADR-0393)",
+   "status": "partially-verified",
+   "paths": [
+    "src/dive/dive.ts",
+    "src/dive/session.ts",
+    "src/dive/policy.ts",
+    "src/dive/names.ts",
+    "src/dive/words.ts",
+    "src/dive/live.ts",
+    "src/dive/private.ts",
+    "src/dive/windows/Hands.cs",
+    "src/desktop/electron/dive/dive.cjs",
+    "scripts/dive-steps.ts",
+    "scripts/dive-hands-check.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/dive-policy.test.ts",
+     "test/unit/dive-store.test.ts",
+     "test/unit/dive-live.test.ts",
+     "test/unit/dive-private.test.ts",
+     "test/unit/dive-hands.test.ts",
+     "test/unit/dive-session.test.ts",
+     "test/unit/dive-http.test.ts",
+     "test/unit/dive-window.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1800",
+    "E-1801",
+    "E-1810",
+    "E-1811"
+   ],
+   "gaps": "Seen with the real window, the real mouse and keyboard and a pretend Google Live API on GitHub's Windows and in a Linux container. Never with Google's real live model, a real microphone, several screens, other scaling than 100 %, or on the owner's PC. Hands on Windows only; no iPhone, nothing on the texting lines."
   },
   {
    "id": "windows-download",

@@ -1,0 +1,164 @@
+// What the model of IMPEX Dive may do (ADR-0393): the steps it takes on the computer, what it draws on the screen, and the tool
+// list both brains get (the live one and the private one). Places are 0 to 1000 across and down the watched screen: the live model
+// points far better that way than in pixels, and nothing here depends on the size of the picture it was sent.
+import { z } from "zod";
+import type { ToolSpec } from "../models/types.ts";
+
+/** A screen in real pixels; the second screen may start left of or above the first, so x and y can be negative. */
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface Point { x: number; y: number }
+
+const place = z.coerce.number().transform((n) => Math.min(1000, Math.max(0, n)));
+const some = <T extends z.ZodType>(t: T) => t.nullish().transform((v) => v ?? undefined);
+
+export const STEP_KINDS = ["click", "double_click", "right_click", "move", "drag", "type", "keys", "scroll", "wait", "open"] as const;
+/** What the model takes a press to do at once. */
+export const EFFECTS = ["nothing", "pays", "sends", "deletes", "allows", "runs", "ends"] as const;
+export type Effect = (typeof EFFECTS)[number];
+export const Step = z.object({
+  do: z.enum(STEP_KINDS),
+  x: some(place), y: some(place), to_x: some(place), to_y: some(place),
+  control: some(z.coerce.number().int().min(1).max(999)),
+  text: some(z.string().max(8000)),
+  keys: some(z.string().max(120)),
+  amount: some(z.coerce.number().transform((n) => Math.min(30, Math.max(-30, n)))),
+  target: some(z.string().transform((s) => s.slice(0, 200))),
+  // A word nobody knows says nothing: a press without it is asked for again (policy.ts, mustSay).
+  effect: some(z.string().transform((s) => EFFECTS.find((e) => e === s.trim().toLowerCase()))),
+}).strip();
+export type Step = z.infer<typeof Step>;
+
+export const MAX_STEPS = 12;
+export const Act = z.object({ steps: z.array(Step).min(1).max(MAX_STEPS) }).strip();
+
+export const COLORS = ["yellow", "red", "green", "blue", "orange", "pink", "white", "black"] as const;
+export const Mark = z.object({
+  kind: z.enum(["text", "arrow", "circle", "box", "line"]),
+  x: some(place), y: some(place), to_x: some(place), to_y: some(place),
+  control: some(z.coerce.number().int().min(1).max(999)),
+  size: some(z.coerce.number().transform((n) => Math.min(500, Math.max(5, n)))),
+  text: some(z.string().transform((s) => s.slice(0, 400))),
+  color: some(z.enum(COLORS).catch("yellow")),
+}).strip();
+export type Mark = z.infer<typeof Mark>;
+export const Show = z.object({ marks: z.array(Mark).max(20).default([]), clear: some(z.boolean()), seconds: some(z.coerce.number().transform((n) => Math.min(120, Math.max(1, n)))) }).strip();
+
+export const Controls = z.object({ find: some(z.string().max(100)) }).strip();
+export const Look = z.object({ screen: some(z.coerce.number().int().min(1).max(9)) }).strip();
+export const Style = z.object({ text_color: some(z.enum(COLORS)), mouse_speed: some(z.enum(["deliberate", "balanced", "fast"])), speak: some(z.boolean()) }).strip();
+
+/** From 0..1000 on the watched screen to a real pixel in it. */
+export function toPixel(at: Point, screen: Rect): Point {
+  return { x: screen.x + Math.round((at.x / 1000) * (screen.w - 1)), y: screen.y + Math.round((at.y / 1000) * (screen.h - 1)) };
+}
+export function toShare(at: Point, screen: Rect): Point {
+  const share = (v: number, from: number, size: number) => Math.min(1000, Math.max(0, Math.round(((v - from) / Math.max(1, size - 1)) * 1000)));
+  return { x: share(at.x, screen.x, screen.w), y: share(at.y, screen.y, screen.h) };
+}
+
+const KEY_NAMES: Readonly<Record<string, string>> = {
+  control: "ctrl", ctl: "ctrl", cmd: "ctrl", command: "ctrl", option: "alt", windows: "win", super: "win", meta: "win", start: "win",
+  return: "enter", escape: "esc", del: "delete", ins: "insert", pgup: "pageup", pgdn: "pagedown", "page_up": "pageup", "page_down": "pagedown",
+  arrowup: "up", arrowdown: "down", arrowleft: "left", arrowright: "right", spacebar: "space", bksp: "backspace", plus: "+", minus: "-",
+};
+const NAMED = new Set(["ctrl", "alt", "shift", "win", "enter", "esc", "tab", "space", "backspace", "delete", "insert", "home", "end", "pageup", "pagedown", "up", "down", "left", "right", "printscreen", "volumeup", "volumedown", "volumemute", "playpause", "nexttrack", "prevtrack", ...Array.from({ length: 24 }, (_, i) => `f${i + 1}`)]);
+
+/** "ctrl+shift+s" or "down down enter" as the keys to press together, one group after the other. Throws on a key nobody has. */
+export function parseKeys(text: string): string[][] {
+  const chords = text.trim().toLowerCase().split(/[\s,]+/).filter(Boolean).map((chord) => {
+    const parts = chord === "+" ? ["+"] : chord.endsWith("++") ? [...chord.slice(0, -2).split("+"), "+"] : chord.split("+");
+    return parts.filter(Boolean).map((k) => {
+      const key = KEY_NAMES[k] ?? k;
+      if (!NAMED.has(key) && [...key].length !== 1) throw new Error(`There is no key "${k}". Use names like enter, tab, esc, down, f5 or ctrl+shift+s; use "type" to write words.`);
+      return key;
+    });
+  }).filter((c) => c.length > 0);
+  if (!chords.length || chords.length > 20) throw new Error("Give between 1 and 20 keys, for example ctrl+s or \"down down enter\".");
+  return chords;
+}
+
+type Schema = { type: string; description?: string; enum?: readonly string[]; properties?: Record<string, Schema>; required?: readonly string[]; items?: Schema };
+const num = (description: string): Schema => ({ type: "number", description });
+const str = (description: string, of?: readonly string[]): Schema => ({ type: "string", description, ...(of ? { enum: of } : {}) });
+const X = "0 (left edge) to 1000 (right edge)", Y = "0 (top) to 1000 (bottom)";
+
+const ACT: ToolSpec = {
+  name: "act",
+  description: "Use the mouse and keyboard on the user's computer. Give the next few steps you are sure of (1 to 5 is best), then look at the new picture before you go on. "
+    + "The answer says which steps were done. A step that sends, posts or deletes for good is shown to the user first.",
+  inputSchema: {
+    type: "object", required: ["steps"], properties: {
+      steps: {
+        type: "array", description: "Done in this order; a step that fails ends the list.", items: {
+          type: "object", required: ["do", "effect"], properties: {
+            do: str("click, double_click, right_click, move and scroll need a place. drag goes from x,y to to_x,to_y. type writes text where the cursor is: click the field first. keys presses keys. open starts an app by its name or opens an https address.", STEP_KINDS),
+            x: num(X), y: num(Y), to_x: num("drag: where to, across"), to_y: num("drag: where to, down"),
+            control: num("instead of x and y: a number from the last list of controls"),
+            text: str("type: the words. open: the app's name or the address"),
+            keys: str("keys: for example enter, ctrl+s, or several in a row: down down enter"),
+            amount: num("scroll: how far down in notches (up is negative). wait: seconds"),
+            target: str("What you aim at, in a few words as it stands on the screen: Send button, search field. Always give it for clicks."),
+            effect: str("What this step itself does at once, as you see it in the picture; a click, enter, space, delete or a key with ctrl without it is not done. nothing: also for moving, writing and looking, and when it opens a page, a box or a question in which one still has to agree. pays: costs money. sends: a message, post, form or file goes out. deletes: for good. allows: installs, shares, gives access. runs: a command or a downloaded program. ends: a subscription, a meeting, Windows.", EFFECTS),
+          },
+        },
+      },
+    },
+  },
+};
+const SHOW: ToolSpec = {
+  name: "show",
+  description: "Draw on the user's screen, over everything, without touching anything: to answer with a picture, point something out, or show where to click when they want to do it themselves. New marks replace the old ones.",
+  inputSchema: {
+    type: "object", properties: {
+      marks: {
+        type: "array", items: {
+          type: "object", required: ["kind"], properties: {
+            kind: str("arrow points from x,y to to_x,to_y. circle goes around x,y. box goes from x,y to to_x,to_y. text stands at x,y.", ["text", "arrow", "circle", "box", "line"]),
+            x: num(X), y: num(Y), to_x: num(X), to_y: num(Y), control: num("instead of a place: a number from the last list of controls"),
+            size: num("circle: how wide, on the same 0 to 1000 scale"), text: str("a short label, or the note itself"), color: str("", COLORS),
+          },
+        },
+      },
+      clear: { type: "boolean", description: "Take the drawings away." },
+      seconds: num("How long they stay (default 12)"),
+    },
+  },
+};
+const CONTROLS: ToolSpec = {
+  name: "controls",
+  description: "List the buttons, fields, links and menus of the window in front, numbered, with their places. Use it when you missed something, or cannot tell small things apart; then use the numbers in act.",
+  inputSchema: { type: "object", properties: { find: str("only controls with these words in their name") } },
+};
+const LOOK: ToolSpec = {
+  name: "look",
+  description: "Get a fresh picture of the screen, or move to another screen of the computer.",
+  inputSchema: { type: "object", properties: { screen: num("the number of the screen to watch from now on") } },
+};
+const REMEMBER: ToolSpec = {
+  name: "remember",
+  description: "Keep for the next time what the user just asked you to remember. Their own sentence is kept, word for word.",
+  inputSchema: { type: "object", properties: {} },
+};
+const STYLE: ToolSpec = {
+  name: "style",
+  description: "Change how you look or move, when the user asks: the color of your words on the screen, how fast the mouse goes, whether you answer aloud.",
+  inputSchema: { type: "object", properties: { text_color: str("", COLORS), mouse_speed: str("", ["deliberate", "balanced", "fast"]), speak: { type: "boolean", description: "say answers aloud" } } },
+};
+
+/** The tools for this session: without hands (not Windows, or computer control is off) it can look, draw and explain. */
+export function toolsFor(o: { hands: boolean; pictures: boolean }): ToolSpec[] {
+  return [...(o.hands ? [ACT, CONTROLS] : []), SHOW, ...(o.pictures ? [LOOK] : []), REMEMBER, STYLE];
+}
+
+/** The same tool list in the form Google's Live API takes: types in capitals. */
+export function forGoogle(tools: readonly ToolSpec[], behavior: "BLOCKING" | "NON_BLOCKING"): object[] {
+  const up = (s: Schema): object => ({
+    type: s.type.toUpperCase(),
+    ...(s.description ? { description: s.description } : {}),
+    ...(s.enum ? { format: "enum", enum: s.enum } : {}),
+    ...(s.properties ? { properties: Object.fromEntries(Object.entries(s.properties).map(([k, v]) => [k, up(v)])) } : {}),
+    ...(s.required ? { required: s.required } : {}),
+    ...(s.items ? { items: up(s.items) } : {}),
+  });
+  return tools.map((t) => ({ name: t.name, description: t.description, behavior, parameters: up(t.inputSchema as unknown as Schema) }));
+}

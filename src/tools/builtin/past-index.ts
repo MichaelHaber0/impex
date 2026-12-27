@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { hisPart } from "../../governor-recipients.ts";
+import { marksOf } from "../../memory/talk.ts";
 import { sincePrivate } from "../../models/private-data.ts";
 
 /** After so long everything else gets its turn. */
@@ -14,25 +15,30 @@ const STEP_MS = 15;
 /** A file written this recently may change once more without its time or size telling: it is read again at the next question. */
 const SETTLED_MS = 2_000;
 
-export interface PastHit { kind: "Michael" | "IMPEX" | "task"; at: string; private: number; text: string }
+export interface PastHit { kind: "Michael" | "IMPEX" | "task"; at: string; private: number; marks: string; text: string }
 export interface PastIndex {
-  /** The best matches of an FTS5 query in what the files say now; among equals the newest first. */
-  search(query: string, max: number): Promise<PastHit[]>;
+  /** The best matches of an FTS5 query in what the files say now; among equals the newest first. `forgotten`: what he asked to be forgotten, by its marks (E-1687). */
+  search(query: string, max: number, forgotten?: (marks: readonly string[]) => boolean): Promise<PastHit[]>;
 }
 
 /** One message or one task: the `n`th of `file`. */
-interface Row { text: string; kind: PastHit["kind"]; file: string; n: number; at: string; private: boolean }
+interface Row { text: string; kind: PastHit["kind"]; file: string; n: number; at: string; private: boolean; marks: string }
 /** What the index holds of one file or one line: the rows `first` to `last` (none when last < first), as it was when `sign` was taken. */
 interface Part { sign: string; first: number; last: number }
-type Message = { role: string; text?: string; request?: string; internal?: boolean; privateData?: boolean };
+type Message = { role: string; text?: string; request?: string; internal?: boolean; privateData?: boolean; at?: string; toolCalls?: Array<{ name: string }> };
 
 function conversation(json: string, file: string, at: string): Row[] {
   const s = JSON.parse(json) as { messages?: Message[] };
   const rows: Row[] = [], kept = new Set(sincePrivate(s.messages ?? []));
+  let marks = "";
   for (const [n, m] of (s.messages ?? []).entries()) {
     if (m.internal || !m.text?.trim() || (m.role !== "user" && m.role !== "assistant")) continue;
     const text = m.role === "user" ? hisPart({ ...m, text: m.text }) : m.text;
-    if (text.trim()) rows.push({ text: text.slice(0, 4_000), kind: m.role === "user" ? "Michael" : "IMPEX", file, n, at, private: kept.has(m) });
+    if (m.role === "user") {
+      const rest = s.messages!.slice(n + 1), next = rest.findIndex((x) => x.role === "user" && !x.internal);
+      marks = marksOf(m.request?.trim() || m.text, m.at, rest.slice(0, next < 0 ? undefined : next).flatMap((x) => x.toolCalls?.map((c) => c.name) ?? [])).join(" ");
+    }
+    if (text.trim()) rows.push({ text: text.slice(0, 4_000), kind: m.role === "user" ? "Michael" : "IMPEX", file, n, at, private: kept.has(m), marks });
   }
   return rows;
 }
@@ -41,7 +47,7 @@ function task(line: string, n: number): Row[] {
   const t = JSON.parse(line) as { objective?: string; status?: string; startedAt?: string; steps?: Array<{ tool: string }>; private?: boolean };
   if (!t.objective) return [];
   const text = `${hisPart({ text: t.objective })} [${t.status}; tools: ${[...new Set((t.steps ?? []).map((x) => x.tool))].join(", ")}]`;
-  return [{ text, kind: "task", file: "", n, at: (t.startedAt ?? "").slice(0, 10), private: t.private === true }];
+  return [{ text, kind: "task", file: "", n, at: (t.startedAt ?? "").slice(0, 10), private: t.private === true, marks: marksOf(t.objective, undefined, (t.steps ?? []).map((x) => x.tool)).join(" ") }];
 }
 
 /** What cannot be read (a broken file or line) has no rows. */
@@ -62,12 +68,12 @@ function stateOf(file: string): { sign: string; day: string } | undefined {
 
 function open(dataDir: string) {
   const db = new DatabaseSync(":memory:");
-  db.exec("CREATE VIRTUAL TABLE p USING fts5(text, kind UNINDEXED, file UNINDEXED, n UNINDEXED, at UNINDEXED, private UNINDEXED)");
+  db.exec("CREATE VIRTUAL TABLE p USING fts5(text, kind UNINDEXED, file UNINDEXED, n UNINDEXED, at UNINDEXED, private UNINDEXED, marks UNINDEXED)");
   db.exec("INSERT INTO p(p, rank) VALUES('automerge', 8)"); // it tidies up later and in smaller pieces, so no step takes long
-  const insert = db.prepare("INSERT INTO p(rowid, text, kind, file, n, at, private) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const insert = db.prepare("INSERT INTO p(rowid, text, kind, file, n, at, private, marks) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   // One row at a time: a DELETE of several makes FTS5 write its index out each time, 25 times slower.
   const remove = db.prepare("DELETE FROM p WHERE rowid = ?");
-  const best = db.prepare("SELECT kind, at, private, snippet(p, 0, '[', ']', '…', 28) AS text FROM p WHERE p MATCH ? ORDER BY bm25(p), at DESC, file, n LIMIT ?");
+  const best = db.prepare("SELECT kind, at, private, marks, snippet(p, 0, '[', ']', '…', 28) AS text FROM p WHERE p MATCH ? ORDER BY bm25(p), at DESC, file, n LIMIT ?");
   const talks = new Map<string, Part>(), tasks: Part[] = [];
   let next = 1, tasksSign = "", since = 0;
 
@@ -85,7 +91,7 @@ function open(dataDir: string) {
   const put = async (sign: string, rows: Row[]): Promise<Part> => {
     const first = next;
     for (const r of rows) {
-      insert.run(next++, r.text, r.kind, r.file, r.n, r.at, Number(r.private));
+      insert.run(next++, r.text, r.kind, r.file, r.n, r.at, Number(r.private), r.marks);
       await breathe();
     }
     return { sign, first, last: next - 1 };
@@ -165,11 +171,14 @@ function open(dataDir: string) {
 export function createPastIndex(dataDir: string): PastIndex {
   let index = open(dataDir), last: Promise<unknown> = Promise.resolve();
   return {
-    search(query, max) {
+    search(query, max, forgotten) {
       // One after the other, and each looks for itself, so it sees what was there when it was asked.
       const hits = last.then(async () => {
         await index.look();
-        return index.best(query, max);
+        for (let most = forgotten ? max + 50 : max; ; most *= 4) {
+          const rows = index.best(query, most), left = rows.filter((r) => !forgotten?.(r.marks.split(" "))).slice(0, max);
+          if (left.length === max || rows.length < most) return left; // however many are forgotten, the others are found
+        }
       });
       last = hits.catch(() => {
         index.close(); // it stopped halfway: the next question starts a new one

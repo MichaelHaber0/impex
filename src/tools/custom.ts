@@ -9,6 +9,7 @@ import { removeOwn } from "../shared/own-files.ts";
 import path from "node:path";
 import { z } from "zod";
 import { baseEnv } from "../mcp/client.ts";
+import { GIT_WALL } from "../shared/child-env.ts";
 import { codeRefusal } from "./builtin/own-door.ts";
 import { runProcess, type PcExecResult } from "./builtin/pc.ts";
 import type { Tool } from "./registry.ts";
@@ -50,7 +51,7 @@ const MAX_TOOLS = 40;
 
 /** The real runner: the script reads its arguments as JSON from the IMPEX_ARGS environment variable. */
 export const runScript: ScriptRunner = (language, file, argsJson, opts) => {
-  const env = { ...baseEnv(), IMPEX_ARGS: argsJson, IMPEX_STARTED_BY: "tool" };
+  const env = { ...baseEnv(), ...GIT_WALL, IMPEX_ARGS: argsJson, IMPEX_STARTED_BY: "tool" };
   return language === "node"
     ? runProcess(process.execPath, [file], { ...opts, env })
     : runProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { ...opts, env });
