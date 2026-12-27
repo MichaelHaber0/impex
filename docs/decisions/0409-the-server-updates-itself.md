@@ -69,3 +69,5 @@ fifteen minutes. To go back, name the older commit the same way.
 - **The public web is a target too (`web`).** It moves `impex-public` alone, with a copy of its data, its two health questions and the way back. Its broker and the relay stay on their release: a change of what the web and its broker say to each other needs both, by hand or as a further service here.
   Of the saved logins (ADR-0424) only `saved_accounts` is counted: the service itself deletes `saved_pieces` (cut-off uploads, at its
   start) and `saved_devices` (logout), and fewer rows send a release back.
+- **Before a move the log names `OOMPolicy`, `MemoryMax` and `NeedDaemonReload` of each service.** Unit files are placed by hand, so the
+  server's can differ from ours. It is only told (journal of `impex-updater`), never a reason to refuse, and not in `updater.json`.

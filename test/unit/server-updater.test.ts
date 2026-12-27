@@ -59,6 +59,7 @@ async function world(t: TestContext, base = os.tmpdir()): Promise<World> {
   // Stands in for systemd: a restart runs the release that the drop-in names; the "process number" counts the starts.
   fs.writeFileSync(p("systemctl"), `#!/bin/sh
 if [ "$1 $4" = "show ExecStart,WorkingDirectory" ]; then grep ExecStart "${p("conf")}/$2"; exit 0; fi # only a look, not noted
+if [ "$1 $4" = "show OOMPolicy,MemoryMax,NeedDaemonReload" ]; then [ ! -e "${p("mute")}" ] || exit 1; printf 'OOMPolicy=stop\nMemoryMax=1\nNeedDaemonReload=no\n'; exit 0; fi
 echo "$@" >> "${p("calls")}"
 case "$1" in
   restart) [ -e "${p("conf")}/$2" ] || exit 0
@@ -126,6 +127,18 @@ test("an approved commit goes live: exact files, packages reused, data copied, b
   await w.go();
   assert.equal(w.calls(), before);
   assert.equal(JSON.parse(fs.readFileSync(path.join(w.dir, "status.json"), "utf8")).targets.line.result, "live");
+});
+
+test("the log says how memory is set for each service before a move, and a move does not depend on it", posix, async (t) => {
+  for (const mute of [false, true]) {
+    const w = await world(t), log = t.mock.method(console, "log", () => {});
+    if (mute) fs.writeFileSync(w.p("mute"), "");
+    w.approve({ line: { commit: w.one } });
+    const s = await w.go(), lines = log.mock.calls.map((c) => String(c.arguments[0]));
+    log.mock.restore();
+    assert.equal(s.targets.line!.result, "live", s.targets.line!.detail);
+    for (const unit of ["broker", "line"]) assert.ok(lines.includes(`${unit} before the move: ${mute ? "not readable" : "OOMPolicy=stop MemoryMax=1 NeedDaemonReload=no"}`), lines.join("\n"));
+  }
 });
 
 test("a request that comes while IMPEX stops does not cancel the stop: the socket in front closes with it and opens again", posix, async (t) => {
