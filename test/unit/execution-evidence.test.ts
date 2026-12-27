@@ -627,3 +627,13 @@ test("E-888: a command that only waits or looks changed nothing, so a later look
   assert.match(evidenceNote(taskEvidence([posted, looked])), /run_command: outcome unknown/);
   assert.match(evidenceNote(taskEvidence([step({ tool: "run_command", input: { command: "cat .env" }, ok: false, denied: true, output: "Denied: secrets" }), looked])), /run_command was not run/);
 });
+
+test("E-2163: all tests failed and only some of them ran again: \"all tests pass\" is not what the record says", () => {
+  const run = (command: string, ok: boolean) => step({ tool: "shell", input: { command, cwd: "/w/shop" }, ok, output: ok ? "exit code 0\n# pass 1\n# fail 0" : "exit code 1\n# pass 0\n# fail 2" });
+  const edit = step({ tool: "write_code", input: { path: "/w/shop/b.js" }, risk: "reversible", output: "Wrote b.js" });
+  const claim = (last: StepRecord, answer = "Fixed b.js. npm test passes.") => taskEvidence([run("npm test", false), edit, last], answer).falseClaim;
+  for (const some of ["node --test b.test.js", "npm run test:b", "npx vitest run b.test.js", "node --test --test-name-pattern=b"]) assert.match(claim(run(some, true)) ?? "", /only some of them ran again/, some);
+  assert.equal(claim(run("npm test", true)), undefined);
+  assert.equal(claim(run("node --test", true)), undefined, "all of them, by another name");
+  assert.equal(claim(run("node --test b.test.js", true), "The tests of b pass; a.test.js still fails."), undefined, "it says so itself");
+});

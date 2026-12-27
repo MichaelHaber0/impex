@@ -4,7 +4,7 @@
 // of the answer and keeps the task from being recorded as done. Code that changed is done only after a passing
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
-import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenCheck, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
+import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenCheck, isCheckStep, NARROWED, onlySomeAgain, type GateResult } from "./code-modes.ts";
 import { doings, filesChangedBy, kindOf, objectsOf, onlyShows, pipeWorked, TRIED, type CommandKind } from "./command-kind.ts";
 import { askedFor, buildHolds, claimed, pageChange } from "./page-change.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
@@ -638,6 +638,8 @@ const checkName = (s: StepRecord): string => {
 /** E-123: the answer says checks passed; what the record of this task holds against that. Only for a task that changed code. */
 function contradictedClaim(steps: readonly StepRecord[], answer: string | undefined): string | undefined {
   if (!answer || !claimsChecksPassed(answer)) return undefined;
+  // Like the full check of a site (E-1395). Not when the answer itself says that something fails.
+  if (/\btests?\b/i.test(answer) && !/(?<!\b(?:no|0|zero|none|without) (?:tests? )?)\bfail(?:s|ed|ing)?\b/i.test(answer) && onlySomeAgain(steps)) return "The answer says the checks passed, but the last run of all tests failed, and only some of them ran again.";
   let lastChange = -1;
   // Source only, as in codeGate: a README or changelog edited after a green run does not make "all tests pass" false (E-404).
   steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool) && needsTest(steps, i)) lastChange = i; });

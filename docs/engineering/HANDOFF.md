@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: "all tests pass" after only some ran again (Claude Code, branch claude/project-thread-bbk8rp, follow-up to PR 201; E-2163, E-1648)
+- Changed: `brain/code-modes.ts` (`onlySomeAgain`), `brain/evidence.ts`: when the last run of all tests failed and since then only some of them passed, an answer that says the tests pass is not recorded as done.
+- E-1648 needs no work of its own: with ADR-0408 0 of 1,307 harmful bash commands left a change of IMPEX's own files (reviewer's `random-guard.mjs`, measured on b50a963a).
+- Verified: mocked only. Open: E-2164 (outside text that a command saved into the workspace; the marks need the exact path first).
+
 ## 2026-12-26: more free models behind the owner's own keys (Claude Code, branch claude/project-thread-fcrz06; ADR-0415, E-2180..E-2183)
 - Changed: `src/models/free-providers.ts` and what reads it: Vaaya, OrcaRouter, Zro (7 free models on their lists), for the
   owner's agent only, never the broker, never private work. Zen's two unusable models left out; a wrong key is noticed on open model lists.
