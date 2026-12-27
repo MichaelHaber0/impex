@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createMemoryStore } from "../../src/memory/store.ts";
 import type { AdapterRequest, AdapterResult, ToolCall } from "../../src/models/types.ts";
-import { PdfFile } from "../../src/pdf/file.ts";
+import { PdfError, PdfFile } from "../../src/pdf/file.ts";
 import { describedFields, fieldLines, fillForm, formFields } from "../../src/pdf/form.ts";
 import { joined, pageList, photoPdf, picked, readPdf, turned, without } from "../../src/pdf/work.ts";
 import { Accounts } from "../../src/public/accounts.ts";
@@ -78,6 +78,20 @@ test("pages of PDFs are joined, picked, removed and turned, and what is on them 
   assert.deepEqual(pageList("1-2, last", 5), [1, 2, 5]);
   assert.throws(() => pageList("9", 5), /5/);
   assert.throws(() => readPdf(Buffer.from("%PDF-1.4\nnothing")));
+});
+
+test("a PDF whose packed part is damaged is called damaged, in words for a person", () => {
+  // The page itself is whole, so the file opens; what the page uses (object 5) lies in the packed part 4.
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Resources 5 0 R >>",
+    "<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length 12 >>\nstream\nnot packed!!\nendstream",
+  ];
+  let text = "%PDF-1.5\n";
+  const at = objects.map((o, i) => { const here = text.length; text += `${i + 1} 0 obj\n${o}\nendobj\n`; return here; }), xref = text.length;
+  const rows = [[0, 0, 0], ...at.map((n) => [1, n, 0]), [2, 4, 0], [1, xref, 0]].map(([a, b, c]) => String.fromCharCode(a!, b! >> 8, b! & 255, c!)).join("");
+  text += `6 0 obj\n<< /Type /XRef /Size 7 /W [1 2 1] /Root 1 0 R /Length ${rows.length} >>\nstream\n${rows}\nendstream\nendobj\nstartxref\n${xref}\n%%EOF\n`;
+  const file = readPdf(Buffer.from(text, "latin1"));
+  assert.throws(() => joined([file, file]), (e: Error) => e instanceof PdfError && /damaged/.test(e.message));
 });
 
 test("a form's fields are listed and filled in, and a wrong name or choice is said", async () => {

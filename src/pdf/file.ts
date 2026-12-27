@@ -228,7 +228,8 @@ export class PdfFile {
     const filters = [this.get(s.dict.get("Filter"))].flat().map((f) => this.name(f)).filter(Boolean);
     if (!filters.length) return s.raw;
     if (filters.length > 1 || filters[0] !== "FlateDecode") throw damaged();
-    const out = inflateSync(s.raw, { maxOutputLength: Math.max(1, PDF_FILE_LIMITS.unpacked - this.unpacked), finishFlush: 2 });
+    let out: Buffer;
+    try { out = inflateSync(s.raw, { maxOutputLength: Math.max(1, PDF_FILE_LIMITS.unpacked - this.unpacked), finishFlush: 2 }); } catch { throw damaged(); }
     this.unpacked += out.length;
     const how = this.dict([this.get(s.dict.get("DecodeParms"))].flat()[0]), predictor = this.number(how?.get("Predictor")) ?? 1;
     if (predictor < 10) { if (predictor > 1) throw damaged(); return out; }
