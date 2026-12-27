@@ -1,6 +1,7 @@
 // Tool groups load on demand (ADR-0019), which costs a whole model call each time. When Michael's own words
 // already say which group the task needs, load it up front (ADR-0021): on the free models, where a call can
 // mean a minute's wait, that turn is worth saving. Deterministic: a word list per group, nothing learned.
+import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import type { ToolGroup } from "../tools/registry.ts";
 import { aboutShortcuts, asksForShortcut } from "../shortcuts/asked.ts";
 import { LINK_WORDS } from "../shared/link-words.ts";
@@ -15,6 +16,7 @@ import { aboutSong } from "../shared/song-words.ts";
 import { readable } from "../shared/typos.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
+const either = (...all: readonly RegExp[]) => ({ test: (t: string) => all.some((r) => r.test(t)) });
 const HINTS: Record<string, { test(text: string): boolean }> = {
   // iPhone shortcuts people ask for (ADR-0384), not the ones IMPEX uses to work his phone (group iphone).
   shortcuts: { test: aboutShortcuts },
@@ -27,7 +29,7 @@ const HINTS: Record<string, { test(text: string): boolean }> = {
   adapters: /\b(adapters?|no tool (?:for|to)|missing (?:tool|capability|capabilities)|build (?:yourself )?an? (?:integration|connector|adapter)|(?:a|the) tool (?:for|that) (?:\w+ ){0,3}(?:doesn.t|does not) exist)\b/i,
   iphone: /\b(i ?phones?|my (?:phone|cell)(?:'s)?|alarms?|timers?|flash ?light|torch|brightness|low power|do not disturb|from my (?:own )?(?:phone )?number|where am i)\b/i,
   goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|sleeping|out|gone|driving|at (work|school)|in (class|a meeting))|while (my |the )?(pc|computer|laptop) is (off|asleep|closed))\b/i,
-  contacts: /\b(contacts?|customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?|who is|who's|who was|relationship|crm|address book|phone number|email address|follow[- ]?up with|last (talked|spoke|emailed|heard)|introduce|reach out|write to|email (him|her|them)|my (brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i,
+  contacts: either(/\b(contacts?|customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?|who is|who's|who was|relationship|crm|address book|phone number|email address|follow[- ]?up with|last (talked|spoke|emailed|heard)|introduce|reach out|write to|email (him|her|them)|my (brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i, DAY_WORDS, TOUCH_WORDS),
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?|owes?|owed|owing|overdue|unpaid|receivables?|expenses?|transactions?|bank statements?|kpis?|content calendar|posting plan)\b/i,
   // Exact work for a small program, and calendar or contact files for his phone (ADR-0400).
   program: PROGRAM_WORDS,

@@ -90,7 +90,7 @@ export interface ContactStore {
 export interface Imported { added: number; merged: number; same: number; /** Who each card is now, in the order of the file. */ who: { id: string; name: string }[]; fresh: string[] }
 
 export const CONTACTS_GROUP = "contacts";
-export const CONTACTS_DESCRIPTION = "people and companies he knows: emails, phones, notes, last contact";
+export const CONTACTS_DESCRIPTION = "people, companies: emails, phones, notes, birthdays, keep in touch, import";
 
 const NOTES_MAX = 40;
 const low = (s: string) => s.trim().toLowerCase();

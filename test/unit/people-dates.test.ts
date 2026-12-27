@@ -144,3 +144,13 @@ test("one morning is one text: dates first, then everybody who is over the time"
   assert.equal(peopleDue(due.said, at("2027-03-02T14:00:01Z"), Z), undefined);
   assert.deepEqual(peopleToday(p, at("2027-03-02T14:00:00Z"), Z).map((l) => l.split("(")[0]), ["Mar 2 ", "Mar 9 ", "Get in touch with Bob ", "Get in touch with Al "]);
 });
+
+test("what a message about these says, and what it does not", async () => {
+  const { DAY_WORDS, TOUCH_WORDS } = await import("../../src/shared/people-words.ts");
+  for (const yes of ["when is dana's birthday", "whose bday is next", "our anniversary is June 2", "my passport renewal is every year in May"]) assert.ok(DAY_WORDS.test(yes), yes);
+  for (const yes of ["i want to stay in touch with Bob", "who have i not talked to in a while", "i haven't called my mom", "just called Dana", "had lunch with Sam", "i should catch up with Rita monthly", "spoke with Dana yesterday"]) assert.ok(TOUCH_WORDS.test(yes), yes);
+  for (const no of ["what is the weather", "write an essay about the sea", "remind me at 5 to eat", "is the store open today"]) assert.ok(!DAY_WORDS.test(no) && !TOUCH_WORDS.test(no), no);
+  const t = Date.now();
+  for (const long of ["just called my ".repeat(4_000), "have not ".repeat(5_000), "a".repeat(60_000), "had a call with ".repeat(4_000)]) { DAY_WORDS.test(long); TOUCH_WORDS.test(long); }
+  assert.ok(Date.now() - t < 500, `${Date.now() - t} ms`);
+});

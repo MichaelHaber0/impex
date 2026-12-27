@@ -11,8 +11,9 @@ import { createContactStore } from "../../src/memory/contacts.ts";
 import { createPeople, ownerPeopleTools } from "../../src/memory/people.ts";
 import { sayDueTodos } from "../../src/scheduler/reschedule.ts";
 import { createSchedule } from "../../src/scheduler/store.ts";
-import { momentOn } from "../../src/shared/due.ts";
+import { dayAt, momentOn } from "../../src/shared/due.ts";
 import { localZone } from "../../src/shared/local-time.ts";
+import { testApp } from "./helpers.ts";
 import type { ToolContext } from "../../src/tools/registry.ts";
 
 const DAY = 86_400_000;
@@ -101,4 +102,17 @@ test("/today names days within a week and who has waited too long", async () => 
   await s.run("dates", { action: "add", who: "Eve", date: "March 5" });
   assert.equal(s.people.today(s.clock.now).length, 1);
   assert.match(buildTodaySummary({ people: s.people.today(s.clock.now) }, s.clock.now), /People:\n• Jan 5 \(in 4 days\): Dana’s birthday/);
+});
+
+test("through the app: the tools are there with the contacts, a birthday reaches him as a reminder once, and a file gives him his contacts", async () => {
+  const { app } = testApp({}), now = Date.now(), zone = localZone(), ctx = { signal: new AbortController().signal, now: () => now };
+  for (const name of ["important_dates", "keep_in_touch", "contact_import", "contact_export"]) assert.equal(app.tools.get(name)?.group, "contacts", name);
+  const today = dayAt(now, zone);
+  app.people.write({ dates: [{ id: "x", who: "Dana", label: "birthday", month: Number(today.slice(5, 7)), day: Number(today.slice(8)), lead: [7], since: now - 30 * DAY }], touch: [] });
+  app.dueTodos!(); app.dueTodos!();
+  const said = app.schedule.list().map((j) => j.message);
+  assert.equal(said.length, 1);
+  assert.match(said[0]!, /^Dana’s birthday is today/);
+  assert.match(String(((await app.tools.get("important_dates")!.run({ action: "show" }, ctx as ToolContext)) as { text?: string }).text ?? await app.tools.get("important_dates")!.run({ action: "show" }, ctx as ToolContext)), /Dana’s birthday/);
+  app.close();
 });
