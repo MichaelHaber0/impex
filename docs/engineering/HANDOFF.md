@@ -37,6 +37,11 @@ Format:
 - After the independent review: more kinds of scan are drawn (48 and 140 MB where that fits), a page that cannot be drawn is named, large files are looked at in part, and Groq's `qwen/qwen3.8-27b` is marked as seeing and gets the pictures (`groq.ts`): before, no private scan could be read under strict routing.
 - Open: E-2227, E-2228, E-2233; one real try with a made-up page before GitHub 215 is closed. Deploy: poppler on the server has pdftoppm; the PC needs it for scanned PDFs only.
 
+## 2026-12-27: IMPEX Dive no longer misses a password window while other windows come and go (Claude Code, branch claude/project-thread-ldmy06, PR #362)
+- Changed: `src/dive/windows/Hands.cs` (two equal walks through the windows, what is seen after the question counts), `session.ts` ("remember"), `scripts/dive-hands-check.ts` (E-1837, E-1838).
+- Verified on GitHub's Windows: without the repair 13 of 7,573 questions missed the window, with it none in the same 5 s trial, and none of 58,986 in the reviewer's minute with three such programs (156 of 61,748 without). Dive's unit tests pass.
+- Not verified: the owner's PC, Google's real model, a real microphone (E-1800).
+
 ## 2026-12-27: what the public line's own lists show is known to the web tools (Claude Code, branch claude/project-thread-yx0ody; E-2243)
 - Changed: `src/public/plans.ts`, `reminders.ts`, `snooze.ts`, `work.ts`, wired in `conversation.ts`. PR 254 carries the `plans.ts` part too: the same lines, keep one.
 - Verified, mocked: 668 tests in the 50 files on the public line, iMessage and documents pass; types clean; the whole suite runs at GitHub. Two new tests fail without the change.

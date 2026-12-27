@@ -358,6 +358,21 @@ if ($w) { $w.Left = 300; $w.Top = 0; $w.Width = 720; $w.Height = 700 }`);
     await vaultDoes("show");
     found.beside = await now();
     found.front = (await hands.front()).title;
+    // "Now", for some seconds, while other windows come and go, and by a clock that runs a little ahead of the helper's: always seen.
+    const flicker = powershell("flicker", `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -Namespace K -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);'
+[Console]::Out.WriteLine('go'); $end = (Get-Date).AddSeconds(6)
+while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $true; $f.StartPosition = 'Manual'; $f.Location = '20,560'; $f.Size = '160,60'; [void][K.I]::ShowWindow($f.Handle, 4); $f.Dispose() }
+`);
+    let going = false;
+    flicker.stdout!.on("data", () => (going = true));
+    await until("windows that come and go", 30_000, () => going);
+    const missed = { now: 0, ahead: 0 };
+    let asked = 0;
+    for (const end = Date.now() + 5000; Date.now() < end; asked++) if (!(await hands.secret(Date.now() + (asked % 2) * 20))) missed[asked % 2 ? "ahead" : "now"]++;
+    flicker.kill();
+    if (missed.now + missed.ahead > 0 || asked < 200) found.missed = `${JSON.stringify(missed)} of ${asked}`;
     await vaultDoes("cover");
     found.covered = await now();
     found.aMomentAgo = await hands.secret(Date.now() - 2000);
@@ -478,7 +493,7 @@ if ($w) { $w.Left = 300; $w.Top = 0; $w.Width = 720; $w.Height = 700 }`);
     };
     const see = () => { const t = Date.now(); return hands.secret(t).then((s) => `${JSON.stringify(s)} after ${Date.now() - t} ms`, (e: unknown) => String(e)); };
     const said = { page: await see(), settings: await go("edge://settings/profiles"), before: await see(), passwords: await link(), after: await see(), back: await go("edge://settings/profiles"), then: await see() };
-    expect(/^"" /.test(said.page) && /^"" /.test(said.before) && !/^"" /.test(said.after) && /^"" /.test(said.then), JSON.stringify(said));
+    expect(/^"" /.test(said.page) && /^"" /.test(said.before) && /^"[^"]+" after /.test(said.after) && /^"" /.test(said.then), JSON.stringify(said));
     return JSON.stringify(said);
   }],
 ];
