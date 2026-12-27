@@ -13,6 +13,7 @@ import { toDocx, parseMarkdown } from "../../src/tools/builtin/docs.ts";
 import { writeXlsx } from "../../src/tools/builtin/data.ts";
 import { documentText } from "../../src/public/media.ts";
 import { alice, bob, origin, setup, until, wav, type S, type Script, type Step } from "./public-line-helper.ts";
+import { atMost } from "./speed.ts";
 
 // ---- Stop ----
 
@@ -919,5 +920,5 @@ test("E-1748: what one person wrote earlier does not hold up everybody's next me
   const from = process.cpuUsage(); // the work itself: a busy computer (GitHub's Windows) takes longer by the clock
   await s.say(alice, "hi");
   const used = process.cpuUsage(from), ms = Math.round((used.user + used.system) / 1000);
-  assert.ok(ms < 1_500, `took ${ms} ms of work`);
+  assert.ok(ms < atMost(1_500), `took ${ms} ms of work`);
 });

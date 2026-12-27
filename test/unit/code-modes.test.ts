@@ -184,6 +184,12 @@ test("review of PR 93: quotes, line breaks, set options and subshells decide whe
   assert.ok(performance.now() - started < 1_000, `took ${Math.round(performance.now() - started)} ms`);
 });
 
+test("E-2206: a command of nothing but opening brackets is read in time that grows with its length, not with its square", () => {
+  const started = performance.now();
+  deepCodeGate([step("edit_code", "Edited src/a.ts", { path: "src/a.ts" }), step("shell", "exit code 0", { command: "(".repeat(16_000) + "npm test" })]);
+  assert.ok(performance.now() - started < 2_000, `took ${Math.round(performance.now() - started)} ms`);
+});
+
 test("deep code runs until done: no auto-continue cap, a long time limit, the same cost limit", () => {
   const l = deepLimits({ maxSteps: 20, maxTimeMs: 600_000, maxCostUsd: 0.5, autoContinueMax: 25 });
   assert.equal(l.autoContinueMax, Number.MAX_SAFE_INTEGER);

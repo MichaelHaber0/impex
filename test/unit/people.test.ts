@@ -92,8 +92,8 @@ test("IMPEX sets no such thing up on its own, and showing or ending one is never
   await assert.rejects(call("what is the weather", { action: "set", who: "Bob", every: "monthly" }), /Not created/);
   assert.match(await call("i want to stay in touch with Bob", { action: "set", who: "Bob", every: "monthly" }), /^On the list/);
   assert.match(await call("who is that", { action: "show" }), /Bob/);
-  for (const yes of ["Dana's birthday is March 9", "remember that my anniversary is June 2", "i should catch up with Bob every month", "remember Dana, March 9"]) assert.ok(askedFor("people", [yes]), yes);
-  for (const no of ["what is the weather", "write a poem about the sea", "add milk to groceries", "buy eggs and don't forget the bread", "add 1.5 liters of milk", "add 3 mayo jars to the list"]) assert.ok(!askedFor("people", [no]), no);
+  for (const yes of ["Dana's birthday is March 9", "remember that my anniversary is June 2", "i should catch up with Bob every month", "remember Dana, March 9", "remember 9/3 for Bob", "save 3/9 Dana", "note Dana: 9-3", "remember 1/2 for Bob"]) assert.ok(askedFor("people", [yes]), yes);
+  for (const no of ["what is the weather", "write a poem about the sea", "add milk to groceries", "buy eggs and don't forget the bread", "add 1.5 liters of milk", "add 3 mayo jars to the list", "add 1/2 cup sugar to the list", "add 2-3 apples to the list", "add 3/4 lb of beef to groceries", "add this to my list: 2-3 lemons"]) assert.ok(!askedFor("people", [no]), no);
 });
 
 test("/today names days within a week and who has waited too long", async () => {

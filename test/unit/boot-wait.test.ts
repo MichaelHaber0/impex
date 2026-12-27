@@ -8,12 +8,10 @@ test("a tool server that answers in time is waited for", async () => {
 });
 
 test("a tool server that stalls is not waited for: start-up goes on, the work keeps running", async () => {
-  let finished = false;
-  const slow = new Promise<string>((r) => setTimeout(() => { finished = true; r("late"); }, 120));
-  const t0 = Date.now();
+  let finish!: (s: string) => void;
+  const slow = new Promise<string>((r) => { finish = r; }); // it ends only below, so nothing here can have waited for it
   assert.equal(await settleWithin(slow, 20), undefined);
-  assert.ok(Date.now() - t0 < 100, "returned at the budget, not when the work ended");
-  assert.equal(finished, false);
+  finish("late");
   assert.equal(await slow, "late");
 });
 

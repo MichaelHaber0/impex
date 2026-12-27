@@ -99,3 +99,25 @@ test("E-1951: what the browser has not laid out yet is read too: headings, link 
     assert.match(after, /scrolled 0 times, now at 0/);
   });
 });
+
+test("E-2328: when Chrome cannot reach IMPEX's own proxy for a moment, the page is asked for once more, and only then", { skip, timeout: 120_000 }, async () => {
+  let hits = 0;
+  const s = http.createServer((req, res) => { if (req.url === "/") hits++; res.writeHead(200, { "content-type": "text/html" }).end("<title>Page</title><p>Here it is.</p>"); });
+  await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok));
+  const port = (s.address() as AddressInfo).port, url = `http://127.0.0.1:${port}/`;
+  const store = new WorkspaceStore({ root: fs.mkdtempSync(path.join(os.tmpdir(), "ws-proxy-")) });
+  const browsers = new WorkspaceBrowsers({ chrome: chrome!, policy: { localPorts: [port] } });
+  try {
+    const ws = store.forTenant("owner").create({ title: "Reading" });
+    const { page } = await browsers.open(ws), send = page.send.bind(page);
+    const failing = (error: string, times: number) => { page.send = (async (method: string, ...rest: []) => method === "Page.navigate" && times-- > 0 ? { errorText: error } : send(method, ...rest)) as typeof page.send; };
+    failing("net::ERR_PROXY_CONNECTION_FAILED", 1);
+    assert.deepEqual(await browsers.navigate(ws, url), { ok: true, detail: `Opened ${url}.` });
+    assert.equal(hits, 1);
+    failing("net::ERR_PROXY_CONNECTION_FAILED", 2);
+    assert.match((await browsers.navigate(ws, url)).detail, /did not load: net::ERR_PROXY/, "not a third time");
+    failing("net::ERR_CONNECTION_RESET", 1);
+    assert.match((await browsers.navigate(ws, url)).detail, /did not load: net::ERR_CONNECTION_RESET/, "a fault of the site is told at once");
+    assert.equal(hits, 1);
+  } finally { await browsers.closeAll(); s.closeAllConnections(); s.close(); }
+});
