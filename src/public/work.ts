@@ -15,6 +15,7 @@ import type { AccountState } from "./account-state.ts";
 import { sayWhen } from "./clock.ts";
 import { aside, inShort, shortened } from "./closing.ts";
 import { fileFrom, fileWish, type TurnFile } from "./files.ts";
+import { afterTurn, type FullGoal, GOAL_LIMITS, goalFar, goalTurn, newGoal } from "./full-goal.ts";
 import type { Job, JobQueue } from "./jobs.ts";
 import { asksToCancel } from "./reminders.ts";
 import { seal, subkey, unseal } from "./seal.ts";
@@ -31,7 +32,7 @@ const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "frida
 
 /** A job that asks no model what to do: IMPEX's own test of its models (model-test.ts). */
 export type JobRun = "models";
-interface JobBody { goal: string; said: string; steps: string[]; done: string[]; urls: string[]; files: number; quiet?: boolean; routine?: string; onlyIf?: string; told?: number; waits?: boolean; run?: JobRun }
+interface JobBody { goal: string; said: string; steps: string[]; done: string[]; urls: string[]; files: number; quiet?: boolean; routine?: string; onlyIf?: string; told?: number; waits?: boolean; run?: JobRun; /** Started with "/goal": it goes by this instead of its steps. */ full?: FullGoal }
 interface RoutineBody { what: string; said: string; urls?: string[]; time: string; repeat: "daily" | "weekdays" | "weekly"; weekday?: number; say: boolean; next: number; /** "Tell me when": what must be so before the user hears of it. */ onlyIf?: string; /** Looks in a row that could not find out. */ blind?: number; /** Its next time was moved by hand: the time it had, which is not made up for. */ moved?: number }
 type Status = "active" | "done" | "failed" | "cancelled";
 interface Row<B> { id: string; account: string; kind: "job" | "routine"; status: Status; job: string; created: number; body: B }
@@ -151,9 +152,9 @@ export class WorkDesk {
 
   start(account: string, j: { goal: string; said: string; steps: string[]; urls?: readonly string[]; routine?: string; onlyIf?: string; run?: JobRun }): string {
     return immediate(this.db, () => {
-      const mine = this.active<JobBody>(account, "job"), same = j.routine ? undefined : mine.find((r) => !r.body.routine && sameJob(r.body, j));
+      const mine = this.active<JobBody>(account, "job"), same = j.routine ? undefined : mine.find((r) => !r.body.routine && !r.body.full && sameJob(r.body, j));
       if (same) throw new NotAttempted(`Not started again: “${brief(same.body.goal)}” is already running (step ${Math.min(same.body.done.length + 1, same.body.steps.length)} of ${same.body.steps.length}). Its result comes as a text.`);
-      if (j.routine ? mine.some((r) => r.body.routine === j.routine) : mine.filter((r) => !r.body.routine).length >= WORK_LIMITS.active) {
+      if (j.routine ? mine.some((r) => r.body.routine === j.routine) : mine.filter((r) => !r.body.routine && !r.body.full).length >= WORK_LIMITS.active) {
         throw new NotAttempted(`Not started: ${WORK_LIMITS.active} longer jobs are already running, the most at once. The user can wait for one or cancel one.`);
       }
       const id = randomUUID();
@@ -161,6 +162,75 @@ export class WorkDesk {
       this.insert({ id, account, kind: "job", status: "active", job: this.queueStep(account, id, 0), created: this.now(), body });
       return id;
     });
+  }
+
+  /** "/goal <what>" (ADR-0448): goes on over days until the whole of it is done and passed its check. False: one is going already. */
+  startGoal(account: string, words: string, urls: readonly string[] = []): boolean {
+    return immediate(this.db, () => {
+      if (this.goalOf(account)) return false;
+      const id = randomUUID(), body: JobBody = { goal: words, said: words, steps: [], done: [], urls: [...urls], files: 0, full: newGoal() };
+      this.insert({ id, account, kind: "job", status: "active", job: this.queueTurn(account, id, body.full!), created: this.now(), body });
+      return true;
+    });
+  }
+  private goalOf(account: string): Row<JobBody> | undefined { return this.active<JobBody>(account, "job").find((r) => r.body.full); }
+  /** Where the account's goal is, for "/goal"; undefined without one. */
+  goalStatus(account: string): string | undefined {
+    const r = this.goalOf(account);
+    return r && `“${brief(r.body.goal)}”: ${goalFar(r.body.full!)}${r.body.waits && this.running?.id !== r.id ? ", waiting for a free model" : ""}.`;
+  }
+  stopGoal(account: string): boolean {
+    const r = this.goalOf(account);
+    if (r) this.end(r, "cancelled");
+    return Boolean(r);
+  }
+  private queueTurn(account: string, id: string, g: FullGoal, runAt?: number): string {
+    return this.o.jobs.enqueue(account, STEP_KIND, { id, step: g.turn }, { key: `goal:${id}:${g.turn}:${g.dead}`, maxAttempts: 6, ...(runAt ? { runAt } : {}) });
+  }
+
+  /** One turn of a goal, and the next one queued with what it left. */
+  private async goalStep(job: Job, row: Row<JobBody>, signal: AbortSignal): Promise<void> {
+    const { account, body: b } = row, day = Math.floor(this.now() / DAY), g: FullGoal = b.full!.day === day ? b.full! : { ...b.full!, day, used: 0 };
+    if (g.used >= GOAL_LIMITS.turnsADay) return this.goalWaits(job, row, "limit", (day + 1) * DAY + 5 * 60_000);
+    const r = await this.o.step(account, { said: b.said, urls: b.urls, files: false, signal: AbortSignal.any([signal, AbortSignal.timeout(WORK_LIMITS.stepMs)]), asked: row.created, far: () => {}, ...goalTurn(b.goal, g) });
+    if (signal.aborted || this.closed) return;
+    if (r.limited) {
+      const tomorrow = r.limited === "user-limit" || r.limited === "pool-limit";
+      return this.goalWaits(job, row, r.limited, tomorrow ? (day + 1) * DAY + 5 * 60_000 : this.now() + Math.max(RETRY_MIN[Math.min(job.attempts, RETRY_MIN.length) - 1]! * 60_000, (r.retryAt ?? 0) - this.now()), !tomorrow);
+    }
+    const after = afterTurn(b.goal, { ...g, used: g.used + 1 }, r.reply), { waits: _waits, ...rest } = b;
+    if ("end" in after) return this.goalEnds(job, row, after);
+    const next: Row<JobBody> = { ...row, body: { ...rest, full: after.go, urls: [...new Set([...b.urls, ...(r.urls ?? [])])].slice(-40) } };
+    const ok = immediate(this.db, () => {
+      if (!this.o.jobs.complete(job)) return false; // cancelled meanwhile
+      next.job = this.queueTurn(account, row.id, after.go);
+      this.save(next);
+      return true;
+    });
+    if (ok && after.say) await this.tell(next, `“${brief(b.goal)}” is written. My check found ${after.go.faults.length} point${after.go.faults.length === 1 ? "" : "s"} that ${after.go.faults.length === 1 ? "is" : "are"} not good enough yet, so I'm making it better and checking it again.`, "improving").catch(() => {});
+  }
+
+  private async goalWaits(job: Job, row: Row<JobBody>, why: string, until: number, soon = false): Promise<void> {
+    this.o.jobs.fail(job, why, Math.max(1_000, until - this.now()));
+    if (!row.body.waits) {
+      this.save({ ...row, body: { ...row.body, waits: true } });
+      if (!soon) await this.tell(row, `That is all the free AI for your goal today, so I go on with “${brief(row.body.goal)}” ${sayWhen(until, this.now(), this.o.state.zone(row.account))}. So far: ${goalFar(row.body.full!)}.`, `allowance:${Math.floor(this.now() / DAY)}`).catch(() => {});
+    }
+    await this.sweep();
+  }
+
+  private async goalEnds(job: Job | undefined, row: Row<JobBody>, e: { end: "done" | "doubted" | "impossible"; result: string; doubts?: { item: string; found: string }[]; why?: string }): Promise<void> {
+    const b = row.body, name = `“${brief(b.goal)}”`, kind = fileWish(b.goal), made = kind && e.result ? fileFrom(e.result, kind, b.goal) : undefined;
+    const body = made ? inShort(e.result) : e.result;
+    const doubts = (e.doubts ?? []).slice(0, 4).map((d) => `- ${brief(d.item, 120)}${d.found ? `: ${brief(d.found, 200)}` : ""}`).join("\n");
+    const text = [
+      e.end === "done" ? `Goal reached: ${brief(b.goal)}` : e.end === "impossible" ? `I can't do ${name}: ${e.why}` : `I got as far as I can with ${name}, and I'm not fully satisfied with it${doubts ? `. These points still did not pass my check:\n${doubts}` : `: ${e.why}.`}`,
+      body && `${e.end === "done" ? "" : e.end === "impossible" ? "What I have:\n" : "Here it is:\n"}${body}`,
+      kind && !made && e.result ? "(I did not get a file made for this. Ask me to make one from this text.)" : "",
+    ].filter(Boolean).join("\n\n");
+    if (!await this.o.deliver(row.account, text, { origin: `work:${row.id}:report`, ...(made ? { files: [made] } : {}) })) throw new Error("NoChat");
+    immediate(this.db, () => { if (job) this.o.jobs.complete(job); this.save({ ...row, status: e.end === "done" ? "done" : "failed", body: { ...b, urls: [], full: undefined } }); });
+    this.keep(row.account, text);
   }
 
   /** Is this job of IMPEX's own already going for the account? */
@@ -198,7 +268,7 @@ export class WorkDesk {
   status(account: string, ids = false): string | undefined {
     const zone = this.o.state.zone(account), handle = (id: string) => ids ? ` (id ${id.slice(0, 8)})` : "";
     const lines = [
-      ...this.active<JobBody>(account, "job").map(({ id, body: b }) => `“${brief(b.goal)}”: ${b.done.length >= b.steps.length ? "finished, sending the result" : this.running?.id === id && this.running.far ? this.running.far : `step ${b.done.length + 1} of ${b.steps.length} (${brief(b.steps[b.done.length] ?? "", 60)})${b.waits && this.running?.id !== id ? ", waiting for a free model" : ""}`}${handle(id)}.`),
+      ...this.active<JobBody>(account, "job").map(({ id, body: b }) => `“${brief(b.goal)}”: ${b.full ? `${goalFar(b.full)}${b.waits && this.running?.id !== id ? ", waiting for a free model" : ""}` : b.done.length >= b.steps.length ? "finished, sending the result" : this.running?.id === id && this.running.far ? this.running.far : `step ${b.done.length + 1} of ${b.steps.length} (${brief(b.steps[b.done.length] ?? "", 60)})${b.waits && this.running?.id !== id ? ", waiting for a free model" : ""}`}${handle(id)}.`),
       ...this.active<RoutineBody>(account, "routine").map(({ id, body: b }) => `“${brief(b.what)}”: ${repeatWords(b)}${b.onlyIf ? `, I text you only when ${brief(b.onlyIf)}` : ""}, next ${sayWhen(b.next, this.now(), zone)}${handle(id)}.`),
     ];
     return lines.length ? lines.join("\n") : undefined;
@@ -276,7 +346,8 @@ export class WorkDesk {
   private async step(job: Job<{ id: string; step?: number }>, signal: AbortSignal): Promise<void> {
     const { account } = job, n = job.payload.step ?? 0;
     const row = this.get<JobBody>(account, job.payload.id);
-    if (!row || row.status !== "active" || row.body.done.length !== Math.min(n, row.body.steps.length)) { this.o.jobs.complete(job); return; }
+    if (row?.status === "active" && row.body.full && row.job === job.id) return this.goalStep(job, row, signal);
+    if (!row || row.status !== "active" || row.body.full || row.body.done.length !== Math.min(n, row.body.steps.length)) { this.o.jobs.complete(job); return; }
     const b = row.body, total = b.steps.length;
     if (n >= total) return this.report(job, row);
 
@@ -373,6 +444,12 @@ export class WorkDesk {
         continue;
       }
       const r = row as Row<JobBody>, b = r.body;
+      if (b.full) { // nobody could answer this turn six times: later again, for about two days of nothing at all
+        const full = { ...b.full, dead: b.full.dead + 1 };
+        if (full.dead < GOAL_LIMITS.dead) this.save({ ...r, job: this.queueTurn(r.account, r.id, full, this.now() + Math.min(full.dead, 2) * 3_600_000), body: { ...b, full, waits: true } });
+        else await this.goalEnds(undefined, r, { end: "doubted", result: full.result || full.parts.join("\n\n"), why: "the free models kept failing for days" }).catch(() => this.save({ ...r, status: "failed" }));
+        continue;
+      }
       this.save({ ...r, status: "failed" });
       const last = b.done.at(-1), made = madeHere(b), kind = made && (/\.pdf$/.test(made.name) ? "PDF" : /\.xlsx$/.test(made.name) ? "spreadsheet" : "Word file");
       const have = last ? made ? ` What I have is in the ${kind}:\n\n${inShort(last)}` : ` Here is what I have:\n\n${last}` : "";

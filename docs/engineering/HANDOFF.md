@@ -23,6 +23,12 @@ Format:
 - Verified: 13 new tests, nine red before; all 640 unit test files and the seven offline evals (scripted models).
 - Open: a price watch on the server ends when Groq's day is used up (a scheduled task, not part of this).
 
+## 2026-12-27: /goal, a goal that does not stop before the whole of it is done well (Claude Code, branch claude/project-thread-gamt8u; E-2420, ADR-0448)
+- Changed: `src/goals/{full,words,worker,store,tools,acceptance}.ts`, `src/public/{full-goal,work,line-abilities}.ts`, a word each in `app.ts`, `manage.ts`, `cli/{cloud,commands}.ts`, `chat/hub.ts`, the window.
+- Verified: `goal-command-adr0448.test.ts`, `public-goal-adr0448.test.ts` and the unit suite (scripted models), types. Live runs on free models: `docs/evals/live-goals-2026-12-22.md`.
+- Not verified: his PC, a real phone, Windows by hand, a goal over days.
+- Limits: quality is judged by free models. On the public number a goal makes text only, one for each person, 24 turns a day.
+
 ## 2026-12-27: the last release of the day: scans on Windows, "email me", repairs of the notes' features (Claude Code, branch claude/project-thread-yj3luv; E-2316..E-2319, E-2345..E-2349)
 - Changed: `src/shared/windows-pdf.ts` (Windows draws a scanned page itself), "me" is his own address in mail tools (`spelledOut`, `learnHim`), `command-files.ts` (one list for what was taken out of a command), `governor-asked.ts`.
 - Joined: the repairs of the free models, PR 396, the nightly copy of the server's disk, PR 398; what else came is in the PR's text.

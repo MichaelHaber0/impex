@@ -462,6 +462,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `start_goal`; past it the goal pauses and `resume_goal` renews it), a 2-hour watchdog (`IMPEX_GOAL_SESSION_MIN`) that does
   not count a session which did real work, and passing outages waited out for 24 hours of wall clock (progress restarts it).
   $0 stays: the paid-model allowance per goal is unchanged.
+- `/goal <what>` (ADR-0448, `src/goals/full.ts`, `src/public/full-goal.ts`): a goal that does not end before the whole of it is done and a separate check of every point and of its
+  quality finds nothing; started, shown, held and ended without a model; on the public number too, one for each person and 24 turns a day. Live record: `docs/evals/live-goals-2026-12-22.md`.
 - Long goals seen live on free models that need no key (ADR-0363, 0364, 0365, 0390 to 0392; E-1420 to E-1439, E-1560 to E-1579, E-1700 to E-1709, E-1755 to
   E-1764, E-1790 to E-1799, E-1950 to E-1959, E-1995 to E-2008; record `docs/evals/live-goals-2026-12-22.md`; PR 200 and its follow-up): six goals finished in a cloud container, three of them after hours,
   across SIGKILL, clean restarts, power cuts and model limits, at $0 (57, 838, 803 and 277 answered calls in the first four). A goal keeps its own record (`src/goals/record.ts`: what its tools did, pages read, its plan, whether it read outside text) and every

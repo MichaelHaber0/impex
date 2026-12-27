@@ -59,6 +59,7 @@ const HELP = [
   "  /deleted              deleted conversations; /restore <key> brings one back",
   "  /schedule             list scheduled tasks (they run while `npm run agent` or `npm run telegram` is running)",
   "  /goals                background goals IMPEX is working on by itself",
+  "  /goal <what>          a goal that does not stop until the whole of it is done well; /goal stop, /goal resume",
   "  /ops                  missions, queue, what is waiting for you, cost and the emergency stop in one view",
   "  /halt [why]           emergency stop: nothing that changes anything runs until /unhalt",
   "  /unhalt               lift the emergency stop",
@@ -72,7 +73,7 @@ const HELP = [
 export function parseInput(line: string): Input {
   const t = line.trim();
   if (!t) return { type: "empty" };
-  if (!t.startsWith("/")) return { type: "message", text: t };
+  if (!t.startsWith("/") || /^\/goal(?:\s|$)/i.test(t)) return { type: "message", text: t };
   const [name = "", ...rest] = t.slice(1).split(/\s+/);
   const arg = rest.join(" ").toLowerCase();
   return arg ? { type: "command", name: name.toLowerCase(), arg } : { type: "command", name: name.toLowerCase() };

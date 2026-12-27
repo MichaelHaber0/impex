@@ -23,6 +23,7 @@ export const manage = z
     prompt: z.string().min(1).max(10000).optional(),
     cron: z.string().min(1).max(100).optional(),
     enabled: z.boolean().optional(),
+    full: z.boolean().optional(), // a goal started with /goal (ADR-0448)
     private: z.boolean().optional(), // a goal from the PC whose task there held business data (S-02)
   })
   .strict();
@@ -69,7 +70,7 @@ async function act(app: App, m: Manage, now: () => number, freeOnly: boolean): P
       const maxRounds = Math.min(m.sessions ?? app.config.goals.maxRounds, app.config.goals.maxRounds);
       const maxHours = m.hours ? Math.min(m.hours, 720) : undefined;
       const mine = m.private === true || held === true;
-      return { status: 200, data: { ok: true, text: inTaskScope(mine, () => addGoal(app.goals, { title: title.slice(0, 80), objective: freeOnly ? withoutPaid(objective) : objective, maxRounds, ...(maxHours ? { maxHours } : {}), ...(outside ? { outside, ask: said ?? "" } : {}) })) } };
+      return { status: 200, data: { ok: true, text: inTaskScope(mine, () => addGoal(app.goals, { title: title.slice(0, 80), objective: freeOnly ? withoutPaid(objective) : objective, maxRounds, ...(m.full ? { full: true } : {}), ...(maxHours ? { maxHours } : {}), ...(outside ? { outside, ask: said ?? "" } : {}) })) } };
     }
     if (m.kind === "goal") {
       const id = need(m.id, "id");

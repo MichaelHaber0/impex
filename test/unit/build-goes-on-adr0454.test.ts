@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { GOAL_RUN } from "../../src/goals/store.ts";
 import { filesOfCommand } from "../../src/models/command-files.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { Tool } from "../../src/tools/registry.ts";
@@ -139,4 +140,18 @@ test("ADR-0454: what he writes in the meantime counts: \"leave the levels\" is n
   const r = await t.run({ inbox: () => said.splice(0), onStep: () => { said.push("That is enough, leave the levels out"); } });
   assert.match(r.text, /stay out/);
   assert.ok(!t.log().some((l) => l.event === "build_goes_on"));
+});
+
+test("ADR-0454: a goal's run goes past a fault, but is not held or pushed here: the goal has its own rounds and its own waiting", async () => {
+  const run = { unattended: GOAL_RUN, request: ORDER };
+  const limited = setUp([plan("in_progress", "pending"), part("menu"), limit(20 * 60_000), limit(20 * 60_000)], { env: { IMPEX_AUTONOMY: "auto" } });
+  await assert.rejects(limited.run(run), /limit/);
+  const lazy = setUp([plan("in_progress", "pending"), part("menu"), ...Array.from({ length: 6 }, () => ({ reply: "The menu is made. The levels are still to come." }))], { env: { IMPEX_AUTONOMY: "auto" } });
+  assert.equal((await lazy.run(run)).status, "incomplete");
+  for (const t of [limited, lazy]) assert.ok(!t.log().some((l) => l.event === "build_waits_for_model" || l.event === "build_goes_on"));
+  const broken = setUp([plan("in_progress", "pending"), part("menu"), part("levels"), plan("done", "done"), { reply: "The game has its menu and levels." }], { env: { IMPEX_AUTONOMY: "auto" } });
+  let hits = 0;
+  const r = await broken.run({ ...run, onStep: () => { if (++hits === 1) throw new TypeError("the window is gone"); } });
+  assert.equal(r.status, "done");
+  assert.deepEqual(broken.made, ["menu", "levels"], "once each");
 });

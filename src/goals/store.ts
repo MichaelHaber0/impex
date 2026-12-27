@@ -8,6 +8,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { Plan } from "../brain/plan.ts";
 import type { Refuted } from "./acceptance.ts";
+import { MAX_INTERRUPTED_FULL } from "./full.ts";
 import type { Deed } from "./record.ts";
 import { keptPrivate } from "../models/private-data.ts";
 
@@ -111,6 +112,12 @@ export interface Goal {
   modelWaits?: number;
   /** Its words were written while Michael's business data was held: every session and every list that shows it is private (S-02, E-1498). */
   private?: true;
+  /** Started with "/goal" (ADR-0448, full.ts): it goes on until the whole of it is done and its final check finds nothing. */
+  full?: true;
+  /** full: the last session gave up, and the next one is looking for another way before he is told. */
+  gaveUp?: true;
+  /** full: he was told that a fault holds it up; cleared by the next session that runs. */
+  heldUp?: true;
 }
 
 /** restart: IMPEX died in the session; stopped: shut down cleanly; timeout: ran too long; failed: a model or service fault. */
@@ -129,7 +136,7 @@ export const interruptedWait = (n: number): number => (n <= 1 ? 0 : Math.min(60,
 export const workedMs = (g: Goal, now: number): number => Math.max(0, (g.paused ? Date.parse(g.paused.at) : now) - Date.parse(g.startedAt ?? g.createdAt) - (g.offMs ?? 0));
 
 export interface GoalStore {
-  add(g: { title: string; objective: string; ask?: string; own?: true; outside?: boolean; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): Goal;
+  add(g: { title: string; objective: string; ask?: string; own?: true; outside?: boolean; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string; full?: boolean }): Goal;
   list(): Goal[];
   get(id: string): Goal | undefined;
   /** Active goals whose next session is due, oldest first. */
@@ -212,11 +219,11 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     renameRetry(tmp, file);
   };
   return {
-    add({ title, objective, ask, own, outside, maxRounds, maxHours, parentSession, dueAt }) {
+    add({ title, objective, ask, own, outside, maxRounds, maxHours, parentSession, dueAt, full }) {
       const goal: Goal = {
         id: `g_${randomBytes(4).toString("hex")}`, title: title.trim(), objective: objective.trim(), ...(ask?.trim() || outside ? { ask: ask?.trim() ?? "" } : {}), ...(own || (ask?.trim() && !outside) ? { own: true } : {}), ...(outside ? { outside } : {}), status: "active",
         createdAt: stamp(), updatedAt: stamp(), rounds: 0, maxRounds, costUsd: 0, notes: "", nextRunAt: stamp(), errors: 0,
-        startedAt: stamp(), ...(maxHours ? { maxHours } : {}), ...(dueAt ? { dueAt } : {}),
+        startedAt: stamp(), ...(maxHours ? { maxHours } : {}), ...(dueAt ? { dueAt } : {}), ...(full ? { full: true as const } : {}),
         history: [{ at: stamp(), event: "queued" }],
         ...(parentSession ? { parentSession } : {}),
         ...keptPrivate(title, objective, ...(ask?.trim() ? [ask] : [])),
@@ -254,7 +261,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       delete goal.paused;
       // A fresh allowance is one of checks too: a goal that ended because they were used up would end the same way at once, whatever
       // it repaired (E-1434). What an audit refuted (`unproven`) stays until an audit clears it; what one confirmed is looked at again.
-      if (!wasPausedOnly) for (const used of ["audits", "disputes", "confirmed", "auditMisses", "refusals", "programRefusals", "modelWaits"] as const) delete goal[used];
+      if (!wasPausedOnly) for (const used of ["audits", "disputes", "confirmed", "auditMisses", "refusals", "programRefusals", "modelWaits", "gaveUp", "heldUp"] as const) delete goal[used];
       // Something new from him is work again, also when only the last check was still to come (E-1562).
       if (goal.claim && (!wasPausedOnly || said?.trim())) { delete goal.claim; delete goal.cutOff; }
       Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp(), offMs: undefined }), ...(notes !== undefined ? { notes, ...keptPrivate() } : {}), ...(said?.trim() ? { answers: [...(goal.answers ?? []), said.trim().slice(0, 1_000)].slice(-8), ...keptPrivate(said) } : {}) });
@@ -327,7 +334,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
         const n = (goal.interrupted ?? 0) + 1;
         goal.interrupted = n;
         goal.cutOff = { round, at: stamp(), reason: "restart" };
-        if (n >= MAX_INTERRUPTED) {
+        if (n >= (goal.full ? MAX_INTERRUPTED_FULL : MAX_INTERRUPTED)) {
           goal.status = "failed";
           goal.needs = `IMPEX stopped (a crash or a restart) in ${n} work sessions of this goal in a row, so it was not started again: it may be what takes IMPEX down.`;
         } else goal.nextRunAt = new Date(now() + interruptedWait(n)).toISOString();

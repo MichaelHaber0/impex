@@ -186,3 +186,14 @@ export function withoutHandles(reply: string, steps: readonly Step[]): string {
   const gone = (all: string, id: string) => (ids.has(id.toLowerCase()) ? "" : all);
   return kept.replace(ID_IN_BRACKETS, gone).replace(ID, gone).replace(/(?<![ \t])[ \t]+$/gm, "").trim();
 }
+
+/** A long text in pieces of at most `most` characters, cut at a line's end where one is near: the broker takes 20,000 in one message (E-2422). */
+export function inParts(text: string, most: number): string[] {
+  const out: string[] = [];
+  for (let rest = text; rest;) {
+    const line = rest.length > most ? rest.lastIndexOf("\n", most - 1) + 1 : 0, at = rest.length <= most ? rest.length : line > most / 2 ? line : most;
+    out.push(rest.slice(0, at));
+    rest = rest.slice(at);
+  }
+  return out;
+}
