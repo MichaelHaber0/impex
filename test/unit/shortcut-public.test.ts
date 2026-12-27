@@ -96,6 +96,7 @@ test("after one was made, what they say about \"it\" changes that one, and anyth
   assert.equal(talk("make it louder", { ...MADE, history: [...MADE.history, ...chat("thanks", "You're welcome.")] }), "change", "still the last thing that was made");
   assert.equal(talk("make it louder", { ...MADE, history: chat("what's the weather", "Sunny.", "Split the Bill: Works out the tip.\nTap the file, then Add Shortcut.").map((m, i) => (i === 2 ? { ...m, role: "assistant" } : m)) }), "change");
   assert.equal(talk("make it shorter", { ...MADE, history: [...MADE.history, ...chat("make me a pdf about dogs", "Here.\n[Sent Dogs.pdf]")] }), undefined, "now it means the PDF");
+  for (const kind of ["haha love it, good job", "well done, see you tomorrow"]) assert.equal(talk(kind, MADE), undefined, kind);
   assert.equal(talk("make the bill shortcut round up", { ...MADE, history: [...MADE.history, ...chat("make me a pdf about dogs", "Here.\n[Sent Dogs.pdf]")] }), "change", "but its name does not");
 });
 
@@ -371,7 +372,7 @@ test("the strongest free model plans, and one whose plan came back twice lets an
   assert.deepEqual(asked.slice(0, 3), ["big", "big", "small"]);
   assert.equal(s.made().length, 1);
   asked.length = 0;
-  await s.say(alice, "what is the capital of Peru?");
+  await s.say(alice, "haha love it, good job");
   assert.equal(asked[0], "small", "an ordinary message goes where it always went");
 });
 
@@ -466,7 +467,8 @@ test("\"forget that\" after a shortcut was made means the shortcut, not a note a
 test("the privacy page says what leaves for the signer, and what never does", () => {
   const page = readFileSync(new URL("../../src/public/web/privacy.html", import.meta.url), "utf8").replace(/<[^>]*>/g, "");
   assert.match(page, /shortcut[^.]*signing service/);
-  assert.match(page, /phone numbers, email addresses, street addresses and keys are left out/);
+  assert.match(page, /leaves out the phone numbers, email addresses, street addresses, keys and codes it recognizes/);
+  assert.match(page, /does not recognize everything/); // a name, or a password that is an ordinary word
   assert.match(page, /Private mode sends nothing there/);
 });
 
@@ -503,7 +505,7 @@ test("a shortcut file they send is explained from what is in it, and can be aske
   await s.say(alice, "is that shortcut safe?");
   const later = s.asked.at(-1)!;
   assert.ok(names(later).includes("read_file"));
-  assert.match(later.messages[0]!.text, /Free Wifi\.shortcut/);
+  assert.match(later.messages.find((m) => /^Saved context/.test(m.text))!.text, /Free Wifi\.shortcut/);
 });
 
 test("one of theirs with the name of one made here is kept beside its plan, and names keep the letters of every language", async (t) => {

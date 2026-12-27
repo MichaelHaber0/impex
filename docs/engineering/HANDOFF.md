@@ -17,13 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-24: iPhone shortcuts people ask for, made, described and explained (Claude Code, branch claude/project-thread-nxokao, PR 209; ADR-0384, E-1650..E-1656)
+## 2026-12-27: iPhone shortcuts people ask for, made, described and explained (Claude Code, branch claude/project-thread-nxokao, PR 209; ADR-0384, E-1650..E-1659)
 - Changed: new `src/shortcuts/` (plan, checks, Apple's file, signing, reader, tools) and `src/public/shortcuts.ts`; both lines offer `make_shortcut` and `read_shortcut`. A tool may give a `card` (its own words for the person, added by the code) and a `brief` (its short form for a small window). The public loop: `conversation.ts` (one nudge, two more rounds, another model), `model-gate.ts` (`hard`).
-- Verified: type check; all unit tests on Linux (4,238: 4,231 pass, 7 skipped; models and signer mocked there); the seven offline evals; `test/live/shortcuts.live.test.ts` 9 of 10: Wikipedia answered 429 twice (its limit on the container's shared address; the same page answered 200 in between; all 10 passed in an earlier run).
+- Verified (joined tree, 637 test files: 7,168 pass, 19 skipped, 0 fail; type check); the seven offline evals. Models and signer are mocked in the tests. On 12-24 `test/live/shortcuts.live.test.ts` 9 of 10: Wikipedia answered 429 (its limit on the shared address of the container).
 - Live, in a container without a key: the signer, the data addresses, 90 wishes on two small free models (`docs/evals/shortcuts-live-2026-12-24.md`), the owner's agent twice.
 - Not verified: a real iPhone (E-1654), the deployed pool of models, the server.
 - Deploy: egress hosts sign.shortcuty.app, www.icloud.com, cvws.icloud-content.com (`deploy/impex-egress.service`). Setting `IMPEX_SHORTCUT_SIGNER` (default on, `off` = words only). No migration. The public line and the owner's line both change; the broker does not.
-- Contains PRs 205 and 204 as they were on 12-23: join after deploy step 2. Next free: E-1657, ADR 0385.
+- Independent review of 12-27: its points are in with `test/unit/shortcut-safety.test.ts` (E-1657; what stays is E-1658). Joined with the release commit 82e54c0c (PR 357). While a shortcut is planned the instructions no longer name tools that are not offered then. Next free: E-1660, ADR 0385.
 
 ## 2026-12-27: what the public line's own lists show is known to the web tools (Claude Code, branch claude/project-thread-yx0ody; E-2243)
 - Changed: `src/public/plans.ts`, `reminders.ts`, `snooze.ts`, `work.ts`, wired in `conversation.ts`. PR 254 carries the `plans.ts` part too: the same lines, keep one.

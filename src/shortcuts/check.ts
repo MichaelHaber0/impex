@@ -18,6 +18,13 @@ export interface Checked {
 const LIMIT_MS = 8_000;
 const MOST = 6;
 const MAX_ANSWER = 1_000_000;
+/** So many entries are read: a megabyte of "[]," would become 40 MB, six of them more than the public line has. */
+const MOST_ENTRIES = 20_000;
+function tooMany(json: string): boolean {
+  let n = 0;
+  for (let i = 0; i < json.length; i++) { const c = json[i]; if ((c === "," || c === ":" || c === "[" || c === "{") && ++n > MOST_ENTRIES) return true; }
+  return false;
+}
 
 /** Answer JSON without a key or an account (each tried on 2026-12-23; the live test tries them again). */
 export const FREE_DATA = [
@@ -28,6 +35,35 @@ export const FREE_DATA = [
   "a quote https://zenquotes.io/api/random (1.q, 1.a)",
   "a cat fact https://catfact.ninja/fact (fact)",
 ];
+/** The services IMPEX itself names: nothing there does anything, and a typed word may go there. */
+export const OWN_SERVICES: ReadonlySet<string> = new Set(FREE_DATA.flatMap((d) => URL.parse(/https:[^\s{]+/.exec(d)![0])?.hostname ?? []));
+
+/** Words of an address that does something as soon as it is asked, wherever they stand: a door opens, an order goes out, a webhook runs. */
+const ONLY = new Set("trigger webhook webhooks hook hooks toggle unlock arm disarm remove cancel reorder unsubscribe optout logout signout reboot restart shutdown activate deactivate confirm checkout rsvp vote execute exec invoke keypress submit".split(" "));
+/** Words that are things as well ("/stop/1234/arrivals", "order=desc"): at the end of the path, or as what a switch is set to. */
+const DOES = new Set([...ONLY, ..."open close lock start stop pause run on off turn set send publish push add delete buy pay cart verify accept approve decline reject checkin subscribe reset enable disable book reserve donate transfer press command action wake ring notify order launch".split(" ")]);
+/** More of them, for an address whose answer nobody reads: then it is there for what it does. */
+const MORE = new Set("update create insert append extend grant release raise lower lift play skip mute dim boost brew boil heat feed up down sync print call sms text mail email whatsapp ping log record".split(" "));
+const SWITCH = new Set("state turn switch power relay light led lamp mode cmd cmnd command action do status value door gate alarm fan heat plug outlet pump device".split(" "));
+const FLAG = new Set([...ONLY, ..."open close lock on off run order buy send publish delete reset wake ring".split(" ")]);
+const wordsOf = (s: string) => s.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z]+/).filter(Boolean);
+/** Trying such an address here would do it now, and only the person's own tap may. `unread`: no part of its answer is used. */
+export function doesSomething(address: string, unread = false): boolean {
+  const u = URL.parse(address);
+  if (!u || OWN_SERVICES.has(u.hostname)) return false;
+  let path = u.pathname;
+  try { path = decodeURIComponent(path); } catch { /* as it stands */ }
+  const parts = path.split("/").filter(Boolean);
+  return parts.some((part, i) => {
+    const words = wordsOf(part);
+    // The title of an article: "how-to-open-a-bank-account", "order-tariffs.html".
+    if (/\.(?:html?|xml|rss)$/i.test(part) || (words.length > 3 && !DOES.has(words[0]!))) return false;
+    return /formResponse/.test(part) || words.some((w) => ONLY.has(w) || (i >= parts.length - 2 && (DOES.has(w) || (unread && MORE.has(w)))));
+  }) || [...u.searchParams].some(([name, value]) => {
+    const n = name.toLowerCase().replace(/[^a-z]/g, "");
+    return (SWITCH.has(n) && wordsOf(value).some((w) => DOES.has(w))) || (FLAG.has(n) && /^(?:1|true|yes|on|now|submit)?$/i.test(value));
+  });
+}
 
 // ---- What the shortcut wants from each answer ----
 interface Want { path: string; said: string; as?: "list" | "words" }
@@ -157,7 +193,7 @@ function firstValue(v: unknown, depth = 0): string | undefined {
 async function dataAt(res: Response): Promise<unknown> {
   if (!/\bjson\b|^text\/plain\b/i.test(res.headers.get("content-type") ?? "")) return void (await res.body?.cancel().catch(() => {}));
   const { text, cut } = await readCapped(res, MAX_ANSWER);
-  if (cut || !/^\s*[[{]/.test(text)) return undefined;
+  if (cut || !/^\s*[[{]/.test(text) || tooMany(text)) return undefined;
   try { return JSON.parse(text) as unknown; } catch { return undefined; }
 }
 
@@ -176,7 +212,7 @@ async function ask(load: Load, { address, sure }: Filled, fetch: typeof globalTh
   if (res.status === 401 || (res.status >= 400 && KEY_WORDS.test(text.slice(0, 3_000)))) return { problems: [NEEDS_KEY] };
   if (res.status === 429 || res.status >= 500 || res.status === 403 || res.status === 408) return { untried: `it answered ${res.status} just now` };
   if (!res.ok) return sure ? { problems: [`it answered ${res.status}, so there is nothing to load there. Use another address you know works`] } : { untried: `it answered ${res.status}${said}` };
-  if (cut) return { untried: "its answer is very long" };
+  if (cut || tooMany(text)) return { untried: "its answer is very long" };
   let answer: unknown;
   try { answer = JSON.parse(text); } catch { return { problems: [isFeed(text) ? `it is a news feed, no JSON. Read it with ${JSON.stringify({ do: "news", url: load.step.url, ...(load.step.save_as ? { save_as: load.step.save_as } : {}) })}` : "its answer is not JSON. For the words of a page use page_text; for data use another address you know answers JSON"] }; }
   const wrong = [...new Set(load.wants.flatMap((w) => unfit(answer, w) ?? []))];
@@ -219,6 +255,7 @@ export async function tryAddresses(steps: readonly Step[], o: { fetch: typeof gl
       const host = real && URL.parse(real.address)?.hostname;
       if (!real || !host) return onlyRef(url) ? undefined : add(out.untried, `${url} (only the phone knows what goes into it)`);
       if (isBlockedHost(host)) return add(out.untried, `${url} (it is in the person's own network)`);
+      if (doesSomething(real.address, !load.wants.some((w) => w.path))) return add(out.untried, `${url} (asking it could set something off)`);
       if (i >= MOST || o.may?.(real.address) === false) return add(out.untried, url);
       try {
         const tried = await ask(load, real, o.fetch, signal);
@@ -229,7 +266,7 @@ export async function tryAddresses(steps: readonly Step[], o: { fetch: typeof gl
     }),
     ...pages.slice(0, MOST).map(async ({ step, url, address, sure }) => {
       const page = URL.parse(address);
-      if (!page || isBlockedHost(page.hostname) || o.may?.(address) === false) return;
+      if (!page || isBlockedHost(page.hostname) || doesSomething(address, step.do === "open_link") || o.may?.(address) === false) return;
       if (step.do === "news") return isNews(page, url, sure);
       try {
         const { res } = await fetchPublicFollowing(page, { fetch: o.fetch, signal });

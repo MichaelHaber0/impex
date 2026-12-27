@@ -16,8 +16,9 @@ description that promises what no step does.
    to the model with the steps to write. A plan that does not do what its description or name says is not built.
 3. **A good name and description are rules in code**: at most 5 words and 30 letters, sayable to Siri, no two alike; one sentence of at most
    140 characters with what the person gets, spoken to them ("your", never "my").
-4. **Signed for free** by `sign.shortcuty.app` (no key). It is a stranger's server, so nothing private goes there: numbers, addresses, keys and
-   private places in a plan become questions the phone asks while the shortcut is added. A private account gets words only. The signed file is
+4. **Signed for free** by `sign.shortcuty.app` (no key). It is a stranger's server, so numbers, addresses and private places in a plan become
+   questions the phone asks while the shortcut is added, and a key or a code is refused (`src/shortcuts/private.ts`). Only known forms are
+   found: a name, the text of a message or a password that is an ordinary word does go there, and the privacy page says so. A private account gets words only. The signed file is
    opened and compared with the plan before it is handed on. `IMPEX_SHORTCUT_SIGNER` names another signer or `off`.
 5. **Without a file there are words** to paste into Apple's "Describe a Shortcut": when signing fails or is off, when they ask for text, or
    when a step can only be made on the phone.

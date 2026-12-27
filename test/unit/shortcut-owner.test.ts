@@ -119,6 +119,7 @@ test("a plan that was refused and then put right counts as done, also under a be
   const refused: StepRecord = { ...step("make_shortcut", { name: "Bill", steps: [] }, "Nothing was made yet.", false), rejected: true };
   assert.equal(taskEvidence([refused, made()]).ok, true);
   assert.equal(taskEvidence([refused]).ok, false);
+  assert.equal(taskEvidence([refused, made("Morning Alarm")]).ok, false, "another shortcut is not this one");
 });
 
 // ---------------------------------------------------------------- the paired iMessage line, Photon and the signer pretended
@@ -148,7 +149,7 @@ test("asked for by iMessage: the signed file arrives under its own name, and one
   assert.deepEqual(signer.calls.map((c) => new URL(c.url).hostname), ["sign.shortcuty.app"]);
   const out = replies(sent);
   assert.deepEqual(out.map((c) => c.type), ["text", "attachment"], "no question first: a file for him changes nothing");
-  assert.match(out[0]!.text!, /^Here's your shortcut!\n\nSplit the Bill: Works out the tip and what each person pays\.\nTap the file, then Add Shortcut\./);
+  assert.match(out[0]!.text!, /^Here's your shortcut!\n\nSplit the Bill\.shortcut\n\nSplit the Bill: Works out the tip and what each person pays\.\nTap the file, then Add Shortcut\./);
   assert.doesNotMatch(out[0]!.text!, /v1\/artifacts|IMPEX's check/);
   assert.deepEqual(uploads.map((u) => u.name), ["Split the Bill.shortcut"]);
   assert.match(JSON.stringify(readPlist(shortcutIn(uploads[0]!.bytes))), /is\.workflow\.actions\.showresult/);
@@ -190,7 +191,7 @@ test("a model with a small window gets every step in a short form that fits, and
   const offered = async (room: number | undefined, env: Record<string, string> = {}) => {
     const r = rig(() => say("ok"), { env });
     if (room) (r.model as { maxRequestChars?: number }).maxRequestChars = room;
-    try { await ask(r.app, "Make me a shortcut that splits the bill."); return r.model.lastRequest!; } finally { r.close(); }
+    try { await ask(r.app, "Make me a shortcut that splits the bill."); return r.model.firstRequest!; } finally { r.close(); }
   };
   const specOf = (req: { tools?: ToolSpec[] | undefined }) => req.tools!.find((t) => t.name === "make_shortcut")!;
   // 15,000 characters: Groq's free 8,000 tokens a minute (ADR-0282). 28,000 and 60,000: the next larger free ones.

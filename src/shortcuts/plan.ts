@@ -3,7 +3,6 @@
 // nobody sees, "15%" that a sum would read as 15, an event without an end. Nothing private goes into the steps, because an
 // outside service signs the file: numbers, addresses, people and keys become questions the phone asks while it is added.
 import { NotAttempted } from "../tools/outcome.ts";
-import { containsCredential, redactRecord } from "../shared/logger.ts";
 import { phoneClock } from "../iphone/jobs.ts";
 import { Build, SPECIAL, dataPath, detailsOf, isNumber, label, measure, nameKey, onlyRef, parseSum, refs, sortOfDetail, type Action, type Question, type Ref, yours } from "./build.ts";
 import { LANGUAGE_NAMES, languageCode, languageSaid, voice } from "./languages.ts";
@@ -11,6 +10,7 @@ import { shortcutDescription, shortcutName } from "./names.ts";
 import { afterTimer, dayHeat, degrees, drawn, forToday, freeNames, isDrawn, keepsOut, lineByLine, oneStart, siteSearch, switchesSaid, toPerson, typed, unseenWords, whichList } from "./meant.ts";
 import { clockIn, onlyWhen, readStart, runsByItself, sharedSort, type Start } from "./starts.ts";
 import { COMPARE, FIELDS, KINDS, howWritten, newsAbout, type Field, type Kind, type Step } from "./steps.ts";
+import { isSecret, privateIn, withoutPrivate } from "./private.ts";
 import { phoneTime } from "./times.ts";
 import { EXAMPLE, OPENS, Problems, closeBlocks, readSteps, refsOf, startInSteps, renameRefs, lengthOf, sameUnit, sameValue, type Line } from "./draft.ts";
 import { RESULT, albums, appleTranslates, askedDates, batteryWay, cameras, clockUnits, collages, dateSums, emptyBranches, feeds, gives, howToGet, keptByName, lengths, mapApp, nameResults, namedDate, namedPerson, nextEvents, notHere, notOther, oneValue, ownScreenshot, passwords, phoneLists, rainToday, randomOnes, remindNow, sameDays, sameHours, samePerson, sameAddress, samePlace, searches, shared, songs, stopIfNothing, timers, toKnow, travelTimes, waits, wayBack, wording, type Fresh } from "./slips.ts";
@@ -122,12 +122,13 @@ export function readPlan(draft: Draft): Plan {
   if ("problem" in name) problems.add(name.problem);
   const description = shortcutDescription(says, "name" in name ? name.name : "", used, start);
   if ("problem" in description) problems.add(description.problem);
+  else if (isSecret(description.description)) problems.add("a key, password or card number must not stand in the description");
   const missing = switchesSaid(says, used);
   if (missing) problems.add(missing);
   for (const know of toKnow(lines.map((l) => l.step))) limits.add(know);
 
   const b = new Build({ variables: needVariables(lines), input: sharedSort(start.what) });
-  if ("description" in description) b.add("is.workflow.actions.comment", { WFCommentActionText: description.description });
+  if ("description" in description) b.add("is.workflow.actions.comment", { WFCommentActionText: withoutPrivate(description.description) });
   for (const step of runsByItself(start) ? onlyWhen(start) : []) KINDS[step.do]!.make(step, b);
   for (const line of lines) {
     if (!line.bad) for (const p of meaning(line.step, b)) problems.at(line, p);
@@ -402,27 +403,7 @@ function keepGoing(step: Step, b: Build) {
 }
 
 // ---- Private things ----
-const EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/u;
-const DIGITS = /(?<![\p{L}\p{N}.,:/{=_-])\+?\(?\d[\d ().-]{5,18}\d(?![\p{L}\p{N}:/}]|[.,-]\d)/u;
-const isPhone = (s: string) => {
-  const n = s.replace(/\D/g, "").length;
-  return !/^\d{4}-\d{1,2}-\d{1,2}/.test(s) && !/^\d{1,2}([.-])\d{1,2}\1\d{2,4}$/.test(s) && (s.startsWith("+") ? n >= 8 && n <= 15 : (n >= 9 && n <= 11) || /^\d{3}-\d{4}$/.test(s));
-};
-const NOT_STREET = "minutes?|mins?|hours?|hrs?|seconds?|days?|weeks?|steps?|miles?|km|kilometers?|meters?|feet|percent|people|persons?|items?|times?|more|left|per|to|of|on|in|for|and|or|by|at|is|until|with|from|a|an|your|my|am|pm";
-const STREET = new RegExp(`\\b\\d{1,5}[a-z]?\\s+(?:(?!(?:${NOT_STREET})\\b)[\\p{L}\\d.'-]+\\s+){1,4}(?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|boulevard|blvd|court|ct|terrace|parkway|pkwy|highway|hwy|way|place|pl)\\b\\.?(?:,?\\s+(?:apt|apartment|unit|#)\\s*\\w+)?(?:,\\s*\\p{Lu}[\\p{L} .'-]+(?:,\\s*[A-Z]{2})?(?:\\s+\\d{5})?)?`, "iu");
 const OWN_PLACE = /^(?:(?:my|our)\s+)?(home|house|work|workplace|office|school|gym|mosque|church|synagogue)$/i;
-const isSecret = (s: string) => containsCredential(s) || redactRecord(s, []) !== s || /\b(?:\d{4}[ -]?){3}\d{4}\b/.test(s);
-
-/** The first private detail in a text, with the question that stands in for it. */
-function privateIn(t: string): { found: string; name: string; question: string } | undefined {
-  const email = EMAIL.exec(t)?.[0];
-  if (email) return { found: email, name: "email address", question: "Which email address should it use?" };
-  const street = STREET.exec(t)?.[0].trim();
-  if (street) return { found: street, name: "address", question: "Which address should it use?" };
-  const phone = [DIGITS.exec(t)?.[0].trim(), /(?<=^(?:tel|sms|facetime(?:-audio)?):(?:\/\/)?)\+?\d{7,15}/i.exec(t)?.[0]].find((p) => p && isPhone(p));
-  return phone ? { found: phone, name: "phone number", question: "Which phone number should it use?" } : undefined;
-}
-
 /** Private details become questions the phone asks while the shortcut is added. Returns the answers the card may show. */
 function hidePrivate(lines: Line[], fresh: Fresh, problems: Problems): Map<string, string> {
   const answers = new Map<string, string>();
@@ -441,13 +422,14 @@ function hidePrivate(lines: Line[], fresh: Fresh, problems: Problems): Map<strin
   };
   const clean = (text: string, n: number): string => {
     let t = text;
-    for (let p = privateIn(t); p; p = privateIn(t)) t = t.replace(p.found, ask(n, p.name, p.question, p.found));
+    for (let p = privateIn(t); p; p = privateIn(t)) t = t.replace(p.found, ask(n, p.name, p.question, p.said));
     return t;
   };
   for (const line of lines) {
     const { step, n } = line;
     // What the person would type themselves is said in the reply and is not in the file.
     if (step.do === "setup" && step.value && (refs(step.value).length || privateIn(step.value) || isSecret(step.value))) { if (!refs(step.value).length && !isSecret(step.value)) answers.set(step.question!, step.value); delete step.value; }
+    if (step.save_as && privateIn(step.save_as)) { problems.at(line, "save_as must not hold a phone number or an address: use a plain name such as number"); continue; }
     if (FIELDS.some((f) => (f === "options" ? step.options ?? [] : [step[f] ?? ""]).some(isSecret))) {
       problems.at(line, `a key, password or card number must not stand in a shortcut. Put {"do":"setup","question":"What is your key?","save_as":"key"} first and use {key}`);
       continue;
@@ -469,7 +451,7 @@ function whereTo(step: Step, to: string, ask: (name: string, question: string, s
   if (step.do === "message" || step.do === "call") return privateIn(to) ? "the right person" : to;
   if (step.do === "email") {
     if (/^(?:me|myself|mine)$/i.test(to)) return ask("my email", "What is your email address?");
-    return EMAIL.test(to) ? to : ask("email address", `What is the email address of ${yours(to)}?`);
+    return privateIn(to)?.name === "email address" ? to : ask("email address", `What is the email address of ${yours(to)}?`);
   }
   if (!["directions", "travel_time", "weather", "forecast"].includes(step.do)) return to;
   const own = OWN_PLACE.exec(to)?.[1]!.toLowerCase();

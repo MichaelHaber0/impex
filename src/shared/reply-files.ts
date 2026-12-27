@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 /** A link to something IMPEX made, as it stands in a reply: `[name](/v1/artifacts/<id>)`. */
-export const DOWNLOAD_LINK = /\[([^\]\n]+)\]\((\/v1\/artifacts\/([a-f0-9-]{36}))\)/g;
+export const DOWNLOAD_LINK = /\[([^\]\n]{1,300})\]\((\/v1\/artifacts\/([a-f0-9-]{36}))\)/g;
 
 /** For a chat that gets the file itself: a download link alone on its line goes, one inside a sentence leaves the file's name. */
 export const withoutDownloadLinks = (reply: string): string => reply

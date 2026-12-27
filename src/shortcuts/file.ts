@@ -127,7 +127,7 @@ export function shortcutIn(file: Buffer, max = MAX_OPEN): Buffer {
   for (let i = 0, have = 0; have < size; i++) {
     if (i >= count) throw bad();
     const [raw, packed] = [file.readUInt32LE(table + i * 40), file.readUInt32LE(table + i * 40 + 4)];
-    if (!raw || raw > most || at + packed > file.length) throw bad();
+    if (!raw || raw > most || raw > size - have || at + packed > file.length) throw bad(); // `most` is the sender's own number
     const part = file.subarray(at, at + packed);
     const plain = raw === packed ? part : unLzfse(part, raw);
     if (plain.length !== raw) throw bad();

@@ -3,15 +3,19 @@
 // published reference (github.com/lzfse/lzfse) and checked against that library. Every length is checked: a file may be hostile.
 const broken = () => new Error("This compressed data is damaged.");
 
+/** Apple's encoder puts at least 40,000 bytes into a block before it begins the next one. Each block costs four tables, however little is in it. */
+const LEAST = 10_000;
+
 /** Unpacks a whole stream; more than `max` bytes is refused. */
 export function unLzfse(src: Buffer, max: number): Buffer {
   const out: Out = { bytes: Buffer.alloc(Math.min(max, Math.max(4096, src.length * 4))), length: 0, max };
-  for (let p = 0; ;) {
+  for (let p = 0, blocks = 1; ; blocks++) {
     if (p + 4 > src.length) throw broken();
     const magic = src.toString("latin1", p, p + 4);
     if (magic === "bvx$") return out.bytes.subarray(0, out.length);
     if (p + 12 > src.length) throw broken();
     const raw = src.readUInt32LE(p + 4);
+    if (!raw || blocks > 1 + max / LEAST) throw broken();
     room(out, raw);
     const end = out.length + raw;
     if (magic === "bvx-") {

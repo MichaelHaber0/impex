@@ -150,6 +150,8 @@ export interface Tool<I = unknown> {
   privateFor?(input: I): boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */
   trustedResult?(text: string): boolean;
+  /** What it says when it fails is IMPEX's own text as well, so `trustedResult` judges that too: a plan sent back to be put right is nobody else's. */
+  ownErrors?: true;
   /** Narrows `untrustedOutput` by input: false when this particular call reads only trusted text (IMPEX's own source, ADR-0029). */
   untrustedFor?(input: I): boolean;
   /** A worked example of the input (JSON text), shown only after a call with invalid input, never in the always-sent spec (E-1031). */

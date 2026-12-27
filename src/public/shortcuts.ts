@@ -13,6 +13,7 @@ import { readPlist } from "../shortcuts/plist.ts";
 import { explain } from "../shortcuts/read.ts";
 import { addresses, BRIEF, DONE_RIGHT, shortcutTools } from "../shortcuts/tools.ts";
 import type { Tool } from "../tools/registry.ts";
+import { isBanter } from "../shared/small-talk.ts";
 
 /** The largest shortcut opened here, unpacked. The service has 180 MB for everybody; one of this size took under 20 MB and 70 ms. */
 const MAX_OPEN = 4_000_000;
@@ -20,6 +21,8 @@ const MAX_OPEN = 4_000_000;
 const MAX_WORDS = 6_000;
 const EXT = /\.shortcut$/i;
 export const isShortcutName = (name: string): boolean => EXT.test(name);
+/** Under that ending a kept text counts as a shortcut, and a plan as IMPEX's own: a file that is none never gets it (a long name is cut, "….shortcut.txt"). */
+export const otherName = (name: string): string => name.replace(EXT, " shortcut");
 
 // ---- What a message is about ----
 
@@ -109,7 +112,7 @@ export function shortcutTalk(o: {
     if (wanted > at) return "make"; // none was made since they asked for one
     if (SAYS.test(last.text) || (last === handed && itIs)) return itIs ? "change" : "make";
   }
-  if (!itIs || PRAISE.test(text) || OTHER_ORDER.test(text) || OTHER_THING.test(text)) return undefined;
+  if (!itIs || isBanter(text) || PRAISE.test(text) || OTHER_ORDER.test(text) || OTHER_THING.test(text)) return undefined;
   if (question) return ASKS_OF_IT.test(text) && !OF_THE_WORLD.test(text) ? "about" : undefined;
   if (EDITS.test(text) || OF_IT.test(text)) return "change";
   return last === handed && text.split(/\s+/).length <= 12 ? "about" : undefined; // "the tip is wrong", right after it

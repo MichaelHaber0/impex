@@ -217,7 +217,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_MCP_CONFIG` | `./impex.mcp.json` | a file path | PC or server | yes | The MCP servers IMPEX may start (see impex.mcp.example.json). |
 | `IMPEX_LOG_LEVEL` | `info` | debug \| info \| warn \| error | PC or server | yes | How much goes to data/log.jsonl. |
 | `IMPEX_TIMEZONE` |  | an IANA zone, e.g. America/New_York | PC or server | no | Michael's time zone for schedules and dates; unset, the machine's (New York on a UTC server). |
-| `IMPEX_SHORTCUT_SIGNER` | `https://sign.shortcuty.app/api/v1/sign` | an https URL or off | PC or server | yes | The free service that signs the iPhone shortcuts IMPEX makes, since an iPhone takes no unsigned file (ADR-0384); it sees the shortcut, never phone numbers, addresses or keys. off: only the words for Apple's own builder. |
+| `IMPEX_SHORTCUT_SIGNER` | `https://sign.shortcuty.app/api/v1/sign` | an https URL or off | PC or server | yes | The free service that signs iPhone shortcuts, since an iPhone takes no unsigned file (ADR-0384); it sees their words, without the numbers, addresses and keys IMPEX recognizes. off: only words for Apple's own builder. |
 | `IMPEX_CALENDAR_ICS` (secret) |  | your calendar's private iCal (https) address | PC or server | yes | Michael's calendar, read-only, through its private iCal address. |
 | `IMPEX_MEETING_ALERTS` | `off` | on \| off | PC or server | no | on: a heads-up before each calendar event (Michael turned these off on 2026-11-25). |
 | `IMPEX_MEETING_LEAD_MIN` | `15` | minutes | PC or server | no | How long before an event that heads-up comes. |

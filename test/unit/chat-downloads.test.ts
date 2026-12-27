@@ -36,8 +36,8 @@ test("a stored file keeps a name people read, in any language, and downloads und
     assert.throws(() => storeArtifact(dataDir, file(name)), /name/i, name);
 });
 
-test("on iMessage a download is the file itself, so its link goes and a name inside a sentence stays", () => {
-  assert.equal(toPlainText(`Splits a bill for you.\n\n[Split the Bill.shortcut](${link(1)})\n\nTap the file.`), "Splits a bill for you.\n\nTap the file.");
+test("on iMessage a download is the file itself, so its name stays and its address goes", () => {
+  assert.equal(toPlainText(`Splits a bill for you.\n\n[Split the Bill.shortcut](${link(1)})\n\nTap the file.`), "Splits a bill for you.\n\nSplit the Bill.shortcut\n\nTap the file.");
   assert.equal(toPlainText(`Your report is in [june.docx](${link(1)}), have a look.`), "Your report is in june.docx, have a look.");
   assert.equal(toPlainText("See [the page](https://a.example/v1/artifacts/x)."), "See the page: https://a.example/v1/artifacts/x.");
 });

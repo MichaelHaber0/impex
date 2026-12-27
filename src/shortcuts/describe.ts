@@ -2,6 +2,7 @@
 // Apple Intelligence), and what the person reads when it is ready. Both come from the checked steps, never from the model.
 import { label, onlyRef, refs, type Ref } from "./build.ts";
 import { hostsOf } from "./check.ts";
+import { takesAlong } from "./goes.ts";
 import type { Plan } from "./plan.ts";
 import { howToStart, startWords, type Start } from "./starts.ts";
 import { KINDS, type Step, type Words } from "./steps.ts";
@@ -57,8 +58,14 @@ export function describePrompt(plan: Plan): string {
   return [`Make a shortcut named "${plan.name}".${starts ? ` ${starts}, do this without asking first:` : ""}`, ...stepsInWords(plan)].join("\n");
 }
 
-/** What the person reads. `file`: the shortcut goes with the message; otherwise the words to paste do, after `why` there is no file. */
-export function readyCard(plan: Plan, file: boolean, why = ""): string {
+/** So many steps are said one by one. */
+const SAID = 12;
+/**
+ * What the person reads. `file`: the shortcut goes with the message; otherwise the words to paste do, after `why` there is no file.
+ * What goes where and what is deleted is read from the steps, because the description is only the model's word; `outside`: it had
+ * read text of others before, which may have put that word into its mouth, so every step is said.
+ */
+export function readyCard(plan: Plan, file: boolean, why = "", outside = false): string {
   const lines = [`${plan.name}: ${plan.description}`];
   if (file) {
     lines.push("Tap the file, then Add Shortcut. (If it opens as a file: Share, then Shortcuts.)");
@@ -68,5 +75,8 @@ export function readyCard(plan: Plan, file: boolean, why = ""): string {
   } else lines.push(...(why ? [why] : []), 'Open Shortcuts on your iPhone, tap +, choose "Describe a Shortcut" and paste this:', "```copy", describePrompt(plan), "```", "That needs an iPhone 15 Pro or newer with Apple Intelligence.");
   const hosts = hostsOf(plan.steps);
   if (hosts.length) lines.push(`It loads data from ${hosts.join(" and ")}. Your iPhone asks the first time: allow it.`);
+  for (const [what, host] of takesAlong(plan.steps)) lines.push(`It sends ${what} to ${host}.`);
+  if (plan.steps.some((s) => s.do === "delete_photos") && !/\b(?:delet|remov|eras)/i.test(plan.description)) lines.push("It deletes photos.");
+  if (outside && file) { const says = stepsInWords(plan); lines.push("What it does, step by step:", ...says.slice(0, SAID), ...(says.length > SAID ? [`and ${says.length - SAID} more steps.`] : [])); }
   return [...lines, ...howToStart(plan.start, plan.name), ...plan.limits].join("\n");
 }
