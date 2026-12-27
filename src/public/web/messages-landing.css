@@ -64,3 +64,4 @@ button, input, textarea { font: inherit; }
 .download-button { display:inline-flex; align-items:center; gap:.55rem; border:1px solid var(--accent); border-radius:999px; padding:.65rem 1.3rem; color:var(--accent); font-weight:750; text-decoration:none; }
 .download-button:hover { background:#e9f3cf; }
 .download .fine { margin:.6rem 0 0; }
+.download .fine + .download-button { margin-top:1.3rem; }

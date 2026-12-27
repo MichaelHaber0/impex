@@ -117,3 +117,16 @@ test("what a sign, a list and a field say of themselves is passed on; a box nobo
   const seen = { control: { name: "Pause 0:12", type: "Button" }, front: { app: "chrome", title: "Radio" } };
   assert.deepEqual([was(seen).loose, was(seen, true).loose, was({ ...seen, control: { name: "Pause", type: "Button" } }, true).loose], [undefined, true, undefined]);
 });
+
+test("a drawing goes out in lines with its window; the grey of the screen and of a picture comes back as a grid, a short one is refused (ADR-0444)", async () => {
+  let size = 6;
+  const { hands, asked } = start(() => ({ ok: true, grey: Buffer.alloc(size, 200).toString("base64") }));
+  await hands.strokes({ x: 5, y: 6 }, 77, [[0, 0, 9, 9]]);
+  assert.deepEqual(asked[0], { id: 1, op: "strokes", x: 5, y: 6, win: 77, strokes: [[0, 0, 9, 9]] });
+  assert.deepEqual(await hands.grey({ x: 0, y: 0, w: 12, h: 8 }, 3, 2), { w: 3, h: 2, d: new Uint8Array(6).fill(200) });
+  assert.equal((await hands.picture(Buffer.from("jpeg"), 3, 2)).d.length, 6);
+  assert.equal(asked[2]!.data, Buffer.from("jpeg").toString("base64"));
+  size = 5;
+  await assert.rejects(hands.grey({ x: 0, y: 0, w: 12, h: 8 }, 3, 2), /did not show/);
+  hands.close();
+});

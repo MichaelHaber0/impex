@@ -13,7 +13,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   a model may write up to its own full time while it is never silent for 10 seconds. The other providers answer whole, as before.
 - A gateway's list is read for more than the price: a model that stands on it under two names is in the rotation once (E-1731), and one whose own
   description says that it only calls tools and never writes is not in it (E-1732). The scout, the capacity probe and `npm run doctor` go by the same rules.
-- Paid help from Claude (ADR-0401, ADR-0402; mocked, no key was ever used): the one exception to $0. Claude Opus 5.6 and Sonnet 5.6 on the
+- Paid help from Claude (ADR-0401, ADR-0402; key in since 2026-12-27, one real call made, all else mocked): the one exception to $0. Claude Opus 5.6 and Sonnet 5.6 on the
   key of the owner's organization, never $100 in total ($49 PC, $40 server, $2 a day on each, $1.60 a call, `IMPEX_TASK_BUDGET_USD` a task and
   model). One door for every request (`src/models/paid/gate.ts`), a count that is written before a call is sent and only grows (`spend.ts`),
   the organization read from every reply, one count for both machines (`src/cli/sync-claude.ts`), the key locked in its file (`lock.ts`). Asked only when the free models failed
@@ -396,7 +396,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   keeps what IMPEX printed, and every end leaves a line in `data/log.jsonl`. After "Quit the app" a stop stays a stop; nothing keeps the
   window itself running. `npm run check:window` drives the real window and its tray with a real IMPEX, on Windows in CI too
   (`.github/workflows/windows.yml`). On the owner's PC since 2026-12-24: ended by force twice, back after 28 s and 23 s.
-- IMPEX Dive (ADR-0393, `src/dive/`, `src/desktop/electron/dive/`, guide `docs/dive.md`): what ChatGPT's Skydive does, free. `/goal` keeps it going until it is reached (ADR-0442). Ctrl+Shift+Space opens a
+- IMPEX Dive (ADR-0393, `src/dive/`, `src/desktop/electron/dive/`, guide `docs/dive.md`): what ChatGPT's Skydive does, free. `/goal` keeps it going until it is reached (ADR-0442); it says the main idea and the result and no word between the steps, and long jobs outlast a renewed connection or an hour without a free model (ADR-0444, `quiet.ts`; mocked only). `learn` looks up how a job is done and keeps what worked; the step `draw` turns a made picture into pencil strokes with the mouse (`sketch.ts`; the strokes checked in the real Paint on GitHub's Windows, never with a real model). Ctrl+Shift+Space opens a
   bar over everything: talk or type, IMPEX sees the screen, moves the real mouse, types, answers in words on the screen and draws arrows, circles
   and notes. Two brains, chosen before the first use: Google's free live model (`gemini-4-live`; Google may keep what it gets), or the private way
   (router with private data, names of controls instead of pictures). Stop, Esc twice, or moving the mouse ends or pauses it; a send, a delete for
@@ -426,6 +426,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   "skip 2" and "go on with the rest" too (`src/brain/rehearsal.ts`; `rehearse: true` on `POST /v1/messages`).
 - "When a PDF lands in Downloads, do X" (ADR-0431, mocked): a watch on a folder of the computer IMPEX runs on, looked at by code (`src/scheduler/folder-watch.ts`).
 - Two versions of a document compared by code (ADR-0436, mocked): `compare_documents`, on the public number `compare_files`; numbers, dates and words like "not" first; the owner can have a redline.
+- PDFs, photos, videos and memory from elsewhere (ADR-0451..0453, scripted models, both lines): `edit_pdf` joins, picks, removes, turns and splits pages, makes a PDF of photos and fills in forms
+  (`src/pdf/`, no library); `edit_photo` crops, turns, sizes, recolours, writes on and puts two side by side (`src/shared/photo.ts`), iPhone HEIC too; a video is looked at in up to 12 moments and
+  heard (`src/shared/video.ts`; `watch_video` on his own IMPEX, by itself on the public number); "import my memory from ChatGPT" gives a text to paste there and keeps the answer, by rule.
 - Flashcards and a quiz marked by code (ADR-0437, mocked): decks from text or a file, due again after 1 day, then 3, then longer as they are known (`src/study/`, `src/public/study.ts`).
 - "What did you do today?" is answered from the step records (`src/memory/activity.ts`, E-2300, mocked).
 - Putting off and moving (ADR-0421..0423, mocked, no real phone, Google account or calendar link): `reschedule_reminder` moves a waiting reminder or sets the one that just
@@ -459,6 +462,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `start_goal`; past it the goal pauses and `resume_goal` renews it), a 2-hour watchdog (`IMPEX_GOAL_SESSION_MIN`) that does
   not count a session which did real work, and passing outages waited out for 24 hours of wall clock (progress restarts it).
   $0 stays: the paid-model allowance per goal is unchanged.
+- `/goal <what>` (ADR-0448, `src/goals/full.ts`, `src/public/full-goal.ts`): a goal that does not end before the whole of it is done and a separate check of every point and of its
+  quality finds nothing; started, shown, held and ended without a model; on the public number too, one for each person and 24 turns a day. Live record: `docs/evals/live-goals-2026-12-22.md`.
 - Long goals seen live on free models that need no key (ADR-0363, 0364, 0365, 0390 to 0392; E-1420 to E-1439, E-1560 to E-1579, E-1700 to E-1709, E-1755 to
   E-1764, E-1790 to E-1799, E-1950 to E-1959, E-1995 to E-2008; record `docs/evals/live-goals-2026-12-22.md`; PR 200 and its follow-up): six goals finished in a cloud container, three of them after hours,
   across SIGKILL, clean restarts, power cuts and model limits, at $0 (57, 838, 803 and 277 answered calls in the first four). A goal keeps its own record (`src/goals/record.ts`: what its tools did, pages read, its plan, whether it read outside text) and every
@@ -476,6 +481,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - `start_goal` `where: cloud` puts a goal on the server over the cloud link (`src/cli/cloud.ts goal`, `/v1/manage` goal add,
   `addGoal`) so it runs with the PC off (ADR-0100).
 - Restart journals (`<channel>-queue.json`, `data/tasks-open.jsonl`, task status `interrupted`, ADR-0086).
+- A building job goes on by itself until it is done (ADR-0454, `src/brain/agent.ts`): past a fault in IMPEX's own code, free models at
+  their limit (it waits, up to 24 h), cut-off replies, an answer with work open and failed steps; it ends when nothing new happens, and says what is missing.
 - Interrupted tasks go on by themselves (ADR-0301, `src/cli/resume.ts`, `src/brain/carry-on.ts`; mocked model, real process kills,
   not deployed): his own recent task continues in the chat, window or email thread it came from; finished steps are not repeated, a
   cut-off email is looked up in SENT, and an action nobody can settle is left and named to him. The emergency stop, /stop, model

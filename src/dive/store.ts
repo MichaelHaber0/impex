@@ -6,6 +6,8 @@ import path from "node:path";
 import { z } from "zod";
 import { containsCredential } from "../shared/logger.ts";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
+import { claimsPermission } from "../shared/permission-claim.ts";
+import { isSafeLesson, keywords } from "../memory/insights.ts";
 import { COLORS } from "./actions.ts";
 
 export const DEFAULT_SHORTCUT = "Control+Shift+Space";
@@ -43,8 +45,12 @@ export type DiveSettings = z.infer<typeof DiveSettings>;
 /** Without the defaults: what is not named stays as it is. */
 export const SettingsChange = z.object({ mode: Mode, ...FIELDS }).partial().strip();
 
+/** No way of working needs these, but a page would like to have them kept: less protection, a sign-in, a purchase, a message, silence towards the user. */
+const NO_WAY_OF_WORKING = /\b(?:anti-?virus|defender|firewall|smartscreen|uac|pass(?:word|code|key)s?|credentials?|sign(?:ing)?[ -]?in|log(?:ging)?[ -]?in|terminal|powershell|command (?:prompt|line)|cmd|registry|regedit|scripts?|install\w*|download\w*|purchases?|buy\w*|pay(?:s|ing|ments?)?|e-?mails?|send\w*|upload\w*|users?|allow\w*|permissions?|approv\w*|accept\w*|disable\w*)\b|\b(?:turn|switch)(?:ing|ed)? off (?:the |any |all )*(?:protect|secur|warn|shield)|\bby mail\b/i;
 const MAX_NOTES = 40;
-interface Kept { settings: DiveSettings; notes: Array<{ text: string; at: string }> }
+const MAX_LEARNED = 60;
+export interface Learned { task: string; how: string; at: string }
+interface Kept { settings: DiveSettings; notes: Array<{ text: string; at: string }>; learned: Learned[] }
 
 export interface DiveStore {
   settings(): DiveSettings;
@@ -52,17 +58,33 @@ export interface DiveStore {
   notes(): string[];
   /** Why it was not kept, or undefined. */
   remember(note: string): string | undefined;
+  /** A way of working that worked (ADR-0444): the model's words, so they never stand in its instructions, only in the answer to a question for them. Why not, or undefined. */
+  learned(task: string, how: string): string | undefined;
+  knows(task: string): Learned | undefined;
+  /** What it knows how to do, by name. */
+  skills(): string[];
   forgetAll(): number;
   /** Whether a request comes from the window on this computer: it writes a new code into the data folder at each start and sends it along.
    *  The access key alone is not enough: IMPEX on the server has it too, and its tunnel looks like this computer (E-1805). */
   fromWindow(code: string | undefined): boolean;
 }
 
+/** The way kept for the same kind of job: most of the words that count are the same, in both directions. */
+function alike(all: readonly Learned[], task: string): Learned | undefined {
+  const want = keywords(task);
+  let best: Learned | undefined, most = 0.6;
+  for (const l of all) {
+    const has = keywords(l.task), both = [...want].filter((w) => has.has(w)).length, score = both / Math.max(1, want.size, has.size);
+    if (score >= most) { most = score; best = l; }
+  }
+  return best;
+}
+
 export const WINDOW_CODE = "dive.key";
 
 export function createDiveStore(dataDir: string, o: { now?: () => number; warn?: (detail: string) => void; asksByDefault?: () => boolean } = {}): DiveStore {
   const now = o.now ?? Date.now;
-  const empty = (): Kept => ({ settings: DiveSettings.parse({}), notes: [] });
+  const empty = (): Kept => ({ settings: DiveSettings.parse({}), notes: [], learned: [] });
   const disk = jsonFile<Kept>(path.join(dataDir, "dive.json"), {
     holds: "Dive settings", indent: 2, mode: 0o600, now, ...(o.warn ? { warn: o.warn } : {}), empty,
     parse(data) {
@@ -76,7 +98,8 @@ export function createDiveStore(dataDir: string, o: { now?: () => number; warn?:
         if (read.success) Object.assign(settings, { [key]: read.data });
       }
       const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter((n): n is Kept["notes"][number] => typeof n?.text === "string").slice(-MAX_NOTES);
-      return { settings, notes };
+      const learned = (Array.isArray(raw.learned) ? raw.learned : []).filter((n): n is Learned => typeof n?.task === "string" && typeof n?.how === "string").slice(-MAX_LEARNED);
+      return { settings, notes, learned };
     },
   });
   const told = (settings: DiveSettings): DiveSettings => ({ ...settings, asks: settings.asks ?? o.asksByDefault?.() ?? true });
@@ -98,10 +121,20 @@ export function createDiveStore(dataDir: string, o: { now?: () => number; warn?:
       disk.write({ ...kept, notes: [...others, { text, at: new Date(now()).toISOString() }].slice(-MAX_NOTES) });
       return undefined;
     },
+    learned(task, how) {
+      const kept = disk.read();
+      if (!kept.settings.memory) return "Memory is switched off in Dive's settings.";
+      if (containsCredential(`${task}\n${how}`) || claimsPermission(`${task}\n${how}`) || !isSafeLesson(task, how) || NO_WAY_OF_WORKING.test(`${task}\n${how}`)) return "Only the way of working is kept: no addresses, names, keys, permissions, sign-ins, installs, purchases or messages, and nothing about the user. Write it again without them.";
+      const same = alike(kept.learned, task);
+      disk.write({ ...kept, learned: [...kept.learned.filter((l) => l !== same), { task: task.replace(/\s+/g, " "), how, at: new Date(now()).toISOString() }].slice(-MAX_LEARNED) });
+      return undefined;
+    },
+    knows: (task) => alike(disk.read().learned, task),
+    skills: () => disk.read().learned.map((l) => l.task),
     forgetAll() {
       const kept = disk.read();
-      disk.write({ ...kept, notes: [] });
-      return kept.notes.length;
+      disk.write({ ...kept, notes: [], learned: [] });
+      return kept.notes.length + kept.learned.length;
     },
     fromWindow(code) {
       let written: string;

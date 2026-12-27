@@ -17,14 +17,46 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-27: IMPEX Dive without permission questions, with goals and password managers (Claude Code, branch claude/project-thread-ldmy06; ADR-0394, 0442, 0443)
+## 2026-12-27: a build goes on until it is done (Claude Code, branch claude/project-thread-715u7p; E-2460..E-2470, ADR-0454)
+- Cause of the owner's game that stopped on the PC: IMPEX's reader of shell commands threw on a command inside a command, and one exception ended the job. The command was not logged: very likely, not proven.
+- Changed: `src/models/command-files.ts` (the deploy thread); `src/brain/agent.ts` (`pastFault`, `waitForModel`, `pushOn`, cut-offs counted in a row), option `persist` from `src/app.ts`.
+- Verified: 14 new tests, nine red before; all 640 unit test files and the seven offline evals (scripted models).
+- After the review (E-2463..E-2470): bounds for the whole job, results and marks of a call that a fault hit, one message on the phone while it waits, an honest end when no model answers any more; 18 more tests, 17 red before.
+- Open: a price watch on the server ends when Groq's day is used up (a scheduled task, not part of this).
+
+## 2026-12-27: the account also saves the model keys from `.env` (Claude Code, branch claude/project-thread-395u7f; E-2277, ADR-0424)
+- Changed: `src/account/saved.ts`, `setKeys` in `src/config/keys.ts`. Only the free providers' names (`KEY_NAMES`); no other line of `.env` goes along, the paid Claude key neither. A lost `.env` takes no key out of the account: `account.json` holds the names (never values) that stood only there. Sealed on the PC like everything in the account.
+- Verified: account tests with the real service on 127.0.0.1 and made-up keys. Not verified: the owner's own account, not made yet.
+- Open: sign-ins (Google and other OAuth) still belong to one computer, because two computers would invalidate each other's refresh token.
+
+## 2026-12-27: /goal, a goal that does not stop before the whole of it is done well (Claude Code, branch claude/project-thread-gamt8u; E-2420, ADR-0448)
+- Changed: `src/goals/{full,words,worker,store,tools,acceptance}.ts`, `src/public/{full-goal,work,line-abilities}.ts`, a word each in `app.ts`, `manage.ts`, `cli/{cloud,commands}.ts`, `chat/hub.ts`, the window.
+- Verified: `goal-command-adr0448.test.ts`, `public-goal-adr0448.test.ts` and the unit suite (scripted models), types. Live runs on free models: `docs/evals/live-goals-2026-12-22.md`.
+- Not verified: his PC, a real phone, Windows by hand, a goal over days.
+- Limits: quality is judged by free models. On the public number a goal makes text only, one for each person, 24 turns a day.
+
+## 2026-12-27: the last release of the day: scans on Windows, "email me", repairs of the notes' features (Claude Code, branch claude/project-thread-yj3luv; E-2316..E-2319, E-2345..E-2350)
+- Changed: `src/shared/windows-pdf.ts` (Windows draws a scanned page itself), "me" is his own address in mail tools (`spelledOut`, `learnHim`), `command-files.ts` (one list for what was taken out of a command), `governor-asked.ts`.
+- Joined: the repairs of the free models, PR 396, the nightly copy of the server's disk, PRs 395, 397, 398, 403 and 704440c8 (Mac); what else came is in the PR's text. Six lists of words are read in one way only (E-2350).
+- Verified: a real try on the owner's PC with a copy of his data: a photo of a receipt, undo of a later mail, backup and restore, the drawing of a scan. The rest with scripted models.
+- Not verified: "email me tomorrow" with a real model after the repair; the public number by phone.
+- Trap: a name in the environment that `src/` reads, also inside a PowerShell text, belongs into the settings table; give a script its orders as lines in front of it.
+- Trap: in a pattern like `(?:sign|word)*` nothing may be readable in two ways, or a text that repeats it is tried in 2^n ways (E-2350); try each new pattern on runs of its own words.
+
+## 2026-12-27: work on PDFs, photos and videos, memory from ChatGPT or Claude (Claude Code, branch claude/project-thread-j3m8dy; E-2440..E-2442, ADR-0451..0453)
+- Changed: new `src/pdf/`, `src/shared/{photo,jpeg,heic,video,edit-words,memory-import}.ts`, `src/tools/builtin/{edit-files,own-files}.ts`, `src/public/{recent-files,film}.ts`; `conversation.ts`, `claims.ts`,
+  `tool-offer.ts`; the public number takes six photos in one message instead of two (the model looks at two).
+- Checked: `edit-files.test.ts` (real PDF work, real ffmpeg, scripted models); by hand 12 real PDFs, a real W-9 filled in, five real HEIC photos, films of 1080 and 2160 lines.
+- Not checked: a live model, a phone, a real answer of ChatGPT or Claude to the request, Windows by hand.
+- Built on PR 393's head: merge after it.
+- Reviewed: yes, with repairs that are in (limits for what one file may cost, copies at hand, brought memory, false notes).
 
 ## 2026-12-27: IMPEX for Mac (Claude Code, branch claude/project-thread-s25pvr; E-2400, ADR-0445)
 - Changed: `src/desktop/mac/` (starter, updates, proof), `scripts/build-mac-app.ts`, `scripts/check-mac-app.ts`, `.github/workflows/pc-app.yml` (Mac jobs; a
   release needs Windows and Mac green), `src/desktop/electron/main.cjs` (Mac menu, quit, no Dive), host commands on a Mac, paths compared without case there.
 - Verified: `mac-app.test.ts` (power cut at every step, forged proofs); the whole way on GitHub's Macs in the workflow.
 - Not verified: a person's Mac, a model's answer, notifications.
-- Open: the first release with Mac files, only then the buttons on the site.
+- Then: the buttons on the site, more tries for the build's downloads, and the smaller points of the review (`at`, `shortcuts`, script files, `find -delete`).
 
 ## 2026-12-27: the first website on the PC with a working Chrome passes, and what it showed (Claude Code, branch claude/project-thread-715u7p; E-2207)
 - Live on the PC, free models, main 947905ed: PASS in 482 s, 28 model calls, $0, one build and two checks (2026-12-26: failed after 849 s, 78 calls). One run, no rate. Three of four photo searches were refused, Wikimedia Commons was busy.
@@ -32,11 +64,18 @@ Format:
 - Verified: two new tests, red before; the same site rebuilt here from the run's own description and looked at 1280 and 390 wide.
 - Not verified: a new run on the PC with this change.
 
-## 2026-12-27: IMPEX Dive without permission questions (Claude Code, branch claude/project-thread-ldmy06; ADR-0394)
+## 2026-12-27: cheaper calls to the paid Claude models (Claude Code, branch claude/project-thread-4ky1uc; E-1897, ADR-0402)
+- Changed: `src/brain/paid-help.ts`, `src/models/paid/lane.ts` (`once`), `src/models/providers/anthropic.ts` (`cache`). A plain question by name goes with one small tool, no words about tools and skills, low effort, no cache write; a repair without mail, memory, clock and calculator tools. The sizes sent are in `usage.jsonl`. No limit, price or count was touched.
+- Verified: the paid tests, six of them new; the request for a plain question went from 10,615 to 2,502 characters in the test setup. Stand-in Claude, no paid call.
+- Not verified: what it saves on the real bill, and whether Claude asks for the tools whenever it needs them.
 
+## 2026-12-27: IMPEX Dive without permission questions, with goals and password managers (Claude Code, branch claude/project-thread-ldmy06; ADR-0394, 0442, 0443)
 - Changed: `judge` in `src/dive/policy.ts` (`unasked`, kind `pay`, `go`), `keepsForThemselves` in `words.ts`, `steps.ts`, setting `asks` in `store.ts` and the bar, the prompt. The hint about taken keys is said once.
 - Verified: unit tests of Dive, the real window on Linux with a pretend Google; GitHub's Windows closes Notepad without a yes.
 - Also: `src/dive/goal.ts`, steps `hold`, `turn`, a click where the mouse is, programs on the desktop by name; `mayBeNamed` and `copies` in `policy.ts`; Google's model is asked again after a refusal.
+- Also (ADR-0444): `quiet.ts` keeps back what it says between steps, long jobs outlast a renewed connection and hours without a free model.
+  `learn` + step `draw`: a tool that takes strokes slower than one every 10 ms loses some; `arrived` in `sketch.ts` measures it.
+  All monitors: an overview picture beside the sharp one (two outputs on Linux: Xorg with the dummy driver, not Xvfb). `givesUp` in `quiet.ts` sends "I can't" back to work twice.
 - Not verified: the owner's PC with Google's real model, a real password manager, any game played through.
 - Trap: a new way to copy or show text in a password window needs a look at `copies` and `mayBeNamed` first.
 
@@ -144,6 +183,7 @@ Format:
 - First real run, 2026-12-27 18:04Z: Oracle's Cloud Shell runs in FIPS mode and refused the ed25519 key; `create.sh` makes an RSA key now. Every `oci` call of the script was parsed by the real program (3.99.1).
 - Oracle has no free Arm server at the moment, so `create.sh --unattended` lets the owner's server ask by itself (`ask.mjs`, `impex-model-ask.service`, installed by hand). Signature compared with Oracle's own SDK (same), the rest against a stand-in; never run on Oracle yet.
 - The public line's broker may use Vaaya and OrcaRouter once it has their keys (ADR-0415); Zro stays the owner's, its terms forbid serving others. No key was tried yet.
+- Two steps are left for the owner, written down in `docs/last-steps.md`.
 
 ## 2026-12-27: attachments, scans and photos of paper are read (Claude Code, branch claude/project-thread-yj3luv; GitHub 214, 215; E-2225, E-2226)
 - Changed: `email_read` opens an attachment (`src/email/files.ts`, `gmail.ts`); `read_document` reads scans and pictures (`src/tools/scan.ts`); public number: the first two pages of a scanned PDF (`src/public/media.ts`, `conversation.ts`); `ModelRequest.mustSee`: the router asks only a model that sees, or says there is none.
@@ -338,10 +378,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Joined with d19b5e51 on 2026-12-25 (main 55231de3 and PRs 282, 290). While full access is open, `watchProgram` looks after `MONEY_CODE` as well as `SAFETY_CODE`. A question with `hisOwn` (money, a stored secret, anything asked while full access is open) takes a yes only from his window or phone, also in an IMPEX that knows no window. The server's word about full access to the PC now carries the PC's key (`pcFetch`); without it "close full access" from the phone would not have arrived. Verified: typecheck clean; 5,632 tests in 521 files, 17 skipped; five failed in the full run and pass now: four stand-ins of the safeword tests that did not know the new `/health` question and the new check of orders, and one timing test of the public line that passes alone; all seven evals pass. All mocked, the window in a real headless Chrome.
 - Not verified: anything live, no real phone, PC or server (E-1920).
 - Open: merge and deploy on the owner's word; then he sets a new word himself, the first one stands in a chat. E-1921, E-1922 (the desktop pet never gets an answer, on main). Holds before the deploy: the reviewer's word on the joined commit. Next free: E-1924, ADR 0405.
-
-## 2026-12-25: The server reaches the owner's PC, and deploys 18 to 20 (Claude Code, deploy thread, branch claude/project-thread-t0uwg2; E-2045)
-- Changed: two units in `deploy/` that lead from IMPEX's own network to the tunnel's port, `src/bridge.ts` (real cause in the record), `src/shell/fence.ts` (a server without its fence starts no program, E-2046; workspace programs, product checks and ffmpeg run in it too, E-2077), two benchmark cases whose stand-in model said "done" without doing anything.
-- Verified: both ends with a real systemd on GitHub's machine, also after a restart of IMPEX; unit tests. Not verified yet: on the server (needs the owner's yes; what to prove: `docs/zero-cost-egress.md`).
-- Live: 18 = 1ef2dde8, 19 = 8815500c (big release, also the public line), 20 = 390de87e (who is asking) on the server 05:42Z and the PC 05:48Z. After 20: health, tokens, fence, `check:browser` 15 of 15 good; the sign-in code alone may give no orders on the PC.
-- Learned: port 7700 belongs to `impex-ingress.socket`: start it before waiting for health.
-- Open: cloud_do, a real call and a real text on this version; the paid models with a real key.

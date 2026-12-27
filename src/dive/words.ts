@@ -22,8 +22,8 @@ const yesWith = (verbs: string) => only(`yes|yep|yeah|yup|ok|okay|sure|correct|r
 const isYes = Object.fromEntries(Object.entries(YES_BY_KIND).map(([kind, verbs]) => [kind, yesWith(verbs)]));
 const isNoise = only(POLITE);
 const isNo = only(`no|nope|nah|never ?mind|not? (?:that|this|now|yet|one)|don['’]?t|do not|cancel|wait|stop|(?:do|send|post|delete|press|run|open|allow|install) (?:it|that|this)|it|that|this|a (?:second|sec|moment|minute)|ok|okay|yes|yeah|actually|sorry|${POLITE}`);
-/** A cough or "um" as the writer of the words hears it. */
-export const isSound = (words: string): boolean => !/[\p{L}\p{N}]/u.test(words) || /^\W*(?:(?:um+|uh+|e?hm+|mm+)\W*)+$/i.test(words);
+/** A cough or "um" as the writer of the words hears it. A run of "m" is read whole: "hmmmm..." with 40 of them could be cut in too many ways (E-2350). */
+export const isSound = (words: string): boolean => !/[\p{L}\p{N}]/u.test(words) || /^\W*(?:(?:um+(?!m)|uh+|e?hm+(?!m)|mm+(?!m))\W*)+$/i.test(words);
 /** Words that say nothing by themselves. */
 export const saysNothing = (words: string): boolean => isSound(words) || isNoise(words);
 /** While a question waits. What says neither yes nor no is something new, and holds the step back as well. */
@@ -170,3 +170,18 @@ export function wishedToSend(words: string, by: "send" | "post" | "submit" | "ca
 export const meansMany = (words: string): boolean => /\b(?:all|every|each|both|these|those|them|everyone|one by one|two|three|four|five|six|seven|eight|nine|ten|[2-9]|\d{2,})\b/i.test(words);
 /** "never run a command", "don't use the terminal". */
 export const forbids = (words: string, verb: RegExp): boolean => words.split(/\n+/).some((l) => new RegExp(`\\b(?:don['’]?t|do not|never|not)\\s+(?:\\w+\\s+){0,3}?(?:${verb.source})`, "i").test(l));
+
+const COURTESY = /^(?:\W|(?:hey|hi|hello|impex|dive|please|ok|okay|so|now|then|and|well|um+|uh+|alright)\b)+/i;
+const THANKS = /^(?:\W|(?:thanks?|thank|you|so|very|much|a lot|ok|okay|great|good|nice|perfect|cool|awesome|amazing|wow|fine|yes|yeah|yep|no|nope|right|sure|job|work|done|well|love|it|that|this|is|was|bye|hello|hi|hey|impex|dive)\b)*$/i;
+/** With one of these it is safer to let "I can't" stand: what they do not want would be quoted as their wish. */
+const HOLDS_BACK = /\b(?:(?:just|only) (?:look|tell|show|explain|answer|say|check)|don['’]?t|do not|not|never|nothing|no|stop|wait|without|myself|whether|before you)\b/i;
+const ASKS_YOU = /^(?:(?:can|could|will|would) you(?: please| maybe| just| quickly)?|i(?: want|(?:['’]d| would) like| need) you to|let['’]?s|go ahead and|try to)\s+(?=\p{L})/iu;
+/** Only a sentence that begins with something to do is a job. A verb that is missing here costs nothing: "I can't" is then said as it is. */
+const DOES = /^(?:add|answer|apply|archive|arrange|attach|back up|beat|book|bring|browse|build|buy|calculate|call|cancel|change|check|clean|clear|click|close|collect|combine|compare|compress|convert|copy|correct|create|crop|cut|delete|design|do(?! (?:i|you|we|they|these|those|people|any)\b)|download|draft|drag|draw|edit|empty|enable|disable|enter|export|fill|find|finish|fix|format|forward|get|go|improve|import|insert|install|join|launch|listen|log|look (?:for|up)|lower|mail|make|mark|merge|message|minimi[sz]e|maximi[sz]e|move|mute|open|order|organi[sz]e|paint|paste|pause|pay|pin|play|post|prepare|press|print|publish|put|raise|record|redo|remove|rename|reply|replace|research|resize|restart|restore|resume|rotate|run|save|scan|schedule|scroll|search|select|send|set|share|shut|sign|skip|sort|start|submit|subscribe|switch|take|translate|turn|type|undo|uninstall|unpin|unsubscribe|update|upload|use|watch|win|write|zip|zoom)\b/i;
+/** Something to be done, not a question to be answered, a thank you, or "just look". */
+export function isJob(words: string): boolean {
+  const t = words.replace(COURTESY, "").trim();
+  if (!t || THANKS.test(t) || takesBack(t) || HOLDS_BACK.test(t)) return false;
+  const asked = t.replace(ASKS_YOU, "");
+  return DOES.test(asked) && (asked !== t || !/\?\s*$/.test(t));
+}

@@ -219,7 +219,7 @@ test("a go-ahead he stops in the middle: the rest can go on, and what was done o
 });
 
 test("which words ask for a rehearsal, which say go, and which are about something else", () => {
-  for (const yes of ["dry run: clean up my downloads", "Do a dry run first", "clean my downloads folder, but show me what you would do first", "don't change anything yet, just plan it", "clean up my mails but don't delete anything yet, show me the list", "before you delete anything, show me the list", "rehearse it first", "tell me exactly what you'd delete", "do this as a dry run", "Rehearse: reply to these customers", "without actually sending anything yet, answer my mails", "dry run rename all files in Downloads", "do the dry run", "a dry run of the cleanup please", "answer Bob, but let me see it first before you send it", "show me the plan before you do anything", "clean up my inbox. Don't actually do it, just tell me what would happen", "delete the old logs, but show me first"]) assert.ok(asksToRehearse(yes), yes);
+  for (const yes of ["dry run: clean up my downloads", "Do a dry run first", "clean my downloads folder, but show me what you would do first", "don't change anything yet, just plan it", "clean up my mails but don't delete anything yet, show me the list", "before you delete anything, show me the list", "rehearse it first", "tell me exactly what you'd delete", "do this as a dry run", "Rehearse: reply to these customers", "without actually sending anything yet, answer my mails", "dry run rename all files in Downloads", "do the dry run", "a dry run of the cleanup please", "show me the plan before you do anything", "clean up my inbox. Don't actually do it, just tell me what would happen", "delete the old logs, but show me first"]) assert.ok(asksToRehearse(yes), yes);
   for (const no of ["help me rehearse my speech", "add the wedding rehearsal to my calendar", "no dry run, just do it", "what would you do if you were me?", "tell me what you would do if you were in my place", "the log says dry run complete", "clean up my downloads", "rehearse this speech with me", "Email bob@example.com the quote and tell Jane don't send anything until Monday.", "tell him \"dry run only\"", "don't send any emails until I am back", "don't send anything yet", "tell Jane don't change anything yet and show me her answer", "Subject: Fwd: Release\n\n---------- Forwarded message ---------\nFrom: Bob <b@x.example>\nSubject: Release\n\nDry run only, please", "don't change anything about the tone", "book the rehearsal dinner",
     "the rehearsal is at 5pm, put it in my calendar", "rehearsal at 5, remind me", "make a rehearsal schedule for the play", "do the rehearsal notes need printing?", "dry run is tomorrow at 9, remind me", "first rehearsal is on Friday", "show me the first photo", "show me the report before the meeting"]) assert.ok(!asksToRehearse(no), no);
   for (const yes of ["go ahead", "Yes, go ahead!", "ok do it", "do it please", "looks good, go for it", "go on with the rest", "run it", "proceed", "yes go ahead now", "go ahead and do it", "yes", "Yes please", "ok", "sure", "go", "let's do it", "approved", "yes, all of it", "do them all", "go ahead with all of it", "yes to all"]) assert.ok(goesAhead(yes)?.(1), yes);
@@ -234,9 +234,59 @@ test("which words ask for a rehearsal, which say go, and which are about somethi
   assert.ok(performance.now() - start < 1_500, `${performance.now() - start} ms`);
 });
 
-test("a range the wrong way round is the same range, and a number that is not in the list is no go-ahead", () => {
+test("a range the wrong way round is the same range, a number that is not in the list is no go-ahead, and \"don't do a dry run\" asks for none", () => {
   const does = (text: string, last?: number) => { const go = goesAhead(text, false, last); return go && [1, 2, 3, 4].filter(go); };
   for (const skip of ["go ahead but skip 3-1", "go ahead but skip 1-3", "go ahead except 3 to 1"]) assert.deepEqual(does(skip), [4], skip);
   for (const only of ["do 3-1", "do only 3 to 1", "do 1-3"]) assert.deepEqual(does(only), [1, 2, 3], only);
   assert.equal(does("go ahead but skip 5", 4), undefined); assert.equal(does("go ahead but skip 0", 4), undefined); assert.deepEqual(does("go ahead but skip 4", 4), [1, 2, 3]);
+  for (const no of ["do not do a dry run", "don't do a rehearsal, just send it", "I don't need a dry run", "I don't want you to do a dry run, send it", "no need for a rehearsal", "dont run a dry run"]) assert.ok(!asksToRehearse(no), no);
+  for (const yes of ["don't send anything, do a dry run", "don't do it for real, just a dry run", "do a dry run, don't send it"]) assert.ok(asksToRehearse(yes), yes);
+  const start = performance.now(); for (const w of ["don't want you to ", "do not ", "no need ", "don't do a "]) asksToRehearse(w.repeat(3_000)); assert.ok(performance.now() - start < 500);
+});
+
+test("where he names a dry run he gets one, unless he says he wants none: that part is taken out of the sentence, and what else he says counts", async (t) => {
+  // A complaint that there was none, a no to the no, one refused and one wanted, and the word wherever it stands in his order.
+  for (const yes of ["you didn't do a dry run, show me first what you would do", "You did not do a dry run! Do one before you send anything", "you skipped the dry run, do it now", "why is there no dry run? Do a dry run of it", "that was not a dry run! I wanted a dry run",
+    "don't send it without a dry run first", "Don't touch the files in Archive, Old and Tax without a dry run", "Send the offers. Nothing goes out without a dry run.", "email Bob the invoice, but not without a rehearsal", "don't skip the dry run", "don't forget the dry run: show me what you'd do", "Don't you dare send it without a rehearsal",
+    "I don't want a dry run of the old list, do a dry run of the new one", "don't do a dry run of everything, only do a dry run of the first three", "we never do a dry run, so let's do a dry run today",
+    "Rename the photos by date. I want a dry run.", "I'd like a dry run of this: move all PDFs to Archive", "send the reminder to all tenants, but only after a dry run", "clean up my inbox, starting with a dry run", "Could I get a dry run of that?", "Not for real yet. Dry run.", "please do not start before we have done a dry run"]) assert.ok(asksToRehearse(yes), yes);
+  for (const no of ["skip the dry run and send it", "send it without a dry run", "don't wait, just send it without a dry run", "do not ask again, send it without a rehearsal", "Do it for real this time, not a dry run", "not just a dry run, do it", "I never asked for a dry run, send it", "nobody asked for a dry run, send it", "we can do without a dry run here, send it to Ann", "I didn't want a dry run, send it", "I don't like dry runs, just do it",
+    "what is a dry run?", "What does a dry run mean?", "explain a dry run to me", "the dry run on Monday went well, tell the team", "put the dry run with Ann into my calendar for Tuesday at 10", "add a --dry-run flag to the script", "remind me about a dry run at 5", "we had a dry run yesterday, thank the team", "write a text about why a rehearsal matters", "I have a rehearsal at 5, remind me"]) assert.ok(!asksToRehearse(no), no);
+  const start = performance.now(); for (const w of ["don't send ", "not ", "nothing without ", "don't, ", "a dry run ", "without a dry run ", "no dry run ", "don't skip ", "what is a "]) { asksToRehearse(w.repeat(3_000)); somethingElse(w.repeat(3_000)); } assert.ok(performance.now() - start < 500, `${performance.now() - start} ms`);
+  const s = setup(t, { IMPEX_AUTONOMY: "auto" }), file = path.join(s.dir, "notes.txt"); fs.writeFileSync(file, "one\n");
+  const r = await s.say("Email bob@example.com that the budget is ready, but don't send it without a dry run first.", [MAIL]);
+  assert.equal(s.g.calls.sent.length, 0, "he said not without a dry run"); assert.match(r.text, /^A rehearsal: nothing was changed and nothing was sent/);
+  await s.say(`Empty ${file}. I want a dry run.`, [["write_file", { path: file, content: "" }]]);
+  assert.equal(fs.readFileSync(file, "utf8"), "one\n");
+});
+
+test("a mail he holds back until he has seen it is on the list, and \"send it\" lets a list of nothing but mail go; whom he ruled out stays ruled out", async (t) => {
+  for (const [level, words, go] of [["ask", "Don't send anything yet, just show me: email bob@example.com that the budget is ready", "send it"], ["auto", "Email bob@example.com that the budget is ready. Before you send it, show me.", "ok, send it now"], ["auto", "Email bob@example.com that the budget is ready, but not without a dry run first", "do them all"]] as const) {
+    const s = setup(t, { IMPEX_AUTONOMY: level }), r = await s.say(words, [MAIL]);
+    assert.match(r.text, /1\. Send this email to bob@example\.com[\s\S]*the budget is ready/, words); assert.equal(s.g.calls.sent.length, 0);
+    const before = s.models(), done = await s.say(go, [MAIL]);
+    assert.equal(s.g.calls.sent.length, 1, `${words} / ${go}: ${done.text}`); assert.equal(s.models(), before, "what he saw is what goes out, no model writes it anew"); assert.equal(s.asked.length, level === "ask" ? 1 : 0);
+  }
+  const s = setup(t, { IMPEX_AUTONOMY: "auto" }), file = path.join(s.dir, "a.txt");
+  const r = await s.say("Dry run: write a.txt, email bob@example.com and ann@example.com that the budget is ready. No, don't send it to ann@example.com.", [["write_file", { path: file, content: "A" }], MAIL, ["email_send", { ...MAIL[1], to: "ann@example.com" }]]);
+  assert.match(r.text, /2\. Send this email to bob@example\.com/); assert.doesNotMatch(r.text, /Send this email to ann/);
+  await s.say("send it", [], { end: "Only the mail then." }); // it: the mail, or all of it? The list is no yes to that.
+  assert.equal(s.g.calls.sent.length, 0); assert.ok(!fs.existsSync(file));
+});
+
+test("\"let me see it first\" of a mail or a thing to be made is no rehearsal: he gets the thing, the mail waits, and \"send it\" sends it", async (t) => {
+  for (const words of ["Write an email to bob@example.com that the budget is ready, let me see it first", "Email bob@example.com that the budget is ready, don't send it yet, just show me", "Draft an email to bob@example.com that the budget is ready. Show me first.",
+    "Email bob@example.com that the budget is ready but show me first", "Email bob@example.com that the budget is ready, let me check it before you send it", "Write to bob@example.com that the budget is ready, show me the draft before you send it", "Email bob@example.com that the budget is ready and show me the mail before it goes out", "Reply to bob@example.com that the budget is ready, but I want to see it first", "Prepare an email to bob@example.com that the budget is ready, I'd like to read it before it is sent", "Email bob@example.com that the budget is ready, run it by me first",
+    "Reply to bob@example.com that the budget is ready, but check with me before sending", "Email bob@example.com that the budget is ready, and please let me look it over before it goes", "Send bob@example.com the budget once I have seen the text", "Email bob@example.com that the budget is ready, preview first"]) for (const level of ["ask", "auto"]) {
+    const s = setup(t, { IMPEX_AUTONOMY: level }), r = await s.say(words, [MAIL], { end: "Hello Bob,\nthe budget is ready." });
+    assert.equal(s.g.calls.sent.length, 0, words); assert.doesNotMatch(r.text, /A rehearsal/);
+    await s.say("send it", [MAIL], { end: "Sent." });
+    assert.equal(s.g.calls.sent.length, 1, `${level}: ${words}`);
+  }
+  // What Bob is to be told, or to do, holds nothing back.
+  for (const words of ["Tell bob@example.com that I want to see the contract first", "Ask bob@example.com to show me the draft before he sends it", "Email bob@example.com that the budget is ready and show me first how to print it", "Write to bob@example.com that he should let me check it first", "Tell bob@example.com that I will sign once I have read it", "Email bob@example.com I'll call him after I've read it"]) {
+    const s = setup(t, { IMPEX_AUTONOMY: "auto" }); await s.say(words, [MAIL], { end: "Sent." }); assert.equal(s.g.calls.sent.length, 1, words);
+  }
+  for (const yes of ["delete the old logs, but show me first", "Move my photos into folders by year, let me see it first", "clean up my inbox, don't do it yet, just show me the list", "rename the scans, show me it before you do it"]) assert.ok(asksToRehearse(yes), yes);
+  for (const no of ["make a flyer for the party, let me see it first before you print it", "answer Bob, but let me see it first before you send it", "design a logo and show me first", "write a poem about rain, let me see it first", "write to Ann, show me the draft before you send it"]) assert.ok(!asksToRehearse(no), no);
 });

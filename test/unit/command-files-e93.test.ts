@@ -66,6 +66,9 @@ test("E-93: a private file is recognised in whatever bash command shows it, and 
     [true, "node -e \"console.log(require('fs').readFileSync('shop/notes.md','utf8'))\""], [true, "node - <<'E'\n// don't stop here\nconst fs = require('node:fs');\nfor (const f of ['garden/notes.md', 'shop/notes.md']) console.log(fs.readFileSync(f, 'utf8'));\nE"],
     [true, "node -e \"const p=require('path'),fs=require('fs'); console.log(fs.readFileSync(p.join('shop','notes.md'),'utf8'))\""], [true, "node -e \"const fs=require('fs'); for (const f of fs.readdirSync('shop')) console.log(fs.readFileSync('shop/'+f,'utf8'))\""],
     [true, "node -e \"console.log(require('child_process').execSync('cat shop/notes.md').toString())\""], [true, "awk '{print $1}' shop/notes.md"], [true, "sed -n 1p shop/notes.md | tr a-z A-Z; sed --expression=1q shop/notes.md"], [true, "grep -e owes -h shop/notes.md"],
+    // a command inside a program's text, a here-document inside a command, a text piped into a shell
+    [true, "node -e \"console.log(require('fs').readFileSync('$(pwd)/shop/notes.md','utf8'))\""], [true, "node -e \"console.log(require('fs').readFileSync('$(echo shop/notes.md)','utf8'))\""], [true, 'bash -c "cat $(echo shop/notes.md)"'], [true, 'bash -c "cat <<E\n$(cat shop/notes.md)\nE"'],
+    [true, "echo $(bash <<E\ncat shop/notes.md\nE\necho $(date))"], [true, "x=$(node <<'E'\nconsole.log(require('fs').readFileSync('shop/notes.md','utf8'))\nE\necho $(date)); echo \"$x\""], [true, "cat <<E | bash\ncat shop/notes.md\nE"], [true, "cat <<'E' | node\nconsole.log(require('fs').readFileSync('shop/notes.md','utf8'))\nE"],
     // it opens what it finds, and says no name
     [true, "find . -name '*.md' -exec cat {} +"], [true, "find shop -type f -exec head -1 {} \\;"], [true, "find . \\( -name '*.csv' -o -name '*.json' \\) -exec cat {} +"], [true, "find . -name '*.md' -print0 | xargs -0 cat"], [true, "find . -name notes.md | while read -r f; do cat \"$f\"; done"],
     [true, "find . -maxdepth 2 -type f -exec sh -c 'head -1 \"$1\"' _ {} \\;"], [true, "for f in $(ls shop); do cat shop/$f; done"], [true, "ls shop | xargs -I{} cat shop/{}"], [true, "ls shop | xargs -I % cat shop/%"], [true, "for f in shop/*.md; do cat \"$f\"; done"], [true, "cat $(ls shop/*.md)"],
@@ -78,6 +81,7 @@ test("E-93: a private file is recognised in whatever bash command shows it, and 
     // the file beside it
     [false, "cat garden/notes.md"], [false, "cd garden && cat notes.md"], [false, "(cd shop; ls); cat garden/notes.md"], [false, "cat garden/*.md"], [false, "cat shop/plan.md"], [false, "for f in garden/*; do cat \"$f\"; done"], [false, "find garden -name '*.md' -exec cat {} +"], [false, "grep -rh visit garden"], [false, "grep -rn bulbs ."], [false, "cat clinic\\ files/plan.md"],
     [false, "node -e \"console.log(require('fs').readFileSync('garden/notes.md','utf8').split('\\n')[0])\""], [false, "node -e \"const p=require('path'); console.log(require('fs').readFileSync(p.join('garden','notes.md'),'utf8'))\""], [false, "cat > out.txt <<'E'\nSee shop/notes.md for more.\nE\ncat out.txt"], [false, "# don't show notes.md\ncat README.md"], [false, "echo $((1 + 2)) && cat todo.txt"],
+    [false, "node -e \"console.log(require('fs').readFileSync('$(pwd)/garden/data.json','utf8'))\""], [false, "echo $(bash <<E\ncat garden/notes.md\nE\necho $(date))"], [false, "x=$(node <<'E'\nconsole.log(1)\nE\n); echo \"$x\""], [false, "cat <<'E' | sort\nSee shop/notes.md for more.\nE"],
     [false, "for w in one two; do echo \"$w\"; done"], [false, "mkdir -p build && echo ok > build/x.txt && cat build/x.txt"], [false, "cat garden/missing.md shop/missing.md 2>&1"],
   ], true);
 });
@@ -93,9 +97,12 @@ test("E-93: the same for Windows PowerShell, which runs his commands on the PC",
     [true, "Select-String -Path shop\\*.md -Pattern owes"], [true, "Get-ChildItem -Recurse -File | Select-String owes", "shop\\notes.md:1:Dana owes 1,840\nshop\\owing.csv:1:Dana owes 1,840"], [true, "Get-ChildItem -Recurse -File | Select-String owes | ForEach-Object { $_.Line }"], [true, "Get-ChildItem -Recurse -File | Select-String owes | Select-Object -ExpandProperty Line"],
     [true, "cmd /c type shop\\notes.md"], [true, 'cmd /c "type shop\\notes.md"'], [true, "findstr /s owes *.md", "shop\\notes.md:Dana owes 1,840"], [true, "node -e \"console.log(require('fs').readFileSync('shop/notes.md','utf8'))\""], [true, "node -e \"console.log(require('fs').readFileSync('shop\\\\notes.md','utf8'))\""],
     [true, "Copy-Item shop\\notes.md copy.txt; Get-Content copy.txt"],
+    [true, "$p = 'shop'; $c = Get-Content \"$($p)/notes.md\" -Raw; $c"], [true, "$p = 'shop'; node -e \"console.log(require('fs').readFileSync('$($p)/notes.md','utf8'))\""], [true, "powershell -NoProfile -Command @'\nGet-Content shop/notes.md\n'@"],
+    [true, "$x = $(node -e @'\nconsole.log(require('fs').readFileSync('shop/notes.md','utf8'))\n'@; $(Get-Date)); $x"],
     [false, "Get-ChildItem"], [false, "dir shop | Select-Object Name, Length"], [false, "Test-Path shop\\notes.md"], [false, "(Get-Item shop\\notes.md).Length"], [false, "Get-FileHash shop\\notes.md"], [false, "Get-ChildItem -Recurse -File | Measure-Object -Property Length -Sum"], [false, "Write-Output 'see shop\\notes.md'"],
     [false, "Get-Content garden\\notes.md"], [false, "cd garden; gc notes.md"], [false, "Get-ChildItem garden -Filter *.md | Get-Content"], [false, "foreach ($f in Get-ChildItem garden -File) { Get-Content $f.FullName }"], [false, "Select-String -Path garden\\*.md -Pattern bulbs"], [false, "Get-ChildItem garden | Select-String bulbs", "garden\\notes.md:1:Tulip bulbs"],
     [false, "Get-ChildItem -Recurse -File | Select-String bulbs", "garden\\notes.md:1:Tulip bulbs\nshop\\plan.md:1:Tulip bulbs"], [false, "Get-Content (Join-Path $PWD 'garden\\notes.md')"], [false, "# don't show notes.md\nGet-Content README.md"], [false, "@'\nSee \"shop\" and don't forget.\n'@ | Set-Content out.txt; Get-Content out.txt"],
+    [false, "$p = 'garden'; $c = Get-Content \"$($p)/plan.md\" -Raw; $c"], [false, "$p = 'garden'; node -e \"console.log(require('fs').readFileSync('$($p)/data.json','utf8'))\""], [false, "$x = $(node -e @'\nconsole.log(1)\n'@; $(Get-Date)); $x"],
     [false, "New-Item -ItemType Directory build | Out-Null; Set-Content build\\x.txt ok; Get-Content build\\x.txt"], [false, "Get-Date -Format yyyy"],
   ];
   const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
@@ -159,4 +166,14 @@ test("a command inside a command that is read a second time does not throw: a re
   assert.equal(shows('bash -c "echo $(cat shop/notes.md)"', "Dana owes 1,840"), true);
   assert.equal(shows('bash -c "echo $(cat garden/notes.md)"', "Tulip bulbs"), false);
   assert.ok(filesOfCommand("cat \u00003\u0000", [root]).unseen.some((u) => u.folders === undefined));
+});
+
+test("the signs IMPEX marks a command with while it reads it lead nowhere when they are typed into one, and cost no time", () => {
+  const mark = "\u00000\u0000 ", from = performance.now();
+  for (const line of [`echo $(echo $(ls) ${mark.repeat(4_000)})`, `echo $(bash -c "${mark.repeat(3_000)}") ${mark.repeat(1_000)}`, `bash <<EOF\n${"bash \u00020\u0002\n".repeat(2_000)}\nEOF`]) {
+    const c = filesOfCommand(line, [root]);
+    assert.ok(c.unseen.some((u) => u.folders === undefined), "it counts as a file nobody can name");
+    assert.ok(c.paths.has(path.join(root, "0")), "and is read as the plain text it is");
+  }
+  assert.ok(performance.now() - from < 2_000, `${Math.round(performance.now() - from)} ms`);
 });

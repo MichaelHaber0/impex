@@ -103,6 +103,32 @@ test("E-2210: a draft he asked for stays one until he says to send it", () => {
   assert.ok(!held([DRAFTED, "perfect, send it to bob"]));
 });
 
+test("a draft or a mail he wants to see first stays held through his changes in the whole conversation, also when IMPEX's answer ended without a question", async () => {
+  /** Shown without a question behind it; then the model sends in answer to each of his messages. Gives back how many went out after each. */
+  const talk = async (first: string, then: readonly string[]) => {
+    const g = fakeGmail(), t = testApp({ gemini: [], groq: [] }, { IMPEX_AUTONOMY: "auto" }, { gmail: g.gmail }), s = t.app.orchestrator.createSession(), out: number[] = [];
+    for (const [i, text] of [first, ...then].entries()) {
+      for (const m of [t.gemini, t.groq]) (m as unknown as { steps: object[] }).steps = [...(i ? [mail()] : []), ...[1, 2, 3].map(() => ({ reply: "Here is the mail: The total is $1,850." }))];
+      await t.app.orchestrator.handle(s, text, { approve: async () => true });
+      out.push(g.calls.sent.length);
+    }
+    return out.slice(1);
+  };
+  for (const first of ["Draft an email to bob@example.com with the quote, total 1850.", "Email bob@example.com the quote, total 1850, don't send it yet", "Email bob@example.com the quote, total 1850, but show me first"])
+    assert.deepEqual(await talk(first, ["make it shorter", "a bit warmer", "add that lunch is on us", "send it"]), [0, 0, 0, 1], first);
+  assert.deepEqual(await talk("Draft an email to bob@example.com with the quote, total 1850.", ["what's 17 plus 4?", "looks good"]), [0, 1], "a mail to Bob in answer to a sum");
+  // Another mail, to somebody else, is an order; one to the same person may be meant as a change.
+  const toAnn = (now: string) => playbookHold({ tool: "email_send", input: { to: "ann@example.com" }, risk: "consequential", earlier: [] }, { said: [now], earlier: [{ text: "Draft an email to Bob that we are late.", answered: "Here is the mail." }] }) !== undefined;
+  assert.deepEqual([toAnn("now write Ann that we are closed"), toAnn("a bit warmer"), toAnn("and the same to Ann")], [false, true, true]);
+  // What was ordered goes.
+  assert.deepEqual(await talk("Email bob@example.com the quote, total 1850.", ["make it shorter"]), [1]);
+  // The guard by itself, for an address that his words do not hold: only that he goes on with it says that it is this mail. Another matter, done now, goes.
+  const guard = (...talk: string[]) => { const [now, ...before] = talk.reverse(); return playbookHold({ tool: "email_send", input: { to: "rent@haus.example" }, risk: "consequential", earlier: [] }, { said: [now!], earlier: before.map((text) => ({ text, answered: "Here is the mail." })) }) !== undefined; };
+  const DRAFT = "Draft an email to my landlord about the heating.";
+  for (const then of [["make it shorter", "a bit warmer", "say that it's urgent"], ["1850"], ["thanks"], ["use a friendlier tone"], ["thank him for the flowers too"], ["confirm that we come at 7"], ["and the same for Ann"]]) assert.ok(guard(DRAFT, ...then), then.join(" / "));
+  for (const then of [["run the invoice reminders for October"], ["Invite Ann"], ["order a pizza"], ["do my follow-ups"], ["remind Ann about the rent"], ["take care of the complaint from Smith"], ["go through my inbox and answer everything"], ["make it shorter", "yes", "a bit warmer"], ["looks good"], ["what's on today?", "run the invoice reminders for October"]]) assert.ok(!guard(DRAFT, ...then), then.join(" / "));
+});
+
 test("E-2210: what he answers IMPEX's own question with is no refusal (review of PR 348)", async () => {
   // A day, or a "no" to waiting, reading or adding: the mail goes. The same words to "Should I send it?" hold it.
   for (const [q, a] of [["What day works for you?", "Friday"], ["How late is it?", "in 3 days"], ["When should I tell him you will be there?", "tomorrow"], ["Today or tomorrow?", "tomorrow"], ["Do you want to read it before I send it?", "no"], ["Should I wait for Rita first?", "nah"], ["Should I wait until Monday to send it?", "no"],

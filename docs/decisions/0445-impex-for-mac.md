@@ -8,7 +8,7 @@ Status: accepted (2026-12-27, owner: "add the impex app for mac"). Issues E-2400
 2. **`IMPEX.app` never changes itself**: macOS asks for a permission when an app writes into an app. Everything that is updated lies in the
    library folder. A release that needs a newer starter raises `SHELL` (`updates.cjs`) and old ones say "download it again".
 3. **The same feed, workflow and approval as Windows**: `deploy/live-pc.json`, `pc-app.yml`, one GitHub release for both. It is published only
-   when the Windows and the Mac checks are green, because the newest release has to hold the files of both.
+   when Windows and the Mac that builds are green and the Apple chip did not fail, because the newest release has to hold the files of both.
    `manifest-mac.json` is signed for the workflow like the Windows one and checked by `attestation.cjs`.
 4. **Updates use the Windows journal** (trial start, copy of the records, way back). The unit test cuts the power at every step.
 5. **What it can do on a Mac**: chats, tools, files and commands of the computer (`run_command`, zsh). Not there: IMPEX Dive, clicking and
@@ -21,7 +21,8 @@ Status: accepted (2026-12-27, owner: "add the impex app for mac"). Issues E-2400
    Keychain, AppleScript that sends, deletes or switches off, `diskutil erase`. `IMPEX.app` and the notes of the updates are closed to every command.
 
 ## Limits
-- An urgent Windows release waits for GitHub's Macs too, which can be busy.
+- An urgent Windows release waits for GitHub's Intel Mac too, which builds for both chips. When GitHub has no Apple chip free, the release comes out
+  without that check, and the published files are checked there as soon as one is.
 - Not signed by Apple (99 dollars a year, against the $0 rule). At the first start macOS says it cannot check the app: System Settings, Privacy &
   Security, "Open Anyway" once. The app is signed "ad hoc", which Apple chips need to run it at all.
 - The key of a saved login lies in a file only this user can read, not in the Keychain, which would ask again after every new download.

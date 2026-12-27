@@ -14,7 +14,7 @@ const some = <T extends z.ZodType>(t: T) => t.nullish().transform((v) => v ?? un
 /** Pixels the mouse goes from where it is. */
 const far = z.coerce.number().transform((n) => Math.round(Math.min(5000, Math.max(-5000, n))));
 
-export const STEP_KINDS = ["click", "double_click", "right_click", "move", "drag", "type", "keys", "scroll", "wait", "open", "hold", "turn"] as const;
+export const STEP_KINDS = ["click", "double_click", "right_click", "move", "drag", "type", "keys", "scroll", "wait", "open", "hold", "turn", "draw"] as const;
 /** What the model takes a press to do at once. */
 export const EFFECTS = ["nothing", "pays", "sends", "deletes", "allows", "runs", "ends"] as const;
 export type Effect = (typeof EFFECTS)[number];
@@ -26,6 +26,7 @@ export const Step = z.object({
   keys: some(z.string().max(600)),
   amount: some(z.coerce.number().transform((n) => Math.min(100, Math.max(-100, n)))),
   dx: some(far), dy: some(far),
+  lines: some(z.string().max(40_000)),
   target: some(z.string().transform((s) => s.slice(0, 200))),
   // A word nobody knows says nothing: a press without it is asked for again (policy.ts, mustSay).
   effect: some(z.string().transform((s) => EFFECTS.find((e) => e === s.trim().toLowerCase()))),
@@ -95,10 +96,11 @@ const ACT: ToolSpec = {
       steps: {
         type: "array", description: "Done in this order; a step that fails ends the list.", items: {
           type: "object", required: ["do", "effect"], properties: {
-            do: str("click, double_click, right_click, move and scroll need a place. drag goes from x,y to to_x,to_y. type writes text where the cursor is: click the field first. keys presses keys. hold keeps one key or a few together down for amount seconds (walking in a game). turn moves the mouse by dx and dy from where it is (looking around in a game). A click without a place presses where the mouse is. open starts an app by its name or opens an https address.", STEP_KINDS),
-            x: num(X), y: num(Y), to_x: num("drag: where to, across"), to_y: num("drag: where to, down"),
+            do: str("click, double_click, right_click, move and scroll need a place. drag goes from x,y to to_x,to_y. type writes text where the cursor is: click the field first. keys presses keys. hold keeps one key or a few together down for amount seconds (walking in a game). turn moves the mouse by dx and dy from where it is (looking around in a game). A click without a place presses where the mouse is. open starts an app by its name or opens an https address. draw makes a real drawing on an empty canvas around x,y (in Paint: pencil and black first): either a realistic pencil drawing of what text says, which takes one to three minutes, or your own lines. Interrupted, the same step again goes on where it stopped.", STEP_KINDS),
+            x: num(X), y: num(Y), to_x: num("drag: where to, across. draw: x,y to to_x,to_y is the part to use, only when it is not the whole canvas"), to_y: num("drag, draw: the same, down"),
             control: num("instead of x and y: a number from the last list of controls"),
-            text: str("type: the words. open: the app's name or the address"),
+            text: str("type: the words. open: the app's name or the address. draw: what to draw, in detail and in English: who or what, pose, clothes, how much of it; never a real person by name"),
+            lines: str("draw, for something simple: x,y x,y x,y; x,y x,y with a semicolon between lines, 0 to 1000 across and down the part to use"),
             keys: str("keys: for example enter, ctrl+s, or several in a row: down down enter"),
             amount: num("scroll: how far down in notches (up is negative). wait and hold: seconds"),
             dx: num("turn: how far right in pixels (left is negative)"), dy: num("turn: how far down in pixels (up is negative)"),
@@ -136,7 +138,7 @@ const CONTROLS: ToolSpec = {
 };
 const LOOK: ToolSpec = {
   name: "look",
-  description: "Get a fresh picture of the screen, or move to another screen of the computer.",
+  description: "Get a fresh picture, or go to another screen (monitor) of the computer: from then on you see that one, and all places count on it.",
   inputSchema: { type: "object", properties: { screen: num("the number of the screen to watch from now on") } },
 };
 export const GOAL_STATES = ["set", "reached", "stuck", "dropped"] as const;
@@ -146,6 +148,13 @@ const GOAL: ToolSpec = {
   description: "For anything that takes more than a few steps, such as a game, a long form or a whole list. set: at the start; from then on IMPEX lets you go on by yourself until it is done. "
     + "reached: only when you see on the screen that all of it is done. stuck: only when no way is left. dropped: the user no longer wants it, or asked for something else instead.",
   inputSchema: { type: "object", required: ["state"], properties: { state: str("", GOAL_STATES), why: str("reached: what on the screen shows it. stuck: what is in the way") } },
+};
+export const Learn = z.object({ task: z.string().trim().min(3).transform((s) => s.slice(0, 160)), worked: some(z.string().trim().min(10).transform((s) => s.slice(0, 1500))) }).strip();
+const LEARN: ToolSpec = {
+  name: "learn",
+  description: "How to do something well that needs skill or a program you do not know well: a good drawing, a photo edit, a game, a special menu. With task alone, before you begin: what worked last time, or a short how-to looked up on the web. "
+    + "With task and worked, once the result is really good: keeps how you did it for the next time.",
+  inputSchema: { type: "object", required: ["task"], properties: { task: str("the job in a few general words and the program, for example: draw a realistic person in Paint. Never names or anything private"), worked: str("the way that worked, as short steps with the settings that mattered, and what did not work. Only the way of working, nothing about the user or what is on the screen") } },
 };
 const REMEMBER: ToolSpec = {
   name: "remember",
@@ -159,8 +168,8 @@ const STYLE: ToolSpec = {
 };
 
 /** The tools for this session: without hands (not Windows, or computer control is off) it can look, draw and explain. */
-export function toolsFor(o: { hands: boolean; pictures: boolean }): ToolSpec[] {
-  return [...(o.hands ? [ACT, CONTROLS, GOAL] : []), SHOW, ...(o.pictures ? [LOOK] : []), REMEMBER, STYLE];
+export function toolsFor(o: { hands: boolean; pictures: boolean; screens?: number }): ToolSpec[] {
+  return [...(o.hands ? [ACT, CONTROLS, GOAL, LEARN] : []), SHOW, ...(o.pictures || (o.screens ?? 1) > 1 ? [LOOK] : []), REMEMBER, STYLE];
 }
 
 /** The same tool list in the form Google's Live API takes: types in capitals. */

@@ -84,8 +84,8 @@ export async function runOnFile(program: "ffmpeg" | "pdftotext" | "pdftoppm", ar
   });
 }
 
-/** One file, or drawings that follow each other. */
-export type Source = Buffer | { frames: readonly string[]; perSecond: number };
+/** One file, several that are worked on together, or drawings that follow each other. */
+export type Source = Buffer | { frames: readonly string[]; perSecond: number } | { files: readonly { bytes: Buffer; before?: readonly string[]; /** Its ending, where ffmpeg goes by that: a drawing. */ ext?: "svg" }[] };
 export interface Target { ext: string; args: string[]; /** How the file is read; stands before it. */ before?: string[]; /** Megabytes, like `picture` above, where neither that nor `voice` fits. */ memory?: readonly [number, number] }
 
 /** Runs ffmpeg with fixed arguments; undefined when it is not installed, overloaded or fails. */
@@ -93,13 +93,15 @@ export function convert(source: Source, out: Target, run: typeof spawn = spawn):
   return inTurn(async () => {
     const dir = mkdtempSync(join(tmpdir(), "impex-media-"));
     try {
-      const one = Buffer.isBuffer(source), src = join(dir, one ? "in" : "%04d.svg"), dst = join(dir, `out.${out.ext}`);
-      if (one) writeFileSync(src, source, { mode: 0o600 });
+      const src = join(dir, Buffer.isBuffer(source) ? "in" : "%04d.svg"), dst = join(dir, `out.${out.ext}`), one = !("frames" in source);
+      const given = Buffer.isBuffer(source) ? [src] : "files" in source ? source.files.map((f, i) => join(dir, `in${i}${f.ext ? `.${f.ext}` : ""}`)) : [src];
+      if (Buffer.isBuffer(source)) writeFileSync(src, source, { mode: 0o600 });
+      else if ("files" in source) source.files.forEach((f, i) => writeFileSync(given[i]!, f.bytes, { mode: 0o600 }));
       else source.frames.forEach((f, i) => writeFileSync(join(dir, `${String(i).padStart(4, "0")}.svg`), f, { mode: 0o600 }));
       // Hardened: local file input only, one thread, at most 25 megapixels decoded (a 731 KB PNG of 16000x16000 took 826 MB in review).
       // -filter_threads 1 too (E-278): under a memory cap the scale filter's extra threads sometimes failed to start on a
       // busy machine ("Resource temporarily unavailable"), turning an ordinary picture into "couldn't open".
-      const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(CONVERT_LIMITS.maxPixels), ...(one ? [] : ["-framerate", String(source.perSecond)]), ...(out.before ?? []), "-i", src, ...out.args, "-y", dst];
+      const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(CONVERT_LIMITS.maxPixels), ...(one ? [] : ["-framerate", String((source as { perSecond: number }).perSecond)]), ...(out.before ?? []), ...given.flatMap((file, i) => [...("files" in source ? source.files[i]!.before ?? [] : []), "-i", file]), ...out.args, "-y", dst];
       return await runOnFile("ffmpeg", args, out.memory ?? (/^(?:jpg|png)$/.test(out.ext) ? CONVERT_LIMITS.picture : CONVERT_LIMITS.voice), run) === 0 ? readFileSync(dst) : undefined;
     } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
   });

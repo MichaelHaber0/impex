@@ -109,24 +109,18 @@ jobs:
           compression-level: 0
           retention-days: 3
 
-  # Both kinds of Mac are checked; the one with an Apple chip builds for both.
+  # The Intel Mac builds for both chips: GitHub has no Apple chip free at times, and gives the job up after 15 minutes.
   mac:
     needs: approved
     if: always() && (github.event_name == 'pull_request' || needs.approved.outputs.commit != '')
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { on: macos-latest, builds: true }
-          - { on: macos-15-intel, builds: false }
-    runs-on: ${{ matrix.on }}
+    runs-on: macos-15-intel
     timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
       attestations: write
     env:
-      SIGNS: ${{ matrix.builds && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      SIGNS: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -141,12 +135,11 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pictures-${{ matrix.on }}
+          name: pictures-intel
           path: dist/mac-app-pictures/
           if-no-files-found: ignore
           retention-days: 3
-      - if: matrix.builds
-        run: node scripts/build-mac-app.ts --version=1.0.${{ github.run_number }}
+      - run: node scripts/build-mac-app.ts --version=1.0.${{ github.run_number }}
       - id: sign
         if: env.SIGNS == 'true'
         uses: actions/attest-build-provenance@v3
@@ -158,19 +151,50 @@ jobs:
         run: |
           cp "$BUNDLE" dist/mac-app/manifest-mac.sigstore.json
           node scripts/check-mac-app.ts --proof=dist/mac-app "--workflow=$GITHUB_WORKFLOW_REF"
-      - if: matrix.builds
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: mac-app
           path: dist/mac-app/
           compression-level: 0
           retention-days: 3
 
+  # The same check on an Apple chip. The steps have limits of their own, so that one that hangs counts as failed, not as cancelled.
+  mac-apple:
+    needs: approved
+    if: always() && (github.event_name == 'pull_request' || needs.approved.outputs.commit != '')
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.approved.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+        timeout-minutes: 10
+      - run: node scripts/check-mac-app.ts
+        timeout-minutes: 30
+      - run: node scripts/check-pc-login.ts
+        timeout-minutes: 15
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-apple
+          path: dist/mac-app-pictures/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # A release waits for Windows and the Mac that builds. A failure on the Apple chip stops it; no free machine there does not (`try-mac` looks
+  # at the published files on both).
   # One release for both: the apps look for the newest one, so it always has to hold the files of both. To go back, revert on main and name
   # that commit: one from before the Mac app (ADR-0445) has no scripts for it, and nothing is published.
   publish:
-    needs: [approved, windows, mac]
-    if: always() && github.event_name == 'push' && needs.windows.result == 'success' && needs.mac.result == 'success'
+    needs: [approved, windows, mac, mac-apple]
+    if: always() && github.event_name == 'push' && needs.windows.result == 'success' && needs.mac.result == 'success' && contains(fromJSON('["success", "cancelled"]'), needs.mac-apple.result)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

@@ -25,7 +25,7 @@ function start(o: { call?: (c: BrainCall) => Promise<Record<string, unknown>>; s
   const sockets: FakeSocket[] = [];
   const log: unknown[][] = [];
   const events: BrainEvents = {
-    ready: (note) => log.push(["ready", note]), heard: (t, more) => log.push(["heard", t, more]), said: (t, done) => log.push(["said", t, done]),
+    failed: (why: string) => log.push(["failed", why]), ready: (note) => log.push(["ready", note]), heard: (t, more) => log.push(["heard", t, more]), said: (t, done) => log.push(["said", t, done]),
     voice: (b) => log.push(["voice", b.length]), call: o.call ?? (async (c) => { log.push(["call", c.name, c.args]); return { result: "ok" }; }),
     cancelled: () => log.push(["cancelled"]), thinking: (on) => log.push(["thinking", on]), used: (n) => log.push(["used", n]), ended: (why, gone) => log.push(["ended", why, gone]),
   };
@@ -124,6 +124,25 @@ test("a lost connection goes on with the same talk; before Google cuts one it ch
   sockets[1]!.drop(1000);
   sockets[2]!.up();
   assert.equal(log.some((l) => l[0] === "ended"), false);
+  brain.close();
+});
+
+test("Google closes the connection during a step: the step is finished and answered, then the talk moves (ADR-0444)", async () => {
+  let finish: (r: Record<string, unknown>) => void = () => {};
+  const { brain, sockets, log } = start({ call: () => new Promise((resolve) => { finish = resolve; }) });
+  sockets[0]!.up();
+  sockets[0]!.say({ sessionResumptionUpdate: { newHandle: "h7", resumable: true } });
+  sockets[0]!.say({ toolCall: { functionCalls: [{ id: "a", name: "act", args: {} }] } });
+  sockets[0]!.say({ goAway: { timeLeft: "50s" } });
+  await sleep(5);
+  assert.equal(sockets.length, 1);
+  finish({ result: "done" });
+  await sleep(5);
+  assert.equal(sockets[0]!.sent.at(-1)!.toolResponse.functionResponses[0].response.result, "done");
+  assert.equal(sockets.length, 2);
+  sockets[1]!.up();
+  assert.equal(sockets[1]!.sent[0]!.setup.sessionResumption.handle, "h7");
+  assert.equal(log.some((l) => l[0] === "cancelled"), false);
   brain.close();
 });
 

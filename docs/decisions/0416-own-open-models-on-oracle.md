@@ -26,6 +26,8 @@ A hundred small models do not add up to a good one. All are weaker than the free
 private, and an answer on the days when every free allowance is used up. Hundreds more would not change that; more memory would.
 
 ## Consequences
+- `create.sh --unattended` also gives the running server's disk a backup policy (at most 4 of the 5 free copies, only in an account that can have nothing
+  paid). Never run on a real account; every call was parsed by Oracle's real program.
 - Oracle takes idle free servers back (under 20% of processor, network and memory for 7 days). The kept model stays in memory, which is above that line.
 - Free Arm servers are often sold out (2026-12-27: his first real run got that far), and Cloud Shell closes after 20 quiet minutes. So `create.sh
   --unattended` lays the exact order into a private bucket and lets the server that runs already send it (`ask.mjs`, signed as that machine, no key

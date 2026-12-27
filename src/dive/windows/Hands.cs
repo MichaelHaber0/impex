@@ -9,6 +9,9 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -87,6 +90,8 @@ public static class ImpexHands
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr c);
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
@@ -536,6 +541,8 @@ public static class ImpexHands
         if (root != IntPtr.Zero) h = root;
         uint pid = PidOf(h);
         m["app"] = NameOf(pid); m["title"] = TitleOf(h); m["win"] = h.ToInt64(); m["clip"] = (long)GetClipboardSequenceNumber();
+        RECT r;
+        if (GetWindowRect(h, out r)) { m["mid_x"] = (r.L + r.R) / 2; m["mid_y"] = (r.T + r.B) / 2; }
         object high;
         if (m.TryGetValue("h", out high)) { uint dpi = 96; try { dpi = GetDpiForWindow(h); } catch (EntryPointNotFoundException) { } m["high"] = (int)high * 96 / (int)Math.Max(96, dpi); }
         if (IsOwn(pid)) m["own"] = true;
@@ -1212,6 +1219,93 @@ public static class ImpexHands
         return opened;
     }
 
+    // ---------- drawing (ADR-0444) ----------
+    /** A part of a picture as grey values, row by row: enough to compare with, and small. */
+    static string Grey(Image from, Rectangle part, int cols, int rows)
+    {
+        cols = Math.Max(1, Math.Min(1600, cols)); rows = Math.Max(1, Math.Min(1600, rows));
+        using (var small = new Bitmap(cols, rows, PixelFormat.Format24bppRgb))
+        {
+            using (var g = Graphics.FromImage(small)) using (var edges = new ImageAttributes())
+            {
+                edges.SetWrapMode(WrapMode.TileFlipXY);
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(from, new Rectangle(0, 0, cols, rows), part.X, part.Y, part.Width, part.Height, GraphicsUnit.Pixel, edges);
+            }
+            var bits = small.LockBits(new Rectangle(0, 0, cols, rows), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            var line = new byte[bits.Stride];
+            var grey = new byte[cols * rows];
+            try
+            {
+                for (int y = 0; y < rows; y++)
+                {
+                    Marshal.Copy(new IntPtr(bits.Scan0.ToInt64() + (long)y * bits.Stride), line, 0, line.Length);
+                    for (int x = 0; x < cols; x++) grey[y * cols + x] = (byte)((line[x * 3] * 29 + line[x * 3 + 1] * 150 + line[x * 3 + 2] * 77) >> 8);
+                }
+            }
+            finally { small.UnlockBits(bits); }
+            return Convert.ToBase64String(grey);
+        }
+    }
+    /** What stands on the screen there. It stays in IMPEX: no picture, only how light each spot is. */
+    static string OnScreen(int x, int y, int w, int h, int cols, int rows)
+    {
+        if (w < 1 || h < 1 || w > 20000 || h > 20000) throw new HandsProblem("There is no such place.", "failed");
+        using (var all = new Bitmap(w, h, PixelFormat.Format24bppRgb))
+        {
+            using (var g = Graphics.FromImage(all)) g.CopyFromScreen(x, y, 0, 0, new Size(w, h));
+            return Grey(all, new Rectangle(0, 0, w, h), cols, rows);
+        }
+    }
+    /** A picture file, cut to the shape that is asked for. Its lowest strip, where the service writes its name, is left out. */
+    static string Decode(byte[] file, int cols, int rows)
+    {
+        using (var s = new MemoryStream(file)) using (var p = Image.FromStream(s, false, true))
+        {
+            if (p.Width < 16 || p.Height < 16 || (long)p.Width * p.Height > 16000000) throw new HandsProblem("That picture cannot be used.", "failed");
+            int high = (int)(p.Height * 0.955);
+            double shape = Math.Min((double)p.Width / cols, (double)high / rows);
+            int w = Math.Max(1, (int)(cols * shape)), h = Math.Max(1, (int)(rows * shape));
+            return Grey(p, new Rectangle((p.Width - w) / 2, (high - h) / 2, w, h), cols, rows);
+        }
+    }
+    /** Lines with the button down, one after the other, all in the one window that was looked at. */
+    static int Strokes(int x, int y, long win, IEnumerable strokes)
+    {
+        int n = 0;
+        IntPtr root = IntPtr.Zero;
+        timeBeginPeriod(1);
+        try
+        {
+            foreach (object one in strokes)
+            {
+                var p = new List<int>();
+                foreach (object v in (IEnumerable)one) p.Add(Convert.ToInt32(v, System.Globalization.CultureInfo.InvariantCulture));
+                if (p.Count < 2) continue;
+                Check();
+                var start = new POINT { X = x + p[0], Y = y + p[1] };
+                IntPtr there = GetAncestor(WindowFromPoint(start), 2);
+                if (n == 0) root = there;
+                if (there != root || (win != 0 && there.ToInt64() != win)) throw new HandsProblem("Another window is in the way of the drawing.", "failed");
+                Go(start.X, start.Y);
+                if (n == 0) { Pause(80); Allowed(start.X, start.Y); }
+                Thread.Sleep(1);
+                Send(Mouse(L_DOWN, 0, 0, 0));
+                try
+                {
+                    Thread.Sleep(1);
+                    for (int i = 2; i + 1 < p.Count; i += 2) { Check(); Go(x + p[i], y + p[i + 1]); Thread.Sleep(speed == 0 ? 8 : 1); }
+                }
+                finally { Send(Mouse(L_UP, 0, 0, 0)); }
+                Thread.Sleep(speed == 0 ? 8 : 1);
+                n++;
+            }
+        }
+        finally { timeEndPeriod(1); }
+        return n;
+    }
+
     // ---------- the requests ----------
     static string Str(Dictionary<string, object> m, string k) { object v; return m.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : ""; }
     static int Int(Dictionary<string, object> m, string k) { object v; return m.TryGetValue(k, out v) && v != null ? (int)Math.Round(Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture)) : 0; }
@@ -1311,6 +1405,9 @@ public static class ImpexHands
                 finally { Send(Mouse(L_UP, 0, 0, 0)); }
                 return null;
             }
+            case "strokes": return Map("drawn", Strokes(x, y, Convert.ToInt64(m["win"]), (IEnumerable)m["strokes"]));
+            case "grey": return Map("grey", OnScreen(x, y, Int(m, "w"), Int(m, "h"), Int(m, "cols"), Int(m, "rows")));
+            case "picture": return Map("grey", Decode(Convert.FromBase64String(Str(m, "data")), Int(m, "cols"), Int(m, "rows")));
             case "scroll":
             {
                 if (!Bool(m, "here")) Glide(x, y);

@@ -9,7 +9,7 @@ Not tried yet with Google's real service, a real model for Private, a real micro
 2. Press **Ctrl+Shift+Space**, or right-click the IMPEX icon by the clock and choose **Open Dive**.
 3. The first time it asks who may look at your screen:
    - **Live**: sees and hears you as it happens, with Google's free Gemini. Google may keep what it gets, and people there may see it.
-   - **Private**: nothing goes to Google and no picture leaves the PC. Slower, and it only knows the names of buttons and fields.
+   - **Private**: nothing goes to Google and no picture leaves the PC. Slower, and it only knows the names of buttons and fields. When it looks something up or draws, a few general words go to a web search and the picture service.
 4. Say or type what you want. You do not have to wait until it is done: new words change the job.
 
 Does it work here? Settings, **Setup status**, row "Dive": ready or not, and what is missing. If another program holds the keys it says so there and in the bar;
@@ -20,10 +20,31 @@ Open Dive from the tray and choose other keys, or close that program and IMPEX t
 - "Where do I turn on dark mode here?" It draws an arrow and a note and leaves the click to you.
 - "Rename these files the way the first one is named." "No, the other column." "Stop."
 
+## It works quietly
+Before a job it says at most one sentence: the main idea. Then it works without a word and tells you the result, or a real problem that only you can solve. What it does you see on the screen.
+Ask "how far are you?" at any time. If you want to hear every step, say so ("talk me through it", "step by step"); "stop telling me each step" ends that.
+
+## It learns, then does it
+"Draw a realistic person in Paint." When a job needs skill, Dive first looks up how it is done (or takes what worked last time), does it, compares the result with what you want, improves it, and keeps the way that worked.
+Only general words of the job go to the web search. The settings show what it learned; "Forget it all" deletes that too.
+
+**Drawing.** For a realistic drawing it has the free picture service make a picture from a few words, then draws it with the mouse, stroke by stroke, one to three minutes. Leave a large empty canvas free. Move the mouse to
+interrupt it; it goes on where it stopped. Black pencil only for now, and no real people by name: the picture service forbids that.
+
+## It always tries
+Dive does not answer "I can't" before it really tried: IMPEX sends it back to work twice, with other ways. It does the whole job, checks it and improves what is weak, but sends, buys and deletes nothing you did not ask for. If something did not work in
+the end, it says so and why.
+
+## Several monitors
+Dive sees all of them: with every wish, and after it opened an app, it gets one picture of all monitors side by side with their numbers. It works on one at a time, because it needs a sharp picture of that one to click well, and goes to
+another by itself when the work is there. A window that opened on another monitor is named with its number. Private does the same by the names of the controls.
+
 ## A goal
 Say what you want and that it should go on to the end ("play this game until you win", "fill in the whole form"), or type `/goal` and the goal. Dive then goes on by
 itself: it looks, acts, checks, and tries another way when one fails. It ends when it has seen twice that the goal is reached, when it finds no way after several tries, or when you press
 Stop. There is no limit on time or steps, but Google's free allowance has one: when it is used up Dive goes on slowly without pictures and tries Google again every few minutes.
+If no free model answers at all it says so once, waits longer and longer (up to a quarter of an hour) and goes on by itself; only after half a day without any answer it gives up.
+A job that takes more than twelve steps becomes a goal by itself. Google ends each connection after about an hour: Dive finishes the step it is at, connects again and goes on with the job.
 
 **Games.** It can hold keys down, turn the view with the mouse and click where the mouse is. It gets about one picture a second and needs a second or more to think, so card, board, puzzle,
 turn-based and slow point-and-click games are what it is made for. Shooters, racing and anything that needs quick reactions are too fast for it. Games with a guard against

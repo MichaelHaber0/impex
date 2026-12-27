@@ -329,6 +329,33 @@ test("paid help: a long result or argument is cut in the middle, and says so", a
   assert.deepEqual((call!.toolCalls![0]!.input as { lines: number[] }).lines, [1, 2]);
 });
 
+test("paid help: a repair is sent no mail, memory or clock tools, unless the task used them; the list stays the same while it lasts", async () => {
+  const tool = (name: string) => ({ name, description: name, inputSchema: {} });
+  const tools = () => ["edit_code", "run_checks", "email_send", "remember", "recall", "calculate", "web_search", "load_tools"].map(tool);
+  const k = kit();
+  const steps = [step("recall", { risk: "read_only" }), ...failing(2)];
+  await k.turn({ steps, tools });
+  await k.turn({ steps: [...steps, step("calculate", { risk: "read_only" })], tools });
+  for (const r of k.asked) assert.deepEqual(r.tools.map((t) => t.name), ["edit_code", "run_checks", "recall", "web_search", "load_tools"]);
+  assert.equal(k.asked.length, 2);
+});
+
+test("paid help: only a plain question at the start goes without tools", async () => {
+  const said = "Use Sonnet 5.6: what is a monad?";
+  const plain = { said, coding: false, plain: "PLAIN" };
+  const light = async (over: Partial<PaidMoment>, hard = false) => { const k = kit({ hard }); await k.turn({ ...plain, ...over }); return k.asked[0]!.once === true; };
+  assert.equal(await light({}), true);
+  assert.equal(await light({ plain: undefined }), false);
+  assert.equal(await light({ steps: [read()] }), false);
+  assert.equal(await light({ sentBack: "my answer" }), false);
+  assert.equal(await light({ plan: easyPlan }), false);
+  assert.equal(await light({}, true), false);
+  const k = kit();
+  await k.turn(plain);
+  await k.turn(plain);
+  assert.deepEqual(k.asked.map((r) => r.once), [true, undefined], "once in a task: whatever comes after it has the tools");
+});
+
 test("paid help: a conversation too long to send keeps his request, the plan and the newest steps", async () => {
   const k = kit();
   const messages = talk(40, (i) => `result ${i} ${long(12_000)}`);
