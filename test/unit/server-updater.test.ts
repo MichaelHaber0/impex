@@ -388,6 +388,18 @@ test("the public line's own configuration fits the line: its tables, its journal
   }
 });
 
+test("the owner's agent is healthy for the updater whether or not an iMessage number is connected (E-2093)", posix, async (t) => {
+  const { testApp } = await import("./helpers.ts"), { startHttpServer } = await import("../../src/http/server.ts");
+  const real = u.readConfig(path.join(path.dirname(file), "server.json")) as unknown as { targets: { owner: { services: { health: { url: string; method?: string; body?: string; status: number }[] }[] } } };
+  const srv = await startHttpServer(testApp({}).app, { token: "t".repeat(32), port: 0 }); // nothing is connected here
+  t.after(() => srv.close());
+  for (const h of real.targets.owner.services[0]!.health) {
+    const r = await fetch(`http://127.0.0.1:${srv.port}${new URL(h.url).pathname}`, { method: h.method ?? "GET", body: h.body });
+    await r.arrayBuffer();
+    assert.equal(r.status, h.status, h.url);
+  }
+});
+
 test("the file for everybody holds version, result and time, never a reason or an error text", posix, async (t) => {
   const w = await world(t);
   w.approve({ line: { commit: w.commit({ BROKEN: "" }, "bad") } });
