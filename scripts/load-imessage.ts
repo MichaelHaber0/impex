@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { deflateSync } from "node:zlib";
 import { isEntryPoint } from "../src/shared/entry.ts";
+import { SMALL_FLAGS } from "../src/shared/room.ts";
 import { imagePdf } from "../test/unit/scan-kit.ts";
 import { zipStore } from "../test/unit/zip-helper.ts";
 import type { ServerConfig } from "./load-imessage-server.ts";
@@ -138,7 +139,7 @@ export class LoadWorld {
 
   async boot() {
     const config: ServerConfig = { dir: this.dir, port: this.port, photonPort: (this.photon.address() as { port: number }).port, accountKey: this.accountKey, projectId: PROJECT, secret: `whsec_${this.key.toString("base64")}`, seats: this.o.users, modelMs: this.o.modelMs, models: this.o.models ?? 3, modelRpm: this.o.modelRpm ?? 0, providers: this.o.providers ?? 1, atOnce: this.o.atOnce ?? 0, clock: this.clock, verbose: this.o.verbose };
-    const args = [...(this.o.gc ? ["--expose-gc"] : []), fileURLToPath(new URL("./load-imessage-server.ts", import.meta.url))];
+    const args = [...(this.o.limitMb && !this.o.bare ? SMALL_FLAGS : []), ...(this.o.gc ? ["--expose-gc"] : []), fileURLToPath(new URL("./load-imessage-server.ts", import.meta.url))];
     const env = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LOAD_SERVER: JSON.stringify(config), ...(this.o.limitMb && !this.o.bare ? SERVICE_ENV : {}) };
     const group = memoryGroup(this.o.limitMb ?? 0);
     this.child = group ? spawn("/bin/sh", ["-c", `${group}exec "$0" "$@"`, process.execPath, ...args], { env, stdio: ["ignore", "inherit", "inherit", "ipc"] })

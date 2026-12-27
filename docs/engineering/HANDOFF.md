@@ -21,6 +21,7 @@ Format:
 - Changed: `src/shared/room.ts` (new), `src/shared/convert.ts`, `src/tools/builtin/program.ts`, `src/public/{index,platform,media,saved}.ts`, `deploy/impex-public-memory.conf` (one value).
 - Why: with PR 254 joined it needed more memory; 25 voice notes at once could restart it. Main cause: V8 took 21 MB for a moment to translate two word patterns in `promises.ts`.
 - Verified, simulated only: the load test under 180 MB (numbers in the PR), new tests fail without the change. Not verified: the real server, a phone.
+- Found in review: switching V8's `--no-regexp-tier-up` in the running process ended it with a segmentation fault once a pattern had been used before (80 of 80). It is now part of the service's new beginning; a test keeps `src/` free of such a switch.
 - Open: `OOMPolicy=continue` is the one line the unit still has to have by hand; the memory values the service sets itself.
 
 ## 2026-12-27: standing rules: one job, one kind, business workers (Claude Code, branch claude/project-thread-5vph5f; E-2280..E-2283)

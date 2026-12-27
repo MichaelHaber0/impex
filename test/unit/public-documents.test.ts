@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 import { inspectAttachment } from "../../src/photon/attachments.ts";
 import { documentText, MEDIA_LIMITS, toJpeg, toVoiceNote } from "../../src/public/media.ts";
 import { ROOM_WAIT } from "../../src/shared/convert.ts";
-import { MEMORY_SETTINGS, smallServiceEnv, tidyUp } from "../../src/shared/room.ts";
+import { MEMORY_SETTINGS, SMALL_FLAGS, smallServiceStart, tidyUp } from "../../src/shared/room.ts";
 import { zipStore } from "./zip-helper.ts";
 
 ROOM_WAIT.ms = 0; // a file that does not fit is refused at once here
@@ -133,8 +133,9 @@ test("E-1502: a service with little memory takes the settings for it, the ones t
   const shipped = readFileSync(join(import.meta.dirname, "../../deploy/impex-public-memory.conf"), "utf8");
   const env = Object.fromEntries([.../^Environment=(.*)$/m.exec(shipped)![1]!.matchAll(/(\w+)=(\S+)/g)].map((m) => [m[1]!, m[2]!]));
   assert.deepEqual(env, MEMORY_SETTINGS, "the file and the service say the same");
-  assert.deepEqual(smallServiceEnv({ A: "1", B: undefined, MALLOC_MMAP_THRESHOLD_: "131072" }, 180 * MB), { A: "1", ...MEMORY_SETTINGS }, "an older file on the server is corrected");
-  assert.equal(smallServiceEnv(env, 180 * MB), undefined, "with them it does not begin again");
-  assert.deepEqual([smallServiceEnv({}, 0), smallServiceEnv({}, 2 ** 64)], [undefined, undefined], "nor on a machine without a limit");
+  assert.deepEqual(smallServiceStart({ A: "1", B: undefined, MALLOC_MMAP_THRESHOLD_: "131072" }, ["--x"], 180 * MB), { env: { A: "1", ...MEMORY_SETTINGS }, flags: ["--x", ...SMALL_FLAGS] }, "an older file on the server is corrected");
+  assert.equal(smallServiceStart(env, SMALL_FLAGS, 180 * MB), undefined, "with them it does not begin again");
+  assert.deepEqual(smallServiceStart(env, [], 180 * MB)?.flags, SMALL_FLAGS, "a unit with the memory values still lacks the flag");
+  assert.deepEqual([smallServiceStart({}, [], 0), smallServiceStart({}, [], 2 ** 64)], [undefined, undefined], "nor on a machine without a limit");
   assert.match(shipped, /^OOMPolicy=continue$/m, "a program the kernel ends does not take the line with it");
 });

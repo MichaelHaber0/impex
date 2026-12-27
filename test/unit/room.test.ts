@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { documentText } from "../../src/public/media.ts";
 import { ROOM_WAIT } from "../../src/shared/convert.ts";
-import { MEMORY_SETTINGS, ownMemory, roomBeside, tidyUp } from "../../src/shared/room.ts";
+import { MEMORY_SETTINGS, ownMemory, roomBeside, SMALL_FLAGS, tidyUp } from "../../src/shared/room.ts";
 import { zipStore } from "./zip-helper.ts";
 
 const MB = 1024 * 1024;
@@ -62,21 +62,28 @@ test("E-2244: a small service begins again once with the memory settings, as the
   const code = `const { withMemorySettings } = await import(${JSON.stringify(room)});
     process.constrainedMemory = () => 180 * 1024 * 1024;
     withMemorySettings(process.env, (w) => console.log("WARNING " + w));
-    console.log(JSON.stringify({ pid: process.pid, kept: process.env.KEPT, heap: process.execArgv.includes("--max-old-space-size=99"), last: process.argv.at(-1), ${Object.keys(MEMORY_SETTINGS).map((k) => `${k}: process.env.${k}`).join(", ")} }));`;
+    console.log(JSON.stringify({ pid: process.pid, kept: process.env.KEPT, heap: process.execArgv.includes("--max-old-space-size=99"), flags: process.execArgv.filter((f) => f === "--no-regexp-tier-up").length, last: process.argv.at(-1), ${Object.keys(MEMORY_SETTINGS).map((k) => `${k}: process.env.${k}`).join(", ")} }));`;
   const child: ChildProcess = spawn(process.execPath, ["--max-old-space-size=99", "--input-type=module", "-e", code, "word"], { env: { PATH: process.env.PATH, KEPT: "yes" }, stdio: ["ignore", "pipe", "ignore"] });
   let out = "";
   child.stdout!.on("data", (d) => { out += String(d); });
   await new Promise((r) => child.on("close", r));
-  assert.deepEqual(JSON.parse(out), { pid: child.pid, kept: "yes", heap: true, last: "word", ...MEMORY_SETTINGS });
+  assert.deepEqual(JSON.parse(out), { pid: child.pid, kept: "yes", heap: true, flags: 1, last: "word", ...MEMORY_SETTINGS });
 });
 
 test("E-2244: in a small service the largest word patterns take no memory for a moment that ends the line", () => {
   const promises = pathToFileURL(join(import.meta.dirname, "../../src/public/promises.ts")).href;
-  const code = `const { smallPatterns } = await import(${JSON.stringify(room)}); const on = smallPatterns(180 * 1024 * 1024);
-    const m = await import(${JSON.stringify(promises)}); const { getHeapStatistics } = await import("node:v8"); const before = getHeapStatistics().peak_malloced_memory;
+  const code = `const m = await import(${JSON.stringify(promises)}); const { getHeapStatistics } = await import("node:v8"); const before = getHeapStatistics().peak_malloced_memory;
     for (let i = 0; i < 3; i++) { m.asksToBeReminded("please look at the picture I sent you yesterday"); m.promisesReminder("The picture shows a dog on the beach."); }
-    console.log(JSON.stringify({ on, off: smallPatterns(2 ** 34), mb: (getHeapStatistics().peak_malloced_memory - before) / 1048576 }));`;
-  const said = JSON.parse(spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8" }).stdout) as { on: boolean; off: boolean; mb: number };
-  assert.deepEqual([said.on, said.off], [true, false], "only where memory is limited");
+    console.log(JSON.stringify({ mb: (getHeapStatistics().peak_malloced_memory - before) / 1048576 }));`;
+  const said = JSON.parse(spawnSync(process.execPath, [...SMALL_FLAGS, "--input-type=module", "-e", code], { encoding: "utf8" }).stdout) as { mb: number };
   assert.ok(said.mb < 8, `two patterns took ${said.mb.toFixed(1)} MB`);
+});
+
+test("E-2244: no program switches how patterns are translated while it runs: a pattern used before would end it", () => {
+  const src = join(import.meta.dirname, "../../src");
+  const late = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts") && /setFlagsFromString\([^)]*regexp/.test(readFileSync(join(src, f), "utf8").replace(/`v8\.setFlagsFromString`/g, "")));
+  assert.deepEqual(late, []);
+  // A pattern used once before and again after, as in the service: with the flags of its start this goes through.
+  const code = `const all = Array.from({ length: 60 }, (_, i) => new RegExp("(?:a" + i + "|b+c" + i + ")\\\\b", "gi")); for (let k = 0; k < 6; k++) for (const r of all) { "a1 bbc2 xyz".replace(r, "_"); "a1 \u65e5".match(r); } console.log("done");`;
+  assert.equal(spawnSync(process.execPath, [...SMALL_FLAGS, "-e", code], { encoding: "utf8" }).stdout, "done\n");
 });
