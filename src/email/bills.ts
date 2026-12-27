@@ -11,7 +11,7 @@ import { meantBy } from "../shared/which-one.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
 import type { MailAccounts } from "./accounts.ts";
-import { BILL_KINDS, readBill, sameMerchant, sayMoney, type BillKind, type Found, type Money } from "./bill-words.ts";
+import { BILL_KINDS, readBill, sameMerchant, sayMoney, type BillKind, type Found, type Money, UNPROVED } from "./bill-words.ts";
 
 const DAY = 86_400_000;
 /** Mails read in one look, and how far back the first one goes. The rest is read by the next look, and that is said. */
@@ -22,16 +22,16 @@ export interface BillCheck { kind: "bills"; days: number }
 
 const money = z.object({ cents: z.number(), currency: z.string() });
 const billShape = z.object({
-  id: z.string(), kind: z.enum(BILL_KINDS), merchant: z.string(), domain: z.string(), money: money.optional(), due: z.string().optional(), time: z.number().optional(), written: z.string().optional(),
+  id: z.string(), kind: z.enum(BILL_KINDS), merchant: z.string(), domain: z.string(), money: money.optional(), due: z.string().optional(), time: z.number().optional(), written: z.string().optional(), invoice: z.literal(true).optional(),
   number: z.string().optional(), auto: z.literal(true).optional(), maybe: z.string().optional(), line: z.string(),
   account: z.string(), mail: z.string(), at: z.number(), state: z.enum(["open", "paid", "dismissed", "snoozed"]), until: z.string().optional(),
   /** Set by a mail that says so, not by him. */
   byMail: z.literal(true).optional(), told: z.string().optional(),
 });
 type Bill = Omit<Found, "line"> & { line: string; id: string; account: string; mail: string; at: number; state: "open" | "paid" | "dismissed" | "snoozed"; until?: string; byMail?: true; told?: string };
-interface Payment { merchant: string; domain: string; money?: Money; at: number }
+interface Payment { merchant: string; domain: string; money?: Money; at: number; /** The mail that said so. */ mail?: string }
 const shape = z.object({
-  items: z.array(billShape), payments: z.array(z.object({ merchant: z.string(), domain: z.string(), money: money.optional(), at: z.number() })),
+  items: z.array(billShape), payments: z.array(z.object({ merchant: z.string(), domain: z.string(), money: money.optional(), at: z.number(), mail: z.string().optional() })),
   /** Mails read already, by account, with the time each came. */
   seen: z.record(z.string(), z.record(z.string(), z.number())), ignored: z.array(z.object({ merchant: z.string(), domain: z.string() })), lookedAt: z.number().optional(),
 });
@@ -50,6 +50,11 @@ export interface BillOptions {
 }
 
 const same = (a?: Money, b?: Money): boolean => a !== undefined && b !== undefined && a.cents === b.cents && a.currency === b.currency;
+/** Only the firm's own domain speaks of its bill: a shown name is free to choose. */
+const sameSender = (a: { merchant: string; domain: string }, b: { merchant: string; domain: string }): boolean => a.domain === b.domain && sameMerchant(a, b);
+/** Without a day on both, a bill of the same sum so much later is the next one. */
+const ONE_BILL = 20 * DAY;
+const nextOne = (i: Bill, f: Found, at: number): boolean => (i.kind === "bill" || i.kind === "renewal") && (i.due && f.due ? Math.abs(daysBetween(i.due, f.due)) * DAY >= ONE_BILL : Math.abs(at - i.at) >= ONE_BILL);
 const QUERY = `newer_than:${BACK_DAYS}d -in:sent -in:chats {bill invoice statement due payment autopay renew renewal renews subscription trial expires appointment reservation booking delivery arriving shipped "return window" "last day to return"}`;
 
 export function createBills(o: BillOptions) {
@@ -57,13 +62,14 @@ export function createBills(o: BillOptions) {
   const today = () => dayAt(o.now(), localZone());
 
   /** The entry a mail is about already: the same firm, kind and number, or the same day and sum as far as both are known. */
-  const there = (k: Kept, f: Found): Bill | undefined => k.items.find((i) => i.kind === f.kind && sameMerchant(i, f) && (
-    i.number && f.number && i.number === f.number ? true
-      : i.number && f.number && f.kind !== "bill" && f.kind !== "renewal" ? false
-        : (!i.due || !f.due || i.due === f.due) && (!i.money || !f.money || same(i.money, f.money)) && Boolean((i.due && f.due) || same(i.money, f.money) || (i.written && i.written === f.written) || (!i.due && !f.due && !i.money && !f.money && i.line === f.line))));
+  const there = (k: Kept, f: Found, at: number): Bill | undefined => k.items.find((i) => i.kind === f.kind && sameSender(i, f) && (
+    i.number && f.number && i.number === f.number && !nextOne(i, f, at) ? true
+      // An account's number stands on every bill of it, an invoice's on one.
+      : i.number && f.number && (i.number === f.number || i.kind !== "bill" && i.kind !== "renewal" || (i.invoice && f.invoice)) ? false
+        : ((i.due && f.due) || Math.abs(at - i.at) < ONE_BILL) && (!i.due || !f.due || i.due === f.due) && (!i.money || !f.money || same(i.money, f.money)) && Boolean((i.due && f.due) || same(i.money, f.money) || (i.written && i.written === f.written) || (!i.due && !f.due && !i.money && !f.money && i.line === f.line))));
   const settle = (i: Bill, p: Payment): boolean => {
     if (i.state !== "open" && i.state !== "snoozed") return false;
-    if ((i.kind !== "bill" && i.kind !== "renewal") || !same(i.money, p.money) || !sameMerchant(i, p) || p.at < i.at - DAY) return false;
+    if ((i.kind !== "bill" && i.kind !== "renewal") || !same(i.money, p.money) || !sameSender(i, p) || p.at < i.at - DAY || p.mail === i.mail) return false;
     // Next month's bill has the same sum: a payment is for a bill whose day is near.
     if (i.due && Math.abs(daysBetween(dayAt(p.at, localZone()), i.due)) > 40) return false;
     i.state = "paid"; i.byMail = true; delete i.until;
@@ -73,21 +79,21 @@ export function createBills(o: BillOptions) {
   function take(k: Kept, r: NonNullable<ReturnType<typeof readBill>>, from: { account: string; mail: string; at: number }): void {
     if (k.ignored.some((x) => sameMerchant(x, r.is === "due" ? r.found : r))) return;
     if (r.is === "paid") {
-      const p: Payment = { merchant: r.merchant, domain: r.domain, ...(r.money ? { money: r.money } : {}), at: from.at };
+      const p: Payment = { merchant: r.merchant, domain: r.domain, ...(r.money ? { money: r.money } : {}), at: from.at, mail: from.mail };
       const open = k.items.filter((i) => i.due || i.money).sort((a, b) => (a.due ?? "9").localeCompare(b.due ?? "9"));
       if (!open.some((i) => settle(i, p))) k.payments.push(p); // its bill may be read later
       if (r.next) take(k, { is: "due", found: r.next }, from);
       return;
     }
     if (r.is === "off") {
-      const open = k.items.filter((i) => i.state === "open" && sameMerchant(i, r) && (!r.kind || i.kind === r.kind) && i.kind !== "bill" && i.at <= from.at);
+      const open = k.items.filter((i) => i.state === "open" && sameSender(i, r) && (!r.kind || i.kind === r.kind) && i.kind !== "bill" && i.at <= from.at);
       if (open.length === 1) { open[0]!.state = "dismissed"; open[0]!.byMail = true; }
       return;
     }
-    const f = r.found, old = there(k, f);
+    const f = r.found, old = there(k, f, from.at);
     if (old) {
       // The newer mail knows better, and one that is sure settles one that was not; what he said of it stays.
-      if (from.at >= old.at) { if (old.due !== f.due) delete old.told; Object.assign(old, { ...f, ...(f.money ? {} : old.money ? { money: old.money } : {}), ...(f.due ? {} : old.due ? { due: old.due } : {}), account: from.account, mail: from.mail, at: from.at }); if (!f.maybe) delete old.maybe; if (f.due) delete old.written; }
+      if (from.at >= old.at && f.maybe !== UNPROVED) { if (old.due !== f.due) delete old.told; Object.assign(old, { ...f, ...(f.money ? {} : old.money ? { money: old.money } : {}), ...(f.due ? {} : old.due ? { due: old.due } : {}), account: from.account, mail: from.mail, at: from.at }); if (!f.maybe) delete old.maybe; if (f.due) delete old.written; }
       return;
     }
     const item: Bill = { ...f, id: `b_${crypto.randomBytes(3).toString("hex")}`, ...from, state: "open" };
@@ -263,13 +269,19 @@ export function billTools(b: Bills, o: BillOptions, jobs: { on(days: number, hou
 }
 
 const SAYS: Record<string, RegExp> = {
-  paid: /\b(?:paid|pay|settled|done|taken care|took care)\b/i, later: /\b(?:later|snooze|put off|postpone|remind|again|wait|until|next|tomorrow|days?|weeks?)\b/i, open: /\b(?:open|unpaid|undo|back|not|isn['’]?t|haven['’]?t|didn['’]?t)\b/i,
-  set_aside: /\b(?:stop|aside|ignore|dismiss|forget|remove|delete|drop|don['’]?t|no more|cancel\w*|done|skip|clear)\b/i,
+  paid: /\b(?:paid|settled|done|taken care|took care)\b/i, later: /\b(?:later|snooze|put off|postpone|remind me|put (?:it|that|this) off)\b/i, open: /\b(?:open|unpaid|undo|back|not|isn['’]?t|haven['’]?t|didn['’]?t)\b/i,
+  set_aside: /\b(?:stop|aside|ignore|dismiss|remove|delete|drop|no more|skip|clear|hide|don['’]?t (?:show|list|tell|remind|bother))\b/i,
 };
+const POLITE = /^(?:(?:and|so|ok|hey|yes|impex|please)[ ,]+)*(?:can|could|would|will) you (?:please |just |also )*(?:mark|tick|check|set|put|snooze|ignore|remove|drop|dismiss|hide|skip|clear|stop|delete|reopen|undo|note)\b/i;
+/** What he asks or denies is no order: "did I pay the electric bill?", "I haven't paid it", "don't let me forget it". */
+const ASKED = /^(?:(?:and|so|ok|hey|impex|please)[ ,]+)*(?:show|find|list|search|look|tell|give|get|check|what|who|which|how|when|why|where|did|do|does|have|has|had|is|are|was|were|will|should|am)\b/i, DENIED = /\b(?:not|never|isn['’]?t|haven['’]?t|hasn['’]?t|didn['’]?t|wasn['’]?t|yet|until|once|when|if|unless|to be)\b/i, KEEP = /\b(?:don['’]?t|do not|never|not) (?:let me |ever )?(?:forget|ignore|skip|drop|miss|stop|remove|delete|clear|hide|dismiss)\b/i;
 const KIND_WORDS: Record<BillKind, RegExp> = { bill: /\b(?:bill|payment|invoice|statement)s?\b/i, renewal: /\b(?:renewal|subscription|membership|trial|domain)s?\b/i, appointment: /\b(?:appointment|booking|reservation)s?\b/i, delivery: /\b(?:delivery|deliveries|package|parcel|order)s?\b/i, return_due: /\breturns?\b/i };
 /** His own words ask for this change of this entry. */
 function heSays(as: string, said: string, i: Bill): boolean {
-  if (!(SAYS[as] ?? SAYS.set_aside!).test(said)) return false;
+  return (said.slice(0, 4_000).match(/[^.!?\n]+[.!?]*/g) ?? []).some((s) => (POLITE.test(s.trim()) || (!/\?\s*$/.test(s) && !ASKED.test(s.trim()))) && saysIt(as, s, i));
+}
+function saysIt(as: string, said: string, i: Bill): boolean {
+  if (!(SAYS[as] ?? SAYS.set_aside!).test(said) || (as === "paid" && DENIED.test(said)) || (as !== "open" && KEEP.test(said))) return false;
   const words = said.toLowerCase();
   return KIND_WORDS[i.kind].test(said) || /\b(?:it|that|this|them|those|these|all|both|(?:first|second|third|last|other) one)\b/.test(words) || i.merchant.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.length > 2 && words.includes(w));
 }

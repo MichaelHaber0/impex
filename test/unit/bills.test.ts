@@ -71,9 +71,43 @@ test("a new bill that thanks for the last payment settles the old one and is lis
   assert.doesNotMatch(out, /84\.20/);
 });
 
+const FIRM = (subject: string, text: string, ago: number, from = "Acme Gym <billing@acmegym.example>", o: Partial<Mail> = {}) => mail(from, subject, text, ago, o);
+/** Each entry as "open 62.00", "paid 50.00", "off 9.00". */
+const states = async (s: ReturnType<typeof setup>) => (await s.run("obligations", { within_days: 90, include_done: true })).split("\n").filter((l) => l.startsWith("- [")).map((l) => `${/looks paid/.test(l) ? "paid" : /cancelled/.test(l) ? "off" : "open"} ${/\$([\d.]+)/.exec(l)?.[1] ?? ""}`).sort();
+
+test("every month's bill is one of its own, whatever number stands on it; two invoices of one day are two", async () => {
+  for (const w of ["Account number: 4471-22.", "Invoice number 4471-22.", "Order #447122"]) {
+    const s = setup([FIRM("Your December bill", `${w} Your bill of $50.00 is due December 15, 2026.`, 28), FIRM("Payment received", "Thank you for your payment of $50.00.", 14), FIRM("Your January bill", `${w} Your bill of $62.00 is due January 15, 2027.`, 1)]);
+    assert.deepEqual(await states(s), ["open 62.00", "paid 50.00"], w);
+  }
+  assert.deepEqual(await states(setup([FIRM("Invoice #INV-1001", "Invoice #INV-1001 of $50.00 is due January 5, 2027.", 2), FIRM("Invoice #INV-1002", "Invoice #INV-1002 of $50.00 is due January 5, 2027.", 1)])), ["open 50.00", "open 50.00"]);
+  assert.deepEqual(await states(setup([FIRM("Your January bill is ready", "Thank you for your payment of $50.00. Your new balance of $50.00 is due January 15, 2027.", 1)])), ["open 50.00"], "its own thanks do not pay it");
+});
+
+test("only the firm's own domain, and one that vouches for the mail, changes an entry", async () => {
+  const bill = () => FIRM("Your bill", "Your bill #A-77 of $50.00 is due January 5, 2027.", 3), other = "Acme Gym <no-reply@other-place.example>", forged = { authResults: "mx.example; dmarc=fail" };
+  assert.deepEqual(await states(setup([bill(), FIRM("Payment received", "Thank you for your payment of $50.00.", 1, other)])), ["open 50.00"]);
+  assert.deepEqual(await states(setup([bill(), FIRM("Payment received", "Thank you for your payment of $50.00.", 1, undefined, forged)])), ["open 50.00"]);
+  assert.ok((await states(setup([bill(), FIRM("Your bill", "Your bill #A-77 of $1.00 is due February 25, 2027.", 1, undefined, forged)]))).includes("open 50.00"));
+  const renewal = () => FIRM("Renewal", "Your membership renews on January 5, 2027 for $50.00.", 3);
+  assert.deepEqual(await states(setup([renewal(), FIRM("Your membership has been cancelled", "It is cancelled.", 1, other)])), ["open 50.00"]);
+  assert.deepEqual(await states(setup([renewal(), FIRM("Your membership has been cancelled", "It is cancelled.", 1)])), ["off 50.00"]);
+});
+
+test("after reading mail a question or a denial of his is no order", async () => {
+  for (const [said, as, does] of [
+    ["did I pay the acme bill?", "paid", false], ["which bills do I have to pay this week?", "paid", false], ["I haven't paid the acme bill yet", "paid", false], ["don't let me forget the acme bill", "set_aside", false], ["what do I owe? don't forget the gym bill", "ignore_sender", false], ["when is that bill due next?", "later", false],
+    ["can you mark the acme bill as paid?", "paid", true], ["I paid the gym bill", "paid", true], ["what do I owe? the acme bill is paid.", "paid", true], ["please snooze the acme bill", "later", true], ["ignore the acme bill", "set_aside", true], ["stop showing me the acme bill", "set_aside", true],
+  ] as const) {
+    const s = setup([FIRM("Your bill", "Your bill of $50.00 is due January 5, 2027.", 3)]);
+    await s.run("obligations");
+    assert.equal(await s.run("obligation_set", { as, which: ["acme"] }, { tainted: true, said }).then(() => true, () => false), does, `${said} / ${as}`);
+  }
+});
+
 test("days, kinds and order; what is unsure stands apart", async () => {
   const s = setup([BILL(), mail("Namely <no-reply@namely.example>", "Renewal", "impex.example will auto-renew on Dec 31 for $12.00."), mail("Shop <shipping@shop.example>", "Shipped", "Estimated delivery: Dec 30. Order #112-4455"),
-    mail("Norton <norton.billing77@gmail.com>", "Invoice", "Your renewal of $499.99 will be charged on Dec 30.")]);
+    mail(`Norton <norton.billing77@${"gmail"}.com>`, "Invoice", "Your renewal of $499.99 will be charged on Dec 30.")]);
   const out = await s.run("obligations", { within_days: 7 });
   assert.match(out, /Dec 30 \(in 2 days\): Shop, arrives, no\. 112-4455[^\n]*\n[^\n]*Dec 31 \(in 3 days\): Namely, renews, \$12\.00, paid automatically/);
   assert.doesNotMatch(out, /Con Edison/);

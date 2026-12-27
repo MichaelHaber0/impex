@@ -17,9 +17,10 @@ Status: accepted (2026-12-27, feature requests #241 and #234, built on the owner
 2. Patterns only, no model. A day in two readings (03/04) is not guessed outside the US; a bill without a day, from a private address, from a sender whose
    domain does not vouch for it, or in Gmail's promotions is "maybe", with the reason, and brings no reminder.
 3. **Anybody can send a bill.** The sender's domain stands in every line, no link is shown or opened, and nothing is ever paid.
-4. A payment settles a bill of the same firm, sum and time, and is shown as "looks paid". What he said of an entry stays, whatever mail comes.
+4. A payment settles a bill of the same sending domain, sum and time, and is shown as "looks paid". What he said of an entry stays, whatever mail comes.
 5. After mails were read, only his own words change the list. "Undo that" takes it back.
 
 ## Limits
+A receipt from another domain (a payment service) does not tick a bill off: he says "I paid it". A bill moved by 20 days or more stands twice.
 English mails. A bill that is only in a PDF is listed without its day. A day in "business days" or "next month" is not read. Public number: no, it has no mail
 or contacts of the person (ADR-0345); its calendar, to-dos and birthdays are there already.

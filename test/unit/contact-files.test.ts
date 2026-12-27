@@ -47,6 +47,11 @@ test("tables of Google and Outlook, by their column names", () => {
   for (const [bad, why] of [["a,b\n1,2", /names no columns/], ["", /empty/], ["\0\u0001PK", /no text file/]] as const) assert.throws(() => read(bad), why);
 });
 
+test("lines broken in two ways are joined again", () => {
+  const [c] = read(card("VERSION:2.1", "FN;ENCODING=QUOTED-PRINTABLE:Dana =", "Whit=", "field", "TITLE:Head", "  of boats", "ORG:Harbor", " master")).contacts;
+  assert.deepEqual([c!.name, c!.role, c!.company], ["Dana Whitfield", "Head of boats", "Harbormaster"]);
+});
+
 test("a long file of odd lines is read in a moment", () => {
   const t = Date.now();
   read(card("VERSION:3.0", "FN:X", `NOTE:${'a:"'.repeat(60_000)}`, `TEL:${"5 ".repeat(50_000)}`, `EMAIL:${"a@".repeat(50_000)}`, `PHOTO;ENCODING=b:${"A".repeat(500_000)}`, ..."x".repeat(20_000).split("").map((c) => ` ${c}`)), "BEGIN:VCARD\r\n".repeat(20_000));
@@ -142,4 +147,12 @@ test("five thousand contacts come in at once and quickly", async () => {
   assert.match(said, /5,000 added/);
   assert.ok(said.length < 700);
   assert.ok(Date.now() - t < 4_000, `${Date.now() - t} ms`);
+});
+
+test("two cards of one name with different numbers and addresses are two people; the same file again adds nobody", async () => {
+  const s = setup(), two = [card("FN:John Smith", "TEL:+1 555 123 4567", "EMAIL:john@a.example"), card("FN:John Smith", "TEL:+1 555 987 6543", "EMAIL:js@b.example")].join("\r\n");
+  await s.run("import", { file: s.file("johns.vcf", two) });
+  assert.deepEqual(s.store.list().map((c) => c.emails).toSorted(), [["john@a.example"], ["js@b.example"]]);
+  await s.run("import", { file: s.file("johns.vcf", two) });
+  assert.equal(s.store.list().length, 2);
 });

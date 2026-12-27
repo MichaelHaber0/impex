@@ -229,16 +229,19 @@ export function createContactStore(file: string, now: () => number = Date.now, w
       const byMail = new Map<string, Contact>(), byPhone = new Map<string, Contact[]>(), byName = new Map<string, Contact>();
       const enter = (c: Contact) => {
         for (const e of c.emails) if (!byMail.has(low(e))) byMail.set(low(e), c);
-        for (const p of c.phones) { const d = digits(p), there = byPhone.get(d) ?? []; if (d.length >= 7 && !there.includes(c)) byPhone.set(d, [...there, c]); }
+        for (const p of c.phones) { const d = digits(p), there = byPhone.get(d) ?? []; if (d.length >= 7 && there.length < 50 && !there.includes(c)) byPhone.set(d, [...there, c]); }
         const n = `${c.kind} ${low(c.name)}`; if (!byName.has(n)) byName.set(n, c);
       };
       for (const c of all) enter(c);
       const out: Imported = { added: 0, merged: 0, same: 0, who: [], fresh: [] };
       const add = (list: string[] | undefined, x: string) => [...(list ?? []), x];
+      /** Whom a card of this file was about already. */
+      const met = new Set<Contact>();
       for (const f of from) {
         const words = new Set(inWords(f.name)), tags = uniq([...f.tags, ...(tag ? [tag] : [])]);
         // A house shares one number: by number it is the same person only when a word of the name is the same too.
-        const there = f.emails.map((e) => byMail.get(low(e))).find(Boolean) ?? f.phones.flatMap((p) => byPhone.get(digits(p)) ?? []).find((c) => inWords(c.name).some((w) => words.has(w))) ?? byName.get(`${f.kind} ${low(f.name)}`);
+        const there = f.emails.map((e) => byMail.get(low(e))).find(Boolean) ?? f.phones.flatMap((p) => byPhone.get(digits(p)) ?? []).find((c) => inWords(c.name).some((w) => words.has(w)))
+          ?? [byName.get(`${f.kind} ${low(f.name)}`)].find((c) => c && !(met.has(c) && ((f.emails.length > 0 && c.emails.length > 0) || (f.phones.length > 0 && c.phones.length > 0)))); // two cards of one name with different numbers or addresses are two people
         const c: Contact = there ?? { id: `c_${randomBytes(4).toString("hex")}`, name: f.name, kind: f.kind, emails: [], phones: [], tags: [], notes: [], links: [], imported: at, createdAt: at, updatedAt: at };
         let changed = false;
         for (const e of f.emails) if (!c.emails.some((x) => low(x) === low(e))) { c.emails = add(c.emails, e); if (outside) c.outsideEmails = add(c.outsideEmails, e); changed = true; }
@@ -251,6 +254,7 @@ export function createContactStore(file: string, now: () => number = Date.now, w
         if (!there) { all.push(c); out.added++; out.fresh.push(c.id); } else if (changed && !out.fresh.includes(c.id)) { c.updatedAt = at; out.merged++; } else out.same++;
         out.who.push({ id: c.id, name: c.name });
         enter(c);
+        met.add(c);
       }
       if (!dry && out.added + out.merged) save();
       return out;

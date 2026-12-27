@@ -307,6 +307,35 @@ test("“snooze” after a word about a person puts that person off, and nobody 
   assert.equal(local(s.platform.jobs.waiting(s.id, PLAN_KIND, 1)[0]!.runAt), "2027-02-03 09:00");
 });
 
+/** One of the two people tools, called straight, in his own words. */
+const people = async (s: ReturnType<typeof setup>, name: "dates" | "touch", input: object) => { const x = planTools({ account: s.id, desk: s.platform.plans, userText: JSON.stringify(input), web: { tainted: false, wrap: (v: string) => v, addPrivate: () => {} } as never })[name]; return String(await x.run(x.input.parse(input) as never, { now: () => s.clock.now, signal: AbortSignal.timeout(1_000) } as never)); };
+
+test("what he changes while a text about people goes out is kept", async (t) => {
+  const s = setup(t);
+  for (const who of ["Dana", "Al"]) await people(s, "touch", { action: "set", who, every: "1 week" });
+  s.clock.now = Date.parse("2027-01-04T15:00:00Z");
+  const due = s.platform.plans.due(s.id)!;
+  assert.match(due.text, /Dana[\s\S]*Al|Al[\s\S]*Dana/);
+  await people(s, "dates", { action: "add", who: "Eve", date: "May 7" });
+  await people(s, "touch", { action: "set", who: "Bob", every: "1 week" });
+  await people(s, "touch", { action: "remove", who: "Dana" });
+  due.said();
+  const now = s.platform.plans.people(s.id);
+  assert.deepEqual([now.dates.map((d) => d.who), now.touch.map((x) => x.name).toSorted()], [["Eve"], ["Al", "Bob"]]);
+  assert.doesNotMatch(s.platform.plans.due(s.id)?.text ?? "", /Al\b/, "Al was spoken of");
+});
+
+test("somebody over the time already is spoken of in the morning, not at once at night", async (t) => {
+  const s = setup(t), next = () => local(s.platform.jobs.waiting(s.id, PLAN_KIND, 1)[0]!.runAt);
+  await people(s, "touch", { action: "set", who: "Dana", every: "1 week" });
+  await people(s, "touch", { action: "pause", who: "Dana" });
+  s.clock.now = Date.parse("2027-02-10T04:00:00Z"); // 23:00 on the 9th
+  await people(s, "touch", { action: "resume", who: "Dana" });
+  assert.equal(next(), "2027-02-10 09:00");
+  await people(s, "touch", { action: "talked", who: "Dana", on: "2027-01-20" });
+  assert.equal(next(), "2027-02-10 09:00");
+});
+
 test("a web page or a file writes no day down and nobody off the list (ADR-0433)", async (t) => {
   const s = setup(t);
   const run = async (name: "dates" | "touch", said: string, input: object, tainted = true) => { const x = planTools({ account: s.id, desk: s.platform.plans, userText: said, web: { tainted, wrap: (v: string) => v, addPrivate: () => {} } as never })[name]; return String(await x.run(x.input.parse(input) as never, { signal: AbortSignal.timeout(1_000) } as never)); };

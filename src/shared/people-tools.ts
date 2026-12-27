@@ -17,13 +17,18 @@ export const nobody = (): People => ({ dates: [], touch: [] });
 const MOST = 300, MORNING = 9 * 60;
 
 /** What there is to say now, in one text; `said`: the same with that written down. `idle`: nothing is to be said, but it moved on. */
-export function peopleDue(p: People, now: number, zone: string): { text: string; names: string[]; said: People } | undefined {
+export function peopleDue(p: People, now: number, zone: string): { text: string; names: string[]; said: People; /** The same for what is kept by then: he may have changed it while the text went out. */ mark(fresh: People): People } | undefined {
   const due = p.dates.flatMap((date) => { const d = dateDue(date, now, zone); return d ? [{ date, on: d.on }] : []; });
   const people = p.touch.filter((t) => { const at = touchMoment(t, zone); return at !== undefined && at <= now; });
   if (!due.length && !people.length) return undefined;
   const say = due.flatMap((d) => (d.on === undefined ? [] : [{ date: d.date, on: d.on }])).sort((a, b) => a.on.localeCompare(b.on)), names = people.map((t) => t.name), ids = new Set(due.map((d) => d.date.id));
   const text = say.length || people.length ? peopleNotice(say, people, now, zone) : "";
-  return { text, names, said: {
+  const last = text ? { at: now, names, days: say.map((d) => `${dateName(d.date)}, ${shortDay(d.on, dayAt(now, zone))}`) } : undefined;
+  return { text, names, mark: (fresh) => ({
+    dates: fresh.dates.map((d) => (ids.has(d.id) && p.dates.some((x) => x.id === d.id && x.since === d.since) ? { ...d, told: now } : d)),
+    touch: fresh.touch.map((t) => (people.some((x) => x.name === t.name && x.last?.at === t.last?.at && x.again === t.again && x.everyDays === t.everyDays && x.paused === t.paused) ? toldOf(t, now, zone) : t)),
+    ...(last ? { last } : fresh.last ? { last: fresh.last } : {}),
+  }), said: {
     dates: p.dates.map((d) => (ids.has(d.id) ? { ...d, told: now } : d)), touch: p.touch.map((t) => (people.includes(t) ? toldOf(t, now, zone) : t)),
     ...(text ? { last: { at: now, names, days: say.map((d) => `${dateName(d.date)}, ${shortDay(d.on, dayAt(now, zone))}`) } } : p.last ? { last: p.last } : {}),
   } };
@@ -78,6 +83,8 @@ export const touchInput = z.object({
   until: z.string().trim().min(1).max(40).optional().describe("put_off: a day (Friday) or how long (2 weeks). Default a week."),
 }).strict();
 
+/** Somebody whose time is over already is spoken of tomorrow morning, not at once in the middle of the night. */
+const inTheMorning = (t: InTouch, now: number, zone: string): InTouch => { const at = touchMoment(t, zone); return at !== undefined && at <= now ? { ...t, again: momentOn(addDays(dayAt(now, zone), 1), MORNING, zone) } : t; };
 const orList = (all: readonly string[]) => all.slice(0, 8).join("; ");
 
 export function peopleTools(book: PeopleBook): { dates: Tool<z.infer<typeof datesInput>>; touch: Tool<z.infer<typeof touchInput>> } {
@@ -148,10 +155,10 @@ export function peopleTools(book: PeopleBook): { dates: Tool<z.infer<typeof date
         else if (!book.own([i.who], ctx)) throw new NotAttempted("Nothing set: after text from outside only what the user asks for himself goes on this list.");
         if (!had && p.touch.length >= MOST) throw new NotAttempted(`Nothing set: ${MOST} people are on the list already.`);
         const { told: _told, twice: _twice, again: _again, paused: _paused, ...kept } = had ?? { since: now } as InTouch;
-        const t: InTouch = { ...kept, ...person, everyDays: every };
+        const t = inTheMorning({ ...kept, ...person, everyDays: every }, now, zone);
         book.write({ ...p, touch: [...p.touch.filter((x) => x !== had), t] });
         const at = dueOn(t, zone);
-        return `${had ? "Changed" : "On the list"}: ${touchLine(t, now, zone)}. ${at <= now ? "They are over that time already, so I say so with the next reminder." : `If I hear of nothing until then, I remind on ${shortDay(dayAt(at, zone), today)} at 9 AM.`}${book.tag?.(t.name) ?? ""}`;
+        return `${had ? "Changed" : "On the list"}: ${touchLine(t, now, zone)}. ${at <= now ? "They are over that time already, so I say so tomorrow at 9 AM." : `If I hear of nothing until then, I remind on ${shortDay(dayAt(at, zone), today)} at 9 AM.`}${book.tag?.(t.name) ?? ""}`;
       }
       const recent = p.last && p.last.at > now - 3 * 86_400_000 ? p.touch.filter((t) => p.last!.names.includes(t.name)) : [];
       const several = !i.who && (i.action === "talked" || i.action === "put_off") ? recent : undefined;
@@ -161,15 +168,15 @@ export function peopleTools(book: PeopleBook): { dates: Tool<z.infer<typeof date
       const put = (f: (t: InTouch) => InTouch): InTouch[] => { const next = new Map(them.map((t) => [t, f(t)])); book.write({ ...p, touch: p.touch.map((t) => next.get(t) ?? t) }); return [...next.values()]; };
       if (i.action === "remove") { book.write({ ...p, touch: p.touch.filter((t) => !them.includes(t)) }); return `Off the keep-in-touch list: ${names}.`; }
       if (i.action === "pause") { put((t) => ({ ...t, paused: true })); return `Paused: ${names}. No reminder until it is resumed.`; }
-      if (i.action === "resume") { const [t] = put(({ paused: _p, ...t }) => t); return `Resumed: ${touchLine(t!, now, zone)}.`; }
+      if (i.action === "resume") { const [t] = put(({ paused: _p, ...t }) => inTheMorning(t, now, zone)); return `Resumed: ${touchLine(t!, now, zone)}.`; }
       if (i.action === "talked") {
         const day = i.on === undefined ? today : pastDay(i.on, today);
         if (!day) throw new NotAttempted(`Nothing changed: “${i.on}” is no past day I can read. Use yesterday or 2027-01-08.`);
         const at = day === today ? now : momentOn(day, 12 * 60, zone), how = i.by ?? "contact";
-        const next = put((t) => touched(t, at, how))[0]!;
+        const next = put((t) => { const x = touched(t, at, how); return x === t ? t : inTheMorning(x, now, zone); })[0]!;
         if (next.last?.at !== at) return `${next.name}: a later day is written down already, so nothing changed.`;
         if (day === today) book.met?.(next, how, ctx);
-        return `Written down: ${next.name}, ${how}${day === today ? "" : ` on ${shortDay(day, today)}`}. ${next.paused ? "The reminders are paused." : `The next reminder comes on ${shortDay(dayAt(dueOn(next, zone), zone), today)}.`}`;
+        return `Written down: ${next.name}, ${how}${day === today ? "" : ` on ${shortDay(day, today)}`}. ${next.paused ? "The reminders are paused." : `The next reminder comes on ${shortDay(dayAt(touchMoment(next, zone) ?? dueOn(next, zone), zone), today)}.`}`;
       }
       const days = i.until === undefined ? 7 : parseEvery(i.until.replace(/^(?:for|in) /i, "")), day = days !== undefined ? addDays(today, days) : parseDue(i.until!, now, zone)?.day;
       if (!day || day <= today) throw new NotAttempted(`Not put off: “${i.until}” is no later day I can read. Use Friday or 2 weeks.`);

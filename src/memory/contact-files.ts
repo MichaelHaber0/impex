@@ -46,14 +46,15 @@ function holdsSecret(text: string): boolean {
 
 /** The lines of a card file: folded ones joined, also the way quoted-printable breaks them. */
 function* linesOf(text: string): Generator<string, void> {
-  let held: string | undefined, soft = false;
+  // In parts, joined once: a line broken a million times took minutes, and IMPEX is one thread.
+  let held: string[] | undefined, soft = false, quoted = false;
   for (const raw of text.split(/\r\n|\n|\r/)) {
-    if (held !== undefined && soft) { held = held.slice(0, -1) + raw; }
-    else if (held !== undefined && /^[ \t]/.test(raw)) { held += raw.slice(1); continue; }
-    else { if (held !== undefined) yield held; held = raw; }
-    soft = held.endsWith("=") && /^[^:]{0,200}quoted-printable/i.test(held);
+    if (held && soft) { held[held.length - 1] = held.at(-1)!.slice(0, -1); held.push(raw); }
+    else if (held && /^[ \t]/.test(raw)) { held.push(raw.slice(1)); continue; }
+    else { if (held) yield held.join(""); held = [raw]; quoted = /^[^:]{0,200}quoted-printable/i.test(raw); }
+    soft = quoted && raw.endsWith("=");
   }
-  if (held !== undefined) yield held;
+  if (held) yield held.join("");
 }
 const unescaped = (v: string): string => v.replace(/\\([nN\\;,:])/g, (_, c: string) => (c === "n" || c === "N" ? "\n" : c));
 /** Parts of a value at the signs that are not escaped. */
@@ -95,7 +96,7 @@ function readCards(text: string): ReadContacts {
     else if (key === "N") { const [family = "", given = "", more = ""] = splitAt(v, ";"); card.n ||= [given, more, family].map((x) => x.trim()).filter(Boolean).join(" "); }
     else if (key === "ORG") card.org ||= splitAt(v, ";")[0]!;
     else if (key === "TITLE") card.title ||= unescaped(v);
-    else if (key === "NOTE") card.note = [card.note, unescaped(v)].filter(Boolean).join("\n");
+    else if (key === "NOTE") { if (card.note.length < 2_000) card.note = [card.note, unescaped(v)].filter(Boolean).join("\n"); }
     else if (key === "BDAY") card.bday ||= v;
     else if (key === "EMAIL") card.emails.push(unescaped(v));
     else if (key === "TEL") card.phones.push(unescaped(v));

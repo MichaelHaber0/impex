@@ -109,7 +109,7 @@ export class PlanDesk {
     const lines = events.map((e) => `“${e.title}” ${e.start > now ? `starts ${sayWhen(e.start, now, zone)}` : "has started"}${e.where ? `, at ${e.where}` : ""}.`);
     const text = [...lines, ...(todos.length ? [dueNotice(todos.map((t) => ({ text: t.text, due: t.due as Due })), now, zone)] : [])].join("\n\n"), people = peopleDue(this.people(account), now, zone);
     const said = () => {
-      if (people) this.o.state.set(account, "people", people.said);
+      if (people) this.o.state.set(account, "people", people.mark(this.people(account)));
       const fresh = this.read(account), ids = new Set(todos.map((t) => t.id)), seen = new Set(pings.map((e) => e.id));
       this.write(account, {
         todos: fresh.todos.map((t) => { if (!ids.has(t.id)) return t; const { again, ...rest } = t; return { ...rest, told: now, ...(again !== undefined && again > now ? { again } : {}) }; }),

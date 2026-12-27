@@ -9,7 +9,7 @@ export type BillKind = (typeof BILL_KINDS)[number];
 export interface Money { cents: number; currency: string }
 export interface MailWords { from: string; subject: string; text: string; /** The day it came, on his clock. */ day: string; automated?: boolean; promotion?: boolean; /** The sender's domain did not vouch for it. */ unproved?: boolean; attachments?: readonly string[] }
 export interface Found {
-  kind: BillKind; merchant: string; domain: string; money?: Money; due?: string; time?: number;
+  kind: BillKind; merchant: string; domain: string; money?: Money; due?: string; time?: number; /** The number is an invoice's own. */ invoice?: true;
   /** A day as it stands there, when it can be read in two ways. */
   written?: string; number?: string; auto?: true; maybe?: string; /** The words it was read from. */ line: string;
 }
@@ -110,6 +110,9 @@ const CUES: Record<BillKind, RegExp> = {
 const AD = /\b(?:offer|sale|coupon|deal|discount|promo(?:tion|tional)?|code|savings|points|rewards?|voucher|gift card|link|password|otp|verification|session|invitation|cart|save \d|\d+% off|early bird|quote)\b/i;
 const PAID = /\b(?:payment (?:was |has been |is )?(?:received|confirmed|confirmation|successful(?:ly processed)?|processed|posted|complete[d]?|accepted)|thank(?:s| you) for (?:your|the) payment|(?:we(?:['’]ve| have)?|has|have) (?:just )?received your payment|your payment (?:of|for) .{1,60}? (?:was|has been) (?:received|processed|posted|successful|accepted)|(?:was|been|is) paid in full|you (?:paid|sent a payment)|payment receipt|receipt for your payment|your receipt from)\b/i;
 const NOT_PAID = /\b(?:not (?:yet )?(?:been )?received|haven['’]?t (?:yet )?received|have not (?:yet )?received|payment (?:failed|declined|was declined|unsuccessful|is due|due)|unpaid|past due|overdue|could(?: not|n['’]t) (?:process|charge)|scheduled)\b/i;
+export const UNPROVED = "the sender could not be confirmed";
+/** Before the words of a payment: it is only spoken of. After them: it did not stay. */
+const ONLY_IF = /\b(?:if|once|unless|until|when|whether|after|before|will be|to be)\b[^.!?]{0,60}$/i, UNDONE = /^\s*automatically|^[^.!?]{0,80}\b(?:returned|reversed|refunded|rejected|bounced)\b/i;
 const OFF = /\b(?:cancel(?:l?ed|lation confirm(?:ed|ation))|has been cancel(?:l?ed))\b/i;
 const NUMBER = /\b(?:invoice|order|account|booking|confirmation|reference|policy|tracking)(?: (?:number|no\.?|id|code))? ?[:#]? ?#?([A-Z0-9][A-Z0-9-]{2,24}\d[A-Z0-9-]{0,10}|\d{3,24})\b/i;
 const BILL_SUBJECT = /\b(?:(?:e-?)?bill|invoice|statement)\b/i, READY = /\b(?:ready|available|attached|due|new|your|now|from)\b|#|\d/i;
@@ -133,9 +136,10 @@ export function readBill(m: MailWords, us: boolean): Reading {
   const who = senderOf(m.from), automated = m.automated || who.role;
   if (!automated) return undefined;
   const subject = one(m.subject.slice(0, 300)), text = `${subject} . ${one(ownWords(m.text.slice(0, 12_000)))}`.slice(0, 8_000), sums = moneyIn(text), firm = { merchant: who.merchant, domain: who.domain };
-  if (OFF.test(subject)) return { is: "off", ...firm, ...(/appointment|reservation|booking|visit/i.test(subject) ? { kind: "appointment" as const } : /subscription|membership|renew|plan|trial/i.test(subject) ? { kind: "renewal" as const } : /order|delivery|shipment|parcel|package/i.test(subject) ? { kind: "delivery" as const } : {}) };
+  if (OFF.test(subject)) return m.unproved ? undefined : { is: "off", ...firm, ...(/appointment|reservation|booking|visit/i.test(subject) ? { kind: "appointment" as const } : /subscription|membership|renew|plan|trial/i.test(subject) ? { kind: "renewal" as const } : /order|delivery|shipment|parcel|package/i.test(subject) ? { kind: "delivery" as const } : {}) };
   const paid = PAID.exec(text);
-  if (paid && !NOT_PAID.test(text.slice(Math.max(0, paid.index - 60), paid.index + paid[0].length + 60).replace(/\bdue\b.*$/i, "")) && !NOT_PAID.test(subject)) {
+  // A sender who could not be confirmed ticks nothing off.
+  if (paid && !m.unproved && !NOT_PAID.test(text.slice(Math.max(0, paid.index - 60), paid.index + paid[0].length + 60).replace(/\bdue\b.*$/i, "")) && !NOT_PAID.test(subject) && !ONLY_IF.test(text.slice(Math.max(0, paid.index - 80), paid.index)) && !UNDONE.test(text.slice(paid.index + paid[0].length)) && !/\b(?:returned|reversed|refunded|rejected|bounced)\b/i.test(subject)) {
     const sum = [...sums].sort((a, b) => Math.abs(a.at - paid.index) - Math.abs(b.at - paid.index))[0]?.what, next = dueIn(m, us, who, subject, text, sums);
     // A new bill often thanks for the last payment. The same sum in a mail that is no bill is that payment once more.
     return { is: "paid", ...firm, ...(sum ? { money: sum } : {}), ...(next && next.kind === "bill" && next.due && next.money && (BILL_SUBJECT.test(subject) || next.money.cents !== sum?.cents) ? { next } : {}) };
@@ -171,9 +175,9 @@ function dueIn(m: MailWords, us: boolean, who: ReturnType<typeof senderOf>, subj
       }
     }
   }
-  const number = NUMBER.exec(text)?.[1], auto = /\b(?:auto-?pay|automatic(?:ally)? (?:pay(?:ment)?|charged?|renew\w*|debit\w*|billed)|auto-?renew\w*|will be (?:charged|debited|withdrawn))\b/i.test(text) && !/\bauto-?(?:pay|renew\w*) (?:is )?(?:off|disabled|not)\b/i.test(text);
-  const doubt = who.free ? "it came from a private address" : m.unproved ? "the sender could not be confirmed" : m.promotion ? "it looks like an advertisement" : undefined;
-  const base = { ...firm, ...(number ? { number } : {}), ...(auto ? { auto: true as const } : {}) };
+  const numbered = NUMBER.exec(text), number = numbered?.[1], auto = /\b(?:auto-?pay|automatic(?:ally)? (?:pay(?:ment)?|charged?|renew\w*|debit\w*|billed)|auto-?renew\w*|will be (?:charged|debited|withdrawn))\b/i.test(text) && !/\bauto-?(?:pay|renew\w*) (?:is )?(?:off|disabled|not)\b/i.test(text);
+  const doubt = who.free ? "it came from a private address" : m.unproved ? UNPROVED : m.promotion ? "it looks like an advertisement" : undefined;
+  const base = { ...firm, ...(number ? { number } : {}), ...(/^invoice/i.test(numbered?.[0] ?? "") ? { invoice: true as const } : {}), ...(auto ? { auto: true as const } : {}) };
   if (best) {
     const { kind, d } = best, sum = kind === "bill" || kind === "renewal" ? sumNear(text, d.at, sums) : undefined;
     const from = Math.max(text.lastIndexOf(". ", Math.min(best.cue, d.at)) + 1, Math.min(best.cue, d.at) - 60, 0), line = text.slice(from, Math.max(d.end, best.cue) + 40).trim().slice(0, 180);
