@@ -1851,7 +1851,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         // ADR-0399: "I can't do that" while nothing was tried, or while a group of tools for it was left out: back once, with
         // those loaded. The first answer stays the draft; the checks below read what comes of it like any other answer.
-        const look = !nudgeWith && !(open.length && plan) && keep && r.stopReason === "end" && !lookedAgain && !limitReached()
+        // It goes before the note about a needless question: "I can't. Shall I ...?" lacks a tool, not courage (E-1864).
+        const look = (!nudgeWith || nudgeWith === HESITATION_NUDGE) && !(open.length && plan) && keep && r.stopReason === "end" && !lookedAgain && !limitReached()
           ? lookAgain({ answer, said: userText, steps: record.steps, tools: opts.tools, wanted: opts.groupsFor ?? (() => []) }) : undefined;
         if (look) {
           newMessages.push(hesitantAnswer = { ...assistant, internal: true });

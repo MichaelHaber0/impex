@@ -74,3 +74,18 @@ test("no model for the second look: the first answer is what he gets", async () 
   const s = owner([{ reply: NO }]); // the script is used up: every further call fails
   assert.equal((await s.say("order me a pizza")).text, NO);
 });
+
+test("E-1864: a no that ends in an offer is looked at again with the missing tools, not only told to go on", async () => {
+  for (const no of ["I can't check a price every day by myself. Would you like me to look it up once instead?", "I'm not able to schedule daily checks. Shall I tell you the price now?"]) {
+    const s = owner([
+      { reply: no },
+      call("1", "schedule_task", { objective: "Look up the price of the PS5 Pro and tell me if it is under 500 dollars", every_minutes: 1440 }),
+      { reply: "I'll look every day and tell you when it is under 500 dollars." },
+    ]);
+    const r = await s.say("start babysitting the ps5 pro price for me");
+    assert.match(r.text, /^I'll look every day/, no);
+    assert.ok(!names(s.gemini.calls[0]!).includes("schedule_task"), "his words did not load it");
+    assert.ok(note(s.gemini.calls[1]!.messages.at(-1)), no);
+    assert.ok(names(s.gemini.calls[1]!).includes("schedule_task"), "the no named it");
+  }
+});
