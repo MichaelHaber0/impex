@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: release after PR 352 joined: PRs 346, 347, 348, 349, 351 and E-2204 (Claude Code, branch claude/project-thread-t0uwg2)
+- PR 352 is live on the server since 03:36 UTC (d3b5be8f); the owner's PC was offline and still runs bef5c599.
+- `scripts/rehearse-owner.ts` from d3b5be8f to this join and back: every check passed. Scripted models only.
+- After the owner's agent, the accounts' service: `"web"` in `deploy/live.json` (the updater of d3b5be8f knows it). Not verified live: the login, snoozing on a phone, Grok's findings with a real model.
+- Open by hand on the server: `deploy/impex-egress.service` (hosts of ADR-0415); `deploy/impex-public-memory.conf` on the public number's unit before that line moves (180 MB runs: killed without it).
+
 ## 2026-12-27: put off and move reminders, to-dos that remind, calendar moves, free time (Claude Code, branch claude/project-thread-yx0ody; ADR-0421..0423)
 - Changed: public number: `src/public/plans.ts`, `snooze.ts` (to-do, own calendar, calendar link, free time, snooze). Owner: `src/scheduler/reschedule.ts`, dates in
   `src/memory/lists.ts`, `src/tools/builtin/google-calendar.ts`. Shared: `src/shared/due.ts`, `free-time.ts`, `ics.ts`, `which-one.ts`, `file-lock.ts`. Fixed on the way: E-2241. Joined with the bug-fix branch (PR 348), whose `Job.meant` replaces this branch's own cure of #326.
