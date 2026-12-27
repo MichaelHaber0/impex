@@ -11,7 +11,10 @@ export interface Point { x: number; y: number }
 const place = z.coerce.number().transform((n) => Math.min(1000, Math.max(0, n)));
 const some = <T extends z.ZodType>(t: T) => t.nullish().transform((v) => v ?? undefined);
 
-export const STEP_KINDS = ["click", "double_click", "right_click", "move", "drag", "type", "keys", "scroll", "wait", "open"] as const;
+/** Pixels the mouse goes from where it is. */
+const far = z.coerce.number().transform((n) => Math.round(Math.min(5000, Math.max(-5000, n))));
+
+export const STEP_KINDS = ["click", "double_click", "right_click", "move", "drag", "type", "keys", "scroll", "wait", "open", "hold", "turn"] as const;
 /** What the model takes a press to do at once. */
 export const EFFECTS = ["nothing", "pays", "sends", "deletes", "allows", "runs", "ends"] as const;
 export type Effect = (typeof EFFECTS)[number];
@@ -20,15 +23,16 @@ export const Step = z.object({
   x: some(place), y: some(place), to_x: some(place), to_y: some(place),
   control: some(z.coerce.number().int().min(1).max(999)),
   text: some(z.string().max(8000)),
-  keys: some(z.string().max(120)),
-  amount: some(z.coerce.number().transform((n) => Math.min(30, Math.max(-30, n)))),
+  keys: some(z.string().max(600)),
+  amount: some(z.coerce.number().transform((n) => Math.min(100, Math.max(-100, n)))),
+  dx: some(far), dy: some(far),
   target: some(z.string().transform((s) => s.slice(0, 200))),
   // A word nobody knows says nothing: a press without it is asked for again (policy.ts, mustSay).
   effect: some(z.string().transform((s) => EFFECTS.find((e) => e === s.trim().toLowerCase()))),
 }).strip();
 export type Step = z.infer<typeof Step>;
 
-export const MAX_STEPS = 12;
+export const MAX_STEPS = 50;
 export const Act = z.object({ steps: z.array(Step).min(1).max(MAX_STEPS) }).strip();
 
 export const COLORS = ["yellow", "red", "green", "blue", "orange", "pink", "white", "black"] as const;
@@ -73,7 +77,7 @@ export function parseKeys(text: string): string[][] {
       return key;
     });
   }).filter((c) => c.length > 0);
-  if (!chords.length || chords.length > 20) throw new Error("Give between 1 and 20 keys, for example ctrl+s or \"down down enter\".");
+  if (!chords.length || chords.length > 100) throw new Error("Give between 1 and 100 keys, for example ctrl+s or \"down down enter\".");
   return chords;
 }
 
@@ -91,12 +95,13 @@ const ACT: ToolSpec = {
       steps: {
         type: "array", description: "Done in this order; a step that fails ends the list.", items: {
           type: "object", required: ["do", "effect"], properties: {
-            do: str("click, double_click, right_click, move and scroll need a place. drag goes from x,y to to_x,to_y. type writes text where the cursor is: click the field first. keys presses keys. open starts an app by its name or opens an https address.", STEP_KINDS),
+            do: str("click, double_click, right_click, move and scroll need a place. drag goes from x,y to to_x,to_y. type writes text where the cursor is: click the field first. keys presses keys. hold keeps one key or a few together down for amount seconds (walking in a game). turn moves the mouse by dx and dy from where it is (looking around in a game). A click without a place presses where the mouse is. open starts an app by its name or opens an https address.", STEP_KINDS),
             x: num(X), y: num(Y), to_x: num("drag: where to, across"), to_y: num("drag: where to, down"),
             control: num("instead of x and y: a number from the last list of controls"),
             text: str("type: the words. open: the app's name or the address"),
             keys: str("keys: for example enter, ctrl+s, or several in a row: down down enter"),
-            amount: num("scroll: how far down in notches (up is negative). wait: seconds"),
+            amount: num("scroll: how far down in notches (up is negative). wait and hold: seconds"),
+            dx: num("turn: how far right in pixels (left is negative)"), dy: num("turn: how far down in pixels (up is negative)"),
             target: str("What you aim at, in a few words as it stands on the screen: Send button, search field. Always give it for clicks."),
             effect: str("What this step itself does at once, as you see it in the picture; a click, enter, space, delete or a key with ctrl without it is not done. nothing: also for moving, writing and looking, and when it opens a page, a box or a question in which one still has to agree. pays: costs money. sends: a message, post, form or file goes out. deletes: for good. allows: installs, shares, gives access. runs: a command or a downloaded program. ends: a subscription, a meeting, Windows.", EFFECTS),
           },
@@ -134,6 +139,14 @@ const LOOK: ToolSpec = {
   description: "Get a fresh picture of the screen, or move to another screen of the computer.",
   inputSchema: { type: "object", properties: { screen: num("the number of the screen to watch from now on") } },
 };
+export const GOAL_STATES = ["set", "reached", "stuck", "dropped"] as const;
+export const GoalCall = z.object({ state: z.enum(GOAL_STATES), why: some(z.string().transform((s) => s.slice(0, 400))) }).strip();
+const GOAL: ToolSpec = {
+  name: "goal",
+  description: "For anything that takes more than a few steps, such as a game, a long form or a whole list. set: at the start; from then on IMPEX lets you go on by yourself until it is done. "
+    + "reached: only when you see on the screen that all of it is done. stuck: only when no way is left. dropped: the user no longer wants it, or asked for something else instead.",
+  inputSchema: { type: "object", required: ["state"], properties: { state: str("", GOAL_STATES), why: str("reached: what on the screen shows it. stuck: what is in the way") } },
+};
 const REMEMBER: ToolSpec = {
   name: "remember",
   description: "Keep for the next time what the user just asked you to remember. Their own sentence is kept, word for word.",
@@ -147,7 +160,7 @@ const STYLE: ToolSpec = {
 
 /** The tools for this session: without hands (not Windows, or computer control is off) it can look, draw and explain. */
 export function toolsFor(o: { hands: boolean; pictures: boolean }): ToolSpec[] {
-  return [...(o.hands ? [ACT, CONTROLS] : []), SHOW, ...(o.pictures ? [LOOK] : []), REMEMBER, STYLE];
+  return [...(o.hands ? [ACT, CONTROLS, GOAL] : []), SHOW, ...(o.pictures ? [LOOK] : []), REMEMBER, STYLE];
 }
 
 /** The same tool list in the form Google's Live API takes: types in capitals. */

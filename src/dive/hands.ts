@@ -55,6 +55,12 @@ export interface Hands extends Eyes {
   scroll(at: { x: number; y: number } | undefined, notches: number): Promise<void>;
   type(text: string, newline: "enter" | "shift", was?: Was): Promise<number>;
   keys(chords: string[][], was?: Was): Promise<void>;
+  /** These keys together, down for so long. */
+  hold(chord: string[], ms: number, was?: Was): Promise<void>;
+  /** The mouse from where it is, as a hand pushes it: a game that has caught the pointer turns by it. */
+  turn(dx: number, dy: number): Promise<void>;
+  /** Where the mouse is. */
+  cursor(): Promise<{ x: number; y: number }>;
   /** What is under a point; `near`: what the model aims at, looked for a little around the point. */
   at(at: { x: number; y: number }, near?: string): Promise<Found>;
   focus(): Promise<{ control?: Control; front: Front }>;
@@ -134,7 +140,7 @@ export function startHands(o: HandsOptions): Hands {
   const later = (op: string, more: object = {}) => { if (gone === undefined) child.stdin!.write(`${JSON.stringify({ id: 0, op, ...more })}\n`); };
 
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
-  const front = (m: Record<string, unknown>): Front => ({ app: String(m.app ?? "").toLowerCase(), title: String(m.title ?? ""), ...(m.win ? { win: Number(m.win) } : {}), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
+  const front = (m: Record<string, unknown>): Front => ({ app: String(m.app ?? "").toLowerCase(), title: String(m.title ?? ""), ...(m.win ? { win: Number(m.win) } : {}), ...(m.clip ? { clip: Number(m.clip) } : {}), ...(m.own ? { own: true } : {}), ...(m.elevated ? { elevated: true } : {}) });
   const control = (m: Record<string, unknown>): Control => ({ name: String(m.name ?? ""), type: String(m.type ?? ""), ...(m.password ? { password: true } : {}), around: strings(m.around), ...(typeof m.high === "number" ? { h: m.high } : {}), ...(typeof m.value === "string" ? { value: m.value } : {}),
     ...(m.tip ? { tip: String(m.tip) } : {}), ...(typeof m.lines === "boolean" ? { lines: m.lines } : {}), ...(Array.isArray(m.options) ? { options: strings(m.options) } : {}), ...(m.choice ? { choice: true } : {}),
     ...(m.fixed ? { fixed: true } : {}), ...(m.copied === "files" ? { copied: "files" as const } : {}) });
@@ -151,6 +157,9 @@ export function startHands(o: HandsOptions): Hands {
     scroll: async (at, notches) => void (await ask("scroll", { ...(at ?? { here: true }), notches })),
     type: async (text, newline, w) => Number((await ask("type", { text, newline, was: w }, 30_000 + text.length * 60)).typed ?? 0),
     keys: async (chords, w) => void (await ask("keys", { chords, was: w })),
+    hold: async (chord, ms, w) => void (await ask("hold", { chord, ms, was: w }, ms + 20_000)),
+    turn: async (dx, dy) => void (await ask("turn", { dx, dy })),
+    async cursor() { const m = await ask("cursor"); return { x: Number(m.x), y: Number(m.y) }; },
     async at(at, near) {
       const m = await ask("at", { ...at, ...(near ? { near } : {}) });
       return { ...control(m), x: Number(m.x), y: Number(m.y), front: front(m) };

@@ -45,7 +45,7 @@ export function diveSteps(h: Harness): Step[] {
   const type = (text: string) => inside("bar", `const t = document.getElementById("text"); t.value = ${JSON.stringify(text)}; document.getElementById("pill").requestSubmit(); return 1;`);
   const talk = () => h.live.talks.at(-1)!;
   const answered = (n: number) => talk().got.filter((m) => m.toolResponse).length >= n;
-  const answers = () => talk().got.filter((m) => m.toolResponse).map((m) => JSON.stringify(m.toolResponse.functionResponses[0].response));
+  const answers = () => h.live.talks.flatMap((t) => t.got).filter((m) => m.toolResponse).map((m) => JSON.stringify(m.toolResponse.functionResponses[0].response));
   /** A wish the pretend model answers with one tool call; what IMPEX answered it. */
   const call = async (wish: string, name: string, args: object, meanwhile?: () => Promise<unknown>): Promise<string> => {
     const before = answers().length;
@@ -154,6 +154,22 @@ export function diveSteps(h: Harness): Step[] {
       h.expect(dark < total * 0.9, `the picture is black (${dark} of ${total} dots)`);
       return "words in the bar, the drawings on the pane, and neither in the picture it looks at";
     }],
+    ["a goal: the model stops, is asked to go on with a new picture, and the end is said in the bar", async () => {
+      const asked = () => talk().got.filter((m) => String(m.realtimeInput?.text ?? "").includes("From IMPEX")).length, pictures = talk().pictures;
+      scripts.set("sort all my pictures", (t) => t.say({ serverContent: { outputTranscription: { text: "I began." }, turnComplete: true } }));
+      await type("/goal sort all my pictures");
+      await h.until("it is asked to go on twice", 30, () => asked() >= 2);
+      h.expect(talk().pictures > pictures, "no new picture came with it");
+      const first = await call("done?", "goal", { state: "reached", why: "all in folders" });
+      h.expect(/Look at the screen/.test(first), first);
+      const second = await call("really?", "goal", { state: "reached", why: "all in folders" });
+      h.expect(/Tell the user/.test(second), second);
+      await h.until("the bar says it", 5, async () => /^Done \(/.test(String(await inside("bar", 'return document.getElementById("note").textContent;'))));
+      const n = asked();
+      await sleep(6000);
+      h.expect(asked() === n, "it is still asked after the goal was reached");
+      return `asked ${n} times, reached after a second look`;
+    }],
     ["the settings change at once and are kept", async () => {
       await inside("bar", 'document.getElementById("gear").click(); return 1;');
       await sleep(300);
@@ -260,7 +276,11 @@ export function diveSteps(h: Harness): Step[] {
         const yes = await call("yes, throw it away", "act", { steps: [{ do: "click", control: Number(number), target: "Don't save" }] }, async () => { await asked(); await inside("bar", 'document.getElementById("yes").click(); return 1;'); });
         h.expect(/done/.test(yes), yes);
         // The same without questions: nobody presses yes, and it goes on by itself.
-        const tick = () => inside("bar", 'document.querySelector("[data-key=asks]").click(); return 1;');
+        const tick = async () => { // a new talk begins with it
+          const n = h.live.talks.length;
+          await inside("bar", 'document.querySelector("[data-key=asks]").click(); return 1;');
+          await h.until("a new talk", 20, () => h.live.talks.length > n);
+        };
         await tick();
         await call("open it again", "act", { steps: [{ do: "open", text: "notepad" }] });
         await sleep(1500);

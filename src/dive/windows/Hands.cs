@@ -66,6 +66,7 @@ public static class ImpexHands
     [DllImport("user32.dll")] static extern int GetWindowRgn(IntPtr h, IntPtr rgn);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int size, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretAt; }
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO i);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
@@ -534,7 +535,7 @@ public static class ImpexHands
         IntPtr root = GetAncestor(h, 2);
         if (root != IntPtr.Zero) h = root;
         uint pid = PidOf(h);
-        m["app"] = NameOf(pid); m["title"] = TitleOf(h); m["win"] = h.ToInt64();
+        m["app"] = NameOf(pid); m["title"] = TitleOf(h); m["win"] = h.ToInt64(); m["clip"] = (long)GetClipboardSequenceNumber();
         object high;
         if (m.TryGetValue("h", out high)) { uint dpi = 96; try { dpi = GetDpiForWindow(h); } catch (EntryPointNotFoundException) { } m["high"] = (int)high * 96 / (int)Math.Max(96, dpi); }
         if (IsOwn(pid)) m["own"] = true;
@@ -1151,7 +1152,37 @@ public static class ImpexHands
         t.IsBackground = true;
         t.Start();
         t.Join(15000);
+        list.AddRange(OnDesktop());
         return list;
+    }
+    /** Games and programs whose sign is only on the desktop. A link to a page or anything else than a program is left out. */
+    static List<KeyValuePair<string, string>> OnDesktop()
+    {
+        var list = new List<KeyValuePair<string, string>>();
+        foreach (var place in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory })
+        {
+            try
+            {
+                foreach (string f in Directory.GetFiles(Environment.GetFolderPath(place)))
+                {
+                    string end = Path.GetExtension(f).ToLowerInvariant();
+                    if (end == ".lnk" || (end == ".url" && Regex.IsMatch(File.ReadAllText(f), @"(?im)^URL=(?:steam://rungameid/|com\.epicgames\.launcher://apps/)"))) list.Add(new KeyValuePair<string, string>(Clean(Path.GetFileNameWithoutExtension(f)), f));
+                }
+            }
+            catch (Exception) { }
+        }
+        return list;
+    }
+    /** The program that goes by this name best, in the list as it is now; without a key: none. */
+    static KeyValuePair<string, string> Best(string w)
+    {
+        return apps.Select(delegate(KeyValuePair<string, string> a)
+        {
+            string n = a.Key.ToLowerInvariant();
+            int score = n == w ? 0 : n.StartsWith(w) ? 1 : (" " + n).Contains(" " + w) ? 2 : w.Contains(n) && n.Length > 3 ? 3 : n.Contains(w) ? 4 : 9;
+            if (score < 9 && n.Contains("uninstall") && !w.Contains("uninstall")) score = 9;
+            return new { a, score };
+        }).Where(r => r.score < 9).OrderBy(r => r.score).ThenBy(r => r.a.Key.Length).Select(r => r.a).FirstOrDefault();
     }
     static string Open(string what)
     {
@@ -1168,17 +1199,12 @@ public static class ImpexHands
         {
             if (apps == null || apps.Count == 0) apps = InStartMenu();
             string w = what.ToLowerInvariant();
-            var ranked = apps.Select(delegate(KeyValuePair<string, string> a)
-            {
-                string n = a.Key.ToLowerInvariant();
-                int score = n == w ? 0 : n.StartsWith(w) ? 1 : (" " + n).Contains(" " + w) ? 2 : w.Contains(n) && n.Length > 3 ? 3 : n.Contains(w) ? 4 : 9;
-                if (score < 9 && n.Contains("uninstall") && !w.Contains("uninstall")) score = 9;
-                return new { a, score };
-            }).Where(r => r.score < 9);
-            var best = ranked.OrderBy(r => r.score).ThenBy(r => r.a.Key.Length).FirstOrDefault();
-            if (best == null) throw new HandsProblem("No app called \"" + Cut(what, 80) + "\" is installed.", "failed");
-            Process.Start(new ProcessStartInfo("explorer.exe", "shell:AppsFolder\\" + best.a.Value) { UseShellExecute = false });
-            opened = best.a.Key;
+            var best = Best(w);
+            if (best.Key == null) { apps = InStartMenu(); best = Best(w); } // installed meanwhile
+            if (best.Key == null) throw new HandsProblem("No app called \"" + Cut(what, 80) + "\" is installed.", "failed");
+            // What stands on the desktop is a file, what stands in the Start menu an id.
+            Process.Start(new ProcessStartInfo("explorer.exe", Path.IsPathRooted(best.Value) && File.Exists(best.Value) ? "\"" + best.Value + "\"" : "shell:AppsFolder\\" + best.Value) { UseShellExecute = false });
+            opened = best.Key;
         }
         // Until its window is there, at most a few seconds; an app that was open already comes to the front.
         for (int i = 0; i < 50; i++) { Pause(100); IntPtr f = GetForegroundWindow(); if (f != before && f != IntPtr.Zero && !IsOwn(PidOf(f)) && TitleOf(f).Length > 0) break; }
@@ -1289,7 +1315,7 @@ public static class ImpexHands
             {
                 if (!Bool(m, "here")) Glide(x, y);
                 int n = Int(m, "notches");
-                for (int i = 0; i < Math.Min(30, Math.Abs(n)); i++) { Check(); Send(Mouse(WHEEL, 0, 0, n > 0 ? -120 : 120)); Thread.Sleep(speed == 2 ? 12 : 35); }
+                for (int i = 0; i < Math.Min(100, Math.Abs(n)); i++) { Check(); Send(Mouse(WHEEL, 0, 0, n > 0 ? -120 : 120)); Thread.Sleep(speed == 2 ? 12 : 35); }
                 return null;
             }
             case "type":
@@ -1344,6 +1370,30 @@ public static class ImpexHands
                 }
                 return null;
             }
+            case "hold":
+            {
+                KeysOutside();
+                Follows(GetForegroundWindow());
+                StillThere(m, delegate() { return AutomationElement.FocusedElement; }, GetForegroundWindow());
+                IntPtr where = GetForegroundWindow();
+                var down = new List<ushort>();
+                try
+                {
+                    foreach (object k in (IEnumerable)m["chord"]) foreach (ushort vk in KeysOf(Convert.ToString(k))) if (!down.Contains(vk)) { down.Add(vk); Send(Key(vk, 0)); }
+                    // Another window that comes up must not get the key.
+                    for (long until = Now() + Math.Min(60000, Int(m, "ms")); Now() < until && GetForegroundWindow() == where; ) Pause((int)Math.Max(1, Math.Min(30, until - Now())));
+                }
+                finally { for (int i = down.Count - 1; i >= 0; i--) Send(Key(down[i], KEY_UP)); }
+                return null;
+            }
+            case "turn":
+            {
+                KeysOutside();
+                int dx = Int(m, "dx"), dy = Int(m, "dy"), parts = Math.Max(1, Math.Min(60, (Math.Abs(dx) + Math.Abs(dy)) / 25)), atX = 0, atY = 0;
+                for (int i = 1; i <= parts; i++) { Check(); int nx = dx * i / parts, ny = dy * i / parts; Send(Mouse(MOVE, nx - atX, ny - atY, 0)); atX = nx; atY = ny; Thread.Sleep(8); }
+                return null;
+            }
+            case "cursor": { POINT c; GetCursorPos(out c); return Map("x", c.X, "y", c.Y); }
             case "open": return Map("opened", Open(Str(m, "what")));
             default: throw new HandsProblem("Unknown request.", "failed");
         }
