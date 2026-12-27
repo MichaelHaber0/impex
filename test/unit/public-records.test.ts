@@ -2,7 +2,7 @@
 // clock of the test, no network.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -171,4 +171,9 @@ test("each tool is offered with a message about it, and only then", async (t) =>
   }
   const every = [...RECORD_TOOLS, ...Array.from({ length: 14 }, (_, i) => `other_${i}`)].map((name) => ({ name, description: "", input: {} })) as never[];
   assert.ok(offerTools(every, "I spent 12 on lunch, Ben owes me 40, mark gym done, start the timer, save https://a.example/x for later, journal: ok").length <= 16);
+});
+
+test("the privacy page says what is kept and how it goes", () => {
+  const page = readFileSync(new URL("../../src/public/web/privacy.html", import.meta.url), "utf8");
+  for (const said of [/money owed, spending, habits, hours, saved links and your journal/, /kept encrypted with your account until you delete it/, /Delete account erases all of it/]) assert.match(page, said);
 });
