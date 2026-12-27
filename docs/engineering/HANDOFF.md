@@ -23,8 +23,6 @@ Format:
 - Verified: 13 new tests, nine red before; all 640 unit test files and the seven offline evals (scripted models).
 - Open: a price watch on the server ends when Groq's day is used up (a scheduled task, not part of this).
 
-## 2026-12-27: IMPEX Dive without permission questions, with goals and password managers (Claude Code, branch claude/project-thread-ldmy06; ADR-0394, 0442, 0443)
-
 ## 2026-12-27: the last release of the day: scans on Windows, "email me", repairs of the notes' features (Claude Code, branch claude/project-thread-yj3luv; E-2316..E-2319, E-2345..E-2349)
 - Changed: `src/shared/windows-pdf.ts` (Windows draws a scanned page itself), "me" is his own address in mail tools (`spelledOut`, `learnHim`), `command-files.ts` (one list for what was taken out of a command), `governor-asked.ts`.
 - Joined: the repairs of the free models, PR 396, the nightly copy of the server's disk, PR 398; what else came is in the PR's text.
