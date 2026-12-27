@@ -1,3 +1,4 @@
+import { localWhen, localZone } from "../shared/local-time.ts";
 import { backupCommand } from "./backup.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -28,7 +29,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks", "status", "export", "find", "skills", "goals", "connections", "inbox", "backup"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks", "history", "deleted", "restore", "status", "export", "find", "skills", "goals", "connections", "inbox", "backup"]);
 
 export const USAGE = [
   "Usage:",
@@ -54,6 +55,8 @@ const HELP = [
   "  /sessions             list recent conversations",
   "  /lessons              what IMPEX learned from its mistakes, your corrections and repeated tool failures",
   "  /tasks                recent tasks and which ones are unfinished",
+  "  /history [when] [kind] what IMPEX did: /history yesterday, /history week sent",
+  "  /deleted              deleted conversations; /restore <key> brings one back",
   "  /schedule             list scheduled tasks (they run while `npm run agent` or `npm run telegram` is running)",
   "  /goals                background goals IMPEX is working on by itself",
   "  /ops                  missions, queue, what is waiting for you, cost and the emergency stop in one view",
@@ -263,6 +266,20 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       const open = tasks.filter(isUnfinished).length;
       if (open) lines.push(`${open} unfinished. Continue one with /resume <id> and say "continue".`);
       io.out(lines.join("\n"));
+      return "continue";
+    }
+    case "history": {
+      io.out(app.activity.command(cmd.arg));
+      return "continue";
+    }
+    case "deleted": {
+      const gone = app.sessions.deleted(20);
+      io.out(gone.length ? gone.map((s) => `${s.key}  ${localWhen(Date.parse(s.deletedAt), localZone())}  ${s.title}`).join("\n") : "No deleted conversations.");
+      return "continue";
+    }
+    case "restore": {
+      const r = app.sessions.restore(cmd.arg?.trim() ?? "");
+      io.out(typeof r === "object" ? `"${r.title}" is back: /resume ${r.id.slice(0, 8)}` : r === "taken" ? "That conversation is there already." : r === "damaged" ? "Its file is damaged, so it cannot come back." : "No such deleted conversation. /deleted lists them.");
       return "continue";
     }
     case "schedule": {

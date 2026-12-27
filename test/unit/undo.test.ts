@@ -14,9 +14,9 @@ process.env.IMPEX_TIMEZONE = "America/New_York";
 const START = Date.parse("2026-12-28T17:00:00Z");
 
 /** Each `say` runs the calls given with it, as a model would; "undo that" is given none, so a model asked all the same is noticed. */
-function setup() {
+function setup(more: object = {}) {
   const clock = { t: START }, folder = fs.mkdtempSync(path.join(os.tmpdir(), "impex-undo-"));
-  const t = testApp({ gemini: [], groq: [] }, { IMPEX_AUTONOMY: "full", IMPEX_PC_CONTROL: "on" }, { now: () => clock.t, platform: "linux" });
+  const t = testApp({ gemini: [], groq: [] }, { IMPEX_AUTONOMY: "full", IMPEX_PC_CONTROL: "on" }, { now: () => clock.t, platform: "linux", ...more });
   const s = t.app.orchestrator.createSession();
   const asked = () => t.gemini.calls.length + t.groq.calls.length;
   return {
@@ -90,6 +90,24 @@ test("a forgotten note comes back and survives the sync with the other computer;
   assert.equal(s.app.changes!.list().filter((c) => /Max/.test(c.words)).length, 1, "written down once");
   await s.say("undo that");
   assert.equal(s.app.memory.get(back!.id)!.text, "Michael's dog is named Rex");
+});
+
+test("a birthday, somebody to keep in touch with and a bill marked as paid come back (E-2320, E-2324)", async () => {
+  const s = setup({ gmail: fakeGmail().gmail });
+  await s.write(["important_dates", { action: "add", who: "Dana", date: "March 9" }], ["keep_in_touch", { action: "set", who: "Sam", every: "month" }]);
+  const was = structuredClone(s.app.people.read());
+  assert.deepEqual([was.dates.length, was.touch.length], [1, 1]);
+  await s.write(["important_dates", { action: "remove", who: "Dana" }], ["keep_in_touch", { action: "remove", who: "Sam" }]);
+  assert.equal(s.app.people.read().dates.length + s.app.people.read().touch.length, 0);
+  assert.match(await s.say("undo that"), /Dana’s birthday[\s\S]*Sam|Sam[\s\S]*Dana’s birthday/);
+  assert.deepEqual({ ...s.app.people.read(), last: undefined }, { ...was, last: undefined });
+  const bills = path.join(s.app.config.dataDir, "obligations.json");
+  fs.writeFileSync(bills, JSON.stringify({ items: [{ id: "b_1", kind: "bill", merchant: "Water", domain: "water.example", due: "2026-12-30", line: "x", account: "a", mail: "m", at: START, state: "open" }], payments: [], seen: {}, ignored: [] }));
+  await s.write(["obligation_set", { as: "ignore_sender", which: ["b_1"] }]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(bills, "utf8")).items, []);
+  await s.say("undo that");
+  const back = JSON.parse(fs.readFileSync(bills, "utf8"));
+  assert.deepEqual([back.items.length, back.ignored.length], [1, 0]);
 });
 
 test("a contact, a skill and a reminder come back as they were; a reminder whose time has passed does not", async () => {

@@ -9,6 +9,7 @@ import { test, type TestContext } from "node:test";
 import type { AdapterRequest, AdapterResult, ToolCall } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
+import { createPhones } from "../../src/public/iphone.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { calendarLinkIn, PLAN_KIND, planTools } from "../../src/public/plans.ts";
 import { REMINDER_KIND } from "../../src/public/reminders.ts";
@@ -39,7 +40,9 @@ function setup(t: TestContext, o: { zone?: string | null; feed?: () => Response 
   /** One message; the model calls these tools once, one after the other, and then repeats their results. */
   const say = async (text: string, ...calls: Omit<ToolCall, "id">[]) => {
     let n = 0; const from = requests.length;
-    script = (req) => (n < calls.length ? { calls: [calls[n++]!] } : { text: req.messages.filter((m) => m.role === "tool").map((m) => m.text).join("\n") || "Okay." });
+    const own = (calls.at(-1) as { reply?: string } | undefined)?.reply;
+    if (own !== undefined) calls = calls.slice(0, -1);
+    script = (req) => (n < calls.length ? { calls: [calls[n++]!] } : own !== undefined ? { text: own } : { text: req.messages.filter((m) => m.role === "tool").map((m) => m.text).join("\n") || "Okay." });
     const r = await platform.chat.turn(id, conv, text);
     return { reply: r.reply, asked: requests.length - from, offered: (requests[from]?.tools ?? []).map((x) => x.name), requests: requests.slice(from) };
   };
@@ -267,4 +270,135 @@ test("in a whole turn, what their reminders, lists and calendar show stays out o
     assert.match(got[0]!, new RegExp(query, "i"), tool.name);
     assert.match(got.at(-1)!, /words from your saved notes/, tool.name);
   }
+});
+
+test("birthdays and keeping in touch: set in a chat, one timer with the to-dos, one text a morning, answered and put off (ADR-0433)", async (t) => {
+  const s = setup(t);
+  const r = await s.say("dana's birthday is january 6, please remember it every year", call("important_dates", { action: "add", who: "Dana", date: "January 6", remind_days_before: [1, 0] }));
+  assert.ok(r.offered.includes("important_dates"));
+  assert.match(r.reply, /^Kept: Dana’s birthday, January 6 \(in 9 days\)\. I say so on Jan 5 and Jan 6/);
+  assert.ok(!/To be clear|For you only/.test(r.reply), r.reply);
+  const k = await s.say("i want to keep in touch with my mom every week", call("keep_in_touch", { action: "set", who: "my mom", every: "every week" }));
+  assert.ok(k.offered.includes("keep_in_touch"));
+  assert.match(k.reply, /^On the list: your mom \(every week; nothing recorded since Dec 28\)/);
+  await s.say("add pay rent to my to-do list due Jan 4", call("todo", { action: "add", items: ["pay rent"], due: "Jan 4", remind_days_before: 0 }));
+  const timers = () => s.platform.jobs.waiting(s.id, PLAN_KIND, 9);
+  assert.equal(timers().length, 1);
+  s.clock.now = timers()[0]!.runAt;
+  assert.equal(s.plan(), "“pay rent” is due today. Say “done” when it's done, or “snooze 3 days”.\n\nTime to get in touch with your mom (every week; nothing recorded since Dec 28). Say “I talked to your mom” or “snooze your mom a week”.");
+  const talked = await s.say("i called my mom", call("keep_in_touch", { action: "talked", who: "my mom", by: "call" }));
+  assert.ok(talked.offered.includes("keep_in_touch"));
+  await s.say("rent is paid", call("todo", { action: "done", items: ["pay rent"] }));
+  assert.match(talked.reply, /^Written down: your mom, call\. The next reminder comes on Jan 11\.$/);
+  s.clock.now = timers()[0]!.runAt;
+  assert.equal(local(s.clock.now), "2027-01-05 09:00");
+  assert.match(s.plan()!, /Dana’s birthday is tomorrow, Jan 6\./);
+  // "Snooze" after it: that day again, as a reminder of its own.
+  assert.match((await s.say("snooze 2 hours")).reply, /Dana’s birthday, Jan 6/);
+  assert.deepEqual(s.waiting(), [["Dana’s birthday, Jan 6", "2027-01-05 11:00"]]);
+  // Everything goes with the account, and is in its download until then.
+  assert.equal(s.platform.chat.people(s.id).dates.length, 1);
+});
+
+test("“snooze” after a word about a person puts that person off, and nobody else", async (t) => {
+  const s = setup(t);
+  await s.say("keep in touch with Bob monthly and Al monthly", call("keep_in_touch", { action: "set", who: "Bob", every: "monthly" }), call("keep_in_touch", { action: "set", who: "Al", every: "3 months" }));
+  s.clock.now = s.platform.jobs.waiting(s.id, PLAN_KIND, 1)[0]!.runAt;
+  assert.match(s.plan()!, /^Time to get in touch with Bob/);
+  const r = await s.say("snooze a week");
+  assert.match(r.reply, /Bob/);
+  assert.equal(local(s.platform.jobs.waiting(s.id, PLAN_KIND, 1)[0]!.runAt), "2027-02-03 09:00");
+});
+
+/** One of the two people tools, called straight, in his own words. */
+const people = async (s: ReturnType<typeof setup>, name: "dates" | "touch", input: object) => { const x = planTools({ account: s.id, desk: s.platform.plans, userText: JSON.stringify(input), web: { tainted: false, wrap: (v: string) => v, addPrivate: () => {} } as never })[name]; return String(await x.run(x.input.parse(input) as never, { now: () => s.clock.now, signal: AbortSignal.timeout(1_000) } as never)); };
+
+test("what he changes while a text about people goes out is kept", async (t) => {
+  const s = setup(t);
+  for (const who of ["Dana", "Al"]) await people(s, "touch", { action: "set", who, every: "1 week" });
+  s.clock.now = Date.parse("2027-01-04T15:00:00Z");
+  const due = s.platform.plans.due(s.id)!;
+  assert.match(due.text, /Dana[\s\S]*Al|Al[\s\S]*Dana/);
+  await people(s, "dates", { action: "add", who: "Eve", date: "May 7" });
+  await people(s, "touch", { action: "set", who: "Bob", every: "1 week" });
+  await people(s, "touch", { action: "remove", who: "Dana" });
+  due.said();
+  const now = s.platform.plans.people(s.id);
+  assert.deepEqual([now.dates.map((d) => d.who), now.touch.map((x) => x.name).toSorted()], [["Eve"], ["Al", "Bob"]]);
+  assert.doesNotMatch(s.platform.plans.due(s.id)?.text ?? "", /Al\b/, "Al was spoken of");
+});
+
+test("a habit, a to-do and a person due at one time are one text, and each is written down as said", async (t) => {
+  const s = setup(t);
+  await people(s, "touch", { action: "set", who: "Dana", every: "1 week" });
+  await s.say("add pay rent to my to-do list due Jan 4", call("todo", { action: "add", items: ["pay rent"], due: "Jan 4", remind_days_before: 0 }));
+  await s.say("track my reading every day and ask me at 9am", call("habit", { action: "start", name: "reading", remind_at: "09:00" }));
+  s.clock.now = Date.parse("2027-01-04T14:00:00Z");
+  const text = s.plan()!;
+  for (const x of [/reading/, /pay rent/, /Dana/]) assert.match(text, x);
+  assert.equal(s.platform.plans.due(s.id), undefined, "nothing is said twice");
+  assert.equal(s.platform.plans.book(s.id).habits.length, 1);
+  assert.equal(s.platform.plans.people(s.id).touch.length, 1);
+});
+
+test("what a reply says of birthdays and of the keep-in-touch list is corrected when it is not so, and left alone when it is (E-2325)", async (t) => {
+  const s = setup(t), CLEAR = /To be clear: (?:nothing was (?:written down|deleted)|no list was changed) just now\./;
+  s.platform.chat.phones = createPhones({ state: s.platform.state, send: async () => {} }); // the iMessage line, where claims about lists are checked
+  /** What the model writes after these calls, not their results. */
+  const answer = async (text: string, reply: string, ...calls: Omit<ToolCall, "id">[]) => { s.clock.now += MIN; return (await s.say(text, ...calls, { name: "", input: {}, reply } as Omit<ToolCall, "id">)).reply; };
+  const eve = call("important_dates", { action: "add", who: "Eve", date: "May 7" }), dana = call("keep_in_touch", { action: "set", who: "Dana", every: "1 week" });
+  for (const [text, reply] of [["eve's birthday is may 7, remember it", "Got it, I've saved Eve's birthday."], ["i talked to dana today", "I wrote down that you talked to Dana."], ["keep in touch with dana every week", "Done! I've added Dana to your keep-in-touch list."], ["remove eve's birthday", "I've deleted Eve's birthday."]] as const) assert.match(await answer(text, reply), CLEAR, reply);
+  assert.doesNotMatch(await answer("eve's birthday is may 7, remember it", "Got it, I've saved Eve's birthday.", eve), CLEAR);
+  assert.doesNotMatch(await answer("keep in touch with dana every week", "Done! I've added Dana to your keep-in-touch list.", dana), CLEAR);
+  // Said later, with nothing called: Dana is on that list, Bob is not.
+  assert.doesNotMatch(await answer("is dana on it?", "Yes, I've put Dana on your keep-in-touch list."), CLEAR);
+  assert.match(await answer("is bob on it?", "Yes, I've put Bob on your keep-in-touch list."), CLEAR);
+  for (const [text, reply] of [["when is mother's day?", "It is marked every May, on the second Sunday."], ["i talked to dana about the trip", "Nice! How did it go?"], ["i talked to dana about the trip", "Noted."], ["what is the annual inflation?", "About 3%, as recorded this autumn."]] as const) assert.doesNotMatch(await answer(text, reply), CLEAR, reply);
+});
+
+test("an answer about birthdays and people in touch: true ones stay as they are, untrue ones do not (E-2325)", async (t) => {
+  const D = (i: Record<string, unknown>) => call("important_dates", i), K = (i: Record<string, unknown>) => call("keep_in_touch", i), eve = D({ action: "add", who: "Eve", date: "May 7" });
+  type Case = [kept: boolean, text: string, reply: string, ...calls: Omit<ToolCall, "id">[]];
+  const corrected = async ([kept, text, reply, ...calls]: Case) => {
+    const s = setup(t);
+    s.platform.chat.phones = createPhones({ state: s.platform.state, send: async () => {} });
+    if (kept) { await s.say("Eve's birthday is May 7", eve); await s.say("stay in touch with Dana every week", K({ action: "set", who: "Dana", every: "1 week" })); s.clock.now += 26 * HOUR; }
+    return /To be clear/.test((await s.say(text, ...calls, { name: "", input: {}, reply } as Omit<ToolCall, "id">)).reply);
+  };
+  const right: Case[] = [
+    [true, "remove eve's birthday", "Done, I removed Eve's birthday.", D({ action: "remove", who: "Eve" })], [true, "stop reminding me about Dana", "I took Dana off your keep-in-touch list.", K({ action: "remove", who: "Dana" })],
+    [true, "I talked to Dana", "Logged it. Next reminder in a week.", K({ action: "talked", who: "Dana", on: "today" })], [true, "check if eve's birthday is saved", "Yes, Eve's birthday is saved: May 7."],
+    [true, "Eve's birthday is May 7", "I have that already: Eve's birthday is saved for May 7."], [true, "who is on my keep in touch list?", "Dana is on your keep-in-touch list, every week."],
+    [false, "plan a birthday party for my son", "Here's a plan. 1. Pick a theme. 2. Send invites. Budget set: $200 is plenty."], [false, "remember my wife's birthday is May 7", "Saved your wife's birthday, May 7.", call("remember", { text: "Wife's birthday is May 7" })],
+    [false, "I called my mom today and she was sad", "I'm sorry. Noted that this weighs on you. How are you holding up?"], [false, "write a birthday message for my mom", "Happy birthday, Mom! You always saved the day.\nLove, Sam"],
+  ];
+  const wrong: Case[] = [
+    [false, "my sister's bday is june 3", "Got it, saved!"], [true, "add Bob's birthday, June 1", "Saved Bob's birthday."], [true, "change eve's birthday to May 8", "I've updated Eve's birthday to May 8.", D({ action: "show" })],
+    [true, "forget eve's birthday", "Done, I deleted Eve's birthday."], [true, "remove eve's birthday", "Done, I removed Eve's birthday.", D({ action: "show" })], [true, "stop keeping track of Dana", "Done, I removed Dana from your keep-in-touch list."],
+  ];
+  for (const c of right) assert.equal(await corrected(c), false, `${c[1]} / ${c[2]}`);
+  for (const c of wrong) assert.equal(await corrected(c), true, `${c[1]} / ${c[2]}`);
+});
+
+test("somebody over the time already is spoken of in the morning, not at once at night", async (t) => {
+  const s = setup(t), next = () => local(s.platform.jobs.waiting(s.id, PLAN_KIND, 1)[0]!.runAt);
+  await people(s, "touch", { action: "set", who: "Dana", every: "1 week" });
+  await people(s, "touch", { action: "pause", who: "Dana" });
+  s.clock.now = Date.parse("2027-02-10T04:00:00Z"); // 23:00 on the 9th
+  await people(s, "touch", { action: "resume", who: "Dana" });
+  assert.equal(next(), "2027-02-10 09:00");
+  await people(s, "touch", { action: "talked", who: "Dana", on: "2027-01-20" });
+  assert.equal(next(), "2027-02-10 09:00");
+});
+
+test("a web page or a file writes no day down and nobody off the list (ADR-0433)", async (t) => {
+  const s = setup(t);
+  const run = async (name: "dates" | "touch", said: string, input: object, tainted = true) => { const x = planTools({ account: s.id, desk: s.platform.plans, userText: said, web: { tainted, wrap: (v: string) => v, addPrivate: () => {} } as never })[name]; return String(await x.run(x.input.parse(input) as never, { signal: AbortSignal.timeout(1_000) } as never)); };
+  await run("touch", "", { action: "set", who: "Bob", every: "monthly" }, false);
+  await run("dates", "", { action: "add", who: "Bob", date: "May 5" }, false);
+  for (const [name, said, input] of [["dates", "summarize this page", { action: "add", who: "Eve", date: "May 5" }], ["dates", "summarize this page", { action: "remove", who: "Bob" }], ["dates", "what is Bob up to on this page", { action: "add", who: "Bob", date: "May 6" }],
+    ["touch", "summarize this page", { action: "remove", who: "Bob" }], ["touch", "summarize this page", { action: "set", who: "Eve", every: "weekly" }], ["touch", "summarize this page", { action: "pause", who: "Bob" }]] as const) await assert.rejects(run(name, said, input), /^NotAttempted|Not|Nothing/, `${name} ${said}`);
+  assert.equal(s.platform.plans.people(s.id).touch.length, 1);
+  assert.deepEqual(s.platform.plans.people(s.id).dates.map((d) => [d.who, d.day]), [["Bob", 5]]);
+  assert.match(await run("dates", "read this page, and Eve has her birthday on May 7", { action: "add", who: "Eve", date: "May 7" }), /^Kept/);
 });

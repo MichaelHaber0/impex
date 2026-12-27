@@ -293,8 +293,15 @@ async function api(path, body, opts = {}) {
   return data;
 }
 
-function toast(text, ms = 3200) {
+/** `act`: a button in it, [label, what it does]. */
+function toast(text, ms = 3200, act) {
   const t = el("div", "toast", text);
+  if (act) {
+    const b = el("button", "toast-act", act[0]);
+    b.type = "button";
+    b.onclick = () => { t.remove(); act[1](); };
+    t.appendChild(b);
+  }
   $("toasts").appendChild(t);
   setTimeout(() => {
     t.classList.add("is-leaving");
@@ -1142,6 +1149,8 @@ async function pollInbox() {
 // Conversations are threads (ADR-0095): search them, show the archived ones, and rename, fork, archive or delete one.
 let chatQuery = "";
 let chatArchived = false;
+let chatDeleted = false;
+let chatLimit = 60;
 function chatTools() {
   if ($("chat-search")) return;
   const wrap = el("div", "chat-tools");
@@ -1155,8 +1164,13 @@ function chatTools() {
   const arch = el("button", "chat-archived", "Archived");
   arch.type = "button";
   arch.setAttribute("aria-pressed", "false");
-  arch.onclick = () => { chatArchived = !chatArchived; arch.setAttribute("aria-pressed", String(chatArchived)); loadChats(); };
-  wrap.append(input, arch);
+  const gone = el("button", "chat-archived", "Deleted");
+  gone.type = "button";
+  gone.setAttribute("aria-pressed", "false");
+  const press = () => { arch.setAttribute("aria-pressed", String(chatArchived)); gone.setAttribute("aria-pressed", String(chatDeleted)); chatLimit = 60; loadChats(); };
+  arch.onclick = () => { chatArchived = !chatArchived; chatDeleted = false; press(); };
+  gone.onclick = () => { chatDeleted = !chatDeleted; chatArchived = false; press(); };
+  wrap.append(input, arch, gone);
   $("chats").before(wrap);
 }
 function closeChatMenu() { const m = $("chat-menu"); if (m) m.remove(); }
@@ -1172,6 +1186,7 @@ function chatMenu(s, x, y) {
       const r = await api("/v1/sessions/" + encodeURIComponent(s.id), { action, ...body });
       if (action === "fork" && r.session) await openChat(r.session, r.title);
       if (action === "delete" && s.id === S.session) { S.session = null; store.set("impex.session", ""); msgs.textContent = ""; showHello(true); }
+      if (action === "delete" && r.key) toast("Chat deleted", 10000, ["Undo", () => restoreChat(r.key)]);
       loadChats();
     } catch (err) { toast(err.message || "That did not work"); }
   };
@@ -1179,7 +1194,7 @@ function chatMenu(s, x, y) {
     ["Rename", () => { const t = prompt("New name for this chat", s.title || ""); if (t && t.trim()) act("rename", { title: t.trim() }); }],
     ["Fork", () => act("fork")],
     [s.archived ? "Bring back" : "Archive", () => act(s.archived ? "unarchive" : "archive")],
-    ["Delete", () => { if (confirm("Delete “" + (s.title || "this chat") + "”? It moves to IMPEX's deleted folder.")) act("delete"); }],
+    ["Delete", () => { if (confirm("Delete “" + (s.title || "this chat") + "”? “Deleted” above the list shows it, and it can come back.")) act("delete"); }],
   ];
   for (const [label, fn] of items) {
     const b = el("button", "chat-menu-item", label);
@@ -1194,11 +1209,40 @@ function chatMenu(s, x, y) {
   menu.querySelector("button").focus();
 }
 
+async function restoreChat(key) {
+  try {
+    const r = await api("/v1/sessions/deleted", { action: "restore", key });
+    toast("“" + r.title + "” is back");
+    chatDeleted = false;
+    document.querySelectorAll(".chat-archived").forEach((b) => b.setAttribute("aria-pressed", String(b.textContent === "Archived" && chatArchived)));
+    loadChats();
+  } catch (err) { toast(err.message || "That did not work"); }
+}
+async function showDeleted() {
+  let list;
+  try { list = (await api("/v1/sessions/deleted")).sessions; } catch { return; }
+  if (!chatDeleted) return;
+  const box_ = $("chats"), want = chatQuery.toLowerCase(), found = list.filter((s) => s.title.toLowerCase().includes(want));
+  box_.textContent = "";
+  for (const s of found) {
+    const row = el("div", "chat-row"), name = el("span", "chat-link", s.title), back = el("button", "chat-archived", "Restore");
+    name.title = s.title + "\nDeleted " + when(s.deletedAt) + ", " + s.messages + " messages";
+    back.type = "button";
+    back.setAttribute("aria-label", "Restore " + s.title);
+    back.onclick = () => restoreChat(s.key);
+    row.append(name, back);
+    box_.appendChild(row);
+  }
+  if (!found.length) box_.appendChild(el("div", "chat-none", want ? "No deleted chat with that name." : "No deleted chats."));
+}
+
 async function loadChats() {
-  let list = [];
+  let list = [], older = false;
   chatTools();
-  const query = chatQuery ? "?q=" + encodeURIComponent(chatQuery) : chatArchived ? "?archived=1" : "";
-  try { list = (await api("/v1/sessions" + query)).sessions; } catch { return; }
+  if (chatDeleted) return showDeleted();
+  const query = "?limit=" + chatLimit + (chatQuery ? "&q=" + encodeURIComponent(chatQuery) : chatArchived ? "&archived=1" : "");
+  try { ({ sessions: list, more: older } = await api("/v1/sessions" + query)); } catch { return; }
+  if (chatDeleted) return;
   const box_ = $("chats");
   const scrollTop = box_.scrollTop;
   box_.textContent = "";
@@ -1226,6 +1270,12 @@ async function loadChats() {
     if (s.snippet) b.title = title + "\n" + s.snippet;
     row.append(b, side, more);
     box_.appendChild(row);
+  }
+  if (older) {
+    const b = el("button", "chat-archived chat-older", "Show older chats");
+    b.type = "button";
+    b.onclick = () => { chatLimit = Math.min(5000, chatLimit + 60); b.disabled = true; loadChats(); };
+    box_.appendChild(b);
   }
   box_.scrollTop = scrollTop;
   const mine = list.find((s) => s.id === S.session);
@@ -1944,7 +1994,7 @@ async function renderView(view) {
   if (view === "knowledge") {
     const page = pageHead(root, "Memory & skills", "What IMPEX knows about you, the procedures it follows, and the lessons it took from its mistakes.");
     const tabs = el("div", "tabs");
-    for (const [id, label] of [["memory", "Memory (" + o.memory.length + ")"], ["skills", "Skills (" + o.skills.length + ")"], ["lessons", "Lessons (" + o.lessons.length + ")"], ["tasks", "History"]]) {
+    for (const [id, label] of [["memory", "Memory (" + o.memory.length + ")"], ["skills", "Skills (" + o.skills.length + ")"], ["lessons", "Lessons (" + o.lessons.length + ")"], ["did", "What it did"], ["tasks", "History"]]) {
       const t = el("button", "tab" + (S.tab === id ? " is-on" : ""), label);
       t.type = "button";
       t.onclick = () => { S.tab = id; renderView("knowledge"); };
@@ -1976,6 +2026,16 @@ async function renderView(view) {
       for (const l of o.lessons) list.appendChild(item("When " + l.when, l.advice, { michael: "from your correction", self: "from its own mistake", research: "from research", seed: "built in" }[l.source] || l.source, null, del("lesson", l.id)));
       for (const f of o.failures) list.appendChild(item(f, "", "repeated tool failure (clears itself when it works again)"));
     }
+    if (S.tab === "did") {
+      let did;
+      try { did = await api("/v1/activity?since=this%20week&limit=200"); } catch (e) { did = { found: [], failed: e.message }; }
+      if (S.view !== view || S.tab !== "did") return;
+      const tone = { failed: ["failed", "bad"], declined: ["you said no", "warn"], held: ["needed your yes", "warn"], unclear: ["unclear", "warn"] };
+      for (const a of did.found) list.appendChild(item(a.words, "", when(a.at) + (a.times > 1 ? " · " + a.times + " times" : "") + (a.alone ? " · on its own (a plan, goal or watch)" : ""), tone[a.outcome] || null,
+        a.session && a.session !== "schedule" && !a.session.startsWith("sub-") ? [["Open", "", () => openChat(a.session, a.words)]] : []));
+      if (did.more) list.appendChild(el("div", "empty", "And " + did.more + " more this week. Ask in a chat for one day or one kind."));
+      if (did.failed) list.appendChild(el("div", "empty", did.failed));
+    }
     if (S.tab === "tasks") {
       for (const t of o.tasks) {
         const tone = t.status === "done" && !t.unfinished ? ["done", "ok"] : t.status === "failed" ? ["failed", "bad"] : [t.unfinished ? "unfinished" : t.status, "warn"];
@@ -1983,7 +2043,7 @@ async function renderView(view) {
           t.session.startsWith("sub-") ? [] : [["Open", "", () => openChat(t.session, t.objective)]]));
       }
     }
-    page.appendChild(list.childElementCount ? list : el("div", "empty", { memory: "Nothing remembered yet. Tell IMPEX “remember that…”.", skills: "No skills yet.", lessons: "No lessons yet.", tasks: "No tasks yet." }[S.tab]));
+    page.appendChild(list.childElementCount ? list : el("div", "empty", { memory: "Nothing remembered yet. Tell IMPEX “remember that…”.", skills: "No skills yet.", lessons: "No lessons yet.", did: "Nothing sent, saved or changed this week.", tasks: "No tasks yet." }[S.tab]));
   }
 
   if (view === "models") {

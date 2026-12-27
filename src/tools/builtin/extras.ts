@@ -6,7 +6,7 @@ import { asVaultFile } from "../../secrets/vault.ts";
 import type { Tool } from "../registry.ts";
 import { localZone, parseLocal } from "../../scheduler/time.ts";
 import { NotAttempted } from "../outcome.ts";
-import { calendarApi, calendarUpdateTool, clashAt, googleEvents, googleSource, type GoogleEvent } from "./google-calendar.ts";
+import { calendarApi, calendarUpdateTool, clashAt, googleEvents, googleSource, joinLink, others, plainText, type GoogleEvent } from "./google-calendar.ts";
 import { readCapped } from "./fetch-url.ts";
 import { psQuote, type PcExec } from "./pc.ts";
 
@@ -182,16 +182,21 @@ export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<str
   const listInput = z.object({ days: z.number().int().min(1).max(60).optional() }).strict();
   const list: Tool<z.infer<typeof listInput>> = {
     name: "google_calendar_events",
-    description: "Michael's Google Calendar: his events from now for the next days (default 7), with start, end, place and id.",
+    description: "Michael's Google Calendar: his events from now for the next days (default 7), with start, end, place, who comes, the link to join and id.",
     risk: "read_only",
     group: "schedule",
     untrustedOutput: true,
     privateOutput: true, // his files and calendar (S-02)
     input: listInput,
     async run(i, ctx) {
-      const items = await googleEvents(api, ctx.now(), ctx.now() + (i.days ?? 7) * 86_400_000, ctx.signal), guests = (e: GoogleEvent) => (e.attendees ?? []).filter((a) => !a.self).length;
+      const items = await googleEvents(api, ctx.now(), ctx.now() + (i.days ?? 7) * 86_400_000, ctx.signal);
+      // Who comes, how to join and the first words of what it is about (E-2323): without them nobody could tell with whom a meeting is.
+      const more = (e: GoogleEvent) => {
+        const guests = others(e), names = guests.slice(0, 6).map((a) => plainText(a.displayName ?? a.email, 60)).join(", "), link = joinLink(e), about = plainText(e.description, 160);
+        return `${guests.length ? `; with ${names}${guests.length > 6 ? ` and ${guests.length - 6} more` : ""}` : ""}${link && link !== e.location ? `; join ${link.slice(0, 300)}` : ""}${about ? `; about: ${about}` : ""}`;
+      };
       // With its end: a model that saw only the start guessed how long he is busy (#251). The id is this one turn's; a series has its own.
-      const row = (e: GoogleEvent) => `- ${e.start?.dateTime ? `${e.start.dateTime}${e.end?.dateTime ? ` to ${e.end.dateTime.slice(0, 10) === e.start.dateTime.slice(0, 10) ? e.end.dateTime.slice(11, 16) : e.end.dateTime}` : ""}` : `${e.start?.date} (all day)`}: ${e.summary ?? "(no title)"}${e.location ? ` @ ${e.location}` : ""} [id ${e.id}${e.recurringEventId ? `, repeating: series ${e.recurringEventId}` : ""}${guests(e) ? `, ${guests(e)} guest${guests(e) > 1 ? "s" : ""}` : ""}]`;
+      const row = (e: GoogleEvent) => `- ${e.start?.dateTime ? `${e.start.dateTime}${e.end?.dateTime ? ` to ${e.end.dateTime.slice(0, 10) === e.start.dateTime.slice(0, 10) ? e.end.dateTime.slice(11, 16) : e.end.dateTime}` : ""}` : `${e.start?.date} (all day)`}: ${e.summary ?? "(no title)"}${e.location ? ` @ ${e.location}` : ""} [id ${e.id}${e.recurringEventId ? `, repeating: series ${e.recurringEventId}` : ""}]${more(e)}`;
       return items.length ? `${items.slice(0, 80).map(row).join("\n")}${items.length > 80 ? `\n(${items.length - 80} more: ask for fewer days.)` : ""}` : `No events in the next ${i.days ?? 7} days.`;
     },
   };

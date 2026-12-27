@@ -26,7 +26,7 @@ import { readStart } from "../../shared/read-start.ts";
 import { inTurns, translates, within } from "../../shared/turns.ts";
 
 export const CODE_GROUP = "code";
-export const CODE_DESCRIPTION = "software engineering in any language: search and read code, edit files exactly, run tests, commands and git";
+export const CODE_DESCRIPTION = "software engineering in any language: search, read and edit code, run tests, commands, git";
 /** Reversible only inside the workspace; anywhere else these ask whatever is granted (governor). */
 export const CODE_GRANTED = ["edit_code", "write_code", "run_checks", "project_memory"];
 

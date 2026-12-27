@@ -216,6 +216,15 @@ test("a question the PC asks goes to the phone, and the PC gets his answer", asy
   assert.deepEqual(control.recent(1)[0]!.approvals, { asked: 1, approved: 1 });
 });
 
+test("an id in a question of the PC is said in his words here too (E-2324)", async () => {
+  let release!: () => void, open = true;
+  const hold = new Promise<void>((r) => { release = r; }), asked: string[] = [];
+  const pc = fakePc({ hold, pending: () => open ? [{ id: "ap3", session: "pcs1", tool: "obligation_set", risk: "reversible", reason: "x", input: { as: "paid", which: ["b_7f2"] }, named: { as: "mark as paid", which: "Acme Gym $50.00" } }] : [] });
+  const tool = pcBridgeTool({ token: "t", fetch: pc.fetch, control: createPcControl({ dataDir: tmp() }), pollMs: 10, ask: async (req) => { asked.push(whatFor(req)); open = false; release(); return false; } });
+  await tool.run({ task: "mark the gym bill as paid" }, ctx());
+  assert.deepEqual(asked, ["OK to change your list of bills (mark as paid: Acme Gym $50.00) on your PC?"]);
+});
+
 test("a 'no' on the phone is a 'no' on the PC, and with no way to ask nothing is approved", async () => {
   const control = createPcControl({ dataDir: tmp() });
   let release!: () => void;

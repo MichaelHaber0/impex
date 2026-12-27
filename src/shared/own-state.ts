@@ -34,7 +34,7 @@ export const PERMISSION_STATE: readonly string[] = [
 export const OWN_STATE: readonly string[] = [
   ...PERMISSION_STATE,
   "schedule.json", "goals.json", "workflows.json", "opportunities.json", "observers.json", "initiative.json", "recovery.json", "followups.json", // what is planned
-  "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", "forgotten-talk.json", // what IMPEX knows of him, and what it is not to bring up again
+  "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", "people.json", "obligations.json", "records.json", "forgotten-talk.json", // what IMPEX knows of him, and what it is not to bring up again
   "photon-queue.json", "telegram-queue.json", "whatsapp-queue.json", "photon-chats.json", "telegram.json", "whatsapp.json", "email.json", // his messages
   "inbox.json", "quiet-held.json", "quiet-hours.json", "notify-prefs.json", "push.json", "email-sent.json", // what reaches him, and what was sent
   "connections.json", "connections.device.json", "model-keys.json", "vault.json", "vault.json.sealed", "reminders-widget.key", "pc-bridge.key", "pc-bridge.ready", // what IMPEX is connected to

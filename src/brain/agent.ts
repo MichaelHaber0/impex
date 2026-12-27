@@ -98,6 +98,8 @@ export interface ApprovalRequest {
   about?: string;
   /** What a page calls the controls this would press, "" for one without a name: a ref says nothing to him (E-1997). */
   controls?: readonly string[];
+  /** What a value of the input means to him, by its key: an id says nothing to him (E-2324). */
+  named?: Readonly<Record<string, string>>;
   /** What this is for when he is not in the conversation that asks: a scheduled task, a goal. */
   context?: string;
   /**
@@ -2180,7 +2182,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           else if (!opts.approve) result = { text: `Denied: ${review ? ruleWords(verdict.reason) : verdict.reason} No approval channel is available here.`, isError: true };
           else {
             const pressed = () => controlsOf(tool, valid.input, true), controls = pressed();
-            const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, about: tool.description, ...(controls?.length ? { controls } : {}), signal,
+            const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, about: tool.description, ...(controls?.length ? { controls } : {}), ...(valid.ok && tool.inHisWords ? { named: tool.inHisWords(valid.input) } : {}), signal,
               ...(verdict.why ? { against: verdict.why } : {}), ...(!valid.ok || tainted || staysShut(tool, valid.input, risk, userText) ? { stays: true } : {}),
               ...(!valid.ok || opts.fullAccess?.open() === true || staysShut(tool, valid.input, risk, userText) ? { hisOwn: true } : {}) };
             // A stop does not wait for his answer: a goal's question may stay open for ten minutes (E-1579).

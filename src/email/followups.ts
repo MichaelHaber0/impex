@@ -42,6 +42,9 @@ export interface Waiting {
   ask?: string;
 }
 
+/** One conversation with somebody. `last`: whose word was the last one, a name when it was a third person's. `waits`: his last mail there has no answer. */
+export interface PersonTalk { id: string; subject: string; at: number; last: string; ask?: string; waits?: true; bounced?: true }
+
 // --- Who wrote it, and does it ask something ---
 
 const tidy = (s: string, max: number): string => s.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " ").trim().slice(0, max);
@@ -229,12 +232,38 @@ export function createFollowUps(o: FollowUpOptions) {
     return { found: found.sort((a, b) => a.at - b.at), full: threads.length > SCAN_THREADS, unread, fresh };
   }
 
+  /** The newest conversations with one address, in every account: whose word was the last one, and whether it is a question he left open (ADR-0435). */
+  async function withPerson(email: string, max: number, signal: AbortSignal, budget = { reads: 3 }): Promise<{ talks: PersonTalk[]; failed: string[] }> {
+    const talks: PersonTalk[] = [], failed: string[] = [], who = email.trim().toLowerCase();
+    // The address comes out of an invitation: nothing but one address may stand in the search.
+    if (who.length > 254 || !/^[\w.+'-]+@[\w-]+(?:\.[\w-]+)+$/.test(who)) return { talks, failed };
+    for (const account of o.accounts.list()) {
+      try {
+        const { address, own, mine } = await mailbox(account, signal);
+        if (own.has(who)) continue;
+        for (const t of await account.client.threads(`{from:${who} to:${who} cc:${who}} newer_than:365d`, max, signal)) {
+          const { last, bounced } = read(t, mine);
+          if (!last) continue;
+          const his = mine(last), theirs = !his && addressOf(last.from) === who;
+          let ask: string | undefined;
+          const forHim = theirs && !o.store.hidden(keyFor(address, t.id), last.id) && !(mailboxes(last.cc).some((m) => own.has(addressOf(m))) && !mailboxes(last.to).some((m) => own.has(addressOf(m))));
+          if (forHim && !(ask = asks(last.snippet)) && budget.reads > 0) { budget.reads--; ask = asks((await account.client.read(last.id, signal)).text); }
+          talks.push({ id: o.accounts.showId(account, last.id), subject: tidy(last.subject, 120) || "(no subject)", at: last.at, last: his ? "him" : theirs ? "them" : person(last.from), ...(ask ? { ask } : {}), ...(his && !closes(last) ? { waits: true } : {}), ...(bounced ? { bounced: true } : {}) });
+        }
+      } catch (e) {
+        if (signal.aborted) throw e;
+        failed.push(o.accounts.describe(account));
+      }
+    }
+    return { talks: talks.sort((a, b) => b.at - a.at).slice(0, max), failed };
+  }
+
   const since = (at: number) => { const d = Math.floor((o.now() - at) / DAY); return d < 1 ? "since today" : d === 1 ? "1 day" : `${d} days`; };
   const line = (w: Waiting, toHim = false) =>
     `${toHim ? "" : `[${w.id}] `}${since(w.at)}: ${w.who}, "${w.subject}"${w.times ? ` (${w.times} emails from ${toHim ? "you" : "him"} without an answer)` : ""}${w.bounced ? " (it came back: that address did not take it)" : ""}${w.ask ? `: "${w.ask}"` : ""}`;
 
   return {
-    scan, line, keyFor, named, mailbox,
+    scan, line, keyFor, named, mailbox, withPerson,
     morning(hour: number) { if (!o.jobs) throw new Error("Nothing can be scheduled here."); return o.jobs.morning(hour); },
     /** The words of a scheduled look, for him to read as they are; undefined when there is nothing to say. */
     async check(c: FollowUpCheck, signal: AbortSignal): Promise<{ text: string; said(): void } | undefined> {
@@ -256,7 +285,7 @@ export function createFollowUps(o: FollowUpOptions) {
         for (const a of all) found.push(...(await scan(a, side, 14, signal)).found);
         const news = found.filter((w) => (o.now() - w.at >= quiet || w.bounced) && !o.store.told(w.key, w.last) && !o.muted?.(w.who));
         if (!news.length) continue;
-        items.push(...news);
+        items.push(...news.slice(0, SHOWN)); // the rest is named the next morning: only what he read counts as told (E-2309)
         parts.push(`${title}:\n${news.slice(0, SHOWN).map((w) => `- ${line(w, true)}`).join("\n")}${news.length > SHOWN ? `\n- and ${news.length - SHOWN} more` : ""}`);
       }
       if (!items.length) return undefined;

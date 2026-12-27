@@ -17,12 +17,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { ownWords } from "../shared/bare-words.ts";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import { quotedFrom } from "../shared/quoted.ts";
 import { z } from "zod";
 import type { FullAccessTask } from "../override/gate.ts";
 import type { Tool } from "../tools/registry.ts";
 
-export type InitiativeKind = "schedule" | "goal" | "list";
+export type InitiativeKind = "schedule" | "goal" | "list" | "people";
 /**
  * IMPEX_INITIATIVE. never (default): refused, and the model is told to suggest it in its reply; Michael's "yes" to
  * that suggestion is then him asking (he said the same day: "no asking me"). ask: he is asked first, at every
@@ -69,12 +70,14 @@ export const fullAccessOpen = (): boolean => currentTaskOrigin()?.fullAccess?.op
 /** The words of his own request for the task that runs now, for a check that lets only those leave; "" when nobody knows them. */
 export const requestWords = (): string => (currentTaskOrigin()?.request?.() ?? []).map(ownWords).join("\n");
 
-const ASKS: Record<InitiativeKind, RegExp> = {
-  schedule: /\b(remind\w*|schedul\w*|every (?:day|morning|evening|night|week|weekday|month|hour|minute|other|few|\d+|mon|tue|wed|thu|fri|sat|sun)\w*|each (?:day|morning|evening|week|month|hour)|daily|nightly|weekly|hourly|monthly|recurring|wake me|alarm|timer|(?:tell|text|message|email|notify|alert|ping|warn) me (?:when|if|once|as soon as|every)|let me know (?:when|if|once|as soon as)|as soon as|when(?:ever)? .{0,80}\b(?:changes?|drops?|arrives?|posts?|replies|answers|is (?:back|up|down|available|out|released|ready))|watch (?:for|the|this|that|my|out)|monitor\w*|keep (?:an eye|checking|track|watching)|track (?:the|this|that|my)|follow up|check (?:back|again|every|on)|briefing|digest|automat\w*|cron)\b/i,
+const ASKS: Record<Exclude<InitiativeKind, "people">, RegExp> = {
+  schedule: /\b(remind\w*|schedul\w*|every (?:day|morning|evening|night|week|weekday|month|hour|minute|other|few|\d+|mon|tue|wed|thu|fri|sat|sun)\w*|each (?:day|morning|evening|week|month|hour)|daily|nightly|weekly|hourly|monthly|recurring|wake me|alarm|timer|(?:tell|text|message|email|notify|alert|ping|warn) me (?:when|if|once|as soon as|every)|let me know (?:when|if|once|as soon as)|as soon as|when(?:ever)? .{0,80}\b(?:changes?|drops?|arrives?|posts?|replies|answers|is (?:back|up|down|available|out|released|ready))|watch (?:for|the|this|that|my|out)|monitor\w*|keep (?:an eye|checking|track|watching)|track (?:the|this|that|my)|follow up|check (?:back|again|every|on)|briefing|brief (?:me|us) .{0,40}\bbefore|(?:before|ahead of) (?:each|every|all|any of my) .{0,30}\b(?:meeting|call|appointment|event)s?|digest|automat\w*|cron)\b/i,
   goal: /\b(goals?|background|keep (?:working|going|at it|on it)|work on (?:this|it|that)|while i(?:'| a)?m (?:away|asleep|gone|out|sleeping|at work)|while (?:my |the )?(?:pc|computer|laptop) is (?:off|asleep|closed)|overnight|until (?:it(?:'| i)?s )?(?:done|finished|complete)|don'?t stop|do not stop|long[- ]term|by yourself|on your own|autonomous\w*|take (?:your|as much) time|over the next|project|build (?:me |us )?(?:a|an|the|my)|research (?:everything|all|deeply|thoroughly)|deep (?:research|dive))\b/i,
   // B-32: no everyday words such as "get", "need", "note" or "task" on their own.
   list: /\b(add|put .{0,60}\bon|lists?|to-?dos?|grocer\w*|shopping|buy|pick up|remember (?:to|that)|make a note|note (?:that|down|this|it)|jot|write (?:that|this|it) down|don'?t forget)\b/i,
 };
+/** "Dana's birthday is March 9" is told to be kept, as a note is (ADR-0433). */
+const PEOPLE = (text: string): boolean => says(text, DAY_WORDS) || says(text, TOUCH_WORDS) || says(text, ASKS.list);
 /**
  * A time on its own ("tomorrow", "at 7", "in 20 minutes") asks for a reminder only in an instruction ("call mom
  * tomorrow at 5", "in 20 minutes check the oven"), not in a question ("what is the weather like tomorrow?"). B-32.
@@ -85,10 +88,11 @@ export const YES = /^\s*(?:y|yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahe
 
 /** Whether Michael's own words ask for this kind of thing. Read by plain code, so a model cannot talk its way past it. */
 export function askedFor(kind: InitiativeKind, said: readonly string[]): boolean {
+  if (kind === "people") return said.some(PEOPLE);
   return said.some((text) => says(text, ASKS[kind]) || (kind === "schedule" && says(text, WHEN) && !QUESTION.test(text)));
 }
 
-const NOUN: Record<InitiativeKind, string> = { schedule: "a reminder or scheduled task", goal: "a background goal", list: "a list item" };
+const NOUN: Record<InitiativeKind, string> = { people: "a yearly day or a keep-in-touch reminder", schedule: "a reminder or scheduled task", goal: "a background goal", list: "a list item" };
 
 /** Whose idea a creation is, in the task that is running now. No task at all (Michael's own panel, a script): his. */
 export function whoseIdea(kind: InitiativeKind): { by: "michael" } | { by: "impex"; unattended?: string } {
@@ -159,6 +163,8 @@ export function createInitiativeLedger(file: string, now: () => number = Date.no
 
 export interface RestraintOptions<I> {
   kind: InitiativeKind;
+  /** Calls that set nothing up (they show, change or end what is there) are not held back. */
+  sets?: (input: I) => boolean;
   /** A short line saying what this call would create. */
   describe: (input: I) => string;
   ledger: InitiativeLedger;
@@ -190,6 +196,7 @@ export function restrained<I extends Record<string, unknown>>(tool: Tool<I>, o: 
     ...(tool.askWhenTainted ? { askWhenTainted: (given, ctx) => tool.askWhenTainted!(strip(given).rest, ctx) } : {}),
     ...(tool.untrustedFor ? { untrustedFor: (given) => tool.untrustedFor!(strip(given).rest) } : {}),
     mustAsk(given) {
+      if (o.sets && !o.sets(given)) return undefined;
       const who = whoseIdea(o.kind);
       if (who.by === "michael" || who.unattended || mode() !== "ask") return undefined; // refused or allowed in run()
       const { rest, reason } = strip(given);
@@ -197,6 +204,7 @@ export function restrained<I extends Record<string, unknown>>(tool: Tool<I>, o: 
     },
     async run(given, ctx) {
       const { rest, reason } = strip(given);
+      if (o.sets && !o.sets(rest)) return tool.run(rest, ctx);
       const who = whoseIdea(o.kind);
       if (who.by === "michael") return tool.run(rest, ctx);
       const what = o.describe(rest).slice(0, 200);

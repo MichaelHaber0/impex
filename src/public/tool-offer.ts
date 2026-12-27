@@ -15,9 +15,12 @@ import { NEWS_WORDS } from "../shared/news-words.ts";
 import { PICTURE_WORDS } from "../shared/picture-words.ts";
 import { PLACE_WORDS } from "../shared/place-words.ts";
 import { MOVING_WORDS, SOUND_WORDS } from "../shared/moving-words.ts";
+import { RECORD_TOOLS } from "../records/tools.ts";
+import { RECORD_WORDS } from "../shared/record-words.ts";
 import { PROGRAM_WORDS } from "../shared/program-words.ts";
 import { aboutSong, saysSong } from "../shared/song-words.ts";
 import { says } from "../shared/typos.ts";
+import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import { WATCH_WORDS } from "../shared/watch-words.ts";
 
 /** The most tools one request carries. The smallest limit measured on the free models (E-355). */
@@ -55,6 +58,9 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
     words: /\b(?:to-?dos?|to do list|tasks?|check ?list|(?:my|the|a|grocery|groceries|shopping|packing|on|to|off) (?:\w+ )?list|grocer(?:y|ies)|due|overdue|deadlines?|tick(?:ed)? off|cross(?:ed)? off|(?:i|we)(?:'ve| have)? (?:already )?(?:did|done|finished|paid|bought|sent|called|booked) (?:it|that|them|the|my))\b|^\W*(?:done|did it|all done|finished)\W*$/i },
   { tools: ["calendar", "find_free_time"],
     words: /\b(?:calendars?|appointments?|meetings?|events?|agenda|my (?:day|week|schedule)|free (?:time|slots?|on|at|this|next|tomorrow|today|for|when|between)|(?:am|are|when|if) (?:i|we) (?:\w+ )?(?:free|busy|available)|availab\w+|open slots?|clash\w*|conflicts?|double[- ]?book\w*|resched\w+|(?:push|move|bump|shift) (?:my|the|it|that)|fit (?:in|it)|find (?:\w+ )?(?:a time|time|\d+ (?:min\w*|hours?)|an hour)|busy)\b/i },
+  // Yearly days and whom they want to stay in touch with (ADR-0433).
+  { tools: ["important_dates"], words: DAY_WORDS },
+  { tools: ["keep_in_touch"], words: TOUCH_WORDS },
   { tools: ["start_job"],
     words: /\b(?:research|reports?|compar\w+|analy[sz]\w+|investigat\w+|competitors?|suppliers?|options|plan|proposal|in the background|long(?:er)? job|step by step|(?:every|all|each) of|deep dive|find (?:me )?(?:\d+|several|all|the best)|jobs?)\b/i },
   { tools: ["schedule_job", "list_jobs", "cancel_job"],
@@ -78,6 +84,8 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
   { tools: ["find_places", "directions"], words: PLACE_WORDS.test },
   { tools: ["one_tap_link"], words: LINK_WORDS },
   { tools: ["todo"], words: LIST_WORDS },
+  // The book of dated entries (ADR-0430). "Done" may answer the question IMPEX asked about a habit.
+  ...RECORD_TOOLS.map((name) => ({ tools: [name], words: name === "habit" ? new RegExp(`${RECORD_WORDS.habit.source}|\\bhave you done “|\\bnot done yet today:`, "iu") : RECORD_WORDS[name] })),
   { tools: ["exchange_rate"], words: MONEY_WORDS },
   { tools: ["news"], words: NEWS_WORDS },
   { tools: [STRESS_TOOL], words: aboutModelTest },

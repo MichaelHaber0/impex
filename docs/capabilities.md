@@ -419,10 +419,18 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   trigger does not fire for it.
 
 ## Scheduling, goals and long-running work
+- Keeping track (ADR-0430, mocked): money owed, spending with monthly limits, habits with streaks, hours per project, links for later and a journal, as dated entries added up in
+  code (`src/records/`): the owner's in `data/records.json`, on the public number one sealed row per account (`src/public/records.ts`).
+- "What did you do today?" is answered from the step records (`src/memory/activity.ts`, E-2300, mocked).
 - Putting off and moving (ADR-0421..0423, mocked, no real phone, Google account or calendar link): `reschedule_reminder` moves a waiting reminder or sets the one that just
   came again (`src/scheduler/reschedule.ts`); a to-do with a date reminds by itself (`src/memory/lists.ts`); `google_calendar_update` moves an event in place, `calendar_free_slots`
   finds free time, new events name a clash (`src/tools/builtin/google-calendar.ts`). Public number: `move_reminder`, `todo`, `calendar`, `find_free_time` (`src/public/plans.ts`, `snooze.ts`),
   an own calendar per account and a read-only calendar link that no model sees.
+- Birthdays and people to stay in touch with (ADR-0433, mocked): `important_dates` and `keep_in_touch` on his own IMPEX (`src/memory/people.ts`) and the public number
+  (`src/public/plans.ts`), one store of rules in `src/shared/people-tools.ts`; told by code at 9 AM, no model. Contacts from a .vcf or .csv file and back (ADR-0434, his own IMPEX):
+  `contact_import` (dry run, undo), `contact_export`.
+- Before a meeting (ADR-0435, mocked): `meeting_prep` names who comes, notes, last emails, open answers and to-dos (`src/tools/builtin/meeting-prep.ts`); `meeting_brief` sends it before each
+  meeting, off by default. What is due: `obligations` reads bills, renewals, appointments, deliveries and returns out of automated mail by code (`src/email/bills.ts`), reminders off by default.
 - What he said decides, not the fields a small model filled in (E-2210..E-2224, mocked): a refusal or take-back holds the mail, a delay that misses the
   clock time he named is refused, a pattern decides the first run, and "remember", "forget" and "make a list with ..." are not done until a tool did them.
 - Scheduled tasks (one at a time; a reminder never waits for a long one, and one that finds no end stops after `IMPEX_GOAL_SESSION_MIN`, E-1489, E-412); watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task

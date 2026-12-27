@@ -74,7 +74,7 @@ concurrency:
 jobs:
   check:
     runs-on: windows-latest
-    timeout-minutes: 45 # the unit tests alone take 28 minutes here and grow with every release
+    timeout-minutes: 70 # the unit tests alone took 43 minutes here on 2026-12-27 and grow with every release
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:

@@ -1,5 +1,5 @@
 // What an IMPEX account keeps (ADR-0424), read from and written to IMPEX's own files, and how two states of it become one.
-// Kept: his settings, how the window looks, notes, skills, lessons, contacts, lists, standing rules, muted alerts, quiet hours, the list of
+// Kept: his settings, how the window looks, notes, skills, lessons, contacts, lists, yearly days, standing rules, muted alerts, quiet hours, the list of
 // connections, the model keys, the vault as the sealed file it is, and his newest conversations.
 // Not kept, on purpose: reminders, schedules and goals (two computers would both carry them out), sign-ins that belong to one computer,
 // his safeword, what this computer may be controlled by, .env, and records.
@@ -41,10 +41,12 @@ const LISTS: Record<string, { file: string; list: string; key: string; label: st
   contacts: { file: "contacts.json", list: "contacts", key: "id", label: "contacts" },
   rules: { file: "directives.json", list: "directives", key: "id", label: "standing rules" },
   mutes: { file: "alert-mutes.json", list: "mutes", key: "id", label: "muted alerts" },
+  records: { file: "records.json", list: "entries", key: "id", label: "money, habits, hours, links and journal" },
   connections: { file: "connections.json", list: "connections", key: "name", label: "the list of connections" },
 };
 const THINGS: Record<string, { file: string; label: string }> = {
   lists: { file: "lists.json", label: "lists" },
+  people: { file: "people.json", label: "birthdays and people to keep in touch with" },
   quiet: { file: "quiet-hours.json", label: "quiet hours" },
   notify: { file: "notify-prefs.json", label: "notification settings" },
   look: { file: "window-look.json", label: "how the window looks" },
@@ -81,9 +83,19 @@ function readDoc(file: string): Doc | undefined {
 }
 
 const hasParts = (name: string) => name in LISTS || name in THINGS || name === "settings" || name === "keys";
+/** What the book of dated entries holds, and by what one is told from another (ADR-0430). */
+const BOOK = { entries: "id", budgets: "sort", habits: "name" } as const;
 /** The single things in an entry: a contact, an item of a list, a setting. Joined one by one, so a deletion on one computer is one everywhere. */
 function partsOf(name: string, v: Doc): Map<string, unknown> {
   const l = LISTS[name], out = new Map<string, unknown>();
+  if (name === "records") {
+    // That a habit was asked about today is written by each computer for itself: no change of the habit, and nothing that takes another with it.
+    for (const [list, key] of Object.entries(BOOK)) for (const { told, ...x } of (Array.isArray(v[list]) ? v[list] : []) as Doc[]) {
+      out.set(JSON.stringify([list, x[key]]), x);
+      if (told) out.set(JSON.stringify(["told", x[key]]), told);
+    }
+    return out;
+  }
   if (l) for (const item of (Array.isArray(v[l.list]) ? v[l.list] : []) as Doc[]) out.set(String(item?.[l.key]), item);
   else if (name === "lists") {
     for (const [list, items] of Object.entries(v)) {
@@ -101,6 +113,10 @@ function partsOf(name: string, v: Doc): Map<string, unknown> {
 }
 function fromParts(name: string, l: Doc, r: Doc, parts: Map<string, unknown>): Doc {
   const at = LISTS[name];
+  if (name === "records") {
+    const of = (list: string) => [...parts].flatMap(([k, x]) => { const [is, key] = JSON.parse(k) as [string, string], told = parts.get(JSON.stringify(["told", key])); return is === list ? [{ ...(x as Doc), ...(list === "habits" && told ? { told } : {}) }] : []; });
+    return { ...l, ...r, ...Object.fromEntries(Object.keys(BOOK).map((list) => [list, of(list)])) };
+  }
   if (at) {
     const doc = mergeDocs(l, r, at.list, at.key), deleted = new Set(Array.isArray(doc.deletedIds) ? doc.deletedIds.map(String) : []);
     return { ...doc, [at.list]: [...parts].filter(([id]) => !deleted.has(id)).map(([, item]) => item) }; // a deleted note is not kept as text either
@@ -275,7 +291,7 @@ export function join(here: Entries, there: Entries, base: Base, mode: Mode, now:
     else if (L === B && !(name in LISTS)) theirs();
     else if (R === B) mine();
     else {
-      const newer = (x: unknown, y: unknown) => (name in LISTS ? (when(x) >= when(y) ? x : y) : mode === "quiet" ? x : y);
+      const newer = (x: unknown, y: unknown) => (typeof x === "string" && typeof y === "string" && name === "records" ? (x > y ? x : y) : name in LISTS ? (when(x) >= when(y) ? x : y) : mode === "quiet" ? x : y);
       const v = fromParts(name, l.v as Doc, r.v, joinParts(partsOf(name, l.v as Doc), partsOf(name, r.v), parts, newer));
       both(L === B ? { ...v, ...pick(r.v, (k) => k !== LISTS[name]?.list) } : v);
     }
