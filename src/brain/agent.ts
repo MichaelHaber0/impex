@@ -811,6 +811,10 @@ export const BASICS_GROUP = "basics";
 /** How long a group's line is in the small-window form's load_tools listing. At 44 with 30 groups a private job of five long mails
  *  lost its first reads to the space the listing took, and read them again and again (E-1863). The weather stands first in `basics`. */
 const SMALL_GROUP_LINE = 34;
+/** The room of all lines and names together, so that one more group makes the lines a little shorter and never the request longer (E-2175). */
+const SMALL_LISTING = 1_620;
+export const smallLine = (groups: ReadonlyArray<{ name: string }>): number =>
+  Math.max(20, Math.min(SMALL_GROUP_LINE, Math.floor((SMALL_LISTING - groups.reduce((n, g) => n + 2 * g.name.length + 8, 0)) / groups.length)));
 
 /** A rule's own words, for the model: whom it is about is left out where any model may answer, as in the list of rules it always gets (E-93). */
 const ruleWords = (text: string): string => (taskHoldsPrivate() ? text : hideContacts(text));
@@ -887,7 +891,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const left = base.filter((t) => !SMALL_WINDOW_CORE.has(t.name));
     const groups = [...opts.tools.groups(), ...(left.length && !basicsLoaded ? [{ name: BASICS_GROUP, description: left.map((t) => t.name).sort((a, b) => Number(b === "get_weather") - Number(a === "get_weather")).join(", "), tools: left.map((t) => t.name) }] : [])];
     const kept = opts.tools.specsFor(active).filter((t) => basicsLoaded || SMALL_WINDOW_CORE.has(t.name) || !base.some((b) => b.name === t.name));
-    return [...kept, PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups, SMALL_GROUP_LINE)] : [])];
+    return [...kept, PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups, smallLine(groups))] : [])];
   };
   let compactSpecs: { of: ToolSpec[]; list: ToolSpec[] } | undefined;
   const compactTools = () => {

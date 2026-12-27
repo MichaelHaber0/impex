@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { createApp } from "../../src/app.ts";
+import { smallLine } from "../../src/brain/agent.ts";
 import { GroqProvider } from "../../src/models/providers/groq.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { testConfig } from "./helpers.ts";
@@ -311,4 +312,11 @@ test("E-1360: toolsWithin keeps ungrouped tools, then the newest groups whole, a
   assert.deepEqual(names(size("base", "new_a", "new_b")), ["base", "new_a", "new_b"]);
   assert.deepEqual(names(size("base", "new_a", "new_b") - 200), ["base", "new_a", "new_b*"], "the last one keeps its name and line");
   assert.deepEqual(names(0), ["base", "new_a*", "new_b*"], "the group just loaded is never missing");
+});
+
+test("E-2175: one more tool group makes the lines of the small listing shorter, never the listing longer", () => {
+  const groups = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `group${String(i).padStart(3, "0")}` }));
+  const chars = (n: number) => groups(n).reduce((sum, g) => sum + 2 * g.name.length + 8 + smallLine(groups(n)), 0);
+  assert.equal(smallLine(groups(10)), 34, "a few groups keep their whole line");
+  for (let n = 28; n <= 36; n++) assert.ok(chars(n) <= 1_620, `${n} groups take ${chars(n)} characters`);
 });
