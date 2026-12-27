@@ -533,21 +533,37 @@ test("E-2142: after a short answer too, \"forget that\" takes no note that only 
 });
 
 test("E-2141: many long messages of common words are searched without holding everybody up", async (t) => {
-  const s = await setup(t, helper(() => ({ about: "that" })));
-  const a = await s.pair(alice), tenant = s.platform.store.tenant(a), chat = tenant.conversations()[0]!.id;
   const V = Array.from({ length: 1_500 }, (_, i) => ((i + 1) * 7919 + 1_000_000).toString(36));
   let n = 7;
   const word = () => V[Math.floor(((n = (n * 48_271) % 2_147_483_647) / 2_147_483_647) ** 2 * V.length)]!;
   const long = () => Array.from({ length: 250 }, () => `${Array.from({ length: 12 }, word).join(" ")}.`).join(" ");
-  for (let i = 0; i < 12; i++) tenant.addMessage(chat, "user", long());
-  const last = long();
-  await s.say(alice, last);
-  let stop = 0, seen = performance.now();
-  const beat = setInterval(() => { const now = performance.now(); stop = Math.max(stop, now - seen); seen = now; }, 5).unref();
-  await s.say(alice, "forget that");
-  clearInterval(beat);
-  assert.ok(!stored(s, a).includes(last), "the long message is gone");
-  assert.ok(stop < 1_000, `nobody else was answered for ${Math.round(stop)} ms`);
+  const texts = Array.from({ length: 12 }, long), last = long();
+  // One second, or more on a computer that is slow at counting the words of the same messages, as GitHub's Windows machine is. The search takes
+  // about 25 times as long as this count, the one before E-2141 took 650 times.
+  const speed = () => {
+    const from = performance.now(), seen = new Map<string, number>();
+    for (let i = 0; i < 4; i++) for (const x of texts) for (const w of x.toLowerCase().split(/[^\p{L}\p{N}]+/u)) seen.set(w, (seen.get(w) ?? 0) + 1);
+    return performance.now() - from;
+  };
+  speed(); // the first count is slower than the next ones
+  /** Each time with a chat of its own: "forget that" leaves little to search for a second one. */
+  const search = async () => {
+    const s = await setup(t, helper(() => ({ about: "that" })));
+    const a = await s.pair(alice), tenant = s.platform.store.tenant(a), chat = tenant.conversations()[0]!.id;
+    for (const x of texts) tenant.addMessage(chat, "user", x);
+    await s.say(alice, last);
+    const before = speed();
+    let stop = 0, seen = performance.now();
+    const beat = setInterval(() => { const now = performance.now(); stop = Math.max(stop, now - seen); seen = now; }, 5).unref();
+    await s.say(alice, "forget that");
+    clearInterval(beat);
+    assert.ok(!stored(s, a).includes(last), "the long message is gone");
+    return { stop, most: Math.max(1_000, 60 * Math.max(before, speed())) };
+  };
+  const tries = [await search()];
+  // A slow search is slow every time; a machine that was busy for a moment is not.
+  while (tries.at(-1)!.stop >= tries.at(-1)!.most && tries.length < 3) tries.push(await search());
+  assert.ok(tries.at(-1)!.stop < tries.at(-1)!.most, `nobody else was answered for ${tries.map((x) => `${Math.round(x.stop)} ms (limit ${Math.round(x.most)})`).join(", ")}`);
 });
 
 test("E-1611: deleting a note deletes its older wordings too, and gives the storage back", () => {

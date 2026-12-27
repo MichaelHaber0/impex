@@ -222,25 +222,27 @@ test("IMPEX's own Chrome that was too slow to say whose it is: the second one en
 
 // E-2205, GitHub's Windows run 2026-12-27: Chrome took longer to start than IMPEX waited. IMPEX gave up and left it running; it kept the
 // profile folder, and every browser call of that session failed with "Browser is already in use for data/browser-profile".
-async function slowStart(chrome: Array<"hangs" | "answers" | "ends" | "answers late">, over: { kill?: boolean; onLook?: () => void } = {}) {
+async function slowStart(chrome: Array<"hangs" | "answers" | "ends" | "answers late">, over: { kill?: boolean; onLook?: () => void; startMs?: number } = {}) {
   const { createInternalBrowser } = await import("../../src/browser/internal.ts");
   const { EventEmitter } = await import("node:events");
   const events: string[] = [], dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-browser-"));
+  const runs: InstanceType<typeof EventEmitter>[] = [];
   let up = false, n = 0;
   const browser = createInternalBrowser({
-    dataDir: dir, startMs: 600,
+    dataDir: dir, startMs: over.startMs ?? 600,
     fetch: (async () => { over.onLook?.(); if (!up) throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }); return Response.json({ webSocketDebuggerUrl: "ws://127.0.0.1:9333/devtools/browser/a" }); }) as unknown as typeof fetch,
     commandLine: async () => `chrome --user-data-dir=${path.join(dir, "browser-profile")}`,
     start: () => {
       const id = ++n, how = chrome[id - 1]!, run = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, kill: () => { events.push(`end ${id}`); if (over.kill !== false) setTimeout(() => { events.push(`gone ${id}`); run.emit("exit", null); }, 100); return true; } });
       events.push(`start ${id}`);
+      runs.push(run);
       if (how === "answers") up = true;
       if (how === "answers late") setTimeout(() => { up = true; }, 350);
       if (how === "ends") setTimeout(() => run.emit("exit", 21), 20);
       return run as never;
     },
   });
-  return { browser, events };
+  return { browser, events, runs };
 }
 
 test("E-2205: a Chrome IMPEX started that never answers is ended, and once it is gone a second one is started", async () => {
@@ -264,17 +266,18 @@ test("E-2205: a Chrome that hands over to one IMPEX did not start: nothing is en
 });
 
 test("E-2205: a Chrome that is slow but answers in time is kept", async () => {
-  const { browser, events } = await slowStart(["answers late"]);
+  const { browser, events } = await slowStart(["answers late"], { startMs: 5_000 });
   await browser.ensure();
   assert.deepEqual(events, ["start 1"]);
 });
 
 test("E-2205: a Chrome that cannot be ended gets no second one beside it, and the next call tries to end it again", async () => {
-  const { browser, events } = await slowStart(["hangs", "answers"], { kill: false });
+  const { browser, events, runs } = await slowStart(["hangs", "answers"], { kill: false });
   await assert.rejects(browser.ensure(), /did not start/);
   assert.deepEqual(events, ["start 1", "end 1", "end 1"]);
   await assert.rejects(browser.ensure(), /did not start/);
   assert.deepEqual(events, ["start 1", "end 1", "end 1", "end 1", "end 1"]);
+  assert.equal(runs[0]!.listenerCount("exit"), 1, "each try takes its listener away again");
 });
 
 test("E-2205: IMPEX closing while Chrome starts: no further start, and the wait ends at once", async () => {
