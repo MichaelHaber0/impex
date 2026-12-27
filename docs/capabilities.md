@@ -395,6 +395,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   trigger does not fire for it.
 
 ## Scheduling, goals and long-running work
+- Putting off and moving (ADR-0421..0423, mocked, no real phone, Google account or calendar link): `reschedule_reminder` moves a waiting reminder or sets the one that just
+  came again (`src/scheduler/reschedule.ts`); a to-do with a date reminds by itself (`src/memory/lists.ts`); `google_calendar_update` moves an event in place, `calendar_free_slots`
+  finds free time, new events name a clash (`src/tools/builtin/google-calendar.ts`). Public number: `move_reminder`, `todo`, `calendar`, `find_free_time` (`src/public/plans.ts`, `snooze.ts`),
+  an own calendar per account and a read-only calendar link that no model sees.
+- What he said decides, not the fields a small model filled in (E-2210..E-2224, mocked): a refusal or take-back holds the mail, a delay that misses the
+  clock time he named is refused, a pattern decides the first run, and "remember", "forget" and "make a list with ..." are not done until a tool did them.
 - Scheduled tasks (one at a time; a reminder never waits for a long one, and one that finds no end stops after `IMPEX_GOAL_SESSION_MIN`, E-1489, E-412); watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task
   survives a temporary model failure (up to 5 tries, E-26 to E-34).
 - Whose words count (ADR-0377, `src/execution/handover.ts`; mocked only): what a watch saw, and a job, goal, workflow, helper or job for the
@@ -626,6 +632,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - IMPEX for Windows (ADR-0412, `src/desktop/app/`, `scripts/build-pc-app.ts`; first release 1.0.9, 2026-12-25): `IMPEX-Setup.exe` fetches the newest approved
   release, checks that this repository's workflow built it, updates at every start and goes back by itself when the new version does not answer.
   The user's name comes from `IMPEX_OWNER_NAME`. Tested on a Windows runner (`scripts/check-pc-app.ts`), without a model.
+- An IMPEX account in the desktop app (ADR-0424, `src/account/`, `src/public/saved.ts`): log in with a name and password, and settings, notes, contacts, lists, model
+  keys and the newest conversations are saved by themselves, encrypted with a key the service never gets, and come back after a reinstall or on another computer.
+  A recovery code, shown once, replaces a forgotten password. Reminders, schedules, goals and device sign-ins stay on the computer. Tested with two
+  computers and the real service code on one machine and in a real browser; not yet on the live service.
 - Setup guides: `docs/IMPEX-GUIDE.txt` (the PC), `docs/ORACLE-CLOUD-SETUP.txt` (the server), `docs/zero-cost-egress.md`,
   `docs/disaster-recovery.md`.
 

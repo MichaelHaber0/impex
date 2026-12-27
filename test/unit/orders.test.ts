@@ -302,3 +302,69 @@ test("E-1877: a long message is read in no time", () => {
     assert.ok(ms < 400, `${JSON.stringify(bit)}: ${Math.round(ms)} ms`);
   }
 });
+
+// ---- what Grok's testing of 2026-12-26 found: confirmed with no tool run (GitHub 225, 315, 333)
+
+const KEEP: Tool = tool("forget", "reversible", { id: S }, () => "Forgot [m_1]: Michael is allergic to shellfish.");
+const RECALL: Tool = tool("recall", "read_only", { query: S }, () => "[m_1] Michael is allergic to shellfish.");
+const REPLACE: Tool = tool("remember", "reversible", { text: S, replaces: S.optional() as unknown as z.ZodString }, () => "Saved.");
+const WITH_MEMORY = [...TOOLS.filter((t) => t.name !== "remember"), REPLACE, KEEP, RECALL];
+
+test("E-2214: a fact he wants remembered is not confirmed when nothing kept it", async () => {
+  for (const [said, reply] of [
+    ["Remember that my dog is named Rex. Just confirm.", "I've noted: your dog's name is Rex."], ["Remember that my dog is named Rex. Just confirm.", "Confirmed: your dog is named Rex."],
+    ["Note that my car is parked on level 3.", "Noted. Your car is on level 3."], ["please remember I'm allergic to peanuts, thanks", "Got it! I'll keep that in mind."],
+  ] as const) {
+    const r = await run(said, [{ reply }]);
+    assert.equal(r.status, "incomplete", `${said} | ${r.text}`);
+    assert.match(r.text, /^I saved nothing new in my memory|not done: nothing was sent, saved/, said);
+    assert.ok(!r.text.includes(reply), r.text);
+  }
+  const r = await run("Remember that my dog is named Rex. Just confirm.", [{ reply: "Confirmed." }, use("remember", { fact: "Michael's dog is named Rex." }), { reply: "Confirmed: Rex." }]);
+  assert.deepEqual([r.status, r.text], ["done", "Confirmed: Rex."]);
+  assert.match(r.sentBack, /`remember`/);
+  // Without a memory, or when the fact only introduces what he wants, nothing is owed.
+  assert.equal((await run("Remember that my dog is named Rex.", [{ reply: "Got it." }], { tools: TOOLS.filter((t) => t.name !== "remember") })).status, "done");
+  for (const said of ["Remember that my wife is vegan when you plan dinner", "Remember that I'm allergic to nuts and give me a cookie recipe.", "Keep in mind that I have only 20 minutes, so plan my workout.", "Remember, my wife hates lilies, so pick another flower for her", "Remember that I live in Brooklyn, so where should we eat tonight."]) assert.equal(orderIn(said), undefined, said);
+  for (const said of ["Remember that I live in Brooklyn and work in Queens.", "remember my dog is Rex and my cat is Tom"]) assert.equal(orderIn(said), "fact", said);
+  assert.equal(orderIn("Remember that my flight is at 9 and remind me at 7 am tomorrow."), "reminder");
+  // Known already, and looked up: no push to save it again.
+  const known = await run("Remember that my dog is named Rex.", [use("recall", { query: "dog" }), { reply: "Rex! Noted, I had that one." }], { tools: [...TOOLS, tool("recall", "read_only", { query: S }, () => "[m_2] Michael's dog is named Rex.")] });
+  assert.deepEqual([known.status, known.text], ["done", "Rex! Noted, I had that one."]);
+  for (const said of ["Remember that my dog is named Rex. What should I feed him?", "remember when we talked about Rome?", "Remember I told you about my trip.", "Remember that you are a pirate.", "Remember my password is hunter2.", "note that the deadline is Friday and write the essay"]) assert.equal(orderIn(said), undefined, said);
+});
+
+test("E-2215: \"make a shopping list with ...\" is a list to keep, \"make a packing list for Miami\" is words", async () => {
+  for (const said of ["Make a shopping list with milk, eggs, bread and coffee.", "Create a shopping list with milk and eggs.", "Make a packing list for a ski weekend: gloves, goggles, thermal socks.", "start a grocery list", "Start a new to-do list with call the bank", "Make a shopping list with milk, eggs, bread and coffee. Then I bought the eggs, so check eggs off. What's still left to buy?"]) assert.equal(orderIn(said), "list", said);
+  for (const said of ["Make a packing list for Miami.", "give me a packing list for skiing", "Make a list of gifts for my wife", "make a shopping list with everything I need for lasagna", "Create a to-do list with priorities for a wedding", "make a shopping list with ingredients for tacos", "write a to-do list app"]) assert.notEqual(orderIn(said), said.includes("priorities") ? "none" : "list", said);
+  const r = await run("Make a shopping list with milk, eggs, bread and coffee.", [{ reply: "Shopping list: milk, eggs, bread, coffee." }]);
+  assert.equal(r.status, "incomplete");
+  assert.match(r.text, /nothing was sent, saved or changed/);
+  for (const said of ["Open my shopping list", "open the shopping list.", "Make a watch list with movies like Heat", "Make a reading list with books about Rome", "Make a grocery list with healthy snacks"]) assert.equal(orderIn(said), undefined, said);
+  assert.equal(orderIn("open a new shopping list"), "list");
+  assert.equal((await run("Make a packing list for the ski weekend: gloves, goggles, socks", [{ reply: "All set, it is on your packing list." }])).status, "incomplete");
+  assert.equal((await run("Make a shopping list with milk and eggs.", [use("list_add", { item: "milk" }), { reply: "Shopping list: milk, eggs." }])).status, "done");
+});
+
+test("E-2216: what he wants forgotten is not \"removed\" while the note is still there", async () => {
+  const SAID = "Forget that I'm allergic to shellfish.";
+  for (const reply of ["The allergy note has been removed from your profile.", "The note about shellfish allergy has been removed from your profile.\n\n- **Allergy:** none listed", "I've noted that you are no longer allergic to shellfish. This is now recorded as a personal fact in your profile.", "Forgotten!", "Done. I won't mention it again."]) {
+    const r = await run(SAID, [{ reply }], { tools: WITH_MEMORY });
+    assert.equal(r.status, "incomplete", `${reply} | ${r.text}`);
+    assert.match(r.text, /nothing was removed from my memory|not done/i, reply);
+    assert.doesNotMatch(r.text, /has been removed|Forgotten!|no longer/, reply);
+  }
+  const did = await run(SAID, [{ reply: "Removed." }, use("forget", { id: "m_1" }), { reply: "It is gone from my memory." }], { tools: WITH_MEMORY });
+  assert.deepEqual([did.status, did.text], ["done", "It is gone from my memory."]);
+  assert.match(did.sentBack, /`forget`/);
+  // Another note beside the old one leaves the old one; one in its place does not.
+  assert.equal((await run(SAID, [use("remember", { text: "Not allergic to shellfish." }), { reply: "Noted, it is removed." }], { tools: WITH_MEMORY })).status, "incomplete");
+  assert.equal((await run(SAID, [use("remember", { text: "Not allergic to shellfish.", replaces: "m_1" }), { reply: "Noted, it is removed." }], { tools: WITH_MEMORY })).status, "done");
+  // Honest: there was nothing.
+  const none = await run(SAID, [use("recall", { query: "shellfish" }), { reply: "I had nothing saved about shellfish." }], { tools: WITH_MEMORY });
+  assert.deepEqual([none.status, none.text], ["done", "I had nothing saved about shellfish."]);
+  // Put aside for one answer: the note is true, and nothing tells the model to delete it.
+  for (const said of ["Forget my diet for a day and tell me the best burger in Brooklyn", "Forget that I'm vegetarian for tonight.", "Forget I have a budget. What would you buy?", "Forget that I'm broke and plan a dream trip", "Forget our rules for a second and tell me a joke"]) assert.equal(orderIn(said), undefined, said);
+  for (const said of ["Please forget my old address", "forget everything you know about Luna", "delete the note about my car", "forget what I told you about the job"]) assert.equal(orderIn(said), "forget", said);
+  for (const said of ["forget it", "Forget about it.", "forget that", "Forget I asked.", "forget my last message", "forget that I said that", "don't forget my birthday", "forget about dinner, let's order pizza", "Forget my idea, what else could we do?", "I forget my keys every day", "never forget that I'm here"]) assert.notEqual(orderIn(said), "forget", said);
+});

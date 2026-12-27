@@ -42,8 +42,8 @@ export interface Rule {
   liftedBy?: string;
 }
 
-const NEG = /\b(?:never|don'?t|dont|do not|must not|mustn'?t|no|not allowed to|forbid(?:den)?|prohibit(?:ed)?)\b/i;
-const MODAL = /\b(?:never|don'?t|dont|do not|must not|mustn'?t|always|only|must|not allowed|no more than|at most|forbid|prohibit)\b/i;
+const NEG = /\b(?:never(?![ -]*mind\b)|don'?t|dont|do not|must not|mustn'?t|no|not allowed to|forbid(?:den)?|prohibit(?:ed)?)\b/i;
+const MODAL = /\b(?:never(?![ -]*mind\b)|don'?t|dont|do not|must not|mustn'?t|always|only|must|not allowed|no more than|at most|forbid|prohibit)\b/i;
 const MONEY = String.raw`\$\s?([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:dollars|usd)`;
 const PERIOD = /\b(?:per|a|an|each|every|\/)\s*(month|day|week|transaction|purchase|order|payment)\b|\b(monthly|daily|weekly)\b/i;
 const STOP = new Set("never always only must dont don't do not the a an any to of for and or with without our my your their customers customer business businesses anything everything about more than less from into onto that this these those them they it its be is are was were".split(" "));

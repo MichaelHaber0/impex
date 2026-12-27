@@ -213,3 +213,31 @@ test("E-2172: a page that lost a request to the preview is opened again and has 
   assert.equal(never.r.ok, false);
   assert.ok(faults(never.r).includes("request-failed"), faults(never.r).join());
 });
+
+test("E-2204: a flow that lost a request to the preview runs again in a fresh browser; one whose file never comes fails", opts, async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "s.css"), CSS);
+  fs.writeFileSync(path.join(dir, "index.html"), doc("Home", `<button id="b" type="button">Show the hours</button><p id="o"></p>`, `<script src="a.js"></script>`));
+  fs.writeFileSync(path.join(dir, "second.html"), doc("Second", `<p>${"We roast small batches of coffee twice a week. ".repeat(12)}</p>`));
+  fs.writeFileSync(path.join(dir, "a.js"), `document.getElementById("b").onclick = function () { document.getElementById("o").textContent = "Open from nine"; };`);
+  const flow = { name: "hours", steps: [{ do: "goto", path: "/second.html" }, { do: "goto", path: "/index.html" }, { do: "click", target: "Show the hours" }, { do: "expect", text: "Open from nine" }] };
+  const real = http.Server.prototype.emit;
+  const check = async (lose: (run: number) => boolean) => {
+    let runs = 0, lost = 0; // only the flow opens /index.html by that name
+    http.Server.prototype.emit = function (this: http.Server, name: string | symbol, ...a: unknown[]) {
+      const req = a[0] as http.IncomingMessage;
+      if (name === "request" && req.url === "/index.html") runs++;
+      if (name === "request" && req.url === "/a.js" && runs && lose(runs)) { lost++; req.socket.destroy(); return true; }
+      return Reflect.apply(real, this, [name, ...a]) as boolean;
+    } as typeof real;
+    try { const r = await checkSite({ root: dir, viewports: desktop, a11yTree: false, crawl: false, flows: [flow as never] }); return { r, runs, lost }; } finally { http.Server.prototype.emit = real; }
+  };
+  const once = await check((n) => n === 1);
+  assert.ok(once.lost > 0, "a request was really lost");
+  assert.deepEqual([once.runs, once.r.flows.map((f) => f.ok), once.r.findings.filter((f) => f.severity === "major" || f.severity === "blocker").map((f) => f.id)], [2, [true], []]);
+  const never = await check(() => true);
+  assert.deepEqual([never.runs, never.r.flows.map((f) => f.ok), never.r.ok], [3, [false], false]);
+  fs.writeFileSync(path.join(dir, "a.js"), "");
+  const broken = await check(() => false);
+  assert.deepEqual([broken.runs, broken.r.flows.map((f) => f.ok)], [1, [false]], "a fault of the site is not tried again");
+});

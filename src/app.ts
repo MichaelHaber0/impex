@@ -44,12 +44,16 @@ import { groupsFor, wantsOwnFolder } from "./brain/intent.ts";
 import { makerGroups } from "./brain/deliverables.ts";
 import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
+import { calendarApi, freeSlotsTool, googleSource, icsSource } from "./tools/builtin/google-calendar.ts";
+import { cameFrom, sayDueTodos, withTodos } from "./scheduler/reschedule.ts";
 import { SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./scheduler/tools.ts";
 import { localScheduleService, remoteScheduleService, serviceScheduleTools, sshTransport, type ScheduleService } from "./scheduler/remote.ts";
 import { WorkflowStore } from "./workflows/workflowStore.ts";
 import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { readSessionArchive, sessionArchiveDir, writeSessionArchive } from "./sessionlog/archive.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
+import { createAccount, type Account } from "./account/index.ts";
+import { accountService } from "./account/service.ts";
 import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
 import { approvalQuestion, whatFor } from "./shared/approval.ts";
 import { createHalt, type Halt } from "./shared/halt.ts";
@@ -322,6 +326,8 @@ export interface App {
   gate: DirectiveGate;
   /** Michael's lists: to-dos, groceries and others (ADR-0056). */
   lists: ListStore;
+  /** Puts what there is to say about due to-dos into the schedule; the loop that runs the schedule calls it (ADR-0422). */
+  dueTodos?(): void;
   /** Pop-up questions for Michael that a task is waiting on (ADR-0051). */
   prompts: Prompts;
   /** A Google access token (Gmail, Drive, Calendar) when Michael's Google account is connected. */
@@ -347,6 +353,8 @@ export interface App {
   browser: InternalBrowser;
   /** Hosted services IMPEX is connected to (data/connections.json). */
   connections: Connections;
+  /** The IMPEX account he can log in to from the window (ADR-0424). */
+  account: Account;
   connectionSetup: ConnectionSetup;
   /** Watch-only connections (ADR-0186): API tokens, feeds, a mailbox, a webhook; they can read, never change. */
   observer: Observer;
@@ -917,7 +925,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
-  const lists = createLists(path.join(config.dataDir, "lists.json"));
+  const lists = reloading(path.join(config.dataDir, "lists.json"), () => createLists(path.join(config.dataDir, "lists.json")));
   /** E-93: the conversation, or the task it runs in, already holds Michael's private business data, so private notes may be shown in it. */
   function sessionHoldsPrivate(id?: string): boolean {
     try { return taskHoldsPrivate() || Boolean(id && sessions.load(id)?.messages.some((m) => m.privateData === true)); } catch { return false; }
@@ -1061,9 +1069,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const workflows = new WorkflowStore(config.dataDir);
   workflows.ensureScheduled(schedule, now());
   // One schedule, on the always-on server (2026-11-26): the PC reaches it over the sync SSH link.
+  const cameHere = () => cameFrom(inbox.after(0, 200));
   const schedules: ScheduleService = (() => {
     const t = process.env.IMPEX_PUBLIC_URL?.trim() || process.env.IMPEX_SCHEDULE_ON_SERVER === "off" ? undefined : syncTarget();
-    if (!t) return localScheduleService(schedule);
+    if (!t) return localScheduleService(schedule, cameHere);
     return remoteScheduleService({
       local: schedule, send: sshTransport(t), logger, now,
       keepLocal: (j) => workflows.list().some((w) => w.scheduleId === j.id), // workflows are this PC's (data/workflows.json)
@@ -1309,7 +1318,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, createWebSearch({ agentSearch: true, encyclopedia: true, ...searchService }), fetchUrl,
     ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks, talk, privateOpen: () => settings.get().privateRouting === "off" }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
-    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace"), keepsHere), songTool(songs, { keepsHere: (words) => keepsHere() && keptPrivate(words).private === true }),
+    ...serviceScheduleTools(schedule, schedules).map((t) => withTodos(t, lists, schedule, cameHere)).map(restrain), freeSlotsTool(() => (tools.get("google_calendar_events") && activeGoogleClient ? googleSource(calendarApi((signal) => activeGoogleClient!.token(signal), overrides.fetch)) : config.calendarIcs ? icsSource(config.calendarIcs, overrides.fetch) : undefined)), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace"), keepsHere), songTool(songs, { keepsHere: (words) => keepsHere() && keptPrivate(words).private === true }),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -1479,6 +1488,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     remove(name) { return (name === "google" && connectionSetup.removeGoogle()) || hostedConnections.remove(name); },
   };
+  const account = createAccount({
+    dataDir: config.dataDir, settings, env: process.env, now, sealer: overrides.vaultSeal ?? windowsSealer(),
+    service: config.accountUrl ? accountService(config.accountUrl, overrides.fetch) : undefined,
+    onChanged: () => {
+      try { vault.reload(); } catch (e) { logger.warn("account_vault_reload_failed", { detail: e instanceof Error ? e.message : String(e) }); }
+      void connections.refresh().catch((e: unknown) => logger.warn("connections_refresh_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }));
+    },
+    log: (event, data) => logger.info(event, Object.fromEntries(Object.entries(data ?? {}).map(([k, v]) => [k, typeof v === "string" ? logger.redact(v).slice(0, 200) : v]))),
+  });
   // The vault may already be open ("remember this device"): use the Google connection's sign-in from the start, not the
   // .env one (whose OAuth client may be deleted). Before, this only happened after an unlock or a new sign-in.
   refreshGoogleTools();
@@ -1797,7 +1815,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
-  const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
+  const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
@@ -1938,7 +1956,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     dive, config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, dueTodos: () => sayDueTodos(lists, schedule, now()), webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
@@ -1952,7 +1970,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     toldPrivate: (text) => privateWords.note(text),
     ...(customTools ? { customTools } : {}),
-    ledger, claude,
+    ledger, claude, account,
     modelOf: (provider) =>
       provider === "groq" ? (groqChain[0]?.id ?? config.groq.model) : provider === "custom" ? (custom[0]?.id ?? "") : (freeChosen.get(provider)?.[0] ?? ""),
     async discoverModels() {

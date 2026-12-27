@@ -331,10 +331,15 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
       page.close();
       // Each flow in its own private browser context: no cookie or storage from the page visits or another flow (E-741).
       const play = async (flow: Flow, more: Pick<Played, "from" | "passed"> = {}): Promise<Played> => {
-        halt();
-        const fp = await browser!.newPage({ isolated: true });
-        let result: FlowResult;
-        try { result = await runFlow(fp, preview.url, flow, viewports); } finally { await fp.closeAndWait().catch(() => {}); }
+        let result: FlowResult, lost = 0;
+        // As with a page (E-2172): what went wrong beside a lost request is tried again, from the start in a new private context (E-2204).
+        for (let tries = 1; ; tries++) {
+          halt();
+          const fp = await browser!.newPage({ isolated: true });
+          try { result = await runFlow(fp, preview.url, flow, viewports); lost = fp.lost; } finally { await fp.closeAndWait().catch(() => {}); }
+          if (tries === 3 || !lost || (result.ok && !result.errors.length)) break;
+          await new Promise((r) => setTimeout(r, tries * 500));
+        }
         const x: Played = { flow, result, ...more };
         played.push(x);
         save(`flow-${slug(result.name)}-failed`, result.failShot, "flow", result.viewport, "flow");

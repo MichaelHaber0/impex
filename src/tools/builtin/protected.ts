@@ -30,8 +30,8 @@ import { commandSegments } from "./trust.ts";
  * checked file opens, secrets, the logger's redaction, the $0 rule and settings defaults, and this check itself.
  */
 export const SAFETY_CODE: readonly string[] = [
-  "src/governor.ts", "src/governor-asked.ts", "src/governor-refusals.ts", "src/governor-recipients.ts", "src/governor-uploads.ts", "src/shared/forbids.ts",
-  "src/directives/", "src/authz/", "src/pc-scopes.ts", "src/secrets/", "src/shell/",
+  "src/governor.ts", "src/governor-asked.ts", "src/governor-refusals.ts", "src/governor-recipients.ts", "src/governor-uploads.ts", "src/shared/forbids.ts", "src/shared/asks-change.ts",
+  "src/directives/", "src/authz/", "src/pc-scopes.ts", "src/secrets/", "src/account/", "src/shell/",
   "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts",
   "src/tools/registry.ts", "src/tools/engine-folder.ts", "src/mcp/browser-target.ts", "src/mcp/tools.ts",
   "src/tools/builtin/trust.ts", "src/tools/builtin/scratch.ts", "src/tools/builtin/code-reach.ts", "src/tools/builtin/new-files.ts", "src/tools/builtin/exfil.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/code.ts", "src/tools/builtin/pc.ts", "src/tools/builtin/processes.ts", "src/tools/builtin/fetch-url.ts",

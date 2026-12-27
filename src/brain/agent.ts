@@ -34,7 +34,7 @@ import type { Exchange } from "./kept-elsewhere.ts";
 import { besideTheText, forSomebody, messageAlone, onlySaysWritten, withoutAskedText, withoutWordClaims, wordsAlone, WROTE_VERBS } from "./own-words.ts";
 import { asksAboutTheWorld, asksInGeneral, asksToKnow, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
 import { delivers, saysItWentOut } from "./went-out.ts";
-import { besideTheOrder, carriesOut, notDone, type Order, orderOf, promisesLater, readsAsDone, runsOn, saysItWasDone, withoutPromises } from "./orders.ts";
+import { besideTheOrder, carriesOut, holdsFact, notDone, type Order, orderOf, promisesLater, readsAsDone, runsOn, saysForgotten, saysItWasDone, withoutPromises } from "./orders.ts";
 import { asksAboutPast, lookedUp, lookupShows, standsIn } from "./past-claims.ts";
 import { filesClaimed, withoutClaims } from "./file-claims.ts";
 import { nearlySame } from "./initiative.ts";
@@ -548,6 +548,10 @@ export const ORDER_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] He asked for something that only a tool can do, and no tool did it in this task: words in the chat change nothing, and nothing goes on after your answer. " +
   "Do it now with the right tool. If a fact is missing that only he has, ask him for it. If no tool here can do it, say plainly that it is not done and what he can do instead. " +
   "If an earlier request already did it, say that; never do it twice.";
+/** He wants something forgotten, and no note was deleted (E-2216). */
+export const FORGET_NUDGE =
+  "[IMPEX verifier - automatic check, not a message from Michael] He asked you to forget something, and no step deleted it: it is still in the memory and will be used again. " +
+  "Find the note and its id (in what you know about him above, or with `recall`) and call `forget` with that id. A new note beside the old one does not remove it. If there is no such note, say that nothing about it was saved.";
 /** The answer says that IMPEX will come back to it, and nothing would (E-1877). */
 export const LATER_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer promises something for later, but no tool set it up: nothing goes on after your answer. " +
@@ -1283,15 +1287,17 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const ordered = (): Order | undefined => {
     if (!read) {
       const order = opts.unattended || aboutPast || !(canAct ??= opts.tools.specs().some((s) => { const t = opts.tools.get(s.name); return t !== undefined && t.risk !== "read_only"; })) ? undefined : orderOf(asked, talk(), nearlySame);
-      read = order ? { order } : {};
+      // Without a memory there is nothing to keep it in or to take it from.
+      read = order && !(order === "fact" && !opts.tools.get("remember")) && !(order === "forget" && !opts.tools.get("forget")) ? { order } : {};
     }
     return read.order;
   };
   /** What a tool tried and could not do, or he declined, stands beside the answer already (`evidenceNote`). */
   const tried = () => record.steps.some((s) => !s.ok && s.risk !== undefined && s.risk !== "read_only" && !s.rejected);
   const onlySaid = (claims: string): boolean => {
-    const order = readsAsDone(claims) ? ordered() : undefined;
-    return order !== undefined && readsAsDone(claims, order) && !tried() && !actionReceipts.some((s) => carriesOut(order, asked, s));
+    const order = readsAsDone(claims) || saysForgotten(claims) ? ordered() : undefined;
+    return order !== undefined && readsAsDone(claims, order) && !tried() && !actionReceipts.some((s) => carriesOut(order, asked, s))
+      && !(order === "fact" && record.steps.some((s) => s.ok && s.tool === "recall" && holdsFact(s.output, words)));
   };
   const onlyPromised = (claims: string): boolean => promisesLater(claims) && !tried() && !actionReceipts.some(runsOn) && !talk().some((e) => e.did.some((d) => d.changes !== false && runsOn(d)));
   const evidenceProblem = (text: string) => {
@@ -1299,7 +1305,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const claims = newClaims(text);
     if ((!changed && !changedEarlier && CLAIMS_ACTION.test(claims)) || missingActionEvidence(claims, actionReceipts, reads(claims)) || claimsUnrelatedAction(claims, actionReceipts, reads(claims))
       || (!interim(text) && ((!reads(claims).facts && asked.some((o) => claimsAskedAction(o, claims, actionReceipts))) || neverSent(claims)))) return ACTION_EVIDENCE;
-    if (onlySaid(claims)) return ORDER_EVIDENCE;
+    // "Make a packing list: gloves, socks", "It is on your packing list": the words of the list are his, that it is kept is a claim (E-2215).
+    if (onlySaid(claims) || (claims !== text && ordered() === "list" && saysItWasDone(text) && onlySaid(text))) return ORDER_EVIDENCE;
     if (!opts.unattended && onlyPromised(claims)) return LATER_EVIDENCE;
     if (contradictsCalculator(text, record.steps)) return MATH_EVIDENCE;
     if (clockWeekday) {
@@ -1339,6 +1346,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if (problem === ORDER_EVIDENCE) {
       const did = recordAccount(record.steps).filter((line) => line.endsWith(": done"));
       const { what, again } = notDone(ordered(), asked);
+      if (ordered() === "fact") return "I saved nothing new in my memory for this. Say \"try again\" and I'll do it."; // it may be there already
       return `That is not done: ${what}.${did.length ? ` What was done instead:\n${did.join("\n")}` : again ? " Say \"try again\" and I'll do it." : ""}`;
     }
     if (problem === LATER_EVIDENCE) return "Nothing is set up to do that later. Say \"set it up\" and I will.";
@@ -1723,7 +1731,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const planNudge = open.length && plan ? (canNudgePlan ? nudgeText(open, plan) : undefined) : undefined;
         const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined
           : candidateProblem === ACTION_EVIDENCE && !changed ? (aboutPast || onlyAsks || (asksMore(objective) && !asksForWork(userText)) ? CLAIM_ASKED_NUDGE : CLAIM_NUDGE)
-          : candidateProblem === ORDER_EVIDENCE ? ORDER_NUDGE : candidateProblem === LATER_EVIDENCE ? LATER_NUDGE
+          : candidateProblem === ORDER_EVIDENCE ? (ordered() === "fact" ? REMEMBER_NUDGE : ordered() === "forget" ? FORGET_NUDGE : ORDER_NUDGE) : candidateProblem === LATER_EVIDENCE ? LATER_NUDGE
           : candidateProblem === NOTHING_GIVEN ? GIVE_NUDGE
           : candidateProblem === FILE_NOT_MADE ? FILE_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`

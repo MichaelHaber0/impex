@@ -2,6 +2,7 @@
 // code, across restarts, model changes and the PC/server sync, until his own message lifts it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { constitutionRuleIn } from "../../src/business-os/constitution.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -209,6 +210,13 @@ test("the PC/server sync: a rule set on one side holds on the other; a lift is n
   assert.equal((merged.directives as Array<{ status: string }>)[0]!.status, "lifted");
 });
 
+test("E-2213: \"never mind\" beside a mail he orders sets no rule, and a real \"never\" still does (GitHub 320)", () => {
+  const fresh = () => createDirectiveStore({ dataDir: tmp(), now: () => T0 }), o = { businesses: [], now: T0 };
+  for (const text of ["Email bob@example.com the quote for the towels. never mind", "Email bob@example.com the quote for the towels, never mind the typo", "Never mind, email bob@example.com the quote.", "Email bob@example.com the quote. never mind, send it", "nevermind the email"]) assert.equal(applyOwnerMessage(fresh(), text, o), undefined, text);
+  for (const text of ["never email anyone", "Never mind what I said, never email bob@example.com", "don't email Bob until I say so"]) assert.equal(applyOwnerMessage(fresh(), text, o)?.kind, "set", text);
+  for (const [text, rule] of [["Never mind, email bob@example.com the quote.", false], ["Never email bob@example.com again.", true]] as const) assert.equal(constitutionRuleIn(text), rule, text);
+});
+
 test("E-2026: what he dictates to somebody is no rule for IMPEX, and what he says to IMPEX still is", () => {
   const fresh = () => createDirectiveStore({ dataDir: tmp(), now: () => T0 }), o = { businesses: ["saunders"], now: T0 };
   for (const text of [
@@ -231,7 +239,21 @@ test("E-2026: what he dictates to somebody is no rule for IMPEX, and what he say
   assert.equal(setsRule("Tell Saunders to stop emailing customers until I say so", "saunders"), true, "words to his business are for IMPEX");
   const store = fresh();
   applyOwnerMessage(store, "Don't email anyone until I say so", o);
-  for (const text of ['Tell Bob "you can email me again"', "tell bob you can email me again", "let jane know that she can resume emailing clients", "ask bob to resume his emails"]) assert.equal(applyOwnerMessage(store, text, o), undefined, text);
+  for (const text of ['Tell Bob "you can email me again"', "tell bob you can email me again", "let jane know that she can resume emailing clients", "ask bob to resume his emails", "Tell Bob, you can email me again"]) assert.equal(applyOwnerMessage(store, text, o), undefined, text);
   assert.equal(applyOwnerMessage(store, "You can email people again", o)?.kind, "lift");
   for (const u of ["tell a ", "tell bob ", 'email "', "email bob that we ", "a "]) { const from = performance.now(); setsRule(u.repeat(4000)); assert.ok(performance.now() - from < 300, u); }
+  const his = fresh();
+  applyOwnerMessage(his, "Don't email customers for Saunders until I say so", o);
+  for (const text of ["Tell Saunders not to resume emails", "Ask Saunders whether they can resume emails", "Tell Saunders we will resume emails in May", "Text Saunders staff: you can resume emails", "Tell Saunders to stay quiet, tell Bob you can email me again", "Tell Saunders to resume emails and stop emailing customers", "Tell Saunders to resume posting, emails stay off", "Tell Saunders to resume work without emailing customers",
+    "Don't tell Saunders to resume emails", "Why would I tell Saunders to resume emails?", "I didn't tell Saunders to resume emails", "Should I tell Saunders to resume emails?", "Tell Saunders to resume emails? No.", "Tell Saunders to resume emails. Wait, no", "I will tell Saunders to resume emails"]) {
+    assert.equal(applyOwnerMessage(his, text, o), undefined, text);
+  }
+  for (const text of ["Tell Saunders to resume emails", "ok, tell saunders to please resume emailing customers again now!", "Ask Saunders to restart its emails and texts, please.", "Tell Saunders to start emailing people again"]) {
+    const s = fresh();
+    applyOwnerMessage(s, "Don't email customers for Saunders until I say so", o);
+    assert.equal(applyOwnerMessage(s, text, o)?.kind, "lift", `his business is IMPEX's to act for, here too: ${text}`);
+  }
+  const call = fresh(), its = { businesses: ["on call plumbing"], now: T0 };
+  applyOwnerMessage(call, "Don't email customers for On Call Plumbing until I say so", its);
+  assert.equal(applyOwnerMessage(call, "Tell On Call Plumbing to resume emails", its)?.kind, "lift");
 });

@@ -8,6 +8,8 @@ import type { ImagePart } from "../models/types.ts";
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
 import { plainFailure } from "../models/errors.ts";
+import { dayAt, isLate, type Due } from "../shared/due.ts";
+import { localZone } from "../shared/local-time.ts";
 import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import type { FullAccessTask } from "../override/gate.ts";
@@ -180,7 +182,7 @@ export function splitMessage(text: string, limit = 4096): string[] {
 
 export interface TodayData {
   events?: Array<{ summary?: string; start?: { dateTime?: string; date?: string } }>;
-  todos?: Array<{ text: string; done: boolean }>;
+  todos?: Array<{ text: string; done: boolean; on?: Due | null }>;
   jobs?: Array<{ objective: string; nextRunAt: string }>;
 }
 
@@ -205,7 +207,8 @@ export function buildTodaySummary(data: TodayData, now: number = Date.now()): st
   });
 
   const openTodos = (data.todos ?? []).filter((i) => !i.done);
-  const todoLines = openTodos.map((i) => `• ${i.text}`);
+  const day0 = dayAt(now, localZone()), rank = (i: { on?: Due | null }) => (!i.on ? 2 : isLate(i.on, now, localZone()) ? 0 : i.on.day === day0 ? 1 : 2);
+  const todoLines = openTodos.toSorted((a, b) => rank(a) - rank(b)).map((i) => `• ${i.text}${[" (overdue)", " (due today)", ""][rank(i)]}`);
 
   const todayJobs = (data.jobs ?? []).filter((j) => isToday(j.nextRunAt));
   const jobLines = todayJobs.map((j) => {
@@ -483,7 +486,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     if (cmd === "/automations" || cmd === "/schedules") {
       const jobs = app.schedule.list();
       const { describeRepeat } = await import("../scheduler/store.ts");
-      const { localWhen, localZone } = await import("../scheduler/time.ts");
+      const { localWhen } = await import("../scheduler/time.ts");
       const zone = localZone(); // the server runs on UTC; Michael reads his own time
       const lines = jobs.map((j) => `• ${(j.message ?? j.objective).split(/\n|(?<=[.:])\s/)[0]!.slice(0, 60)}: ${describeRepeat(j)}, next ${localWhen(Date.parse(j.nextRunAt), zone)}`);
       const auto = globalThis.process.env.IMPEX_PUBLIC_URL && app.googleToken && globalThis.process.env.IMPEX_MEETING_ALERTS === "on" ? ["• Meeting heads-up: 15 min before each calendar event"] : [];

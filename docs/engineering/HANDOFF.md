@@ -17,6 +17,39 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: release after PR 352 joined: PRs 346, 347, 348, 349, 351 and E-2204 (Claude Code, branch claude/project-thread-t0uwg2)
+- PR 352 is live on the server since 03:36 UTC (d3b5be8f); the owner's PC was offline and still runs bef5c599.
+- `scripts/rehearse-owner.ts` from d3b5be8f to this join and back: every check passed. Scripted models only.
+- After the owner's agent, the accounts' service: `"web"` in `deploy/live.json` (the updater of d3b5be8f knows it). Not verified live: the login, snoozing on a phone, Grok's findings with a real model.
+- Open by hand on the server: `deploy/impex-egress.service` (hosts of ADR-0415); `deploy/impex-public-memory.conf` on the public number's unit before that line moves (180 MB runs: killed without it).
+
+## 2026-12-27: put off and move reminders, to-dos that remind, calendar moves, free time (Claude Code, branch claude/project-thread-yx0ody; ADR-0421..0423)
+- Changed: public number: `src/public/plans.ts`, `snooze.ts` (to-do, own calendar, calendar link, free time, snooze). Owner: `src/scheduler/reschedule.ts`, dates in
+  `src/memory/lists.ts`, `src/tools/builtin/google-calendar.ts`. Shared: `src/shared/due.ts`, `free-time.ts`, `ics.ts`, `which-one.ts`, `file-lock.ts`. Fixed on the way: E-2241. Joined with the bug-fix branch (PR 348), whose `Job.meant` replaces this branch's own cure of #326.
+- Verified, all mocked: 6,080 tests, 6 failed: two of them fixed and passing now, four fail on `main` f70db4e3 too (their dates ran out on 12-26, PR 314 repairs them). Seven evals pass.
+- Not verified: a real phone, Google account, calendar link or live free model.
+- Open: after the deploy, one try of each on the public number. Merge after PR 348. Rehearsed there and back from 273d91a4 with `scripts/rehearse-public-line.ts`, which now goes forward twice with an event, a to-do and a linked calendar: nothing lost or said twice.
+  Under 180 MB: 100 people at once restart old and new alike without `deploy/impex-public-memory.conf`, neither with it (old 126 MB, new 137). Next free: E-2243, no ADR left.
+
+## 2026-12-27: what Grok's testing found in mails, "done" and reminders (Claude Code, branch claude/project-thread-yj3luv, PR 348; E-2210..E-2224)
+- Why: Grok files what it finds as GitHub issues; fourteen of them let a taken-back mail go, called something done that nothing did, or stored a reminder for another time.
+- Mails: `playbooks/take-back.ts` (new) reads refusals, take-backs and ruled-out people for `playbooks/gate.ts`; it needs to know what IMPEX asked last (`TaskOrigin.answered`). "Never mind" is no rule.
+- Done: `brain/orders.ts` knows two more orders, "fact" and "forget", and lists with their items; `memory/lists.ts` takes the list and "delete" from his words.
+- Reminders: `scheduler/tools.ts` refuses what contradicts itself and says what to call instead; `scheduler/store.ts` keeps the chosen time over the spring change (`Job.meant`, for that run only); `shared/clock-words.ts` came out of `public/clock.ts`, and the public line's `set_reminder` uses it too.
+- Review (independent, changes requested, then corrected): cleared mails were held, the wrong list could be deleted, true answers were called "not done", right times refused; also E-2224. A second look found six smaller ones: "no" now means what the kind of question makes of it (`askedFor`), and a doubt or a question back is no go-ahead.
+- Verified: types clean, `npm test` and all seven offline evals (numbers in PR 348). All with scripted models.
+- Not verified: with a live small model, and on the owner's phone.
+- Open: the 32 feature requests and the other bugs of that list; close the GitHub issues when this is live.
+
+## 2026-12-26: an IMPEX account in the desktop app (Claude Code, branch claude/project-thread-395u7f; ADR-0424)
+- Changed: `src/account/` (new), `src/public/saved.ts` (new, routes `/api/saved/*` on the public web service), `/v1/account`, the card, the sidebar button and the first
+  row of Settings in `src/http/web/`, `IMPEX_ACCOUNT_URL`. `lists.json` is now read again when it changed, as the other stores are.
+- Verified: `account.test.ts`, `account-two-computers.test.ts` (the real service over HTTP), `account-window.test.ts` (route, and the card in a real browser), `npm run check`.
+- 2026-12-27: the review's findings and two from the updater's review are fixed (E-2260 to E-2274); the web unit's move from 0cbd3cd there and back is rehearsed
+  with the old broker beside it: `node scripts/rehearse-public-web.ts --old <0cbd3cd> --new .`, at most 113 MB. No new setting, no change of a unit.
+- Not verified: the live service, the installed Windows app, sealing with real DPAPI in this flow.
+- Open: the public web service (`impex-public.service`) must run this code before accounts work; until then the card does not come up. No data is moved.
+
 ## 2026-12-27: next release joined: PRs 344, 271, 212, 343, 350 and the updater's second change (Claude Code, branch claude/project-thread-t0uwg2)
 - PRs 314 and 345 are live (table in `STATUS.md`). First website run on the owner's PC (4c88a41c): FAIL after 849 s, the free models were used up while `site_build` was repeated without effect; PR 344 repairs that.
 - E-2170: `live:verify --own --only live-site` works on Windows (Chrome needs `AppData/Local` in the test home). E-2171: a test raced its pretend model.
@@ -82,6 +115,7 @@ Format:
 - 2026-12-25: joined with main 4c88a41c, plus E-2161 and E-2162. Background programs are now held by main's own guard (ADR-0408); the router's wait for a freed model is main's (E-1431), which covers E-1543.
 - Lessons: let the shell say how a program ended, never a printed summary; a random test needs new seeds after every fix; a file split off from a safety check goes onto the list with it.
 - Open: E-1648 (a program can change permission state without the command naming it; own PR), E-1649 (known limits), E-1585 (a task that asks its own localhost server still asks), E-1586. `eval:coding:live` must never run on the owner's PC: a free model gets a shell.
+
 ## 2026-12-25: IMPEX for Windows is live (Claude Code, PRs 277, 278; ADR-0412)
 Release 1.0.9 (main 89ecaccf) is on GitHub and the button is on theimpex.duckdns.org. Checked from outside: page on computer and phone
 size, the button gives the published file, a fresh Windows installs and starts it. Not checked: a person's own PC, a model's answer there.

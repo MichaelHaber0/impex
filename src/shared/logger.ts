@@ -6,7 +6,7 @@ import type { LogLevel } from "../config/index.ts";
 // Well-known API key and token shapes, so a key pasted into a chat never lands in a log or task record
 // (2026-11-25: a Pollinations sk_ key Michael pasted was kept in data/tasks.jsonl).
 export const KEY_PATTERNS = [
-  /sk-ant-[\w-]+/g, /gsk_\w+/g,
+  /sk-ant-(?:[a-z]+\d*-[\w.~+/=-]{40,}|[\w-]+)/g, /gsk_\w+/g,
   /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}/g, // OpenAI and look-alikes
   /\bsk_[A-Za-z0-9]{20,}/g, // Pollinations and others
   /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/g, // Stripe

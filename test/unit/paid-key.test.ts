@@ -187,7 +187,7 @@ test("paid key: whatever counts as a key is also taken out of every text, whatev
   for (const key of forms) assert.ok(!isClaudeKey(key) || !hideClaudeKeys(`my key is ${key} ok`).includes(key), key);
   assert.deepEqual(forms.slice(0, 4).map(isClaudeKey), [true, true, false, false]);
   assert.deepEqual(forms.slice(-3).map(isClaudeKey), [true, true, true]);
-  assert.deepEqual(["oat01", "ort01", "admin01"].map((k) => isClaudeKey(`sk-ant-${k}-${tail(95)}`)), [false, false, false]);
+  assert.deepEqual(["oat01", "ort01", "sid01", "admin01"].map((k) => isClaudeKey(`sk-ant-${k}-${tail(95)}`)), [false, false, false, false]);
   assert.deepEqual([`${KEY} x`, `x${KEY}`, `sk-ant-api03-${"a".repeat(600)}`].map(isClaudeKey), [false, false, false]);
   assert.equal(hideClaudeKeys(`${KEY} and ${KEY2}`), "[REDACTED] and [REDACTED]");
 });

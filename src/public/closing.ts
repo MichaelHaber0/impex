@@ -28,9 +28,9 @@ export const NOT_YET = "Not done yet: too many at once. Call it again if it is s
 export interface Step { call: ToolCall; text: string; failed: boolean; unknown?: boolean }
 
 /** Tools that change something for the person. The first line of their result is a sentence they can read as it is. */
-const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send", "forget_file", "forget_memory"]);
+const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "move_reminder", "todo", "calendar", "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send", "forget_file", "forget_memory"]);
 /** Ids in these tools' results are handles for the model; the person knows a reminder by its words. */
-const HANDLES: ReadonlySet<string> = new Set(["set_reminder", "list_reminders", "start_job", "schedule_job", "list_jobs"]);
+const HANDLES: ReadonlySet<string> = new Set(["set_reminder", "list_reminders", "move_reminder", "todo", "calendar", "start_job", "schedule_job", "list_jobs"]);
 /** What a tool tells the model alone: taken out again when a small model repeats the result word for word. */
 export const aside = (note: string): string => `(For you only, never for the user: ${note})`;
 const ASIDE = /(?<![ \t])[ \t]*\(For you only, never for the user: [^\n]*\)/gi;

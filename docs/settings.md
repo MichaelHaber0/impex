@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-308 settings in use, 19 retired. 145 are read once at start by `src/config/` (Loader: yes):
+309 settings in use, 19 retired. 146 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -143,6 +143,7 @@ IMPEX never shows, logs or sends.
 |-|-|-|-|-|-|
 | `IMPEX_API_TOKEN` (secret) |  | 24 or more of letters, digits, _ . ~ - | PC or server | yes | The password of the window and the local API; npm run setup makes one. |
 | `IMPEX_API_PORT` | `7700` | a port number from 1 to 65535 | PC or server | yes | The port of the window and the local API, on 127.0.0.1. |
+| `IMPEX_ACCOUNT_URL` | `https://public.theimpex.duckdns.org` | off, or an HTTPS origin | PC | yes | Where the IMPEX account of the desktop app is kept (ADR-0424); off: no account, everything stays on this computer. |
 | `IMPEX_LOGIN_EMAIL` (secret) |  | an email address | server | no | Email-and-password sign-in to the hosted window: the address. |
 | `IMPEX_LOGIN_HASH` (secret) |  | scrypt$salt$hash (base64url) | server | no | Email-and-password sign-in to the hosted window: the password's scrypt hash. |
 | `IMPEX_TRUST_PROXY` |  | cloudflare \| xff \| none | PC or server | yes | Which proxy in front of this machine to believe for the sign-in lock-out's client address; unset, none (IMPEX_TUNNEL=on means cloudflare). |

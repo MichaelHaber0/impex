@@ -120,7 +120,7 @@ test("a mistyped list name is the list that is there; a new list is said to be n
   assert.equal(await run("list_add", { list: "movie", items: ["Alien"] }), "Added to movies: Alien.");
   assert.match(await run("list_show", { list: "birthdays" }), /^There is no "birthdays" list\. Lists: groceries, movies\.$/);
   // An item he got: the near one is ticked off and named.
-  assert.equal(await run("list_done", { list: "groceries", item: "mlik" }), "Done: milk.");
+  assert.equal(await run("list_done", { list: "groceries", item: "mlik" }), "Done: milk. It is ticked off and still on the list; remove: true deletes it.");
   // A wrong letter in a short word may be another thing ("ham", "jam"): the list is shown, and the model picks.
   assert.match(await run("list_done", { list: "grocreies", item: "egss" }), /^No "egss" on that list\.\ngroceries:\n1\. ✓ milk\n2\. eggs/);
   assert.match(await run("list_done", { list: "groceries", item: "batteries" }), /^No "batteries" on that list\./);

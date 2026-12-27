@@ -1,7 +1,9 @@
 // Rehearses moving the public iMessage line from one release folder to another and back (ADR-0340), on this machine
 // with made-up people: the two folders' real src/public/index.ts run one after the other on one data folder, with
 // Photon and the model broker replaced by stand-ins. It checks that accounts, conversations, memories, reminders,
-// seats and unfinished messages survive the switch and the way back, and that nobody is answered twice.
+// seats and unfinished messages survive the switch and the way back, and that nobody is answered twice. When only the new
+// release keeps to-dos and events (ADR-0422), it also goes forward a second time: the old one must leave them alone, and what
+// came due meanwhile must arrive once.
 //
 // Run: node scripts/rehearse-public-line.ts --old <running release folder> --new <new release folder> [--memory <MB>]
 // --memory sets the limit both releases measure themselves against (180 without it); 100 shows them short of memory.
@@ -14,6 +16,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values } = parseArgs({ options: { old: { type: "string" }, new: { type: "string" }, memory: { type: "string" }, verbose: { type: "boolean", default: false } } });
@@ -42,15 +45,24 @@ function model(raw: string) {
   const req = JSON.parse(raw) as { system?: string; messages: { role: string; text: string }[] };
   const last = req.messages.at(-1)!;
   const base = { model: "m", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 } };
+  if (last.role === "tool" && /p3(?:cal|todo)|time zone/i.test(last.text)) return { ...base, text: `Kept: ${last.text}`, stopReason: "end" };
   if (last.role === "tool") return { ...base, text: /reminder set|remember|saved/i.test(last.text) ? "Saved." : `Refused: ${last.text}`, stopReason: "end" };
   asked.push(last.text);
   const mark = last.text.match(MARK)?.at(-1) ?? "none";
   if (/remember/.test(last.text)) return { ...base, text: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "remember", input: { text: `The code word is ${mark}` } }] };
   // In minutes: a clock time is refused until the person's time zone is known (E-1446).
   if (/remind me in a minute/.test(last.text)) return { ...base, text: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "set_reminder", input: { text: `Reminder ${mark}`, in_minutes: 1 } }] };
+  const call = (name: string, input: object) => ({ ...base, text: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name, input }] });
+  if (/my time zone is/.test(last.text)) return call("set_timezone", { zone: "America/New_York" });
+  if (/on my calendar/.test(last.text)) return call("calendar", { action: "add", title: `Dentist ${mark}`, start: eventStart(), minutes: 60, remind_minutes: 10 });
+  if (/to my to-do list/.test(last.text)) return call("todo", { action: "add", items: [`Taxes ${mark}`], due: "tomorrow" });
+  if (/what is on my to-do list/.test(last.text)) return call("todo", { action: "show" });
   const seen = [...new Set([req.system ?? "", ...req.messages.map((m) => m.text)].join("\n").match(MARK) ?? [])].sort();
   return { ...base, text: `re:${(last.text.match(MARK) ?? []).join(",")} seen:${seen.join(",")}.`, stopReason: "end" };
 }
+
+/** Twelve minutes from now in New York, to the minute: with ten minutes' notice the text is due in one to two minutes. */
+const eventStart = () => new Date(Date.now() + 12 * 60_000).toLocaleString("sv-SE", { timeZone: "America/New_York" }).slice(0, 16).replace(" ", "T");
 
 const outside = createServer((req, res) => { void answer(req, res).catch(() => { res.destroy(); }); });
 async function answer(req: IncomingMessage, res: ServerResponse) {
@@ -166,6 +178,25 @@ function heldReminders(): number {
   try { return Number((db.prepare("SELECT COUNT(*) n FROM jobs WHERE kind = 'reminder' AND status = 'queued' AND run_at <= ?").get(Date.now()) as { n: number }).n); } finally { db.close(); }
 }
 
+/** Both releases in one: the new one keeps to-dos and events, the old one knows nothing of them. */
+const PLANS = existsSync(join(FOLDERS.new, "src/public/plans.ts")) && !existsSync(join(FOLDERS.old, "src/public/plans.ts"));
+const LINK = "https://calendar.example/private-rehearsal/basic.ics";
+/** The timer jobs of the plans, by state. */
+function planJobs(): { status: string; attempts: number; due: number }[] {
+  const db = new DatabaseSync(join(data, "accounts.sqlite"), { readOnly: true });
+  try { return (db.prepare("SELECT status, attempts, run_at FROM jobs WHERE kind = 'plan' AND status <> 'cancelled' ORDER BY run_at").all() as { status: string; attempts: number; run_at: number }[]).map((j) => ({ status: j.status, attempts: Number(j.attempts), due: Number(j.run_at) })); } finally { db.close(); }
+}
+/** The plans and the linked calendar of the one who has them, through the new release's own code, while the line is down. `link` writes one first. */
+async function plansRow(link = false): Promise<{ plans: string; feed: unknown }> {
+  const { AccountState } = await import(pathToFileURL(join(FOLDERS.new, "src/public/account-state.ts")).href) as { AccountState: new (db: DatabaseSync, key: Buffer) => { get(a: string, n: string): unknown; set(a: string, n: string, v: unknown): void } };
+  const db = new DatabaseSync(join(data, "accounts.sqlite"));
+  try {
+    const { account } = db.prepare("SELECT account FROM jobs WHERE kind = 'plan' LIMIT 1").get() as { account: string }, state = new AccountState(db, Buffer.from(accountKey, "hex"));
+    if (link) state.set(account, "feed", LINK);
+    return { plans: JSON.stringify(state.get(account, "plans")), feed: state.get(account, "feed") };
+  } finally { db.close(); }
+}
+
 async function start(p: Person): Promise<number> {
   const res = await fetch(`http://127.0.0.1:${port}/api/imessage/start`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json", "x-forwarded-for": `203.0.113.${p.n}`, "x-impex-client-ip": `203.0.113.${p.n}` }, body: JSON.stringify({ phone: p.phone }) });
   p.phrase = (await res.json() as { phrase?: string }).phrase;
@@ -262,9 +293,17 @@ try {
   const saved = p3.bubbles.length;
   reminder("p3back");
   await until(() => p3.bubbles.length > saved, 30_000);
+  const planned = () => p3.bubbles.filter((b) => /p3cal” starts /.test(b.text)).length;
+  if (PLANS) {
+    for (const [words, kept] of [["my time zone is New York", /Kept: .*time zone/i], ["put the dentist p3cal on my calendar", /Kept: On the calendar.*p3cal/s], ["add taxes p3todo to my to-do list", /Kept: Added.*p3todo/s]] as const) {
+      text(p3, words);
+      check(`the new release does "${words}"`, await until(() => p3.bubbles.some((b) => kept.test(b.text)), 30_000));
+    }
+  }
   mark = { p2: p2.bubbles.length };
   took = await stopInTheMiddle("rb");
-  const now = rows();
+  const now = rows(), kept = PLANS ? await plansRow(true) : undefined;
+  if (kept) check("the event, the to-do, the linked calendar and one timer are stored", /p3cal/.test(kept.plans) && /p3todo/.test(kept.plans) && kept.feed === LINK && planJobs().length === 1 && planned() === 0);
   console.log(`     the new release stopped: ${took === "killed" ? "only when killed after 15 s" : `${took} ms`}; files: ${readdirSync(data).join(", ")}`);
   check("no account, conversation, memory or seat is missing", now.accounts === old.accounts! + 2 && now.conversations === old.conversations! + 2 && now.memories === old.memories! + 1 && now.imessage_lines === old.imessage_lines! + 1, ["accounts", "conversations", "memories", "imessage_lines"].map((t) => `${t} ${old[t]} -> ${now[t]}`).join(", "));
   check("every table of the old release is still there", Object.keys(old).every((t) => t in now), `new: ${Object.keys(now).filter((t) => !(t in old)).join(", ") || "none"}`);
@@ -282,7 +321,28 @@ try {
   text(p1, "and now p1last");
   check("texts from before and after the switch are known", await until(() => answers(p1, "p1last") === 1, 30_000) && ["p1hist", "p1mem", "p1ask"].every((m) => seen(p1).includes(m)), seen(p1).join(" "));
   check("nobody got a second contact card", [p1, p2, p5].every((p) => cards(p) === before.get(p)!.cards) && cards(p7) <= before.get(p1)!.cards);
+  if (kept) {
+    text(p3, "hello p3old");
+    check("the old release answers the one who has a to-do and an event", await until(() => answers(p3, "p3old") === 1, 30_000));
+    await sleep(Math.max(0, planJobs()[0]!.due + 5_000 - Date.now()));
+    check("the old release leaves the timer alone when it is due", planned() === 0 && JSON.stringify(planJobs().map((j) => [j.status, j.attempts])) === '[["queued",0]]', JSON.stringify(planJobs()));
+  }
   await halt();
+  if (kept) {
+    const after = await plansRow();
+    check("the old release changed neither the plans nor the linked calendar", after.plans === kept.plans && after.feed === LINK);
+    console.log("\n4. The new release once more");
+    await boot("new");
+    check("the text about the event arrives", await until(() => planned() > 0, 30_000));
+    text(p3, "what is on my to-do list");
+    check("the to-do is still on the list", await until(() => p3.bubbles.some((b) => /Kept: (?!Added)[^]*p3todo/.test(b.text)), 30_000));
+    await sleep(6_000);
+    const left = planJobs();
+    check("the text about the event came once, and one timer waits for the to-do", planned() === 1 && left.filter((j) => j.status === "queued" && j.due > Date.now()).length === 1 && left.filter((j) => j.status === "done").length === 1 && left.length === 2, JSON.stringify(left.map((j) => [j.status, j.attempts])));
+    check("no reminder came a second time", came("p3back") === 1 && came("p3rem") === 1);
+    await halt();
+    check("the linked calendar is still there", (await plansRow()).feed === LINK);
+  }
   const last = rows();
   check("no account or seat was lost on the way back", last.accounts === now.accounts && last.imessage_lines === now.imessage_lines);
   check("no text ever reached another person", !foreign());
