@@ -1806,6 +1806,7 @@
    "paths": [
     "src/dive/dive.ts",
     "src/dive/session.ts",
+    "src/dive/goal.ts",
     "src/dive/policy.ts",
     "src/dive/names.ts",
     "src/dive/words.ts",
@@ -1819,6 +1820,7 @@
    "checks": {
     "units": [
      "test/unit/dive-policy.test.ts",
+     "test/unit/dive-goal.test.ts",
      "test/unit/dive-store.test.ts",
      "test/unit/dive-live.test.ts",
      "test/unit/dive-private.test.ts",

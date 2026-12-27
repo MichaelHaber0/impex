@@ -249,14 +249,17 @@ function createDive({ address, dataDir, tell }) {
     if (shortcut && !held && (held = take())) toBar({ t: "keys", ...keys() });
     void report();
   }
-  let reporting = false;
+  let reporting = false, newer = false; // newer: it changed while the last word was on its way
   async function report() {
-    if (reporting || !shortcut) return;
+    if (!shortcut) return;
+    if (reporting) { newer = true; return; }
     reporting = true;
+    newer = false;
     try {
       const send = () => askImpex("/v1/dive/keys", { method: "POST", body: JSON.stringify(keys()) });
       if ((await send()).status === 403) { writeCode(dataDir(), code); await send(); } // it does not know this window yet
     } catch { /* not up: it is told when it is */ } finally { reporting = false; }
+    if (newer) void report();
   }
 
   // ---------- what the bar says ----------

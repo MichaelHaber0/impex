@@ -45,7 +45,7 @@ export function diveSteps(h: Harness): Step[] {
   const type = (text: string) => inside("bar", `const t = document.getElementById("text"); t.value = ${JSON.stringify(text)}; document.getElementById("pill").requestSubmit(); return 1;`);
   const talk = () => h.live.talks.at(-1)!;
   const answered = (n: number) => talk().got.filter((m) => m.toolResponse).length >= n;
-  const answers = () => talk().got.filter((m) => m.toolResponse).map((m) => JSON.stringify(m.toolResponse.functionResponses[0].response));
+  const answers = () => h.live.talks.flatMap((t) => t.got).filter((m) => m.toolResponse).map((m) => JSON.stringify(m.toolResponse.functionResponses[0].response));
   /** A wish the pretend model answers with one tool call; what IMPEX answered it. */
   const call = async (wish: string, name: string, args: object, meanwhile?: () => Promise<unknown>): Promise<string> => {
     const before = answers().length;
@@ -276,7 +276,11 @@ export function diveSteps(h: Harness): Step[] {
         const yes = await call("yes, throw it away", "act", { steps: [{ do: "click", control: Number(number), target: "Don't save" }] }, async () => { await asked(); await inside("bar", 'document.getElementById("yes").click(); return 1;'); });
         h.expect(/done/.test(yes), yes);
         // The same without questions: nobody presses yes, and it goes on by itself.
-        const tick = () => inside("bar", 'document.querySelector("[data-key=asks]").click(); return 1;');
+        const tick = async () => { // a new talk begins with it
+          const n = h.live.talks.length;
+          await inside("bar", 'document.querySelector("[data-key=asks]").click(); return 1;');
+          await h.until("a new talk", 20, () => h.live.talks.length > n);
+        };
         await tick();
         await call("open it again", "act", { steps: [{ do: "open", text: "notepad" }] });
         await sleep(1500);
