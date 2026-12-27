@@ -3,6 +3,7 @@ import type { ImagePart, ToolCall, ToolSpec } from "../models/types.ts";
 import { NotAttempted, certainlyNotDone, classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass, type HeldService } from "./outcome.ts";
 import { paidRefusal, type PaidService } from "../config/paid.ts";
 import { MalformedOutput, checkToolOutput, manifestEntry, type ToolManifestEntry } from "./manifest.ts";
+import { wholeStart } from "../shared/ink.ts";
 import type { Exits } from "../shared/exit-codes.ts";
 import { own, ownIn } from "../shared/owner.ts";
 
@@ -386,7 +387,9 @@ export function describeThrown(e: unknown): string {
 
 function truncate(text: string): string {
   if (text.length <= MAX_OUTPUT_CHARS) return text;
-  return `${text.slice(0, MAX_OUTPUT_CHARS)}\n[truncated: ${text.length - MAX_OUTPUT_CHARS} more characters]`;
+  // A tool that cut its own text says how much there is in its last line; that line stays ("36 more characters" of a 50 MB file, GitHub 249).
+  const own = /\n\[truncated: [^\]\n]{1,120}\]$/.exec(text.slice(-140))?.[0], keep = own ? MAX_OUTPUT_CHARS - own.length : MAX_OUTPUT_CHARS;
+  return `${wholeStart(text, keep)}${own ?? `\n[truncated: ${text.length - keep} more characters]`}`;
 }
 /** Every line of a record is read by itself: half a line would say something else. */
 const wholeLines = (record: string): string => (record.length <= MAX_RECORD_CHARS ? record : record.slice(0, Math.max(0, record.lastIndexOf("\n", MAX_RECORD_CHARS)) || MAX_RECORD_CHARS));

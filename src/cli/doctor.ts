@@ -12,6 +12,7 @@ import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { FREE_PROVIDERS, freeProvider, listModels, pickModel, pickModels } from "../models/free-providers.ts";
 import { privateRoutes } from "../models/private-routes.ts";
+import { explain } from "../setup/friendly.ts";
 import { CHORE_IDS, dataDirFromRealEnv, findChores, fixChore, type Chore, type ChoreId } from "../setup/chores.ts";
 import { scrubCredentials, secretValues } from "../setup/credentials.ts";
 import { redactRecord } from "../shared/logger.ts";
@@ -225,10 +226,14 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
     : { level: "warn", title: "IMPEX cannot message your phone yet", detail: "Its own messages reach the chat window and a Windows notification only. Telegram is the quickest to set up (guide, step 2)." });
   try {
     fs.mkdirSync(config.dataDir, { recursive: true });
-    fs.accessSync(config.dataDir, fs.constants.W_OK);
+    const probe = path.join(config.dataDir, `.doctor-${process.pid}.tmp`);
+    try { fs.writeFileSync(probe, "x".repeat(4096)); } finally { fs.rmSync(probe, { force: true }); } // the right to write says nothing about a full disk (GitHub 250)
     out.push({ level: "ok", title: `Data folder: ${config.dataDir}` });
-  } catch {
-    out.push({ level: "fail", title: `The data folder cannot be written: ${config.dataDir}` });
+  } catch (e) {
+    const c = (e as NodeJS.ErrnoException).code;
+    out.push(c === "ENOSPC" || c === "EEXIST" || c === "ENOTDIR"
+      ? { level: "fail", title: `${explain(e).what.replace(/\.$/, "")}${c === "ENOSPC" ? `: ${config.dataDir}` : ""}`, detail: explain(e).fix }
+      : { level: "fail", title: `The data folder cannot be written: ${config.dataDir}` });
   }
   out.push(privateFinding(config, o.privateMode));
   const spoken = voiceFinding(config.dataDir);

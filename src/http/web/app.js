@@ -2730,7 +2730,7 @@ if (!token) {
     api("/v1/sessions/" + encodeURIComponent(S.session)).then(async (data) => {
       if (S.busy || msgs.childElementCount) return;
       showHello(data.messages.length === 0);
-      for (const m of data.messages.slice(-40)) {
+      for (const m of data.messages) {
         if (m.role === "user") addUser(m.text, undefined, m.at || null);
         else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true, at: m.at || null });
       }
@@ -3516,7 +3516,7 @@ const SC = { chats: [], on: null, open: false };
     setOpen(true);
     try {
       const data = await api("/v1/sessions/" + encodeURIComponent(session));
-      for (const m of data.messages.slice(-30)) (m.role === "user" ? userMsg(c, m.text) : itMsg(c, m.text));
+      for (const m of data.messages) (m.role === "user" ? userMsg(c, m.text) : itMsg(c, m.text));
       if (!c.title) { c.title = (data.messages.find((m) => m.role === "user") || {}).text?.slice(0, 40) || "Side chat"; paint(c); }
       if (data.busy) {
         // It is still working on something: show its answer when it comes.
@@ -3571,7 +3571,7 @@ const SC = { chats: [], on: null, open: false };
       const c = make(k.session, k.title);
       if (!c) break;
       api("/v1/sessions/" + encodeURIComponent(k.session)).then((data) => {
-        for (const m of data.messages.slice(-30)) (m.role === "user" ? userMsg(c, m.text) : itMsg(c, m.text));
+        for (const m of data.messages) (m.role === "user" ? userMsg(c, m.text) : itMsg(c, m.text));
       }).catch(() => close(c));
     }
     if (SC.chats.length) select(SC.chats[0]);

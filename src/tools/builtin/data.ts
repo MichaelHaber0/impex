@@ -600,7 +600,8 @@ export function dataTools(opts: PlaceOptions): Tool<any>[] { // eslint-disable-l
     async run(i, ctx) {
       const outside = ctx.tainted === true || table.untrustedFor!(i);
       // A list the model put together (seen live, 2026-12-03: with no file tool on the server, a lead list could not be saved).
-      if ((i.file === undefined) === (i.csv === undefined)) throw new Error("Give either file (a table file) or csv (the table as CSV text), not both.");
+      if (i.file === undefined && i.csv === undefined) throw new Error("No table was given. Give file (the path of a table file) or csv (the table as CSV text).");
+      if (i.file !== undefined && i.csv !== undefined) throw new Error("Give either file (a table file) or csv (the table as CSV text), not both.");
       let start: Table;
       let from: string;
       let empty = 0;

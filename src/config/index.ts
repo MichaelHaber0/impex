@@ -1,3 +1,4 @@
+import { unknownZone } from "../shared/local-time.ts";
 import { ownerNameFor } from "../shared/owner-name.ts";
 import { isCopy } from "../setup/installed.ts";
 import path from "node:path";
@@ -441,6 +442,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
 
   const warnings: string[] = [...ignoredModels];
+  const zone = unknownZone(env);
+  if (zone) warnings.push(`${zone}. Write it like America/New_York.`);
   if (!keyedBrain) warnings.push("No free model key yet: IMPEX runs on open endpoints that need no sign-up. They are slower, can be busy, and your messages go to those services. A free key from Google (Gemini) takes two minutes: paste it on the Models page of the window.");
   if (Object.entries(env).some(([name, value]) => /^(?:IMPEX_)?WHATSAPP_/.test(name) && clean(value))) {
     warnings.push("The IMPEX WhatsApp integration has been retired. Its old settings are ignored.");

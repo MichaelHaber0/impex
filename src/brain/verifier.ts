@@ -323,6 +323,20 @@ export function unsupportedCitations(answer: string, urls: ReadonlySet<string>):
   return false;
 }
 
+const SHOWS_SOURCE = /\b(?:sources?|according to|cited from)\b[^\n]{0,120}?https?:\/\//i;
+const WANTS_SOURCE = /\b(?:cite|citing|citations?|web ?search|sources? (?:url|link)s?|with (?:a |the |your )?(?:sources?|links?)|search (?:the |on the )?(?:web|internet|online)|look (?:it|this|that) up)\b/i;
+/**
+ * An answer that gives a web page as its source although nothing was looked up (GitHub 239): "Source: https://..." from a model's memory,
+ * and the page did not exist. `known`: texts the address may come from, his words, the conversation and what tools gave.
+ */
+export function sourceFromNowhere(answer: string, words: string, known: readonly string[]): boolean {
+  if (!SHOWS_SOURCE.test(answer) && !(WANTS_SOURCE.test(words) && /https?:\/\//i.test(answer))) return false;
+  return [...answer.matchAll(/https?:\/\/[^\s<>"`\])]+/gi)].some(([url]) => {
+    const bare = url.replace(/[.,;:!?*_'’”]+$/, "").replace(/\/$/, "");
+    return !ownComputer(bare) && !known.some((t) => t.includes(bare));
+  });
+}
+
 const fetchedKeys = (urls: ReadonlySet<string>) => new Set([...urls].map((href) => citationKey(href) ?? href));
 /** An address of the owner's own computer ("open http://localhost:8000") says how to open something; it is no source (E-2068). */
 const ownComputer = (cited: string): boolean => citedForms(cited).some((form) => {

@@ -185,10 +185,15 @@ export function createLogger(opts: LoggerOptions): Logger {
   const scrub = (text: string) => redactRecord(opts.hide ? opts.hide(text) : text, opts.secrets);
   const redactJson = (value: unknown) => JSON.stringify(redactValue(value, scrub));
 
+  let lost = false;
   function write(level: LogLevel, event: string, meta: Meta = {}): void {
     if (RANK[level] < RANK[opts.level]) return;
     const line = redactJson({ ts: new Date().toISOString(), level, event, ...logContext.getStore(), ...meta });
-    fs.appendFileSync(opts.file, line + "\n", "utf8");
+    // A full disk or a folder that takes no writes must not end a talk, or the program from an event of a child process (GitHub 255).
+    try { fs.appendFileSync(opts.file, line + "\n", "utf8"); lost = false; } catch (e) {
+      if (!lost) opts.stderr?.write(`IMPEX cannot write its log (${(e as NodeJS.ErrnoException).code === "ENOSPC" ? "the disk is full" : scrub((e as Error).message)}).\n`);
+      lost = true;
+    }
     if (opts.stderr && RANK[level] >= RANK.warn) {
       const pairs = Object.entries(meta)
         .filter(([, v]) => v !== undefined)

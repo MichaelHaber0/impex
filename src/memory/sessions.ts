@@ -49,6 +49,12 @@ export interface SessionStore {
 /** What he and IMPEX said: no tool traffic, none of IMPEX's notes to itself. The list counts these, the chat shows them (GitHub 222). */
 export const shownInChat = (m: ChatMessage): boolean => m.role !== "tool" && !m.internal && m.text.trim() !== "";
 
+/** The conversation as he sees it. An answer IMPEX sent back to its model and got again word for word is one answer (GitHub 306). */
+export function shownMessages(messages: readonly ChatMessage[]): ChatMessage[] {
+  const shown = messages.filter(shownInChat);
+  return shown.filter((m, i) => !(m.role === "assistant" && shown[i + 1]?.role === "assistant" && shown[i + 1]!.text === m.text));
+}
+
 const TITLE_LEN = 60;
 const META = "_threads.json";
 const safeId = (id: string) => /^[\w-]+$/.test(id);
@@ -105,7 +111,7 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
 
   const named = (meta: ThreadMeta | undefined): Partial<SessionSummary> => ({ ...(meta?.title ? { title: meta.title } : {}), ...(meta?.archived ? { archived: true } : {}), ...(meta?.parent ? { parent: meta.parent } : {}) });
   function summary(s: StoredSession & { title: string; updatedAt: string }, meta: ThreadMeta | undefined): SessionSummary {
-    return { id: s.id, title: s.title, updatedAt: s.updatedAt, messages: s.messages.filter(shownInChat).length, ...named(meta) };
+    return { id: s.id, title: s.title, updatedAt: s.updatedAt, messages: shownMessages(s.messages).length, ...named(meta) };
   }
 
   function each(): Array<StoredSession & { title: string; updatedAt: string }> {

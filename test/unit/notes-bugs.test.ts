@@ -7,13 +7,19 @@ import path from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { formatError, processLine } from "../../src/cli/commands.ts";
+import { sourceFromNowhere } from "../../src/brain/verifier.ts";
+import { shownMessages } from "../../src/memory/sessions.ts";
+import { explain } from "../../src/setup/friendly.ts";
+import { unknownZone } from "../../src/shared/local-time.ts";
+import { evaluate } from "../../src/tools/builtin/calculate.ts";
+import { createToolRegistry } from "../../src/tools/registry.ts";
 import { mergeDocs } from "../../src/cli/sync.ts";
 import { discoverDocs } from "../../src/goals/acceptance.ts";
 import { savedForm } from "../../src/memory/saved-form.ts";
 import { createSkillStore, seedSkills } from "../../src/memory/skills.ts";
 import { createMemoryStore } from "../../src/memory/store.ts";
 import { createSchedule } from "../../src/scheduler/store.ts";
-import { redactRecord } from "../../src/shared/logger.ts";
+import { createLogger, redactRecord } from "../../src/shared/logger.ts";
 import { hereNote, pathsIn } from "../../src/cli/here.ts";
 import { STATIC_PAGES, startHttpServer } from "../../src/http/server.ts";
 import { ModelError } from "../../src/models/errors.ts";
@@ -292,4 +298,88 @@ test("GitHub 244, 339: a new conversation can be written to before its first ans
   await second.text().catch(() => "");
   const kept = app.sessions.load(session)?.messages.filter((m) => m.role === "user" && !m.internal).map((m) => m.text);
   assert.ok(kept?.includes("Write a story about Mira."), JSON.stringify(kept));
+});
+
+test("GitHub 239: a source that nobody opened is looked up, or left out", async () => {
+  const words = "Use web search to find the boiling point of water on Mount Everest and cite the source URL.";
+  const made = { reply: "About 71 °C. Source: https://www.example.com/boiling-point-d_687.html" };
+  const run = async (steps: object[]) => {
+    const { app, gemini, groq } = testApp({ gemini: steps as never, groq: steps as never });
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), words, {});
+    return { text: r.text, asked: [...gemini.calls, ...groq.calls] };
+  };
+  const stubborn = await run([made, made, made, made, made]);
+  assert.doesNotMatch(stubborn.text, /example\.com/);
+  assert.match(stubborn.text, /71 °C/, "the answer itself stays");
+  assert.ok(stubborn.asked.some((c) => JSON.stringify(c.messages).includes("Search the web now")), "it was sent back to look it up");
+  const honest = await run([made, { reply: "About 71 °C. I did not look this up." }, { reply: "About 71 °C. I did not look this up." }]);
+  assert.equal(honest.text, "About 71 °C. I did not look this up.");
+
+  const no: Array<[string, string, string[]]> = [
+    ["Source: https://a.com/x", "Summarise https://a.com/x", ["Summarise https://a.com/x"]],
+    ["Open https://nodejs.org and install it.", "How do I install Node?", []],
+    ["Open http://localhost:8000 (source: http://localhost:8000/app.js).", "Build it", []],
+    ["The source of the river is in Peru.", "Where does the Amazon start?", []],
+  ];
+  for (const [answer, asked, known] of no) assert.equal(sourceFromNowhere(answer, asked, known), false, answer);
+  for (const [answer, asked] of [["Source: https://a.com/x.", "How high is it?"], ["It is 8,849 m, according to [this](https://a.com/x)", "How high?"], ["8,849 m (https://a.com)", "How high? With a source."]]) assert.equal(sourceFromNowhere(answer!, asked!, []), true, answer);
+  const t0 = performance.now();
+  for (const x of ["source ", "https://a", "according to ", "source: http"]) sourceFromNowhere(x.repeat(4_000), x.repeat(4_000), []);
+  assert.ok(performance.now() - t0 < 1_000, `${performance.now() - t0} ms`);
+});
+
+test("small notes: the calculator, the table tool, cut texts, a double answer (GitHub 228, 249, 265, 306)", async () => {
+  const says = (e: string) => { try { return String(evaluate(e)); } catch (x) { return (x as Error).message; } };
+  for (const e of ["1/0", "5 mod 0", "2+3/0", "0^-1"]) assert.match(says(e), /Division by zero/, e);
+  assert.match(says("0/0"), /0 divided by 0/);
+  assert.match(says("sqrt(-4)"), /square root of a negative/);
+  for (const e of ["log(0)", "ln(-1)"]) assert.match(says(e), /numbers above 0/, e);
+  for (const e of ["(-1)^0.5", "(-8)^(1/3)", "pow(-8, 1/3)"]) assert.match(says(e), /fractional power/, e);
+  assert.match(says("10^400"), /too large/);
+  assert.equal(says("7/2 + 10 mod 3 + sqrt(9)"), "7.5");
+
+  const { app } = testApp({ gemini: [], groq: [] });
+  const ctx = { signal: new AbortController().signal, now: Date.now, fetch: globalThis.fetch };
+  assert.match((await app.tools.execute({ id: "a", name: "data_table", input: {} }, ctx)).text, /No table was given/);
+  assert.match((await app.tools.execute({ id: "a", name: "data_table", input: { file: "a.csv", csv: "a\n1" } }, ctx)).text, /not both/);
+
+  const long = (text: string) => ({ name: "long", description: "x", risk: "read_only" as const, input: z.object({}), run: async () => text });
+  const cut = async (text: string) => (await createToolRegistry([long(text)]).execute({ id: "a", name: "long", input: {} }, ctx)).text;
+  const own = await cut(`${"L".repeat(20_000)}\n[truncated: file is 50000000 bytes]`);
+  assert.match(own, /L\n\[truncated: file is 50000000 bytes\]$/);
+  assert.ok(own.length <= 20_000);
+  const smile = await cut(`${"a".repeat(19_999)}😀${"b".repeat(50)}`);
+  assert.ok(smile.isWellFormed());
+
+  const twice = [{ role: "user" as const, text: "run it" }, { role: "assistant" as const, text: "finished" }, { role: "user" as const, text: "[IMPEX verifier]", internal: true }, { role: "assistant" as const, text: "finished" }];
+  assert.deepEqual(shownMessages(twice).map((m) => m.text), ["run it", "finished"]);
+  assert.equal(shownMessages([...twice, { role: "user", text: "again" }, { role: "assistant", text: "finished" }]).length, 4, "said again to a new question it is an answer");
+});
+
+test("a full disk, a file for a folder, an unknown time zone (GitHub 250, 255, 329, 330)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-disk-")), said: string[] = [];
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const log = createLogger({ file: path.join(dir, "log.jsonl"), level: "info", secrets: [], stderr: { write: (s: string) => said.push(s) } });
+  const full = t.mock.method(fs, "appendFileSync", () => { throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); });
+  log.info("one"); log.info("two");
+  assert.deepEqual(said, ["IMPEX cannot write its log (the disk is full).\n"], "told once, and nothing is thrown");
+  full.mock.restore();
+  log.info("three");
+  assert.match(fs.readFileSync(path.join(dir, "log.jsonl"), "utf8"), /"three"/);
+
+  const afile = path.join(dir, "afile");
+  fs.writeFileSync(afile, "x");
+  for (const at of [afile, path.join(afile, "sub")]) {
+    try { fs.mkdirSync(at, { recursive: true }); assert.fail("made"); } catch (e) { assert.match(explain(e).what, /needs a folder for its data.*file/); assert.match(explain(e).fix, /IMPEX_DATA_DIR/); }
+  }
+  assert.match(unknownZone({ IMPEX_TIMEZONE: "Mars/Olympus" })!, /"Mars\/Olympus", which is no time zone/);
+  for (const z of ["America/Los_Angeles", "EST", "", undefined]) assert.equal(unknownZone({ ...(z === undefined ? {} : { IMPEX_TIMEZONE: z }) }), undefined, z);
+});
+
+test("GitHub 262: what Windows runs at sign-in keeps a folder with a space together", () => {
+  const code = fs.readFileSync(path.join(import.meta.dirname, "../../src/desktop/electron/main.cjs"), "utf8");
+  const line = /^const atLogin = .*$/m.exec(code)![0];
+  const { args } = new Function("INSTALLED", "SELF", "NODE", "process", `${line} return atLogin();`)(undefined, "C:\\Users\\John Smith\\impex", "C:\\Program Files\\nodejs\\node.exe", { execPath: "electron.exe" }) as { args: string[] };
+  const parsed = [...args.join(" ").matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]); // as Windows splits it: no quote stands inside
+  assert.deepEqual(parsed, ["C:\\Users\\John Smith\\impex", "--node=C:\\Program Files\\nodejs\\node.exe", "--hidden"]);
 });

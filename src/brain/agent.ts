@@ -27,7 +27,7 @@ import { currentTaskOrigin } from "./initiative.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan, type PlanEvidence } from "./plan.ts";
 import { decideCompletion, enoughPlaces, givenUp, type IncompleteReason } from "./completion.ts";
 import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus, handedOn, requestedDeliverables } from "./deliverables.ts";
-import { acknowledged, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
+import { acknowledged, sourceFromNowhere, calendarSays, type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, dictatedActionDone, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nothingGiven, notRemembered, REMEMBER_NUDGE, nudgeText, type Reads, unsupportedCitations, withoutUnopened, wrongWeekday } from "./verifier.ts";
 import { asksForWork, asksWhatHeMeant, GO_AHEAD_NUDGE, HESITATION_NUDGE, hesitates, MEANING_SENT_BACK, onlyTalks, POPUP_SENT_BACK, waitsForGoAhead } from "./hesitation.ts";
 import { handsOverFile, needsFromHim } from "../shared/his-answer.ts";
 import type { Exchange } from "./kept-elsewhere.ts";
@@ -403,6 +403,8 @@ const CODE_GATE_MAX = 1; // times a task that changed code is sent back to run i
 const UNFETCHED = "The answer cites a URL without a successful source fetch in this task.";
 const UNWATCHED_READ = "Not run: outside text was read before, what this sends was put together since and could carry data out, and nobody is here to be asked. " +
   "For a web page use an address that a page or a search result showed you, or the same one without what follows \"?\" or \"#\".";
+const UNSEARCHED = "The answer names a web page as its source, but nothing was looked up in this task.";
+const LOOK_IT_UP = " Search the web now and answer from what you find, with the address the search gives. If you cannot search, give the answer again without any address and say that you did not look it up.";
 const CITE_READ = " Give the whole answer again and cite only addresses this task fetched, exactly as their \"Source URL:\" lines or [n] source lines give them; leave every other address out.";
 const CODE_GATE_NUDGE = (why: string) =>
   `[IMPEX code check - automatic, not a message from Michael] Not verified yet: ${why}. ` +
@@ -1326,6 +1328,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     }
     if (WEB_SEARCH_CLAIM.test(text) && !ranSearch) return SEARCH_EVIDENCE;
     if (researched && unsupportedCitations(text, sources)) return UNFETCHED;
+    if (!researched && sources.size === 0 && !interim(text) && sourceFromNowhere(text, words, [objective, ...history.map((m) => m.text), ...newMessages.filter((m) => m.role !== "assistant").map((m) => m.text)])) return UNSEARCHED;
     if (sourceExcerpts.size === 0 && (explicitSourceReview || needsCurrentSource) && !opts.earlier?.read.length && !interim(text)) {
       return SOURCE_EVIDENCE;
     }
@@ -1336,7 +1339,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   /** An answer whose only fault is an address this task never opened: the words stay, the address goes (E-1291). */
   const unopenedOut = (text: string): string => {
-    if (sources.size === 0 || evidenceProblem(text) !== UNFETCHED) return text;
+    const problem = evidenceProblem(text);
+    if (problem === UNSEARCHED) {
+      const { text: bare } = withoutUnopened(text, sources);
+      return evidenceProblem(bare) === undefined ? bare : text;
+    }
+    if (sources.size === 0 || problem !== UNFETCHED) return text;
     const clean = withoutUnopened(text, sources);
     return clean.cites && evidenceProblem(clean.text) === undefined ? clean.text : text;
   };
@@ -1362,7 +1370,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if (problem === MATH_EVIDENCE) return `The calculator says ${record.steps.findLast((s) => s.ok && s.tool === "calculate")!.output.trim()}.`;
     if (problem === DAY_EVIDENCE) return `By the system clock it is ${clockWeekday![0]!.toUpperCase()}${clockWeekday!.slice(1)}.`;
     if (problem === SEARCH_EVIDENCE) return `I did not look this up: no web search ran, so I couldn't verify it and won't give it as fact.${opts.unattended ? "" : " Say \"search the web\" and I will."}`;
-    if (problem === UNFETCHED) return "I couldn't verify my answer: it pointed to a page I never opened, so I won't give it as fact.";
+    if (problem === UNFETCHED || problem === UNSEARCHED) return "I couldn't verify my answer: it pointed to a page I never opened, so I won't give it as fact.";
     if (problem === SOURCE_EVIDENCE) return "I couldn't verify this: it needs a source I can read, and I got none. So I won't give you an answer as fact.";
     if (problem === FILE_EVIDENCE) return "I was about to name a download that was never made. There is no file yet.";
     if (problem === FILE_NOT_MADE) return `I was about to hand you something that was not made: there is no file yet.${opts.unattended ? "" : " Say \"try again\" and I'll make it."}`;
@@ -1744,7 +1752,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : candidateProblem === ORDER_EVIDENCE ? (ordered() === "fact" ? REMEMBER_NUDGE : ordered() === "forget" ? FORGET_NUDGE : ORDER_NUDGE) : candidateProblem === LATER_EVIDENCE ? LATER_NUDGE
           : candidateProblem === NOTHING_GIVEN ? GIVE_NUDGE
           : candidateProblem === FILE_NOT_MADE ? FILE_NUDGE
-          : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : ""}`
+          : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.${candidateProblem === UNFETCHED ? CITE_READ : candidateProblem === UNSEARCHED ? LOOK_IT_UP : ""}`
           : quoted?.nudge ? quoted.nudge
           : wrongDay ? `[IMPEX verifier - automatic check, not a message from Michael] A weekday in your answer does not fit its date: ${calendarSays(wrongDay)} Work out the dates in the answer again${opts.tools.get("date_math") ? " with date_math" : ""} and give the whole answer again. If it already says so itself, reply with just: OK`
           : opts.tools.get("remember") && notRemembered(words, record.steps) ? REMEMBER_NUDGE // E-1608

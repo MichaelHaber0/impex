@@ -341,7 +341,7 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       io.out(statusReport(app));
       return "continue";
     case "find":
-      io.out(cmd.arg ? findReport(app, cmd.arg) : "Usage: /find <words>");
+      if (cmd.arg) io.out(findReport(app, cmd.arg)); else io.err("Usage: /find <words>");
       return "continue";
     case "export": {
       if (!state.session.messages.length) {
@@ -363,7 +363,7 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       }
       const target = cmd.arg ? USE_TARGETS[cmd.arg] : undefined;
       if (!target) {
-        io.out(`Usage: /use ${Object.keys(USE_TARGETS).filter((k) => app.providers.includes(USE_TARGETS[k]!)).join("|")}|auto`);
+        io.out(`Usage: /use ${Object.keys(USE_TARGETS).filter((k) => app.providers.includes(USE_TARGETS[k]!)).concat("auto").join("|")}`);
       } else if (!app.providers.includes(target)) {
         io.out(`${PROVIDER_NAMES[target]} is not enabled (its API key is not set).`);
       } else {

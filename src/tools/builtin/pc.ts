@@ -17,6 +17,7 @@ import { askExits, exitsNote } from "../../shared/exit-codes.ts";
 import { realish } from "../../shared/realpath.ts";
 import { fencedPlan } from "../../shell/fence.ts";
 import type { Risk, Tool, ToolContext, ToolOutput } from "../registry.ts";
+import { wholeStart } from "../../shared/ink.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
 import { CREDENTIAL_NAME, GIT_WALL, URL_WITH_PASSWORD } from "../../shared/child-env.ts";
 import { alike, nearest } from "../../shared/typos.ts";
@@ -331,7 +332,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
         const size = Math.max(fs.fstatSync(fd).size, buf.length);
         if (buf.includes(0)) return `${file} is a binary file (${size} bytes).`;
         const text = buf.toString("utf8");
-        return text.length > limit || more ? `${text.slice(0, limit)}\n[truncated: file is ${size} bytes]` : text;
+        return text.length > limit || more ? `${wholeStart(text, limit)}\n[truncated: file is ${size} bytes]` : text;
       } finally {
         fs.closeSync(fd);
       }

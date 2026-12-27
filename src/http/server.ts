@@ -47,7 +47,7 @@ import { createWho, PROOF_NOTE, type Who } from "./who.ts";
 import os from "node:os";
 import type { App } from "../app.ts";
 import { hasInk } from "../shared/ink.ts";
-import { shownInChat } from "../memory/sessions.ts";
+import { shownMessages } from "../memory/sessions.ts";
 import { pageFor } from "../shared/owner-name.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
@@ -924,7 +924,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!s) return gone(id, "No such conversation.");
         const busy = running.has(s.id);
         // What Michael and IMPEX said; tool traffic and IMPEX's notes to itself are left out.
-        const messages = s.messages.filter(shownInChat).map((m) => ({ role: m.role, text: m.role === "user" && m.text.startsWith(STEER_PREFIX) ? m.text.slice(STEER_PREFIX.length) : m.text, ...(m.at ? { at: m.at } : {}) }));
+        const messages = shownMessages(s.messages).map((m) => ({ role: m.role, text: m.role === "user" && m.text.startsWith(STEER_PREFIX) ? m.text.slice(STEER_PREFIX.length) : m.text, ...(m.at ? { at: m.at } : {}) }));
         return send(res, 200, { id: s.id, messages, busy });
       }
       // This machine's measured specs, for the other IMPEX (the server asks the PC through the bridge, ADR-0097).

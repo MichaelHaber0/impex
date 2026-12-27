@@ -40,6 +40,9 @@ export function explain(e: unknown, o: { nodeVersion?: string } = {}): Explained
     const generic = settings.length ? `Open the file called .env and fix or delete ${settings.length === 1 ? "this line" : "these lines"}: ${settings.join(", ")}. "npm run doctor" checks everything and says what to change.` : "Run \"npm run doctor\": it checks everything and says what to change.";
     return { what: `A setting is not right: ${lines.map((l) => l.replace(/[.\s]+$/, "")).join("; ")}.`, fix: hints[0] ?? generic };
   }
+  if ((c === "EEXIST" || c === "ENOTDIR") && (e as NodeJS.ErrnoException).syscall === "mkdir") {
+    return { what: `IMPEX needs a folder for its data, but ${c === "EEXIST" ? "this is a file" : "a part of this path is a file"}: ${(e as NodeJS.ErrnoException).path ?? msg}.`, fix: "Set IMPEX_DATA_DIR in .env to a folder, or delete that line: IMPEX then uses its own data folder." };
+  }
   if (c === "EADDRINUSE") {
     return { what: "IMPEX could not start because its port is already in use. Most likely another IMPEX is already running.", fix: "Look for the IMPEX window or the system tray icon and use that one. If you are sure nothing else runs, restart the computer or set another IMPEX_API_PORT in .env." };
   }
