@@ -132,8 +132,12 @@ jobs:
     if: always() && (needs.publish.result == 'success' || github.event_name == 'pull_request')
     runs-on: windows-latest
     timeout-minutes: 15
-    permissions: {}
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - shell: pwsh
         run: |
           $from = "https://github.com/$env:GITHUB_REPOSITORY/releases/latest/download"
@@ -151,6 +155,12 @@ jobs:
           if ($has -ne $newest) { throw "it installed $has, not $newest" }
           & "$there\IMPEX.exe" --check --quiet | Out-Null
           "IMPEX $has is installed and answers."
+
+      # As a person: the card, "Not now", a test account made, kept by Windows, deleted (ADR-0424).
+      - shell: pwsh
+        run: |
+          & "$env:LOCALAPPDATA\Programs\IMPEX\app\runtime\node.exe" scripts/check-pc-login.ts
+          if ($LASTEXITCODE) { throw "the login does not work in the installed app" }
 
       # The same app as the release before this one left it: its next start has to bring the newest version.
       - shell: pwsh
