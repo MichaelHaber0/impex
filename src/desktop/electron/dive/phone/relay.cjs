@@ -49,7 +49,8 @@ function createRelay({ origin, kept, on, state = () => {}, ask = fetch, rest = (
     send: (page, data) => call("POST", "send", { page, data }).then((a) => a.there === true, () => false),
     code: () => call("POST", "code", {}).then((a) => String(a.code)),
     /** Texts of the chat come here while a call goes on. */
-    async live(on) { live = on; for (let i = 0; i < 3 && live === on; i++) { try { await call("POST", "live", { on }); return; } catch { await rest(2000); } } },
+    /** Resolves to whether they do: only when the chat asked for this call a moment ago. */
+    async live(on) { live = on; for (let i = 0; i < 3 && live === on; i++) { try { return (await call("POST", "live", { on })).on === true; } catch { await rest(2000); } } return false; },
     async leave() { try { await call("POST", "leave", {}); } catch { /* it forgets by itself */ } kept.set({ pc: undefined }); },
   };
 }

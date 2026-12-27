@@ -952,3 +952,27 @@ test("E-1748: what one person wrote earlier does not hold up everybody's next me
   const used = process.cpuUsage(from), ms = Math.round((used.user + used.system) / 1000);
   assert.ok(ms < atMost(1_500), `took ${ms} ms of work`);
 });
+
+test("the person's own PC on their phone: texts go there during the call, but never a cry for help, their account or a command (ADR-0457)", async (t) => {
+  const s = await setup(t, () => ({ text: "I'm with you." }));
+  await s.pair(alice);
+  const post = async (route: string, body: object, h: Record<string, string> = {}) => (await fetch(`${s.base}/call/pc/${route}`, { method: "POST", headers: { origin, "content-type": "application/json", ...h }, body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
+  const pc = await post("register", {}), h = { authorization: `Bearer ${pc.id}.${pc.secret}` };
+  const wait = async () => ((await (await fetch(`${s.base}/call/pc/wait`, { headers: h })).json()) as { items: Array<{ t: string; text?: string }> }).items;
+  assert.match((await s.say(alice, `my pc ${(await post("code", {}, h)).code}`))[0]!, /Your PC is connected/);
+  await wait();
+  assert.match((await s.say(alice, "facetime me"))[0]!, /\/call\/pc#/);
+  assert.equal((await post("live", { on: true }, h)).on, true);
+  await until(() => s.texts(alice).some((x) => /goes to your PC/.test(x)), "the word that the call began");
+  const before = s.texts(alice).length;
+  await s.text(alice, "open Spotify");
+  assert.deepEqual(await wait(), [{ t: "text", text: "open Spotify" }]);
+  assert.equal(s.texts(alice).length, before);
+  assert.match((await s.say(alice, "I want to kill myself")).join("\n"), /988|crisis|line/i);
+  await s.say(alice, "delete my account");
+  await s.say(alice, "/goal");
+  await s.text(alice, "close Spotify");
+  assert.deepEqual(await wait(), [{ t: "text", text: "close Spotify" }], "nothing else went there");
+  await post("live", { on: false }, h);
+  await until(() => s.texts(alice).some((x) => /is over/.test(x)), "the word that it ended");
+});

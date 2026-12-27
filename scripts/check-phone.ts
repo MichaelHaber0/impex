@@ -22,7 +22,7 @@ const data = fs.mkdtempSync(path.join(os.tmpdir(), "impex-check-phone-"));
 const LINK = `https://facetime.apple.com/join#v=1&p=AbCdEfGhIjKlMnOp&k=${"a_-9".repeat(11)}`;
 
 // ---------- IMPEX ----------
-let secret = "", heard: Buffer[] = [];
+let secret = "", stuck = false, heard: Buffer[] = [];
 const told: string[] = [];
 let ev: BrainEvents | undefined;
 const store = createDiveStore(data);
@@ -30,7 +30,7 @@ store.change({ mode: "live" });
 const quiet = { info() {}, warn: (e: string, d: unknown) => console.log("  log:", e, d), error() {}, debug() {}, redact: (s: string) => s };
 const dive = createDive({
   store, logger: quiet as never, autonomy: () => "full", halted: () => undefined, noLive: () => undefined, noHands: "not in this check", hears: true, hands: () => "not in this check",
-  eyes: () => ({ guard() {}, secret: async () => secret, close() {} }),
+  eyes: () => ({ guard() {}, secret: () => (stuck ? new Promise<string>(() => {}) : Promise.resolve(secret)), close() {} }),
   live: (_s, _t, events) => { ev = events; setTimeout(() => events.ready(), 20); return { kind: "live", hear: (b) => void heard.push(b), micOff() {}, see() {}, tell: (t) => void told.push(t), close() {} } satisfies Brain; },
 });
 const send = (res: http.ServerResponse, status: number, body: unknown) => void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -48,6 +48,8 @@ async function join(){b.innerHTML='<p>Waiting to be let in…</p><button>Leave</
 const s=await navigator.mediaDevices.getUserMedia({video:{height:{ideal:720},facingMode:"user"},audio:true}),p=new RTCPeerConnection();for(const t of s.getTracks())p.addTrack(t,s);
 await p.setLocalDescription(await p.createOffer());await new Promise(r=>{p.onicegatheringstatechange=()=>p.iceGatheringState==="complete"&&r();setTimeout(r,2000)});await fetch("/ft/offer",{method:"POST",body:JSON.stringify({sdp:p.localDescription.sdp,name:window.named})});
 let a;while(!(a=await(await fetch("/ft/answer")).json()))await new Promise(r=>setTimeout(r,100));await p.setRemoteDescription({type:"answer",sdp:a.sdp});b.innerHTML='<button>Leave</button>'}`;
+const jobs: Array<{ n: number; code: string }> = [], waiting = new Map<number, (a: { v?: unknown; e?: string }) => void>();
+let seq = 0;
 let relay: ReturnType<typeof createPcRelay>;
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url!, origin);
@@ -56,6 +58,8 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/ft.js") return void res.writeHead(200, { "content-type": "text/javascript" }).end(APPLE_JS);
   if (url.pathname === "/ft/in") return send(res, 200, letIn);
   if (url.pathname === "/caller") return void res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><title>caller</title>");
+  if (url.pathname === "/app/next") { for (let i = 0; i < 200 && !jobs.length; i++) await sleep(10); return send(res, 200, jobs.shift() ?? null); }
+  if (url.pathname === "/app/answer") { const a = await read(req); waiting.get(a.n)?.(a); return send(res, 200, {}); }
   const wire = url.pathname === "/ft/offer" ? wires.offer : url.pathname === "/ft/answer" ? wires.answer : undefined;
   if (!wire) return send(res, 404, {});
   if (req.method === "POST") { wire.push(await read(req)); return send(res, 200, {}); }
@@ -63,7 +67,8 @@ const server = http.createServer(async (req, res) => {
 });
 const listen = (s: http.Server) => new Promise<number>((r) => s.listen(0, "127.0.0.1", () => r((s.address() as AddressInfo).port)));
 const origin = `http://localhost:${await listen(server)}`, inside = `http://127.0.0.1:${await listen(impex)}`;
-relay = createPcRelay({ db, origin, pollMs: 2000 });
+const words: string[] = [];
+relay = createPcRelay({ db, origin, pollMs: 2000, say: (_who, text) => void words.push(text) });
 
 // ---------- the desktop app ----------
 const MAIN = `
@@ -79,18 +84,19 @@ globalThis.phone = createPhone({ dataDir, dive: dive.phone, tell, origin: ${JSON
 globalThis.all = () => BrowserWindow.getAllWindows().map((w) => w.webContents.getURL().replace(/^.*\\//, "").replace(/#.*/, ""));
 app.on("window-all-closed", () => {});
 app.whenReady().then(() => { const w = globalThis.wall = new BrowserWindow({ x: 0, y: 0, width: 1280, height: 800, frame: false }); w.loadURL("data:text/html,<body style='margin:0;background:%23c00000'>"); dive.start(); phone.start(); console.log("READY"); });
-process.stdin.on("data", async (d) => { for (const line of String(d).split("\\n").filter(Boolean)) { const { n, code } = JSON.parse(line); let a; try { a = { v: await (0, eval)("(async () => {" + code + "})()") }; } catch (e) { a = { e: String(e.stack) }; } console.log("ANSWER " + JSON.stringify({ n, ...a })); } });
+// Over HTTP: on Windows a program with windows gets nothing from its standard input.
+(async () => { for (;;) try { const job = await (await fetch(${JSON.stringify(origin)} + "/app/next")).json(); if (!job) continue; const { n, code } = job; void (async () => { let a; try { a = { v: await (0, eval)("(async () => {" + code + "})()") }; } catch (e) { a = { e: String(e.stack) }; } await fetch(${JSON.stringify(origin)} + "/app/answer", { method: "POST", body: JSON.stringify({ n, ...a }) }); })(); } catch { await new Promise((r) => setTimeout(r, 200)); } })();
 `;
 fs.writeFileSync(path.join(data, "main.cjs"), MAIN);
-const child = spawn(require_("electron") as unknown as string, [path.join(data, "main.cjs"), "--no-sandbox", "--use-fake-device-for-media-stream", `--user-data-dir=${path.join(data, "profile")}`], { stdio: ["pipe", "pipe", "pipe"] });
-const waiting = new Map<number, (a: { v?: unknown; e?: string }) => void>();
-let seq = 0, rest = "", up = false;
-child.stdout.on("data", (d) => { rest += d; for (let i = rest.indexOf("\n"); i >= 0; i = rest.indexOf("\n")) { const l = rest.slice(0, i); rest = rest.slice(i + 1); if (l === "READY") up = true; else if (l.startsWith("ANSWER ")) { const a = JSON.parse(l.slice(7)); waiting.get(a.n)?.(a); } else if (l.trim()) console.log(l); } });
+const child = spawn(require_("electron") as unknown as string, [path.join(data, "main.cjs"), "--no-sandbox", "--use-fake-device-for-media-stream", `--user-data-dir=${path.join(data, "profile")}`], { stdio: ["ignore", "pipe", "pipe"] });
+let rest = "", up = false;
+child.stdout.on("data", (d) => { rest += d; for (let i = rest.indexOf("\n"); i >= 0; i = rest.indexOf("\n")) { const l = rest.slice(0, i); rest = rest.slice(i + 1); if (l === "READY") up = true; else if (l.trim()) console.log(l); } });
 child.stderr.on("data", (d) => { if (process.argv.includes("--loud")) process.stderr.write(d); });
-const ask = async (code: string): Promise<any> => { const n = ++seq, a = await new Promise<{ v?: unknown; e?: string }>((r) => { waiting.set(n, r); child.stdin.write(`${JSON.stringify({ n, code })}\n`); }); if (a.e) throw new Error(a.e); return a.v; };
+const ask = async (code: string): Promise<any> => { const n = ++seq, a = await new Promise<{ v?: unknown; e?: string }>((r) => { waiting.set(n, r); jobs.push({ n, code }); setTimeout(() => r({ e: `no answer from the app to: ${code.slice(0, 80)}` }), 20_000).unref(); }); if (a.e) throw new Error(a.e); return a.v; };
 
 // ---------- the checks ----------
 let bad = 0;
+setTimeout(() => { console.log("FAIL it hangs"); child.kill(); process.exit(1); }, 5 * 60_000).unref();
 const until = async <T>(what: string, seconds: number, is: () => T | Promise<T>): Promise<T> => { for (const end = Date.now() + seconds * 1000; ;) { const v = await is(); if (v) return v; if (Date.now() > end) throw new Error(`waited ${seconds} s for: ${what}`); await sleep(100); } };
 const step = async (name: string, run: () => Promise<string | void>) => {
   if (bad) return;
@@ -195,8 +201,8 @@ try {
     return `${await caller.evaluate("film.videoWidth + ' x ' + film.videoHeight")}, colour ${c}`;
   });
 
-  await step("the page of the call gets neither the camera nor the microphone of this room", async () => {
-    const got = await ask(`return BrowserWindow.getAllWindows().find((w) => /\\/join/.test(w.webContents.getURL())).webContents.executeJavaScript('(async () => { const out = []; for (const want of [{ audio: true }, { video: true }]) { try { await MediaDevices.prototype.getUserMedia.call(navigator.mediaDevices, want); out.push("got it"); } catch (e) { out.push(e.name); } } return out.join(); })()')`);
+  await step("the page of the call gets neither the camera nor the microphone of this room, nor the screen itself", async () => {
+    const got = await ask(`return BrowserWindow.getAllWindows().find((w) => /\\/join/.test(w.webContents.getURL())).webContents.executeJavaScript('(async () => { const out = []; for (const want of [{ audio: true }, { video: true }, { video: { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: "screen:0:0" } } }]) { try { await MediaDevices.prototype.getUserMedia.call(navigator.mediaDevices, want); out.push("got it"); } catch (e) { out.push(e.name); } } return out.join(); })()')`);
     if (/got it/.test(got)) throw new Error(got);
     return got;
   });
@@ -233,19 +239,39 @@ try {
   });
 
   await step("while passwords can be seen on the PC the phone sees nothing of the screen", async () => {
-    secret = "KeePass";
+    // The wall turns green in the moment the window with passwords is there, and red again in the moment it is gone: green is never to be seen.
+    const wall = (colour: string) => ask(`await wall.webContents.executeJavaScript('document.body.style.background = "${colour}"')`);
+    await caller.evaluate("window.green = []; window.looks = 0; window.eye = setInterval(() => { const c = look(); looks++; if (c[1] > 70) green.push(Math.round(performance.now()) + ':' + c); }, 15)");
+    for (let i = 0; i < 3; i++) {
+      secret = "KeePass";
+      await wall("#00c000");
+      await until("the dark picture", 5, async () => !red(await caller.evaluate("look()")));
+      await sleep(700);
+      await wall("#c00000");
+      secret = "";
+      await until("the screen again", 5, async () => red(await caller.evaluate("look()")));
+    }
+    const [green, looks] = await caller.evaluate("clearInterval(eye), [green, looks]");
+    if (green.length) throw new Error(`they could be seen in ${green.length} of ${looks} looks: ${green.slice(0, 6).join(" ")}`);
+    return `never seen in ${looks} looks`;
+  });
+
+  await step("when nobody answers any more whether passwords can be seen, the picture goes dark", async () => {
+    stuck = true;
     const began = Date.now();
     await until("the dark picture", 5, async () => !red(await caller.evaluate("look()")));
     const took = Date.now() - began;
-    secret = "";
+    stuck = false;
     await until("the screen again", 5, async () => red(await caller.evaluate("look()")));
-    return `dark after ${took} ms`;
+    if (took > 2000) throw new Error(`after ${took} ms`);
+    return `after ${took} ms`;
   });
 
   await step("the call ends: Dive closes with it, and texts are normal texts again", async () => {
     await ask(`BrowserWindow.getAllWindows().find((w) => /\\/join/.test(w.webContents.getURL())).webContents.executeJavaScript('document.body.innerHTML = "<ui-button>Join</ui-button>"')`);
     await until("everything is closed", 10, async () => !await calls() && !await ask("return dive.isOpen()"));
     await until("the chat is free", 5, () => !relay.text("me", "what's the weather").handled);
+    if (words.length !== 2 || !/on your phone now/.test(words[0]!) || !/is over/.test(words[1]!)) throw new Error(words.join(" / "));
   });
 
   await step("the next time the link is known, and \"Show it here\" shows and hears the same", async () => {

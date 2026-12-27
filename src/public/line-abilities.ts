@@ -12,6 +12,7 @@ import type { PublicCalls } from "./calls.ts";
 import type { PcRelay } from "../phone/relay.ts";
 import type { PlatformChat, TurnResult } from "./conversation.ts";
 import type { TurnAnswer, TurnFile, TurnInput } from "./imessage-os.ts";
+import { scopeOf } from "./forget.ts";
 import { helpLine, namesHelpLine } from "./help-line.ts";
 import { afterSlash, pointsBack } from "../goals/full.ts";
 import { toVoiceNote } from "./media.ts";
@@ -49,6 +50,10 @@ export const lineHelp = (can: { calls: boolean; voice: boolean }) => [
   "• /background silver changes this chat's background.",
   "Text STOP in capitals to disconnect and delete your data.",
 ].join("\n");
+
+/** Their account and what IMPEX keeps of them, and this line's own commands: for IMPEX, also while a call goes on. */
+const ACCOUNT = /\b(?:delete|close|cancel|remove|deactivate|erase|end|export|download)\b.{0,20}\b(?:my|this|the)\s+(?:impex\s+)?(?:account|data|subscription)\b(?!\s+(?:in|on|from|at)\b)/i;
+export const aboutThemselves = (text: string): boolean => ACCOUNT.test(text) || ["everything", "chats", "chat", "unclear"].includes(scopeOf(text)) || /^\/(?!facetime\b|pc\b)[a-z]/i.test(text);
 
 export function lineAbilities(o: {
   state: AccountState;
@@ -88,8 +93,9 @@ export function lineAbilities(o: {
     },
     async intercept(account: string, raw: string, on: { busy: boolean; kept?: number }): Promise<{ handled: boolean; reply?: string }> {
       const text = raw.trim(), done = (reply: string) => ({ handled: true, reply });
-      // First: while the person's own PC is on their phone, what they text is for it (ADR-0457).
-      if (text === "stop" ? o.pc?.stop(account) : text && o.pc) { if (text === "stop") return { handled: true }; const x = o.pc!.text(account, text); if (x.handled) return x; }
+      // First: while the person's own PC is on their phone, what they text is for it (ADR-0457). Never what is about their life or their data here.
+      if (text === "stop" && o.pc?.stop(account)) return { handled: true };
+      if (text && text !== "stop" && o.pc && !helpLine(text) && !aboutThemselves(text)) { const x = o.pc.text(account, text); if (x.handled) return x; }
       if (text === "stop") { // the line's own word for any plain stop
         const n = on.busy ? 0 : o.work.stopJobs(account);
         return n ? done(n === 1 ? "Stopped that job." : `Stopped ${n} jobs.`) : { handled: false };

@@ -92,14 +92,14 @@ test("what to do next on Apple's page", () => {
 function world(t: TestContext, o: { now?: () => number; pollMs?: number } = {}) {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON; CREATE TABLE accounts (id TEXT PRIMARY KEY); INSERT INTO accounts VALUES ('mike'), ('eve')");
-  const logs: unknown[] = [];
-  const relay = createPcRelay({ db, origin: ORIGIN, pollMs: o.pollMs ?? 300, log: (...a) => logs.push(a), ...(o.now ? { now: o.now } : {}) });
+  const logs: unknown[] = [], said: string[] = [];
+  const relay = createPcRelay({ db, origin: ORIGIN, pollMs: o.pollMs ?? 300, log: (...a) => logs.push(a), say: (who, text) => void said.push(`${who}: ${text}`), ...(o.now ? { now: o.now } : {}) });
   const server = http.createServer((req, res) => void relay.http(req, res, new URL(req.url!, ORIGIN), "1.2.3.4").then((done) => { if (!done) res.writeHead(404).end(); }));
   const ready = new Promise<string>((r) => server.listen(0, "127.0.0.1", () => r(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)));
   t.after(() => { relay.close(); server.closeAllConnections(); server.close(); });
   const page = crypto.randomBytes(16).toString("base64url");
   return {
-    db, relay, logs, ready, page,
+    db, relay, logs, said, ready, page,
     /** The PC of the person, with its real line. */
     async pc() {
       const kept = createKept(file()), items: Array<Record<string, any>> = [], base = await ready;
@@ -148,21 +148,25 @@ test("the chat belongs to the PC whose code it texts; during a call its texts go
   assert.equal((await pc.next(1))!.t, "tied");
   assert.match(say(`my pc ${code}`, "eve").reply!, /wrong or too old/, "the code is good for one chat");
   const reply = say(`FaceTime me ${LINK}`).reply!;
-  assert.ok(reply.includes(`${ORIGIN}/call/pc#${pc.id}&${encodeURIComponent(LINK)}`));
+  assert.ok(reply.endsWith(`${ORIGIN}/call/pc#${pc.id}`), "no FaceTime link stands in the address: it could be anybody's");
+  assert.deepEqual(await pc.next(2), { t: "link", link: LINK });
   assert.match(say("FaceTime me", "eve").reply!, /Connect it once/);
   assert.deepEqual(say("open Spotify"), { handled: false }, "without a call it is a normal text");
   assert.equal(w.relay.stop("mike"), false);
-  await pc.line.live(true);
+  assert.equal(await pc.line.live(true), true);
+  assert.match(w.said.at(-1)!, /^mike: Your PC is on your phone now.*Disconnect my pc/);
   assert.deepEqual(say("open Spotify"), { handled: true });
-  assert.deepEqual(await pc.next(2), { t: "text", text: "open Spotify" });
+  assert.deepEqual(await pc.next(3), { t: "text", text: "open Spotify" });
   assert.equal(w.relay.stop("mike"), true);
-  assert.deepEqual(await pc.next(3), { t: "text", text: "stop" });
+  assert.deepEqual(await pc.next(4), { t: "text", text: "stop" });
   assert.deepEqual(say("open Spotify", "eve"), { handled: false });
   assert.match(say("facetime me").reply!, /Tap this/, "asking again gives the link again");
-  await pc.line.live(false);
+  assert.equal(await pc.line.live(false), false);
+  assert.match(w.said.at(-1)!, /^mike: The call with your PC is over/);
+  assert.equal(w.said.length, 2);
   assert.deepEqual(say("open Spotify"), { handled: false });
   assert.match(say("disconnect my pc").reply!, /Disconnected/);
-  assert.equal((await pc.next(4))!.t, "untied");
+  assert.equal((await pc.next(5))!.t, "untied");
   assert.match(say("FaceTime me").reply!, /Connect it once/);
   assert.equal(JSON.stringify(w.logs).includes("Spotify"), false);
 });
@@ -185,6 +189,7 @@ test("wrong codes run out; a PC that is off is said to be off; a deleted account
 test("a call outlives a restart of the server, and a PC the server forgot gets a new name", async (t) => {
   const w = world(t), pc = await w.pc();
   w.relay.text("mike", `my pc ${await pc.line.code()}`);
+  w.relay.text("mike", "facetime me");
   await pc.line.live(true);
   const second = createPcRelay({ db: w.db, origin: ORIGIN, pollMs: 50 });
   assert.deepEqual(second.text("mike", "open Spotify"), { handled: false });
@@ -201,4 +206,63 @@ test("a call outlives a restart of the server, and a PC the server forgot gets a
   w.db.exec("DELETE FROM phone_pcs");
   for (let i = 0; i < 400 && pc.kept.get().pc?.id === before; i++) await sleep(5);
   assert.notEqual(pc.kept.get().pc?.id, before);
+});
+
+test("a PC gets the texts of a chat only for a call that this chat asked for, and not for ever", async (t) => {
+  let now = 1e12;
+  const w = world(t, { now: () => now }), eve = await w.pc();
+  assert.match(w.relay.text("mike", `my pc ${await eve.line.code()}`).reply!, /goes to that PC.*somebody else give you this code/);
+  assert.equal(await eve.line.live(true), false, "its own word is not enough");
+  assert.deepEqual(w.relay.text("mike", "my doctor's appointment is on Friday"), { handled: false });
+  w.relay.text("mike", "facetime me");
+  now += 11 * 60_000;
+  await sleep(350); // it has asked again: it is on
+  assert.equal(await eve.line.live(true), false, "that was too long ago");
+  w.relay.text("mike", "facetime me");
+  assert.equal(await eve.line.live(true), true);
+  assert.deepEqual(w.relay.text("mike", "open Spotify"), { handled: true });
+  await eve.next(3);
+  now += 4 * 60 * 60_000 + 1000;
+  await sleep(350);
+  assert.deepEqual(w.relay.text("mike", "open Spotify"), { handled: false });
+  assert.equal(eve.items.filter((i) => i.t === "text").length, 1);
+});
+
+test("strangers cannot fill the server: small letters, one share of memory for all of them, and a new PC always finds a place", async (t) => {
+  let now = 1e12;
+  const w = world(t, { now: () => now, pollMs: 20 }), base = await w.ready, mine = await w.pc();
+  w.relay.text("mike", `my pc ${await mine.line.code()}`);
+  const post = (route: string, body: unknown, h: Record<string, string> = {}) => fetch(`${base}/call/pc/${route}`, { method: "POST", headers: { origin: ORIGIN, ...h }, body: JSON.stringify(body) });
+  const big = "x".repeat(8000), counts: Record<number, number> = {};
+  let kept = 0;
+  for (let m = 0; m < 5; m++) {
+    now += 61_000;
+    for (let i = 0; i < 5; i++) {
+      const pc = await (await post("register", {})).json() as { id: string; secret: string }, h = { authorization: `Bearer ${pc.id}.${pc.secret}` };
+      await (await fetch(`${base}/call/pc/wait`, { headers: h })).text();
+      for (let p = 0; p < 4; p++) {
+        const page = crypto.randomBytes(16).toString("base64url");
+        await post("knock", { pc: pc.id, page, data: 1 });
+        if (!p && !i) assert.equal((await post("send", { page, data: "x".repeat(9000) }, h)).status, 413);
+        for (let k = 0; k < 40; k++) { const a = await post("send", { page, data: big }, h); counts[a.status] = (counts[a.status] ?? 0) + 1; if (a.status === 200) kept++; await a.text(); }
+      }
+    }
+  }
+  assert.ok(counts[429]! > 0 && counts[503]! > 0, JSON.stringify(counts));
+  assert.ok(kept * big.length * 2 < 5 * 2.1 * 1024 * 1024, "never more than the share, however long it goes on");
+  await sleep(50);
+  assert.equal((await w.knock(mine.id, { t: "hello", offer: "y".repeat(20_000) })).status, 200, "the PC of somebody with a chat is not kept out by them");
+  now += 61_000;
+  const add = w.db.prepare("INSERT INTO phone_pcs (id, secret, created, seen) VALUES (?, 'x', ?, ?)");
+  for (let i = 0; i < 700; i++) add.run(`stranger-${i}`, now - 1000, now - 1000 + i);
+  assert.equal((await post("register", {})).status, 200);
+  assert.equal((w.db.prepare("SELECT COUNT(*) AS n FROM phone_pcs WHERE account IS NULL").get() as { n: number }).n, 500);
+  assert.equal(w.relay.tied("mike"), true);
+});
+
+test("what comes for a PC before it first asks waits for it", async (t) => {
+  const w = world(t), base = await w.ready, pc = await (await fetch(`${base}/call/pc/register`, { method: "POST" })).json() as { id: string; secret: string }, headers = { authorization: `Bearer ${pc.id}.${pc.secret}` };
+  const { code } = await (await fetch(`${base}/call/pc/code`, { method: "POST", headers })).json() as { code: string };
+  w.relay.text("mike", `my pc ${code}`);
+  assert.deepEqual(await (await fetch(`${base}/call/pc/wait`, { headers })).json(), { items: [{ t: "tied" }], tied: true });
 });

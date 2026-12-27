@@ -16,7 +16,7 @@ const random = (n) => crypto.getRandomValues(new Uint8Array(n));
 
 // ---------- to the computer and back ----------
 const page = to64(random(16));
-let pc = "", secret = "", given = "", challenge = "", known = [], hasLink = false, over = false;
+let pc = "", secret = "", sent = false, challenge = "", known = [], hasLink = false, over = false;
 async function knock(data) {
   const a = await fetch("/call/pc/knock", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pc, page, data }) });
   if (!a.ok) throw new Error((await a.json().catch(() => ({}))).error || "IMPEX does not answer.");
@@ -41,7 +41,7 @@ function fail(why) { over = true; line?.close(); show(""); says(why, true); $("a
 function heard(m) {
   switch (m.t) {
     case "ask":
-      challenge = m.c; known = m.known; hasLink = m.link;
+      challenge = m.c; known = m.known; hasLink = m.link; sent = m.sent === true;
       clearTimeout(fresh);
       fresh = setTimeout(() => { if (!$("start").hidden) void knock({ t: "hello" }).catch(() => {}); }, 150_000); // a question is good for three minutes
       if (secret) { show("pair"); says("Face ID will open this PC's screen on this iPhone from now on."); }
@@ -67,9 +67,9 @@ function heard(m) {
 let fresh;
 function ready() {
   show("start");
-  if (!said) says(given ? "I use the FaceTime link you sent." : "It asks for your Face ID each time.");
+  if (!said) says(sent ? "I use the FaceTime link you just texted." : "It asks for your Face ID each time.");
   said = ""; // what went wrong stays to be read
-  const needs = !given && !hasLink;
+  const needs = !hasLink;
   $("new").hidden = !needs;
   $("other").hidden = needs;
 }
@@ -105,13 +105,13 @@ const press = (id, what) => { $(id).onclick = async () => {
 
 press("connect", connect);
 press("facetime", async () => {
-  const typed = $("link").value.trim(), link = given || typed;
+  const link = $("new").hidden ? "" : $("link").value.trim();
   if (!$("new").hidden && !LINK.test(link)) return says("That is not a FaceTime link. It starts with https://facetime.apple.com/join", true);
   if (!challenge) return says("One moment, then tap again.");
   await wish({ how: "facetime", ...(link ? { link } : {}) });
   says("Asking your PC…");
 });
-$("other").onclick = () => { given = ""; $("new").hidden = false; $("other").hidden = true; };
+$("other").onclick = () => { $("new").hidden = false; $("other").hidden = true; };
 $("copy").onclick = async () => { try { await navigator.clipboard.writeText($("words").textContent); $("copy").textContent = "Copied. Now paste it to IMPEX"; } catch { says("Hold the words to copy them."); } };
 $("again").onclick = () => location.reload();
 
@@ -150,16 +150,13 @@ $("end").onclick = () => { void knock({ t: "bye" }).catch(() => {}); fail("You h
 
 // ---------- the address says what this is ----------
 (async () => {
-  const hash = location.hash.slice(1), pair = /^pair=([\w-]{22})\.([\w-]{22})$/.exec(hash), known_ = /^([\w-]{22})(?:&(.+))?$/.exec(hash);
+  const hash = location.hash.slice(1), pair = /^pair=([\w-]{22})\.([\w-]{22})$/.exec(hash), known_ = /^([\w-]{22})$/.exec(hash);
   if (!window.PublicKeyCredential || !(pair || known_)) return says(pair || known_ ? "This browser has no Face ID. Open the link in Safari." : "Text \"FaceTime me\" to IMPEX and open the link you get.", true);
   if (pair) {
     [, pc, secret] = pair;
     history.replaceState(null, "", location.pathname); // the code is used once, and stays in no history
   } else {
-    pc = known_[1];
-    let link = "";
-    try { link = decodeURIComponent(known_[2] ?? ""); } catch { /* not ours */ }
-    if (LINK.test(link)) given = link;
+    pc = known_[1]; // and nothing else: a FaceTime link in the address could be anybody's
   }
   try { await knock({ t: "hello" }); } catch (e) { return fail(e.message); }
   void hear();

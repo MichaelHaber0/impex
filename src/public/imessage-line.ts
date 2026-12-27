@@ -88,7 +88,7 @@ export function createIMessageLine(o: IMessageLineOptions) {
   }, o.layer?.workEveryMs));
   const calls = o.callOrigin ? createPublicCalls({ origin: o.callOrigin, chat: platform.chat, line: (account) => imessageOs?.callLine(account), log, ...clock }) : undefined;
   const callRoutes = calls ? createCallRoutes({ desk: calls, voice: calls.voice, opensAMinute: 120, readBody, logger: calls.logger }) : undefined;
-  const pc = o.callOrigin ? o.accounts.attach((db) => createPcRelay({ db, origin: o.callOrigin!, log, ...clock })) : undefined;
+  const pc = o.callOrigin ? o.accounts.attach((db) => createPcRelay({ db, origin: o.callOrigin!, say: (account, text) => void imessageOs?.deliver(account, text).catch(() => log("public_pc_word_failed")), log, ...clock })) : undefined;
   const abilities = lineAbilities({
     ...(pc ? { pc } : {}), state: platform.state, chat: platform.chat, work, modelTest: platform.modelTest, ...(calls ? { calls } : {}), ...(o.layer?.encodeVoice ? { encode: o.layer.encodeVoice } : {}),
     background: async (account, choice) => await imessageOs?.background(account, choice) ?? false,

@@ -17,9 +17,9 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-27: the PC on the owner's iPhone by FaceTime, steered by voice or text (Claude Code, branch claude/project-thread-wjcrjg; E-2480..E-2482, ADR-0457)
+## 2026-12-27: the PC on the owner's iPhone by FaceTime, steered by voice or text (Claude Code, branch claude/project-thread-wjcrjg; E-2480..E-2483, ADR-0457)
 - Changed: new `src/phone/` (server), `src/desktop/electron/dive/phone/` (PC); hooks in `dive.cjs`, `bar.*`, `main.cjs`, `src/dive/session.ts` (`from: "phone"`, `cover`), `src/public/{imessage-line,line-abilities,server}.ts`, `protected.ts`.
-- Verified: `phone-pc`, `phone-words`, `dive-session`, `public-line-abilities` tests; `scripts/check-phone.ts` (real Electron, stand-ins for Apple and the iPhone): 12 of 12 steps, twice on Linux; Apple's real page up to "Waiting to be let in…".
+- Verified: `phone-pc`, `phone-words`, `dive-session`, `public-line-abilities` tests; `scripts/check-phone.ts` (real Electron, stand-ins for Apple and the iPhone): 14 of 14 steps on Linux; seven findings of the independent review closed (E-2483); Apple's real page up to "Waiting to be let in…".
 - Not verified: a real iPhone, Safari, Apple's page after "let in", the owner's PC.
 - Open: needs two releases, the public line (`line`) and the PC; then one test call with him.
 

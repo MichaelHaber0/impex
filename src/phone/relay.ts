@@ -12,7 +12,12 @@ const MIN = 60_000, DAY = 24 * 60 * MIN;
 const POLL_MS = 25_000, KEEP_MS = MIN, CODE_MS = 10 * MIN;
 /** A computer that has not asked for so long is off. */
 const AWAY_MS = 75_000;
-const MAX_BODY = 64 * 1024, MAX_WAITING = 40, PAGES = 4, MAX_PCS = 2000, WRONG_CODES = 5;
+const MAX_BODY = 48 * 1024, MAX_WAITING = 40, PAGES = 4, WRONG_CODES = 5;
+/** Anybody can name a computer here, without an account. So those that no chat has tied to itself get small letters, a small share of the
+ *  memory for all of them together, and only so many places: a new one takes the place of the one that was silent longest. */
+const LOOSE_LETTER = 8 * 1024, ROOM = { loose: 2 * 1024 * 1024, tied: 6 * 1024 * 1024 }, LOOSE_PCS = 500;
+/** The texts of a chat go to its computer only for a call that this chat asked for a moment ago, and never for longer than this. */
+const ASKED_MS = 10 * MIN, LIVE_MS = 4 * 60 * MIN;
 /** An unlinked computer is forgotten after a day, a linked one that never comes back after half a year. */
 const UNLINKED_MS = DAY, SILENT_MS = 180 * DAY;
 const ID = /^[\w-]{22}$/;
@@ -29,16 +34,21 @@ const HEADERS = {
   "content-security-policy": "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; media-src 'self' blob: mediastream:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
-export type PcItem = { t: "page"; page: string; data: unknown } | { t: "text"; text: string } | { t: "tied" } | { t: "untied" };
+export type PcItem = { t: "page"; page: string; data: unknown } | { t: "text"; text: string } | { t: "link"; link: string } | { t: "tied" } | { t: "untied" };
 export interface PcRelayOptions {
   db: DatabaseSync;
   /** The public HTTPS origin of the page. */
   origin: string;
+  /** One text into the person's chat. */
+  say?: (account: string, text: string) => void;
   now?: () => number;
   log?: (event: string, data?: Record<string, unknown>) => void;
   pollMs?: number;
 }
-interface Box { items: Array<{ at: number; item: unknown }>; wake?: (() => void) | undefined; seen: number }
+type Share = keyof typeof ROOM;
+/** What waits is kept as text: that is what is counted. */
+interface Letter { at: number; json: string; share: Share }
+interface Box { items: Letter[]; wake?: (() => void) | undefined; seen: number }
 class Refused extends Error { readonly status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -48,29 +58,51 @@ export type PcRelay = ReturnType<typeof createPcRelay>;
 export function createPcRelay(o: PcRelayOptions) {
   const now = o.now ?? Date.now, log = o.log ?? (() => {}), pollMs = o.pollMs ?? POLL_MS;
   for (const f of Object.values(FILES)) fs.accessSync(f.file);
-  o.db.exec(`CREATE TABLE IF NOT EXISTS phone_pcs (id TEXT PRIMARY KEY, secret TEXT NOT NULL, account TEXT UNIQUE REFERENCES accounts(id) ON DELETE SET NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL)`);
+  o.db.exec(`CREATE TABLE IF NOT EXISTS phone_pcs (id TEXT PRIMARY KEY, secret TEXT NOT NULL, account TEXT UNIQUE REFERENCES accounts(id) ON DELETE SET NULL, created INTEGER NOT NULL, seen INTEGER NOT NULL,
+    asked INTEGER NOT NULL DEFAULT 0, live INTEGER NOT NULL DEFAULT 0)`); // when its chat last asked for a call; until when texts go to it
   const pcs = new Map<string, Box>(), pages = new Map<string, Box & { pc: string }>();
-  const live = new Set<string>(); // computers whose screen is on a phone right now
+  const held: Record<Share, number> = { loose: 0, tied: 0 };
+  let swept = 0;
   const codes = new Map<string, { pc: string; until: number }>(), wrong = new Map<string, { n: number; until: number }>();
   const hits = new Map<string, { n: number; until: number }>();
 
-  /** `n` in a minute for one address or computer. */
-  function limit(key: string, n: number): void {
+  /** `n` in a minute (or `ms`) for one address or computer. */
+  function limit(key: string, n: number, ms = MIN): void {
     const t = now(), h = hits.get(key);
-    if (!h || h.until <= t) { if (hits.size > 5000) for (const [k, v] of hits) if (v.until <= t) hits.delete(k); hits.set(key, { n: 1, until: t + MIN }); return; }
+    if (!h || h.until <= t) {
+      if (hits.size > 5000) { for (const [k, v] of hits) if (v.until <= t) hits.delete(k); if (hits.size > 20_000) hits.clear(); }
+      hits.set(key, { n: 1, until: t + ms });
+      return;
+    }
     if (++h.n > n) throw new Refused(429, "Too much at once. Wait a minute.");
   }
   const online = (pc: string) => now() - (pcs.get(pc)?.seen ?? 0) < AWAY_MS;
-  function put(box: Box, item: unknown): void {
-    box.items.push({ at: now(), item });
-    if (box.items.length > MAX_WAITING) box.items.shift();
+  const drop = (letters: Letter[]) => { for (const l of letters) held[l.share] -= l.json.length * 2; return letters; };
+  function tidy(box: Box): void { const old = box.items.filter((l) => now() - l.at >= KEEP_MS); if (old.length) { drop(old); box.items = box.items.filter((l) => !old.includes(l)); } }
+  /** What nobody fetched goes by time, not only when somebody asks for it. */
+  function sweep(but?: Box): void {
+    if (now() - swept < 5000) return;
+    swept = now();
+    for (const [k, p] of pages) { tidy(p); if (now() - p.seen > AWAY_MS) { drop(p.items); pages.delete(k); } }
+    for (const [k, b] of pcs) { tidy(b); if (b !== but && !b.items.length && !b.wake && now() - b.seen > AWAY_MS) pcs.delete(k); }
+  }
+  function put(box: Box, share: Share, item: unknown): void {
+    const json = JSON.stringify(item), size = json.length * 2;
+    if (json.length > (share === "loose" ? LOOSE_LETTER : MAX_BODY)) throw new Refused(413, "Too large.");
+    sweep(box);
+    if (held[share] + size > ROOM[share]) throw new Refused(503, "Too much is waiting here. Try again in a minute.");
+    held[share] += size;
+    box.items.push({ at: now(), json, share });
+    if (box.items.length > MAX_WAITING) drop(box.items.splice(0, 1));
     box.wake?.();
   }
+  /** To a computer from its chat; when there is no room the text is lost, as with a computer that is off. */
+  function toPc(pc: string, item: PcItem): void { try { put(boxOf(pc), "tied", item); } catch { log("public_pc_full"); } }
   /** What waits in the box, or what comes within the time of one question. Only one question at a time: a newer one takes the place of the older. */
-  async function take(box: Box, gone: AbortSignal): Promise<unknown[]> {
+  async function take(box: Box, gone: AbortSignal): Promise<string[]> {
     box.seen = now();
     box.wake?.();
-    const fresh = () => { box.items = box.items.filter((i) => now() - i.at < KEEP_MS); return box.items.length > 0; };
+    const fresh = () => { tidy(box); return box.items.length > 0; };
     if (!fresh()) await new Promise<void>((resolve) => {
       const done = () => { clearTimeout(timer); if (box.wake === done) box.wake = undefined; resolve(); };
       const timer = setTimeout(done, pollMs);
@@ -80,7 +112,7 @@ export function createPcRelay(o: PcRelayOptions) {
     box.seen = now();
     if (gone.aborted) return []; // what waits is for the next question
     fresh();
-    return box.items.splice(0).map((i) => i.item);
+    return drop(box.items.splice(0)).map((l) => l.json);
   }
 
   function signedIn(req: IncomingMessage): string {
@@ -90,15 +122,29 @@ export function createPcRelay(o: PcRelayOptions) {
     return m[1]!;
   }
   const boxOf = (pc: string): Box => { let b = pcs.get(pc); if (!b) pcs.set(pc, b = { items: [], seen: 0 }); return b; };
-  const accountOf = (pc: string) => (o.db.prepare("SELECT account FROM phone_pcs WHERE id = ?").get(pc) as { account: string | null } | undefined)?.account ?? undefined;
-  const pcOf = (account: string) => (o.db.prepare("SELECT id FROM phone_pcs WHERE account = ?").get(account) as { id: string } | undefined)?.id;
+  interface Row { id: string; account: string | null; asked: number; live: number }
+  const rowOf = (pc: string) => o.db.prepare("SELECT id, account, asked, live FROM phone_pcs WHERE id = ?").get(pc) as Row | undefined;
+  const pcOf = (account: string) => o.db.prepare("SELECT id, account, asked, live FROM phone_pcs WHERE account = ?").get(account) as Row | undefined;
+  const shareOf = (pc: string): Share => (rowOf(pc)?.account ? "tied" : "loose");
+  /** Whether texts go to this computer now. That a call goes on is only its own word, so it counts only when the chat just asked for one, and the chat is told. */
+  function setLive(pc: string, on: boolean): boolean {
+    const row = rowOf(pc), t = now();
+    if (!row?.account) return false;
+    const until = (ms: number) => void o.db.prepare("UPDATE phone_pcs SET live = ? WHERE id = ?").run(ms, pc);
+    if (!on) { if (row.live) { until(0); o.say?.(row.account, "The call with your PC is over. I answer your texts again."); } return false; }
+    if (row.live > t) return true;
+    if (t - row.asked > ASKED_MS) return false;
+    until(t + LIVE_MS);
+    o.say?.(row.account, "Your PC is on your phone now. Until the call ends, what you text here goes to your PC and I don't answer it. \"Disconnect my pc\" ends that at once.");
+    return true;
+  }
 
   function register(): { id: string; secret: string } {
     const t = now();
     o.db.prepare("DELETE FROM phone_pcs WHERE (account IS NULL AND seen < ?) OR seen < ?").run(t - UNLINKED_MS, t - SILENT_MS);
-    if ((o.db.prepare("SELECT COUNT(*) AS n FROM phone_pcs").get() as { n: number }).n >= MAX_PCS) throw new Refused(503, "No more computers can be connected right now.");
+    o.db.prepare("DELETE FROM phone_pcs WHERE account IS NULL AND id NOT IN (SELECT id FROM phone_pcs WHERE account IS NULL ORDER BY seen DESC, rowid DESC LIMIT ?)").run(LOOSE_PCS - 1);
     const id = randomBytes(16).toString("base64url"), secret = randomBytes(32).toString("base64url");
-    o.db.prepare("INSERT INTO phone_pcs VALUES (?, ?, NULL, ?, ?)").run(id, hash(secret), t, t);
+    o.db.prepare("INSERT INTO phone_pcs (id, secret, created, seen) VALUES (?, ?, ?, ?)").run(id, hash(secret), t, t);
     return { id, secret };
   }
   function newCode(pc: string): string {
@@ -120,17 +166,17 @@ export function createPcRelay(o: PcRelayOptions) {
     codes.delete(code);
     wrong.delete(account);
     untie(account);
-    o.db.prepare("UPDATE phone_pcs SET account = ? WHERE id = ?").run(account, c.pc);
-    put(boxOf(c.pc), { t: "tied" } satisfies PcItem);
+    o.db.prepare("UPDATE phone_pcs SET account = ?, asked = 0, live = 0 WHERE id = ?").run(account, c.pc);
+    toPc(c.pc, { t: "tied" });
     log("public_pc_tied");
-    return "Your PC is connected. Text \"FaceTime me\" and I show you its screen.";
+    return "Your PC is connected. Text \"FaceTime me\" and I show you its screen. While it is on your phone, what you text here goes to that PC. "
+      + "Did somebody else give you this code? Then text \"disconnect my pc\" now.";
   }
   function untie(account: string): boolean {
-    const pc = pcOf(account);
+    const pc = pcOf(account)?.id;
     if (!pc) return false;
-    o.db.prepare("UPDATE phone_pcs SET account = NULL WHERE id = ?").run(pc);
-    live.delete(pc);
-    put(boxOf(pc), { t: "untied" } satisfies PcItem);
+    o.db.prepare("UPDATE phone_pcs SET account = NULL, asked = 0, live = 0 WHERE id = ?").run(pc);
+    toPc(pc, { t: "untied" });
     return true;
   }
 
@@ -140,21 +186,24 @@ export function createPcRelay(o: PcRelayOptions) {
       const done = (reply: string) => ({ handled: true, reply });
       const code = pcCode(text);
       if (code) return done(tie(account, code));
-      const pc = pcOf(account);
+      const row = pcOf(account), pc = row?.id;
       if (forgetsPc(text)) return pc && untie(account) ? done("Disconnected. Your PC no longer shows itself to this chat.") : done("No PC is connected to this chat.");
       const asks = asksForPc(text);
-      if (pc && live.has(pc) && online(pc) && !asks) { put(boxOf(pc), { t: "text", text: text.slice(0, 8000) } satisfies PcItem); return { handled: true }; }
+      if (pc && row!.live > now() && online(pc) && !asks) { toPc(pc, { t: "text", text: text.slice(0, 8000) }); return { handled: true }; }
       if (!asks) return { handled: false };
       if (!pc) return done(`I can show you your PC on FaceTime, and you tell it what to do. Connect it once: ${HOW}`);
       if (!online(pc)) return done("Your PC does not answer. It has to be on, with IMPEX running.");
+      o.db.prepare("UPDATE phone_pcs SET asked = ? WHERE id = ?").run(now(), pc);
+      // Straight to the PC, never in the address: an address can be made by anybody, and it would bring the PC into a stranger's call.
       const link = facetimeLink(text);
-      return done(`Tap this, then use Face ID:\n${o.origin}/call/pc#${pc}${link ? `&${encodeURIComponent(link)}` : ""}`);
+      if (link) toPc(pc, { t: "link", link });
+      return done(`Tap this, then use Face ID:\n${o.origin}/call/pc#${pc}`);
     },
     /** A plain "stop" during a call stops Dive. */
     stop(account: string): boolean {
-      const pc = pcOf(account);
-      if (!pc || !live.has(pc) || !online(pc)) return false;
-      put(boxOf(pc), { t: "text", text: "stop" } satisfies PcItem);
+      const row = pcOf(account);
+      if (!row || row.live <= now() || !online(row.id)) return false;
+      toPc(row.id, { t: "text", text: "stop" });
       return true;
     },
     forget(account: string): void { untie(account); wrong.delete(account); },
@@ -164,7 +213,8 @@ export function createPcRelay(o: PcRelayOptions) {
     async http(req: IncomingMessage, res: ServerResponse, url: URL, source: string): Promise<boolean> {
       const route = url.pathname === "/call/pc/" ? "/call/pc" : url.pathname;
       if (route !== "/call/pc" && !route.startsWith("/call/pc/")) return false;
-      const json = (status: number, body: object) => { res.writeHead(status, { ...HEADERS, "content-type": "application/json; charset=utf-8" }).end(JSON.stringify(body)); return true; };
+      const raw = (status: number, body: string) => { res.writeHead(status, { ...HEADERS, "content-type": "application/json; charset=utf-8" }).end(body); return true; };
+      const json = (status: number, body: object) => raw(status, JSON.stringify(body));
       const file = FILES[route];
       if (file) {
         if (req.method !== "GET" && req.method !== "HEAD") return json(405, { error: "Use GET." });
@@ -183,23 +233,26 @@ export function createPcRelay(o: PcRelayOptions) {
       try {
         switch (`${req.method} ${route.slice("/call/pc/".length)}`) {
           // ---- the computer ----
-          case "POST register": limit(`register ${source}`, 5); return json(200, register());
+          case "POST register": limit(`register ${source}`, 5); limit(`registered ${source}`, 40, DAY); return json(200, register());
           case "GET wait": {
             const pc = signedIn(req);
+            limit(`wait ${pc}`, 240);
             o.db.prepare("UPDATE phone_pcs SET seen = ? WHERE id = ?").run(now(), pc);
             const says = url.searchParams.get("live"); // said again with each question, so a restart of this server loses no call
-            if (says === "1") live.add(pc); else if (says === "0") live.delete(pc);
+            if (says) setLive(pc, says === "1");
             const items = await take(boxOf(pc), gone.signal);
-            return gone.signal.aborted || json(200, { items, tied: accountOf(pc) !== undefined });
+            return gone.signal.aborted || raw(200, `{"items":[${items.join()}],"tied":${shareOf(pc) === "tied"}}`);
           }
           case "POST send": {
-            const pc = signedIn(req), b = await body(), page = pages.get(String(b.page));
-            if (page?.pc === pc) put(page, b.data);
+            const pc = signedIn(req);
+            limit(`send ${pc}`, 120);
+            const b = await body(), page = pages.get(String(b.page));
+            if (page?.pc === pc) put(page, shareOf(pc), b.data ?? null);
             return json(200, { there: page?.pc === pc && now() - page.seen < AWAY_MS });
           }
-          case "POST code": return json(200, { code: newCode(signedIn(req)) });
-          case "POST live": { const pc = signedIn(req); if ((await body()).on === true) live.add(pc); else live.delete(pc); return json(200, {}); }
-          case "POST leave": { const pc = signedIn(req); live.delete(pc); pcs.delete(pc); o.db.prepare("DELETE FROM phone_pcs WHERE id = ?").run(pc); return json(200, {}); }
+          case "POST code": { const pc = signedIn(req); limit(`code ${pc}`, 10); return json(200, { code: newCode(pc) }); }
+          case "POST live": { const pc = signedIn(req); limit(`live ${pc}`, 30); return json(200, { on: setLive(pc, (await body()).on === true) }); }
+          case "POST leave": { const pc = signedIn(req); setLive(pc, false); drop(pcs.get(pc)?.items ?? []); pcs.delete(pc); o.db.prepare("DELETE FROM phone_pcs WHERE id = ?").run(pc); return json(200, {}); }
           // ---- the phone's page: it may knock, and the computer decides ----
           case "POST knock": {
             limit(`knock ${source}`, 120);
@@ -207,7 +260,7 @@ export function createPcRelay(o: PcRelayOptions) {
             const b = await body(), pc = String(b.pc), id = String(b.page);
             if (!ID.test(pc) || !ID.test(id) || b.data === undefined) throw new Refused(400, "That is not a request of this page.");
             if (!online(pc)) throw new Refused(404, "Your PC does not answer. It has to be on, with IMPEX running.");
-            for (const [k, p] of pages) if (now() - p.seen > AWAY_MS) pages.delete(k);
+            sweep();
             let page = pages.get(id);
             if (page && page.pc !== pc) throw new Refused(403, "Refused.");
             if (!page) {
@@ -215,7 +268,7 @@ export function createPcRelay(o: PcRelayOptions) {
               pages.set(id, page = { pc, items: [], seen: now() });
             }
             page.seen = now();
-            put(boxOf(pc), { t: "page", page: id, data: b.data } satisfies PcItem);
+            put(boxOf(pc), shareOf(pc), { t: "page", page: id, data: b.data } satisfies PcItem);
             return json(200, {});
           }
           case "GET hear": {
@@ -223,7 +276,7 @@ export function createPcRelay(o: PcRelayOptions) {
             const page = pages.get(url.searchParams.get("page") ?? "");
             if (!page) throw new Refused(404, "This page is too old. Open the link again.");
             const items = await take(page, gone.signal);
-            return gone.signal.aborted || json(200, { items, there: online(page.pc) });
+            return gone.signal.aborted || raw(200, `{"items":[${items.join()}],"there":${online(page.pc)}}`);
           }
           default: return json(404, { error: "Not found." });
         }

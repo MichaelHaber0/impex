@@ -1,5 +1,5 @@
 // The window of one call with the owner's phone (ADR-0457): Apple's FaceTime page, or a direct line to the page on the phone. Nobody sees it on
-// the computer; stage.js makes its picture and carries the sound. It ends when the phone is gone, was never let in, or Dive closes.
+// the computer; film.js makes the picture in a second one, and stage.js puts it and the sound into the page. It ends when the phone is gone, was never let in, or Dive closes.
 "use strict";
 const { BrowserWindow, session } = require("electron");
 const fs = require("node:fs");
@@ -21,14 +21,14 @@ const ALONE_MS = 3 * 60_000; // muted and in another app a phone may send nothin
 function createCall({ how, link, offer, on, page = APPLE }) {
   const facetime = how === "facetime";
   if (facetime && !isFaceTime(link)) throw new Error("not a FaceTime link");
+  const SIZE = facetime ? 720 : 1080;
   let over = false, at = "", joined = false, timer;
   const began = Date.now();
   let lineAt = Date.now(), line = "", flowAt = 0;
 
   const own = session.fromPartition(`impex-call-${began}`); // in memory only: nothing of a call is kept
   const ours = (url) => (facetime ? new URL(url || "about:blank").origin === page : isFileIn(__dirname, url));
-  // The film of the screen asks without a kind; "video" and "audio" are the real camera and microphone, which nobody here gets.
-  own.setPermissionRequestHandler((wc, perm, ok, d) => ok(perm === "media" && d.isMainFrame && !d.mediaTypes?.length && ours(wc.getURL())));
+  own.setPermissionRequestHandler((_wc, _perm, ok) => ok(false)); // the page gets a finished picture: no screen, no camera, no microphone
   own.setPermissionCheckHandler((wc, perm) => perm === "media" && ours(wc?.getURL()));
   if (facetime) own.setUserAgent(own.getUserAgent().replace(/ (?:Electron|impex[\w-]*)\/\S+/gi, ""), "en-US,en"); // its labels in English
   else own.webRequest.onBeforeRequest((d, go) => go({ cancel: !(isFileIn(__dirname, d.url) || /^(?:blob|data|devtools):/.test(d.url)) }));
@@ -38,6 +38,24 @@ function createCall({ how, link, offer, on, page = APPLE }) {
     webPreferences: { session: own, preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, backgroundThrottling: false, spellcheck: false, autoplayPolicy: "no-user-gesture-required" },
   });
   const wc = w.webContents;
+  const dark = session.fromPartition(`impex-film-${began}`), isFilm = (url) => isFileIn(__dirname, url);
+  // The film of the screen asks without a kind; "video" and "audio" are the real camera and microphone, which nobody here gets.
+  dark.setPermissionRequestHandler((from, perm, ok, d) => ok(perm === "media" && d.isMainFrame && !d.mediaTypes?.length && isFilm(from.getURL())));
+  dark.webRequest.onBeforeRequest((d, go) => go({ cancel: !(isFileIn(__dirname, d.url) || /^(?:blob|data|devtools):/.test(d.url)) }));
+  const film = new BrowserWindow({
+    show: false, width: 200, height: 200, skipTaskbar: true, focusable: false, title: "IMPEX on your iPhone",
+    webPreferences: { session: dark, preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, backgroundThrottling: false, spellcheck: false, autoplayPolicy: "no-user-gesture-required" },
+  });
+  film.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  film.webContents.on("will-navigate", (event) => event.preventDefault());
+  film.webContents.on("render-process-gone", () => end("The picture of the call stopped."));
+  film.on("closed", () => end("closed"));
+  let shownAt = 0; // when the page got a picture that it has not drawn yet
+  film.webContents.on("ipc-message", (_e, channel, m) => {
+    if (channel !== "dive-call" || !m || over || !isFilm(film.webContents.getURL())) return;
+    if (m.t === "up") { film.webContents.send("dive-call", { t: "size", size: SIZE }); on({ t: "up" }); }
+    if (m.t === "frame" && m.d instanceof ArrayBuffer && Date.now() - shownAt > 1000) { shownAt = Date.now(); toPage({ t: "frame", d: m.d }); }
+  });
   wc.setAudioMuted(true); // what the phone says is not played in the room
   wc.setWindowOpenHandler(() => ({ action: "deny" }));
   for (const e of ["will-navigate", "will-redirect"]) wc.on(e, (event, url) => { if (!ours(url)) event.preventDefault(); });
@@ -49,7 +67,7 @@ function createCall({ how, link, offer, on, page = APPLE }) {
     if (over) return;
     over = true;
     clearInterval(timer);
-    if (!w.isDestroyed()) w.destroy();
+    for (const each of [w, film]) if (!each.isDestroyed()) each.destroy();
     on({ t: "end", why, bad });
   }
   function reached(what) {
@@ -61,7 +79,7 @@ function createCall({ how, link, offer, on, page = APPLE }) {
   function heard(m) {
     switch (m.t) {
       case "sound": if (joined && m.d instanceof ArrayBuffer) on({ t: "sound", d: Buffer.from(m.d) }); break;
-      case "up": on({ t: "up" }); break;
+      case "drawn": shownAt = 0; break;
       case "flow": flowAt = Date.now(); break;
       case "line":
         line = String(m.state); lineAt = Date.now();
@@ -69,13 +87,15 @@ function createCall({ how, link, offer, on, page = APPLE }) {
         if (!facetime && line === "closed") end("The phone hung up.");
         break;
       // Only from the page of our own: Apple's page has no words to say for the owner.
-      case "ready": if (!facetime) send({ t: "offer", sdp: offer, ice: ICE }); break;
+      case "ready": if (!facetime) toPage({ t: "offer", sdp: offer, ice: ICE }); break;
       case "answer": if (!facetime) { reached("waiting"); on({ t: "answer", sdp: String(m.sdp) }); } break;
       case "text": if (!facetime && joined) on({ t: "text", text: String(m.text) }); break;
       case "failed": if (!facetime) end(`The line to your phone failed: ${m.why}`); break;
     }
   }
-  const send = (m) => { if (!over && !w.isDestroyed()) wc.send("dive-call", m); };
+  const toPage = (m) => { if (!over && !w.isDestroyed()) wc.send("dive-call", m); };
+  /** Only the voice goes to the page; the words and the place on the screen are part of the picture. */
+  const send = (m) => { if (m.t === "voice" || m.t === "hush") toPage(m); else if (!over && !film.isDestroyed()) film.webContents.send("dive-call", m); };
 
   let looking = false, clicked = 0, world;
   const ask = (method, params) => wc.debugger.sendCommand(method, params);
@@ -115,11 +135,12 @@ function createCall({ how, link, offer, on, page = APPLE }) {
 
   void (async () => {
     try {
+      await film.loadFile(path.join(__dirname, "film.html"));
       await w.loadURL("about:blank");
       wc.debugger.attach("1.3"); // the one way to be there before the page's own scripts
       await wc.debugger.sendCommand("Page.enable");
       await wc.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
-      await wc.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: STAGE.replace("/* global STAGE */", `const STAGE = ${JSON.stringify({ size: facetime ? 720 : 1080, fps: 12 })};`) });
+      await wc.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: STAGE.replace("/* global STAGE */", `const STAGE = ${JSON.stringify({ size: SIZE, fps: 12 })};`) });
       timer = setInterval(() => void step(), 700);
       if (facetime) await w.loadURL(link.replace(APPLE, page)); else await w.loadFile(path.join(__dirname, "line.html"));
     } catch (e) { if (!over) end(facetime ? "Apple's FaceTime page could not be opened." : `The call could not be opened: ${e.message}`); }

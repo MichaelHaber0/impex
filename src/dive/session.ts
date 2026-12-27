@@ -69,7 +69,7 @@ export type ToWindow =
   | { t: "acted"; taken?: true }
   | { t: "note"; text: string }
   /** While the screen is on the phone: passwords can be seen on it, or nobody can say whether some can. */
-  | { t: "cover"; on: boolean }
+  | { t: "cover"; on: boolean; until?: number }
   | { t: "settings"; settings: DiveSettings }
   | { t: "ping" }
   | { t: "end"; why: string };
@@ -116,7 +116,9 @@ const LISTED = 90;
 /** A picture is a moment older than the time it came onto the film. */
 const FILM_MS = 1000;
 /** How often it is asked whether the phone may show the screen. */
-const COVER_MS = 400;
+const COVER_MS = 200;
+/** Who does not answer within this does not know. */
+const COVER_WAIT_MS = 700;
 /** What cannot be done twice. */
 const DONE: Partial<Record<Kind, string>> = { send: "sent", delete: "deleted", pay: "paid", end: "ended" };
 /** So many steps for one wish are a long job: it becomes a goal, so that nothing ends it halfway. */
@@ -272,14 +274,17 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     void eyes.secret(now()).then(isUp, (e: unknown) => lost(e instanceof Error ? e.message : String(e), "did not start"));
   }
   /** What the phone shows is a film, so it is asked again and again; other people may be in that call. */
-  let onPhone = false, covered: boolean | undefined, asks: NodeJS.Timeout | undefined;
+  let onPhone = false, clearAt: number | undefined, asks: NodeJS.Timeout | undefined;
   async function watchFilm(): Promise<void> {
     clearTimeout(asks);
     if (closed || !onPhone) return;
     openEyes();
-    const cover = eyes ? handsGone !== undefined || (await eyes.secret(now()).then(Boolean, () => true)) : false;
+    // Said each time: `until` is the moment up to which no passwords could be seen, without a gap since the last one. The film shows nothing newer.
+    const at = now();
+    const seen = !eyes || handsGone !== undefined ? "?" : await Promise.race([eyes.secret(clearAt ?? at).catch(() => "?"), sleep(COVER_WAIT_MS).then(() => "?")]);
     if (closed || !onPhone) return;
-    if (cover !== covered) say({ t: "cover", on: covered = cover });
+    clearAt = seen ? undefined : at;
+    say({ t: "cover", on: Boolean(seen), ...(seen ? {} : { until: at }) });
     clearTimeout(asks);
     asks = setTimeout(() => void watchFilm(), COVER_MS);
     asks.unref();
@@ -836,7 +841,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         case "text": typed(m.text, m.from === "phone"); break;
         case "typing": writes(m.on); break;
         case "stop": stop(); break;
-        case "phone": onPhone = m.on; covered = undefined; void watchFilm(); break;
+        case "phone": onPhone = m.on; clearAt = undefined; void watchFilm(); break;
         case "review": reviews.get(m.id)?.answer(m.ok ? "yes" : "no"); break;
         case "settings": try { change(m.change); } catch (e) { say({ t: "note", text: e instanceof Error ? e.message : String(e) }); } break;
       }
