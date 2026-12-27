@@ -1,10 +1,12 @@
 // Bugs from Grok's notes on GitHub (E-2235). Mocked: models. The server and the files are real, in a temporary folder.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
-import { formatError } from "../../src/cli/commands.ts";
+import { formatError, processLine } from "../../src/cli/commands.ts";
+import { hereNote, pathsIn } from "../../src/cli/here.ts";
 import { STATIC_PAGES, startHttpServer } from "../../src/http/server.ts";
 import { ModelError } from "../../src/models/errors.ts";
 import { inWorkspace } from "../../src/tools/builtin/data.ts";
@@ -85,4 +87,33 @@ test("GitHub 224: a file under a /workspace this machine really has is that file
   assert.equal(inWorkspace(ws, "/workspace/quotes/acme.docx"), path.join(ws, "quotes", "acme.docx"));
   assert.equal(inWorkspace(ws, "workspace/shop/sales.csv"), path.join(ws, "shop", "sales.csv"), "without the first slash it is always IMPEX's");
   assert.equal(inWorkspace(ws, "/workspace"), ws);
+});
+
+test("GitHub 229: the terminal says where a file really is, and the model is told which files he names are there", async () => {
+  const input = { workspace: "", path: "qa-work/todo.txt", content: "Water plants\nBook flight\n" }, said = { reply: "Created qa-work/todo.txt." };
+  const steps = [{ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "a", name: "workspace_write", input }] }, said, said, said];
+  const { app, gemini, groq } = testApp({ gemini: steps, groq: steps });
+  const ws = app.workspaces.create({ title: "Notes" });
+  input.workspace = ws.id;
+  const out: string[] = [];
+  await processLine(app, { session: app.orchestrator.createSession() }, "Create a file qa-work/todo.txt containing two lines: 'Water plants' and 'Book flight'.", { out: (s) => out.push(s), err: (s) => out.push(s) }, undefined, async () => true);
+  const file = path.join(ws.filesDir, "qa-work", "todo.txt");
+  assert.ok(fs.existsSync(file));
+  assert.ok(out.some((l) => l.includes(file)), out.join("\n"));
+  assert.match(JSON.stringify([...gemini.calls, ...groq.calls][0]!.system), /Not there now: qa-work\/todo\.txt/);
+});
+
+test("GitHub 229: paths in his words", (t) => {
+  assert.deepEqual(pathsIn("Dedupe ./qa-work/groceries.csv, then mail bob@x.com about https://a.com/b.csv and /etc/hosts."), ["./qa-work/groceries.csv"]);
+  assert.deepEqual(pathsIn("What is 3.5 times 2? He/she said and/or."), []);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-here-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "list.csv"), "a\n");
+  assert.match(hereNote("total list.csv", dir)!, new RegExp(`list\\.csv = .*list\\.csv`));
+  assert.match(hereNote("total ./other/list.csv", dir)!, /Not there now: \.\/other\/list\.csv.*never make up/);
+  assert.equal(hereNote("What is node.js?", dir), undefined);
+  assert.equal(hereNote("Good morning", dir), undefined);
+  const t0 = performance.now();
+  pathsIn("./a".repeat(20_000)); pathsIn("a.b ".repeat(20_000)); pathsIn(".".repeat(60_000));
+  assert.ok(performance.now() - t0 < 500);
 });

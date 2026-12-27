@@ -8,6 +8,7 @@ import { describeGoal } from "../goals/tools.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { describeRepeat } from "../scheduler/store.ts";
+import { filesFooter, hereNote, whereFilesAre } from "./here.ts";
 import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type HandleOptions, type Plan, type PlanStep } from "../orchestrator.ts";
 
 export interface CliState {
@@ -411,7 +412,9 @@ export async function processLine(
   if (note) io.out(note);
   if (heard.act && !heard.text) return "continue";
   try {
+    const hint = hereNote(heard.text);
     const r = await app.orchestrator.handle(state.session, heard.text, {
+      ...(hint ? { systemHint: hint } : {}),
       ...(state.piped ? {} : { fullAccess: app.safeword.access.forTask("terminal") }),
       ...(signal ? { signal } : {}),
       freeOnly: true,
@@ -423,6 +426,7 @@ export async function processLine(
       ...(ask ? { ask } : {}),
     });
     if (r.text) io.out(r.text);
+    for (const l of filesFooter(whereFilesAre(r.steps, app.workspaces.root))) io.out(l);
     for (const n of [...r.notices, ...notPaidHere(app, input.text)]) io.out(`! ${n}`);
     io.out(formatFooter(r));
   } catch (e) {
