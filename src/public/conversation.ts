@@ -757,7 +757,7 @@ export class PlatformChat {
       const forgot: Forgot = { conversation, mine, lines: [] };
       // A picture or a file can carry instructions too: from here the web rules apply (no planted memories or reminders).
       if (images.length || fileTexts.length || plan?.outside) web.tainted = true;
-      for (const f of fileTexts) messages.push({ role: "user", text: web.wrap(`file ${f.name}`, f.text) });
+      for (const f of fileTexts) messages.push({ role: "user", text: web.wrapFile(f.name, f.text) });
       if (bg?.earlier) { web.goOnFrom(bg.earlier); web.tainted = true; messages.push({ role: "user", text: web.wrap("the earlier steps of this job", bg.earlier) }); }
       const files = new TurnFiles(fileTexts), made: MadeShortcut[] = [];
       // Feedback (ADR-0172): rules over the user's own words, no model call. A clear wish is recorded here, before the model
