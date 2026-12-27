@@ -35,7 +35,8 @@ export const FromWindow = z.discriminatedUnion("t", [
    *  then, where there is no Windows helper that looks. */
   z.object({ t: z.literal("frame"), d: z.string().max(3_000_000), all: z.boolean().optional(), look: z.number().optional(), at: z.number().optional(), windows: z.array(z.string().max(1000)).max(1000).optional() }),
   z.object({ t: z.literal("screen"), screen: ScreenShape, n: z.number().int(), all: z.array(ScreenShape).max(16).optional(), look: z.number().optional() }),
-  z.object({ t: z.literal("text"), text: z.string().trim().min(1).max(8000) }),
+  /** `from`: written on the user's phone (ADR-0457), not at this computer. */
+  z.object({ t: z.literal("text"), text: z.string().trim().min(1).max(8000), from: z.literal("phone").optional() }),
   /** The user is writing into the bar's box: the keyboard is theirs until it says off. What they wrote goes before that. */
   z.object({ t: z.literal("typing"), on: z.boolean() }),
   z.object({ t: z.literal("stop") }),
@@ -150,7 +151,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   let lastWords = now();
   let seq = 0;
   const looks = new Map<number, (ok: boolean) => void>();
-  const reviews = new Map<number, { kind: Kind; answer(a: Answer): void; wait(forGood?: true): void; goOn(): void }>();
+  const reviews = new Map<number, { kind: Kind; clickOnly(): boolean; answer(a: Answer): void; wait(forGood?: true): void; goOn(): void }>();
   let settling: NodeJS.Timeout | undefined, settled: NodeJS.Timeout | undefined;
   let idle: Array<(ok: boolean) => void> = [];
   let taken = false; // the user has the mouse or the keyboard right now
@@ -393,7 +394,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (more) settling = setTimeout(decide, SENTENCE_MS); else decide();
   }
 
-  function typed(whole: string): void {
+  function typed(whole: string, phone = false): void {
     const slash = /^\s*\/goal\b[\s:]*/i, asGoal = slash.test(whole);
     const text = unsaid(whole).replace(slash, "");
     if (asGoal && !text.trim()) return say({ t: "note", text: goal.on ? `I'm working on: ${goal.words.slice(0, 120)}` : "Write the goal behind /goal, for example: /goal win a game of Solitaire" });
@@ -403,7 +404,11 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     sentence = undefined;
     if (saysStop(text)) return stop();
     lastWords = now();
-    if (reviews.size && yes(text)) return answerAll("yes");
+    if (reviews.size && yes(text)) {
+      // Money, and whatever else waits for a click, is never let go from afar: a yes there needs somebody at the computer.
+      if (phone && [...reviews.values()].some((r) => r.clickOnly())) return say({ t: "note", text: "This one needs your click at the PC." });
+      return answerAll("yes");
+    }
     const toQuestion = reviews.size > 0 && saysNo(text) && !takesBack(text); // a no to the question is none to the goal
     answerAll(saysNo(text) ? "no" : "words");
     said.push({ at: now(), text });
@@ -509,7 +514,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       };
       let waits = r.hold, forGood = r.hold;
       const turn = (to: boolean) => { if (waits === to || forGood) return; waits = to; count(to); say({ t: "review", id: n, what: r.what, hold: to, seconds: r.seconds }); };
-      reviews.set(n, { kind: r.kind, answer, wait(always) { turn(true); if (always) forGood = true; }, goOn: () => turn(writing) });
+      reviews.set(n, { kind: r.kind, clickOnly: () => forGood || r.kind === "pay", answer, wait(always) { turn(true); if (always) forGood = true; }, goOn: () => turn(writing) });
       count(r.hold);
       if (writing) turn(true);
     });
@@ -807,7 +812,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         case "mic": if (!m.on) brain?.micOff(); break;
         case "frame": void frame(m); break;
         case "screen": screen = m.screen; if (m.all) screens = m.all; listed = new Map(); gone?.(); gone = undefined; break;
-        case "text": typed(m.text); break;
+        case "text": typed(m.text, m.from === "phone"); break;
         case "typing": writes(m.on); break;
         case "stop": stop(); break;
         case "review": reviews.get(m.id)?.answer(m.ok ? "yes" : "no"); break;
