@@ -63,6 +63,7 @@ Format:
 - Verified live: all 129 through IMPEX's adapter on GitHub's Arm machines (`docs/evals/own-models-2026-12-27.md`), install.sh on Ubuntu 24.04 Arm, IMPEX with only this
   server, connect and disconnect in a browser. Mocked: create.sh (a stand-in for `oci`). Review by a second Claude: 7 findings, all fixed with tests.
 - Not verified: a real Oracle account, speed on 2 cores (E-2184). Next: the owner runs the one line in `docs/model-host.md`, once this is on main.
+- Added after #361: Caddy starts again by itself (its unit gave up when port 443 was taken for a moment); the setup job holds the port and kills Caddy to prove it.
 
 ## 2026-12-27: attachments, scans and photos of paper are read (Claude Code, branch claude/project-thread-yj3luv; GitHub 214, 215; E-2225, E-2226)
 - Changed: `email_read` opens an attachment (`src/email/files.ts`, `gmail.ts`); `read_document` reads scans and pictures (`src/tools/scan.ts`); public number: the first two pages of a scanned PDF (`src/public/media.ts`, `conversation.ts`); `ModelRequest.mustSee`: the router asks only a model that sees, or says there is none.
