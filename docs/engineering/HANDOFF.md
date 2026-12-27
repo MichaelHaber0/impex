@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: IMPEX Dive no longer misses a password window while other windows come and go (Claude Code, branch claude/project-thread-ldmy06, PR #362)
+- Changed: `src/dive/windows/Hands.cs` (two equal walks through the windows, what is seen after the question counts), `session.ts` ("remember"), `scripts/dive-hands-check.ts` (E-1837, E-1838).
+- Verified on GitHub's Windows: without the repair 13 of 7,573 questions missed the window, with it none in the same 5 s trial. Dive's unit tests pass.
+- Not verified: the owner's PC, Google's real model, a real microphone (E-1800).
+
 ## 2026-12-27: release after PR 352 joined: PRs 346, 347, 348, 349, 351 and E-2204 (Claude Code, branch claude/project-thread-t0uwg2)
 - PR 352 is live on the server since 03:36 UTC (d3b5be8f); the owner's PC was offline and still runs bef5c599.
 - `scripts/rehearse-owner.ts` from d3b5be8f to this join and back: every check passed. Scripted models only.
@@ -214,11 +219,4 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Verified: update logic 261 checks, one with a real Sigstore proof; the rest on a Windows runner in PR 270 (its checks say what passed).
 - Not verified: a person's own PC, the Windows warning, a model's answer in an installed copy.
 - Owner said yes 2026-12-24 23:15Z. Open: the first release BEFORE the page goes on the site, or the button leads nowhere.
-
-## 2026-12-24: the paid Claude help after its independent review (Claude Code, branch claude/project-thread-4ky1uc, PR 253; E-1900..E-1909)
-- Why: the reviewer found rare cases in which the total could be passed, and unclear rules about whose words count and how the key is kept. No key was ever entered.
-- Changed: `src/models/paid/{spend,claude,key,lock}.ts` (pairs stay pairs, compare after every start, locked key), `src/brain/paid-words.ts` (his words, his no), `src/bridge.ts`, `src/goals/`, `src/maintenance/`, `src/cli/` (the no goes along).
-- Verified: tests for every finding, new lines broken on purpose, the reviewer's scripts again; all mocked. Not verified: anything live, Windows' lock by hand.
-- Deploy: never delete `data/claude-spend.jsonl` or `data/claude-spend.json`; `IMPEX_PC_TOKEN` on the server must be the PC's `IMPEX_API_TOKEN`, it also opens the key.
-- Open: E-1905 (needs ADR-0408 on main, before any key is entered), E-1892. Free here: E-1896..E-1899, ADR 0403.
 
