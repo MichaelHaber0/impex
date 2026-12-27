@@ -4,10 +4,10 @@
 #   bash <(curl -fsSL https://raw.githubusercontent.com/MichaelHaber0/impex/main/deploy/model-host/create.sh)
 #
 # With --unattended at the end it does not wait for a free server itself: it lets your running server ask (ask.mjs), so the page
-# can be closed.
+# can be closed. It also lets Oracle keep copies of your running server's whole disk, at most 4 of the 5 that are free.
 #
 # It never goes above the free allowance: 2 Arm cores and 12 GB of memory in all, and 200 GB of disk in all, counting what
-# you have already. If that is used up, it stops and says so. It changes nothing of the servers you have.
+# you have already. If that is used up, it stops and says so. It changes nothing on the servers you have.
 set -euo pipefail
 NAME=impex-models
 FREE_CORES=2; FREE_MEMORY=12; FREE_DISK=200; LEAST_DISK=50; MOST_DISK=150
@@ -56,6 +56,43 @@ ${ip//./-}.sslip.io:$(cat "$KEYFILE")
 "
   exit 0
 }
+# Names what this account may have that costs money; nothing for one that Oracle keeps inside the free kinds.
+paid_kinds() {
+  local limits some more
+  limits="$(list limits value list --compartment-id "$TENANCY" --service-name compute)" || return 1
+  some="$(jq -r '[.data[] | select((.name | test("(core|gpu|bm|dvh|vm).*count")) and (.name | test("-a1-|micro|reserv|regional") | not) and (.value // 0) > 0) | .name] | unique | join(" ")' <<<"$limits")" || return 1
+  # A free account has 2 cores of the free kind, older ones 4. More than that is an account that pays for the rest.
+  more="$(jq -r '[.data[] | select((.name | test("^standard-a1-core.*count")) and (.value // 0) > 4) | " \(.name)=\(.value)"] | unique | join("")' <<<"$limits")" || return 1
+  printf '%s' "$some$more"
+}
+# Oracle copies the running server's whole disk by itself: one a day kept a day, one a week kept eight days, so never more than 4 at once.
+# It is extra: when a step fails it says so, and everything else goes on. (Every step returns by itself: bash ignores "set -e" in here.)
+copies() {
+  local paid server volume has c n used=0 policy
+  paid="$(paid_kinds)" || return 1
+  [ -z "$paid" ] || { echo "No daily copies of your server: this account may also have things that cost money."; return 0; }
+  server="$(jq -c --arg n "$NAME" '[.[] | select(."lifecycle-state"=="RUNNING" and ."display-name"!=$n)] | if length == 1 then .[0] else empty end' <<<"$SERVERS")" || return 1
+  [ -n "$server" ] || { echo "No daily copies: they are set up for an account with one running server only."; return 0; }
+  volume="$(list compute boot-volume-attachment list --compartment-id "$(jq -r '."compartment-id"' <<<"$server")" --availability-domain "$(jq -r '."availability-domain"' <<<"$server")" --instance-id "$(jq -r .id <<<"$server")" | jq -r '[.data[] | select(."lifecycle-state"=="ATTACHED")][0]."boot-volume-id" // empty')" || return 1
+  [ -n "$volume" ] || return 1
+  has="$(o bv volume-backup-policy-assignment get-volume-backup-policy-asset-assignment --asset-id "$volume")" || return 1
+  [ -n "$has" ] || has='{"data":[]}'
+  has="$(jq '.data | length' <<<"$has")" || return 1
+  [ "$has" = 0 ] || { echo "Copies of your server's disk are set up already."; return 0; }
+  for c in $COMPARTMENTS; do
+    n="$(list bv boot-volume-backup list --compartment-id "$c" | jq '[.data[] | select(."lifecycle-state" | test("^TERMINAT") | not)] | length')" || return 1; used=$((used + n))
+    n="$(list bv backup list --compartment-id "$c" | jq '[.data[] | select(."lifecycle-state" | test("^TERMINAT") | not)] | length')" || return 1; used=$((used + n))
+  done
+  [ "$used" -le 1 ] || { echo "No daily copies: $used of the 5 free ones are in use already."; return 0; }
+  policy="$(list bv volume-backup-policy list --compartment-id "$TENANCY" | jq -r '[.data[] | select(."display-name"=="impex-copies")][0].id // empty')" || return 1
+  if [ -z "$policy" ]; then
+    policy="$(o bv volume-backup-policy create --compartment-id "$TENANCY" --display-name impex-copies --schedules '[{"backupType":"INCREMENTAL","period":"ONE_DAY","offsetType":"STRUCTURED","hourOfDay":9,"timeZone":"UTC","retentionSeconds":86400},{"backupType":"INCREMENTAL","period":"ONE_WEEK","offsetType":"STRUCTURED","dayOfWeek":"SUNDAY","hourOfDay":7,"timeZone":"UTC","retentionSeconds":691200}]' | jq -r '.data.id // empty')" || return 1
+    [ -n "$policy" ] || return 1
+  fi
+  o bv volume-backup-policy-assignment create --asset-id "$volume" --policy-id "$policy" >/dev/null || return 1
+  echo "Oracle now copies your running server's whole disk every night, for free."
+}
+with_copies() { [ -z "$UNATTENDED" ] || copies || echo "The daily copies could not be set up this time. Nothing else depends on them; the same line tries again."; }
 KEYFILE="$HOME/.impex-models-key"
 
 say "Looking at what your account uses already ..."
@@ -66,7 +103,7 @@ SERVERS="$(servers)" || stop "$UNSURE"
 MADE="$(ours)"
 if [ -n "$MADE" ]; then
   # Made by an earlier run that was cut off: its password is still here, so only the last line is missing.
-  [ -s "$KEYFILE" ] && { say "The server is there already. Nothing was changed."; finish "$MADE"; }
+  [ -s "$KEYFILE" ] && { say "The model server is there already."; with_copies; finish "$MADE"; }
   stop "there is a server named $NAME already, and its password is not in this Cloud Shell. Nothing was changed."
 fi
 DISK=0
@@ -123,12 +160,9 @@ START
 
 # Lets the account's running servers ask for this one server, for 30 days, and nothing else. The exact order lies in a private bucket.
 unattended() {
-  local limits paid until rule group policy when askers
+  local paid until rule group policy when askers
   # Whoever may ask for a server could ask for a bigger one. So only in an account that cannot have one that costs money.
-  limits="$(list limits value list --compartment-id "$TENANCY" --service-name compute)" || stop "$UNSURE"
-  paid="$(jq -r '[.data[] | select((.name | test("(core|gpu|bm|dvh|vm).*count")) and (.name | test("-a1-|micro|reserv|regional") | not) and (.value // 0) > 0) | .name] | unique | join(" ")' <<<"$limits")" || stop "$UNSURE"
-  # A free account has 2 cores of the free kind, older ones 4. More than that is an account that pays for the rest.
-  paid="$paid$(jq -r '[.data[] | select((.name | test("^standard-a1-core.*count")) and (.value // 0) > 4) | " \(.name)=\(.value)"] | unique | join("")' <<<"$limits")" || stop "$UNSURE"
+  paid="$(paid_kinds)" || stop "$UNSURE"
   [ -z "$paid" ] || stop "this account may also have servers that cost money ($paid), so your server gets no right to ask. Nothing was made. Tell IMPEX's developer this line; the way with the open page still works."
   until="$(date -u -d '+30 days' +%Y-%m-%dT%H:%MZ)"
   askers="$(jq -r '[.[] | select(."lifecycle-state"=="RUNNING") | "instance.id = '"'"'\(.id)'"'"'"] | join(", ")' <<<"$SERVERS")"
@@ -154,6 +188,8 @@ unattended() {
   policy="$(list iam policy list --compartment-id "$TENANCY" --name "$NAME-ask" | jq -r '.data[0].id // empty')"
   if [ -z "$policy" ]; then o iam policy create --compartment-id "$TENANCY" --name "$NAME-ask" --description "May ask for IMPEX's free model server until $until" --statements "file://$DIR/policy.json" >/dev/null
   else o iam policy update --policy-id "$policy" --statements "file://$DIR/policy.json" --version-date "" --force >/dev/null; fi
+  say "Looking after copies of the server you have ..."
+  with_copies
   say "THAT IS ALL. You can close this page: your server asks Oracle every few minutes from now on, day and night
 (if it had stopped before, within six hours). When the free server is there, IMPEX tells you;
 then paste this same line once more, and it prints the last line for IMPEX."

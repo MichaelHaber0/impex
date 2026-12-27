@@ -68,6 +68,20 @@ test("ambiguous send: with two accounts and no account named, nothing is sent fr
   assert.ok(s.nothingSent());
 });
 
+test("\"me\" is his main mailbox: to himself alone the main account sends unasked, with somebody else the account is still asked for (E-2319)", async () => {
+  const s = setup(), mail = { subject: "Buy milk", body: "Buy milk" };
+  assert.equal((await s.run("email_send", { to: "me", ...mail })).isError, false);
+  assert.deepEqual(s.main.calls.sent, [{ to: "michael@gmail.com", ...mail }]);
+  assert.equal((await s.run("email_send", { account: "saunders", to: "Me", ...mail })).isError, false);
+  assert.deepEqual(s.saunders.calls.sent, [{ to: "michael@gmail.com", ...mail }]);
+  assert.match((await s.run("email_send", { to: "me, bob@x.com", ...mail })).text, /say which one to send from/);
+  assert.equal((await s.run("email_draft", { account: "main", to: "bob@x.com", cc: "myself", ...mail })).isError, false);
+  assert.deepEqual(s.main.calls.drafts, [{ to: "bob@x.com", cc: "michael@gmail.com", ...mail }]);
+  const alone = setup({ noMain: true });
+  assert.equal((await alone.run("email_send", { to: "me", ...mail })).isError, false);
+  assert.equal(alone.saunders.calls.sent[0]!.to, "sales@saunders.test");
+});
+
 test("missing account: an unknown label or address is refused and lists the real ones", async () => {
   const s = setup();
   const r = await s.run("email_send", { account: "work", to: "bob@x.com", subject: "Hi", body: "Hello" });

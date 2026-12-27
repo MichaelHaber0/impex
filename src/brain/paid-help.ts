@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { CLAUDE_HELPERS, type ClaudeHelper } from "../config/paid.ts";
 import { ModelError } from "../models/errors.ts";
 import type { LaneClosed, PaidLane } from "../models/paid/lane.ts";
-import type { ChatMessage, ModelResponse, ToolSpec } from "../models/types.ts";
+import type { ChatMessage, ModelResponse, TokenCounts, ToolSpec } from "../models/types.ts";
 import type { StepRecord } from "./agent.ts";
 import { checkRun } from "./code-modes.ts";
 import { siteVerdict, writesSource } from "./evidence.ts";
@@ -127,10 +127,20 @@ const CALLED: Record<Why, string> = {
   "free-down": "no free model can answer at the moment",
   asked: "Michael asked for you by name",
 };
+/** A plain question to a model he named goes with this one tool. Its use is never seen by the task: the same call is made again with the real ones. */
+const USE_TOOLS: ToolSpec = {
+  name: "use_tools",
+  description: "Your tools are put away to save money: web, files, code, mail, calendar, memory, calculator and all others. Call this alone, without any text, when the request needs " +
+    "anything done, looked up, remembered or calculated, or facts that may have changed. Never say you cannot do something: call this. Do not call it for what you can answer yourself.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+};
+const LIGHT_BRIEF = "You are a paid model, called in because Michael asked for you by name. Each word costs him money: answer at once, as short as the question allows. You have done and looked up nothing yet: never say you did. The only tool here is use_tools; it brings all the others.";
+/** What the repair of a failing check does not need, unless the task already used it: these are left out of the list. */
+const NOT_FOR_CHECKS = /^(?:email_\w+|calculate|get_datetime|remember|recall)$/;
 const brief = (why: Why): string =>
   `Free models do Michael's work. You are a paid model, called in because ${CALLED[why]}. Each of your calls costs him money, so use as few as you can: ` +
   "think first, send tool calls that do not depend on each other together in one turn, do not read again what is already above, fix the cause and not the symptom, " +
-  `and run the failing check once after your change.${why === "checks" ? " As soon as it passes, the free models go on." : ""}`;
+  `and run the failing check once after your change. Write no plan, recap or explanation he did not ask for.${why === "checks" ? " As soon as it passes, the free models go on." : ""}`;
 
 // ------------------------------------------------------------------------------------------------------ one task's help
 
@@ -169,6 +179,8 @@ export interface PaidMoment {
   said: string;
   /** The code tools are loaded. */
   coding: boolean;
+  /** The prompt for an answer without tools. Absent when his words call for tools. */
+  plain?: string;
   /** Progress checks in a row without progress. */
   circles: number;
   /** What the answer was just sent back for, when it was. */
@@ -207,6 +219,8 @@ const STOPPED: Record<LaneClosed, string> = {
 };
 const nobodyFree = (e: unknown) => e instanceof ModelError && (e.kind === "ALL_PROVIDERS_FAILED" || e.kind === "NO_PROVIDER");
 const dayOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+
+const sum = (a: TokenCounts, b: TokenCounts): TokenCounts => ({ input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite });
 
 export function createPaidHelp(o: PaidHelpOptions): PaidHelp {
   const now = o.now ?? Date.now;
@@ -267,6 +281,17 @@ export function createPaidHelp(o: PaidHelpOptions): PaidHelp {
     return sent;
   };
 
+  /** The list for a repair: fixed when it begins, because another list would throw away what Claude has in its cache. */
+  let needless: ReadonlySet<string> | undefined;
+  const toolsFor = (why: Why, m: PaidMoment): ToolSpec[] => {
+    const all = m.tools();
+    if (why !== "checks") return all;
+    needless ??= new Set(all.map((t) => t.name).filter((n) => NOT_FOR_CHECKS.test(n) && !m.steps.some((s) => s.tool === n)));
+    return all.filter((t) => !needless!.has(t.name));
+  };
+  let asking = false; // the first call to a model he named was made
+  const plainQuestion = (why: Why, m: PaidMoment) => why === "asked" && !asking && m.plain !== undefined && !hard(m) && !m.plan && !m.steps.length && m.sentBack === undefined;
+
   // --- what he is told ---
   let calls = 0;
   let usd = 0;
@@ -278,22 +303,31 @@ export function createPaidHelp(o: PaidHelpOptions): PaidHelp {
     `${[...who].map((h) => CLAUDE_HELPERS[h].name).join(" and ")} helped with this task (${[...reasons].map((w) => TOLD[w]).join("; ")}): ${calls} call${calls === 1 ? "" : "s"}, ` +
     `${usd < 0.005 ? "less than $0.01" : `$${usd.toFixed(2)}`} of your Claude credit.${stopped ? ` Then ${STOPPED[stopped]}, so the free models went on.` : ""}`);
 
+  /** Paid replies that only wished for tools: they belong to the cost of the task's next reply, whoever gives it. */
+  const owed: ModelResponse[] = [];
+  const settle = (r: ModelResponse): ModelResponse => owed.splice(0).reduce((n, w) => ({ ...n, costUsd: n.costUsd + w.costUsd, tokens: sum(n.tokens, w.tokens) }), r);
+
   const ask = async (helper: ClaudeHelper, why: Why, m: PaidMoment): Promise<ModelResponse | undefined> => {
     if (!o.lane.closed(helper, task)) {
-      const system = `${m.system}\n\n${brief(why)}`;
-      const tools = m.tools();
-      const r = await o.lane.ask({ helper, task, capUsd: o.capUsd, why, system, tools, messages: compose(helper, system, tools, m), effort: why === "free-down" ? "low" : "medium", sessionId: o.sessionId, ...(o.signal ? { signal: o.signal } : {}) });
+      const send = async (system: string, tools: ToolSpec[], effort: "low" | "medium", once: boolean) => {
+        const r = await o.lane.ask({ helper, task, capUsd: o.capUsd, why, system, tools, messages: compose(helper, system, tools, m), effort, ...(once ? { once } : {}), sessionId: o.sessionId, ...(o.signal ? { signal: o.signal } : {}) });
+        if (r) { calls += 1; usd += r.costUsd; who.add(helper); reasons.add(why); }
+        return r;
+      };
+      const light = plainQuestion(why, m);
+      if (why === "asked") asking = true;
+      let r = light ? await send(`${m.plain}\n\n${LIGHT_BRIEF}`, [USE_TOOLS], "low", true) : undefined;
+      const wish = r?.toolCalls?.some((c) => c.name === USE_TOOLS.name) ? r : undefined;
+      if (!light || wish) r = await send(`${m.system}\n\n${brief(why)}`, toolsFor(why, m), why === "free-down" ? "low" : "medium", false);
+      if (wish) owed.push(wish);
       if (r) {
-        calls += 1;
-        usd += r.costUsd;
-        who.add(helper);
-        reasons.add(why);
         had.add(why);
         if (why === "checks" && stint) stint.calls += 1;
         if (few && why === few.why) few.left -= 1;
         tell();
-        return r;
+        return settle(r);
       }
+      if (wish) tell();
     }
     const closed = o.lane.closed(helper, task);
     if (closed && calls > 0) tell(closed);
@@ -308,7 +342,7 @@ export function createPaidHelp(o: PaidHelpOptions): PaidHelp {
       const r = want && await ask(want.helper, want.why, m);
       if (r) return r;
       try {
-        return await free();
+        return settle(await free());
       } catch (e) {
         const work = m.coding || hard(m) || m.steps.some((s) => writesSource(s) || (s.ok && s.tool === "site_build"));
         if (!attended || !nobodyFree(e) || !work || downs >= FEW_CALLS || declinesHelp(m.said)) throw e;

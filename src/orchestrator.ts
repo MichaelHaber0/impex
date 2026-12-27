@@ -35,7 +35,7 @@ import { settleActions, wasCutOff } from "./brain/carry-on.ts";
 export type { Plan, PlanStep } from "./brain/plan.ts";
 import { applyPlanUpdate, planFromObjective, PLAN_TOOL, type Plan } from "./brain/plan.ts";
 import { checkCompletion, describeOpen } from "./brain/verifier.ts";
-import { asksToRehearse, goesAhead, playback, REHEARSAL_PROMPT, rehearsing, showPlan, somethingElse, stillRehearsal, type Rehearsals, type Rehearsed } from "./brain/rehearsal.ts";
+import { asksToRehearse, goesAhead, playback, REHEARSAL_PROMPT, rehearsing, sendsIt, showPlan, somethingElse, stillRehearsal, type Rehearsals, type Rehearsed } from "./brain/rehearsal.ts";
 import { DEEP_CODE_PROMPT, ULTRA_CODE_PROMPT, codeModes, deepLimits } from "./brain/code-modes.ts";
 import { own, ownerName } from "./shared/owner.ts";
 export { PROVIDER_NAMES };
@@ -504,7 +504,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
   /** Carries out what a rehearsal showed (ADR-0438): the loop, the rules and the questions of any task, with the list in the place of a model. */
   async function playOut(session: Session, rawText: string, h: HandleOptions, plan: Rehearsed, wants: (n: number) => boolean): Promise<Reply> {
     const words = `${plan.said}\n\n${rawText}`, play = playback(plan, wants), all = () => [...session.messages.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text)), rawText];
-    const origin: TaskOrigin = { said: [rawText, plan.said], wrote: [plan.said, rawText], request: () => [plan.said, rawText], everWrote: all, freeOnly: true };
+    const origin: TaskOrigin = { said: [rawText, plan.said], wrote: [plan.said, rawText], request: () => [plan.said, rawText], everWrote: all, freeOnly: true, listed: true };
     opts.rehearsals!.store.forget(session.id); // whatever happens now, it does not run a second time
     const r = await runWithOrigin(origin, () => runTask({
       router: play.router, tools: opts.tools, logger: opts.logger, system: "", ...(opts.grants ? { grants: opts.grants } : {}), autonomy: autonomyNow(),
@@ -543,7 +543,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // An inline reply to something else is about that, whatever its words.
       const showed = his && !elsewhere ? opts.rehearsals!.store.open(session.id, session.messages.findLast((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text) : undefined;
       const begun = Boolean(opts.rehearsals) && session.messages[taskStart]?.rehearsal === true;
-      const goes = showed && !h.rehearse && !h.images?.length ? goesAhead(rawText, showed.asks, Math.max(...showed.steps.map((s) => s.n))) ?? (!begun && isContinuation(rawText) ? () => true : undefined) : undefined;
+      const goes = showed && !h.rehearse && !h.images?.length ? goesAhead(rawText, showed.asks, Math.max(...showed.steps.map((s) => s.n))) ?? (sendsIt(rawText, showed.steps) || (!begun && isContinuation(rawText)) ? () => true : undefined) : undefined;
       if (showed && goes && showed.steps.some((s) => !s.done && goes(s.n))) return playOut(session, rawText, h, showed, goes);
       const first = his && (h.rehearse === true || asksToRehearse(rawText));
       // What he wanted to see first is not done unseen: until he lets it go, what he says is about it, unless it is plainly something else.
@@ -631,7 +631,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       };
       const memory = [opts.memoryBlock?.(query, session.id, h.request, asked) ?? "", skillsText, opts.lessonsBlock?.(query, session.id) ?? ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): fewer notes, the skills and playbooks on offer, no lessons (advice, not rules).
-      const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id, h.request), skillsText].filter(Boolean).join("\n\n") : memory;
+      const compactNotes = compactBase === undefined ? "" : opts.compactMemoryBlock?.(query, session.id, h.request) ?? memory;
+      const compactMemory = compactBase === undefined || !opts.compactMemoryBlock ? compactNotes : [compactNotes, skillsText].filter(Boolean).join("\n\n");
       const earlier = (asked && opts.earlierTalk?.(asked, session.id, memory)) || "";
       // A long conversation: replace its older part with a summary before going on. Failing to
       // summarize never blocks the task; the full history is simply used once more.
@@ -676,11 +677,13 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // Carried on after a restart: what he wrote in the task being carried on, never the text that started this run. When he goes on with a task himself
       // ("continue", the fact IMPEX asked for), the order is among his words however many questions came between (E-2014); his newest message stands first.
       const hisWords = () => session.messages.slice(Math.max(0, lastTaskStart(session.messages))).filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text));
+      const lately = exchanges(session.messages.slice(-RECENT_SAID).filter((m) => !m.internal && !m.untrusted).map((m) => ({ role: m.role, text: m.role === "user" ? withoutSteer(m.text) : m.text })));
       const origin: TaskOrigin = {
+        ...(h.unattended || h.outside ? {} : { earlier: lately.map((x, i) => ({ text: x.said, ...(lately[i - 1]?.reply ? { answered: lately[i - 1]!.reply } : {}) })).reverse() }),
         // Of a job that holds outside text only what he wrote himself may name a paid model or refuse one (ADR-0377, ADR-0402).
         wrote: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text])],
         ...(!h.unattended && lastAnswer ? { answered: lastAnswer } : {}),
-        ...(h.freeOnly || h.onlyProvider ? { freeOnly: true as const } : {}),
+        ...(h.freeOnly || h.onlyProvider ? { freeOnly: true as const } : {}), ...(trial ? { listed: true as const } : {}),
         said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : [...new Set([...saidIn(text, session.messages, replied.at(-1)), ...(continuing ? hisWords() : [])])], ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(access ? { fullAccess: access } : {}), ...(h.often ? { often: h.often } : {}), ...(h.roomFirst ? { roomFirst: true as const } : {}),
         ...(h.unattended ? {} : { everWrote: () => [...session.messages.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text)), ...origin.said] }),
       };
@@ -709,6 +712,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           router: opts.router, tools: trial?.tools ?? opts.tools, logger: opts.logger,
           system: [system, memory, turnNote].filter(Boolean).join("\n\n"),
           ...(compactStatic !== undefined ? { compactSystem: [compactStatic, compactMemory, turnNote].filter(Boolean).join("\n\n") } : {}),
+          // For a question answered without tools (ADR-0402): his notes and rules, not what is said about tools, groups and skills.
+          ...(compactBase !== undefined && !ultra && !deep ? { plainSystem: [mine(compactBase), h.systemHint ?? "", ruleNote ?? "", h.spoken ? mine(SPOKEN_PROMPT) : "", compactNotes, turnNote].filter(Boolean).join("\n\n") } : {}),
           ...(earlier ? { earlierTalk: earlier } : {}),
           ...(opts.grants ? { grants: opts.grants } : {}),
           autonomy,

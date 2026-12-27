@@ -121,7 +121,7 @@ export interface TurnInput {
   /** Tells the line which tool started, for a word of progress when the turn takes long. */
   onStep?: (tool: string) => void;
 }
-const AUDIO_MAX = 10 * 1024 * 1024, IMAGE_MAX = 4 * 1024 * 1024, IMAGES_PER_TURN = 2, FILES_OUT = 3, FILES_OUT_BYTES = 5 * 1024 * 1024;
+const AUDIO_MAX = 10 * 1024 * 1024, IMAGE_MAX = 4 * 1024 * 1024, IMAGES_PER_TURN = 6, FILES_OUT = 3, FILES_OUT_BYTES = 5 * 1024 * 1024;
 const IMAGE_KINDS = new Set(["png", "jpeg", "gif", "webp", "heic"]);
 const AUDIO_KINDS = new Set(["m4a", "mp3", "wav", "caf"]);
 /** Gives a downloaded file's memory back now, not at some later garbage collection. Only for a buffer nobody reads any more. */
@@ -149,7 +149,7 @@ const KEPT_NOTE_MS = 10 * 60_000, WAKES = 4;
 const LOG_MS = 10 * 60_000;
 /** A turn that is still using its tools after this long says once what it is doing. */
 const PROGRESS_MS = 25_000;
-const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", find_places: "Still looking on the map.", find_song: "Still looking for that song.", read_page: "Still reading up on this.", make_document: "I'm writing the document now.", make_picture: "I'm drawing it. It can take a minute.", make_shortcut: "Still building your shortcut.", writing: "I'm writing it now. A long text takes me a minute or two." };
+const PROGRESS: Record<string, string> = { research: "I'm searching and reading several pages for this. It takes a minute or two.", web_search: "Still looking this up.", find_places: "Still looking on the map.", find_song: "Still looking for that song.", read_page: "Still reading up on this.", make_document: "I'm writing the document now.", make_picture: "I'm drawing it. It can take a minute.", make_shortcut: "Still building your shortcut.", edit_photo: "I'm working on your photo.", edit_pdf: "I'm working on your PDF.", writing: "I'm writing it now. A long text takes me a minute or two." };
 const BUSY = "I'm still on your last message; I'll answer this one next. Send stop to cancel.";
 const NOTHING_RUNS = "Nothing is running. To disconnect IMPEX and delete your data here, text STOP in capitals.";
 const NO_ANSWER = "I couldn't answer that just now. Send it again in a minute.";
@@ -622,7 +622,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
             const got = await fetchAttachment(attachmentId, voice, info, drop);
             if (drop.aborted) continue;
             if (typeof got === "string") refusal = got;
-            else if (got.kind === "image" && parts.filter((p) => p.file?.kind === "image").length >= IMAGES_PER_TURN) refusal = "I take two pictures per message. Send the others after this one.";
+            else if (got.kind === "image" && parts.filter((p) => p.file?.kind === "image").length >= IMAGES_PER_TURN) refusal = "I take six pictures per message. Send the others after this one.";
             else {
               t.picked.set(work.messageId, { id, chars: 0, ...(row.waited ? { waited: row.waited } : {}), file: got, free });
               free = undefined;

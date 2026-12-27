@@ -12,6 +12,7 @@ import { jsonFile } from "../shared/json-store.ts";
 import { questionOf, toYou } from "../shared/approval.ts";
 import type { Risk, Tool, ToolRegistry, ToolResult } from "../tools/registry.ts";
 import type { ApprovalRequest, StepRecord } from "./agent.ts";
+import { actionsOf } from "../directives/store.ts";
 import { DELEGATE_TOOL_NAME, TEAM_TOOL_NAME } from "./delegate.ts";
 import { ULTRACODE_TOOL_NAME } from "./ultracode.ts";
 
@@ -43,31 +44,47 @@ const shape = z.looseObject({ id: z.string(), session: z.string(), at: z.number(
 
 // ---- His words ----
 
-const NOT_ONE = /\b(?:no|not|skip|without|stop|never mind|forget) (?:an? |the |another |any )?(?:dry[- ]?run|rehearsal)\b/i;
+const A_RUN = String.raw`(?:just |only )?(?:an? |the |another |any |one )?(?:dry[- ]?runs?|rehearsals?)\b`, DONT = "(?:do\\s?n['’]?t|do not|no need|never)";
+/** He wants none. That is his own wish: "you didn't do a dry run" says that he misses one. */
+const NOT_ONE = new RegExp(String.raw`\b(?:no|not|skip|without|stop|never mind|forget|${DONT} (?:do|run|make|start|need|want|like|ask for|bother with|for)|${DONT} (?:(?:need|want|have) )?(?:(?:you|us|me) )?to (?:do|run|make|start)|(?:did\s?n['’]?t|did not|never|nobody|no one) (?:need|want|like|ask for|needed|wanted|asked for)) ${A_RUN}`, "i"), NOT_ONES = new RegExp(NOT_ONE.source, "gi");
+/** A no to that no: "don't send it without a dry run", "nothing goes out without one of those", "don't skip the rehearsal". */
+const INSISTS = new RegExp(String.raw`\b(?:\w{2,6}n['’]t|dont|cant|wont|cannot|not|never|nothing|nobody|no one|none|no (?!problem|need|worr|way|thanks|matter)\w+)(?! (?:wait|worry|bother|ask|hesitate|mind|care|need)\b)(?:(?!\b(?:just|but|instead|then)\b)[^.!?;\n]){1,200}?\bwithout ${A_RUN}|\b(?:do\s?n['’]?t|do not|never|not) (?:skip|forget|leave out|drop) ${A_RUN}`, "i");
 // A rehearsal is also something in a theatre or before a wedding: the word counts where nothing follows that makes it one.
 const LEAD = String.raw`^\W*(?:(?:please|can you|could you|do|run|make|give me|start with|first) )*(?:an? |the )?`, SHOWN = String.raw`(?=\s*(?:$|[:.,;!]|(?:please|first|only|now|mode|of (?:it|this|that|what|everything))\b))`;
+const NO_DATE = String.raw`(?! ?(?:is|was|went|has|had|at \d|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|yesterday|last|next|starts?|complete[ds]?|failed|passed|means?|flag|option|button|output|logs?)\b)`;
 const IT = "(?:it|that|this|them)", ACTS = "(?:do|change|send|delete|touch|move|run|execute|make|save|write|start)";
 const ASKS = new RegExp([
   String.raw`${LEAD}dry[- ]?run\b(?! ?(?:is|was|went|has|had|at|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|today|tonight|yesterday|next|starts?|complete[ds]?|failed|passed|flag|option|button|output|logs?)\b)|${LEAD}rehearsal\b${SHOWN}`,
   String.raw`\b(?:as an?|in|do an?|do the|do|make it an?|only an?|just an?) dry[- ]?run\b(?! (?:flag|option|button|output|logs?)\b)|\b(?:as|do|make it|only|just) a rehearsal\b${SHOWN}|\bdry[- ]?run (?:it|this|that|first|only|mode)\b|\brehearsal mode\b`,
+  // Any "a dry run" of his is one, unless he asks what that is or speaks of an appointment: shown once too often costs a "go ahead", the other way round it is done unseen.
+  String.raw`(?<!\b(?:what(?:['’]?s| is| are| does)|means?|explain|define|about|called|remind me (?:of|to do)) )\b(?:an?|another|one) dry[- ]?run\b${NO_DATE}|(?:^|[.!?:;\n]\s*)dry[- ]?run(?=\s*(?:$|[.!:;\n]))|\b(?:only after|start(?:ing)? with|skipped|forgot|missed) the dry[- ]?run\b|\b(?:want|like|need|only after|starting with) a rehearsal\b${SHOWN}`,
   String.raw`\brehearse (?:it|this|that)(?: first)?\W*(?:$|[:.,;])|^\W*(?:please )?rehearse\s*:`,
   String.raw`\b(?:show|tell|list(?: for)?) me (?:exactly |first |a list of )*(?:what|everything|which \w+|all (?:the )?(?:changes|steps|messages)|the (?:changes|steps|messages))(?: that)? (?:you(?:['’]d| would| will|['’]re going to| are going to| plan to| want to)|it would)\b(?!(?: \w+)? if (?:you were|i)\b)`,
   String.raw`\bwithout (?:actually |really )?(?:chang|do|send|delet|touch|mov|runn|execut|mak|sav|writ)\w*(?: or \w+)? (?:anything|any (?:changes?|files?|messages?|of it))(?: (?:yet|for now))`,
   String.raw`\b(?:before|until) you (?:actually )?(?:change|do|send|delete|touch|move|run) (?:anything|any of it|it),? (?:please )?(?:show|tell|list|let me see)\b`,
   String.raw`\bpreview (?:the |all |every |your )*(?:changes?|steps?|messages?)\b[^.!?\n]{0,30}\b(?:first|before)\b`,
-  String.raw`\bshow me (?:the |your )?(?:plan|list|steps|changes|draft|${IT}|everything)\b[^.!?\n]{0,30} before you (?:actually )?${ACTS}\b`,
+  String.raw`\bshow me (?:the |your )?(?:plan|list|steps|changes|everything)\b[^.!?\n]{0,30} before you (?:actually )?${ACTS}\b`,
+].join("|"), "i");
+/**
+ * "Let me see it first", "show me first": of a mail, a text or a picture that is the thing itself. He gets it as always, and a mail waits for his word
+ * (src/playbooks/gate.ts). Where something that is there changes or goes, he means what would be done.
+ */
+const LOOK = new RegExp([
+  String.raw`\bshow me (?:the draft|${IT})\b[^.!?\n]{0,30} before you (?:actually )?${ACTS}\b`,
   String.raw`\blet me (?:see|check|read|review|look at) (?:${IT}|everything)\b[^.!?\n]{0,20}\b(?:first|before you)\b`,
   String.raw`(?:^|[.,;:!?]\s*|\b(?:but|and|then|please) )show me first(?=\s*(?:$|[.,;:!]|(?:and|what|before|please)\b))`,
-].join("|"), "i");
+].join("|"), "i"), CHANGES_IT = /\b(?:delete|remove|clean|clear|empty|erase|trash|archive|move|rename|sort|organi[sz]e|tidy|merge|change|edit|update|replace|overwrite|convert|cancel|unsubscribe|install|uninstall|pay|buy|transfer|reset)\b/i;
 /** "Don't send anything yet" alone is a hold on an order, and "tell Jane don't send anything until Monday" is Jane's. With "just show me" it asks for this. */
-const HOLD = new RegExp(String.raw`(?:^|[.!?,;:\n]\s*|\b(?:but|and|please|just) )(?:do\s?n['’]?t|do not) (?:(?:actually |really )?${ACTS}(?: or \w+)? (?:anything|any (?:changes?|files?|messages?|of it))(?: (?:yet|for now))|(?:actually |really )${ACTS} (?:${IT}|anything)\b|${ACTS} ${IT} (?:yet|for now)\b)`, "i");
+const HOLD = new RegExp(String.raw`(?:^|[.!?,;:\n]\s*|\b(?:but|and|please|just) )(?:do\s?n['’]?t|do not) (?:(?:actually |really )?${ACTS}(?: or \w+)? (?:anything|any (?:changes?|files?|messages?|of it))(?: (?:yet|for now))|(?:actually |really )${ACTS} (?:${IT}|anything)\b|(?:do|change|delete|touch|move|run|execute) ${IT} (?:yet|for now)\b)`, "i");
 const SHOWS = /\b(?:show|list|plan|outline|preview|walk) (?:me|it|that|this|them|what|the|your|out)\b|\b(?:tell me what|let me see)\b/i;
 /** Words he dictates or quotes are not his order. */
 const QUOTED = /"[^"\n]{0,600}"|“[^”\n]{0,600}”/g;
 /** He wants to see it first. */
 export const asksToRehearse = (text: string): boolean => {
   const t = ownWords(text.slice(0, 2_000)).replace(QUOTED, "\"\"");
-  return (ASKS.test(t) || (HOLD.test(t) && SHOWS.test(t))) && !NOT_ONE.test(t);
+  if (INSISTS.test(t)) return true;
+  const rest = t.replace(NOT_ONES, " ");
+  return ASKS.test(rest) || (LOOK.test(rest) && CHANGES_IT.test(rest)) || (HOLD.test(rest) && SHOWS.test(rest));
 };
 
 const EVERY = "(?:it|that|them|this|everything|all(?: of (?:it|them|that))?)", LAST = String.raw`(?: (?:now|please|for real|then|thanks|thank you|impex))*\W*$`;
@@ -90,6 +107,10 @@ export function goesAhead(text: string, asked = false, last = Infinity): ((n: nu
   if (!these && [...s].some((n) => n < 1 || n > last)) return undefined; // "skip 5" of three: he means another one, so the list is shown again
   return (n) => s.has(n) === these;
 }
+
+const SEND_IT = new RegExp(String.raw`^\W*(?:(?:ok(?:ay)?|yes|yep|yeah|yup|sure|great|perfect|good|looks good|all good|fine|alright|please|now|go ahead and|just)\W+){0,3}(?:send|mail|e-?mail|text|post|publish|forward)(?: ${EVERY}| the (?:e-?mails?|messages?|texts?|posts?))?(?: off| out)?${LAST}`, "i");
+/** "Send it": a go-ahead too, where all that is left on the list is mail and messages. */
+export const sendsIt = (text: string, steps: readonly Planned[]): boolean => SEND_IT.test(text) && steps.filter((s) => !s.done).every((s) => { const acts = actionsOf(s); return acts.has("email") || acts.has("bulk_email") || acts.has("messages") || acts.has("posting"); });
 
 const CLOSES = /^\W*(?:thanks|thank you|thx|never ?mind|cancel|forget it|no(?:pe)?|no,? thank(?:s| you))\W*$/i;
 const OWN_MATTER = /^\W*(?:(?:hey|hi|ok(?:ay)?|and|also|now|then|so|please|oh|impex|by the way|btw|can you|could you)\W+){0,4}(?:(?:remind|wake) me\b|set (?:an?|my|the) (?:[\w-]+ ){0,3}(?:alarm|timer|reminder)s?\b|play\b|what(?:['’]?s| is| are| was| were| time| day| did| do| does)\b|who\b|whose\b|when(?:['’]?s| is| are| was| did| does| do)\b|where\b|how (?:many|much|old|far|long|tall|big|is|are|was|do|does|did|can)\b|why (?:is|are|was|were|do|does|did)\b)/i;

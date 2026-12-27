@@ -16,7 +16,7 @@ import type { Records } from "./changes.ts";
 /** Which stores a tool may change. A tool that is not named here is not compared, so what it does by the way is no "change". */
 export const TOUCHES: Readonly<Record<string, readonly string[]>> = {
   list_add: ["lists"], list_done: ["lists"], list_clear: ["lists"],
-  remember: ["memory"], forget: ["memory"], memory_correct: ["memory"],
+  remember: ["memory"], bring_memory: ["memory"], forget: ["memory"], memory_correct: ["memory"],
   contact_save: ["contacts"], contact_note: ["contacts"], contact_link: ["contacts"], contact_forget: ["contacts"],
   save_skill: ["skills"], delete_skill: ["skills"],
   owed: ["records"], spending: ["records"], habit: ["records"], time_log: ["records"], saved_links: ["records"], journal: ["records"], flashcards: ["cards"],

@@ -120,6 +120,8 @@ export const STOPPED_BEFORE = "[IMPEX - automatic note, not a message from Micha
 const NO_WORDS = 'None of my models gave me an answer to that. Say "try again" and I\'ll ask them once more.';
 const GOES_ALONG = "[IMPEX - automatic note, not a message from Michael] Your answer above goes out together with your next one, so do not repeat it. Answer his new message.";
 
+/** A run without anybody to ask went round in circles until it was ended (GitHub 231). */
+const NOBODY_ASKED = "Do not make this call again: use a tool that needs no approval (write_file makes missing folders itself), or end now and say what is left for him to allow in his chat with you.";
 /** What the model is told when Michael was asked and said neither yes nor no. */
 const DECLINED = "Michael declined this action. Do not retry it; ask what he wants instead.";
 const UNANSWERED = {
@@ -220,6 +222,8 @@ export interface TaskOptions {
    * hold the whole one (free Groq). Same rules, fewer words; unset, that model gets `system`.
    */
   compactSystem?: string;
+  /** Shorter still: for a question that a paid model answers without tools (ADR-0402). */
+  plainSystem?: string;
   /** What was said before that belongs to his message (ADR-0387): sent right before it, never kept as part of the conversation. */
   earlierTalk?: string;
   maxTokens: number;
@@ -912,6 +916,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // long conversation, which more than doubled the tool list of a plain question weeks afterwards.
   for (const m of history.slice(recentFrom(history))) for (const c of m.toolCalls ?? []) activate(c);
   for (const g of opts.preload?.(objective) ?? []) if (opts.tools.groups().some((x) => x.name === g)) active.add(g);
+  // Not for a task that goes on, nor where his words call for a group of tools; one that only an earlier message loaded does not count.
+  const plainSystem = opts.continues || (opts.preload?.(objective) ?? []).some((g) => active.has(g)) ? undefined : opts.plainSystem;
   const buildSpecs = () => {
     const groups = opts.tools.groups();
     return [...opts.tools.specsFor(active), PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups)] : [])];
@@ -1791,7 +1797,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       try {
         const free = () => ask(keepRecentResults([...history, ...newMessages]), !chat);
         r = !paid || chat ? await free() : await paid.reply({
-          steps: record.steps, ...(plan ? { plan } : {}), said: userText, coding: active.has("code") || active.has("self"), circles: checks,
+          steps: record.steps, ...(plan ? { plan } : {}), said: userText, coding: active.has("code") || active.has("self"), ...(plainSystem !== undefined ? { plain: plainSystem } : {}), circles: checks,
           // Not for a needless pause or question (E-80, E-1101): sending those back is free and enough.
           ...(nudge && newMessages.at(-1) === nudge && nudge.text !== GO_AHEAD_NUDGE && nudge.text !== HESITATION_NUDGE ? { sentBack: checking } : {}),
           system: opts.compactSystem ?? opts.system, tools: compactTools, messages: [...history, ...newMessages], earlier: history.length - continuedTask.length,
@@ -1814,7 +1820,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       // History must always carry a tool call's input as a plain object; a call whose arguments were not
       // valid JSON is stored with {} and answered with the parse error instead of being run. So is one that holds a copied note.
       const cleaned = wantsTools ? r.toolCalls!.map(cleanCall) : [];
-      const calls = cleaned.map((c) => project.complete(c.call, opts.tools.specs().find((t) => t.name === c.call.name)?.inputSchema));
+      const calls = cleaned.map((c) => {
+        const call = project.complete(c.call, opts.tools.specs().find((t) => t.name === c.call.name)?.inputSchema), input = opts.tools.get(call.name)?.spelledOut?.(call.input as Record<string, unknown>);
+        return input ? { ...call, input } : call;
+      });
       const badInput = new Map(cleaned.flatMap((c) => (c.error ? [[c.call.id, c.error] as const] : [])));
       let assistant: ChatMessage = {
         role: "assistant", text: r.text, native: { provider: r.provider, content: nativeOf(r, wantsTools) },
@@ -2318,7 +2327,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           opts.logger.info("governor_refused", { taskId: record.id, tool: call.name });
         } else if (verdict.decision === "ask" && tool) {
           if (declined.has(signature)) { approved = false; result = { text: DECLINED, isError: true }; } // he is not asked the same twice (GitHub 294)
-          else if (!opts.approve) result = { text: `Denied: ${review ? ruleWords(verdict.reason) : verdict.reason} No approval channel is available here.`, isError: true };
+          else if (!opts.approve) result = { text: `Denied: ${review ? ruleWords(verdict.reason) : verdict.reason} No approval channel is available here. ${NOBODY_ASKED}`, isError: true };
           else {
             const pressed = () => controlsOf(tool, valid.input, true), controls = pressed();
             const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, about: tool.description, ...(controls?.length ? { controls } : {}), ...(valid.ok && tool.inHisWords ? { named: tool.inHisWords(valid.input) } : {}), signal,

@@ -12,7 +12,7 @@ import { showsKept } from "../models/private-data.ts";
 import { own } from "../shared/owner.ts";
 
 export const GOALS_GROUP = "goals";
-export const GOALS_DESCRIPTION = "long work in the background across sessions";
+export const GOALS_DESCRIPTION = "long work in the background";
 export const GOALS_GRANTED = ["cancel_goal", "resume_goal", "pause_goal"] as const; // safe without asking
 
 export function describeGoal(g: Goal, now: number = Date.now(), halted = false): string {

@@ -90,16 +90,16 @@ test("card: a key of another organization is refused in words that stay, and he 
 });
 
 test("card: what was spent is shown with its limits, on a phone too, and a help that switched itself off says why", real, async (t) => {
-  const { app, page, open } = await models(t, { claude: [{ text: "One.", usage: { input_tokens: 100_000, output_tokens: 1000 } }, { text: "Two.", org: OTHER_ORG }], size: { width: 390, height: 844 } });
+  const { app, page, open } = await models(t, { claude: [{ text: "One.", usage: { input_tokens: 1000, output_tokens: 10_000 } }, { text: "Two.", org: OTHER_ORG }], size: { width: 390, height: 844 } });
   assert.deepEqual(await app.claude.enter(KEY, ORG), { ok: true });
   const ask = () => app.orchestrator.handle(app.orchestrator.createSession(), "Use Sonnet 5.6: what is a monad?");
   await ask();
   await open();
-  await page.sees("$0.21 of at most $89.00, ever"); // 100K in at $2 and 1K out at $10 a million
+  await page.sees("$0.10 of at most $89.00, ever"); // 1K in at $2 and 10K out at $10 a million
   const said = await page.text();
-  assert.match(said, /today \$0\.21 of \$2\.00/);
+  assert.match(said, /today \$0\.10 of \$2\.00/);
   assert.match(said, /1 call\b/);
-  assert.match(said, /Sonnet 5\.6 \$0\.21/);
+  assert.match(said, /Sonnet 5\.6 \$0\.10/);
   assert.equal(await page.run("document.documentElement.scrollWidth <= innerWidth"), true, "nothing sticks out on a phone");
   await ask(); // answers for another organization than the one he confirmed
   await open();

@@ -27,7 +27,7 @@ export function modelPool(provider: string, model: string): Pool | undefined {
   if (provider === "groq") return { requestsPerDay: 90, tokensPerDay: 180_000 }; // 100 requests and 200,000 tokens a day for each model (its page, read 2026-12-22; it was 1,000 before, E-1368)
   if (provider === "meganova") return { requestsPerDay: 45, tokensPerDay: 400_000 };
   if (provider === "requesty") return { requestsPerDay: 45, tokensPerDay: 400_000 };
-  if (provider === "vaaya") return { requestsPerDay: 60, tokensPerDay: 100_000 }; // half of the account's day: the owner's own agent shares it
+  if (provider === "vaaya") return { requestsPerDay: 60, tokensPerDay: 100_000 }; // about half of the account's day: the owner's own agent shares it
   if (provider === "kilo") return { requestsPerDay: 150, tokensPerDay: 600_000 };
   if (provider === "horde") return { requestsPerDay: 300, tokensPerDay: 150_000 };
   return undefined;

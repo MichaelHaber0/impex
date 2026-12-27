@@ -339,6 +339,35 @@ test("E-1160: when every place at the provider is taken, a message waits for one
   assert.deepEqual(replies.map((r) => r.reply), Array(5).fill("an answer"));
 });
 
+test("ADR-0415: a listed provider the broker has no key for yet costs one short question every ten minutes, no waiting and no allowance", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "impex-nokey-")), accounts = new Accounts(":memory:", randomBytes(32)), asked: string[] = [];
+  let connected = false, later = 0;
+  const free = { price: { input: 0, output: 0 }, context: 64_000, tools: true };
+  const platform = createPlatform({
+    accounts, dataDir: dir, backupDir: join(dir, "bk"), memoryLimit: 1e12, now: () => Date.now() + later,
+    policies: ["nokey", "other"].map((provider) => ({ provider, endUsers: "allowed" as const, trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } })),
+    // Nothing of its allowance is used, so it would come first every time: both of its models rest together.
+    candidates: [{ provider: "nokey", model: "a", tier: "strong", ...free }, { provider: "nokey", model: "b", tier: "efficient", ...free }, { provider: "other", model: "c", tier: "efficient", ...free }],
+    providers: (p: string) => ({ complete: async () => {
+      asked.push(p);
+      if (p === "nokey" && !connected) throw new ProviderFailure("model broker: not-connected", { status: 503 });
+      return { text: `from ${p}`, toolCalls: [], model: "m", stopReason: "end", tokens: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 }, native: null };
+    } }) as never,
+  });
+  t.after(() => { platform.api.close(); accounts.close(); rmSync(dir, { recursive: true, force: true }); });
+  const id = accounts.createPasswordAccount("p@example.test", "hash", Date.now())!;
+  platform.store.provision(id, Date.now());
+  const conversation = platform.store.tenant(id).createConversation("c", Date.now()).id;
+  const began = Date.now();
+  for (let i = 0; i < 4; i++) assert.equal((await platform.chat.turn(id, conversation, "hello")).reply, "from other");
+  assert.ok(Date.now() - began < 3_000);
+  assert.deepEqual(asked, ["nokey", "other", "other", "other", "other"]);
+  assert.equal(accounts.used("pool:nokey:requests", 86_400_000, Date.now()), 0);
+  connected = true;
+  later = 11 * 60_000;
+  assert.equal((await platform.chat.turn(id, conversation, "hello")).reply, "from nokey", "used by itself once the key is there");
+});
+
 test("E-1160: without patience (the web app) a full provider still answers at once that no model is free; a stop ends the wait", async (t) => {
   const s = people(t, 2, async () => { throw new ProviderFailure("model broker: busy", { status: 429, retryAfterMs: 2000 }); });
   const [a, b] = s.who as [typeof s.who[0], typeof s.who[0]];
