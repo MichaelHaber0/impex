@@ -114,21 +114,31 @@ export function actionsOf(call: ActionCall): Set<DirectiveAction> {
   return out;
 }
 
+/** A business in his words or in a call: the id "on-call-plumbing" is "On Call Plumbing" there. Whole words only: "Sun" is not in "Sunday" (E-2029). */
+export const nameOf = (business: string): RegExp =>
+  new RegExp(`(?<![a-z0-9])${business.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join("[^a-z0-9]{1,3}")}(?![a-z0-9])`, "i");
+/** Without accents, as the ids are made: "Café Luna" is "cafe-luna". */
+export const plain = (text: string): string => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+
+/** What a call says, for finding a name in it: "\nSaunders" starts a line there, it is no word "nSaunders". */
+const saidIn = (input: unknown): string => plain(JSON.stringify(input ?? {}).replace(/\\[nrt]/g, " "));
+
 /** Is this call surely for a business he allowed again? Its own sending says so, or a tool of that business. For any other call the name has to stand
  *  in his own words for this task too: the input alone is written by a model, which may have read it on a page. In doubt the rule holds. */
 const allowedFor = (d: Directive, call: ActionCall, asked: readonly string[] | undefined): boolean => (d.allows ?? []).some((b) => {
+  const name = nameOf(b);
   if (call.business) return call.business.toLowerCase() === b;
-  if (call.tool.toLowerCase().includes(b)) return true;
-  if (!asked?.some((t) => t.toLowerCase().includes(b))) return false;
-  try { return JSON.stringify(call.input ?? {}).toLowerCase().includes(b); } catch { return false; }
+  if (name.test(call.tool)) return true;
+  if (!asked?.some((t) => name.test(plain(t)))) return false;
+  try { return name.test(saidIn(call.input)); } catch { return false; }
 });
 
 const inScope = (d: Directive, call: ActionCall, asked?: readonly string[]): boolean => {
   if (!d.business) return !allowedFor(d, call, asked);
   if (call.business) return call.business.toLowerCase() === d.business;
   let text = "";
-  try { text = JSON.stringify(call.input ?? {}).toLowerCase(); } catch { return true; } // unreadable input: assume it is
-  return text.includes(d.business) || call.tool.toLowerCase().includes(d.business);
+  try { text = saidIn(call.input).toLowerCase(); } catch { return true; } // unreadable input: assume it is
+  return text.includes(d.business) || nameOf(d.business).test(text) || call.tool.toLowerCase().includes(d.business);
 };
 
 export const isActive = (d: Directive, now: number): boolean => d.status === "active" && (!d.until || Date.parse(d.until) > now);

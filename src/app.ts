@@ -1195,7 +1195,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }) : t;
   };
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
-  const directives = createDirectiveStore({ dataDir: config.dataDir, now, asked: () => { const task = currentTaskOrigin(); return task && !task.unattended ? task.said : undefined; } });
+  const directives = createDirectiveStore({ dataDir: config.dataDir, now, asked: () => {
+    // His own words for this task and, when he says yes to it, the question IMPEX asked; never the rest of its message or what he said before.
+    const task = currentTaskOrigin(), question = /[^.!?\n]*\?\s*$/.exec(task?.answered?.slice(-600) ?? "")?.[0];
+    return task && !task.unattended ? [...(task.request?.() ?? []), ...(question && task.said.slice(1).some((s) => s.endsWith(question)) ? [question] : [])] : undefined;
+  } });
   const recovery = createRecovery({ dataDir: config.dataDir, now, redact: (t) => logger.redact(t), warn: (d) => logger.warn("recovery_file", { detail: d }) });
   const standing = createStandingStore({ dataDir: config.dataDir, now, warn: (d) => logger.warn("authorizations_file", { detail: d }) });
   const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });

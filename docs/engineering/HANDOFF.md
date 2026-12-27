@@ -19,7 +19,7 @@ Format:
 
 ## 2026-12-27: "resume emails for Saunders" opens only Saunders (Claude Code, branch claude/project-thread-5vph5f; E-2029)
 - Changed: `src/directives/` (`allows` on a rule, `opens` in `owner.ts`, the rule tools), wiring in `src/app.ts`, ADR-0090.
-- Verified, all mocked: two new tests that failed before, the tests around the rules and the types. The whole suite is left to GitHub's check.
+- Verified, all mocked: five new tests that failed before, the tests around the rules and the types; independent review with about 790 wordings, its cure is in. The whole suite is left to GitHub's check.
 - Not verified: a live model or phone. Known: a scheduled job that writes for Saunders with the general mail tool stays held until the rule is lifted.
 
 ## 2026-12-27: release after PR 352 joined: PRs 346, 347, 348, 349, 351 and E-2204 (Claude Code, branch claude/project-thread-t0uwg2)
