@@ -184,11 +184,12 @@ const search = z.object({ query: z.string().trim().min(1).max(200) }).strict();
 /**
  * What a failed model call was, for the gate. `rest`: how long this model is left alone after a rate limit of its own, which must not
  * count towards the provider's breaker (E-214): what the provider said, a minute when it said nothing. `crowded`: the broker had no
- * place free at this provider (a few calls at once), which ends in seconds (E-1160). "busy" means the broker sent nothing (E-1503).
+ * place free at this provider (a few calls at once), which ends in seconds (E-1160), or no key for it yet: looked at again every ten minutes. "busy" means the broker sent nothing (E-1503).
  */
 function failure(e: unknown, stopped: boolean): { outcome: Outcome; rest?: number; crowded?: number } {
   const { status, retryAfterMs: wait } = e as { status?: unknown; retryAfterMs?: unknown }, message = e instanceof Error ? e.message : "";
   if (stopped || (typeof status === "number" && status >= 400 && status < 500 && status !== 429)) return { outcome: "caller" };
+  if (status === 503 && /not-connected/.test(message)) return { outcome: "unsent", crowded: 600_000 };
   if (status !== 429 || /pool-limit/.test(message)) return { outcome: "provider" };
   const unsent = /\bbusy\b/.test(message);
   if (unsent && typeof wait === "number" && wait <= 5_000) return { outcome: "unsent", crowded: wait };
@@ -287,8 +288,9 @@ export class PlatformChat {
       choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || 300, outcome: "ok" });
       return res.text;
     } catch (e) {
-      const { outcome, rest } = failure(e, signal.aborted);
+      const { outcome, rest, crowded } = failure(e, signal.aborted);
       choice.settle({ tokens: 300, outcome });
+      if (crowded) this.gate.crowded(choice.candidate.provider, this.now() + crowded);
       if (rest) this.gate.coolDown(choice.candidate.provider, choice.candidate.model, this.now() + rest);
       throw e;
     }
