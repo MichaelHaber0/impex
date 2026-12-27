@@ -23,6 +23,27 @@ const WORDS: Array<[DirectiveAction, RegExp]> = [
   ["deleting", /\b(?:delet\w*|remov(?:e|ing)|trash(?:ing)?|wip(?:e|ing))\b/i],
 ];
 
+// What he dictates to somebody is no rule for IMPEX (E-2026): 'tell him "don't send anything until Monday"', "tell Jane not to email anyone until
+// Friday", "email Bob that we don't ship until Monday". A rule too many is lifted with one message, a rule missed lets something out: so only
+// words to somebody who is surely not IMPEX count as dictated (a name with a capital, an address, him, my brother), and only up to the next thought.
+const NOT_FORBIDDEN = "(?<!\\b(?:don['’]?t|do not|not|never|or|nor|to|stop|the|this|that|your|any|each|every|no|have to|gonna|will|must) )";
+const TELL = "(?:tell|ask|remind|inform|warn)";
+const NO_NAME = "(?:Me|You|Yourself|Us|No|Any|Every|Some|All|Impex|Yes|Never|First|Before|Also|The|My|Our|Your|This|That|Systems?|Schedulers?|Bots?|Agents?|Jobs?|Assistants?|Threads?|Campaigns?|Newsletters?|Computer|App|Server|Messages?|Customers?|Clients?|People|If|When|Until|Don|Do|Not|Stop|It|Outreach|Sales|Marketing|Support|Billing|Claude|Codex|Gmail|Outlook|Hermes|Groq|Gemini|Siri|Everything)(?:one|body|thing)?";
+const NAME = `(?-i:(?!${NO_NAME}\\b)[A-Z][a-z][\\w'’-]{0,40}(?: (?!${NO_NAME}\\b)[A-Z][a-z][\\w'’-]{0,40})?)`;
+const KIN = "(?:my|our|the) (?:brother|sister|mom|mum|mother|dad|father|wife|husband|partner|son|daughter|cousin|uncle|aunt|friend|boss|lawyer|accountant|landlord|tenant|neighbou?r|team|staff|manager|plumber|contractor|client|customer|supplier)";
+const TO_WHOM = `(?:to )?(?:him|her|[\\w.%+-]{1,60}@[\\w.-]{1,60}|${KIN}|${NAME})`;
+const DICTATED_END = "(?=[.!?;,:(&\\n]|$| [-–—] | (?:and|but|then|so|also|plus|because|no (?:more )?(?:e-?mails?|texts?|messages?|posts?|orders?|payments?)|(?<!\\b(?:I|we|he|she|they|it|to) )(?:don['’]?t|do not|never|stop|pause|hold off)|please|you can|you may)\\b)";
+const DICTATED = [
+  new RegExp(`${NOT_FORBIDDEN}\\b(?:${TELL}|say|write|e-?mail|text|message|reply|send) ${TO_WHOM}(?: (?:that|saying|this))?[:,]? ?["“][^"“”\\n]{1,400}["”]`, "gi"),
+  new RegExp(`${NOT_FORBIDDEN}\\b${TELL} ${TO_WHOM} (?:that|to|not|don['’]?t|do not|never|no|stop|hold|we|I)\\b[^.!?;,:(&\\n]*?${DICTATED_END}`, "gi"),
+  new RegExp(`${NOT_FORBIDDEN}\\b(?:e-?mail|text|message|write|let) ${TO_WHOM} (?:know )?that (?:I|we|he|she|they|it|the|our|my)\\b[^.!?;,:(&\\n]*?${DICTATED_END}`, "gi"),
+];
+/** His message without what he dictates in it. Words to one of his businesses are for IMPEX, which does its mail: "Tell Saunders to stop emailing customers until I say so". */
+export const saidToImpex = (text: string, businesses: readonly string[] = []): string =>
+  DICTATED.reduce((t, re) => t.replace(re, (part) => (businesses.some((b) => new RegExp(`^\\S+ (?:to )?${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(part)) ? part : " ")), text);
+/** For lifting a rule the doubt goes the other way: whatever may be said to somebody ("tell bob you can email me again") lifts nothing. */
+const MAYBE_DICTATED = /\b(?:tell|ask|remind|inform|let|e-?mail|text|message|write(?: to)?) (?!me\b|us\b|you\b)[\w@.'’+-]{1,60}(?: [\w'’-]{1,40})? ?(?:\b(?:know|that|to|you|he|she|they)\b|["“'‘:])[^.!?;\n]*?(?=[.!?;\n]|$| (?:and|so) you (?:can|may)\b)/gi;
+
 /** The actions his words name. "Bulk email" is bulk email, not all email. */
 export function actionsIn(text: string): DirectiveAction[] {
   const found = WORDS.filter(([, re]) => re.test(text)).map(([a]) => a);
@@ -64,7 +85,8 @@ export function namesRule(text: string, d: Directive): boolean {
 }
 
 /** Can these words lift that rule? Read by plain code from Michael's own message only. */
-export function liftsRule(text: string, d: Directive): boolean {
+export function liftsRule(said: string, d: Directive): boolean {
+  const text = saidToImpex(said).replace(MAYBE_DICTATED, " ");
   // A message that also forbids something for good is a new or changed rule ("you can email them, but no bulk email until
   // I say so"): not read as a lift; rule_set with replaces changes the rule instead.
   if (FORBIDS.test(text) && STANDING.test(text)) return false;
@@ -73,7 +95,7 @@ export function liftsRule(text: string, d: Directive): boolean {
 
 /** Do these words set a rule (the tool's check: he forbade something, about this business if one is named)? */
 export function setsRule(text: string, business?: string): boolean {
-  return FORBIDS.test(text) && (!business || text.toLowerCase().includes(business.toLowerCase()));
+  return FORBIDS.test(saidToImpex(text, business ? [business] : [])) && (!business || text.toLowerCase().includes(business.toLowerCase()));
 }
 
 export type OwnerChange =
@@ -90,11 +112,12 @@ export function applyOwnerMessage(store: DirectiveStore, text: string, o: { busi
   const active = store.active().filter((d) => isActive(d, o.now));
   const lifted = active.filter((d) => liftsRule(words, d));
   if (lifted.length) return { kind: "lift", rules: lifted.map((d) => store.lift(d.id, words)!).filter(Boolean) };
-  if (!FORBIDS.test(words) || !STANDING.test(words)) return undefined;
-  const actions = actionsIn(words);
+  const own = saidToImpex(words, o.businesses);
+  if (!FORBIDS.test(own) || !STANDING.test(own)) return undefined;
+  const actions = actionsIn(own);
   if (!actions.length) return undefined; // the rule tools can still record it with the model's help
   const business = businessIn(words, o.businesses);
-  const until = untilIn(words, o.now);
+  const until = untilIn(own, o.now);
   const same = active.find((d) => d.business === business && d.actions.length === actions.length && actions.every((a) => d.actions.includes(a)));
   if (same) return { kind: "set", rule: same };
   return { kind: "set", rule: store.add({ said: words, actions, ...(business ? { business } : {}), ...(until ? { until } : {}) }) };

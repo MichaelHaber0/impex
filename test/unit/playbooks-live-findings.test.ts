@@ -37,6 +37,28 @@ test("E-38: a playbook's result that no step tried sends the model back; a tried
   assert.match(playbookResultMissing("do it", [step("use_skill", { name: "chase-invoices" })]) ?? "", /receivables_aging/);
 });
 
+test("E-1990: files he named, worked out by a program from his data, are the result: nothing sends that work back", () => {
+  const step = (tool: string, input: unknown, ok = true) => ({ tool, ok, input });
+  const words = "orders.csv in your workspace is my list of customer orders. 1) Make overdue.csv with the columns order_id,customer,amount. 2) Make summary.md with the total overdue amount. 3) Draft one payment reminder email per customer.";
+  const skill = step("use_skill", { name: "chase-invoices" });
+  const program = (out: string) => `python3 - <<'PY'\nimport csv\nrows = list(csv.DictReader(open('/w/orders.csv')))\nout = '/w/overdue.csv'\nwith open(out, 'w') as f:\n    csv.writer(f).writerows(rows)\n${out}PY`;
+  const both = step("run_command", { command: program("open('/w/summary.md', 'w').write('total')\n") });
+  // Before the fix all of these were sent back for the playbook's own aging, and a live model then wrote wrong figures over right files.
+  assert.equal(playbookResultMissing(words, [skill, both]), undefined);
+  assert.equal(playbookResultMissing(words, [skill, step("run_command", { command: program("") }), step("write_file", { path: "/w/summary.md", content: "total 4410.50" })]), undefined, "the figures came out of a program");
+  assert.equal(playbookResultMissing(words, [skill, step("write_code", { path: "work.py", content: program("open('summary.md', 'w')\n") }), step("shell", { command: "python3 work.py" })]), undefined, "a script that was written and run");
+  // Nothing else is taken for the result.
+  const sent = (steps: Parameters<typeof playbookResultMissing>[1], asked = words) => assert.match(playbookResultMissing(asked, [skill, ...steps]) ?? "", /receivables_aging/);
+  sent([step("write_file", { path: "overdue.csv", content: "1,2,3" }), step("write_file", { path: "summary.md", content: "total" })]); // typed figures
+  sent([step("run_command", { command: program("") })]); // summary.md is missing
+  sent([step("run_command", { command: program("open('/w/summary.md', 'w')\n") }, false)]); // the program failed
+  sent([step("run_command", { command: "cat orders.csv overdue.csv summary.md" })]);
+  sent([step("run_command", { command: "rm overdue.csv summary.md orders.csv" })]);
+  sent([step("write_code", { path: "work.py", content: program("open('summary.md', 'w')\n") })]); // written, never run
+  sent([both], "chase my overdue invoices from orders.csv");
+  assert.match(playbookResultMissing("make calendar.csv, an instagram content calendar for December", [step("run_command", { command: "python3 -c \"open('calendar.csv','w').write('2026-12-01,post')\"" })]) ?? "", /plan_dates/, "dates a program only typed");
+});
+
 test("E-1730: a Word or PDF file made with the project tools is the playbook's document, and is not asked for a second time", () => {
   const letter = "Write a letter to Ms. Lopez and save it as note-es.docx";
   const step = (tool: string, input: unknown, ok = true) => ({ tool, ok, input });

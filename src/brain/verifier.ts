@@ -267,9 +267,10 @@ export function contradictsCalculator(answer: string, steps: readonly StepRecord
   if (!scalarNumber.test(actual)) return false;
   const receipts = steps.filter((s) => s.ok && s.tool === "calculate");
   if (receipts.length !== 1) return false;
-  const expected = receipts[0]!.output.trim().split(" = ").at(-1)!;
-  if (!scalarNumber.test(expected)) return false;
-  return Number(actual.replaceAll(",", "")) !== Number(expected.replaceAll(",", ""));
+  // Several sums in one call give a line each (E-1582): any of them may be the one that was asked for.
+  const results = receipts[0]!.output.trim().split("\n").map((l) => l.split(" = ").at(-1)!);
+  if (!results.every((r) => scalarNumber.test(r))) return false;
+  return !results.some((r) => Number(actual.replaceAll(",", "")) === Number(r.replaceAll(",", "")));
 }
 
 /**
