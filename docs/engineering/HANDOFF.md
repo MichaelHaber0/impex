@@ -19,7 +19,7 @@ Format:
 
 ## 2026-12-27: backup and restore of the data folder (Claude Code, branch claude/project-thread-yj3luv; GitHub 303; E-2234, ADR-0419)
 - Changed: `src/recovery/backup.ts`, `src/shared/tar.ts`, `src/cli/backup.ts`, `src/tools/builtin/backup.ts`; `/v1/backups` in `server.ts`; `boot.ts` and `main.ts` put a prepared restore in place before the data is opened; the daily one in `src/automations/index.ts`.
-- Verified: `backup.test.ts` (14) with real files: cut off at every rename, forged and damaged archives, the retention; scripted models.
+- Verified: `backup.test.ts` (14) with real files: cut off at every rename, forged and damaged archives, the retention; the real server program in a throwaway folder: backup, restore while it runs, back after its next start. Scripted models.
 - Not verified: Windows, the owner's server (its data folder must have room for about 15 archives).
 - Trap: a new file in `data/` needs a row in `BACKED_UP` or `NOT_IN_IT`, else `backup.test.ts` fails.
 
