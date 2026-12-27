@@ -71,3 +71,7 @@ fifteen minutes. To go back, name the older commit the same way.
   start) and `saved_devices` (logout), and fewer rows send a release back.
 - **Before a move the log names `OOMPolicy`, `MemoryMax` and `NeedDaemonReload` of each service.** Unit files are placed by hand, so the
   server's can differ from ours. It is only told (journal of `impex-updater`), never a reason to refuse, and not in `updater.json`.
+- **GitHub asks the server's question before the merge.** The job `live` in `check.yml` (`deploy/updater/check-live.mjs`) fails with the reason
+  when a pull request names a commit that does not hold main, whose checks are not green, an unknown target or no [live] in its title.
+  PR 376 was merged and then refused by the server for the first two. If main moves after the check, it must run again.
+- **The log says how long each service was away**, and how much of it was stopping and copying.

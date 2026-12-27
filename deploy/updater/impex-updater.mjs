@@ -37,6 +37,15 @@ function writeWhole(file, text, mode = 0o644) {
   fs.renameSync(tmp, file);
 }
 
+/**
+ * The files that `main` had when the change was merged and that `commit` does not hold. A pull request is checked together with the main
+ * of that time: only a commit that holds that main is what was checked. Earlier changes of live.json alone do not matter: a yes may be
+ * given again for the same commit. Also asked before the merge (check-live.mjs).
+ */
+export async function notHeld(git, commit, change) {
+  return (await git("diff", "--name-only", `${commit}...${change}^1`)).split("\n").filter((f) => f && f !== FILE);
+}
+
 /** What `deploy/live.json` asks for: { target: { commit, hands? } }. Unknown fields are refused, so a typing error never reads as a yes. */
 export function parseLive(text, known) {
   const all = JSON.parse(text);
@@ -356,9 +365,7 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
         if (judgeRun(runs, w, cfg.repository)?.event === "push" && w.always) pushed = true;
       }
       if (!seen) state.green[name] = { commit, at: now(), pushed };
-      // A pull request is checked together with the main of that time: only a commit that holds that main is what was checked.
-      // Earlier changes of this file alone do not matter: a yes may be given again for the same commit.
-      const missing = (await git("diff", "--name-only", `${commit}...${change}^1`)).split("\n").filter((f) => f && f !== FILE);
+      const missing = await notHeld(git, commit, change);
       if (!pushed && !state.lived.includes(commit) && missing.length) throw new Error("the commit does not hold the main it was merged into, so it was never checked as it is");
       if (target.self) { await ownFiles(cfg, target, commit, git); done("live", "the updater itself, on trial"); save(); break; }
       let need = (cfg.minFreeMb ?? 1500) * 1048576;
@@ -419,6 +426,8 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
             await sleep(cfg.pollMs ?? 3000);
           }
         }
+        const t0 = now();
+        let tookCopy = 0;
         if (data) {
           const copy = path.join(saved, service.data ? `data-${s.unit}` : "data");
           state.switching.half = copy; state.switching.services.find((x) => x.unit === s.unit).touched = true; save();
@@ -429,6 +438,7 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
           await isStopped(ctl, service);
           // From here on the copy is whole and stays, whatever comes next.
           delete state.switching.half; save();
+          tookCopy = now() - t0;
           if (data.counts) s.rows = rows(copy, data.counts.file, data.counts.tables, path.join(cfg.home, "count"));
         }
         // Written down first: a way back that is itself cut short finds the old drop-in there and still knows that the new release may run.
@@ -439,6 +449,8 @@ export async function update(cfg, { now = () => Date.now(), get = fetch } = {}) 
         if (service.front) await ctl("start", ...service.front);
         const bad = await healthy(service, service.healthSeconds);
         if (bad) throw new Error(`${s.unit}: ${bad}`);
+        const sec = (ms) => (ms / 1000).toFixed(1);
+        console.log(`${s.unit} was away ${sec(now() - t0)} s: ${sec(tookCopy)} s to stop and copy, the rest to start and answer`);
         // At once, not after the two minutes: people may take things back themselves.
         const lost = data?.counts && await rowsLost(data, s.rows, path.join(cfg.home, "count"), cfg.pollMs ?? 3000);
         if (lost) throw new Error(`${s.unit} ${lost}`);

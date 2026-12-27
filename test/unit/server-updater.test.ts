@@ -137,7 +137,7 @@ test("the log says how memory is set for each service before a move, and a move 
     const s = await w.go(), lines = log.mock.calls.map((c) => String(c.arguments[0]));
     log.mock.restore();
     assert.equal(s.targets.line!.result, "live", s.targets.line!.detail);
-    for (const unit of ["broker", "line"]) assert.ok(lines.includes(`${unit} before the move: ${mute ? "not readable" : "OOMPolicy=stop MemoryMax=1 NeedDaemonReload=no"}`), lines.join("\n"));
+    for (const unit of ["broker", "line"]) assert.ok(lines.some((l) => l.startsWith(`${unit} was away `)) && lines.includes(`${unit} before the move: ${mute ? "not readable" : "OOMPolicy=stop MemoryMax=1 NeedDaemonReload=no"}`), lines.join("\n"));
   }
 });
 
@@ -726,6 +726,38 @@ test("the updater replaces itself, and a new version that cannot start is refuse
   assert.equal(fs.readFileSync(to[0]!, "utf8"), program);
   assert.equal(fs.readFileSync(`${to[0]}.prev`, "utf8"), "old");
   assert.ok(fs.existsSync(path.join(w.dir, "home/unproven")));
+});
+
+test("before the merge: GitHub's check says what the server would refuse", posix, async (t) => {
+  const { checkLive } = await import(pathToFileURL(path.join(path.dirname(file), "check-live.mjs")).href) as { checkLive(o: unknown): Promise<string[]> };
+  const w = await world(t), cfg = JSON.stringify({ targets: { updater: {}, line: {} }, workflows: [{ file: "check.yml", always: true }] });
+  const old = w.commit({ "deploy/updater/server.json": cfg }, "config");
+  w.commit({ "deploy/live.json": JSON.stringify({ updater: { commit: old }, line: { commit: old } }) }, "live before");
+  let title = "[live] x", run = { event: "pull_request", conclusion: "success" };
+  const api = async (p: string) => p.includes("/pulls/") ? { title } : { workflow_runs: [{ run_number: 1, status: "completed", head_repository: { full_name: "o/r" }, ...run }] };
+  const ask = () => checkLive({ git: async (...a: string[]) => w.git(...a), api, repository: "o/r", pull: "1" });
+  // A branch that names its own commit, merged as GitHub does it; `behind`: main moved on after the branch began.
+  const pull = (live: (own: string) => unknown, behind = false) => {
+    w.git("checkout", "-q", "-B", "work", "main");
+    const own = w.commit({ "new.txt": String(Math.random()) }, "work");
+    w.commit({ "deploy/live.json": JSON.stringify(live(own)), "again.txt": own }, "name it");
+    w.git("checkout", "-q", "-B", "merge", "main");
+    if (behind) w.commit({ "other.txt": String(Math.random()) }, "main moved");
+    w.git("merge", "-q", "--no-ff", "-m", "merge", "work");
+  };
+  const both = (c: string) => ({ updater: { commit: c }, line: { commit: c } });
+  pull(both); assert.deepEqual(await ask(), []);
+  title = "x"; assert.match((await ask()).join(), /does not say \[live\]/); title = "[live] x";
+  run.conclusion = "failure"; assert.match((await ask()).join(), /updater: .*ended with failure.*line: /); run.conclusion = "success";
+  pull(both, true); assert.match((await ask()).join(), /line: \w{8} does not hold main \(1 files, first other\.txt\)/);
+  run = { event: "push", conclusion: "success" }; assert.deepEqual(await ask(), [], "checked on main itself"); run.event = "pull_request";
+  pull(() => both(w.one)); assert.match((await ask()).join(), /does not hold main/);
+  pull((c) => ({ ...both(c), web: { commit: c } })); assert.match((await ask()).join(), /unknown target: web.*whole file/);
+  pull(() => both("a".repeat(40))); assert.match((await ask()).join(), /not part of/);
+  pull(() => ({ updater: { commit: old }, line: { commit: old } })); title = "x"; assert.deepEqual(await ask(), [], "the same as before");
+  // The way back to a commit that main named before.
+  title = "[live] x"; pull(both); w.git("checkout", "-q", "-B", "main", "merge");
+  pull(() => both(old)); assert.deepEqual(await ask(), []);
 });
 
 test("the parts: a typing error is no approval, only the newest run of this repository counts, a drop-in names one release", () => {
