@@ -74,7 +74,7 @@ const hourOf = (w: string): number => (/^\d/.test(w) ? Number(w) : ONES.indexOf(
 function inDigits(said: string): string {
   const clock = (h: number, m: number) => { const t = (h * 60 + m + 720) % 720; return `${Math.floor(t / 60) || 12}:${String(t % 60).padStart(2, "0")}`; };
   return said
-    .replace(new RegExp(`\\b(?:a )?(quarter|half|five|ten|twenty) (past|after|to|before|till) (\\d{1,2}|${HOURS})\\b(?![:.]\\d)`, "gi"), (_, part: string, way: string, h: string) => clock(hourOf(h), PAST[part.toLowerCase()]! * (/past|after/i.test(way) ? 1 : -1)))
+    .replace(new RegExp(`\\b(?:a )?(quarter|half|five|ten|twenty|twenty[ -]five|(?:[1-9]|[1-5]\\d)(?= past\\b)|(?<=\\b(?:at|by|around|me) )(?:[1-9]|[1-5]\\d)) (past|after|to|before|till) (\\d{1,2}|${HOURS})\\b(?![:.]\\d)`, "gi"), (_, part: string, way: string, h: string) => clock(hourOf(h), (PAST[part.toLowerCase()] ?? (Number(part) || 25)) * (/past|after/i.test(way) ? 1 : -1)))
     .replace(new RegExp(`\\b(at|by|around|for|me) (\\d{1,2}|${HOURS}) (ten|fifteen|twenty|thirty|forty|fifty|forty[ -]five)\\b`, "gi"), (_, a: string, h: string, m: string) => `${/me/i.test(a) ? "me at" : a} ${hourOf(h)}:${amount(m.replace("-", " "))}`)
     .replace(new RegExp(`\\b(at|by|around) (${HOURS})\\b(?=\\W*$|[,.;!?]| (?:in the|on|tonight|tomorrow|today|this|o['’]?clock|[ap]\\.?m)\\b)`, "gi"), (_, a: string, h: string) => `${a} ${hourOf(h)}`);
 }

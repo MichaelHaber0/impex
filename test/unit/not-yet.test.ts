@@ -123,6 +123,50 @@ test("E-2210: a go-ahead for a draft is read as a whole, not by one word in it",
   for (const text of ["not good", "good start", "go over it again", "yes but shorter", "ok let me read it", "fine, but change the total to 1900", "perfect, one more thing: add the delivery date", "great, i'll look at it tonight", "sure about the total?", "ok, more formal please"]) assert.ok(held([DRAFTED, text]), text);
 });
 
+test("E-2210: what \"no\" and \"not yet\" mean, IMPEX's question says: a fact leaves the mail alone, an offer to send it does not (second look at PR 348)", () => {
+  for (const q of ["Is Friday ok for you?", "Is the kitchen ready?", "Did he send you the photos?", "Has he sent the invoice?", "Are you happy with his work?", "Is it ok if he comes at 7?", "Did the delivery go out on Monday?", "Should he start right away?", "Do you have the final price?", "Do they know the address?"]) for (const a of ["no", "not yet", "no, not yet"]) assert.ok(!held([ORDERED, a], undefined, q), `${q} ${a}`);
+  for (const q of ["Good to go?", "Does that work for you?", "Happy with it?", "Everything correct?", "Okay like this?", "Do you want it sent?", "Should this go to Bob?", "I can send it now, ok?", "I would send it now. Yes or no?", "Confirm?", "Is this ok for Bob?", 'The mail says: "The total is $1,850." Send?', "Shall I send this?\n\nHi Bob,\ncan you come on Friday?\nBest, Michael", "Shall I send this?\n\nHi Bob,\nis the kitchen ready?"]) for (const a of ["no", "not yet"]) assert.ok(held([ORDERED, a], undefined, q), `${q} ${a}`);
+  for (const [q, a] of [["Is the price right?", "no, it's 1900"], ["What should I answer?", "no thanks"], ["What should I tell him?", "maybe later"], ["Which day are they coming?", "later today"], ["When will you be there?", "I'll be there first thing Monday"], ["What do you need from him?", "I need to see the first floor"], [SHOWN, "no no, that's right, go ahead"]] as const) assert.ok(!held([ORDERED, a], undefined, q), `${q} ${a}`);
+  for (const a of ["no the total is 1900", "ok let me ask my wife", "I'll call him instead", "ask me tomorrow", "cancel that mail", "delete it", "let's wait", "no sir", "I need to ask Rita first", "wait, text is wrong", "no email yet", "no no the price is wrong", "tell me the total first", "not bad, but the price is wrong", "ask me when I'm back"]) assert.ok(held([ORDERED, a]), a);
+  for (const a of ["text me when it's sent", "lemme know when it's out", "call me when he replies", "i mean yes", "no prob", "no more changes", "no typos, great"]) assert.ok(!held([ORDERED, a]), a);
+  // The message after it: a "no" to a fact, or to a detail he then puts right, is over; a "no" to sending is not.
+  const then = (answeredBefore: string, now: string) => playbookHold({ tool: "email_send", input: { to: "bob@example.com" }, risk: "consequential", earlier: [] }, { said: [now, "no"], answered: "What is it then?", answeredBefore }) !== undefined;
+  assert.deepEqual([then("Is Friday ok for you?", "Monday"), then("Is the price right?", "1900"), then(SHOWN, "1900")], [false, false, true]);
+});
+
+test("E-2211: whoever gets the mail waits for his word, not the mail (second look at PR 348)", () => {
+  for (const text of [" to start after I confirm", " to wait until I confirm", " not to ship until I approve", " to hold the order until I say so", " to ask me before sending", " to send me the plan as a draft", ", he should start when I say so"]) assert.ok(!held([`Email bob@example.com${text}`], undefined, ""), text);
+  for (const text of [" to come at 5, but show me first", " to come at 5 oh wait no", " to come at 5 and ask me before you send it", " the offer once I say so", " the offer when I tell you", " the offer. Hold it until I'm back", " the offer, show me before it goes out", " to confirm the order when I say so", " to cancel the order after I confirm", " to come over when I tell you"]) assert.ok(held([`Email bob@example.com${text}`], undefined, ""), text);
+});
+
+test("E-2212: he puts the receiver right, or speaks of the one he writes to (second look at PR 348)", () => {
+  for (const text of ["not to bob, to rita@example.com", "no, rita@example.com", "no, to rita@example.com"]) { assert.ok(!held([ORDERED, text], "rita@example.com"), text); assert.ok(held([ORDERED, text]), text); }
+  for (const text of ["no, I will write to bob myself", "no, don't write to bob", "without bob, only rita", "send it to everybody apart from bob"]) assert.ok(held([ORDERED, text]), text);
+  assert.ok(!held(["Email dana@example.com the quote.", "don't send it to Dan, send it to Dana"], "dana@example.com"));
+  for (const text of ["Email bob@example.com that the parcel went to Rita instead of Bob", "Email bob@example.com that Bob shouldn't have to wait again", "Email bob@example.com the plan without Bob's comments"]) assert.ok(!held([text], undefined, ""), text);
+  assert.ok(held(["Email bob@example.com and rita@example.com that we are late, but not to bob"], undefined, ""));
+});
+
+test("E-2210: more words that clear a draft, and some that only begin so (second look at PR 348)", () => {
+  for (const text of ["please do", "hit send", "it can go", "let's go", "why not", "no objections", "nothing to change", "I'm happy with it", "yes, let me know what he says", "beautiful", "no more changes", "nothing wrong with it", "i mean yes", "yes, when it's ready", "text me when it's sent"]) assert.ok(!held([DRAFTED, text]), text);
+  for (const text of ["ok when Rita says yes", "yes, that's wrong", "yeah not sure", "ok the price is old", "yes after I talked to him", "great, now make one for Rita too"]) assert.ok(held([DRAFTED, text]), text);
+});
+
+test("E-2210: a doubt or a question back is no go-ahead; an order that ends in \"wait let me check\" waits", () => {
+  for (const text of ["I don't like it", "that's too formal", "hmm the total looks wrong", "who is Bob again?", "ugh no", "nah i'll do it", "maybe", "idk", "I need a minute", "I want to change the price", "stop right there", "leave that for tomorrow"]) assert.ok(held([ORDERED, text]), text);
+  for (const text of ["that's right", "yes that's the right total", "looks too good", "make it shorter", "stop asking, yes send it", "why not", "you got it", "roger"]) assert.ok(!held([ORDERED, text]), text);
+  assert.ok(held([`${ORDERED} hmm wait let me check the price first`], undefined, ""));
+  assert.ok(!held(["Email bob@example.com that he should let me check the price first"], undefined, ""));
+});
+
+test("E-2210: \"stop asking\" and \"why not?\" are go-aheads, whatever they look like (third look at PR 348)", () => {
+  const all = ["stop asking", "stop asking me", "please stop asking me", "stop asking and do it", "why not?", "why wouldn't you?", "why do you keep asking?", "what are you waiting for?", "no need to ask", "you don't have to ask me", "I don't want to change anything", "ugh fine", "I already said yes"];
+  for (const text of all) assert.deepEqual([held([ORDERED, text]), held([DRAFTED, text])], [false, false], text);
+  for (const text of ["stop asking me, the answer is no", "stop asking me. No.", "obviously not", "stop asking and cancel it", "stop asking, I'll tell you when", "stop asking him for money", "stop", "why would I send that?", "why not add the date?", "is that the right total?", "did you add the date?", "too expensive", "the date looks wrong to me"]) assert.ok(held([ORDERED, text]), text);
+  for (const text of ["yes, and cancel that reminder", "ok, and delete this list after", "yes, and delete it from my list"]) assert.deepEqual([held([ORDERED, text]), held([DRAFTED, text])], [false, false], text);
+  assert.ok(held([ORDERED, "you don't have to ask, I'm not sending it"]) && held([DRAFTED, "you don't have to ask, I'm not sending it"]));
+});
+
 test("E-2210: a refusing word at the head does not take back the mail he orders behind it", () => {
   for (const text of ["wait, actually send it to bob@example.com", "never mind, actually send it", "no wait, you can send it", "hold on, could you send it to bob@example.com right away?", "Cancel that. Can you email bob@example.com the invoice instead?", "not later, now. send it"]) assert.ok(!held([ORDERED, text]), text);
 });
@@ -158,7 +202,7 @@ test("E-2212: a mail does not go to the one he rules out, and may go to him inst
 });
 
 test("E-2210: reading a long or odd message for a refusal costs no time", () => {
-  for (const u of ["no ", "wait, ", "not to bob ", "keep it ", "hold on. ", "instead of a ", ". ", "don't send it to b "]) { const from = performance.now(); held([ORDERED, u.repeat(4_000)]); assert.ok(performance.now() - from < 300, u); }
+  for (const u of ["no ", "wait, ", "ok, ", "wait, actually, no, ", "hmm wait ", "is too ", "who is ", "let me check a ", "should I send ", "not to bob ", "keep it ", "hold on. ", "instead of a ", ". ", "don't send it to b "]) { const from = performance.now(); held([ORDERED, u.repeat(4_000)]); assert.ok(performance.now() - from < 300, u); }
 });
 
 test("E-2026: an ordered mail goes though what he dictates in it forbids mails until Monday", async () => {
