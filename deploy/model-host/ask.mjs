@@ -34,7 +34,7 @@ export function wrongOrder(job) {
   return undefined;
 }
 
-export function asker({ meta = "http://169.254.169.254/opc/v2", service = (name, region) => `https://${name}.${region}.oraclecloud.com`, now = Date.now, done = { get: () => "", set: () => {} } } = {}) {
+export function asker({ meta = "http://169.254.169.254/opc/v2", service = (name, region) => `https://${name}.${region}.oraclecloud.com`, now = Date.now, kept = { get: () => ({}), set: () => {} } } = {}) {
   let session;
   const metadata = async (path) => {
     const r = await fetch(`${meta}/${path}`, { headers: { authorization: "Bearer Oracle" }, signal: AbortSignal.timeout(10_000) });
@@ -58,7 +58,7 @@ export function asker({ meta = "http://169.254.169.254/opc/v2", service = (name,
   }
   async function call(name, method, path, body, extra = {}) {
     const p = await pass(), url = service(name, p.region) + path, text = body === undefined ? undefined : JSON.stringify(body);
-    const r = await fetch(url, { method, ...(text === undefined ? {} : { body: text }), headers: { ...signed(method, url, text, `ST$${p.token}`, p.key), ...extra }, signal: AbortSignal.timeout(90_000) });
+    const r = await fetch(url, { method, ...(text === undefined ? {} : { body: text }), headers: { ...signed(method, url, text, `ST$${p.token}`, p.key), ...extra }, signal: AbortSignal.timeout(45_000) });
     const said = await r.text();
     let data;
     try { data = JSON.parse(said); } catch { /* no JSON */ }
@@ -85,7 +85,8 @@ export function asker({ meta = "http://169.254.169.254/opc/v2", service = (name,
     }
     return found;
   }
-  let retry, zone = 0;
+  // Kept between two runs: `got` = the order that was filled; `retry` = an order whose answer never came; `zone` = whose turn it is.
+  const keep = (v) => kept.set({ ...kept.get(), ...v });
   /** One look and at most one try. Says what state things are in; "made", "refused" and "ended" are final. */
   async function round() {
     const job = await order();
@@ -93,39 +94,45 @@ export function asker({ meta = "http://169.254.169.254/opc/v2", service = (name,
     const wrong = wrongOrder(job);
     if (wrong) return { state: "refused", why: wrong };
     const there = await arms(job), ours = there.find((i) => i.displayName === NAME);
-    if (ours) { done.set(String(job.until)); return { state: "made", id: ours.id }; }
+    if (ours) { keep({ got: String(job.until), retry: null }); return { state: "made", id: ours.id }; }
     // Somebody took the server away again: that is a decision, not a gap to fill. A new order starts anew.
-    if (done.get() === String(job.until)) return { state: "ended", why: "the server I got is gone again" };
+    if (kept.get().got === String(job.until)) return { state: "ended", why: "the server I got is gone again" };
     if (there.length) return { state: "refused", why: "another Arm server is there, so one more could cost money" };
     if (now() >= Date.parse(job.until)) return { state: "ended", why: "the time for asking is over" };
     // The same mark on a repeated order makes Oracle answer for the first one instead of making a second server.
-    retry ??= { mark: randomUUID(), zone: job.zones[zone++ % job.zones.length] };
+    // It is written down before the order goes out: a run that is stopped in the middle leaves it for the next one.
+    const turn = kept.get().zone ?? 0, retry = kept.get().retry ?? { mark: randomUUID(), zone: job.zones[turn % job.zones.length] };
+    if (!kept.get().retry) keep({ retry, zone: (turn + 1) % job.zones.length });
     const r = await call("iaas", "POST", "/20160918/instances", { ...job.order, availabilityDomain: retry.zone }, { "opc-retry-token": retry.mark });
-    if (r.status === 200) { done.set(String(job.until)); return { state: "made", id: r.data?.id }; }
-    if (/out of (host )?capacity/i.test(r.message)) { retry = undefined; return { state: "asking", why: "no free server right now" }; }
+    if (r.status === 200) { keep({ got: String(job.until), retry: null }); return { state: "made", id: r.data?.id }; }
+    if (/out of (host )?capacity/i.test(r.message)) { keep({ retry: null }); return { state: "asking", why: "no free server right now", left: job.zones.length - 1 }; }
     // Not allowed yet: a new permission takes some minutes to arrive everywhere.
-    if (r.status === 401 || r.status === 404) { session = undefined; retry = undefined; return { state: "asking", why: `not allowed (${r.status})` }; }
+    if (r.status === 401 || r.status === 404) { keep({ retry: null }); return { state: "asking", why: `not allowed (${r.status})` }; }
     if (r.status === 429 || r.status === 409 || r.status >= 500) return { state: "asking", why: `no clear answer (${r.status})` };
+    keep({ retry: null });
     return { state: "refused", why: `Oracle refused (${r.status} ${String(r.data?.code ?? "")})` };
   }
   return { round };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const file = `${process.env.RUNTIME_DIRECTORY ?? "."}/state.json`, FINAL = new Set(["made", "refused", "ended"]);
-  const kept = `${process.env.STATE_DIRECTORY ?? "."}/got`;
-  const { round } = asker({ done: { get: () => (fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : ""), set: (v) => fs.writeFileSync(kept, v) } });
-  let last = "", tries = 0;
-  for (;;) {
-    let s;
-    try { s = await round(); } catch (e) { s = { state: "asking", why: String(e?.cause?.code ?? e?.message).slice(0, 160) }; }
-    if (s.state === "asking") tries++;
-    fs.writeFileSync(`${file}.new`, JSON.stringify({ ...s, tries, at: new Date().toISOString() }), { mode: 0o644 });
-    fs.renameSync(`${file}.new`, file);
-    const line = `${s.state}${s.why ? `: ${s.why}` : ""}`;
-    if (line !== last || (s.state === "asking" && tries % 60 === 0)) console.log(`${line} (try ${tries})`);
-    last = line;
-    // Final states are looked at again now and then: a new order after a refusal starts it again.
-    await new Promise((r) => setTimeout(r, FINAL.has(s.state) ? 15 * 60_000 : s.state === "waiting" ? 5 * 60_000 : 55_000 + Math.random() * 20_000));
+/** One run: every zone gets one try, a few seconds apart; anything but "all taken" ends it. */
+export async function run(round, pause = 5_000) {
+  for (let done = 0; ; done++) {
+    const { left, ...s } = await round();
+    if (left === undefined || done >= left) return s;
+    await new Promise((r) => setTimeout(r, pause));
   }
+}
+
+// Started by a timer (impex-model-ask.timer), so between two runs it takes no memory. Says how it stands on its output, which the unit
+// keeps in a file. `over` in the state folder: there is nothing left to do, and the unit does not start any more.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const dir = process.env.STATE_DIRECTORY ?? ".", file = `${dir}/kept.json`;
+  const get = () => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return {}; } };
+  const set = (v) => { fs.writeFileSync(`${file}.new`, JSON.stringify(v)); fs.renameSync(`${file}.new`, file); };
+  let s;
+  try { s = await run(asker({ kept: { get, set } }).round); } catch (e) { s = { state: "asking", why: String(e?.cause?.code ?? e?.message).slice(0, 160) }; }
+  console.log(JSON.stringify({ ...s, at: new Date().toISOString() }));
+  console.error(`${s.state}${s.why ? `: ${s.why}` : ""}`);
+  if (s.state === "made" || s.state === "ended") fs.writeFileSync(`${dir}/over`, "");
 }

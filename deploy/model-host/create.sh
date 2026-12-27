@@ -154,7 +154,7 @@ unattended() {
   policy="$(list iam policy list --compartment-id "$TENANCY" --name "$NAME-ask" | jq -r '.data[0].id // empty')"
   if [ -z "$policy" ]; then o iam policy create --compartment-id "$TENANCY" --name "$NAME-ask" --description "May ask for IMPEX's free model server until $until" --statements "file://$DIR/policy.json" >/dev/null
   else o iam policy update --policy-id "$policy" --statements "file://$DIR/policy.json" --version-date "" --force >/dev/null; fi
-  say "THAT IS ALL. You can close this page: your server asks Oracle every minute now, day and night. When the free server is there, IMPEX tells you;
+  say "THAT IS ALL. You can close this page: your server asks Oracle every few minutes now, day and night. When the free server is there, IMPEX tells you;
 then paste this same line once more, and it prints the last line for IMPEX."
   exit 0
 }

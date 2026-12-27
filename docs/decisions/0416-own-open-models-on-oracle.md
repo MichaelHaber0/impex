@@ -32,6 +32,7 @@ private, and an answer on the days when every free allowance is used up. Hundred
   kept). The right covers only making a server, ends by itself after 30 days, and is given only when the account's limits allow no kind of server
   that costs money: a right to make one cannot name its size. The program looks for any Arm server before every try and reuses Oracle's retry
   mark after an unclear answer. Programs with a network of their own there (IMPEX, the public number) cannot reach the machine's pass.
+  A timer starts it every five minutes for a few seconds; nothing stays in the 1 GB machine's memory.
   The order holds the new server's password, so whoever reads that bucket has it; only the owner and that machine can.
 - The line is connected and disconnected only on the Models page, never by a tool: it names where private work goes, and text from a web page must not be
   able to change that. When the server is deleted its address goes to a stranger, so it is disconnected first.

@@ -8,7 +8,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { asker, wrongOrder } from "../../deploy/model-host/ask.mjs";
+import { asker, run, wrongOrder, type Kept } from "../../deploy/model-host/ask.mjs";
 import { createGateway } from "../../deploy/model-host/gateway.mjs";
 import { loadConfig } from "../../src/config/index.ts";
 import { storedKeys } from "../../src/config/keys.ts";
@@ -393,6 +393,7 @@ test("ADR-0416: create.sh --unattended gives no right in an account that may hav
   assert.equal(oracle({ unattended: true, there: true }).stdout.trim().split("\n").at(-1), LINE, "the same line prints the last line once the server is there");
 });
 
+const memory = () => { let v: Kept = {}; return { get: () => v, set: (n: Kept) => { v = n; } }; };
 /** Oracle and the machine's own page as one small program: it checks every signature with the key it was told, like the real one. */
 async function stubOracle(o: { job?: unknown; arms?: () => unknown[] | number; launch?: (n: number) => { status: number; body: unknown } }) {
   const cert = fs.mkdtempSync(path.join(os.tmpdir(), "impex-cert-"));
@@ -430,7 +431,7 @@ async function stubOracle(o: { job?: unknown; arms?: () => unknown[] | number; l
     say(404, { code: "NotFound" });
   });
   const base = await listen(server);
-  return { launches, bad, close: () => server.close(), ask: (done?: { get(): string; set(v: string): void }) => asker({ meta: `${base}/opc/v2`, service: () => base, ...(done ? { done } : {}) }) };
+  return { launches, bad, close: () => server.close(), ask: (kept = memory()) => asker({ meta: `${base}/opc/v2`, service: () => base, kept }) };
 }
 const JOB = {
   until: new Date(Date.now() + 86_400_000).toISOString(), zones: ["AD-1", "AD-2"], compartments: ["ocid1.tenancy"],
@@ -443,10 +444,9 @@ test("ADR-0416: the server asks Oracle by itself: zone after zone while it is fu
   let there: unknown[] = [];
   const s = await stubOracle({ job: JOB, arms: () => there, launch: (n) => (n < 3 ? FULL : { status: 200, body: { id: "new" } }) });
   try {
-    let got = "";
-    const { round } = s.ask({ get: () => got, set: (v) => { got = v; } });
-    assert.equal((await round()).state, "asking");
-    assert.equal((await round()).state, "asking");
+    const kept = memory(), round = () => run(s.ask(kept).round, 0); // each run is a new program that knows only what was written down
+    assert.deepEqual(await round(), { state: "asking", why: "no free server right now" });
+    assert.equal(s.launches.length, 2, "one run asks each zone once");
     assert.deepEqual(await round(), { state: "made", id: "new" });
     assert.deepEqual(s.launches.map((l) => l.body.availabilityDomain), ["AD-1", "AD-2", "AD-1"]);
     assert.equal(new Set(s.launches.map((l) => l.mark)).size, 3, "each new try has a mark of its own");
@@ -485,7 +485,7 @@ test("ADR-0416: the server that asks makes nothing when it cannot be sure it is 
 test("ADR-0416: after an unclear answer the same order goes out with the same mark, so Oracle cannot make two; a real refusal ends it", { skip: noSsl }, async () => {
   const s = await stubOracle({ job: JOB, launch: (n) => (n === 1 ? { status: 503, body: {} } : n === 2 ? { status: 429, body: {} } : { status: 400, body: { code: "LimitExceeded", message: "no" } }) });
   try {
-    const { round } = s.ask();
+    const kept = memory(), round = () => run(s.ask(kept).round, 0);
     assert.equal((await round()).state, "asking");
     assert.equal((await round()).state, "asking");
     assert.deepEqual(await round(), { state: "refused", why: "Oracle refused (400 LimitExceeded)" });

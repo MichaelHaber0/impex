@@ -1,19 +1,22 @@
-# On the owner's server: asks Oracle for the free model server (ask.mjs, ADR-0416). Installed by hand:
+# On the owner's server: asks Oracle for the free model server (ask.mjs, ADR-0416), once per start; impex-model-ask.timer starts it. By hand:
 #   install -m 0644 ask.mjs /usr/local/libexec/impex-model-ask.mjs
-#   install -m 0644 impex-model-ask.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now impex-model-ask
-# Does nothing until `create.sh --unattended` was run in Oracle's Cloud Shell. State, without a secret: /run/impex-model-ask/state.json.
+#   install -m 0644 impex-model-ask.service impex-model-ask.timer /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now impex-model-ask.timer
+# Does nothing until `create.sh --unattended` was run in Oracle's Cloud Shell. State, without a secret: /var/lib/impex-model-ask.json.
+# Once the server is there or the time is over it does not start any more; a new order later: rm /var/lib/private/impex-model-ask/over
 [Unit]
 Description=Ask Oracle for IMPEX's free model server
 After=network-online.target
 Wants=network-online.target
+ConditionPathExists=!/var/lib/private/impex-model-ask/over
 
 [Service]
+Type=oneshot
 ExecStart=/usr/bin/node --lite-mode --max-old-space-size=24 --max-semi-space-size=1 /usr/local/libexec/impex-model-ask.mjs
-Restart=always
-RestartSec=60
-RuntimeDirectory=impex-model-ask
-RuntimeDirectoryMode=0755
+TimeoutStartSec=180
 StateDirectory=impex-model-ask
+StandardOutput=truncate:/var/lib/impex-model-ask.json
+StandardError=journal
 DynamicUser=yes
 # The first to go and the last to be served: the machine has 1 GB, and other people's messages come first.
 MemoryMax=80M
@@ -34,6 +37,3 @@ ProtectProc=invisible
 RestrictNamespaces=yes
 RestrictAddressFamilies=AF_INET AF_INET6
 SystemCallFilter=@system-service
-
-[Install]
-WantedBy=multi-user.target

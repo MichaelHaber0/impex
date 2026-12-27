@@ -71,7 +71,7 @@ export function ownModelTools(o: OwnModelOptions): Tool<any>[] {
 }
 
 /** Where the program that asks Oracle for the free server says how it stands (deploy/model-host/ask.mjs); only on the owner's server. */
-export const ASK_STATE = "/run/impex-model-ask/state.json";
+export const ASK_STATE = "/var/lib/impex-model-ask.json";
 /** What to tell him about it, or undefined: nothing yet, or told already (`told` is a file, so a restart does not tell it again). */
 export function askNews(file: string, told: string, connected: boolean): string | undefined {
   let s: { state?: unknown; id?: unknown; why?: unknown }, was = "";

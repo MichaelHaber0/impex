@@ -53,11 +53,14 @@ jobs:
           test -x /usr/bin/node || sudo cp "$(readlink -f "$(command -v node)")" /usr/bin/node
           sudo install -D -m 0644 deploy/model-host/ask.mjs /usr/local/libexec/impex-model-ask.mjs
           sudo install -m 0644 deploy/model-host/impex-model-ask.service /etc/systemd/system/
-          sudo systemctl daemon-reload; sudo systemctl enable --now impex-model-ask
-          for i in $(seq 1 20); do sudo -u nobody cat /run/impex-model-ask/state.json 2>/dev/null | jq -e '.state == "asking" or .state == "waiting"' && break; sleep 1; done
-          sudo -u nobody cat /run/impex-model-ask/state.json; sudo journalctl -u impex-model-ask --no-pager | tail -5
-          systemctl show impex-model-ask -p MemoryCurrent -p NRestarts -p ActiveState | tee "$RUNNER_TEMP/ask"
-          grep -q ActiveState=active "$RUNNER_TEMP/ask"; grep -q NRestarts=0 "$RUNNER_TEMP/ask"; test -s /run/impex-model-ask/state.json
+          sudo install -m 0644 deploy/model-host/impex-model-ask.timer /etc/systemd/system/
+          sudo systemctl daemon-reload; sudo systemctl enable --now impex-model-ask.timer; sudo systemctl start impex-model-ask
+          sudo -u nobody cat /var/lib/impex-model-ask.json
+          sudo -u nobody jq -e '.state == "asking" or .state == "waiting"' /var/lib/impex-model-ask.json
+          sudo journalctl -u impex-model-ask --no-pager | tail -5; systemctl list-timers impex-model-ask.timer --no-pager
+          sudo touch /var/lib/private/impex-model-ask/over; sudo systemctl start impex-model-ask
+          test "$(systemctl show impex-model-ask -p ConditionResult --value)" = no
+          test -s /var/lib/impex-model-ask.json
       - name: The web server comes back by itself
         run: |
           sudo journalctl -u caddy --no-pager | grep -c 'address already in use'
