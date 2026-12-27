@@ -921,7 +921,7 @@ export function createRouter(opts: RouterOptions): Router {
       return await completeShared(asked);
     } catch (e) {
       const mine = asked.onlyProvider === undefined || asked.onlyProvider === "modelhost";
-      if (!own || !mine || !(e instanceof ModelError) || !["ALL_PROVIDERS_FAILED", "NO_PROVIDER"].includes(e.kind) || asked.fast || asked.maxRateLimitWaitMs === 0 || asked.signal?.aborted) throw e;
+      if (!own || !mine || !(e instanceof ModelError) || !["ALL_PROVIDERS_FAILED", "NO_PROVIDER", "BUDGET"].includes(e.kind) || asked.fast || asked.maxRateLimitWaitMs === 0 || asked.signal?.aborted) throw e;
       const attempts: Attempt[] = [...(e.attempts ?? [])];
       const entry = own()[0];
       if (!entry || providerDown("modelhost") || offWhy(entry)) throw e;

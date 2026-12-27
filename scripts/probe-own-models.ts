@@ -20,7 +20,7 @@ if (!names.length) { console.error("Name models with --models or --list."); proc
 const done = new Set(fs.existsSync(out) ? fs.readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => (JSON.parse(l) as { model: string }).model) : []);
 const headers = { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) };
 const call = (path: string, body: unknown, method = "POST") => fetch(`${url}${path}`, { method, headers, body: JSON.stringify(body) });
-const adapter = new OllamaProvider({ baseUrl: url, noThinking: true, maxContextTokens: 8_192, ...(key ? { apiKey: key } : {}) });
+const adapter = new OllamaProvider({ baseUrl: url, noThinking: true, maxContextTokens: 0, ...(key ? { apiKey: key } : {}) });
 
 // A server that is still starting is waited for; one that is not there is no verdict on the models (GitHub, 2026-12-27: four
 // runs wrote "failed" for 58 good models in a second, because Ollama was not up yet).

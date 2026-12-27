@@ -25,7 +25,7 @@ if ! swapon --show | grep -q /swapfile; then
   grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
-# Ollama, from its makers. It listens on this computer only and keeps one model loaded.
+# Ollama, from its makers. Its installer leaves the service off on a machine that is still starting; it is switched on below. It listens on this computer only and keeps one model loaded.
 curl -fsSL https://ollama.com/install.sh | sh
 mkdir -p /etc/systemd/system/ollama.service.d
 cat > /etc/systemd/system/ollama.service.d/impex.conf <<'UNIT'

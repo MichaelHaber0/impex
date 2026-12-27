@@ -2,26 +2,8 @@
  "about": "CANDIDATES, not yet tested on Arm",
  "models": [
   {
-   "name": "smollm:135m",
-   "sizeGB": 0.09,
-   "license": "Apache-2.0",
-   "verdict": "answers"
-  },
-  {
    "name": "smollm:360m",
    "sizeGB": 0.23,
-   "license": "Apache-2.0",
-   "verdict": "answers"
-  },
-  {
-   "name": "smollm2:135m",
-   "sizeGB": 0.27,
-   "license": "Apache-2.0",
-   "verdict": "answers"
-  },
-  {
-   "name": "qwen2:0.5b",
-   "sizeGB": 0.35,
    "license": "Apache-2.0",
    "verdict": "answers"
   },
@@ -44,12 +26,6 @@
    "verdict": "answers"
   },
   {
-   "name": "tinydolphin:1.1b",
-   "sizeGB": 0.64,
-   "license": "Apache-2.0",
-   "verdict": "answers"
-  },
-  {
    "name": "granite4:350m",
    "sizeGB": 0.71,
    "license": "Apache-2.0",
@@ -64,12 +40,6 @@
   {
    "name": "granite3-moe:1b",
    "sizeGB": 0.82,
-   "license": "Apache-2.0",
-   "verdict": "answers"
-  },
-  {
-   "name": "yi-coder:1.5b",
-   "sizeGB": 0.87,
    "license": "Apache-2.0",
    "verdict": "answers"
   },
@@ -280,12 +250,6 @@
    "verdict": "answers"
   },
   {
-   "name": "qwen3:4b",
-   "sizeGB": 2.5,
-   "license": "Apache-2.0",
-   "verdict": "answers"
-  },
-  {
    "name": "qwen3.5:2b",
    "sizeGB": 2.68,
    "license": "Apache-2.0",
@@ -390,12 +354,6 @@
   {
    "name": "mistral:7b",
    "sizeGB": 4.37,
-   "license": "Apache-2.0",
-   "verdict": "answers"
-  },
-  {
-   "name": "qwen2-math:7b",
-   "sizeGB": 4.43,
    "license": "Apache-2.0",
    "verdict": "answers"
   },
@@ -510,12 +468,6 @@
    "verdict": "answers"
   },
   {
-   "name": "rnj-1:8b",
-   "sizeGB": 5.11,
-   "license": "Apache-2.0",
-   "verdict": "answers"
-  },
-  {
    "name": "deepseek-r1:8b",
    "sizeGB": 5.23,
    "license": "MIT",
@@ -612,18 +564,6 @@
    "verdict": "answers"
   },
   {
-   "name": "bonsai-2:27b",
-   "sizeGB": 8.26,
-   "license": "Apache-2.0",
-   "verdict": "answers"
-  },
-  {
-   "name": "olmo2:13b",
-   "sizeGB": 8.35,
-   "license": "Apache-2.0",
-   "verdict": "answers"
-  },
-  {
    "name": "hf.co/ibm-granite/granite-4.0-h-350m-GGUF:Q4_K_M",
    "sizeGB": 0.22,
    "license": "Apache-2.0",
@@ -669,12 +609,6 @@
    "name": "hf.co/bartowski/Zyphra_ZR1-1.5B-GGUF:Q4_K_M",
    "sizeGB": 1.12,
    "license": "MIT",
-   "verdict": "answers"
-  },
-  {
-   "name": "hf.co/tencent/Hy-MT2-1.8B-GGUF:Q4_K_M",
-   "sizeGB": 1.13,
-   "license": "Apache-2.0",
    "verdict": "answers"
   },
   {
@@ -810,12 +744,6 @@
    "verdict": "answers"
   },
   {
-   "name": "hf.co/unsloth/JanusCoder-8B-GGUF:Q4_K_M",
-   "sizeGB": 5.03,
-   "license": "Apache-2.0",
-   "verdict": "answers"
-  },
-  {
    "name": "hf.co/unsloth/Apertus-8B-Instruct-2509-GGUF:Q4_K_M",
    "sizeGB": 5.06,
    "license": "Apache-2.0",
@@ -823,12 +751,6 @@
   },
   {
    "name": "hf.co/unsloth/Seed-Coder-8B-Instruct-GGUF:Q4_K_M",
-   "sizeGB": 5.07,
-   "license": "MIT",
-   "verdict": "answers"
-  },
-  {
-   "name": "hf.co/unsloth/Seed-Coder-8B-Reasoning-GGUF:Q4_K_M",
    "sizeGB": 5.07,
    "license": "MIT",
    "verdict": "answers"

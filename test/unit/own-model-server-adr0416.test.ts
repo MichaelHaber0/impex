@@ -153,6 +153,13 @@ test("ADR-0416: his own server answers when nobody else can, and is left alone w
   app.close();
 });
 
+test("ADR-0416: his own server is enough: with no other provider at all, and the budget at $0, it answers", async () => {
+  const { app } = testApp({}, { MODELHOST_API_KEY: LINE, IMPEX_KEYLESS: "off", IMPEX_DAILY_BUDGET_USD: "0" }, { fetch: (async () => hostList()) as never, adapters: [new FakeProvider("modelhost", [{ reply: "alone" }])] });
+  await app.discoverModels();
+  assert.equal((await app.router.complete(request)).text, "alone"); // was "Daily budget of $0.00 reached", seen with a real server
+  app.close();
+});
+
 test("ADR-0416: ask_own_model lists the models, finds one by the words he uses, and asks exactly that one", async () => {
   const host = new FakeProvider("modelhost", [{ reply: "4" }]);
   const app = await appWith(new FakeProvider("groq", []), host);

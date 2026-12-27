@@ -65,7 +65,13 @@ jobs:
         with:
           node-version: "24"
       - run: npm ci --no-audit --no-fund --ignore-scripts
-      - run: curl -fsSL https://ollama.com/install.sh | sh
+      # On a machine that is still starting, Ollama's installer leaves its service switched off (seen in two of ten runs).
+      # The memory is held to what Oracle's 12 GB leave, and the context is the one the gateway sets.
+      - run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          printf '[Service]\nMemoryMax=10500M\nMemorySwapMax=0\nEnvironment=OLLAMA_CONTEXT_LENGTH=16384 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_FLASH_ATTENTION=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1\n' | sudo tee /etc/systemd/system/ollama.service.d/impex.conf
+          sudo systemctl daemon-reload && sudo systemctl enable ollama && sudo systemctl restart ollama
       - run: |
           jq '[.models | sort_by(.sizeGB) | to_entries[] | select(.key % 10 == ${{ matrix.part }}) | .value]' deploy/model-host/models.json > part.json
           node scripts/probe-own-models.ts --list part.json --out arm-${{ matrix.part }}.jsonl --delete
