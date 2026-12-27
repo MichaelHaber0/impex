@@ -9,7 +9,7 @@ import type { McpConnection } from "./http.ts";
 import { privatePage } from "../models/private-data.ts";
 import { BrowserSnapshotMemory, fixBrowserArgs } from "./browser-target.ts";
 import { browserAtOwnDoor } from "../tools/builtin/own-door.ts";
-import { connectorAtOwnRepo } from "../tools/builtin/own-repo.ts";
+import { connectorAtOwnRepo, isGitHubServer } from "../tools/builtin/own-repo.ts";
 
 const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
@@ -209,7 +209,7 @@ export async function mcpTools(
       jsonSchema: bounded.get(info) ?? { type: "object", properties: {} },
       run: async (args, ctx) => {
         // A browser that IMPEX works in is no way to IMPEX's own window or address (ADR-0408).
-        const door = cfg.uiControl ? browserAtOwnDoor(args) : connectorAtOwnRepo(info.name, args);
+        const door = cfg.uiControl ? browserAtOwnDoor(args) : isGitHubServer(server, cfg) ? connectorAtOwnRepo(info.name, args) : undefined;
         if (door) throw new Error(door);
         const cwd = path.resolve(("cwd" in cfg && cfg.cwd) || ".");
         const now = cfg.uiControl ? await snapshots.today(info.name, fixBrowserArgs(args, snapshots.text), (tool, look) => client.callTool(tool, look, ctx.signal), ctx.tainted !== false) : args;

@@ -458,8 +458,8 @@ export function ownerOf(url: string): string | undefined {
   return parts.length >= 2 ? parts[parts.length - 2]!.toLowerCase() : "?";
 }
 
-/** The remote URLs of the repository holding `dir`; undefined when `dir` is in no repository. */
-function repoRemotes(dir: string, read: (f: string) => string | undefined): string[] | undefined {
+/** The settings of the git repository holding `dir`; undefined when `dir` is in no repository. */
+function repoConfig(dir: string, read: (f: string) => string | undefined): string | undefined {
   let d = path.resolve(dir);
   for (let i = 0; i < 64; i++) {
     let config = read(path.join(d, ".git", "config"));
@@ -471,7 +471,7 @@ function repoRemotes(dir: string, read: (f: string) => string | undefined): stri
         config = read(path.join(common ? path.resolve(gd, common) : gd, "config")) ?? "";
       }
     }
-    if (config !== undefined) return [...config.matchAll(/^\s*url\s*=\s*(.+?)\s*$/gm)].map((m) => m[1]!);
+    if (config !== undefined) return config;
     const up = path.dirname(d);
     if (up === d) return undefined;
     d = up;
@@ -479,8 +479,13 @@ function repoRemotes(dir: string, read: (f: string) => string | undefined): stri
   return undefined;
 }
 
-/** The remote URLs of the repository that holds this folder. */
-export const remotesAt = (dir: string): string[] => repoRemotes(dir, readSmall) ?? [];
+export const gitConfigAt = (dir: string): string | undefined => repoConfig(dir, readSmall);
+
+/** The remote URLs of the repository holding `dir`; undefined when `dir` is in no repository. */
+const repoRemotes = (dir: string, read: (f: string) => string | undefined): string[] | undefined => {
+  const config = repoConfig(dir, read);
+  return config === undefined ? undefined : [...config.matchAll(/^\s*url\s*=\s*(.+?)\s*$/gm)].map((m) => m[1]!);
+};
 
 /** Inside a git repository cloned from someone else's account: its files and history are their text, not Michael's. */
 export function inForeignRepo(p: string, o: TrustOptions = {}): boolean {

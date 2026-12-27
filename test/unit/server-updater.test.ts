@@ -669,6 +669,14 @@ test("GitHub fails once while the updater is asked about: the owner's agent must
   await go(); assert.deepEqual(await go(), { updater: "live", line: "live" });
 });
 
+test("an updater that is done by hand does not stop everything after it for good", posix, async (t) => {
+  const w = await world(t), cfg = w.cfg as { targets: Record<string, unknown> };
+  cfg.targets = { updater: { self: true, files: [{ from: "up.mjs", to: w.p("a") }, { from: "up.json", to: w.p("b") }] }, ...cfg.targets };
+  w.approve({ updater: { commit: w.one, hands: "installed by hand" }, line: { commit: w.one } });
+  await w.go(); const s = await w.go();
+  assert.equal(s.targets.line!.result, "live", s.targets.line!.detail);
+});
+
 test("the updater replaces itself, and a new version that cannot start is refused", posix, async (t) => {
   const w = await world(t), to = [path.join(w.dir, "lib.mjs"), path.join(w.dir, "server.json")];
   const program = fs.readFileSync(file, "utf8"), config = fs.readFileSync(path.join(path.dirname(file), "server.json"), "utf8");
