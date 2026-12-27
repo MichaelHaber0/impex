@@ -14,13 +14,14 @@ import { NotAttempted } from "../tools/outcome.ts";
 import { markPrivateFile } from "../models/private-files.ts";
 import { fetchFile, fileLine, keepFile, pickFile, plain, readMailFile } from "./files.ts";
 import type { Scans } from "../tools/scan.ts";
+import { splitAddresses } from "../shared/address.ts";
 
 const accountArg = z.string().min(1).max(200).optional()
   .describe("Which Gmail account: its label or address (email_accounts lists them). Optional with one account.");
 
 const outgoing = z.object({
   account: accountArg.describe("The Gmail account that sends: label or address. Needed with several accounts, unless replyTo is given (the one that received it answers)."),
-  to: z.string().min(3).max(1000).describe("Comma-separated: Bob <bob@x.com>, amy@y.org"),
+  to: z.string().min(2).max(1000).describe("Comma-separated: Bob <bob@x.com>, amy@y.org. For Michael himself: me"),
   cc: z.string().max(1000).optional(),
   subject: z.string().max(300),
   body: z.string().min(1).max(20_000).describe("Plain text"),
@@ -51,6 +52,8 @@ function askedAgain(): boolean {
  */
 const fromMailbox = (input: Outgoing): boolean => Boolean(input.replyTo);
 
+const HIMSELF = /^(?:me|myself)$/i;
+
 const isAccounts = (s: GmailClient | MailAccounts): s is MailAccounts => typeof (s as MailAccounts).resolve === "function";
 
 /** Keeps a mail until its time: the schedule. `same`: whether this very mail waits already, and until when. */
@@ -64,6 +67,20 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
   const accounts = isAccounts(source) ? source : createMailAccounts({ primary: () => source });
   const self = opts.selfAddress?.toLowerCase();
   const tag = (a: MailAccount) => `Account: ${accounts.describe(a)}`;
+
+  /**
+   * "me" is Michael himself: his main mailbox, else the one that sends. Looking his address up in the inbox made the task one that
+   * read outside text, and then the mail to himself was refused (E-2319). To himself alone the main account sends without being asked for.
+   */
+  async function toHim<T extends Outgoing>(input: T, signal: AbortSignal): Promise<T> {
+    const lists = [input.to, input.cc ?? ""].map(splitAddresses), other = lists.flat().filter((a) => !HIMSELF.test(a));
+    if (other.length === lists.flat().length) return input;
+    const account = input.account ?? (other.length || input.replyTo ? undefined : accounts.defaultLabel());
+    await accounts.learnAddresses(signal);
+    const his = accounts.list().find((a) => a.primary)?.address ?? await accounts.verify((await accounts.resolve({ ...(account ? { account } : {}), ...(input.replyTo ? { id: input.replyTo } : {}), purpose: "send" }, signal)).account, signal);
+    const [to, cc] = lists.map((l) => [...new Set(l.map((a) => (HIMSELF.test(a) ? his : a)))].join(", "));
+    return { ...input, to: to!, ...(cc ? { cc } : {}), ...(account ? { account } : {}) };
+  }
 
   async function compose(input: Outgoing, signal: AbortSignal): Promise<{ account: MailAccount; from: string; mail: OutgoingMail }> {
     // Mail to IMPEX's own inbox would come back as a command from Michael's own account (ADR-0010).
@@ -161,14 +178,14 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
     privateOutput: true, // recipients and subject
     privateFor: fromMailbox,
     input: outgoing,
-    async run(input, ctx) {
-      const { account, from, mail } = await compose(input, ctx.signal);
+    async run(given, ctx) {
+      const input = await toHim(given, ctx.signal), { account, from, mail } = await compose(input, ctx.signal);
       opts.style?.check(from, input.body, `${ctx.said ?? ""}\n${requestWords()}`);
       const d = await account.client.createDraft(mail, ctx.signal);
       return `Draft saved in the ${accounts.describe(account)} Gmail (draft id ${d.id}) to ${input.to}, subject "${input.subject}": not sent.`;
     },
-    async settle(input, ctx) {
-      const { account } = await compose(input, ctx.signal);
+    async settle(given, ctx) {
+      const input = await toHim(given, ctx.signal), { account } = await compose(input, ctx.signal);
       return (await lookUp(account, input, "drafts", "newer_than:1d", ctx.signal)).length ? "done" : "not_done"; // at worst a second draft, never a second mail
     },
   };
@@ -181,11 +198,11 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
     privateOutput: true, // recipients and subject
     privateFor: fromMailbox,
     input: sendInput,
-    async run({ resend, at, ...input }, ctx) {
+    async run({ resend, at, ...given }, ctx) {
       const when = laterThan(at, ctx.now());
       const origin = currentTaskOrigin(), named = at === undefined && opts.later && origin && !origin.unattended ? namesATime(origin.said[0] ?? "") : undefined;
       if (named) throw new NotAttempted(`Not sent yet: his message names a time ("${named}"). If the email is to go out then, call again with at; if the time only belongs to what the email says, or he wants it now, call again with at: "now".`);
-      const { account, from, mail } = await compose(input, ctx.signal);
+      const input = await toHim(given, ctx.signal), { account, from, mail } = await compose(input, ctx.signal);
       opts.style?.check(from, input.body, `${ctx.said ?? ""}\n${requestWords()}`);
       const ledger = opts.ledger;
       const key = keyOf(input, from, mail);
@@ -227,10 +244,10 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
       // Gmail accepting a message is not the recipient getting it (audit P28): say "sent", never "delivered" or "received".
       return `Sent from ${account.label} <${from}>: Gmail accepted the email to ${input.to}, subject "${input.subject}" (message id ${accounts.showId(account, s.id)}). Delivery to their inbox is not confirmed; a bounce would arrive later in that account's inbox.`;
     },
-    async settle({ resend, at, ...input }, ctx) {
+    async settle({ resend, at, ...given }, ctx) {
       const ledger = opts.ledger;
       if (!ledger) return { unknown: true };
-      const { account, from, mail } = await compose(input, ctx.signal);
+      const input = await toHim(given, ctx.signal), { account, from, mail } = await compose(input, ctx.signal);
       if (at !== undefined && !isNow(at)) return opts.later?.same({ address: from, mail }) ? "done" : "not_done"; // the schedule knows
       const key = keyOf(input, from, mail);
       const entry = ledger.get(key);

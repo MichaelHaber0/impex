@@ -2020,7 +2020,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(h.approve ? { approve: (req) => { if (taskHoldsPrivate()) privateWords.note(approvalQuestion(req)); return h.approve!(req); } } : {}),
     ...(h.onPlan ? { onPlan: (plan) => { if (taskHoldsPrivate()) for (const s of plan.steps) privateWords.name(s.title); h.onPlan!(plan); } } : {}),
   });
-  const handle = keepClaudeKeysOut((s, text, h) => inner.handle(s, text, h), { save: (s) => sessions.save(savedForm(s, (t) => logger.redact(t), (t) => redactCode(t, secrets))), logger, now, copy: Boolean(config.ownerName) });
+  /** "Email me ...": whose address "me" is has to be known before a step is judged; after a start nobody had asked Gmail yet (E-2319). */
+  let askedWhoHeIs = 0;
+  const learnHim = async (text: string) => {
+    if (!/\b(?:e-?mails?|mail|send|forward)\b/i.test(text) || !/\b(?:me|myself)\b/i.test(text) || now() - askedWhoHeIs < 10 * 60_000 || mailAccounts.list().every((a) => a.address)) return;
+    askedWhoHeIs = now();
+    await mailAccounts.learnAddresses(AbortSignal.timeout(4_000)).catch(() => undefined);
+  };
+  const handle = keepClaudeKeysOut(async (s, text, h) => { await learnHim(text); return inner.handle(s, text, h); }, { save: (s) => sessions.save(savedForm(s, (t) => logger.redact(t), (t) => redactCode(t, secrets))), logger, now, copy: Boolean(config.ownerName) });
   const testModels = (session: Session, text: string, test: { again: boolean }, h: HandleOptions = {}) => directTurn(session, text, {
     tool: STRESS_TOOL, input: { ...test },
     run: async () => {

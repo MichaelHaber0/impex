@@ -533,7 +533,9 @@ export function recipientsNamed(tool: string, input: unknown, to: readonly Addre
   const fields = RECIPIENT_FIELDS[tool];
   if (!fields) return false;
   const entries = fields.flatMap((k) => field(input, k)).flatMap((v) => splitAddresses(v));
+  const him = to.some((a) => a.kind === "self");
   return entries.length > 0 && entries.every((e) => {
+    if (him && /^(?:me|myself)$/i.test(e)) return true; // the tool puts his own address there (E-2319)
     const address = mailboxAddress(e).toLowerCase();
     return isEmailAddress(address) && (addresses.has(address) || nameHolds(address));
   });

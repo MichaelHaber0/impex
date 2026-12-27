@@ -18,8 +18,9 @@ function setup(calls: object[], o: { fails?: string[]; mode?: string } = {}) {
   const inSent: string[] = [], send = g.gmail.send;
   g.gmail.send = async (m, s) => { const f = fails.shift(); if (f === "lost") { await send(m, s); inSent.push("x1"); throw new Error("Gmail send failed: fetch failed"); } if (f) throw new Error(f); return send(m, s); };
   g.gmail.listIds = async (q) => (q.startsWith("in:sent") ? inSent : []);
-  const steps = [...calls.map((input, i) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: `c${i}`, name: "email_send", input }] })), ...[1, 2, 3].map(() => ({ reply: "It goes out tomorrow at 8 AM." }))];
-  const t = testApp({ gemini: steps, groq: steps.slice(-3) }, { IMPEX_AUTONOMY: o.mode ?? "auto" }, { gmail: g.gmail, now: () => clock.t });
+  const steps = [...calls.map((input, i) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: `c${i}`, name: "tool" in input ? String(input.tool) : "email_send", input: "tool" in input ? (input as unknown as { input: object }).input : input }] })), ...[1, 2, 3].map(() => ({ reply: "It goes out tomorrow at 8 AM." }))];
+  // After a look into his mailbox only the private model goes on.
+  const t = testApp({ gemini: steps, groq: steps.slice(calls[0] && "tool" in calls[0] ? 1 : -3) }, { IMPEX_AUTONOMY: o.mode ?? "auto" }, { gmail: g.gmail, now: () => clock.t });
   const deliver = async (_j: unknown, text: string) => { told.push(text); };
   return {
     ...t, g, clock, told, asked, jobs: () => t.app.schedule.list(),
@@ -213,4 +214,19 @@ test("a mail for later is no proof that one went out", () => {
   assert.equal(missingActionEvidence("I sent the email to dana@example.com.", step), true);
   assert.equal(missingActionEvidence("I've scheduled the email to dana@example.com for tomorrow at 8.", step), false);
   assert.equal(missingActionEvidence("I sent the email to dana@example.com.", [{ tool: "email_send", input: { ...MAIL, at: "now" } }]), false);
+});
+
+test("\"email me tomorrow at 9\": with \"me\" for the address, and with his own address after a look into the mailbox, it is kept for 9 (E-2319)", async () => {
+  const said = "Email me tomorrow at 9 am: buy milk.", nine = { subject: "Buy milk", body: "Buy milk", at: "2026-12-29T09:00" };
+  const look = { tool: "email_search", input: { query: "in:sent" } };
+  for (const calls of [[{ to: "me", ...nine }], [look, { to: "me", ...nine }], [look, { to: "michael@gmail.com", ...nine }]]) {
+    const s = setup(calls);
+    await s.say(said);
+    assert.deepEqual(s.jobs().map((j) => [j.nextRunAt, j.mail?.mail.to]), [["2026-12-29T14:00:00.000Z", "michael@gmail.com"]], JSON.stringify(calls));
+    await s.later(Date.parse("2026-12-29T14:00:00Z"));
+    assert.deepEqual(s.g.calls.sent.map((m) => m.to), ["michael@gmail.com"]);
+  }
+  const other = setup([look, { to: "eve@example.com", ...nine }]);
+  await other.say(said);
+  assert.equal(other.jobs().length, 0, "after outside text only to himself");
 });
