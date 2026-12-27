@@ -951,7 +951,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
 
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
-  const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
+  const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now, (detail) => logger.warn("session_damaged", { detail }));
   const lists = reloading(path.join(config.dataDir, "lists.json"), () => createLists(path.join(config.dataDir, "lists.json")));
   /** E-93: the conversation, or the task it runs in, already holds Michael's private business data, so private notes may be shown in it. */
   function sessionHoldsPrivate(id?: string): boolean {

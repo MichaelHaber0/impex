@@ -46,6 +46,8 @@ import { allowedHosts, hostAllowed, hostName } from "./host-guard.ts";
 import { createWho, PROOF_NOTE, type Who } from "./who.ts";
 import os from "node:os";
 import type { App } from "../app.ts";
+import { hasInk } from "../shared/ink.ts";
+import { shownInChat } from "../memory/sessions.ts";
 import { pageFor } from "../shared/owner-name.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
@@ -98,6 +100,18 @@ const MAX_IMAGE_BODY = 12 * 1024 * 1024;
 const MAX_AUDIO_BODY = 24 * 1024 * 1024;
 const HIS_YES = "Your yes to this counts only from IMPEX's own window or your phone. Open IMPEX from its desktop icon, or answer on your phone.";
 const image = z.object({ mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]), data: z.string().min(16).max(8_000_000).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
+const aSession = z.string().min(1).max(200);
+const sessionChange = z.object({ action: z.enum(["rename", "fork", "archive", "unarchive", "delete"], { error: "action is one of rename, fork, archive, unarchive, delete." }), title: z.string().optional() });
+const promptAnswer = z.object({ id: z.string().min(1), answer: z.string().optional() });
+const reactionTo = z.object({ session: aSession, emoji: z.string().min(1), snippet: z.string().optional() });
+const stopWhat = z.object({ session: aSession });
+const steerWith = z.object({ session: aSession, text: z.string() });
+const askText = z.object({ text: z.string().default("") });
+/** The text of a JSON request that did not say it is JSON; undefined for spoken words, also ones in braces. */
+function askedInJson(raw: string): string | undefined {
+  if (!raw.trimStart().startsWith("{")) return undefined;
+  try { return askText.parse(JSON.parse(raw)).text; } catch { return undefined; }
+}
 const body = z
   .object({
     text: z.string().min(1).max(20_000),
@@ -202,6 +216,9 @@ function readBody(req: http.IncomingMessage, max = MAX_BODY): Promise<Buffer> {
     req.on("error", reject);
   });
 }
+
+/** The body as JSON. Bytes that are no UTF-8 are refused, not turned into "\uFFFD" and answered by a model (GitHub 257). */
+const parseBody = (raw: Buffer): unknown => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
 
 export const STATIC_PAGES: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
@@ -481,9 +498,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       // A live call opened from iMessage (ADR-0320): its own one-time key and cookie, no IMPEX sign-in.
       if (await callRoutes(req, res, url)) return;
-      const file = req.method === "GET" ? files.get(route) : undefined;
+      const file = req.method === "GET" || req.method === "HEAD" ? files.get(route) : undefined; // HEAD: uptime checks (GitHub 256)
       if (file) {
-        res.writeHead(200, { "content-type": file.type, "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "content-security-policy": CSP });
+        res.writeHead(200, { "content-type": file.type, "content-length": file.data.length, "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "content-security-policy": CSP });
         return void res.end(file.data);
       }
       if (req.method === "GET" && (route === "/oauth/callback" || route === GOOGLE_CALLBACK)) {
@@ -527,7 +544,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       // A key pasted into a Siri Shortcut by hand may lose "Bearer", gain spaces or quotes, or come as a key header.
       const pasted = (s: string) => s.trim().replace(/^bearer\b\s*/i, "").replace(/^["'“”‘’\s]+|["'“”‘’\s]+$/g, "");
-      const given = route === "/v1/ask" ? pasted(auth || String(req.headers["x-impex-key"] ?? "")) : auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      const given = route === "/v1/ask" ? pasted(auth || String(req.headers["x-impex-key"] ?? "")) : /^bearer /i.test(auth) ? auth.slice(7) : "";
       if (!given || !sameToken(given, opts.token)) {
         if (route === "/v1/ask") {
           // What was wrong, without the key: Michael's Shortcut can then be fixed from the log.
@@ -580,7 +597,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       const json = async <T>(schema: z.ZodType<T>, hint: string, max = MAX_BODY): Promise<T | undefined> => {
         try {
-          const p = schema.safeParse(JSON.parse((await readBody(req, max)).toString("utf8")));
+          const p = schema.safeParse(parseBody(await readBody(req, max)));
           if (p.success) return p.data;
           send(res, 400, { error: p.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") });
         } catch (e) {
@@ -589,6 +606,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
         return undefined;
       };
+
+      /** A conversation that cannot be opened: 404, or that its file is damaged, which is no reason to begin another without a word (GitHub 325). */
+      const gone = (id: string, none: string) => app.sessions.damaged(id)
+        ? send(res, 422, { error: "The saved file of this conversation is damaged, so IMPEX cannot open it. It was left as it is, in data/sessions. Start a new chat to go on." })
+        : send(res, 404, { error: none });
 
       if (await diveRoutes(app.dive, req, res, route, { send, json })) return;
       if (route === "/v1/photon") {
@@ -746,21 +768,21 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       // Michael's own changes to a conversation (ADR-0095): rename, fork, archive, bring back, delete.
       if (route.startsWith("/v1/sessions/") && post) {
         const id = route.slice("/v1/sessions/".length);
-        let b: { action?: unknown; title?: unknown } = {};
-        try { b = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof b; } catch { /* empty */ }
-        const action = String(b.action ?? "");
-        if (!["rename", "fork", "archive", "unarchive", "delete"].includes(action)) return send(res, 400, { error: "action is one of rename, fork, archive, unarchive, delete." });
+        const b = await json(sessionChange, "Body must be JSON: action is one of rename, fork, archive, unarchive, delete.", 4096);
+        if (!b) return;
+        const { action, title = "" } = b;
+        if (action === "rename" && !hasInk(title)) return send(res, 400, { error: "Give a title." });
         if ((action === "delete" || action === "archive") && running.has(id)) return send(res, 409, { error: "IMPEX is working in this conversation. Stop it first." });
-        if (!app.sessions.load(id)) return send(res, 404, { error: "No such conversation." });
+        if (action !== "delete" && !app.sessions.load(id)) return gone(id, "No such conversation.");
         if (action === "fork") {
           const forked = app.sessions.fork(id, app.orchestrator.createSession().id);
           return forked ? send(res, 200, { ok: true, session: forked.id, title: forked.title }) : send(res, 500, { error: "Could not fork it." });
         }
-        const ok = action === "rename" ? app.sessions.rename(id, app.safeword.clean(String(b.title ?? "")))
+        const ok = action === "rename" ? app.sessions.rename(id, app.safeword.clean(title))
           : action === "delete" ? app.sessions.remove(id)
           : app.sessions.archive(id, action === "archive");
         if (ok && action === "delete") app.processes?.stopOwner(id, "its conversation was deleted"); // nothing left running for a conversation that is gone
-        return ok ? send(res, 200, { ok: true }) : send(res, 400, { error: action === "rename" ? "Give a title." : "Could not do that." });
+        return ok ? send(res, 200, { ok: true }) : action === "delete" ? send(res, 404, { error: "No such conversation." }) : send(res, 400, { error: action === "rename" ? "Give a title." : "Could not do that." });
       }
       // Notifications on this browser (ADR-0045): the key to subscribe with, the subscription, and a test.
       if (route === "/v1/push/key" && get) return send(res, 200, { key: app.webPush.publicKey, devices: app.webPush.count() });
@@ -803,15 +825,16 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (route === "/v1/prompts") {
         if (get) return send(res, 200, { prompts: app.prompts.open() });
         if (!post) return send(res, 405, { error: "Use GET or POST." });
-        let b: { id?: unknown; answer?: unknown } = {};
-        try { b = JSON.parse((await readBody(req, 8192)).toString("utf8")) as typeof b; } catch { /* empty */ }
-        return send(res, 200, { ok: app.prompts.answer(String(b.id ?? ""), String(b.answer ?? "").slice(0, 2000)) });
+        const b = await json(promptAnswer, "Not JSON.", 8192);
+        if (!b) return;
+        return send(res, 200, { ok: app.prompts.answer(b.id, (b.answer ?? "").slice(0, 2000)) });
       }
       if (route === "/v1/react" && post) {
-        let b: { session?: unknown; emoji?: unknown; snippet?: unknown } = {};
-        try { b = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof b; } catch { /* empty */ }
-        const sid = String(b.session ?? ""), emoji = String(b.emoji ?? "").slice(0, 8), snippet = String(b.snippet ?? "").replace(/\s+/g, " ").slice(0, 160);
-        if (!sid || !emoji) return send(res, 400, { error: "session and emoji are needed." });
+        const b = await json(reactionTo, "Not JSON.", 4096);
+        if (!b) return;
+        const sid = b.session, emoji = b.emoji.trim().slice(0, 8), snippet = (b.snippet ?? "").replace(/\s+/g, " ").slice(0, 160);
+        if (!hasInk(emoji)) return send(res, 400, { error: "session and emoji are needed." });
+        if (!running.has(sid) && !app.sessions.load(sid)) return gone(sid, "No such conversation.");
         const list = reactions.get(sid) ?? [];
         list.push({ reaction: emoji, ...(snippet ? { said: snippet } : {}) });
         reactions.set(sid, list.slice(-5));
@@ -869,22 +892,22 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { open: app.safeword.access.until() !== undefined, was });
       }
       if (route === "/v1/stop" && post) {
-        let sid = "";
-        try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
-        const a = running.get(sid);
+        const b = await json(stopWhat, "Not JSON.", 4096); // "stopped: false" to a request that could not be read said that nothing was running (GitHub 263)
+        if (!b) return;
+        const sid = b.session, a = running.get(sid);
         for (const ac of [...(a ?? [])]) ac.abort(); // what waits behind it too: he stops the conversation, and his words stay in it
         // A task that waits to be carried on after a restart is stopped too (ADR-0301).
-        const waiting = !a && sid ? app.resumes?.cancel(sid) : undefined;
+        const waiting = !a ? app.resumes?.cancel(sid) : undefined;
         // Stop ends what the task started in the background too (ADR-0095).
-        const processes = sid ? app.processes?.stopOwner(sid) ?? 0 : 0;
+        const processes = app.processes?.stopOwner(sid) ?? 0;
         return send(res, 200, { stopped: Boolean(a) || waiting !== undefined, processes });
       }
       // A message for a conversation IMPEX is working on (ADR-0095): it joins the running task at its next step.
       if (route === "/v1/steer" && post) {
-        let b: { session?: unknown; text?: unknown } = {};
-        try { b = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")) as typeof b; } catch { /* empty */ }
-        const sid = String(b.session ?? ""), text = String(b.text ?? "").trim().slice(0, 20_000);
-        if (!sid || !text) return send(res, 400, { error: "session and text are needed." });
+        const b = await json(steerWith, "Not JSON.", 64 * 1024);
+        if (!b) return;
+        const sid = b.session, text = b.text.trim().slice(0, 20_000);
+        if (!hasInk(text)) return send(res, 400, { error: "session and text are needed." });
         if (!onlyStops(text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
         const { left, ...rest } = hear(text, sid);
         const told = { ...rest, ...(left !== text ? { text: left ?? "" } : {}) };
@@ -897,11 +920,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { steered: true, ...told });
       }
       if (route.startsWith("/v1/sessions/") && get) {
-        const s = app.sessions.load(route.slice("/v1/sessions/".length));
-        if (!s) return send(res, 404, { error: "No such conversation." });
+        const id = route.slice("/v1/sessions/".length), s = app.sessions.load(id);
+        if (!s) return gone(id, "No such conversation.");
         const busy = running.has(s.id);
         // What Michael and IMPEX said; tool traffic and IMPEX's notes to itself are left out.
-        const messages = s.messages.filter((m) => m.role !== "tool" && !m.internal && m.text.trim()).map((m) => ({ role: m.role, text: m.role === "user" && m.text.startsWith(STEER_PREFIX) ? m.text.slice(STEER_PREFIX.length) : m.text, ...(m.at ? { at: m.at } : {}) }));
+        const messages = s.messages.filter(shownInChat).map((m) => ({ role: m.role, text: m.role === "user" && m.text.startsWith(STEER_PREFIX) ? m.text.slice(STEER_PREFIX.length) : m.text, ...(m.at ? { at: m.at } : {}) }));
         return send(res, 200, { id: s.id, messages, busy });
       }
       // This machine's measured specs, for the other IMPEX (the server asks the PC through the bridge, ADR-0097).
@@ -919,13 +942,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (route === "/v1/settings") {
         if (get) return send(res, 200, { settings: app.settings.get(), autonomy: app.autonomy(), levels: AUTONOMY_LEVELS, ...(app.config.ownerName ? { ownChoice: true } : {}) });
         if (!post) return send(res, 405, { error: "Use GET or POST." });
-        let patch: Record<string, unknown>;
-        try {
-          patch = JSON.parse((await readBody(req)).toString("utf8")) as Record<string, unknown>;
-          if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("not an object");
-        } catch {
-          return send(res, 400, { error: "Body must be a JSON object of settings." });
-        }
+        const patch = await json(z.record(z.string(), z.unknown()), "Body must be a JSON object of settings.");
+        if (!patch) return;
         try {
           const settings = app.settings.set(unsaid(patch));
           if ("autonomy" in patch) app.logger.warn("autonomy_changed", { level: app.autonomy() });
@@ -1127,13 +1145,14 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!post) return say(405, "Use POST.");
         let text: string;
         try {
-          const raw = (await readBody(req)).toString("utf8");
-          text = /json/i.test(req.headers["content-type"] ?? "") ? String((JSON.parse(raw) as { text?: unknown }).text ?? "") : raw;
+          const raw = await readBody(req), plain = raw.toString("utf8"), given = askedInJson(plain);
+          // A Shortcut that forgets the content type sends the same JSON; a model once answered the braces (GitHub 274).
+          text = /json/i.test(req.headers["content-type"] ?? "") ? askText.parse(parseBody(raw)).text : given ?? plain;
         } catch (e) {
           return say(e instanceof Error && e.message === "too large" ? 413 : 400, "That was too long or not readable. Try again.");
         }
         text = text.trim().slice(0, 20_000);
-        if (!text) return say(400, "I didn't catch that. Say IMPEX, then what you need.");
+        if (!hasInk(text)) return say(400, "I didn't catch that. Say IMPEX, then what you need.");
         const { left, note = "" } = strip(text);
         if (left === undefined) return say(200, note);
         text = left;
@@ -1181,11 +1200,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       let parsed: z.infer<typeof body>;
       try {
         const raw = await readBody(req, MAX_IMAGE_BODY);
-        const data = JSON.parse(raw.toString("utf8")) as { images?: unknown } | null;
+        const data = parseBody(raw) as { images?: unknown } | null;
         if (raw.length > MAX_BODY && !Array.isArray(data?.images)) return send(res, 413, { error: `Body larger than ${MAX_BODY} bytes.` });
         const p = body.safeParse(data);
         if (!p.success) return send(res, 400, { error: p.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") });
         parsed = p.data;
+        if (!hasInk(parsed.text) && !parsed.images?.length) return send(res, 400, { error: "text: there is nothing to read in it." });
       } catch (e) {
         if (e instanceof Error && e.message === "too large") return send(res, 413, { error: `Body larger than ${MAX_IMAGE_BODY} bytes.` });
         const length = Number(req.headers["content-length"]);
@@ -1195,7 +1215,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (!parsed.relayed && !parsed.via && !parsed.spoken && !onlyStops(parsed.text) && await app.hands.justNow()) return send(res, 409, { error: TYPED_MYSELF });
       if (who.money(req)) parsed.freeOnly = true;
       const fresh = parsed.session ? undefined : app.orchestrator.createSession();
-      if (parsed.session && !app.sessions.load(parsed.session)) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
+      if (parsed.session && !app.sessions.load(parsed.session)) return gone(parsed.session, `Unknown session ${parsed.session}.`);
       const sessionId = parsed.session ?? fresh!.id;
       const his = !parsed.relayed && !parsed.via;
       const { left, note, shown } = his && !parsed.spoken ? hear(parsed.text, parsed.session) : strip(parsed.text);

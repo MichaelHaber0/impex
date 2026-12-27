@@ -71,6 +71,11 @@ export function storeArtifact(dataDir: string, a: { name: string; bytes: Buffer;
   return { id, path: `/v1/artifacts/${id}`, meta };
 }
 
+/** A damaged file is no file: undefined, not an error of the page that asks for it (GitHub 245). */
+function jsonIn(file: string): unknown {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return undefined; }
+}
+
 /** A stored artifact, only for its own tenant (text artifacts made before ADR-0093 belong to the owner). */
 export function readArtifact(dataDir: string, id: string, tenant = "owner") {
   if (!ARTIFACT_PATH.test(`/v1/artifacts/${id}`)) return undefined;
@@ -80,12 +85,14 @@ export function readArtifact(dataDir: string, id: string, tenant = "owner") {
     const info = fs.lstatSync(`${file}.meta.json`, { throwIfNoEntry: false });
     const bin = fs.lstatSync(`${file}.bin`, { throwIfNoEntry: false });
     if (!info?.isFile() || !bin?.isFile() || bin.size > MAX_BINARY_ARTIFACT) return undefined;
-    const meta = binMeta.safeParse(JSON.parse(fs.readFileSync(`${file}.meta.json`, "utf8")));
+    const meta = binMeta.safeParse(jsonIn(`${file}.meta.json`));
     if (!meta.success || meta.data.tenant !== tenant || meta.data.bytes !== bin.size) return undefined;
     return { name: meta.data.name, bytes: fs.readFileSync(`${file}.bin`), contentType: meta.data.contentType, meta: meta.data };
   }
   if (tenant !== "owner" || !stat.isFile() || stat.size > MAX_BYTES * 6 + 256) return undefined;
-  const data = stored.parse(JSON.parse(fs.readFileSync(file, "utf8")));
+  const read = stored.safeParse(jsonIn(file));
+  if (!read.success) return undefined;
+  const { data } = read;
   const extension = format.safeParse(path.extname(data.name).slice(1).toLowerCase());
   return {
     name: data.name,

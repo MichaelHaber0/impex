@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import { jsonFile, objectOf, writeFileAtomic } from "../shared/json-store.ts";
 import { readOwn } from "../shared/own-files.ts";
+import { hasInk } from "../shared/ink.ts";
 import path from "node:path";
 import type { ChatMessage } from "../models/types.ts";
 
@@ -28,6 +29,8 @@ export interface SessionSummary {
 export interface SessionStore {
   save(session: StoredSession): void;
   load(id: string): StoredSession | undefined;
+  /** Its file is there and cannot be read as a conversation (GitHub 325). */
+  damaged(id: string): boolean;
   find(idPrefix: string): SessionSummary | undefined;
   /** Newest first; archived conversations only when asked for (and then only they). */
   list(limit: number, o?: { archived?: boolean }): SessionSummary[];
@@ -43,6 +46,9 @@ export interface SessionStore {
   link(id: string, o: { title?: string; parent?: string }): boolean;
 }
 
+/** What he and IMPEX said: no tool traffic, none of IMPEX's notes to itself. The list counts these, the chat shows them (GitHub 222). */
+export const shownInChat = (m: ChatMessage): boolean => m.role !== "tool" && !m.internal && m.text.trim() !== "";
+
 const TITLE_LEN = 60;
 const META = "_threads.json";
 const safeId = (id: string) => /^[\w-]+$/.test(id);
@@ -55,12 +61,22 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
   const metaFile = path.join(dir, META);
 
   function read(f: string): (StoredSession & { title: string; updatedAt: string }) | undefined {
+    let text: string;
+    try { text = readOwn(f).toString("utf8"); } catch { return undefined; } // not there, or not readable this time
     try {
-      const data = JSON.parse(readOwn(f).toString("utf8"));
-      return data && typeof data.id === "string" && Array.isArray(data.messages) ? data : undefined;
-    } catch {
-      return undefined;
-    }
+      const data = JSON.parse(text);
+      if (data && typeof data.id === "string" && Array.isArray(data.messages)) return { ...data, messages: data.messages.filter((m: unknown) => sound(m) || broken(f, "an entry that is no message is left out")) };
+    } catch { /* no JSON */ }
+    broken(f, "it cannot be read as a conversation and is left as it is");
+    return undefined;
+  }
+  // One entry that is no message made the search of every conversation fail (GitHub 322).
+  const ROLES = new Set(["user", "assistant", "tool"]);
+  const sound = (m: unknown) => typeof m === "object" && m !== null && ROLES.has((m as ChatMessage).role) && typeof (m as ChatMessage).text === "string";
+  const told = new Set<string>();
+  function broken(f: string, what: string): false {
+    if (!told.has(f)) { told.add(f); warn?.(`${path.basename(f)}: ${what}`); }
+    return false;
   }
 
   // Names, archive marks and forks: a damaged file is kept aside and the last good copy restored (S-09).
@@ -89,7 +105,7 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
 
   const named = (meta: ThreadMeta | undefined): Partial<SessionSummary> => ({ ...(meta?.title ? { title: meta.title } : {}), ...(meta?.archived ? { archived: true } : {}), ...(meta?.parent ? { parent: meta.parent } : {}) });
   function summary(s: StoredSession & { title: string; updatedAt: string }, meta: ThreadMeta | undefined): SessionSummary {
-    return { id: s.id, title: s.title, updatedAt: s.updatedAt, messages: s.messages.length, ...named(meta) };
+    return { id: s.id, title: s.title, updatedAt: s.updatedAt, messages: s.messages.filter(shownInChat).length, ...named(meta) };
   }
 
   function each(): Array<StoredSession & { title: string; updatedAt: string }> {
@@ -145,6 +161,8 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
       return s ? { id: s.id, messages: s.messages } : undefined;
     },
 
+    damaged: (id) => exists(id) && read(file(id)) === undefined,
+
     find(prefix) {
       const hits = all().filter((s) => s.id.startsWith(prefix));
       return hits.length === 1 ? hits[0] : undefined;
@@ -163,7 +181,7 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
           hits.push(row);
         } else {
           for (const m of s.messages) {
-            if (m.role === "tool" || m.internal || typeof m.text !== "string") continue;
+            if (!shownInChat(m)) continue;
             const text = m.text.replace(/\s+/g, " ");
             const at = text.toLowerCase().indexOf(q);
             if (at < 0) continue;
@@ -178,7 +196,7 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
 
     rename(id, title) {
       const t = title.replace(/\s+/g, " ").trim().slice(0, 100);
-      if (!t || !exists(id)) return false;
+      if (!hasInk(t) || !exists(id)) return false;
       patchMeta(id, { title: t });
       return true;
     },
