@@ -179,7 +179,8 @@
                 "accounts",
                 "conversations",
                 "messages",
-                "memories"
+                "memories",
+                "saved_accounts"
               ]
             }
           },
