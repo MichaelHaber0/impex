@@ -170,13 +170,13 @@ test("E-1550: a start refused because IMPEX runs already is not a broken change:
   const log = (l: string) => void lines.push(l);
   try {
     for (let i = 0; i < 3; i++) {
-      await guarded({ root, dataDir: "data", log, exit, start: async (_onRunning, onFailed) => { onFailed("IMPEX is already running (pid 1)", true); process.exitCode = TURNED_AWAY_CODE; } });
+      await guarded({ root, dataDir: path.join(root, "data"), log, exit, start: async (_onRunning, onFailed) => { onFailed("IMPEX is already running (pid 1)", true); process.exitCode = TURNED_AWAY_CODE; } });
       assert.equal(process.exitCode, TURNED_AWAY_CODE, "it still ends as a failed start");
     }
     assert.equal(sourceStamp(path.join(root, "src")), deployed, "the update is still there");
     assert.deepEqual(lines, []);
     // The next two starts that fail in the code itself are still counted and healed.
-    for (let i = 0; i < 2; i++) await guarded({ root, dataDir: "data", log, exit, start: async () => { throw new SyntaxError("Unexpected token"); } });
+    for (let i = 0; i < 2; i++) await guarded({ root, dataDir: path.join(root, "data"), log, exit, start: async () => { throw new SyntaxError("Unexpected token"); } });
     assert.notEqual(sourceStamp(path.join(root, "src")), deployed, "a real start failure is healed as before");
   } finally { process.exitCode = saved; }
 });
@@ -209,17 +209,17 @@ test("E-1721: the port is asked for before any of IMPEX's own code runs; taken t
   let started = 0;
   try {
     process.chdir(root);
-    await guarded({ root, dataDir: "data", port, log: (l) => void lines.push(l), exit, start: async () => { started += 1; } });
+    await guarded({ root, dataDir: path.join(root, "data"), port, log: (l) => void lines.push(l), exit, start: async () => { started += 1; } });
     assert.equal(started, 0);
     assert.equal(process.exitCode, TURNED_AWAY_CODE);
     assert.match(lines.join("\n"), /port is already in use/);
     assert.match(String(logLines(path.join(root, "data"))[0]?.detail), /EADDRINUSE/);
     assert.equal(fs.existsSync(path.join(root, "data", "self-heal", "boot.json")), false);
     await new Promise((r) => other.close(r));
-    await guarded({ root, dataDir: "data", port: 99_999, log: () => {}, exit, start: async () => { started += 1; } });
+    await guarded({ root, dataDir: path.join(root, "data"), port: 99_999, log: () => {}, exit, start: async () => { started += 1; } });
     assert.equal(started, 1, "no port at all: IMPEX says itself what is wrong with that setting");
     process.exitCode = saved;
-    await guarded({ root, dataDir: "data", port, log: (l) => void lines.push(l), exit, start: async () => { started += 1; } });
+    await guarded({ root, dataDir: path.join(root, "data"), port, log: (l) => void lines.push(l), exit, start: async () => { started += 1; } });
     assert.equal(started, 2, "free again: IMPEX starts");
   } finally { other.close(); process.chdir(cwd); process.exitCode = saved; }
 });
@@ -239,9 +239,9 @@ test("E-1722: a change that takes IMPEX's own port itself is undone: the port wa
     try { await listen((first.address() as net.AddressInfo).port); } catch (e) { onCrash(e); } finally { first.close(); }
   };
   try {
-    for (let i = 0; i < 3; i++) await guarded({ root, dataDir: "data", port, log: () => {}, exit, start: async (_onRunning, _onFailed, onCrash) => { await broken(0, onCrash); } });
+    for (let i = 0; i < 3; i++) await guarded({ root, dataDir: path.join(root, "data"), port, log: () => {}, exit, start: async (_onRunning, _onFailed, onCrash) => { await broken(0, onCrash); } });
     assert.match(fs.readFileSync(file, "utf8"), /second/, "another port, which another program may have");
-    for (let i = 0; i < 2; i++) await guarded({ root, dataDir: "data", port, log: () => {}, exit, start: async (_onRunning, _onFailed, onCrash) => { await broken(port, onCrash); } });
+    for (let i = 0; i < 2; i++) await guarded({ root, dataDir: path.join(root, "data"), port, log: () => {}, exit, start: async (_onRunning, _onFailed, onCrash) => { await broken(port, onCrash); } });
     assert.match(fs.readFileSync(file, "utf8"), /good/);
   } finally { process.exitCode = saved; }
 });
@@ -255,7 +255,7 @@ test("the note about a change that was undone gives the real reason, not only th
   fs.writeFileSync(file, "export const broken = 2;\n");
   const saved = process.exitCode;
   try {
-    for (let i = 0; i < 2; i++) await guarded({ root, dataDir: "data", log: () => {}, exit, start: async (_onRunning, onFailed) => { onFailed("TypeError: x is not a function", false); process.exitCode = 1; } }); // as boot.ts does
+    for (let i = 0; i < 2; i++) await guarded({ root, dataDir: path.join(root, "data"), log: () => {}, exit, start: async (_onRunning, onFailed) => { onFailed("TypeError: x is not a function", false); process.exitCode = 1; } }); // as boot.ts does
     assert.match(fs.readFileSync(file, "utf8"), /good/);
     assert.equal(createGuard({ root, dataDir: "data" }).takeNote()?.reason, "TypeError: x is not a function");
   } finally { process.exitCode = saved; }
@@ -294,7 +294,7 @@ test("E-1715: an update stays although a data file cannot be read twice in a row
   try {
     process.chdir(root); // as the entry points do: the data folder is meant from there
     for (let i = 0; i < 3; i++) {
-      await guarded({ root, dataDir: "data", log: () => {}, exit, start: async (onRunning, _r, onCrash) => {
+      await guarded({ root, dataDir: path.join(root, "data"), log: () => {}, exit, start: async (onRunning, _r, onCrash) => {
         onRunning(); // within its first minute: an error that nobody caught
         onCrash(Object.assign(new Error(`EPERM: operation not permitted, rename '${file}'`), { code: "EPERM", syscall: "rename", path: file }));
       } });
@@ -317,7 +317,7 @@ export function loadConfig(env: Record<string, string | undefined>): void { if (
   };
   const saved = process.exitCode;
   const start = async () => { process.exitCode = 1; }; // boot.ts has said and logged it
-  const twice = async () => { for (let i = 0; i < 2; i++) await guarded({ root, dataDir: "data", log: () => {}, exit, start }); };
+  const twice = async () => { for (let i = 0; i < 2; i++) await guarded({ root, dataDir: path.join(root, "data"), log: () => {}, exit, start }); };
   try {
     const old = version(1, "ask", "auto");
     createGuard({ root, dataDir: "data" }).good();
@@ -381,7 +381,7 @@ test("E-1558: code that cannot be loaded says so, names the place, and leaves a 
       for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(root, "src", f), text);
       const lines: string[] = [];
       process.chdir(root);
-      await guarded({ root, dataDir: "data", log: (l) => void lines.push(l), exit, start: () => import(pathToFileURL(path.join(root, "src", "broken.ts")).href) as Promise<void> });
+      await guarded({ root, dataDir: path.join(root, "data"), log: (l) => void lines.push(l), exit, start: () => import(pathToFileURL(path.join(root, "src", "broken.ts")).href) as Promise<void> });
       assert.equal(process.exitCode, 1, name);
       assert.match(lines.join("\n"), /could not start/, name);
       assert.match(lines.join("\n"), wanted, name);
@@ -455,7 +455,7 @@ test("E-1554: a change that breaks IMPEX within its first minute is undone like 
   createGuard({ root, dataDir: "data" }).good();
   const lines: string[] = [];
   /** One run: up, then an error nobody caught after `ms`. */
-  const run = (ms: number, e: unknown) => guarded({ root, dataDir: "data", log: (l) => void lines.push(l), exit, start: async (onRunning, _refused, onCrash) => { onRunning(); t.mock.timers.tick(ms); onCrash(e); } });
+  const run = (ms: number, e: unknown) => guarded({ root, dataDir: path.join(root, "data"), log: (l) => void lines.push(l), exit, start: async (onRunning, _refused, onCrash) => { onRunning(); t.mock.timers.tick(ms); onCrash(e); } });
   write("export const broken = 2;\n");
   await run(20_000, new TypeError("x is not a function"));
   assert.match(now(), /broken/, "once might be bad luck");

@@ -42,6 +42,31 @@ test("a coding task's system prompt names the workspace folder", async () => {
   }
 });
 
+test("E-1641: any job on a file in his workspace is told once where that folder is", async () => {
+  const home = setupHome("impex-workspace-prompt-test", {});
+  const line = `Your workspace folder, where "your workspace" and new projects live: ${home.ws}`;
+  try {
+    for (const [text, host, times] of [
+      ["orders.csv in your workspace is my list of customer orders. Make overdue.csv with every unpaid order, longest overdue first.", true, 1],
+      ["Fix the failing test in the invoice project of your workspace and run npm test.", true, 1], // the coding prompt names it already
+      ["orders.csv in your workspace is my list of customer orders. Make overdue.csv with every unpaid order.", false, 0], // no such folder without the computer's tools
+      ["What is 18% of 2,450 plus 300?", true, 0],
+    ] as const) {
+      const fake = new FakeProvider("groq", [{ reply: "ok" }, { reply: "ok" }]);
+      const app = await rig({ adapters: [fake], host, selfImprove: false, env: { GROQ_API_KEY: "gsk_test_not_a_real_key", IMPEX_KEYLESS: "off" } });
+      try {
+        await ask(app, text);
+        const sent = [fake.calls[0]!.system, ...fake.calls[0]!.messages.map((m) => ("text" in m ? m.text : ""))].join("\n");
+        assert.equal(sent.split(line).length - 1, times, text);
+      } finally {
+        app.close();
+      }
+    }
+  } finally {
+    leaveHome();
+  }
+});
+
 // E-324: everyday words in a coding request loaded the data, lookup, goals and machines tools: half of every call.
 import { groupsFor } from "../../src/brain/intent.ts";
 const allGroups = ["code", "data", "lookup", "goals", "machines", "browser", "pc", "workspace", "contacts"].map((name) => ({ name, description: name }));
