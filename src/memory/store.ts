@@ -90,6 +90,11 @@ export interface MemoryStore {
   /** Michael confirms a note (the Memory page): it becomes certain. */
   confirm(id: string): MemoryItem | undefined;
   remove(id: string): boolean;
+  /**
+   * Puts a note back as it was (undo, E-2232). One that was forgotten gets a new id: the other computer may have the old one on its
+   * list of deleted notes, and the next sync would delete it again.
+   */
+  putBack(item: MemoryItem): MemoryItem;
   /** `topic` narrows the search to one kind of knowledge (ADR-0255). */
   search(query: string, limit: number, topic?: MemoryTopic): MemoryItem[];
   promptBlock(limit: number, show?: ShowOptions): string;
@@ -271,6 +276,16 @@ export function createMemoryStore(file: string, now: () => number = Date.now, wa
       if (next.length === items.length) return false;
       save(next, new Set([...deleted, id]));
       return true;
+    },
+
+    putBack(item) {
+      if (containsCredential(item.text)) throw new Error(CREDENTIAL_REFUSED);
+      const here = items.some((m) => m.id === item.id);
+      let id = item.id;
+      while (!here && (deleted.has(id) || items.some((m) => m.id === id))) id = `m_${randomBytes(4).toString("hex")}`;
+      const back = { ...item, id, updatedAt: stamp() };
+      save(here ? items.map((m) => (m.id === id ? back : m)) : [...items, back]);
+      return back;
     },
 
     search(query, limit, topic) {

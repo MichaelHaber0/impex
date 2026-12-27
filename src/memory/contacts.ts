@@ -76,6 +76,8 @@ export interface ContactStore {
   /** He said yes to these addresses: whoever has them, they are no longer in question. */
   confirmEmails(addresses: readonly string[]): void;
   remove(id: string): boolean;
+  /** Puts a contact back as it was (undo, E-2232). */
+  putBack(c: Contact): void;
 }
 
 export const CONTACTS_GROUP = "contacts";
@@ -215,6 +217,12 @@ export function createContactStore(file: string, now: () => number = Date.now, w
         touch(c);
       }
       if (theirs.length) save();
+    },
+    putBack(c) {
+      const known = new Set([...contacts.map((x) => x.id), c.id]);
+      const back = { ...c, links: c.links.filter((l) => known.has(l.id)) };
+      contacts = contacts.some((x) => x.id === c.id) ? contacts.map((x) => (x.id === c.id ? back : x)) : [...contacts, back];
+      save();
     },
     remove(id) {
       const before = contacts.length;

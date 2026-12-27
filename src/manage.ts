@@ -50,6 +50,11 @@ export function nextAt(hour: number, now: number): number {
 
 /** `freeOnly`: a goal that is added gets no help from a paid model (ADR-0408). */
 export async function manageAction(app: App, m: Manage, now: () => number = Date.now, freeOnly = false): Promise<{ status: number; data: unknown }> {
+  const store = m.kind === "skill" ? "skills" : m.kind; // a button's change can be taken back too (E-2232)
+  return app.changes ? app.changes.fromWindow(store, () => act(app, m, now, freeOnly)) : act(app, m, now, freeOnly);
+}
+
+async function act(app: App, m: Manage, now: () => number, freeOnly: boolean): Promise<{ status: number; data: unknown }> {
   const need = (v: string | undefined, what: string): string => {
     if (!v) throw new Error(`${what} is required.`);
     return v;

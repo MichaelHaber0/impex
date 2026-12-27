@@ -71,7 +71,8 @@ import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, runScript, t
 import { allowedHosts } from "./http/host-guard.ts";
 import { hideOwnSecrets } from "./config/own-secrets.ts";
 import { knowOwnDoor } from "./tools/builtin/own-door.ts";
-import { ownChangeNote, guardedRunner, type ProtectedOptions } from "./tools/builtin/protected.ts";
+import { fileWriteRefusal, ownChangeNote, guardedRunner, isOwnProgram, type ProtectedOptions } from "./tools/builtin/protected.ts";
+import { isInside, isSensitivePath } from "./tools/builtin/pc.ts";
 import { onLateChange, releaseOwn } from "./shared/own-files.ts";
 import { DELEGATION_DESCRIPTION, DELEGATION_GROUP, delegateTool, teamTool } from "./brain/delegate.ts";
 import { ultracodeTool } from "./brain/ultracode.ts";
@@ -201,7 +202,10 @@ import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { linuxFence, programsOff, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
-import { setOpenCheck } from "./shell/opened.ts";
+import { setOpenCheck, setWriteWatch } from "./shell/opened.ts";
+import { createChanges, type Changes } from "./undo/changes.ts";
+import { recordStores, TOUCHES } from "./undo/stores.ts";
+import { undoCommand, undoTools, UNDO_DESCRIPTION, UNDO_GROUP } from "./undo/tools.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, pcFetch, serverShellTool, tellPc } from "./bridge.ts";
 import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
@@ -333,6 +337,8 @@ export interface App {
   lists: ListStore;
   /** Puts what there is to say about due to-dos into the schedule; the loop that runs the schedule calls it (ADR-0422). */
   dueTodos?(): void;
+  /** What IMPEX changed in his files and its own records, for "undo that" (E-2232). */
+  changes?: Changes;
   /** Sends a mail he ordered for later, when its time has come (E-2229). */
   sendLater?(m: LaterMail, o: { ordered: number; signal: AbortSignal; look?: boolean }): Promise<LaterResult | undefined>;
   /** The look at mails that wait for an answer, for its scheduled jobs (E-2230). */
@@ -1359,7 +1365,18 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
   };
   const webSearch = createWebSearch(searchService);
+  // What IMPEX changes in his files and its own records, so that "undo that" can take it back (E-2232, ADR-0418).
+  const ownFolder = path.resolve("workspace");
+  const changes = createChanges({
+    dir: config.dataDir, now, touches: TOUCHES, stores: recordStores({ lists, memory, contacts, skills, schedule, now }),
+    skips: (file) => isInside(config.dataDir, file) || isOwnProgram(selfRoot, file),
+    secret: isSensitivePath,
+    refusal: (file) => fileWriteRefusal({ selfRoot, dataDir: config.dataDir }, file),
+    warn: (event, detail) => logger.warn(event, { detail: logger.redact(detail).slice(0, 200) }),
+  });
+  setWriteWatch((file) => changes.writing(file));
   const tools = createToolRegistry([
+    ...undoTools(changes, { now, inside: (file) => isInside(ownFolder, file) && !isSensitivePath(file) }),
     ...ruleTools(directives, { now }),
     ...research.tools,
     ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : kind === "job" && id.startsWith("maint-") ? maintenance.get(id.slice(6))?.name : schedule.list().find((j) => j.id === id)?.objective) }),
@@ -1400,7 +1417,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...pc.map(guardFolder), ...code.map(guardFolder), ...(selfOn ? selfEdit : []), ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
     ...workspace.map((t) => inItsDescription(t, (id) => workspaceStore.forTenant("owner").get(id))), ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect) });
+  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect), around: (tool, run) => changes.around(tool, run) });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
@@ -1437,6 +1454,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
   tools.describeGroup(SONG_GROUP, SONG_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
+  tools.describeGroup(UNDO_GROUP, UNDO_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
@@ -1785,7 +1803,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const wanted = groupsFor(objective, tools.groups());
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
-    command: (text, { freeOnly }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) }),
+    command: async (text, { freeOnly, sessionId }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) })
+      // After an email or anything else that left the computer, "undo that" may mean that: the model says what can be done.
+      ?? (halt.refusal("background") ? undefined : undoCommand(changes, sessionId, text, (recorded) => lastRecord.get(sessionId)?.steps.some((s) =>
+        s.ok && !recorded.has(s.tool) && tools.get(s.tool)?.risk === "consequential") === true)),
     // "Your workspace" is his folder; the group of that name is a separate store (E-1542). Without his folder it is the right place.
     groupMisfit: (group, objective) => group === WORKSPACE_GROUP && hostOn && wantsOwnFolder(objective)
       ? `the "${WORKSPACE_GROUP}" tools are IMPEX's own separate sandbox; files made there do not land in the user's folder. His workspace folder is ${path.resolve("workspace")}: write there with write_code or edit_code and test with run_checks, which you already have. Load this group again only if the job needs a sandbox, a Word, Excel, PowerPoint, PDF or ZIP file, or a website.`
@@ -1827,7 +1848,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       inFlight++;
       try {
         // The last place his safeword is taken out, whichever way the text came (ADR-0404); the chats did it before.
-        const reply = await handle(session, safeword.clean(text), h && remembering(h.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h));
+        const reply = await changes.inTurn(session.id, () => handle(session, safeword.clean(text), h && remembering(h.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h)));
         if (reply.private) privateWords.note(reply.text);
         const own = guardChangesIn(reply.steps, selfRoot);
         return { ...reply, text: safeword.hide(reply.text), ...(own.length ? { notices: [...reply.notices, guardChanged(own)] } : {}) };
@@ -2005,7 +2026,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     dive, config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, sendLater, followUps, dueTodos: () => sayDueTodos(lists, schedule, now()), webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, changes, sendLater, followUps, dueTodos: () => sayDueTodos(lists, schedule, now()), webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },

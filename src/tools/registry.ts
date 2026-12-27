@@ -315,13 +315,15 @@ function timeoutFor(tool: Tool, input: unknown): number {
 }
 
 class ToolTimeout extends Error {}
+/** Runs a call inside something else: the record of what it changes (E-2232). */
+type Around = (tool: string, run: () => Promise<string | ToolOutput>) => Promise<string | ToolOutput>;
 
 /**
  * Runs one call with its time limit. On timeout the call's signal is aborted, so a well-behaved tool stops too. A call
  * also ends when its task is stopped (Stop, a shutdown, a goal's watchdog), even if the tool ignores its signal: the
  * task must not hang on it (ADR-0104). What the tool was doing may still finish; an action's outcome is then unknown.
  */
-async function runWithin(tool: Tool, data: unknown, ctx: ToolContext): Promise<string | ToolOutput> {
+async function runWithin(tool: Tool, data: unknown, ctx: ToolContext, around: Around = (_t, run) => run()): Promise<string | ToolOutput> {
   const ms = timeoutFor(tool, data);
   const stop = new AbortController();
   let timer: NodeJS.Timeout | undefined;
@@ -342,7 +344,7 @@ async function runWithin(tool: Tool, data: unknown, ctx: ToolContext): Promise<s
   });
   void cutShort.catch(() => {});
   try {
-    const work = tool.run(data, { ...ctx, signal: AbortSignal.any([ctx.signal, stop.signal]) });
+    const work = around(tool.name, () => tool.run(data, { ...ctx, signal: AbortSignal.any([ctx.signal, stop.signal]) }));
     void work.catch(() => {}); // a tool that rejects after its timeout is not an unhandled rejection
     return await Promise.race([work, cutShort]);
   } finally {
@@ -565,7 +567,7 @@ export interface ToolHooks {
   after(tool: string, input: unknown, result: { ok: boolean; output: string }, sessionId?: string): void;
 }
 
-export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; guard?: (name: string, input: unknown, risk: Risk) => string | undefined; hooks?: ToolHooks; paid?: PaidCheck; conceal?: (text: string) => string } = {}): ToolRegistry {
+export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; guard?: (name: string, input: unknown, risk: Risk) => string | undefined; hooks?: ToolHooks; paid?: PaidCheck; conceal?: (text: string) => string; around?: Around } = {}): ToolRegistry {
   /** What no tool may show a model, in an answer or in an error (ADR-0408). */
   const shown = o.conceal ?? ((text: string) => text);
   const map = new Map<string, Tool>();
@@ -730,7 +732,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
       for (let attempt = 0; ; attempt++) {
         try {
           // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
-          const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
+          const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx, o.around));
           breaker.succeeded(service);
           return { text: noted(truncate(shown(out.text))), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.links ? { links: out.links } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}), ...(out.answer && out.failed !== true ? { answer: shown(out.answer), ...(out.unsure ? { unsure: true } : {}) } : {}), ...(out.record ? { record: wholeLines(shown(out.record)) } : {}), ...(out.outside ? { outside: true } : {}), ...(out.private === undefined ? {} : { private: out.private }), ...(out.exits ? { exits: out.exits } : {}) };
         } catch (e) {

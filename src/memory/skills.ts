@@ -37,6 +37,8 @@ export interface SkillStore {
   get(name: string): Skill | undefined;
   save(name: string, description: string, steps: string, origin?: Skill["origin"], isPrivate?: boolean): { skill: Skill; created: boolean };
   remove(name: string): boolean;
+  /** Puts a skill back as it was (undo, E-2232). */
+  putBack(s: Skill): void;
   /** Count a use (most-used skills are listed first). */
   used(name: string): void;
   /** Record how a task that loaded this skill ended. */
@@ -96,6 +98,11 @@ export function createSkillStore(file: string, now: () => number = Date.now, war
       if (skills.length === before) return false;
       persist();
       return true;
+    },
+
+    putBack(s) {
+      skills = skills.some((x) => x.name === s.name) ? skills.map((x) => (x.name === s.name ? s : x)) : [...skills, s];
+      persist();
     },
 
     used(name) {

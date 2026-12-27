@@ -108,6 +108,8 @@ export interface Schedule {
    * gone or, with `dueAt`, no longer at that occurrence. */
   defer(id: string, delayMs: number, sessionId?: string, dueAt?: string): number;
   cancel(id: string): boolean;
+  /** Puts a job back as it was (undo, E-2232). */
+  putBack(job: Job): void;
   /** A deferred one-off whose run was cut off by IMPEX shutting down: the try is given back and the job is due again
    * at once, keeping its conversation for the carry-on (E-114 review). */
   interrupted(id: string): void;
@@ -276,6 +278,11 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       if (job.attempts && job.attempts > 1) job.attempts--;
       else delete job.attempts;
       job.nextRunAt = new Date(now()).toISOString();
+      save();
+    },
+    putBack(job) {
+      load();
+      jobs = jobs.some((j) => j.id === job.id) ? jobs.map((j) => (j.id === job.id ? job : j)) : [...jobs, job];
       save();
     },
     cancel(id) {
