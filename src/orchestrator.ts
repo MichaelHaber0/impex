@@ -602,6 +602,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const origin: TaskOrigin = {
         // Of a job that holds outside text only what he wrote himself may name a paid model or refuse one (ADR-0377, ADR-0402).
         wrote: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text])],
+        ...(!h.unattended && lastAnswer ? { answered: lastAnswer } : {}),
         ...(h.freeOnly || h.onlyProvider ? { freeOnly: true as const } : {}),
         said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : [...new Set([...saidIn(text, session.messages, replied.at(-1)), ...(continuing ? hisWords() : [])])], ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(access ? { fullAccess: access } : {}), ...(h.often ? { often: h.often } : {}), ...(h.roomFirst ? { roomFirst: true as const } : {}),
         ...(h.unattended ? {} : { everWrote: () => [...session.messages.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text)), ...origin.said] }),

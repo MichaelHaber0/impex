@@ -9,6 +9,7 @@ import { requested, toReachSomeone } from "../governor-asked.ts";
 import { ADDRESSED, ADVERBS, BOUNDARY, forbidden, heForbidsOne, SELF, SEND_VERBS, STARTS, tokens, wordsHeAllows } from "../shared/forbids.ts";
 import { means, PLAYBOOKS, type Playbook } from "./library.ts";
 import type { GoAheadStore } from "./standing.ts";
+import { refusesIt, rulesOutRecipient, takesBackAtEnd } from "./take-back.ts";
 
 /** His words that ask for each kind of action. "Draft" without "send" asks for drafts; "don't send" asks for nothing. */
 const GO: Record<DirectiveAction, RegExp> = {
@@ -50,6 +51,7 @@ const SECOND_THOUGHT = /^(?:actually|h+m+|u+[hm]+|a+h+|o+h+|well|wait|sorry|no|n
  * it" and "Email the draft to the client" still ask for a message: a step that sends it is done only when something went out.
  */
 export function holdsEverySend(words: string): boolean {
+  if (takesBackAtEnd(words, ordersMail)) return true;
   if (!wordsHoldBack(words)) return false;
   const ws = tokens(words), no = forbidden(ws);
   // "Email HR ...", "Write to the school ...": a request to write to somebody, whoever that is.
@@ -79,6 +81,7 @@ const OTHER_DONT = new RegExp([
 ].join("|"), "giu");
 /** "yes send it", "reply yes", "just email him": an order that names nobody, at the head of a clause. */
 const SENDS_IT = new RegExp(String.raw`(?:^|[.,;:!?\n]|\b(?:and|but|then|so))\s*(?:(?:yes|yeah|yep|ok(?:ay)?|sure|please|pls|just|now|go ahead and)[\s,]+)*(?:${SENDS}|reply|tell)\b(?!\s+(?:me|us)\b)`, "i");
+const ordersMail = (words: string) => toReachSomeone(words) || SENDS_IT.test(words);
 /** "1850 but hold off until I talk to him", "let me check with Rita first", "hold the email": he is not done yet. */
 const WAITS = new RegExp(String.raw`\bhold (?:off|the (?:e-?mail|message|text|reply))\b|\blet me (?:\w+ ){1,5}?first\b|\bnot final\b|\bneed to think\b|\b(?:he|she|they) already (?:has|have|got) (?:it|that|them)\b|\b${DONT}\s+${SENDS}\s+(?:it|that|this|him|her|them)\b`, "i");
 /** Said last or of everything (E-2022): "send it? no dont", "dont mail anything out today", "I'll send it myself". An order beside it is taken back. */
@@ -87,12 +90,21 @@ const STOPS = new RegExp([
   String.raw`(?:^|[.,;:!?\n] ?|\b(?:no|nope|nah|wait|actually|please|pls|and|but|so|then|just|yes|yeah|ok|okay) )${DONT} ${SENDS} any(?:thing|one|body)\b(?! (?:else|to)\b)`, String.raw`\bI(?:['’]?ll| will| want to| can)? (?:send|e?mail|forward) (?:it|them|this|that)(?: (?!to\b)\w+){0,2} (?:myself|on my own)\b`,
 ].join("|"), "i");
 /** His newest message says that nothing may go out, whatever playbook or none is in force (E-2020). One that also orders a mail keeps that mail. */
-function saysNotToSend(message: string): boolean {
+function saysNotToSend(message: string, answered?: string): boolean {
   const words = message.replace(/[^\S\n]+/g, " ").replace(/(?: ?\n)+ ?/g, "\n").trim(); // thousands of empty lines took most of a second
   if (STOPS.test(words.replace(/["“][^"”]{0,400}["”]/g, " "))) return true; // what he dictates in quotes is no order to IMPEX
-  const rest = words.replace(OTHER_DONT, (all, who: string | undefined) => (who && words.toLowerCase().split(who.toLowerCase()).length > 2 ? all : " ")), orders = toReachSomeone(rest) || SENDS_IT.test(rest);
+  const rest = words.replace(OTHER_DONT, (all, who: string | undefined) => (who && words.toLowerCase().split(who.toLowerCase()).length > 2 ? all : " ")), orders = ordersMail(rest);
+  if (refusesIt(words, answered, SENDS_IT.test(rest))) return true; // "not yet, I need to ask Rita" orders no mail
   return holdsEverySend(words) ? rest === words || !orders || holdsEverySend(rest) : WAITS.test(words) && !orders;
 }
+
+/** A go-ahead, or praise that stands for one, in his newest message. */
+const GO_ON = /\b(?:y(?:es|eah|ep|up)|ok(?:ay)?|k|sure|go|do it|send|sent|ship|perfect|great|good|fine|approved?|please|s[ií]|oui|ja)\b/i;
+/** He asked for a draft, or said not to send, in the message before: "1850" or "make it shorter" is no go-ahead (E-2210). */
+const stillHeld = (said: readonly string[]): boolean => {
+  const [now = "", before] = said;
+  return before !== undefined && now.length <= 4_000 && !GO_ON.test(now) && !ordersMail(now) && saysNotToSend(before);
+};
 
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */
 export function playbookFor(words: string): Playbook | undefined {
@@ -117,8 +129,9 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, g
   if (!origin || call.risk === "read_only") return undefined;
   const acts = actionsOf(call);
   if (!acts.size) return undefined;
-  if (!origin.unattended && (["email", "bulk_email", "messages", "posting"] as const).some((a) => acts.has(a)) && saysNotToSend(origin.said[0] ?? "")) {
-    return { rule: "his own words", text: "Held, not run: his message says not to send it. Keep it as a draft or in your reply, do not retry, and say that it was not sent." };
+  if (!origin.unattended && (["email", "bulk_email", "messages", "posting"] as const).some((a) => acts.has(a))
+    && (saysNotToSend(origin.said[0] ?? "", origin.answered) || rulesOutRecipient(origin.said[0] ?? "", origin.said.slice(1), call.input) || stillHeld(origin.said))) {
+    return { rule: "his own words", text: "Held, not run: his message says not to send it, or not to this person. Keep it as a draft or in your reply, do not retry, and say that it was not sent." };
   }
   const words = wordsOf(origin);
   const p = playbookInForce(words, call.earlier);

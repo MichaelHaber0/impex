@@ -3,9 +3,10 @@ import type { Tool } from "../tools/registry.ts";
 import { REPEATS, describeRepeat, type Schedule } from "./store.ts";
 import { nextCron, parseCron } from "./cron.ts";
 import { checkTriggerUrl, describeTrigger, type Trigger } from "./triggers.ts";
-import { localIso, localWhen, localZone, parseLocal, relative } from "./time.ts";
+import { localIso, localWhen, localZone, parseLocal, relative, wallToInstant, zoneOffsetMin } from "./time.ts";
 import { currentOrigin } from "./origin.ts";
-import { nearlySame } from "../brain/initiative.ts";
+import { currentTaskOrigin, nearlySame } from "../brain/initiative.ts";
+import { clockMissed } from "../shared/clock-words.ts";
 import { showsKept } from "../models/private-data.ts";
 import { marksFrom } from "../execution/handover.ts";
 
@@ -13,14 +14,22 @@ export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule"] as const; 
 export const SCHEDULE_GROUP = "schedule";
 export const SCHEDULE_DESCRIPTION = "reminders, recurring tasks and watches that run later on their own; to-do and grocery lists";
 
+const SMALL_WORDS = new Set("a i to at in on of is it me my he do go be by an or up so we us am pm as if no".split(" "));
+/** What tells two short reminders apart although most of their words are the same: "pill 1" and "pill 2", "gate B", "room 12", "Al". Not the time it is for. */
+const marks = (text: string): string => [...new Set((text.toLowerCase().replace(/\b\d{1,2}(?::\d\d)? ?[ap]\.?m\b|\bat \d{1,2}(?::\d\d)?\b/g, " ").match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => /\d/.test(w) || (w.length <= 2 && !SMALL_WORDS.has(w))))].sort().join(" ");
+/** The same reminder or task said again; one that differs in a number, a letter or a two-letter name is another (E-2222, GitHub 327). */
+const sameAgain = (a: string, b: string): boolean => nearlySame(a, b) && marks(a) === marks(b);
+/** An address a model puts where it has none (E-2219): nothing worth watching is there. */
+const PLACEHOLDER = /^https?:\/\/(?:[\w-]+\.)*(?:example\.(?:com|org|net)|(?:your|my)-?(?:site|url|page|website)\.\w+|[\w.-]+\.(?:example|invalid))(?:[:/?#]|$)/i;
+
 export function scheduleTools(schedule: Schedule): Tool<any>[] {
   const input = z
     .object({
       objective: z.string().min(3).max(1000).optional().describe("What to do, written as a complete request (it runs later without this conversation). Not needed for a plain reminder with message."),
       message: z.string().min(1).max(1000).optional().describe('For a plain reminder: the exact words to send, e.g. "Dribble a basketball." They are sent as they are when the time comes, with no model run. Always use it for reminders; use objective only for work that needs tools (a briefing, a report, a check).'),
       in_seconds: z.number().int().min(10).max(31_536_000).optional().describe('For "in N seconds/minutes/hours": the delay in seconds (e.g. 60 for "in 1 minute", 7200 for "in 2 hours"). ALWAYS use this for a relative time, never at.'),
-      at: z.string().optional().describe("When to run first, for a clock time: ISO 8601 with the offset, e.g. 2026-11-24T20:30:00-05:00 (copy the 'Local ISO' format from get_datetime). Without an offset it is read as Michael's local time. Not needed with cron or in_seconds."),
-      cron: z.string().max(100).optional().describe("A cron schedule in Michael's local time: minute hour day month weekday, e.g. '0 7 * * *' every day at 7:00, '30 8 * * 1-5' weekdays 8:30, '0 18 * * 0' Sundays 6pm, '0 9 1 * *' the 1st of each month. Use it for anything that repeats on a calendar pattern."),
+      at: z.string().optional().describe("When to run first, for a clock time: ISO 8601 with the offset, e.g. 2026-11-24T20:30:00-05:00 (copy the 'Local ISO' format from get_datetime). Without an offset it is read as Michael's local time. Not needed with in_seconds. With cron: the day it starts, only when he names one."),
+      cron: z.string().max(100).optional().describe("A cron schedule in Michael's local time: minute hour day month weekday, e.g. '0 7 * * *' every day at 7:00, '30 8 * * 1-5' weekdays 8:30, '0 18 * * 0' Sundays 6pm, '0 9 1 * *' the 1st of each month. Use it for anything that repeats on a calendar pattern, without in_seconds: it says when the first run is too."),
       repeat: z.enum(REPEATS).optional().describe("none (default), hourly, daily or weekly."),
       every_minutes: z.number().int().min(5).max(43_200).optional().describe("Repeat every this many minutes instead of `repeat`, e.g. 15 for a frequent check."),
       quiet: z.boolean().optional().describe("true only for a repeating watch: Michael is then messaged only when a run finds something new. Never for a reminder."),
@@ -48,13 +57,17 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
       const objective = given ?? `Remind Michael: ${message}`;
       if (trigger) {
         // "When X happens, do Y" (ADR-0066): checked by code, first check now (the baseline).
+        // A reminder for ten o'clock became a watch of example.com, and he was told that it was set for ten (E-2219, GitHub 226).
+        if (at || in_seconds !== undefined || cron) throw new Error("Not set up: a trigger runs when something happens, and has no time. For a reminder or anything at a time, call again without trigger; to watch something, call again without at, in_seconds and cron.");
+        const said = currentTaskOrigin()?.said ?? [];
+        if (trigger.url && PLACEHOLDER.test(trigger.url) && !(said.length ? said : [objective]).some((s) => /example|\.invalid\b/i.test(s))) throw new Error(`Not set up: ${trigger.url} is a placeholder, not a page he named. For a reminder at a time, call again without trigger; to watch a page, use its real address, or ask him for it.`);
         if (trigger.kind === "email") { if (!trigger.query) throw new Error("An email trigger needs a Gmail search (query)."); }
         else { if (!trigger.url) throw new Error(`A ${trigger.kind} trigger needs a url.`); checkTriggerUrl(trigger.url); }
         const t: Trigger = trigger.kind === "email"
           ? { kind: "email", query: trigger.query!, ...(trigger.account ? { account: trigger.account.trim().toLowerCase() } : {}), ...(trigger.notify_only ? { notifyOnly: true } : {}) }
           : { kind: trigger.kind, url: trigger.url!, ...(trigger.contains && trigger.kind !== "uptime" ? { contains: trigger.contains } : {}), ...(trigger.notify_only ? { notifyOnly: true } : {}) } as Trigger;
         const minutes = every_minutes ?? (t.kind === "uptime" ? 5 : 15);
-        const same = schedule.list().find((j) => j.trigger && JSON.stringify(j.trigger) === JSON.stringify(t) && nearlySame(j.objective, objective));
+        const same = schedule.list().find((j) => j.trigger && JSON.stringify(j.trigger) === JSON.stringify(t) && sameAgain(j.objective, objective));
         if (same) {
           showsKept(same);
           return `Already set up as [${same.id}]: ${describeTrigger(t)}. Nothing was added.`;
@@ -78,19 +91,36 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
       }
       const repeating = repeat !== "none" || every_minutes !== undefined || Boolean(cron);
       let when: number;
-      if (in_seconds !== undefined) when = now + in_seconds * 1000;
+      // The pattern says when it runs (E-2221, GitHub 288): a delay beside it made "every Monday at 8" run two hours later, on a Friday
+      // night. `at` beside it is the day from which on it runs.
+      if (cron) {
+        const from = at ? parseLocal(at, zone) : now;
+        if (Number.isNaN(from)) throw new Error(`Not a valid ISO 8601 time: ${at}`);
+        when = nextCron(cron, Math.max(now, from - 60_000));
+      }
+      else if (in_seconds !== undefined) when = now + in_seconds * 1000;
       else if (at) {
         when = parseLocal(at, zone);
         if (Number.isNaN(when) || !/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(at)) throw new Error(`Not a valid ISO 8601 time: ${at}`);
-      } else if (cron) when = nextCron(cron, now);
+      }
       else if (repeating) when = now; // "every 15 minutes": starting now
       else throw new Error("Give a time: in_seconds for \"in N minutes\", at for a clock time, or a cron schedule; or a trigger for \"when X happens\" (a page change, a new feed item, an email, a site going down).");
       if (when < now - 60_000 && !repeating) {
         throw new Error(`That time (${localIso(when, zone)}) is in the past; it is now ${localWhen(now, zone)} (${localIso(now, zone)}, Michael's time, ${zone}). Use a time after now, or in_seconds for a delay.`);
       }
+      // "Tomorrow at 8am" as 86400 seconds is this time tomorrow (E-2220, GitHub 340).
+      if (!at && !cron && every_minutes === undefined && repeat !== "hourly") {
+        const his = currentTaskOrigin()?.said[0];
+        const missed = clockMissed(his ?? objective.replace(/\b(remind|wake|text|tell|call) (?:michael|him)\b/gi, "$1 me"), when, zone);
+        if (missed) {
+          const offset = zoneOffsetMin(zone, when) * 60_000, midnight = Math.floor((when + offset) / 86_400_000) * 86_400_000;
+          const there = missed.map((m) => wallToInstant(midnight + m * 60_000, zone)).filter((t) => t > now).map((t) => localIso(t, zone));
+          throw new Error(`Not scheduled: he named a clock time, and ${in_seconds !== undefined ? `in_seconds ${in_seconds}` : "this call"} would run at ${localWhen(when, zone)}. Call again with at${there.length ? `, for that day ${there.join(" or ")}` : ""}, and without in_seconds. If he meant this very moment, give it as at too.`);
+        }
+      }
       // The same reminder or task again (a model that repeats itself, a retry): the one that exists is enough (ADR-0086).
       const text = message ?? objective;
-      const twin = schedule.list().find((j) => !j.trigger && nearlySame(j.message ?? j.objective, text)
+      const twin = schedule.list().find((j) => !j.trigger && sameAgain(j.message ?? j.objective, text)
         && (repeating ? (j.cron ?? "") === (cron ?? "") && (j.everyMs ?? 0) === (every_minutes ?? 0) * 60_000 && j.repeat === repeat && (Boolean(j.cron) || Boolean(j.everyMs) || j.repeat !== "none")
           : !j.cron && !j.everyMs && j.repeat === "none" && Math.abs(Date.parse(j.nextRunAt) - when) <= 5 * 60_000));
       if (twin) {

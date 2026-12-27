@@ -2,6 +2,7 @@
 // code, across restarts, model changes and the PC/server sync, until his own message lifts it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { constitutionRuleIn } from "../../src/business-os/constitution.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -209,3 +210,10 @@ test("the PC/server sync: a rule set on one side holds on the other; a lift is n
   assert.equal((merged.directives as Array<{ status: string }>)[0]!.status, "lifted");
 });
 
+
+test("E-2213: \"never mind\" beside a mail he orders sets no rule, and a real \"never\" still does (GitHub 320)", () => {
+  const fresh = () => createDirectiveStore({ dataDir: tmp(), now: () => T0 }), o = { businesses: [], now: T0 };
+  for (const text of ["Email bob@example.com the quote for the towels. never mind", "Email bob@example.com the quote for the towels, never mind the typo", "Never mind, email bob@example.com the quote.", "Email bob@example.com the quote. never mind, send it", "nevermind the email"]) assert.equal(applyOwnerMessage(fresh(), text, o), undefined, text);
+  for (const text of ["never email anyone", "Never mind what I said, never email bob@example.com", "don't email Bob until I say so"]) assert.equal(applyOwnerMessage(fresh(), text, o)?.kind, "set", text);
+  for (const [text, rule] of [["Never mind, email bob@example.com the quote.", false], ["Never email bob@example.com again.", true]] as const) assert.equal(constitutionRuleIn(text), rule, text);
+});

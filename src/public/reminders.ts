@@ -3,6 +3,7 @@
 // sends only to that account's own chat; no tool here takes a recipient. After web text was read, a reminder must be in
 // the user's own words, so a page cannot schedule messages.
 import { z } from "zod";
+import { clockMissed } from "../shared/clock-words.ts";
 import { wordsHeAllows } from "../shared/forbids.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
@@ -71,6 +72,9 @@ export function reminderTools(o: { account: string; sentAt?: number; jobs: Pick<
       const now = o.now();
       const when = at ? momentOf(at, o.userText, o.zone?.()) : in_minutes ? (o.sentAt ?? now) + in_minutes * 60_000 : NaN;
       if (!Number.isFinite(when)) throw new Error("Give a time: `at` (ISO with offset) or `in_minutes`.");
+      // "Tomorrow at 8am" as 1440 minutes is this time tomorrow (E-2220).
+      const there = o.zone?.(), missed = !at && there ? clockMissed(o.userText, when, there) : undefined;
+      if (missed) throw new Error(`Not set: they named a clock time, and in_minutes ${in_minutes} would come ${say(when)}. Call again with \`at\` (that clock time, ISO with their offset) and without in_minutes.`);
       if (when <= now + 30_000) throw new Error("That time has already passed; pick a later time.");
       if (when > now + YEAR) throw new Error("Reminders can be at most a year ahead.");
       if (at && o.zone && !o.zone()) throw new NotAttempted("Not set: the user's time zone is not known, so a clock time would be a guess. Ask which city they are in and call set_timezone, or use in_minutes for a time from now.");

@@ -40,6 +40,11 @@ export interface Job {
   sessionId?: string;
   /** A repeating job that failed for a passing reason is tried again at this time, without moving its schedule (ADR-0243). */
   retryAt?: string;
+  /**
+   * The clock time a daily or weekly job is meant for, kept while the spring change had to move the run in `at` (2:30 does not exist
+   * that night): without it 3:30 was taken for the time he chose, for good (E-2223, GitHub 326). It holds for that run alone.
+   */
+  meant?: { at: string; wall: string };
   /** When a run of it last broke off in the middle because its share of the free models was used up (E-2160). */
   brokeOffAt?: string;
   /** Only on the copies `due()` returns: the job is due for its retry, not for its next occurrence. */
@@ -60,15 +65,21 @@ export interface Job {
  * are fixed steps.
  */
 export function nextRun(at: number, repeat: Repeat, now: number, everyMs?: number, zone: string = localZone()): number | undefined {
+  return nextTurn(at, repeat, now, everyMs, zone)?.at;
+}
+
+/** The next run, and the wall-clock time it is meant for (as if it were UTC) where the clocks jumped over that time. `meant`: the same of the run at `at`. */
+function nextTurn(at: number, repeat: Repeat, now: number, everyMs?: number, zone: string = localZone(), meant?: number): { at: number; meant?: number } | undefined {
   const step = everyMs ?? (repeat === "none" ? undefined : STEP[repeat]);
   if (!step) return undefined;
-  if (everyMs || repeat === "hourly") return at + (Math.floor((now - at) / step) + 1) * step;
-  const wall = at + zoneOffsetMin(zone, at) * 60_000;
+  if (everyMs || repeat === "hourly") return { at: at + (Math.floor((now - at) / step) + 1) * step };
+  const wall = meant ?? at + zoneOffsetMin(zone, at) * 60_000;
   const nth = (k: number) => wallToInstant(wall + k * step, zone);
   let k = Math.max(1, Math.floor((now - at) / step) + 1);
   while (nth(k) <= now) k++;
   while (k > 1 && nth(k - 1) > now) k--;
-  return nth(k);
+  const next = nth(k), target = wall + k * step;
+  return { at: next, ...(next + zoneOffsetMin(zone, next) * 60_000 === target ? {} : { meant: target }) };
 }
 
 /** The shape of a job id (store-made or minted by the PC for the server, bug B-05). */
@@ -194,9 +205,14 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       const job = jobs.find((j) => j.id === id);
       if (!job || (dueAt !== undefined && job.nextRunAt !== dueAt)) return false;
       delete job.retryAt; // its next occurrence takes over from a pending retry
-      const next = job.cron ? nextCron(job.cron, Math.max(now(), Date.parse(job.nextRunAt))) : nextRun(Date.parse(job.nextRunAt), job.repeat, now(), job.everyMs);
+      const meant = job.meant?.at === job.nextRunAt ? Date.parse(job.meant.wall) : undefined; // moved since: the new time is the one he wants
+      const next = job.cron ? { at: nextCron(job.cron, Math.max(now(), Date.parse(job.nextRunAt))) } : nextTurn(Date.parse(job.nextRunAt), job.repeat, now(), job.everyMs, undefined, meant);
+      delete job.meant;
       if (next === undefined) jobs = jobs.filter((j) => j.id !== id);
-      else job.nextRunAt = new Date(next).toISOString();
+      else {
+        job.nextRunAt = new Date(next.at).toISOString();
+        if ("meant" in next && next.meant !== undefined) job.meant = { at: job.nextRunAt, wall: new Date(next.meant).toISOString() };
+      }
       save();
       return true;
     },
