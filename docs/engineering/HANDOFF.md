@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: next release joined: PRs 344, 271, 212, 343, 350 and the updater's second change (Claude Code, branch claude/project-thread-t0uwg2)
+- PRs 314 and 345 are live (table in `STATUS.md`). First website run on the owner's PC (4c88a41c): FAIL after 849 s, the free models were used up while `site_build` was repeated without effect; PR 344 repairs that.
+- E-2170: `live:verify --own --only live-site` works on Windows (Chrome needs `AppData/Local` in the test home). E-2171: a test raced its pretend model.
+- Server by hand after this release: `deploy/impex-egress.service` (three hosts of ADR-0415). The public number does not move with it; before it does, `deploy/impex-public-memory.conf` has to be on its unit (PR 271).
+- Not verified: IMPEX Dive with Google's real model, a real microphone, several screens or the owner's PC; the three new providers with a key.
+
 ## 2026-12-27: "all tests pass" after only some ran again (Claude Code, branch claude/project-thread-bbk8rp, follow-up to PR 201; E-2163, E-1648)
 - Changed: `brain/code-modes.ts` (`onlySomeAgain`), `brain/evidence.ts`: when the last run of all tests failed and since then only some of them passed, an answer that says the tests pass is not recorded as done.
 - E-1648 needs no work of its own: with ADR-0408 0 of 1,307 harmful bash commands left a change of IMPEX's own files (reviewer's `random-guard.mjs`, measured on b50a963a).

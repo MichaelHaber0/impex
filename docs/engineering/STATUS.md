@@ -42,8 +42,8 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 | Where | Runs `main` | Since (UTC) | Way back |
 |-|-|-|-|
 | Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | 2ad3ae6 | 2026-12-25 20:13 | quit the window, `git reset --hard 00857dfe` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261225T201248Z` in the PC's backups folder |
-| Server, owner's agent (`impex.service`) | 273d91a | 2026-12-25 21:40 | by itself (updater), or the release folder `owner-7c54dacd246e` before it; `.env` stays as it is |
-| Server, public iMessage line and its broker | df7c437 | 2026-12-25 18:45 | `rollback.sh` in `pre-public-line-df7c4370-20261225T074614Z` |
+| Server, owner's agent (`impex.service`) | 38bfd5f | 2026-12-27 01:20 | by itself (updater), or the release folder `owner-273d91a4b050` before it; `.env` stays as it is |
+| Server, public iMessage line and its broker | 273d91a | 2026-12-26 22:52 | `"line"` on df7c4370 in `deploy/live.json`, by the updater |
 | Server, public website (`impex-public.service`) and its broker | 0cbd3cd | 2026-12-13 | public AI is off there |
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
