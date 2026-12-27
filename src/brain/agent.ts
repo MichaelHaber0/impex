@@ -857,12 +857,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let guessedNumberNow = (_number: string): boolean => false;
   let saidNow = (): string => "";
   let urlsNow = (): ReadonlySet<string> | undefined => undefined;
+  let readNow = (): readonly { text: string; from?: string }[] => [];
   // Read when a tool runs (E-131, E-1487, E-1205: a contact saved after outside text, or with an address or number nobody
   // confirmed, is marked so; `said` and `knownUrls` go on with work it hands over, ADR-0377); they are set further down.
   const toolCtx = {
     signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId, talk: opts.talk ?? opts.sessionId,
     canAsk: Boolean(opts.approve ?? opts.ask), ...(opts.ask ? { ask: opts.ask } : {}),
-    get tainted() { return taintedNow(); }, get said() { return saidNow(); }, get knownUrls() { return urlsNow(); },
+    get tainted() { return taintedNow(); }, get said() { return saidNow(); }, get knownUrls() { return urlsNow(); }, read: () => readNow(),
     isGuess: (address: string) => guessNow(address), isGuessedNumber: (number: string) => guessedNumberNow(number),
   };
   // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
@@ -1127,6 +1128,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   guessedNumberNow = (number) => numberGuessed(number, fromWorld);
   // Words a document gives as somebody's own, looked up in all this conversation has read, not in what still fits a model's request (E-1756).
   let summarised: ChatMessage[] | undefined;
+  // Only what a reading tool brought in: an error or an answer that repeats a call would vouch for the model's own words.
+  readNow = () => {
+    const all = [...(opts.traceFrom ?? history), ...newMessages], calls = new Map(all.flatMap((m) => m.toolCalls ?? []).map((c) => [c.id, c]));
+    return all.flatMap((m) => {
+      const call = m.role === "tool" && !m.isError && m.toolCallId ? calls.get(m.toolCallId) : undefined, from = (call?.input as { path?: unknown } | undefined)?.path;
+      return call && opts.tools.get(call.name)?.risk === "read_only" ? [{ text: m.text, ...(typeof from === "string" ? { from: path.basename(from) } : {}) }] : [];
+    });
+  };
   const quotesNote = (input: unknown): string => unreadQuotes({
     input, system: opts.system, tools: opts.tools, his: typed === words ? words : `${typed}\n${words}`,
     messages: () => [...(summarised ??= opts.beforeSummary?.() ?? []), ...(opts.traceFrom ?? history), ...newMessages],

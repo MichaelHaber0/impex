@@ -30,6 +30,8 @@ export interface ToolContext {
   isGuessedNumber?(number: string): boolean;
   /** What Michael himself wrote in this task. Work that a tool hands on after outside text (a later run, a helper, the other machine) is held to these words, never to its own text (ADR-0377). */
   said?: string;
+  /** What this conversation read with its tools and still holds: a file, a transcript, a mail (`from`: the file it came out of). */
+  read?(): readonly { text: string; from?: string }[];
   /** Addresses this task may open without a question; a helper it starts gets the same ones. */
   knownUrls?: ReadonlySet<string>;
 }
