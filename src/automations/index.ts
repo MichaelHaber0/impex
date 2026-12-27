@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
+import { joinLink } from "../tools/builtin/google-calendar.ts";
 import { startEmailWatch } from "./email-watch.ts";
 import { startHealth } from "./health.ts";
 import { dailyBackup } from "../recovery/backup.ts";
@@ -34,7 +35,7 @@ interface CalEvent { id: string; summary?: string; location?: string; descriptio
 export function headsUpText(e: CalEvent, now: number): string {
   const mins = Math.max(1, Math.round((Date.parse(e.start!.dateTime!) - now) / 60_000));
   const time = new Date(e.start!.dateTime!).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  const link = e.hangoutLink ?? e.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? (/(https:\/\/\S*(zoom\.us|teams\.microsoft|meet\.google)\S*)/.exec(`${e.location ?? ""} ${e.description ?? ""}`)?.[1]);
+  const link = joinLink(e);
   const who = (e.attendees ?? []).filter((a) => !a.self).map((a) => a.displayName ?? a.email?.split("@")[0]).filter(Boolean).slice(0, 4);
   const about = (e.description ?? "").replace(/<[^<>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
   return [`${e.summary ?? "An event"} at ${time}, in ${mins} min${e.location && !/^https?:/.test(e.location) ? ` · ${e.location}` : ""}.`, who.length ? `With ${who.join(", ")}.` : "", about && !link?.includes(about) ? about : "", link ? `Join: ${link}` : ""].filter(Boolean).join("\n");

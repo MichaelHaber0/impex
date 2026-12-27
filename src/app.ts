@@ -51,7 +51,7 @@ import { makerGroups } from "./brain/deliverables.ts";
 import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
 import { nextCron } from "./scheduler/cron.ts";
-import { calendarApi, freeSlotsTool, googleSource, icsSource } from "./tools/builtin/google-calendar.ts";
+import { calendarApi, freeSlotsTool, googleEvents, googleSource, icsSource } from "./tools/builtin/google-calendar.ts";
 import { cameFrom, sayDueTodos, withTodos } from "./scheduler/reschedule.ts";
 import { SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./scheduler/tools.ts";
 import { localScheduleService, remoteScheduleService, serviceScheduleTools, sshTransport, type ScheduleService } from "./scheduler/remote.ts";
@@ -115,6 +115,9 @@ import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool }
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
+import { createMeetingPrep, fromFeed, fromGoogle, LOOK_MINUTES, MEETING_BRIEFS, MEETINGS_DESCRIPTION, MEETINGS_GROUP, meetingPrepTools, type Meeting, type MeetingCheck } from "./tools/builtin/meeting-prep.ts";
+import { dayAt, sayDue } from "./shared/due.ts";
+import { comingUp, dateLine } from "./shared/people-dates.ts";
 import { createFollowUps, createFollowUpStore, followUpTools, MORNING_LOOK, type FollowUpOptions, type FollowUps } from "./email/followups.ts";
 import { deliverLater, isNow, laterLabel, type LaterMail, type LaterResult, type LaterRun } from "./email/later.ts";
 import { createScans } from "./tools/scan.ts";
@@ -365,6 +368,8 @@ export interface App {
   sendLater?(m: LaterMail, o: LaterRun): Promise<LaterResult | undefined>;
   /** The look at mails that wait for an answer, for its scheduled jobs (E-2230). */
   followUps?: FollowUps;
+  /** Looks at the calendar for the briefs before meetings (ADR-0435). */
+  meetings: { check(c: MeetingCheck, signal: AbortSignal): Promise<{ text: string; said(): void } | undefined> };
   /** Pop-up questions for Michael that a task is waiting on (ADR-0051). */
   prompts: Prompts;
   /** A Google access token (Gmail, Drive, Calendar) when Michael's Google account is connected. */
@@ -1221,7 +1226,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     return r;
   };
   // Who waits for an answer, by mail (E-2230): its morning look is off until he switches it on.
-  const morningLook = () => schedule.list().find((j) => j.check && !j.check.thread);
+  const morningLook = () => schedule.list().find((j) => j.check?.kind === "followups" && !j.check.thread);
   const followUpOptions: FollowUpOptions = {
     accounts: mailAccounts, now,
     store: createFollowUpStore(path.join(config.dataDir, "followups.json"), now, (detail) => logger.warn("followups_damaged", { detail })),
@@ -1239,11 +1244,50 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       },
       stopMorning() { const on = morningLook(); return on !== undefined && schedule.cancel(on.id); },
       again: (at, w) => void schedule.add({ objective: w.words, message: w.words, check: w.check, at, repeat: "none", private: true }),
-      forget(thread, account) { for (const j of schedule.list()) if (j.check?.thread?.id === thread && j.check.thread.account === account) schedule.cancel(j.id); },
+      forget(thread, account) { for (const j of schedule.list()) if (j.check?.kind === "followups" && j.check.thread?.id === thread && j.check.thread.account === account) schedule.cancel(j.id); },
       ...(schedules.remote ? { note: "This computer does it, so it must be on then." } : {}),
     },
   };
   const followUps = createFollowUps(followUpOptions);
+  // What is known before a meeting (ADR-0435), and the same by itself before each one: off until he asks for it.
+  const prep = createMeetingPrep({
+    now, contacts,
+    meetings: () => tools.get("google_calendar_events") && activeGoogleClient
+      ? async (from, to, signal) => (await googleEvents(calendarApi((s) => activeGoogleClient!.token(s), overrides.fetch), from, to, signal)).map((e) => fromGoogle(e, localZone()))
+      : config.calendarIcs ? async (from, to, signal) => (await icsSource(config.calendarIcs!, overrides.fetch)(from, to, signal)).events.map(fromFeed) : undefined,
+    get talks() { return mailAccounts.list().length ? followUps.withPerson : undefined; },
+    todos: () => lists.entries().filter((e) => !e.item.done).map(({ list, item }) => ({ text: item.text, list, ...(item.due ? { due: item.due } : {}) })),
+    async past(words, signal) {
+      const tool = tools.get("recall_past");
+      if (!tool) return [];
+      const out = await tool.run({ query: words, max_results: 6 }, { signal, now, fetch: overrides.fetch ?? globalThis.fetch });
+      return (typeof out === "string" ? out : out.text).split("\n").filter((l) => /^(?:- )?\S/.test(l) && !/\b(?:prep|brief)\w* me\b|^Nothing in past/i.test(l)).map((l) => l.replace(/^- /, ""));
+    },
+    about(c) {
+      const p = people.read(), today = dayAt(now(), localZone()), t = p.touch.find((x) => x.ref === c.id);
+      return [...comingUp(p.dates.filter((d) => d.ref === c.id), today, 21).map((x) => dateLine(x.date, x.on, today)), ...(t?.last && t.last.at > Date.parse(c.lastContact?.at ?? "") ? [`Last in touch: ${sayDue({ day: dayAt(t.last.at, localZone()) }, now(), localZone())} (${t.last.how})`] : [])];
+    },
+  });
+  const briefJob = () => schedule.list().find((j) => j.check?.kind === "meetings");
+  const briefJobs = {
+    on(minutes: number) {
+      this.off();
+      schedule.add({ objective: MEETING_BRIEFS, message: MEETING_BRIEFS, check: { kind: "meetings", minutes }, at: now() + 60_000, repeat: "none", everyMs: LOOK_MINUTES * 60_000, private: true });
+    },
+    off() { const on = briefJob(); return on !== undefined && schedule.cancel(on.id); },
+    ...(schedules.remote ? { note: "This computer does it, so it must be on then." } : {}),
+  };
+  /** The scheduled look: the meetings that are near and that he was not told of. */
+  const meetings = {
+    async check(c: MeetingCheck, signal: AbortSignal): Promise<{ text: string; said(): void } | undefined> {
+      const mark = (m: Meeting) => ({ key: `meeting/${m.id ?? m.title}`, last: new Date(m.start).toISOString() });
+      const news = (await prep.soon(c.minutes, signal)).filter((m) => { const k = mark(m); return !followUpOptions.store.told(k.key, k.last); });
+      if (!news.length) return undefined;
+      const parts: string[] = [];
+      for (const m of news.slice(0, 3)) parts.push(await prep.brief(m, signal, false));
+      return { text: `Your next meeting${news.length > 1 ? "s" : ""}:\n${parts.join("\n\n---\n\n")}`, said: () => followUpOptions.store.tell(news.map(mark)) };
+    },
+  };
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
@@ -1439,7 +1483,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       noteWritten(kept.path, f.outside);
       return { text: `[${name}](${kept.path})`, artifact: { name, path: kept.path } };
     } }), ...skillTools(skills), ...notifyTools(notifier, quiet),
-    ...serviceScheduleTools(schedule, schedules).map((t) => withTodos(t, lists, schedule, cameHere)).map(restrain), freeSlotsTool(() => (tools.get("google_calendar_events") && activeGoogleClient ? googleSource(calendarApi((signal) => activeGoogleClient!.token(signal), overrides.fetch)) : config.calendarIcs ? icsSource(config.calendarIcs, overrides.fetch) : undefined)), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace"), keepsHere), songTool(songs, { keepsHere: (words) => keepsHere() && keptPrivate(words).private === true }),
+    ...serviceScheduleTools(schedule, schedules).map((t) => withTodos(t, lists, schedule, cameHere)).map(restrain), freeSlotsTool(() => (tools.get("google_calendar_events") && activeGoogleClient ? googleSource(calendarApi((signal) => activeGoogleClient!.token(signal), overrides.fetch)) : config.calendarIcs ? icsSource(config.calendarIcs, overrides.fetch) : undefined)), ...meetingPrepTools(prep, briefJobs).map((t) => t.name === "meeting_brief" ? restrain(t) : t), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace"), keepsHere), songTool(songs, { keepsHere: (words) => keepsHere() && keptPrivate(words).private === true }),
     ...ownerShortcutTools({ dataDir: config.dataDir, workspace: path.resolve("workspace"), signer: config.shortcutSigner, zone: localZone, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
@@ -1509,6 +1553,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(MOVING_GROUP, MOVING_DESCRIPTION);
   tools.describeGroup(CARDS_GROUP, CARDS_DESCRIPTION);
   tools.describeGroup(CONTACTS_GROUP, CONTACTS_DESCRIPTION);
+  tools.describeGroup(MEETINGS_GROUP, MEETINGS_DESCRIPTION);
   tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);
   tools.describeGroup(WORLD_GROUP, WORLD_DESCRIPTION);
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
@@ -2093,7 +2138,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     dive, config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, meetings, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },

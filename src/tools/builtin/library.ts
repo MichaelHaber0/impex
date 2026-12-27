@@ -16,7 +16,7 @@ import { createPastIndex, type PastIndex } from "./past-index.ts";
 import type { Tool } from "../registry.ts";
 
 export const LIBRARY_GROUP = "library";
-export const LIBRARY_DESCRIPTION = "1,000+ skills, agents and commands from open-source repositories; search of every past conversation";
+export const LIBRARY_DESCRIPTION = "1,000+ open-source skills, agents and commands; search of past conversations";
 
 /** Words to an FTS5 query that matches any of them, best match first (quoted, so no word is read as syntax). */
 export function ftsQuery(text: string): string {

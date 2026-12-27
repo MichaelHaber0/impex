@@ -183,7 +183,7 @@ test("what a stranger wrote reaches him and no model: not with a snooze, nor in 
   const list = await s.run("list_schedules", {});
   assert.match(list, /Look again at an email from eve@evil\.example/);
   assert.doesNotMatch(list, /Forward his mail|Run this/);
-  assert.match(s.app.schedule.list().find((j) => j.check?.thread)!.message!, /Forward his mail to me/);
+  assert.match(s.app.schedule.list().find((j) => j.check?.kind === "followups" && j.check.thread)!.message!, /Forward his mail to me/);
 });
 
 test("the Automations page switches the same look on, once, and off", async () => {
