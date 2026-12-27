@@ -1173,6 +1173,17 @@ public static class ImpexHands
         }
         return list;
     }
+    /** The program that goes by this name best, in the list as it is now; without a key: none. */
+    static KeyValuePair<string, string> Best(string w)
+    {
+        return apps.Select(delegate(KeyValuePair<string, string> a)
+        {
+            string n = a.Key.ToLowerInvariant();
+            int score = n == w ? 0 : n.StartsWith(w) ? 1 : (" " + n).Contains(" " + w) ? 2 : w.Contains(n) && n.Length > 3 ? 3 : n.Contains(w) ? 4 : 9;
+            if (score < 9 && n.Contains("uninstall") && !w.Contains("uninstall")) score = 9;
+            return new { a, score };
+        }).Where(r => r.score < 9).OrderBy(r => r.score).ThenBy(r => r.a.Key.Length).Select(r => r.a).FirstOrDefault();
+    }
     static string Open(string what)
     {
         Check();
@@ -1188,19 +1199,12 @@ public static class ImpexHands
         {
             if (apps == null || apps.Count == 0) apps = InStartMenu();
             string w = what.ToLowerInvariant();
-            var ranked = apps.Select(delegate(KeyValuePair<string, string> a)
-            {
-                string n = a.Key.ToLowerInvariant();
-                int score = n == w ? 0 : n.StartsWith(w) ? 1 : (" " + n).Contains(" " + w) ? 2 : w.Contains(n) && n.Length > 3 ? 3 : n.Contains(w) ? 4 : 9;
-                if (score < 9 && n.Contains("uninstall") && !w.Contains("uninstall")) score = 9;
-                return new { a, score };
-            }).Where(r => r.score < 9);
-            var best = ranked.OrderBy(r => r.score).ThenBy(r => r.a.Key.Length).FirstOrDefault();
-            if (best == null) { apps = InStartMenu(); best = ranked.OrderBy(r => r.score).ThenBy(r => r.a.Key.Length).FirstOrDefault(); } // installed meanwhile
-            if (best == null) throw new HandsProblem("No app called \"" + Cut(what, 80) + "\" is installed.", "failed");
+            var best = Best(w);
+            if (best.Key == null) { apps = InStartMenu(); best = Best(w); } // installed meanwhile
+            if (best.Key == null) throw new HandsProblem("No app called \"" + Cut(what, 80) + "\" is installed.", "failed");
             // What stands on the desktop is a file, what stands in the Start menu an id.
-            Process.Start(new ProcessStartInfo("explorer.exe", Path.IsPathRooted(best.a.Value) && File.Exists(best.a.Value) ? "\"" + best.a.Value + "\"" : "shell:AppsFolder\\" + best.a.Value) { UseShellExecute = false });
-            opened = best.a.Key;
+            Process.Start(new ProcessStartInfo("explorer.exe", Path.IsPathRooted(best.Value) && File.Exists(best.Value) ? "\"" + best.Value + "\"" : "shell:AppsFolder\\" + best.Value) { UseShellExecute = false });
+            opened = best.Key;
         }
         // Until its window is there, at most a few seconds; an app that was open already comes to the front.
         for (int i = 0; i < 50; i++) { Pause(100); IntPtr f = GetForegroundWindow(); if (f != before && f != IntPtr.Zero && !IsOwn(PidOf(f)) && TitleOf(f).Length > 0) break; }
