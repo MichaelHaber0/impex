@@ -18,9 +18,10 @@ Format:
 ```
 
 ## 2026-12-27: The last small bugs from the GitHub notes (Claude Code, branch claude/project-thread-yj3luv)
-- Changed: `src/brain/agent.ts` (a sum worked out again and again ends in the answer), `src/brain/evidence.ts` (no "check the numbers" under a
-  calculated one), `src/tools/builtin/pc.ts` `mustBeFile` (a pipe, socket or device is refused by name); E-2314, E-2315.
-- Checked: new tests in `brain-guards` and `endless-files`, both failed before; scripted models only. GitHub 338, 296, 264 pass on main 76993deb.
+- Changed: `calculate.ts` `sumAsked` (his message is one sum and nothing else), `src/brain/agent.ts` (such a sum worked out a third time is the
+  answer), `src/brain/evidence.ts` (no "check the numbers" under its right result), `src/tools/builtin/pc.ts` `mustBeFile` (a pipe, socket or
+  device is refused by name); E-2314, E-2315.
+- Checked: new tests in `brain-guards`, `handy` and `endless-files`, all failed before; scripted models only. GitHub 338, 296, 264 pass on main 76993deb.
 - Open: GitHub 231, 232, 237, 295.
 
 ## 2026-12-27: a Chrome that starts slowly no longer costs the browser for the session (Claude Code, branch claude/project-thread-715u7p; E-2205)

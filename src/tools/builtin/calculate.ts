@@ -196,6 +196,33 @@ export function workOut(text: string): string {
   }).join("\n");
 }
 
+/** Words that only ask for a result. Any other word beside the sum ("then note it", "in euros") asks for more, or for something else. */
+const ASKING = new Set("what whats what's is are does do the answer result sum of to how much many equal equals make makes calculate compute work out solve please pls thanks can could you me for tell give hey hi ok just only a number reply respond with".split(" "));
+/** What may be a date, a saying or a phone number: "9/11", "24/7", "555-1234", "2026-12-24". */
+const MAYBE_NO_SUM = /^\d{1,2}[-/]\d{1,2}$|^\d{3}-\d{4}$|\d[-/]\d+[-/]\d/;
+const everyday = (text: string) => text.toLowerCase().replace(/’/g, "'").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "");
+
+/**
+ * The result, as the calculator writes it, of the one sum that is all a message asks for ("What's 1,700 x 23? Just the number."). Undefined with
+ * anything beside it, and where people may mean something else ("9/11", "100 - 15%").
+ */
+export function sumAsked(said: string): string | undefined {
+  if (said.length > 200) return undefined;
+  const text = everyday(said).replace(/\b(?:multiplied by|times)\b/g, "*").replace(/\bdivided by\b/g, "/").replace(/\bplus\b/g, "+").replace(/\bminus\b/g, "-").replace(/\bpercent\b/g, "%");
+  const [, before = "", sum = "", after = ""] = /^([^\d(]*?)([-(.]*\d.*[\d)])([^\d)]*)$/s.exec(text) ?? [], words = `${before} ${after}`;
+  if (!/[?=]|\b(?:what|how|calculate|compute|work out|solve)/.test(words) || /[^a-z'\s,.:;!?=]/.test(words) || words.match(/[a-z']+/g)?.some((w) => !ASKING.has(w))) return undefined;
+  if (!/^(?:[\d\s.()+*/^×÷−–x-]|%\s*of\b)+$/.test(sum) || !/[\d)]\s*[-+*/^×÷−–x%]/.test(sum) || MAYBE_NO_SUM.test(sum)) return undefined;
+  try { return formatNumber(evaluate(sum)); } catch { return undefined; }
+}
+
+/** Whether an answer is the result of that one sum and says nothing else: "391", "**39,100**.", "17 x 23 = 391", "The answer is 391." Also of a sum
+ *  that stands alone in the message ("17*23"): it may be meant for something, but its result is right. */
+export function answersSum(said: string, answer: string): boolean {
+  const due = sumAsked(`${said}?`);
+  const m = /^(?:(?:(?:the (?:answer|result)|it|that)(?: is|'s)|(.+?)\s*(?:=|\bis\b|\bequals\b))\s*)?(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)[.!]?$/.exec(everyday(answer.trim()).replace(/\*\*(.+?)\*\*/g, "$1"));
+  return due !== undefined && m !== null && Number(m[2]) === Number(due) && (m[1] === undefined || sumAsked(`${m[1]}?`) === due);
+}
+
 const input = z
   .object({ expression: z.string().min(1).max(500).describe('E.g. (1200 * 1.17) / 12, 2027-01-12 - 2026-12-24. Several: net = 250 + 60; tax = net * 8%') })
   .strict();
