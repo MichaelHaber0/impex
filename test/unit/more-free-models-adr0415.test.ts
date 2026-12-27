@@ -75,7 +75,9 @@ test("E-2181: a wrong key is noticed where the model list is open to anyone, and
   assert.equal(await keyRefused("https://vaaya.ai/api/llm/v1", "sk-wrong-0000000", answer(401)), true);
   assert.equal(await keyRefused("https://vaaya.ai/api/llm/v1", "sk-right-0000000", answer(400)), false);
   assert.equal(await keyRefused("https://vaaya.ai/api/llm/v1", "sk-right-0000000", stub(() => { throw new Error("offline"); })), false);
-  assert.deepEqual([...new Set(sent)], ["https://vaaya.ai/api/llm/v1/chat/completions {}"], "an empty request: nothing runs, nothing is used up");
+  assert.deepEqual([...new Set(sent)], ['https://vaaya.ai/api/llm/v1/chat/completions {"model":"impex-key-check","messages":[]}'], "a model that does not exist and no message: nothing can run");
+  assert.equal(FREE_PROVIDERS.some((p) => p.fallbackModel === "impex-key-check"), false);
+  assert.equal(await keyRefused("https://vaaya.ai/api/llm/v1", "sk-right-0000000", answer(403)), false, "a right key that may not use the made-up model");
   assert.deepEqual(FREE_PROVIDERS.filter((p) => p.openList).map((p) => p.id).sort(), ["openrouter", "orcarouter", "vaaya", "zro"]);
 });
 

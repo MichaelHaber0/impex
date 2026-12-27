@@ -26,7 +26,7 @@ each provider's own list by IMPEX's rules:
   only one side of a pair, is not free).
 - **No card and no credit on these accounts.** Zro has one model name for free and paid use and does not say what happens after the allowance, so
   code cannot tell the two apart there.
-- **A key is tried with an empty call** where the model list is or may be open (`openList`, `keyRefused`): reading the list proved nothing (E-2181).
+- **A key is tried with a call that nothing can answer** (a model that does not exist, no message) where the model list is or may be open (`openList`, `keyRefused`): reading the list proved nothing (E-2181).
 - OpenCode Zen: a decision model and one without a chat endpoint no longer enter the rotation (E-2180).
 
 ## Looked at and left out

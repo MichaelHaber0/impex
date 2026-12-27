@@ -589,15 +589,17 @@ export function groqChatModels(records: Array<Record<string, unknown>>): Array<{
     .map((m) => ({ id: m.id as string, maxOutputTokens: Math.max(1_024, Math.min(Number(m.max_completion_tokens) || 8_192, 65_536)) }));
 }
 
+/** What a new key is tried with: a model that does not exist and nothing to answer, so no provider can run one, not even its default. */
+const KEY_CHECK = JSON.stringify({ model: "impex-key-check", messages: [] });
 /**
- * Whether a provider whose list is open to anyone (`openList`) refuses this key (E-2181). An empty request is sent: a wrong
- * key is answered 401 before the request is read, a right one "no model named", so no model runs and nothing is used up.
- * Anything but a clear refusal counts as accepted; the first real call then says more.
+ * Whether a provider whose list is open to anyone (`openList`) refuses this key (E-2181): a wrong key is answered 401 before
+ * the request is read, a right one "no such model". Only 401 counts: 403 can also mean that a right key may not use the
+ * made-up model. Anything but that counts as accepted; the first real call then says more.
  */
 export async function keyRefused(baseUrl: string, apiKey: string, fetchFn: typeof globalThis.fetch = globalThis.fetch, timeoutMs = 15_000): Promise<boolean> {
   try {
     const res = await fetchFn(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
-      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` }, body: "{}", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` }, body: KEY_CHECK, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
     });
     await res.body?.cancel();
     return res.status === 401;
