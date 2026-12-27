@@ -186,13 +186,17 @@ const steps: Array<[string, () => Promise<string | void>]> = [
     await hands.click(mid("One line"), "left", 1);
     await hands.type("copy this", "enter");
     const clip = async () => { await sleep(200); return (await hands.front()).clip; };
-    const none = await clip();
-    await hands.keys([["ctrl", "c"], ["ctrl", "b"]]);
+    const all = [["home"], ["shift", "end"]]; // this old kind of field does not know Ctrl+A
+    // The first copy: before it Windows has no number (0), and Dive then takes whatever is copied for a password.
+    await hands.keys([...all, ["ctrl", "c"]]);
+    const first = await clip();
+    await hands.keys([["end"], ["ctrl", "c"], ["ctrl", "b"]]);
     const still = await clip();
-    await hands.keys([["ctrl", "a"], ["ctrl", "c"]]);
-    const now = await clip();
-    expect(none !== undefined && still === none && now !== undefined && now > none, `${none}, nothing chosen: ${still}, copied: ${now}`);
-    return `${none}, ${still}, ${now}`;
+    await hands.keys([...all, ["ctrl", "c"]]);
+    const second = await clip();
+    await hands.keys([...all, ["delete"]]);
+    expect(first !== undefined && still === first && second !== undefined && second > first, `copied: ${first}, nothing chosen: ${still}, copied again: ${second}`);
+    return `${first}, ${still}, ${second}`;
   }],
   ["a program whose sign is only on the desktop is opened by its name", async () => {
     const make = spawn("powershell.exe", ["-NoProfile", "-Command", "$d = [Environment]::GetFolderPath('Desktop'); $l = (New-Object -ComObject WScript.Shell).CreateShortcut(\"$d\\Zebra Quest.lnk\"); $l.TargetPath = \"$env:WINDIR\\System32\\charmap.exe\"; $l.Save()"], { windowsHide: true });
