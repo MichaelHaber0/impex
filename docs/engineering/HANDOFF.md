@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: IMPEX for Mac (Claude Code, branch claude/project-thread-s25pvr; E-2400, ADR-0445)
+- Changed: `src/desktop/mac/` (starter, updates, proof), `scripts/build-mac-app.ts`, `scripts/check-mac-app.ts`, `.github/workflows/pc-app.yml` (Mac jobs; a
+  release needs Windows and Mac green), `src/desktop/electron/main.cjs` (Mac menu, quit, no Dive), host commands on a Mac, paths compared without case there.
+- Verified: `mac-app.test.ts` (power cut at every step, forged proofs); the whole way on GitHub's Macs in the workflow.
+- Not verified: a person's Mac, a model's answer, notifications.
+- Open: the first release with Mac files, only then the buttons on the site.
+
 ## 2026-12-27: meeting notes, his own mail style, when to leave (Claude Code, branch claude/project-thread-yx0ody; GitHub 318, 319, 336; E-2360..E-2362, ADR-0439..0441)
 - Changed: `src/shared/meeting-notes.ts`, `src/memory/meetings.ts`, `src/public/meetings.ts`; `src/email/writing-style.ts`; `src/tools/builtin/leave-by.ts`, `src/memory/places.ts`, `src/public/leave.ts`; `orchestrator` option `prepare`; one map desk for all owner tools. Joined: the updater's check (PR 383) and E-2331.
 - Verified: the new tests and 143 test files around them (2,089 pass, 0 fail), types. Scripted models, made-up mailbox, map and calendar.

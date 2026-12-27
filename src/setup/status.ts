@@ -162,7 +162,8 @@ export function buildStatus(i: StatusInput): StatusReport {
       detail: `${i.voice.transcribe ? "Speech-to-text is on. " : "Speech-to-text needs a free Groq key. "}${i.voice.speech ? `It speaks with: ${i.voice.speech}.` : ""}${i.voice.problem ? ` Problem: ${i.voice.problem}` : ""}`.trim() }
     : { id: "voice", group: "Voice", title: "Voice is off", state: "off", optional: true, detail: "Typing works everywhere. A free Groq key turns on speech-to-text." });
 
-  if (i.platform !== "win32") items.push({ id: "pc", group: "This computer", title: "Computer control is for Windows", state: "off", optional: true, detail: "IMPEX still reads files, runs commands and browses here; clicking and typing in other apps is Windows-only." });
+  if (i.platform === "darwin" && i.pcControl) items.push({ id: "pc", group: "This computer", title: "IMPEX works on this Mac", state: "fact", optional: true, detail: "It runs commands, reads and writes files, opens apps and browses. Clicking and typing in other apps works on Windows only. It follows the autonomy level below." });
+  else if (i.platform !== "win32") items.push({ id: "pc", group: "This computer", title: "Computer control is for Windows", state: "off", optional: true, detail: "IMPEX still reads files, runs commands and browses here; clicking and typing in other apps is Windows-only." });
   else items.push(i.pcControl
     ? { id: "pc", group: "This computer", title: "Computer control is on", state: "fact", optional: true, detail: "IMPEX can run commands, open apps, read and operate windows. It follows the autonomy level below." }
     : { id: "pc", group: "This computer", title: "Computer control is off", state: "off", optional: true, detail: "Switch it on when you want IMPEX to work in your apps.", fix: { text: "Add the line IMPEX_PC_CONTROL=on to the file called .env, then restart IMPEX.", command: "npm run setup:desktop" } });

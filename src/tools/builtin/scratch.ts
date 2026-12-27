@@ -7,7 +7,7 @@
 // names, and whether it is one of ours, is judged in trust.ts.
 import fs from "node:fs";
 import path from "node:path";
-import { realish } from "../../shared/realpath.ts";
+import { foldCase, realish } from "../../shared/realpath.ts";
 
 interface Thing { dir: boolean; id: string; state: string }
 /** What is at a path. Undefined: a link, a device, or something that cannot be looked at. */
@@ -36,7 +36,7 @@ interface Mark { seen: Thing | "absent"; holds?: Map<string, Thing>; beside?: bo
 const marks = new Map<string, Mark>();
 /** What was somebody else's when the last command that names it started. That one may have shown it and then removed it, so that nothing is there now. */
 const theirs = new Set<string>();
-const fold = (p: string): string => (process.platform === "win32" ? p.toLowerCase() : p);
+const fold = foldCase;
 const keyOf = (file: string): string => fold(path.resolve(file));
 
 /** All that is in a folder, by its path from there; undefined when it is too much. */

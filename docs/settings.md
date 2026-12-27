@@ -128,7 +128,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_OWN_GIT_OWNERS` |  | comma-separated Git account names | PC or server | yes | Git accounts besides the owner of IMPEX's own repository whose repositories count as his; a clone from any other account is third-party text (E-03). |
 | `IMPEX_INITIATIVE` | `never` | never \| ask \| allow | PC or server | no | A reminder, task, goal or list item Michael did not ask for: refused and suggested instead, asked about, or created and told (ADR-0086). |
 | `IMPEX_INITIATIVE_MAX` | `3` | an integer, 0 or more | PC or server | no | With IMPEX_INITIATIVE=allow, the most such items IMPEX gives itself in a day. |
-| `IMPEX_PC_CONTROL` | `off` | on \| off | PC or server | yes | PC control tools: the whole desktop on Windows (ADR-0018); on the Linux server, headless commands and files. |
+| `IMPEX_PC_CONTROL` | `off` | on \| off | PC or server | yes | PC control tools: the whole desktop on Windows (ADR-0018); on a Mac and on the Linux server, headless commands and files. |
 | `IMPEX_SERVER_CONTROL` | `off` | on \| off | server | no | on: the server's IMPEX may run commands on the server itself (server_shell) and use the headless PC tools there. |
 | `IMPEX_MEMORY_LEARNING` | `auto` | auto \| explicit \| off | PC or server | yes | How IMPEX learns how you like to be answered (ADR-0135): auto also saves a correction you repeat; explicit only what you say outright ("always", "from now on"); off learns nothing. |
 | `IMPEX_CROSS_PROJECT_LINKS` | `off` | on \| off | PC or server | yes | on: recalling a note also shows your own notes about other parts of your work that share a name or website with it (ADR-0259). |

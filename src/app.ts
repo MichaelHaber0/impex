@@ -107,7 +107,7 @@ import { createWebSearch, searchUrls } from "./tools/builtin/web-search.ts";
 import { connectedSearch, heldBackFrom, SEARCH_HELD_BACK, SEARCH_OFFER } from "./connections/search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
-import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec, runProcess } from "./tools/builtin/pc.ts";
+import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, MAC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec, runProcess } from "./tools/builtin/pc.ts";
 import { createHands, type Hands } from "./tools/builtin/hands.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
 import { LINKS_DESCRIPTION, LINKS_GROUP, LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
@@ -1015,13 +1015,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const insights = reloading(path.join(config.dataDir, "insights.json"), () => createInsightStore(path.join(config.dataDir, "insights.json"), now, { seed: config.selfImprove }));
   if (config.selfImprove) seedSkills(skills);
   // PC control (ADR-0018): the whole desktop on Windows; on the Linux server (IMPEX_PC_CONTROL=on or
-  // IMPEX_SERVER_CONTROL=on) everything that works headless (commands, files, code, self-edit), in bash.
+  // IMPEX_SERVER_CONTROL=on) and on a Mac (ADR-0445) everything that works headless (commands, files, code, self-edit), in bash.
   const platform = overrides.platform ?? process.platform;
   const pcOn = config.pcControl && platform === "win32";
   const codex = pcOn && !overrides.opinionSource ? codexCommand() : [];
   const opinionSource: OpinionSource | undefined = overrides.opinionSource ?? (codex.length ? new CodexAgent("gpt", { command: codex, sandbox: "read-only", textOnly: true }) : undefined);
   const serverOn = platform === "linux" && (config.pcControl || process.env.IMPEX_SERVER_CONTROL === "on");
-  const hostOn = pcOn || serverOn;
+  const macOn = platform === "darwin" && config.pcControl;
+  const hostOn = pcOn || serverOn || macOn;
   const onServerHere = Boolean(process.env.IMPEX_PUBLIC_URL?.trim());
   // Computer control on the server (ADR-0091, ADR-0408): every process IMPEX starts is fenced by the kernel from its rules,
   // keys and state, and its own tools refuse those paths. Where it cannot be proven the server starts no program at all (E-2046),
@@ -1130,8 +1131,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     void notifier.notify(note, { title: "A program changed IMPEX's own files", kind: "alert" }).catch(() => {});
   });
   const baseShell = overrides.pcExec ?? hostExec(platform);
-  // On the server IMPEX's own code changes only through edit_code and self_check, never a shell edit (as server_shell).
-  const hostShell: PcExec = serverOn
+  // On the server and on a Mac IMPEX's own code changes only through edit_code and self_check, never a shell edit (as server_shell).
+  const hostShell: PcExec = serverOn || macOn
     ? (script, o) => (editsOwnCode(script) ? Promise.reject(new Error(OWN_CODE_REFUSAL)) : baseShell(script, o))
     : baseShell;
   // Self-written tools run code on this computer, so they need both switches (ADR-0019).
@@ -1607,7 +1608,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // What another program wrote into the file with the fingerprint is put back soon, whether he writes or not.
   const wordWatch = setInterval(() => safeword.check(), 30_000);
   wordWatch.unref();
-  tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
+  tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : macOn ? MAC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
   tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
   tools.describeGroup(ADAPTER_GROUP, ADAPTER_GROUP_DESCRIPTION);
   tools.describeGroup(SCHEDULE_GROUP, SCHEDULE_DESCRIPTION);

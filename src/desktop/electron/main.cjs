@@ -32,8 +32,9 @@ const handedKey = process.env.IMPEX_WINDOW_KEY; // from the IMPEX that opened th
 delete process.env.IMPEX_WINDOW_KEY; // no program this app starts finds it, but IMPEX
 
 const INSTALLED = installedAt(ROOT); // the downloaded app (ADR-0412): its launcher starts and updates it
+const MAC = process.platform === "darwin" ? globalThis.impexMac : undefined; // the Mac app this window belongs to (src/desktop/mac/main.cjs, ADR-0445)
 const APP_ID = INSTALLED ? "IMPEX.App" : "IMPEX.Desktop";
-app.setAppUserModelId(APP_ID);
+if (process.platform !== "darwin") app.setAppUserModelId(APP_ID);
 app.setName("IMPEX");
 if (INSTALLED) app.setPath("userData", path.join(app.getPath("appData"), "IMPEX-App")); // beside a checkout on the same PC it is an app of its own
 nativeTheme.themeSource = "dark"; // a dark title bar to match the app
@@ -41,7 +42,7 @@ nativeTheme.themeSource = "dark"; // a dark title bar to match the app
 // ---------- IMPEX's settings, read each time (the token stays on this PC; it goes after "#" and is never sent) ----------
 const setting = createSettings(path.join(ROOT, ".env"));
 const address = createAddress({ setting, key: handedKey });
-const NODE = arg("node") || process.env.IMPEX_NODE || "node";
+const NODE = MAC?.node || arg("node") || process.env.IMPEX_NODE || "node";
 const output = createOutput(path.join(app.getPath("userData"), "impex-output.log")); // what IMPEX prints when this app started it
 
 // ---------- one app ----------
@@ -59,6 +60,7 @@ let waitingFor = ""; // what the waiting page says
 // Opened again (the icon, the pet, the wake word): bring the window forward with the newest version of the app.
 app.on("second-instance", (_e, argv, _folder, data) => {
   address.take(data?.key);
+  if (argv.includes("--end")) return app.quit();
   if (argv.includes("--dive")) dive.open();
   else if (!argv.includes("--key")) openAgain(argv.includes("--wake"));
 });
@@ -143,6 +145,9 @@ function waitingPage(text) {
   return "data:text/html;charset=utf-8," + encodeURIComponent(`<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:${WINDOW_BACKGROUND};color:#f3f1ef;font:15px system-ui;display:grid;place-items:center}div{text-align:center;max-width:34em;padding:0 1.5em}b{display:block;font-size:20px;margin-bottom:6px;color:#e25507}p{margin:.9em 0 0;font-size:13px;opacity:.75;line-height:1.45;overflow-wrap:anywhere}</style><div><b>IMPEX</b>${first}${rest.length ? `<p>${rest.join("<br>")}</p>` : ""}</div>`);
 }
 
+/** Without its window: asked for, or a Mac opened it as its user signed in. */
+const startsHidden = () => process.argv.includes("--hidden") || (Boolean(MAC) && app.getLoginItemSettings().wasOpenedAtLogin);
+
 function createWindow(wake) {
   win = new BrowserWindow({
     width: 1180, height: 820, minWidth: 380, minHeight: 500,
@@ -157,8 +162,8 @@ function createWindow(wake) {
       relaunchDisplayName: "IMPEX",
     });
   }
-  win.removeMenu();
-  win.once("ready-to-show", () => { if (!process.argv.includes("--hidden")) win.show(); });
+  if (process.platform !== "darwin") win.removeMenu(); // a Mac has one menu for the app, with copy and paste in it
+  win.once("ready-to-show", () => { if (!startsHidden()) win.show(); });
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
   win.on("session-end", () => { quitting = true; keeper.stop(); }); // Windows is shutting down: IMPEX is not started again on the way
   // The app's page could not be loaded (IMPEX is gone or restarting): the waiting page says so, and the keeper goes on.
@@ -273,6 +278,11 @@ function publishPhoneInBackground() {
 
 /** Leaves IMPEX to its launcher: `--after` brings the newest version and opens it, `--end` ends IMPEX as well. */
 function handOver(...args) {
+  if (MAC) { // the app is its own launcher: it ends IMPEX as it quits, and its next start brings the newest version
+    if (!args.includes("--end")) app.relaunch({ args: process.argv.slice(1).filter((a) => a.startsWith("--") && a !== "--hidden") });
+    quitting = true;
+    return app.quit();
+  }
   spawn(INSTALLED.launcher, args, { detached: true, stdio: "ignore", cwd: path.dirname(INSTALLED.launcher) }).unref();
   quitting = true;
   app.quit();
@@ -282,7 +292,8 @@ const update = () => handOver("--after", String(process.pid));
 let offered = false; // once while the window runs: the next start brings the update anyway
 /** The installed app: is there a newer release? Its launcher knows, and checks where it comes from. */
 function lookForRelease(byHand) {
-  execFile(INSTALLED.launcher, ["--check", "--quiet"], { timeout: 60_000 }, (error) => {
+  const ask = MAC ? (_file, _args, _o, done) => void MAC.look().then((yes) => done(yes ? { code: NEWER } : null), done) : execFile;
+  ask(INSTALLED.launcher, ["--check", "--quiet"], { timeout: 60_000 }, (error) => {
     if (error?.code === NEWER) {
       if (byHand) return update();
       if (!offered) notify("A new version of IMPEX is ready", "Click here to update now, or it comes the next time you start IMPEX.", update);
@@ -310,22 +321,23 @@ async function checkForUpdates(byHand) {
 
 // ---------- tray ----------
 function makeTray() {
-  tray = new Tray(nativeImage.createFromPath(ICON));
+  const icon = nativeImage.createFromPath(ICON);
+  tray = new Tray(MAC ? icon.resize({ width: 18, height: 18 }) : icon);
   tray.setToolTip("IMPEX");
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open IMPEX", click: () => showWindow(false) },
-    { label: "Open Dive", click: () => dive.open() },
+    ...(MAC ? [] : [{ label: "Open Dive", click: () => dive.open() }]), // Dive is not tried on a Mac yet
     { label: "Check for updates", click: () => checkForUpdates(true) },
     { label: "Restart IMPEX", click: () => void restartByHand().then((why) => { if (why) notify("IMPEX did not restart", why); }) },
     { type: "separator" },
-    { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings(atLogin()).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, ...atLogin() }) },
+    { label: MAC ? "Open when I sign in" : "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings(atLogin()).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, ...atLogin() }) },
     { type: "separator" },
     INSTALLED ? { label: "Quit IMPEX", click: () => handOver("--end") } : { label: "Quit the app (IMPEX keeps running)", click: () => { quitting = true; app.quit(); } },
   ]));
-  tray.on("click", () => showWindow(false));
+  if (!MAC) tray.on("click", () => showWindow(false)); // there a click opens the menu
 }
 // Electron writes the arguments as they are: without quotes a folder with a space ("C:\\Users\\John Smith") ended the start at sign-in (GitHub 262).
-const atLogin = () => (INSTALLED ? { path: INSTALLED.launcher, args: ["--hidden"] } : { path: process.execPath, args: [`"${SELF}"`, `"--node=${NODE}"`, "--hidden"] });
+const atLogin = () => (MAC ? {} : INSTALLED ? { path: INSTALLED.launcher, args: ["--hidden"] } : { path: process.execPath, args: [`"${SELF}"`, `"--node=${NODE}"`, "--hidden"] });
 
 // The app opens sign-in pages, links and its own console: IMPEX's own pages in an app window, the rest in the browser. In every window,
 // also in one that such a page opened (E-1766).
@@ -353,8 +365,9 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => atImpex(origin) && ["media", "notifications", "clipboard-sanitized-write", "clipboard-read"].includes(perm));
   makeTray();
   createWindow(process.argv.includes("--wake"));
-  dive.start();
-  if (process.argv.includes("--dive")) dive.open();
+  if (MAC) app.on("activate", () => showWindow(false)); // its icon in the Dock
+  else dive.start();
+  if (!MAC && process.argv.includes("--dive")) dive.open();
   // A right click on IMPEX in the taskbar.
   if (process.platform === "win32") app.setUserTasks([{ program: process.execPath, arguments: `"${SELF}" --node="${NODE}" --dive`, iconPath: path.join(SELF, "shortcut.ico"), iconIndex: 0, title: "Open Dive", description: "Talk to IMPEX about your screen" }]);
   watch(WEB, () => { reloadWaiting = true; applyWaiting(); publishPhoneInBackground(); });

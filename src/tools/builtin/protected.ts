@@ -15,7 +15,7 @@ import { fullAccessOpen } from "../../brain/initiative.ts";
 import { knownFolders, type KnownFolders } from "../../shared/known-folders.ts";
 import { holdOwn, ownsData, wroteOwn, type Change, type OwnPlace } from "../../shared/own-files.ts";
 import { PERMISSION_STATE, ownStateFiles, ownStateFolders } from "../../shared/own-state.ts";
-import { realish } from "../../shared/realpath.ts";
+import { foldCase, realish } from "../../shared/realpath.ts";
 import { lettersAway, splitCommand } from "../../shared/command-text.ts";
 import { settingsFiles } from "../../config/env-file.ts";
 import { fenceOn } from "../../shell/fence.ts";
@@ -90,7 +90,7 @@ function relatives(root: string, p: string): string[] {
   const out = new Set<string>();
   for (const candidate of [path.resolve(p), realish(p)]) {
     for (const base of [path.resolve(root), realish(root)]) {
-      const rel = path.relative(base, candidate);
+      const rel = path.relative(foldCase(base), foldCase(candidate));
       if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) out.add(slashLower(rel));
     }
   }
@@ -154,7 +154,7 @@ const GIT_READS = new Set(["status", "diff", "log", "show", "blame", "grep", "ls
 const MOVES = /^(?:cd|chdir|pushd|set-location|sl|push-location)$/;
 /** Whether `folder` is `inner` or a folder above it, as written or where links lead. */
 const holds = (folder: string, inner: string): boolean => [path.resolve(folder), realish(folder)].some((f) => [path.resolve(inner), realish(inner)].some((i) => {
-  const rel = path.relative(f, i);
+  const rel = path.relative(foldCase(f), foldCase(i));
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }));
 const unquote = (w: string): string => w.replace(/^(["'])([\s\S]*)\1$/, "$2");

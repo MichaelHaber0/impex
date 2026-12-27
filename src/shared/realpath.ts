@@ -18,3 +18,13 @@ export function realish(p: string): string {
     }
   }
 }
+
+/**
+ * A path in the one spelling that stands for its file, to compare two of them: Windows and a Mac take .ENV for .env, and a Mac has its
+ * whole disk a second time under /System/Volumes/Data (ADR-0445).
+ */
+export function foldCase(p: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== "win32" && platform !== "darwin") return p;
+  const low = p.toLowerCase();
+  return platform === "darwin" ? low.replace(/^\/system\/volumes\/data(?=\/)/, "") : low;
+}
