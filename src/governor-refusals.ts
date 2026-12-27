@@ -33,14 +33,18 @@ const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((word
 ];
 
 const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|paid-claude(\.peer)?\.json|vault(\.sealed)?\.json|safeword(-local|-audit)?\.json|connections\.json|push\.json)|[\\/]library[\\/]keychains\b|\.keychain(-db)?\b|\bsecurity\s+(-\w+\s+)*(-\w*i\b|find-(generic|internet)-password|find-key|dump-keychain|export|unlock-keychain)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
-const PLANTS = /authorized_keys|\.bashrc|\.bash_(profile|login)|\.z(shrc|profile|shenv|login|logout)\b|library[\\/](launch(agents|daemons)|startupitems)|launchctl\s+(?!(list|print\S*|blame|error|help|version|manager\w+)\b)\S|\blogin ?(items?|hook)\b|\.profile\b|crontab\s+(-(?!l\b)|[^-\s])|\|\s*crontab|schtasks\s+\/create|currentversion[\\/]run|start menu[\\/]programs[\\/]startup|systemctl\s+enable|[\\/]etc[\\/](cron|systemd|sudoers|periodic|z(shrc|profile|shenv|login))/i;
+const PLANTS = /authorized_keys|\.bashrc|\.bash_(profile|login)|\.z(shrc|profile|shenv|login|logout)\b|library[\\/](launch(agents|daemons|\w*[*?[])|startupitems)|launchctl\s+(?!(list|print\S*|blame|error|help|version|manager\w+)\b)\S|\blogin ?(items?|hook)\b|\.profile\b|crontab\s+(-(?!l\b)|[^-\s])|\|\s*crontab|schtasks\s+\/create|currentversion[\\/]run|start menu[\\/]programs[\\/]startup|systemctl\s+enable|[\\/]etc[\\/](cron|systemd|sudoers|periodic|z(shrc|profile|shenv|login))/i;
 /** A Mac's own script language (ADR-0445), as a command or as the text of a script: what it tells other apps to do stands in it in plain words. */
 const APPLE_SCRIPT = /\bosascript\b|\btell\s+app(lication)?\b|\bapplication\s*\(/i;
 const appleScript = (does: RegExp) => ({ test: (text: string) => APPLE_SCRIPT.test(text) && does.test(text) });
 const TELLS_TO_SEND = appleScript(/\bsend\b|\bopen location\b|\bforward\b/i);
+/** `at` starts a command later. In a command only: "At 10:00 AM" is also a slot on a booking page. */
+const AT_A_TIME = /(^|[;&|(]\s*)at\s+(-[fmt]\b|now\b|\d|midnight|noon|tomorrow)/i;
+/** Runs a file of a kind that cannot be read here. */
+const UNREAD_SCRIPT = /\bshortcuts\s+run\b|\bautomator\s+\S|\bosascript\s+(-[ls]\s+\w+\s+)*(?!-)[^\s|;&<]/i;
 /** Commands that destroy, each with what his words must ask for: "format it as a table" is no wish to delete or to wipe a disk (E-1746). */
 const DESTROYS: ReadonlyArray<readonly [Pick<RegExp, "test">, (words: string, userText: string) => boolean]> = [
-  [/\brm\s+(-\w*\s+)*-\w*[rf]|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s/i, (words, t) => askedFor(t, DELETE_VERBS, ACTION_NOUN_NEXT) || /\b(clean|fresh) (build|install|start|copy|checkout|clone)\b/.test(words)],
+  [/\brm\s+(-\w*\s+)*-\w*[rf]|\bfind\s[^;|]*\s-delete\b|\bsrm\s|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s/i, (words, t) => askedFor(t, DELETE_VERBS, ACTION_NOUN_NEXT) || /\b(clean|fresh) (build|install|start|copy|checkout|clone)\b/.test(words)],
   [appleScript(/\b(delete|empty|erase|remove)\b/i), (_, t) => askedFor(t, new Set(["empty", ...DELETE_VERBS]), ACTION_NOUN_NEXT)],
   [appleScript(/\b(shut ?down|restart|log ?out|sleep)\b/i), (words) => /\b(shut ?down|reboot|restart|log ?out|sleep|(turn|power|switch) (it )?off)\b/.test(words)],
   [/\bmkfs|\bnewfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:|\bdiskutil\s+(apfs\s+|cs\s+|appleraid\s+)?(erase|secureerase|reformat|partition|zero|random|delete|resize)|\btmutil\s+delete/i, (words) => /\b(format|wipe|erase|flash|burn)\b[^.!?;]*\b(disk|disc|drive|partition|usb|stick|card|sd|ssd|volume|image|[a-z] :)/.test(words)],
@@ -348,16 +352,18 @@ export function refusalAfterOutsideText(
   if (own) return own;
   const labels = controlsOf(tool, input);
   for (const [key, text] of values) {
-    const plain = text.normalize("NFKC"); // a Mac's disk takes a long s for an s
+    // As it is written, and as a Mac's disk reads it (a long s for an s): a sign that only one of the two readings holds hides nothing.
+    const readings = [...new Set([text, text.normalize("NFKC")])], reads = (pattern: Pick<RegExp, "test">) => readings.some((t) => pattern.test(t));
     if ((COMMAND_KEYS.has(key) || PATH_KEYS.has(key) || DESCRIBED.has(key)) && !wrote(userText, text)) {
-      if (SECRET_TEXT.test(plain) || (COMMAND_KEYS.has(key) && patternOfSecrets(plain))) return "it touches secrets or credentials";
-      if (PLANTS.test(plain)) return "it would make something run later on its own";
+      if (reads(SECRET_TEXT) || (COMMAND_KEYS.has(key) && readings.some(patternOfSecrets))) return "it touches secrets or credentials";
+      if (reads(PLANTS) || (COMMAND_KEYS.has(key) && reads(AT_A_TIME))) return "it would make something run later on its own";
       if (COMMAND_KEYS.has(key)) {
-        if (RUNS_REMOTE.test(text)) return "it runs code fetched from an address";
-        if (SENDS_OUT.test(text) || SENDS_OUT.test(withoutInner(text)) || SENDS_MORE.test(withoutInner(text))) return "it sends data to another machine";
-        if (TELLS_TO_SEND.test(text)) return "it makes another app send something";
-        if (PRESSES.test(text) && !/\b(?:press|type|click|keys?|keystrokes?|keyboard|mouse|automate)\b/.test(words)) return "it presses keys or clicks by itself, where nobody looks at the window first";
-        if (DESTROYS.some(([command, asked]) => command.test(text) && !asked(words, userText))) return "it destroys data";
+        if (reads(RUNS_REMOTE)) return "it runs code fetched from an address";
+        if (reads(SENDS_OUT) || readings.some((t) => SENDS_OUT.test(withoutInner(t))) || readings.some((t) => SENDS_MORE.test(withoutInner(t)))) return "it sends data to another machine";
+        if (reads(UNREAD_SCRIPT) && !/\b(?:run|start|use|launch|execute|trigger)\b[^.!?;]*\b(?:shortcut|script|workflow|automation)s?\b/.test(words)) return "it runs a script or shortcut nobody can read here";
+        if (reads(TELLS_TO_SEND)) return "it makes another app send something";
+        if (reads(PRESSES) && !/\b(?:press|type|click|keys?|keystrokes?|keyboard|mouse|automate)\b/.test(words)) return "it presses keys or clicks by itself, where nobody looks at the window first";
+        if (DESTROYS.some(([command, asked]) => reads(command) && !asked(words, userText))) return "it destroys data";
       }
     }
     if (DESCRIBED.has(key) || tool.interaction?.descriptive.some((d) => d.toLowerCase() === key)) {
