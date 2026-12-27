@@ -7,6 +7,7 @@ import { commandParts, noteValues, redirected, sayings, withoutRedirects, type S
 import { splitCommand } from "../../src/shared/command-text.ts";
 import { commandIsThirdParty } from "../../src/tools/builtin/trust.ts";
 import { programsStarted, recipes, talksToNetwork, unknownLibraries, VALUE } from "../../src/tools/builtin/code-reach.ts";
+import { atMost } from "./speed.ts";
 
 const steps = (command: string, powershell = false): Step[] => commandParts(splitCommand(command, powershell).line, powershell);
 /** The words of each part, `(` and `)` for a shell of its own; `| `, `&& ` and `= ` before one that is fed, that depends on the one before, or that is a value. */
@@ -82,5 +83,6 @@ test("E-1644: long texts are read quickly", () => {
   const start = Date.now();
   for (const t of long) for (const platform of ["linux", "win32"] as const) commandIsThirdParty(t, "/home/x/project", { platform, read: () => "" });
   for (const t of code) { programsStarted(t); unknownLibraries(t, () => false); }
-  assert.ok(Date.now() - start < 4_000, `${Date.now() - start} ms`);
+  const took = Date.now() - start;
+  assert.ok(took < atMost(4_000), `${took} ms`);
 });

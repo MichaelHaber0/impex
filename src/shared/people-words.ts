@@ -1,6 +1,6 @@
 // Words that a message about yearly days, or about keeping in touch, is known by on both lines (ADR-0433).
 export const DAY_WORDS = /\b(?:birth ?days?|b-?days?|born on|anniversar(?:y|ies)|name ?days?|every year|yearly|annual(?:ly)?|renewals?|renews|important dates?|(?:mother|father|valentine)['’]?s day)\b/i;
 export const TOUCH_WORDS = /\b(?:in touch|touch base|catch(?:ing)? up|caught up|check(?:ed|ing)? in (?:with|on)|reach(?:ed|ing)? out|(?:talk(?:ed)?|spoke|spoken|chatted) (?:to|with)|(?:had|having) (?:an? )?(?:lunch|dinner|breakfast|brunch|coffee|drinks?|call|chat) with|(?:have ?n['’]?o?t|not) (?:\w+ )?(?:talked|spoken|called|seen|texted|heard)|lost contact|(?:just )?(?:called|texted|saw|met) (?:my )?[\w'’-]+(?: for (?:an? )?(?:quick )?(?:lunch|coffee|dinner|breakfast|brunch|drinks?))?(?: (?:today|yesterday|last night|this morning))?[.!]?$)/i;
-/** A day of the year: "Dana: March 9", "remember 9/3 for Bob". */
+/** A day of the year: "Dana: March 9", "remember 9/3 for Bob". Not "1/2 cup sugar", and "2-3" only where a day would stand ("Dana: 9-3"). */
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
-export const DAY_OF_YEAR = new RegExp(`\\b${MONTH}\\.? (?:the )?\\d|\\b\\d{1,2}(?:st|nd|rd|th)?(?: of)? ${MONTH}\\b|\\b\\d{1,2}[/-]\\d{1,2}\\b`, "i");
+export const DAY_OF_YEAR = new RegExp(`\\b${MONTH}\\.? (?:the )?\\d|\\b\\d{1,2}(?:st|nd|rd|th)?(?: of)? ${MONTH}\\b|\\b(?!(?:1/[2-8]|2/3|3/4)\\s+(?!for\\b|is\\b))\\d{1,2}/\\d{1,2}\\b|(?:\\b(?:on|is)|:) \\d{1,2}-\\d{1,2}\\b(?! \\p{L})`, "iu");

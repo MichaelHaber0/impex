@@ -278,11 +278,14 @@ export function createInternalBrowser(o: {
   /** A Chrome that did not answer in time and is left running keeps the profile folder: every later browser call of the session
    * then fails with "Browser is already in use" (E-2205). Back once it is gone, so that the next one finds the folder free; false: it still runs. */
   async function end(run: ChildProcess): Promise<boolean> {
-    const gone = new Promise<void>((r) => run.once("exit", () => r()));
-    const within = (ms: number) => new Promise<boolean>((r) => { const t = setTimeout(() => r(false), ms); void gone.then(() => { clearTimeout(t); r(true); }); });
+    const within = (ms: number) => new Promise<boolean>((r) => {
+      const gone = () => { clearTimeout(t); r(true); }, t = setTimeout(() => { run.off("exit", gone); r(false); }, ms);
+      run.once("exit", gone);
+    });
     for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+      const ended = within(Math.min(3_000, patience));
       try { run.kill(signal); } catch { /* gone */ }
-      if (await within(Math.min(3_000, patience))) return true;
+      if (await ended) return true;
     }
     stuck = run;
     o.logger?.warn("browser_not_ended", { pid: run.pid });
@@ -315,7 +318,7 @@ export function createInternalBrowser(o: {
           const v = await version(free);
           if (typeof v === "object" && child === run) { mine = v.ws; o.logger?.info("browser_started", { port: free }); return; }
           // It ended by itself, as Chrome does when another one runs on its folder: that is IMPEX's own, which was only slow to say so.
-          if (child !== run) for (const p of ports) if (p !== free && await look(p) === "own") return use(p);
+          if (child !== run && stops === stopped) for (const p of ports) if (p !== free && await look(p) === "own") return use(p);
           await new Promise((r) => setTimeout(r, 250));
         }
         // Only the one started here is ended, never the one it handed over to.

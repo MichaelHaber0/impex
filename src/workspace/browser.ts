@@ -585,7 +585,12 @@ export class WorkspaceBrowsers {
     if (url.protocol !== "https:" && url.protocol !== "http:") return { ok: false, detail: "Only http and https pages open in the workspace browser." };
     if (url.username || url.password) return { ok: false, detail: "Addresses with a user name or password are not opened." };
     const before = (await this.blocked()).length;
-    const r = await l.page.send("Page.navigate", { url: url.href }, 30_000);
+    let r = await l.page.send("Page.navigate", { url: url.href }, 30_000);
+    // Chrome could not reach IMPEX's own proxy, which runs in this process: nothing went out, so once more is safe (E-2328).
+    if (r.errorText === "net::ERR_PROXY_CONNECTION_FAILED") {
+      await new Promise((ok) => setTimeout(ok, 500));
+      r = await l.page.send("Page.navigate", { url: url.href }, 30_000);
+    }
     await this.settle(l);
     const port = Number(url.port) || (url.protocol === "https:" ? 443 : 80);
     const refused = (await this.blocked()).slice(before).filter((b) => b.host === url.hostname.replace(/^\[|\]$/g, "").toLowerCase() && b.port === port);

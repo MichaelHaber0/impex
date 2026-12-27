@@ -223,6 +223,21 @@ test("a service that is away, old, or sends something else costs him nothing", a
   assert.deepEqual(a.notes(), ["mine", "more"]);
 });
 
+test("a piece that is missing at the service breaks the download off: nobody waits for the rest, nothing half is taken (E-2327)", async (t) => {
+  const w = await world(t), a = w.computer("a"), b = w.computer("b");
+  a.write("memory.json", { items: [note("m1", "mine")] });
+  await a.account.create("mike", PASSWORD);
+  w.accounts.attach((d) => d).exec("DELETE FROM saved_pieces");
+  // Ended early instead of broken off, the caller waits until the connection is closed for being idle: 5 seconds and more.
+  let late: NodeJS.Timeout | undefined;
+  const waiting = new Promise<never>((_, no) => { w.net.before = (at) => { if (at === "/api/saved/get") late ??= setTimeout(() => no(new Error("still waiting for the rest")), 4_000); }; });
+  await assert.rejects(Promise.race([b.account.login("mike", PASSWORD), waiting]), (e: Error) => !/still waiting/.test(e.message));
+  clearTimeout(late);
+  assert.ok(late, "the download was asked for");
+  assert.equal(b.has("memory.json"), false);
+  assert.deepEqual(a.notes(), ["mine"]);
+});
+
 test("a damaged file here is never taken for an empty one", async (t) => {
   const w = await world(t), a = w.computer("a"), b = w.computer("b");
   a.write("memory.json", { items: [note("m1", "mine")] });
