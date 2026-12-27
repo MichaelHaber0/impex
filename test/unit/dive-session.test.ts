@@ -421,7 +421,7 @@ test("once the passwords are gone it takes a new picture by itself, not from the
   await sleep(20);
   assert.equal(d.brains[0]!.seen, 0);
   delete d.world.beside;
-  await sleep(1300);
+  for (let i = 0; i < 100 && !d.brains[0]!.seen; i++) await sleep(100); // it looks once a second; a busy machine needed more than 1.3 s
   assert.equal(d.brains[0]!.seen, 1);
   assert.equal(d.of("look").at(-1)!.anew, true);
   assert.equal(d.of("note").at(-1)!.text, "", "and says no longer that it does not look");
