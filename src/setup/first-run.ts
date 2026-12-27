@@ -20,7 +20,7 @@ export function isFreshInstall(current: Record<string, string | undefined>): boo
 
 /**
  * Lines a .env lacks. Existing values are never changed.
- * - the API token the chat window signs in with (fresh install only), PC control (Windows) and self-improvement, as
+ * - the API token the chat window signs in with (fresh install only), PC control (Windows, Mac) and self-improvement, as
  *   `setup:desktop` always added them;
  * - only on a fresh install: IMPEX_AUTONOMY=auto (acts without asking, but asks again once a task has read outside text).
  *   The code's own default stays `ask`; a copy that was already set up keeps whatever it chose, even by leaving it out.
@@ -29,8 +29,8 @@ export function firstRunSettings(current: Record<string, string | undefined>, ne
   const lines: string[] = [];
   const fresh = isFreshInstall(current);
   if (fresh) lines.push(`IMPEX_API_TOKEN=${newToken()}`);
-  const windows = (o.platform ?? process.platform) === "win32"; // PC control tools drive Windows
-  if (windows && !current.IMPEX_PC_CONTROL?.trim()) lines.push("IMPEX_PC_CONTROL=on");
+  const home = ["win32", "darwin"].includes(o.platform ?? process.platform); // a person's own computer: the tools drive Windows, and run commands on a Mac
+  if (home && !current.IMPEX_PC_CONTROL?.trim()) lines.push("IMPEX_PC_CONTROL=on");
   if (!current.IMPEX_SELF_IMPROVE?.trim()) lines.push("IMPEX_SELF_IMPROVE=on");
   if (fresh && !current.IMPEX_AUTONOMY?.trim()) lines.push("IMPEX_AUTONOMY=auto");
   return lines;

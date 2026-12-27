@@ -10,6 +10,7 @@
 // himself, may change the files then. Not seen: a change made after the last look, or while no IMPEX runs.
 import fs from "node:fs";
 import path from "node:path";
+import { foldCase } from "./realpath.ts";
 
 export interface OwnFile {
   file: string;
@@ -85,7 +86,7 @@ let timer: NodeJS.Timeout | undefined;
 let exitHooked = false;
 
 const clock = () => performance.now(); // a test or the system may set the wall clock
-const key = (file: string) => { const p = path.resolve(file); return process.platform === "win32" ? p.toLowerCase() : p; };
+const key = (file: string) => foldCase(path.resolve(file));
 const isMissing = (e: unknown) => ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
 
 const NONE = "none", OTHER = "not a file", UNKNOWN = "unknown";
