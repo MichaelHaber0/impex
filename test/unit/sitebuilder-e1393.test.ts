@@ -51,14 +51,16 @@ test("E-1393: time the browser itself needs before it asks for the page is not t
 test("E-1393: a page that really never finishes still fails at its limit, and the message names what it waits for", opts, async () => {
   const site = await serve((req, res) => {
     if (req.url === "/stuck.js") return; // asked for and never answered
-    res.setHeader("content-type", "text/html; charset=utf-8"); res.end("<!doctype html><title>Stuck</title><h1>Stuck</h1><script src='/stuck.js'></script>");
+    res.setHeader("content-type", "text/html; charset=utf-8"); res.end(`<!doctype html><title>Page</title><h1>Page</h1>${req.url === "/ready" ? "" : "<script src='/stuck.js'></script>"}`);
   });
   const browser = await SiteBrowser.launch({ ports: [site.port] });
   try {
     const page = await browser.newPage();
-    await page.navigate("about:blank").catch(() => {}); // the browser has started
+    // The browser has started, and so has its network: "about:blank" asks for nothing, so the first answer of a busy Windows
+    // computer took more than the page's 2 s right after its start (GitHub runner, 2026-12-23) and the script was never reached.
+    assert.equal((await page.navigate(`${site.url}/ready`, { timeoutMs: 60_000 })).error, undefined);
     const t0 = Date.now();
-    const r = await page.navigate(`${site.url}/`, { timeoutMs: 2000 });
+    const r = await page.navigate(`${site.url}/`, { timeoutMs: 5000 });
     assert.match(r.error ?? "", /did not finish loading in time.*\/stuck\.js/);
     assert.ok(Date.now() - t0 < 20_000, `it took ${Date.now() - t0} ms`);
   } finally { await browser.close(); await site.close(); }

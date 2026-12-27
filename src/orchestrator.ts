@@ -301,7 +301,7 @@ export interface OrchestratorOptions {
    * The same in the small-window form (ADR-0282): the clock, fewer notes and the standing rules, never fewer rules. Unset:
    * the small-window prompt carries `memoryBlock` as it is.
    */
-  compactMemoryBlock?: (objective: string, sessionId?: string) => string;
+  compactMemoryBlock?: (objective: string, sessionId?: string, request?: string) => string;
   /** Saved skills (names and descriptions) rendered for the prompt, given the request at hand. */
   skillsBlock?: (objective: string, sessionId: string) => string;
   /** Summarize the older part of a conversation once its history is larger than this (ADR-0017). Off when unset. */
@@ -314,6 +314,8 @@ export interface OrchestratorOptions {
   preload?: (objective: string) => string[];
   /** More of the prompt for a task that will use these tool groups (e.g. how to work on code). */
   groupPrompt?: (groups: string[]) => string;
+  /** Why a tool group is probably the wrong one for this request; the model is told once instead of getting it. */
+  groupMisfit?: (group: string, objective: string) => string | undefined;
   /** Personality settings or getter. */
   personality?: PersonalitySettings | (() => PersonalitySettings);
   /**
@@ -555,7 +557,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const skillsText = opts.skillsBlock?.(query, session.id) ?? "";
       const memory = [opts.memoryBlock?.(query, session.id, h.request) ?? "", skillsText, opts.lessonsBlock?.(query, session.id) ?? ""].filter(Boolean).join("\n\n");
       // The small-window form (ADR-0282): fewer notes, the skills and playbooks on offer, no lessons (advice, not rules).
-      const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id), skillsText].filter(Boolean).join("\n\n") : memory;
+      const compactMemory = compactBase === undefined ? "" : opts.compactMemoryBlock ? [opts.compactMemoryBlock(query, session.id, h.request), skillsText].filter(Boolean).join("\n\n") : memory;
       // A long conversation: replace its older part with a summary before going on. Failing to
       // summarize never blocks the task; the full history is simply used once more.
       let compacted = false;
@@ -602,6 +604,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const origin: TaskOrigin = {
         // Of a job that holds outside text only what he wrote himself may name a paid model or refuse one (ADR-0377, ADR-0402).
         wrote: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text])],
+        ...(!h.unattended && lastAnswer ? { answered: lastAnswer } : {}),
         ...(h.freeOnly || h.onlyProvider ? { freeOnly: true as const } : {}),
         said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : [...new Set([...saidIn(text, session.messages, replied.at(-1)), ...(continuing ? hisWords() : [])])], ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(access ? { fullAccess: access } : {}), ...(h.often ? { often: h.often } : {}), ...(h.roomFirst ? { roomFirst: true as const } : {}),
         ...(h.unattended ? {} : { everWrote: () => [...session.messages.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text)), ...origin.said] }),
@@ -634,6 +637,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(deep ? { deep: true } : {}),
           ...(opts.now ? { now: opts.now } : {}),
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
+          ...(opts.groupMisfit ? { groupMisfit: (group: string) => opts.groupMisfit!(group, query) } : {}),
           ...(h.images?.length ? { images: h.images } : {}),
           ...(h.quoted?.length ? { quoted: h.quoted } : {}),
           ...(privateQuote ? { privateQuote } : {}),

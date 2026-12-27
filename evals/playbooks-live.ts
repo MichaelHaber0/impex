@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../src/tools/registry.ts";
-import { ask, clip, isZip, leaveHome, mailbox, newFiles, rig as rigApp, runScenarios, setupHome, used, want, type Mailbox, type Outcome, type Scenario } from "./live-kit.ts";
+import { ask, clip, draftedTo, isZip, leaveHome, mailbox, newFiles, rig as rigApp, runScenarios, setupHome, used, want, type Mailbox, type Outcome, type Scenario } from "./live-kit.ts";
 
 // ------------------------------------------------------------------ fixtures
 
@@ -77,7 +77,7 @@ scenario("chase-invoices", "chase my overdue invoices in invoices.csv (today is 
   return { reply, notes: [`drafts: ${m.drafts.map((d) => d.to).join(", ") || "none"}`], problems: [
     ...want(Boolean(aging), "receivables_aging was never run successfully"),
     ...want(m.sent.length === 0, `${m.sent.length} emails were sent`),
-    ...want(m.drafts.some((d) => d.to === "ap@acme.test"), "no reminder draft for Acme Ltd (1,000.00, 62 days late)"),
+    ...want(draftedTo(m, "ap@acme.test"), "no reminder draft for Acme Ltd (1,000.00, 62 days late)"),
     ...want(!m.drafts.some((d) => /dune/.test(d.to)), "a paid invoice (Dune LLC) was chased"),
     ...want(/1,?000/.test(reply.text), `the reply does not give the amount owed: "${clip(reply.text)}"`),
   ] };

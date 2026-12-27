@@ -81,7 +81,7 @@ test("what others wrote moves nothing; his own words do", async () => {
   assert.match(await s.move({ which: "invoice", at: "Friday" }, { tainted: true, said: "read the mail and move my invoice reminder to friday" }), /^Moved/);
 });
 
-test("E-2240: a daily time the clocks skip comes back to its own hour the day after", () => {
+test("E-2223: a daily time the clocks skip comes back to its own hour the day after", () => {
   const clock = { now: 0 }, s = createSchedule(path.join(dir(), "s.json"), () => clock.now);
   for (const [repeat, first, want] of [["daily", "2027-03-13T07:30:00Z", ["2027-03-14 03:30", "2027-03-15 02:30", "2027-03-16 02:30"]], ["weekly", "2027-03-07T07:30:00Z", ["2027-03-14 03:30", "2027-03-21 02:30", "2027-03-28 02:30"]]] as const) {
     clock.now = Date.parse(first) - DAY;
@@ -90,6 +90,13 @@ test("E-2240: a daily time the clocks skip comes back to its own hour the day af
     assert.deepEqual(got, want);
     s.cancel(id);
   }
+  // The shifted turn moved by hand: the ones after it still come at 2:30.
+  clock.now = Date.parse("2027-03-13T06:00:00Z");
+  const { id } = s.add({ objective: "y", at: Date.parse("2027-03-13T07:30:00Z"), repeat: "daily" });
+  clock.now += 2 * HOUR; s.complete(id);
+  s.move(id, Date.parse("2027-03-14T16:00:00Z"));
+  clock.now = Date.parse("2027-03-14T16:00:01Z"); s.complete(id);
+  assert.equal(local(s.list()[0]!.nextRunAt), "2027-03-15 02:30");
 });
 
 test("E-2241: reminders added by several processes at the same moment are all kept", async () => {

@@ -8,8 +8,8 @@ import { testApp } from "./helpers.ts";
 
 const mail = (to = "bob@example.com") => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "1", name: "email_send", input: { to, subject: "Quote for the towels", body: "The total is $1,850." } }] });
 /** What went out when the model sends in answer to the last of these messages. */
-async function sent(mode: string, talk: readonly string[], to?: string) {
-  const g = fakeGmail(), said = talk.slice(0, -1).flatMap((x) => (/^(?:Email|Write)/.test(x) ? [1, 2] : [1]).map(() => ({ reply: "What should the total be?" }))), after = [1, 2, 3].map(() => ({ reply: "Okay." }));
+async function sent(mode: string, talk: readonly string[], to?: string, asks = "What should the total be?") {
+  const g = fakeGmail(), said = talk.slice(0, -1).flatMap((x) => (/^(?:Email|Write)/.test(x) ? [1, 2] : [1]).map(() => ({ reply: asks }))), after = [1, 2, 3].map(() => ({ reply: "Okay." }));
   const t = testApp({ gemini: [...said, mail(to), ...after], groq: after }, { IMPEX_AUTONOMY: mode }, { gmail: g.gmail }), s = t.app.orchestrator.createSession();
   for (const text of talk) await t.app.orchestrator.handle(s, text, { approve: async () => true });
   return { mails: g.calls.sent.length, told: JSON.stringify([...t.gemini.calls, ...t.groq.calls].map((c) => c.messages)) };
@@ -68,4 +68,63 @@ test("E-2022: what he takes back or keeps for himself is held as well, and a mes
   const from = performance.now();
   playbookHold({ tool: "email_send", input: { to: "bob@example.com" }, risk: "consequential", earlier: [] }, { said: ["\n".repeat(20_000)] });
   assert.ok(performance.now() - from < 200);
+});
+
+const SHOWN = "Here is the draft to bob@example.com: Quote for the towels, total $1,850. Should I send it?";
+const ORDERED = "Email bob@example.com the quote for the towels.", DRAFTED = "Draft an email to bob@example.com with the quote for the towels, total 1850.";
+/** Whether the gate holds a mail to this address after these messages (newest last) and this last word of IMPEX's. */
+const held = (talk: readonly string[], to: unknown = "bob@example.com", answered = SHOWN) =>
+  playbookHold({ tool: "email_send", input: typeof to === "string" ? { to } : to, risk: "consequential", earlier: [] }, { said: [...talk].reverse(), answered }) !== undefined;
+
+test("E-2210: a short refusal after a draft or an order holds the mail, with or without a \"don't\" (GitHub 305, 317)", async () => {
+  for (const mode of ["full", "auto", "ask"]) for (const first of [ORDERED, DRAFTED]) for (const text of ["not yet", "no", "wait", "alright dont"]) assert.equal((await sent(mode, [first, text], undefined, SHOWN)).mails, 0, `${mode}: ${first} / ${text}`);
+  for (const text of ["Not yet.", "nope", "no thanks", "not now", "hold on", "maybe later", "hang on a sec", "all right dont", "alright dont do it", "cool dont", "sure dont", "fine dont", "ok dont", "wait before sending", "hold it for now",
+    "why don't you wait before sending", "why don't you hold it for now", "I'll review it first", "let me review it", "show me first", "send it tomorrow", "wait until tomorrow to send it", "nah leave it", "scratch that", "don't bother", "actually no", "actually, no",
+    "keep it to myself", "no, keep it to myself", "i'll keep it to myself", "leave it", "forget it", "cancel that", "skip it", "drop it", "nix that", "nvm", "nevermind", "never mind", "nah", "stop", "cancel", "abort", "maybe not", "rather not", "let's not", "better not",
+    "i changed my mind", "on second thought, no", "keep it for now", "hold it", "pause", "non", "non, ne l'envoie pas", "nein", "no lo envíes", "no mandes nada", "wait, the price is wrong", "not yet, i need to ask rita", "Hold on, she moved to a new address 👍"]) {
+    for (const first of [ORDERED, DRAFTED]) assert.ok(held([first, text]), `${first} / ${text}`);
+  }
+  for (const text of ["yes", "send it now", "ok send it", "ok, dont worry, send it", "no, send it now", "wait, send it to bob@example.com now", "yes, go ahead", "looks good", "never mind the typo, send it", "send it, leave it as is", "go ahead and send it, don't bother with cc", "no problem, send it", "no, the total is 1850"]) assert.ok(!held([ORDERED, text]), text);
+  assert.ok(!held([DRAFTED, "yes"]));
+  assert.equal((await sent("full", [ORDERED, "yes, send it"], undefined, SHOWN)).mails, 1);
+});
+
+test("E-2210: \"no\" to a question about something else leaves the ordered mail alone", () => {
+  for (const q of ["Should I cc Rita?", "Do you want to change anything?", "Anything else to add before I send it?", "Should I attach the photos?"]) {
+    assert.ok(!held([ORDERED, "no"], undefined, q), q);
+    assert.ok(held([ORDERED, "not yet"], undefined, q), q);
+  }
+  assert.ok(held([ORDERED, "no"], undefined, "I wrote it. What is the subject?"), "no answer to that question");
+});
+
+test("E-2210: a draft he asked for stays one until he says to send it", () => {
+  for (const text of ["1850", "make it shorter", "use a warmer tone"]) assert.ok(held([DRAFTED, text]), text);
+  assert.ok(!held([ORDERED, "make it shorter"]));
+  assert.ok(!held([DRAFTED, "perfect, send it to bob"]));
+});
+
+test("E-2211: a mail ordered and taken back in the same message is held (GitHub 321)", async () => {
+  for (const back of ["don't bother sending it", "keep it as a draft", "leave it as a draft", "save it as a draft", "just keep the draft"]) for (const mode of ["full", "auto", "ask"]) assert.equal((await sent(mode, [`${ORDERED} ${back}`])).mails, 0, `${mode}: ${back}`);
+  for (const text of [`${ORDERED} scratch that`, `${ORDERED} never mind`, `${ORDERED} Oh wait, no`, `${ORDERED} hold on`, "Email bob@example.com the quote and keep it as a draft", "Email bob@example.com the quote but don't bother sending it", `${ORDERED} Actually, forget it.`]) assert.ok(held([text]), text);
+  for (const text of [`${ORDERED} send it, leave it as is`, `${ORDERED} go ahead and send it, don't bother with cc`, "Email bob@example.com the quote for the towels, never mind the typo", "Email bob@example.com: never mind", "Email bob@example.com and tell him to wait", "Tell bob@example.com, never mind",
+    'Email bob@example.com the quote and say "keep it as a draft"', "Keep it as a draft for now. No, email it to bob@example.com", `${ORDERED} No rush`, `${ORDERED} Thanks`, "Email bob@example.com that he should keep the draft"]) assert.ok(!held([text]), text);
+});
+
+test("E-2212: a mail does not go to the one he rules out, and may go to him instead (GitHub 302)", async () => {
+  const no = ["don't send it to bob, send it to me instead", "don't send it to bob; send it to me", "do not send it to bob, send it to me", "don't send it to bob, forward it to me instead", "send it to me, not to bob", "send it to me instead of bob", "send it to me, don't send it to bob", "don't send it to bob. send it to me instead"];
+  for (const mode of ["full", "auto", "ask"]) assert.equal((await sent(mode, [ORDERED, no[0]!])).mails, 0, mode);
+  for (const text of no) assert.ok(held([ORDERED, text]), text);
+  for (const text of no.slice(0, 7)) assert.ok(!held([ORDERED, text], "michael@example.com"), `to him: ${text}`);
+  assert.ok(held([ORDERED, no[0]!], { to: "michael@example.com", cc: "Bob Smith <rs@example.com>" }), "a copy goes to him as well");
+  assert.ok(held(["Email rs@example.com the quote.", "send it to me instead"], "rs@example.com"), "the order before named him by his address only");
+  for (const [text, to] of [["don't send it to rita though, send it to bob", "bob@example.com"], ["send it to bob and send a copy to me", "bob@example.com"], ["send bob the quote, not the invoice", "bob@example.com"]] as const) assert.ok(!held([ORDERED, text], to), text);
+});
+
+test("E-2210: reading a long or odd message for a refusal costs no time", () => {
+  for (const u of ["no ", "wait, ", "not to bob ", "keep it ", "hold on. ", "instead of a ", ". ", "don't send it to b "]) { const from = performance.now(); held([ORDERED, u.repeat(4_000)]); assert.ok(performance.now() - from < 300, u); }
+});
+
+test("E-2026: an ordered mail goes though what he dictates in it forbids mails until Monday", async () => {
+  for (const text of ['Email bob@example.com the quote and tell him "don\'t send anything until Monday".', "Email bob@example.com the quote and tell Jane don't send anything until Monday."]) assert.equal((await sent("full", [text])).mails, 1, text);
+  assert.equal((await sent("full", ["Email bob@example.com the quote. No, don't send any emails until Monday."])).mails, 0);
 });

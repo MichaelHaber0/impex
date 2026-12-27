@@ -73,8 +73,9 @@ test("paid claude: a personal sign-in, an admin key, or anything that is no API 
     [`sk-ant-oat01-${"x".repeat(40)}`, ORG, /personal sign-in/],
     [`sk-ant-ort01-${"x".repeat(40)}`, ORG, /personal sign-in/],
     [`sk-ant-admin01-${"x".repeat(40)}`, ORG, /admin key/],
-    ["gsk_somethingelse1234567890", ORG, /starts with sk-ant-api/],
-    ["", ORG, /starts with sk-ant-api/],
+    ["gsk_somethingelse1234567890", ORG, /starts with sk-ant-/],
+    ["", ORG, /starts with sk-ant-/],
+    ["sk-ant-usr-Ab1...x9Zq", ORG, /short form/],
     [KEY, "", /Organization ID/],
     [KEY, "My Company", /Organization ID/],
   ];
@@ -84,6 +85,16 @@ test("paid claude: a personal sign-in, an admin key, or anything that is no API 
     assert.match((r as { error: string }).error, says);
   }
   assert.equal(m.wire.sent.length, 0);
+});
+
+test("paid claude: a newer personal key of his organization is taken like the older kind, also when the copy brought something along (E-1896)", async () => {
+  const key = `sk-ant-usr-${"Made_up-4-tests".repeat(6)}`;
+  for (const paste of [key, ` ${key}\n`, `${key.slice(0, 50)}\r\n${key.slice(50)}`, `\u200b${key}`, `"${key}"`, `ANTHROPIC_API_KEY=${key}`]) {
+    const m = machine();
+    assert.deepEqual(await m.claude.enter(paste, `${ORG}\u200b `), { ok: true }, JSON.stringify(paste.slice(0, 14)));
+    assert.equal(m.claude.status().state, "on");
+    assert.ok(!m.text("paid-claude.json").includes("sk-ant"));
+  }
 });
 
 test("paid claude: the two boxes filled the wrong way round are understood", async () => {

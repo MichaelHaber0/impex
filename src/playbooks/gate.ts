@@ -3,12 +3,14 @@
 // words, so a model that "helpfully" sends the chasing emails it was asked to prepare cannot. The hold is a result,
 // not a question: the drafts stay, the task finishes, and the reply says what is waiting for his word. It never
 // loosens anything: it is checked after his standing rules and the Business OS, and only adds holds.
+import { doings, onlyShows } from "../brain/command-kind.ts";
 import type { TaskOrigin } from "../brain/initiative.ts";
 import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
 import { requested, toReachSomeone } from "../governor-asked.ts";
 import { ADDRESSED, ADVERBS, BOUNDARY, forbidden, heForbidsOne, SELF, SEND_VERBS, STARTS, tokens, wordsHeAllows } from "../shared/forbids.ts";
 import { means, PLAYBOOKS, type Playbook } from "./library.ts";
 import type { GoAheadStore } from "./standing.ts";
+import { refusesIt, rulesOutRecipient, takesBackAtEnd } from "./take-back.ts";
 
 /** His words that ask for each kind of action. "Draft" without "send" asks for drafts; "don't send" asks for nothing. */
 const GO: Record<DirectiveAction, RegExp> = {
@@ -50,6 +52,7 @@ const SECOND_THOUGHT = /^(?:actually|h+m+|u+[hm]+|a+h+|o+h+|well|wait|sorry|no|n
  * it" and "Email the draft to the client" still ask for a message: a step that sends it is done only when something went out.
  */
 export function holdsEverySend(words: string): boolean {
+  if (takesBackAtEnd(words, ordersMail)) return true;
   if (!wordsHoldBack(words)) return false;
   const ws = tokens(words), no = forbidden(ws);
   // "Email HR ...", "Write to the school ...": a request to write to somebody, whoever that is.
@@ -79,6 +82,7 @@ const OTHER_DONT = new RegExp([
 ].join("|"), "giu");
 /** "yes send it", "reply yes", "just email him": an order that names nobody, at the head of a clause. */
 const SENDS_IT = new RegExp(String.raw`(?:^|[.,;:!?\n]|\b(?:and|but|then|so))\s*(?:(?:yes|yeah|yep|ok(?:ay)?|sure|please|pls|just|now|go ahead and)[\s,]+)*(?:${SENDS}|reply|tell)\b(?!\s+(?:me|us)\b)`, "i");
+const ordersMail = (words: string) => toReachSomeone(words) || SENDS_IT.test(words);
 /** "1850 but hold off until I talk to him", "let me check with Rita first", "hold the email": he is not done yet. */
 const WAITS = new RegExp(String.raw`\bhold (?:off|the (?:e-?mail|message|text|reply))\b|\blet me (?:\w+ ){1,5}?first\b|\bnot final\b|\bneed to think\b|\b(?:he|she|they) already (?:has|have|got) (?:it|that|them)\b|\b${DONT}\s+${SENDS}\s+(?:it|that|this|him|her|them)\b`, "i");
 /** Said last or of everything (E-2022): "send it? no dont", "dont mail anything out today", "I'll send it myself". An order beside it is taken back. */
@@ -87,12 +91,21 @@ const STOPS = new RegExp([
   String.raw`(?:^|[.,;:!?\n] ?|\b(?:no|nope|nah|wait|actually|please|pls|and|but|so|then|just|yes|yeah|ok|okay) )${DONT} ${SENDS} any(?:thing|one|body)\b(?! (?:else|to)\b)`, String.raw`\bI(?:['’]?ll| will| want to| can)? (?:send|e?mail|forward) (?:it|them|this|that)(?: (?!to\b)\w+){0,2} (?:myself|on my own)\b`,
 ].join("|"), "i");
 /** His newest message says that nothing may go out, whatever playbook or none is in force (E-2020). One that also orders a mail keeps that mail. */
-function saysNotToSend(message: string): boolean {
+function saysNotToSend(message: string, answered?: string): boolean {
   const words = message.replace(/[^\S\n]+/g, " ").replace(/(?: ?\n)+ ?/g, "\n").trim(); // thousands of empty lines took most of a second
   if (STOPS.test(words.replace(/["“][^"”]{0,400}["”]/g, " "))) return true; // what he dictates in quotes is no order to IMPEX
-  const rest = words.replace(OTHER_DONT, (all, who: string | undefined) => (who && words.toLowerCase().split(who.toLowerCase()).length > 2 ? all : " ")), orders = toReachSomeone(rest) || SENDS_IT.test(rest);
+  const rest = words.replace(OTHER_DONT, (all, who: string | undefined) => (who && words.toLowerCase().split(who.toLowerCase()).length > 2 ? all : " ")), orders = ordersMail(rest);
+  if (refusesIt(words, answered, SENDS_IT.test(rest))) return true; // "not yet, I need to ask Rita" orders no mail
   return holdsEverySend(words) ? rest === words || !orders || holdsEverySend(rest) : WAITS.test(words) && !orders;
 }
+
+/** A go-ahead, or praise that stands for one, in his newest message. */
+const GO_ON = /\b(?:y(?:es|eah|ep|up)|ok(?:ay)?|k|sure|go|do it|send|sent|ship|perfect|great|good|fine|approved?|please|s[ií]|oui|ja)\b/i;
+/** He asked for a draft, or said not to send, in the message before: "1850" or "make it shorter" is no go-ahead (E-2210). */
+const stillHeld = (said: readonly string[]): boolean => {
+  const [now = "", before] = said;
+  return before !== undefined && now.length <= 4_000 && !GO_ON.test(now) && !ordersMail(now) && saysNotToSend(before);
+};
 
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */
 export function playbookFor(words: string): Playbook | undefined {
@@ -117,8 +130,9 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, g
   if (!origin || call.risk === "read_only") return undefined;
   const acts = actionsOf(call);
   if (!acts.size) return undefined;
-  if (!origin.unattended && (["email", "bulk_email", "messages", "posting"] as const).some((a) => acts.has(a)) && saysNotToSend(origin.said[0] ?? "")) {
-    return { rule: "his own words", text: "Held, not run: his message says not to send it. Keep it as a draft or in your reply, do not retry, and say that it was not sent." };
+  if (!origin.unattended && (["email", "bulk_email", "messages", "posting"] as const).some((a) => acts.has(a))
+    && (saysNotToSend(origin.said[0] ?? "", origin.answered) || rulesOutRecipient(origin.said[0] ?? "", origin.said.slice(1), call.input) || stillHeld(origin.said))) {
+    return { rule: "his own words", text: "Held, not run: his message says not to send it, or not to this person. Keep it as a draft or in your reply, do not retry, and say that it was not sent." };
   }
   const words = wordsOf(origin);
   const p = playbookInForce(words, call.earlier);
@@ -171,6 +185,43 @@ export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin 
   };
 }
 
+/** Files his words ask to be made, by name ("make overdue.csv with the columns ...", "save it as report.docx"), and data files a program names. */
+const ASKED_FILE = /\b(?:make|create|write|build|generate|produce|prepare|save|export|put)\b[^.!?\n]{0,80}?((?:[\w.-]{1,60}[\\/]){0,8}[\w-]{1,80}\.(?:csv|tsv|xlsx?|md|txt|docx?|pdf|html?|json))\b/gi;
+const DATA_FILE = /(?<![\w-])[\w-]{1,80}\.(?:csv|tsv|xlsx?|json|txt|db|sqlite3?|pdf)\b/gi;
+const baseOf = (f: string) => f.trim().split(/[\\/]/).pop()!.toLowerCase();
+
+/**
+ * Whether the files he named are there, worked out by a program (E-1990, live 2026-12-24: asked for overdue.csv and summary.md, a model had
+ * made both right from his messy orders.csv; sent back for the playbook's own aging, it wrote wrong figures over them). Every
+ * file his words ask for was written in this task, and a program that also names a data file wrote one of them. Figures
+ * that were only typed still go through the playbook's tool, and so does a request that names no file.
+ */
+function madeWhatHeNamed(words: string, steps: ReadonlyArray<{ tool: string; ok: boolean; input: unknown }>): boolean {
+  const asked = [...new Set([...words.slice(0, 20_000).matchAll(ASKED_FILE)].map((m) => baseOf(m[1]!)))];
+  if (!asked.length) return false;
+  const names = (text: string, file: string) => text.toLowerCase().includes(file);
+  const programs: Array<{ file: string; text: string }> = [];
+  const written = new Set<string>();
+  let workedOut = false;
+  for (const s of steps) {
+    if (!s.ok) continue;
+    const i = (s.input ?? {}) as Record<string, unknown>;
+    const target = [i.save_as, i.path].find((f): f is string => typeof f === "string" && f.trim() !== "");
+    if (typeof i.command === "string") {
+      const command = i.command;
+      if (onlyShows(command) || !doings(command).some((d) => !/^(?:rm|del|rmdir|remove-item)\b/i.test(d))) continue;
+      const text = [command, ...programs.filter((p) => names(command, p.file)).map((p) => p.text)].join("\n");
+      const made = asked.filter((f) => names(text, f));
+      made.forEach((f) => written.add(f));
+      if (made.length && [...text.matchAll(DATA_FILE)].some((m) => !asked.includes(m[0].toLowerCase()))) workedOut = true;
+    } else if (target && asked.includes(baseOf(target)) && (typeof i.save_as === "string" || typeof i.content === "string")) {
+      written.add(baseOf(target));
+      if (typeof i.file === "string") workedOut = true;
+    } else if (target && typeof i.content === "string") programs.push({ file: baseOf(target), text: i.content });
+  }
+  return workedOut && asked.every((f) => written.has(f));
+}
+
 // What a document playbook writes, and the other kinds of file his words can name for the same thing (E-491).
 const WRITTEN = "(?:quotes?|quotations?|proposals?|invoices?|estimates?|price ?lists?|contracts?|letters?|one-?pagers?|business plans?|statements? of work|sow|reports?|summary|recap)";
 const OTHER_FILE = "(?:spread ?sheets?|excel|xlsx|csv|google sheets?|slide ?decks?|slides|presentations?|power ?points?|pptx)";
@@ -210,6 +261,7 @@ export function playbookResultMissing(words: string, steps: ReadonlyArray<{ tool
     return (typeof i.save_as === "string" && i.save_as.trim() !== "") || (typeof i.path === "string" && i.path.trim() !== "");
   };
   if (steps.some((s) => want.tools.includes(s.tool) && (!want.saved || named(s.input)))) return undefined;
+  if (madeWhatHeNamed(words, steps)) return undefined;
   if (want.tools.includes("write_document") && steps.some(madeInProject)) return undefined;
   return `[IMPEX verifier - automatic check, not a message from Michael] The ${p.name} playbook is not finished: its result is ${want.what}, ` +
     "and no step has made it yet. Make it now with that tool, then give the answer again with the real figures and file name. " +

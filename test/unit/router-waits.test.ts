@@ -11,6 +11,9 @@ import { fromSdkError } from "../../src/models/providers/sdk-errors.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
 import { createRegistry } from "../../src/models/registry.ts";
 import { createRouter } from "../../src/models/router.ts";
+import { createLedger } from "../../src/models/limits.ts";
+import { ProviderFailure } from "../../src/models/errors.ts";
+import type { AdapterRequest, AdapterResult, CatalogEntry, ProviderAdapter } from "../../src/models/types.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 
@@ -85,4 +88,60 @@ test("Groq's 400 tool_use_failed is recognized as the model's slip; other 400s s
   assert.equal(kind(make("tool_use_failed", "Failed to call a function. Please adjust your prompt.")), "BAD_OUTPUT");
   assert.equal(kind(make("", "Failed to parse tool call arguments as JSON")), "BAD_OUTPUT");
   assert.equal(kind(make("invalid_request", "messages must not be empty")), "BAD_REQUEST");
+});
+
+// E-1543, seen live 2026-12-24: all 12 checks of a coding task passed, but it ended with "All model providers failed ... free
+// again in about 53 minutes". The router had waited 8 s for one model, which then hung for 60 s; the two that had answered all
+// along were free again by then, and only models that still rested were looked at.
+function hourglass(answers: Record<string, Array<"ok" | "hang" | number | "crash">>, limits: Record<string, { rpm?: number; rpd?: number }>, maxWaitMs = 60_000) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-e1543-")), clock = { t: Date.parse("2026-12-24T05:00:00Z") }, asked: string[] = [], waits: number[] = [];
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const candidates = Object.keys(answers).map((id): CatalogEntry => ({ provider: "kilo", id, maxOutputTokens: 4_096, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "test" }));
+  const adapter: ProviderAdapter = {
+    id: "kilo",
+    async complete({ model }: AdapterRequest): Promise<AdapterResult> {
+      asked.push(model.id);
+      const what = answers[model.id]!.shift();
+      if (what === "hang") { clock.t += 60_000; throw new ProviderFailure("hung", { transport: "timeout" }); }
+      if (what === "crash") throw new ProviderFailure("who knows", { status: 418 });
+      if (typeof what === "number") throw new ProviderFailure("429", { status: 429, retryAfterMs: what });
+      assert.equal(what, "ok", `${model.id} was asked more often than planned`);
+      clock.t += 1_000;
+      return { text: model.id, model: model.id, stopReason: "end", tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }, native: null };
+    },
+  };
+  const ledger = createLedger({ now: () => clock.t, defaults: (key) => ({ limits: limits[key.slice("kilo/".length)] ?? {} }) });
+  const router = createRouter({
+    candidates, registry: createRegistry([adapter]), ledger, logger, usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger, now: () => clock.t }), now: () => clock.t,
+    timeoutMs: 60_000, dailyBudgetUsd: 0, maxRateLimitWaitMs: maxWaitMs, retry: { attempts: 0, delayMs: 0 }, sleep: async (ms) => { waits.push(ms); clock.t += ms; },
+  });
+  return { ask: () => router.complete(req()), asked, waits, clock };
+}
+
+test("E-1543: a model that became free while another one hung is asked, not only those that still rest", async () => {
+  // One request a minute each: "steady" and "slow" have answered, "spent" is out for the day.
+  const w = hourglass({ spent: ["ok"], slow: ["ok", "hang"], steady: ["ok", "ok"] }, { spent: { rpd: 1 }, slow: { rpm: 1 }, steady: { rpm: 1 } });
+  for (const by of ["spent", "slow", "steady"]) assert.equal((await w.ask()).text, by);
+  assert.equal((await w.ask()).text, "steady");
+  assert.deepEqual([w.asked.slice(3), w.waits], [["slow", "steady"], [58_000]]);
+});
+
+test("E-1543: also one that refused this very request, once the time it named is over; each is asked once without a wait, so it ends", async () => {
+  const w = hourglass({ slow: ["ok", "hang"], busy: [20_000, "ok"] }, { slow: { rpm: 1 } });
+  assert.equal((await w.ask()).text, "slow");
+  assert.equal((await w.ask()).text, "busy");
+  assert.deepEqual([w.asked.slice(1), w.waits], [["busy", "busy"], [20_000]]);
+  const both = hourglass({ slow: ["ok", "hang"], busy: [59_500, "ok"] }, { slow: { rpm: 1 } });
+  assert.equal((await both.ask()).text, "slow");
+  assert.equal((await both.ask()).text, "busy");
+  assert.deepEqual([both.asked.slice(1), both.waits], [["busy", "slow", "busy"], [59_000]]);
+  // One that fails in another way ends neither the search nor the task: the next one is asked.
+  const third = hourglass({ slow: ["ok", "hang"], odd: ["ok", "crash"], steady: ["ok", "ok"] }, { slow: { rpm: 1 }, odd: { rpm: 1 }, steady: { rpm: 1 } });
+  for (const by of ["slow", "odd", "steady"]) assert.equal((await third.ask()).text, by);
+  assert.equal((await third.ask()).text, "steady");
+  assert.deepEqual(third.asked.slice(3), ["slow", "odd", "steady"]);
+  const never = hourglass({ slow: ["ok", "hang"], busy: [59_500, 1, 90_000, 90_000] }, { slow: { rpm: 1 } });
+  assert.equal((await never.ask()).text, "slow");
+  await assert.rejects(never.ask(), /All model providers failed/);
+  assert.ok(never.asked.length <= 6, never.asked.join());
 });

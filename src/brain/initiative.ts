@@ -33,6 +33,8 @@ export type InitiativeMode = "ask" | "never" | "allow";
 export interface TaskOrigin {
   /** What Michael wrote: this message and the few before it in the conversation. */
   said: string[];
+  /** What IMPEX last wrote before his newest message (E-2210): "no" refuses a mail only when that did not ask about something else. */
+  answered?: string;
   /** Everything he wrote in this conversation (E-1414): which facts are his. What he allowed is read from `said` alone. */
   everWrote?: () => string[];
   /** The request as he wrote it himself (E-1298): this message, what he added since and the task it goes on with; never IMPEX's own offer, notes or evidence. */

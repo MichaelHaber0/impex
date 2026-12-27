@@ -280,7 +280,8 @@ test("E-2012: what may be the answer brings the tools and the order along, and n
 });
 
 test("E-2014: after a question back the reminder is still what he ordered, not an idea of IMPEX's own", async () => {
-  const set: Turn = ["schedule_task", { message: "Call the dentist", in_seconds: 7200 }], done = "Your reminder is set.";
+  // The day does not matter here; "in 7200 seconds" for "Monday 8am" is refused since E-2220.
+  const at = new Date(Date.now() + 2 * 86_400_000).toISOString(), set: Turn = ["schedule_task", { message: "Call the dentist", at }], done = "Your reminder is set.";
   for (const talks of [
     [["Remind me to call the dentist.", "Which day?"], ["Monday", "And at what time?"], ["8"]],
     [["Remind me to call the dentist.", "Please tell me the day and the time first."], ["Monday 8am"]],
@@ -300,7 +301,7 @@ test("E-2014: after a question back the reminder is still what he ordered, not a
   try {
     await t.say("Remind me to call the dentist tomorrow at 8.", set, done);
     await t.say(PRICES, WHICH);
-    const r = await t.say(GIVEN, ["schedule_task", { message: "Check the prices", in_seconds: 7200 }], WRITE("prices.docx"), "Your price list is ready: prices.docx.");
+    const r = await t.say(GIVEN, ["schedule_task", { message: "Check the prices", at }], WRITE("prices.docx"), "Your price list is ready: prices.docx.");
     assert.equal(t.reminders(), 1, r.text);
   } finally { t.close(); }
 });
