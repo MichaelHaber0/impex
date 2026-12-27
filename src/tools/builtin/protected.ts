@@ -63,7 +63,9 @@ const GUARD: readonly string[] = [...SAFETY_CODE, ...MONEY_CODE];
 const PERMISSION_FILES = new Set([...PERMISSION_STATE, "dive.key",
   "usage.jsonl"]); // what was spent today: refused by name only, because it grows for ever and the running IMPEX counts in memory
 /** What a program could change and nothing puts back whole: his conversations, the copies IMPEX heals itself from, the businesses, the inbox of his line. */
-const CLOSED_FOLDERS = ["sessions", "self-heal", "self-backups", "businesses"];
+const CLOSED_FOLDERS = ["sessions", "self-heal", "self-backups", "businesses", "backups", "restore"];
+/** An archive of what IMPEX knows (ADR-0419): by name, because IMPEX_BACKUP_DIR may lie outside the data folder. */
+const BACKUP = /(?:^|\/)impex-backup-[\w-]+\.tar\.gz(?:\.part)?$/;
 const isClosed = (rel: string) => PERMISSION_FILES.has(rel) || rel.startsWith("photon-receipts.sqlite") || CLOSED_FOLDERS.some((d) => rel === d || rel.startsWith(`${d}/`));
 /** The key and the switch of the paid Claude models, and the count of what they cost (ADR-0401): by name, because a second copy of the count lies outside the data folder. */
 const CLAUDE_STATE = /(?:^|\/)(?:paid-claude|claude-spend)(?:\.peer)?\.jsonl?[^/]*$/;
@@ -116,7 +118,7 @@ const guardNow = (): readonly string[] => (fullAccessOpen() ? GUARD : SAFETY_COD
 
 /** .env (not .env.example) in IMPEX's folder, a permission file in its data folder, or the paid Claude models' key and count. */
 export function isPermissionState(o: ProtectedOptions, p: string): boolean {
-  if (CLAUDE_STATE.test(slashLower(p)) || CLAUDE_STATE.test(slashLower(realish(p)))) return true;
+  if ([p, realish(p)].map(slashLower).some((x) => CLAUDE_STATE.test(x) || BACKUP.test(x))) return true;
   const envName = (n: string) => /^\.env(\.|$)/.test(n) && n !== ".env.example";
   if (o.selfRoot && settingsFiles(o.selfRoot).some((f) => relatives(path.dirname(f), p).some((rel) => !rel.includes("/") && envName(rel)))) return true;
   const dataDir = o.dataDir ?? (o.selfRoot ? path.join(o.selfRoot, "data") : undefined);

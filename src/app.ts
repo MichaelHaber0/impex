@@ -161,7 +161,8 @@ import { checkpoint } from "./self/checkpoint.ts";
 import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, type Runner } from "./self/tools.ts";
 import { createSafeword, type Safeword } from "./override/safeword.ts";
 import { guardChanged, LEVEL_FULL } from "./override/says.ts";
-import { sweepWord } from "./override/sweep.ts";
+import { sweepWord, withoutWord } from "./override/sweep.ts";
+import { cleanBackups } from "./recovery/backup.ts";
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
 import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./email/accounts.ts";
@@ -1058,15 +1059,21 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // Not to the chat where he reads the answer anyway.
     alert: (text, not) => void notifier.notify(text, { title: "IMPEX: your safeword", kind: "alert", urgent: true, ...(not === "imessage" ? { skipChannels: ["photon"] } : {}) }).catch(() => {}),
     forget: (word, since) => {
-      const work = sweepWord({ dir: config.dataDir, word, ...(since ? { since } : {}), warn: (detail) => logger.warn("safeword_cleaning", { detail }) }).then((r) => {
-        if (!r.places) return;
-        logger.info("safeword_cleaned", { places: r.places, files: r.files, left: r.common });
+      const work = (async () => {
+        const r = await sweepWord({ dir: config.dataDir, word, ...(since ? { since } : {}), warn: (detail) => logger.warn("safeword_cleaning", { detail }) });
+        // The backups hold what stood there before, and one of them put back would bring it again (ADR-0419).
+        const copies = r.common ? { cleaned: 0, removed: 0, left: 0 } : await cleanBackups({ dataDir: config.dataDir, dir: config.backups.dir, clean: withoutWord(word), ...(since ? { since } : {}) });
+        const backups = copies.cleaned + copies.removed;
+        if (copies.left) throw new Error("another program is using a backup");
+        if (!r.places && !backups) return;
+        logger.info("safeword_cleaned", { places: r.places, files: r.files, left: r.common, backups: copies.cleaned, backupsRemoved: copies.removed });
         if (since && !r.common) return; // a later look: the log is enough
+        const where = [r.places ? `${r.places} place${r.places === 1 ? "" : "s"}` : "", backups ? `${backups} backup${backups === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
         const text = r.common
           ? `Your safeword stands ${r.places} times in what I have saved, so it is a word you use. I left those texts as they are. A rarer word is safer: say "change my safeword".`
-          : `Your safeword stood in what I had saved before (chats, notes, logs), and I took it out of ${r.places} place${r.places === 1 ? "" : "s"}. What your phone and other apps keep of those messages is out of my reach: delete them there, or change your safeword.`;
+          : `Your safeword stood in what I had saved before (chats, notes, logs), and I took it out of ${where}. What your phone and other apps keep of those messages is out of my reach: delete them there, or change your safeword.`;
         void notifier.notify(text, { title: "IMPEX: your safeword", kind: "message" }).catch(() => {});
-      });
+      })();
       background(work, "safeword_cleaning");
       return work;
     },

@@ -71,6 +71,12 @@ function inDatabase(file: string, word: RegExp, clue: string, replace: boolean):
   } finally { db.close(); }
 }
 
+/** Gives back a text without this word, for what is packed and not a plain file here (the backups, ADR-0419). */
+export function withoutWord(word: string): (text: string) => string {
+  const { pattern } = spelled(word);
+  return (text) => text.replace(pattern, MARK);
+}
+
 /** `since`: only files changed after that (epoch ms). One file at a time, so that IMPEX keeps answering meanwhile. */
 export async function sweepWord(o: { dir: string; word: string; since?: number; warn?: (detail: string) => void }): Promise<Swept> {
   const { pattern, clue } = spelled(o.word);

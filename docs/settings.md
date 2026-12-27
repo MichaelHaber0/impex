@@ -216,7 +216,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_SESSION_REPORTS_DIR` | `<IMPEX_DATA_DIR>/session-reports` | a folder | PC or server | yes | Where conversation records, reviews and findings are kept; the executive controller reads findings.json from here. |
 | `IMPEX_DATA_DIR` | `./data` | a directory path | PC or server | yes | Where IMPEX keeps its state: memory, schedules, logs, keys. |
 | `IMPEX_BACKUP_DIR` | `<IMPEX_DATA_DIR>/backups` | a folder | PC or server | yes | Where backups of what IMPEX knows are kept (ADR-0419); another disk is safer. |
-| `IMPEX_DAILY_BACKUP` | `on` | on \| off | PC or server | yes | A backup once a day while IMPEX runs; the last 7 stay, and one a week for 4 weeks before them. |
+| `IMPEX_DAILY_BACKUP` | `on` | on \| off | PC or server | yes | A backup once a day while IMPEX runs; the last 7 stay, and one a week for 4 weeks before them, at most 200 MB together, none while less than 2 GB are free. |
 | `IMPEX_MCP_CONFIG` | `./impex.mcp.json` | a file path | PC or server | yes | The MCP servers IMPEX may start (see impex.mcp.example.json). |
 | `IMPEX_LOG_LEVEL` | `info` | debug \| info \| warn \| error | PC or server | yes | How much goes to data/log.jsonl. |
 | `IMPEX_TIMEZONE` |  | an IANA zone, e.g. America/New_York | PC or server | yes | Michael's time zone for schedules and dates; unset, the machine's (New York on a UTC server). |

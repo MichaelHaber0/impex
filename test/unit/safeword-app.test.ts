@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
+import { backupFile, createBackup } from "../../src/recovery/backup.ts";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
@@ -181,6 +183,22 @@ test("when he sets it, it goes out of what was saved before, and he hears how of
   await settle(x.app);
   assert.doesNotMatch(saved(x.dataDir), secret);
   assert.match(x.app.inbox.after(0).map((m) => m.text).join("\n"), /took it out of 2 places/);
+  x.app.close();
+});
+
+test("the backups made before he set it are cleaned with it (E-2234)", async () => {
+  const x = testApp({}), place = { dataDir: x.dataDir };
+  fs.mkdirSync(path.join(x.dataDir, "sessions"), { recursive: true });
+  const old = path.join(x.dataDir, "sessions", "old.json");
+  fs.writeFileSync(old, JSON.stringify({ messages: [{ text: `the safeword is ${WORD}` }] }));
+  const b = await createBackup({ ...place, kind: "asked" });
+  fs.rmSync(old); // only the backup still has it
+  setWord(x.app);
+  await settle(x.app);
+  assert.match(x.app.inbox.after(0).map((m) => m.text).join("\n"), /took it out of 1 backup\./);
+  const tar = gunzipSync(fs.readFileSync(backupFile(place, b))).toString();
+  assert.match(tar, /the safeword is /);
+  assert.doesNotMatch(tar, secret);
   x.app.close();
 });
 

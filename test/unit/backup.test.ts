@@ -8,11 +8,14 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { groupsFor } from "../../src/brain/intent.ts";
 import { backupCommand } from "../../src/cli/backup.ts";
 import { main } from "../../src/cli/main.ts";
-import { applyRestore, BACKED_UP, backupFile, checkRestore, createBackup, dailyBackup, findBackup, listBackups, NOT_IN_IT, ONLY_WHERE_MISSING, prepareRestore, remindersNow, restoreWaiting, toKeep, type Backup, type BackupPlace } from "../../src/recovery/backup.ts";
+import { applyRestore, BACKED_UP, backupFile, checkRestore, cleanBackups, createBackup, dailyBackup, findBackup, listBackups, NOT_IN_IT, ONLY_WHERE_MISSING, prepareRestore, remindersNow, restoreWaiting, TOTAL_BYTES, toKeep, type Backup, type BackupPlace } from "../../src/recovery/backup.ts";
 import type { Job } from "../../src/scheduler/store.ts";
 import { startHttpServer } from "../../src/http/server.ts";
 import { LEFT_OUT, OWN_STATE } from "../../src/shared/own-state.ts";
 import { TAR_END, tarHeader, tarPadding } from "../../src/shared/tar.ts";
+import { withoutWord } from "../../src/override/sweep.ts";
+import { isSensitivePath } from "../../src/tools/builtin/pc.ts";
+import { protectedWriteRefusal } from "../../src/tools/builtin/protected.ts";
 import { testApp } from "./helpers.ts";
 
 process.env.IMPEX_TIMEZONE = "America/New_York";
@@ -472,4 +475,140 @@ test("/backup inside IMPEX: a yes prepares the restore, and the next start puts 
   assert.ok(out.some((l) => /^Your data is back as it was/.test(l)));
   assert.match(out.at(-1)!, /before a restore.*: 2 notes.*\n.*made when asked.*: 1 note/);
   assert.equal(p.get("memory.json").items.length, 1);
+});
+
+// --- Before the daily one runs on a small server (questions of the deploy thread, 2026-12-27) ---
+
+const MB = 1024 * 1024;
+
+test("the daily one looks at the free disk first and is left out without a word; one he asks for says why", async (t) => {
+  const p = place(t);
+  p.notes("Lives in Boston");
+  const full = { ...p.o, free: () => 1500 * MB }; // the updater itself wants that much
+  assert.equal(await dailyBackup(full), "no room");
+  assert.equal(listBackups(p.o).length, 0);
+  assert.deepEqual(fs.readdirSync(p.at("backups")).filter((f) => f.startsWith("impex-backup-")), []);
+  assert.ok((await createBackup({ ...full, kind: "asked" })).id, "one he asks for needs less room beside it");
+  await assert.rejects(createBackup({ ...p.o, free: () => 100 * MB, kind: "asked" }), /not enough room .*100 MB are free\. Nothing was saved/);
+  assert.equal(listBackups(p.o).length, 1);
+  const b = await dailyBackup({ ...p.o, free: () => 40_000 * MB });
+  assert.ok(b && b !== "no room" && b.kind === "daily");
+});
+
+test("all of them together stay under a fixed size, and the oldest daily ones go first", async (t) => {
+  const one = (id: string, kind: Backup["kind"], days: number, mb: number): Backup => ({ id, kind, at: iso(START - days * DAY), bytes: mb * MB, sha256: "", vault: false, counts: { notes: 0, reminders: 0, conversations: 0, contacts: 0, goals: 0 } });
+  const all = [one("now", "daily", 0, 60), one("d1", "daily", 1, 60), one("d2", "daily", 2, 60), one("asked", "asked", 3, 60), one("before", "before-restore", 4, 10)];
+  const keep = toKeep(all);
+  assert.deepEqual([...keep].sort(), ["asked", "before", "d1", "now"]);
+  assert.ok(all.filter((b) => keep.has(b.id)).reduce((n, b) => n + b.bytes, 0) <= TOTAL_BYTES);
+  assert.deepEqual([...toKeep([one("huge", "asked", 0, 900), ...all.slice(1)])], ["huge"], "the newest stays");
+  // With real files: a month of daily ones never takes more than the limit.
+  const p = place(t), noise = () => Array.from({ length: 400 }, () => createHash("sha256").update(String(Math.random())).digest("base64")).join("");
+  for (let day = 0; day < 30; day++) {
+    p.clock.t = START + day * DAY;
+    p.notes(noise());
+    await dailyBackup({ ...p.o, total: 60_000 });
+    const files = fs.readdirSync(p.at("backups")).filter((f) => f.endsWith(".gz"));
+    assert.ok(files.reduce((n, f) => n + fs.statSync(p.at(`backups/${f}`)).size, 0) <= 60_000, `day ${day}`);
+    assert.equal(files.length, listBackups(p.o).length, "no archive is left that the list does not know");
+  }
+  assert.ok(listBackups(p.o).length >= 2);
+  p.clock.t += DAY;
+  assert.equal(await dailyBackup({ ...p.o, total: 5_000 }), "no room", "one that is too large by itself is not kept");
+  assert.ok(!fs.readdirSync(p.at("backups")).some((f) => f.endsWith(".part")));
+});
+
+test("only IMPEX's own user can read them, and the vault goes in as the locked bytes it is", { skip: process.platform === "win32" && "Windows has no such file modes" }, async (t) => {
+  const p = place(t), sealed = JSON.stringify({ v: 1, box: "c2VhbGVk" });
+  p.notes("a");
+  p.put("vault.json", sealed);
+  fs.mkdirSync(p.at("backups"), { mode: 0o755 }); // from before, open to everybody
+  const b = await createBackup({ ...p.o, kind: "asked" }), file = backupFile(p.o, b);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(p.at("backups")).mode & 0o777, 0o700);
+  assert.equal(inside(file).get("vault.json")!.toString(), sealed);
+});
+
+test("no tool reads, changes or uploads an archive without him, wherever it lies", () => {
+  const data = path.resolve("data"), o = { selfRoot: process.cwd(), dataDir: data };
+  for (const f of [path.join(data, "backups", "impex-backup-20261228-170000-abcd.tar.gz"), path.join(data, "backups", "cleaning", "3"), path.join(data, "restore", "data", "memory.json"), path.resolve("/mnt/other/impex-backup-20261228-170000-abcd.tar.gz")]) {
+    assert.equal(isSensitivePath(f), true, `read: ${f}`);
+    assert.ok(protectedWriteRefusal(o, f), `write: ${f}`);
+  }
+  for (const f of ["/home/me/backups/photos.tar.gz", "/home/me/how-to-back-up-impex.md"]) assert.equal(isSensitivePath(f), false, f);
+});
+
+test("his safeword, saved before it was one, is taken out of the archives too, and a restore does not bring it back", async (t) => {
+  const p = place(t), word = "purple walrus lantern";
+  p.notes("Likes tea", `He once wrote ${word} to me`);
+  p.put("sessions/a.json", { id: "a", messages: [{ text: `PURPLE Walrus lantern? ${word}!` }] });
+  p.put("vault.json", { box: "c2VhbGVk" });
+  const b = await createBackup({ ...p.o, kind: "asked" });
+  p.clock.t += DAY;
+  p.notes("Likes tea");
+  const clean = await createBackup({ ...p.o, kind: "asked" }), before = fs.readFileSync(backupFile(p.o, clean));
+  p.put("sessions/a.json", { id: "a", messages: [] });
+  const r = await cleanBackups({ ...p.o, clean: withoutWord(word) });
+  assert.deepEqual(r, { cleaned: 2, removed: 0, left: 0 }); // the conversation stood in both
+  assert.notDeepEqual(fs.readFileSync(backupFile(p.o, clean)), before);
+  for (const x of listBackups(p.o)) for (const [name, bytes] of inside(backupFile(p.o, x))) assert.doesNotMatch(bytes.toString(), /purple.walrus.lantern/i, name);
+  assert.deepEqual(await cleanBackups({ ...p.o, clean: withoutWord(word) }), { cleaned: 0, removed: 0, left: 0 });
+  // It is still a whole backup: the list knows its new fingerprint, and it can be put back.
+  await prepareRestore({ ...p.o, backup: findBackup(p.o, b.id) });
+  assert.match((await applyRestore(p.o))!, /^Your data is back/);
+  assert.match(p.get("memory.json").items[1].text, /^He once wrote /);
+  assert.doesNotMatch(JSON.stringify([p.get("memory.json"), p.get("sessions/a.json")]), /walrus/i);
+  assert.ok(!fs.existsSync(p.at("backups/cleaning")));
+});
+
+test("an archive that cannot be cleaned is removed, since a restore of it would bring the word back", async (t) => {
+  const p = place(t);
+  p.notes("purple walrus lantern");
+  const b = await createBackup({ ...p.o, kind: "asked" }), file = backupFile(p.o, b);
+  fs.truncateSync(file, fs.statSync(file).size - 40);
+  assert.deepEqual(await cleanBackups({ ...p.o, clean: withoutWord("purple walrus lantern") }), { cleaned: 0, removed: 1, left: 0 });
+  assert.equal(fs.existsSync(file), false);
+  assert.deepEqual(listBackups(p.o), []);
+});
+
+test("a restore connects no switched-off number, sets back no spending, and sends nothing again", async (t) => {
+  const p = place(t);
+  const here = { "photon-chats.json": "his private number", "photon-queue.json": "waiting", "photon-welcomed.json": "x", "connections.json": "signed in", "settings.json": "on", "claude-spend.json": 3, "email-sent.json": "sent", "telegram.json": "x", "quiet-held.json": "x", "initiative.json": "x" };
+  for (const [f, v] of Object.entries(here)) p.put(f, { was: v });
+  p.put("claude-spend.jsonl", '{"usd":3}\n');
+  p.notes("old");
+  p.put("schedule.json", { version: 1, jobs: [job("came", { nextRunAt: iso(START + HOUR) }), job("later", { nextRunAt: iso(START + 3 * DAY) }), job("mail", { nextRunAt: iso(START + HOUR), mail: { address: "me@example.com", mail: { to: "dana@example.com", subject: "Agenda", body: "x" } } } as Partial<Job>)] });
+  const b = await createBackup({ ...p.o, kind: "asked" });
+  assert.deepEqual([...inside(backupFile(p.o, b)).keys()].sort(), ["memory.json", "schedule.json"]);
+  // A day later the number is off, more is spent, and the reminder and the mail are out.
+  p.clock.t += DAY;
+  fs.rmSync(p.at("photon-chats.json"));
+  fs.rmSync(p.at("photon-queue.json"));
+  p.put("claude-spend.jsonl", '{"usd":3}\n{"usd":9}\n');
+  p.put("claude-spend.json", { was: 12 });
+  p.put("schedule.json", { version: 1, jobs: [job("later", { nextRunAt: iso(START + 3 * DAY) })] });
+  await prepareRestore({ ...p.o, backup: b });
+  const said = (await applyRestore(p.o))!;
+  assert.equal(fs.existsSync(p.at("photon-chats.json")), false);
+  assert.equal(fs.existsSync(p.at("photon-queue.json")), false);
+  assert.deepEqual(p.get("claude-spend.json"), { was: 12 });
+  assert.match(fs.readFileSync(p.at("claude-spend.jsonl"), "utf8"), /"usd":9/);
+  assert.deepEqual(p.get("schedule.json").jobs.map((j: Job) => j.id), ["later"]);
+  assert.match(said, /Not set again/);
+});
+
+test("the daily one waits while a task runs, but not for ever, and lets IMPEX answer meanwhile", async (t) => {
+  const p = place(t);
+  p.notes("a");
+  for (let i = 0; i < 60; i++) p.put(`sessions/s${i}.json`, { id: `s${i}`, messages: [{ text: "words ".repeat(20_000) }] });
+  assert.ok(await dailyBackup(p.o));
+  p.clock.t += DAY;
+  assert.equal(await dailyBackup({ ...p.o, busy: () => true }), undefined);
+  p.clock.t += DAY;
+  let turns = 0;
+  const beat = setInterval(() => turns++, 1);
+  const b = await dailyBackup({ ...p.o, busy: () => true });
+  clearInterval(beat);
+  assert.ok(b && b !== "no room");
+  assert.ok(turns >= 3, `${turns} turns for other work while it was made`);
 });

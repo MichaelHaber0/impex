@@ -127,7 +127,11 @@ export function startAutomations(app: App): void {
   if (primary) app.logger.info("automations_started", { meetingAlerts: meetingAlerts && Boolean(app.googleToken), emailAlerts });
   // A backup of what IMPEX knows, once a day (ADR-0419): 10 minutes after the start, then looked at every hour.
   if (app.config.backups.daily) {
-    const back = () => void dailyBackup({ dataDir: app.config.dataDir, dir: app.config.backups.dir }).then((b) => { if (b) app.logger.info("daily_backup", { id: b.id, bytes: b.bytes }); }, (e: unknown) => app.logger.warn("daily_backup_failed", { detail: e instanceof Error ? e.message : String(e) }));
+    let full = false;
+    const back = () => void dailyBackup({ dataDir: app.config.dataDir, dir: app.config.backups.dir, busy: () => app.busy() }).then((b) => {
+      if (b === "no room") { if (!full) app.logger.warn("daily_backup_no_room"); full = true; return; } // he hears of a full disk from the health check
+      if (b) { full = false; app.logger.info("daily_backup", { id: b.id, bytes: b.bytes }); }
+    }, (e: unknown) => app.logger.warn("daily_backup_failed", { detail: e instanceof Error ? e.message : String(e) }));
     timers.push(setInterval(back, 3_600_000));
     const first = setTimeout(back, 600_000);
     first.unref();
