@@ -8,6 +8,7 @@ import { CHANGES_CODE, checkPassed, COMMAND_TOOLS, deepCodeGate, HIDDEN, hiddenC
 import { doings, filesChangedBy, kindOf, objectsOf, onlyShows, pipeWorked, TRIED, type CommandKind } from "./command-kind.ts";
 import { askedFor, buildHolds, claimed, pageChange } from "./page-change.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
+import { answersSum } from "../tools/builtin/calculate.ts";
 import { inertCommand, lookedAfter } from "../shared/inert-command.ts";
 
 export interface Unsettled {
@@ -783,9 +784,10 @@ const RECORD_COUNTS = "Where the reply below says otherwise, this counts.";
  * - a website that failed its last test, or never had a full one, is always led by that, however the reply is worded (E-1395);
  * - an answer written by a small model (`smallModel`, the id) to a task that acted leads with `recordAccount`, and the
  *   model's words follow under a label; to a task that only read, it keeps its content with one plain line (E-99).
+ *   That line is left out when he asked for one sum (`said`, his words) and the answer is its result: the calculator's code checked it (GitHub 221).
  * `note` is the evidence note for under the reply, without the line the lead already says.
  */
-export function recordFirst(answer: string, e: Evidence, steps: readonly StepRecord[], smallModel?: string): { text: string; note: string; small?: "acted" | "read" } {
+export function recordFirst(answer: string, e: Evidence, steps: readonly StepRecord[], smallModel?: string, said = ""): { text: string; note: string; small?: "acted" | "read" } {
   const leads: string[] = [];
   let body = answer;
   let shown: Evidence = e;
@@ -806,7 +808,7 @@ export function recordFirst(answer: string, e: Evidence, steps: readonly StepRec
   const site = e.falseClaim ? undefined : siteRecord(steps);
   if (site && answer.trim()) leads.push(`IMPEX's record of this task: ${site.say}. ${RECORD_COUNTS}`);
   if (small === "acted" && body.trim()) body = `The reply below was written by a small model (${smallModel})${SMALL_WROTE}\n\n${body}`;
-  if (small === "read" && body.trim()) body += smallModelNote(smallModel!);
+  if (small === "read" && body.trim() && !answersSum(said, body)) body += smallModelNote(smallModel!);
   const note = evidenceNote(shown) || (e.falseClaim ? "\n\nNot done: IMPEX's own record of this task does not back it (see the top of this reply)." : "");
   return { text: [...leads, body].filter((s) => s.trim()).join("\n\n"), note, ...(small ? { small } : {}) };
 }

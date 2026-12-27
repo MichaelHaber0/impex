@@ -27,12 +27,18 @@ private, and an answer on the days when every free allowance is used up. Hundred
 
 ## Consequences
 - Oracle takes idle free servers back (under 20% of processor, network and memory for 7 days). The kept model stays in memory, which is above that line.
-- Free Arm servers are often sold out; `create.sh` keeps asking.
+- Free Arm servers are often sold out (2026-12-27: his first real run got that far), and Cloud Shell closes after 20 quiet minutes. So `create.sh
+  --unattended` lays the exact order into a private bucket and lets the server that runs already send it (`ask.mjs`, signed as that machine, no key
+  kept). The right covers only making a server, ends by itself after 30 days, and is given only when the account's limits allow no kind of server
+  that costs money: a right to make one cannot name its size. It names seven single permissions, so nothing can be changed or deleted with it. The program looks for any Arm server before every try and reuses Oracle's retry
+  mark after an unclear answer. Programs with a network of their own there (IMPEX, the public number) cannot reach the machine's pass.
+  A timer starts it every five minutes for a few seconds; nothing stays in the 1 GB machine's memory.
+  The order holds the new server's password, so whoever reads that bucket has it; only the owner and that machine can.
 - The line is connected and disconnected only on the Models page, never by a tool: it names where private work goes, and text from a web page must not be
   able to change that. When the server is deleted its address goes to a stranger, so it is disconnected first.
 - The gateway waits half a second after a question before its first byte. Without that, Ubuntu's Caddy 2.6.2 passed on an empty answer as a whole one in one
   of some 30 questions on GitHub's Arm machine, 5 of 20,000 on x86: it drops the line when an answer starts while it still closes the question's body.
-- Caddy starts again by itself after a failed start. Ubuntu's unit does not, and once on GitHub's machine port 443 was taken at that moment (by whom is
-  unknown): the server would have stayed closed for good. The setup job holds the port on purpose now.
+- Caddy starts again by itself after a failed start. Ubuntu's unit does not, and once on GitHub's machine port 443 was taken at that moment (by
+  a program of GitHub's own on 127.0.0.2, found later): the server would have stayed closed for good. The setup job holds the port on purpose now.
 - sslip.io is a public name service: were it to lie about the address, Caddy's certificate could be made elsewhere. A name of the owner's own
   can be used instead (`MODEL_HOST_NAME`).

@@ -98,7 +98,8 @@ export function textFile(a: TurnAttachment): string | undefined {
   return cutFile(text);
 }
 
-const GOES_ON = "\n[The file goes on; only its beginning was read.]";
+/** Ends a kept text of which there is more: a PDF of more than 40 pages, a file of more than 100,000 characters. */
+export const GOES_ON = "\n[The file goes on; only its beginning was read.]";
 const cutFile = (text: string) => (text.length > MEDIA_LIMITS.textFileChars ? `${text.slice(0, MEDIA_LIMITS.textFileChars - GOES_ON.length)}${GOES_ON}` : text);
 
 /** The longer side of a page made into a picture: small print stays readable, and a vision model takes no more. */

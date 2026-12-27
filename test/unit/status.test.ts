@@ -5,6 +5,7 @@ import { buildStatus, recommendedProvider, type ProviderInfo, type StatusInput }
 import { resetStatusCache, runChecks, setupStatus } from "../../src/setup/from-app.ts";
 import { startHttpServer } from "../../src/http/server.ts";
 import { loadConfig } from "../../src/config/index.ts";
+import type { DiveStatus } from "../../src/dive/dive.ts";
 import { testApp } from "./helpers.ts";
 
 const P = (id: string, name: string, o: Partial<ProviderInfo> = {}): ProviderInfo => ({ id, name, on: false, keyless: false, takesKey: true, keyUrl: `${id}.example.com/keys (free plan)`, free: "free", models: [], ...o });
@@ -140,4 +141,23 @@ test("E-392: the autonomy line never sends the owner to a Settings control that 
     assert.doesNotMatch(detail, /Change it in Settings/, autonomy);
     assert.match(detail, /chat window/, autonomy);
   }
+});
+
+test("Dive's row says whether its keys work and what is missing (E-1839)", () => {
+  const settings = { mode: "live", shortcut: "Control+Shift+Space" } as DiveStatus["settings"];
+  const all: DiveStatus = { settings, notes: [], live: true, hands: true, hears: true, keys: { shortcut: "Control+Shift+Space", ok: true } };
+  const row = (d: Partial<DiveStatus>, o: Partial<StatusInput> = {}) => item(buildStatus(base({ dive: { ...all, ...d }, ...o })), "dive");
+  assert.deepEqual([row({}).state, row({}).title], ["assumed", "Dive is ready: press Ctrl+Shift+Space"]);
+  const taken = row({ keys: { shortcut: "Control+Super+J", ok: false }, hands: false });
+  assert.equal(taken.state, "broken");
+  assert.match(taken.title, /another program uses Ctrl\+Windows\+J/);
+  assert.match(taken.detail, /choose Open Dive.*IMPEX_PC_CONTROL=on/s);
+  const noKey = row({ live: false });
+  assert.deepEqual([noKey.state, noKey.fix?.provider, noKey.fix?.url], ["missing", "gemini", "https://aistudio.google.com/apikey"]);
+  assert.equal(row({ live: false, settings: { ...settings, mode: "private" } }).state, "assumed", "Private needs no Gemini key");
+  assert.equal(row({ hands: false }).state, "missing");
+  const { keys: _, ...silent } = all;
+  assert.equal(item(buildStatus(base({ dive: silent })), "dive").state, "off", "no window has said anything");
+  assert.equal(item(buildStatus(base({ dive: silent, platform: "linux" })), "dive"), undefined, "a server has no screen");
+  assert.equal(buildStatus(base({ dive: { ...all, keys: { ...all.keys!, ok: false } } })).ready, true, "chat works without it");
 });

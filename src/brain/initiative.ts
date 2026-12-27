@@ -11,6 +11,7 @@
 // - Where its own ideas are allowed (ask, allow): at most a few a day, each written down with its reason and told.
 import { withoutSteer } from "./steer.ts";
 import { rejectsAnswer } from "../shared/common-sense.ts";
+import { WHEN_LANDS } from "../shared/folder-words.ts";
 import { says } from "../shared/typos.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
@@ -89,7 +90,7 @@ export const YES = /^\s*(?:y|yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahe
 /** Whether Michael's own words ask for this kind of thing. Read by plain code, so a model cannot talk its way past it. */
 export function askedFor(kind: InitiativeKind, said: readonly string[]): boolean {
   if (kind === "people") return said.some(PEOPLE);
-  return said.some((text) => says(text, ASKS[kind]) || (kind === "schedule" && says(text, WHEN) && !QUESTION.test(text)));
+  return said.some((text) => says(text, ASKS[kind]) || (kind === "schedule" && (says(text, WHEN_LANDS) || (says(text, WHEN) && !QUESTION.test(text)))));
 }
 
 const NOUN: Record<InitiativeKind, string> = { people: "a yearly day or a keep-in-touch reminder", schedule: "a reminder or scheduled task", goal: "a background goal", list: "a list item" };

@@ -53,6 +53,20 @@ test("status, settings and forgetting", async (t) => {
   assert.deepEqual((await (await post("/v1/dive/forget", {})).json() as Record<string, any>).notes, []);
 });
 
+test("the window says whether it got its keys; only a change is logged, and only the window may say it (E-1839)", async (t) => {
+  const { post, ta } = await start(t);
+  const { dive, config } = ta.app, taken = { shortcut: "Control+Shift+Space", ok: false };
+  assert.equal(dive.status().keys, undefined);
+  assert.equal((await post("/v1/dive/keys", taken, { "x-impex-window": "d".repeat(64) })).status, 403);
+  assert.equal((await post("/v1/dive/keys", { shortcut: "my password", ok: true })).status, 400);
+  for (const said of [taken, taken, { ...taken, ok: true }, { ...taken, ok: true }]) {
+    assert.equal((await post("/v1/dive/keys", said)).status, 200);
+    assert.deepEqual(dive.status().keys, said);
+  }
+  const lines = fs.readFileSync(path.join(config.dataDir, "log.jsonl"), "utf8").split("\n").filter((l) => l.includes("dive_keys"));
+  assert.deepEqual(lines.map((l) => JSON.parse(l).ok), [false, true]);
+});
+
 type Post = Awaited<ReturnType<typeof start>>["post"];
 async function open(post: Post) {
   const res = await post("/v1/dive/open", { screen: { x: 0, y: 0, w: 1920, h: 1080 }, screens: 1, own: [123] });

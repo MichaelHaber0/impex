@@ -122,6 +122,7 @@ const body = z
     spoken: z.boolean().optional(),
     images: z.array(image).max(4).optional(),
     ultracode: z.boolean().optional(),
+    rehearse: z.boolean().optional(), // only show what would be done (ADR-0438)
     deepcode: z.boolean().optional(),
     /** A job handed over by the other IMPEX (cloud_do, ADR-0097): run as unattended, never as Michael's own message. */
     relayed: z.literal("computer").optional(),
@@ -1305,6 +1306,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
             return got;
           },
           ...(parsed.ultracode ? { ultracode: true } : {}),
+          ...(parsed.rehearse ? { rehearse: true } : {}),
           ...(parsed.deepcode ? { deepcode: true } : {}),
           ...(parsed.stream
             ? {

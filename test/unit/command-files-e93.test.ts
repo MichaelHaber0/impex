@@ -150,11 +150,13 @@ test("E-93: no command text, however strange, holds IMPEX up", () => {
   }
 });
 
-test("E-2460: a command inside a command that is read a second time does not throw, and what stands inside still counts", () => {
+test("a command inside a command that is read a second time does not throw: a real build died of it on 12-27", () => {
   const lines = ['$f = cat $(ls a)', '$x = Get-Content $(Get-Location)/a.txt', '$c = Get-Content "$($p)/index.html" -Raw', '$s = Select-String -Path $($env:TEMP) foo', "$x = cat @'\nhi\n'@",
     'bash -c "cat $(ls) x"', 'bash -c "node $(pwd)/a.js"', "bash -c  = $(<<EOF\n", "cat \u00003\u0000", "cat \u00023\u0002"];
   for (const line of lines) assert.doesNotThrow(() => filesOfCommand(line, [root]), line);
+  // What stands inside is still counted, and a mark that belongs to nothing counts as a file nobody can name.
   assert.equal(shows('$f = cat $(cat shop/notes.md)', ""), true);
   assert.equal(shows('bash -c "echo $(cat shop/notes.md)"', "Dana owes 1,840"), true);
   assert.equal(shows('bash -c "echo $(cat garden/notes.md)"', "Tulip bulbs"), false);
+  assert.ok(filesOfCommand("cat \u00003\u0000", [root]).unseen.some((u) => u.folders === undefined));
 });

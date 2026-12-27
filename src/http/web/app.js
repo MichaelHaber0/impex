@@ -83,7 +83,7 @@ const token = store.get("impex.token");
 
 const desktopShell = /\bElectron\//.test(navigator.userAgent);
 // IMPEX Dive is part of the desktop app (ADR-0393): it catches this address and opens its bar.
-if (desktopShell && $("dive-btn")) { $("dive-btn").hidden = false; $("dive-btn").onclick = () => window.open("impex://dive"); }
+if (desktopShell && !/Macintosh/.test(navigator.userAgent) && $("dive-btn")) { $("dive-btn").hidden = false; $("dive-btn").onclick = () => window.open("impex://dive"); }
 function addWebLogo(target, size) {
   if (desktopShell) return;
   const logo = new Image(size, size);
@@ -1337,6 +1337,22 @@ async function firstRunHint() {
   } catch { /* the hint is never in the way */ }
 }
 
+// In the desktop window: the keys that open Dive can belong to another program (ADR-0393). Said once for each choice of keys.
+let diveAsked = false;
+async function diveHint() {
+  if (diveAsked || !desktopShell || !$("dive-btn")) return;
+  diveAsked = true;
+  await new Promise((r) => setTimeout(r, 15_000)); // the window tells IMPEX about its keys once IMPEX answers
+  try {
+    const it = (await api("/v1/status")).items.find((x) => x.id === "dive");
+    if (it?.state !== "broken") return;
+    $("dive-btn").title = `${it.title}. This button opens it.`;
+    if (store.get("impex.diveHint") === it.title) return;
+    store.set("impex.diveHint", it.title);
+    toast(`${it.title}. The Dive button still opens it; choose other keys in its settings.`, 14000);
+  } catch { /* the hint is never in the way */ }
+}
+
 async function refreshState() {
   if (!token) return;
   try {
@@ -1349,6 +1365,7 @@ async function refreshState() {
   }
   const i = S.info;
   firstRunHint();
+  void diveHint();
   const up = i.providers.filter((p) => p.health === "ok");
   $("status-dot").className = "dot " + (up.length ? "ok" : "bad");
   const names = (up.length ? up : i.providers).map((p) => p.name).join(", ");

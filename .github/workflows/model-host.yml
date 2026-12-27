@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      # Some of GitHub's machines have a program of their own on 127.0.0.2:443, which a web server on all addresses cannot get past: hence the bind.
       # Port 443 is held until Caddy has failed on it once: the setup has to get over that by itself.
       - name: Set the server up as Oracle's machine does
         run: |
@@ -34,7 +35,7 @@ jobs:
           python3 -m http.server 8099 --bind 127.0.0.1 --directory deploy/model-host >/dev/null 2>&1 &
           sleep 1
           openssl rand -hex 32 > "$RUNNER_TEMP/key"
-          sudo env MODEL_HOST_KEY="$(cat "$RUNNER_TEMP/key")" MODEL_HOST_NAME=localhost MODEL_HOST_FROM=http://127.0.0.1:8099 bash deploy/model-host/install.sh
+          sudo env MODEL_HOST_KEY="$(cat "$RUNNER_TEMP/key")" MODEL_HOST_NAME=localhost MODEL_HOST_BIND=127.0.0.1 MODEL_HOST_FROM=http://127.0.0.1:8099 bash deploy/model-host/install.sh
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
@@ -46,6 +47,21 @@ jobs:
           test "$(curl -sk -o /dev/null -w '%{http_code}' -H 'authorization: Bearer nope' https://localhost/v1/models)" = 401
           curl -skf -H "authorization: Bearer $(cat "$RUNNER_TEMP/key")" https://localhost/v1/models | jq '.data | length'
           sudo ss -ltnp | grep -E ':(11434|8080) ' | grep -vE '127\.0\.0\.1:|\[::1\]:' && exit 1 || true
+      # GitHub's machine is not Oracle's: an empty web server stands for the machine's own page, and its "404" must come through. What counts
+      # is that the program runs locked up as it is, with Node 24 as on the owner's server, and that somebody else can read how it stands.
+      - name: The program that asks Oracle runs as a service
+        run: |
+          sudo cp --remove-destination "$(readlink -f "$(command -v node)")" /usr/bin/node; /usr/bin/node --version
+          mkdir "$RUNNER_TEMP/none"; python3 -m http.server 8098 --bind 127.0.0.1 --directory "$RUNNER_TEMP/none" >/dev/null 2>&1 &
+          sudo install -D -m 0644 deploy/model-host/ask.mjs /usr/local/libexec/impex-model-ask.mjs
+          sudo install -m 0644 deploy/model-host/impex-model-ask.service deploy/model-host/impex-model-ask.timer /etc/systemd/system/
+          sudo mkdir /etc/systemd/system/impex-model-ask.service.d
+          printf '[Service]\nEnvironment=MODEL_ASK_META=http://127.0.0.1:8098\n' | sudo tee /etc/systemd/system/impex-model-ask.service.d/test.conf
+          sudo systemctl daemon-reload; sudo systemctl enable --now impex-model-ask.timer
+          sudo systemctl start impex-model-ask || { sudo journalctl -u impex-model-ask --no-pager | tail -20; exit 1; }
+          sudo -u nobody cat /var/lib/impex-model-ask.json; sudo journalctl -u impex-model-ask --no-pager | tail -5
+          sudo -u nobody jq -e '.state == "asking" and (.why | endswith("said 404"))' /var/lib/impex-model-ask.json
+          systemctl list-timers impex-model-ask.timer --no-pager | grep impex-model-ask
       - name: The web server comes back by itself
         run: |
           sudo journalctl -u caddy --no-pager | grep -c 'address already in use'
