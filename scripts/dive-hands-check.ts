@@ -357,10 +357,21 @@ if ($w) { $w.Left = 300; $w.Top = 0; $w.Width = 720; $w.Height = 700 }`);
     found.before = await now();
     await vaultDoes("show");
     found.beside = await now();
-    // "Now", many times over, and by a clock that runs a little ahead of the helper's: what it sees while it is asked always counts.
-    let missed = 0;
-    for (let i = 0; i < 600; i++) if (!(await hands.secret(Date.now() + (i % 2) * 20))) missed++;
-    found.missed = String(missed);
+    // "Now", for some seconds, while other windows come and go, and by a clock that runs a little ahead of the helper's: always seen.
+    const flicker = powershell("flicker", `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -Namespace K -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);'
+[Console]::Out.WriteLine('go'); $end = (Get-Date).AddSeconds(6)
+while ((Get-Date) -lt $end) { $f = New-Object Windows.Forms.Form; $f.TopMost = $true; $f.StartPosition = 'Manual'; $f.Location = '20,560'; $f.Size = '160,60'; [void][K.I]::ShowWindow($f.Handle, 4); $f.Dispose() }
+`);
+    let going = false;
+    flicker.stdout!.on("data", () => (going = true));
+    await until("windows that come and go", 30_000, () => going);
+    const missed = { now: 0, ahead: 0 };
+    let asked = 0;
+    for (const end = Date.now() + 5000; Date.now() < end; asked++) if (!(await hands.secret(Date.now() + (asked % 2) * 20))) missed[asked % 2 ? "ahead" : "now"]++;
+    flicker.kill();
+    if (missed.now + missed.ahead > 0 || asked < 200) found.missed = `${JSON.stringify(missed)} of ${asked}`;
     found.front = (await hands.front()).title;
     await vaultDoes("cover");
     found.covered = await now();
@@ -371,7 +382,7 @@ if ($w) { $w.Left = 300; $w.Top = 0; $w.Width = 720; $w.Height = 700 }`);
     found.small = await now();
     await vaultDoes("gone");
     found.after = await now();
-    expect(JSON.stringify(found) === JSON.stringify({ before: "", beside: "powershell", missed: "0", front: "Hands check", covered: "", aMomentAgo: "powershell", halfCovered: "powershell", small: "", after: "" }), JSON.stringify(found));
+    expect(JSON.stringify(found) === JSON.stringify({ before: "", beside: "powershell", front: "Hands check", covered: "", aMomentAgo: "powershell", halfCovered: "powershell", small: "", after: "" }), JSON.stringify(found));
   }],
   ["with computer control off it only looks, and it does not claim to know what was before it looked", async () => {
     const said: HandsEvent[] = [], eyes = startHands({ eyesOnly: true, onEvent: (e) => said.push(e) });
