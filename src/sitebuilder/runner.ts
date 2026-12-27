@@ -223,6 +223,8 @@ export class PageSession {
   scriptCalls = 0;
   /** How often the browser refused a field of a form (a required one left empty). */
   refusals = 0;
+  /** Requests to the preview that ended without any answer, over every page of this session (a policy's "blocked" is an answer). */
+  lost = 0;
   /** The message boxes the pages of this session opened, oldest first (E-1399). */
   readonly boxes: Box[] = [];
 
@@ -304,6 +306,7 @@ export class PageSession {
         const url = this.urls.get(p.requestId) ?? "";
         if (p.canceled || p.errorText === "net::ERR_ABORTED") break;
         if (this.refused.has(url) || (/ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED|ERR_PROXY_CONNECTION_FAILED/.test(String(p.errorText)) && !this.sameOrigin(url))) break; // another site: recorded as external
+        if (this.sameOrigin(url) && !/BLOCKED/.test(String(p.errorText))) this.lost++;
         if (/^https?:/i.test(url) && cap.failed.length < 40) cap.failed.push({ url: this.rel(url), why: String(p.errorText ?? "failed"), type: this.types.get(p.requestId) ?? "" });
         break;
       }
