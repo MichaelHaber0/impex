@@ -285,7 +285,7 @@ export function createFollowUps(o: FollowUpOptions) {
         for (const a of all) found.push(...(await scan(a, side, 14, signal)).found);
         const news = found.filter((w) => (o.now() - w.at >= quiet || w.bounced) && !o.store.told(w.key, w.last) && !o.muted?.(w.who));
         if (!news.length) continue;
-        items.push(...news);
+        items.push(...news.slice(0, SHOWN)); // the rest is named the next morning: only what he read counts as told (E-2309)
         parts.push(`${title}:\n${news.slice(0, SHOWN).map((w) => `- ${line(w, true)}`).join("\n")}${news.length > SHOWN ? `\n- and ${news.length - SHOWN} more` : ""}`);
       }
       if (!items.length) return undefined;

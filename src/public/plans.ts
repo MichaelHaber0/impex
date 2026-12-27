@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { addDays, dayAt, dueNotice, isLate, minuteOf, momentOn, momentsOf, onlyHour, parseDue, sayDue, type Dated, type Due } from "../shared/due.ts";
 import { clashes, freeWindows, nearestStarts, overlaps, parseBetween, sayWindows } from "../shared/free-time.ts";
+import { emptyBook, nextNudge, nudgesDue, nudgeText, readBook, type Book } from "../records/book.ts";
 import { readFeed, type FeedEvent } from "../shared/ics.ts";
 import { parseLocal } from "../shared/local-time.ts";
 import { nobody, peopleDue, peopleMoments, peopleShape, peopleTools, type People } from "../shared/people-tools.ts";
@@ -73,6 +74,15 @@ export class PlanDesk {
     return r.success ? r.data as People : nobody();
   }
   writePeople(account: string, p: People): void { this.o.state.set(account, "people", p); this.sync(account); }
+  /** The account's book of dated entries (ADR-0430). One that does not open is an error, never an empty book that would be written over it. */
+  book(account: string): Book { const v = this.o.state.get(account, "records"); return v === undefined || v === null ? emptyBook() : readBook(v); }
+  keep(account: string, b: Book): void { this.o.state.set(account, "records", b); this.sync(account); }
+  /** Habits are asked about only where the hour is known, or likely from their number. */
+  private nudges(account: string): { book: Book; zone: string } | undefined {
+    const zone = this.dayZone(account);
+    if (!zone) return undefined;
+    try { const book = this.book(account); return book.habits.some((h) => h.nudge !== undefined && !h.gone) ? { book, zone } : undefined; } catch { return undefined; }
+  }
 
   /** All lists with what is on them, for the account's own download and for judging what a reply says of them. */
   lists(account: string): Record<string, { text: string; done: boolean }[]> {
@@ -83,8 +93,9 @@ export class PlanDesk {
 
   /** Everything that will be said, soonest first. */
   upcoming(account: string): { id: string; at: number; text: string }[] {
-    const p = this.read(account), zone = this.dayZone(account) ?? "UTC";
+    const p = this.read(account), zone = this.dayZone(account) ?? "UTC", n = this.nudges(account), ask = n && nextNudge(n.book, this.now(), n.zone);
     return [
+      ...(ask === undefined ? [] : [{ id: "habits", at: ask, text: n!.book.habits.filter((h) => h.nudge !== undefined && !h.gone).map((h) => h.name).join(", ") }]),
       ...p.todos.flatMap((t) => { const d = dated(t); return d ? momentsOf(d, zone).map((at) => ({ id: t.id, at, text: t.text })) : []; }),
       ...p.events.flatMap((e) => { const at = pingOf(e); return at === undefined || e.end <= this.now() ? [] : [{ id: e.id, at, text: e.title }]; }),
       ...peopleMoments(this.people(account), zone),
@@ -107,8 +118,10 @@ export class PlanDesk {
     const todos = p.todos.filter((t) => { const d = dated(t); return d !== undefined && momentsOf(d, zone).some((at) => at <= now); });
     const pings = p.events.filter((e) => { const at = pingOf(e); return at !== undefined && at <= now; }), events = pings.filter((e) => e.end > now);
     const lines = events.map((e) => `“${e.title}” ${e.start > now ? `starts ${sayWhen(e.start, now, zone)}` : "has started"}${e.where ? `, at ${e.where}` : ""}.`);
-    const text = [...lines, ...(todos.length ? [dueNotice(todos.map((t) => ({ text: t.text, due: t.due as Due })), now, zone)] : [])].join("\n\n"), people = peopleDue(this.people(account), now, zone);
+    const n = this.nudges(account), habits = n ? nudgesDue(n.book, now, n.zone) : [];
+    const text = [...lines, ...(habits.length ? [nudgeText(habits)] : []), ...(todos.length ? [dueNotice(todos.map((t) => ({ text: t.text, due: t.due as Due })), now, zone)] : [])].join("\n\n"), people = peopleDue(this.people(account), now, zone);
     const said = () => {
+      if (habits.length) { const b = this.book(account), names = new Set(habits.map((h) => h.name)); this.o.state.set(account, "records", { ...b, habits: b.habits.map((h) => (names.has(h.name) ? { ...h, told: dayAt(now, n!.zone) } : h)) }); }
       if (people) this.o.state.set(account, "people", people.mark(this.people(account)));
       const fresh = this.read(account), ids = new Set(todos.map((t) => t.id)), seen = new Set(pings.map((e) => e.id));
       this.write(account, {

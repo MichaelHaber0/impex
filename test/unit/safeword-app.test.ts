@@ -223,6 +223,19 @@ test("he hears what became of the backups: cleaned, left until there is room, or
   x.app.close();
 });
 
+test("a backup that could not be cleaned is said also when nothing else was found (E-2310)", async (t) => {
+  const x = testApp({}), place = { dataDir: x.dataDir }, old = path.join(x.dataDir, "sessions", "old.json");
+  fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.writeFileSync(old, JSON.stringify({ messages: [{ text: `the safeword is ${WORD}` }] }));
+  await createBackup({ ...place, kind: "asked" });
+  fs.rmSync(old); // only the backup still has it
+  t.mock.method(fs, "statfsSync", () => ({ bavail: 0, bsize: 4096 }));
+  setWord(x.app);
+  await settle(x.app);
+  assert.match(x.app.inbox.after(0).map((m) => m.text).join("\n"), /may still be in 1 backup /);
+  x.app.close();
+});
+
 test("nothing is said about the cleaning when there was nothing to clean", async () => {
   const x = testApp({});
   setWord(x.app);

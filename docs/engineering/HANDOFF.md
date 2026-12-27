@@ -23,6 +23,13 @@ Format:
 - Not verified: a real Google account, a real phone's contact file, real bills, a live model, Windows.
 - Trap: the `load_tools` listing is at its limit again (2,600 characters); a tool with `DESCRIBE` in `app.ts` missing is not restrained, `restrain()` lets it pass silently.
 
+## 2026-12-27: money owed, spending, habits, hours, links, journal; what IMPEX did today (Claude Code, branch claude/project-thread-yj3luv; E-2300..E-2308, ADR-0430)
+- Changed: `src/records/` (book, six tools, the owner's file), `src/public/records.ts` (one sealed row per account), `src/public/plans.ts` (its one timer also asks about habits), `claims.ts`, `tool-offer.ts`, `src/shared/record-words.ts`, `own-words.ts` (moved out of `src/public/`); `src/memory/activity.ts`; deleted chats come back, older chats are paged.
+- Verified: `records.test.ts`, `public-records.test.ts` (two accounts apart, a damaged row, the timer, export, claims), `activity.test.ts`, the public line's tests, the seven evals. Scripted models.
+- Reviewed independently before the merge: its repairs are in (E-2311), with 16 tests that failed before; "not paid yet" and "did Ben pay me?" are no payment.
+- Not verified: a real model, a real phone, Windows by hand.
+- Trap: the `load_tools` listing is at its limit of 2,600 characters: a new group takes its words from others. The public help is at its 15 lines.
+
 ## 2026-12-27: the bugs in Grok's notes (Claude Code, branch claude/project-thread-yj3luv; E-2235, 36 GitHub issues)
 - Changed: `server.ts` (all bodies through one check, every running answer of a conversation ends with Stop), `sessions.ts` (a damaged conversation says so and harms no other), `json-store.ts` `listIn` (a file without its list is damage), `memory/store.ts` (locked and read again before each change), `skills.ts` (`removed`), `browser/internal.ts` (own Chrome known by its profile folder, ports 9333 to 9336), `agent.ts` (a "no" stays a no; a source nobody opened), `cli/here.ts`, `logger.ts`.
 - Verified: `notes-bugs.test.ts` (19) and the tests around each area. Two real Chromes side by side, the log page in a real Chrome, two real processes writing notes. Models scripted.

@@ -110,6 +110,8 @@ export interface PlatformOptions {
   onAccountDeleted?: (account: string) => void;
 }
 
+/** One part of a download that cannot be read does not hold back the rest. */
+const part = <T>(read: () => T): T | string => { try { return read(); } catch { return "This could not be read just now. It was not deleted."; } };
 export function platformApi(o: PlatformOptions) {
   const { accounts, store, jobs, control } = o;
   const now = o.now ?? Date.now;
@@ -491,7 +493,7 @@ export function platformApi(o: PlatformOptions) {
     if (path === "/api/tasks/cancel") { const b = await input(req, S.byId); send(res, 200, { ok: jobs.cancel(account, b.id) }); return true; }
     if (path === "/api/tasks/retry") { const b = await input(req, S.byId); send(res, 200, { ok: jobs.retryDead(account, b.id) }); return true; }
     if (path === "/api/tasks/result") { const b = await input(req, S.byId); send(res, 200, { result: jobs.result(account, b.id) ?? null }); return true; }
-    if (path === "/api/export") { await input(req, S.none); limit([{ key: `export:${account}`, max: 5, window: 3_600_000 }], "Exports are limited to five an hour."); send(res, 200, { ...t.export(), lists: o.chat.lists(account), people: o.chat.people(account), tasks: jobs.list(account, 200) }); return true; }
+    if (path === "/api/export") { await input(req, S.none); limit([{ key: `export:${account}`, max: 5, window: 3_600_000 }], "Exports are limited to five an hour."); send(res, 200, { ...t.export(), lists: part(() => o.chat.lists(account)), people: part(() => o.chat.people(account)), records: part(() => o.chat.records(account)), tasks: jobs.list(account, 200) }); return true; }
     if (path === "/api/account/delete") {
       const b = await input(req, S.deleteAccount);
       const pw = accounts.attach((db) => db.prepare("SELECT hash FROM passwords WHERE account = ?").get(account));

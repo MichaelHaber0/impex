@@ -108,6 +108,17 @@ test("one account cannot read, write or delete another's conversations, memory o
   assert.equal((await post("/api/messages", { id: conv.id })).status, 401); // no session
 });
 
+test("a download comes although a part of it cannot be read, and says which", async (t) => {
+  const { post, register, platform, accounts } = await setup(t), a = await register("a@example.test"), id = accounts.accountForEmail("a@example.test")!;
+  await post("/api/memory/add", { layer: "fact", text: "likes rye bread" }, a);
+  platform.state.set(id, "records", { entries: "damaged" });
+  const { status, body } = await post("/api/export", {}, a);
+  assert.equal(status, 200);
+  assert.match(JSON.stringify(body), /likes rye bread/);
+  assert.match(body.records, /could not be read.*not deleted/);
+  assert.deepEqual(platform.state.get(id, "records"), { entries: "damaged" }, "and nothing is written over it");
+});
+
 test("login, wrong password, logout everywhere, password reset ends old sessions", async (t) => {
   const { post, register, codes } = await setup(t);
   const first = await register("c@example.test", "first password!");

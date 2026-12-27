@@ -5,7 +5,7 @@ import type { Attachments } from "./hub.ts";
 import { bareWords } from "../shared/bare-words.ts";
 
 /** Commands that only show something: shown at once, and the question goes on waiting. */
-const SHOWS = /^\/(?:start|help|lists?|todo|today|automations|schedules|chats)$/i;
+const SHOWS = /^\/(?:start|help|lists?|todo|today|automations|schedules|chats|deleted|restore(?: \d+)?|history(?: .*)?)$/i;
 /** Commands that leave the talk the question belongs to, or restart IMPEX: the question is over. */
 const LEAVES = /^\/(?:new|reset|restart|switch\s+\d+)$/i;
 const TIME = "(?:sec(?:ond)?s?|min(?:ute)?s?|moments?|hours?|bit)";

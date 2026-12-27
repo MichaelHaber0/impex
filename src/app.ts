@@ -216,11 +216,13 @@ import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { contactFileTools } from "./memory/contact-import.ts";
 import { createPeople, ownerPeopleTools, type PeopleStore } from "./memory/people.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
+import { createRecords, ownerRecordTools, RECORDS_DESCRIPTION, RECORDS_GROUP, sayHabitNudges, type RecordStore } from "./records/owner.ts";
 import { linuxFence, programsOff, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
 import { setOpenCheck, setWriteWatch } from "./shell/opened.ts";
 import { createChanges, type Changes } from "./undo/changes.ts";
 import { recordStores, TOUCHES } from "./undo/stores.ts";
+import { type ActivityLog, activityTool, createActivityLog } from "./tools/builtin/activity.ts";
 import { backupTools } from "./tools/builtin/backup.ts";
 import { undoCommand, undoTools, UNDO_DESCRIPTION, UNDO_GROUP } from "./undo/tools.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, pcFetch, serverShellTool, tellPc } from "./bridge.ts";
@@ -269,6 +271,8 @@ export interface App {
   insights: InsightStore;
   /** Task history, newest first (data/tasks.jsonl). */
   recentTasks(limit: number): TaskRecord[];
+  /** What IMPEX did, from its records (GitHub 304). */
+  activity: ActivityLog;
   schedule: Schedule;
   /** Where scheduled tasks live: on the PC this is the server's schedule (so they run while the PC is off), with
    * this PC's own file as the fallback; on the server, its own. The tools and the Scheduled panel use it. */
@@ -361,7 +365,9 @@ export interface App {
   lists: ListStore;
   /** Yearly days and whom he wants to stay in touch with (ADR-0433). */
   people: PeopleStore;
-  /** Puts what there is to say about due to-dos into the schedule; the loop that runs the schedule calls it (ADR-0422). */
+  /** Who owes whom, spending, habits, hours, saved links and his journal, by day (ADR-0430). */
+  records?: RecordStore;
+  /** Puts what there is to say about due to-dos and habits into the schedule; the loop that runs the schedule calls it (ADR-0422). */
   dueTodos?(): void;
   /** What IMPEX changed in his files and its own records, for "undo that" (E-2232). */
   changes?: Changes;
@@ -954,6 +960,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...goals.list().flatMap((g) => (g.private ? [g.title, g.needs ?? "", g.notes ?? ""] : [])),
     ...schedule.list().flatMap((j) => (j.private ? [j.message ?? j.objective] : [])),
     ...lists.all().flatMap((i) => (i.private ? [i.text] : [])),
+    ...records.entries().flatMap((e) => (e.private ? [[e.text, e.who, e.note].filter(Boolean).join(" ")] : [])),
   ]);
   const speaksPrivate = (text: string): boolean => {
     if (settings.get().privateRouting === "off") return false;
@@ -975,6 +982,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now, (detail) => logger.warn("session_damaged", { detail }));
+  const records = createRecords(path.join(config.dataDir, "records.json"), now, (detail) => logger.warn("records_damaged", { detail }));
   const lists = reloading(path.join(config.dataDir, "lists.json"), () => createLists(path.join(config.dataDir, "lists.json")));
   /** E-93: the conversation, or the task it runs in, already holds Michael's private business data, so private notes may be shown in it. */
   function sessionHoldsPrivate(id?: string): boolean {
@@ -1076,13 +1084,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         // The backups hold what stood there before, and one of them put back would bring it again (ADR-0419).
         const copies = r.common ? { cleaned: 0, removed: 0, left: 0 } : await cleanBackups({ dataDir: config.dataDir, dir: config.backups.dir, clean: withoutWord(word), ...(since ? { since } : {}) });
         const n = (k: number, what: string) => `${k} ${what}${k === 1 ? "" : "s"}`, where = [r.places ? n(r.places, "place") : "", copies.cleaned ? n(copies.cleaned, "backup") : ""].filter(Boolean).join(" and ");
-        if (where || copies.removed) {
+        if (where || copies.removed || copies.left) {
           logger.info("safeword_cleaned", { places: r.places, files: r.files, left: r.common, backups: copies.cleaned, backupsRemoved: copies.removed, backupsLeft: copies.left });
           const text = r.common
             ? `Your safeword stands ${r.places} times in what I have saved, so it is a word you use. I left those texts as they are. A rarer word is safer: say "change my safeword".`
             : [
               where ? `Your safeword stood in what I had saved before (chats, notes, logs), and I took it out of ${where}.` : "",
-              copies.left ? `It may still be in ${n(copies.left, "backup")} that I could not read or write anew just now. I try again the next time you say it.` : "",
+              copies.left ? `${where ? "It" : "Your safeword"} may still be in ${n(copies.left, "backup")} that I could not read or write anew just now. I try again the next time you say it.` : "",
               copies.removed ? `I also found ${n(copies.removed, "damaged backup")} that could not be put back any more, and deleted ${copies.removed === 1 ? "it" : "them"}, because your safeword may be in there.` : "",
               "What your phone and other apps keep of those messages is out of my reach: delete them there, or change your safeword.",
             ].filter(Boolean).join(" ");
@@ -1224,6 +1232,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const r = await deliverLater(m, { accounts: mailAccounts, ledger: sentLedger, now, held: () => { const h = gate.check(call); return h?.his ? `It is held, because ${h.his}.` : h?.text; } }, o);
     if (r?.state !== "sent") return r;
     gate.ran?.(call, true);
+    const at = new Date(now()).toISOString(); // no model and no task sent it, so it is written down here (E-2300)
+    appendTask(tasksFile, { id: randomUUID(), sessionId: "schedule", objective: laterLabel(m), status: "done", startedAt: at, endedAt: at, modelCalls: 0, tokens: { input: 0, output: 0 }, costUsd: 0, unattended: "schedule",
+      steps: [{ tool: "email_send", input: { to: m.mail.to, ...(m.mail.cc ? { cc: m.mail.cc } : {}), subject: m.mail.subject }, ok: true, output: "Sent at its time.", latencyMs: 0, risk: "consequential" }] }, (t) => logger.redact(t));
     try { recordEmail(contacts, [m.mail.to, m.mail.cc].filter(Boolean).join(", "), m.mail.subject, config.email.address, false); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
     return r;
   };
@@ -1491,13 +1502,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // What IMPEX changes in his files and its own records, so that "undo that" can take it back (E-2232, ADR-0418).
   const ownFolder = path.resolve("workspace");
   const changes = createChanges({
-    dir: config.dataDir, now, touches: TOUCHES, stores: recordStores({ lists, memory, contacts, skills, schedule, people, bills, now }),
+    dir: config.dataDir, now, touches: TOUCHES, stores: recordStores({ lists, memory, contacts, skills, schedule, people, bills, records, now }),
     skips: (file) => isInside(config.dataDir, file) || isOwnProgram(selfRoot, file),
     secret: isSensitivePath,
     refusal: (file) => fileWriteRefusal({ selfRoot, dataDir: config.dataDir }, file),
     warn: (event, detail) => logger.warn(event, { detail: logger.redact(detail).slice(0, 200) }),
   });
   setWriteWatch((file) => changes.writing(file));
+  const activity = createActivityLog({ file: tasksFile, now, changes: () => changes.list(), redact: (t) => logger.redact(t) });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now, businesses: () => businessIds() }),
     ...research.tools,
@@ -1525,6 +1537,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...githubTools({ protect, reposDir: path.resolve("workspace", "repos"), getToken: () => vault.state() === "unlocked" ? vault.get("github-token") : undefined }), // private reads use a read-only token held in the encrypted vault
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
+    ...ownerRecordTools(records, { dataDir: config.dataDir }),
     ...listTools(lists).map(restrain).map((t) => ({ ...t, group: SCHEDULE_GROUP })), // to-do and grocery lists load with the schedule group (E-419)
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
     ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({
@@ -1545,7 +1558,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...pc.map(guardFolder), ...code.map(guardFolder), ...(selfOn ? selfEdit : []), ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
     ...workspace.map((t) => inItsDescription(t, (id) => workspaceStore.forTenant("owner").get(id))), ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-    ...undoTools(changes, { now, inside: (file) => isInside(ownFolder, file) && !isSensitivePath(file) }),
+    activityTool(activity, UNDO_GROUP), ...undoTools(changes, { now, inside: (file) => isInside(ownFolder, file) && !isSensitivePath(file) }),
   ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect), around: (tool, run) => changes.around(tool, run) });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
@@ -1590,6 +1603,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(LINKS_GROUP, LINKS_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(UNDO_GROUP, UNDO_DESCRIPTION);
+  tools.describeGroup(RECORDS_GROUP, RECORDS_DESCRIPTION);
   tools.describeGroup(SHORTCUTS_GROUP, SHORTCUTS_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
@@ -1940,6 +1954,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
     command: async (text, { freeOnly, sessionId }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) })
+      ?? activity.answer(text)
       // After an email or anything else that left the computer, "undo that" may mean that: the model says what can be done.
       ?? (halt.refusal("background") ? undefined : undoCommand(changes, sessionId, text, (recorded) => lastRecord.get(sessionId)?.steps.some((s) =>
         s.ok && (!recorded.has(s.tool) || (s.tool === "email_send" && isNow((s.input as { at?: string } | undefined)?.at ?? ""))) && tools.get(s.tool)?.risk === "consequential") === true)),
@@ -2167,7 +2182,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     dive, config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, people, changes, sendLater, followUps, lookFor, bills, records, dueTodos: () => { for (const s of [lists, people]) sayDueTodos(s, schedule, now()); sayHabitNudges(records, schedule, now()); }, webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
@@ -2285,7 +2300,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     settled: async () => {
       while (reflecting.size) await Promise.all(reflecting);
     },
-    recentTasks: (limit) => recentTasks(tasksFile, limit),
+    recentTasks: (limit) => recentTasks(tasksFile, limit), activity,
     setLocalUrl: (url) => void (localUrl = url),
     localUrl: () => localUrl,
     windowSeen: () => void (windowSeenAt = now()),

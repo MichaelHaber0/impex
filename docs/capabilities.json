@@ -1900,6 +1900,25 @@
    "gaps": "Scripted models only; not tried on Windows. Not what commands or connectors change, and not on the public number."
   },
   {
+   "id": "records",
+   "area": "operations",
+   "name": "Keeping track: money owed, spending, habits, hours, saved links and a journal, on both lines (ADR-0430)",
+   "status": "partially-verified",
+   "paths": [
+    "src/records/book.ts",
+    "src/records/tools.ts",
+    "src/records/owner.ts",
+    "src/public/records.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/records.test.ts",
+     "test/unit/public-records.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only. Titles of saved pages are not fetched, no import from a bank, no undo on the public number."
+  },
+  {
    "id": "data-backup",
    "area": "operations",
    "name": "Back up what IMPEX knows and put it back (ADR-0419)",

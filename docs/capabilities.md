@@ -419,6 +419,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   trigger does not fire for it.
 
 ## Scheduling, goals and long-running work
+- Keeping track (ADR-0430, mocked): money owed, spending with monthly limits, habits with streaks, hours per project, links for later and a journal, as dated entries added up in
+  code (`src/records/`): the owner's in `data/records.json`, on the public number one sealed row per account (`src/public/records.ts`).
+- "What did you do today?" is answered from the step records (`src/memory/activity.ts`, E-2300, mocked).
 - Putting off and moving (ADR-0421..0423, mocked, no real phone, Google account or calendar link): `reschedule_reminder` moves a waiting reminder or sets the one that just
   came again (`src/scheduler/reschedule.ts`); a to-do with a date reminds by itself (`src/memory/lists.ts`); `google_calendar_update` moves an event in place, `calendar_free_slots`
   finds free time, new events name a clash (`src/tools/builtin/google-calendar.ts`). Public number: `move_reminder`, `todo`, `calendar`, `find_free_time` (`src/public/plans.ts`, `snooze.ts`),

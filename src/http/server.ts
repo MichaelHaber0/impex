@@ -47,6 +47,7 @@ import { createWho, PROOF_NOTE, type Who } from "./who.ts";
 import os from "node:os";
 import type { App } from "../app.ts";
 import { hasInk } from "../shared/ink.ts";
+import { type Kind, KINDS } from "../memory/activity.ts";
 import { shownMessages } from "../memory/sessions.ts";
 import { pageFor } from "../shared/owner-name.ts";
 import { statusReport } from "../cli/commands.ts";
@@ -764,8 +765,28 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       if (route === "/v1/sessions" && get) {
         const q = url.searchParams.get("q")?.slice(0, 200) ?? "";
-        const sessions = q ? app.sessions.search(q, 60) : app.sessions.list(60, { archived: url.searchParams.get("archived") === "1" });
-        return send(res, 200, { sessions: sessions.map((s) => ({ ...s, busy: running.has(s.id) })) });
+        const asked = url.searchParams.get("limit"), limit = asked === null ? 60 : Number(asked);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 5000) return send(res, 400, { error: "limit is a number from 1 to 5000." });
+        const sessions = q ? app.sessions.search(q, limit + 1) : app.sessions.list(limit + 1, { archived: url.searchParams.get("archived") === "1" });
+        return send(res, 200, { sessions: sessions.slice(0, limit).map((s) => ({ ...s, busy: running.has(s.id) })), ...(sessions.length > limit ? { more: true } : {}) }); // GitHub 258: there are older ones
+      }
+      // What IMPEX did, from its own records (GitHub 304).
+      if (route === "/v1/activity" && get) {
+        const p = (name: string) => url.searchParams.get(name)?.slice(0, 100) || undefined, kind = p("kind"), limit = Number(p("limit") ?? 50);
+        if ((kind && !(KINDS as readonly string[]).includes(kind)) || !Number.isInteger(limit) || limit < 1 || limit > 500) return send(res, 400, { error: `kind is one of ${KINDS.join(", ")}; limit is a number from 1 to 500.` });
+        const r = app.activity.find({ since: p("since"), until: p("until"), kind: kind as Kind | undefined, query: p("q"), limit });
+        return r ? send(res, 200, r) : send(res, 400, { error: "since and until are today, yesterday, this week, last week or a date like 2026-12-24." });
+      }
+      // The deleted ones and bringing one back (GitHub 301).
+      if (route === "/v1/sessions/deleted" && get) return send(res, 200, { sessions: app.sessions.deleted(60) });
+      if (route === "/v1/sessions/deleted" && post) {
+        const b = await json(z.object({ action: z.literal("restore"), key: z.string().regex(/^[\w-]{1,200}$/) }).strict(), 'Body must be JSON: {"action": "restore", "key": "..."}, with a key from the list of deleted conversations.', 4096);
+        if (!b) return;
+        const r = app.sessions.restore(b.key);
+        return r === "unknown" ? send(res, 404, { error: "There is no such deleted conversation." })
+          : r === "damaged" ? send(res, 422, { error: "The saved file of this conversation is damaged, so it cannot come back. It was left as it is." })
+          : r === "taken" ? send(res, 409, { error: "This conversation is there already. Nothing was changed." })
+          : send(res, 200, { ok: true, session: r.id, title: r.title });
       }
       // Michael's own changes to a conversation (ADR-0095): rename, fork, archive, bring back, delete.
       if (route.startsWith("/v1/sessions/") && post) {
@@ -784,7 +805,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           : action === "delete" ? app.sessions.remove(id)
           : app.sessions.archive(id, action === "archive");
         if (ok && action === "delete") app.processes?.stopOwner(id, "its conversation was deleted"); // nothing left running for a conversation that is gone
-        return ok ? send(res, 200, { ok: true }) : action === "delete" ? send(res, 404, { error: "No such conversation." }) : send(res, 400, { error: action === "rename" ? "Give a title." : "Could not do that." });
+        return ok ? send(res, 200, { ok: true, ...(action === "delete" ? { key: app.sessions.deleted(5).find((s) => s.id === id)?.key } : {}) }) : action === "delete" ? send(res, 404, { error: "No such conversation." }) : send(res, 400, { error: action === "rename" ? "Give a title." : "Could not do that." });
       }
       // Notifications on this browser (ADR-0045): the key to subscribe with, the subscription, and a test.
       if (route === "/v1/push/key" && get) return send(res, 200, { key: app.webPush.publicKey, devices: app.webPush.count() });

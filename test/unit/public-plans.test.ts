@@ -325,6 +325,19 @@ test("what he changes while a text about people goes out is kept", async (t) => 
   assert.doesNotMatch(s.platform.plans.due(s.id)?.text ?? "", /Al\b/, "Al was spoken of");
 });
 
+test("a habit, a to-do and a person due at one time are one text, and each is written down as said", async (t) => {
+  const s = setup(t);
+  await people(s, "touch", { action: "set", who: "Dana", every: "1 week" });
+  await s.say("add pay rent to my to-do list due Jan 4", call("todo", { action: "add", items: ["pay rent"], due: "Jan 4", remind_days_before: 0 }));
+  await s.say("track my reading every day and ask me at 9am", call("habit", { action: "start", name: "reading", remind_at: "09:00" }));
+  s.clock.now = Date.parse("2027-01-04T14:00:00Z");
+  const text = s.plan()!;
+  for (const x of [/reading/, /pay rent/, /Dana/]) assert.match(text, x);
+  assert.equal(s.platform.plans.due(s.id), undefined, "nothing is said twice");
+  assert.equal(s.platform.plans.book(s.id).habits.length, 1);
+  assert.equal(s.platform.plans.people(s.id).touch.length, 1);
+});
+
 test("somebody over the time already is spoken of in the morning, not at once at night", async (t) => {
   const s = setup(t), next = () => local(s.platform.jobs.waiting(s.id, PLAN_KIND, 1)[0]!.runAt);
   await people(s, "touch", { action: "set", who: "Dana", every: "1 week" });

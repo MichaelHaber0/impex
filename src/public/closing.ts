@@ -6,6 +6,8 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ToolCall } from "../models/types.ts";
 import type { FileKind } from "./files.ts";
+import { RECORD_TOOLS } from "../records/tools.ts";
+import { onlyLooks } from "./records.ts";
 
 /** Rounds in which a turn may use its tools, and tries after them for the answer alone. */
 export const ROUNDS = 6, CLOSING_TRIES = 3, CLOSING_MS = 30_000;
@@ -68,9 +70,13 @@ const REPEATABLE: ReadonlySet<string> = new Set(["remember", "set_timezone"]);
  * asked for is not there. Then a saved note is not what the person waits for, and only what must not happen twice counts (E-1786).
  */
 export function whatWasDone(steps: readonly Step[], missing = false): string {
-  const done = steps.filter((s) => !s.failed && CHANGES.has(s.call.name));
+  // An entry of the book (ADR-0430) as well: asked again by itself, "spent 12 on lunch" was written down twice. A look may be repeated.
+  const booked = (s: Step) => (RECORD_TOOLS as readonly string[]).includes(s.call.name) && !onlyLooks(s.call.name, s.call.input);
+  const done = steps.filter((s) => !s.failed && (CHANGES.has(s.call.name) || booked(s)));
   if (missing && done.every((s) => REPEATABLE.has(s.call.name))) return "";
-  return [...new Set(done.map((s) => s.text.split("\n")[0]!.trim()))].filter(Boolean).join("\n");
+  // The book's tools speak of the person as "they"; here the person reads it.
+  const line = (s: Step) => { const l = s.text.split("\n")[0]!.trim(); return booked(s) ? l.replace(/\b(?:they|them)\b/g, "you").replace(/\btheir\b/g, "your") : l; };
+  return [...new Set(done.map(line))].filter(Boolean).join("\n");
 }
 
 const PLANNED: Record<string, string> = { alarm: "alarm", timer: "timer", reminder: "reminder", event: "calendar event", note: "note" };
