@@ -48,14 +48,15 @@ jobs:
       - name: No answer is cut off on the way
         run: |
           printf 'header = "authorization: Bearer %s"\n' "$(cat "$RUNNER_TEMP/key")" > "$RUNNER_TEMP/curl"
-          whole="$(seq 600 | xargs -P 20 -I{} curl -sk -K "$RUNNER_TEMP/curl" -d '{"model":"no-such-model"}' -w '\n' https://localhost/api/chat | grep -o "is not on this server's list" | wc -l)"
+          mkdir "$RUNNER_TEMP/said"
+          seq 600 | xargs -P 20 -I{} curl -sk -K "$RUNNER_TEMP/curl" -d '{"model":"no-such-model"}' -o "$RUNNER_TEMP/said/{}" https://localhost/api/chat
+          whole=0; for f in "$RUNNER_TEMP"/said/*; do if jq -e '.error | endswith("list")' "$f" >/dev/null 2>&1; then whole=$((whole + 1)); fi; done
           echo "$whole of 600 whole"; test "$whole" = 600
       - name: The kept models answer through HTTPS, the password and IMPEX's own adapter
         run: |
           MODEL_HOST_KEY="$(cat "$RUNNER_TEMP/key")" NODE_TLS_REJECT_UNAUTHORIZED=0 node scripts/probe-own-models.ts --url https://localhost --gateway --out setup.jsonl \
             --models "$(jq -r '[.models[] | select(.keep)][:3] | map(.name) | join(",")' deploy/model-host/models.json)"
-          # Every one answers, and rightly in two of three questions at least: more a small model cannot promise on every day.
-          jq -e -s 'length > 0 and all(.verdict == "useful" or .verdict == "answers")' setup.jsonl
+          jq -e -s 'length > 0 and all(.verdict == "useful")' setup.jsonl
       - if: always()
         run: |
           for u in impex-models caddy ollama; do echo "== $u"; sudo journalctl -u "$u" --no-pager -n 60 | grep -v "Bearer" || true; done
