@@ -13,7 +13,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   a model may write up to its own full time while it is never silent for 10 seconds. The other providers answer whole, as before.
 - A gateway's list is read for more than the price: a model that stands on it under two names is in the rotation once (E-1731), and one whose own
   description says that it only calls tools and never writes is not in it (E-1732). The scout, the capacity probe and `npm run doctor` go by the same rules.
-- Paid help from Claude (ADR-0401, ADR-0402; mocked, no key was ever used): the one exception to $0. Claude Opus 5.6 and Sonnet 5.6 on the
+- Paid help from Claude (ADR-0401, ADR-0402; key in since 2026-12-27, one real call made, all else mocked): the one exception to $0. Claude Opus 5.6 and Sonnet 5.6 on the
   key of the owner's organization, never $100 in total ($49 PC, $40 server, $2 a day on each, $1.60 a call, `IMPEX_TASK_BUDGET_USD` a task and
   model). One door for every request (`src/models/paid/gate.ts`), a count that is written before a call is sent and only grows (`spend.ts`),
   the organization read from every reply, one count for both machines (`src/cli/sync-claude.ts`), the key locked in its file (`lock.ts`). Asked only when the free models failed

@@ -43,7 +43,7 @@ function kit(o: { goal?: string; hard?: boolean; closed?: (h: ClaudeHelper) => L
     shorten: (m) => m.map((x, i) => (x.role === "tool" && i < m.length - 2 ? { ...x, text: x.text.slice(0, 20) } : x)),
   });
   let free = 0;
-  const moment = (over: Partial<PaidMoment> = {}): PaidMoment => ({ steps: [], said: "Fix the tests", coding: true, circles: 0, system: "SYSTEM", tools: () => [], messages: [{ role: "user", text: "Fix the tests" }], earlier: 0, ...over });
+  const moment = (over: Partial<PaidMoment> = {}): PaidMoment => ({ steps: [], said: "Fix the tests", coding: true, loaded: true, circles: 0, system: "SYSTEM", tools: () => [], messages: [{ role: "user", text: "Fix the tests" }], earlier: 0, ...over });
   /** One turn of the loop; says who answered. */
   const turn = async (over: Partial<PaidMoment> = {}, freely?: () => Promise<ModelResponse>) =>
     (await help.reply(moment(over), freely ?? (async () => { free += 1; return reply(); }))).provider === "anthropic" ? asked.at(-1)!.helper : "free";
@@ -329,13 +329,41 @@ test("paid help: a long result or argument is cut in the middle, and says so", a
   assert.deepEqual((call!.toolCalls![0]!.input as { lines: number[] }).lines, [1, 2]);
 });
 
+test("paid help: a repair is sent no mail, memory or clock tools, unless the task used them; the list stays the same while it lasts", async () => {
+  const tool = (name: string) => ({ name, description: name, inputSchema: {} });
+  const tools = () => ["edit_code", "run_checks", "email_send", "remember", "recall", "calculate", "web_search", "load_tools"].map(tool);
+  const k = kit();
+  const steps = [step("recall", { risk: "read_only" }), ...failing(2)];
+  await k.turn({ steps, tools });
+  await k.turn({ steps: [...steps, step("calculate", { risk: "read_only" })], tools });
+  for (const r of k.asked) assert.deepEqual(r.tools.map((t) => t.name), ["edit_code", "run_checks", "recall", "web_search", "load_tools"]);
+  assert.equal(k.asked.length, 2);
+});
+
+test("paid help: only a plain question at the start goes without tools", async () => {
+  const said = "Use Sonnet 5.6: what is a monad?";
+  const plain = { said, coding: false, loaded: false };
+  const light = async (over: Partial<PaidMoment>, hard = false) => { const k = kit({ hard }); await k.turn({ ...plain, ...over }); return k.asked[0]!.once === true; };
+  assert.equal(await light({}), true);
+  assert.equal(await light({ loaded: true }), false);
+  assert.equal(await light({ coding: true }), false);
+  assert.equal(await light({ steps: [read()] }), false);
+  assert.equal(await light({ sentBack: "my answer" }), false);
+  assert.equal(await light({ plan: easyPlan }), false);
+  assert.equal(await light({}, true), false);
+  const k = kit();
+  await k.turn(plain);
+  await k.turn(plain);
+  assert.deepEqual(k.asked.map((r) => r.once), [true, undefined], "once in a task: whatever comes after it has the tools");
+});
+
 test("paid help: a conversation too long to send keeps his request, the plan and the newest steps", async () => {
   const k = kit();
   const messages = talk(40, (i) => `result ${i} ${long(12_000)}`);
   const plan = { ...hardPlan, steps: hardPlan.steps.map((s, i) => (i === 0 ? { ...s, status: "done" as const, note: "seen" } : s)) } as Plan;
   // Nothing is shortened by the caller here: the size alone has to be held.
   const raw = createPaidHelp({ lane: { closed: () => undefined, ask: async (r) => { k.asked.push(r); return reply({ provider: "anthropic" }); } }, sessionId: "s", request: "r", capUsd: 1, hard: false, notices: [], now: () => 0, shorten: (m) => m });
-  await raw.reply({ steps: failing(2), plan, said: "", coding: true, circles: 0, system: "S", tools: () => [], messages, earlier: 0 }, async () => reply());
+  await raw.reply({ steps: failing(2), plan, said: "", coding: true, loaded: true, circles: 0, system: "S", tools: () => [], messages, earlier: 0 }, async () => reply());
   const sent = k.asked[0]!.messages;
   assert.ok(Buffer.byteLength(JSON.stringify(sent)) < 130_000, String(Buffer.byteLength(JSON.stringify(sent))));
   assert.equal(sent[0]!.text, "Fix the tests");
@@ -351,7 +379,7 @@ test("paid help: one step with many long results is held to the same size, and e
   const calls = Array.from({ length: 30 }, (_, i) => ({ id: `c${i}`, name: "read_code", input: { path: `${i}.ts` } }));
   const messages: ChatMessage[] = [{ role: "user", text: "Fix the tests" }, { role: "assistant", text: "", toolCalls: calls }, ...calls.map((c, i): ChatMessage => ({ role: "tool", text: `START${i} ${long(20_000)} END${i}`, toolCallId: c.id }))];
   const raw = createPaidHelp({ lane: { closed: () => undefined, ask: async (r) => { k.asked.push(r); return reply({ provider: "anthropic" }); } }, sessionId: "s", request: "r", capUsd: 1, hard: false, notices: [], now: () => 0, shorten: (m) => m });
-  await raw.reply({ steps: failing(2), said: "", coding: true, circles: 0, system: "S", tools: () => [], messages, earlier: 0 }, async () => reply());
+  await raw.reply({ steps: failing(2), said: "", coding: true, loaded: true, circles: 0, system: "S", tools: () => [], messages, earlier: 0 }, async () => reply());
   const sent = k.asked[0]!.messages;
   assert.ok(Buffer.byteLength(JSON.stringify(sent)) < 75_000, String(Buffer.byteLength(JSON.stringify(sent))));
   const results = sent.filter((m) => m.role === "tool");
@@ -396,7 +424,7 @@ test("paid help: a task that is carried on keeps its limit; another task, or the
   const task = async (over: { sessionId?: string; request?: string; at?: string }) => {
     let name = "";
     const help = createPaidHelp({ lane: { closed: () => undefined, ask: async (r) => { name = r.task; return reply({ provider: "anthropic" }); } }, sessionId: over.sessionId ?? "s1", request: over.request ?? "Fix it", capUsd: 0.5, hard: false, notices: [], now: () => Date.parse(over.at ?? "2026-12-24T12:00:00Z"), shorten: (m) => m });
-    await help.reply({ steps: failing(2), said: "", coding: true, circles: 0, system: "S", tools: () => [], messages: [{ role: "user", text: "x" }], earlier: 0 }, async () => reply());
+    await help.reply({ steps: failing(2), said: "", coding: true, loaded: true, circles: 0, system: "S", tools: () => [], messages: [{ role: "user", text: "x" }], earlier: 0 }, async () => reply());
     return name;
   };
   const one = await task({});

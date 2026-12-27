@@ -1679,7 +1679,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       try {
         const free = () => ask(keepRecentResults([...history, ...newMessages]), !chat);
         r = !paid || chat ? await free() : await paid.reply({
-          steps: record.steps, ...(plan ? { plan } : {}), said: userText, coding: active.has("code") || active.has("self"), circles: checks,
+          steps: record.steps, ...(plan ? { plan } : {}), said: userText, coding: active.has("code") || active.has("self"), loaded: active.size > 0, circles: checks,
           // Not for a needless pause or question (E-80, E-1101): sending those back is free and enough.
           ...(nudge && newMessages.at(-1) === nudge && nudge.text !== GO_AHEAD_NUDGE && nudge.text !== HESITATION_NUDGE ? { sentBack: checking } : {}),
           system: opts.compactSystem ?? opts.system, tools: compactTools, messages: [...history, ...newMessages], earlier: history.length - continuedTask.length,
