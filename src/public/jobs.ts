@@ -130,6 +130,17 @@ export class JobQueue {
     return this.db.prepare("UPDATE jobs SET status = 'cancelled', lease = NULL, updated = ? WHERE id = ? AND account = ? AND status IN ('queued','running')").run(this.now(), id, account).changes === 1;
   }
 
+  /** The account's own waiting job gets another time (a reminder that is moved); it stays the same job. */
+  move(account: string, id: string, runAt: number): boolean {
+    return this.db.prepare("UPDATE jobs SET run_at = ?, attempts = 0, updated = ? WHERE id = ? AND account = ? AND status = 'queued'").run(runAt, this.now(), id, account).changes === 1;
+  }
+
+  /** Jobs of one kind that were done since then, with when that was, newest first (reminders that came). */
+  recent<P = unknown>(account: string, kind: string, since: number, limit = 40): { id: string; at: number; payload: P }[] {
+    return this.db.prepare("SELECT id, updated, payload FROM jobs WHERE account = ? AND kind = ? AND status = 'done' AND updated >= ? ORDER BY updated DESC LIMIT ?").all(account, kind, since, Math.min(limit, 200))
+      .map((r) => ({ id: String(r.id), at: Number(r.updated), payload: unseal<P>(this.key, String(r.payload), `job:${account}:${String(r.id)}`) }));
+  }
+
   isCancelled(job: Job): boolean {
     return this.db.prepare("SELECT status FROM jobs WHERE id = ?").get(job.id)?.status === "cancelled";
   }

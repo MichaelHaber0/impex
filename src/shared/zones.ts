@@ -65,7 +65,7 @@ function citiesNear(city: string): string[] {
 }
 
 /** The zone meant, or in `could` the ones it may be: nothing there means no zone comes near. */
-export function zoneSaid(said: string): { zone?: string; could: string[] } {
+export function zoneSaid(said: string, near = true): { zone?: string; could: string[] } {
   const text = said.trim().slice(0, 60).normalize("NFD").replace(/\p{M}+/gu, "");
   if (!/^\p{L}/u.test(text)) return { could: [] }; // "+05:00" is a zone to Intl, but it follows no summer time
   const whole = text.includes("/") ? known(text.replace(/\s+/g, "_")) : undefined;
@@ -75,7 +75,7 @@ export function zoneSaid(said: string): { zone?: string; could: string[] } {
   const city = words.replace(/ city$/, ""); // "New York City"; what follows a comma stays: Paris, Texas is not Paris
   // Three letters and fewer only from the table: "AST" is Alaska to Intl. Longer ones may be a country it knows ("Japan").
   const zone = SAID.get(words) ?? cityZone(words) ?? cityZone(city) ?? (words.length > 3 ? read(words) : undefined);
-  return zone ? { zone, could: [] } : { could: citiesNear(city) };
+  return zone ? { zone, could: [] } : { could: near ? citiesNear(city) : [] };
 }
 
 /** The zone for looking a time up: a clear slip is read as what it was meant to be, and the answer names the zone it used. */

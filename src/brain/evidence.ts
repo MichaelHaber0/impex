@@ -721,6 +721,16 @@ function targetWords(s: StepRecord): string {
   return ` (${k} ${v.replace(/\s+/g, " ").slice(0, 120)})`;
 }
 
+/** What the tool itself says of the outcome where the name alone misleads: when a reminder really comes (E-2220), and that an item was only ticked off (E-2217). */
+function outcomeWords(s: StepRecord): string {
+  if (s.tool === "schedule_task") {
+    const m = /^(?:Scheduled|Already scheduled as) \[[\w-]+\] (.{3,120}?)(?: \(\d{4}-\d\d-\d\dT|: )/.exec(s.output);
+    return m ? ` (${m[1]})` : /^Set up \[/.test(s.output) ? " (a watch, not a reminder at a time)" : "";
+  }
+  if (s.tool === "list_done") return /^Done: /.test(s.output) ? " (ticked off, still on the list)" : /^Removed: /.test(s.output) ? " (removed from the list)" : "";
+  return "";
+}
+
 /**
  * IMPEX's own account of what a task did, one line per action (anything not read-only), each with what it acted on and
  * its newest outcome. Deterministic, from step records only (E-99: a 1.7B model's answer named landmark@flats.test while
@@ -730,7 +740,7 @@ export function recordAccount(steps: readonly StepRecord[]): string[] {
   const latest = new Map<string, { s: StepRecord; at: number }>();
   steps.forEach((s, i) => {
     if (!s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
-    const key = `${s.tool}${targetWords(s)}`;
+    const key = `${s.tool}${targetWords(s)}${s.ok ? outcomeWords(s) : ""}`;
     const prior = latest.get(key);
     latest.set(key, { s, at: prior?.at ?? i });
   });

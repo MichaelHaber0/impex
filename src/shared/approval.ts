@@ -16,6 +16,8 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   iphone_do: ["do this on your iPhone"],
   notify_michael: ["send you this message", "text"],
   google_calendar_add: ['put "{title}" in your calendar'],
+  google_calendar_update: ['change "{about}" in your calendar | change this event in your calendar'],
+  reschedule_reminder: ['move "{which}" to another time | remind you again later'],
   google_calendar_delete: ["delete this event from your calendar"],
   schedule_task: ["set this up to run by itself", "objective"],
   cancel_schedule: ["cancel the scheduled task {id}"],

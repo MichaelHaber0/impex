@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { dayAt, minuteOf, weekdayOf } from "../shared/due.ts";
 import { wallToInstant, zoneOffsetMin } from "../shared/local-time.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool } from "../tools/registry.ts";
@@ -29,7 +30,7 @@ const DAY = 86_400_000;
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 
 interface JobBody { goal: string; said: string; steps: string[]; done: string[]; urls: string[]; files: number; quiet?: boolean; routine?: string; told?: number; waits?: boolean }
-interface RoutineBody { what: string; said: string; urls?: string[]; time: string; repeat: "daily" | "weekdays" | "weekly"; weekday?: number; say: boolean; next: number }
+interface RoutineBody { what: string; said: string; urls?: string[]; time: string; repeat: "daily" | "weekdays" | "weekly"; weekday?: number; say: boolean; next: number; /** Its next time was moved by hand: the time it had, which is not made up for. */ moved?: number }
 type Status = "active" | "done" | "failed" | "cancelled";
 interface Row<B> { id: string; account: string; kind: "job" | "routine"; status: Status; job: string; created: number; body: B }
 
@@ -162,14 +163,16 @@ export class WorkDesk {
       return { id, next };
     });
   }
-  private queueRoutine(account: string, id: string, at: number): string {
-    return this.o.jobs.enqueue(account, ROUTINE_KIND, { id, at }, { key: `routine:${id}:${at}`, runAt: at, maxAttempts: 4 });
+  /** `again`: moved away and back, the same time is a new job, for the first one was cancelled. */
+  private queueRoutine(account: string, id: string, at: number, again = ""): string {
+    return this.o.jobs.enqueue(account, ROUTINE_KIND, { id, at }, { key: `routine:${id}:${at}${again && `:${again}`}`, runAt: at, maxAttempts: 4 });
   }
 
   /** The account moved: its repeating jobs keep their clock time in the new zone. */
   rezone(account: string, zone: string): void {
     immediate(this.db, () => {
       for (const r of this.active<RoutineBody>(account, "routine")) {
+        if (r.body.moved !== undefined) continue; // that one time was picked by hand; after it the clock of the new zone counts
         const next = nextRun(r.body, zone, this.now());
         if (next === r.body.next) continue;
         this.o.jobs.cancel(account, r.job);
@@ -198,7 +201,25 @@ export class WorkDesk {
   }
 
   /** Its repeating jobs: when each comes next, and what for. */
-  repeating(account: string): { id: string; at: number; text: string }[] { return this.active<RoutineBody>(account, "routine").map((r) => ({ id: r.id, at: r.body.next, text: r.body.what })); }
+  repeating(account: string): { id: string; at: number; text: string; say: boolean }[] { return this.active<RoutineBody>(account, "routine").map((r) => ({ id: r.id, at: r.body.next, text: r.body.what, say: r.body.say })); }
+
+  /** Its next time only, or its time from now on (`every`). Undefined: there is no such one. */
+  move(account: string, id: string, at: number, every: boolean): { at: number; words: string } | undefined {
+    return immediate(this.db, () => {
+      const row = this.get<RoutineBody>(account, id), zone = this.o.state.zone(account);
+      if (!row || row.kind !== "routine" || row.status !== "active" || (every && !zone)) return undefined;
+      const { moved, ...body } = row.body;
+      if (every) {
+        const minutes = minuteOf(at, zone!);
+        body.time = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+        if (body.repeat === "weekly") body.weekday = weekdayOf(dayAt(at, zone!));
+        body.next = nextRun(body, zone!, this.now());
+      } else body.next = at;
+      this.o.jobs.cancel(account, row.job);
+      this.save<RoutineBody>({ ...row, job: this.queueRoutine(account, id, body.next, randomUUID()), body: { ...body, ...(every ? {} : { moved: moved ?? row.body.next }) } });
+      return { at: body.next, words: repeatWords(body) };
+    });
+  }
 
   /** A longer job of this account is running. */
   working(account: string): boolean { return this.active<JobBody>(account, "job").length > 0; }
@@ -302,8 +323,8 @@ export class WorkDesk {
       if (b.say) { if (await this.o.deliver(account, b.what, { origin: `routine:${row.id}:${due}` })) this.keep(account, b.what); }
       else try { this.start(account, { goal: b.what, said: b.said, steps: [b.what], urls: b.urls, routine: row.id }); } catch (e) { if (!(e instanceof NotAttempted)) throw e; } // the last run is still going
     }
-    const next = nextRun(b, this.o.state.zone(account) ?? "UTC", Math.max(this.now(), due));
-    immediate(this.db, () => { if (this.o.jobs.complete(job)) this.save({ ...row, job: this.queueRoutine(account, row.id, next), body: { ...b, next } }); });
+    const next = nextRun(b, this.o.state.zone(account) ?? "UTC", Math.max(this.now(), due, b.moved ?? 0));
+    immediate(this.db, () => { if (this.o.jobs.complete(job)) this.save({ ...row, job: this.queueRoutine(account, row.id, next), body: { ...b, next, moved: undefined } }); });
   }
 
   /** Jobs whose step died (six failed tries, or the process ended with it too often): said, never silent. */
@@ -314,8 +335,8 @@ export class WorkDesk {
       const row = this.read<JobBody | RoutineBody>(raw);
       if (row.kind === "routine") { // the time that failed is skipped, the routine goes on
         const r = row as Row<RoutineBody>;
-        const next = nextRun(r.body, this.o.state.zone(r.account) ?? "UTC", this.now());
-        this.save({ ...r, job: this.queueRoutine(r.account, r.id, next), body: { ...r.body, next } });
+        const next = nextRun(r.body, this.o.state.zone(r.account) ?? "UTC", Math.max(this.now(), r.body.moved ?? 0));
+        this.save({ ...r, job: this.queueRoutine(r.account, r.id, next), body: { ...r.body, next, moved: undefined } });
         continue;
       }
       const r = row as Row<JobBody>, b = r.body;

@@ -982,7 +982,8 @@
      "performance.scheduler-tick-500-jobs"
     ],
     "units": [
-     "test/unit/scheduler.test.ts"
+     "test/unit/scheduler.test.ts",
+     "test/unit/reschedule.test.ts"
     ],
     "live": [
      "everyday-live.reminder"

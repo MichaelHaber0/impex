@@ -17,6 +17,24 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: put off and move reminders, to-dos that remind, calendar moves, free time (Claude Code, branch claude/project-thread-yx0ody; ADR-0421..0423)
+- Changed: public number: `src/public/plans.ts`, `snooze.ts` (to-do, own calendar, calendar link, free time, snooze). Owner: `src/scheduler/reschedule.ts`, dates in
+  `src/memory/lists.ts`, `src/tools/builtin/google-calendar.ts`. Shared: `src/shared/due.ts`, `free-time.ts`, `ics.ts`, `which-one.ts`, `file-lock.ts`. Fixed on the way: E-2241. Joined with the bug-fix branch (PR 348), whose `Job.meant` replaces this branch's own cure of #326.
+- Verified, all mocked: 6,080 tests, 6 failed: two of them fixed and passing now, four fail on `main` f70db4e3 too (their dates ran out on 12-26, PR 314 repairs them). Seven evals pass.
+- Not verified: a real phone, Google account, calendar link or live free model.
+- Open: after the deploy, one try of each on the public number. Merge after PR 348. Rehearsed there and back from 273d91a4 with `scripts/rehearse-public-line.ts`, which now goes forward twice with an event, a to-do and a linked calendar: nothing lost or said twice.
+  Under 180 MB: 100 people at once restart old and new alike without `deploy/impex-public-memory.conf`, neither with it (old 126 MB, new 137). Next free: E-2243, no ADR left.
+
+## 2026-12-27: what Grok's testing found in mails, "done" and reminders (Claude Code, branch claude/project-thread-yj3luv, PR 348; E-2210..E-2224)
+- Why: Grok files what it finds as GitHub issues; fourteen of them let a taken-back mail go, called something done that nothing did, or stored a reminder for another time.
+- Mails: `playbooks/take-back.ts` (new) reads refusals, take-backs and ruled-out people for `playbooks/gate.ts`; it needs to know what IMPEX asked last (`TaskOrigin.answered`). "Never mind" is no rule.
+- Done: `brain/orders.ts` knows two more orders, "fact" and "forget", and lists with their items; `memory/lists.ts` takes the list and "delete" from his words.
+- Reminders: `scheduler/tools.ts` refuses what contradicts itself and says what to call instead; `scheduler/store.ts` keeps the chosen time over the spring change (`Job.meant`, for that run only); `shared/clock-words.ts` came out of `public/clock.ts`, and the public line's `set_reminder` uses it too.
+- Review (independent, changes requested, then corrected): cleared mails were held, the wrong list could be deleted, true answers were called "not done", right times refused; also E-2224. A second look found six smaller ones: "no" now means what the kind of question makes of it (`askedFor`), and a doubt or a question back is no go-ahead.
+- Verified: types clean, `npm test` and all seven offline evals (numbers in PR 348). All with scripted models.
+- Not verified: with a live small model, and on the owner's phone.
+- Open: the 32 feature requests and the other bugs of that list; close the GitHub issues when this is live.
+
 ## 2026-12-26: an IMPEX account in the desktop app (Claude Code, branch claude/project-thread-395u7f; ADR-0424)
 - Changed: `src/account/` (new), `src/public/saved.ts` (new, routes `/api/saved/*` on the public web service), `/v1/account`, the card, the sidebar button and the first
   row of Settings in `src/http/web/`, `IMPEX_ACCOUNT_URL`. `lists.json` is now read again when it changed, as the other stores are.
