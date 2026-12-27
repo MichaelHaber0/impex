@@ -1,0 +1,71 @@
+// Room for a program beside a small service (E-2244): the numbers are given, the restart runs for real in a child process.
+import assert from "node:assert/strict";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { join } from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { documentText } from "../../src/public/media.ts";
+import { MEMORY_SETTINGS, ownMemory, roomBeside, tidyUp } from "../../src/shared/room.ts";
+import { zipStore } from "./zip-helper.ts";
+
+const MB = 1024 * 1024;
+const room = pathToFileURL(join(import.meta.dirname, "../../src/shared/room.ts")).href;
+
+test("E-2244: what is no longer used is cleared away before a file is refused, and only then", () => {
+  let own = 150 * MB, tidied = 0;
+  const beside = (bytes: number, after: number) => roomBeside(bytes, 180 * MB, () => own, () => { tidied++; own = after; });
+  assert.equal(beside(14 * MB, 0), true);
+  assert.equal(tidied, 0, "with room nothing is held up");
+  own = 163 * MB;
+  assert.equal(beside(14 * MB, 134 * MB), true, "a voice note was refused although 29 MB of the memory were finished files");
+  own = 163 * MB;
+  assert.equal(beside(14 * MB, 160 * MB), false);
+  assert.equal(tidied, 2);
+});
+
+test("E-2244: a PDF or a Word file is opened only where all it may take fits, with what the line itself takes on meanwhile", { skip: process.platform !== "linux" && "the kernel's numbers are Linux's" }, async (t) => {
+  tidyUp(true);
+  let started = 0;
+  const run = (() => { started++; throw new Error("not run here"); }) as unknown as typeof spawn;
+  const pdf = { kind: "file" as const, mime: "application/pdf", name: "a.pdf", bytes: Buffer.from("%PDF-1.4") };
+  const letter = { kind: "file" as const, mime: "", name: "a.docx", bytes: zipStore({ "word/document.xml": "<w:p><w:t>Hello</w:t></w:p>" }) };
+  let may = ownMemory() + 26 * MB;
+  t.mock.method(process, "constrainedMemory", () => may);
+  assert.match(JSON.stringify(await documentText(pdf, run)), /can't read PDFs right now/);
+  assert.match(JSON.stringify(await documentText(letter, run)), /can't open “a\.docx” right now/, "it is read inside the line itself");
+  assert.equal(started, 0);
+  may = ownMemory() + 80 * MB;
+  assert.match(JSON.stringify(await documentText(letter, run)), /Hello/);
+  await documentText(pdf, run).catch(() => undefined);
+  assert.equal(started, 1, "with room it is opened");
+});
+
+test("E-2244: a whole collection gives back what a finished file took", () => {
+  const before = process.memoryUsage().arrayBuffers;
+  (() => { Buffer.alloc(40 * MB, 1); })();
+  tidyUp(true);
+  assert.ok(process.memoryUsage().arrayBuffers < before + 20 * MB);
+});
+
+test("E-2244: a small service begins again once with the memory settings, as the same process", { skip: process.platform !== "linux" && "only Linux has it" }, async () => {
+  const code = `const { withMemorySettings } = await import(${JSON.stringify(room)});
+    process.constrainedMemory = () => 180 * 1024 * 1024;
+    withMemorySettings(process.env, (w) => console.log("WARNING " + w));
+    console.log(JSON.stringify({ pid: process.pid, kept: process.env.KEPT, heap: process.execArgv.includes("--max-old-space-size=99"), last: process.argv.at(-1), ${Object.keys(MEMORY_SETTINGS).map((k) => `${k}: process.env.${k}`).join(", ")} }));`;
+  const child: ChildProcess = spawn(process.execPath, ["--max-old-space-size=99", "--input-type=module", "-e", code, "word"], { env: { PATH: process.env.PATH, KEPT: "yes" }, stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  child.stdout!.on("data", (d) => { out += String(d); });
+  await new Promise((r) => child.on("close", r));
+  assert.deepEqual(JSON.parse(out), { pid: child.pid, kept: "yes", heap: true, last: "word", ...MEMORY_SETTINGS });
+});
+
+test("E-2244: in a small service the largest word patterns take no memory for a moment that ends the line", () => {
+  const promises = pathToFileURL(join(import.meta.dirname, "../../src/public/promises.ts")).href;
+  const code = `const { smallPatterns } = await import(${JSON.stringify(room)}); const on = smallPatterns(180 * 1024 * 1024);
+    const m = await import(${JSON.stringify(promises)}); const { getHeapStatistics } = await import("node:v8"); const before = getHeapStatistics().peak_malloced_memory;
+    for (let i = 0; i < 3; i++) { m.asksToBeReminded("please look at the picture I sent you yesterday"); m.promisesReminder("The picture shows a dog on the beach."); }
+    console.log(JSON.stringify({ on, off: smallPatterns(2 ** 34), mb: (getHeapStatistics().peak_malloced_memory - before) / 1048576 }));`;
+  const said = JSON.parse(spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8" }).stdout) as { on: boolean; off: boolean; mb: number };
+  assert.deepEqual([said.on, said.off], [true, false], "only where memory is limited");
+  assert.ok(said.mb < 8, `two patterns took ${said.mb.toFixed(1)} MB`);
+});

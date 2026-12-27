@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImagePart } from "../models/types.ts";
-import { convert, CONVERT_LIMITS, inTurn, runOnFile } from "../shared/convert.ts";
+import { convert, CONVERT_LIMITS, fits, inTurn, runOnFile } from "../shared/convert.ts";
 import { officeWords } from "../shared/office-text.ts";
 import { checkWav } from "./call.ts";
 
@@ -102,6 +102,8 @@ const GOES_ON = "\n[The file goes on; only its beginning was read.]";
 const cutFile = (text: string) => (text.length > MEDIA_LIMITS.textFileChars ? `${text.slice(0, MEDIA_LIMITS.textFileChars - GOES_ON.length)}${GOES_ON}` : text);
 
 const PDF_PAGES = 40, OFFICE_BYTES = 6 * 1024 * 1024;
+/** Megabytes the reading of an Office file takes at most, inside this process (measured 2026-12-27: 19; E-2244). */
+const OFFICE_MB = 20;
 const isOffice = (a: TurnAttachment) => /officedocument\.(?:wordprocessingml|spreadsheetml|presentationml)/.test(a.mime) || /\.(?:docx|xlsx|pptx)$/i.test(a.name ?? "");
 /** A file that has to be opened by `documentText`: each costs the server work, so an account has a number of them a day. */
 export const isDocument = (a: TurnAttachment) => isOffice(a) || /^application\/pdf/.test(a.mime) || /\.pdf$/i.test(a.name ?? "");
@@ -114,6 +116,7 @@ export async function documentText(a: TurnAttachment, run: typeof spawn = spawn)
   const name = a.name ? `“${a.name.slice(0, 60)}”` : "that file";
   if (!isDocument(a)) return undefined;
   let text: string | undefined;
+  if (isOffice(a) && !fits(OFFICE_MB)) return { error: `I can't open ${name} right now. Send it again in a minute.` };
   if (isOffice(a)) { try { text = officeWords(a.bytes, OFFICE_BYTES, MEDIA_LIMITS.textFileChars); } catch { return { error: `I couldn't open ${name}: it is damaged, protected or too large.` }; } }
   else text = await pdfText(a.bytes, run);
   if (text === undefined) return { error: `I can't read PDFs right now; send ${name} as text or a picture of the page.` };

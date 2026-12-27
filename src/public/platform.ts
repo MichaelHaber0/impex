@@ -20,6 +20,7 @@ import { PlanDesk } from "./plans.ts";
 import { publicFetch } from "./web.ts";
 import { platformApi } from "./platform-api.ts";
 import { TenantStore, type TenantLimits } from "./tenant-store.ts";
+import { smallPatterns } from "../shared/room.ts";
 
 /**
  * Provider policies and candidate models. Policies come only from the owner's reviewed file (IMPEX_PUBLIC_PROVIDERS):
@@ -64,6 +65,7 @@ export interface PlatformConfig {
 }
 
 export function createPlatform(c: PlatformConfig) {
+  smallPatterns();
   const store = c.accounts.attach((db, key) => new TenantStore(db, key, c.limits));
   store.pruneFiles(c.now?.());
   c.accounts.whenDeleted((account) => store.meanings.drop(account));

@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { inspectAttachment } from "../../src/photon/attachments.ts";
 import { documentText, MEDIA_LIMITS, toJpeg, toVoiceNote } from "../../src/public/media.ts";
-import { memoryWarnings } from "../../src/shared/convert.ts";
+import { MEMORY_SETTINGS, smallServiceEnv, tidyUp } from "../../src/shared/room.ts";
 import { zipStore } from "./zip-helper.ts";
 
 const media = pathToFileURL(join(import.meta.dirname, "../../src/public/media.ts")).href;
@@ -112,6 +112,7 @@ test("E-1501: the programs that open strangers' files get little memory, none of
 });
 
 test("E-1502: a program that would not fit beside the service is not started: the sender is told, and the line stays", { skip: process.platform !== "linux" && "the kernel's numbers are Linux's" }, async (t) => {
+  tidyUp(true); // what the tests before left behind would be cleared away and make room
   const own = Number(/RssAnon:\s+(\d+)/.exec(readFileSync("/proc/self/status", "utf8"))![1]) * 1024;
   let may = own + 15 * MB; // what the service may use in all
   t.mock.method(process, "constrainedMemory", () => may);
@@ -126,11 +127,12 @@ test("E-1502: a program that would not fit beside the service is not started: th
   }
 });
 
-test("E-1502: a service with little memory that runs without the shipped memory settings says so at its start", () => {
+test("E-1502: a service with little memory takes the settings for it, the ones the shipped file has", () => {
   const shipped = readFileSync(join(import.meta.dirname, "../../deploy/impex-public-memory.conf"), "utf8");
   const env = Object.fromEntries([.../^Environment=(.*)$/m.exec(shipped)![1]!.matchAll(/(\w+)=(\S+)/g)].map((m) => [m[1]!, m[2]!]));
-  assert.match(memoryWarnings({}, 180 * MB).join(), /impex-public-memory\.conf/);
-  assert.deepEqual(memoryWarnings(env, 180 * MB), [], "with the shipped file there is nothing to say");
-  assert.deepEqual([...memoryWarnings({}, 0), ...memoryWarnings({}, 2 ** 64)], [], "nor on a machine without a limit");
+  assert.deepEqual(env, MEMORY_SETTINGS, "the file and the service say the same");
+  assert.deepEqual(smallServiceEnv({ A: "1", B: undefined, MALLOC_MMAP_THRESHOLD_: "131072" }, 180 * MB), { A: "1", ...MEMORY_SETTINGS }, "an older file on the server is corrected");
+  assert.equal(smallServiceEnv(env, 180 * MB), undefined, "with them it does not begin again");
+  assert.deepEqual([smallServiceEnv({}, 0), smallServiceEnv({}, 2 ** 64)], [undefined, undefined], "nor on a machine without a limit");
   assert.match(shipped, /^OOMPolicy=continue$/m, "a program the kernel ends does not take the line with it");
 });

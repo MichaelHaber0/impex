@@ -17,12 +17,13 @@ import { egressWarnings } from "./egress-check.ts";
 import { feedbackFromEnv } from "./feedback.ts";
 import { FREE_CAPACITY, type PilotMode } from "./imessage.ts";
 import { createIMessageLine } from "./imessage-line.ts";
-import { memoryWarnings } from "../shared/convert.ts";
+import { withMemorySettings } from "../shared/room.ts";
 import { httpsOrigin, proxyWarnings, publicServer } from "./server.ts";
 
 process.umask(0o077);
 const env = process.env;
-for (const warning of [...egressWarnings(env), ...proxyWarnings(env), ...memoryWarnings(env)]) console.error(`WARNING: ${warning}`);
+withMemorySettings(env, (text) => console.error(`WARNING: ${text}`)); // before anything is opened: it may begin again
+for (const warning of [...egressWarnings(env), ...proxyWarnings(env)]) console.error(`WARNING: ${warning}`);
 const key = env.IMPEX_PUBLIC_ACCOUNT_KEY ?? "";
 if (!/^[a-f\d]{64}$/i.test(key)) throw new Error("Set IMPEX_PUBLIC_ACCOUNT_KEY to 64 hex digits and keep the key with encrypted backups.");
 const origin = new URL(env.IMPEX_PUBLIC_ORIGIN ?? "");

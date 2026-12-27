@@ -20,6 +20,11 @@ opens pictures and voice notes with `ffmpeg`. Measured with the real line proces
    held 163 MB after a few files, with it 122. The service says at its start when it runs without these settings.
 7. **A call holds three sentences at most** (E-1513): two callers with 40 long sentences each ended the line the same way.
 
+8. **Added 2026-12-27 (E-2244)**, `src/shared/room.ts`: before "couldn't open", what is no longer used is cleared away and the room looked at
+   again; 12 MB stay free for the line itself; a PDF is counted with all it may have, an Office file with the 20 MB its reading takes. The
+   service sets the memory values of point 6 itself (it begins again once, as the same process), now with 64 KB instead of 128, the size
+   in which downloads arrive. V8 translates large word patterns at once instead of in two steps: two of them took 21 MB for a moment.
+
 ## Checked
 `node scripts/load-imessage.ts badfiles --limit-mb 180` repeats the attack against the real process with simulated models; `--bare` runs
 it without the settings of point 6. `slowfile`, `bigfiles`, `voicenotes` and `callers` are the other scenarios.
