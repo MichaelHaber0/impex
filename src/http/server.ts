@@ -211,6 +211,7 @@ export const STATIC_PAGES: Record<string, { file: string; type: string }> = {
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
   "/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
   "/console": { file: "console.html", type: "text/html; charset=utf-8" },
+  "/console.js": { file: "console.js", type: "text/javascript; charset=utf-8" },
   "/sw.js": { file: "sw.js", type: "text/javascript; charset=utf-8" },
   "/icon-180.png": { file: "icon-180.png", type: "image/png" },
   "/apple-touch-icon.png": { file: "icon-180.png", type: "image/png" }, // where iOS looks by default
@@ -289,7 +290,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
   const phoneFiles = createPhoneFiles({ ownDirs: ownDirSpellings(path.resolve(app.config.dataDir)) });
-  const running = new Map<string, AbortController>(); // session -> the request working on it
+  const running = new Map<string, Set<AbortController>>(); // session -> the request working on it, and those that wait behind it (GitHub 236)
+  const begins = (sid: string, ac: AbortController): void => void running.set(sid, (running.get(sid) ?? new Set()).add(ac));
+  const ends = (sid: string, ac: AbortController): void => {
+    const all = running.get(sid);
+    if (all?.delete(ac) && !all.size) running.delete(sid);
+  };
   const reactions = new Map<string, Quoted[]>(); // session -> reactions not yet shown to IMPEX
   const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)
   const steerable = new Set<string>(); // sessions whose running task takes such messages (a Siri request does not)
@@ -847,7 +853,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const state = app.halt.halt(typeof b.reason === "string" ? app.safeword.clean(b.reason) : "", "http");
         app.logger.warn("halt_on", { by: "http", reason: app.logger.redact(state.reason ?? "") });
         let ended = 0;
-        for (const ac of running.values()) { ac.abort(); ended++; }
+        for (const all of [...running.values()]) for (const ac of [...all]) { ac.abort(); ended++; }
         app.processes?.stopAll("Michael's emergency stop");
         return send(res, 200, { ...state, ended });
       }
@@ -866,7 +872,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         let sid = "";
         try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
         const a = running.get(sid);
-        a?.abort();
+        for (const ac of [...(a ?? [])]) ac.abort(); // what waits behind it too: he stops the conversation, and his words stay in it
         // A task that waits to be carried on after a restart is stopped too (ADR-0301).
         const waiting = !a && sid ? app.resumes?.cancel(sid) : undefined;
         // Stop ends what the task started in the background too (ADR-0095).
@@ -1138,7 +1144,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const sessionId = prior?.id ?? fresh!.id;
         siri = { id: sessionId, at: now() };
         const ac = new AbortController(); // a locked phone hanging up does not stop the work; Stop in the app does
-        running.set(sessionId, ac);
+        begins(sessionId, ac);
         const previous = locks.get(sessionId) ?? Promise.resolve();
         const run: Promise<Reply> = previous.catch(() => {}).then(() => {
           const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
@@ -1146,7 +1152,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         });
         locks.set(sessionId, run);
         void run.catch(() => {}).finally(() => {
-          if (running.get(sessionId) === ac) running.delete(sessionId);
+          ends(sessionId, ac);
           if (locks.get(sessionId) === run) locks.delete(sessionId);
           siri = siri?.id === sessionId ? { id: sessionId, at: now() } : siri;
         });
@@ -1216,7 +1222,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       // the conversation, where the window picks it up. Only Stop (POST /v1/stop) ends it. A client that is not
       // streaming still ends it by leaving (it has no way to fetch the answer later).
       res.on("close", () => !res.writableEnded && !parsed.stream && ac.abort());
-      running.set(sessionId, ac);
+      begins(sessionId, ac);
       // A stream sends one JSON object per line as things happen; the last line is the reply or an error.
       let ping: NodeJS.Timeout | undefined;
       const emit = (event: object) => void (parsed.stream && !res.writableEnded && res.write(`${JSON.stringify(redactValue(event, app.safeword.hide))}\n`));
@@ -1285,7 +1291,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       );
       locks.set(sessionId, run);
       void run.catch(() => {}).finally(() => {
-        if (running.get(sessionId) === ac) running.delete(sessionId);
+        ends(sessionId, ac);
         app.pcScopes.set(sessionId, undefined);
         job?.end();
       });
@@ -1329,12 +1335,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   // conversation like a message does: one at a time, shown as busy, and ended by Stop (review finding 5).
   const runner = <T,>(sessionId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
     const ac = new AbortController();
-    running.set(sessionId, ac);
+    begins(sessionId, ac);
     const previous = locks.get(sessionId) ?? Promise.resolve();
     const run = previous.catch(() => {}).then(() => work(ac.signal));
     locks.set(sessionId, run);
     void run.catch(() => {}).finally(() => {
-      if (running.get(sessionId) === ac) running.delete(sessionId);
+      ends(sessionId, ac);
       if (locks.get(sessionId) === run) locks.delete(sessionId);
     });
     return run;
@@ -1344,7 +1350,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     port, who,
     close: () =>
       new Promise((resolve) => {
-        for (const ac of running.values()) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
+        for (const all of [...running.values()]) for (const ac of [...all]) ac.abort(RESTARTING); // interrupted, not cancelled: the next start carries it on
         photonChannel.close();
         forgetDoor();
         app.setLocalUrl(undefined);

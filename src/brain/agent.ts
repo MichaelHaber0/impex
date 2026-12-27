@@ -116,6 +116,7 @@ const NO_WORDS = 'None of my models gave me an answer to that. Say "try again" a
 const GOES_ALONG = "[IMPEX - automatic note, not a message from Michael] Your answer above goes out together with your next one, so do not repeat it. Answer his new message.";
 
 /** What the model is told when Michael was asked and said neither yes nor no. */
+const DECLINED = "Michael declined this action. Do not retry it; ask what he wants instead.";
 const UNANSWERED = {
   silence: "Not run: Michael did not answer the question in time. Do not ask again now. Go on with what does not need it, and say in your answer that this waits for his yes.",
   other: "Not run: instead of yes or no, Michael wrote something else. If a message of his follows, it is about this: do what it says, and ask again for the changed action. If none follows, leave this and say that it was not done.",
@@ -1127,6 +1128,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
   /** With full access: his rules he said yes to in this task (ADR-0404). */
   const agreed = new Set<string>();
+  /** What he said no to in this task, until he writes again: it is not put to him twice, and no check of IMPEX's sends the model back to it. */
+  const declined = new Set<string>();
   let userText = notHis ? typed : [...continuedTask.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => m.text), objective].map(withoutSteer).join("\n");
   if (!opts.unattended && opts.tools.get("start_goal") && goesOnWithoutHim(notHis ? typed : withoutSteer(objective))) newMessages.push({ role: "user", internal: true, text: START_A_GOAL });
   saidNow = () => userText;
@@ -1137,6 +1140,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const got = (opts.inbox?.() ?? []).map((t) => t.trim()).filter(Boolean);
     if (!got.length) return got;
     steered = true;
+    declined.clear();
     for (const t of got) {
       const delicate = saysPrivate(t);
       if (delicate) holdPrivate();
@@ -1745,7 +1749,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : wrongDay ? `[IMPEX verifier - automatic check, not a message from Michael] A weekday in your answer does not fit its date: ${calendarSays(wrongDay)} Work out the dates in the answer again${opts.tools.get("date_math") ? " with date_math" : ""} and give the whole answer again. If it already says so itself, reply with just: OK`
           : opts.tools.get("remember") && notRemembered(words, record.steps) ? REMEMBER_NUDGE // E-1608
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
-          : hesitant(besideTheText(answer, hisWords)) ? HESITATION_NUDGE
+          : !declined.size && hesitant(besideTheText(answer, hisWords)) ? HESITATION_NUDGE // his "no" is no hesitation of the model (GitHub 294)
           : undefined);
         const found = keep && !unfinished ? opts.finding?.(answer) : false;
         if (found === "settled" || (found && !planNudge)) {
@@ -1756,7 +1760,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // E-1101: "Say continue and I'll do step 2" is the model's wish for a pause, not Michael's: back to work, up to three times,
         // whatever else was sent back before (the shared nudge above is spent after one). Needs a tool that changes something.
         const goAhead = !nudgeWith && !(open.length && plan) && keep && r.stopReason === "end" && goAheadNudges < MAX_GO_AHEAD_NUDGES && !limitReached()
-          && waitsForGoAhead(answer) && (canAct ??= opts.tools.specs().some((s) => { const t = opts.tools.get(s.name); return t !== undefined && t.risk !== "read_only"; }))
+          && !declined.size && waitsForGoAhead(answer) && (canAct ??= opts.tools.specs().some((s) => { const t = opts.tools.get(s.name); return t !== undefined && t.risk !== "read_only"; }))
           ? GO_AHEAD_NUDGE : undefined;
         // Deep code: not done while the code changed after its last passing test or typecheck.
         const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepGate(record.steps) : undefined;
@@ -2152,7 +2156,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           result = { text: verdict.reason, isError: true };
           opts.logger.info("governor_refused", { taskId: record.id, tool: call.name });
         } else if (verdict.decision === "ask" && tool) {
-          if (!opts.approve) result = { text: `Denied: ${review ? ruleWords(verdict.reason) : verdict.reason} No approval channel is available here.`, isError: true };
+          if (declined.has(signature)) { approved = false; result = { text: DECLINED, isError: true }; } // he is not asked the same twice (GitHub 294)
+          else if (!opts.approve) result = { text: `Denied: ${review ? ruleWords(verdict.reason) : verdict.reason} No approval channel is available here.`, isError: true };
           else {
             const pressed = () => controlsOf(tool, valid.input, true), controls = pressed();
             const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, about: tool.description, ...(controls?.length ? { controls } : {}), signal,
@@ -2163,7 +2168,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
             if (approved && !tainted) for (const a of aside) agreed.add(a);
             if (!approved) unanswered = question.unanswered;
-            if (!approved) result = { text: unanswered ? UNANSWERED[unanswered] : "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
+            if (!approved && !unanswered) declined.add(signature);
+            if (!approved) result = { text: unanswered ? UNANSWERED[unanswered] : DECLINED, isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
             else if (JSON.stringify(pressed()) !== JSON.stringify(controls)) result = { text: "Not run: the page changed or was closed while approval was pending, so this would not press what he said yes to. Look at the page again and request approval for what it shows now.", isError: true };
             else {

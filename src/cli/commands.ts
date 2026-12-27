@@ -113,14 +113,17 @@ export function formatStep(s: StepRecord): string {
   return `  > ${s.tool} ${shown} ${outcome} ${(s.latencyMs / 1000).toFixed(1)}s`;
 }
 
-export function formatError(e: unknown, debug = false): string {
+/** `fresh`: the message was the first of its conversation, so its length is not the conversation's. */
+export function formatError(e: unknown, debug = false, fresh = false): string {
   if (e instanceof ModelError) {
     const lines = [`Error: ${e.message}`];
     for (const a of e.attempts.filter((x) => x.outcome !== "ok")) {
       const what = a.outcome === "skipped" ? `skipped, ${a.detail}` : `${a.errorKind} - ${a.detail}`;
       lines.push(`  - ${PROVIDER_NAMES[a.provider]} (${a.model}): ${what}`);
     }
-    if (e.status === 413 || e.attempts.some((a) => a.detail?.startsWith("413"))) {
+    // Only when every model said so: with the others resting, it is the one left that takes little, not the conversation (GitHub 230).
+    const failed = e.attempts.filter((a) => a.outcome !== "ok");
+    if (!fresh && (failed.length ? failed.every((a) => a.detail?.startsWith("413")) : e.status === 413)) {
       lines.push("  The conversation is too long - use /clear to start a new session.");
     }
     return lines.join("\n");

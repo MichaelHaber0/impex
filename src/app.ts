@@ -2231,9 +2231,10 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
         // An `npx <package>` server runs from its copy in ~/impex-tools when there is one (no registry download).
         const local = "command" in raw ? preferLocalInstall(raw) : raw;
         let cfg = local;
-        const inner = "command" in local && process.env.IMPEX_INTERNAL_BROWSER !== "off" ? useInternalBrowser(local, app.browser.endpoint) : local;
-        if (inner !== local) {
-          try { await app.browser.ensure(); cfg = inner; } catch (e) { app.logger.warn("browser_failed", { detail: e instanceof Error ? e.message : String(e) }); }
+        const wanted = "command" in local && process.env.IMPEX_INTERNAL_BROWSER !== "off" && useInternalBrowser(local, app.browser.endpoint) !== local;
+        if (wanted && "command" in local) {
+          // The address is read after the start: it moves when another program sits on the usual port (E-2235).
+          try { await app.browser.ensure(); cfg = useInternalBrowser(local, app.browser.endpoint); } catch (e) { app.logger.warn("browser_failed", { detail: e instanceof Error ? e.message : String(e) }); }
         }
         // Closed with IMPEX from the moment it runs: one that had not answered yet kept a start that had failed alive (E-1557).
         const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000), started: (c) => app.onClose(() => c.close()) });

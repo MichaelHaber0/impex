@@ -316,15 +316,22 @@ function fromText(text: string): { table: Table; empty: number } {
   return { table: fromGrid(rows.map((r) => r.slice(0, width))), empty };
 }
 
+/** The first name below /workspace is a file or folder of this machine. */
+function reallyThere(below: string | undefined): boolean {
+  const first = below?.split(/[\\/]/).find((s) => s && s !== ".");
+  return first !== undefined && first !== ".." && fs.existsSync(path.join("/workspace", first));
+}
+
 /**
  * A file name in IMPEX's workspace. "/workspace/x" and "workspace/x" mean the workspace itself: seen live (2026-12-03),
  * a free model saved a quote at /workspace/quotes/... on the machine's root, where nobody would find it. Any other
- * absolute path is kept as written.
+ * absolute path is kept as written, and so is one under a /workspace this machine really has (GitHub 224: many
+ * containers keep the code there, and a real file at /workspace/shop/sales.csv was looked for in IMPEX's own folder).
  */
 export function inWorkspace(workspace: string, f: string): string {
   const m = /^(?:\/|\.\/)?workspace(?:[\\/](.*))?$/i.exec(f.trim());
-  if (m) return path.resolve(workspace, m[1] ?? ".");
-  return path.resolve(workspace, f);
+  if (m && !(f.trim().startsWith("/") && reallyThere(m[1]))) return path.resolve(workspace, m[1] ?? ".");
+  return path.resolve(workspace, m ? f.trim() : f);
 }
 
 /**

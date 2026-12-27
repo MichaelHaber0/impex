@@ -82,7 +82,7 @@ async function oneShot(app: App, text: string, io: CliIO): Promise<number> {
       io.err("Cancelled.");
       return 130;
     }
-    io.err(app.logger.redact(formatError(e, app.config.logLevel === "debug")));
+    io.err(app.logger.redact(formatError(e, app.config.logLevel === "debug", true)));
     return 1;
   } finally {
     process.off("SIGINT", onSigint);
