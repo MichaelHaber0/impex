@@ -2,13 +2,13 @@
 // Kept: his settings, how the window looks, notes, skills, lessons, contacts, lists, yearly days, standing rules, muted alerts, quiet hours, the list of
 // connections, the model keys, the vault as the sealed file it is, and his newest conversations.
 // Not kept, on purpose: reminders, schedules and goals (two computers would both carry them out), sign-ins that belong to one computer,
-// his safeword, what this computer may be controlled by, .env, and records.
+// his safeword, what this computer may be controlled by, .env apart from the model keys in it, and records.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { mergeDocs, skipReason } from "../cli/sync.ts";
-import { storeKeys } from "../config/keys.ts";
+import { setKeys, storeKeys } from "../config/keys.ts";
 import type { SettingsStore } from "../config/settings.ts";
 import { KEY_NAMES } from "../models/free-providers.ts";
 import { asVaultFile, vaultId } from "../secrets/vault.ts";
@@ -194,8 +194,9 @@ export function readHere(p: Places): Entries {
   const settings = readDoc(path.join(p.dataDir, SETTINGS));
   put("settings", settings && pick(settings, (k) => !ALLOW.includes(k)));
   put("allow", settings && pick(settings, (k) => ALLOW.includes(k)));
-  const keys = readDoc(path.join(p.dataDir, KEYS)); // what stands in .env stays there
-  put("keys", keys && ourKeys(keys));
+  // What he entered on the Models page, and what stands in .env where he entered nothing (E-2277): a new computer needs both.
+  const keys = readDoc(path.join(p.dataDir, KEYS)), set = setKeys(p.env);
+  if (keys || Object.keys(set).length) put("keys", { ...set, ...ourKeys(keys ?? {}) });
   const vault = readDoc(path.join(p.dataDir, "vault.json"));
   if (asVaultFile(vault)) put("vault", vault);
   let bytes = 0;
@@ -409,7 +410,8 @@ export function writeHere(p: Places, j: Joined, mode: Mode, aside: string): { ch
     }
     else if (name === "vault") { if (!asVaultFile(e.v)) continue; write("vault.json", e.v); }
     else if (name === "keys") {
-      storeKeys(p.dataDir, ourKeys(e.v) as Record<string, string>);
+      const had = readDoc(path.join(p.dataDir, KEYS)) ?? {}, set = setKeys(p.env), v = ourKeys(e.v);
+      storeKeys(p.dataDir, pick(v, (k) => k in had || v[k] !== set[k]) as Record<string, string>); // what .env has is not written down twice
       restart = true;
     }
     else {

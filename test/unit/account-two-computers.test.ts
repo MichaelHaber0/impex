@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { loadStoredKeys, setKeys, storeKey } from "../../src/config/keys.ts";
 import { SAVED_LIMITS } from "../../src/public/saved.ts";
 import { owes, type Entry } from "../../src/records/book.ts";
 import { createRecords } from "../../src/records/owner.ts";
@@ -88,8 +90,8 @@ test("vaults made separately both stay where they are, and he is told (E-2263)",
   assert.equal(b.read("vault.json").id, "BBBB");
 });
 
-test("a model key that was changed or removed is so on both computers, what stands in .env goes nowhere, and then it is quiet (E-2264)", async (t) => {
-  const { w, a, b } = await two(t, (x) => { x.write("model-keys.json", { GEMINI_API_KEY: "old-key", GROQ_API_KEY: "gsk_a" }); x.env.MISTRAL_API_KEY = "from-dot-env"; });
+test("a model key that was changed or removed is so on both computers, and then it is quiet (E-2264)", async (t) => {
+  const { w, a, b } = await two(t, (x) => { x.write("model-keys.json", { GEMINI_API_KEY: "old-key", GROQ_API_KEY: "gsk_a" }); });
   assert.deepEqual(b.read("model-keys.json"), { GEMINI_API_KEY: "old-key", GROQ_API_KEY: "gsk_a" });
   a.write("model-keys.json", { GEMINI_API_KEY: "new-key", GROQ_API_KEY: "gsk_a" });
   await save(a, b);
@@ -102,6 +104,41 @@ test("a model key that was changed or removed is so on both computers, what stan
   await save(a, b);
   assert.deepEqual(b.read("model-keys.json"), {}, "the last one too");
   assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
+});
+
+test("the model keys in .env are in the account too, are not written down twice here, and nothing else of .env goes along (E-2277)", async (t) => {
+  const { w, a, b } = await two(t, (x) => {
+    x.write("model-keys.json", { GEMINI_API_KEY: "entered" });
+    Object.assign(x.env, { GEMINI_API_KEY: "older-one-in-dot-env", GROQ_API_KEY: "gsk_dot_env", ANTHROPIC_API_KEY: "paid", IMPEX_API_TOKEN: "token", TELEGRAM_BOT_TOKEN: "bot" });
+  });
+  assert.deepEqual(b.read("model-keys.json"), { GEMINI_API_KEY: "entered", GROQ_API_KEY: "gsk_dot_env" });
+  b.write("model-keys.json", { GEMINI_API_KEY: "entered", GROQ_API_KEY: "gsk_dot_env", MISTRAL_API_KEY: "from-b" });
+  await save(b, a);
+  assert.deepEqual(a.read("model-keys.json"), { GEMINI_API_KEY: "entered", MISTRAL_API_KEY: "from-b" }, "what stands in .env stays only there");
+  b.write("model-keys.json", { GEMINI_API_KEY: "entered", GROQ_API_KEY: "gsk_newer", MISTRAL_API_KEY: "from-b" });
+  await save(b, a, b);
+  for (const c of [a, b]) assert.equal(c.read("model-keys.json").GROQ_API_KEY, "gsk_newer", "a newer key from the other computer counts");
+  a.write("model-keys.json", {});
+  delete a.env.GEMINI_API_KEY;
+  await save(a, b);
+  assert.deepEqual(b.read("model-keys.json"), { GROQ_API_KEY: "gsk_dot_env" }, "removed here, and .env has its own again");
+  b.write("model-keys.json", {});
+  await save(b, a, a, b);
+  assert.deepEqual(b.read("model-keys.json"), { GROQ_API_KEY: "gsk_dot_env" }, "a key in .env is in use there, so it comes back until it is taken out of .env");
+  assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
+});
+
+test("a key that came from the store when IMPEX started does not count as one from .env (E-2277)", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-keys-")), was = { ...process.env };
+  t.after(() => { for (const k of ["IMPEX_DATA_DIR", "GROQ_API_KEY", "MISTRAL_API_KEY"]) if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; fs.rmSync(dir, { recursive: true, force: true }); });
+  delete process.env.GROQ_API_KEY;
+  Object.assign(process.env, { IMPEX_DATA_DIR: dir, MISTRAL_API_KEY: "from-dot-env" });
+  storeKey(dir, "GROQ_API_KEY", "gsk_store");
+  loadStoredKeys();
+  assert.equal(process.env.GROQ_API_KEY, "gsk_store");
+  const set = setKeys(process.env);
+  assert.equal(set.GROQ_API_KEY, undefined);
+  assert.equal(set.MISTRAL_API_KEY, "from-dot-env");
 });
 
 test("a setting an older IMPEX refuses stays with the newer one, and one put back to its default stays so (E-2265)", async (t) => {

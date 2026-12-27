@@ -19,9 +19,9 @@ Status: accepted (2026-12-26, owner: "add save information and all settings a lo
    An older box than the last one, or one that does not open, is refused; when he logs in again himself, an older one is joined and what stands here counts.
    Logging in to an account this computer never had asks first when something of his own is here, because it goes into that account.
 4. **Saved:** settings, how the window looks, notes, skills, lessons, contacts, lists, standing rules, muted alerts, quiet hours, notification
-   settings, the list of connections, the model keys he entered in IMPEX (not those in `.env`), the vault as the sealed file it is, and the newest conversations (200, 1 MB each, 12 MB).
+   settings, the list of connections, the model keys (also those in `.env`, since 2026-12-27: the owner wants "all connectors and models" of his IMPEX in the account; E-2277), the vault as the sealed file it is, and the newest conversations (200, 1 MB each, 12 MB).
    **Stays on the computer:** reminders, schedules and goals (two computers would both carry them out), sign-ins that belong to a device, connections with a
-   token in them, the safeword, what a computer may be controlled by, `.env`, the paid Claude key, records.
+   token in them, the safeword, what a computer may be controlled by, the rest of `.env`, the paid Claude key, records.
    How much IMPEX may do without asking comes along only when he logs in himself, never in the background.
 5. **Only IMPEX's own window** may use `/v1/account` (ADR-0408). A program with the sign-in code could otherwise make an account of its own and carry everything
    away in it. The login of the computer lies in `data/account.key`, sealed to the Windows account; where sealing fails it is not kept.
@@ -36,6 +36,7 @@ Status: accepted (2026-12-26, owner: "add save information and all settings a lo
 - A new password or recovery code does not change the data key: who once had the key and gets hold of a later box can open it. The first guesses of
   every password list are refused, a weak password beyond them is not noticed.
 - Of a conversation continued on two computers at once the newer one stays; the other is in `account-before` (last ten).
+- A model key in `.env` is used by that computer as long as it stands there, so removing it on another computer brings it back; take it out of `.env` first.
 - A box the account does not take whole keeps the newest conversations; the others stay on the computers. A key removed on one computer goes from the
   other's file at its next save, and out of its running IMPEX at the next start.
 - After "Delete account" copies stay in the service's encrypted backups for up to 7 days.
