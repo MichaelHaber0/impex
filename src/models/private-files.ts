@@ -156,6 +156,12 @@ function save(): void {
   try { file?.write([...marks]); } catch { /* the marks hold in this process, and the next write saves them */ }
 }
 
+/** A file that came out of his mailbox: as private as the mail, whatever its ending (a web page or a picture gets no mark by its name). */
+export function markPrivateFile(p: string): void {
+  marks.add(markOf(keyOf(path.resolve(p))));
+  save();
+}
+
 /** Whether this very file is known to hold his private business data. */
 export const isPrivateFile = (p: string): boolean => holdsPrivate(path.resolve(p));
 

@@ -6,7 +6,7 @@ import type { Tool } from "../tools/registry.ts";
 import type { Change, Changes } from "./changes.ts";
 
 export const UNDO_GROUP = "undo";
-export const UNDO_DESCRIPTION = "what you changed in his files and records, and taking it back";
+export const UNDO_DESCRIPTION = "take back what you changed";
 
 const TAIL = "(?:\\s+(?:please|pls|thanks|thank you|now|again|back))*\\s*[.!]*$", HEAD = "^\\W*(?:(?:please|pls|no|oops|wait|sorry|actually|ok|okay)[\\s,.!]+)*(?:(?:can|could) you )?";
 const ANYWAY = new RegExp(`${HEAD}undo (?:it|that|this) anyway${TAIL}`, "i");
@@ -64,6 +64,7 @@ export function undoTools(changes: Changes, o: { now: () => number; inside: (fil
   };
   const undo: Tool<z.infer<typeof undoInput>> = {
     name: "undo_change", group: UNDO_GROUP, risk: "consequential", input: undoInput,
+    noReplay: true, // without ids a second call would take back an older change
     description: "Take back what IMPEX changed: a file gets its old content, an item, note, contact, skill or reminder comes back or goes. Without ids or about: everything the newest message that changed something did. Sent emails and messages cannot be taken back.",
     riskFor: (i) => (pick(i).every((c) => !c.file || o.inside(c.file.path)) ? "reversible" : "consequential"),
     askWhenTainted: () => true, // outside text may not bring back what he took away

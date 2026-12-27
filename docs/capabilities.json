@@ -1833,6 +1833,22 @@
     ]
    },
    "gaps": "Seen with the real service code on this computer and in a real browser, not yet on the live service or in the installed Windows app."
+  },
+  {
+   "id": "undo",
+   "name": "\"Undo that\": take back what IMPEX changed in files, lists, notes, contacts, skills and reminders (ADR-0418)",
+   "status": "partially-verified",
+   "paths": [
+    "src/undo/changes.ts",
+    "src/undo/stores.ts",
+    "src/undo/tools.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/undo.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only; not tried on Windows. Not what commands or connectors change, and not on the public number."
   }
  ]
 }

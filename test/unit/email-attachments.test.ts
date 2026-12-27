@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { createGmailClient, extractText, type Mail, type MailFile } from "../../src/email/gmail.ts";
 import { keepFile, MAX_MAIL_FILE, pickFile } from "../../src/email/files.ts";
 import { emailTools } from "../../src/email/tools.ts";
+import { isPrivateFile } from "../../src/models/private-files.ts";
 import { checkTool } from "../../src/governor.ts";
 import { writeXlsx } from "../../src/tools/builtin/data.ts";
 import { parseMarkdown, toDocx } from "../../src/tools/builtin/docs.ts";
@@ -132,6 +133,35 @@ test("save keeps the file under a free name, never over another; what lands ther
   assert.equal(thirdPartyPath("workspace/downloads/notes.txt"), true);
   assert.match((await s.run({ save: true })).text, /Say which attachment/);
   assert.throws(() => keepFile(Buffer.from("x"), file("a.txt", "x"), undefined), /no place here/);
+});
+
+test("a saved attachment is marked private whatever its ending: a web page or a picture from his mail is as private as the mail", async (t) => {
+  const saveIn = path.join(temp(t), "downloads");
+  const s = setup([file("statement.html", "<p>Balance 1,240</p>"), file("scan.jpg", GREY), file("export.js", "var a = 1;"), file("data.xyz", Buffer.from([1, 0, 2]))], { saveIn, scans: seen });
+  for (const attachment of ["1", "2", "3", "4"]) await s.run({ attachment, save: true });
+  const kept = fs.readdirSync(saveIn);
+  assert.equal(kept.length, 4);
+  for (const f of kept) assert.equal(isPrivateFile(path.join(saveIn, f)), true, f);
+});
+
+test("of a very large file only the beginning is looked at, and that is said: 25 MB of tags took 800 MB of memory", async () => {
+  const page = (mb: number) => file("report.html", `<p>First words</p>${"<i></i>".repeat(mb * 150_000)}<p>Last words</p>`, "text/html");
+  const small = (await setup([page(1)]).run({ attachment: "1" })).text;
+  assert.match(small, /First words[\s\S]*Last words/);
+  assert.doesNotMatch(small, /goes on/);
+  const large = (await setup([page(8)]).run({ attachment: "1" })).text;
+  assert.match(large, /First words[\s\S]*The file goes on; only its beginning is shown/);
+  assert.doesNotMatch(large, /Last words/);
+  const own = extractText({ mimeType: "text/html", body: { data: Buffer.from(`<p>First words</p>${"<i></i>".repeat(1_200_000)}<p>Last words</p>`).toString("base64url") } }).text;
+  assert.match(own, /First words/);
+  assert.doesNotMatch(own, /Last words/, "the mail's own text likewise");
+});
+
+test("a long table and a long text in letters of two bytes are read", async () => {
+  const rows = Array.from({ length: 20_000 }, (_, i) => [`2026-11-${(i % 28) + 1}`, `Customer ${i}`, `Item ${i % 90}`, i * 1.5, "Springfield"]);
+  const s = setup([file("sales.xlsx", writeXlsx({ columns: ["Date", "Customer", "Item", "Amount", "City"], rows }, "Sales")), file("notes.txt", `a${"é".repeat(60_000)}`)]);
+  assert.match((await s.run({ attachment: "1" })).text, /Customer 7 \|[\s\S]*The file goes on/);
+  assert.match((await s.run({ attachment: "2" })).text, /aééé[\s\S]*The file goes on/);
 });
 
 test("reading asks nothing, saving is a change of its own; both stay private and untrusted", () => {

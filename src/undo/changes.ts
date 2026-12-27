@@ -62,6 +62,8 @@ export interface ChangesOptions {
 interface Scope { turn: string; session?: string; tool: string; undoOf?: string; made: Change[]; /** The stores are compared around this call already. */ compares?: true }
 
 const OFFER = ' (Kept for 30 days: "undo that" brings it back.)';
+/** Tools that write his papers; the code tools change files many times a task and have git. */
+const DOCUMENTS = new Set(["write_file", "write_document", "data_table"]);
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const newId = () => randomBytes(4).toString("hex");
 
@@ -239,7 +241,7 @@ export function createChanges(o: ChangesOptions) {
     writing, undo,
     /** A tool's call. When it took something of his away, its answer says how he gets it back. */
     around: <T extends string | { text: string }>(tool: string, run: () => Promise<T> | T) => around(tool, o.touches[tool] ?? [], run, {}, (out, made) => {
-      if (!scope.getStore()?.session || !made.some((c) => c.record?.before !== undefined && c.record.after === undefined && !c.undoOf)) return out;
+      if (!scope.getStore()?.session || !made.some((c) => !c.undoOf && (c.record ? c.record.before !== undefined && c.record.after === undefined : DOCUMENTS.has(tool) && c.file?.before?.kept))) return out;
       return (typeof out === "string" ? out + OFFER : { ...(out as { text: string }), text: out.text + OFFER }) as T;
     }),
     /** A button of the window. */

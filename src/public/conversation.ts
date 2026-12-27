@@ -577,12 +577,12 @@ export class PlatformChat {
           const ft = doc ? ("text" in doc ? doc.text : undefined) : textFile(a);
           // A scanned PDF holds pictures of its pages: the first ones are looked at like pictures sent here (E-2226).
           if (doc && "scan" in doc && canSee && images.length < MEDIA_LIMITS.images) {
-            const pages = await pdfPages(a.bytes, 1, MEDIA_LIMITS.images - images.length + 1), room = MEDIA_LIMITS.images - images.length;
-            const seen = (pages ?? []).slice(0, room).filter(() => this.budget.take(account, "see_image", ALLOWANCES.see_image));
+            const room = MEDIA_LIMITS.images - images.length, pages = (await pdfPages(a.bytes, 1, room + 1)) ?? [];
+            const seen = pages.slice(0, room).filter((p) => typeof p !== "string").filter(() => this.budget.take(account, "see_image", ALLOWANCES.see_image));
             if (seen.length) {
               images.push(...seen);
               marks.push(`[scan ${plainName(a.name ?? "file")}]`);
-              if (pages!.length > seen.length) notes.push(`That PDF is a scan; I looked at its first ${seen.length === 1 ? "page" : `${seen.length} pages`} only. Send the others as pictures.`);
+              if (pages.length > seen.length) notes.push(`That PDF is a scan; I looked at ${typeof pages[0] === "string" ? "one of its pages" : `its first ${seen.length === 1 ? "page" : `${seen.length} pages`}`} only. Send the others as pictures.`);
               continue;
             }
           }

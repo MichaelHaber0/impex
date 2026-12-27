@@ -49,7 +49,7 @@ function isExecutable(b: Buffer): boolean {
 
 function isText(b: Buffer): boolean {
   if (b.includes(0)) return false;
-  try { new TextDecoder("utf-8", { fatal: true }).decode(b.subarray(0, 64 * 1024)); return true; } catch { return false; }
+  try { new TextDecoder("utf-8", { fatal: true }).decode(b.subarray(0, 64 * 1024), { stream: b.length > 64 * 1024 }); return true; } catch { return false; }
 }
 
 interface ZipListing { names: string[]; uncompressed: number; compressed: number; bad?: string }

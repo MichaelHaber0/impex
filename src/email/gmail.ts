@@ -102,8 +102,10 @@ function header(part: GmailPart | undefined, name: string): string | undefined {
   return part?.headers?.find((h) => h.name.toLowerCase() === n)?.value;
 }
 
+/** Of a mail's own text, in base64: 4 MB of it. All of a 24 MB web page took 650 to 880 MB of memory, and the server has 600. */
+const MOST_BODY = 5_600_000;
 function decodeBody(part: GmailPart): string {
-  const bytes = Buffer.from(part.body?.data ?? "", "base64url");
+  const bytes = Buffer.from((part.body?.data ?? "").slice(0, MOST_BODY), "base64url");
   const charset = header(part, "Content-Type")?.match(/charset\s*=\s*"?([^";\s]+)/i)?.[1] ?? "utf-8";
   const decoder = (() => {
     try {

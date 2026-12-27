@@ -11,6 +11,7 @@ import { currentTaskOrigin } from "../brain/initiative.ts";
 import { laterLabel, isNow, laterThan, namesATime, type LaterMail, type LaterResult } from "./later.ts";
 import { localWhen, localZone } from "../shared/local-time.ts";
 import { NotAttempted } from "../tools/outcome.ts";
+import { markPrivateFile } from "../models/private-files.ts";
 import { fetchFile, fileLine, keepFile, pickFile, plain, readMailFile } from "./files.ts";
 import type { Scans } from "../tools/scan.ts";
 
@@ -127,6 +128,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
         const file = pickFile(m.files ?? [], attachment);
         const bytes = await fetchFile(account.client, m.id, file, ctx.signal);
         const kept = save ? keepFile(bytes, file, opts.saveIn) : undefined;
+        if (kept) markPrivateFile(kept);
         let text: string;
         try { text = await readMailFile(bytes, file, { signal: ctx.signal, now: ctx.now(), ...(opts.scans ? { scans: opts.scans } : {}) }); } catch (e) {
           if (!kept || ctx.signal.aborted) throw e;

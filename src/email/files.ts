@@ -16,6 +16,10 @@ import type { GmailClient, MailFile } from "./gmail.ts";
 /** Gmail itself takes no larger mail. */
 export const MAX_MAIL_FILE = 25 * 1024 * 1024;
 const MOST_TEXT = 18_000, DAY = 86_400_000;
+/** What is looked at of a text, web page or calendar: far more than is shown. 25 MB of tags took 800 MB of memory, and the server has 600. */
+const LOOKED_AT = 4 * 1024 * 1024;
+/** What an Office file may unpack to, as for read_document. */
+const OFFICE_BYTES = 64_000_000;
 
 const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 /** A sender chooses the name: one line, and not a long one. */
@@ -45,7 +49,7 @@ const checked = (bytes: Buffer, file: MailFile) => {
   if (!seen.ok) throw new Error(`"${plain(file.name)}" was neither opened nor saved. ${seen.reason}`);
   return seen;
 };
-const cut = (text: string) => (text.length > MOST_TEXT ? `${text.slice(0, MOST_TEXT)}\n[The file goes on; only its beginning is shown.]` : text);
+const cut = (text: string, more = false) => (more || text.length > MOST_TEXT ? `${text.slice(0, MOST_TEXT)}\n[The file goes on; only its beginning is shown.]` : text);
 
 /** The events of an invite, in his own time: what is still to come, or else the last ones. */
 function events(text: string, now: number): string {
@@ -64,11 +68,11 @@ export async function readMailFile(bytes: Buffer, file: MailFile, o: { signal: A
     return o.scans.picture(bytes, plain(file.name), o.signal);
   }
   if (kind === "text") {
-    const text = bytes.toString("utf8").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-    if (/^\s*BEGIN:VCALENDAR/i.test(text)) return events(text, o.now);
-    return cut(/\.html?$/i.test(name) || file.type.startsWith("text/html") ? htmlToText(text, { lines: true }) : text);
+    const more = bytes.length > LOOKED_AT, text = bytes.toString("utf8", 0, LOOKED_AT).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+    if (/^\s*BEGIN:VCALENDAR/i.test(text)) return `${events(text, o.now)}${more ? "\n(Only the beginning of this calendar was read.)" : ""}`;
+    return cut(/\.html?$/i.test(name) || file.type.startsWith("text/html") ? htmlToText(text, { lines: true }) : text, more);
   }
-  const doc = await documentText({ kind: "file", name, mime: mediaType, bytes });
+  const doc = await documentText({ kind: "file", name, mime: mediaType, bytes }, undefined, OFFICE_BYTES);
   if (doc && "text" in doc) return cut(doc.text);
   if (doc?.scan && o.scans) return o.scans.pdf(bytes, { signal: o.signal, goOn: "keep the file with save: true, then read_document with" });
   if (doc && kind === "pdf") throw new Error(doc.scan ? `"${plain(file.name)}" is a scan without text.` : `"${plain(file.name)}" could not be read: it is locked or damaged, or the PDF reader (pdftotext) is missing or busy here. With save: true it is kept, and read_document can try it.`);

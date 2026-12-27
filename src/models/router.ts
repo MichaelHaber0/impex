@@ -508,7 +508,8 @@ export function createRouter(opts: RouterOptions): Router {
     if (ceiling?.tools !== undefined && (parts(req, form, cap).tools?.length ?? 0) > ceiling.tools) over = `at most ${ceiling.tools} tools`;
     const { total, fixed } = sizeOf(req, form, cap);
     const floor = Math.min(total, fixed);
-    const chars = Math.max(Math.min(total, cap), floor);
+    const pictures = e.vision ? Math.min(3, req.messages.reduce((n, m) => n + (m.images?.length ?? 0), 0)) * (opts.registry.get(e.provider).pictureChars ?? 0) : 0;
+    const chars = Math.max(Math.min(total + pictures, cap), floor);
     return { chars, floor, tokens: ledger.estimate(key(e), chars), budget, form, cap, ...(over ? { over } : {}) };
   }
   interface PerRequest {

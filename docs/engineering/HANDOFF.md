@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: "undo that" for files and records (Claude Code, branch claude/project-thread-yj3luv; GitHub 213, 323; E-2232, ADR-0418)
+- Changed: `src/undo/` (journal, stores, tools), `writeChecked` tells the journal, the registry's option `around`, the orchestrator's `command` gets the conversation and may be async, `manageAction` through the journal, `putBack` in five stores.
+- Verified: `undo.test.ts` (14) with real files and stores, scripted models; the tests of the touched parts.
+- Not verified: Windows, a live model with `undo_change`.
+- Trap: a new tool that changes a store needs a row in `TOUCHES` (`src/undo/stores.ts`), or its change cannot be undone. The `load_tools` listing is 7 characters under its limit: a new group has to take its words from others.
+
 ## 2026-12-27: emails for later, and who waits for an answer (Claude Code, branch claude/project-thread-yj3luv; GitHub 332, 217; E-2229, E-2230)
 - Changed: `email_send` takes `at` (`src/email/later.ts`; the mail is frozen in the schedule and sent by code); `followups`, `followup_set` and the weekday look (`src/email/followups.ts`, `Job.check`, preset `waiting-emails`); `GmailClient.threads`/`thread`; `tinyTools` leaves text lengths out of the small-window form.
 - The word "email" alone no longer loads the Drive tools; "my drive" and words about waiting do.
@@ -29,7 +35,8 @@ Format:
 - Verified: `email-attachments`, `read-scan` (real pdftotext and pdftoppm, stand-in models); the whole suite in the PR's check.
 - Not verified: a real mailbox, a real model on a real scan (how often it misreads a digit is not measured), Windows.
 - Trap: with one free Groq key the mail tools' text decides how many mails fit in a request; 63 tokens more and `small-window.test.ts` went round in circles. The words were saved elsewhere in the same tools: keep them short.
-- Open: E-2227, E-2228. Deploy: poppler on the server has pdftoppm; the PC needs it for scanned PDFs only.
+- After the independent review: more kinds of scan are drawn (48 and 140 MB where that fits), a page that cannot be drawn is named, large files are looked at in part, and Groq's `qwen/qwen3.8-27b` is marked as seeing and gets the pictures (`groq.ts`): before, no private scan could be read under strict routing.
+- Open: E-2227, E-2228, E-2233; one real try with a made-up page before GitHub 215 is closed. Deploy: poppler on the server has pdftoppm; the PC needs it for scanned PDFs only.
 
 ## 2026-12-27: release after PR 352 joined: PRs 346, 347, 348, 349, 351 and E-2204 (Claude Code, branch claude/project-thread-t0uwg2)
 - PR 352 is live on the server since 03:36 UTC (d3b5be8f); the owner's PC was offline and still runs bef5c599.
@@ -221,10 +228,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Merged with the big release (8815500c): both sides kept in 28 files. `chat/hub.ts` has two open questions: `state.question` is a yes-or-no approval, `state.wants` is what a task asked. A correction of a site built from outside text keeps that mark (`outside` in `sitebuilder/tools.ts`).
 - Not verified: the owner's PC, a phone (E-1410), pictures at a busy time, anyone but a test looking at a finished site.
 - Open: E-1412 (half in PR 201), E-733 (a rate, not single runs), E-734, E-740. No free id left in the block. Small apps on free models: still slow (18 to 27 min) and one pass in eight; the faults seen are fixed (E-2067 to E-2069, E-2130 to E-2134), the rate afterwards is unknown.
-
-## 2026-12-24: IMPEX for Windows, a download that updates itself (Claude Code, branch claude/project-thread-1og5wy, PR 270; ADR-0412, E-2110, E-2111)
-- Why: the owner wants a download on the site, always the latest version, that updates when it is started.
-- Changed: `src/desktop/app/` (installer and updater, C#), `scripts/build-pc-app.ts`, `scripts/check-pc-app.ts`, `.github/workflows/pc-app.yml`, `deploy/live-pc.json`, installed mode in `main.cjs`, `IMPEX_OWNER_NAME` (`src/shared/owner-name.ts`), the button on the public page.
-- Verified: update logic 261 checks, one with a real Sigstore proof; the rest on a Windows runner in PR 270 (its checks say what passed).
-- Not verified: a person's own PC, the Windows warning, a model's answer in an installed copy.
-- Owner said yes 2026-12-24 23:15Z. Open: the first release BEFORE the page goes on the site, or the button leads nowhere.

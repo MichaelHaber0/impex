@@ -22,13 +22,16 @@ function setup() {
     ...t, clock, folder, asked, file: (name: string) => path.join(folder, name),
     /** The tool calls of one message of his, without the plan a model must make before it builds. */
     async write(...calls: Array<[string, object]>) {
+      const said: string[] = [];
       clock.t += 60_000;
       await t.app.changes!.inTurn(s.id, async () => {
         for (const [name, input] of calls) {
           const r = await t.app.tools.execute({ id: "w", name, input }, { signal: new AbortController().signal, now: () => clock.t, fetch: globalThis.fetch } as never);
           assert.equal(r.isError, false, r.text);
+          said.push(r.text);
         }
       });
+      return said;
     },
     async say(text: string, ...calls: Array<[string, object]>) {
       const steps = [...calls.map(([name, input], i) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: `c${i}`, name, input }] })), ...(calls.length ? [1, 2, 3].map(() => ({ reply: "Okay." })) : [])];
@@ -127,6 +130,18 @@ test("a file gets its old bytes back, whatever they are; a new one goes and can 
   assert.ok(!fs.existsSync(made));
   await s.say("redo");
   assert.equal(fs.readFileSync(made, "utf8"), "hello");
+});
+
+test("a document and a table that replace a file can be taken back too, and the answer offers it", async (t) => {
+  const s = setup(), dir = path.resolve("workspace", `undo-test-${process.pid}`), doc = path.join(dir, "letter.docx"), table = path.join(dir, "out.csv");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(dir, { recursive: true });
+  for (const f of [doc, table]) fs.writeFileSync(f, "the old one");
+  const said = await s.write(["write_document", { path: doc, content: "# New", overwrite: true }], ["data_table", { csv: "name,sum\nA,1\nB,2\n", save_as: table, overwrite: true }]);
+  assert.equal(said.filter((x) => /brings it back/.test(x)).length, 2, said.join("\n"));
+  for (const f of [doc, table]) assert.notEqual(fs.readFileSync(f, "utf8"), "the old one");
+  assert.match(await s.say("undo that"), /out\.csv was changed.*letter\.docx was changed/);
+  for (const f of [doc, table]) assert.equal(fs.readFileSync(f, "utf8"), "the old one");
 });
 
 test("a file that changed again since is left alone until he says anyway", async () => {

@@ -202,6 +202,8 @@ export interface ProviderAdapter {
   readonly id: ProviderId;
   /** The most one request to this provider is made to weigh when nothing better is known. */
   readonly maxRequestChars?: number;
+  /** What a picture counts against this provider's allowance, in characters of text. */
+  readonly pictureChars?: number;
   /** Its answers come in pieces, each told to `alive`: a silence is the model's own, not the wait for a whole answer. */
   readonly streams?: boolean;
   complete(req: AdapterRequest): Promise<AdapterResult>;
