@@ -1337,3 +1337,16 @@ test("in Private a how-to is asked of a model that may not train on it", async (
   await d.brains[0]!.ev.call({ id: "l", name: "learn", args: { task: "draw a person" } });
   assert.equal(secret, true);
 });
+test("before the user has chosen between Live and Private, a how-to is asked as in Private (review of PR 401)", async (t) => {
+  let secret: boolean | undefined, ev: BrainEvents | undefined;
+  const brain = { kind: "private", hear() {}, micOff() {}, see() {}, tell() {}, close() {} } as Brain;
+  const session = openDive("s2", { screen: { x: 0, y: 0, w: 1001, h: 501 }, screens: 1, own: [7] }, {
+    store: createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-"))), logger: { info() {}, warn() {}, error() {}, debug() {}, redact: (x: string) => x } as never,
+    autonomy: () => "auto", halted: () => undefined, live: () => "no", private: (_a: unknown, _b: unknown, e: BrainEvents) => { ev = e; return brain; }, hands: () => "none", sleep: () => sleep(1),
+    teach: async (_t: string, _s: AbortSignal, p?: boolean) => { secret = p; return "1. Zoom."; },
+  } as never, () => {}, () => {});
+  t.after(() => session.close("x"));
+  session.from({ t: "text", text: "draw a person" });
+  await ev!.call({ id: "l", name: "learn", args: { task: "draw a person" } });
+  assert.equal(secret, true);
+});

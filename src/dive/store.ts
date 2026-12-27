@@ -124,7 +124,7 @@ export function createDiveStore(dataDir: string, o: { now?: () => number; warn?:
     learned(task, how) {
       const kept = disk.read();
       if (!kept.settings.memory) return "Memory is switched off in Dive's settings.";
-      if (containsCredential(`${task}\n${how}`) || claimsPermission(`${task}\n${how}`) || !isSafeLesson(task, how) || NO_WAY_OF_WORKING.test(how)) return "Only the way of working is kept: no addresses, names, keys, permissions, sign-ins, installs, purchases or messages, and nothing about the user. Write it again without them.";
+      if (containsCredential(`${task}\n${how}`) || claimsPermission(`${task}\n${how}`) || !isSafeLesson(task, how) || NO_WAY_OF_WORKING.test(`${task}\n${how}`)) return "Only the way of working is kept: no addresses, names, keys, permissions, sign-ins, installs, purchases or messages, and nothing about the user. Write it again without them.";
       const same = alike(kept.learned, task);
       disk.write({ ...kept, learned: [...kept.learned.filter((l) => l !== same), { task: task.replace(/\s+/g, " "), how, at: new Date(now()).toISOString() }].slice(-MAX_LEARNED) });
       return undefined;
