@@ -28,7 +28,7 @@ const SAID: Readonly<Record<string, readonly [Kind, string, ...string[]]>> = {
   write_file: ["files", "Wrote", "path"], write_document: ["files", "Made a document", "path", "title", "name"], data_table: ["files", "Changed a table", "file", "path"], edit_code: ["files", "Changed", "path"], write_code: ["files", "Wrote", "path"],
   create_artifact: ["files", "Made a file", "name"], workspace_write: ["files", "Wrote", "path"], workspace_edit: ["files", "Changed", "path"], workspace_move: ["files", "Moved", "path", "to"], workspace_make: ["files", "Made a document", "title", "path"], site_build: ["files", "Built a website", "workspace"], site_package: ["files", "Packed a website", "name"], download_file: ["files", "Downloaded", "url"], install_repo: ["files", "Downloaded a program", "repo"], make_animation: ["files", "Made an animation", "filename"], make_sound: ["files", "Made a sound", "filename"],
   make_event: ["files", "Made a calendar file"], make_contact: ["files", "Made a contact card"], make_shortcut: ["files", "Made a shortcut", "name"], generate_image: ["files", "Made a picture", "prompt"], qr_code: ["files", "Made a QR code"],
-  schedule_task: ["reminders", "Set a reminder", "message", "objective"], cancel_schedule: ["reminders", "Cancelled a reminder"], reschedule_reminder: ["reminders", "Moved a reminder"], followup_set: ["reminders", "Set a look at who has not answered"],
+  schedule_task: ["reminders", "Set a reminder", "message", "objective"], leave_by: ["reminders", "Reminder to leave", "about", "event", "to"], cancel_schedule: ["reminders", "Cancelled a reminder"], reschedule_reminder: ["reminders", "Moved a reminder"], followup_set: ["reminders", "Set a look at who has not answered"],
   remember: ["memory", "Noted", "text"], forget: ["memory", "Forgot a note"], memory_correct: ["memory", "Corrected a note", "text"], memory_confirm: ["memory", "Confirmed a note"],
   contact_save: ["memory", "Saved a contact", "name"], contact_note: ["memory", "Noted about a contact", "who", "note"], contact_link: ["memory", "Linked two contacts", "a", "b"], contact_forget: ["memory", "Deleted a contact", "who"],
   save_skill: ["memory", "Saved a skill", "name"], delete_skill: ["memory", "Deleted a skill", "name"],
@@ -37,7 +37,7 @@ const SAID: Readonly<Record<string, readonly [Kind, string, ...string[]]>> = {
   start_goal: ["goals", "Started a goal", "title", "objective"], cancel_goal: ["goals", "Cancelled a goal"], pause_goal: ["goals", "Paused a goal"], resume_goal: ["goals", "Went on with a goal"],
   settings_change: ["settings", "Changed a setting", "changes"], quiet_hours: ["settings", "Set quiet hours", "hours"], notification_preferences: ["settings", "Changed what you are told of"], set_timezone: ["settings", "Set your time zone", "zone"],
   rule_set: ["settings", "Set a standing rule", "text", "rule"], rule_lift: ["settings", "Lifted a standing rule"], authorize: ["settings", "Kept a permission", "scope"], revoke_authorization: ["settings", "Took back a permission"], connect_service: ["settings", "Connected a service", "service"], disconnect_service: ["settings", "Disconnected a service", "service"],
-  owed: ["records", "Money owed"], spending: ["records", "Spending"], habit: ["records", "Habit"], time_log: ["records", "Time worked"], saved_links: ["records", "Saved link"], journal: ["records", "Journal"],
+  owed: ["records", "Money owed"], spending: ["records", "Spending"], habit: ["records", "Habit"], time_log: ["records", "Time worked"], saved_links: ["records", "Saved link"], journal: ["records", "Journal"], writing_style: ["memory", "Writing style", "rule"], meeting_keep: ["records", "Kept meeting notes", "title"], meeting_notes: ["records", "Meeting notes", "words", "item"],
   web_act: ["other", "Acted on a website"], undo_change: ["other", "Took back a change", "about"], data_backup: ["other", "Backup", "action"], run_command: ["other", "Ran a command", "command"], shell: ["other", "Ran a command", "command"], server_shell: ["other", "Ran a command on the server", "command"], git: ["other", "Ran git", "args"],
 };
 /** How IMPEX works on a task: no result he would ask for. */
@@ -65,6 +65,10 @@ function words(s: StepRecord, changed: () => string | undefined): [Kind, string]
   if (s.tool === "schedule_task") {
     const when = /^(?:Scheduled|Already scheduled as) \[[\w-]+\] (.{3,120}?)(?: \(\d{4}-\d\d-\d\dT|: )/.exec(s.output)?.[1];
     return [kind, `${did}: ${short(flat(input.message ?? input.objective))}${when ? ` (${when})` : ""}`];
+  }
+  if (s.tool === "leave_by" && s.ok) {
+    const when = /^(?:Scheduled|Already scheduled as) \[[\w-]+\] (.{3,120}?)(?: \(\d{4}-\d\d-\d\dT|: )/.exec(s.output)?.[1];
+    if (!when) return [kind, input.home !== undefined || input.work !== undefined ? "Changed the saved home or work address" : "Worked out when to leave"];
   }
   // A list and what went on it are both worth saying, of all else the first thing that is there.
   const found = keys.filter((k) => flat(input[k])), about = BOTH.has(s.tool) ? found : found.slice(0, 1);

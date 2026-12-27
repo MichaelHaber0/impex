@@ -95,7 +95,7 @@ export function keptFileTools(o: { tenant: Tenant; conversation: string; web: We
         const text = o.tenant.fileText(f.id);
         if (text === undefined) throw new Error("That file is gone. Ask the user to send it again.");
         o.web.tainted = true;
-        return { text: o.web.wrap(`file ${plainName(f.name)}`, find && !part && text.length > READ_CHARS ? passages(text, find, READ_CHARS) : partOf(text, part ?? 1)) };
+        return { text: o.web.wrapFile(plainName(f.name), find && !part && text.length > READ_CHARS ? passages(text, find, READ_CHARS) : partOf(text, part ?? 1)) };
       },
     },
     forget: {

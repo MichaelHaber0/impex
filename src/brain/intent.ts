@@ -5,11 +5,14 @@ import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import type { ToolGroup } from "../tools/registry.ts";
 import { aboutShortcuts, asksForShortcut } from "../shortcuts/asked.ts";
 import { LINK_WORDS } from "../shared/link-words.ts";
+import { STYLE_WORDS } from "../shared/mail-style-words.ts";
+import { MEETING_WORDS } from "../shared/meeting-words.ts";
 import { aboutModelTest } from "../shared/model-test-words.ts";
 import { MONEY_WORDS } from "../shared/money-words.ts";
 import { MOVING_OR_SOUND } from "../shared/moving-words.ts";
 import { NEWS_WORDS } from "../shared/news-words.ts";
 import { PICTURE_WORDS } from "../shared/picture-words.ts";
+import { LEAVE_WORDS } from "../shared/leave-words.ts";
 import { PLACE_WORDS } from "../shared/place-words.ts";
 import { PROGRAM_WORDS } from "../shared/program-words.ts";
 import { aboutSong } from "../shared/song-words.ts";
@@ -61,10 +64,10 @@ const HINTS: Record<string, { test(text: string): boolean }> = {
   self: /\b(tell claude|report (it|this|that|the (bug|problem|error)) to claude|(have|get|ask) claude to|claude (should )?(fix|look at)|your(self| own)? ?(code|source|program|software)|(edit|change|improve|update|upgrade|modify|fix|rewrite|extend|patch|restart|rebuild) (yourself|impex)|(edit|change|improve|update|upgrade|modify|fix|rewrite|extend) your (own )?(code|source|ui|interface|website|window|tools?|prompt|design|look)|self[- ]?(edit|update|modif\w+|upgrade|improve\w*)|impex('s)? (code|source|ui|repo|window|website)|to (yourself|impex)\b|undo (your|the) (last )?(change|update|edit)s?)\b/i,
   library: /\b(skill library|find a skill|search (the )?skills|plugins?|last time|earlier conversation|past conversations?|we (discussed|talked about)|what did (i|we) (say|ask|decide)|remember when|do you remember)\b/i,
   bills: /\b(?:bills?|what(?:['’]s| is| do i have| have i got)? (?:coming )?due|(?:do|did) i (?:owe|have to pay|pay)|i owe|(?:subscription|membership|domain|trial|insurance|policy|registration)s? (?:renew\w*|expir\w*|end\w*|due)|renew\w*|(?:my|any|free) (?:subscriptions?|trials?|packages?|parcels?|deliver(?:y|ies))|return windows?|overdue|payments? due|deliver(?:y|ies) (?:coming|arriving|due))\b/i,
-  meetings: /\b(?:(?:prep(?:are)?|brief|catch|fill) (?:me|us) (?:up |in )?(?:\d+ min(?:ute)?s? )?(?:for|on|before|about|with)|get me ready for|meeting (?:prep\w*|briefs?)|(?:briefs?|prep\w*) (?:for|before) (?:my|each|every|the|our)|before i (?:talk|speak|meet|see|call)|(?:about to|gonna|going to) meet|who(?:['’]s| is| am i| will be) (?:coming to|meeting|in|at|attending) (?:my|the|our|with|next|tomorrow))\b/i,
+  meetings: either(/\b(?:(?:prep(?:are)?|brief|catch|fill) (?:me|us) (?:up |in )?(?:\d+ min(?:ute)?s? )?(?:for|on|before|about|with)|get me ready for|meeting (?:prep\w*|briefs?)|(?:briefs?|prep\w*) (?:for|before) (?:my|each|every|the|our)|before i (?:talk|speak|meet|see|call)|(?:about to|gonna|going to) meet|who(?:['’]s| is| am i| will be) (?:coming to|meeting|in|at|attending) (?:my|the|our|with|next|tomorrow))\b/i, MEETING_WORDS),
   undo: /\b(undo|redo|revert|restore|roll(?:ed)? back|(?:put|bring|get|want|give me) (?:[\w.'-]+ ){1,8}?back\b|(?:as|how|what|way) it was|(?:old|previous|earlier) version|what (?:\w+ ){0,3}?(?:did|have) you (?:just |already |even )?(?:change|delete|remove|overwrite|d[io]|done|been doing|been up to|sen[dt]|save|sched|remember|note)\w*|(?:did|have) you (?:\w+ )?(?:sen[dt]|e-?mail|text|save|schedule|delete|change|cancel)\w*|while i was (?:away|out|gone|asleep|sleeping)|your (?:activity|history)|you (?:deleted|removed|overwrote|changed|cleared) (?:the wrong|my))\b/i,
   // Drive and the emails that wait for an answer (E-2230); searching and sending mail need no group, so the word "email" alone loads nothing.
-  email: /\b((?:google|my|our|his|the|shared) drive|(?:waiting|waits?) (?:on|for) (?:me|him|her|them|whom?|my (?:reply|answer|response)|an? (?:reply|answer|response))|(?:am|are|was|were) (?:i|we) (?:still )?waiting (?:on|for)|follow[- ]?ups?|(?:haven['’]?t|hasn['’]?t|have not|has not|didn['’]?t|did not|never|not) (?:yet )?(?:replied|reply|answered|answer|responded|respond|(?:heard|written|write|wrote|gotten|got|get) back)|(?:need|have|owe|supposed) (?:\w+ )?(?:to )?(?:reply|answer|respond|a reply|an answer)|unanswered|(?:who|whom) (?:do|should) i (?:still )?(?:owe|reply|answer|write)|ghost(?:ed|ing) me)\b/i,
+  email: either(/\b((?:google|my|our|his|the|shared) drive|(?:waiting|waits?) (?:on|for) (?:me|him|her|them|whom?|my (?:reply|answer|response)|an? (?:reply|answer|response))|(?:am|are|was|were) (?:i|we) (?:still )?waiting (?:on|for)|follow[- ]?ups?|(?:haven['’]?t|hasn['’]?t|have not|has not|didn['’]?t|did not|never|not) (?:yet )?(?:replied|reply|answered|answer|responded|respond|(?:heard|written|write|wrote|gotten|got|get) back)|(?:need|have|owe|supposed) (?:\w+ )?(?:to )?(?:reply|answer|respond|a reply|an answer)|unanswered|(?:who|whom) (?:do|should) i (?:still )?(?:owe|reply|answer|write)|ghost(?:ed|ing) me)\b/i, STYLE_WORDS),
   schedule: /\b(snooz\w*|postpon\w*|re-?schedul\w*|(move|push|shift|bump) (it|that|this|my|the)|(remind|tell|ask) me (again|later)|(am|are|when|if) (i|we) (\w+ )?(free|busy|available)|availab\w+|free (time|slots?)|double[- ]?book\w*|clash\w*|overdue|deadlines?|due|to-?do|(tick|cross|check)(ed)? off|grocer(y|ies)|shopping|checklist|(my|the|a|new) (\w+ )?list\b|calendar|my (day|week|schedule|meetings?)|meetings?|appointments?|events?|remind(er)?s?|schedul\w*|every (day|morning|evening|night|hour|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+ ?(min|minutes?|hours?))|tomorrow|tonight|daily|weekly|hourly|alarm|timer|later today|in \d+ ?(min|minutes?|hours?|days?)|at \d{1,2}(:\d{2})? ?(am|pm)?|watch|monitor|keep an eye|let me know when|tell me when|notify me|alert me|whenever|as soon as|goes down|is down|comes back up|price (drops|changes)|cancel (the|my)|briefing)\b/i,
 };
 
@@ -146,7 +149,7 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   if (names.has("schedule") && !wanted.includes("schedule") && WATCH_WORDS.test(t)) wanted.push("schedule");
   if (!CODING_TASK.test(t)) {
     if (names.has("world") && !wanted.includes("world") && (PICTURE_WORDS.test(t) || MONEY_WORDS.test(t) || NEWS_WORDS.test(t))) wanted.push("world");
-    if (names.has("lookup") && !wanted.includes("lookup") && PLACE_WORDS.test(t)) wanted.push("lookup"); // "sushi near union square" (E-1851)
+    if (names.has("lookup") && !wanted.includes("lookup") && (PLACE_WORDS.test(t) || LEAVE_WORDS.test(t))) wanted.push("lookup"); // "sushi near union square" (E-1851)
   }
   // A request that is plainly about code mentions invoices, totals, packages and folders as the thing it builds, and
   // everyday words must not load the data, lookup, goals, machines and browser tools on top of the coding ones: on the

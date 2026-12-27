@@ -1,0 +1,32 @@
+# Would the server take what deploy/live.json names? Seconds, and before the merge instead of after it (ADR-0409).
+# A file of its own: the server judges check.yml as a whole, and a commit that still names an older one must be able to get green there.
+name: live
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited] # edited: the title is part of the question
+
+permissions:
+  contents: read
+  actions: read # the runs of the commit that is to go live
+  pull-requests: read # the title
+
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # with every branch as it is now: a job that is run again keeps the old merge commit
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: node deploy/updater/check-live.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}

@@ -249,6 +249,17 @@ test("E-1441: a file that carries instructions gets nothing done in a later mess
   assert.equal(s.platform.store.tenant(s.account).memories().length, 0);
 });
 
+test("E-2331: after a page was read, no number goes out of a file into a search, with the file sent now or opened again", async (t) => {
+  const s = chat(t, ({ req, can }) => {
+    const from = req.messages.findLastIndex((m) => m.role === "user" && /company|again/.test(m.text)), done = req.messages.slice(from).filter((m) => m.role === "tool").length;
+    if (!can("web_search")) return { text: "ok" };
+    const steps: [string, object][] = [...(/again/.test(req.messages[from]!.text) ? [["read_file", {}] as [string, object]] : []), ["web_search", { query: "Northwind Robotics" }], ["web_search", { query: "Northwind 185000" }], ["web_search", { query: "Northwind reviews" }]];
+    return steps[done] ? { tools: [steps[done]] } : { text: req.messages.slice(from).filter((m) => m.role === "tool").map((m) => (/a number or a code/.test(m.text) ? "refused" : "went")).join(" ") };
+  });
+  assert.match((await s.say("look up the company in this contract online", [doc("contract.txt", "Contract with Northwind Robotics. Salary 185000.")])).reply, /^went refused went/);
+  assert.match((await s.say("open the contract again and search the web for that company")).reply, /^went went refused went/);
+});
+
 test("E-1441: kept files are sealed, counted, exported, limited to the newest, and gone when the person says so or deletes the chat", async (t) => {
   const s = chat(t, ({ req, can }) => req.messages.at(-1)!.role === "tool" ? { text: given(req) } : can("forget_file") ? { tools: [["forget_file", { name: "Lease" }]] } : { text: "ok" });
   const mine = s.platform.store.tenant(s.account);

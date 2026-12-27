@@ -56,9 +56,10 @@ const actionPatterns: Array<{ claim: RegExp; tool: RegExp }> = [
 ];
 
 /** What a step did, by name: iphone_do is thirteen actions in one tool, so "alarm" proves an alarm and nothing else (ADR-0316). */
-const did = (step: { tool: string; input: unknown }): string => {
+const did = (step: { tool: string; input: unknown; head?: string }): string => {
   const action = step.tool === "iphone_do" ? (step.input as { action?: unknown } | undefined)?.action : undefined;
   if (step.tool === "followup_set" && /^(?:later|morning_check_on)$/.test(String((step.input as { as?: unknown } | undefined)?.as))) return "followup_later"; // E-2230
+  if (step.tool === "leave_by") return /^(?:Scheduled|Already scheduled as) \[/m.test(step.head ?? "") ? "schedule_task" : step.tool; // it may only have told the time (ADR-0441)
   const at = step.tool === "email_send" ? (step.input as { at?: unknown } | undefined)?.at : undefined; // a mail for later has not gone out (E-2229)
   return typeof action === "string" ? `iphone_${action}` : typeof at === "string" && !isNow(at) ? "email_later" : step.tool;
 };
@@ -125,6 +126,8 @@ export function missingActionEvidence(said: string, successfulSteps: readonly { 
 export interface ActionReceipt {
   tool: string;
   input: unknown;
+  /** How its answer begins, for a tool that may or may not have set something. */
+  head?: string;
   changes?: boolean;
 }
 

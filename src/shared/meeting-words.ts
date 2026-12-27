@@ -1,0 +1,5 @@
+// Words that a message about the notes of a meeting is known by on both lines (ADR-0439).
+/** The two tools (meeting-notes.ts); here so that the public line's checks can name them without loading it. */
+export const MEETING_TOOLS = ["meeting_keep", "meeting_notes"] as const;
+/** He asks for notes to be kept: after text from others, a page does not write in his notes. */
+export const MEETING_WORDS = /\b(?:(?:meeting|call|session|standup|stand-up|interview|1[: ]1|one-on-one|kick-?off|sync)\b[^.!?\n]{0,60}\b(?:notes?|minutes|recap|summar\w+|transcript|recording)|(?:notes?|minutes|recap|summar\w+|transcript|recording|recorded)\b[^.!?\n]{0,60}\b(?:meetings?|calls?|session|standup|interview|kick-?off|sync|talk with)|meeting (?:notes|minutes)|action items?|(?:what|which)(?: \w+)? (?:did|have|had) (?:we|i|they) (?:\w+ )?(?:decided?|agreed?|settled?)\b|(?:did|have) we (?:decided?|agreed?)\b|what we (?:decided|agreed)|(?:owe|to do|open|left|outstanding|promised?)\b[^.!?\n]{0,30}\b(?:from|after|in|of) (?:[\w'’]+ ){0,3}(?:meetings?|calls?))\b/i;
