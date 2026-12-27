@@ -51,6 +51,8 @@ export interface PlatformConfig {
   testSleep?: (ms: number) => Promise<unknown>;
   /** How public tools reach the web (tests pass a stub); default: fetchPublic through the server's egress proxy. */
   webFetch?: typeof fetch;
+  /** The service that signs iPhone shortcuts (ADR-0384); without it people get the words for Apple's own builder. */
+  shortcutSigner?: string;
   /** Recordings written down a day for everybody together (default: what the free speech service allows). */
   hearsADay?: number;
   /** Writes down voice notes (ADR-0170); also settable later as `platform.chat.speech`. */
@@ -89,7 +91,7 @@ export function createPlatform(c: PlatformConfig) {
   let guess: (account: string) => string | undefined = () => undefined;
   const plans = new PlanDesk({ state, jobs, likely: (account) => guess(account), fetch: c.webFetch ?? publicFetch, ...(c.now ? { now: c.now } : {}) });
   const chat = new PlatformChat({ plans, store, state, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs, ...(mail ? { mail } : {}),
-    ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}), ...(feedback ? { feedback } : {}) });
+    ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.shortcutSigner ? { signer: c.shortcutSigner } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}), ...(feedback ? { feedback } : {}) });
   chat.memoryLimit = c.memoryLimit ?? 180 * 1024 * 1024;
   const modelTest = c.accounts.attach((db) => new ModelTest({ db, accounts: c.accounts, gate, providers: c.providers ?? (() => undefined), zone: (account) => state.zone(account),
     ...(c.now ? { now: c.now } : {}), ...(c.testSleep ? { sleep: c.testSleep } : {}), ...(c.log ? { log: c.log } : {}) }));

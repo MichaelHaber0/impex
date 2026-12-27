@@ -126,17 +126,20 @@ test("pictures go only to models that can see; the others are told a picture was
 });
 
 test("the router sends a request with pictures to a model that sees first, and strips them for one that does not", async () => {
-  const groq = new FakeProvider("groq", [{ reply: "I cannot see it." }]);
+  const groq = new FakeProvider("groq", [{ fail: { status: 500 } }, { reply: "I cannot see it." }, { reply: "I cannot see it." }]);
   const { app } = testApp({ gemini: [{ reply: "A cat." }] });
   const first = await app.router.complete({ system: "s", messages: [{ role: "user", text: "what is this?", images: [PIC] }], maxTokens: 100, sessionId: "v" });
   assert.equal(first.provider, "gemini");
   assert.equal(app.router.canSee(), true);
-  // only a blind model available: it gets the note instead of the picture
+  // Groq's own seeing model comes before its blind ones (E-2226); when it fails, a blind one gets the note instead of the picture
   const blind = testApp({ groq: [{ reply: "I cannot see it." }] }, {}, { adapters: [groq] });
-  assert.equal(blind.app.router.canSee(), false);
+  assert.equal(blind.app.router.canSee(), true);
   await blind.app.router.complete({ system: "s", messages: [{ role: "user", text: "what is this?", images: [PIC] }], maxTokens: 100, sessionId: "v" });
-  assert.equal(groq.calls[0]!.messages[0]!.images, undefined);
-  assert.match(groq.calls[0]!.messages[0]!.text, /cannot see images/);
+  assert.equal(groq.calls[0]!.model.id, "qwen/qwen3.8-27b");
+  assert.equal(groq.calls[0]!.messages[0]!.images?.length, 1);
+  assert.notEqual(groq.calls[1]!.model.id, "qwen/qwen3.8-27b");
+  assert.equal(groq.calls[1]!.messages[0]!.images, undefined);
+  assert.match(groq.calls[1]!.messages[0]!.text, /cannot see images/);
 });
 
 test("Gemini receives a picture as an image block, in a user turn and inside a tool result", async () => {

@@ -133,6 +133,10 @@ test("attachments are typed by their bytes, programs are refused, archives are c
     assert.equal(r.ok, false); assert.match(r.reason!, /program/);
   }
   assert.match(inspectAttachment(Buffer.alloc(MAX_ATTACHMENT_BYTES + 1), "big.pdf").reason!, /10 MB/);
+  // A name keeps the letters of its language; what a shell or a disk reads as more than a name goes, and it fits every disk.
+  const named = (name: string) => inspectAttachment(Buffer.from("%PDF-1.7\n..."), name).name;
+  assert.deepEqual(["Müllers Straße.pdf", "快捷方式.pdf", "Mom's Route.pdf", "a\u202Efdp.exe", "$(id);`x`|y.pdf"].map(named), ["Müllers Straße.pdf", "快捷方式.pdf", "Moms Route.pdf", "a_fdp.pdf", "__id___x__y.pdf"]);
+  assert.ok(Buffer.byteLength(named(`${"漢".repeat(100)}.pdf`)) <= 200);
   const docx = inspectAttachment(zip([["[Content_Types].xml", Buffer.from("<x/>")], ["word/document.xml", Buffer.from("<w/>")]]), "Plan.docx");
   assert.deepEqual([docx.ok, docx.kind, docx.entries], [true, "docx", 2]);
   assert.equal(inspectAttachment(zip([["a.csv", Buffer.from("a,b")]]), "data.zip").kind, "zip");

@@ -57,6 +57,25 @@
    "gaps": "In live runs 55 to 80 percent of calls were refused or timed out, so jobs finish but unreliably; capacity depends on the day (ADR-0175). Of the 18 everyday jobs that can be tested without a key, 14, 11 and 13 passed in three runs on 2026-12-22 and 12-23 (docs/evals/everyday-live-2026-12-2*.md). Not a defect to fix in code alone."
   },
   {
+   "id": "own-model-server",
+   "area": "models",
+   "name": "Open models on the owner's own free Oracle server",
+   "status": "partially-verified",
+   "paths": [
+    "deploy/model-host/gateway.mjs",
+    "deploy/model-host/create.sh",
+    "src/models/own-server.ts",
+    "src/models/own-probe.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/own-model-server-adr0416.test.ts"
+    ]
+   },
+   "liveEvidence": "2026-12-27: every model of the list answered on an Arm machine through IMPEX's adapter (docs/evals/own-models-2026-12-27.md); install.sh ran on Ubuntu 24.04 on Arm; IMPEX answered through the gateway with nothing else switched on.",
+   "gaps": "create.sh ran only against a stand-in for Oracle's program: no Oracle account was used. Speed on Oracle's two cores is not measured."
+  },
+  {
    "id": "keyed-free-providers",
    "area": "models",
    "name": "Keyed free providers (Groq, Gemini, Cerebras, OpenRouter, Mistral, NVIDIA, Vaaya, OrcaRouter, Zro)",
@@ -489,7 +508,7 @@
   {
    "id": "mail-tools",
    "area": "tools",
-   "name": "Gmail and mail tools: search, draft, send, several accounts",
+   "name": "Gmail and mail tools: search, attachments, scans, draft, send, several accounts",
    "status": "partially-verified",
    "paths": [
     "src/email",
@@ -498,7 +517,9 @@
    "checks": {
     "units": [
      "test/unit/gmail.test.ts",
-     "test/unit/email-tools.test.ts"
+     "test/unit/email-tools.test.ts",
+     "test/unit/email-attachments.test.ts",
+     "test/unit/read-scan.test.ts"
     ]
    },
    "gaps": "Mock mailbox only; test/live/gmail.live.test.ts is opt-in and needs a real account."
@@ -1214,6 +1235,35 @@
    "gaps": "Tested against a pretend iPhone only. It cannot see the screen or tap inside other apps."
   },
   {
+   "id": "make-iphone-shortcuts",
+   "area": "channels",
+   "name": "Makes the iPhone shortcut or automation somebody asks for, as a signed file with a name and a description, and explains one they share, on the owner's line and the public number (ADR-0384)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shortcuts/plan.ts",
+    "src/shortcuts/steps.ts",
+    "src/shortcuts/file.ts",
+    "src/shortcuts/tools.ts",
+    "src/public/shortcuts.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/shortcut-plan.test.ts",
+     "test/unit/shortcut-tools.test.ts",
+     "test/unit/shortcut-public.test.ts",
+     "test/unit/shortcut-owner.test.ts",
+     "test/unit/shortcut-evidence.test.ts"
+    ]
+   },
+   "issues": [
+    "E-1651",
+    "E-1652",
+    "E-1654"
+   ],
+   "gaps": "Free models and the free signer were used for real in a container (docs/evals/shortcuts-live-2026-12-24.md: of new wishes 12 of 16, 15 of 24, 8 of 24 and 6 of 12 fully right). No real iPhone has added or run one, and the deployed pool of models was not measured.",
+   "owner": "Claude Code"
+  },
+  {
    "id": "cross-channel-continuity",
    "area": "channels",
    "name": "One conversation and its goals across Telegram, iMessage, email and web",
@@ -1828,7 +1878,7 @@
      "test/unit/account-window.test.ts"
     ]
    },
-   "gaps": "Seen with the real service code on this computer and in a real browser, not yet on the live service or in the installed Windows app."
+   "gaps": "Create, seal with Windows, restart, log in and delete were seen in the installed Windows app 1.0.47 against the live service (scripts/check-pc-login.ts, after each release). Not tried there: the recovery code, a password change, a second computer."
   },
   {
    "id": "model-stress-test",

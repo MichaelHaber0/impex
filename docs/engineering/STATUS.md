@@ -42,9 +42,9 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 | Where | Runs `main` | Since (UTC) | Way back |
 |-|-|-|-|
 | Owner's PC (folder `impex-core` on the Desktop, no longer under OneDrive; Node 24.24) | bef5c59 | 2026-12-27 01:24 | quit the window, `git reset --hard 4c88a41c` in that folder, move `data\self-heal` aside, start again. Copy of `.env` and `data/`: `pc-predeploy-20261227T012333Z` in the PC's backups folder |
-| Server, owner's agent (`impex.service`) | e7e4045 | 2026-12-27 04:55 | by itself (updater), or the release folder `owner-d3b5be8fc047` before it; `.env` stays as it is |
+| Server, owner's agent (`impex.service`) | 82e54c0 | 2026-12-27 08:05 | by itself (updater), or the release folder `owner-e7e4045c054b` before it; `.env` stays as it is |
 | Server, public iMessage line and its broker | 273d91a | 2026-12-26 22:52 | `"line"` on df7c4370 in `deploy/live.json`, by the updater |
-| Server, public website (`impex-public.service`) | e7e4045 | 2026-12-27 05:04 | by itself (updater); public AI is off there, its broker is still 0cbd3cd |
+| Server, public website (`impex-public.service`) | 82e54c0 | 2026-12-27 08:20 | by itself (updater); public AI is off there, its broker is still 0cbd3cd |
 
 - **"Not deployed" in an older row, entry or pull request is out of date when its change is on `main` before these commits.** Check:
   `git merge-base --is-ancestor <commit> <what runs there>`. Deployed is not live-verified: see "Verified capabilities vs not".

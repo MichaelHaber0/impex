@@ -10,7 +10,7 @@ const MAX_ZIP_RATIO = 100;
 
 export type AttachmentKind =
   | "pdf" | "png" | "jpeg" | "gif" | "webp" | "heic" | "mp4" | "mov" | "m4a" | "mp3" | "wav" | "caf"
-  | "docx" | "xlsx" | "pptx" | "zip" | "text" | "unknown";
+  | "docx" | "xlsx" | "pptx" | "zip" | "shortcut" | "text" | "unknown";
 
 export interface InspectedAttachment {
   ok: boolean;
@@ -33,7 +33,7 @@ const MEDIA: Record<AttachmentKind, [string, string]> = {
   docx: ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"],
   xlsx: ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"],
   pptx: ["application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"],
-  zip: ["application/zip", ".zip"], text: ["text/plain", ".txt"], unknown: ["application/octet-stream", ".bin"],
+  zip: ["application/zip", ".zip"], shortcut: ["application/octet-stream", ".shortcut"], text: ["text/plain", ".txt"], unknown: ["application/octet-stream", ".bin"],
 };
 const TEXT_EXT = /\.(?:txt|md|csv|tsv|json|jsonl|xml|ya?ml|toml|ini|log|html?|css|[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|ps1|sql|r|lua|ics|vcf)$/i;
 
@@ -49,7 +49,7 @@ function isExecutable(b: Buffer): boolean {
 
 function isText(b: Buffer): boolean {
   if (b.includes(0)) return false;
-  try { new TextDecoder("utf-8", { fatal: true }).decode(b.subarray(0, 64 * 1024)); return true; } catch { return false; }
+  try { new TextDecoder("utf-8", { fatal: true }).decode(b.subarray(0, 64 * 1024), { stream: b.length > 64 * 1024 }); return true; } catch { return false; }
 }
 
 interface ZipListing { names: string[]; uncompressed: number; compressed: number; bad?: string }
@@ -107,15 +107,23 @@ function sniff(b: Buffer, declaredName: string): AttachmentKind {
     }
     return "zip";
   }
+  // An iPhone shortcut (ADR-0384): signed (an Apple archive that is signed, not encrypted), or the plain property list inside one.
+  if (starts(b, [0x41, 0x45, 0x41, 0x31, 0, 0, 0, 0]) || (ascii(b, 0, "bplist00") && b.includes("WFWorkflowActions"))) return "shortcut";
   if (isText(b) && (TEXT_EXT.test(declaredName) || b.length > 0)) return "text";
   return "unknown";
 }
 
 /** Inspects one received attachment. `ok: false` means do not save it; tell the owner `reason`. */
-export function inspectAttachment(bytes: Buffer, declaredName = "attachment", declaredType = ""): InspectedAttachment {
-  const base = path.basename(declaredName.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "").replace(/[^\w.\- ]/g, "_").trim().slice(0, 100) || "attachment";
-  if (bytes.length > MAX_ATTACHMENT_BYTES) {
-    return { ok: false, reason: "The file is over 10 MB, the most iMessage files IMPEX takes.", kind: "unknown", mediaType: MEDIA.unknown[0], name: base, mismatch: false };
+export function inspectAttachment(bytes: Buffer, declaredName = "attachment", declaredType = "", max = MAX_ATTACHMENT_BYTES): InspectedAttachment {
+  // Letters of every language stay ("快捷方式" is a name, "____" is none), nothing a shell reads as more than a name does.
+  let base = "";
+  for (const c of path.basename(declaredName.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f'’]/g, "").replace(/[^\p{L}\p{M}\p{N}_.\- ]/gu, "_").trim()) {
+    if (base.length >= 100 || Buffer.byteLength(base + c) > 180) break; // a disk counts bytes
+    base += c;
+  }
+  base ||= "attachment";
+  if (bytes.length > max) {
+    return { ok: false, reason: `The file is over ${Math.round(max / 1024 / 1024)} MB, the most IMPEX takes.`, kind: "unknown", mediaType: MEDIA.unknown[0], name: base, mismatch: false };
   }
   if (isExecutable(bytes)) {
     return { ok: false, reason: "That file is a program. IMPEX never saves or runs programs sent by message.", kind: "unknown", mediaType: MEDIA.unknown[0], name: base, mismatch: true };

@@ -21,7 +21,8 @@ means someone ran it against the real service and the result is in `docs/enginee
 ## Capabilities by what they cost
 
 **Free, no account (no key):** the offline checks (`npm run check`), the web chat and the CLI on a machine Michael already owns,
-local models through Ollama (the PC's own hardware), reading the web (`fetch_url`, `web_search`), the Business OS in dry run,
+local models through Ollama (the PC's own hardware), the owner's own model server (`modelhost`, ADR-0416: an Oracle Always Free machine;
+its setup stops before anything above the free amount), reading the web (`fetch_url`, `web_search`), the Business OS in dry run,
 memory, skills, schedules and goals. Keyless model endpoints (ovh, llm7, pollinations, kilo, zen) answer at no charge but with
 tight shared limits and, for some, terms that allow them to read or train on prompts; IMPEX keeps private business data off them
 (ADR-0109).

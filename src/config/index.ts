@@ -3,7 +3,7 @@ import { isCopy } from "../setup/installed.ts";
 import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
-import { FREE_PROVIDERS, gatewayRefusal, resolveBaseUrl, isClaudeModel, isFreeOpenRouterModel, type FreeProviderId } from "../models/free-providers.ts";
+import { FREE_PROVIDERS, gatewayRefusal, modelHostOf, resolveBaseUrl, isClaudeModel, isFreeOpenRouterModel, type FreeProviderId } from "../models/free-providers.ts";
 import { isEmailAddress } from "../shared/address.ts";
 import { AUTONOMY_LEVELS, type Autonomy } from "../governor.ts";
 import { paidAllowed, parsePaidServices, type PaidService } from "./paid.ts";
@@ -124,6 +124,8 @@ export interface Config {
   pcControl: boolean;
   /** `recall` also shows notes about other parts of the owner's work that share a name with what it found (ADR-0259). Off by default. */
   crossProjectLinks: boolean;
+  /** Where the iPhone shortcuts IMPEX makes are signed, or "off" (ADR-0384). */
+  shortcutSigner: string;
   /** Reflection after tasks, the improve-yourself skill and self-written tools (ADR-0019): IMPEX_SELF_IMPROVE=on. */
   selfImprove: boolean;
   logLevel: LogLevel;
@@ -194,6 +196,7 @@ const FIELDS = {
   IMPEX_STT_MODEL: z.string().min(1).max(100),
   IMPEX_TTS_MODEL: z.string().min(1).max(100),
   IMPEX_CALENDAR_ICS: z.string().regex(/^https:\/\/\S+$/),
+  IMPEX_SHORTCUT_SIGNER: z.string().regex(/^(?:https:\/\/\S+|off)$/),
   IMPEX_NTFY_TOPIC: z.string().regex(/^[\w-]{12,64}$/),
   IMPEX_QUIET_HOURS: z.string().regex(/^\d{1,2}(?::\d{2})?\s*-\s*\d{1,2}(?::\d{2})?$/),
   IMPEX_KEYLESS: onOff,
@@ -268,6 +271,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   for (const p of FREE_PROVIDERS) {
     const upper = p.id.toUpperCase();
     const apiKey = p.keyEnv ? cleanKey(env[p.keyEnv]) : undefined;
+    if (p.id === "modelhost") {
+      const host = apiKey ? modelHostOf(apiKey) : undefined;
+      if (apiKey && !host) ignoredModels.push("MODELHOST_API_KEY is not the line the setup command printed (name-of-the-server:password), so your own model server stays off.");
+      if (host) freeProviders.push({ id: p.id, ...host });
+      continue;
+    }
     const modelEnv = p.id === "ollama" ? "OLLAMA_MODEL" : `IMPEX_${upper}_MODEL`;
     const requestedModel = clean(env[modelEnv]);
     // Kilo and OpenRouter never serve production from a router or an nvidia/ endpoint (E-43), also when one is set
@@ -368,6 +377,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const autonomy = read("IMPEX_AUTONOMY");
   const pcControl = read("IMPEX_PC_CONTROL") === "on";
   const crossProjectLinks = read("IMPEX_CROSS_PROJECT_LINKS") === "on";
+  const shortcutSigner = read("IMPEX_SHORTCUT_SIGNER");
   const selfImprove = read("IMPEX_SELF_IMPROVE") === "on";
   const maxSteps = read("IMPEX_MAX_STEPS");
   const autoContinueMax = read("IMPEX_AUTO_CONTINUE"); // in practice: keep going until done (no "Continue")
@@ -528,6 +538,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     compactChars,
     pcControl,
     crossProjectLinks,
+    shortcutSigner,
     selfImprove,
     logLevel,
     warnings: Object.freeze(warnings) as string[],

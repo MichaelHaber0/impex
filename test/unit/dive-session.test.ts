@@ -318,6 +318,12 @@ test("his safeword goes to no model, is not kept and opens nothing in Dive (ADR-
   assert.equal(d.brains[0]!.told.at(-1), "open the notes");
   await d.act({ do: "remember", text: "likes made-up-word tea" });
   assert.doesNotMatch(JSON.stringify([d.out, d.brains.map((b) => b.told), d.store.notes(), d.logs]), /made-up-word/);
+  // Spoken in pieces no piece is the word: neither the note nor the answer the model reads has it.
+  d.brains[0]!.ev.heard("remember that I like made-up-", true);
+  d.brains[0]!.ev.heard("word tea", true);
+  const kept = await d.brains[0]!.ev.call({ id: "k", name: "remember", args: {} });
+  assert.match(String(kept.result), /Kept.*"remember that I like/);
+  assert.doesNotMatch(JSON.stringify([kept, d.store.notes(), d.brains.map((b) => b.told)]), /made-up-word/);
 });
 
 test("words typed in the moment of the emergency stop go to no model", async (t) => {

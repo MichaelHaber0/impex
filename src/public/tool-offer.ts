@@ -5,6 +5,7 @@
 // run is untouched, but the model never sees its name).
 import { STRESS_TOOL } from "../models/stress.ts";
 import type { ToolSpec } from "../models/types.ts";
+import type { ShortcutTalk } from "./shortcuts.ts";
 import { ASKS_TO_DELETE } from "./told.ts";
 import { LINK_WORDS } from "../shared/link-words.ts";
 import { LIST_WORDS } from "../shared/list-words.ts";
@@ -84,6 +85,12 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
     words: /\b(?:what(?:['’]?s| is)? (?:the )?(?:current |exact |local )?time(?: is it)?(?! (?:does|do|should|will|did|are|was|limit|to|for))|(?:time|clock)(?: is it| zones?| difference| now| right now)? (?:in|at|over in|between) (?!a |an |the |my |time\b|once|all\b|least)|time (?:zones?|difference)|hours? (?:ahead|behind)|(?:their|your|my|local|\w+) time,? what|(?:late|early|morning|night|awake|asleep) (?:is it )?(?:in|there|over there)|\d ?[ap]\.?m\.? (?:in|(?:[a-z]{2,4}|their) (?:time|to|in)))\b|\bawake (?:now|right now|yet)\b/i },
   { tools: ["set_timezone"], words: /\b(?:time ?zones?|i(?:'m| am| live| moved| just moved)(?: now)? (?:in|to)|my (?:local )?time)\b/i },
 ];
+/** Only with a message about iPhone shortcuts (ADR-0384), which more than its words decides (shortcuts.ts). */
+const SHORTCUTS = ["make_shortcut", "read_shortcut"];
+/** While one is made only what helps to make it is there: with the rest a model did now what the shortcut is to do later. */
+const FOR_A_NEW_ONE = new Set([...SHORTCUTS, "web_search", "read_page", "read_file", "set_timezone"]);
+const CLAUSE = "(?:^|[.!?;,]\\s*|\\b(?:and|also|then|plus)\\s+)(?:(?:and|also|then|please)\\s+)*";
+const BESIDE: Record<string, RegExp> = { set_reminder: new RegExp(`${CLAUSE}remind me\\b`, "i"), remember: new RegExp(`${CLAUSE}remember\\b`, "i") };
 /** What makes room first when a message is about several of these at once. */
 const FIRST_OUT = ["email_compose", "email_read", "email_search", "email_list", "submit_feedback", "make_spreadsheet", "cancel_reminder", "list_reminders", "read_page", "research"];
 
@@ -98,17 +105,23 @@ function onTopic(text: string, recent: readonly string[], zoneKnown: boolean): S
 }
 
 /**
- * At most `max` of `all`, in their own order. Topic tools (iPhone, longer jobs, time zone) go only with a message about
- * them. At or under the limit nothing else is cut. Over it, a mail turn keeps every mail tool and a few general ones; any
+ * At most `max` of `all`, in their own order. Topic tools (iPhone, longer jobs, time zone, shortcuts) go only with a message
+ * about them. At or under the limit nothing else is cut. Over it, a mail turn keeps every mail tool and a few general ones; any
  * other turn keeps every general tool and the four mail tools that read or start a draft, and FIRST_OUT makes room.
  */
-export function offerTools(all: readonly ToolSpec[], text: string, recent: readonly string[] = [], max = MAX_OFFERED_TOOLS, zoneKnown = true): ToolSpec[] {
-  const topical = new Set(TOPICS.flatMap((t) => t.tools)), on = onTopic(text, recent, zoneKnown);
+export function offerTools(all: readonly ToolSpec[], text: string, recent: readonly string[] = [], max = MAX_OFFERED_TOOLS, zoneKnown = true, shortcut?: ShortcutTalk): ToolSpec[] {
+  const topical = new Set([...TOPICS.flatMap((t) => t.tools), ...SHORTCUTS]), on = onTopic(text, recent, zoneKnown);
+  if (shortcut) for (const name of SHORTCUTS) on.add(name);
+  if (shortcut && shortcut !== "about") {
+    if (!zoneKnown) on.add("set_timezone"); // one that starts at a time needs it
+    for (const name of ["iphone_setup", "iphone_do", "iphone_send_text", "start_job", "schedule_job", "list_jobs", "cancel_job"]) on.delete(name);
+  }
   let list = all.filter((s) => !topical.has(s.name) || on.has(s.name));
+  if (shortcut === "make") return list.filter((s) => FOR_A_NEW_ONE.has(s.name) || BESIDE[s.name]?.test(text)).slice(0, max);
   if (list.length <= max) return list;
   const isMail = (s: ToolSpec) => s.name.startsWith("email_");
   const mail = all.some(isMail) && aboutMail(text, recent); // without mail there is nothing to make room for (E-1629)
-  list = list.filter((s) => mail ? isMail(s) || WITH_MAIL.includes(s.name) : !isMail(s) || MAIL_GLANCE.includes(s.name));
+  list = list.filter((s) => mail ? isMail(s) || WITH_MAIL.includes(s.name) || SHORTCUTS.includes(s.name) : !isMail(s) || MAIL_GLANCE.includes(s.name));
   if (!mail) for (const name of FIRST_OUT) { if (list.length <= max) break; list = list.filter((s) => s.name !== name); }
   return list.slice(0, max);
 }

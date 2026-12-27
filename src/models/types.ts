@@ -12,7 +12,9 @@ export type ProviderId =
   // Added 2026-12-09 (ADR-0175): OpenCode Zen (keyless, its -free models), MegaNova and Requesty (free-quota keys), AI Horde (anonymous, text only).
   | "zen" | "meganova" | "requesty" | "horde"
   // Keyed free tiers without a card, added 2026-12-26 (ADR-0415).
-  | "vaaya" | "orcarouter" | "zro";
+  | "vaaya" | "orcarouter" | "zro"
+  // The owner's own model server: open models on a free Oracle Arm machine (ADR-0416).
+  | "modelhost";
 
 /** A picture the model can look at (a screenshot, something Michael attached). `data` is base64. */
 export interface ImagePart {
@@ -26,6 +28,8 @@ export interface ToolSpec {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** The tool's own form for a small window (ADR-0384); a function, so what counts a request's characters passes it by. */
+  brief?: () => ToolSpec;
 }
 
 export interface ToolCall {
@@ -85,6 +89,8 @@ export interface CatalogEntry {
   vision?: boolean;
   /** How long one call to this model may take before the next model is tried (default: IMPEX_TIMEOUT_MS). */
   timeoutMs?: number;
+  /** Runs on slow hardware of the owner's own (ADR-0416): one call may take this long. Asked last, or by name, never under a short limit. */
+  patientMs?: number;
   /** Found in the provider's own model list at start-up, not in the catalog. */
   discovered?: boolean;
   /** His own endpoint, which he says keeps what it is sent private (IMPEX_CUSTOM_PRIVATE, E-93): may take his business data. */
@@ -109,6 +115,8 @@ export interface ModelRequest {
   sessionId: string;
   signal?: AbortSignal; // user cancellation
   onlyProvider?: ProviderId; // CLI /use override
+  /** Ask this one model of the owner's own model server and no other (ADR-0416): he, or a tool for him, named it. */
+  ownModel?: string;
   /** Keep workspace requests off open endpoints and their raw provider diagnostics out of logs. */
   privateWorkspace?: boolean;
   /**
@@ -125,6 +133,8 @@ export interface ModelRequest {
   recurring?: boolean;
   /** Use only models whose configured pricing is zero for every token category. */
   freeOnly?: boolean;
+  /** The answer is what stands on the picture (E-2226): a model that cannot see would make it up, so none is asked. */
+  mustSee?: boolean;
   /** Upper bound on how long this request may wait for provider quotas to reset. */
   maxRateLimitWaitMs?: number;
   /** Called outside adapter error handling, immediately before each attempt, including retries and fallback. */
@@ -200,6 +210,8 @@ export interface ProviderAdapter {
   readonly id: ProviderId;
   /** The most one request to this provider is made to weigh when nothing better is known. */
   readonly maxRequestChars?: number;
+  /** What a picture counts against this provider's allowance, in characters of text. */
+  readonly pictureChars?: number;
   /** Its answers come in pieces, each told to `alive`: a silence is the model's own, not the wait for a whole answer. */
   readonly streams?: boolean;
   complete(req: AdapterRequest): Promise<AdapterResult>;

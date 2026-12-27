@@ -27,6 +27,8 @@ export interface PolicyCall {
   /** A spend that holds a reservation in the budget ledger. */
   reserved?: boolean;
   recurring?: boolean;
+  /** The gate has asked his standing rules about this call already. */
+  gated?: true;
   origin: Origin;
 }
 
@@ -43,6 +45,8 @@ export interface PolicyDeps {
   unsafe?: () => string | undefined;
   /** Is this address on the business's suppression list (opt-out, bounce, complaint)? */
   suppressed?: (business: string, email: string) => boolean;
+  /** His standing rules ("don't email anyone until I say so"): the one this call would break, in words. `count`: a real attempt, not a preview. */
+  standing?: (call: ActionCall, count: boolean) => string | undefined;
   /** Refusals and asks are recorded in the business's audit (business "" when none was resolved). */
   audit?: (business: string, event: "policy_deny" | "policy_ask", detail: Record<string, unknown>) => void;
 }
@@ -80,6 +84,11 @@ function addressedTo(v: unknown, key = "", depth = 0): string[] {
 
 const KIND_OF: Record<DirectiveAction, ActionKind> = {
   bulk_email: "marketing.send", email: "support.reply", messages: "external.other", posting: "external.other", spending: "spend", deleting: "records.delete",
+};
+
+/** What a Business OS action is in the words of his standing rules (E-2280). The others send, spend and delete nothing. */
+const ACTION_OF: Partial<Record<ActionKind, DirectiveAction>> = {
+  "marketing.send": "bulk_email", "followup.send": "email", "support.reply": "email", spend: "spending", "records.delete": "deleting",
 };
 
 const textOf = (v: unknown): string => { try { return typeof v === "string" ? v : JSON.stringify(v ?? {}); } catch { return ""; } };
@@ -202,6 +211,14 @@ export class PolicyEngine {
     if (stop && external) return out({ decision: "deny", reason: `The emergency stop is on${business && !this.d.stop.stopped() ? ` for ${business}` : ""} (${stop.reason}; set ${stop.at.slice(0, 16).replace("T", " ")}). Nothing external runs until the owner resumes.`, rule: "stop" });
     if (!stop && !business && kind !== undefined && call.origin !== "owner" && this.d.stop.anyStopped()) {
       return out({ decision: "deny", reason: "An emergency stop is on for a business and this action does not say which business it is for.", rule: "stop" });
+    }
+
+    // His standing rules, for whoever asks here directly: the workers have no agent loop whose gate would ask them (E-2280).
+    const action = call.gated ? undefined : kind && ACTION_OF[kind];
+    if (action) {
+      let held: string | undefined;
+      try { held = this.d.standing?.({ tool: call.tool, input: call.input, risk: call.risk, kind: action, ...(business ? { business } : {}) }, record === "all"); } catch { held = "his standing rules cannot be read"; }
+      if (held) return out({ decision: "deny", reason: `This goes against a standing rule of Michael's: ${held}. Only his own message lifts it.`, rule: "standing" });
     }
 
     // (b) The constitution. Without a known business every rule applies, the scoped ones too (the safer reading).
@@ -336,7 +353,7 @@ export class PolicyEngine {
 }
 
 const toPolicy = (call: ActionCall, origin: Origin): PolicyCall => ({
-  tool: call.tool, input: call.input, risk: call.risk, origin,
+  tool: call.tool, input: call.input, risk: call.risk, origin, gated: true,
   ...(call.business ? { business: call.business } : {}), ...(call.kind ? { kind: KIND_OF[call.kind] } : {}),
 });
 
@@ -359,5 +376,6 @@ export function policyGate(engine: PolicyEngine, directives: DirectiveGate, orig
       const d = engine.decide(toPolicy(call, origin()), "ask");
       return d.decision === "ask" ? d.reason : undefined;
     },
+    ran: (call, done) => directives.ran?.(call, done),
   };
 }

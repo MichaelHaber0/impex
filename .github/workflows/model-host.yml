@@ -1,0 +1,82 @@
+# Tries deploy/model-host on the kind of machine Oracle gives for free: Ubuntu 24.04 on Arm (ADR-0416). GitHub's Arm runners
+# cost nothing for a public repository. No secrets: the password is made up for the run and dies with it.
+#  - setup: the real install.sh, then three models through the real gateway, on every change of these files.
+#  - all: every model on the list, each fetched and asked four questions; only when started by hand or with the label
+#    "model-sweep", because it downloads about 350 GB from Ollama and Hugging Face.
+name: model-host
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths: ["deploy/model-host/**", ".github/workflows/model-host.yml", "src/models/own-probe.ts", "src/models/providers/ollama.ts", "scripts/probe-own-models.ts"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-host-${{ github.ref }}-${{ github.event.label.name || 'change' }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    if: github.event_name == 'workflow_dispatch' || github.event.action != 'labeled'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set the server up as Oracle's machine does
+        run: |
+          python3 -m http.server 8099 --bind 127.0.0.1 --directory deploy/model-host >/dev/null 2>&1 &
+          sleep 1
+          openssl rand -hex 32 > "$RUNNER_TEMP/key"
+          sudo env MODEL_HOST_KEY="$(cat "$RUNNER_TEMP/key")" MODEL_HOST_NAME=localhost MODEL_HOST_FROM=http://127.0.0.1:8099 bash deploy/model-host/install.sh
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Closed without the password, open with it
+        run: |
+          for i in $(seq 1 30); do curl -skf https://localhost/health && break; sleep 2; done
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/v1/models)" = 401
+          test "$(curl -sk -o /dev/null -w '%{http_code}' -H 'authorization: Bearer nope' https://localhost/v1/models)" = 401
+          curl -skf -H "authorization: Bearer $(cat "$RUNNER_TEMP/key")" https://localhost/v1/models | jq '.data | length'
+          sudo ss -ltnp | grep -E ':(11434|8080) ' | grep -vE '127\.0\.0\.1:|\[::1\]:' && exit 1 || true
+      - name: Three models answer through HTTPS, the password and IMPEX's own adapter
+        run: |
+          MODEL_HOST_KEY="$(cat "$RUNNER_TEMP/key")" NODE_TLS_REJECT_UNAUTHORIZED=0 node scripts/probe-own-models.ts --url https://localhost --gateway --out setup.jsonl \
+            --models "$(jq -r '[.models[] | select(.keep)][:3] | map(.name) | join(",")' deploy/model-host/models.json)"
+          jq -e -s 'length > 0 and all(.verdict == "useful")' setup.jsonl
+      - if: always()
+        run: sudo journalctl -u impex-models -u caddy -u ollama --no-pager -n 60 | grep -v "Bearer" || true
+
+  all:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'model-sweep'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      # On a machine that is still starting, Ollama's installer leaves its service switched off (seen in two of ten runs).
+      # The memory is held to what Oracle's 12 GB leave, and the context is the one the gateway sets.
+      - run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          printf '[Service]\nMemoryMax=10500M\nMemorySwapMax=0\nEnvironment=OLLAMA_CONTEXT_LENGTH=16384 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_FLASH_ATTENTION=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1\n' | sudo tee /etc/systemd/system/ollama.service.d/impex.conf
+          sudo systemctl daemon-reload && sudo systemctl enable ollama && sudo systemctl restart ollama
+      - run: |
+          jq '[.models | sort_by(.sizeGB) | to_entries[] | select(.key % 10 == ${{ matrix.part }}) | .value]' deploy/model-host/models.json > part.json
+          node scripts/probe-own-models.ts --list part.json --out arm-${{ matrix.part }}.jsonl --delete
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arm-${{ matrix.part }}
+          path: arm-${{ matrix.part }}.jsonl

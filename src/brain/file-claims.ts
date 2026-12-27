@@ -18,6 +18,7 @@ const HOW = /^\W*(?:(?:hey|hi|hello|ok(?:ay)?|so|please|impex)\W+)*(?:how|what|w
 const THINGS: Record<DeliverableKind, string> = {
   spreadsheet: "spread ?sheet|excel (?:file|sheet)|workbook|google sheet|sheet|tracker", presentation: "presentation|slides|slide ?deck|deck|slide ?show|power ?point",
   website: "web ?site|site|landing page|web ?page|home ?page|page", app: "app|application|tool|calculator|program|game|dashboard|script|widget", document: "document|pdf|word (?:file|doc)|file|flyer|report",
+  shortcut: "short ?cuts?|automation",
 };
 const MADE = "(?:ready|done|finished|attached|created|made|saved|built|live|generated|prepared|completed?|set up|put together)";
 

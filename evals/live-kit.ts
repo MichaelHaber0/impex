@@ -135,6 +135,7 @@ export function mailbox(inbox: InboxMail[]): Mailbox {
       const { snippet: _snippet, ...rest } = summary(e);
       return { ...rest, to: "owner@example.test", cc: "", text: e.body, attachments: [], labels: ["INBOX", "UNREAD"] };
     },
+    attachment: async () => { throw new Error("This evaluation's mails have no attachments."); },
     send: async (mail) => { m.sent.push({ to: mail.to, subject: mail.subject, body: mail.body }); n++; return { id: `s-${n}`, threadId: mail.replyTo?.threadId ?? `t-s-${n}` }; },
     createDraft: async (mail) => { m.drafts.push({ to: mail.to, subject: mail.subject, body: mail.body }); n++; return { id: `d-${n}` }; },
     markRead: async () => {},
