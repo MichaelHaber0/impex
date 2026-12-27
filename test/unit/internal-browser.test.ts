@@ -222,19 +222,20 @@ test("IMPEX's own Chrome that was too slow to say whose it is: the second one en
 
 // E-2205, GitHub's Windows run 2026-12-27: Chrome took longer to start than IMPEX waited. IMPEX gave up and left it running; it kept the
 // profile folder, and every browser call of that session failed with "Browser is already in use for data/browser-profile".
-async function slowStart(chrome: Array<"hangs" | "answers" | "ends">, over: { kill?: boolean } = {}) {
+async function slowStart(chrome: Array<"hangs" | "answers" | "ends" | "answers late">, over: { kill?: boolean; onLook?: () => void } = {}) {
   const { createInternalBrowser } = await import("../../src/browser/internal.ts");
   const { EventEmitter } = await import("node:events");
   const events: string[] = [], dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-browser-"));
   let up = false, n = 0;
   const browser = createInternalBrowser({
     dataDir: dir, startMs: 600,
-    fetch: (async () => { if (!up) throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }); return Response.json({ webSocketDebuggerUrl: "ws://127.0.0.1:9333/devtools/browser/a" }); }) as unknown as typeof fetch,
+    fetch: (async () => { over.onLook?.(); if (!up) throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } }); return Response.json({ webSocketDebuggerUrl: "ws://127.0.0.1:9333/devtools/browser/a" }); }) as unknown as typeof fetch,
     commandLine: async () => `chrome --user-data-dir=${path.join(dir, "browser-profile")}`,
     start: () => {
       const id = ++n, how = chrome[id - 1]!, run = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, kill: () => { events.push(`end ${id}`); if (over.kill !== false) setTimeout(() => { events.push(`gone ${id}`); run.emit("exit", null); }, 100); return true; } });
       events.push(`start ${id}`);
       if (how === "answers") up = true;
+      if (how === "answers late") setTimeout(() => { up = true; }, 350);
       if (how === "ends") setTimeout(() => run.emit("exit", 21), 20);
       return run as never;
     },
@@ -262,7 +263,37 @@ test("E-2205: a Chrome that hands over to one IMPEX did not start: nothing is en
   assert.deepEqual(events, ["start 1"]);
 });
 
-test("E-2205: a real program that ignores a friendly stop is gone before the next start", { skip: process.platform === "win32" ? "no signals to ignore on Windows" : false }, async () => {
+test("E-2205: a Chrome that is slow but answers in time is kept", async () => {
+  const { browser, events } = await slowStart(["answers late"]);
+  await browser.ensure();
+  assert.deepEqual(events, ["start 1"]);
+});
+
+test("E-2205: a Chrome that cannot be ended gets no second one beside it, and the next call tries to end it again", async () => {
+  const { browser, events } = await slowStart(["hangs", "answers"], { kill: false });
+  await assert.rejects(browser.ensure(), /did not start/);
+  assert.deepEqual(events, ["start 1", "end 1", "end 1"]);
+  await assert.rejects(browser.ensure(), /did not start/);
+  assert.deepEqual(events, ["start 1", "end 1", "end 1", "end 1", "end 1"]);
+});
+
+test("E-2205: IMPEX closing while Chrome starts: no further start, and the wait ends at once", async () => {
+  const { browser, events } = await slowStart(["hangs", "answers"]);
+  const work = assert.rejects(browser.ensure(), /did not start/), t0 = Date.now();
+  setTimeout(() => browser.close(), 50);
+  await work;
+  assert.ok(Date.now() - t0 < 450, `${Date.now() - t0} ms`);
+  assert.deepEqual(events.filter((e) => e.startsWith("start")), ["start 1"]);
+});
+
+test("E-2205: IMPEX closing before Chrome was started: none is started", async () => {
+  let looks = 0;
+  const made = await slowStart(["answers"], { onLook: () => { if (++looks === 3) made.browser.close(); } });
+  await assert.rejects(made.browser.ensure(), /did not start/);
+  assert.deepEqual(made.events, []);
+});
+
+test("E-2205: a real program that ignores a friendly stop (Windows has none) is gone before the next start", async () => {
   const { createInternalBrowser } = await import("../../src/browser/internal.ts");
   const { spawn } = await import("node:child_process");
   const pids: number[] = [], alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } }, seen: boolean[] = [];
