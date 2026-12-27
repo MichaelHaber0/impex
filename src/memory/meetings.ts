@@ -33,7 +33,8 @@ export function createMeetings(file: string, warn?: (detail: string) => void) {
 }
 export type MeetingStore = ReturnType<typeof createMeetings>;
 
-const ticked = (lists: ListStore) => (text: string): boolean => lists.items(TODO).some((i) => i.done && i.text.toLowerCase() === text.trim().toLowerCase());
+/** An action that went on the list and does not stand open there any more was ticked off or dropped: it is not owed. */
+const ticked = (lists: ListStore) => (text: string): boolean => !lists.items(TODO).some((i) => !i.done && i.text.toLowerCase() === text.trim().slice(0, 200).toLowerCase());
 /** What the last notes with somebody say, for the brief before the next meeting. */
 export const notesWith = (store: MeetingStore, lists: ListStore, c: Pick<Contact, "id" | "name">, now: number, owner = "Michael"): string[] => {
   const all = store.read(), lines = lastWith(all, { ref: c.id, name: c.name }, dayAt(now, localZone()), owner, ticked(lists));

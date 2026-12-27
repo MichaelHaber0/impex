@@ -75,7 +75,7 @@ test("“yes, add mine”: only his action goes on the list with its day; ticked
 
 test("a wish the model invented does not reach the list", async () => {
   const s = setup();
-  assert.match(await s.run(0, { ...SAVE, todo: true }, { said: `Notes from the call: ${CALL}` }), /Nothing is on the to-do list yet/);
+  assert.match(await s.run(0, { ...SAVE, todo: true }, { said: `Notes from the call: ${CALL} Dana sends the price list and a list of tasks.` }), /Nothing is on the to-do list yet/);
   assert.equal(s.lists.items("to-do").length, 0);
 });
 

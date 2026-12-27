@@ -29,6 +29,7 @@ import { callItNow, DONE, forgetTool, notDeleted, onlyForgets, type Forgot, type
 import { ASKS_TO_DELETE, ordersDeletion } from "./told.ts";
 import type { MailService } from "./mail/service.ts";
 import { calendarLinkIn, linkCalendar, planTools, type PlanDesk } from "./plans.ts";
+import { publicMeetingTools } from "./meetings.ts";
 import { keptIn, onlyLooks, publicRecordTools } from "./records.ts";
 import { RECORD_TOOLS } from "../records/tools.ts";
 import { aboutRecords } from "../shared/record-words.ts";
@@ -159,7 +160,7 @@ const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search que
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
 export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_slides: 15, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_animation: 10, make_sound: 10, make_picture: 10, run_program: 40, find_places: 30, directions: 20, one_tap_link: 40, news: 30, exchange_rate: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, read_document: 30, submit_feedback: 10, call_listen: 150, call_speak: 300,
-  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, move_reminder: 40, owed: 80, spending: 120, habit: 120, time_log: 120, saved_links: 80, journal: 60, todo: 80, calendar: 60, find_free_time: 40, important_dates: 80, keep_in_touch: 80, read_file: 100, forget_file: 30, forget_memory: 20, stress_test_models: 10, make_shortcut: 30, read_shortcut: 40 } as const;
+  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, move_reminder: 40, owed: 80, spending: 120, habit: 120, time_log: 120, saved_links: 80, journal: 60, todo: 80, calendar: 60, find_free_time: 40, important_dates: 80, keep_in_touch: 80, meeting_keep: 30, meeting_notes: 60, read_file: 100, forget_file: 30, forget_memory: 20, stress_test_models: 10, make_shortcut: 30, read_shortcut: 40 } as const;
 /** A failure's words come from tools the owner's own line shares ("tell Michael plainly ..."): here the person is this user (E-1484). */
 const forThisUser = (text: string) => text.replace(/\bMichael(?: Haber)?\b/g, "the user");
 const SUSPENDED = "This account is suspended. Contact support.";
@@ -371,7 +372,7 @@ export class PlatformChat {
       tenant: t, userText, tainted: () => web.tainted, forgot, now: clock, before: [said[1]?.text, mailCtx.lastReply], gone: (says) => this.forgotten?.(t.account, says),
       zone: () => { const had = state?.zone(t.account) !== undefined; if (had) state!.set(t.account, "zone", null); return had; },
       fresh: () => { const own = new Set(saved.filter((id) => !asks.includes(id))); return t.allMemories().filter((m) => own.has(m.id) && inUsersWords(m.text, userText)); },
-      stays: () => { const n = this.jobs?.waiting(t.account, REMINDER_KIND, 200).length ?? 0, w = this.work?.status(t.account) ? 1 : 0, kept = this.plans?.read(t.account); return [...(n ? [`${n} reminder${n > 1 ? "s" : ""}`] : []), ...(w ? ["your background jobs"] : []), ...(kept?.todos.some((x) => !x.done) ? ["your to-do list"] : []), ...(kept?.events.length ? ["your calendar"] : []), ...((k) => (k && k.dates.length + k.touch.length ? ["your yearly days and keep-in-touch list"] : []))(this.plans?.people(t.account)), ...keptIn(() => this.plans?.book(t.account))]; },
+      stays: () => { const n = this.jobs?.waiting(t.account, REMINDER_KIND, 200).length ?? 0, w = this.work?.status(t.account) ? 1 : 0, kept = this.plans?.read(t.account); return [...(n ? [`${n} reminder${n > 1 ? "s" : ""}`] : []), ...(w ? ["your background jobs"] : []), ...(kept?.todos.some((x) => !x.done) ? ["your to-do list"] : []), ...(kept?.events.length ? ["your calendar"] : []), ...((k) => (k && k.dates.length + k.touch.length ? ["your yearly days and keep-in-touch list"] : []))(this.plans?.people(t.account)), ...(this.plans?.hasMeetings(t.account) ? ["your meeting notes"] : []), ...keptIn(() => this.plans?.book(t.account))]; },
     }), permissions: ["tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.forget_memory }));
     if (filesOf) {
       const k = keptFileTools({ tenant: t, conversation: filesOf, web, userText, hidden: cut.hidden });
@@ -399,6 +400,8 @@ export class PlatformChat {
         declare({ tool: p.touch, permissions: ["tenant.plans"], cost: "$0", perDay: ALLOWANCES.keep_in_touch }),
       );
       for (const tool of publicRecordTools({ account: t.account, desk: this.plans, userText: request, asked: mailCtx.lastReply, files, web })) abilities.push(declare({ tool, permissions: ["tenant.records", "turn.files"], cost: "$0", perDay: ALLOWANCES[tool.name as keyof typeof ALLOWANCES] }));
+      const kept = () => (filesOf ? t.files(filesOf).filter((f) => !cut.hidden.has(f.id)).flatMap((f) => { const text = t.fileText(f.id); return text === undefined ? [] : [{ name: f.name, text }]; }) : []);
+      for (const tool of publicMeetingTools({ account: t.account, desk: this.plans, userText: request, web, said: said.map((m) => m.text), files: () => [...files.sent, ...kept()] })) abilities.push(declare({ tool, permissions: ["tenant.plans"], cost: "$0", perDay: ALLOWANCES[tool.name as keyof typeof ALLOWANCES] }));
       if (snooze) abilities.push(declare({ tool: moveReminderTool({ ...snooze, seen }), permissions: ["tenant.reminders", "tenant.plans", "tenant.jobs"], cost: "$0", perDay: ALLOWANCES.move_reminder }));
     }
     if (this.mail) {
@@ -458,6 +461,9 @@ export class PlatformChat {
   people(account: string) { const p = this.plans?.people(account); return { dates: p?.dates ?? [], keepInTouch: p?.touch ?? [] }; }
   /** The book of dated entries, for the account's own download. */
   records(account: string) { return this.plans?.book(account); }
+
+  /** The notes of their meetings, for the same. */
+  meetings(account: string) { return this.plans?.meetings(account) ?? []; }
 
   /** What the call page may do for this account now: write down speech, speak with the server's voice. */
   callAbilities(account: string, privateRequest = false): { listen: boolean; speak: boolean } {
@@ -841,7 +847,7 @@ export class PlatformChat {
         if (bg || only || forgot.lines.length || steps.some((x) => x.call.name === "forget_memory")) return undefined;
         const left = there === null ? (there = forgot.undone?.()) : there;
         // What went from the book of dated entries (ADR-0430) went: it is neither denied nor sent to forget_memory.
-        return left && !left.all && steps.some((x) => /^(?:forget|cancel)_/.test(x.call.name) || (!x.failed && ((RECORD_TOOLS as readonly string[]).includes(x.call.name) || x.call.name === "important_dates" || x.call.name === "keep_in_touch") && /^(?:remove|stop)$/.test(String((x.call.input as { action?: unknown }).action)))) ? undefined : left;
+        return left && !left.all && steps.some((x) => /^(?:forget|cancel)_/.test(x.call.name) || (!x.failed && ((RECORD_TOOLS as readonly string[]).includes(x.call.name) || x.call.name === "important_dates" || x.call.name === "keep_in_touch" || x.call.name === "meeting_notes") && /^(?:remove|stop)$/.test(String((x.call.input as { action?: unknown }).action)))) ? undefined : left;
       };
       // Of one thing the answer says how the model read the words: only a claim, a nod or an excuse took them for that order.
       const standing = (left: Undone, answer: string) => (left.order ? claimsDeleted(answer, true) || (left.sure ? !asksBack(answer) : tookTheOrder(answer)) : left.all ? saysAllGone(answer) : saysIDeleted(answer));

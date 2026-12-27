@@ -160,7 +160,9 @@ export function lastWith(all: readonly MeetingNote[], who: { ref?: string; name:
   return [`Notes of ${titled(n, today)}: ${[n.decisions.length ? `decided ${n.decisions.slice(0, 3).map((d) => d.text).join("; ")}` : "", open.length ? `still open: ${open.join("; ")}` : ""].filter(Boolean).join(". ") || n.summary || "no decisions or actions"}`];
 }
 
-const LISTS = /\b(?:to-?do|list|tasks?)\b/i, YES = /^\W*(?:y|ye[aps]+h*|yup|sure|ok(?:ay)?|please|absolutely|definitely|go ahead|do (?:it|that)|add|put)(?!\p{L})|^\W*👍/iu;
+const LISTS = /\b(?:add|put|save|keep|track|make|copy|move|get)\b[^.!?\n]{0,80}\b(?:on|to|in|into|onto|as) (?:my |the |a )?(?:[\w-]+ )?(?:to-?dos?|to do|lists?|tasks?)\b/i, YES = /^\W*(?:y|ye[aps]+h*|yup|sure|ok(?:ay)?|please|absolutely|definitely|go ahead|do (?:it|that)|add|put)(?!\p{L})|^\W*👍/iu;
+/** "Yes, add mine": the newest line counts, on the public line with the messages before it that it goes back to. */
+const agrees = (said: string): boolean => said.trim().split("\n").slice(-2).some((l) => YES.test(l));
 
 export function meetingNoteTools(desk: NotesDesk): { save: Tool<z.infer<typeof saveInput>>; notes: Tool<z.infer<typeof notesInput>> } {
   const clean = (t: string) => t.replace(/\s+/g, " ").trim();
@@ -257,7 +259,7 @@ export function meetingNoteTools(desk: NotesDesk): { save: Tool<z.infer<typeof s
       const newest = [...all].sort((a, b) => b.on.localeCompare(a.on) || b.at - a.at), period = i.period ? periodOf(i.period, now, zone) : undefined, done = desk.todo.done;
       const within = newest.filter((n) => (!period || (n.on >= period.from && n.on <= period.to)) && (!i.person || meantBy(i.person, n.with, (g) => g.name).length > 0 || meantBy(i.person, [n], (x) => x.title).length > 0));
       const everything = (n: MeetingNote) => [n.title, ...n.with.map((g) => g.name), n.summary ?? "", ...n.decisions.flatMap((d) => [d.text, d.quote]), ...n.actions.flatMap((a) => [a.text, a.quote])].join(" ");
-      if (!all.length) throw no("There are no notes of any meeting yet.");
+      if (!all.length) { if (i.action === "show") return "There are no notes of any meeting yet."; throw no("There are no notes of any meeting yet."); }
       if (i.action === "show") {
         const w = i.whose && plainWords(i.whose), mine = w !== undefined && w !== "" && (/^(?:me|i|my|mine|user|the user)$/.test(w) || desk.me.some((m) => plainWords(m) === w));
         const whose = !w ? undefined : (a: ActionItem) => (mine ? a.owner === "me" : a.owner !== "" && meantBy(i.whose!, [a], (x) => x.owner).length > 0);
@@ -302,7 +304,7 @@ export function meetingNoteTools(desk: NotesDesk): { save: Tool<z.infer<typeof s
       if (i.action === "to_list") {
         const mine = n.actions.filter((a) => a.owner === "me" && isOpen(a, done) && a.listed === undefined), some = i.item ? [pick(i.item, n.actions.filter((a) => isOpen(a, done) && a.listed === undefined), (a) => a.text, (a) => `“${a.text}”`)] : mine;
         if (!some.length) return shown([n], `Nothing added: no action of ${sayN(n)} waits for the to-do list.`);
-        if (!LISTS.test(said) && !YES.test(said)) throw no("Not added: actions go on the to-do list only when the person asks for it or says yes. Ask first.");
+        if (!LISTS.test(said) && !agrees(said)) throw no("Not added: actions go on the to-do list only when the person asks for it or says yes. Ask first.");
         const r = await toList(n, some, ctx);
         store(desk.read(), r.note);
         return shown([n], r.say);

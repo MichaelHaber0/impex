@@ -4,6 +4,7 @@
 import { aboutShortcuts } from "../shortcuts/asked.ts";
 import { RECORD_TOOLS } from "../records/tools.ts";
 import { aboutRecords } from "../shared/record-words.ts";
+import { MEETING_TOOLS, MEETING_WORDS } from "../shared/meeting-words.ts";
 import { DAY_OF_YEAR, DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import { asksAboutTheWorld, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
 import { wordsIn } from "../shared/passages.ts";
@@ -60,8 +61,11 @@ const ASKS_OF_IT = /^\W*(?:(?:hey|hi|ok(?:ay)?|so|and|impex)\W+)*(?:when|what|wh
 const ORDERS_IT = /\b(?:remember|forget|save|add|note|put|keep|track|change|update|delete|remove)\b/i;
 /** "I logged that you met Dana", "your call with Mom". */
 const OF_A_MEETING = /\byou (?:met|saw|called|texted)\b|\byour (?:[\w-]+ )?(?:call|chat|talk|visit|text|lunch|coffee|dinner|breakfast|brunch|drinks?|catch-?up)\b/i;
+/** Of the notes of a meeting (ADR-0439) only these words say that they are kept: "Dana noted that" is of what is in them. */
+const KEPT_THEM = /\b(?:saved|kept|recorded|logged|stored|written down)\b/i;
 /** A message about what is kept by day, or one that tells a yearly day or whom they are in touch with (E-2325). */
-const aboutKept = (text: string, claim: string): boolean => aboutRecords(text) || (!ASKS_OF_IT.test(text) && ((DAY_WORDS.test(text) && (DAY_WORDS.test(claim) || DAY_OF_YEAR.test(text) || ORDERS_IT.test(text))) || (TOUCH_WORDS.test(text) && (TOUCH_WORDS.test(claim) || OF_A_MEETING.test(claim))))); // "Noted." to "my dog is called Rex" claims nothing
+const aboutKept = (text: string, claim: string): boolean => aboutRecords(text) || (!ASKS_OF_IT.test(text) && ((DAY_WORDS.test(text) && (DAY_WORDS.test(claim) || DAY_OF_YEAR.test(text) || ORDERS_IT.test(text))) || (TOUCH_WORDS.test(text) && (TOUCH_WORDS.test(claim) || OF_A_MEETING.test(claim)))
+  || (MEETING_WORDS.test(text) && KEPT_THEM.test(claim)))); // "Noted." to "my dog is called Rex" claims nothing
 /** Something was put on one of the person's lists or taken off it. */
 export const LIST_CLAIM = /(?:\bI(?:['’]ve| have)? (?:just |now |also )*|^\W*)(?:added|put|crossed|ticked|checked|removed|took|taken)\b[^.!?\n]{0,80}?\b(?:to|on|onto|off|from) (?:your|the) (?:[\w-]+ ){0,2}lists?\b(?! of)|\b(?:(?:is|are) now (?:on|off)|(?:is|are|has been|have been) (?:now |both |all )?(?:added to|put on|crossed off|ticked off|removed from|taken off)) (?:your|the) (?:[\w-]+ ){0,2}lists?\b|\b(?:is|are) on your (?:[\w-]+ ){0,2}list\W*$/i;
 
@@ -93,7 +97,7 @@ const ENTRY_GONE = new RegExp([
 export const NOTHING_DELETED = "To be clear: nothing was deleted just now.";
 const NOTHING_WRITTEN = "To be clear: nothing was written down just now.", MAKES = ["make_picture", "make_qr", "make_chart", "make_event", "make_contact", "make_file", "make_slides", "make_animation", "make_sound", "run_program", "iphone_do"];
 /** Any tool that keeps, makes or sends something may be what "saved" and "noted" are said of. */
-const PEOPLE_TOOLS = ["important_dates", "keep_in_touch"], KEEPS = [...RECORD_TOOLS, ...PEOPLE_TOOLS], WRITES = [...KEEPS, ...MAKES, "remember", "todo", "calendar", "make_document", "make_spreadsheet", "make_shortcut", "set_reminder", "move_reminder", "start_job", "schedule_job", "submit_feedback", "email_compose", "email_send", "iphone_send_text", "set_timezone"];
+const PEOPLE_TOOLS = ["important_dates", "keep_in_touch"], KEEPS = [...RECORD_TOOLS, ...PEOPLE_TOOLS, ...MEETING_TOOLS], WRITES = [...KEEPS, ...MAKES, "remember", "todo", "calendar", "make_document", "make_spreadsheet", "make_shortcut", "set_reminder", "move_reminder", "start_job", "schedule_job", "submit_feedback", "email_compose", "email_send", "iphone_send_text", "set_timezone"];
 
 const CUT = "(?:short ?cuts?|automations?)", OF_ONE = "(?:[\\w'’-]+ ){0,6}";
 /** The words for Apple's own builder were made and no file (ADR-0384). */

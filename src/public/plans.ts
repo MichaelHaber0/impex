@@ -11,6 +11,7 @@ import { emptyBook, nextNudge, nudgesDue, nudgeText, readBook, type Book } from 
 import { readFeed, type FeedEvent } from "../shared/ics.ts";
 import { parseLocal } from "../shared/local-time.ts";
 import { dateName } from "../shared/people-dates.ts";
+import { readNotes, type MeetingNote } from "../shared/meeting-notes.ts";
 import { nobody, peopleDue, peopleMoments, peopleShape, peopleTools, type People } from "../shared/people-tools.ts";
 import { heAsksTo, heAsksToUnlink } from "../shared/asks-change.ts";
 import { meantBy, plainWords as plain } from "../shared/which-one.ts";
@@ -78,6 +79,26 @@ export class PlanDesk {
   /** The account's book of dated entries (ADR-0430). One that does not open is an error, never an empty book that would be written over it. */
   book(account: string): Book { const v = this.o.state.get(account, "records"); return v === undefined || v === null ? emptyBook() : readBook(v); }
   keep(account: string, b: Book): void { this.o.state.set(account, "records", b); this.sync(account); }
+  /** The notes of their meetings (ADR-0439). A row that does not open is an error too. */
+  meetings(account: string): MeetingNote[] { const v = this.o.state.get(account, "meetings"); return v === undefined || v === null ? [] : readNotes(v); }
+  /** For "forget everything", which leaves them: a row that cannot be read is still there. */
+  hasMeetings(account: string): boolean { try { return this.meetings(account).length > 0; } catch { return true; } }
+  writeMeetings(account: string, all: readonly MeetingNote[]): void { this.o.state.set(account, "meetings", all); }
+  /** Puts one action of a meeting on the to-do list, in the words of the notes, and says so. */
+  putTodo(account: string, text: string, day: string | undefined): string {
+    const p = this.read(account), zone = this.dayZone(account), now = this.now(), open = p.todos.filter((t) => !t.done), what = text.slice(0, 200);
+    if (open.some((t) => t.list === "to-do" && plain(t.text) === plain(what))) return `“${what}” was on the to-do list already.`;
+    if (open.length >= LIMITS.todos) throw new NotAttempted(`Not added: the lists hold ${LIMITS.todos} things. Tick some off first.`);
+    const due = day === undefined || !zone ? undefined : parseDue(day, now, zone);
+    this.write(account, { ...p, todos: [...p.todos, { id: randomUUID().slice(0, 8), text: what, list: "to-do", added: now, ...(due ? { due, since: now } : day === undefined ? {} : { said: day }) }] });
+    return `On the to-do list: “${what}”${due ? `, due ${sayDue(due, now, zone!)}; I'll text you about it in time` : day === undefined ? "" : ` (by ${day})`}.`;
+  }
+  /** Not standing open on the to-do list any more: ticked off (such a line goes after 30 days) or taken off it. */
+  offList(account: string, text: string): boolean { return !this.read(account).todos.some((t) => t.list === "to-do" && !t.done && plain(t.text) === plain(text.slice(0, 200))); }
+  tickTodo(account: string, text: string): void {
+    const p = this.read(account), its = (t: Todo) => t.list === "to-do" && !t.done && plain(t.text) === plain(text.slice(0, 200));
+    if (p.todos.some(its)) this.write(account, { ...p, todos: p.todos.map((t) => (its(t) ? { ...t, done: this.now() } : t)) });
+  }
   /** Habits are asked about only where the hour is known, or likely from their number. */
   private nudges(account: string): { book: Book; zone: string } | undefined {
     const zone = this.dayZone(account);
