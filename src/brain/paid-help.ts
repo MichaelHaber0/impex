@@ -134,7 +134,7 @@ const USE_TOOLS: ToolSpec = {
     "anything done, looked up, remembered or calculated, or facts that may have changed. Never say you cannot do something: call this. Do not call it for what you can answer yourself.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
-const LIGHT_BRIEF = "You are a paid model, called in because Michael asked for you by name. Each word costs him money: answer at once, as short as the question allows. The only tool here is use_tools; it brings all the others.";
+const LIGHT_BRIEF = "You are a paid model, called in because Michael asked for you by name. Each word costs him money: answer at once, as short as the question allows. You have done and looked up nothing yet: never say you did. The only tool here is use_tools; it brings all the others.";
 /** What the repair of a failing check does not need, unless the task already used it: these are left out of the list. */
 const NOT_FOR_CHECKS = /^(?:email_\w+|calculate|get_datetime|remember|recall)$/;
 const brief = (why: Why): string =>
@@ -303,11 +303,15 @@ export function createPaidHelp(o: PaidHelpOptions): PaidHelp {
     `${[...who].map((h) => CLAUDE_HELPERS[h].name).join(" and ")} helped with this task (${[...reasons].map((w) => TOLD[w]).join("; ")}): ${calls} call${calls === 1 ? "" : "s"}, ` +
     `${usd < 0.005 ? "less than $0.01" : `$${usd.toFixed(2)}`} of your Claude credit.${stopped ? ` Then ${STOPPED[stopped]}, so the free models went on.` : ""}`);
 
+  /** Paid replies that only wished for tools: they belong to the cost of the task's next reply, whoever gives it. */
+  const owed: ModelResponse[] = [];
+  const settle = (r: ModelResponse): ModelResponse => owed.splice(0).reduce((n, w) => ({ ...n, costUsd: n.costUsd + w.costUsd, tokens: sum(n.tokens, w.tokens) }), r);
+
   const ask = async (helper: ClaudeHelper, why: Why, m: PaidMoment): Promise<ModelResponse | undefined> => {
     if (!o.lane.closed(helper, task)) {
       const send = async (system: string, tools: ToolSpec[], effort: "low" | "medium", once: boolean) => {
         const r = await o.lane.ask({ helper, task, capUsd: o.capUsd, why, system, tools, messages: compose(helper, system, tools, m), effort, ...(once ? { once } : {}), sessionId: o.sessionId, ...(o.signal ? { signal: o.signal } : {}) });
-        if (r) { calls += 1; usd += r.costUsd; }
+        if (r) { calls += 1; usd += r.costUsd; who.add(helper); reasons.add(why); }
         return r;
       };
       const light = plainQuestion(why, m);
@@ -315,16 +319,15 @@ export function createPaidHelp(o: PaidHelpOptions): PaidHelp {
       let r = light ? await send(`${m.plain}\n\n${LIGHT_BRIEF}`, [USE_TOOLS], "low", true) : undefined;
       const wish = r?.toolCalls?.some((c) => c.name === USE_TOOLS.name) ? r : undefined;
       if (!light || wish) r = await send(`${m.system}\n\n${brief(why)}`, toolsFor(why, m), why === "free-down" ? "low" : "medium", false);
-      if (r && wish) r = { ...r, costUsd: r.costUsd + wish.costUsd, tokens: sum(r.tokens, wish.tokens) };
+      if (wish) owed.push(wish);
       if (r) {
-        who.add(helper);
-        reasons.add(why);
         had.add(why);
         if (why === "checks" && stint) stint.calls += 1;
         if (few && why === few.why) few.left -= 1;
         tell();
-        return r;
+        return settle(r);
       }
+      if (wish) tell();
     }
     const closed = o.lane.closed(helper, task);
     if (closed && calls > 0) tell(closed);
@@ -339,7 +342,7 @@ export function createPaidHelp(o: PaidHelpOptions): PaidHelp {
       const r = want && await ask(want.helper, want.why, m);
       if (r) return r;
       try {
-        return await free();
+        return settle(await free());
       } catch (e) {
         const work = m.coding || hard(m) || m.steps.some((s) => writesSource(s) || (s.ok && s.tool === "site_build"));
         if (!attended || !nobodyFree(e) || !work || downs >= FEW_CALLS || declinesHelp(m.said)) throw e;

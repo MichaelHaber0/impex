@@ -94,6 +94,17 @@ test("app: a question goes without tools also when an earlier message had loaded
   assert.ok(row.sent.tools > 0);
 });
 
+test("app: when the call with the tools fails, the first one is still told and counted in the task", async () => {
+  const k = setup([{ reply: "The free answer." }], { claude: [{ toolCalls: [{ name: "use_tools", input: {} }] }, { error: { status: 400, type: "invalid_request_error", message: "No." } }] });
+  await k.enter();
+  const r = await k.app.orchestrator.handle(k.app.orchestrator.createSession(), ASKED);
+  assert.match(r.text, /The free answer\./);
+  assert.equal(k.wire.paid.length, 2);
+  assert.ok(r.costUsd > 0);
+  assert.equal(r.costUsd, k.app.claude.status().spent.totalUsd);
+  assert.match(r.notices.join("\n"), /Sonnet 5\.6 helped with this task \(you asked for it\): 1 call,.* Then Claude did not take the request/);
+});
+
 test("app: a request to a named model that is work from the start gets its tools at once", async () => {
   const k = setup([]);
   await k.enter();
