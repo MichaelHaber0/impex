@@ -446,7 +446,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
       await untilIdle(); // they are using the mouse this moment: after them
       const out = await runSteps(wanted, {
-        hands, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, draft, review, halted: parts.halted, signal: mine.signal, sleep,
+        hands, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked: () => settings.asks === false, draft, review, halted: parts.halted, signal: mine.signal, sleep,
         newWords: () => fresh,
         pointer: (at, step) => say({ t: "pointer", ...at, do: step.do }),
         makeWay: async (at) => { say({ t: "way", ...at }); await sleep(300); },
@@ -488,7 +488,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     say({ t: "settings", settings });
     if (settings.mouseSpeed !== before.mouseSpeed && !stopped && !acting) void arm();
     // Another brain or another pace needs a new talk with it.
-    if (settings.mode !== before.mode || settings.modelSpeed !== before.modelSpeed) { brain?.close(); brain = undefined; think(); }
+    if (settings.mode !== before.mode || settings.modelSpeed !== before.modelSpeed || settings.asks !== before.asks) { brain?.close(); brain = undefined; think(); }
   }
 
   // ---------- the brain ----------
@@ -504,7 +504,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const setup: BrainSetup = {
       hands: withHands, speed: settings.modelSpeed,
       instructions: divePrompt({
-        hands: withHands, pictures: mode === "live", screens: open.screens, now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
+        hands: withHands, asks: settings.asks !== false, pictures: mode === "live", screens: open.screens, now: new Date(now()), notes: settings.memory ? parts.store.notes() : [],
         instructions: [settings.instructions, ...(parts.rules?.() ?? []).slice(0, 12)].filter(Boolean).join("\n"),
         ...(typeof handsOrWhy === "string" ? { noHands: handsOrWhy } : {}),
       }),

@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: IMPEX Dive without permission questions (Claude Code, branch claude/project-thread-ldmy06; ADR-0394)
+- Changed: `judge` in `src/dive/policy.ts` (`unasked`, kind `pay`, `go`), `keepsForThemselves` in `words.ts`, `steps.ts`, setting `asks` in `store.ts` and the bar, the prompt. The hint about taken keys is said once.
+- Verified: unit tests of Dive, the real window on Linux with a pretend Google; GitHub's Windows closes Notepad without a yes.
+- Not verified: the owner's PC with Google's real model.
+- Open: password managers and password fields are still refused; that part comes next.
+
 ## 2026-12-27: the status page says whether IMPEX Dive works here (Claude Code, branch claude/project-thread-ldmy06; E-1839)
 - Changed: `src/desktop/electron/dive/dive.cjs` (`up`, `report`), `POST /v1/dive/keys` in `src/dive/dive.ts`, row "Dive" in `src/setup/status.ts`, the bar, a hint in `src/http/web/app.js`.
 - Verified: unit tests; the real window on Linux with a pretend holder of the keys. GitHub's Windows uses a real second program: see the PR's `dive` job.
@@ -304,12 +310,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Live: 18 = 1ef2dde8, 19 = 8815500c (big release, also the public line), 20 = 390de87e (who is asking) on the server 05:42Z and the PC 05:48Z. After 20: health, tokens, fence, `check:browser` 15 of 15 good; the sign-in code alone may give no orders on the PC.
 - Learned: port 7700 belongs to `impex-ingress.socket`: start it before waiting for health.
 - Open: cloud_do, a real call and a real text on this version; the paid models with a real key.
-
-## 2026-12-25: long goals on free models, second part (Claude Code, branch claude/project-thread-gamt8u, follow-up to PR 200; ADR-0392, E-1796..E-1799, E-1950..E-1959, E-1995, E-1996, E-1998, E-1999, E-2005, E-2008, E-2009)
-- Changed: `src/goals/` (`asked.ts`: the check also judges the pieces of the request; `words.ts`: resume, pause, cancel without a model; `acceptance.ts`, `worker.ts`), `src/shared/office-text.ts` (Word, Excel,
-  PowerPoint for project files), `src/workspace/browser.ts`, `deliver.ts`, `src/brain/{agent,intent}.ts` ("in the background" starts a goal). No new setting or dependency.
-- Live (cloud container, keyless free models, $0): goals 5 and 6 finished, 26 and 29 of 30 checks; goal 6 from a chat message, on code without the last joins, through two stops. All else is scripted models.
-- Not verified: the owner's PC and phone, Windows with a live model, a goal that sleeps through a limit of every model; E-2008 is open.
-- After the joins: "resume goal" keeps the rule about who may cause costs; a file that a goal or a scheduled task makes later is not missing in the chat (`handedOn` in `src/brain/deliverables.ts`).
-- This block of E numbers is used up; ADR 0407 is free.
-

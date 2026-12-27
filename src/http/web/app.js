@@ -1337,7 +1337,7 @@ async function firstRunHint() {
   } catch { /* the hint is never in the way */ }
 }
 
-// In the desktop window: the keys that open Dive can belong to another program (ADR-0393). Said once each time the page is opened.
+// In the desktop window: the keys that open Dive can belong to another program (ADR-0393). Said once for each choice of keys.
 let diveAsked = false;
 async function diveHint() {
   if (diveAsked || !desktopShell || !$("dive-btn")) return;
@@ -1347,6 +1347,8 @@ async function diveHint() {
     const it = (await api("/v1/status")).items.find((x) => x.id === "dive");
     if (it?.state !== "broken") return;
     $("dive-btn").title = `${it.title}. This button opens it.`;
+    if (store.get("impex.diveHint") === it.title) return;
+    store.set("impex.diveHint", it.title);
     toast(`${it.title}. The Dive button still opens it; choose other keys in its settings.`, 14000);
   } catch { /* the hint is never in the way */ }
 }

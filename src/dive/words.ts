@@ -16,6 +16,7 @@ const POLITE = "please|now|thanks?|thank you|impex|oh|well|um+|uh+|hm+";
 const YES_BY_KIND: Record<string, string> = {
   send: "send|post|submit|share|reply|publish|upload|call", delete: "delete|remove|discard|erase|empty", grant: "allow|install|accept|enable|grant|add",
   run: "run|start|open|install|execute|launch", address: "open|go|visit|load", end: "shut (?:it )?down|restart|reboot|(?:sign|log) (?:me )?(?:out|off)|(?:power|turn) (?:it )?off",
+  pay: "pay|buy|order|purchase",
 };
 const yesWith = (verbs: string) => only(`yes|yep|yeah|yup|ok|okay|sure|correct|right|exactly|perfect|great|go ahead|go for it|do (?:it|that|this)|(?:press|confirm|${verbs}) (?:it|that|this)|${verbs}|confirm(?:ed)?|that'?s (?:right|fine|ok|okay|correct|it)|(?:looks|sounds) (?:good|right|great)|all good|of course|definitely|absolutely|${POLITE}`);
 const isYes = Object.fromEntries(Object.entries(YES_BY_KIND).map(([kind, verbs]) => [kind, yesWith(verbs)]));
@@ -119,6 +120,18 @@ const THEMSELVES = /\b(?:wait|hold off|hold on|hold back|careful) (?:with|on|bef
 const POST = set("post publish share tweet repost comment reply upload"), SUBMIT = set("submit send file apply register confirm"), CALL = set("call ring phone dial");
 /** "The first post", "his last call": things, not wishes. */
 const A_THING = /\b(?:the|an?|my|your|our|his|her|its|their|this|that|first|second|third|last|latest|newest|next|previous|top|other|same|new|old|pinned|blog|missed)\s+(?:post|comment|tweet|share|reply|upload|call|file|phone|form)s?\b/gi;
+const KEPT: Record<string, string> = {
+  send: "send|post|publish|submit|share|reply|press", delete: "delete|remove|erase|wipe|discard|uninstall|empty", run: "run|start|execute|launch|install|open",
+  grant: "allow|install|accept|enable|grant|approve|share|add", address: "open|visit|load|go to", end: "shut|restart|reboot|sign|log|turn|lock|leave|end|hang|cancel|close",
+};
+/** "I'll delete them myself", "don't install anything": the last press of this kind stays theirs, however few questions they want. */
+export function keepsForThemselves(words: string, kind: string): boolean {
+  const verbs = KEPT[kind];
+  if (!verbs) return false;
+  const theirs = new RegExp(`\\b(?:don['’]?t|do not|never|not|i['’]?ll|i will|let me|i want to) (?:\\w+ ){0,3}?(?:${verbs})\\b`, "i");
+  return current(words).map(read).some((l) => theirs.test(l) || (kind === "send" && THEMSELVES.test(l.replace(/\b(?:to|for|with|about|send|mail|e-?mail|text|message) myself\b/gi, ""))));
+}
+
 /** Did they ask for a message to go out? `by`: the button when it is one of another kind than Send. */
 export function wishedToSend(words: string, by: "send" | "post" | "submit" | "call" = "send"): boolean {
   const lines = current(words).map(read);
