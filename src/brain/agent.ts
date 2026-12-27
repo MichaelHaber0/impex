@@ -45,7 +45,7 @@ import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFI
 import { createFailedChanges } from "./made-good.ts";
 import { CLEARED, lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
-import { codeGate as sourceCodeGate, deepGate, doneOtherwise, evidenceNote, failingTools, recordFirst, taskEvidence, recordAccount } from "./evidence.ts";
+import { codeGate as sourceCodeGate, deepGate, doneOtherwise, evidenceNote, failingTools, recordFirst, SUMS, taskEvidence, recordAccount } from "./evidence.ts";
 import { ProjectInUse } from "./project-in-use.ts";
 import { unreadQuotes } from "./quotes.ts";
 import { unlessStopped } from "../shared/sleep.ts";
@@ -1145,6 +1145,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   saidNow = () => userText;
   urlsNow = () => knownUrls;
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
+  let sumAgain = 0; // how often a sum that was worked out already was worked out again, in a task of nothing but sums (GitHub 221)
   let steered = false; // a steered message makes even small talk a real request (it may need tools)
   const takeSteer = (): string[] => {
     const got = (opts.inbox?.() ?? []).map((t) => t.trim()).filter(Boolean);
@@ -1668,8 +1669,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       const chat = !steered && record.modelCalls === 0 && isSmallTalk(objective) && !endsWithOffer(history) && !repliedTo(opts.quoted).some((said) => endsWithOffer([{ role: "assistant", text: said }]));
       let r: ModelResponse;
       try {
-        const free = () => ask(keepRecentResults([...history, ...newMessages]), !chat);
-        r = !paid || chat ? await free() : await paid.reply({
+        // The third time the same sum is asked for, the model is asked for its answer and nothing else, once: each round is a whole model call.
+        const bare = chat || sumAgain >= 2;
+        if (bare) sumAgain = 0;
+        const free = () => ask(keepRecentResults([...history, ...newMessages]), !bare);
+        r = !paid || bare ? await free() : await paid.reply({
           steps: record.steps, ...(plan ? { plan } : {}), said: userText, coding: active.has("code") || active.has("self"), circles: checks,
           // Not for a needless pause or question (E-80, E-1101): sending those back is free and enough.
           ...(nudge && newMessages.at(-1) === nudge && nudge.text !== GO_AHEAD_NUDGE && nudge.text !== HESITATION_NUDGE ? { sentBack: checking } : {}),
@@ -2302,6 +2306,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
                 freshSteps += 1;
               }
               seenAnswers.add(answer);
+            } else if (!plan && record.steps.every((s) => s.tool === SUMS)) {
+              sumAgain += 1;
+              result = { ...result, text: `${result.text}\n[You have this result already, from step ${first}. Do not work it out again: do what is left, or give your answer now.]` };
             } else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
           }
         }

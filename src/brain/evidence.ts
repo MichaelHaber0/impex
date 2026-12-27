@@ -763,6 +763,14 @@ export function recordAccount(steps: readonly StepRecord[]): string[] {
 export const smallModelNote = (model: string) =>
   `\n\n(Answered by a small model (${model}) because no stronger model was available for this task: check names and numbers before relying on them.)`;
 
+/** The tool that works out sums: the same sum always has the same result. */
+export const SUMS = "calculate";
+/** Nothing but sums was done, and every number of the answer stands in them: a computer worked it out, so there is nothing to check (GitHub 221). */
+function onlySums(steps: readonly StepRecord[], body: string): boolean {
+  const bare = (s: string) => new Set((s.replace(/(?<=\d),(?=\d{3})/g, "").match(/\d+(?:\.\d+)?/g) ?? []).map(Number)), known = bare(steps.map((s) => s.output).join("\n"));
+  return steps.length > 0 && steps.every((s) => s.tool === SUMS && s.ok) && [...bare(body)].every((n) => known.has(n));
+}
+
 const ACCOUNT_LEAD = "What IMPEX's record of this task shows:";
 const SMALL_WROTE = " because no stronger model was available for this task. Where it differs from the list above, the list is right:";
 /** The report of a goal whose result independent checks have accepted: without the list of its last session's steps ("workspace_write (path tmp/audit5.cjs): done"), which tells him nothing (E-2149). */
@@ -806,7 +814,7 @@ export function recordFirst(answer: string, e: Evidence, steps: readonly StepRec
   const site = e.falseClaim ? undefined : siteRecord(steps);
   if (site && answer.trim()) leads.push(`IMPEX's record of this task: ${site.say}. ${RECORD_COUNTS}`);
   if (small === "acted" && body.trim()) body = `The reply below was written by a small model (${smallModel})${SMALL_WROTE}\n\n${body}`;
-  if (small === "read" && body.trim()) body += smallModelNote(smallModel!);
+  if (small === "read" && body.trim() && !onlySums(steps, body)) body += smallModelNote(smallModel!);
   const note = evidenceNote(shown) || (e.falseClaim ? "\n\nNot done: IMPEX's own record of this task does not back it (see the top of this reply)." : "");
   return { text: [...leads, body].filter((s) => s.trim()).join("\n\n"), note, ...(small ? { small } : {}) };
 }

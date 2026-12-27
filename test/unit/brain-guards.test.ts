@@ -13,6 +13,8 @@ import { createRouter, type Router } from "../../src/models/router.ts";
 import { createRegistry } from "../../src/models/registry.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
+import { recordFirst, taskEvidence } from "../../src/brain/evidence.ts";
+import { calculate } from "../../src/tools/builtin/calculate.ts";
 import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
 import type { ChatMessage } from "../../src/models/types.ts";
@@ -83,6 +85,30 @@ test("a repeated identical successful call is noted; a plan is asked for after 4
   assert.equal(last.internal, true);
   assert.match(last.text, /without a plan\. Call update_plan first/);
   assert.equal(texts(anthropic.calls[4]!.messages).filter((t) => /Call update_plan first/.test(t)).length, 1);
+});
+
+test("the same sum again and again: told that it has the result, then asked for the answer alone; other tools stay for what is left (GitHub 221)", async () => {
+  const sum = (id: string) => toolTurn(id, "calculate", { expression: "17*23" }), tools = createToolRegistry([calculate, lookup, note]);
+  const { opts, anthropic } = setup([...Array.from({ length: 3 }, (_, i) => sum(`t${i}`)), { reply: "391" }, sum("never")], { tools });
+  const r = await runTask(opts, [], "What is 17*23? Reply with just the number.");
+  assert.equal(r.text, "391");
+  assert.equal(anthropic.calls.length, 4);
+  assert.match(anthropic.calls[2]!.messages.at(-1)!.text, /= 391\n\[You have this result already, from step 1\. Do not work it out again/);
+  assert.deepEqual(anthropic.calls.map((c) => Boolean(c.tools?.length)), [true, true, true, false]);
+
+  const more = setup([sum("a"), sum("b"), toolTurn("c", "note", { text: "391" }), { reply: "Noted: 391." }], { tools });
+  const done = await runTask(more.opts, [], "What is 17*23? Then note it.");
+  assert.deepEqual(done.record.steps.map((s) => s.tool), ["calculate", "calculate", "note"]);
+  assert.ok(more.anthropic.calls.every((c) => c.tools?.length));
+});
+
+test("a small model's answer that only hands on what was calculated goes out without the warning to check it (GitHub 221)", () => {
+  const step = (tool: string, output: string, ok = true) => ({ tool, input: {}, ok, output, latencyMs: 1, risk: "read_only" as const });
+  const said = (a: string, ...steps: ReturnType<typeof step>[]) => recordFirst(a, taskEvidence(steps, a), steps, "tiny-4").text, sum = step("calculate", "1700*23 = 39100");
+  assert.equal(said("39,100", sum), "39,100");
+  assert.match(said("39,200", sum), /check names and numbers/, "not the number that came out");
+  assert.match(said("39,100", sum, step("web_search", "39100")), /check names and numbers/);
+  assert.match(said("39,100", sum, step("calculate", "Expression ended early", false)), /check names and numbers/);
 });
 
 test("progress checks every 8 read-only steps that bring nothing new; after 3 ignored checks the task stops with a final report", async () => {

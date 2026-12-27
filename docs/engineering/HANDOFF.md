@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: The last small bugs from the GitHub notes (Claude Code, branch claude/project-thread-yj3luv)
+- Changed: `src/brain/agent.ts` (a sum worked out again and again ends in the answer), `src/brain/evidence.ts` (no "check the numbers" under a
+  calculated one), `src/tools/builtin/pc.ts` `mustBeFile` (a pipe, socket or device is refused by name); E-2314, E-2315.
+- Checked: new tests in `brain-guards` and `endless-files`, both failed before; scripted models only. GitHub 338, 296, 264 pass on main 76993deb.
+- Open: GitHub 231, 232, 237, 295.
+
 ## 2026-12-27: a Chrome that starts slowly no longer costs the browser for the session (Claude Code, branch claude/project-thread-715u7p; E-2205)
 - Changed: `src/browser/internal.ts` (`ensure`): waits 30 s instead of 15, then ends the Chrome it started itself, waits until it is gone and starts a second one; after two failures none is left on `data/browser-profile`, so the browser server's own Chrome can start there. One that IMPEX did not start is never ended.
 - Cause: read from the code and the log, not reproduced on Windows. "Already in use" can only come from the browser server's own Chrome, which runs only after `ensure` gave up.
@@ -299,9 +305,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Not verified: the owner's PC and phone, Windows with a live model, a goal that sleeps through a limit of every model; E-2008 is open.
 - After the joins: "resume goal" keeps the rule about who may cause costs; a file that a goal or a scheduled task makes later is not missing in the chat (`handedOn` in `src/brain/deliverables.ts`).
 - This block of E numbers is used up; ADR 0407 is free.
-
-## 2026-12-25: Clicks by place in his browser after outside text (Claude Code, branch claude/project-thread-4w5f33)
-- Changed: `src/mcp/browser-target.ts`, `src/mcp/tools.ts`, `scripts/browser-check.ts`; ADR-0087, E-1949. Right before a click by position the page is asked what lies there.
-- Checked: `browser-controls-e1754`; `check:browser` 15 of 15 and 274 places on made-up pages with the real browser server and headless Chromium, none pressed something harmful.
-- Then (PR 280, after its first part went to main with PR 282): the files that ask who is asking are protected (E-2078, `protected-writes`), and ADR-0408 and the ISSUES rows E-1946, E-2070 to E-2076 say what was wrong and what stays open.
-- Open: a real map site and his Chrome never tried; a frame of another site is not clicked by place.
