@@ -52,7 +52,9 @@ test("window: making an account, logging in on a second IMPEX, logging out; no p
   assert.equal(JSON.stringify((await a.ask()).data).includes(made.data.recovery), false, "the code is shown once");
   assert.equal((await b.ask({ action: "login", name: "mike", password: "wrong password" })).status, 400);
   b.app.lists.add("shopping", ["bread"]); // IMPEX has its lists open already
-  const inside = await b.ask({ action: "login", name: "mike", password: PASSWORD });
+  const asked = await b.ask({ action: "login", name: "mike", password: PASSWORD });
+  assert.deepEqual([asked.status, asked.data.code], [400, "other"], "what is here goes into that account: he is asked first");
+  const inside = await b.ask({ action: "login", name: "mike", password: PASSWORD, mix: true });
   assert.equal(inside.status, 200, JSON.stringify(inside.data));
   assert.match(JSON.stringify(b.app.memory.list()), /blue doors/, "there at once, without a restart");
   assert.match(JSON.stringify(b.app.lists.items("shopping")), /milk.*bread|bread.*milk/);
@@ -112,6 +114,11 @@ test("the card in a real browser: make an account on one computer, log in at the
   await one.until(says("logged in as mike", ".account-row"), "the account in Settings");
   await one.until(`[".nav-scheduled", ".nav-connectors", ".nav-business", '[data-view="settings"]'].every((c) => document.querySelector(".side " + c).offsetHeight > 0)`, "the other buttons of the sidebar");
   await shot(one, "4-settings");
+  await one.until(press("New recovery code", ".account-row"), "New recovery code");
+  await one.until(type("Password", PASSWORD), "the password");
+  await one.until(press("Show the new code"), "Show the new code");
+  assert.notEqual(await one.until<string>(`document.querySelector(".account-code")?.textContent`, "the new code"), code);
+  await one.until(press("I have kept it"), "I have kept it");
 
   const two = await b.window();
   await two.until(says("Log in to IMPEX"), "the card at the first start");

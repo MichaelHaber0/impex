@@ -134,7 +134,7 @@ const accountAct = z.discriminatedUnion("action", [
   z.object({ action: z.literal("login"), name: accountName, password: accountPassword, mix }).strict(),
   z.object({ action: z.literal("recover"), name: accountName, code: z.string().max(100), password: accountPassword, mix }).strict(),
   z.object({ action: z.literal("password"), password: accountPassword, next: accountPassword }).strict(),
-  z.object({ action: z.literal("delete"), password: accountPassword }).strict(),
+  z.object({ action: z.enum(["code", "delete"]), password: accountPassword }).strict(),
   z.object({ action: z.enum(["logout", "save", "later"]) }).strict(),
   z.object({ action: z.literal("look"), look: z.record(z.string().regex(/^impex\.[\w.]{1,40}$/), z.string().max(4_000)).refine((l) => Object.keys(l).length <= 20) }).strict(),
 ]);
@@ -960,6 +960,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
             : b.action === "login" ? await app.account.login(b.name, b.password, { mix: b.mix })
             : b.action === "recover" ? await app.account.recover(b.name, b.code, b.password, { mix: b.mix })
             : b.action === "password" ? await app.account.changePassword(b.password, b.next)
+            : b.action === "code" ? await app.account.newCode(b.password)
             : b.action === "logout" ? await app.account.logout()
             : b.action === "delete" ? await app.account.remove(b.password)
             : b.action === "save" ? await app.account.save()

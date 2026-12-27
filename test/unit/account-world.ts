@@ -32,7 +32,7 @@ export async function world(t: Pick<TestContext, "after">) {
     const at = new URL(url).pathname;
     await net.before?.(at);
     net.seen.push(Buffer.from(JSON.stringify(init.headers)), Buffer.from(init.body as string));
-    const r = await fetch(base + at, { ...init, headers: { ...init.headers as Record<string, string>, "x-forwarded-for": from } });
+    const r = await fetch(base + at, { ...init, headers: { ...init.headers as Record<string, string>, "x-impex-client-ip": from } });
     return net.change ? net.change(at, r) : r;
   }) as unknown as typeof fetch;
   const computer = (name: string, o: { sealer?: Sealer; ip?: string } = {}) => {
@@ -52,5 +52,5 @@ export async function world(t: Pick<TestContext, "after">) {
       notes: () => (JSON.parse(fs.readFileSync(file("memory.json"), "utf8")) as { items: { text: string }[] }).items.map((i) => i.text).sort(),
     };
   };
-  return { dir, accounts, computer, net, fetcher, later: (ms: number) => { time += ms; }, now };
+  return { dir, accounts, computer, net, fetcher, port: (server.address() as { port: number }).port, later: (ms: number) => { time += ms; }, now };
 }

@@ -83,7 +83,9 @@ test("a login takes nothing from the computer: both sides' notes stay, and repla
   b.write("memory.json", { items: [note("m2", "from b")] });
   b.write("sessions/same.json", chat("older"));
   b.write("sessions/only-b.json", chat("only here"));
-  await b.account.login("mike", PASSWORD);
+  await assert.rejects(b.account.login("mike", PASSWORD), problem(/put into the account mike as well: 1 note, 2 conversations/, "other"), "he is asked before what is here goes into an account");
+  assert.deepEqual(b.notes(), ["from b"]);
+  await b.account.login("mike", PASSWORD, { mix: true });
   assert.deepEqual(b.notes(), ["from a", "from b"]);
   assert.equal(b.settings.get().voiceName, "From the account", "at a login the account counts");
   assert.ok(b.has("sessions/only-b.json"));
@@ -140,6 +142,7 @@ test("wrong password, taken name, short password, unknown name: said plainly, no
   await assert.rejects(b.account.create("MIKE", "another password"), problem(/taken/));
   await assert.rejects(b.account.create("anna", "short"), problem(/at least 10/));
   await assert.rejects(b.account.create("a", PASSWORD), problem(/3 to 64/));
+  for (const easy of ["1234567890", "Password123!", "aaaaaaaaaaaa", "qwertyuiop1"]) await assert.rejects(b.account.create("anna", easy), problem(/first a stranger would try/), easy);
   await assert.rejects(b.account.login("mike", "not the password"), problem(/Wrong name or password/));
   await assert.rejects(b.account.login("nobody", PASSWORD), problem(/Wrong name or password/));
   assert.equal((await b.account.status()).loggedIn, false);
@@ -192,7 +195,7 @@ test("deleting the account needs the password and takes everything from the serv
   await a.account.remove(PASSWORD);
   assert.deepEqual(a.notes(), ["mine"]);
   await assert.rejects(b.account.login("mike", PASSWORD), problem(/Wrong name or password/));
-  for (const table of ["saved_accounts", "saved_devices", "accounts"]) assert.equal(Number(w.accounts.attach((d) => d).prepare(`SELECT COUNT(*) n FROM ${table}`).get()!.n), 0, table);
+  for (const table of ["saved_accounts", "saved_pieces", "saved_devices", "accounts"]) assert.equal(Number(w.accounts.attach((d) => d).prepare(`SELECT COUNT(*) n FROM ${table}`).get()!.n), 0, table);
 });
 
 test("a service that is away, old, or sends something else costs him nothing", async (t) => {
@@ -244,7 +247,7 @@ test("too many conversations: the newest go along, the others stay here and are 
   assert.equal(b.has("sessions/c0.json"), false);
   await b.account.save(); await a.account.save(); await b.account.save();
   for (let i = 0; i < 12; i++) assert.ok(a.has(`sessions/c${i}.json`), `c${i}`);
-  assert.ok(Number(w.accounts.attach((d) => d).prepare("SELECT MAX(LENGTH(box)) n FROM saved_accounts").get()!.n) < SAVED_LIMITS.box);
+  assert.ok(Number(w.accounts.attach((d) => d).prepare("SELECT MAX(bytes) n FROM saved_accounts").get()!.n) < SAVED_LIMITS.box);
 });
 
 test("the login is sealed to the Windows account, survives a restart, and is never kept readable when sealing fails", async (t) => {

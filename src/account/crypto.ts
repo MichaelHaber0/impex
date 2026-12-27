@@ -12,6 +12,14 @@ export const MAX_PASSWORD = 200;
 /** What unpacks to more than this is not something IMPEX saved. */
 const MAX_UNPACKED = 64 * 1024 * 1024;
 
+/** Words that top every list of stolen passwords; digits and signs around them help nobody. */
+const USUAL = new Set("password passwort passw qwerty qwertyuiop qwertz qwertzuiop asdfgh asdfghjkl zxcvbnm iloveyou letmein welcome admin administrator login football baseball basketball dragon monkey sunshine princess superman batman starwars master shadow michael jordan trustno whatever computer internet secret changeme default impex abc abcd abcde abcdef qwer qweasd qazwsx qazwsxedc test testtest passwordpassword".split(" "));
+export function easyToGuess(password: string): boolean {
+  const p = password.toLowerCase(), word = p.replace(/0/g, "o").replace(/[@4]/g, "a").replace(/3/g, "e").replace(/[$5]/g, "s").replace(/[^\p{L}]/gu, "");
+  if (new Set(p).size < 5) return true;
+  return USUAL.has(word) || USUAL.has(p.replace(/[^\p{L}]/gu, "")) || !/[^\d\s._-]/.test(p) && "0123456789012345678909876543210987654321".includes(p.replace(/\D/g, ""));
+}
+
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N}._@+-]{2,63}$/u;
 /** The name as it counts: "Mike@Example.com " and "mike@example.com" are one. Undefined: it cannot be a name. */
 export function accountName(typed: string): string | undefined {

@@ -1756,6 +1756,7 @@
    "checks": {
     "units": [
      "test/unit/account.test.ts",
+     "test/unit/account-two-computers.test.ts",
      "test/unit/account-window.test.ts"
     ]
    },

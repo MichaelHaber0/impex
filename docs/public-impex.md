@@ -44,8 +44,8 @@ What iOS supports: a vCard carries a contact photo (PNG/JPEG) and nothing else v
 Wiring (in git since ADR-0283, `src/public/imessage-line.ts`): the line passes `contactCard: defaultContactCard({ url })` (the landing origin, else `IMPEX_PUBLIC_ORIGIN`) and calls `introduce(...)` when the start phrase activates a seat, so the card arrives with the "you're in" reply. The site's "Save IMPEX Contact" button stays as the fallback. A shared line cannot text first, so the card always follows the person's first text.
 
 ## Accounts of the desktop app (ADR-0424)
-`POST /api/saved/{hello,create,login,recover,password,rev,get,put,logout,delete}` (`src/public/saved.ts`), on whenever the platform is. No setting. The service
-keeps encrypted boxes it cannot open: 4 MB each, 1 GB in all, four moving at a time; `saved_accounts` and `saved_devices` go with the account's row.
+`POST /api/saved/{hello,create,login,recover,password,recovery,rev,get,put,logout,delete}` (`src/public/saved.ts`), on whenever the platform is. No setting. The service
+keeps encrypted boxes it cannot open: 4 MB each, 128 MB in all, three moving at a time, one for each address; `saved_accounts`, `saved_pieces` and `saved_devices` go with the account's row.
 
 ## The iMessage line (ADR-0112, in git since ADR-0283)
 Off unless `IMPEX_PUBLIC_IMESSAGE` is `operator` (only `IMPEX_PUBLIC_IMESSAGE_TEST_HANDLES` may start) or `public` (also needs

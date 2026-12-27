@@ -1,0 +1,220 @@
+// Two computers with one IMPEX account (ADR-0424, E-2261 to E-2271): what may never be lost, what must stay deleted, and when it has to be quiet.
+// The accounts' service is the real one on 127.0.0.1. Nothing here was tried on Windows.
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { test, type TestContext } from "node:test";
+import { SAVED_LIMITS } from "../../src/public/saved.ts";
+import { origin, world } from "./account-world.ts";
+
+const PASSWORD = "correct horse battery";
+type World = Awaited<ReturnType<typeof world>>;
+type Computer = ReturnType<World["computer"]>;
+const chat = (id: string, at = "2026-12-26T10:00:00Z", text = "hi") => ({ id, title: id, updatedAt: at, messages: [{ role: "user", content: text }] });
+const save = async (...all: Computer[]) => { for (const c of all) await c.account.save(); };
+/** a makes the account with what `seed` puts there, b logs in. */
+async function two(t: TestContext, seed?: (a: Computer, b: Computer) => void) {
+  const w = await world(t), a = w.computer("a"), b = w.computer("b", { ip: "198.51.100.4" });
+  seed?.(a, b);
+  await a.account.create("mike", PASSWORD);
+  await b.account.login("mike", PASSWORD, { mix: true });
+  return { w, a, b };
+}
+const uploads = async (w: World, work: () => Promise<void>) => {
+  let n = 0;
+  w.net.before = (at) => { if (at.endsWith("/put")) n++; };
+  try { await work(); } finally { w.net.before = undefined; }
+  return n;
+};
+const talks = (c: Computer) => fs.readdirSync(c.file("sessions")).filter((n) => /^c\d+\.json$/.test(n)).length;
+
+test("a missing folder of conversations deletes nothing anywhere; it is filled again (E-2261)", async (t) => {
+  const { a, b } = await two(t, (x) => { for (let i = 0; i < 5; i++) x.write(`sessions/c${i}.json`, chat(`c${i}`)); });
+  assert.equal(talks(b), 5);
+  fs.renameSync(a.file("sessions"), a.file("sessions-away"));
+  await save(a, b);
+  assert.deepEqual([talks(a), talks(b)], [5, 5]);
+  // Deleted as IMPEX does it: gone everywhere, in the other computer's bin.
+  fs.mkdirSync(a.file("sessions/deleted"), { recursive: true });
+  fs.renameSync(a.file("sessions/c1.json"), a.file("sessions/deleted/c1-1766750000000.json"));
+  await save(a, b);
+  assert.deepEqual([talks(a), talks(b), b.has("sessions/deleted/c1.json")], [4, 4, true]);
+  // A folder that cannot be read stops the save.
+  fs.renameSync(a.file("sessions"), a.file("sessions-2"));
+  fs.writeFileSync(a.file("sessions"), "no folder");
+  await assert.rejects(a.account.save(), /could not be read/);
+  await b.account.save();
+  assert.equal(talks(b), 4);
+});
+
+test("the account deleted and made again, or the service put back to an older copy: the other computer goes on after a login (E-2262)", async (t) => {
+  const { w, a, b } = await two(t, (x) => x.write("contacts.json", { contacts: [{ id: "1", name: "Ann" }] }));
+  for (let i = 0; i < 4; i++) { a.settings.set({ responseLength: 10 + i }); await save(a, b); }
+  await a.account.remove(PASSWORD);
+  await assert.rejects(b.account.save(), /no longer logged in/);
+  await a.account.create("mike", PASSWORD);
+  await b.account.login("mike", PASSWORD);
+  await b.account.save();
+  // The service's rows as they were some saves ago.
+  const db = w.accounts.attach((d) => d), rows = (table: string) => db.prepare(`SELECT * FROM ${table}`).all() as Record<string, never>[];
+  const accounts = rows("saved_accounts"), pieces = rows("saved_pieces");
+  for (let i = 0; i < 3; i++) { a.settings.set({ responseLength: 30 + i }); a.write("contacts.json", { contacts: [{ id: "1", name: "Ann" }, { id: `n${i}`, name: "New" }] }); await a.account.save(); }
+  db.exec("DELETE FROM saved_pieces");
+  db.prepare("UPDATE saved_accounts SET rev = ?, bytes = ?").run(accounts[0]!.rev!, accounts[0]!.bytes!);
+  for (const p of pieces) db.prepare("INSERT INTO saved_pieces VALUES (?, ?, ?, ?)").run(p.account!, p.rev!, p.n!, p.bytes!);
+  await assert.rejects(a.account.save(), /older copy.*Log out and log in again/);
+  await a.account.logout();
+  await a.account.login("mike", PASSWORD);
+  assert.equal(a.settings.get().responseLength, 32, "what stands here is the newer one");
+  assert.ok(a.read("contacts.json").contacts.some((c: { id: string }) => c.id === "n2"));
+  await b.account.save();
+  assert.equal(b.settings.get().responseLength, 32);
+});
+
+test("vaults made separately both stay where they are, and he is told (E-2263)", async (t) => {
+  const b64 = (n: number, c: string) => Buffer.alloc(n, c).toString("base64");
+  const vault = (id: string, at: string, more = "x") => ({ version: 2, id, updatedAt: at, kdf: { name: "scrypt", N: 65536, r: 8, p: 2, salt: b64(16, "s") }, wrap: { nonce: b64(12, "n"), tag: b64(16, "t"), key: b64(32, id) }, nonce: b64(12, "n"), tag: b64(16, "t"), ciphertext: b64(20, more) });
+  const { a, b } = await two(t, (x, y) => { x.write("vault.json", vault("AAAA", "2026-12-25T10:00:00Z")); y.write("vault.json", vault("BBBB", "2026-12-26T10:00:00Z")); });
+  await save(a, b, a);
+  assert.deepEqual([a.read("vault.json").id, b.read("vault.json").id], ["AAAA", "BBBB"]);
+  assert.match((await b.account.status()).note ?? "", /made separately/);
+  assert.equal((await a.account.status()).note, undefined);
+  a.write("vault.json", vault("AAAA", "2026-12-26T11:00:00Z", "y"));
+  await save(a, b);
+  assert.equal(b.read("vault.json").id, "BBBB");
+});
+
+test("a model key that was changed or removed is so on both computers, what stands in .env goes nowhere, and then it is quiet (E-2264)", async (t) => {
+  const { w, a, b } = await two(t, (x) => { x.write("model-keys.json", { GEMINI_API_KEY: "old-key", GROQ_API_KEY: "gsk_a" }); x.env.MISTRAL_API_KEY = "from-dot-env"; });
+  assert.deepEqual(b.read("model-keys.json"), { GEMINI_API_KEY: "old-key", GROQ_API_KEY: "gsk_a" });
+  a.write("model-keys.json", { GEMINI_API_KEY: "new-key", GROQ_API_KEY: "gsk_a" });
+  await save(a, b);
+  assert.equal(b.read("model-keys.json").GEMINI_API_KEY, "new-key");
+  a.write("model-keys.json", { GROQ_API_KEY: "gsk_a" });
+  b.write("model-keys.json", { GEMINI_API_KEY: "new-key", GROQ_API_KEY: "gsk_a", MISTRAL_API_KEY: "mine" });
+  await save(a, b, a);
+  for (const c of [a, b]) assert.deepEqual(c.read("model-keys.json"), { GROQ_API_KEY: "gsk_a", MISTRAL_API_KEY: "mine" });
+  a.write("model-keys.json", {});
+  await save(a, b);
+  assert.deepEqual(b.read("model-keys.json"), {}, "the last one too");
+  assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
+});
+
+test("a setting an older IMPEX refuses stays with the newer one, and one put back to its default stays so (E-2265)", async (t) => {
+  const { w, a, b } = await two(t);
+  const real = b.settings.set;
+  b.settings.set = (p) => { if (p.friendliness != null) throw new Error("unknown"); return real(p); };
+  a.settings.set({ friendliness: 70, responseLength: 20 });
+  await save(a, b, b, a);
+  assert.deepEqual(a.settings.get(), { friendliness: 70, responseLength: 20 });
+  assert.deepEqual(b.settings.get(), { responseLength: 20 });
+  b.settings.set({ responseLength: 30 });
+  await save(b, a);
+  assert.deepEqual(a.settings.get(), { friendliness: 70, responseLength: 30 });
+  assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
+  a.settings.set({ friendliness: null, responseLength: null });
+  await save(a, b, a);
+  assert.deepEqual([a.settings.get(), b.settings.get()], [{}, {}]);
+  // A settings file that is only missing is no such wish.
+  a.settings.set({ responseLength: 40 });
+  await save(a, b);
+  fs.rmSync(a.file("settings.json"));
+  await save(a, b);
+  assert.equal(b.settings.get().responseLength, 40);
+});
+
+for (const [file, list, id] of [["contacts.json", "contacts", "id"], ["directives.json", "directives", "id"], ["skills.json", "skills", "name"]] as const) {
+  test(`${list}: one deleted here stays deleted when the other computer changed something in the same list, and is kept beside there (E-2266)`, async (t) => {
+    const x = (n: string) => ({ [id]: n, name: n, text: n }), names = (c: Computer) => c.read(file)[list].map((i: Record<string, string>) => i[id]).sort();
+    const { a, b } = await two(t, (c) => c.write(file, { [list]: [x("one"), x("two")] }));
+    a.write(file, { [list]: [x("two")] });
+    b.write(file, { [list]: [x("one"), x("two"), x("three")] });
+    await save(a, b, a);
+    assert.deepEqual([names(a), names(b)], [["three", "two"], ["three", "two"]]);
+    const kept = (fs.readdirSync(b.file("account-before"), { recursive: true }) as string[]).filter((f) => f.endsWith(".json")).map((f) => fs.readFileSync(path.join(b.file("account-before"), f), "utf8")).join();
+    assert.match(kept, /"one"/);
+  });
+}
+
+test("lists: what is ticked off, deleted and added on two computers at the same time comes together (E-2266)", async (t) => {
+  const i = (text: string, done = false) => ({ text, done, added: "2026-12-26T10:00:00Z" });
+  const { w, a, b } = await two(t, (c) => c.write("lists.json", { groceries: [i("milk"), i("eggs"), i("bread")], old: [i("x")] }));
+  a.write("lists.json", { groceries: [i("milk", true), i("bread")] });
+  b.write("lists.json", { groceries: [i("milk"), i("eggs"), i("bread"), i("tea")], old: [i("x")] });
+  await save(a, b, a);
+  for (const c of [a, b]) assert.deepEqual(c.read("lists.json"), { groceries: [i("milk", true), i("bread"), i("tea")] });
+  assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
+});
+
+test("how much IMPEX may do alone never rises in the background, not even when the login's information comes later (E-2267)", async (t) => {
+  const w = await world(t), a = w.computer("a"), b = w.computer("b");
+  a.settings.set({ autonomy: "full", voiceName: "Mine" });
+  await a.account.create("mike", PASSWORD);
+  w.net.before = (at) => { if (/rev|get/.test(at)) throw new TypeError("away"); };
+  await assert.rejects(b.account.login("mike", PASSWORD), /did not come yet/);
+  w.net.before = undefined;
+  b.settings.set({ autonomy: "ask" });
+  w.later(86_400_000);
+  await b.account.save();
+  assert.deepEqual([b.settings.get().autonomy, b.settings.get().voiceName], ["ask", "Mine"]);
+  await a.account.save();
+  assert.equal(a.settings.get().autonomy, "full");
+});
+
+test("more conversations than the box takes, on both computers: after a few saves nothing moves any more (E-2268)", async (t) => {
+  const { w, a, b } = await two(t, (x, y) => { for (const [c, n] of [[x, "a"], [y, "b"]] as const) for (let i = 0; i < 12; i++) c.write(`sessions/${n}${i}.json`, chat(`${n}${i}`, undefined, randomBytes(400_000).toString("base64"))); });
+  await save(a, b, a, b);
+  assert.equal(await uploads(w, () => save(a, b, a, b, a, b)), 0);
+  for (let i = 0; i < 12; i++) assert.ok(a.has(`sessions/a${i}.json`) && b.has(`sessions/b${i}.json`), "nothing is deleted for it");
+  a.write("sessions/new.json", chat("new", "2026-12-26T12:00:00Z", randomBytes(400_000).toString("base64")));
+  fs.utimesSync(a.file("sessions/new.json"), Date.now() / 1000 + 60, Date.now() / 1000 + 60);
+  await save(a, b);
+  assert.ok(b.has("sessions/new.json"), "the newest one goes along");
+  assert.equal(await uploads(w, () => save(a, b, a, b)), 0);
+});
+
+test("only the accounts' own word logs a computer out: a release from before the accounts answers 401 too (E-2269)", async (t) => {
+  const { w, a, b } = await two(t);
+  w.net.change = () => Response.json({ error: "Sign in to continue." }, { status: 401 });
+  await assert.rejects(a.account.save(), /can't be reached/);
+  assert.equal((await a.account.status()).loggedIn, true);
+  w.net.change = undefined;
+  await a.account.save();
+  await b.account.changePassword(PASSWORD, "four words nobody guesses");
+  await assert.rejects(a.account.save(), /no longer logged in/);
+  assert.equal((await a.account.status()).loggedIn, false);
+});
+
+test("a new recovery code needs the password, opens the account, and the one before does not (E-2270)", async (t) => {
+  const w = await world(t), a = w.computer("a"), b = w.computer("b");
+  a.write("contacts.json", { contacts: [{ id: "1", name: "Ann" }] });
+  const first = (await a.account.create("mike", PASSWORD)).recovery;
+  await assert.rejects(a.account.newCode("not the password"), /Wrong/);
+  const { recovery } = await a.account.newCode(PASSWORD);
+  assert.notEqual(recovery, first);
+  await assert.rejects(b.account.recover("mike", first, "a whole new one"), /recovery code/);
+  await b.account.recover("mike", recovery, "a whole new one");
+  assert.equal(b.read("contacts.json").contacts.length, 1);
+});
+
+test("one address with slow uploads holds one place, and everybody else is served (E-2271)", async (t) => {
+  const { w, a } = await two(t);
+  const headers = { "content-type": "application/json" }, tokens: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const way = (c: string) => ({ auth: c.repeat(43), wrap: "w".repeat(80) });
+    const r = await w.fetcher("198.51.100.9")(`${origin}/api/saved/create`, { method: "POST", headers: { ...headers, origin }, body: JSON.stringify({ name: `evil${i}`, password: way("A"), recovery: way("B") }) });
+    tokens.push((await r.json() as { token: string }).token);
+  }
+  const slow = tokens.map((token) => {
+    const c = net.connect(w.port, "127.0.0.1").on("error", () => {});
+    c.write(`POST /api/saved/put HTTP/1.1\r\nHost: public.example\r\nOrigin: ${origin}\r\nX-Impex-Client-IP: 198.51.100.9\r\nAuthorization: Bearer ${token}\r\nContent-Type: application/octet-stream\r\nX-Impex-Rev: 0\r\nContent-Length: ${SAVED_LIMITS.box - 1}\r\n\r\nx`);
+    return c;
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    a.settings.set({ friendliness: 6 });
+    await a.account.save();
+  } finally { for (const c of slow) c.destroy(); }
+});

@@ -36,7 +36,11 @@ export function loadStoredKeys(env: Record<string, string | undefined> = process
 
 export function storeKey(dataDir: string, name: string, value: string): void {
   if (!KEY_NAMES.includes(name)) throw new Error(`Not a provider key: ${name}`);
-  const all = { ...storedKeys(dataDir), [name]: value };
+  storeKeys(dataDir, { ...storedKeys(dataDir), [name]: value });
+}
+
+/** All of them at once: a name that is not in `all` is gone afterwards. */
+export function storeKeys(dataDir: string, all: Record<string, string>): void {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, FILE);
   const tmp = `${file}.tmp`;

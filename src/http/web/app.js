@@ -2906,7 +2906,7 @@ async function accountIn(r) {
   refreshState();
 }
 
-/** The card. mode: login | create | forgot | password | delete. */
+/** The card. mode: login | create | forgot | password | code | delete. */
 function accountCard(mode = "login", first = false) {
   document.querySelector("dialog.account")?.remove();
   const box = el("dialog", "account");
@@ -2919,8 +2919,9 @@ function accountCard(mode = "login", first = false) {
     login: ["Log in to IMPEX", "Your settings, notes, contacts, lists and conversations come back on this computer.", "Log in"],
     create: ["Create your account", "It keeps your settings and information, encrypted with your password, so they are there again after a reinstall or on a new computer.", "Create account"],
     forgot: ["Forgot your password", "Type the recovery code you got when you made the account, and a new password.", "Set the new password"],
+    code: ["New recovery code", "Type your password and you get a new code. The one you have now opens nothing any more.", "Show the new code"],
     password: ["Change your password", "Your other computers have to log in again. Your recovery code stays the same.", "Change password"],
-    delete: ["Delete your account", "What the account keeps is deleted for good. Everything on this computer stays.", "Delete the account"],
+    delete: ["Delete your account", "What the account keeps is deleted. Encrypted backup copies go within 7 days. Everything on this computer stays.", "Delete the account"],
   };
   const draw = (m, name = "") => {
     const [title, note, go] = TEXT[m];
@@ -2939,12 +2940,12 @@ function accountCard(mode = "login", first = false) {
       return x;
     };
     const making = m === "create" || m === "forgot" || m === "password";
-    const who = m === "password" || m === "delete" ? undefined : input(m === "create" ? "Choose a name, or your email" : "Name or email", "text", "username", name);
+    const who = m === "password" || m === "code" || m === "delete" ? undefined : input(m === "create" ? "Choose a name, or your email" : "Name or email", "text", "username", name);
     const recovery = m === "forgot" ? input("Recovery code", "text", "off") : undefined;
     const was = m === "forgot" ? undefined : m === "create" ? undefined : input(m === "password" ? "Your password now" : "Password", "password", "current-password");
     const pass = making ? input("New password (10 characters or more)", "password", "new-password") : undefined;
     const again = making ? input("The same password again", "password", "new-password") : undefined;
-    if (m === "delete") was.placeholder = "Your password";
+    if (m === "delete" || m === "code") was.placeholder = "Your password";
     const submit = el("button", m === "delete" ? "bad" : "", go);
     submit.type = "submit";
     form.appendChild(submit);
@@ -2970,6 +2971,9 @@ function accountCard(mode = "login", first = false) {
           const r = await accountDo(m === "login" ? { action: "login", name: who.value, password: was.value } : { action: "recover", name: who.value, code: recovery.value, password: pass.value });
           close();
           await accountIn(r);
+        } else if (m === "code") {
+          const r = await api("/v1/account", { action: "code", password: was.value });
+          showCode(r.recovery, r, "Your new recovery code counts from now on.");
         } else {
           accountIs(await api("/v1/account", m === "password" ? { action: "password", password: was.value, next: pass.value } : { action: "delete", password: was.value }));
           close();
@@ -2985,7 +2989,7 @@ function accountCard(mode = "login", first = false) {
     box.replaceChildren(form);
     (who && !who.value ? who : recovery ?? was ?? pass).focus();
   };
-  const showCode = (recovery, r) => {
+  const showCode = (recovery, r, then = "Your account is ready. IMPEX saves to it by itself.") => {
     code = recovery;
     const card = el("div", "login-card");
     const h = el("h1", "", "Keep this recovery code");
@@ -2994,7 +2998,7 @@ function accountCard(mode = "login", first = false) {
     const copy = el("button", "second", "Copy the code"), done = el("button", "", "I have kept it");
     copy.type = done.type = "button";
     copy.onclick = async () => { try { await navigator.clipboard.writeText(recovery); copy.textContent = "Copied"; } catch { getSelection().selectAllChildren(shown); toast("Press Ctrl+C to copy it."); } };
-    done.onclick = () => { code = undefined; close(); accountIs(r); toast(r.problem || "Your account is ready. IMPEX saves to it by itself.", 5000); };
+    done.onclick = () => { code = undefined; close(); accountIs(r); toast(r.problem || then, 5000); };
     card.append(h, el("p", "login-note", "It is shown only once. Without your password or this code nobody can open what your account keeps, not even IMPEX. Write it down or save it somewhere safe."), shown, copy, done);
     box.replaceChildren(card);
     copy.focus();
@@ -3023,6 +3027,7 @@ function accountRow() {
       "Reminders, schedules and goals stay on this computer, and so do sign-ins that belong to it."];
     grow.replaceChildren(name, el("div", "desc", lines.join(" ")));
     if (s.problem) grow.appendChild(el("div", "desc account-problem", s.problem));
+    if (s.note) grow.appendChild(el("div", "desc", s.note));
     if (!s.can) { grow.appendChild(el("div", "desc", "Open IMPEX from its desktop icon to log in or out.")); return; }
     if (s.service === "away") grow.appendChild(el("div", "desc account-problem", "The account service can't be reached right now. Everything on this computer works as always."));
     const buttons = el("div", "row");
@@ -3035,6 +3040,7 @@ function accountRow() {
     if (s.loggedIn) {
       button("Save now", async () => { await giveLook(); accountIs(await api("/v1/account", { action: "save" })); toast("Saved to your account."); });
       button("Change password", () => accountCard("password"));
+      button("New recovery code", () => accountCard("code"));
       button("Log out", async () => { if (confirm("Log out? Everything on this computer stays here; it is no longer saved to your account.")) accountIs(await api("/v1/account", { action: "logout" })); });
       button("Delete account", () => accountCard("delete"));
     } else {

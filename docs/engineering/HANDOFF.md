@@ -20,7 +20,9 @@ Format:
 ## 2026-12-26: an IMPEX account in the desktop app (Claude Code, branch claude/project-thread-395u7f; ADR-0424)
 - Changed: `src/account/` (new), `src/public/saved.ts` (new, routes `/api/saved/*` on the public web service), `/v1/account`, the card, the sidebar button and the first
   row of Settings in `src/http/web/`, `IMPEX_ACCOUNT_URL`. `lists.json` is now read again when it changed, as the other stores are.
-- Verified: `account.test.ts` (two computers, the real service over HTTP), `account-window.test.ts` (route, and the card in a real browser), `npm run check`.
+- Verified: `account.test.ts`, `account-two-computers.test.ts` (the real service over HTTP), `account-window.test.ts` (route, and the card in a real browser), `npm run check`.
+- 2026-12-27: the review's findings and two from the updater's review are fixed (E-2260 to E-2271); the web unit's move from 0cbd3cd there and back is rehearsed
+  with the old broker beside it: `node scripts/rehearse-public-web.ts --old <0cbd3cd> --new .`, at most 113 MB. No new setting, no change of a unit.
 - Not verified: the live service, the installed Windows app, sealing with real DPAPI in this flow.
 - Open: the public web service (`impex-public.service`) must run this code before accounts work; until then the card does not come up. No data is moved.
 

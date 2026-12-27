@@ -6,18 +6,28 @@
 // written to; who loses the password has the recovery code.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { z } from "zod";
 import { DAY, opaque, type Accounts } from "./accounts.ts";
-import { equal, HttpError, input, readBody, send } from "./http.ts";
+import { equal, HttpError, input, send } from "./http.ts";
 import { immediate } from "./sqlite-tx.ts";
 
 export const SAVED_LIMITS = {
   /** One person's box. The app keeps its own below 3.5 MB. */
   box: 4 * 1024 * 1024,
-  /** Everybody's boxes together. */
-  all: 1024 ** 3,
-  /** Boxes that travel at once: this process has 180 MB. */
-  atOnce: 4,
+  /** Everybody's boxes together: the daily backup copies them and seven are kept. */
+  all: 128 * 1024 * 1024,
+  /** Boxes that travel at once, one for each address; the next ones wait this long for their turn. */
+  atOnce: 3,
+  wait: 10_000,
+  /** Requests that wait: all, and from one address. */
+  waiting: 50,
+  waitingFrom: 5,
+  /** After this many bytes went through, the memory they took is given back at once. */
+  tidy: 2 * 1024 * 1024,
+  /** A box is stored and sent in pieces of this size, never whole in memory: this process has 180 MB (E-2260). */
+  piece: 256 * 1024,
   /** A computer stays logged in this long after it was last there. */
   device: 180 * DAY,
   devices: 20,
@@ -31,9 +41,19 @@ const S = {
   create: z.object({ name, password: way, recovery: way }).strict(),
   login: z.object({ name, auth }).strict(),
   password: z.object({ name, kind: z.enum(["password", "recovery"]), auth, next: way }).strict(),
+  recovery: z.object({ name, auth, next: way }).strict(),
   delete: z.object({ auth }).strict(),
 };
 const WRONG = "Wrong name or password.";
+
+/** V8 lets the buffers of 60 MB of traffic pile up before it looks: too much for a process with 180 MB. A small collection takes a millisecond. */
+const tidyUp = (() => {
+  let gc: ((o: { type: "minor" }) => void) | undefined;
+  return () => {
+    if (!gc) { v8.setFlagsFromString("--expose-gc"); gc = vm.runInNewContext("gc") as typeof gc; v8.setFlagsFromString("--no-expose-gc"); }
+    gc!({ type: "minor" });
+  };
+})();
 
 export interface SavedOptions {
   now: () => number;
@@ -52,14 +72,21 @@ export function savedBoxes(accounts: Accounts) {
     CREATE TABLE IF NOT EXISTS saved_accounts (
       account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, name TEXT UNIQUE NOT NULL,
       password TEXT NOT NULL, password_wrap TEXT NOT NULL, recovery TEXT NOT NULL, recovery_wrap TEXT NOT NULL,
-      rev INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, box BLOB, updated INTEGER NOT NULL
+      rev INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS saved_pieces (account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, rev INTEGER NOT NULL, n INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (account, rev, n));
     CREATE TABLE IF NOT EXISTS saved_devices (token TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS saved_devices_account ON saved_devices(account);
   `);
-  const moving = new Set<string>();
+  db.exec("DELETE FROM saved_pieces WHERE rev <> (SELECT rev FROM saved_accounts a WHERE a.account = saved_pieces.account)"); // of uploads a stop cut off
+  const moving = new Map<string, string>(); // whose box, and from where
+  const waiting: string[] = [];
+  let moved = 0;
+  const took = (bytes: number) => { if ((moved += bytes) >= SAVED_LIMITS.tidy) { moved = 0; tidyUp(); } };
   const nameOf = (n: string) => accounts.blind(`saved-name:${n.normalize("NFKC").toLowerCase()}`);
   const mark = (kind: "password" | "recovery", id: string, a: string) => accounts.blind(`saved-${kind}:${id}:${a}`);
+  /** Which account of a name this is: one that was deleted and made again is another one. */
+  const idOf = (account: string) => accounts.blind(`saved-id:${account}`).slice(0, 32);
   const token = (t: string) => accounts.blind(`saved-device:${t}`);
 
   const start = (account: string, now: number): string => immediate(db, () => {
@@ -70,7 +97,14 @@ export function savedBoxes(accounts: Accounts) {
     return t;
   });
 
+  /** A 401 of its own says so: an app that asks a release from before the accounts gets one too, and must not take it for being logged out. */
   async function handle(req: IncomingMessage, res: ServerResponse, path: string, o: SavedOptions): Promise<void> {
+    try { await answer(req, res, path, o); } catch (e) {
+      if (!(e instanceof HttpError) || e.status !== 401 || res.headersSent) throw e;
+      send(res, 401, { error: e.message, accounts: true });
+    }
+  }
+  async function answer(req: IncomingMessage, res: ServerResponse, path: string, o: SavedOptions): Promise<void> {
     const now = o.now();
     const limit = (limits: { key: string; max: number; window: number }[], say: string) => {
       if (!accounts.take(limits.map((l) => ({ ...l, sliding: true })), now)) throw new HttpError(429, say);
@@ -79,7 +113,8 @@ export function savedBoxes(accounts: Accounts) {
     /** Who knows the password or the recovery code. Only wrong tries count against a name, and who is logged in already is not held by them. */
     const known = (n: string, kind: "password" | "recovery", a: string) => {
       const id = nameOf(n), mine = `savedfail:${id}:${from}`, all = `savedfail:${id}`;
-      if (accounts.used(mine, 900_000, now, true) >= 10 || accounts.used(all, 3_600_000, now, true) >= 100) throw new HttpError(429, "Too many wrong tries. Wait 15 minutes and try again.");
+      if (accounts.used(mine, 900_000, now, true) >= 10) throw new HttpError(429, "Too many wrong tries. Wait 15 minutes and try again.");
+      if (accounts.used(all, 3_600_000, now, true) >= 100) throw new HttpError(429, "Too many wrong tries for this name, maybe by somebody else. Wait up to an hour and try again. A computer that is logged in stays logged in.");
       limit([{ key: `saved-login:${from}`, max: 30, window: 900_000 }, ...(net ? [{ key: `saved-login:net:${net}`, max: 100, window: 900_000 }] : [])], "Too many tries. Wait 15 minutes and try again.");
       const row = db.prepare("SELECT account, password, password_wrap, recovery, recovery_wrap, rev FROM saved_accounts WHERE name = ?").get(id);
       if (!equal(String(row?.[kind] ?? "0".repeat(64)), mark(kind, id, a)) || !row) {
@@ -99,8 +134,20 @@ export function savedBoxes(accounts: Accounts) {
       return { account, given: given! };
     };
     const inTurn = async (account: string, work: () => Promise<void>) => {
-      if (moving.size >= SAVED_LIMITS.atOnce || moving.has(account)) throw new HttpError(503, "IMPEX is busy right now. Try again in a moment.");
-      moving.add(account);
+      // One after the other keeps the memory down; a box takes a moment, so waiting is better than a "busy". One address never holds more than one place.
+      const free = () => moving.size < SAVED_LIMITS.atOnce && !moving.has(account) && ![...moving.values()].includes(from);
+      if (!free()) {
+        const busy = () => { req.resume(); return new HttpError(503, "IMPEX is busy right now. Try again in a moment."); };
+        if (waiting.length >= SAVED_LIMITS.waiting || waiting.filter((w) => w === from).length >= SAVED_LIMITS.waitingFrom) throw busy();
+        waiting.push(from);
+        try {
+          for (const end = Date.now() + SAVED_LIMITS.wait; !free();) {
+            if (Date.now() > end || req.socket.destroyed) throw busy();
+            await new Promise((r) => setTimeout(r, 50));
+          }
+        } finally { waiting.splice(waiting.indexOf(from), 1); }
+      }
+      moving.set(account, from);
       const slow = setTimeout(() => req.socket.destroy(), 30_000); // nobody holds a place by reading or sending slowly
       try { await work(); } finally { clearTimeout(slow); moving.delete(account); }
     };
@@ -122,11 +169,11 @@ export function savedBoxes(accounts: Accounts) {
             .run(made, id, mark("password", id, b.password.auth), b.password.wrap, mark("recovery", id, b.recovery.auth), b.recovery.wrap, now);
           return made;
         });
-        return send(res, 200, { token: start(account, now) });
+        return send(res, 200, { token: start(account, now), id: idOf(account) });
       }
       case "/api/saved/login": {
         const b = await input(req, S.login), who = known(b.name, "password", b.auth);
-        return send(res, 200, { token: start(who.account, now), wrap: who.wrap, rev: who.rev });
+        return send(res, 200, { token: start(who.account, now), id: idOf(who.account), wrap: who.wrap, rev: who.rev });
       }
       case "/api/saved/recover": {
         const b = await input(req, S.login);
@@ -139,7 +186,12 @@ export function savedBoxes(accounts: Accounts) {
           db.prepare("DELETE FROM saved_devices WHERE account = ?").run(who.account);
           return start(who.account, now);
         });
-        return send(res, 200, { token: t, rev: who.rev });
+        return send(res, 200, { token: t, id: idOf(who.account), rev: who.rev });
+      }
+      case "/api/saved/recovery": {
+        const b = await input(req, S.recovery), who = known(b.name, "password", b.auth);
+        db.prepare("UPDATE saved_accounts SET recovery = ?, recovery_wrap = ? WHERE account = ?").run(mark("recovery", who.id, b.next.auth), b.next.wrap, who.account);
+        return send(res, 200, { ok: true });
       }
       case "/api/saved/rev": {
         await input(req, S.none);
@@ -151,14 +203,19 @@ export function savedBoxes(accounts: Accounts) {
         const { account } = device();
         limit([{ key: `saved-get:${account}`, max: 120, window: 3_600_000 }], "Too many requests. Try again later.");
         return inTurn(account, async () => {
-          const row = db.prepare("SELECT rev, box FROM saved_accounts WHERE account = ? AND box IS NOT NULL").get(account);
+          const row = db.prepare("SELECT rev, bytes FROM saved_accounts WHERE account = ? AND rev > 0").get(account);
           if (!row) { res.writeHead(204).end(); return; }
-          const box = Buffer.from(row.box as Uint8Array);
-          await new Promise<void>((done) => {
-            res.once("close", done);
-            res.writeHead(200, { "content-type": "application/octet-stream", "content-length": box.length, "x-impex-rev": String(row.rev) });
-            res.end(box);
-          });
+          res.writeHead(200, { "content-type": "application/octet-stream", "content-length": Number(row.bytes), "x-impex-rev": String(row.rev) });
+          const piece = db.prepare("SELECT bytes FROM saved_pieces WHERE account = ? AND rev = ? AND n = ?");
+          for (let n = 0; ; n++) {
+            const p = piece.get(account, Number(row.rev), n)?.bytes as Uint8Array<ArrayBuffer> | undefined;
+            if (!p || res.destroyed) break;
+            await new Promise<void>((done) => { res.once("close", done); res.write(p, () => { res.off("close", done); done(); }); });
+            const size = p.length;
+            if (!res.destroyed) p.buffer.transfer(0); // given back at once
+            took(size);
+          }
+          res.end();
         });
       }
       case "/api/saved/put": {
@@ -167,16 +224,42 @@ export function savedBoxes(accounts: Accounts) {
         if (!Number.isSafeInteger(on) || on < 0 || req.headers["content-type"] !== "application/octet-stream") throw new HttpError(400, "Invalid request.");
         if (o.full) throw new HttpError(503, "IMPEX is busy right now. Try again later.");
         limit([{ key: `saved-put:${account}`, max: 120, window: 3_600_000 }], "Too many saves. Try again later.");
+        const size = Number(req.headers["content-length"]);
+        if (!Number.isSafeInteger(size) || size < 29) throw new HttpError(400, "Invalid request.");
+        if (size > SAVED_LIMITS.box) { req.resume(); throw new HttpError(413, "Request is too large."); }
         return inTurn(account, async () => {
-          const box = await readBody(req, SAVED_LIMITS.box);
-          if (box.length < 29) throw new HttpError(400, "Invalid request.");
-          const saved = immediate(db, () => {
-            const had = Number(db.prepare("SELECT bytes FROM saved_accounts WHERE account = ?").get(account)?.bytes ?? 0);
-            const all = Number(db.prepare("SELECT COALESCE(SUM(bytes), 0) n FROM saved_accounts").get()!.n);
-            if (all - had + box.length > SAVED_LIMITS.all) throw new HttpError(507, "IMPEX has no room for more saved information right now. Everything stays on your computer.");
-            return db.prepare("UPDATE saved_accounts SET box = ?, bytes = ?, rev = rev + 1, updated = ? WHERE account = ? AND rev = ?").run(box, box.length, now, account, on).changes === 1;
-          });
-          send(res, saved ? 200 : 409, saved ? { rev: on + 1 } : { error: "Another computer has saved since." });
+          const had = db.prepare("SELECT rev, bytes FROM saved_accounts WHERE account = ?").get(account);
+          const newer = () => send(res, 409, { error: "Another computer has saved since." });
+          if (Number(had?.rev) !== on) { req.resume(); return newer(); }
+          const all = Number(db.prepare("SELECT COALESCE(SUM(bytes), 0) n FROM saved_accounts").get()!.n);
+          if (all - Number(had!.bytes) + size > SAVED_LIMITS.all) { req.resume(); throw new HttpError(507, "IMPEX has no room for more saved information right now. Everything stays on your computer."); }
+          const add = db.prepare("INSERT INTO saved_pieces VALUES (?, ?, ?, ?)"), rev = on + 1;
+          try {
+            const held = Buffer.allocUnsafeSlow(Math.min(SAVED_LIMITS.piece, size));
+            let piece = 0, got = 0, full = 0;
+            const put = () => { if (full) add.run(account, rev, piece++, held.subarray(0, full)); full = 0; };
+            for await (const chunk of req as AsyncIterable<Buffer>) {
+              got += chunk.length;
+              took(chunk.length);
+              for (let at = 0; at < chunk.length;) {
+                const n = chunk.copy(held, full, at);
+                at += n;
+                if ((full += n) === held.length) put();
+              }
+            }
+            put();
+            if (got !== size) throw new HttpError(400, "Invalid request.");
+            const saved = immediate(db, () => {
+              if (db.prepare("UPDATE saved_accounts SET bytes = ?, rev = ?, updated = ? WHERE account = ? AND rev = ?").run(size, rev, now, account, on).changes !== 1) return false;
+              db.prepare("DELETE FROM saved_pieces WHERE account = ? AND rev <> ?").run(account, rev);
+              return true;
+            });
+            if (!saved) throw new HttpError(401, "This computer is no longer logged in. Log in again."); // deleted meanwhile
+          } catch (e) {
+            db.prepare("DELETE FROM saved_pieces WHERE account = ? AND rev = ?").run(account, rev);
+            throw e;
+          }
+          send(res, 200, { rev });
         });
       }
       case "/api/saved/logout": {

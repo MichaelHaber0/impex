@@ -2,17 +2,20 @@
 export class ServiceError extends Error {
   /** 0: it could not be reached. */
   readonly status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  /** The accounts' service itself says that this computer is logged out. Any other 401 (a release from before the accounts answers one) is a service that is away. */
+  readonly loggedOut: boolean;
+  constructor(status: number, message: string, loggedOut = false) { super(message); this.status = status; this.loggedOut = loggedOut; }
 }
 export interface Way { auth: string; wrap: string }
 export interface AccountService {
   /** Does the service that is there know accounts for the app? */
   ready(): Promise<boolean>;
-  create(name: string, password: Way, recovery: Way): Promise<{ token: string }>;
-  login(name: string, auth: string): Promise<{ token: string; wrap: string; rev: number }>;
+  create(name: string, password: Way, recovery: Way): Promise<{ token: string; id: string }>;
+  login(name: string, auth: string): Promise<{ token: string; id: string; wrap: string; rev: number }>;
   recover(name: string, auth: string): Promise<{ wrap: string }>;
   /** `auth`: of the password he has now, or of the recovery code. Every other computer has to log in again. */
-  password(name: string, kind: "password" | "recovery", auth: string, next: Way): Promise<{ token: string; rev: number }>;
+  password(name: string, kind: "password" | "recovery", auth: string, next: Way): Promise<{ token: string; id: string; rev: number }>;
+  recovery(name: string, auth: string, next: Way): Promise<void>;
   rev(token: string): Promise<number>;
   get(token: string): Promise<{ rev: number; bytes: Buffer } | undefined>;
   /** Saves on top of `rev`; "newer" when another computer has saved since. */
@@ -36,8 +39,9 @@ export function accountService(base: string, fetcher: typeof fetch = fetch): Acc
       });
     } catch { throw new ServiceError(0, AWAY); }
     if (res.ok || res.status === 409) return res;
-    const said = (await res.json().catch(() => ({})) as { error?: unknown }).error;
-    throw new ServiceError(res.status, res.status === 404 || typeof said !== "string" ? AWAY : said);
+    const said = await res.json().catch(() => ({})) as { error?: unknown; accounts?: unknown };
+    const foreign = res.status === 404 || (res.status === 401 && said.accounts !== true) || typeof said.error !== "string";
+    throw new ServiceError(foreign ? 0 : res.status, foreign ? AWAY : String(said.error), !foreign && res.status === 401);
   };
   const json = async <T>(path: string, body: unknown, token?: string): Promise<T> => {
     const res = await ask(path, body, token ? { token } : {});
@@ -51,6 +55,7 @@ export function accountService(base: string, fetcher: typeof fetch = fetch): Acc
     login: (name, auth) => json("login", { name, auth }),
     recover: (name, auth) => json("recover", { name, auth }),
     password: (name, kind, auth, next) => json("password", { name, kind, auth, next }),
+    recovery: async (name, auth, next) => { await json("recovery", { name, auth, next }); },
     rev: async (token) => (await json<{ rev: number }>("rev", {}, token)).rev,
     async get(token) {
       const res = await ask("get", {}, { token });

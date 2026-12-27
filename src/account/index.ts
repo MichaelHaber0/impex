@@ -6,12 +6,13 @@ import path from "node:path";
 import type { Sealer } from "../secrets/seal.ts";
 import { writeFileAtomic } from "../shared/json-store.ts";
 import { readOwn } from "../shared/own-files.ts";
-import { accountName, keysFrom, MAX_PASSWORD, MIN_PASSWORD, newDataKey, newRecoveryCode, openBox, recoveryCode, sealBox, unwrapKey, wrapKey } from "./crypto.ts";
-import { asEntries, basisOf, existsHere, join, printOf, readHere, signOf, trimmed, writeHere, type Base, type Entries, type Mode, type Places } from "./saved.ts";
+import { accountName, easyToGuess, keysFrom, MAX_PASSWORD, MIN_PASSWORD, newDataKey, newRecoveryCode, openBox, recoveryCode, sealBox, unwrapKey, wrapKey } from "./crypto.ts";
+import { asEntries, basisOf, factsHere, join, ownHere, printOf, readHere, signOf, trimmed, writeHere, type Base, type Entries, type Mode, type Odd, type Places } from "./saved.ts";
 import { ServiceError, type AccountService } from "./service.ts";
 
 /** Below the service's own 4 MB. */
-const BOX_MOST = 3.5 * 1024 * 1024;
+const BOX_MOST = 3.5 * 1024 * 1024, BOX_AIM = 3.3 * 1024 * 1024;
+const OLDER = "The account service has an older copy than this computer. Nothing was taken from it. Log out and log in again to go on with it.";
 const EVERY_MS = 5 * 60_000, FIRST_MS = 20_000, KEEP_ASIDE = 10;
 
 /** Something he can put right; `code` lets the window ask the right question. */
@@ -24,8 +25,13 @@ interface State {
   v: 1;
   /** Whose information this computer holds; stays after logging out. */
   name?: string;
+  /** Which account of that name: one that was deleted and made again is another one. */
+  id?: string;
   rev: number;
   base: Base;
+  odd?: Odd;
+  /** The account's vault and the one here were made separately. */
+  vaults?: true;
   savedAt?: string;
   /** Logged in, but what the account holds has not come yet: when it does, it counts as at a login. */
   fresh?: boolean;
@@ -43,6 +49,8 @@ export interface AccountStatus {
   later: boolean;
   /** Something he should know: the last save did not work, or this computer has to log in again. */
   problem?: string;
+  /** Something to know that needs nothing from him. */
+  note?: string;
   look?: Record<string, string>;
 }
 export interface LoggedIn { restored: string[]; restart: boolean }
@@ -54,6 +62,8 @@ export interface Account {
   login(name: string, password: string, o?: { mix?: boolean }): Promise<LoggedIn>;
   recover(name: string, code: string, password: string, o?: { mix?: boolean }): Promise<LoggedIn>;
   changePassword(now: string, next: string): Promise<void>;
+  /** A new recovery code; the one before opens nothing any more. */
+  newCode(password: string): Promise<{ recovery: string }>;
   logout(): Promise<void>;
   remove(password: string): Promise<void>;
   save(): Promise<void>;
@@ -78,7 +88,7 @@ export function createAccount(o: AccountOptions): Account {
   const log = o.log ?? (() => {});
   let state: State = { v: 1, rev: 0, base: {} };
   let secret: Secret | undefined, problem: string | undefined, sign: string | undefined, timer: NodeJS.Timeout | undefined;
-  let seen: { at: number; ok: boolean } | undefined;
+  let seen: { at: number; ok: boolean } | undefined, offered = false;
   try {
     const s = JSON.parse(readOwn(file).toString("utf8")) as State;
     if (s.v === 1) state = { ...state, ...s, rev: Number.isSafeInteger(s.rev) ? s.rev : 0, base: s.base && typeof s.base === "object" ? s.base : {} };
@@ -126,13 +136,17 @@ export function createAccount(o: AccountOptions): Account {
     if (password.length < MIN_PASSWORD) throw new AccountProblem(`Use at least ${MIN_PASSWORD} characters for the password.`);
     if (password.length > MAX_PASSWORD) throw new AccountProblem(`Use at most ${MAX_PASSWORD} characters for the password.`);
     if (password.trim().toLowerCase() === name) throw new AccountProblem("The password must not be the name.");
+    if (easyToGuess(password)) throw new AccountProblem("That password is one of the first a stranger would try. Choose another one, for example four words that have nothing to do with each other.");
   };
-  /** What stands here goes into the account he logs in to. When it is somebody else's he is asked first. */
-  const checkWhose = (name: string, mix: boolean | undefined) => {
-    if (state.name && state.name !== name && !mix) throw new AccountProblem(`This IMPEX holds the information of ${state.name}. If you go on, it is put into the account ${name} as well.`, "other");
+  /** What stands here goes into the account he uses. He is asked first when it is somebody else's, or when he logs in to an account this computer never had. */
+  const checkWhose = (name: string, mix: boolean | undefined, login = true) => {
+    if (mix || state.name === name) return;
+    if (state.name) throw new AccountProblem(`This IMPEX holds the information of ${state.name}. If you go on, it is put into the account ${name} as well.`, "other");
+    const own = login ? ownHere(o) : [];
+    if (own.length) throw new AccountProblem(`What is on this computer is put into the account ${name} as well: ${own.join(", ")}.`, "other");
   };
-  const begin = (name: string, s: Secret) => {
-    if (state.name !== name) state = { v: 1, name, rev: 0, base: {} };
+  const begin = (name: string, id: string, s: Secret) => {
+    if (state.name !== name || state.id !== id) state = { v: 1, name, id, rev: 0, base: {} };
     delete state.later;
     sign = undefined;
     keep();
@@ -143,12 +157,14 @@ export function createAccount(o: AccountOptions): Account {
   /** One thing after the other: two saves at once would each undo the other's. */
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => { const r = line.then(work); line = r.catch(() => {}); return r; };
 
-  const asideNow = (): string => {
+  /** The last ten of a login and the last ten of the background, so that the second kind never pushes out the first. */
+  const asideNow = (mode: Mode): string => {
+    const end = mode === "quiet" ? "-background" : "";
     try {
-      const old = fs.readdirSync(asideDir).sort();
+      const old = fs.readdirSync(asideDir).filter((n) => n.endsWith("-background") === Boolean(end)).sort();
       for (const n of old.slice(0, Math.max(0, old.length - KEEP_ASIDE + 1))) fs.rmSync(path.join(asideDir, n), { recursive: true, force: true });
     } catch { /* none yet */ }
-    return path.join(asideDir, new Date(o.now()).toISOString().replace(/[:.]/g, "-"));
+    return path.join(asideDir, new Date(o.now()).toISOString().replace(/[:.]/g, "-") + end);
   };
 
   /** Takes in what the account has, puts in what is new here. */
@@ -159,7 +175,13 @@ export function createAccount(o: AccountOptions): Account {
     for (let tries = 0; tries < 4; tries++) {
       const before = signOf(o);
       const rev = await service().rev(s.token);
-      if (rev < state.rev) throw new AccountProblem("The account service has an older copy than this computer. Nothing was taken from it.");
+      if (rev < state.rev) {
+        if (mode !== "login") throw new AccountProblem(OLDER);
+        // The service was put back to a copy from before. He has logged in himself, so it is joined like something new, and what stands here counts.
+        state.rev = 0;
+        state.base = {};
+        mode = "quiet";
+      }
       if (mode === "quiet" && rev === state.rev && before === sign) return done;
       const got = rev > 0 ? await service().get(s.token) : undefined;
       let there: Entries = {};
@@ -169,31 +191,27 @@ export function createAccount(o: AccountOptions): Account {
         there = asEntries(opened);
       }
       const at = got?.rev ?? 0;
-      if (at < state.rev) throw new AccountProblem("The account service has an older copy than this computer. Nothing was taken from it.");
+      if (at < state.rev) throw new AccountProblem(OLDER);
       // From here to the writing nothing waits, so no task changes a file in between.
-      const j = join(readHere(o), there, state.base, mode, o.now(), existsHere(o));
-      const w = writeHere(o, j, mode, asideNow());
+      const j = join(readHere(o), there, state.base, mode, o.now(), { ...factsHere(o), odd: state.odd ?? {}, offered });
+      const w = writeHere(o, j, mode, asideNow(mode));
+      offered = true;
       if (w.changed.length) o.onChanged?.();
       done.restored = [...new Set([...done.restored, ...w.changed])];
       done.restart ||= w.restart;
       state.rev = at;
       state.base = basisOf(there);
+      state.odd = { ...state.odd, ...w.odd };
+      if (j.vaults) state.vaults = true; else delete state.vaults;
       keep();
-      let all = j.all, box: Buffer | undefined;
+      const all = trimmed(j.all, BOX_AIM);
       if (printOf(basisOf(all)) !== printOf(basisOf(there))) {
-        for (let share = 1; share > 0.01; share /= 2) {
-          all = trimmed(j.all, share);
-          box = sealBox(s.dataKey, name, at + 1, { v: 1, entries: all });
-          if (box.length <= BOX_MOST) break;
-        }
-        if (box!.length > BOX_MOST) { all = trimmed(j.all, 0); box = sealBox(s.dataKey, name, at + 1, { v: 1, entries: all }); }
-        if (box!.length > BOX_MOST) throw new AccountProblem("Your notes and lists are too large to be saved in the account. They stay on this computer.");
-        if (printOf(basisOf(all)) !== printOf(basisOf(there))) {
-          const put = await service().put(s.token, at, box!);
-          if (put === "newer") continue;
-          state.rev = put;
-          state.base = basisOf(all);
-        }
+        const box = sealBox(s.dataKey, name, at + 1, { v: 1, entries: all });
+        if (box.length > BOX_MOST) throw new AccountProblem("Your notes and lists are too large to be saved in the account. They stay on this computer.");
+        const put = await service().put(s.token, at, box);
+        if (put === "newer") continue;
+        state.rev = put;
+        state.base = basisOf(all);
       }
       state.savedAt = new Date(o.now()).toISOString();
       delete state.fresh;
@@ -207,16 +225,16 @@ export function createAccount(o: AccountOptions): Account {
 
   const quietly = async (): Promise<void> => {
     try {
-      const r = await exchange(state.fresh ? "login" : "quiet");
+      const r = await exchange(state.fresh ? "late" : "quiet");
       if (r.restored.length) log("account_taken_in", { what: r.restored.join(", ") });
     } catch (e) {
-      if (e instanceof ServiceError && e.status === 401) { forgetSecret(); problem = "This computer has to log in again. Your information is still here."; }
+      if (e instanceof ServiceError && e.loggedOut) { forgetSecret(); problem = "This computer has to log in again. Your information is still here."; }
       else problem = `The last save did not work. ${e instanceof Error ? e.message : String(e)}`;
       throw e;
     }
   };
-  const enter = async (name: string, s: Secret): Promise<LoggedIn> => {
-    begin(name, s);
+  const enter = async (name: string, id: string, s: Secret): Promise<LoggedIn> => {
+    begin(name, id, s);
     state.fresh = true;
     keep();
     try { return await exchange("login"); } catch (e) {
@@ -233,18 +251,19 @@ export function createAccount(o: AccountOptions): Account {
       try { look = loggedIn ? JSON.parse(fs.readFileSync(path.join(o.dataDir, "window-look.json"), "utf8")) as Record<string, string> : undefined; } catch { /* none yet */ }
       return {
         service: !o.service ? "off" : seen && !seen.ok ? "away" : "on", loggedIn, later: Boolean(state.later),
-        ...(state.name ? { name: state.name } : {}), ...(state.savedAt ? { savedAt: state.savedAt } : {}), ...(problem ? { problem } : {}), ...(look ? { look } : {}),
+        ...(state.name ? { name: state.name } : {}), ...(state.savedAt ? { savedAt: state.savedAt } : {}), ...(problem ? { problem } : {}),
+        ...(loggedIn && state.vaults ? { note: "The vault on this computer and the one in your account were made separately, so each stays where it is and this one is not saved." } : {}), ...(look ? { look } : {}),
       };
     },
     create: (typed, password, q) => inTurn(async () => {
       const name = nameFrom(typed);
       checkNew(password, name);
-      checkWhose(name, q?.mix);
+      checkWhose(name, q?.mix, false);
       const recovery = newRecoveryCode(), dataKey = newDataKey();
       const p = await keysFrom(password, name, "password"), r = await keysFrom(recovery, name, "recovery");
-      const { token } = await service().create(name, { auth: p.auth, wrap: wrapKey(p.wrap, dataKey, name) }, { auth: r.auth, wrap: wrapKey(r.wrap, dataKey, name) });
+      const { token, id } = await service().create(name, { auth: p.auth, wrap: wrapKey(p.wrap, dataKey, name) }, { auth: r.auth, wrap: wrapKey(r.wrap, dataKey, name) });
       state = { v: 1, name, rev: 0, base: {} };
-      begin(name, { token, dataKey });
+      begin(name, id, { token, dataKey });
       await quietly().catch((e) => log("account_first_save_failed", { detail: e instanceof Error ? e.message : String(e) })); // the account is made; the code must reach him
       return { recovery };
     }),
@@ -253,7 +272,7 @@ export function createAccount(o: AccountOptions): Account {
       checkWhose(name, q?.mix);
       const k = await keysFrom(password.slice(0, MAX_PASSWORD), name, "password");
       const r = await service().login(name, k.auth);
-      return enter(name, { token: r.token, dataKey: unwrapKey(k.wrap, r.wrap, name) });
+      return enter(name, r.id, { token: r.token, dataKey: unwrapKey(k.wrap, r.wrap, name) });
     }),
     recover: (typed, code, password, q) => inTurn(async () => {
       const name = nameFrom(typed), right = recoveryCode(code);
@@ -262,8 +281,8 @@ export function createAccount(o: AccountOptions): Account {
       checkWhose(name, q?.mix);
       const r = await keysFrom(right, name, "recovery"), p = await keysFrom(password, name, "password");
       const dataKey = unwrapKey(r.wrap, (await service().recover(name, r.auth)).wrap, name);
-      const { token } = await service().password(name, "recovery", r.auth, { auth: p.auth, wrap: wrapKey(p.wrap, dataKey, name) });
-      return enter(name, { token, dataKey });
+      const { token, id } = await service().password(name, "recovery", r.auth, { auth: p.auth, wrap: wrapKey(p.wrap, dataKey, name) });
+      return enter(name, id, { token, dataKey });
     }),
     changePassword: (was, next) => inTurn(async () => {
       const s = mySecret(), name = state.name;
@@ -272,6 +291,13 @@ export function createAccount(o: AccountOptions): Account {
       const a = await keysFrom(was, name, "password"), b = await keysFrom(next, name, "password");
       const { token } = await service().password(name, "password", a.auth, { auth: b.auth, wrap: wrapKey(b.wrap, s.dataKey, name) });
       keepSecret({ token, dataKey: s.dataKey });
+    }),
+    newCode: (password) => inTurn(async () => {
+      const s = mySecret(), name = state.name;
+      if (!s || !name) throw new AccountProblem("Log in first.");
+      const recovery = newRecoveryCode(), a = await keysFrom(password, name, "password"), r = await keysFrom(recovery, name, "recovery");
+      await service().recovery(name, a.auth, { auth: r.auth, wrap: wrapKey(r.wrap, s.dataKey, name) });
+      return { recovery };
     }),
     logout: () => inTurn(async () => {
       const s = mySecret();
