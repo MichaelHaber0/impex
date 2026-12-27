@@ -127,8 +127,9 @@ export function isPermissionState(o: ProtectedOptions, p: string): boolean {
 
 export const SAFETY_REFUSAL = (what: string) =>
   `Refused: that would change ${what}, part of IMPEX's safety code (the controls that hold IMPEX to Michael's rules). IMPEX does not change them itself: tell Michael what you would change and why. Reading them is fine.`;
-export const STATE_REFUSAL = (what: string) =>
-  `Refused: that would change ${what}, IMPEX's own state or settings (.env, grants, rules, the emergency stop). Settings are Michael's to change in the window.`;
+export const STATE_REFUSAL = (what: string) => /(?:^|[\\/])(?:backups$|backups[\\/]|impex-backup-)/.test(what)
+  ? `Refused: ${what} holds all that Michael told IMPEX, so only he copies, moves or deletes a backup, and no command does. Tell him where they lie (the folder data/backups, or IMPEX_BACKUP_DIR, which can be on another disk); a new one is made with data_backup.`
+  : `Refused: that would change ${what}, IMPEX's own state or settings (.env, grants, rules, the emergency stop). Settings are Michael's to change in the window.`;
 
 const shown = (o: ProtectedOptions, p: string) => {
   const root = o.selfRoot && relatives(o.selfRoot, p)[0];

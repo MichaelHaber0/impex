@@ -9,11 +9,12 @@ import { setImmediate as breathe } from "node:timers/promises";
 import { createGunzip, createGzip } from "node:zlib";
 import { nextCron } from "../scheduler/cron.ts";
 import { nextRun, type Job } from "../scheduler/store.ts";
+import { withFileLock } from "../shared/file-lock.ts";
 import { renameRetry } from "../shared/fs-retry.ts";
 import { jsonFile, objectOf, writeFileAtomic } from "../shared/json-store.ts";
 import { localWhen, localZone } from "../shared/local-time.ts";
 import { removeOwn } from "../shared/own-files.ts";
-import { readTar, TAR_END, tarHeader, tarPadding } from "../shared/tar.ts";
+import { BadArchive, readTar, TAR_END, tarHeader, tarPadding, tarReader } from "../shared/tar.ts";
 
 /** Files of `data/` that go in and come back as they were. */
 export const BACKED_UP: readonly string[] = [
@@ -34,7 +35,7 @@ export const NOT_IN_IT: ReadonlyArray<readonly [why: string, names: RegExp]> = [
   ["goes back by \"undo that\"", /^changes\.json$/],
 ];
 
-const FORMAT = 1, LIST = "manifest.json", FOLDER = "backups", STAGE = "restore", READY = "ready.json", /** Unpacked and checked, but he has not said yes. */ CHECKED = "checked.json", CLEANING = "cleaning";
+const FORMAT = 1, LIST = "manifest.json", FOLDER = "backups", STAGE = "restore", READY = "ready.json", /** Unpacked and checked, but he has not said yes. */ CHECKED = "checked.json";
 const DAY = 86_400_000, MB = 1024 * 1024;
 /** All archives together, unless the only one is larger. They lie in the data folder, which the server's updater copies whole at every release. */
 export const TOTAL_BYTES = 200 * MB;
@@ -45,7 +46,8 @@ interface Counts { notes: number; reminders: number; conversations: number; cont
 const NONE: Counts = { notes: 0, reminders: 0, conversations: 0, contacts: 0, goals: 0 };
 interface Manifest { format: number; made: string; app: string; files: Array<{ path: string; entry: string; bytes: number; sha256: string }>; counts: Counts; vault: boolean }
 export type BackupKind = "asked" | "daily" | "before-restore";
-export interface Backup { id: string; at: string; kind: BackupKind; bytes: number; sha256: string; counts: Counts; vault: boolean }
+/** `was`: the fingerprint it had before it was written anew without his safeword, should that have been cut off at the very end. */
+export interface Backup { id: string; at: string; kind: BackupKind; bytes: number; sha256: string; was?: string; counts: Counts; vault: boolean }
 /** `put`, `gone`: what of it goes into the data folder, and which lists of now it does not have. `say`: what he is told besides. */
 interface Ready { id: string; at: string; files: Array<{ path: string; sha256: string }>; safety?: string; put?: string[]; gone?: string[]; say?: string[] }
 
@@ -66,7 +68,8 @@ const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const folderOf = (o: BackupPlace) => o.dir ? path.resolve(o.dir) : path.join(o.dataDir, FOLDER);
 export const backupFile = (o: BackupPlace, b: Pick<Backup, "id">) => path.join(folderOf(o), `impex-backup-${b.id}.tar.gz`);
 /** The list says which archives IMPEX made, and their fingerprints: a file put there by anything else is not restored by a word in a chat. */
-const listOf = (o: BackupPlace) => jsonFile<{ backups: Backup[] }>(path.join(o.dataDir, FOLDER, "index.json"), {
+const listFile = (o: BackupPlace) => path.join(o.dataDir, FOLDER, "index.json");
+const listOf = (o: BackupPlace) => jsonFile<{ backups: Backup[] }>(listFile(o), {
   holds: "list of backups", now: o.now ?? Date.now, mode: 0o600,
   parse: (d) => { const l = objectOf(d).backups; return { backups: Array.isArray(l) ? (l as Backup[]).filter((b) => b && /^[\w-]{1,40}$/.test(b.id) && typeof b.sha256 === "string" && b.counts) : [] }; },
   empty: () => ({ backups: [] }),
@@ -171,9 +174,8 @@ async function make(o: BackupPlace & { kind: BackupKind; app?: string }): Promis
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     if (dir === path.join(o.dataDir, FOLDER)) fs.chmodSync(dir, 0o700); // it may be there from before; another folder is his to set
-    for (const n of fs.readdirSync(dir)) if (/^impex-backup-[\w-]+\.tar\.gz\.part$/.test(n)) fs.rmSync(path.join(dir, n), { force: true }); // an earlier run was cut off
-    const cut = path.join(dir, CLEANING);
-    try { if (Date.now() - fs.statSync(cut).mtimeMs > 3_600_000) fs.rmSync(cut, { recursive: true, force: true }); } catch { /* there is none */ }
+    // What a run that was cut off left behind; a new one may be written just now by another program (`npm run backup` beside IMPEX).
+    for (const n of fs.readdirSync(dir).filter((x) => /^impex-backup-[\w-]+\.tar\.gz\.part$/.test(x))) try { if (Date.now() - fs.statSync(path.join(dir, n)).mtimeMs > 3_600_000) fs.rmSync(path.join(dir, n)); } catch { /* gone already */ }
     // Before a byte is written; as if nothing got smaller, though it does. A disk that cannot be asked is tried.
     let free = Infinity;
     try { free = (o.free ?? freeOn)(dir); } catch { /* try */ }
@@ -188,9 +190,11 @@ async function make(o: BackupPlace & { kind: BackupKind; app?: string }): Promis
     throw new Error(code === "ENOSPC" ? `There is no room for a backup in ${dir}. Nothing was saved.` : code === "EROFS" || code === "EACCES" || code === "EPERM" ? `I may not write in ${dir}, so no backup was made.` : `No backup was made: ${(e as Error).message}`);
   }
   const made: Backup = { id, at, kind: o.kind, bytes: fs.statSync(file).size, sha256: whole.digest("hex"), counts, vault: files.some((f) => f.path === "vault.json") };
-  const list = listOf(o), all = [...list.read().backups, made], keep = toKeep(all, o.total);
-  for (const b of all) if (!keep.has(b.id)) fs.rmSync(backupFile(o, b), { force: true });
-  list.write({ backups: all.filter((b) => keep.has(b.id)) });
+  withFileLock(listFile(o), () => {
+    const list = listOf(o), all = [...list.read().backups, made], keep = toKeep(all, o.total);
+    const gone = (b: Backup) => { try { fs.rmSync(backupFile(o, b), { force: true }); return true; } catch { return false; } }; // open in another program: it goes the next time
+    list.write({ backups: all.filter((b) => keep.has(b.id) || !gone(b)) });
+  });
   return made;
 }
 
@@ -210,25 +214,33 @@ function clear(stage: string): void {
 }
 
 const DAMAGED = "This backup is damaged, so nothing was changed.";
-/** Every file of an archive under its number in that folder, each with the fingerprint the archive's own list gives it. */
-async function unpack(from: string, to: string): Promise<Manifest> {
+const fingerprint = async (file: string): Promise<string> => { const h = createHash("sha256"); for await (const b of fs.createReadStream(file)) h.update(b as Buffer); return h.digest("hex"); };
+/** The archive IMPEX made, by its fingerprint. */
+const ours = (b: Backup, sha256: string): boolean => sha256 === b.sha256 || sha256 === b.was;
+/** Every file of an archive under its number in that folder. */
+const unpack = (from: string, to: string): Promise<Manifest> => readArchive(from, (entry) => {
+  const fd = fs.openSync(path.join(to, entry.slice(6)), "wx", 0o600);
+  return (b) => { if (b) fs.writeSync(fd, b); else fs.closeSync(fd); };
+});
+/** Reads an archive to its end and checks each file with the fingerprint the archive's own list gives it. `take`: as for `readTar`. */
+async function readArchive(from: string, take: (entry: string) => (b: Uint8Array | null) => void): Promise<Manifest> {
   const got = new Map<string, string>();
   let list = Buffer.alloc(0);
   await pipeline(fs.createReadStream(from), createGunzip(), async (unpacked: AsyncIterable<Buffer>) => readTar(unpacked, (name, size) => {
-    if (name === LIST) { if (size > 64 * 1024 * 1024) throw new Error(DAMAGED); return (b) => { if (b) list = Buffer.concat([list, b]); }; }
-    if (!/^files\/\d{1,7}$/.test(name) || got.has(name)) throw new Error("This is not an IMPEX backup.");
-    const h = createHash("sha256"), fd = fs.openSync(path.join(to, name.slice(6)), "wx", 0o600);
-    return (b) => { if (b) { h.update(b); fs.writeSync(fd, b); } else { fs.closeSync(fd); got.set(name, h.digest("hex")); } };
+    if (name === LIST) { if (size > 64 * 1024 * 1024) throw new BadArchive(DAMAGED); return (b) => { if (b) list = Buffer.concat([list, b]); }; }
+    if (!/^files\/\d{1,7}$/.test(name) || got.has(name)) throw new BadArchive("This is not an IMPEX backup.");
+    const h = createHash("sha256"), next = take(name);
+    return (b) => { next(b); if (b) h.update(b); else got.set(name, h.digest("hex")); };
   }));
   let m: Manifest;
-  try { m = objectOf(JSON.parse(list.toString("utf8"))) as unknown as Manifest; } catch { throw new Error("This is not an IMPEX backup."); }
+  try { m = objectOf(JSON.parse(list.toString("utf8"))) as unknown as Manifest; } catch { throw new BadArchive("This is not an IMPEX backup."); }
   if (m.format !== FORMAT) throw new Error("This backup was made by a newer IMPEX. Update IMPEX first; nothing was changed.");
-  if (!Array.isArray(m.files) || m.files.length !== got.size || !Number.isFinite(Date.parse(m.made)) || Object.keys(NONE).some((k) => typeof m.counts?.[k as keyof Counts] !== "number")) throw new Error(DAMAGED);
+  if (!Array.isArray(m.files) || m.files.length !== got.size || !Number.isFinite(Date.parse(m.made)) || Object.keys(NONE).some((k) => typeof m.counts?.[k as keyof Counts] !== "number")) throw new BadArchive(DAMAGED);
   for (const f of m.files) {
-    if (typeof f?.path !== "string" || !mayHold(f.path)) throw new Error("This backup holds a file that does not belong in one, so nothing was changed.");
-    if (typeof f.sha256 !== "string" || got.get(f.entry) !== f.sha256) throw new Error(DAMAGED); // so `entry` is one of those unpacked here, not a path of its own
+    if (typeof f?.path !== "string" || !mayHold(f.path)) throw new BadArchive("This backup holds a file that does not belong in one, so nothing was changed.");
+    if (typeof f.sha256 !== "string" || got.get(f.entry) !== f.sha256) throw new BadArchive(DAMAGED); // so `entry` is one of those unpacked here, not a path of its own
   }
-  if ([m.files.map((f) => f.path.toLowerCase()), m.files.map((f) => f.entry)].some((names) => new Set(names).size !== m.files.length)) throw new Error(DAMAGED);
+  if ([m.files.map((f) => f.path.toLowerCase()), m.files.map((f) => f.entry)].some((names) => new Set(names).size !== m.files.length)) throw new BadArchive(DAMAGED);
   return m;
 }
 /**
@@ -238,11 +250,7 @@ async function unpack(from: string, to: string): Promise<Manifest> {
 export async function checkRestore(o: BackupPlace & { backup?: Backup; file?: string }): Promise<{ made: string; counts: Counts; vault: boolean }> {
   const from = o.file ?? backupFile(o, o.backup!), stage = path.join(o.dataDir, STAGE);
   if (!fs.existsSync(from)) throw new Error(`There is no backup at ${from}.`);
-  if (o.backup) {
-    const h = createHash("sha256");
-    for await (const b of fs.createReadStream(from)) h.update(b as Buffer);
-    if (h.digest("hex") !== o.backup.sha256) throw new Error(DAMAGED);
-  }
+  if (o.backup && !ours(o.backup, await fingerprint(from))) throw new Error(DAMAGED);
   clear(stage);
   fs.mkdirSync(stage, { recursive: true, mode: 0o700 });
   try {
@@ -391,13 +399,14 @@ export async function dailyBackup(o: BackupPlace & { app?: string; busy?: () => 
   const day = (t: number) => new Date(t).toLocaleDateString("en-CA", { timeZone: localZone() });
   const now = (o.now ?? Date.now)(), last = listBackups(o).find((b) => b.kind === "daily");
   if (last && day(Date.parse(last.at)) === day(now) || !covered(o.dataDir).length) return undefined;
-  if (o.busy?.() && (!last || now - Date.parse(last.at) < 2 * DAY)) return undefined; // the next look is in an hour; one that always works is not without a backup for ever
+  if (o.busy?.() && last && now - Date.parse(last.at) < 2 * DAY) return undefined; // the next look is in an hour; one that always works is not without a backup for ever, so the first one does not wait
   try { return await createBackup({ ...o, kind: "daily" }); } catch (e) { if (e instanceof NoRoom) return "no room"; throw e; }
 }
 
 /**
  * Takes something out of every archive that has it (his safeword, once he has set one: ADR-0404), since a restore would bring it back.
- * `clean` gives back the text without it. An archive that cannot be written anew, because it is damaged or the disk is full, is removed.
+ * `clean` gives back the text without it. What cannot be written anew now (a full disk, a file in use, a disk that is not there) is `left`
+ * as it is for the next time. Only one that is damaged is `removed`: it may have it, and it can never be put back.
  */
 export function cleanBackups(o: BackupPlace & { clean: (text: string) => string; since?: number }): Promise<{ cleaned: number; removed: number; left: number }> {
   const run = last.then(() => cleanAll(o));
@@ -405,45 +414,63 @@ export function cleanBackups(o: BackupPlace & { clean: (text: string) => string;
   return run;
 }
 async function cleanAll(o: BackupPlace & { clean: (text: string) => string; since?: number }): Promise<{ cleaned: number; removed: number; left: number }> {
-  const done = { cleaned: 0, removed: 0, left: 0 }, dir = folderOf(o), work = path.join(dir, CLEANING);
+  const done = { cleaned: 0, removed: 0, left: 0 }, list = listOf(o), named = list.read().backups.length;
+  if (named && !fs.existsSync(folderOf(o))) return { ...done, left: named };
   for (const b of listBackups(o)) {
     const file = backupFile(o, b), part = `${file}.part`;
-    let anew: Pick<Backup, "bytes" | "sha256"> | undefined;
     try {
       if (o.since !== undefined && fs.statSync(file).mtimeMs <= o.since) continue;
-      if (fs.statSync(file).size + LEAVE_FREE.asked > (o.free ?? freeOn)(dir)) throw new NoRoom("no room to clean it");
-      fs.rmSync(work, { recursive: true, force: true });
-      fs.mkdirSync(work, { mode: 0o700 });
-      const m = await unpack(file, work);
-      let found = false;
-      for (const f of m.files) {
-        const at = path.join(work, f.entry.slice(6)), bytes = fs.readFileSync(at);
-        await breathe();
-        if (f.path === "vault.json" || bytes.subarray(0, 8000).includes(0)) continue; // sealed, or a picture
-        const text = bytes.toString("utf8"), without = o.clean(text);
-        if (without === text) continue;
-        found = true;
-        const out = Buffer.from(without);
-        fs.writeFileSync(at, out);
-        Object.assign(f, { bytes: out.length, sha256: sha(out) });
-      }
-      if (!found) continue;
-      const whole = createHash("sha256"), made = Date.parse(m.made);
-      async function* pieces() {
-        for (const f of m.files) { yield tarHeader(f.entry, f.bytes, made); yield fs.readFileSync(path.join(work, f.entry.slice(6))); yield tarPadding(f.bytes); await breathe(); }
-        const list = Buffer.from(JSON.stringify(m, null, 1));
-        yield tarHeader(LIST, list.length, made); yield list; yield tarPadding(list.length); yield TAR_END;
-      }
-      fs.rmSync(part, { force: true });
-      await pipeline(pieces, createGzip(), async function* (packed: AsyncIterable<Buffer>) { for await (const x of packed) { whole.update(x); yield x; } }, fs.createWriteStream(part, { flags: "wx", mode: 0o600 }));
-      renameRetry(part, file);
-      anew = { bytes: fs.statSync(file).size, sha256: whole.digest("hex") };
-    } catch {
-      try { fs.rmSync(part, { force: true }); fs.rmSync(file, { force: true }); } catch { done.left++; continue; } // another program holds it
-    } finally { fs.rmSync(work, { recursive: true, force: true }); }
-    const list = listOf(o), all = list.read().backups;
-    list.write({ backups: anew ? all.map((x) => (x.id === b.id ? { ...x, ...anew } : x)) : all.filter((x) => x.id !== b.id) });
-    if (anew) done.cleaned++; else done.removed++;
+      const anew = await cleanOne(o, b, file, part);
+      if (!anew) continue;
+      withFileLock(listFile(o), () => {
+        const all = list.read().backups;
+        // The list first: cut off between the two, the archive is still the old one, which `was` names, and the next cleaning takes it up again.
+        list.write({ backups: all.map((x) => (x.id === b.id ? { ...x, ...anew } : x)) });
+        try { renameRetry(part, file); } catch (e) { list.write({ backups: all }); throw e; }
+      });
+      done.cleaned++;
+    } catch (e) {
+      try {
+        fs.rmSync(part, { force: true });
+        if (!(e instanceof BadArchive || /^Z_/.test((e as NodeJS.ErrnoException).code ?? ""))) throw e;
+        fs.rmSync(file, { force: true });
+        withFileLock(listFile(o), () => list.write({ backups: list.read().backups.filter((x) => x.id !== b.id) }));
+        done.removed++;
+      } catch { done.left++; }
+    }
   }
   return done;
+}
+/** One archive without it, written to `part`; undefined when it is not in there. One of its files at a time is in memory, and none is unpacked onto the disk. */
+async function cleanOne(o: BackupPlace & { clean: (text: string) => string }, b: Backup, file: string, part: string): Promise<Pick<Backup, "bytes" | "sha256" | "was"> | undefined> {
+  const without = (bytes: Buffer): Buffer | undefined => {
+    if (bytes.subarray(0, 8000).includes(0)) return undefined; // a picture
+    const text = bytes.toString("utf8"), clean = o.clean(text);
+    return clean === text ? undefined : Buffer.from(clean);
+  };
+  const whole = (each: (entry: string, bytes: Buffer) => void) => (entry: string) => { const got: Uint8Array[] = []; return (x: Uint8Array | null) => { if (x) got.push(x); else each(entry, Buffer.concat(got)); }; };
+  // First it is only read: one that does not have it stays as it is, however full the disk is.
+  const found = new Set<string>(), m = await readArchive(file, whole((entry, bytes) => { if (without(bytes)) found.add(entry); }));
+  for (const f of m.files) if (f.path === "vault.json") found.delete(f.entry); // sealed
+  if (!found.size) return undefined;
+  const was = await fingerprint(file);
+  if (!ours(b, was)) throw new BadArchive(DAMAGED); // not the one IMPEX made: it must not get a fingerprint here
+  if (fs.statSync(file).size + 20 * MB > (o.free ?? freeOn)(folderOf(o))) throw new NoRoom("There is no room to write a backup anew.");
+  const at = Date.parse(m.made), of = new Map(m.files.map((f) => [f.entry, f])), ready: Buffer[] = [], outer = createHash("sha256");
+  let bytes = 0;
+  const tar = tarReader(whole((entry, old) => {
+    const f = of.get(entry);
+    if (!f) return; // the old list
+    const its = (found.has(entry) && without(old)) || old;
+    Object.assign(f, { bytes: its.length, sha256: sha(its) });
+    ready.push(tarHeader(entry, its.length, at), its, tarPadding(its.length));
+  }));
+  fs.rmSync(part, { force: true });
+  await pipeline(fs.createReadStream(file), createGunzip(), async function* (unpacked: AsyncIterable<Buffer>) {
+    for await (const piece of unpacked) { tar.push(piece); yield* ready.splice(0); }
+    tar.end();
+    const list = Buffer.from(JSON.stringify(m, null, 1));
+    yield tarHeader(LIST, list.length, at); yield list; yield tarPadding(list.length); yield TAR_END;
+  }, createGzip(), async function* (packed: AsyncIterable<Buffer>) { for await (const x of packed) { outer.update(x); bytes += x.length; yield x; } }, fs.createWriteStream(part, { flags: "wx", mode: 0o600 }));
+  return { bytes, sha256: outer.digest("hex"), was };
 }

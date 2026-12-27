@@ -24,10 +24,20 @@ export function tarHeader(name: string, size: number, at: number): Buffer {
 export const tarPadding = (size: number): Buffer => Buffer.alloc((BLOCK - (size % BLOCK)) % BLOCK);
 export const TAR_END = Buffer.alloc(BLOCK * 2);
 
+/** The archive itself is no good, whoever reads it and whenever: a full disk or a file in use never says this. */
+export class BadArchive extends Error {}
+
+type Open = (name: string, size: number) => (bytes: Uint8Array | null) => void;
 /** Reads an archive piece by piece. `open` is told of each file and gives back who takes its bytes; `null` bytes: the file is complete. */
-export async function readTar(source: AsyncIterable<Uint8Array>, open: (name: string, size: number) => (bytes: Uint8Array | null) => void): Promise<void> {
+export async function readTar(source: AsyncIterable<Uint8Array>, open: Open): Promise<void> {
+  const tar = tarReader(open);
+  for await (const piece of source) tar.push(piece);
+  tar.end();
+}
+/** The same for one who has the pieces himself. */
+export function tarReader(open: Open): { push(piece: Uint8Array): void; end(): void } {
   let head = Buffer.alloc(0), take: ((b: Uint8Array | null) => void) | undefined, left = 0, skip = 0, ended = false;
-  for await (const piece of source) {
+  const push = (piece: Uint8Array) => {
     let at = 0;
     while (at < piece.length && !ended) {
       if (take) {
@@ -49,13 +59,13 @@ export async function readTar(source: AsyncIterable<Uint8Array>, open: (name: st
         const text = (from: number, to: number) => h.toString("latin1", from, to).replace(/\0.*$/s, "").trim();
         const name = text(0, 100), size = Number.parseInt(text(124, 136), 8), sum = Number.parseInt(text(148, 156), 8);
         const real = h.reduce((a, b, i) => a + (i >= 148 && i < 156 ? 32 : b), 0);
-        if (sum !== real || !Number.isSafeInteger(size) || size < 0 || h[156] !== 48) throw new Error("This is not a whole IMPEX backup.");
+        if (sum !== real || !Number.isSafeInteger(size) || size < 0 || h[156] !== 48) throw new BadArchive("This is not a whole IMPEX backup.");
         take = open(name, size);
         left = size;
         skip = (BLOCK - (size % BLOCK)) % BLOCK;
         if (!left) { take(null); take = undefined; }
       }
     }
-  }
-  if (!ended) throw new Error("This backup is cut off.");
+  };
+  return { push, end() { if (!ended) throw new BadArchive("This backup is cut off."); } };
 }

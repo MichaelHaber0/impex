@@ -1063,16 +1063,20 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         const r = await sweepWord({ dir: config.dataDir, word, ...(since ? { since } : {}), warn: (detail) => logger.warn("safeword_cleaning", { detail }) });
         // The backups hold what stood there before, and one of them put back would bring it again (ADR-0419).
         const copies = r.common ? { cleaned: 0, removed: 0, left: 0 } : await cleanBackups({ dataDir: config.dataDir, dir: config.backups.dir, clean: withoutWord(word), ...(since ? { since } : {}) });
-        const backups = copies.cleaned + copies.removed;
-        if (copies.left) throw new Error("another program is using a backup");
-        if (!r.places && !backups) return;
-        logger.info("safeword_cleaned", { places: r.places, files: r.files, left: r.common, backups: copies.cleaned, backupsRemoved: copies.removed });
-        if (since && !r.common) return; // a later look: the log is enough
-        const where = [r.places ? `${r.places} place${r.places === 1 ? "" : "s"}` : "", backups ? `${backups} backup${backups === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
-        const text = r.common
-          ? `Your safeword stands ${r.places} times in what I have saved, so it is a word you use. I left those texts as they are. A rarer word is safer: say "change my safeword".`
-          : `Your safeword stood in what I had saved before (chats, notes, logs), and I took it out of ${where}. What your phone and other apps keep of those messages is out of my reach: delete them there, or change your safeword.`;
-        void notifier.notify(text, { title: "IMPEX: your safeword", kind: "message" }).catch(() => {});
+        const n = (k: number, what: string) => `${k} ${what}${k === 1 ? "" : "s"}`, where = [r.places ? n(r.places, "place") : "", copies.cleaned ? n(copies.cleaned, "backup") : ""].filter(Boolean).join(" and ");
+        if (where || copies.removed) {
+          logger.info("safeword_cleaned", { places: r.places, files: r.files, left: r.common, backups: copies.cleaned, backupsRemoved: copies.removed, backupsLeft: copies.left });
+          const text = r.common
+            ? `Your safeword stands ${r.places} times in what I have saved, so it is a word you use. I left those texts as they are. A rarer word is safer: say "change my safeword".`
+            : [
+              where ? `Your safeword stood in what I had saved before (chats, notes, logs), and I took it out of ${where}.` : "",
+              copies.left ? `It may still be in ${n(copies.left, "backup")} that I could not read or write anew just now. I try again the next time you say it.` : "",
+              copies.removed ? `I also found ${n(copies.removed, "damaged backup")} that could not be put back any more, and deleted ${copies.removed === 1 ? "it" : "them"}, because your safeword may be in there.` : "",
+              "What your phone and other apps keep of those messages is out of my reach: delete them there, or change your safeword.",
+            ].filter(Boolean).join(" ");
+          if (!since || r.common) void notifier.notify(text, { title: "IMPEX: your safeword", kind: "message" }).catch(() => {}); // a later look: the log is enough
+        }
+        if (copies.left) throw new Error(`${n(copies.left, "backup")} could not be written anew`); // so it is not marked as done
       })();
       background(work, "safeword_cleaning");
       return work;
