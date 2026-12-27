@@ -79,6 +79,7 @@ import { knowOwnDoor } from "./tools/builtin/own-door.ts";
 import { fileWriteRefusal, ownChangeNote, guardedRunner, isOwnProgram, type ProtectedOptions } from "./tools/builtin/protected.ts";
 import { isInside, isSensitivePath } from "./tools/builtin/pc.ts";
 import { onLateChange, releaseOwn } from "./shared/own-files.ts";
+import { createRehearsals } from "./brain/rehearsal.ts";
 import { DELEGATION_DESCRIPTION, DELEGATION_GROUP, delegateTool, teamTool } from "./brain/delegate.ts";
 import { ultracodeTool } from "./brain/ultracode.ts";
 import { healthTool } from "./automations/health.ts";
@@ -1874,6 +1875,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const workspaceLine = `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.`;
   const workspaceFor = (objective: string) => hostOn && /\bworkspace\b/i.test(objective) && !groupsFor(objective, tools.groups()).some((g) => g === CODE_GROUP || g === SELF_GROUP) ? workspaceLine : "";
   const inner = createOrchestrator({
+    rehearsals: { store: createRehearsals(path.join(config.dataDir, "rehearsals.json"), now, (detail) => logger.warn("rehearsals_damaged", { detail })), roots: [path.resolve("workspace"), process.cwd()] },
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits, paid: claude.lane, ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     tasksFile,
     ...(config.ownerName ? { ownerName: config.ownerName } : {}),

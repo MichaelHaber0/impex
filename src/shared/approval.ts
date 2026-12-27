@@ -176,7 +176,7 @@ function field(key: string, value: unknown, most: number): string {
 
 const SAME: Record<string, string> = { has: "have", is: "are", was: "were", does: "do", goes: "go" };
 /** A sentence about him, said to him: "Michael wrote" is "you wrote", "the owner's yes" is "your yes". */
-function toYou(text: string): string {
+export function toYou(text: string): string {
   return text
     .replace(/\bIMPEX wants to set one up on its own\b/g, "I would like to set one up on my own").replace(/\bIts reason:/g, "My reason:")
     .replace(/\b(?:Michael|the owner)['’]s\b/gi, "your")
