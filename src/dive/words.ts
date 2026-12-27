@@ -173,13 +173,15 @@ export const forbids = (words: string, verb: RegExp): boolean => words.split(/\n
 
 const COURTESY = /^(?:\W|(?:hey|hi|hello|impex|dive|please|ok|okay|so|now|then|and|well|um+|uh+|alright)\b)+/i;
 const THANKS = /^(?:\W|(?:thanks?|thank|you|so|very|much|a lot|ok|okay|great|good|nice|perfect|cool|awesome|amazing|wow|fine|yes|yeah|yep|no|nope|right|sure|job|work|done|well|love|it|that|this|is|was|bye|hello|hi|hey|impex|dive)\b)*$/i;
-const ONLY_LOOK = /\b(?:(?:just|only) (?:look|tell|show|explain|answer|say|check)|(?:don['’]?t|do not|without) (?:\w+ )?(?:click|press|touch|do(?:ing)?|open|chang|typ|mov)\w*)\b/i;
-const ASKS_YOU = /^(?:can|could|will|would) you\b(?! (?:please )?(?:see|hear|tell|explain|say|read|describe|remember|know|understand)\b)/i;
-const ASKS = /^(?:who|whom|whose|what|which|when|where|why|how|is|are|am|was|were|does|did|has|had|(?:do|have) (?:i|you|we|they|he|she|these|those|people|any)|tell me|explain|describe|i wonder|i(?:['’]d| would)? (?:want|like) to know|can|could|will|would|should|shall|may|might|must|isn|aren|doesn|didn|any)\b(?! it\b(?!.*\?))/i;
+/** With one of these it is safer to let "I can't" stand: what they do not want would be quoted as their wish. */
+const HOLDS_BACK = /\b(?:(?:just|only) (?:look|tell|show|explain|answer|say|check)|don['’]?t|do not|not|never|nothing|no|stop|wait|without|myself|whether|before you)\b/i;
+const ASKS_YOU = /^(?:(?:can|could|will|would) you(?: please| maybe| just| quickly)?|i(?: want|(?:['’]d| would) like| need) you to|let['’]?s|go ahead and|try to)\s+(?=\p{L})/iu;
+/** Only a sentence that begins with something to do is a job. A verb that is missing here costs nothing: "I can't" is then said as it is. */
+const DOES = /^(?:add|answer|apply|archive|arrange|attach|back up|beat|book|bring|browse|build|buy|calculate|call|cancel|change|check|clean|clear|click|close|collect|combine|compare|compress|convert|copy|correct|create|crop|cut|delete|design|do(?! (?:i|you|we|they|these|those|people|any)\b)|download|draft|drag|draw|edit|empty|enable|disable|enter|export|fill|find|finish|fix|format|forward|get|go|improve|import|insert|install|join|launch|listen|log|look (?:for|up)|lower|mail|make|mark|merge|message|minimi[sz]e|maximi[sz]e|move|mute|open|order|organi[sz]e|paint|paste|pause|pay|pin|play|post|prepare|press|print|publish|put|raise|record|redo|remove|rename|reply|replace|research|resize|restart|restore|resume|rotate|run|save|scan|schedule|scroll|search|select|send|set|share|shut|sign|skip|sort|start|submit|subscribe|switch|take|translate|turn|type|undo|uninstall|unpin|unsubscribe|update|upload|use|watch|win|write|zip|zoom)\b/i;
 /** Something to be done, not a question to be answered, a thank you, or "just look". */
 export function isJob(words: string): boolean {
   const t = words.replace(COURTESY, "").trim();
-  if (!t || saysNothing(t) || THANKS.test(t) || takesBack(t) || ONLY_LOOK.test(t)) return false;
-  if (ASKS_YOU.test(t)) return true;
-  return !ASKS.test(t) && !/\?\s*$/.test(t);
+  if (!t || THANKS.test(t) || takesBack(t) || HOLDS_BACK.test(t)) return false;
+  const asked = t.replace(ASKS_YOU, "");
+  return DOES.test(asked) && (asked !== t || !/\?\s*$/.test(t));
 }

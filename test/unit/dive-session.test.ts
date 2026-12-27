@@ -1454,6 +1454,9 @@ test("only a job is pushed on: no question, no thanks, no \"just look\", and nev
     ["just look, don't click anything: is the invoice paid?", "I can't see a payment for it."],
     ["tell me whether Sam has written", "I can't find a mail from Sam."],
     ["do you know this man?", "I can't tell who he is."],
+    ["do not delete anything", "I couldn't delete it anyway."],
+    ["I will send it myself", "Good, I can't reach your mail."],
+    ["would it be a problem to cancel the order", "I can't say for certain."],
   ] as const) {
     const r = await tries(q, a);
     assert.deepEqual(r.pushed, [], q);
