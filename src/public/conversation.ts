@@ -38,7 +38,7 @@ import { RECORD_TOOLS } from "../records/tools.ts";
 import { aboutRecords } from "../shared/record-words.ts";
 import { cameLately, moveReminderTool, snoozeFor, type SnoozeOptions } from "./snooze.ts";
 import { REMINDER_KIND, reminderTools, timerFor, type ReminderPayload } from "./reminders.ts";
-import { fitTheDates, promisesReminder, sameTimes, standsBehind, untrueReminder, withReminder } from "./promises.ts";
+import { asksToBeReminded, fitTheDates, promisesReminder, sameTimes, standsBehind, untrueReminder, withReminder } from "./promises.ts";
 import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { listsBear } from "./lists.ts";
@@ -908,11 +908,12 @@ export class PlatformChat {
       let toldBefore: Told[] | undefined;
       const earlier = () => (toldBefore ??= t.messages(conversation, { limit: 100 }).flatMap((m, i, all) => (m.role === "assistant" ? [{ text: m.text, ...(all[i - 1]?.role === "user" ? { asked: all[i - 1]!.text } : {}) }] : [])));
       const count = (names: RegExp, how: (x: Step) => boolean) => steps.filter((x) => how(x) && names.test(x.call.name === "iphone_do" ? `iphone_do ${String((x.call.input as { action?: unknown } | undefined)?.action)}` : /^(?:todo|calendar|important_dates|keep_in_touch|habit|leave_by)$/.test(x.call.name) && /I'll text you|\bat 9 AM\b|next reminder comes|; I ask at /.test(x.text) ? `${x.call.name} texts` : x.call.name)).length, ran = (names: RegExp, how: (x: Step) => boolean) => count(names, how) > 0;
+      let askedOne: boolean | undefined;
       const promised = (answer: string) => {
         if (bg || only || !this.jobs) return undefined;
         const now = this.now(), zone = own(), asked = saidBefore.at(-1);
         return untrueReminder(answer, {
-          text: typed, ...(asked ? { asked } : {}), answered: answeredBefore, now, ...(zone ? { zone } : {}), phone, waiting,
+          text: typed, ...(asked ? { asked, askedOne: () => (askedOne ??= asksToBeReminded(asked)) } : {}), answered: answeredBefore, now, ...(zone ? { zone } : {}), phone, waiting,
           elsewhere: (said) => did.has("start_job") || Boolean(this.work?.working(account)) || previews.length > 0 || files.files.length > 0 || making || made.length > 0 || steps.some((x) => /^(?:iphone_send_text|email_\w+)$/.test(x.call.name))
             || (phone && earlier().some((e) => !CORRECTED.test(e.text) && promisesReminder(e.text).some((x) => sameTimes(said, x)))),
           ran: { set: count(SETS_ONE, (x) => !x.failed || Boolean(x.unknown)), phone: ran(/^(?:iphone_do|email_follow_up)/, () => true), gone: ran(/^(?:cancel_(?:reminder|job)|todo|calendar|important_dates|keep_in_touch|habit)$/, (x) => !x.failed), noted: did.has("remember"), refused: ran(SETS_ONE, (x) => x.failed) },
