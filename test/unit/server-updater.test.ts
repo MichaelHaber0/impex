@@ -2,7 +2,7 @@
 // release would run), npm, and GitHub's two API answers.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -398,6 +398,26 @@ test("the owner's agent is healthy for the updater whether or not an iMessage nu
     await r.arrayBuffer();
     assert.equal(r.status, h.status, h.url);
   }
+});
+
+test("the public web's own configuration fits the web: its health questions, its tables and its drop-in", posix, async (t) => {
+  const real = u.readConfig(path.join(path.dirname(file), "server.json")) as unknown as { targets: { web: { services: { release: string; front: string[]; data: { path: string; counts: { file: string; tables: string[] } }; health: { url: string; status: number }[] }[] } } };
+  const [web] = real.targets.web.services, unit = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "deploy", "impex-public.service"), "utf8");
+  assert.match(unit, new RegExp(`StateDirectory=${path.basename(web!.data.path)}\\n`));
+  assert.match(unit, new RegExp(`IMPEX_PUBLIC_DB=/var/lib/${path.basename(web!.data.path)}/${web!.data.counts.file}\\n`));
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "..", "deploy", web!.front[0]!), "utf8"), new RegExp(`ListenStream=127\\.0\\.0\\.1:${new URL(web!.health[0]!.url).port}\\n`));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-web-")), port = await new Promise<number>((ok) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => ok(p)); }); });
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, "..", "..", "src", "public", "index.ts")], { cwd: dir, stdio: "ignore", env: { PATH: process.env.PATH, NODE_ENV: "production", IMPEX_PUBLIC_DB: path.join(dir, "accounts.sqlite"), IMPEX_PUBLIC_PORT: String(port), IMPEX_PUBLIC_ORIGIN: "https://public.example.com", IMPEX_PUBLIC_ACCOUNT_KEY: "07".repeat(32), IMPEX_PUBLIC_TRUST_PROXY: "1" } });
+  t.after(async () => { child.kill("SIGKILL"); await new Promise((r) => (child.exitCode === null && child.signalCode === null ? child.once("exit", r) : r(0))); fs.rmSync(dir, { recursive: true, force: true }); });
+  for (const h of web!.health) {
+    let status = 0;
+    for (let i = 0; i < 100 && !status; i++) { try { const r = await fetch(`http://127.0.0.1:${port}${new URL(h.url).pathname}`); await r.arrayBuffer(); status = r.status; } catch { await new Promise((r) => setTimeout(r, 200)); } }
+    assert.equal(status, h.status, h.url);
+  }
+  const db = new DatabaseSync(path.join(dir, web!.data.counts.file), { readOnly: true });
+  for (const table of web!.data.counts.tables) db.prepare(`SELECT COUNT(*) FROM "${table}"`).get();
+  db.close();
+  for (const old of ["/opt/impex-public-releases/main-0cbd3cd", "/opt/impex-releases/web-0123456789ab"]) assert.equal(u.switchDropIn(`[Service]\nExecStart=\nExecStart=/usr/bin/node ${old}/src/public/index.ts\n`, web!.release, "/new").old, old);
 });
 
 test("the file for everybody holds version, result and time, never a reason or an error text", posix, async (t) => {
