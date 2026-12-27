@@ -37,14 +37,27 @@ const sha256 = (data: Buffer | string) => crypto.createHash("sha256").update(dat
 const run = (file: string, ...args: string[]) => execFileSync(file, args, { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" }).trim();
 const copy = (from: string, to: string) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true }); };
 
+/** What stands at an address, with two more tries: one lost connection would cost the whole release (Windows' too). */
+async function load(url: string): Promise<Buffer> {
+  for (let left = 2; ; left--) {
+    try {
+      const answer = await fetch(url);
+      if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
+      return Buffer.from(await answer.arrayBuffer());
+    } catch (e) {
+      if (!left) throw e;
+      console.log(`    once more: ${url} (${String(e)})`);
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+}
+
 /** A file from the net, kept in `cache`, with the right sum or not at all. */
 async function fetched(url: string, sum: string, cache: string): Promise<string> {
   const file = path.join(cache, path.basename(url));
   if (!fs.existsSync(file) || sha256(fs.readFileSync(file)) !== sum) {
     fs.mkdirSync(cache, { recursive: true });
-    const answer = await fetch(url);
-    if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
-    const data = Buffer.from(await answer.arrayBuffer());
+    const data = await load(url);
     if (sha256(data) !== sum) throw new Error(`${url} is not the file it should be.`);
     fs.writeFileSync(file, data);
   }
@@ -101,7 +114,7 @@ function image(file: string, bundle: string): void {
 
 async function buildEngine(chip: Chip, stage: string, cache: string): Promise<string> {
   const from = `https://nodejs.org/dist/${process.version}`, name = `node-${process.version}-darwin-${chip}`;
-  const sums = await (await fetch(`${from}/SHASUMS256.txt`)).text();
+  const sums = (await load(`${from}/SHASUMS256.txt`)).toString("utf8");
   const sum = sums.split("\n").find((l) => l.endsWith(`  ${name}.tar.gz`))?.split(" ")[0];
   if (!sum) throw new Error(`Node ${process.version} has no sum for ${chip}.`);
   const node = path.join(stage, "node");

@@ -24,6 +24,11 @@ Format:
 - After the review (E-2463..E-2470): bounds for the whole job, results and marks of a call that a fault hit, one message on the phone while it waits, an honest end when no model answers any more; 18 more tests, 17 red before.
 - Open: a price watch on the server ends when Groq's day is used up (a scheduled task, not part of this).
 
+## 2026-12-27: the account also saves the model keys from `.env` (Claude Code, branch claude/project-thread-395u7f; E-2277, ADR-0424)
+- Changed: `src/account/saved.ts`, `setKeys` in `src/config/keys.ts`. Only the free providers' names (`KEY_NAMES`); no other line of `.env` goes along, the paid Claude key neither. A lost `.env` takes no key out of the account: `account.json` holds the names (never values) that stood only there. Sealed on the PC like everything in the account.
+- Verified: account tests with the real service on 127.0.0.1 and made-up keys. Not verified: the owner's own account, not made yet.
+- Open: sign-ins (Google and other OAuth) still belong to one computer, because two computers would invalidate each other's refresh token.
+
 ## 2026-12-27: /goal, a goal that does not stop before the whole of it is done well (Claude Code, branch claude/project-thread-gamt8u; E-2420, ADR-0448)
 - Changed: `src/goals/{full,words,worker,store,tools,acceptance}.ts`, `src/public/{full-goal,work,line-abilities}.ts`, a word each in `app.ts`, `manage.ts`, `cli/{cloud,commands}.ts`, `chat/hub.ts`, the window.
 - Verified: `goal-command-adr0448.test.ts`, `public-goal-adr0448.test.ts` and the unit suite (scripted models), types. Live runs on free models: `docs/evals/live-goals-2026-12-22.md`.

@@ -187,14 +187,15 @@ test("the pages are kept when a virus scanner still holds one of the pictures: t
 });
 
 test("Windows itself draws a scan (real)", { skip: process.platform !== "win32" && "Windows only" }, async (t) => {
+  // GitHub's busy Windows takes 30 s for what takes 3 s on a PC, so the limit here only ends a hang.
   const dir = temp(t), src = path.join(dir, "in.pdf");
   fs.writeFileSync(src, imagePdf([PRINT, GREY, PRINT], 16, 16));
-  const pages = (await windowsPages(src, 1, 5, 800, 60_000))!;
+  const pages = (await windowsPages(src, 1, 5, 800, 240_000))!;
   assert.deepEqual(pages.map((p) => (Buffer.isBuffer(p) ? p.subarray(0, 3).toString("hex") : p)), ["ffd8ff", "empty", "ffd8ff"]);
-  assert.equal((await windowsPages(src, 3, 1, 800, 60_000))!.length, 1);
-  assert.deepEqual(await windowsPages(src, 4, 1, 800, 60_000), []);
+  assert.equal((await windowsPages(src, 3, 1, 800, 240_000))!.length, 1);
+  assert.deepEqual(await windowsPages(src, 4, 1, 800, 240_000), []);
   fs.writeFileSync(src, "%PDF-1.4 broken");
-  assert.equal(await windowsPages(src, 1, 1, 800, 60_000), undefined);
+  assert.equal(await windowsPages(src, 1, 1, 800, 240_000), undefined);
 });
 
 test("a scan says which page is empty and which could not be drawn, and asks no model about them", async () => {

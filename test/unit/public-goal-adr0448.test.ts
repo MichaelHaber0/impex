@@ -120,3 +120,19 @@ test("E-2422, live 2026-12-27: long parts and a long result still make a request
   const text = `${"a line of words\n".repeat(3_000)}${"x".repeat(40_000)}`, parts = inParts(text, 18_000);
   assert.equal(parts.join(""), text); assert.ok(parts.every((p) => p.length > 0 && p.length <= 18_000)); assert.deepEqual(inParts("", 10), []);
 });
+
+test("E-2423, live 2026-12-27: checks that go up and down end after five that beat no earlier version, with the best one", () => {
+  let g: FullGoal = { ...newGoal(), phase: "make", plan: ["a"], parts: ["b"] }, end: ReturnType<typeof afterTurn> | undefined, checks = 0;
+  for (const n of [2, 4, 3, 1, 3, 4, 2, 3, 2, 1, 1]) {
+    for (const reply of [`Version with ${n} points.`, verdict(points.length, Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, `wrong ${n}`]))), verdict(n, Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, `wrong ${n}`])))]) {
+      const after = afterTurn(GOAL, g, reply);
+      if ("end" in after) { end = after; break; }
+      g = after.go;
+    }
+    checks++;
+    if (end) break;
+  }
+  assert.equal(checks, 9); // the fourth was the best, five more beat it in nothing
+  assert.ok(end && "end" in end && end.end === "doubted");
+  assert.equal(end.result, "Version with 1 points."); assert.equal(end.doubts?.length, 1);
+});

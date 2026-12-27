@@ -17,7 +17,7 @@ one before, a check that could not be made, one "blocked". A short request got n
    is still in doubt and hands over what there is. Waits grow to an hour, so the free models are not used up by it.
 6. **The public number** has the same command (`src/public/full-goal.ts`, run by `WorkDesk`): a plan of up to five parts, the parts, the whole result, a check by a fresh turn, a second look at
    its faults, a better version, a new check. One goal for each person at a time, 24 turns a day inside the person's own allowance, one turn at a time for the whole line; it goes on
-   the next day by itself. It ends honestly after five checks in a row that are no better, or twenty in all.
+   the next day by itself. It ends honestly, with its best version, after five checks in a row that beat no earlier one, or twenty in all.
 
 Unchanged: the confirm rules, the emergency stop, $0, only `decideCompletion` says a session is done, outside text stays marked.
 
