@@ -152,7 +152,9 @@ const steps: Array<[string, () => Promise<string | void>]> = [
   }],
   ["scrolling and dragging", async () => {
     await hands.scroll(mid("Numbers"), 3);
-    await until("three notches", 3000, () => seen.filter((s) => s.e === "wheel" && s.v === -120).length === 3);
+    // Windows may join notches when the window is busy (-240 instead of -120 twice): the way counts, not the number of messages.
+    const turned = () => seen.filter((s) => s.e === "wheel").reduce((n, s) => n + Number(s.v), 0);
+    await until("three notches", 5000, () => turned() === -360).catch(() => { throw new Error(`three notches: ${JSON.stringify(seen.filter((s) => s.e === "wheel").map((s) => s.v))}`); });
     const p = mid("Your name"), title = { x: p.x, y: p.y - 66 };
     await hands.drag(title, { x: title.x + 90, y: title.y + 60 });
     await until("the window moved", 3000, () => { const a = seen.findLast((s) => s.e === "at"); return Boolean(a) && Math.abs(a!.x - 210) <= 3 && Math.abs(a!.y - 140) <= 3; }).catch(() => { throw new Error(`it is at ${JSON.stringify(seen.findLast((s) => s.e === "at"))}`); });
