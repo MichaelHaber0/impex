@@ -72,7 +72,7 @@ const REPEATABLE: ReadonlySet<string> = new Set(["remember", "set_timezone"]);
 export function whatWasDone(steps: readonly Step[], missing = false): string {
   // An entry of the book (ADR-0430) as well: asked again by itself, "spent 12 on lunch" was written down twice. A look may be repeated.
   const booked = (s: Step) => (RECORD_TOOLS as readonly string[]).includes(s.call.name) && !onlyLooks(s.call.name, s.call.input);
-  const done = steps.filter((s) => !s.failed && (CHANGES.has(s.call.name) || booked(s)));
+  const done = steps.filter((s) => !s.failed && ((CHANGES.has(s.call.name) && !onlyLooks(s.call.name, s.call.input)) || booked(s)));
   if (missing && done.every((s) => REPEATABLE.has(s.call.name))) return "";
   // The book's tools speak of the person as "they"; here the person reads it.
   const line = (s: Step) => { const l = s.text.split("\n")[0]!.trim(); return booked(s) ? l.replace(/\b(?:they|them)\b/g, "you").replace(/\btheir\b/g, "your") : l; };

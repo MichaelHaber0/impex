@@ -9,6 +9,7 @@ import { test, type TestContext } from "node:test";
 import type { AdapterRequest, AdapterResult, ToolCall } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
+import { createPhones } from "../../src/public/iphone.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { calendarLinkIn, PLAN_KIND, planTools } from "../../src/public/plans.ts";
 import { REMINDER_KIND } from "../../src/public/reminders.ts";
@@ -39,7 +40,9 @@ function setup(t: TestContext, o: { zone?: string | null; feed?: () => Response 
   /** One message; the model calls these tools once, one after the other, and then repeats their results. */
   const say = async (text: string, ...calls: Omit<ToolCall, "id">[]) => {
     let n = 0; const from = requests.length;
-    script = (req) => (n < calls.length ? { calls: [calls[n++]!] } : { text: req.messages.filter((m) => m.role === "tool").map((m) => m.text).join("\n") || "Okay." });
+    const own = (calls.at(-1) as { reply?: string } | undefined)?.reply;
+    if (own !== undefined) calls = calls.slice(0, -1);
+    script = (req) => (n < calls.length ? { calls: [calls[n++]!] } : own !== undefined ? { text: own } : { text: req.messages.filter((m) => m.role === "tool").map((m) => m.text).join("\n") || "Okay." });
     const r = await platform.chat.turn(id, conv, text);
     return { reply: r.reply, asked: requests.length - from, offered: (requests[from]?.tools ?? []).map((x) => x.name), requests: requests.slice(from) };
   };
@@ -336,6 +339,21 @@ test("a habit, a to-do and a person due at one time are one text, and each is wr
   assert.equal(s.platform.plans.due(s.id), undefined, "nothing is said twice");
   assert.equal(s.platform.plans.book(s.id).habits.length, 1);
   assert.equal(s.platform.plans.people(s.id).touch.length, 1);
+});
+
+test("what a reply says of birthdays and of the keep-in-touch list is corrected when it is not so, and left alone when it is (E-2325)", async (t) => {
+  const s = setup(t), CLEAR = /To be clear: (?:nothing was (?:written down|deleted)|no list was changed) just now\./;
+  s.platform.chat.phones = createPhones({ state: s.platform.state, send: async () => {} }); // the iMessage line, where claims about lists are checked
+  /** What the model writes after these calls, not their results. */
+  const answer = async (text: string, reply: string, ...calls: Omit<ToolCall, "id">[]) => { s.clock.now += MIN; return (await s.say(text, ...calls, { name: "", input: {}, reply } as Omit<ToolCall, "id">)).reply; };
+  const eve = call("important_dates", { action: "add", who: "Eve", date: "May 7" }), dana = call("keep_in_touch", { action: "set", who: "Dana", every: "1 week" });
+  for (const [text, reply] of [["eve's birthday is may 7, remember it", "Got it, I've saved Eve's birthday."], ["i talked to dana today", "I wrote down that you talked to Dana."], ["keep in touch with dana every week", "Done! I've added Dana to your keep-in-touch list."], ["remove eve's birthday", "I've deleted Eve's birthday."]] as const) assert.match(await answer(text, reply), CLEAR, reply);
+  assert.doesNotMatch(await answer("eve's birthday is may 7, remember it", "Got it, I've saved Eve's birthday.", eve), CLEAR);
+  assert.doesNotMatch(await answer("keep in touch with dana every week", "Done! I've added Dana to your keep-in-touch list.", dana), CLEAR);
+  // Said later, with nothing called: Dana is on that list, Bob is not.
+  assert.doesNotMatch(await answer("is dana on it?", "Yes, I've put Dana on your keep-in-touch list."), CLEAR);
+  assert.match(await answer("is bob on it?", "Yes, I've put Bob on your keep-in-touch list."), CLEAR);
+  for (const [text, reply] of [["when is mother's day?", "It is marked every May, on the second Sunday."], ["i talked to dana about the trip", "Nice! How did it go?"], ["i talked to dana about the trip", "Noted."], ["what is the annual inflation?", "About 3%, as recorded this autumn."]] as const) assert.doesNotMatch(await answer(text, reply), CLEAR, reply);
 });
 
 test("somebody over the time already is spoken of in the morning, not at once at night", async (t) => {

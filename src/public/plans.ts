@@ -10,6 +10,7 @@ import { clashes, freeWindows, nearestStarts, overlaps, parseBetween, sayWindows
 import { emptyBook, nextNudge, nudgesDue, nudgeText, readBook, type Book } from "../records/book.ts";
 import { readFeed, type FeedEvent } from "../shared/ics.ts";
 import { parseLocal } from "../shared/local-time.ts";
+import { dateName } from "../shared/people-dates.ts";
 import { nobody, peopleDue, peopleMoments, peopleShape, peopleTools, type People } from "../shared/people-tools.ts";
 import { heAsksTo, heAsksToUnlink } from "../shared/asks-change.ts";
 import { meantBy, plainWords as plain } from "../shared/which-one.ts";
@@ -89,6 +90,12 @@ export class PlanDesk {
     const out: Record<string, { text: string; done: boolean }[]> = {};
     for (const t of this.read(account).todos) (out[t.list] ??= []).push({ text: t.text, done: Boolean(t.done) });
     return out;
+  }
+
+  /** The same with the people and days they keep, under the names an answer gives those lists: "Dana is on your keep-in-touch list" (E-2325). */
+  allLists(account: string): Record<string, { text: string; done: boolean }[]> {
+    const p = this.people(account), touch = p.touch.map((t) => ({ text: t.name, done: false })), dates = p.dates.map((d) => ({ text: dateName(d), done: false }));
+    return { ...Object.fromEntries([...["keep-in-touch", "contact"].map((n) => [listName(n), touch] as const), ...["birthday", "birthdays", "important dates", "dates"].map((n) => [listName(n), dates] as const)]), ...this.lists(account) };
   }
 
   /** Everything that will be said, soonest first. */

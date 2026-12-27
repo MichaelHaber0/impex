@@ -1084,7 +1084,7 @@ export class PlatformChat {
       unfinished ||= Boolean(written) && !reply;
       reply = `${written}${reply}`.trim();
       // "Yes, milk is on your list" of an earlier day is judged by the list itself.
-      const bears = (r: string): ReadonlySet<string> => new Set([...did, ...(this.plans && listsBear(this.plans.lists(account), r) ? ["todo"] : []), ...(wish.result && "id" in wish.result ? ["submit_feedback"] : [])]);
+      const bears = (r: string): ReadonlySet<string> => new Set([...did, ...(this.plans && listsBear(this.plans.allLists(account), r) ? ["todo"] : []), ...(wish.result && "id" in wish.result ? ["submit_feedback"] : [])]);
       if (no) {
         const nothing = !reply || saysOk(reply);
         if (did.size > no.done) reply = nothing ? "" : reply;

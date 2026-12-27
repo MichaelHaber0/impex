@@ -4,6 +4,7 @@
 import { aboutShortcuts } from "../shortcuts/asked.ts";
 import { RECORD_TOOLS } from "../records/tools.ts";
 import { aboutRecords } from "../shared/record-words.ts";
+import { DAY_WORDS, TOUCH_WORDS } from "../shared/people-words.ts";
 import { asksAboutTheWorld, ordersNothing, withoutTheirNews } from "../shared/asks.ts";
 import { wordsIn } from "../shared/passages.ts";
 import { asksToBeReminded, sameTimes } from "./promises.ts";
@@ -53,6 +54,10 @@ const isFound = (s: string, next: string | undefined, before?: Before): boolean 
   && (`${s} ${/:\s*$/.test(s) ? next ?? "" : ""}`.match(/https?:\/\/[^\s<>")\]]+/g) ?? []).some((u) => before?.known?.(u.replace(/[.,;:!?]+$/, "")));
 const NO_FILE = "To be clear: no file was made. Text “make the file” and I'll make it.";
 
+/** A question about a day ("when is Mother's Day?", "did I save Eve's birthday?") asks for nothing to be written down. */
+const ASKS_OF_IT = /^\W*(?:(?:hey|hi|ok(?:ay)?|so|and|impex)\W+)*(?:when|what|who|whom|whose|which|how|why|where|is|are|was|were|do|does|did|have|has)\b/i;
+/** A message about what is kept by day, or one that tells a yearly day or whom they are in touch with (E-2325). */
+const aboutKept = (text: string, claim: string): boolean => aboutRecords(text) || (!ASKS_OF_IT.test(text) && (DAY_WORDS.test(text) || (TOUCH_WORDS.test(text) && TOUCH_WORDS.test(claim)))); // "Noted." to "my dog is called Rex" claims nothing
 /** Something was put on one of the person's lists or taken off it. */
 export const LIST_CLAIM = /(?:\bI(?:['’]ve| have)? (?:just |now |also )*|^\W*)(?:added|put|crossed|ticked|checked|removed|took|taken)\b[^.!?\n]{0,80}?\b(?:to|on|onto|off|from) (?:your|the) (?:[\w-]+ ){0,2}lists?\b(?! of)|\b(?:(?:is|are) now (?:on|off)|(?:is|are|has been|have been) (?:now |both |all )?(?:added to|put on|crossed off|ticked off|removed from|taken off)) (?:your|the) (?:[\w-]+ ){0,2}lists?\b|\b(?:is|are) on your (?:[\w-]+ ){0,2}list\W*$/i;
 
@@ -64,10 +69,11 @@ const WRITTEN = new RegExp([
   `${I_DID_NOW}(?:(?:logged|recorded|noted|marked|jotted|tracked(?! down))\\b(?! (?:in|out)\\b)|(?:written|wrote) (?:it |that |this |them )?down\\b|(?:added|put|saved)\\b[^.!?\\n]{0,60}\\b(?:to|in|into|under) your ${BOOK})`,
   `${I_DID_NOW}(?:saved|bookmarked|settled|updated|changed|set|started|stopped|paused) (?:(?:it|that|this|them|those|your|the)\\b|[$€£¥₪₹]?\\d)`, "\\bI(?:['’]ll| will) keep track of (?:it|that|this|them)\\b|\\bI(?:['’]m| am) (?:now )?(?:tracking|timing)\\b",
   `${OPENS}(?:all )?(?:${KEPT}|added|updated|started|stopped|paused)\\b(?=\\W*$|\\s*[:!.,–—-]| (?:it|that|this|them|your|the|as|for|to your|[$€£¥₪₹]?\\d))`,
+  `${I_DID_NOW}(?:${KEPT}|added|updated|changed|set up) (?:[\\p{L}'’-]+ ){0,3}(?:birthdays?|anniversar(?:y|ies)|name days?)\\b`, // of a person by name (E-2325)
   `${OPENS}marked (?:[^\\s.!?]+ ){1,5}(?:as )?(?:done|paid|read|unread|completed?|settled)\\b`, `${OPENS}(?:✅ ?[$€£¥₪₹]?\\d|started tracking\\b)`,
   // "Link saved!", "Budget set: $400", "Gas, $30: recorded."
   `^\\W*(?:[^\\s!?]+ ){1,4}(?<!\\b(?:is|are|was|were|be|been|gets?|not|no|have|has|you|how|to|nothing|what|when) )(?:${KEPT}|added|updated|set)(?=\\W*$|\\s*[:!–—-])`,
-].join("|"), "i");
+].join("|"), "iu");
 /** "Your lunch is logged", "the timer is running": said of how it stands, so a look may have found it so. */
 const STANDS = new RegExp([
   `(?:\\b(?:is|are|has been|have been|was|were)|['’]s) (?:now |all |also |both )?${KEPT}\\b(?! (?:by|at|from|during|with|as an?|(?:in|on) (?!your\\b)))`,
@@ -76,14 +82,14 @@ const STANDS = new RegExp([
 ].join("|"), "i");
 /** And one that went. */
 const ENTRY_GONE = new RegExp([
-  `${I_DID_NOW}${WENT} (?:it|that|this|them|those|your|the|all|[$€£¥₪₹]?\\d)`, `${OPENS}(?:all )?${WENT}\\b(?=\\W*$|\\s*[:!.,–—-]| (?:it|that|this|them|your|the|all|[$€£¥₪₹]?\\d|[\\p{L}'’-]+['’]s\\b))`,
+  `${I_DID_NOW}${WENT} (?:it|that|this|them|those|your|the|all|[$€£¥₪₹]?\\d|[\\p{L}'’-]+['’]s\\b)`, `${OPENS}(?:all )?${WENT}\\b(?=\\W*$|\\s*[:!.,–—-]| (?:it|that|this|them|your|the|all|[$€£¥₪₹]?\\d|[\\p{L}'’-]+['’]s\\b))`,
   `^\\W*(?:[^\\s!?]+ ){1,4}(?<!\\b(?:is|are|was|were|be|been|gets?|not|no|have|has|you|how|to|nothing|what|when) )${WENT}(?=\\W*$|\\s*[:!–—-])`,
   `(?:\\b(?:is|are|has been|have been|was|were)|['’]s) (?:now |all |also |both )?${WENT}\\b(?! (?:by|at|from|during|with|as|if|when|after|of)\\b)`,
 ].join("|"), "iu");
 export const NOTHING_DELETED = "To be clear: nothing was deleted just now.";
 const NOTHING_WRITTEN = "To be clear: nothing was written down just now.", MAKES = ["make_picture", "make_qr", "make_chart", "make_event", "make_contact", "make_file", "make_slides", "make_animation", "make_sound", "run_program", "iphone_do"];
 /** Any tool that keeps, makes or sends something may be what "saved" and "noted" are said of. */
-const WRITES = [...RECORD_TOOLS, ...MAKES, "remember", "todo", "calendar", "make_document", "make_spreadsheet", "make_shortcut", "set_reminder", "move_reminder", "start_job", "schedule_job", "submit_feedback", "email_compose", "email_send", "iphone_send_text", "set_timezone"];
+const PEOPLE_TOOLS = ["important_dates", "keep_in_touch"], KEEPS = [...RECORD_TOOLS, ...PEOPLE_TOOLS], WRITES = [...KEEPS, ...MAKES, "remember", "todo", "calendar", "make_document", "make_spreadsheet", "make_shortcut", "set_reminder", "move_reminder", "start_job", "schedule_job", "submit_feedback", "email_compose", "email_send", "iphone_send_text", "set_timezone"];
 
 const CUT = "(?:short ?cuts?|automations?)", OF_ONE = "(?:[\\w'’-]+ ){0,6}";
 /** The words for Apple's own builder were made and no file (ADR-0384). */
@@ -110,11 +116,11 @@ const CLAIMS: { says: RegExp; also?: (sentence: string, before?: Before) => bool
   { says: /(?:\bI(?:['’]ve| have)? (?:just |now |also )?(?:made|created|drawn|drew|designed|generated|attached)|\bhere(?:['’]s| is) (?:your|the))\b[^.!?\n]{0,40}?\b(?:pictures?|images?|drawings?|illustrations?|logos?|wallpapers?|qr codes?|gifs?|animations?|mp3s?|ring ?tones?|sound files?|calendar (?:files?|events?|invites?)|contact cards?)\b(?! (?:ideas?|prompts?|descriptions?|concepts?|suggestions?|you|that you|i (?:see|saw)))/i,
     needs: MAKES, note: "To be clear: no such file was made. Text “make it as a file” and I'll make it.", anywhere: true },
   { says: LIST_CLAIM,
-    needs: ["todo", "saved_links"], note: "To be clear: no list was changed just now." },
+    needs: ["todo", "saved_links", ...PEOPLE_TOOLS], note: "To be clear: no list was changed just now." },
   // The book of dated entries (ADR-0430): "Logged! $12 for lunch", said to somebody who told what they spent.
-  { says: /(?!)/, also: (s, before) => before !== undefined && aboutRecords(before.text) && WRITTEN.test(s) && !NOT.test(s), needs: WRITES, note: NOTHING_WRITTEN, anywhere: true, news: true },
-  { says: /(?!)/, also: (s, before) => before !== undefined && aboutRecords(before.text) && STANDS.test(s) && !NOT.test(s) && !/\b(?:nothing|none|no)\b/i.test(s), needs: [...WRITES, ...RECORD_TOOLS.map((n) => `${n}_seen`)], note: NOTHING_WRITTEN, anywhere: true, news: true },
-  { says: /(?!)/, also: (s, before) => before !== undefined && aboutRecords(before.text) && ENTRY_GONE.test(s) && !NOT.test(s) && !/\b(?:nothing|none|no)\b/i.test(s), needs: [...WRITES, "forget_memory", "forget_file", "cancel_reminder", "cancel_job"], note: NOTHING_DELETED, anywhere: true, news: true },
+  { says: /(?!)/, also: (s, before) => before !== undefined && aboutKept(before.text, s) && WRITTEN.test(s) && !NOT.test(s), needs: WRITES, note: NOTHING_WRITTEN, anywhere: true, news: true },
+  { says: /(?!)/, also: (s, before) => before !== undefined && aboutKept(before.text, s) && STANDS.test(s) && !NOT.test(s) && !/\b(?:nothing|none|no)\b/i.test(s), needs: [...WRITES, ...KEEPS.map((n) => `${n}_seen`)], note: NOTHING_WRITTEN, anywhere: true, news: true },
+  { says: /(?!)/, also: (s, before) => before !== undefined && aboutKept(before.text, s) && ENTRY_GONE.test(s) && !NOT.test(s) && !/\b(?:nothing|none|no)\b/i.test(s), needs: [...WRITES, "forget_memory", "forget_file", "cancel_reminder", "cancel_job"], note: NOTHING_DELETED, anywhere: true, news: true },
   { says: new RegExp(`\\bI(?:['’]ve| have)? (?:just |now |also )?(?:made|created|built|prepared|generated|finished|put together|set up|updated|changed|fixed)\\b[^.!?\\n]{0,60}\\b${CUT}\\b|\\bhere(?:['’]s| is) (?:your|the|a) ${OF_ONE}${CUT}\\b|\\byour ${OF_ONE}${CUT} (?:is|has been) (?:now |all )?(?:ready|made|done|created|built|finished|set up)\\b`, "i"),
     needs: ["make_shortcut", "read_shortcut", "iphone_setup", "shortcut_before"], note: "To be clear: no shortcut was made yet. Text “make the shortcut” and I'll send it ready to add.", anywhere: true, cut: true },
   { says: new RegExp(`\\bI(?:['’]ve| have)? (?:just |now |also )?(?:attached|sent)\\b[^.!?\\n]{0,60}\\b${CUT}\\b|\\b${CUT}(?: file)? (?:is|has been|was) attached\\b`, "i"),
