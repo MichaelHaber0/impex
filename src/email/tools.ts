@@ -55,7 +55,8 @@ const isAccounts = (s: GmailClient | MailAccounts): s is MailAccounts => typeof 
 
 /** Keeps a mail until its time: the schedule. `same`: whether this very mail waits already, and until when. */
 export interface LaterSends { add(at: number, m: LaterMail): { id: string }; same(m: LaterMail): { id: string; at: number } | undefined; /** What he is to know: that this computer must be on then. */ note?: string }
-export interface MailOptions { selfAddress?: string; ledger?: SentLedger; /** Reads pictures and scanned pages. */ scans?: Scans; /** Where an attachment is saved when he wants to keep it. */ saveIn?: string; later?: LaterSends }
+export interface MailOptions { selfAddress?: string; ledger?: SentLedger; /** Reads pictures and scanned pages. */ scans?: Scans; /** Where an attachment is saved when he wants to keep it. */ saveIn?: string; later?: LaterSends;
+  /** Throws for a text with words he never writes (ADR-0440). */ style?: { check(account: string, body: string, said: string): void } }
 
 /** `selfAddress`: IMPEX's own address when set explicitly (IMPEX_EMAIL_ADDRESS); +impex addresses are always refused. */
 /** `ledger`: remembers sent emails so the same one is not sent twice by another task or after a restart (audit P8). */
@@ -161,7 +162,8 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
     privateFor: fromMailbox,
     input: outgoing,
     async run(input, ctx) {
-      const { account, mail } = await compose(input, ctx.signal);
+      const { account, from, mail } = await compose(input, ctx.signal);
+      opts.style?.check(from, input.body, ctx.said ?? "");
       const d = await account.client.createDraft(mail, ctx.signal);
       return `Draft saved in the ${accounts.describe(account)} Gmail (draft id ${d.id}) to ${input.to}, subject "${input.subject}": not sent.`;
     },
@@ -184,6 +186,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: MailOptions
       const origin = currentTaskOrigin(), named = at === undefined && opts.later && origin && !origin.unattended ? namesATime(origin.said[0] ?? "") : undefined;
       if (named) throw new NotAttempted(`Not sent yet: his message names a time ("${named}"). If the email is to go out then, call again with at; if the time only belongs to what the email says, or he wants it now, call again with at: "now".`);
       const { account, from, mail } = await compose(input, ctx.signal);
+      opts.style?.check(from, input.body, ctx.said ?? "");
       const ledger = opts.ledger;
       const key = keyOf(input, from, mail);
       let prior = ledger?.get(key);
