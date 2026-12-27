@@ -106,7 +106,8 @@ IMAGE="$(o compute image list --compartment-id "$TENANCY" --operating-system "Ca
 DIR="$(mktemp -d)"; trap 'rm -rf "$DIR"' EXIT; umask 077
 [ -s "$KEYFILE" ] || openssl rand -hex 32 > "$KEYFILE"
 KEY="$(cat "$KEYFILE")"
-mkdir -p "$HOME/.ssh"; [ -f "$HOME/.ssh/$NAME" ] || ssh-keygen -q -t ed25519 -N '' -C "$NAME" -f "$HOME/.ssh/$NAME"
+# RSA: Oracle's Cloud Shell runs in FIPS mode, which refuses the newer ed25519 keys.
+mkdir -p "$HOME/.ssh"; [ -f "$HOME/.ssh/$NAME" ] || ssh-keygen -q -t rsa -b 3072 -N '' -C "$NAME" -f "$HOME/.ssh/$NAME"
 cat > "$DIR/start.sh" <<START
 #!/bin/bash
 export MODEL_HOST_KEY='$KEY' MODEL_HOST_FROM='$FROM'
