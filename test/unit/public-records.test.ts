@@ -119,6 +119,8 @@ test("a table goes out as Excel, or as CSV for who says so", async (t) => {
 test("“logged” without anything written down is put right, and what was written down is not doubted", async (t) => {
   const s = setup(t), ann = s.person("ann@example.test");
   assert.match((await ann.say("I spent $9 on coffee", [], "Logged! $9 for coffee.")).reply, /To be clear: nothing was written down just now\./);
+  for (const [text, words] of [["write a message to Ben, who owes me 40", "I've written it for you: “Hi Ben, could you send the $40?” I've added a friendly line at the end."], ["how much did I spend?", "I've added it all up: $30."], ["how do I keep a journal?", "Start small. Saved ideas help."],
+    ["who invented the habit of tipping?", "I tracked down two sources."], ["I spent $9 on coffee", "Nice! That is a good price for two."]] as const) assert.doesNotMatch((await ann.say(text, [], words)).reply, /written down just now/, words);
   assert.match((await ann.say("I spent $9 on coffee", [call("spending", { action: "show" })], "I've logged your $9 for coffee.")).reply, /nothing was written down/, "looking is not writing");
   assert.doesNotMatch((await ann.say("I spent $9 on coffee", [call("spending", { action: "add", amount: 9, note: "coffee" })], "Logged! $9 for coffee.")).reply, /To be clear/);
   assert.doesNotMatch((await ann.say("start the timer for Acme", [call("time_log", { action: "start", project: "Acme" })], "Your timer for Acme is running.")).reply, /To be clear/);

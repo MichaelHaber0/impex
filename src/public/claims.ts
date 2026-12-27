@@ -57,7 +57,7 @@ const NO_FILE = "To be clear: no file was made. Text “make the file” and I'l
 export const LIST_CLAIM = /(?:\bI(?:['’]ve| have)? (?:just |now |also )*|^\W*)(?:added|put|crossed|ticked|checked|removed|took|taken)\b[^.!?\n]{0,80}?\b(?:to|on|onto|off|from) (?:your|the) (?:[\w-]+ ){0,2}lists?\b(?! of)|\b(?:(?:is|are) now (?:on|off)|(?:is|are|has been|have been) (?:now |both |all )?(?:added to|put on|crossed off|ticked off|removed from|taken off)) (?:your|the) (?:[\w-]+ ){0,2}lists?\b|\b(?:is|are) on your (?:[\w-]+ ){0,2}list\W*$/i;
 
 /** A thing of theirs that was written down. */
-const WRITTEN = /\bI(?:['’]ve| have)? (?:just |now |also )?(?:logged|recorded|noted|marked|written|wrote|jotted|tracked|added|saved)\b(?! (?:in|out)\b)|^\W*(?:(?:ok|okay|done|sure|got it|great)\W+)*(?:logged|recorded|noted|marked|saved)\b(?! (?:in|out)\b)/i;
+const WRITTEN = /\bI(?:['’]ve| have)? (?:just |now |also )?(?:(?:logged|recorded|noted|marked|jotted|tracked(?! down))\b(?! (?:in|out)\b)|(?:written|wrote) (?:it |that |this |them )?down\b|(?:added|put|saved)\b[^.!?\n]{0,60}\b(?:to|in|into|under) your (?:[\w-]+ ){0,2}(?:logs?|journal|diary|book|records?|expenses?|spending|budget|habits?|links?|tab|time ?sheet)\b)|^\W*(?:(?:ok|okay|done|sure|got it|great)\W+)*(?:logged|recorded|noted|marked|saved)\b(?=\W*$|\s*[:!.,–—-]| (?:it|that|this|them|your|the|as|for|[$€£¥₪₹]?\d))/i;
 
 const CUT = "(?:short ?cuts?|automations?)", OF_ONE = "(?:[\\w'’-]+ ){0,6}";
 /** The words for Apple's own builder were made and no file (ADR-0384). */
