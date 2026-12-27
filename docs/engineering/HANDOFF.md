@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-26: more free models behind the owner's own keys (Claude Code, branch claude/project-thread-fcrz06; ADR-0415, E-2180..E-2183)
+- Changed: `src/models/free-providers.ts` and what reads it: Vaaya, OrcaRouter, Zro (7 free models on their lists), for the
+  owner's agent only, never the broker, never private work. Zen's two unusable models left out; a wrong key is noticed on open model lists.
+- Verified live, no key: 34 keyless models answered, 19 usable day by day (`docs/evals/free-models-probe-2026-12-26.md`); the three addresses answer 401 to a wrong key.
+- Verified mocked: `more-free-models-adr0415.test.ts`; the PR text has the full run. Four tests red on `main` since the calendar passed 12-26 run on their own clock (same lines as PR 314).
+- Not verified: no model of the three was called; that needs the owner's free accounts. Hundreds of free models that answer do not exist.
+- Open: AIHubMix (23 more) needs its written consent, see the ADR. The owner makes the accounts, then `npm run models:probe`; hosts are in `deploy/impex-egress.service`; E-2182.
+
 ## 2026-12-26: a website is finished without a working browser, and a correction that changes nothing says so (Claude Code, branch claude/project-thread-715u7p; E-2200..E-2203)
 - Changed: `src/sitebuilder/` (check, tools, render, spec-read). A check that wanted a browser and got none keeps the reason (`noBrowser`), does not fail the site for flows it could not run, says what comes next, and `site_package` takes the site as "not tested in a browser". A check with `staticOnly` or of some pages is still no ground to pack. The form uses the example address of the contact details.
 - Verified: 52 test files of the website area green after the last change (real headless Chrome, scripted models); the corrections of the PC run replayed. One live run on keyless models with a browser that never starts (cloud container, $0): packed and delivered after 449 s, 30 model calls, and the reply says nothing was opened in a browser. `live:verify` said FAIL there by its own fault (E-2203); it now says UNJUDGED for such a site.
