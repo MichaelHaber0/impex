@@ -279,3 +279,22 @@ test("E-452: deleting an account through the web app removes its iMessage route,
   assert.equal(del.status, 200);
   assert.deepEqual(count(), [0, 0, 0]);
 });
+
+test("a fault after an answer has begun breaks that answer off, and nothing else (E-2327)", async (t) => {
+  const accounts = new Accounts(":memory:", randomBytes(32)), logged: string[] = [];
+  const { server } = publicServer({
+    accounts, assistant: new PublicAssistant(accounts), origin: "https://public.example", log: (m) => logged.push(m),
+    platform: { async handle(_req, res, path) {
+      if (path === "/api/whole") { res.writeHead(200).end("ok"); return true; }
+      if (path === "/api/after") { res.writeHead(200).end("ok"); throw new Error("the database is closed"); }
+      res.writeHead(200, { "content-length": 10 }); res.write("half"); throw new Error("the database is closed");
+    }, close() {} },
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => { accounts.close(); r(); }); }));
+  const post = async (path: string) => (await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}${path}`, { method: "POST", headers: { host: "public.example", origin: "https://public.example", "content-type": "application/json" }, body: "{}" })).text();
+  await assert.rejects(post("/api/half"), "the caller sees that it is not whole");
+  assert.equal(await post("/api/after"), "ok");
+  assert.equal(await post("/api/whole"), "ok");
+  assert.deepEqual(logged, ["Public IMPEX broke off an answer."]);
+});
