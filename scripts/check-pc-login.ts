@@ -41,6 +41,14 @@ async function until(what: string, code: string, seconds = 60): Promise<unknown>
 const press = (label: string, inside = "dialog.account") => until(`the button "${label}"`,
   `(()=>{const b=[...document.querySelectorAll(${JSON.stringify(inside + " button")})].find(x=>x.textContent.trim()===${JSON.stringify(label)}&&!x.disabled);if(!b)return false;b.click();return true})()`);
 const fill = (values: string[]) => until("the fields", `(()=>{const v=${JSON.stringify(values)},f=[...document.querySelectorAll("dialog.account input")];if(f.length!==v.length)return false;f.forEach((x,i)=>{x.value=v[i]});return true})()`);
+/** What IMPEX has on the disk about the account: an end at once loses what is still on its way. */
+async function saved(what: string): Promise<void> {
+  const file = path.join(app, "data", "account.json");
+  for (const end = Date.now() + 15_000; Date.now() < end; await wait(100)) {
+    try { if ((JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>)[what]) return; } catch { /* not there yet, or being written */ }
+  }
+  throw new Error(`"${what}" was not saved within 15 s`);
+}
 const closed = "!document.querySelector('dialog.account')";
 const nav = "document.querySelector('#account-nav:not([hidden])')";
 
@@ -62,6 +70,7 @@ try {
   say("the first start shows the login card, with \"Not now\"");
   await press("Not now");
   await until("the card is closed", closed);
+  await saved("later"); // the page closes the card first and tells IMPEX then; --end stops IMPEX at once
   await restart();
   await wait(5000);
   if (!await page(closed)) throw new Error("the card came back after \"Not now\"");
