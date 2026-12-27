@@ -9,7 +9,7 @@ import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { COLORS } from "./actions.ts";
 
 export const DEFAULT_SHORTCUT = "Control+Shift+Space";
-const SHORTCUT = /^(?:(?:Control|Alt|Shift|Super)\+){1,3}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Tab|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right)$/;
+export const SHORTCUT = /^(?:(?:Control|Alt|Shift|Super)\+){1,3}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space|Tab|Insert|Home|End|PageUp|PageDown|Up|Down|Left|Right)$/;
 
 const FIELDS = {
   shortcut: z.string().regex(SHORTCUT, "Use Ctrl, Alt, Shift or Windows with one other key."),

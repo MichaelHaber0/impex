@@ -63,6 +63,7 @@ input[type="checkbox"] { width: 19px; height: 19px; accent-color: var(--accent);
 #colors button { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
 #colors button[aria-checked="true"] { border-color: #fff; box-shadow: 0 0 0 2px #000 inset; }
 #notes { color: var(--dim); font-size: 12.5px; }
+#keys-why { color: var(--dim); font-size: 12.5px; }
 #notes button { flex: none; padding: 5px 10px; }
 
 #review { border-color: #ff9d2e; }
