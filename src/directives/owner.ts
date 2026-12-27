@@ -5,9 +5,9 @@ import { ACTIONS, isActive, type Directive, type DirectiveAction, type Directive
 import { ownerName } from "../shared/owner.ts";
 
 /** He forbids something. "Never mind" takes back one request and forbids nothing (E-2213). */
-export const FORBIDS = /\b(?:don'?t|dont|do not|never(?! ?mind\b)|stop|no more|hold off|quit|pause|not allowed to|must not|mustn'?t|no (?:bulk |cold |mass )?(?:e-?mails?|e-?mailing|texts?|texting|messages?|sms|posts?|posting|spending|purchases?|outreach|campaigns?))\b/i;
+export const FORBIDS = /\b(?:don'?t|dont|do not|never(?![ -]*mind\b)|stop|no more|hold off|quit|pause|not allowed to|must not|mustn'?t|no (?:bulk |cold |mass )?(?:e-?mails?|e-?mailing|texts?|texting|messages?|sms|posts?|posting|spending|purchases?|outreach|campaigns?))\b/i;
 /** ...and means it to last: one-off instructions ("don't email Bob that") are not rules. */
-const STANDING = /\b(?:until (?:i|you hear|further notice|i'?ve|we)\b|until (?:tomorrow|tonight|next week|next month|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|for (?:now|the time being|\d+ (?:days?|weeks?))\b|from now on|going forward|anymore|any more|no more|never(?! ?mind\b)|hold off|until (?:it'?s|everything is) (?:ready|fixed|done))/i;
+const STANDING = /\b(?:until (?:i|you hear|further notice|i'?ve|we)\b|until (?:tomorrow|tonight|next week|next month|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|for (?:now|the time being|\d+ (?:days?|weeks?))\b|from now on|going forward|anymore|any more|no more|never(?![ -]*mind\b)|hold off|until (?:it'?s|everything is) (?:ready|fixed|done))/i;
 /** He allows it again, naming what. */
 const PERMITS = /\b(?:you can|you may|go ahead|ok(?:ay)? to|allowed to|resume|start (?:\w+ing )?again|restart|unpause|carry on|turn (?:\w+ )?back on)\b/i;
 /** He ends a rule by calling it one. */

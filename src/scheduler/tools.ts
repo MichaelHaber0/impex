@@ -115,7 +115,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
         if (missed) {
           const offset = zoneOffsetMin(zone, when) * 60_000, midnight = Math.floor((when + offset) / 86_400_000) * 86_400_000;
           const there = missed.map((m) => wallToInstant(midnight + m * 60_000, zone)).filter((t) => t > now).map((t) => localIso(t, zone));
-          throw new Error(`Not scheduled: he named a clock time, and ${in_seconds !== undefined ? `in_seconds ${in_seconds}` : "this call"} would run at ${localWhen(when, zone)}. Call again with at${there.length ? `, for that day ${there.join(" or ")}` : ""}, and without in_seconds. If he meant this very moment, give it as at too.`);
+          throw new Error(`Not scheduled: he named a clock time, and ${in_seconds !== undefined ? `in_seconds ${in_seconds}` : "this call"} would run at ${localWhen(when, zone)}. Call again with at and without in_seconds: ${there.length ? `${there.join(" or ")} if that clock time is the one for this` : "the clock time he named, if it is the one for this"}; ${localIso(when, zone)} if it is something else's (an address, another event) or he meant this moment.`);
         }
       }
       // The same reminder or task again (a model that repeats itself, a retry): the one that exists is enough (ADR-0086).

@@ -381,7 +381,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   trigger does not fire for it.
 
 ## Scheduling, goals and long-running work
-- What he said decides, not the fields a small model filled in (E-2210..E-2223, mocked): a refusal or take-back holds the mail, a delay that misses the
+- What he said decides, not the fields a small model filled in (E-2210..E-2224, mocked): a refusal or take-back holds the mail, a delay that misses the
   clock time he named is refused, a pattern decides the first run, and "remember", "forget" and "make a list with ..." are not done until a tool did them.
 - Scheduled tasks (one at a time; a reminder never waits for a long one, and one that finds no end stops after `IMPEX_GOAL_SESSION_MIN`, E-1489, E-412); watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task
   survives a temporary model failure (up to 5 tries, E-26 to E-34).

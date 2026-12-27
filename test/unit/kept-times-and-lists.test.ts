@@ -66,6 +66,30 @@ test("E-2218: a list tool without a list takes the one he names or the only one,
   await assert.rejects(l.call("list_clear", {}, "clear my list"), /no lists yet, so nothing was changed/);
 });
 
+test("E-2218: a list he names that is not there, or one he wants kept, is never the one that is deleted", async () => {
+  for (const said of ["Delete my movie list", "Clear the packing list please", "delete the list called Books", "Clear my list of movies", "clear my to-do list"]) {
+    const l = lists();
+    l.store.add("groceries", ["milk", "eggs"]);
+    await assert.rejects(l.call("list_clear", { everything: true }, said), /Say which list\. There is: groceries/, said);
+    assert.equal(l.store.items("groceries").length, 2, said);
+  }
+  for (const said of ["Keep groceries, clear the other list", "Clear my list but keep the groceries", "Clear everything except groceries"]) {
+    const l = lists();
+    l.store.add("groceries", ["milk"]);
+    l.store.add("to-do", ["call the bank"]);
+    await assert.rejects(l.call("list_clear", { everything: true }, said), /Say which list/, said);
+  }
+  const only = lists();
+  only.store.add("groceries", ["milk", "eggs"]);
+  await assert.rejects(only.call("list_clear", { everything: true }, "Delete everything on my calendar for tomorrow"), /Say which list/);
+  assert.match(await only.call("list_done", { item: "milk" }, "I got the milk, keep the eggs"), /^Done: milk/, "one list, and an item he spares is on it");
+  for (const said of ["Clear my list", "delete the whole list", "empty the list", "Delete my grocery list"]) {
+    const l = lists();
+    l.store.add("groceries", ["milk"]);
+    assert.equal(await l.call("list_clear", { everything: true }, said), "Deleted the groceries list with 1 item(s).", said);
+  }
+});
+
 test("E-2219: a reminder at a time never becomes a watch of a page", async () => {
   const c = clock(), said = "Remind me to call mom tomorrow at 10am", trigger = { kind: "web", url: "https://example.com" };
   for (const time of [{ at: "2026-12-27T10:00:00-05:00" }, { in_seconds: 86_400 }, { cron: "0 10 * * *" }]) await assert.rejects(c.call({ message: "Call mom", trigger, ...time }, said), /again without trigger/);
@@ -78,7 +102,7 @@ test("E-2219: a reminder at a time never becomes a watch of a page", async () =>
 
 test("E-2220: \"tomorrow at 8am\" is not stored as this time tomorrow", async () => {
   const c = clock(), said = "Remind me tomorrow at 8am to take out the recycling.", message = "Take out the recycling";
-  await assert.rejects(c.call({ message, in_seconds: 86_400 }, said), /he named a clock time, and in_seconds 86400 would run at Sun, Dec 27, 4:07.PM EST\. Call again with at, for that day 2026-12-27T08:00:00-05:00/);
+  await assert.rejects(c.call({ message, in_seconds: 86_400 }, said), /he named a clock time, and in_seconds 86400 would run at Sun, Dec 27, 4:07.PM EST\. Call again with at and without in_seconds: 2026-12-27T08:00:00-05:00 if that clock time is the one for this; 2026-12-27T16:07:26-05:00 if it is something else/);
   await assert.rejects(c.call({ objective: "Remind Michael tomorrow at 8am to take out the recycling", message, in_seconds: 86_400 }), /named a clock time/);
   assert.deepEqual(c.schedule.list(), []);
   await c.call({ message, at: "2026-12-27T08:00:00-05:00" }, said);
@@ -88,6 +112,12 @@ test("E-2220: \"tomorrow at 8am\" is not stored as this time tomorrow", async ()
     assert.match(await c.call({ message: `m ${s}`, in_seconds }, s), /^Scheduled/, s);
   assert.deepEqual(clockMissed("wake me at 7", Date.parse("2026-12-27T21:00:00Z"), NY), [420, 1_140]);
   assert.equal(clockMissed("wake me at 7", Date.parse("2026-12-27T12:02:00Z"), NY), undefined);
+  // The clock of another place, a number that is no time, an hour in words, two orders in one (the review of PR 348).
+  const run = (h: number, m = 0, day = 27) => Date.parse(`2026-12-${day}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00-05:00`);
+  for (const [s, when] of [["Remind me at 9 am Pacific tomorrow to call LA", run(12)], ["remind me at 9am PT tomorrow", run(12)], ["wake me at 6 thirty", run(6, 30)], ["wake me at quarter to 7", run(6, 45)], ["remind me at ten to 9 tonight", run(20, 50, 26)], ["remind me at half past eight tonight", run(20, 30, 26)],
+    ["Remind me tomorrow to meet Dan at 12 Main Street", run(9)], ["remind me tomorrow to stop at 7-Eleven", run(9)], ["Remind me tomorrow to eat at 5 Guys", run(12)], ["remind me tomorrow to refinance at 4 percent", run(9)], ["remind me Monday to look at 3 apartments", run(9, 0, 28)], ["Remind me tomorrow to pick up Ana at 3rd and Main", run(9)],
+    ["wake me at 7 and remind me tomorrow afternoon to call mom", run(14)], ["remind me tonight to set the alarm for 6", run(21, 0, 26)], ["remind me around 6ish", run(18, 10, 26)], ["remind me at 8 tonight or so", run(20, 15, 26)]] as const) assert.equal(clockMissed(s, when, NY), undefined, s);
+  for (const s of ["Monday 9am: remind me to call the bank", "8am tomorrow, trash reminder", "Tomorrow at eight in the morning remind me to call", "remind me at half past eight tomorrow morning", "I need to be reminded tomorrow at 8 to take the trash out", "Remind me tomorrow at 8am to spend 10 minutes on Spanish", "Reminder: trash, tomorrow 8am", "remind me at 9 tomorrow about this"]) assert.ok(clockMissed(s, run(16, 7), NY), s);
   // The record that leads a small model's reply says when it really comes.
   const line = recordAccount([{ tool: "schedule_task", input: { message }, output: "Scheduled [j_1] once at Sun, Dec 27, 4:07 PM EST (2026-12-27T16:07:26-05:00, in 1 d 0 h): I will send \"x\"", ok: true, risk: "reversible" } as never])[0]!;
   assert.match(line, /\(once at Sun, Dec 27, 4:07 PM EST\): done$/);

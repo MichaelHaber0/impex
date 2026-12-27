@@ -609,6 +609,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         said: h.unattended ? [] : h.outside ? [h.request ?? ""].filter(Boolean) : h.carriedOn && continuing ? hisWords() : [...new Set([...saidIn(text, session.messages, replied.at(-1)), ...(continuing ? hisWords() : [])])], ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}), ...(access ? { fullAccess: access } : {}), ...(h.often ? { often: h.often } : {}), ...(h.roomFirst ? { roomFirst: true as const } : {}),
         ...(h.unattended ? {} : { everWrote: () => [...session.messages.filter((m) => m.role === "user" && !m.internal && !m.untrusted).map((m) => withoutSteer(m.text)), ...origin.said] }),
       };
+      const talkedOf = origin.said[1] === undefined ? -1 : session.messages.findLastIndex((m) => m.role === "user" && !m.internal && withoutSteer(m.text) === origin.said[1]);
+      const askedThen = talkedOf < 0 ? undefined : session.messages.slice(0, talkedOf).findLast((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text;
+      if (askedThen) origin.answeredBefore = askedThen;
       // The request itself, for what may leave after outside text (E-1298). Without anything he said, none of this text is his.
       const added: string[] = [];
       origin.request = () => (h.unattended || h.outside ? [h.request ?? ""] : origin.said.length ? [...(continuing ? hisWords() : []), ...(h.carriedOn ? [] : [text]), ...added] : []);

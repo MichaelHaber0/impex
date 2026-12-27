@@ -17,12 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-27: what Grok's testing found in mails, "done" and reminders (Claude Code, branch claude/project-thread-yj3luv, PR 348; E-2210..E-2223)
+## 2026-12-27: what Grok's testing found in mails, "done" and reminders (Claude Code, branch claude/project-thread-yj3luv, PR 348; E-2210..E-2224)
 - Why: Grok files what it finds as GitHub issues; fourteen of them let a taken-back mail go, called something done that nothing did, or stored a reminder for another time.
 - Mails: `playbooks/take-back.ts` (new) reads refusals, take-backs and ruled-out people for `playbooks/gate.ts`; it needs to know what IMPEX asked last (`TaskOrigin.answered`). "Never mind" is no rule.
 - Done: `brain/orders.ts` knows two more orders, "fact" and "forget", and lists with their items; `memory/lists.ts` takes the list and "delete" from his words.
 - Reminders: `scheduler/tools.ts` refuses what contradicts itself and says what to call instead; `scheduler/store.ts` keeps the chosen time over the spring change (`Job.meant`, for that run only); `shared/clock-words.ts` came out of `public/clock.ts`, and the public line's `set_reminder` uses it too.
-- Verified: types clean, `npm test` 6,173 pass, 0 fail, 19 skipped, and all seven offline evals pass (run side by side on the branch joined with PR 314). All with scripted models.
+- Review (independent, changes requested, then corrected): cleared mails were held, the wrong list could be deleted, true answers were called "not done", right times refused; also E-2224.
+- Verified: types clean, `npm test` and all seven offline evals (numbers in PR 348). All with scripted models.
 - Not verified: with a live small model, and on the owner's phone.
 - Open: the 32 feature requests and the other bugs of that list; close the GitHub issues when this is live.
 

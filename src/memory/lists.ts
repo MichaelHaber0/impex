@@ -102,6 +102,14 @@ function wantsItGone(item: string): boolean {
     .some((s) => TO_GO.test(s) && !TICKS.test(s) && s.toLowerCase().includes(item.trim().toLowerCase()));
 }
 
+/** He names a list by a word of his own, "my movie list", "the list of movies"; not "my list", "the whole list". */
+const NAMES_A_LIST = /(?<![\p{L}\p{N}-])(?!(?:my|the|that|this|your|our|a|an|whole|entire|full|complete|only|old|same|and|on|from|off|to|of|in|clear|delete|empty|erase|wipe|reset) )[\p{L}\p{N}-]+ list\b|\blists? (?:of|for|called|named|with)\b/u;
+/** He names a list to leave it alone. */
+const SPARES = /\b(?:keep|except|other than|all but|but not|not the|not my|other list|leave)\b/;
+
+/** "Delete everything on my calendar": no list is meant. */
+const NOT_A_LIST = /^(?!.*\blists?\b).*\b(?:calendar|inbox|e-?mails?|mails?|reminders?|alarms?|files?|folders?|notes?|photos?|chats?|history|contacts?|downloads|schedule)\b/;
+
 export function listTools(store: ListStore): Tool<any>[] {
   const addIn = z.object({ list: z.string().max(40).describe('Which list, e.g. "to-do", "groceries", "movies". Default to-do.'), items: z.array(z.string().min(1).max(200)).min(1).max(30), due: z.string().max(40).optional() }).strict();
   const doneIn = z.object({ list: z.string().max(40).optional().describe("Default: the list he names, or his only one."), item: z.string().min(1).max(200).describe("The item's text (or part of it) or its number."), remove: z.boolean().optional().describe("Delete it instead of ticking it off.") }).strict();
@@ -111,12 +119,12 @@ export function listTools(store: ListStore): Tool<any>[] {
   /** The names of all his lists, for an answer that shows them: a name may come from his mail as much as an item. */
   const names = () => { const all = store.names(); showsKept(...all.flatMap((n) => store.items(n))); return all; };
   const clearIn = z.object({ list: z.string().max(40).optional().describe("Default: the list he names, or his only one."), everything: z.boolean().optional().describe("true deletes the whole list, for \"clear my list\" or \"delete my list\"; default removes only ticked-off items.") }).strict();
-  /** No list given (E-2218, GitHub 307): the one his message names, else the only one there is. Never a guess between two. */
-  const which = (given?: string): string => {
+  /** No list given (E-2218, GitHub 307): the one his message names, else the only one there is. Never a guess between two, and never a list he did not mean: "delete my movie list" is not the groceries, "keep the groceries, clear the other list" least of all. */
+  const which = (given?: string, clears = false): string => {
     if (given?.trim()) return given;
     const said = (currentTaskOrigin()?.said[0] ?? "").toLowerCase().replace(/[^\p{L}\p{N} -]+/gu, " "), there = store.names();
     const named = there.filter((n) => [n, ...Object.keys(ALIASES).filter((a) => ALIASES[a] === n)].some((n) => new RegExp(`(?<![\\p{L}\\p{N}])${n}(?![\\p{L}\\p{N}])`, "u").test(said)));
-    const pick = named.length === 1 ? named[0] : there.length === 1 ? there[0] : undefined;
+    const pick = (clears || there.length > 1) && (SPARES.test(said) || NOT_A_LIST.test(said)) ? undefined : named.length === 1 ? named[0] : there.length === 1 && !NAMES_A_LIST.test(said) ? there[0] : undefined;
     if (pick === undefined) throw new Error(there.length ? `Say which list. There is: ${names().join(", ")}.` : "There are no lists yet, so nothing was changed.");
     return pick;
   };
@@ -136,7 +144,7 @@ export function listTools(store: ListStore): Tool<any>[] {
       run: async (i: z.infer<typeof showIn>) => (i.list && !store.has(store.meantBy(i.list)) ? `There is no "${i.list}" list.${instead(i.list, names(), "Lists")}` : store.show(i.list)) },
     { name: "list_clear", description: "Clear ticked-off items from a list, or delete the whole list.", risk: "reversible", input: clearIn,
       run: async (i: z.infer<typeof clearIn>) => {
-        const name = which(i.list);
+        const name = which(i.list, true);
         if (!store.has(name)) return `There is no "${name}" list, so nothing was deleted.${instead(name, names(), "Lists")}`;
         const gone = store.clear(name, !i.everything), left = store.items(name).length;
         return i.everything ? `Deleted the ${store.meantBy(name)} list with ${gone} item(s).` : `Removed ${gone} ticked-off item(s).${left ? ` ${left} not ticked off are still on the list; everything: true deletes them too.` : ""}`;
