@@ -1,5 +1,5 @@
 // What an IMPEX account keeps (ADR-0424), read from and written to IMPEX's own files, and how two states of it become one.
-// Kept: his settings, how the window looks, notes, skills, lessons, contacts, lists, standing rules, muted alerts, quiet hours, the list of
+// Kept: his settings, how the window looks, notes, skills, lessons, contacts, lists, yearly days, standing rules, muted alerts, quiet hours, the list of
 // connections, the model keys, the vault as the sealed file it is, and his newest conversations.
 // Not kept, on purpose: reminders, schedules and goals (two computers would both carry them out), sign-ins that belong to one computer,
 // his safeword, what this computer may be controlled by, .env, and records.
@@ -45,6 +45,7 @@ const LISTS: Record<string, { file: string; list: string; key: string; label: st
 };
 const THINGS: Record<string, { file: string; label: string }> = {
   lists: { file: "lists.json", label: "lists" },
+  people: { file: "people.json", label: "birthdays and people to keep in touch with" },
   quiet: { file: "quiet-hours.json", label: "quiet hours" },
   notify: { file: "notify-prefs.json", label: "notification settings" },
   look: { file: "window-look.json", label: "how the window looks" },

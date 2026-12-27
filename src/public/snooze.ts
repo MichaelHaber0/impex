@@ -26,7 +26,7 @@ const input = z.object({
   every: z.boolean().optional().describe("true: a repeating one comes at the new time from now on. Without it only its next time moves."),
 }).strict();
 
-type Target = { id: string; text: string; at: number } & ({ kind: "waiting" | "came" | "repeats" | "came-again" } | { kind: "todos"; ids: string[]; names: string[] });
+type Target = { id: string; text: string; at: number } & ({ kind: "waiting" | "came" | "repeats" | "came-again" } | { kind: "todos" | "people"; ids: string[]; names: string[] });
 
 const ASK = "(?:(?:hey|hi|ok|okay|please|pls|plz|impex|can you|could you|no|not now|not yet)[,.!]? )*";
 const SNOOZE = new RegExp(`^${ASK}(?:snooze|remind me again|again|later)(?: (?:it|that|this|(?:the|that|this) (?:reminder|one)))?(?:,? (?:for |in )?(?:(?<span>${SPAN})|(?<days>\\d{1,2}|an?|one|two|three) (?<unit>day|week)s?|(?:until |till |to |at )?(?<until>(?:tomorrow|tonight|noon|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?: (?:morning|afternoon|evening|night))?(?: at \\d{1,2}(?::\\d\\d)?(?: ?[ap]\\.?m\\.?)?)?|(?:at )?\\d{1,2}(?::\\d\\d)? ?[ap]\\.?m\\.?)))?(?: (?:please|pls|plz|thanks|thank you|thx|ty))*[.!]*$`, "i");
@@ -55,12 +55,14 @@ export interface SnoozeOptions {
 /** What came to the person lately, newest first. */
 function came(o: SnoozeOptions): Target[] {
   const since = o.now() - FOUND, routines = o.work?.repeating(o.account) ?? [];
-  const last = o.desk.lastNotice(o.account);
+  const last = o.desk.lastNotice(o.account), people = o.desk.lastPeople(o.account);
   return [
     ...o.jobs.recent<ReminderPayload>(o.account, REMINDER_KIND, since).map((r): Target => ({ kind: "came", id: r.id, text: r.payload.text, at: r.at })),
     ...o.jobs.recent<{ id: string }>(o.account, ROUTINE_KIND, since).flatMap((r): Target[] => { const own = routines.find((x) => x.id === r.payload.id && x.say); return own ? [{ kind: "came-again", id: own.id, text: own.text, at: r.at }] : []; }),
     ...(last?.todos.length ? [{ kind: "todos" as const, id: last.todos[0]!.id, ids: last.todos.map((t) => t.id), names: last.todos.map((t) => t.text), text: last.todos.map((t) => t.text).join(", "), at: last.at }] : []),
     ...(last?.events ?? []).map((e): Target => ({ kind: "came", id: e.id, text: e.text, at: last!.at })),
+    ...(people?.names.length ? [{ kind: "people" as const, id: people.names[0]!, ids: people.names, names: people.names, text: people.names.join(", "), at: people.at }] : []),
+    ...(people?.days ?? []).map((d): Target => ({ kind: "came", id: d, text: d, at: people!.at })),
   ].sort((a, b) => b.at - a.at);
 }
 /** Something came within the last day that "snooze" can be about. */
@@ -102,13 +104,13 @@ export function moveReminderTool(o: SnoozeOptions): Tool<z.infer<typeof input>> 
     if (minutes !== undefined) {
       const day = minutes % 1_440 === 0 ? o.desk.dayZone(o.account) : undefined;
       // "3 days" is the same hour three days on, also when the clocks change; a to-do comes in the morning, as it always does.
-      return day ? momentOn(addDays(dayAt(o.now(), day), minutes / 1_440), t.kind === "todos" ? 9 * 60 : minuteOf(o.now(), day), day) : (o.sentAt ?? o.now()) + minutes * MINUTE;
+      return day ? momentOn(addDays(dayAt(o.now(), day), minutes / 1_440), t.kind === "todos" || t.kind === "people" ? 9 * 60 : minuteOf(o.now(), day), day) : (o.sentAt ?? o.now()) + minutes * MINUTE;
     }
     if (!at) throw new NotAttempted("Nothing moved: say when. Ask the user, or for a plain “snooze” use in_minutes 10.");
     const zone = o.zone();
     if (!zone) throw new NotAttempted("Nothing moved: the user's time zone is not known, so a clock time would be a guess. Ask which city they are in and call set_timezone, or use in_minutes.");
     const exact = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d.*(?:Z|[+-]\d\d:?\d\d)$/i.test(at) ? momentOf(at, o.userText, zone) : NaN;
-    const to = Number.isFinite(exact) ? exact : momentSaid(at, o.now(), zone, t.kind === "todos" ? { minutes: 9 * 60 } : { minutes: minuteOf(t.at, zone), ...(t.kind === "waiting" || t.kind === "repeats" ? { day: dayAt(t.at, zone) } : {}) });
+    const to = Number.isFinite(exact) ? exact : momentSaid(at, o.now(), zone, t.kind === "todos" || t.kind === "people" ? { minutes: 9 * 60 } : { minutes: minuteOf(t.at, zone), ...(t.kind === "waiting" || t.kind === "repeats" ? { day: dayAt(t.at, zone) } : {}) });
     if (to === undefined) throw new NotAttempted(`Nothing moved: “${at}” is no time I can read. Use the user's local time, like 2027-01-08T15:00.`);
     return to;
   }
@@ -118,14 +120,14 @@ export function moveReminderTool(o: SnoozeOptions): Tool<z.infer<typeof input>> 
     description: "Snooze or move a reminder: the one that just came, one that waits, or the next time of a repeating one. Never set a new one for that.",
     risk: "reversible", noReplay: true, input,
     async run({ about, in_minutes, at, every }) {
-      const t = meant(about), not = o.tainted() ? (t.kind === "todos" ? t.names : [t.text]).find((n) => !heAsksTo("change", o.userText, n)) : undefined;
+      const t = meant(about), not = o.tainted() ? ("names" in t ? t.names : [t.text]).find((n) => !heAsksTo("change", o.userText, n)) : undefined;
       if (not !== undefined) throw new NotAttempted(`Nothing moved: I read web pages, mail or files in this message, and in it the user did not ask for this about “${not}”. Say that they can ask for it.`);
       const to = when(at, in_minutes, t), now = o.now();
       if (to <= now + 5_000) throw new NotAttempted("Nothing moved: that time is over. Pick a later one.");
       if (to > now + YEAR) throw new NotAttempted("Nothing moved: at most a year ahead.");
       const id = (x: string) => aside(`id ${x.slice(0, 8)}, for move_reminder and cancel_reminder.`);
-      if (t.kind === "todos") {
-        o.desk.putOff(o.account, t.ids, to);
+      if (t.kind === "todos" || t.kind === "people") {
+        if (t.kind === "todos") o.desk.putOff(o.account, t.ids, to); else o.desk.putOffPeople(o.account, t.names, to);
         return `Put off: “${t.text}”. I'll text you ${say(to)}.\n${id(t.id)}`;
       }
       if (t.kind === "repeats" || (t.kind === "came-again" && every)) {

@@ -6,7 +6,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { seal, subkey, unseal } from "./seal.ts";
 
-export type StateName = "zone" | "voice" | "iphone" | "phone-sent" | "ask" | "plans" | "feed";
+export type StateName = "zone" | "voice" | "iphone" | "phone-sent" | "ask" | "plans" | "people" | "feed";
 
 export class AccountState {
   private readonly db: DatabaseSync;

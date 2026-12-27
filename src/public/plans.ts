@@ -9,6 +9,7 @@ import { addDays, dayAt, dueNotice, isLate, minuteOf, momentOn, momentsOf, onlyH
 import { clashes, freeWindows, nearestStarts, overlaps, parseBetween, sayWindows } from "../shared/free-time.ts";
 import { readFeed, type FeedEvent } from "../shared/ics.ts";
 import { parseLocal } from "../shared/local-time.ts";
+import { nobody, peopleDue, peopleMoments, peopleShape, peopleTools, type People } from "../shared/people-tools.ts";
 import { heAsksTo, heAsksToUnlink } from "../shared/asks-change.ts";
 import { meantBy, plainWords as plain } from "../shared/which-one.ts";
 import { readCapped } from "../tools/builtin/fetch-url.ts";
@@ -22,7 +23,7 @@ import { inUsersWords } from "./own-words.ts";
 import type { WebTurn } from "./web.ts";
 
 export const PLAN_KIND = "plan";
-export const PLAN_TOOLS = ["todo", "calendar", "find_free_time"] as const;
+export const PLAN_TOOLS = ["todo", "calendar", "find_free_time", "important_dates", "keep_in_touch"] as const;
 const LIMITS = { todos: 200, events: 200, feedMs: 5 * 60_000, feeds: 20, keepDone: 30, keepPast: 30 };
 const MINUTE = 60_000, DAY = 86_400_000, MORNING = 9 * 60;
 
@@ -66,6 +67,13 @@ export class PlanDesk {
     this.sync(account);
   }
 
+  /** Yearly days and whom they want to stay in touch with (ADR-0433), in a row of their own. */
+  people(account: string): People {
+    const r = peopleShape.safeParse(this.o.state.get(account, "people"));
+    return r.success ? r.data as People : nobody();
+  }
+  writePeople(account: string, p: People): void { this.o.state.set(account, "people", p); this.sync(account); }
+
   /** All lists with what is on them, for the account's own download and for judging what a reply says of them. */
   lists(account: string): Record<string, { text: string; done: boolean }[]> {
     const out: Record<string, { text: string; done: boolean }[]> = {};
@@ -79,6 +87,7 @@ export class PlanDesk {
     return [
       ...p.todos.flatMap((t) => { const d = dated(t); return d ? momentsOf(d, zone).map((at) => ({ id: t.id, at, text: t.text })) : []; }),
       ...p.events.flatMap((e) => { const at = pingOf(e); return at === undefined || e.end <= this.now() ? [] : [{ id: e.id, at, text: e.title }]; }),
+      ...peopleMoments(this.people(account), zone),
     ].sort((a, b) => a.at - b.at);
   }
   /** The times of what is on the calendar: "it's set for 3" is said of these as well. */
@@ -98,8 +107,9 @@ export class PlanDesk {
     const todos = p.todos.filter((t) => { const d = dated(t); return d !== undefined && momentsOf(d, zone).some((at) => at <= now); });
     const pings = p.events.filter((e) => { const at = pingOf(e); return at !== undefined && at <= now; }), events = pings.filter((e) => e.end > now);
     const lines = events.map((e) => `“${e.title}” ${e.start > now ? `starts ${sayWhen(e.start, now, zone)}` : "has started"}${e.where ? `, at ${e.where}` : ""}.`);
-    const text = [...lines, ...(todos.length ? [dueNotice(todos.map((t) => ({ text: t.text, due: t.due as Due })), now, zone)] : [])].join("\n\n");
+    const text = [...lines, ...(todos.length ? [dueNotice(todos.map((t) => ({ text: t.text, due: t.due as Due })), now, zone)] : [])].join("\n\n"), people = peopleDue(this.people(account), now, zone);
     const said = () => {
+      if (people) this.o.state.set(account, "people", people.said);
       const fresh = this.read(account), ids = new Set(todos.map((t) => t.id)), seen = new Set(pings.map((e) => e.id));
       this.write(account, {
         todos: fresh.todos.map((t) => { if (!ids.has(t.id)) return t; const { again, ...rest } = t; return { ...rest, told: now, ...(again !== undefined && again > now ? { again } : {}) }; }),
@@ -107,8 +117,9 @@ export class PlanDesk {
         ...(text ? { last: { at: now, todos: [...ids], events: events.map((e) => e.id) } } : fresh.last ? { last: fresh.last } : {}),
       });
     };
-    if (text) return { text, said };
-    if (pings.length) said(); else this.sync(account);
+    const all = [text, people?.text].filter(Boolean).join("\n\n");
+    if (all) return { text: all, said };
+    if (pings.length || people) said(); else this.sync(account);
     return undefined;
   }
 
@@ -118,6 +129,13 @@ export class PlanDesk {
     if (!p.last) return undefined;
     const todos = p.todos.filter((t) => !t.done && p.last!.todos.includes(t.id)).map((t) => ({ id: t.id, text: t.text })), events = p.events.filter((e) => p.last!.events.includes(e.id)).map((e) => ({ id: e.id, text: e.title }));
     return todos.length + events.length ? { at: p.last.at, todos, events } : undefined;
+  }
+  /** Whom and which days the last text was about. */
+  lastPeople(account: string): People["last"] { const p = this.people(account); return p.last && { ...p.last, names: p.last.names.filter((n) => p.touch.some((t) => t.name === n)) }; }
+  /** Nothing is said about these people before `at`. */
+  putOffPeople(account: string, names: readonly string[], at: number): void {
+    const p = this.people(account);
+    this.writePeople(account, { ...p, touch: p.touch.map((t) => (names.includes(t.name) ? { ...t, again: at } : t)) });
   }
   /** These to-dos are not spoken of before `at`. */
   putOff(account: string, ids: readonly string[], at: number): void {
@@ -398,5 +416,11 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
       ].filter(Boolean).join("\n");
     },
   };
-  return { todo, calendar, free };
+  const people = peopleTools({
+    now, zone: () => desk.dayZone(account), read: () => desk.people(account), write: (p) => desk.writePeople(account, p),
+    person: (said) => ({ name: said.replace(/\s+/g, " ").replace(/^my /i, "your ") }),
+    own: (words) => { for (const w of words) mine(w, "written down"); return true; },
+    asked: (act, names) => asked(act, names), seen: (text) => o.web.addPrivate(text), tag: (id) => `\n${idOf(id.slice(0, 8))}`,
+  });
+  return { todo, calendar, free, dates: people.dates, touch: people.touch };
 }

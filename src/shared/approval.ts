@@ -31,6 +31,8 @@ const DOES: Record<string, readonly [does: string, text?: string]> = {
   data_backup: ['put back the backup "{which}" over what IMPEX knows now | back up what IMPEX knows'],
   undo_change: ['take back the change "{about}" | take back what was changed last'],
   contact_save: ["save {name} in your contacts"],
+  important_dates: ["change the birthdays and yearly days IMPEX keeps"],
+  keep_in_touch: ["change whom IMPEX reminds you to stay in touch with"],
   contact_note: ["add this note to {who} in your contacts", "note"],
   contact_link: ["note how {a} and {b} are connected"],
   contact_forget: ["delete the contact {who}"],

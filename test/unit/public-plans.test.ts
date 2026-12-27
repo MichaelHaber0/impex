@@ -268,3 +268,53 @@ test("in a whole turn, what their reminders, lists and calendar show stays out o
     assert.match(got.at(-1)!, /words from your saved notes/, tool.name);
   }
 });
+
+test("birthdays and keeping in touch: set in a chat, one timer with the to-dos, one text a morning, answered and put off (ADR-0433)", async (t) => {
+  const s = setup(t);
+  const r = await s.say("dana's birthday is january 6, please remember it every year", call("important_dates", { action: "add", who: "Dana", date: "January 6", remind_days_before: [1, 0] }));
+  assert.ok(r.offered.includes("important_dates"));
+  assert.match(r.reply, /^Kept: Dana’s birthday, January 6 \(in 9 days\)\. I say so on Jan 5 and Jan 6/);
+  assert.ok(!/To be clear|For you only/.test(r.reply), r.reply);
+  const k = await s.say("i want to keep in touch with my mom every week", call("keep_in_touch", { action: "set", who: "my mom", every: "every week" }));
+  assert.ok(k.offered.includes("keep_in_touch"));
+  assert.match(k.reply, /^On the list: your mom \(every week; nothing recorded since Dec 28\)/);
+  await s.say("add pay rent to my to-do list due Jan 4", call("todo", { action: "add", items: ["pay rent"], due: "Jan 4", remind_days_before: 0 }));
+  const timers = () => s.platform.jobs.waiting(s.id, PLAN_KIND, 9);
+  assert.equal(timers().length, 1);
+  s.clock.now = timers()[0]!.runAt;
+  assert.equal(s.plan(), "“pay rent” is due today. Say “done” when it's done, or “snooze 3 days”.\n\nTime to get in touch with your mom (every week; nothing recorded since Dec 28). Say “I talked to your mom” or “snooze your mom a week”.");
+  const talked = await s.say("i called my mom", call("keep_in_touch", { action: "talked", who: "my mom", by: "call" }));
+  assert.ok(talked.offered.includes("keep_in_touch"));
+  await s.say("rent is paid", call("todo", { action: "done", items: ["pay rent"] }));
+  assert.match(talked.reply, /^Written down: your mom, call\. The next reminder comes on Jan 11\.$/);
+  s.clock.now = timers()[0]!.runAt;
+  assert.equal(local(s.clock.now), "2027-01-05 09:00");
+  assert.match(s.plan()!, /Dana’s birthday is tomorrow, Jan 6\./);
+  // "Snooze" after it: that day again, as a reminder of its own.
+  assert.match((await s.say("snooze 2 hours")).reply, /Dana’s birthday, Jan 6/);
+  assert.deepEqual(s.waiting(), [["Dana’s birthday, Jan 6", "2027-01-05 11:00"]]);
+  // Everything goes with the account, and is in its download until then.
+  assert.equal(s.platform.chat.people(s.id).dates.length, 1);
+});
+
+test("“snooze” after a word about a person puts that person off, and nobody else", async (t) => {
+  const s = setup(t);
+  await s.say("keep in touch with Bob monthly and Al monthly", call("keep_in_touch", { action: "set", who: "Bob", every: "monthly" }), call("keep_in_touch", { action: "set", who: "Al", every: "3 months" }));
+  s.clock.now = s.platform.jobs.waiting(s.id, PLAN_KIND, 1)[0]!.runAt;
+  assert.match(s.plan()!, /^Time to get in touch with Bob/);
+  const r = await s.say("snooze a week");
+  assert.match(r.reply, /Bob/);
+  assert.equal(local(s.platform.jobs.waiting(s.id, PLAN_KIND, 1)[0]!.runAt), "2027-02-03 09:00");
+});
+
+test("a web page or a file writes no day down and nobody off the list (ADR-0433)", async (t) => {
+  const s = setup(t);
+  const run = async (name: "dates" | "touch", said: string, input: object, tainted = true) => { const x = planTools({ account: s.id, desk: s.platform.plans, userText: said, web: { tainted, wrap: (v: string) => v, addPrivate: () => {} } as never })[name]; return String(await x.run(x.input.parse(input) as never, { signal: AbortSignal.timeout(1_000) } as never)); };
+  await run("touch", "", { action: "set", who: "Bob", every: "monthly" }, false);
+  await run("dates", "", { action: "add", who: "Bob", date: "May 5" }, false);
+  for (const [name, said, input] of [["dates", "summarize this page", { action: "add", who: "Eve", date: "May 5" }], ["dates", "summarize this page", { action: "remove", who: "Bob" }], ["dates", "what is Bob up to on this page", { action: "add", who: "Bob", date: "May 6" }],
+    ["touch", "summarize this page", { action: "remove", who: "Bob" }], ["touch", "summarize this page", { action: "set", who: "Eve", every: "weekly" }], ["touch", "summarize this page", { action: "pause", who: "Bob" }]] as const) await assert.rejects(run(name, said, input), /^NotAttempted|Not|Nothing/, `${name} ${said}`);
+  assert.equal(s.platform.plans.people(s.id).touch.length, 1);
+  assert.deepEqual(s.platform.plans.people(s.id).dates.map((d) => [d.who, d.day]), [["Bob", 5]]);
+  assert.match(await run("dates", "read this page, and Eve has her birthday on May 7", { action: "add", who: "Eve", date: "May 7" }), /^Kept/);
+});

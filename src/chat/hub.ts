@@ -187,6 +187,8 @@ export interface TodayData {
   events?: Array<{ summary?: string; start?: { dateTime?: string; date?: string } }>;
   todos?: Array<{ text: string; done: boolean; on?: Due | null }>;
   jobs?: Array<{ objective: string; nextRunAt: string }>;
+  /** Yearly days within a week, and who has waited too long (ADR-0433). */
+  people?: string[];
 }
 
 export function buildTodaySummary(data: TodayData, now: number = Date.now()): string {
@@ -227,6 +229,9 @@ export function buildTodaySummary(data: TodayData, now: number = Date.now()): st
   }
   if (todoLines.length) {
     sections.push(`To-dos:\n${todoLines.join("\n")}`);
+  }
+  if (data.people?.length) {
+    sections.push(`People:\n${data.people.map((l) => `• ${l}`).join("\n")}`);
   }
   if (jobLines.length) {
     sections.push(`Scheduled jobs:\n${jobLines.join("\n")}`);
@@ -495,9 +500,9 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         }
       }
       const todos = app.lists.items("to-do");
-      const jobs = app.schedule.list();
-      const text = buildTodaySummary({ events, todos, jobs });
-      if (events.length) app.toldPrivate(text);
+      const jobs = app.schedule.list(), people = app.people.today(Date.now());
+      const text = buildTodaySummary({ events, todos, jobs, people });
+      if (events.length || people.length) app.toldPrivate(text);
       return send(chat, text);
     }
     if (cmd === "/automations" || cmd === "/schedules") {
