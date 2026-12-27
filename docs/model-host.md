@@ -14,7 +14,7 @@ other free model can answer, or when you name one of its models ("ask qwen3 8b: 
    ```
    It looks at what your account uses, and stops if a new server would go above the free allowance. Free servers are often all taken; it then
    asks again every minute. Leave the page open, and press a key in it now and then (Cloud Shell closes after 20 quiet minutes). If it closed,
-   paste the same line again; it finds a server it already made and prints the last line again.
+   paste the same line again, in one page only, never in two at once; it finds a server it already made and prints the last line again.
 3. When it says DONE it prints one last line, an address and a password. About 10 minutes later open IMPEX, **Settings**, **Models**, **Your own model
    server**, and paste that line there. Put it nowhere else: whoever has it can use your server.
 
