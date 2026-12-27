@@ -131,6 +131,7 @@ const single = (w: string) => (w.length < 4 ? w : w.replace(/ies$/, "y").replace
 
 /** A slip of the fingers rather than another word: neighbours swapped, a letter missing or added; in a long word also a wrong one. */
 function slipped(a: string, b: string): boolean {
+  if (/\d/.test(a) || /\d/.test(b)) return a === b; // flight 12 is not flight 13
   if (single(a) === single(b) || swapped(a, b)) return true;
   const short = Math.min(a.length, b.length);
   return short >= 5 && a[0] === b[0] && slips(a, b, 2) <= (short >= 8 ? 2 : a.length === b.length ? 0 : 1);

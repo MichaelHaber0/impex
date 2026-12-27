@@ -652,3 +652,11 @@ test("\"don't\" and \"never mind\" answer the open question and nothing else; \"
   await hub.idle();
   assert.ok(!sent.includes(report), "stop ends what runs");
 });
+
+test("the list of /help names the stress test in words that start it", async () => {
+  const { asksForModelTest } = await import("../../src/shared/model-test-words.ts");
+  const { hub, sent } = setup();
+  hub.onMessage(1, "/help");
+  await tick();
+  assert.ok([...sent[0]!.matchAll(/"([^"\n]+)"/g)].some((m) => asksForModelTest(m[1]!)), sent[0]!);
+});

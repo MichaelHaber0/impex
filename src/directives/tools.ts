@@ -11,7 +11,7 @@ import { ACTIONS, describeRule, type DirectiveStore } from "./store.ts";
 import { openedNote, opens, setsRule, sparedIn } from "./owner.ts";
 
 export const RULES_GROUP = "rules";
-export const RULES_DESCRIPTION = "Michael's standing rules (\"don't ... until I say so\") and muted subjects (\"stop reminding me about ...\"): list, record, change, lift";
+export const RULES_DESCRIPTION = "Michael's standing rules (\"don't ... until I say so\") and muted subjects: list, record, change, lift";
 
 /** His rules in his own words. One that names an address or a number makes the conversation private: it is told in full only there (E-93). */
 const inFull = (text: string): string => {
