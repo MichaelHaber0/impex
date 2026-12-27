@@ -366,8 +366,9 @@ export class PlatformChat {
         declare({ tool: k.forget, permissions: ["tenant.files"], cost: "$0", perDay: ALLOWANCES.forget_file }),
       );
     }
+    const seen = (text: string) => web.addPrivate(text);
     if (this.jobs) {
-      const r = reminderTools({ account: t.account, ...(sentAt === undefined ? {} : { sentAt }), jobs: this.jobs, userText, request, tainted: () => web.tainted, now: this.now, zone: () => this.state?.zone(t.account) });
+      const r = reminderTools({ account: t.account, ...(sentAt === undefined ? {} : { sentAt }), jobs: this.jobs, userText, request, tainted: () => web.tainted, now: this.now, zone: () => this.state?.zone(t.account), seen });
       abilities.push(
         declare({ tool: r.set, permissions: ["tenant.reminders"], cost: "$0", perDay: ALLOWANCES.set_reminder }),
         declare({ tool: r.list, permissions: ["tenant.reminders"], cost: "$0", perDay: ALLOWANCES.list_reminders }),
@@ -381,7 +382,7 @@ export class PlatformChat {
         declare({ tool: p.calendar, permissions: ["tenant.plans", "net.public.read"], cost: "$0", perDay: ALLOWANCES.calendar }),
         declare({ tool: p.free, permissions: ["tenant.plans", "net.public.read"], cost: "$0", perDay: ALLOWANCES.find_free_time }),
       );
-      if (snooze) abilities.push(declare({ tool: moveReminderTool(snooze), permissions: ["tenant.reminders", "tenant.plans", "tenant.jobs"], cost: "$0", perDay: ALLOWANCES.move_reminder }));
+      if (snooze) abilities.push(declare({ tool: moveReminderTool({ ...snooze, seen }), permissions: ["tenant.reminders", "tenant.plans", "tenant.jobs"], cost: "$0", perDay: ALLOWANCES.move_reminder }));
     }
     if (this.mail) {
       const m = mailTools({
@@ -415,7 +416,7 @@ export class PlatformChat {
       );
     }
     if (this.work) {
-      const j = workTools({ account: t.account, desk: this.work, userText: request, tainted: () => web.tainted, zone, links: (x) => urlsIn(x).filter((u) => web.vouched.has(u)) });
+      const j = workTools({ account: t.account, desk: this.work, userText: request, tainted: () => web.tainted, zone, links: (x) => urlsIn(x).filter((u) => web.vouched.has(u)), seen });
       abilities.push(
         declare({ tool: j.start, permissions: ["tenant.jobs"], cost: "$0", perDay: ALLOWANCES.start_job }),
         declare({ tool: j.schedule, permissions: ["tenant.jobs"], cost: "$0", perDay: ALLOWANCES.schedule_job }),

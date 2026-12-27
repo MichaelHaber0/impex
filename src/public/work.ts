@@ -430,7 +430,7 @@ const scheduleInput = z.object({
 const cancelInput = z.object({ id: z.string().min(4).max(40) }).strict();
 
 /** `links`: the addresses in a text that this chat may open: the job may too, although its own words do not name them (E-1789). */
-export function workTools(o: { account: string; desk: WorkDesk; userText: string; tainted: () => boolean; zone: () => string | undefined; links: (text: string) => string[] }) {
+export function workTools(o: { account: string; desk: WorkDesk; userText: string; tainted: () => boolean; zone: () => string | undefined; links: (text: string) => string[]; /** Told what a result shows of their jobs (E-2243). */ seen?: (text: string) => void }) {
   // A page or a file must not start work that runs later with nobody watching.
   const own = () => { if (o.tainted()) throw new NotAttempted("Not started: I only start jobs in a message where I have not read web pages, mail or files yet. Ask the user to say it again."); };
   const start: Tool<z.infer<typeof startInput>> = {
@@ -461,7 +461,7 @@ export function workTools(o: { account: string; desk: WorkDesk; userText: string
   };
   const list: Tool<Record<string, never>> = {
     name: "list_jobs", description: "The user's running and repeating jobs with their ids.", risk: "read_only", input: z.object({}).strict(),
-    async run() { const jobs = o.desk.status(o.account, true); return jobs ? `Jobs: ${aside("the ids are for cancel_job.")}\n${jobs}` : "No jobs are running or scheduled."; },
+    async run() { const jobs = o.desk.status(o.account, true); o.seen?.(jobs ?? ""); return jobs ? `Jobs: ${aside("the ids are for cancel_job.")}\n${jobs}` : "No jobs are running or scheduled."; },
   };
   const cancel: Tool<z.infer<typeof cancelInput>> = {
     name: "cancel_job", description: "Cancel a running or repeating job by its id.", risk: "reversible", input: cancelInput,

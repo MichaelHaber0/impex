@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: what the public line's own lists show is known to the web tools (Claude Code, branch claude/project-thread-yx0ody; E-2243)
+- Changed: `src/public/plans.ts`, `reminders.ts`, `snooze.ts`, `work.ts`, wired in `conversation.ts`. PR 254 carries the `plans.ts` part too: the same lines, keep one.
+- Verified, mocked: 668 tests in the 50 files on the public line, iMessage and documents pass; types clean; the whole suite runs at GitHub. Two new tests fail without the change.
+- Open: it has to be in the release the public number moves to.
+
 ## 2026-12-24: IMPEX tests its own models from iMessage, and "I can't" needs a try (Claude Code, branch claude/project-thread-new2k3, draft PR 254; ADR-0398..0400, E-1840, E-1845..E-1863)
 - Why: the owner asked over iMessage for a stress test of all models and read "can't do"; it should be able to do that and everything else.
 - Changed: `src/models/stress*.ts`; `src/shared/{denial,second-look}.ts` in both loops; one set of tools for both lines in `src/tools/builtin/` (makers, program box, slides, animation, sounds, open-map, open-rates, open-news, one-tap) with thin public wrappers; kept lists in `src/public/lists.ts`; `src/public/{tool-offer,claims,conversation}.ts`.

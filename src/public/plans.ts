@@ -223,8 +223,8 @@ export const listName = (said: string | undefined): string => { const n = plain(
 export function planTools(o: { account: string; desk: PlanDesk; userText: string; web: Pick<WebTurn, "tainted" | "wrap" | "addPrivate"> }) {
   const { desk, account } = o, now = () => desk.now();
   const NO_CITY = "the user's time zone is not known, so a clock time would be a guess. Ask which city they are in and call set_timezone.";
-  /** What the model sees of their lists and calendar may not leave in a search after a page was read. */
-  const seen = (events: readonly { title: string; where?: string | undefined }[], todos: readonly Todo[] = []) => o.web.addPrivate([...events.map((e) => `${e.title} ${e.where ?? ""}`), ...todos.map((t) => t.text)].join("\n"));
+  /** What a result here may name of their lists and calendar: the web tools have to know it (E-2243). */
+  const seen = (events: readonly { title: string; where?: string | undefined }[], todos: readonly { text: string }[] = []) => o.web.addPrivate([...events.map((e) => `${e.title} ${e.where ?? ""}`), ...todos.map((t) => t.text)].join("\n"));
   const mine = (words: string, what: string) => { if (o.web.tainted && !inUsersWords(words, o.userText)) throw new NotAttempted(`Not ${what}: after reading web pages, mail or files I only write down the user's own words.`); };
   /** After text from outside a thing that is there changes only when the user's own message asks for it, by its name or as "it". */
   const asked = (act: "change" | "end" | "done", names: readonly string[]) => { const not = o.web.tainted ? names.find((n) => !heAsksTo(act, o.userText, n)) : undefined; if (not !== undefined) throw new NotAttempted(`Nothing changed: I read web pages, mail or files in this message, and in it the user did not ask for this about “${not}”. Say that they can ask for it.`); };
