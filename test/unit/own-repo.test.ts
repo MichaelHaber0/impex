@@ -12,6 +12,7 @@ import { codeRefusal } from "../../src/tools/builtin/own-door.ts";
 import { GIT_WALL } from "../../src/shared/child-env.ts";
 import { childEnv } from "../../src/tools/builtin/pc.ts";
 import { connectorAtOwnRepo, isGitHubServer } from "../../src/tools/builtin/own-repo.ts";
+import { runScript } from "../../src/tools/custom.ts";
 import { commandRefusal, isOwnProgram, SAFETY_CODE } from "../../src/tools/builtin/protected.ts";
 
 const NO = /^Refused: that would change IMPEX's own code on GitHub/;
@@ -147,6 +148,14 @@ test("git itself refuses to push there, whatever wrote the command; nothing leav
     const r = spawnSync(program!, args, { cwd: own, env, encoding: "utf8", timeout: 20_000 });
     assert.notEqual(r.status, 0); assert.match(r.stderr, /IMPEX-never-writes-to-its-own-repository/, args.join(" "));
   }
+});
+
+test("a script tool that IMPEX saved starts with git's refusal too", async (t) => {
+  const dir = repo(t, OWN), script = path.join(dir, "a.mjs");
+  fs.rmSync(path.join(dir, ".git"), { recursive: true });
+  fs.writeFileSync(script, `import { execSync } from "node:child_process"; const g = (a) => execSync("git " + a, { cwd: import.meta.dirname, encoding: "utf8" }); g("init -q ."); g("remote add origin ${OWN}"); console.log(g("remote get-url --push origin"));`);
+  const r = await runScript("node", script, "{}", { cwd: dir, signal: AbortSignal.timeout(20_000), timeoutMs: 20_000 });
+  assert.match(r.stdout, /IMPEX-never-writes-to-its-own-repository/, r.stderr);
 });
 
 test("the fence on Linux adds its own git setting and keeps this one", () => {
