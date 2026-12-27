@@ -126,7 +126,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const draft = newDraft();
   let listed = new Map<number, Point & { name: string; type: string }>();
   /** The user's own words of the last minutes; `used`: a wish in them was done already by a step of this kind. */
-  interface Said { at: number; text: string; used?: Set<Kind> }
+  interface Said { at: number; text: string; used?: Set<Kind>; /** Stopped or taken back: no job any more. */ over?: true }
   const said: Said[] = [];
   let utterance = "", heardAt = 0, early = false, sentence: Said | undefined;
   let lastWords = now();
@@ -150,10 +150,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     text: (text) => say({ t: "said", text, done: false }), done: () => say({ t: "said", text: "", done: true }),
     voice: (pcm) => { if (settings.speak) say({ t: "voice", d: pcm.toString("base64") }); },
   });
+  let ownTry = false; // IMPEX, not the user, asked the model to go on
   let forWish = 0; // steps done since they last asked for something
   const goal = createGoal({
     now, free: () => !closed && !stopped && !acting && !thinking && !reviews.size && !writing && !taken && brain !== undefined && up && perMinute() < TIGHT,
-    nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); brain?.tell(text); }),
+    nudge: (text) => void look().then(() => { if (closed || stopped || !goal.on) return; quiet.works(); ownTry = true; brain?.tell(text); }),
+    did: () => done(),
     ended(how, why, o) {
       quiet.open();
       parts.logger.info("dive_goal", { how, ...o });
@@ -164,8 +166,21 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   // The sentence a goal comes from counts for as long as the goal does.
   const lately = () => said.filter((w) => now() - w.at < 10 * 60_000 || (goal.on && w.text.trim() === goal.words));
   /** The user's last sentence that says something; "yes" and "go on" are none. */
-  const wish = () => (said.findLast((w) => w.text.trim().split(/\s+/).length > 2) ?? said.at(-1))?.text.trim() ?? "";
+  const wished = (): Said | undefined => {
+    const last = said.at(-1);
+    return last && takesBack(last.text) ? last : said.findLast((w) => !w.over && w.text.trim().split(/\s+/).length > 2) ?? (last?.over ? undefined : last);
+  };
+  const wish = () => wished()?.text.trim() ?? "";
+  /** What was asked for before this is no job any more. */
+  function over(before?: Said): void { for (const w of said) if (w !== before) w.over = true; cut = false; forWish = 0; }
+  /** What cannot be done twice and was done for the wish they have now. */
+  let deeds: { for: Said | undefined; list: Array<{ kind: Kind; what: string }> } = { for: undefined, list: [] };
+  const done = () => { const l = deeds.for === wished() || goal.on ? deeds.list : []; return l.length ? ` Done already, so never do it a second time: ${l.slice(-8).map((x) => x.what.slice(0, 120)).join("; ")}.` : ""; };
+  const twice = (kind: Kind) => ownTry && (goal.byItself || pickedUp) && deeds.list.some((x) => x.kind === kind) && !meansMany(goal.words || wish());
+  function pursue(text: string, byItself = false): void { const mine = wished(); if (deeds.for !== mine) deeds = { for: mine, list: [] }; goal.set(text, byItself); }
+  let pickedUp = false; // a job went on over a new connection
   const refused = new Set<string>(); // what they said no to since the goal began
+  let cut = false; // the connection or the model changed in the middle of a job
   /** Their words while a goal is on: they end it, lift a no, or go along with it. */
   function onGoal(text: string): void {
     if (!goal.on || isSound(text)) return;
@@ -176,7 +191,10 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
   const from = new Set<string>(); // sentences that were a goal already
   /** What of their words still counts for a step of this kind: "delete that" covers one press, not the next one minutes later. */
   const words = (kind?: Kind) => lately().filter((w) => !(kind && w.used?.has(kind))).map((w) => w.text).join(".\n").slice(-2000);
-  function used(kind: Kind): void {
+  function used(kind: Kind, what: string): void {
+    const mine = wished();
+    if (deeds.for !== mine && !goal.on) deeds = { for: mine, list: [] };
+    deeds.list.push({ kind, what });
     if ((kind === "send" || kind === "delete" || kind === "end") && !meansMany(words(kind))) for (const w of said) (w.used ??= new Set()).add(kind);
   }
 
@@ -245,6 +263,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (closed) return;
     stopped = true;
     goal.clear();
+    over();
     quiet.drop();
     hands?.stop();
     acting?.abort();
@@ -284,7 +303,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     if (!utterance.trim()) return;
     if (reviews.size) return overheard(more);
     quiet.asked(utterance, early);
-    if (!early) { forWish = 0; cut = false; }
+    if (!early) newWish();
     if (!sentence) said.push(sentence = { at: now(), text: "" });
     sentence.at = now();
     sentence.text = utterance;
@@ -293,9 +312,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     wake(!early || turnsRound(text), turnsRound(early ? text : utterance));
     clearTimeout(settled);
     const line = sentence;
-    settled = setTimeout(() => onGoal(line.text), more ? SENTENCE_MS : 0);
+    settled = setTimeout(() => { if (takesBack(line.text)) over(line); onGoal(line.text); }, more ? SENTENCE_MS : 0);
     if (first && !acting) void look(); // what they mean is what is on the screen now
   }
+
+  /** They said something new: what was counted for the wish before no longer counts. */
+  function newWish(): void { forWish = 0; cut = ownTry = pickedUp = false; }
 
   /** "Send it" is a yes to sending, not to deleting. */
   const yes = (text: string) => [...reviews.values()].every((r) => saysYes(text, r.kind));
@@ -310,6 +332,8 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const decide = () => {
       if (!reviews.size) return; // they pressed meanwhile
       if (yes(utterance) || saysNothing(utterance)) { for (const r of reviews.values()) r.goOn(); return; }
+      quiet.asked(utterance);
+      ownTry = false;
       const no = saysNo(utterance);
       said.push({ at: now(), text: utterance });
       answerAll(no ? "no" : "words");
@@ -334,9 +358,12 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const toQuestion = reviews.size > 0 && saysNo(text) && !takesBack(text); // a no to the question is none to the goal
     answerAll(saysNo(text) ? "no" : "words");
     said.push({ at: now(), text });
-    if (!toQuestion) { quiet.asked(text); forWish = 0; }
+    quiet.asked(text);
+    ownTry = false;
+    if (!toQuestion) newWish();
+    if (takesBack(text)) over(said.at(-1));
     if (!asGoal && !toQuestion) onGoal(text);
-    if (asGoal) { from.add(text.trim()); refused.clear(); goal.set(text); }
+    if (asGoal) { from.add(text.trim()); refused.clear(); pursue(text); }
     wake(true, turnsRound(text));
     void look().then((why) => brain?.tell(why && passwords ? `${text}\n(No picture goes with this. ${why})` : text));
   }
@@ -469,7 +496,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
             if (takesBack(words)) return { error: "The user took it back. Do what they said last." };
             from.add(words);
             if (words !== goal.words) refused.clear();
-            goal.set(words);
+            pursue(words);
             return { result: "Go on until all of it is reached." };
           }
           if (g.state === "dropped") { goal.clear(); return { result: "Good. Do what the user said last." }; }
@@ -511,7 +538,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     const rule = parts.rule?.("any", undefined);
     if (rule) return { error: rule };
     const asked_ = wish();
-    if ((!goal.on || newJob(asked_)) && !from.has(asked_) && pursues(asked_)) { from.add(asked_); refused.clear(); goal.set(asked_); }
+    if ((!goal.on || newJob(asked_)) && !from.has(asked_) && pursues(asked_)) { from.add(asked_); refused.clear(); pursue(asked_); }
     const mine = (acting = new AbortController());
     quiet.works();
     fresh = took = false;
@@ -522,7 +549,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       if (handsGone) return { error: "The mouse and keyboard cannot be used here. Point with show instead." };
       await untilIdle(); // they are using the mouse this moment: after them
       const out = await runSteps(wanted, {
-        hands, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked, draft, review, halted: parts.halted, signal: mine.signal, sleep,
+        hands, screen: () => screen, listed, words, used, untilWritten, autonomy: parts.autonomy, unasked, draft, review, again: twice, halted: parts.halted, signal: mine.signal, sleep,
         newWords: () => fresh,
         pointer: (at, step) => say({ t: "pointer", ...at, do: step.do }),
         makeWay: async (at) => { say({ t: "way", ...at }); await sleep(300); },
@@ -531,7 +558,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
       });
       steps += out.done;
       forWish += out.done;
-      if (!goal.on && forWish >= LONG_JOB && !from.has(asked_) && asked_ && !takesBack(asked_)) { from.add(asked_); refused.clear(); goal.set(asked_); }
+      if (!goal.on && forWish >= LONG_JOB && !from.has(asked_) && asked_ && !takesBack(asked_)) { from.add(asked_); refused.clear(); pursue(asked_, true); }
       goal.did(out.done);
       if (stopped || closed) return { error: "The user pressed Stop. Do nothing and say nothing until they ask for something new." };
       await sleep(350); // what a click opens needs a moment to be there
@@ -590,14 +617,14 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
     }, backMs);
     back.unref();
   }
-  let cut = false; // the connection or the model changed in the middle of a job
   /** The new one is told what the job is, once the step that still ran is over. A goal does that by itself. */
   function pickUp(): void {
     if (!cut || closed || acting || !brain || !up) return;
     cut = false;
-    if (stopped || goal.on || !wish()) return;
+    if (stopped || goal.on || !wish() || takesBack(wish()) || (!forWish && wish().split(/\s+/).length < 3)) return; // "thank you" is no job
     quiet.works();
-    brain.tell(`(From IMPEX, not the user.) The connection was renewed in the middle of your work. What the user wants: "${wish().slice(0, 1000)}". Look at the screen as it is now and go on; if it is done already, say so in a few words.`);
+    ownTry = pickedUp = true;
+    brain.tell(`(From IMPEX, not the user.) The connection was renewed in the middle of your work. What the user wants: "${wish().slice(0, 1000)}".${done()} Look at the screen as it is now: if all of it is done, do nothing again and say so in a few words; otherwise go on.`);
   }
   /** `again_`: a new try after a refusal, of which the user has heard already. */
   function think(forced?: "private", why?: string, again_ = false): void {
@@ -637,7 +664,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         if (!current() || stopped) return;
         goal.held();
         const text = `The free models do not answer right now (${why.slice(0, 160)}).${goal.on ? " I go on by myself as soon as one does." : ""}`;
-        if (noted !== text) say({ t: "note", text });
+        if (noted !== text || !ownTry) say({ t: "note", text });
       },
       call: (c) => (current() ? call(c) : Promise.resolve({ error: "It is closed." })),
       cancelled() { // what it asked for is void there, so it must not happen here either
@@ -647,7 +674,7 @@ export function openDive(id: string, open: OpenRequest, parts: DiveParts, send: 
         quiet.drop();
         say({ t: "hush" });
       },
-      thinking(on) { if (!current()) return; thinking = on; goal.busy(); if (!on && !acting) quiet.rests(goal.on); rest(); },
+      thinking(on) { if (!current()) return; thinking = on; goal.busy(); if (!on && !acting) quiet.rests(goal.on && !goal.byItself); rest(); },
       used(tokens) { spent.push({ at: now(), tokens }); },
       ended(reason, gone) {
         if (!current()) return;

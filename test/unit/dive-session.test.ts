@@ -1099,3 +1099,73 @@ test("no free model answers for a while: a goal waits and goes on, and says it o
   await refusing(13);
   assert.match(d.of("note").filter((n) => /could not finish/.test(n.text)).at(-1)!.text, /no free model answered for half a day/);
 });
+
+test("a job that was stopped or taken back does not come back by itself (review of PR 401)", async (t) => {
+  for (const [how, no] of [["text", "never mind"], ["text", "forget it"], ["stop", "thank you"], ["heard", "never mind"]] as const) {
+    const d = start(t, { settings: { asks: false } });
+    const ev = d.brains[0]!.ev;
+    ev.ready();
+    d.session.from({ t: "text", text: "sort my notes by date" });
+    ev.thinking(true);
+    await d.act({ do: "click", x: 500, y: 500 });
+    if (how === "stop") d.session.from({ t: "stop" });
+    if (how === "heard") ev.heard(no, false); else d.session.from({ t: "text", text: no });
+    ev.thinking(true);
+    ev.cancelled(); ev.ready();
+    await sleep(40);
+    assert.deepEqual(d.brains[0]!.told.filter((x) => x.includes("From IMPEX")), [], `${how}: ${no}`);
+  }
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const d = start(t, { settings: { asks: false }, parts: { now: () => clock } });
+  d.brains[0]!.ev.ready();
+  d.session.from({ t: "text", text: "delete the old photos" });
+  d.session.from({ t: "stop" });
+  d.session.from({ t: "text", text: "play chess" });
+  await d.act(...Array.from({ length: 13 }, () => ({ do: "move", x: 5, y: 5 })));
+  for (let i = 0; i < 8; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); }
+  assert.match(d.brains[0]!.told.at(-1) ?? "", /"play chess"/);
+});
+
+test("a long job that is done already: its last words are heard, it is asked instead of driven on, and a second mail waits for a yes (review of PR 401)", async (t) => {
+  let clock = 1_000_000;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const d = start(t, { autonomy: "full", settings: { asks: false }, parts: { now: () => clock }, world: { front: { app: "outlook", title: "Mail" }, under: { name: "Send", type: "Button" } } });
+  const ev = d.brains[0]!.ev;
+  ev.ready();
+  d.session.from({ t: "text", text: "send Sam a mail that I am late" });
+  ev.thinking(true);
+  await d.act(...Array.from({ length: 11 }, () => ({ do: "move", x: 5, y: 5 })), { do: "click", x: 5, y: 5, effect: "sends" });
+  ev.said("Sent.", false); ev.said("", true); ev.thinking(false);
+  assert.equal(d.of("said").some((m) => m.text === "Sent."), true);
+  for (let i = 0; i < 8; i++) { clock += 1000; t.mock.timers.tick(1000); await sleep(2); }
+  const told = d.brains[0]!.told.at(-1)!;
+  assert.match(told, /Is all of it done\?.*do nothing again/);
+  assert.match(told, /never do it a second time: .*Send/);
+  const second = d.act({ do: "click", x: 5, y: 5, effect: "sends" });
+  await tick(t, () => d.of("review").length > 0);
+  assert.equal(d.of("review").at(-1)!.hold, true);
+  d.session.from({ t: "review", id: d.of("review").at(-1)!.id, ok: false });
+  assert.match(String((await second).error), /said no/);
+  assert.equal(d.world.did.filter((x) => x.startsWith("left")).length, 1);
+  await ev.call({ id: "g", name: "goal", args: { state: "reached" } });
+  assert.match(d.of("note").at(-1)!.text, /^Done/, "saying it once is enough here");
+});
+
+test("a question while a payment waits is answered, and so is one while no model answers (review of PR 401)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const d = start(t, { settings: { asks: false }, world: { front: { app: "chrome", title: "Shop - Checkout" }, under: { name: "Pay now", type: "Button" } } });
+  const ev = d.brains[0]!.ev;
+  ev.ready();
+  d.session.from({ t: "text", text: "/goal order the blue pen" });
+  const paying = d.act({ do: "click", x: 5, y: 5, effect: "pays" });
+  await tick(t, () => d.of("review").length > 0);
+  ev.heard("how much is it with shipping?", false);
+  await tick(t, () => d.of("reviewed").length > 0);
+  await paying;
+  ev.said("12 dollars.", false);
+  assert.equal(d.of("said").at(-1)!.text, "12 dollars.");
+  const p = start(t, { settings: { mode: "private" } }), notes = () => p.of("note").filter((n) => /do not answer/.test(n.text)).length;
+  p.brains[0]!.ev.ready();
+  for (const n of [1, 2]) { p.session.from({ t: "text", text: "what is this?" }); p.brains[0]!.ev.failed("at the limit"); assert.equal(notes(), n); }
+});
