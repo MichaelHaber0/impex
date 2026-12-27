@@ -7,6 +7,7 @@ import { STRESS_TOOL } from "../models/stress.ts";
 import type { ToolSpec } from "../models/types.ts";
 import type { ShortcutTalk } from "./shortcuts.ts";
 import { ASKS_TO_DELETE } from "./told.ts";
+import { LEAVE_WORDS } from "../shared/leave-words.ts";
 import { MEETING_TOOLS, MEETING_WORDS } from "../shared/meeting-words.ts";
 import { LINK_WORDS } from "../shared/link-words.ts";
 import { LIST_WORDS } from "../shared/list-words.ts";
@@ -62,6 +63,8 @@ const TOPICS: { tools: readonly string[]; words: RegExp | ((text: string) => boo
   // Yearly days and whom they want to stay in touch with (ADR-0433).
   { tools: ["important_dates"], words: DAY_WORDS },
   { tools: ["keep_in_touch"], words: TOUCH_WORDS },
+  // When to leave for something (ADR-0441).
+  { tools: ["leave_by"], words: LEAVE_WORDS },
   // What was decided in a meeting or call and who does what (ADR-0439).
   { tools: MEETING_TOOLS, words: MEETING_WORDS },
   { tools: ["start_job"],

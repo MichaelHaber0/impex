@@ -97,7 +97,7 @@ const ENTRY_GONE = new RegExp([
 export const NOTHING_DELETED = "To be clear: nothing was deleted just now.";
 const NOTHING_WRITTEN = "To be clear: nothing was written down just now.", MAKES = ["make_picture", "make_qr", "make_chart", "make_event", "make_contact", "make_file", "make_slides", "make_animation", "make_sound", "run_program", "iphone_do"];
 /** Any tool that keeps, makes or sends something may be what "saved" and "noted" are said of. */
-const PEOPLE_TOOLS = ["important_dates", "keep_in_touch"], KEEPS = [...RECORD_TOOLS, ...PEOPLE_TOOLS, ...MEETING_TOOLS], WRITES = [...KEEPS, ...MAKES, "remember", "todo", "calendar", "make_document", "make_spreadsheet", "make_shortcut", "set_reminder", "move_reminder", "start_job", "schedule_job", "submit_feedback", "email_compose", "email_send", "iphone_send_text", "set_timezone"];
+const PEOPLE_TOOLS = ["important_dates", "keep_in_touch"], KEEPS = [...RECORD_TOOLS, ...PEOPLE_TOOLS, ...MEETING_TOOLS], WRITES = [...KEEPS, ...MAKES, "remember", "todo", "calendar", "make_document", "make_spreadsheet", "make_shortcut", "set_reminder", "move_reminder", "leave_by", "start_job", "schedule_job", "submit_feedback", "email_compose", "email_send", "iphone_send_text", "set_timezone"];
 
 const CUT = "(?:short ?cuts?|automations?)", OF_ONE = "(?:[\\w'’-]+ ){0,6}";
 /** The words for Apple's own builder were made and no file (ADR-0384). */

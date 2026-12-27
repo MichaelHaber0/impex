@@ -10,6 +10,7 @@ const TELLS = /\b(?:remind\w*|alarm|nudge|ping|alert|notify|wake)\b|\b(?:text|me
 const NONE = /\b(?:don['’]?t|do not|no|without|not|never|skip) (?:[\w'’]+ ){0,4}?(?:remind\w*|alarm|alert|notif\w*)\b|\bjust (?:tell me|the time|wondering|curious)\b/i;
 /** Whether their words ask for a reminder and not only for the time: "when should I leave?" asks for none. */
 export const wantsReminder = (said: string): boolean => TELLS.test(said) && !NONE.test(said);
+export const wantsNone = (said: string): boolean => NONE.test(said);
 
 /** How every such reminder begins: its words are written by code, so it is known by them. */
 export const LEAVE_REMINDER = /^Leave (?:now|in \d+ min(?: \([^)]{1,20}\))?) for /;

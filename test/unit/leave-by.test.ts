@@ -48,7 +48,7 @@ test("ten minutes of driving and ten to spare before 3 PM: one reminder at 2:40 
   const s = setup(), out = await s.run(ASK, L1);
   assert.deepEqual(s.jobs(), [["Leave now for the dentist (350 5th Avenue, New York). About 10 min driving, plus 10 min spare, to arrive by 3:00 PM.", at("2026-12-27T14:40:00-05:00")]]);
   assert.match(out, /^Scheduled \[[\w-]+\] once at .*2:40 PM/);
-  assert.match(out, /Driving takes about 10 min \(4 km.*\), plus 10 min to spare, to arrive by 3:00 PM\. This is without live traffic\. The map took the start for .*\nTurn by turn, with traffic: https:\/\/www\.google\.com\/maps\/dir\//s);
+  assert.match(out, /Driving takes about 10 min \(4 km.*\), plus 10 min to spare, to arrive by 3:00 PM\. That is without live traffic\.\nThe map took the start for .*\nTurn by turn, with traffic: https:\/\/www\.google\.com\/maps\/dir\//s);
   assert.match(out, /Map data © OpenStreetMap contributors$/);
   assert.deepEqual(s.map.asked, ["200 Central Park West, New York", "350 5th Avenue, New York", "routed-car"]);
   assert.match(await s.run(ASK, L1), /^Already scheduled as/);

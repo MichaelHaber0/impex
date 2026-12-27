@@ -29,6 +29,7 @@ import { callItNow, DONE, forgetTool, notDeleted, onlyForgets, type Forgot, type
 import { ASKS_TO_DELETE, ordersDeletion } from "./told.ts";
 import type { MailService } from "./mail/service.ts";
 import { calendarLinkIn, linkCalendar, planTools, type PlanDesk } from "./plans.ts";
+import { publicLeaveTool } from "./leave.ts";
 import { publicMeetingTools } from "./meetings.ts";
 import { keptIn, onlyLooks, publicRecordTools } from "./records.ts";
 import { RECORD_TOOLS } from "../records/tools.ts";
@@ -149,7 +150,7 @@ const BACKGROUND_TOOLS = new Set<string>([...FINDING_TOOLS, "make_document", "ma
 /** How long a model may take when nobody is waiting: a report of two thousand tokens took the free ones over 40 seconds (E-1617). */
 const PATIENT_MS = 110_000;
 /** Tools, those of the iPhone with their action, that leave something which comes by itself (E-1887). */
-const SETS_ONE = /^(?:set_reminder|move_reminder|(?:todo|calendar|important_dates|keep_in_touch|habit) texts|schedule_job|email_follow_up|iphone_do (?:alarm|timer|reminder|event))$/;
+const SETS_ONE = /^(?:set_reminder|move_reminder|(?:todo|calendar|important_dates|keep_in_touch|habit|leave_by) texts|schedule_job|email_follow_up|iphone_do (?:alarm|timer|reminder|event))$/;
 /** So long a message every model has failed on before is asked again that way: the person's next text waits behind it (E-1624). */
 const RETRY_PATIENT_MS = 120_000;
 /** A long text at the first try: the free models that wrote one took 9 to 47 seconds, and a model that hangs may not cost much more (E-1628). */
@@ -160,14 +161,14 @@ const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search que
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
 export const ALLOWANCES = { web_search: 40, read_page: 60, find_song: 60, get_weather: 40, research: 8, make_document: 15, make_spreadsheet: 15, make_file: 20, make_slides: 15, make_event: 20, make_contact: 20, make_qr: 20, make_chart: 15, make_animation: 10, make_sound: 10, make_picture: 10, run_program: 40, find_places: 30, directions: 20, one_tap_link: 40, news: 30, exchange_rate: 40, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, read_document: 30, submit_feedback: 10, call_listen: 150, call_speak: 300,
-  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, move_reminder: 40, owed: 80, spending: 120, habit: 120, time_log: 120, saved_links: 80, journal: 60, todo: 80, calendar: 60, find_free_time: 40, important_dates: 80, keep_in_touch: 80, meeting_keep: 30, meeting_notes: 60, read_file: 100, forget_file: 30, forget_memory: 20, stress_test_models: 10, make_shortcut: 30, read_shortcut: 40 } as const;
+  set_timezone: 10, iphone_setup: 15, iphone_do: 60, iphone_send_text: 15, start_job: 5, schedule_job: 10, list_jobs: 60, cancel_job: 30, move_reminder: 40, owed: 80, spending: 120, habit: 120, time_log: 120, saved_links: 80, journal: 60, todo: 80, calendar: 60, find_free_time: 40, important_dates: 80, keep_in_touch: 80, leave_by: 20, meeting_keep: 30, meeting_notes: 60, read_file: 100, forget_file: 30, forget_memory: 20, stress_test_models: 10, make_shortcut: 30, read_shortcut: 40 } as const;
 /** A failure's words come from tools the owner's own line shares ("tell Michael plainly ..."): here the person is this user (E-1484). */
 const forThisUser = (text: string) => text.replace(/\bMichael(?: Haber)?\b/g, "the user");
 const SUSPENDED = "This account is suspended. Contact support.";
 /** So much of one message is read. iMessage lets a person send 250,000 characters, and while one is read nobody else's is (E-1748). */
 const TYPED_CHARS = 40_000;
 /** How long one tool may take; 5 seconds for the rest. The iPhone has half a minute to answer. */
-const TOOL_MS: Record<string, number> = { research: 130_000, forget_memory: 60_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, calendar: 25_000, find_free_time: 25_000, make_chart: 40_000, make_animation: 100_000, make_sound: 60_000, make_picture: 130_000, run_program: 45_000, find_places: 50_000, directions: 50_000, one_tap_link: 45_000, news: 30_000, exchange_rate: 15_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000, make_shortcut: 90_000, read_shortcut: 45_000 };
+const TOOL_MS: Record<string, number> = { research: 130_000, forget_memory: 60_000, read_page: 25_000, web_search: 25_000, get_weather: 15_000, find_song: 25_000, calendar: 25_000, find_free_time: 25_000, make_chart: 40_000, make_animation: 100_000, make_sound: 60_000, make_picture: 130_000, run_program: 45_000, find_places: 50_000, directions: 50_000, leave_by: 60_000, one_tap_link: 45_000, news: 30_000, exchange_rate: 15_000, iphone_do: 40_000, iphone_setup: 40_000, iphone_send_text: 40_000, make_shortcut: 90_000, read_shortcut: 45_000 };
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 9_600, web_search: 4_000, read_file: 9_600, stress_test_models: 8_000, run_program: 6_000, news: 7_000, read_shortcut: 9_600 };
 /** The memory of a public user's program; the owner's may use twice that (PROGRAM_LIMITS). */
 const PROGRAM_BYTES = 16 * 1024 * 1024;
@@ -372,7 +373,7 @@ export class PlatformChat {
       tenant: t, userText, tainted: () => web.tainted, forgot, now: clock, before: [said[1]?.text, mailCtx.lastReply], gone: (says) => this.forgotten?.(t.account, says),
       zone: () => { const had = state?.zone(t.account) !== undefined; if (had) state!.set(t.account, "zone", null); return had; },
       fresh: () => { const own = new Set(saved.filter((id) => !asks.includes(id))); return t.allMemories().filter((m) => own.has(m.id) && inUsersWords(m.text, userText)); },
-      stays: () => { const n = this.jobs?.waiting(t.account, REMINDER_KIND, 200).length ?? 0, w = this.work?.status(t.account) ? 1 : 0, kept = this.plans?.read(t.account); return [...(n ? [`${n} reminder${n > 1 ? "s" : ""}`] : []), ...(w ? ["your background jobs"] : []), ...(kept?.todos.some((x) => !x.done) ? ["your to-do list"] : []), ...(kept?.events.length ? ["your calendar"] : []), ...((k) => (k && k.dates.length + k.touch.length ? ["your yearly days and keep-in-touch list"] : []))(this.plans?.people(t.account)), ...(this.plans?.hasMeetings(t.account) ? ["your meeting notes"] : []), ...keptIn(() => this.plans?.book(t.account))]; },
+      stays: () => { const n = this.jobs?.waiting(t.account, REMINDER_KIND, 200).length ?? 0, w = this.work?.status(t.account) ? 1 : 0, kept = this.plans?.read(t.account); return [...(n ? [`${n} reminder${n > 1 ? "s" : ""}`] : []), ...(w ? ["your background jobs"] : []), ...(kept?.todos.some((x) => !x.done) ? ["your to-do list"] : []), ...(kept?.events.length ? ["your calendar"] : []), ...((k) => (k && k.dates.length + k.touch.length ? ["your yearly days and keep-in-touch list"] : []))(this.plans?.people(t.account)), ...(this.plans?.hasMeetings(t.account) ? ["your meeting notes"] : []), ...(Object.keys(this.plans?.places(t.account) ?? {}).length ? ["your home and work address"] : []), ...keptIn(() => this.plans?.book(t.account))]; },
     }), permissions: ["tenant.memory.write"], cost: "$0", perDay: ALLOWANCES.forget_memory }));
     if (filesOf) {
       const k = keptFileTools({ tenant: t, conversation: filesOf, web, userText, hidden: cut.hidden });
@@ -402,6 +403,7 @@ export class PlatformChat {
       for (const tool of publicRecordTools({ account: t.account, desk: this.plans, userText: request, asked: mailCtx.lastReply, files, web })) abilities.push(declare({ tool, permissions: ["tenant.records", "turn.files"], cost: "$0", perDay: ALLOWANCES[tool.name as keyof typeof ALLOWANCES] }));
       const kept = () => (filesOf ? t.files(filesOf).filter((f) => !cut.hidden.has(f.id)).flatMap((f) => { const text = t.fileText(f.id); return text === undefined ? [] : [{ name: f.name, text }]; }) : []);
       for (const tool of publicMeetingTools({ account: t.account, desk: this.plans, userText: request, web, said: said.map((m) => m.text), files: () => [...files.sent, ...kept()] })) abilities.push(declare({ tool, permissions: ["tenant.plans"], cost: "$0", perDay: ALLOWANCES[tool.name as keyof typeof ALLOWANCES] }));
+      if (this.jobs) abilities.push(declare({ tool: publicLeaveTool({ account: t.account, desk: this.plans, jobs: this.jobs, map: this.map, userText: request, web }), permissions: ["tenant.reminders", "tenant.plans", "net.public.read"], cost: "$0", perDay: ALLOWANCES.leave_by, concurrent: 2 }));
       if (snooze) abilities.push(declare({ tool: moveReminderTool({ ...snooze, seen }), permissions: ["tenant.reminders", "tenant.plans", "tenant.jobs"], cost: "$0", perDay: ALLOWANCES.move_reminder }));
     }
     if (this.mail) {
@@ -462,6 +464,8 @@ export class PlatformChat {
   /** The book of dated entries, for the account's own download. */
   records(account: string) { return this.plans?.book(account); }
 
+  /** Their home and work address, for the same. */
+  places(account: string) { return this.plans?.places(account) ?? {}; }
   /** The notes of their meetings, for the same. */
   meetings(account: string) { return this.plans?.meetings(account) ?? []; }
 
@@ -828,7 +832,7 @@ export class PlatformChat {
         .map(({ id, ...w }) => ({ ...w, fresh: steps.some((x) => !x.failed && x.text.includes(`id ${id.slice(0, 8)}`)) }));
       let toldBefore: Told[] | undefined;
       const earlier = () => (toldBefore ??= t.messages(conversation, { limit: 100 }).flatMap((m, i, all) => (m.role === "assistant" ? [{ text: m.text, ...(all[i - 1]?.role === "user" ? { asked: all[i - 1]!.text } : {}) }] : [])));
-      const count = (names: RegExp, how: (x: Step) => boolean) => steps.filter((x) => how(x) && names.test(x.call.name === "iphone_do" ? `iphone_do ${String((x.call.input as { action?: unknown } | undefined)?.action)}` : /^(?:todo|calendar|important_dates|keep_in_touch|habit)$/.test(x.call.name) && /I'll text you|\bat 9 AM\b|next reminder comes|; I ask at /.test(x.text) ? `${x.call.name} texts` : x.call.name)).length, ran = (names: RegExp, how: (x: Step) => boolean) => count(names, how) > 0;
+      const count = (names: RegExp, how: (x: Step) => boolean) => steps.filter((x) => how(x) && names.test(x.call.name === "iphone_do" ? `iphone_do ${String((x.call.input as { action?: unknown } | undefined)?.action)}` : /^(?:todo|calendar|important_dates|keep_in_touch|habit|leave_by)$/.test(x.call.name) && /I'll text you|\bat 9 AM\b|next reminder comes|; I ask at /.test(x.text) ? `${x.call.name} texts` : x.call.name)).length, ran = (names: RegExp, how: (x: Step) => boolean) => count(names, how) > 0;
       const promised = (answer: string) => {
         if (bg || only || !this.jobs) return undefined;
         const now = this.now(), zone = own(), asked = saidBefore.at(-1);

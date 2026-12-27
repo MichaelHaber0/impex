@@ -43,7 +43,7 @@ export function ownerLeaveTool(store: PlacesStore, o: { schedules: ScheduleServi
     waiting: async () => leaveReminders((await o.schedules.jobs()).jobs), cancel: (id, ctx) => o.schedules.tool("cancel_schedule", { id }, ctx),
     // His one way to set a reminder: it goes to the server where that keeps them, and back to the chat he asked in.
     remind: (message, at, ctx) => o.schedules.tool("schedule_task", { message, at: localIso(at, localZone()) }, ctx),
-    give: (text) => text,
+    give: (own, map) => [own, map].filter(Boolean).join("\n"),
   }), group: LOOKUP_GROUP };
 }
 const said = (ctx: ToolContext): string => [...new Set([ctx.said ?? "", ...(currentTaskOrigin()?.said ?? [])])].join("\n");

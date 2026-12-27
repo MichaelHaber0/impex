@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { addDays, dayAt, dueNotice, isLate, minuteOf, momentOn, momentsOf, onlyHour, parseDue, sayDue, type Dated, type Due } from "../shared/due.ts";
+import { LEAVE_REMINDER } from "../shared/leave-words.ts";
 import { clashes, freeWindows, nearestStarts, overlaps, parseBetween, sayWindows } from "../shared/free-time.ts";
 import { emptyBook, nextNudge, nudgesDue, nudgeText, readBook, type Book } from "../records/book.ts";
 import { readFeed, type FeedEvent } from "../shared/ics.ts";
@@ -16,6 +17,7 @@ import { nobody, peopleDue, peopleMoments, peopleShape, peopleTools, type People
 import { heAsksTo, heAsksToUnlink } from "../shared/asks-change.ts";
 import { meantBy, plainWords as plain } from "../shared/which-one.ts";
 import { readCapped } from "../tools/builtin/fetch-url.ts";
+import { leaveStillAt, type LeaveReminder } from "../tools/builtin/leave-by.ts";
 import { NotAttempted } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import type { AccountState } from "./account-state.ts";
@@ -23,6 +25,7 @@ import { momentOf, sayWhen, span } from "./clock.ts";
 import { aside } from "./closing.ts";
 import type { JobQueue } from "./jobs.ts";
 import { inUsersWords } from "./own-words.ts";
+import { REMINDER_KIND } from "./reminders.ts";
 import type { WebTurn } from "./web.ts";
 
 export const PLAN_KIND = "plan";
@@ -34,6 +37,7 @@ const dueShape = z.object({ day: z.string().regex(/^\d{4}-\d\d-\d\d$/), time: z.
 const todoShape = z.object({ id: z.string(), text: z.string(), list: z.string(), added: z.number(), done: z.number().optional(), due: dueShape.optional(), said: z.string().optional(), since: z.number().optional(), told: z.number().optional(), again: z.number().optional(), lead: z.number().optional() });
 const eventShape = z.object({ id: z.string(), title: z.string(), start: z.number(), end: z.number(), allDay: z.boolean().optional(), where: z.string().optional(), remind: z.number().optional(), told: z.boolean().optional() });
 const plansShape = z.object({ todos: z.array(todoShape), events: z.array(eventShape), last: z.object({ at: z.number(), todos: z.array(z.string()), events: z.array(z.string()) }).optional() });
+const placesShape = z.object({ home: z.string().max(200).optional(), work: z.string().max(200).optional() });
 type Todo = z.infer<typeof todoShape>;
 type Entry = z.infer<typeof eventShape>;
 type Plans = z.infer<typeof plansShape>;
@@ -84,6 +88,11 @@ export class PlanDesk {
   /** For "forget everything", which leaves them: a row that cannot be read is still there. */
   hasMeetings(account: string): boolean { try { return this.meetings(account).length > 0; } catch { return true; } }
   writeMeetings(account: string, all: readonly MeetingNote[]): void { this.o.state.set(account, "meetings", all); }
+  /** Their home and work address (ADR-0441). */
+  places(account: string): { home?: string; work?: string } { const r = placesShape.safeParse(this.o.state.get(account, "places")); return r.success ? r.data as { home?: string; work?: string } : {}; }
+  keepPlace(account: string, place: "home" | "work", address: string | undefined): void { const { [place]: _old, ...rest } = this.places(account); this.o.state.set(account, "places", address === undefined ? rest : { ...rest, [place]: address }); }
+  /** The reminders to leave that wait. */
+  leaving(account: string): LeaveReminder[] { return this.o.jobs.waiting<{ text: string }>(account, REMINDER_KIND, 200).flatMap((r) => (LEAVE_REMINDER.test(r.payload.text) ? [{ id: r.id, text: r.payload.text, at: r.runAt }] : [])); }
   /** Puts one action of a meeting on the to-do list, in the words of the notes, and says so. */
   putTodo(account: string, text: string, day: string | undefined): string {
     const p = this.read(account), zone = this.dayZone(account), now = this.now(), open = p.todos.filter((t) => !t.done), what = text.slice(0, 200);
@@ -433,7 +442,7 @@ export function planTools(o: { account: string; desk: PlanDesk; userText: string
       const e: Entry = { ...kept, start, end, title: i.new_title ?? old.title, ...(place === undefined ? {} : { where: place }), ...(allDay ? { allDay } : {}), ...(remind === undefined || start - remind * MINUTE <= now() ? {} : { remind }) };
       if (i.new_title) mine(i.new_title, "changed");
       desk.write(account, { ...p, events: p.events.map((x) => (x.id === old.id ? e : x)) });
-      return `${start === old.start ? "Changed" : "Moved"}: ${about(e, zone)}${allDay ? "" : `, ${span(end - start)}`}${start === old.start ? "" : ` (before: ${old.allDay ? sayDue({ day: dayAt(old.start, zone) }, now(), zone) : sayWhen(old.start, now(), zone)})`}.${left}${start === old.start && end === old.end ? "" : await beside(e, zone, ctx.signal)}\n${idOf(e.id)}`;
+      return `${start === old.start ? "Changed" : "Moved"}: ${about(e, zone)}${allDay ? "" : `, ${span(end - start)}`}${start === old.start ? "" : ` (before: ${old.allDay ? sayDue({ day: dayAt(old.start, zone) }, now(), zone) : sayWhen(old.start, now(), zone)})`}.${left}${start === old.start && end === old.end ? "" : await beside(e, zone, ctx.signal)}${start === old.start ? "" : leaveStillAt(old.title, desk.leaving(account), (at) => sayWhen(at, now(), zone))}\n${idOf(e.id)}`;
     },
   };
 
