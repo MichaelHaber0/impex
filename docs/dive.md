@@ -12,6 +12,9 @@ Not tried yet with Google's real service, a real model for Private, a real micro
    - **Private**: nothing goes to Google and no picture leaves the PC. Slower, and it only knows the names of buttons and fields.
 4. Say or type what you want. You do not have to wait until it is done: new words change the job.
 
+Does it work here? Settings, **Setup status**, row "Dive": ready or not, and what is missing. If another program holds the keys it says so there and in the bar;
+Open Dive from the tray and choose other keys, or close that program and IMPEX takes them by itself.
+
 ## What you can say
 - "Open Notepad and write a shopping list with eggs and milk."
 - "Where do I turn on dark mode here?" It draws an arrow and a note and leaves the click to you.

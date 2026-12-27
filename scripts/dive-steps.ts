@@ -1,6 +1,7 @@
 // The steps of `npm run check:window` for IMPEX Dive (ADR-0393): the real bar and glass pane in the real desktop window, a real IMPEX,
 // and a pretend Google Live API on this computer (fake-live.ts) that answers from a script. On Windows the real helper moves the real
 // mouse in a real Notepad. Nothing here asks a model or leaves the computer.
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { FakeLive, LiveTalk } from "./fake-live.ts";
@@ -164,6 +165,26 @@ export function diveSteps(h: Harness): Step[] {
       const taken = await h.ask('return electron.globalShortcut.isRegistered("Control+Shift+Space");');
       h.expect(Boolean(taken), "the shortcut is not registered");
       return "kept; Ctrl+Shift+Space is Dive's";
+    }],
+    ["keys that another program holds: the bar and IMPEX's log say so, and Dive takes them once they are free", async () => {
+      // On Windows a real second program holds them; elsewhere Electron's answer is a pretend one.
+      const other = WINDOWS ? spawn("powershell.exe", ["-NoProfile", "-Command", `Add-Type -Namespace H -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint key);'; [H.K]::RegisterHotKey([IntPtr]::Zero, 1, 6, 0x78); Start-Sleep 120`], { windowsHide: true }) : undefined;
+      const press = (key: string) => inside("bar", `const k = document.getElementById("keys"); k.click(); k.dispatchEvent(new KeyboardEvent("keydown", { key: "${key}", code: "${key}", ctrlKey: true, shiftKey: true, bubbles: true })); return 1;`);
+      const why = () => inside("bar", 'const w = document.getElementById("keys-why"); return w.hidden ? "" : w.textContent;');
+      const logged = () => fs.readFileSync(path.join(h.data, "log.jsonl"), "utf8").split("\n").filter((l) => l.includes('"dive_keys"')).map((l) => JSON.parse(l) as { shortcut: string; ok: boolean }).at(-1);
+      try {
+        if (other) { let up = ""; other.stdout.on("data", (d) => (up += d)); await h.until("the other program has the keys", 40, () => up.includes("True")); }
+        else await h.ask("globalThis.realRegister = electron.globalShortcut.register; electron.globalShortcut.register = () => false; return 1;");
+        await press("F9");
+        await h.until("the bar says it", 10, async () => /Another program uses Ctrl \+ Shift \+ F9/.test(String(await why())));
+        await h.until("IMPEX's log says it", 10, () => logged()?.ok === false && logged()?.shortcut === "Control+Shift+F9");
+        if (other) other.kill(); else await h.ask("electron.globalShortcut.register = realRegister; return 1;");
+        const s = await h.until("Dive has the keys", 30, () => logged()?.ok === true);
+        h.expect(await why() === "" && Boolean(await h.ask('return electron.globalShortcut.isRegistered("Control+Shift+F9");')), "the bar still says that they are taken");
+        await press("Space");
+        await h.until("the old keys are back", 10, () => logged()?.shortcut === "Control+Shift+Space" && logged()?.ok === true);
+        return `held by ${other ? "another program" : "a pretend one"}; taken ${s} s after they were free`;
+      } finally { other?.kill(); if (!other) await h.ask("if (globalThis.realRegister) electron.globalShortcut.register = realRegister; return 1;"); }
     }],
     ...(WINDOWS ? windowsSteps() : []),
     ["IMPEX is killed while Dive is open, and Dive finds it again", async () => {
