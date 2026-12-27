@@ -163,7 +163,7 @@ test("a second IMPEX is not started by a command", async (t) => {
   t.after(() => releaseOwn(data));
   const own = { selfRoot: self, dataDir: data };
   for (const c of [
-    'node src/cli/index.ts "do this"', "node ./src/cli/agent.ts", 'echo "do this" | node src/cli/index.ts', "env -i node src/cli/app.ts", "npm start -- \"do this\"", "env -i npm start", "npm run serve", "npx tsx src/cli/telegram.ts",
+    'node src/cli/index.ts "do this"', "node ./src/cli/agent.ts", 'echo "do this" | node src/cli/index.ts', "env -i node src/cli/app.ts", "npm start -- \"do this\"", "env -i npm start", "npm run serve", "npm run backup -- restore latest --yes", "env -i node src/cli/backup.ts restore latest --yes", "npx tsx src/cli/telegram.ts",
     "echo '{\"task\":\"x\"}' | node src/cli/cloud.ts task", "bash -c 'node src/cli/index.ts x'", "node --env-file=.env src/cli/index.ts x", "node src\\cli\\index.ts x",
     "printf 'spawnSync(process.execPath, [\"src/cli/index.ts\", \"x\"])' > go.mjs; node go.mjs",
   ]) assert.match(commandRefusal(c, self, own) ?? "ran", /^Refused: .*second IMPEX/, c);

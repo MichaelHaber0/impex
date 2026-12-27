@@ -6,10 +6,9 @@
 // written to; who loses the password has the recovery code.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
-import v8 from "node:v8";
-import vm from "node:vm";
 import { z } from "zod";
 import { DAY, opaque, type Accounts } from "./accounts.ts";
+import { tidyUp } from "../shared/room.ts";
 import { equal, HttpError, input, send } from "./http.ts";
 import { immediate } from "./sqlite-tx.ts";
 
@@ -48,15 +47,6 @@ const S = {
 };
 const WRONG = "Wrong name or password.";
 
-/** V8 lets the buffers of 60 MB of traffic pile up before it looks: too much for a process with 180 MB. A small collection takes a millisecond. */
-const tidyUp = (() => {
-  let gc: ((o: { type: "minor" }) => void) | undefined;
-  return () => {
-    if (!gc) { v8.setFlagsFromString("--expose-gc"); gc = vm.runInNewContext("gc") as typeof gc; v8.setFlagsFromString("--no-expose-gc"); }
-    gc!({ type: "minor" });
-  };
-})();
-
 export interface SavedOptions {
   now: () => number;
   source: string;
@@ -84,7 +74,7 @@ export function savedBoxes(accounts: Accounts) {
   const moving = new Map<string, string>(); // whose box, and from where
   const waiting: string[] = [];
   let moved = 0;
-  const took = (bytes: number) => { if ((moved += bytes) >= SAVED_LIMITS.tidy) { moved = 0; tidyUp(); } };
+  const took = (bytes: number) => { if ((moved += bytes) >= SAVED_LIMITS.tidy) { moved = 0; tidyUp(); } }; // V8 lets the buffers of 60 MB of traffic pile up before it looks: too much for 180 MB
   const nameOf = (n: string) => accounts.blind(`saved-name:${n.normalize("NFKC").toLowerCase()}`);
   const mark = (kind: "password" | "recovery", id: string, a: string) => accounts.blind(`saved-${kind}:${id}:${a}`);
   /** Which account of a name this is: one that was deleted and made again is another one. */

@@ -43,8 +43,8 @@ type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { u
 const pictures = (m: ChatMessage): Part[] => (m.images ?? []).map((i) => ({ type: "image_url", image_url: { url: `data:${i.mediaType};base64,${i.data}` } }));
 
 /** The newest pictures there is room for, at least one; where an older one was, it says so. The router sends them only to a model that sees. */
-function fitPictures(messages: ChatMessage[], room: number): { messages: ChatMessage[]; count: number } {
-  let left = Math.max(1, Math.min(MOST_PICTURES, Math.floor(room / PICTURE_CHARS))), count = 0;
+function fitPictures(messages: ChatMessage[], room: number, most = MOST_PICTURES): { messages: ChatMessage[]; count: number } {
+  let left = Math.min(most, Math.max(1, Math.floor(room / PICTURE_CHARS))), count = 0;
   const out = [...messages].reverse().map((m) => {
     if (!m.images?.length) return m;
     const kept = left > 0 ? m.images.slice(-left) : [], { images: _all, ...rest } = m;
@@ -110,14 +110,20 @@ export class GroqProvider implements ProviderAdapter {
     // The free models have a small allowance per minute: the request is fitted to it, tool list in its short form
     // (ADR-0027). The budget is the one the ledger worked out from this model's own limit, when it knows one (ADR-0028).
     const budget = req.budgetChars ?? this.maxRequestChars;
-    const shown = fitPictures(req.messages, req.messages.some((m) => m.images?.length) ? budget - req.system.length - (req.tools?.length ? 6_000 : 2_000) : 0);
-    const fitted = fitToBudget(req.system, shown.messages, req.tools, budget - shown.count * PICTURE_CHARS, this.maxHistoryChars);
-    const chars = fitted.chars + shown.count * PICTURE_CHARS;
+    const room = budget - req.system.length - (req.tools?.length ? 6_000 : 2_000);
+    const fit = (most?: number) => {
+      const shown = fitPictures(req.messages, room, most);
+      return { count: shown.count, ...fitToBudget(req.system, shown.messages, req.tools, budget - shown.count * PICTURE_CHARS, this.maxHistoryChars) };
+    };
+    // A picture in a part of the talk that is not sent gives its room back to the talk.
+    let fitted = fit();
+    for (let left; (left = fitted.messages.reduce((n, m) => n + (m.images?.length ?? 0), 0)) < fitted.count; ) fitted = fit(left);
+    const chars = fitted.chars + fitted.count * PICTURE_CHARS;
     const offered = fitted.tools;
     const messages: MessageParam[] = [{ role: "system", content: req.system }, ...toParams(fitted.messages)];
     const effort = req.effort ? GROQ_EFFORT[req.effort] : this.reasoningEffort;
     // Copying out a picture needs no thinking, and Qwen's comes out of the same few thousand tokens a minute.
-    const plain = shown.count > 0 && effort === "low" && req.model.id.startsWith("qwen/");
+    const plain = fitted.count > 0 && effort === "low" && req.model.id.startsWith("qwen/");
     const reasoning = effort && req.model.id.startsWith("openai/gpt-oss") ? { reasoning_effort: effort } : plain ? { reasoning_effort: "none" as const } : {};
     const tools = offered.length
       ? { tools: offered.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.inputSchema } })) }

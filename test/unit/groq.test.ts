@@ -230,6 +230,16 @@ test("a tool's picture comes after the answers of all its calls", async () => {
   assert.deepEqual(urls(s.captured[0]!.body), ["data:image/png;base64,p1"]);
 });
 
+test("a picture too far back to be sent takes no room from the talk", async () => {
+  const talk = (images: ReturnType<typeof pic>[]) => Array.from({ length: 32 }, (_, n) => ({ role: n % 2 ? "assistant" as const : "user" as const, text: `${n} ${"word ".repeat(80)}`, ...(n === 0 && images.length ? { images } : {}) }));
+  const s = stub(200, okBody());
+  const withOne = await provider(s.fetch).complete(req({ model: QWEN, messages: talk([pic(1)]), budgetChars: 9_000 }));
+  const without = await provider(s.fetch).complete(req({ model: QWEN, messages: talk([]), budgetChars: 9_000 }));
+  assert.deepEqual(urls(s.captured[0]!.body), []);
+  assert.equal(s.captured[0]!.body.messages.length, s.captured[1]!.body.messages.length);
+  assert.equal(withOne.sentChars, without.sentChars, "counted as sent only when it was");
+});
+
 test("only the newest pictures go out, three at most and one when the rest of the request is large", async () => {
   const s = stub(200, okBody());
   const messages = [1, 2, 3, 4].map((n) => ({ role: "user" as const, text: `picture ${n}`, images: [pic(n)] }));

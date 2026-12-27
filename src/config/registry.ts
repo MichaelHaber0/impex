@@ -234,6 +234,8 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
 
   // ---- Tools, automations and storage
   { name: "IMPEX_DATA_DIR", section: "tools", where: "any", type: "path", values: "a directory path", default: "./data", about: "Where IMPEX keeps its state: memory, schedules, logs, keys." },
+  { name: "IMPEX_BACKUP_DIR", section: "tools", where: "any", type: "path", values: "a folder", default: "<IMPEX_DATA_DIR>/backups", about: "Where backups of what IMPEX knows are kept (ADR-0419); another disk is safer." },
+  { name: "IMPEX_DAILY_BACKUP", section: "tools", where: "any", type: "switch", values: ON_OFF, default: "on", about: "A backup once a day while IMPEX runs; the last 7 stay, and one a week for 4 weeks before them, at most 200 MB together, none while less than 2 GB are free." },
   { name: "IMPEX_MCP_CONFIG", section: "tools", where: "any", type: "path", values: "a file path", default: "./impex.mcp.json", about: "The MCP servers IMPEX may start (see impex.mcp.example.json)." },
   { name: "IMPEX_LOG_LEVEL", section: "tools", where: "any", type: "choice", values: "debug | info | warn | error", default: "info", about: "How much goes to data/log.jsonl." },
   { name: "IMPEX_TIMEZONE", section: "tools", where: "any", type: "text", values: "an IANA zone, e.g. America/New_York", about: "Michael's time zone for schedules and dates; unset, the machine's (New York on a UTC server)." },

@@ -2,6 +2,9 @@
 // server showing the PC's browser while the PC is on.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { chromeArgs, findChrome, preferRemote, toUrl, useInternalBrowser, type BrowserAction, type InternalBrowser } from "../../src/browser/internal.ts";
 
 test("address bar: web addresses open, anything else is a Google search, and only web pages", () => {
@@ -137,4 +140,82 @@ test("the shipped browser config loads (a bad one silently left IMPEX without a 
     assert.ok(b.args?.includes("--caps"), `${f}: vision and pdf`);
     assert.equal(b.allowedTools, undefined, `${f}: every browser tool`);
   }
+});
+
+// ---------------------------------------------------------------- whose Chrome is on the port (E-2235, GitHub 227)
+test("a Chrome is IMPEX's own only by its profile folder", async () => {
+  const { usesProfile } = await import("../../src/browser/internal.ts");
+  assert.equal(usesProfile("chrome --remote-debugging-port=9333 --user-data-dir=/srv/impex/data/browser-profile --no-first-run about:blank", "/srv/impex/data/browser-profile", "linux"), true);
+  assert.equal(usesProfile("chrome --user-data-dir=/srv/impex/data/browser-profile about:blank", "/srv/impex/data/browser-profile", "linux"), true);
+  assert.equal(usesProfile("chrome --user-data-dir=/srv/impex/data/browser-profile-old --x", "/srv/impex/data/browser-profile", "linux"), false);
+  assert.equal(usesProfile("chrome --remote-debugging-port=9333", "/srv/impex/data/browser-profile", "linux"), false);
+  const win = "C:\\Users\\A B\\impex\\data\\browser-profile";
+  assert.equal(usesProfile(`"C:\\Program Files\\chrome.exe" "--user-data-dir=c:\\users\\a b\\impex\\data\\browser-profile" --no-first-run`, win, "win32"), true);
+  assert.equal(usesProfile(`"C:\\Program Files\\chrome.exe" --user-data-dir="C:\\Temp\\dev" --no-first-run`, win, "win32"), false);
+});
+
+/** Programs on ports: what answers there, and with which command line. */
+async function onPorts(world: Map<number, string | undefined>) {
+  const { createInternalBrowser } = await import("../../src/browser/internal.ts");
+  const { EventEmitter } = await import("node:events");
+  const started: number[] = [], dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-browser-")), profile = path.join(dir, "browser-profile");
+  const ws = (p: number) => `ws://127.0.0.1:${p}/devtools/browser/${world.get(p)}`;
+  const browser = createInternalBrowser({
+    dataDir: dir,
+    fetch: (async (url: string) => {
+      const p = Number(new URL(url).port);
+      if (!world.has(p)) throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+      return world.get(p) === undefined ? new Response("hello", { status: 404 }) : Response.json({ webSocketDebuggerUrl: ws(p) });
+    }) as unknown as typeof fetch,
+    commandLine: async (u) => [...world].find(([p]) => ws(p) === u)![1]!,
+    start: (p) => { started.push(p); world.set(p, `chrome --user-data-dir=${profile} --started`); return Object.assign(new EventEmitter(), { kill: () => true }) as never; },
+  });
+  return { browser, started, profile };
+}
+
+test("another Chrome on IMPEX's port is left alone: IMPEX starts its own on the next one", async () => {
+  const world = new Map<number, string | undefined>([[9333, "chrome --user-data-dir=/home/dev/profile --x"], [9334, undefined]]);
+  const { browser, started } = await onPorts(world);
+  await browser.ensure();
+  assert.deepEqual(started, [9335], "9333 is a foreign Chrome, 9334 another program");
+  assert.equal(browser.endpoint, "http://127.0.0.1:9335", "and IMPEX's tools are pointed at its own");
+  await browser.ensure();
+  assert.deepEqual(started, [9335], "started once");
+});
+
+test("IMPEX's own Chrome from before a restart is used again, also on another port", async () => {
+  const world = new Map<number, string | undefined>();
+  const { browser, started, profile } = await onPorts(world);
+  world.set(9334, `chrome --user-data-dir=${profile} --x`);
+  await browser.ensure();
+  assert.deepEqual(started, []);
+  assert.equal(browser.endpoint, "http://127.0.0.1:9334");
+});
+
+test("with every port taken IMPEX says so and drives nobody's browser", async () => {
+  const { browser, started } = await onPorts(new Map([9333, 9334, 9335, 9336].map((p) => [p, "chrome --user-data-dir=/x --y"])));
+  await assert.rejects(browser.ensure(), /other programs are using ports 9333 to 9336/);
+  assert.deepEqual(started, []);
+});
+
+test("IMPEX's own Chrome that was too slow to say whose it is: the second one ends at once, and the first is used", async () => {
+  const { createInternalBrowser } = await import("../../src/browser/internal.ts");
+  const { EventEmitter } = await import("node:events");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-browser-")), ws = "ws://127.0.0.1:9333/devtools/browser/a", started: number[] = [];
+  let asked = 0;
+  const browser = createInternalBrowser({
+    dataDir: dir,
+    fetch: (async (url: string) => {
+      if (new URL(url).port !== "9333") throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+      return Response.json({ webSocketDebuggerUrl: ws });
+    }) as unknown as typeof fetch,
+    commandLine: async () => { if (++asked <= 2) throw new Error("The browser took too long (SystemInfo.getInfo)."); return `chrome --user-data-dir=${path.join(dir, "browser-profile")} --x`; },
+    // What Chrome does with a folder that is in use: it hands over to the Chrome that runs there, and ends.
+    start: (p) => { started.push(p); const run = Object.assign(new EventEmitter(), { kill: () => true }); setTimeout(() => run.emit("exit", 0), 20); return run as never; },
+  });
+  const t0 = Date.now();
+  await browser.ensure();
+  assert.equal(browser.endpoint, "http://127.0.0.1:9333");
+  assert.deepEqual(started, [9334]);
+  assert.ok(Date.now() - t0 < 5_000);
 });

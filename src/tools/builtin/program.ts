@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { zoneOffsetMin } from "../../shared/local-time.ts";
+import { roomBeside } from "../../shared/room.ts";
 import { NotAttempted } from "../outcome.ts";
 import type { Tool, ToolOutput } from "../registry.ts";
 import type { BoxJob, BoxResult } from "./program-box.ts";
@@ -22,12 +23,7 @@ export const PROGRAM_LIMITS = { ms: 5_000, bytes: 32 * MB, out: 4_000, files: 3,
 export interface ProgramOptions { message?: string; zone?: string; ms?: number; /** The memory the program may use. */ bytes?: number; out?: number; /** Of all the files it saves together. */ fileChars?: number; signal?: AbortSignal; engine?: string }
 
 /** True when a server that may use `limit` bytes in all has room for the box (at most 56 MB with 16 MB for the program; measured 2026-12-24). */
-export function roomFor(limit: number): boolean {
-  let own = process.memoryUsage().rss;
-  // The pages of files (Node itself) are given back when others need the room; what the process wrote is not.
-  try { const m = /RssAnon:\s+(\d+) kB/.exec(fs.readFileSync("/proc/self/status", "utf8")); if (m) own = Number(m[1]) * 1024; } catch { /* not Linux */ }
-  return own + 60 * MB <= limit;
-}
+export const roomFor = (limit: number): boolean => roomBeside(56 * MB, limit);
 
 let chain: Promise<unknown> = Promise.resolve();
 let waiting = 0;

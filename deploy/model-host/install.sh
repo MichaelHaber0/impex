@@ -71,6 +71,16 @@ $MODEL_HOST_NAME {
 }
 CADDY
 
+# Ubuntu's own unit gives up for good when Caddy fails to start once. Seen on 2026-12-27: port 443 was taken for a moment.
+mkdir -p /etc/systemd/system/caddy.service.d
+cat > /etc/systemd/system/caddy.service.d/impex.conf <<'UNIT'
+[Unit]
+StartLimitIntervalSec=0
+[Service]
+Restart=always
+RestartSec=5
+UNIT
+
 # Oracle's Ubuntu closes every port but 22 in the machine itself as well: open the two web ports, before its closing rule.
 for p in 80 443; do
   iptables -C INPUT -p tcp --dport "$p" -m state --state NEW -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p tcp --dport "$p" -m state --state NEW -j ACCEPT
@@ -79,5 +89,8 @@ mkdir -p /etc/iptables && iptables-save > /etc/iptables/rules.v4
 
 systemctl daemon-reload
 systemctl enable ollama impex-models caddy
-systemctl restart ollama impex-models caddy
+systemctl restart ollama impex-models
+systemctl restart caddy || echo "the web server did not start at once, it tries again by itself"
+for _ in $(seq 1 60); do systemctl is-active -q caddy && break; sleep 2; done
+systemctl is-active -q caddy || { echo "the web server does not start; on its ports now:"; ss -ltnp '( sport = :80 or sport = :443 )'; journalctl -u caddy --no-pager -n 20; exit 1; }
 echo "IMPEX model server is set up at https://$MODEL_HOST_NAME"

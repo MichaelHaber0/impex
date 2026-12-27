@@ -17,6 +17,41 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-27: the bugs in Grok's notes (Claude Code, branch claude/project-thread-yj3luv; E-2235, 36 GitHub issues)
+- Changed: `server.ts` (all bodies through one check, every running answer of a conversation ends with Stop), `sessions.ts` (a damaged conversation says so and harms no other), `json-store.ts` `listIn` (a file without its list is damage), `memory/store.ts` (locked and read again before each change), `skills.ts` (`removed`), `browser/internal.ts` (own Chrome known by its profile folder, ports 9333 to 9336), `agent.ts` (a "no" stays a no; a source nobody opened), `cli/here.ts`, `logger.ts`.
+- Verified: `notes-bugs.test.ts` (19) and the tests around each area. Two real Chromes side by side, the log page in a real Chrome, two real processes writing notes. Models scripted.
+- Not verified: Windows (the sign-in entry of 262 and Chrome's command line are tested as text), a full disk on a real machine.
+- Reviewed independently, 18 repairs in (with the pieces before it: later mails, undo, backup), each with a test that failed before.
+- GitHub's Windows check found three red tests: two compared Unix paths and file modes, one was a real fault (E-2238, a kept connection hung after a 413).
+- Open: GitHub 231, 232, 237, 295, 248 for the other data files, `create_artifact` takes a text with a password in it (a wifi flyer needs one). 221: the same call is already stopped after a few times.
+
+## 2026-12-27: backup and restore of the data folder (Claude Code, branch claude/project-thread-yj3luv; GitHub 303; E-2234, ADR-0419)
+- Changed: `src/recovery/backup.ts`, `src/shared/tar.ts`, `src/cli/backup.ts`, `src/tools/builtin/backup.ts`; `/v1/backups` in `server.ts`; `boot.ts` and `main.ts` put a prepared restore in place before the data is opened; the daily one in `src/automations/index.ts`.
+- Verified: `backup.test.ts` (14) with real files: cut off at every rename, forged and damaged archives, the retention; the real server program in a throwaway folder: backup, restore while it runs, back after its next start. Scripted models.
+- Not verified: Windows, the owner's server (its data folder must have room for about 15 archives).
+- Trap: a new file in `data/` needs a row in `BACKED_UP` or `NOT_IN_IT`, else `backup.test.ts` fails.
+
+## 2026-12-27: "undo that" for files and records (Claude Code, branch claude/project-thread-yj3luv; GitHub 213, 323; E-2232, ADR-0418)
+- Changed: `src/undo/` (journal, stores, tools), `writeChecked` tells the journal, the registry's option `around`, the orchestrator's `command` gets the conversation and may be async, `manageAction` through the journal, `putBack` in five stores.
+- Verified: `undo.test.ts` (14) with real files and stores, scripted models; the tests of the touched parts.
+- Not verified: Windows, a live model with `undo_change`.
+- Trap: a new tool that changes a store needs a row in `TOUCHES` (`src/undo/stores.ts`), or its change cannot be undone. The `load_tools` listing is 7 characters under its limit: a new group has to take its words from others.
+- After its review (E-2236): the old copies take at most 100 MB instead of 500, because the server's updater copies them at every release. Taking back needs room for both versions, so nothing is dropped while an undo runs, and the same bytes are kept once; `undo.test.ts`, 20 pass.
+
+## 2026-12-27: emails for later, and who waits for an answer (Claude Code, branch claude/project-thread-yj3luv; GitHub 332, 217; E-2229, E-2230)
+- Changed: `email_send` takes `at` (`src/email/later.ts`; the mail is frozen in the schedule and sent by code); `followups`, `followup_set` and the weekday look (`src/email/followups.ts`, `Job.check`, preset `waiting-emails`); `GmailClient.threads`/`thread`; `tinyTools` leaves text lengths out of the small-window form.
+- The word "email" alone no longer loads the Drive tools; "my drive" and words about waiting do.
+- Verified: `later-mail` (12), `followups` (13), 1,684 tests of the related files, the seven evals. Scripted models and mailbox.
+- Not verified: a real mailbox and its limits, a real model choosing `at`.
+- Open: E-2231 (public mailboxes, off by default). An older version turns both kinds of job into plain reminders, so going back loses no order but sends no mail.
+## 2026-12-27: the public line keeps inside its 180 MB (Claude Code, branch claude/project-thread-yx0ody; E-2244, ADR-0375 point 8)
+- Changed: `src/shared/room.ts` (new), `src/shared/convert.ts`, `src/tools/builtin/program.ts`, `src/public/{index,platform,media,saved}.ts`, `deploy/impex-public-memory.conf` (one value).
+- Why: with PR 254 joined it needed more memory; 25 voice notes at once could restart it. Main cause: V8 took 21 MB for a moment to translate two word patterns in `promises.ts`.
+- Verified, simulated only: the load test under 180 MB (numbers in the PR), new tests fail without the change. Not verified: the real server, a phone.
+- Found in review: switching V8's `--no-regexp-tier-up` in the running process ended it with a segmentation fault once a pattern had been used before (80 of 80). It is now part of the service's new beginning; a test keeps `src/` free of such a switch.
+- Also from the review: a waiting file holds a place in which texts are answered, so the longer queue is cut to five once a file takes over ten seconds (`SLOW_FILE`).
+- Open: `OOMPolicy=continue` is the one line the unit still has to have by hand; the memory values the service sets itself.
+
 ## 2026-12-27: standing rules: one job, one kind, business workers (Claude Code, branch claude/project-thread-5vph5f; E-2280..E-2283)
 - Changed: `src/directives/` (`once`, `narrow`, `holds`), `src/business-os/` (`policy.ts`, `support.ts`, `index.ts`), `orderedIn` in `src/playbooks/gate.ts`, wiring in `src/app.ts`, ADR-0090; Dive reads the rules like every other prompt (E-2284).
 - Verified, all mocked: sixteen new tests, the tests around the rules and the Business OS, an independent review with 593 new wordings (its changes are in), the evals playbooks, business and reliability. The whole suite is left to GitHub's check.
@@ -28,6 +63,7 @@ Format:
 - Verified live: all 129 through IMPEX's adapter on GitHub's Arm machines (`docs/evals/own-models-2026-12-27.md`), install.sh on Ubuntu 24.04 Arm, IMPEX with only this
   server, connect and disconnect in a browser. Mocked: create.sh (a stand-in for `oci`). Review by a second Claude: 7 findings, all fixed with tests.
 - Not verified: a real Oracle account, speed on 2 cores (E-2184). Next: the owner runs the one line in `docs/model-host.md`, once this is on main.
+- Added after #361: Caddy starts again by itself (its unit gave up when port 443 was taken for a moment); the setup job holds the port and kills Caddy to prove it.
 
 ## 2026-12-27: attachments, scans and photos of paper are read (Claude Code, branch claude/project-thread-yj3luv; GitHub 214, 215; E-2225, E-2226)
 - Changed: `email_read` opens an attachment (`src/email/files.ts`, `gmail.ts`); `read_document` reads scans and pictures (`src/tools/scan.ts`); public number: the first two pages of a scanned PDF (`src/public/media.ts`, `conversation.ts`); `ModelRequest.mustSee`: the router asks only a model that sees, or says there is none.
@@ -74,6 +110,7 @@ Format:
 ## 2026-12-27: "busy" from a web service that is not, and a rehearsal from a release with accounts (Claude Code, branch claude/project-thread-395u7f)
 - Changed: `src/public/control.ts` (`heldMemory`, E-2275): the memory reading no longer counts Node's own file pages beyond 32 MB, because Linux takes them back near the limit. `scripts/rehearse-public-web.ts`: works from a release with or without the desktop app's accounts, checks that a login made on the older one survives there and back, and asks 400 times before new accounts are made.
 - Verified: the rehearsal from 0cbd3cd and from e7e4045c, all checks pass (before: 4 failed from e7e4045c); 662 tests of the public service and the accounts pass. All on a cloud computer with made-up people.
+- E-2276 (second change, from the independent review): a password check starts only with room for it (`room` in `passwords.ts`); two at a time, one at a time or "busy". Limit: a reset that loses its room while it waits in line uses up its code; the person asks for a new one. Checked with the real service in a kernel limit of 180 MB.
 - Not verified / assumed: the reading on the real server, and how often a real person got the wrong "busy".
 - Open: goes live with a later release of the public web service; the public number uses the same reading.
 
@@ -82,6 +119,7 @@ Format:
 - PR 353 is live by the updater: owner's agent 04:55 UTC, public web 05:04 UTC, both e7e4045c; the login passed a live check with a made-up account. The PC is still offline.
 - `scripts/rehearse-owner.ts` from d3b5be8f to this join and back: every check passed. Scripted models only.
 - PR 357 (254, 354, 359) is live for the owner's agent since 08:05 UTC (82e54c0c). The public web runs it too. The next release joins 209, 356, 358, 360 to 364, E-2175 and E-2174 (a request to test the models is cleaned like every message); rehearsed from 82e54c0c.
+- PR 365 is live for the owner's agent and the public web since 09:54 UTC (94507abf). The next release joins 356 (second part), 361 (repair), 366, 367, 369 and moves the public number.
 - After the owner's agent, the accounts' service: `"web"` in `deploy/live.json` (the updater of d3b5be8f knows it). Not verified live: the login, snoozing on a phone, Grok's findings with a real model.
 - Open by hand on the server: `deploy/impex-egress.service` (hosts of ADR-0415); `deploy/impex-public-memory.conf` on the public number's unit before that line moves (180 MB runs: killed without it).
 
@@ -142,6 +180,7 @@ Format:
 - Changed: `src/models/paid/key.ts`, `claude.ts`: every kind of key that may call Claude (not only sk-ant-api), and all of them are taken out of texts; a paste loses spaces, line breaks, hidden signs.
 - Verified: new tests failed before, 323 tests of the paid models and "who asks" pass, types clean. All mocked, with made-up keys.
 - Not verified: the owner's own key (nobody saw it; its kind is concluded from the message he got). Open: deploy on PC and server, both, then E-1892.
+
 ## 2026-12-24: what was said earlier comes up by itself, on both lines (Claude Code, branch claude/project-thread-vmxtw2, draft PR; ADR-0387, E-1670..E-1689)
 - Why: the owner asked for "better active recall in chat". On his line old talk was in no prompt and `recall` read notes only; the public number went by exact words.
 - Changed: one engine (`src/shared/{recall,words,days,lasting,meaning,notes}.ts`, table `meaning.br`, 1.6 MB, MIT); owner's line `src/memory/talk.ts`, `memory/tools.ts`, `orchestrator.ts`
@@ -154,6 +193,7 @@ Format:
 - Deploy: install `deploy/impex-public-memory.conf` (PR 203) on the public line FIRST: under 180 MB the kernel ends it otherwise. The line makes the tables `talk`, `talk_terms`, `talk_replies` at the first start and reads old messages in 200 at a time; about 10 MB more memory under
   load (142 to 149 MB). Way back rehearsed: the older version ignores the tables, and its deletes still clear them.
 - Open: E-1688 (`recall_past` keeps a second index, after PR 207), E-1678, E-1679.
+
 ## 2026-12-24: IMPEX Dive, what ChatGPT's Skydive does, at $0 (Claude Code, branch claude/project-thread-ldmy06, PR 212; ADR-0393, E-1800..E-1836)
 - New: `src/dive/` (session, rules, Google's free live model, the private way, one Windows helper that stays open), `src/desktop/electron/dive/` (bar, glass pane), `/v1/dive*` routes (the PC's own window only), guide `docs/dive.md`. No new dependency, no new setting.
 - Changed: `src/app.ts`, `src/http/server.ts`, `src/models/router.ts` (`privateAlways`), `src/governor-asked.ts` (exports), `main.cjs` and `address.cjs` of the window, a button on the page, `capabilities` tool, `window-check.ts`, `windows.yml` (job `dive`).
@@ -253,19 +293,3 @@ Next release: name a green commit of main in `deploy/live-pc.json`; do it after 
 - Review of PR 284: "not yet" beside a fact, and "don't send it" with no hold behind it (E-2019..E-2021), fixed. Merged 2026-12-25; E-2022..E-2027 merged after it (PRs 291, 310). E-2018, E-2024 and E-2026 (layout question, swapped shop, dictated rule) are on the same branch; mocked only.
 - Live: one talk of the public line on free models: PDF and weather after a question came, the spreadsheet did not (E-2018). One talk is no rate; the 20 everyday jobs were not run again on this code.
 - Not verified: PC, server, mailbox jobs. Known misses: a request with two orders of which one was done passes.
-
-## 2026-12-25: "forget that" after long answers, part two (Claude Code, branch claude/project-thread-308tf2, PR 283, E-2140..E-2142)
-- Why: the independent review of PR 205 left two findings for after the release (205-27, 205-28).
-- Changed: `src/public/forget.ts` (`spokenOf` looks words up in an index and knows "near"; IMPEX's own long sentence must be about the note for half of its words, else it asks; the same in a short answer, E-2142), `src/public/conversation.ts` (a bare "Okay." after a refused deletion gets the question).
-- Verified: the tests failed before; the area's 103 files; the reviewer's lists (0 of 116 wrong deletions, was 16; long chats 0.3 s, was 16 s). All mocked.
-- Not verified: a live model, a real phone.
-- Open: text made only of words with one beginning still takes about 2 s; 205-25's wider suggestion.
-
-## 2026-12-24: the website builder finishes a site on free models (Claude Code, branch claude/project-thread-715u7p, PR #210; ADR-0360..0362, E-1298, E-1392, E-1399..E-1419, E-1970..E-1989, E-2050..E-2069, E-2130..E-2139, E-2165..E-2169)
-- Why: on 04699b35 a free model needed 879 s for one site, had 5 of 6 descriptions refused, wrote the form by hand and found no pictures. Nearly every stop was IMPEX's own.
-- Changed: `src/sitebuilder/` (new: `spec-read`, `markup`, `fix`, `facts`, `owner-words`, `asked-forms`, `picture-words`, `unfinished`, `hand-edits`), what a passed check stands for in `src/brain/{evidence,deliverables,plan,step-work,carry-on}.ts`, questions nobody can answer in `src/notify/prompts.ts` + `src/chat/{hub,questions}.ts`, bracket repair in `src/models/providers/tool-args.ts`, message boxes in `src/workspace/browser.ts`.
-- Verified: every website-builder test file with real headless Chrome, the seven offline evals, CI on the PR. Independent reviewers ran attack scripts four times; every finding is a test or a row in `ISSUES.md`.
-- Live (keyless free models, cloud container, $0): eight website runs: PASS 879 s before this work, then 563 s, 840 s, 216 s and 330 s (the newest, on the joined version 192fe43b); 1 FAIL, 2 not finished, 1 finished but poor. Eight app runs: one full pass, the newest (27 min). `docs/evals/live-site-2026-12-24.md`.
-- Merged with the big release (8815500c): both sides kept in 28 files. `chat/hub.ts` has two open questions: `state.question` is a yes-or-no approval, `state.wants` is what a task asked. A correction of a site built from outside text keeps that mark (`outside` in `sitebuilder/tools.ts`).
-- Not verified: the owner's PC, a phone (E-1410), pictures at a busy time, anyone but a test looking at a finished site.
-- Open: E-1412 (half in PR 201), E-733 (a rate, not single runs), E-734, E-740. No free id left in the block. Small apps on free models: still slow (18 to 27 min) and one pass in eight; the faults seen are fixed (E-2067 to E-2069, E-2130 to E-2134), the rate afterwards is unknown.

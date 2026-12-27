@@ -1,12 +1,14 @@
 // Scheduled tasks: objectives IMPEX runs on its own at a given time (data/schedule.json).
 import fs from "node:fs";
 import { withFileLock } from "../shared/file-lock.ts";
-import { JsonFileUnreadable, jsonFile, objectOf } from "../shared/json-store.ts";
+import { JsonFileUnreadable, jsonFile, listIn } from "../shared/json-store.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { describeCron, nextCron } from "./cron.ts";
 import { localZone, wallToInstant, zoneOffsetMin } from "./time.ts";
 import { keptPrivate } from "../models/private-data.ts";
+import type { LaterMail } from "../email/later.ts";
+import type { FollowUpCheck } from "../email/followups.ts";
 import type { Trigger, TriggerState } from "./triggers.ts";
 
 export const REPEATS = ["none", "hourly", "daily", "weekly"] as const;
@@ -18,6 +20,10 @@ export interface Job {
   objective: string;
   /** A plain reminder: these words are sent as they are when the time comes, with no model run. */
   message?: string;
+  /** An email that goes out at this time by code (E-2229). `message` then names it, so a version without this only reminds him of it. */
+  mail?: LaterMail;
+  /** A look by plain code, told only when it finds something (E-2230). `message` then names it, as for a mail. */
+  check?: FollowUpCheck;
   repeat: Repeat;
   nextRunAt: string;
   chatId?: number; // where to deliver results (Telegram); default: the first allowed chat
@@ -91,7 +97,7 @@ export const newJobId = () => `j_${randomBytes(4).toString("hex")}`;
 
 export interface Schedule {
   /** With `id` (minted by the caller), adding the same id again returns the job already there instead of a copy. */
-  add(job: { id?: string; objective: string; message?: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger; private?: true; outside?: true; said?: string }): Job;
+  add(job: { id?: string; objective: string; message?: string; mail?: LaterMail; check?: FollowUpCheck; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger; private?: true; outside?: true; said?: string }): Job;
   list(): Job[];
   due(): Job[];
   /** Advance a repeating job, remove a one-off. With `dueAt` (the `nextRunAt` a pass saw), only that occurrence: false,
@@ -102,6 +108,8 @@ export interface Schedule {
    * gone or, with `dueAt`, no longer at that occurrence. */
   defer(id: string, delayMs: number, sessionId?: string, dueAt?: string): number;
   cancel(id: string): boolean;
+  /** Puts a job back as it was (undo, E-2232). */
+  putBack(job: Job): void;
   /** A deferred one-off whose run was cut off by IMPEX shutting down: the try is given back and the job is due again
    * at once, keeping its conversation for the carry-on (E-114 review). */
   interrupted(id: string): void;
@@ -141,8 +149,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   const disk = jsonFile<{ jobs: Job[] }>(file, {
     holds: "reminders", indent: 2, now, ...(warn ? { warn } : {}),
     parse: (data) => {
-      const list = objectOf(data).jobs;
-      return { jobs: Array.isArray(list) ? (list as Job[]).filter((j) => j && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt))) : [] };
+      return { jobs: listIn<Job>(data, "jobs").filter((j) => j && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt))) };
     },
     // A damaged file with no good copy left keeps the jobs in memory (as before), which the next save writes back.
     empty: () => ({ jobs }),
@@ -171,7 +178,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   };
 
   const store: Schedule = {
-    add({ id, objective, message, at, repeat, chatId, everyMs, quiet, cron, trigger, private: priv, outside, said }) {
+    add({ id, objective, message, mail, check, at, repeat, chatId, everyMs, quiet, cron, trigger, private: priv, outside, said }) {
       load();
       if (id !== undefined && !JOB_ID.test(id)) throw new Error(`Not a job id: ${id}`);
       const already = id === undefined ? undefined : jobs.find((j) => j.id === id);
@@ -180,6 +187,8 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
         id: id ?? newJobId(),
         objective,
         ...(message ? { message } : {}),
+        ...(mail ? { mail } : {}),
+        ...(check ? { check } : {}),
         repeat,
         nextRunAt: new Date(at).toISOString(),
         ...(chatId !== undefined ? { chatId } : {}),
@@ -270,6 +279,11 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       job.nextRunAt = new Date(now()).toISOString();
       save();
     },
+    putBack(job) {
+      load();
+      jobs = jobs.some((j) => j.id === job.id) ? jobs.map((j) => (j.id === job.id ? job : j)) : [...jobs, job];
+      save();
+    },
     cancel(id) {
       load();
       const before = jobs.length;
@@ -321,7 +335,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   const alone = <A extends unknown[], R>(change: (...a: A) => R) => (...a: A): R => withFileLock(file, () => change(...a));
   return {
     ...store, add: alone(store.add), complete: alone(store.complete), defer: alone(store.defer), move: alone(store.move), cancel: alone(store.cancel), interrupted: alone(store.interrupted), retryLater: alone(store.retryLater),
-    takeRetry: alone(store.takeRetry), setResult: alone(store.setResult), setTriggerState: alone(store.setTriggerState), brokeOff: alone(store.brokeOff), importJobs: alone(store.importJobs),
+    takeRetry: alone(store.takeRetry), setResult: alone(store.setResult), setTriggerState: alone(store.setTriggerState), brokeOff: alone(store.brokeOff), importJobs: alone(store.importJobs), putBack: alone(store.putBack),
   };
 }
 

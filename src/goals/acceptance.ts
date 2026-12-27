@@ -64,6 +64,9 @@ const SKIP_DIRS = new Set(["node_modules", ".git", "venv", ".venv", "__pycache__
  * checklist with a shell command (`Set-Content`, `echo >`) leaves no write-tool step to find it by (run 3: five refusals
  * for "no checklist" while a ticked one sat in docs/). Bounded: depth 5, 400 files, skips build and package folders and `except`.
  */
+/** A file's time comes from the clock's last tick and can lie a few milliseconds before the moment it was written (GitHub 285). */
+const FILE_CLOCK_MS = 50;
+
 export function discoverDocs(roots: readonly string[], sinceMs: number, except: readonly string[] = []): string[] {
   const out: string[] = [];
   const not = new Set(except.map((p) => path.resolve(p)));
@@ -75,7 +78,7 @@ export function discoverDocs(roots: readonly string[], sinceMs: number, except: 
       const full = path.join(dir, e.name);
       if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) walk(full, depth + 1); continue; }
       if (!e.isFile() || !DOC.test(e.name)) continue;
-      try { if (fs.statSync(full).mtimeMs >= sinceMs) out.push(full); } catch { /* vanished */ }
+      try { if (fs.statSync(full).mtimeMs >= sinceMs - FILE_CLOCK_MS) out.push(full); } catch { /* vanished */ }
     }
   };
   for (const r of roots) walk(r, 0);

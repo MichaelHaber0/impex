@@ -1,3 +1,4 @@
+import { backupCommand } from "./backup.ts";
 import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
@@ -7,6 +8,7 @@ import { describeGoal } from "../goals/tools.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { describeRepeat } from "../scheduler/store.ts";
+import { filesFooter, hereNote, whereFilesAre } from "./here.ts";
 import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type HandleOptions, type Plan, type PlanStep } from "../orchestrator.ts";
 
 export interface CliState {
@@ -26,7 +28,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks", "status", "export", "find", "skills", "goals", "connections", "inbox"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks", "status", "export", "find", "skills", "goals", "connections", "inbox", "backup"]);
 
 export const USAGE = [
   "Usage:",
@@ -57,6 +59,7 @@ const HELP = [
   "  /ops                  missions, queue, what is waiting for you, cost and the emergency stop in one view",
   "  /halt [why]           emergency stop: nothing that changes anything runs until /unhalt",
   "  /unhalt               lift the emergency stop",
+  "  /backup               back up what IMPEX knows; /backup list, /backup restore <id>",
   "  /connections          outside services IMPEX is connected to",
   "  /inbox                the latest messages IMPEX sent you on its own",
   "  /resume [id]          continue a saved conversation (default: the most recent other one)",
@@ -111,14 +114,17 @@ export function formatStep(s: StepRecord): string {
   return `  > ${s.tool} ${shown} ${outcome} ${(s.latencyMs / 1000).toFixed(1)}s`;
 }
 
-export function formatError(e: unknown, debug = false): string {
+/** `fresh`: the message was the first of its conversation, so its length is not the conversation's. */
+export function formatError(e: unknown, debug = false, fresh = false): string {
   if (e instanceof ModelError) {
     const lines = [`Error: ${e.message}`];
     for (const a of e.attempts.filter((x) => x.outcome !== "ok")) {
       const what = a.outcome === "skipped" ? `skipped, ${a.detail}` : `${a.errorKind} - ${a.detail}`;
       lines.push(`  - ${PROVIDER_NAMES[a.provider]} (${a.model}): ${what}`);
     }
-    if (e.status === 413 || e.attempts.some((a) => a.detail?.startsWith("413"))) {
+    // Only when every model said so: with the others resting, it is the one left that takes little, not the conversation (GitHub 230).
+    const failed = e.attempts.filter((a) => a.outcome !== "ok");
+    if (!fresh && (failed.length ? failed.every((a) => a.detail?.startsWith("413")) : e.status === 413)) {
       lines.push("  The conversation is too long - use /clear to start a new session.");
     }
     return lines.join("\n");
@@ -335,7 +341,7 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       io.out(statusReport(app));
       return "continue";
     case "find":
-      io.out(cmd.arg ? findReport(app, cmd.arg) : "Usage: /find <words>");
+      if (cmd.arg) io.out(findReport(app, cmd.arg)); else io.err("Usage: /find <words>");
       return "continue";
     case "export": {
       if (!state.session.messages.length) {
@@ -357,7 +363,7 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       }
       const target = cmd.arg ? USE_TARGETS[cmd.arg] : undefined;
       if (!target) {
-        io.out(`Usage: /use ${Object.keys(USE_TARGETS).filter((k) => app.providers.includes(USE_TARGETS[k]!)).join("|")}|auto`);
+        io.out(`Usage: /use ${Object.keys(USE_TARGETS).filter((k) => app.providers.includes(USE_TARGETS[k]!)).concat("auto").join("|")}`);
       } else if (!app.providers.includes(target)) {
         io.out(`${PROVIDER_NAMES[target]} is not enabled (its API key is not set).`);
       } else {
@@ -377,6 +383,17 @@ export const notPaidHere = (app: App, text: string): string[] =>
   namedHelper(text) && app.claude.status().state === "on" ? ["Claude answers only in the IMPEX window and on your phone, not in a terminal: a free model did this."] : [];
 
 /** Handle one REPL line. Never throws for model failures; prints them instead. */
+/** /backup, also as the one thing IMPEX is started for (ADR-0419). A restore is put in place at the next start: this IMPEX has the data open. */
+export async function runBackup(app: App, arg: string | undefined, io: CliIO, approve?: (req: ApprovalRequest) => Promise<boolean>): Promise<number> {
+  const words = (arg ?? "").split(/\s+/).filter(Boolean);
+  const ask = async (question: string) => {
+    io.out(question);
+    if (!approve) io.out("To say yes here, add --yes.");
+    return approve && (await approve({ tool: "data_backup", risk: "consequential", input: { action: "restore", which: words[1] } } as ApprovalRequest)) ? "yes" : "";
+  };
+  try { return await backupCommand({ dataDir: app.config.dataDir, dir: app.config.backups.dir }, words, { out: io.out, ask, open: true }); } catch (e) { io.err((e as Error).message); return 1; }
+}
+
 export async function processLine(
   app: App,
   state: CliState,
@@ -388,13 +405,16 @@ export async function processLine(
 ): Promise<"continue" | "exit"> {
   const input = parseInput(line);
   if (input.type === "empty") return "continue";
+  if (input.type === "command" && input.name === "backup") { await runBackup(app, input.arg, io, approve); return "continue"; }
   if (input.type === "command") return runCommand(app, state, input, io);
   const heard = app.safeword.hear(input.text, state.piped ? "elsewhere" : "terminal"); // his safeword counts here (ADR-0404)
   const note = heard.act?.();
   if (note) io.out(note);
   if (heard.act && !heard.text) return "continue";
   try {
+    const hint = hereNote(heard.text);
     const r = await app.orchestrator.handle(state.session, heard.text, {
+      ...(hint ? { systemHint: hint } : {}),
       ...(state.piped ? {} : { fullAccess: app.safeword.access.forTask("terminal") }),
       ...(signal ? { signal } : {}),
       freeOnly: true,
@@ -406,6 +426,7 @@ export async function processLine(
       ...(ask ? { ask } : {}),
     });
     if (r.text) io.out(r.text);
+    for (const l of filesFooter(whereFilesAre(r.steps, app.workspaces.root))) io.out(l);
     for (const n of [...r.notices, ...notPaidHere(app, input.text)]) io.out(`! ${n}`);
     io.out(formatFooter(r));
   } catch (e) {

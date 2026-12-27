@@ -12,9 +12,11 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { inspectAttachment } from "../../src/photon/attachments.ts";
 import { documentText, MEDIA_LIMITS, toJpeg, toVoiceNote } from "../../src/public/media.ts";
-import { memoryWarnings } from "../../src/shared/convert.ts";
+import { ROOM_WAIT } from "../../src/shared/convert.ts";
+import { MEMORY_SETTINGS, ownMemory, SMALL_FLAGS, smallServiceStart } from "../../src/shared/room.ts";
 import { zipStore } from "./zip-helper.ts";
 
+ROOM_WAIT.ms = 0; // a file that does not fit is refused at once here
 const media = pathToFileURL(join(import.meta.dirname, "../../src/public/media.ts")).href;
 const MB = 1024 * 1024, UNPACKED = 6 * MB - 1000; // the most one file's parts may unpack to
 const repeat = (s: string) => s.repeat(Math.floor(UNPACKED / s.length));
@@ -82,13 +84,13 @@ function fakeRun(ms?: number) {
 const soon = () => new Promise((r) => setTimeout(r, 20));
 const pdf = { kind: "file" as const, mime: "application/pdf", name: "a.pdf", bytes: Buffer.from("%PDF-1.4") };
 
-test("E-1501: PDFs wait for each other and for pictures and voice notes: one conversion at a time, a few wait, the rest are told", async () => {
+test("E-1501: PDFs wait for each other and for pictures and voice notes: one conversion at a time, twelve at most with those that wait, the rest are told", async () => {
   const { started, run } = fakeRun();
-  const all = [documentText(pdf, run), toJpeg(Buffer.from("heic"), run), ...Array.from({ length: 6 }, () => documentText(pdf, run))];
+  const all = [documentText(pdf, run), toJpeg(Buffer.from("heic"), run), ...Array.from({ length: 13 }, () => documentText(pdf, run))];
   await soon();
   assert.equal(started.length, 1, "twelve people sending a PDF at once started one program");
-  for (let i = 0; i < 8; i++) { started[i]?.end(); await soon(); }
-  assert.equal(started.length, 5, "one runs and four wait; the rest are turned away at once");
+  for (let i = 0; i < 15; i++) { started[i]?.end(); await soon(); }
+  assert.equal(started.length, 12, "one runs and eleven wait; the rest are turned away at once");
   for (const r of await Promise.all(all.filter((_, i) => i !== 1))) assert.match(JSON.stringify(r), /error/);
 });
 
@@ -112,25 +114,26 @@ test("E-1501: the programs that open strangers' files get little memory, none of
 });
 
 test("E-1502: a program that would not fit beside the service is not started: the sender is told, and the line stays", { skip: process.platform !== "linux" && "the kernel's numbers are Linux's" }, async (t) => {
-  const own = Number(/RssAnon:\s+(\d+)/.exec(readFileSync("/proc/self/status", "utf8"))![1]) * 1024;
-  let may = own + 15 * MB; // what the service may use in all
+  let may = 20 * MB; // less than Node alone takes: this process gives back up to 20 MB while the test runs, so a tight number would sometimes fit
   t.mock.method(process, "constrainedMemory", () => may);
   const { started, run } = fakeRun(5);
   assert.match(JSON.stringify(await documentText(pdf, run)), /can't read PDFs right now/);
   assert.equal(await toJpeg(Buffer.from("heic"), run), undefined);
   assert.equal(await toVoiceNote(Buffer.from("wav"), run), undefined);
   assert.equal(started.length, 0, "a program that needs more than is left ends the whole service on the server");
-  for (may of [own + 200 * MB, 0]) { // room enough; no limit known
+  for (may of [ownMemory() + 200 * MB, 0]) { // room enough; no limit known
     await documentText(pdf, run);
     assert.ok(started.pop(), "with room it is read");
   }
 });
 
-test("E-1502: a service with little memory that runs without the shipped memory settings says so at its start", () => {
+test("E-1502: a service with little memory takes the settings for it, the ones the shipped file has", () => {
   const shipped = readFileSync(join(import.meta.dirname, "../../deploy/impex-public-memory.conf"), "utf8");
   const env = Object.fromEntries([.../^Environment=(.*)$/m.exec(shipped)![1]!.matchAll(/(\w+)=(\S+)/g)].map((m) => [m[1]!, m[2]!]));
-  assert.match(memoryWarnings({}, 180 * MB).join(), /impex-public-memory\.conf/);
-  assert.deepEqual(memoryWarnings(env, 180 * MB), [], "with the shipped file there is nothing to say");
-  assert.deepEqual([...memoryWarnings({}, 0), ...memoryWarnings({}, 2 ** 64)], [], "nor on a machine without a limit");
+  assert.deepEqual(env, MEMORY_SETTINGS, "the file and the service say the same");
+  assert.deepEqual(smallServiceStart({ A: "1", B: undefined, MALLOC_MMAP_THRESHOLD_: "131072" }, ["--x"], 180 * MB), { env: { A: "1", ...MEMORY_SETTINGS }, flags: ["--x", ...SMALL_FLAGS] }, "an older file on the server is corrected");
+  assert.equal(smallServiceStart(env, SMALL_FLAGS, 180 * MB), undefined, "with them it does not begin again");
+  assert.deepEqual(smallServiceStart(env, [], 180 * MB)?.flags, SMALL_FLAGS, "a unit with the memory values still lacks the flag");
+  assert.deepEqual([smallServiceStart({}, [], 0), smallServiceStart({}, [], 2 ** 64)], [undefined, undefined], "nor on a machine without a limit");
   assert.match(shipped, /^OOMPolicy=continue$/m, "a program the kernel ends does not take the line with it");
 });

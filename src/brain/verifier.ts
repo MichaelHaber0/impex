@@ -5,6 +5,7 @@
 import { OPEN_STATUSES, type Plan } from "./plan.ts";
 import type { StepRecord } from "./agent.ts";
 import type { ChatMessage } from "../models/types.ts";
+import { isNow } from "../email/later.ts";
 import { asksForShortcut } from "../shortcuts/asked.ts";
 import { says } from "../shared/typos.ts";
 export { calendarSays, wrongWeekday } from "../shared/weekdays.ts"; // the public line checks its answers with it too (E-1884)
@@ -47,7 +48,7 @@ export function acknowledged(draft: string, ack: string): string {
 const SENT = /^(?:email_send|send_email|iphone_(?:send_text|setup)|(?:.+__)?send_(?:mail|message))$/;
 const actionPatterns: Array<{ claim: RegExp; tool: RegExp }> = [
   { claim: /\bemailed\b/i, tool: /^(?:email_send|send_email|(?:.+__)?send_(?:mail|message))$/ },
-  { claim: /\b(?:scheduled|set (?:a |the )?reminder)\b/i, tool: /^schedule_task$|^iphone_(?:reminder|event|alarm)$/ },
+  { claim: /\b(?:scheduled|set (?:a |the )?reminder)\b/i, tool: /^schedule_task$|^email_later$|^followup_later$|^iphone_(?:reminder|event|alarm)$/ },
   { claim: /\bremembered\b|\bsaved\b.*\bin memory\b/i, tool: /^remember$/ },
   { claim: /\b(?:booked|reserved)\b/i, tool: /(?:^|__)(?:book|reserve)(?:_|$)/ },
   { claim: /\bdeployed\b/i, tool: /(?:^|__)(?:deploy|publish_site)(?:_|$)/ },
@@ -57,12 +58,14 @@ const actionPatterns: Array<{ claim: RegExp; tool: RegExp }> = [
 /** What a step did, by name: iphone_do is thirteen actions in one tool, so "alarm" proves an alarm and nothing else (ADR-0316). */
 const did = (step: { tool: string; input: unknown }): string => {
   const action = step.tool === "iphone_do" ? (step.input as { action?: unknown } | undefined)?.action : undefined;
-  return typeof action === "string" ? `iphone_${action}` : step.tool;
+  if (step.tool === "followup_set" && /^(?:later|morning_check_on)$/.test(String((step.input as { as?: unknown } | undefined)?.as))) return "followup_later"; // E-2230
+  const at = step.tool === "email_send" ? (step.input as { at?: unknown } | undefined)?.at : undefined; // a mail for later has not gone out (E-2229)
+  return typeof action === "string" ? `iphone_${action}` : typeof at === "string" && !isNow(at) ? "email_later" : step.tool;
 };
 
 /** "I've set your alarm for 7", "I added a reminder to call Dana": not "the timer interval" or "a timer component" (E-1190). */
 const CLOCK_CLAIM = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:just|now|already|also|successfully)\s+)*(?:set|added|created|made)\s+(?:you\s+)?(?:up\s+)?(?:an?\s+|the\s+|your\s+)?(?:[\w:.'’-]+\s+){0,3}?(?:(?:alarm|reminder)s?(?=\s+(?:for|at|to|on|called|labell?ed)\b|\s*(?:[.!,;:)]|$))|timers?(?=\s+for\s+(?:\d|an?\s|half|one|two|three|five|ten|fifteen|twenty|thirty)))/i;
-const CLOCK_TOOL = /^schedule_task$|^iphone_(?:reminder|event|alarm|timer)$|remind|alarm|timer|calendar|event/i;
+const CLOCK_TOOL = /^schedule_task$|^followup_later$|^iphone_(?:reminder|event|alarm|timer)$|remind|alarm|timer|calendar|event/i;
 
 // A shortcut he asked for was made (ADR-0384): it may be called "Log Payment" or "Morning Alarm" and will text or remind him when he
 // runs it. Its name is no claim; that what it does has already happened is one.
@@ -107,7 +110,7 @@ export function missingActionEvidence(said: string, successfulSteps: readonly { 
   if (passive.some((s) => /\bmessage (?:was |has been )?sent\b/i.test(s)) && !has(SENT)) return true;
   if (/\b(?:I|we) (?:have )?(?:sent|emailed)\b|\bemail (?:was |has been )?sent\b/i.test(answer)) {
     const recipients = [...answer.matchAll(/\bto\s+<?([\w.+-]+@[\w.-]+\.[a-z]{2,})\b/gi)].map((match) => match[1]!.toLowerCase());
-    const sent = successfulSteps.filter((step) => actionPatterns[0]!.tool.test(step.tool));
+    const sent = successfulSteps.filter((step) => actionPatterns[0]!.tool.test(did(step)));
     for (const address of recipients) {
       if (!sent.some((step) => {
         const to = (step.input as { to?: unknown } | undefined)?.to;
@@ -134,9 +137,9 @@ const NOT_DONE_WORDS = /\b(?:not|never|no|unable|cannot|failed|haven['’]t|hasn
  * no such tool succeeded in this task, nothing was done (audit E-26): a first-person claim is not needed to be wrong.
  */
 const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b(?! for\b)|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: actionPatterns[0]!.tool },
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b(?! (?:for|to|from)\b)|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
-  { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|remind|alarm/i },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b(?! for\b)|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: /^(?:email_send|email_later|send_email|(?:.+__)?send_(?:mail|message))$/ },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b(?! (?:for|to|from)\b)|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|email_later|telegram|whatsapp|sms/i },
+  { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|^followup_later$|remind|alarm/i },
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:book|reserve)\b/i, tool: actionPatterns[3]!.tool },
   // Any tool whose name says deploy or publish counts (site_publish, cloudflare_pages_publish, an MCP deploy tool); an unpublish is the opposite action and does not.
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:deploy|publish)\b/i, tool: /(?<!un)(?:deploy|publish)/i },
@@ -340,6 +343,68 @@ export function unsupportedCitations(answer: string, urls: ReadonlySet<string>):
   }
   return false;
 }
+
+const ADDRESS = /https?:\/\/[^\s<>"`\])]+/gi;
+/** An address in code is part of the code: `git clone https://...`, `<source src="https://...">`. */
+const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
+/** Words that say "this is where it is from" of the address after them. "Open source: https://..." and "a second source of income" do not. */
+const AS_SOURCE = new RegExp([
+  /(?:^|[.!?;(\[|\u2013\u2014>#*_]|\s-)\s{0,3}[*_]{0,3}(?:(?:my|main|primary|original|official|data) )?(?:sources?|references?|citations?)(?: (?:urls?|links?|used|consulted))?\s{0,3}(?:[*_]{0,3}\s{0,3}(?:[:=\u2013\u2014]|- )|\]\()/,
+  /\bhere(?:['\u2019]s| is| are) (?:the|my|a) (?:sources?|references?)\b/, /\b(?:the|my|our|its) sources? (?:(?:for|of) (?:this|that|it|these) )?(?:is|are|was|were)\b/,
+  /\baccording to (?!(?:your|my|our|his|her|their)\b|the (?:notes?|files?|plan|list|calendar)\b)/,
+  /\b(?:cited|quoted|taken) from\b/, /\bas (?:stated|reported|described|listed|shown|published|given|noted) (?:on|by|in|at)\b/,
+].map((r) => r.source).join("|"), "gi");
+/** "Sources:" on a line of its own: the list below it. */
+const SOURCE_LIST = /^[\s>#*_]{0,8}(?:sources?|references?|citations?|links used)(?: used| consulted)?[*_]{0,3}\s?:?[*_]{0,3}\s*$/i;
+const WANTS_SOURCE = /\b(?:cites?|citing|citations?|sources? (?:url|link)s?|with (?:a |the |your )?sources?(?! code| files?)|search (?:the |on the )?(?:web|internet|online)|look (?:it|this|that) up)\b|\b(?:use|do|run|by|via|with) (?:a |the |your )?web ?search\b|^\s*web ?search\b/i;
+/** "Three recipes with links": pages. The front page of a well-known site is where to go, not a page a model made up. */
+const WANTS_LINKS = /\bwith (?:the |their |your )?links\b/i;
+const PLACEHOLDER = /^https?:\/\/(?:www\.)?(?:example\.(?:com|org|net)|your[\w-]*\.\w+)(?![\w.-])/i;
+const isPage = (url: string): boolean => /^https?:\/\/[^/?#]+(?:\/[^/?#]|\/?\?)/i.test(url);
+
+/**
+ * The web pages an answer gives as its source although nothing was looked up (GitHub 239): "Source: https://..." from a model's memory,
+ * and the page did not exist. `known`: texts the address may come from, his words, the conversation, his notes and what tools gave.
+ * Where to get a program, an address in code or in a text he wants written is no source and stays as it is.
+ */
+export function madeUpSources(answer: string, words: string, known: readonly string[]): string[] {
+  const text = answer.replace(CODE, (c) => " ".repeat(c.length)), found = new Set<string>();
+  const inSentence = (rest: string): void => {
+    let from = 0;
+    for (const m of rest.matchAll(ADDRESS)) {
+      const between = rest.slice(from, m.index);
+      if (between.length > 160 || (from > 0 && /[.!?][)\]"'*_]{0,3}\s/.test(between))) return;
+      found.add(m[0]);
+      from = m.index + m[0].length;
+    }
+  };
+  if (WANTS_SOURCE.test(words)) for (const [url] of text.matchAll(ADDRESS)) { if (!PLACEHOLDER.test(url)) found.add(url); }
+  if (WANTS_LINKS.test(words)) for (const [url] of text.matchAll(ADDRESS)) { if (isPage(url)) found.add(url); }
+  let list: "head" | "items" | undefined;
+  for (const line of text.split("\n")) {
+    if (SOURCE_LIST.test(line)) { list = "head"; continue; }
+    if (list) {
+      const items = [...line.matchAll(ADDRESS)];
+      for (const [url] of items) found.add(url);
+      if (items.length) { list = "items"; continue; }
+      if (line.trim() ? !/^\s*(?:[-*\u2022]|\d{1,3}[.)])\s/.test(line) : list === "items") list = undefined;
+    }
+    if (/https?:\/\//i.test(line)) for (const m of line.matchAll(AS_SOURCE)) inSentence(line.slice(m.index + m[0].length, m.index + m[0].length + 4_000));
+  }
+  if (!found.size) return [];
+  const texts = known.map((t) => t.toLowerCase());
+  return [...found].filter((url) => {
+    const bare = url.replace(/[.,;:!?*_'\u2019\u201d]+$/, "");
+    if (ownComputer(bare)) return false;
+    // As people write it: without "https://" and "www.". Another page of the same site is another page.
+    const name = bare.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/\/$/, "").toLowerCase();
+    return !texts.some((t) => { for (let i = t.indexOf(name); i >= 0; i = t.indexOf(name, i + 1)) if (!/[\w%-]/.test(t[i + name.length] ?? "")) return true; return false; });
+  });
+}
+
+/** The answer without these addresses; every other one stays. */
+export const withoutAddresses = (answer: string, out: readonly string[]): string =>
+  withoutUnopened(answer, new Set([...answer.matchAll(ADDRESS)].map(([url]) => url).filter((url) => !out.includes(url)))).text;
 
 const fetchedKeys = (urls: ReadonlySet<string>) => new Set([...urls].map((href) => citationKey(href) ?? href));
 /** An address of the owner's own computer ("open http://localhost:8000") says how to open something; it is no source (E-2068). */

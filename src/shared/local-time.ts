@@ -12,6 +12,13 @@ export function localZone(env: NodeJS.ProcessEnv = process.env): string {
   return !machine || UTC_LIKE.test(machine) ? "America/New_York" : machine;
 }
 
+/** What to say when IMPEX_TIMEZONE names no zone: reminders then ran on another clock, and nothing said so (GitHub 329). */
+export function unknownZone(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const set = env.IMPEX_TIMEZONE?.trim();
+  if (!set) return undefined;
+  try { zoneToShow(set); return undefined; } catch { return `IMPEX_TIMEZONE is set to "${set.slice(0, 60)}", which is no time zone I know. Reminders use ${localZone(env)} instead`; }
+}
+
 /**
  * Puts the whole program on the owner's clock (E-1737): "today", "until tomorrow" and eight o'clock in the code mean his,
  * and on the UTC server they were UTC's. Programs it starts get the same clock.

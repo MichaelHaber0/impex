@@ -10,14 +10,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { CHALLENGE_TTL, opaque, SESSION_TTL, type Accounts } from "./accounts.ts";
 import { backup, list as listBackups } from "./backup.ts";
-import { measure, worst, type Control, type Level, type PlatformSettings } from "./control.ts";
+import { heldMemory, measure, worst, type Control, type Level, type PlatformSettings } from "./control.ts";
 import type { PlatformChat } from "./conversation.ts";
 import { cookie, equal, HttpError, input, readBody, send, sessionToken } from "./http.ts";
 import { CALL_LIMITS, CALL_NOTICE, checkWav, spoken } from "./call.ts";
 import { splitCallReply } from "../call/words.ts";
 import type { JobQueue } from "./jobs.ts";
 import type { ModelGate } from "./model-gate.ts";
-import { HashBusy, hashPassword, passwordProblem, verifyPassword } from "./passwords.ts";
+import { HASH_BYTES, HashBusy, hashPassword, passwordProblem, verifyPassword } from "./passwords.ts";
 import { verificationCode } from "./providers.ts";
 import { NotFound, QuotaError, type TenantStore } from "./tenant-store.ts";
 
@@ -122,6 +122,8 @@ export function platformApi(o: PlatformOptions) {
     }
     return readings;
   };
+  // Whether this many bytes more fit under the level at which heavy work is refused; measured at once, not up to 5 s ago.
+  const room = (bytes: number) => heldMemory() + bytes <= o.memoryLimit * control.settings().thresholds.reject;
   // Backpressure: a bounded number of model turns at once; the rest wait briefly in order, then get a clear "busy".
   const turns = { running: 0, waiting: [] as (() => void)[], max: o.maxTurns ?? 12, queue: 100 };
   async function slot(): Promise<() => void> {
@@ -321,7 +323,7 @@ export function platformApi(o: PlatformOptions) {
       // Asked before the account is looked up, so the answer is the same for every email. Closed when the day's emails
       // left are only the share kept for password resets: a clear "full" instead of a code that never comes (E-12).
       if (o.signupOpen && !await o.signupOpen()) throw new HttpError(503, "New accounts are full for today. Try again tomorrow.");
-      const hash = await hashPassword(b.password);
+      const hash = await hashPassword(b.password, { room });
       const browser = codeBrowser(res);
       if (!accounts.accountForEmail(b.email)) deliver(b.email, accounts.issueCode("signup", b.email, { hash }, now(), browser), "signup");
       send(res, 200, { ok: true, next: "Enter the six-digit code we emailed you." }); return true;
@@ -351,7 +353,7 @@ export function platformApi(o: PlatformOptions) {
       limit([{ key: `login:source:${accounts.blind(source)}`, max: 30, window: 900_000 }, ...wide("login", 100, 900_000)], "Too many sign-in attempts. Wait 15 minutes and try again.");
       const found = accounts.passwordFor(b.email);
       // A browser that already signed in to this email hashes in the reserved slots, so a flood cannot keep it out.
-      const ok = await verifyPassword(b.password, found.hash, { reserved: known }); // same work when the email is unknown
+      const ok = await verifyPassword(b.password, found.hash, { reserved: known, room }); // same work when the email is unknown
       if (!ok || !found.account) {
         accounts.charge([{ key: mine, window: 900_000, units: 1, sliding: true }, { key: all, window: 3_600_000, units: 1, sliding: true }], now());
         throw new HttpError(401, "Wrong email or password.");
@@ -382,12 +384,13 @@ export function platformApi(o: PlatformOptions) {
       const problem = passwordProblem(b.password);
       if (problem) throw new HttpError(400, problem);
       limit([{ key: `reset:source:${accounts.blind(source)}`, max: 30, window: CHALLENGE_TTL }], "Too many attempts. Try again in 10 minutes.");
+      if (!room(HASH_BYTES)) throw new HttpError(503, "IMPEX is busy right now. Try again in a moment."); // before the code is used up
       const account = accounts.accountForEmail(b.email);
       const browser = sessionToken(req, CODE_COOKIE);
       const used = browser && accounts.useCode("reset", b.email, b.code, now(), browser);
       if (!used || !account) throw new HttpError(400, "That code is wrong, expired or already used.");
       // A right code proves the email: reserved hash slots. Ends every other session.
-      accounts.setPassword(account, await hashPassword(b.password, { reserved: true }), now());
+      accounts.setPassword(account, await hashPassword(b.password, { reserved: true, room }), now());
       if (control.isSuspended(account)) { res.setHeader("set-cookie", cookie("", 0, CODE_COOKIE)); throw new HttpError(403, "This account is suspended."); }
       res.setHeader("set-cookie", [cookie(accounts.startSession(account, now()), SESSION_TTL / 1000), cookie("", 0, CODE_COOKIE)]);
       send(res, 200, { ok: true }); return true;
@@ -492,7 +495,7 @@ export function platformApi(o: PlatformOptions) {
     if (path === "/api/account/delete") {
       const b = await input(req, S.deleteAccount);
       const pw = accounts.attach((db) => db.prepare("SELECT hash FROM passwords WHERE account = ?").get(account));
-      if (!pw || !await verifyPassword(b.password, String(pw.hash), { reserved: true })) throw new HttpError(401, "Wrong password.");
+      if (!pw || !await verifyPassword(b.password, String(pw.hash), { reserved: true, room })) throw new HttpError(401, "Wrong password.");
       accounts.delete(account); // cascades: sessions, conversations, messages, memory, search terms, jobs (usage counters expire within a day)
       provisioned.delete(account);
       try { o.onAccountDeleted?.(account); } catch { o.log("An account's iMessage data could not be removed."); }

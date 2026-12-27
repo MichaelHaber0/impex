@@ -35,7 +35,7 @@ const read = (req) => new Promise((resolve, reject) => {
 
 /**
  * @param {{ key: string, models: Array<{ name: string, sizeGB: number, license: string, verdict: string, tools?: boolean, keep?: boolean }>,
- *   ollama?: string, stateFile?: string, freeBytes?: () => number, reserveGB?: number, beatMs?: number, queueMax?: number, context?: number, log?: (line: string) => void }} o
+ *   ollama?: string, stateFile?: string, freeBytes?: () => number, reserveGB?: number, beatMs?: number, settleMs?: number, queueMax?: number, context?: number, log?: (line: string) => void }} o
  */
 export function createGateway(o) {
   if (!o.key || o.key.length < 32) throw new Error("the key must have 32 signs or more");
@@ -112,13 +112,19 @@ export function createGateway(o) {
 
   async function chat(req, res) {
     let body;
-    try { body = JSON.parse(await read(req)); } catch (e) { return json(res, e.status ?? 400, { error: e.status ? e.message : "not JSON" }); }
-    const model = catalog.get(body?.model);
-    if (!model) return json(res, 404, { error: `model "${String(body?.model).slice(0, 80)}" is not on this server's list` });
-    if (waiting >= (o.queueMax ?? 8)) return json(res, 503, { error: "the model server is busy: too many questions are waiting" });
     // The reader may have gone (IMPEX's own time limit): then the work stops here too, and the next in line starts.
     const gone = new AbortController();
     res.on("close", () => { if (!res.writableEnded) gone.abort(); });
+    let said;
+    try { said = await read(req); } catch (e) { return json(res, e.status ?? 400, { error: e.message }); }
+    // Not one byte before Caddy is done with sending: an answer that starts while Caddy still closes the question's body makes
+    // it drop the line, and Ubuntu's Caddy (2.6) then hands on what came so far as if it were whole (one in some thousand).
+    await new Promise((r) => setTimeout(r, o.settleMs ?? 500));
+    if (gone.signal.aborted) return;
+    try { body = JSON.parse(said); } catch { return json(res, 400, { error: "not JSON" }); }
+    const model = catalog.get(body?.model);
+    if (!model) return json(res, 404, { error: `model "${String(body?.model).slice(0, 80)}" is not on this server's list` });
+    if (waiting >= (o.queueMax ?? 8)) return json(res, 503, { error: "the model server is busy: too many questions are waiting" });
     // An answer can take minutes on two cores, and a silent line is cut on the way. White space before JSON is allowed, so
     // a space now and then keeps it open; that is why an error comes as {"error": ...} in a 200 from here on.
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "x-accel-buffering": "no" });
@@ -133,12 +139,12 @@ export function createGateway(o) {
         note(model.name);
         const options = body.options && typeof body.options === "object" ? body.options : {};
         const context = o.context ?? 16_384; // more does not fit beside the bigger models in 12 GB
-        const { status, text: said } = await question({
+        const { status, text: whole } = await question({
           model: model.name, messages: body.messages, stream: false, truncate: false,
           ...(Array.isArray(body.tools) ? { tools: body.tools } : {}), ...(body.think !== undefined ? { think: body.think } : {}),
           options: { ...options, num_ctx: Math.min(Number(options.num_ctx) || context, context) }, keep_alive: model.keep ? -1 : "30m",
         }, gone.signal);
-        try { JSON.parse(said); return said; } catch { return JSON.stringify({ error: `the model server gave no answer (HTTP ${status})` }); }
+        try { JSON.parse(whole); return whole; } catch { return JSON.stringify({ error: `the model server gave no answer (HTTP ${status})` }); }
       });
       log(`answered ${model.name} in ${Math.round((Date.now() - start) / 1000)} s`);
       res.end(text);

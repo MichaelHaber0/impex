@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImagePart } from "../models/types.ts";
-import { convert, CONVERT_LIMITS, inTurn, runOnFile } from "../shared/convert.ts";
+import { convert, CONVERT_LIMITS, fits, inTurn, runOnFile } from "../shared/convert.ts";
 import { officeWords } from "../shared/office-text.ts";
 import { checkWav } from "./call.ts";
 
@@ -104,6 +104,8 @@ const cutFile = (text: string) => (text.length > MEDIA_LIMITS.textFileChars ? `$
 /** The longer side of a page made into a picture: small print stays readable, and a vision model takes no more. */
 const PAGE_PIXELS = 1600;
 const PDF_PAGES = 40, OFFICE_BYTES = 6 * 1024 * 1024;
+/** Megabytes the reading of an Office file takes at most, inside this process (measured 2026-12-27: 19; E-2244). */
+const OFFICE_MB = 20;
 const isOffice = (a: TurnAttachment) => /officedocument\.(?:wordprocessingml|spreadsheetml|presentationml)/.test(a.mime) || /\.(?:docx|xlsx|pptx)$/i.test(a.name ?? "");
 /** A file that has to be opened by `documentText`: each costs the server work, so an account has a number of them a day. */
 export const isDocument = (a: TurnAttachment) => isOffice(a) || /^application\/pdf/.test(a.mime) || /\.pdf$/i.test(a.name ?? "");
@@ -116,6 +118,7 @@ export async function documentText(a: TurnAttachment, run: typeof spawn = spawn,
   const name = a.name ? `“${a.name.slice(0, 60)}”` : "that file";
   if (!isDocument(a)) return undefined;
   let text: string | undefined;
+  if (isOffice(a) && officeBytes <= OFFICE_BYTES && !fits(OFFICE_MB)) return { error: `I can't open ${name} right now. Send it again in a minute.` };
   if (isOffice(a)) { try { text = officeWords(a.bytes, officeBytes, MEDIA_LIMITS.textFileChars); } catch { return { error: `I couldn't open ${name}: it is damaged, protected or too large.` }; } }
   else text = await pdfText(a.bytes, run);
   if (text === undefined) return { error: `I can't read PDFs right now; send ${name} as text or a picture of the page.` };
@@ -138,11 +141,11 @@ const pdfText = (bytes: Buffer, run: typeof spawn): Promise<string | undefined> 
 /** A page made into a picture. "empty": it came out as one colour, so nothing is on it or its picture could not be drawn. "lost": it is there and could not be drawn. */
 export type DrawnPage = ImagePart | "empty" | "lost";
 /**
- * Megabytes for drawing one page, as in MEDIA_LIMITS. The first does for most scans. A progressive JPEG needs 28 to 40 and a JPEG 2000
+ * Megabytes for drawing one page, as in MEDIA_LIMITS, all of it kept free: with less a page can come out empty. The first does for most scans. A progressive JPEG needs 28 to 40 and a JPEG 2000
  * up to 128; with less its place on the page stays empty and pdftoppm still says that all went well. So a page with next to nothing on
  * it is drawn again with more, where all of that fits beside this service.
  */
-const DRAW = [MEDIA_LIMITS.pdf, [48, 48], [140, 140]] as const;
+const DRAW = [[24, 24], [48, 48], [140, 140]] as const;
 /** The most bytes of a page's JPEG with nothing on it (41 KB), and a line of words more. */
 const BARE = 45_000;
 

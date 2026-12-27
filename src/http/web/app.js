@@ -1249,8 +1249,8 @@ async function openChat(id, title) {
     $("title").textContent = title || "";
     toBottom(true);
     loadChats();
-  } catch {
-    toast("That conversation could not be opened");
+  } catch (e) {
+    toast(e.status === 422 ? e.message : "That conversation could not be opened", e.status === 422 ? 15000 : 3200);
   }
 }
 
@@ -1770,6 +1770,7 @@ async function renderView(view) {
       ["evening-recap", "Evening recap", "Every day at 21:00: what is waiting on you and what runs tomorrow. Silent when there is nothing.", "Evening recap for Michael"],
       ["weekly-improve", "Weekly self-improvement", "Once a week at 3:00: IMPEX studies its mistakes and other agents, then upgrades its skills and lessons.", "Improve yourself"],
       ["news-watch", "News watch", "Every day at 12:00: only stories that are new on the topics you follow. Silent when there is nothing new.", "News watch for Michael"],
+      ["waiting-emails", "Waiting emails", "Weekdays at 8:00: who waits for your answer by email, and who has not answered you for three days. Each one once; silent when there is nothing.", "Emails that wait for an answer"],
       ["model-health", "Model health", "Every day at 9:00: tells you when too few free models are working and what to do.", "Model health check"],
     ];
     const grid = el("div", "grid");
@@ -2745,12 +2746,16 @@ if (!token) {
     api("/v1/sessions/" + encodeURIComponent(S.session)).then(async (data) => {
       if (S.busy || msgs.childElementCount) return;
       showHello(data.messages.length === 0);
-      for (const m of data.messages.slice(-40)) {
+      for (const m of data.messages) {
         if (m.role === "user") addUser(m.text, undefined, m.at || null);
         else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true, at: m.at || null });
       }
       toBottom(true);
-    }).catch(() => { S.session = null; store.set("impex.session", null); });
+    }).catch((e) => {
+      if (e.status === 422) toast(e.message, 15000); // its file is damaged: he is told, and does not just find an empty chat (GitHub 325)
+      S.session = null;
+      store.set("impex.session", null);
+    });
   }
   box.focus({ preventScroll: true });
 }
@@ -3531,7 +3536,7 @@ const SC = { chats: [], on: null, open: false };
     setOpen(true);
     try {
       const data = await api("/v1/sessions/" + encodeURIComponent(session));
-      for (const m of data.messages.slice(-30)) (m.role === "user" ? userMsg(c, m.text) : itMsg(c, m.text));
+      for (const m of data.messages) (m.role === "user" ? userMsg(c, m.text) : itMsg(c, m.text));
       if (!c.title) { c.title = (data.messages.find((m) => m.role === "user") || {}).text?.slice(0, 40) || "Side chat"; paint(c); }
       if (data.busy) {
         // It is still working on something: show its answer when it comes.
@@ -3586,7 +3591,7 @@ const SC = { chats: [], on: null, open: false };
       const c = make(k.session, k.title);
       if (!c) break;
       api("/v1/sessions/" + encodeURIComponent(k.session)).then((data) => {
-        for (const m of data.messages.slice(-30)) (m.role === "user" ? userMsg(c, m.text) : itMsg(c, m.text));
+        for (const m of data.messages) (m.role === "user" ? userMsg(c, m.text) : itMsg(c, m.text));
       }).catch(() => close(c));
     }
     if (SC.chats.length) select(SC.chats[0]);

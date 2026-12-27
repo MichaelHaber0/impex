@@ -10,6 +10,7 @@ import { clockMissed } from "../shared/clock-words.ts";
 import { showsKept } from "../models/private-data.ts";
 import { marksFrom } from "../execution/handover.ts";
 import { RESCHEDULE, rescheduleTool, type Came } from "./reschedule.ts";
+import { shownWords } from "./words.ts";
 
 export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule", RESCHEDULE] as const; // safe without asking
 export const SCHEDULE_GROUP = "schedule";
@@ -157,7 +158,7 @@ export function scheduleTools(schedule: Schedule, came?: () => readonly Came[]):
       const jobs = schedule.list();
       showsKept(...jobs);
       const zone = localZone();
-      return jobs.length ? jobs.map((j) => `[${j.id}] ${j.trigger ? `${describeTrigger(j.trigger)}, checked ${describeRepeat(j)}` : `next ${localWhen(Date.parse(j.nextRunAt), zone)} (${localIso(Date.parse(j.nextRunAt), zone)}; ${describeRepeat(j)}${j.quiet ? ", watch" : ""})`}: ${j.message ? `send "${j.message}"` : j.objective}`).join("\n") : "No scheduled tasks.";
+      return jobs.length ? jobs.map((j) => `[${j.id}] ${j.trigger ? `${describeTrigger(j.trigger)}, checked ${describeRepeat(j)}` : `next ${localWhen(Date.parse(j.nextRunAt), zone)} (${localIso(Date.parse(j.nextRunAt), zone)}; ${describeRepeat(j)}${j.quiet ? ", watch" : ""})`}: ${j.message ? `send "${shownWords(j.message)}"` : j.objective}`).join("\n") : "No scheduled tasks.";
     },
   };
 

@@ -1,4 +1,5 @@
 // Composition root: the only module that knows about concrete providers.
+import { isDeepStrictEqual } from "node:util";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -49,6 +50,7 @@ import { groupsFor, wantsOwnFolder } from "./brain/intent.ts";
 import { makerGroups } from "./brain/deliverables.ts";
 import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
+import { nextCron } from "./scheduler/cron.ts";
 import { calendarApi, freeSlotsTool, googleSource, icsSource } from "./tools/builtin/google-calendar.ts";
 import { cameFrom, sayDueTodos, withTodos } from "./scheduler/reschedule.ts";
 import { SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./scheduler/tools.ts";
@@ -74,7 +76,8 @@ import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, runScript, t
 import { allowedHosts } from "./http/host-guard.ts";
 import { hideOwnSecrets } from "./config/own-secrets.ts";
 import { knowOwnDoor } from "./tools/builtin/own-door.ts";
-import { ownChangeNote, guardedRunner, type ProtectedOptions } from "./tools/builtin/protected.ts";
+import { fileWriteRefusal, ownChangeNote, guardedRunner, isOwnProgram, type ProtectedOptions } from "./tools/builtin/protected.ts";
+import { isInside, isSensitivePath } from "./tools/builtin/pc.ts";
 import { onLateChange, releaseOwn } from "./shared/own-files.ts";
 import { DELEGATION_DESCRIPTION, DELEGATION_GROUP, delegateTool, teamTool } from "./brain/delegate.ts";
 import { ultracodeTool } from "./brain/ultracode.ts";
@@ -112,6 +115,8 @@ import { SONG_DESCRIPTION, SONG_GROUP, songCall, songCheck, SongDesk, songTool }
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
+import { createFollowUps, createFollowUpStore, followUpTools, MORNING_LOOK, type FollowUpOptions, type FollowUps } from "./email/followups.ts";
+import { deliverLater, isNow, laterLabel, type LaterMail, type LaterResult, type LaterRun } from "./email/later.ts";
 import { createScans } from "./tools/scan.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
@@ -156,7 +161,8 @@ import { checkpoint } from "./self/checkpoint.ts";
 import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, type Runner } from "./self/tools.ts";
 import { createSafeword, type Safeword } from "./override/safeword.ts";
 import { guardChanged, LEVEL_FULL } from "./override/says.ts";
-import { sweepWord } from "./override/sweep.ts";
+import { sweepWord, withoutWord } from "./override/sweep.ts";
+import { cleanBackups } from "./recovery/backup.ts";
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
 import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./email/accounts.ts";
@@ -206,7 +212,11 @@ import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { linuxFence, programsOff, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
-import { setOpenCheck } from "./shell/opened.ts";
+import { setOpenCheck, setWriteWatch } from "./shell/opened.ts";
+import { createChanges, type Changes } from "./undo/changes.ts";
+import { recordStores, TOUCHES } from "./undo/stores.ts";
+import { backupTools } from "./tools/builtin/backup.ts";
+import { undoCommand, undoTools, UNDO_DESCRIPTION, UNDO_GROUP } from "./undo/tools.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, pcFetch, serverShellTool, tellPc } from "./bridge.ts";
 import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
@@ -345,6 +355,12 @@ export interface App {
   lists: ListStore;
   /** Puts what there is to say about due to-dos into the schedule; the loop that runs the schedule calls it (ADR-0422). */
   dueTodos?(): void;
+  /** What IMPEX changed in his files and its own records, for "undo that" (E-2232). */
+  changes?: Changes;
+  /** Sends a mail he ordered for later, when its time has come (E-2229). */
+  sendLater?(m: LaterMail, o: LaterRun): Promise<LaterResult | undefined>;
+  /** The look at mails that wait for an answer, for its scheduled jobs (E-2230). */
+  followUps?: FollowUps;
   /** Pop-up questions for Michael that a task is waiting on (ADR-0051). */
   prompts: Prompts;
   /** A Google access token (Gmail, Drive, Calendar) when Michael's Google account is connected. */
@@ -947,7 +963,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
 
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
-  const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
+  const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now, (detail) => logger.warn("session_damaged", { detail }));
   const lists = reloading(path.join(config.dataDir, "lists.json"), () => createLists(path.join(config.dataDir, "lists.json")));
   /** E-93: the conversation, or the task it runs in, already holds Michael's private business data, so private notes may be shown in it. */
   function sessionHoldsPrivate(id?: string): boolean {
@@ -1043,15 +1059,25 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // Not to the chat where he reads the answer anyway.
     alert: (text, not) => void notifier.notify(text, { title: "IMPEX: your safeword", kind: "alert", urgent: true, ...(not === "imessage" ? { skipChannels: ["photon"] } : {}) }).catch(() => {}),
     forget: (word, since) => {
-      const work = sweepWord({ dir: config.dataDir, word, ...(since ? { since } : {}), warn: (detail) => logger.warn("safeword_cleaning", { detail }) }).then((r) => {
-        if (!r.places) return;
-        logger.info("safeword_cleaned", { places: r.places, files: r.files, left: r.common });
-        if (since && !r.common) return; // a later look: the log is enough
-        const text = r.common
-          ? `Your safeword stands ${r.places} times in what I have saved, so it is a word you use. I left those texts as they are. A rarer word is safer: say "change my safeword".`
-          : `Your safeword stood in what I had saved before (chats, notes, logs), and I took it out of ${r.places} place${r.places === 1 ? "" : "s"}. What your phone and other apps keep of those messages is out of my reach: delete them there, or change your safeword.`;
-        void notifier.notify(text, { title: "IMPEX: your safeword", kind: "message" }).catch(() => {});
-      });
+      const work = (async () => {
+        const r = await sweepWord({ dir: config.dataDir, word, ...(since ? { since } : {}), warn: (detail) => logger.warn("safeword_cleaning", { detail }) });
+        // The backups hold what stood there before, and one of them put back would bring it again (ADR-0419).
+        const copies = r.common ? { cleaned: 0, removed: 0, left: 0 } : await cleanBackups({ dataDir: config.dataDir, dir: config.backups.dir, clean: withoutWord(word), ...(since ? { since } : {}) });
+        const n = (k: number, what: string) => `${k} ${what}${k === 1 ? "" : "s"}`, where = [r.places ? n(r.places, "place") : "", copies.cleaned ? n(copies.cleaned, "backup") : ""].filter(Boolean).join(" and ");
+        if (where || copies.removed) {
+          logger.info("safeword_cleaned", { places: r.places, files: r.files, left: r.common, backups: copies.cleaned, backupsRemoved: copies.removed, backupsLeft: copies.left });
+          const text = r.common
+            ? `Your safeword stands ${r.places} times in what I have saved, so it is a word you use. I left those texts as they are. A rarer word is safer: say "change my safeword".`
+            : [
+              where ? `Your safeword stood in what I had saved before (chats, notes, logs), and I took it out of ${where}.` : "",
+              copies.left ? `It may still be in ${n(copies.left, "backup")} that I could not read or write anew just now. I try again the next time you say it.` : "",
+              copies.removed ? `I also found ${n(copies.removed, "damaged backup")} that could not be put back any more, and deleted ${copies.removed === 1 ? "it" : "them"}, because your safeword may be in there.` : "",
+              "What your phone and other apps keep of those messages is out of my reach: delete them there, or change your safeword.",
+            ].filter(Boolean).join(" ");
+          if (!since || r.common) void notifier.notify(text, { title: "IMPEX: your safeword", kind: "message" }).catch(() => {}); // a later look: the log is enough
+        }
+        if (copies.left) throw new Error(`${n(copies.left, "backup")} could not be written anew`); // so it is not marked as done
+      })();
       background(work, "safeword_cleaning");
       return work;
     },
@@ -1098,7 +1124,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (!t) return localScheduleService(schedule, cameHere);
     return remoteScheduleService({
       local: schedule, send: sshTransport(t), logger, now,
-      keepLocal: (j) => workflows.list().some((w) => w.scheduleId === j.id), // workflows are this PC's (data/workflows.json)
+      keepLocal: (j) => j.mail !== undefined || j.check !== undefined || workflows.list().some((w) => w.scheduleId === j.id), // workflows are this PC's (data/workflows.json)
     });
   })();
   const vault = createSecretVault(path.join(config.dataDir, "vault.json"), { seal: overrides.vaultSeal ?? windowsSealer() ?? serverKeySealer() });
@@ -1175,23 +1201,60 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   const scans = createScans((req) => router.complete(req)); // scanned pages and photos of paper (E-2226)
+  const sentLedger = createSentLedger(path.join(config.dataDir, "email-sent.json"), now, (detail) => logger.warn("sent_ledger_damaged", { detail }));
+  const laterSends = {
+    same: (m: LaterMail) => { const j = schedule.list().find((x) => x.mail?.address === m.address && isDeepStrictEqual(x.mail.mail, m.mail)); return j && { id: j.id, at: Date.parse(j.nextRunAt) }; },
+    add: (at: number, m: LaterMail) => schedule.add({ objective: laterLabel(m), message: laterLabel(m), mail: m, at, repeat: "none" }),
+    ...(schedules.remote ? { note: "It goes out from this computer, which must be on then; up to 12 hours late it still goes, after that I ask him." } : {}),
+  };
+  const sendLater = async (m: LaterMail, o: LaterRun) => {
+    const call = { tool: "email_send", input: { account: m.address, ...m.mail }, risk: "consequential" as const };
+    const r = await deliverLater(m, { accounts: mailAccounts, ledger: sentLedger, now, held: () => { const h = gate.check(call); return h?.his ? `It is held, because ${h.his}.` : h?.text; } }, o);
+    if (r?.state !== "sent") return r;
+    gate.ran?.(call, true);
+    try { recordEmail(contacts, [m.mail.to, m.mail.cc].filter(Boolean).join(", "), m.mail.subject, config.email.address, false); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
+    return r;
+  };
+  // Who waits for an answer, by mail (E-2230): its morning look is off until he switches it on.
+  const morningLook = () => schedule.list().find((j) => j.check && !j.check.thread);
+  const followUpOptions: FollowUpOptions = {
+    accounts: mailAccounts, now,
+    store: createFollowUpStore(path.join(config.dataDir, "followups.json"), now, (detail) => logger.warn("followups_damaged", { detail })),
+    nameFor: (email) => contacts.resolve(email)?.name,
+    own: () => [...config.email.owner, ...(config.email.address ? [config.email.address] : []), ...mailAccounts.list().flatMap((a) => (a.address ? [a.address] : []))],
+    muted: (from) => Boolean(mutes.muted(from)),
+    jobs: {
+      morning(hour) {
+        const cron = `0 ${hour} * * 1-5`, on = morningLook();
+        if (on?.cron === cron) return { at: Date.parse(on.nextRunAt), already: true };
+        if (on) schedule.cancel(on.id);
+        const at = nextCron(cron, now());
+        schedule.add({ objective: MORNING_LOOK, message: MORNING_LOOK, check: { kind: "followups" }, at, repeat: "none", cron, private: true });
+        return { at, already: false };
+      },
+      stopMorning() { const on = morningLook(); return on !== undefined && schedule.cancel(on.id); },
+      again: (at, w) => void schedule.add({ objective: w.words, message: w.words, check: w.check, at, repeat: "none", private: true }),
+      forget(thread, account) { for (const j of schedule.list()) if (j.check?.thread?.id === thread && j.check.thread.account === account) schedule.cancel(j.id); },
+      ...(schedules.remote ? { note: "This computer does it, so it must be on then." } : {}),
+    },
+  };
+  const followUps = createFollowUps(followUpOptions);
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
     // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
-    const ledger = createSentLedger(path.join(config.dataDir, "email-sent.json"), now, (detail) => logger.warn("sent_ledger_damaged", { detail }));
-    const mail = access.gmail ? emailTools(mailAccounts, { ledger, scans, saveIn: path.resolve("workspace", "downloads"), ...(config.email.address ? { selfAddress: config.email.address } : {}) }).map((t) => t.name !== "email_send" ? t : {
+    const mail = access.gmail ? emailTools(mailAccounts, { ledger: sentLedger, later: laterSends, scans, saveIn: path.resolve("workspace", "downloads"), ...(config.email.address ? { selfAddress: config.email.address } : {}) }).map((t) => t.name !== "email_send" ? t : {
       ...t,
-      run: async (i: { to: string; cc?: string; subject: string }, ctx: Parameters<typeof t.run>[1]) => {
+      run: async (i: { to: string; cc?: string; subject: string; at?: string }, ctx: Parameters<typeof t.run>[1]) => {
         const out = await t.run(i, ctx);
+        if (i.at && !isNow(i.at)) return out; // he has not written to them yet
         try { recordEmail(contacts, [i.to, i.cc].filter(Boolean).join(", "), i.subject, config.email.address, ctx.tainted === true); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
         return out;
       },
     }) : [];
     const drive = driveTools((signal) => client.token(signal), { backupFile: path.join(config.dataDir, "vault.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
       .filter((t) => t.name === "drive_vault_backup" ? access.driveFile : access.driveRead);
-    return [...mail, ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch) : [])];
+    return [...mail, ...(access.gmail ? followUpTools(followUps, followUpOptions).map(restrain) : []), ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch) : [])];
   }
-  const legacyGoogleTools = legacyGmail ? googleTools(legacyGmail) : [];
   // Work IMPEX would give itself (ADR-0086): a reminder, task, goal or list item Michael did not ask for needs his yes
   // at every autonomy level, a run nobody watches cannot create one, and each of IMPEX's own ideas is counted and told.
   const ownIdeas = createInitiativeLedger(path.join(config.dataDir, "initiative.json"), now);
@@ -1203,6 +1266,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const DESCRIBE: Record<string, { kind: InitiativeKind; describe: (i: Record<string, unknown>) => string }> = {
     schedule_task: { kind: "schedule", describe: (i) => `${i.cron || i.repeat || i.every_minutes || i.trigger ? "a repeating task" : "a reminder"}: ${String(i.message ?? i.objective ?? "")}` },
     start_goal: { kind: "goal", describe: (i) => `a background goal "${String(i.title ?? "")}"` },
+    followup_set: { kind: "schedule", describe: (i) => (i.as === "later" ? "a later look at an email" : i.as === "morning_check_on" ? "a morning check of emails that wait" : `mark emails as ${String(i.as)}`) },
     list_add: { kind: "list", describe: (i) => `add to the ${String(i.list ?? "to-do")} list: ${Array.isArray(i.items) ? i.items.join(", ") : ""}` },
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1218,6 +1282,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       },
     }) : t;
   };
+  const legacyGoogleTools = legacyGmail ? googleTools(legacyGmail) : [];
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now, asked: () => {
     // His own words for this task and, when he says yes to it, the question IMPEX asked; never the rest of its message or what he said before.
@@ -1344,6 +1409,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
   };
   const webSearch = createWebSearch(searchService);
+  // What IMPEX changes in his files and its own records, so that "undo that" can take it back (E-2232, ADR-0418).
+  const ownFolder = path.resolve("workspace");
+  const changes = createChanges({
+    dir: config.dataDir, now, touches: TOUCHES, stores: recordStores({ lists, memory, contacts, skills, schedule, now }),
+    skips: (file) => isInside(config.dataDir, file) || isOwnProgram(selfRoot, file),
+    secret: isSensitivePath,
+    refusal: (file) => fileWriteRefusal({ selfRoot, dataDir: config.dataDir }, file),
+    warn: (event, detail) => logger.warn(event, { detail: logger.redact(detail).slice(0, 200) }),
+  });
+  setWriteWatch((file) => changes.writing(file));
   const tools = createToolRegistry([
     ...ruleTools(directives, { now, businesses: () => businessIds() }),
     ...research.tools,
@@ -1386,7 +1461,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...pc.map(guardFolder), ...code.map(guardFolder), ...(selfOn ? selfEdit : []), ...(customTools?.tools ?? []), ...(adapterStore ? adapterTools(adapterStore) : []), ...(overrides.extraTools ?? []),
     ...workspace.map((t) => inItsDescription(t, (id) => workspaceStore.forTenant("owner").get(id))), ...webTools, ...siteBuilder, ...bizops, ...maintenanceTools(maintenance, { onChange: () => maintenanceJob.wake() }).map(restrain),
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect) });
+    ...undoTools(changes, { now, inside: (file) => isInside(ownFolder, file) && !isSensitivePath(file) }),
+  ], { guard: placed, hooks: scopedHooks, paid: paidAllowed, conceal: (text) => hideOwnSecrets(text, protect), around: (tool, run) => changes.around(tool, run) });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
@@ -1427,6 +1503,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(SONG_GROUP, SONG_DESCRIPTION);
   tools.describeGroup(LINKS_GROUP, LINKS_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
+  tools.describeGroup(UNDO_GROUP, UNDO_DESCRIPTION);
   tools.describeGroup(SHORTCUTS_GROUP, SHORTCUTS_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
@@ -1776,7 +1853,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const wanted = groupsFor(objective, tools.groups());
       return [...wanted, ...makerGroups(objective, wanted, tools.groups())];
     },
-    command: (text, { freeOnly }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) }),
+    command: async (text, { freeOnly, sessionId }) => goalCommand(goals, text, { now, freeOnly, halted: () => Boolean(halt.refusal("background")) })
+      // After an email or anything else that left the computer, "undo that" may mean that: the model says what can be done.
+      ?? (halt.refusal("background") ? undefined : undoCommand(changes, sessionId, text, (recorded) => lastRecord.get(sessionId)?.steps.some((s) =>
+        s.ok && (!recorded.has(s.tool) || (s.tool === "email_send" && isNow((s.input as { at?: string } | undefined)?.at ?? ""))) && tools.get(s.tool)?.risk === "consequential") === true)),
     // "Your workspace" is his folder; the group of that name is a separate store (E-1542). Without his folder it is the right place.
     groupMisfit: (group, objective) => group === WORKSPACE_GROUP && hostOn && wantsOwnFolder(objective)
       ? `the "${WORKSPACE_GROUP}" tools are IMPEX's own separate sandbox; files made there do not land in the user's folder. His workspace folder is ${path.resolve("workspace")}: write there with write_code or edit_code and test with run_checks, which you already have. Load this group again only if the job needs a sandbox, a Word, Excel, PowerPoint, PDF or ZIP file, or a website.`
@@ -1839,7 +1919,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         // A test of his models is run by IMPEX itself: a model that is asked for it may be the one that is down (E-1840).
         const test = h?.unattended || h?.resume || h?.images?.length ? undefined : asksForModelTest(said);
         if (test) return await testModels(session, said, test, h);
-        const reply = await handle(session, said, h && remembering(h.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h));
+        const reply = await changes.inTurn(session.id, () => handle(session, said, h && remembering(h.inbox ? { ...h, inbox: () => h.inbox!().map(safeword.clean) } : h)));
         if (reply.private) privateWords.note(reply.text);
         const own = guardChangesIn(reply.steps, selfRoot);
         return { ...reply, text: safeword.hide(reply.text), ...(own.length ? { notices: [...reply.notices, guardChanged(own)] } : {}) };
@@ -2001,7 +2081,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     dive, config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workspaces: workspaceStore.forTenant("owner"), workspaceOutputs, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, dueTodos: () => sayDueTodos(lists, schedule, now()), webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, changes, sendLater, followUps, dueTodos: () => sayDueTodos(lists, schedule, now()), webPush, approvals, askMichael, settings, autonomy, voice, calls, browser, connections, connectionSetup, observer,
     mailAccounts, processes, hands, contactNamed: (name) => contacts.resolve(name), contactPhoneConfirmed: (id, number) => contacts.confirmPhone(id, number),
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },
@@ -2171,6 +2251,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
   })]);
   tools.add(dashboardTools(app));
+  tools.add(backupTools({ dataDir: config.dataDir, dir: config.backups.dir, now, group: DASHBOARD_GROUP, restart: (note) => app.restart(note) }));
   tools.add(ownModelTools({
     on: () => registry.has("modelhost"),
     list: async () => { const p = freeOn.find((x) => x.id === "modelhost"); if (p) await discoverFree(p); return hostModels; },
@@ -2200,9 +2281,10 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
         // An `npx <package>` server runs from its copy in ~/impex-tools when there is one (no registry download).
         const local = "command" in raw ? preferLocalInstall(raw) : raw;
         let cfg = local;
-        const inner = "command" in local && process.env.IMPEX_INTERNAL_BROWSER !== "off" ? useInternalBrowser(local, app.browser.endpoint) : local;
-        if (inner !== local) {
-          try { await app.browser.ensure(); cfg = inner; } catch (e) { app.logger.warn("browser_failed", { detail: e instanceof Error ? e.message : String(e) }); }
+        const wanted = "command" in local && process.env.IMPEX_INTERNAL_BROWSER !== "off" && useInternalBrowser(local, app.browser.endpoint) !== local;
+        if (wanted && "command" in local) {
+          // The address is read after the start: it moves when another program sits on the usual port (E-2235).
+          try { await app.browser.ensure(); cfg = useInternalBrowser(local, app.browser.endpoint); } catch (e) { app.logger.warn("browser_failed", { detail: e instanceof Error ? e.message : String(e) }); }
         }
         // Closed with IMPEX from the moment it runs: one that had not answered yet kept a start that had failed alive (E-1557).
         const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000), started: (c) => app.onClose(() => c.close()) });
