@@ -43,23 +43,26 @@ test("ADR-0415: Vaaya and OrcaRouter: chat models at zero only, no router, voice
   ]), ["deepseek/deepseek-v4.1-flash-1214-free", "z-ai/glm-5.3-flash-free"]);
 });
 
-test("ADR-0415: none of the three gets private data, none serves the public line, all are in the order, and their texts ask for no card", () => {
+test("ADR-0415: none of the three gets private data, only Zro is kept from the public line, all are in the order, and their texts ask for no card", () => {
   const env = Object.fromEntries(NEW.map((id) => [`IMPEX_BROKER_${freeProvider(id)!.keyEnv}`, "key-000000000000"]));
   for (const id of NEW) {
     assert.equal(keepsDataPrivate(id), false, id);
     assert.equal(PROVIDER_TERMS[id].verdict, "ok", id);
-    assert.equal(freeProvider(id)!.ownerOnly, true, id);
-    assert.equal(modelTransports(env).has(id), false, id);
+    assert.equal(freeProvider(id)!.ownerOnly === true, id === "zro", id);
+    assert.equal(modelTransports(env).has(id), id !== "zro", id);
     assert.ok(DEFAULT_MODEL_ORDER.includes(id), id);
     assert.match(freeProvider(id)!.keyUrl!, /no card/, id);
   }
-  const r: ProbeResult = { provider: "vaaya", model: "openai/gpt-oss-120b:free", status: "answered", tools: true, vision: false, keyed: true, dataUse: "unknown", privateOk: false, ms: 1, at: "2026-12-26T00:00:00Z" };
-  const { file, notes } = buildBrokerFile([r], { today: "2026-12-26", allow: ["vaaya"] });
-  assert.equal(file.providers.some((p) => p.provider === "vaaya") || file.models.some((m) => m.provider === "vaaya"), false);
-  assert.match(notes.join("\n"), /vaaya: left out/);
+  const r = (provider: string, model: string): ProbeResult => ({ provider, model, status: "answered", tools: true, vision: false, keyed: true, dataUse: "unknown", privateOk: false, ms: 1, at: "2026-12-27T00:00:00Z" });
+  const { file, notes } = buildBrokerFile([r("zro", "deepseek-v4.1-flash"), r("vaaya", "openai/gpt-oss-120b:free"), r("orcarouter", "z-ai/glm-5.3-flash-free")], { today: "2026-12-27", allow: ["zro", "vaaya", "orcarouter"] });
+  assert.deepEqual(file.providers.map((p) => [p.provider, p.endUsers, p.trainsOnPrompts]), [["orcarouter", "allowed", "unknown"], ["vaaya", "allowed", "unknown"]]);
+  assert.equal(file.models.some((m) => m.provider === "zro"), false);
+  assert.match(notes.join("\n"), /zro: left out/);
+  // Both lines use one account: the public one takes at most about half of its day.
+  assert.ok(file.providers.find((p) => p.provider === "orcarouter")!.pool.requestsPerDay <= 30 && file.providers.find((p) => p.provider === "vaaya")!.pool.tokensPerDay <= 120_000);
   // Zro's free and paid use share one model name: only an account without credit keeps it at $0.
   assert.match(`${freeProvider("zro")!.keyUrl} ${freeProvider("zro")!.free}`, /no credit.*without card and credit/);
-  assert.ok(FREE_PROVIDERS.filter((p) => p.ownerOnly && !p.outside).every((p) => NEW.includes(p.id as (typeof NEW)[number])));
+  assert.ok(FREE_PROVIDERS.filter((p) => p.ownerOnly && !p.outside).every((p) => p.id === "zro"));
 });
 
 test("E-2180: OpenCode Zen's scoring model and the one with another API are left out", () => {
