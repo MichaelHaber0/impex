@@ -120,6 +120,8 @@ export const STOPPED_BEFORE = "[IMPEX - automatic note, not a message from Micha
 const NO_WORDS = 'None of my models gave me an answer to that. Say "try again" and I\'ll ask them once more.';
 const GOES_ALONG = "[IMPEX - automatic note, not a message from Michael] Your answer above goes out together with your next one, so do not repeat it. Answer his new message.";
 
+/** A run without anybody to ask went round in circles until it was ended (GitHub 231). */
+const NOBODY_ASKED = "Do not make this call again: use a tool that needs no approval (write_file makes missing folders itself), or end now and say what is left for him to allow in his chat with you.";
 /** What the model is told when Michael was asked and said neither yes nor no. */
 const DECLINED = "Michael declined this action. Do not retry it; ask what he wants instead.";
 const UNANSWERED = {
@@ -2193,7 +2195,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           opts.logger.info("governor_refused", { taskId: record.id, tool: call.name });
         } else if (verdict.decision === "ask" && tool) {
           if (declined.has(signature)) { approved = false; result = { text: DECLINED, isError: true }; } // he is not asked the same twice (GitHub 294)
-          else if (!opts.approve) result = { text: `Denied: ${review ? ruleWords(verdict.reason) : verdict.reason} No approval channel is available here.`, isError: true };
+          else if (!opts.approve) result = { text: `Denied: ${review ? ruleWords(verdict.reason) : verdict.reason} No approval channel is available here. ${NOBODY_ASKED}`, isError: true };
           else {
             const pressed = () => controlsOf(tool, valid.input, true), controls = pressed();
             const question: ApprovalRequest = { tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason, about: tool.description, ...(controls?.length ? { controls } : {}), ...(valid.ok && tool.inHisWords ? { named: tool.inHisWords(valid.input) } : {}), signal,
