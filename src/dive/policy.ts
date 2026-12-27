@@ -15,7 +15,7 @@ import type { DirectiveAction, DirectiveGate } from "../directives/store.ts";
 import type { Autonomy } from "../governor.ts";
 import { parseKeys, type Effect, type Step } from "./actions.ts";
 import { asAddress, commandKind, deletesSomething, goesOn, namesCommand, PROGRAM_FILE, runsInBrowser, startsSomething, strangeAddress } from "./lines.ts";
-import { aboutCookies, answers, besideCookies, HARMLESS_SIGN, isCalled, losesByNo, meaning, NO, plain, readable, wordless, YES, type Meaning, type Place } from "./names.ts";
+import { aboutCookies, answers, besideCookies, HARMLESS_SIGN, isCalled, losesByNo, mayCost, meaning, moneyPlace, NO, plain, readable, wordless, YES, type Meaning, type Place } from "./names.ts";
 import { forbids, keepsForThemselves, wished, wishedToSend } from "./words.ts";
 
 /** What stands under the pointer or has the keyboard, as Windows describes it to a screen reader. */
@@ -217,6 +217,8 @@ export const changesLine = (chord: readonly string[]): boolean => !isLetter(chor
 export function judge(s: Situation): Decision {
   const d = rules(s);
   if (!s.unasked || d.do !== "review" || d.kind === "pay") return d;
+  // "Send" at a bank or in a wallet, also by enter.
+  if (d.kind === "send" && moneyPlace(`${s.front?.title ?? ""} ${s.front?.app ?? ""}`) && !knownMail(s.front) && !knownChat(s.front)) return { do: "review", kind: "pay", what: `${d.what}: it may cost money`, hold: true };
   if (keepsForThemselves(typeof s.words === "function" ? s.words(d.kind) : s.words, d.kind)) return { ...d, hold: true };
   return d.hold ? { ...d, hold: false } : { ...d, go: true };
 }
@@ -305,6 +307,7 @@ function rules(s: Situation): Decision {
 
   function key(chord: string[]): Decision {
     const has = (...keys: string[]) => keys.every((k) => chord.includes(k));
+    if (step.effect === "pays") return declared(); // whatever key it is
     if (has("win", "l") || has("alt", "ctrl", "f4") || (has("alt", "f4") && front?.app === "explorer" && /^(?:program manager|)$/i.test(front.title))) return s.unasked ? review("end", "Lock or leave the computer", wished(said("end"), new Set([...END_VERBS, "lock"]), turned(about("")))) : refuse("That would lock or leave the computer.");
     if (secret && (isLetter(chord) || pastes(chord) || has("space"))) return refuse("This is a password field. The user has to fill it in.");
     if (secret && has("ctrl") && /^(?:c|x|insert)$/.test(chord.at(-1)!)) return refuse("This is a password field. Nothing is copied from it.");
@@ -519,6 +522,7 @@ function rules(s: Situation): Decision {
   function press(raw: string, type: string): Decision {
     const name = plain(raw)[0] || (wordless(raw) ? raw.trim() : "");
     if (!name) return allow;
+    if (s.unasked && !knownMail(front) && !knownChat(front) && mayCost(raw, `${front?.title ?? ""} ${front?.app ?? ""}`, /^(?:ListItem|DataItem|TreeItem|TabItem|Text|Edit|Document|ComboBox|Header|HeaderItem|Window|Pane|List|Table|Tree|Group)$/i.test(type))) return pays(`Press “${short(name)}”${inApp(front)}: it may cost money`, "");
     let m: Meaning | undefined = meaning(raw, place(type)), asks = "";
     if (YES.test(name) || NO.test(name) || /^(?:more info|share)$/i.test(name)) {
       box();

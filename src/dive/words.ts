@@ -124,12 +124,21 @@ const KEPT: Record<string, string> = {
   send: "send|post|publish|submit|share|reply|press", delete: "delete|remove|erase|wipe|discard|uninstall|empty", run: "run|start|execute|launch|install|open",
   grant: "allow|install|accept|enable|grant|approve|share|add", address: "open|visit|load|go to", end: "shut|restart|reboot|sign|log|turn|lock|leave|end|hang|cancel|close",
 };
-/** "I'll delete them myself", "don't install anything": the last press of this kind stays theirs, however few questions they want. */
+/** "Ask me first", "show it to me before", "once I say so", "leave that to me": for a step of any kind. */
+const FIRST_THEM = new RegExp([
+  String.raw`\b(?:ask|consult|check with|wait for|confirm with) me\b`, String.raw`\bshow (?:it |this |that |them |these |those )?(?:to )?me\b.{0,30}\b(?:first|before)\b|\bshow (?:it|this|that|them) to me\b`,
+  String.raw`\b(?:until|till|unless|once|when|after|as soon as|before) i(?:['’]ve| have)? (?:say|said|tell|told|give|okay|ok|approve|confirm|look|looked|check|checked|see|seen|read|review|reviewed|agree|allow)\b`,
+  String.raw`\blet me (?:\w+ )?(?:look|check|see|read|review|decide|approve|do)\b|\bso (?:that )?i can (?:\w+ )?(?:check|look|see|read|review|decide|approve|send|do)\b`,
+  String.raw`\bleave (?:\w+ ){0,3}(?:to|for) me\b|\bi(?:['’]?ll| will)? do (?:the (?:last|final) (?:step|press|click|bit|part)|the rest|(?:it|that|this) myself)\b|\b(?:stop|wait|pause|hold (?:off|on)) (?:right |just )?(?:before|with|on)\b`,
+].join("|"), "i");
+const ONLY_A_DRAFT = /\b(?:only|just)(?: \w+){0,2} (?:a )?drafts?\b|\b(?:just|only) (?:draft|prepare|write)\b|\bdrafts? only\b|\bready to (?:send|post|submit|go)\b/i;
+/** "I'll delete them myself", "don't install anything", "but ask me first": the last press of this kind stays theirs, however few questions they want. */
 export function keepsForThemselves(words: string, kind: string): boolean {
   const verbs = KEPT[kind];
   if (!verbs) return false;
-  const theirs = new RegExp(`\\b(?:don['’]?t|do not|never|not|i['’]?ll|i will|let me|i want to) (?:\\w+ ){0,3}?(?:${verbs})\\b`, "i");
-  return current(words).map(read).some((l) => theirs.test(l) || (kind === "send" && THEMSELVES.test(l.replace(/\b(?:to|for|with|about|send|mail|e-?mail|text|message) myself\b/gi, ""))));
+  const doing = verbs.replace(/\w+(?: \w+)?/g, (v) => `${v.split(" ")[0]!.replace(/e$/, "")}\\w*ing`);
+  const theirs = new RegExp(`\\b(?:don['’]?t|do not|never|not|i['’]?ll|i will|let me|i want to) (?:\\w+ ){0,3}?(?:${verbs})\\b|\\b(?:no|without|before|not) (?:\\w+ ){0,2}?(?:${doing})\\b|(?:^|, ?|\\band )i (?:${verbs}) (?:it|that|them|this)\\b`, "i");
+  return current(words).map(read).some((l) => theirs.test(l) || FIRST_THEM.test(l) || (kind === "send" && (ONLY_A_DRAFT.test(l) || THEMSELVES.test(l.replace(/\b(?:to|for|with|about|send|mail|e-?mail|text|message) myself\b/gi, "")))));
 }
 
 /** Did they ask for a message to go out? `by`: the button when it is one of another kind than Send. */

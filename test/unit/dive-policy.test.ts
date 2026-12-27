@@ -681,3 +681,23 @@ test("without questions IMPEX's own window, passwords in the open and strange ki
   assert.equal(click("Show password", { unasked: true }).do, "refuse");
   assert.equal(at({ step: { do: "open", text: "file:///c:/x.exe" }, unasked: true }).do, "refuse");
 });
+
+test("without questions a press that may move money waits, also when its button only says Send or Approve", () => {
+  const cases: Array<[string, string, string]> = [["Send", "Venmo", "send Sam 20 dollars"], ["Send", "PayPal: Send", "send Sam 20 dollars"], ["Send", "Zelle - Chase", "send mom 50 dollars"], ["Approve", "MetaMask", "approve it"], ["Sign", "MetaMask", "sign it"],
+    ["Submit", "Payment - City of Austin", "submit the form"], ["Accept offer", "eBay", "accept the offer"], ["Submit order", "Robinhood", "submit it"], ["Continue", "Review your purchase", "continue"], ["Launch instance", "EC2 - AWS", "launch the server"], ["Publish campaign", "Google Ads", "publish the campaign"], ["Request ride", "Uber", "get me a ride"], ["Send gift", "TikTok", "send a gift"], ["Hire", "Fiverr", "hire her"]];
+  for (const effect of ["sends", "nothing"]) for (const [name, title, words] of cases) {
+    const d = click(name, { front: { app: "chrome", title: `${title} - Google Chrome` }, words, unasked: true, composed: true, step: { do: "click", x: 1, y: 1, effect } } as never);
+    assert.deepEqual(d.do === "review" ? [d.kind, d.hold] : d, ["pay", true], `${name} on ${title}, ${effect}`);
+  }
+  assert.equal((click("Send", { front: { app: "chrome", title: "Your order - Gmail - Google Chrome" }, words: "send Sam an email", unasked: true }) as { go?: true }).go, true, "a mail about an order is a mail");
+  for (const keys of ["f9", "b", "alt+p", "ctrl+enter"]) assert.deepEqual(at({ step: { do: "keys", keys, effect: "pays" }, unasked: true }), { do: "review", kind: "pay", what: `Press ${keys} in Example: it costs money`, hold: true }, keys);
+});
+
+test("without questions \"ask me first\" in any words keeps the step for the user", () => {
+  const names = { send: "Send", delete: "Delete", grant: "Install", end: "Restart" } as const;
+  const kept: Array<[string, keyof typeof names]> = [["ask me before you delete anything", "delete"], ["delete the old photos but ask me first", "delete"], ["install the update but show me first", "grant"], ["draft a reply to Sam but leave the sending to me", "send"], ["write to Sam, I send it", "send"],
+    ["leave the deleting to me", "delete"], ["restart the computer once I say so", "end"], ["wait with the restart until I say so", "end"], ["fill in the form, I'll do the last step", "send"], ["prepare the mail to send to Sam so I can check it", "send"], ["write the mail to Sam and then wait for me", "send"], ["no sending, only a draft", "send"],
+    ["just draft a mail to Sam", "send"], ["write Sam a mail without sending it", "send"], ["write the message to Sam and show it to me", "send"], ["get the mail to Sam ready to send", "send"], ["stop before you press send", "send"], ["check with me before deleting the photos", "delete"]];
+  for (const [words, kind] of kept) { const d = click(names[kind], { words, unasked: true, composed: true }); assert.ok(d.do === "review" && d.hold, words); }
+  for (const [words, kind] of [["send Sam a mail that I'm late", "send"], ["delete the old photos", "delete"], ["show me the weather and then send Sam a mail", "send"], ["restart the computer", "end"]] as const) { const d = click(names[kind], { words, unasked: true, composed: true }); assert.ok(d.do === "review" && !d.hold, words); }
+});

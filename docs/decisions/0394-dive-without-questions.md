@@ -13,8 +13,10 @@ do" (18:28Z). ADR-0393 waited for a press whenever his words had not asked for e
    - what his words asked for (`words.ts`) is done at once (`go`), with no question and no 5 seconds;
    - anything else that ADR-0393 would hold is shown for 5 seconds and goes on by itself. No and Stop work as before;
    - a press that pays is no longer refused. It waits for one yes from him (kind `pay`), whatever his words were: the project's rule on spending stands, and a
-     price can be another one than he thinks. It outranks every other reading of the same button;
-   - what he said he does or sees himself ("don't send it yet", "I'll delete them myself") still waits;
+     price can be another one than he thinks. A button that may move money without saying so ("Send" in Venmo, "Approve" in a wallet, "Launch instance") counts
+     as one (`mayCost` in `names.ts`): one yes too many is cheaper. It outranks every other reading of the same button;
+   - what he said he does or sees himself ("don't send it yet", "delete them but ask me first") still waits;
+   - the setting and IMPEX's autonomy are read at each step, so "asks first" counts at once;
    - locking or leaving Windows is possible, as a step like the others.
 3. Unchanged: his standing rules and the emergency stop come first; the model must name the effect of each press; what cannot be judged is done another way (the
    model is told to click the button itself; he is not asked). Refused as before: IMPEX's own windows (Dive could answer its own questions and lift its own

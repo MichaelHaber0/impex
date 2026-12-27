@@ -826,3 +826,16 @@ test("asking follows IMPEX's own freedom until the user chooses, and the choice 
   assert.equal(createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-"))).settings().asks, true, "nobody says how free: it asks");
   void t;
 });
+
+test("IMPEX set back to asking counts at the next step, not at the next opening", async (t) => {
+  let asks = false;
+  const store = createDiveStore(fs.mkdtempSync(path.join(os.tmpdir(), "impex-dive-")), { asksByDefault: () => asks });
+  store.change({ mode: "live" });
+  const d = start(t, { world: { under: { name: "Delete", type: "Button" }, front: { app: "x", title: "Things" } }, parts: { store } });
+  asks = true;
+  const p = d.act({ do: "click", x: 1, y: 1 });
+  while (!d.of("review").length) await sleep(1);
+  assert.equal(d.of("review")[0]!.hold, true);
+  d.session.from({ t: "review", id: d.of("review")[0]!.id, ok: false });
+  await p;
+});
