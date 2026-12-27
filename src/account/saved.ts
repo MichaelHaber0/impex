@@ -2,13 +2,13 @@
 // Kept: his settings, how the window looks, notes, skills, lessons, contacts, lists, yearly days, standing rules, muted alerts, quiet hours, the list of
 // connections, the model keys, the vault as the sealed file it is, and his newest conversations.
 // Not kept, on purpose: reminders, schedules and goals (two computers would both carry them out), sign-ins that belong to one computer,
-// his safeword, what this computer may be controlled by, .env, and records.
+// his safeword, what this computer may be controlled by, .env apart from the model keys in it, and records.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { mergeDocs, skipReason } from "../cli/sync.ts";
-import { storeKeys } from "../config/keys.ts";
+import { setKeys, storeKeys } from "../config/keys.ts";
 import type { SettingsStore } from "../config/settings.ts";
 import { KEY_NAMES } from "../models/free-providers.ts";
 import { asVaultFile, vaultId } from "../secrets/vault.ts";
@@ -42,6 +42,7 @@ const LISTS: Record<string, { file: string; list: string; key: string; label: st
   rules: { file: "directives.json", list: "directives", key: "id", label: "standing rules" },
   mutes: { file: "alert-mutes.json", list: "mutes", key: "id", label: "muted alerts" },
   records: { file: "records.json", list: "entries", key: "id", label: "money, habits, hours, links and journal" },
+  flashcards: { file: "flashcards.json", list: "cards", key: "id", label: "flashcards" },
   meetings: { file: "meetings.json", list: "meetings", key: "id", label: "meeting notes" },
   connections: { file: "connections.json", list: "connections", key: "name", label: "the list of connections" },
 };
@@ -193,8 +194,9 @@ export function readHere(p: Places): Entries {
   const settings = readDoc(path.join(p.dataDir, SETTINGS));
   put("settings", settings && pick(settings, (k) => !ALLOW.includes(k)));
   put("allow", settings && pick(settings, (k) => ALLOW.includes(k)));
-  const keys = readDoc(path.join(p.dataDir, KEYS)); // what stands in .env stays there
-  put("keys", keys && ourKeys(keys));
+  // What he entered on the Models page, and what stands in .env where he entered nothing (E-2277): a new computer needs both.
+  const keys = readDoc(path.join(p.dataDir, KEYS)), set = setKeys(p.env);
+  if (keys || Object.keys(set).length) put("keys", { ...set, ...ourKeys(keys ?? {}) });
   const vault = readDoc(path.join(p.dataDir, "vault.json"));
   if (asVaultFile(vault)) put("vault", vault);
   let bytes = 0;
@@ -204,6 +206,9 @@ export function readHere(p: Places): Entries {
   }
   return out;
 }
+
+/** Names of the model keys that stand only in .env. */
+export const lentHere = (p: Places): string[] => { const had = readDoc(path.join(p.dataDir, KEYS)) ?? {}; return Object.keys(setKeys(p.env)).filter((k) => !(k in had)); };
 
 /** Changes whenever one of the files does, without reading them. */
 export function signOf(p: Places): string {
@@ -260,6 +265,8 @@ export interface Facts {
   odd: Odd;
   /** What this IMPEX could not take is offered once after each start: it may be a newer one now. */
   offered: boolean;
+  /** Names of model keys that stood only in .env when this computer last saved. */
+  lent: readonly string[];
 }
 
 /** Three ways: what stands here, what the account holds, and what both last agreed on. Nothing that only one side has is ever dropped, unless the other
@@ -320,7 +327,9 @@ export function join(here: Entries, there: Entries, base: Base, mode: Mode, now:
       if (printOf(next) !== L) change[name] = { at: now, v: next };
     }
     else if (name === "keys") {
-      const doc = Object.fromEntries(joinParts(partsOf(name, l.v as Doc), partsOf(name, ourKeys(r.v)), parts, (x) => x));
+      const mineNow = partsOf(name, l.v as Doc), others = partsOf(name, ourKeys(r.v));
+      for (const k of f.lent) if (!mineNow.has(k) && others.has(k)) mineNow.set(k, others.get(k)); // .env is gone or another one: missing, not removed, so it is kept in the store from now on
+      const doc = Object.fromEntries(joinParts(mineNow, others, parts, (x) => x));
       const whole = { ...pick(r.v, (k) => !KEY_NAMES.includes(k)), ...doc }; // a provider only a newer IMPEX knows
       all[name] = printOf(whole) === R ? r : { at: now, v: whole };
       if (printOf(doc) !== L) change[name] = { at: now, v: doc };
@@ -408,7 +417,8 @@ export function writeHere(p: Places, j: Joined, mode: Mode, aside: string): { ch
     }
     else if (name === "vault") { if (!asVaultFile(e.v)) continue; write("vault.json", e.v); }
     else if (name === "keys") {
-      storeKeys(p.dataDir, ourKeys(e.v) as Record<string, string>);
+      const had = readDoc(path.join(p.dataDir, KEYS)) ?? {}, set = setKeys(p.env), v = ourKeys(e.v);
+      storeKeys(p.dataDir, pick(v, (k) => k in had || v[k] !== set[k]) as Record<string, string>); // what .env has is not written down twice
       restart = true;
     }
     else {

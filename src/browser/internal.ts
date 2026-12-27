@@ -64,7 +64,7 @@ export function findChrome(o: { platform?: NodeJS.Platform; env?: NodeJS.Process
       found.push(path.win32.join(base, "Microsoft", "Edge", "Application", "msedge.exe"));
     }
   } else if (platform === "darwin") {
-    found.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium");
+    found.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge");
   } else {
     found.push("/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser");
     // Playwright's own downloads: the light headless shell first (a server has no screen anyway).
@@ -79,11 +79,12 @@ export function findChrome(o: { platform?: NodeJS.Platform; env?: NodeJS.Process
 /**
  * Chrome's command line: its own profile (the one IMPEX's browser always used), debugging on localhost only.
  * Where there is a screen it is an ordinary Chrome whose window sits off-screen (Google answers it like any
- * browser; a headless one is sent to Google's robot check). A server has no screen, so there it is headless.
+ * browser; a headless one is sent to Google's robot check). A server has no screen, so there it is headless. On a Mac too: macOS
+ * moves a window that is off the screen back onto it, in front of what the person does (E-2401).
  */
 export function chromeArgs(o: { port: number; profile: string; platform?: NodeJS.Platform; headless?: boolean }): string[] {
   const platform = o.platform ?? process.platform;
-  const headless = o.headless ?? (platform === "linux" && !process.env.DISPLAY);
+  const headless = o.headless ?? (platform === "darwin" || (platform === "linux" && !process.env.DISPLAY));
   const args = [
     ...(headless
       ? ["--headless=new"]

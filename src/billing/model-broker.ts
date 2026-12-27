@@ -200,6 +200,8 @@ export interface ModelBrokerOptions {
   /** Calls in flight per provider (the free tiers limit requests per minute too). */
   maxInFlight?: number;
   timeoutMs?: number;
+  /** One line for each failed call: provider, model and why, never what was said or the provider's own words. */
+  log?: (line: string) => void;
   /** Speech-to-text per provider (ADR-0170): `speechTransports(env)`. */
   speech?: Map<string, SpeechTransport>;
   /** Text-to-speech per provider (ADR-0176): `speakTransports(env)`. */
@@ -375,13 +377,15 @@ export function modelBroker(o: ModelBrokerOptions) {
     // The model's own allowance is used up: not "pool-limit" (that would bench the whole provider for the day), just this model.
     if (taken === "model-limit") return { status: 429, body: { error: "busy", retryAfterMs: Math.min((Math.floor(t / DAY) + 1) * DAY - t, DAY) } };
     inFlight.set(req.provider, (inFlight.get(req.provider) ?? 0) + 1);
+    // Open endpoints (last resort) take 40 to 110 seconds a call (ADR-0175), and nobody waits for a job's step; the others keep the short limit.
+    const limit = policy.lastResort || req.patient ? Math.max(o.timeoutMs ?? 25_000, 110_000) : o.timeoutMs ?? 25_000;
+    const signal = AbortSignal.timeout(limit);
     try {
       const adapterReq: AdapterRequest = {
         model: { provider: req.provider as ProviderId, id: req.model, maxOutputTokens: room, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "broker" },
         system: req.system, messages: req.messages as ChatMessage[], maxTokens: room,
         ...(req.tools?.length ? { tools: req.tools } : {}),
-        // Open endpoints (last resort) take 40 to 110 seconds a call (ADR-0175), and nobody waits for a job's step; the others keep the short limit.
-        signal: AbortSignal.timeout(policy.lastResort || req.patient ? Math.max(o.timeoutMs ?? 25_000, 110_000) : o.timeoutMs ?? 25_000),
+        signal,
       };
       const res = await transport.complete(adapterReq);
       const used = res.tokens.input + res.tokens.output + res.tokens.cacheRead;
@@ -390,6 +394,8 @@ export function modelBroker(o: ModelBrokerOptions) {
     } catch (e) {
       // A failed call is charged the whole reservation: it may still have used the provider's allowance.
       const f = e instanceof ProviderFailure ? e : undefined;
+      const reason = signal.aborted ? `no answer in ${limit / 1000} s` : f?.status ? `the provider said ${f.status}` : f ? "no connection or no usable answer" : "failed here";
+      o.log?.(`model call failed: ${req.provider}/${req.model}: ${reason}`);
       if (f?.billing) o.pool.stop(req.provider, "provider-reported-billing", t);
       if (f?.status === 429) {
         o.pool.adjust(req.provider, -reserved, t, candidate.pool ? req.model : undefined); // turned away: a request, no token (E-1503)
@@ -400,7 +406,7 @@ export function modelBroker(o: ModelBrokerOptions) {
       }
       // The provider refused what was sent (not the model's own output): the caller's fault, so its breaker is spared.
       if (f?.status && f.status >= 400 && f.status < 500 && !f.badOutput && !f.billing && f.status !== 401 && f.status !== 403) return { status: 400, body: { error: "invalid", reason: "provider refused the request" } };
-      return { status: 502, body: { error: "provider" } };
+      return { status: 502, body: { error: "provider", reason } };
     } finally {
       inFlight.set(req.provider, (inFlight.get(req.provider) ?? 1) - 1);
     }

@@ -22,8 +22,8 @@ const yesWith = (verbs: string) => only(`yes|yep|yeah|yup|ok|okay|sure|correct|r
 const isYes = Object.fromEntries(Object.entries(YES_BY_KIND).map(([kind, verbs]) => [kind, yesWith(verbs)]));
 const isNoise = only(POLITE);
 const isNo = only(`no|nope|nah|never ?mind|not? (?:that|this|now|yet|one)|don['’]?t|do not|cancel|wait|stop|(?:do|send|post|delete|press|run|open|allow|install) (?:it|that|this)|it|that|this|a (?:second|sec|moment|minute)|ok|okay|yes|yeah|actually|sorry|${POLITE}`);
-/** A cough or "um" as the writer of the words hears it. */
-export const isSound = (words: string): boolean => !/[\p{L}\p{N}]/u.test(words) || /^\W*(?:(?:um+|uh+|e?hm+|mm+)\W*)+$/i.test(words);
+/** A cough or "um" as the writer of the words hears it. A run of "m" is read whole: "hmmmm..." with 40 of them could be cut in too many ways (E-2350). */
+export const isSound = (words: string): boolean => !/[\p{L}\p{N}]/u.test(words) || /^\W*(?:(?:um+(?!m)|uh+|e?hm+(?!m)|mm+(?!m))\W*)+$/i.test(words);
 /** Words that say nothing by themselves. */
 export const saysNothing = (words: string): boolean => isSound(words) || isNoise(words);
 /** While a question waits. What says neither yes nor no is something new, and holds the step back as well. */

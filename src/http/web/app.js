@@ -83,7 +83,7 @@ const token = store.get("impex.token");
 
 const desktopShell = /\bElectron\//.test(navigator.userAgent);
 // IMPEX Dive is part of the desktop app (ADR-0393): it catches this address and opens its bar.
-if (desktopShell && $("dive-btn")) { $("dive-btn").hidden = false; $("dive-btn").onclick = () => window.open("impex://dive"); }
+if (desktopShell && !/Macintosh/.test(navigator.userAgent) && $("dive-btn")) { $("dive-btn").hidden = false; $("dive-btn").onclick = () => window.open("impex://dive"); }
 function addWebLogo(target, size) {
   if (desktopShell) return;
   const logo = new Image(size, size);
@@ -546,11 +546,13 @@ function addAssistant(opts = {}) {
   else work.hidden = true;
   toBottom(true);
   let count = 0;
+  let waitOver;
 
   const api_ = {
     el: m,
     step(s) {
       count++;
+      wait.textContent = "";
       trace.hidden = false;
       const row = el("div", "step " + (s.ok ? "ok" : "bad"));
       const arg = typeof s.input === "object" && s.input ? JSON.stringify(s.input) : String(s.input ?? "");
@@ -562,6 +564,7 @@ function addAssistant(opts = {}) {
       toBottom();
     },
     plan(p) {
+      wait.textContent = "";
       plan.hidden = false;
       plan.textContent = "";
       if (p.goal) plan.appendChild(el("div", "goal", p.goal));
@@ -579,8 +582,10 @@ function addAssistant(opts = {}) {
       toBottom();
     },
     wait(provider, ms) {
-      wait.textContent = " · " + provider + " is busy, waiting " + Math.ceil(ms / 1000) + "s";
-      setTimeout(() => { wait.textContent = ""; }, ms);
+      const s = Math.ceil(ms / 1000);
+      wait.textContent = " · " + provider + " is busy, waiting " + (s < 120 ? s + "s" : s < 7200 ? Math.ceil(s / 60) + " min" : Math.round(s / 3600) + " h");
+      clearTimeout(waitOver);
+      waitOver = setTimeout(() => { wait.textContent = ""; }, ms);
     },
     async finish(reply, o = {}) {
       orb.classList.remove("is-busy");
@@ -1787,12 +1792,12 @@ async function renderView(view) {
         if (g.status !== "done") acts.push(["Resume", "", () => manage({ kind: "goal", action: "resume", id: g.id }, "Goal resumed")]);
         acts.push(["Remove", "", (node) => leave(node, () => manage({ kind: "goal", action: "delete", id: g.id }))]);
       }
-      list.appendChild(item(g.title, g.status === "blocked" && g.needs ? g.needs : clip(g.notes || g.objective, 320), "Session " + g.rounds + " of " + g.maxRounds + " · $" + g.costUsd.toFixed(2) + " · updated " + when(g.updatedAt), tone, acts));
+      list.appendChild(item(g.title, g.status === "blocked" && g.needs ? g.needs : clip(g.notes || g.objective, 320), "Session " + g.rounds + (g.full ? ", until it is done" : " of " + g.maxRounds) + " · $" + g.costUsd.toFixed(2) + " · updated " + when(g.updatedAt), tone, acts));
     }
-    page.appendChild(o.goals.length ? list : el("div", "empty", "No goals yet. Give IMPEX something big and tell it to keep working in the background."));
+    page.appendChild(o.goals.length ? list : el("div", "empty", "No goals yet. Type /goal and what you want done: IMPEX keeps at it until all of it is done well."));
     const start = el("button", "btn go", "Start a goal");
     start.type = "button";
-    start.onclick = () => { show("chat"); box.value = "Work on this in the background until it is done: "; grow(); box.focus(); };
+    start.onclick = () => { show("chat"); box.value = "/goal "; grow(); box.focus(); };
     page.appendChild(el("h3", "", "New"));
     page.appendChild(start);
   }

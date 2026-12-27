@@ -29,6 +29,14 @@ hard tasks)". A model that may decide this itself asks too often, and a rule by 
 - The compact prompt and tool list of the free models, 29 KB in a coding task, 11 KB for a plain question; earlier conversation only as its last 6,000 characters of plain
   words; no text over 16,000 characters, no conversation over 120 KB. A longer task goes as his request, the plan and the newest steps.
 - The beginning of a conversation is sent again unchanged, so within five minutes Claude reads it from its cache for a twentieth of the price.
+- A plain question to a model he named (his words call for no group of tools, no plan, first call of the task) goes with one small tool, `use_tools`, in place of the
+  list, without the words about tools and skills in the prompt, at low effort, and without paying a quarter more for a place in the cache that nobody reads again. If Claude asks for the tools, IMPEX makes the call
+  again with all of them; both calls are in the cost. (2026-12-27, on the owner's word "make requests and everything cheaper"; E-1897)
+- For a repair the mail, memory, clock and calculator tools stay out unless the task used them; the list then stays the same, or the cache would be lost.
+- Why: the first real call (2026-12-27, a greeting to Sonnet 5.6) cost $0.0314. Of that $0.0287 was 11,473 tokens of prompt and tools written into the cache, and
+  $0.0027 the answer of 273 tokens. The sizes of prompt, tools and conversation are now in `data/usage.jsonl` for these calls too.
+- Looked at and left: a shorter conversation (one file read again costs as much as it saves), low effort for repairs (a repair that fails costs more), a
+  smaller reply cap (a reply cut off is paid and useless).
 - Effort medium (low for `free-down`), replies up to 16,000 tokens: a smaller cap saves nothing, because a reply cut off is paid and useless.
 - The model is told that each call costs him money, to think first, to send independent tool calls together and to read nothing twice.
 

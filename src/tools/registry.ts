@@ -30,6 +30,8 @@ export interface ToolContext {
   isGuessedNumber?(number: string): boolean;
   /** What Michael himself wrote in this task. Work that a tool hands on after outside text (a later run, a helper, the other machine) is held to these words, never to its own text (ADR-0377). */
   said?: string;
+  /** The same for as long as he has not said anything new: what a tool asked him in this turn cannot be answered in it (ADR-0437). */
+  turn?: string;
   /** What this conversation read with its tools and still holds: a file, a transcript, a mail (`from`: the file it came out of). */
   read?(): readonly { text: string; from?: string }[];
   /** Addresses this task may open without a question; a helper it starts gets the same ones. */
@@ -183,6 +185,8 @@ export interface Tool<I = unknown> {
     /** The tool that looks at the page again and gives today's refs (default browser_snapshot). */
     look?: string;
   };
+  /** The call as the model wrote it, with what stands for something written out ("me" is his address, E-2319), so that it is judged, asked about, run and recorded as what it is. */
+  spelledOut?(input: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined;
   /** For the question he gets before this runs: what a value of the input means to him, by its key ("b_7f2" is the gym's bill). */
   inHisWords?(input: I): Readonly<Record<string, string>>;
   /** The URLs in this tool's output come from a search engine, not from page content. */
@@ -272,6 +276,8 @@ export interface ToolResult {
   outside?: boolean;
   private?: boolean;
   unsure?: boolean;
+  /** A rehearsal wrote this call down instead of making it (ADR-0438): progress there, though nothing was done. */
+  planned?: boolean;
 }
 
 export interface ToolGroup {

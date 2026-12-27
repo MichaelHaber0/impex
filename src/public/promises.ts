@@ -201,6 +201,8 @@ export interface ReminderFacts {
   text: string;
   /** The message before this one, and what IMPEX answered it. */
   asked?: string; answered?: string;
+  /** Whether `asked` orders a reminder, where the caller keeps the answer for the turn: a very long message takes a tenth of a second to read (E-1751). */
+  askedOne?: () => boolean;
   waiting: () => readonly Waiting[];
   now: number;
   /** Their own zone, once they said it. */
@@ -222,25 +224,26 @@ const ANYTHING_ELSE = /\b(?:any|some)thing else\b[^?\n]{0,60}\?|\b(?:what|how) e
 export const fitTheDates = (day: { date: string; is: string; not: string }): string => `[IMPEX check, not from the user] A weekday in your reply does not fit its date: ${calendarSays(day)} Work out the dates again and give the whole reply again. ${NO_CHECK}`;
 /** After "cancel" or "never mind": nothing else that could be meant ("cancel it", "drop the 5pm one", not "cancel my netflix"). */
 const TAKE_AWAY = /\b(?:cancel|delete|remove|scrap|drop|forget|turn (?:it |that )?off|never ?mind|nvm|(?:don['’]?t|no longer) need)\b/i;
-const NOTHING_ELSE = /^(?:\W|(?:cancel|delete|remove|scrap|drop|forget|turn|off|never ?mind|nvm|actually|ok|okay|no|wait|hey|hi|please|pls|plz|just|oh|sorry|thanks|thx|then|now|again|so|and|you|u|can|could|will|i|i['’]?ve|i['’]?m|we|did|already|her|him|them|called|done|do|don['’]?t|no longer|need|want|it|that|this|those|these|one|ones|both|all|the|my|a|any|anymore|more|for|to|at|today|tomorrow|tonight|is|was|good|fine|lol|impex|[\d:]+(?: ?[ap]m)?|\p{L}+day|reminders?|alarms?|timers?)(?![\p{L}\p{N}]))*$/iu;
+// Each sign and word can be read in one way only: a colon is a sign, "today" is one of the days. Read in two ways, 30 of them in one line are tried 2^30 times (E-2350).
+const NOTHING_ELSE = /^(?:\W|(?:cancel|delete|remove|scrap|drop|forget|turn|off|never ?mind|nvm|actually|ok|okay|no|wait|hey|hi|please|pls|plz|just|oh|sorry|thanks|thx|then|now|again|so|and|you|u|can|could|will|i|i['’]?ve|i['’]?m|we|did|already|her|him|them|called|done|do|don['’]?t|no longer|need|want|it|that|this|those|these|one|ones|both|all|the|my|a|any|anymore|more|for|to|at|tomorrow|tonight|is|was|good|fine|lol|impex|\d+(?: ?[ap]m)?|\p{L}+day|reminders?|alarms?|timers?)(?![\p{L}\p{N}]))*$/iu;
 const ASKS_HOW = /^\W*(?:(?:how|where|what|why|when|who)s?|is there|did|does|do i|should|can i)\b/i;
 /** Is it a waiting reminder that they want gone? `before`: the talk just before was about one. */
-const wantsItGone = (text: string, before: boolean, waiting: () => readonly Waiting[]): boolean => says(text, TAKE_AWAY) && !ASKS_HOW.test(text)
-  && (/\breminders?\b/i.test(text) || (before && NOTHING_ELSE.test(text)) || (text.length <= 80 && waiting().some((w) => w.text && wordsOf(w.text).length > 0 && isAbout(w.text, wordsOf(text)))));
+const wantsItGone = (text: string, before: () => boolean, waiting: () => readonly Waiting[]): boolean => says(text, TAKE_AWAY) && !ASKS_HOW.test(text)
+  && (/\breminders?\b/i.test(text) || (NOTHING_ELSE.test(text) && before()) || (text.length <= 80 && waiting().some((w) => w.text && wordsOf(w.text).length > 0 && isAbout(w.text, wordsOf(text)))));
 
 /**
  * What an answer says about reminders that is not so: the word to the model, which gets one more try, and the sentence the
  * person reads if that changed nothing.
  */
 export function untrueReminder(reply: string, f: ReminderFacts): { nudge: string; note: string } | undefined {
-  const { text, asked = "", answered = "" } = f, short = text.trim().length <= 80, facts = { waiting: f.waiting(), now: f.now, ...(f.zone ? { zone: f.zone } : {}) };
+  const { text, asked = "", answered = "" } = f, short = text.trim().length <= 80, askedOne = f.askedOne ?? (() => asksToBeReminded(asked)), facts = { waiting: f.waiting(), now: f.now, ...(f.zone ? { zone: f.zone } : {}) };
   const list = (all: readonly Waiting[]) => all.slice(0, 8).map(f.say).join("; "), listed = facts.waiting.length ? `Waiting now: ${list(facts.waiting)}.` : "None is waiting.";
-  if (!f.ran.gone && !f.ran.set && wantsItGone(text, short && (asksToBeReminded(asked) || /\bremind/i.test(answered)), () => facts.waiting)) {
+  if (!f.ran.gone && !f.ran.set && wantsItGone(text, () => short && (/\bremind/i.test(answered) || askedOne()), () => facts.waiting)) {
     if (!sentencesOf(reply).some((s) => GONE.test(s) && !s.includes("?") && !SAYS_NO.test(s) && !/\balready\b/i.test(s)) || !facts.waiting.length) return undefined;
     return { nudge: `[IMPEX check, not from the user] Your reply says it is cancelled, but nothing was cancelled for this message. ${listed} Call cancel_reminder for the one they mean, then answer again; if that is none of these, say so. ${NO_CHECK}`, note: `To be clear: no reminder was cancelled. ${listed.replace("Waiting now", "Still set")}` };
   }
   // An order, the answer to what IMPEX asked about one ("Chicago"), or a new time for one ("actually 30 min").
-  const answersIt = short && asksToBeReminded(asked) && ((answered.includes("?") && !/^\W*(?:no|nope|nah|never ?mind|nvm|thanks?|thx|ty)\b/i.test(text)) || (CORRECTS.test(text) && NAMES_TIME.test(text)));
+  const answersIt = short && ((answered.includes("?") && !/^\W*(?:no|nope|nah|never ?mind|nvm|thanks?|thx|ty)\b/i.test(text)) || (CORRECTS.test(text) && NAMES_TIME.test(text))) && askedOne();
   // Where the tool was called and refused, the model took it for one as well: "every morning at 8 say good morning".
   const order = asksToBeReminded(text) ? text : answersIt ? `${asked}\n${text}` : f.ran.refused && !f.ran.set ? text : undefined, said = promisesReminder(reply);
   if (f.ran.set) {

@@ -5,9 +5,9 @@ import { requestWords, currentTaskOrigin } from "../brain/initiative.ts";
 import type { ScheduleService } from "../scheduler/remote.ts";
 import { jsonFile } from "../shared/json-store.ts";
 import { LEAVE_REMINDER, wantsReminder } from "../shared/leave-words.ts";
-import { localIso, localZone, parseLocal } from "../shared/local-time.ts";
+import { localIso, localWhen, localZone, parseLocal } from "../shared/local-time.ts";
 import { plainWords } from "../shared/which-one.ts";
-import { leaveByTool, type LeaveEvent, type LeaveInput, type LeaveReminder, type SavedPlace } from "../tools/builtin/leave-by.ts";
+import { leaveAfterDelete, leaveByTool, leaveStillAt, type LeaveEvent, type LeaveInput, type LeaveReminder, type SavedPlace } from "../tools/builtin/leave-by.ts";
 import { LOOKUP_GROUP } from "../tools/builtin/lookup.ts";
 import { MapDesk } from "../tools/builtin/open-map.ts";
 import type { Tool, ToolContext } from "../tools/registry.ts";
@@ -51,3 +51,12 @@ const said = (ctx: ToolContext): string => [...new Set([ctx.said ?? "", ...(curr
 /** The reminders to leave that wait, by the words they begin with. */
 export const leaveReminders = (jobs: readonly { id: string; message?: string; nextRunAt: string }[]): LeaveReminder[] =>
   jobs.flatMap((j) => (j.message && LEAVE_REMINDER.test(j.message) ? [{ id: j.id, text: j.message, at: Date.parse(j.nextRunAt) }] : []));
+
+/** Google's calendar tools: when an event moved or is deleted, the reminder to leave for it stays where it was, and he is told so. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const withLeaveNote = (t: Tool<any>, schedules: ScheduleService): Tool<any> => (t.name !== "google_calendar_update" && t.name !== "google_calendar_delete" ? t : { ...t, async run(i: unknown, ctx: ToolContext) {
+  const out = await t.run(i, ctx);
+  if (typeof out !== "string" || !/^(?:Moved |Deleted\.)/.test(out)) return out;
+  const say = (at: number) => localWhen(at, localZone());
+  try { const waiting = leaveReminders((await schedules.jobs()).jobs); return out + (out.startsWith("Moved ") ? leaveStillAt(out, waiting, say) : leaveAfterDelete(waiting, say)); } catch { return out; }
+} });

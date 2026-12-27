@@ -19,8 +19,9 @@ each provider's own list by IMPEX's rules:
 | OrcaRouter | 2 | 50 a day together | linked GitHub account |
 | Zro | 1 (deepseek-v4.1-flash) | not stated | account |
 
-- **Owner only** (`ownerOnly`): these keys never serve the public line; the free allowance is one person's. The broker and its policy builder
-  refuse them in code.
+- **Owner only** (`ownerOnly`): Zro. Its terms forbid offering it to others through another service without their written word, so the broker and its
+  policy builder refuse it in code. Vaaya and OrcaRouter may serve the public line (owner asked 2026-12-27, terms read again: Vaaya's free page allows it
+  in production for small apps, OrcaRouter's terms say nothing against an app with users). Both lines then share one account's day, the public one about half (55 percent at most).
 - **No private work**: none is marked as not training on what it is sent, so ADR-0109 keeps private business data off all three.
 - **Free is read from the list as well as the name**: `FREE_IDS`, and a stated price of zero where the list has prices (`freePricing`: no price, or
   only one side of a pair, is not free).

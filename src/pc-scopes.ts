@@ -27,7 +27,7 @@ const BY_TOOL: Record<string, Scope> = {
   // Added after the independent review: these read or write files, or run programs, and were unscoped.
   process_start: "shell", process_output: "shell", process_stop: "shell", process_list: "shell", install_repo: "shell", ultracode: "shell",
   self_restart: "shell", self_undo: "shell", self_restore: "shell", ui_check: "shell", delete_tool: "shell", workspace_run: "shell", workspace_make: "shell",
-  read_document: "files", write_document: "files", download_file: "files", code_outline: "files", data_table: "files", transcribe_audio: "files", system_info: "files",
+  read_document: "files", write_document: "files", download_file: "files", code_outline: "files", data_table: "files", transcribe_audio: "files", edit_pdf: "files", edit_photo: "files", watch_video: "files", system_info: "files",
   workspace_open: "files", workspace_files: "files", workspace_read: "files", workspace_write: "files", workspace_edit: "files", workspace_move: "files",
   workspace_unzip: "files", workspace_deliver: "files", workspace_checkpoint: "files", workspace_claim: "files", cloudflare_pages_publish: "files",
 };

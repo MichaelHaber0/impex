@@ -11,6 +11,7 @@
 // - Where its own ideas are allowed (ask, allow): at most a few a day, each written down with its reason and told.
 import { withoutSteer } from "./steer.ts";
 import { rejectsAnswer } from "../shared/common-sense.ts";
+import { WHEN_LANDS } from "../shared/folder-words.ts";
 import { says } from "../shared/typos.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
@@ -38,6 +39,8 @@ export interface TaskOrigin {
   answered?: string;
   /** The same for the message before it, `said[1]`: "no" to "Should I cc Rita?" took nothing back, so "1850" after it does not wait. */
   answeredBefore?: string;
+  /** His last messages before this one, the newest first: what he held back in them stays held until he lets it go. What he allowed is read from `said` alone. */
+  earlier?: ReadonlyArray<{ text: string; answered?: string }>;
   /** Everything he wrote in this conversation (E-1414): which facts are his. What he allowed is read from `said` alone. */
   everWrote?: () => string[];
   /** The request as he wrote it himself (E-1298): this message, what he added since and the task it goes on with; never IMPEX's own offer, notes or evidence. */
@@ -57,6 +60,8 @@ export interface TaskOrigin {
   roomFirst?: true;
   /** What Michael wrote in this very task, also while it ran: never an older message or an offer of IMPEX's (ADR-0402). */
   wrote?: string[];
+  /** What this task sends is only written on a list he is shown, or is on the list he let go (ADR-0438): "don't send it yet" is about before that. */
+  listed?: true;
   /** This task gets free models only, and so does what it hands on. */
   freeOnly?: true;
 }
@@ -89,7 +94,7 @@ export const YES = /^\s*(?:y|yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahe
 /** Whether Michael's own words ask for this kind of thing. Read by plain code, so a model cannot talk its way past it. */
 export function askedFor(kind: InitiativeKind, said: readonly string[]): boolean {
   if (kind === "people") return said.some(PEOPLE);
-  return said.some((text) => says(text, ASKS[kind]) || (kind === "schedule" && says(text, WHEN) && !QUESTION.test(text)));
+  return said.some((text) => says(text, ASKS[kind]) || (kind === "schedule" && (says(text, WHEN_LANDS) || (says(text, WHEN) && !QUESTION.test(text)))));
 }
 
 const NOUN: Record<InitiativeKind, string> = { people: "a yearly day or a keep-in-touch reminder", schedule: "a reminder or scheduled task", goal: "a background goal", list: "a list item" };

@@ -27,6 +27,7 @@ export function modelPool(provider: string, model: string): Pool | undefined {
   if (provider === "groq") return { requestsPerDay: 90, tokensPerDay: 180_000 }; // 100 requests and 200,000 tokens a day for each model (its page, read 2026-12-22; it was 1,000 before, E-1368)
   if (provider === "meganova") return { requestsPerDay: 45, tokensPerDay: 400_000 };
   if (provider === "requesty") return { requestsPerDay: 45, tokensPerDay: 400_000 };
+  if (provider === "vaaya") return { requestsPerDay: 60, tokensPerDay: 100_000 }; // about half of the account's day: the owner's own agent shares it
   if (provider === "kilo") return { requestsPerDay: 150, tokensPerDay: 600_000 };
   if (provider === "horde") return { requestsPerDay: 300, tokensPerDay: 150_000 };
   return undefined;
@@ -43,6 +44,8 @@ function providerPool(provider: string, models: Array<{ pool?: Pool }>): Pool {
     pollinations: { requestsPerDay: 30, tokensPerDay: 60_000 },
     zen: { requestsPerDay: 60, tokensPerDay: 300_000 },
     llm7: { requestsPerDay: 60, tokensPerDay: 200_000 },
+    vaaya: { requestsPerDay: 100, tokensPerDay: 110_000 }, // 200,000 tokens a day for all models and both lines together
+    orcarouter: { requestsPerDay: 28, tokensPerDay: 150_000 }, // 50 requests a day, shared the same way
     requesty: { requestsPerDay: 180, tokensPerDay: 700_000 }, // 200 a day for every free model together
   };
   if (fixed[provider]) return fixed[provider]!;

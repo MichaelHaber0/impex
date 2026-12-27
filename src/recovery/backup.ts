@@ -18,7 +18,7 @@ import { BadArchive, readTar, TAR_END, tarHeader, tarPadding, tarReader } from "
 
 /** Files of `data/` that go in and come back as they were. */
 export const BACKED_UP: readonly string[] = [
-  "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", "people.json", "obligations.json", "records.json", "meetings.json", "writing-style.json", "places.json", "forgotten-talk.json",
+  "memory.json", "learning.json", "skills.json", "skill-proposals.json", "insights.json", "contacts.json", "lists.json", "people.json", "obligations.json", "records.json", "flashcards.json", "meetings.json", "writing-style.json", "places.json", "forgotten-talk.json",
   "schedule.json", "goals.json", "workflows.json", "opportunities.json", "followups.json", "inbox.json", "quiet-hours.json", "notify-prefs.json", "voice-replies.json", "window-look.json",
 ];
 /** These go in too and come back only where there is none, as on a new computer: an older one must not lift a rule he gave since, forget a private file, or replace a vault that holds more. */
@@ -29,7 +29,7 @@ const FOLDERS = ["sessions", "exports"] as const;
 export const NOT_IN_IT: ReadonlyArray<readonly [why: string, names: RegExp]> = [
   ["a key or a sign-in", /^(?:connections(?:\.device)?|model-keys|paid-claude|account|push|hooks|safeword|safeword-local|dive|iphone-shortcuts)\.json$|\.key$|^vault\.json\.sealed$|^pc-bridge\.ready$/],
   ["says what IMPEX may do; it is never set by a file", /^(?:authorizations|directives-held|pc-control|playbook-go-aheads|playbook-go-ahead-counts|halt|settings|task-resume)\.json$|^tasks-open\.jsonl$/],
-  ["work or messages that are under way: brought back, they would be done or sent twice", /^(?:recovery|initiative|observers|photon-queue|telegram-queue|whatsapp-queue|photon-chats|telegram|whatsapp|email|quiet-held|email-sent|telegram-offset|photon-welcomed)\.json$|^photon-receipts\.sqlite$/],
+  ["work or messages that are under way: brought back, they would be done or sent twice", /^(?:recovery|initiative|observers|rehearsals|photon-queue|telegram-queue|whatsapp-queue|photon-chats|telegram|whatsapp|email|quiet-held|email-sent|telegram-offset|photon-welcomed)\.json$|^photon-receipts\.sqlite$/],
   ["a record or a measurement of this computer", /\.jsonl$|^(?:notify-history|claude-spend|code-scores|model-(?:limits|rotation|scout|speed|stress)|health|automations|second-opinion|research-cache|pet|self-update)\.json$|^(?:relaunch-last\.log|impex\.lock|observer-hooks|account-before)$/],
   ["programs, and the businesses' own books", /^(?:maintenance|adapters|tools|businesses|self-heal|backups|restore)\/|^(?:business\.db|engineering\.sqlite)$/],
   ["goes back by \"undo that\"", /^changes\.json$/],

@@ -55,6 +55,7 @@ export interface ChatMessage {
    *  such data. Every model request that carries it goes only to providers that do not train on it (S-02). */
   privateData?: boolean;
   continuation?: boolean; // user: this turn carries on the preceding task
+  rehearsal?: boolean; // user: he wanted to see first what would be done (ADR-0438); what goes on with this task does nothing either
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
   /** user: IMPEX wrote this message to start a run nobody watches (a goal's session with its notes): the request in it, which alone is his (E-1497). */
   request?: string;

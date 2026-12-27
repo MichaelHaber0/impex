@@ -1,5 +1,6 @@
 import type { Goal, GoalStore } from "./store.ts";
-import { withoutPaid } from "./tools.ts";
+import { addGoal, withoutPaid } from "./tools.ts";
+import { afterSlash, pointsBack, titleFrom } from "./full.ts";
 import { showsKept } from "../models/private-data.ts";
 
 // What IMPEX tells him to say about a goal ("resume goal g_1a2b3c4d", "cancel this goal"), carried out at once and without a model
@@ -9,6 +10,51 @@ const FAILED_FOR = 7 * 86_400_000; // a goal that failed longer ago than this is
 
 const running = (g: Goal) => g.status === "active" && !g.paused;
 const names = (goals: Goal[]) => goals.map((g) => `"${g.title}"`).join(", ").replace(/, (?=[^,]*$)/, " and ");
+
+const HOW = "Send /goal and what you want done, all in one message: I keep at it until the whole of it is done and has passed a check of its quality.";
+const VERBS = /^(status|list|stop|pause|resume|continue|go on|cancel|end|delete)(?:\s+(all(?:\s+goals)?|(?:goal\s+)?g_[0-9a-f]{8}))?[\s.!]*$/i;
+/** What a goal typed at once may say; a longer text belongs in a file. */
+const MOST_CHARS = 12_000;
+
+export interface SlashOptions {
+  now?: () => number; halted?: () => boolean; freeOnly?: boolean;
+  /** The conversation it is typed in, and the sessions its store counts for a goal that has an end. */
+  sessionId?: string; maxRounds?: number;
+  /** New goals go to the server ("Where work runs"): the start tool knows the way there. */
+  elsewhere?: () => boolean;
+}
+/** "/goal <what>" (ADR-0448): started, listed, stopped and carried on without a model, so it works when none is free. Undefined: not this command, or one that only a model can read. */
+export function slashGoal(store: GoalStore, text: string, o: SlashOptions = {}): string | undefined {
+  const words = afterSlash(text);
+  if (words === undefined) return undefined;
+  const verb = VERBS.exec(words), now = (o.now ?? Date.now)();
+  if (!words || (verb && /^(?:status|list)$/i.test(verb[1]!))) {
+    const open = store.list().filter((g) => g.status === "active" || g.status === "blocked");
+    if (!open.length) return `No goal is running. ${HOW}`;
+    showsKept(...open);
+    return [...open.map((g) => `- ${goalLine(g, { now, halted: Boolean(o.halted?.()) })}${g.notes ? `\n  So far: ${whole(g.notes.replace(/\s+/g, " "), 200)}` : ""}`), "/goal stop holds it, /goal resume goes on, /goal cancel ends it."].join("\n");
+  }
+  if (verb) {
+    const does = /^(?:stop|pause)$/i.test(verb[1]!) ? "pause" : /^(?:resume|continue|go on)$/i.test(verb[1]!) ? "resume" : "cancel";
+    const which = verb[2]?.toLowerCase();
+    return goalCommand(store, `${does} ${!which ? "goal" : which.startsWith("all") ? "all goals" : `goal ${which.replace(/^goal\s+/, "")}`}`, o)
+      ?? (does === "resume" ? "No goal is waiting." : "No goal is running.");
+  }
+  if (pointsBack(words) || o.elsewhere?.()) return undefined;
+  if (!/\p{L}{2}/u.test(words) || words.length < 10) return `Tell me a little more. ${HOW}`;
+  if (words.length > MOST_CHARS) return "That is too long for one message. Put it in a file, and send /goal with the file and one sentence about it.";
+  let said: string;
+  try {
+    said = addGoal(store, { title: titleFrom(words), objective: o.freeOnly ? withoutPaid(words, MOST_CHARS) : words, maxRounds: o.maxRounds ?? 100, full: true, ...(o.sessionId ? { parentSession: o.sessionId } : {}) });
+  } catch (e) { return e instanceof Error ? e.message.replace(" (list_goals)", ": /goal shows them, /goal cancel ends one") : String(e); }
+  const twin = /^Already a goal: \[(g_[0-9a-f]{8})\]/.exec(said), goal = twin && store.get(twin[1]!);
+  if (goal) {
+    store.update(goal.id, { full: true }); // the same one, and now it is not to stop
+    if (!running(goal)) store.resume(goal.id);
+    return `"${goal.title}" is a goal already. It goes on now, and does not end before the whole of it is done.`;
+  }
+  return `Goal started: "${titleFrom(words)}". ${o.halted?.() ? "The emergency stop is on: say \"lift the emergency stop\" and it begins." : "I keep at it, also after a restart or when every model is at its limit, until the whole of it is done and a separate check finds nothing wrong with it. Then you get the result here."} /goal shows how far it is, /goal stop holds it.`;
+}
 
 /** What he is told when `text`, his whole message, is one of these commands and it was carried out; undefined when it is not one for this IMPEX. */
 export function goalCommand(store: GoalStore, text: string, o: { now?: () => number; halted?: () => boolean; freeOnly?: boolean } = {}): string | undefined {

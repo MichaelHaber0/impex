@@ -9,6 +9,7 @@ import { Accounts } from "../../src/public/accounts.ts";
 import { PublicAssistant } from "../../src/public/assistant.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { publicServer } from "../../src/public/server.ts";
+import { newCard } from "../../src/study/cards.ts";
 
 const origin = "https://public.example";
 const ADMIN = "a".repeat(40);
@@ -117,6 +118,13 @@ test("a download comes although a part of it cannot be read, and says which", as
   assert.match(JSON.stringify(body), /likes rye bread/);
   assert.match(body.records, /could not be read.*not deleted/);
   assert.deepEqual(platform.state.get(id, "records"), { entries: "damaged" }, "and nothing is written over it");
+});
+
+test("the account's flashcards are in its own download, and in nobody else's (ADR-0437)", async (t) => {
+  const { post, register, platform, accounts } = await setup(t), a = await register("a@example.test"), b = await register("b@example.test");
+  platform.plans.keepCards(accounts.accountForEmail("a@example.test")!, { cards: [newCard({ deck: "Spanish", front: "perro", back: "dog" }, "2026-12-27", Date.now())] });
+  assert.deepEqual((await post("/api/export", {}, a)).body.flashcards, [{ deck: "Spanish", front: "perro", back: "dog", due: "2026-12-27" }]);
+  assert.deepEqual((await post("/api/export", {}, b)).body.flashcards, []);
 });
 
 test("login, wrong password, logout everywhere, password reset ends old sessions", async (t) => {

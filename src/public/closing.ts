@@ -31,7 +31,7 @@ export const NOT_YET = "Not done yet: too many at once. Call it again if it is s
 export interface Step { call: ToolCall; text: string; failed: boolean; unknown?: boolean }
 
 /** Tools that change something for the person. The first line of their result is a sentence they can read as it is. */
-const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "move_reminder", "leave_by", "todo", "calendar", "important_dates", "keep_in_touch", ...MEETING_TOOLS, "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send", "forget_file", "forget_memory"]);
+const CHANGES: ReadonlySet<string> = new Set(["set_reminder", "cancel_reminder", "move_reminder", "leave_by", "todo", "calendar", "important_dates", "keep_in_touch", ...MEETING_TOOLS, "flashcards", "quiz", "remember", "set_timezone", "start_job", "schedule_job", "cancel_job", "iphone_setup", "iphone_do", "iphone_send_text", "email_send", "forget_file", "forget_memory"]);
 /** Ids in these tools' results are handles for the model; the person knows a reminder by its words. */
 const HANDLES: ReadonlySet<string> = new Set(["set_reminder", "list_reminders", "move_reminder", "leave_by", "todo", "calendar", "important_dates", "keep_in_touch", "start_job", "schedule_job", "list_jobs"]);
 /** What a tool tells the model alone: taken out again when a small model repeats the result word for word. */
@@ -185,4 +185,15 @@ export function withoutHandles(reply: string, steps: readonly Step[]): string {
   if (!ids.size && kept === reply) return reply;
   const gone = (all: string, id: string) => (ids.has(id.toLowerCase()) ? "" : all);
   return kept.replace(ID_IN_BRACKETS, gone).replace(ID, gone).replace(/(?<![ \t])[ \t]+$/gm, "").trim();
+}
+
+/** A long text in pieces of at most `most` characters, cut at a line's end where one is near: the broker takes 20,000 in one message (E-2422). */
+export function inParts(text: string, most: number): string[] {
+  const out: string[] = [];
+  for (let rest = text; rest;) {
+    const line = rest.length > most ? rest.lastIndexOf("\n", most - 1) + 1 : 0, at = rest.length <= most ? rest.length : line > most / 2 ? line : most;
+    out.push(rest.slice(0, at));
+    rest = rest.slice(at);
+  }
+  return out;
 }

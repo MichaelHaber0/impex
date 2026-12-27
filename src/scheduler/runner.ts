@@ -4,7 +4,8 @@ import { formatError } from "../cli/commands.ts";
 import { isTemporaryFailure, plainReason, shareUsedUp } from "../models/errors.ts";
 import { plainNotes } from "../shared/plain-notes.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
-import { priorActions } from "../brain/carry-on.ts";
+import type { StepRecord } from "../brain/agent.ts";
+import { earlierSteps, priorActions } from "../brain/carry-on.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { withLogContext } from "../shared/logger.ts";
 import { filesIn } from "../shared/reply-files.ts";
@@ -13,6 +14,7 @@ import { pause } from "../shared/sleep.ts";
 import type { Job, Schedule } from "./store.ts";
 import { repeatsOften } from "./store.ts";
 import { checkTrigger, describeTrigger } from "./triggers.ts";
+import { ownWork } from "./folder-watch.ts";
 import { reminderWords } from "./words.ts";
 import { own, ownerName } from "../shared/owner.ts";
 import { laterLabel, worthAnotherTry } from "../email/later.ts";
@@ -81,6 +83,9 @@ export const CARRY_ON =
 
 /** A mail that he ordered for later (E-2229): tried again over about an hour, and not sent by itself once it is this late. */
 const MAIL_RETRY_MIN = [2, 11, 15, 30], MAIL_TOO_LATE_MS = 12 * 3_600_000, MAIL_LATE_MS = 5 * 60_000;
+
+/** What a command prints can be the whole folder, with files that came by themselves. */
+const LISTS = /command|shell|exec|script|process|program/i;
 
 const claimed = new WeakMap<Schedule, Set<string>>();
 
@@ -264,11 +269,17 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
     const quotes = job.trigger ? job.trigger.kind !== "uptime" : job.quiet === true && job.lastOutside === true;
     let opens = job.objective;
     let row = 0; // looks in a row at which a watch fired
+    const folder = job.trigger?.kind === "folder", clock = opts.now ?? Date.now;
+    let came = ""; // what a folder watch found, for him to hear if the run on it fails
     if (job.trigger) {
+      const rest = (job.triggerState?.rest ?? 0) - clock();
+      if (rest > 0 && rest <= SOON_MS) continue; // longer: the computer's clock was set back
       let fired;
       try {
         fired = await checkTrigger(job.trigger, job.triggerState ?? {}, {
           signal: opts.signal,
+          now: opts.now ?? Date.now,
+          ...(app.folderPlaces ? { places: app.folderPlaces } : {}),
           muted: (from: string) => Boolean(app.mutes?.muted(from)),
           ...(app.mailAccounts?.list().length ? {
             searchMail: async (q: string, max: number, signal?: AbortSignal, account?: string) => {
@@ -281,8 +292,11 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         app.logger.warn("trigger_check_failed", { job: job.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
         continue;
       }
-      row = fired.fired ? (job.triggerState?.row ?? 0) + 1 : 0;
+      row = fired.fired ? (job.triggerState?.row ?? 0) + 1 : fired.again ? job.triggerState?.row ?? 0 : 0; // a file that is still settling ends no row
       schedule.setTriggerState(job.id, { ...fired.state, row });
+      if (fired.again) schedule.retryLater(job.id, (opts.now ?? Date.now)() + fired.again); // a file is still settling
+      if (job.trigger.kind === "folder") isPrivate = true; // the names of his files
+      if (fired.tell) await send(fired.tell, undefined, undefined, undefined, "problem");
       if (!fired.fired) continue;
       app.logger.info("trigger_fired", { job: job.id, kind: job.trigger.kind });
       if (job.trigger.kind === "email") isPrivate = true; // sender, subject and first words of his mail: in what he is told and in the run's prompt (S-02)
@@ -290,12 +304,20 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         await send(`${short(job.objective)}\n\n${fired.what}`, undefined, fired.what);
         continue;
       }
+      if (folder) came = `\n\n${fired.what}`;
       prompt = triggerPrompt(job, fired.what ?? "");
       // The addresses a feed lists stood there before any model read them, like a search result's.
       opens += `\n${"url" in job.trigger ? job.trigger.url : ""}\n${job.trigger.kind === "feed" ? fired.what ?? "" : ""}`;
     }
     // A watch that fired now and then is not a turn that comes every time.
     const often = (!job.trigger || row > 3) && repeatsOften(job, (opts.now ?? Date.now)());
+    /** What a run put into the watched folder itself is no news, also when it broke off after that. */
+    const noteOwnWork = async (steps: readonly StepRecord[]) => {
+      if (job.trigger?.kind !== "folder") return;
+      const wrote = steps.filter((s) => s.ok && s.risk !== "read_only").map((s) => `${JSON.stringify(s.input)}\n${LISTS.test(s.tool) ? "" : s.output}`).join("\n");
+      const at = schedule.list().find((j) => j.id === job.id)?.triggerState;
+      if (wrote && at) schedule.setTriggerState(job.id, await ownWork(job.trigger, at, wrote));
+    };
     const nextTurn = () => Date.parse(schedule.list().find((j) => j.id === job.id)?.nextRunAt ?? ""); // moved on before the run
     const soon = often && nextTurn() - (opts.now ?? Date.now)() <= SOON_MS;
     try {
@@ -313,6 +335,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
       })));
       isPrivate ||= reply.private === true;
+      await noteOwnWork(reply.steps);
       if (oneOffModelRun) schedule.complete(job.id); // it ran: the one-off is done
       // It failed before and he was told: tell him it works again (ADR-0243). A quiet failure that mended itself says nothing.
       const mended = app.recovery?.ok(`job:${job.id}`);
@@ -344,6 +367,11 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
         continue; // stays on the schedule, already moved to its next try
       }
       if (oneOffModelRun) schedule.complete(job.id);
+      // A file that came is no news that comes again (ADR-0431): while nothing was done about it, it stays new, at the next start and after a passing failure.
+      const again = folder && !priorActions(session.messages, app.tools).length;
+      if (again && opts.signal.aborted) schedule.setTriggerState(job.id, { ...job.triggerState, row });
+      if (folder) await noteOwnWork(earlierSteps(session.messages, app.tools));
+      if (again && opts.signal.aborted) continue;
       // Its share of the free models is used up (E-2160). He hears once that turns are left out for it, and of a failure only when a day
       // went by without a finished run.
       const share = often && shareUsedUp(e), midway = share && session.messages.some((m) => m.role === "assistant");
@@ -351,10 +379,15 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
       // A repeating task (ADR-0243): a passing failure is waited out quietly a few times; he hears once, with the exact
       // blocker, when it gives up or cannot pass by itself. His own cancel is not a failure.
       // A watch that already did something outside about this news (an email sent) says so at once: a second try could do it twice.
-      if (!oneOffModelRun && (!job.trigger || (often && !priorActions(session.messages, app.tools).length)) && app.recovery && !opts.signal.aborted) {
+      if (!oneOffModelRun && (!job.trigger || again || (often && !priorActions(session.messages, app.tools).length)) && app.recovery && !opts.signal.aborted) {
         const d = app.recovery.fail(`job:${job.id}`, e, short(job.objective), midway || (share && job.brokeOffAt) ? SHARE_MS : 0);
         // What this look found is not lost while a passing failure is waited out: the next look finds it again.
-        if (job.trigger && d.failure.temporary) schedule.setTriggerState(job.id, { ...job.triggerState, row });
+        // A folder is looked at every other minute: it rests for as long as the retry of a job would wait, an hour at most.
+        if (job.trigger && d.failure.temporary) {
+          schedule.setTriggerState(job.id, { ...job.triggerState, row, ...(folder ? { rest: clock() + Math.min(d.action === "retry" ? d.retryInMs : SOON_MS, SOON_MS) } : {}) });
+          await noteOwnWork(earlierSteps(session.messages, app.tools));
+        }
+        if (folder && d.action === "retry") { app.logger.info("schedule_recovery_retry", { job: job.id, attempt: d.attempt, kind: d.failure.kind }); continue; }
         // Its next turn comes soon and is the retry: started over in between, a failing job used up the free models (E-2155).
         if (d.action === "retry" && often && nextTurn() - (opts.now ?? Date.now)() <= SOON_MS) {
           app.logger.info("schedule_waits_for_next_turn", { job: job.id, attempt: d.attempt, kind: d.failure.kind });
@@ -365,11 +398,11 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, wanted:
           app.logger.info("schedule_recovery_retry", { job: job.id, attempt: d.attempt, kind: d.failure.kind });
           continue;
         }
-        if (d.text) { await send(d.text, undefined, undefined, undefined, "problem"); app.recovery.markReported(`job:${job.id}`); }
+        if (d.text) { await send(`${d.text}${came}`, undefined, undefined, undefined, "problem"); app.recovery.markReported(`job:${job.id}`); }
         else app.logger.info("schedule_failed_again", { job: job.id, kind: d.failure.kind });
         continue;
       }
-      await send(`Scheduled task failed: ${job.objective}\n${app.logger.redact(plainReason(e))}`);
+      await send(`Scheduled task failed: ${job.objective}\n${app.logger.redact(plainReason(e))}${came}`);
     }
   }
   return ran;

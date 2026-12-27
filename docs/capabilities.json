@@ -1029,6 +1029,8 @@
      "performance.acceptance-t08-concurrent-missions-keep-their-own-context"
     ],
     "units": [
+     "test/unit/goal-command-adr0448.test.ts",
+     "test/unit/public-goal-adr0448.test.ts",
      "test/unit/goals-durable.test.ts",
      "test/unit/goals-long-run.test.ts",
      "test/unit/goals.test.ts",
@@ -1043,7 +1045,7 @@
     "E-820"
    ],
    "gaps": "Not run on the owner's PC, Windows or his keys: `npm run live:verify -- --only live-goal --limit-min 120` there after a deploy. A goal that sleeps through a limit of every model, wakes and goes on was seen with scripted models only: live it woke, and the limit was still there. One run each, not a rate.",
-   "liveEvidence": "2026-12-22 to 24, cloud container, free models without a key: four goals, across SIGKILL, clean restarts, power cuts and model limits (docs/evals/live-goals-2026-12-22.md)."
+   "liveEvidence": "2026-12-22 to 24, cloud container, free models without a key: four goals, across SIGKILL, clean restarts, power cuts and model limits (docs/evals/live-goals-2026-12-22.md); 2026-12-27: /goal once in an own IMPEX and on the public line (same file)."
   },
   {
    "id": "interrupted-task-resume",
@@ -1869,6 +1871,28 @@
    "gaps": "Seen on a Windows runner (scripts/check-pc-app.ts), not on a person's PC. Not checked: a model's answer in an installed copy. The file has no paid certificate, so Windows warns on the first start."
   },
   {
+   "id": "mac-download",
+   "area": "operations",
+   "name": "IMPEX for Mac is a download that installs the newest approved release and updates itself at every start (ADR-0445)",
+   "status": "partially-verified",
+   "paths": [
+    "src/desktop/mac/main.cjs",
+    "src/desktop/mac/updates.cjs",
+    "src/desktop/mac/attestation.cjs",
+    "scripts/build-mac-app.ts",
+    ".github/workflows/pc-app.yml"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/mac-app.test.ts"
+    ]
+   },
+   "issues": [
+    "E-2400"
+   ],
+   "gaps": "Seen on GitHub's Macs (scripts/check-mac-app.ts), not on a person's Mac. Not checked: a model's answer in an installed copy, notifications. Not signed by Apple, so macOS warns on the first start. No Dive."
+  },
+  {
    "id": "desktop-account",
    "area": "operations",
    "name": "Log in to an IMPEX account in the desktop app: settings and information are saved encrypted and come back on another computer (ADR-0424)",
@@ -1924,6 +1948,124 @@
     ]
    },
    "gaps": "Scripted models only. Titles of saved pages are not fetched, no import from a bank, no undo on the public number."
+  },
+  {
+   "id": "pdf-work",
+   "area": "operations",
+   "name": "PDFs joined, split, turned and forms filled in, on both lines (ADR-0452)",
+   "status": "partially-verified",
+   "paths": [
+    "src/pdf/file.ts",
+    "src/pdf/form.ts",
+    "src/pdf/work.ts",
+    "src/tools/builtin/edit-files.ts",
+    "src/public/recent-files.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/edit-files.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only. Printed text cannot be changed; no password, no XFA-only forms."
+  },
+  {
+   "id": "photo-video",
+   "area": "operations",
+   "name": "Photos changed by rule and videos looked at in moments, on both lines (ADR-0453)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/photo.ts",
+    "src/shared/heic.ts",
+    "src/shared/video.ts",
+    "src/public/film.ts",
+    "src/tools/builtin/own-files.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/edit-files.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only, no real phone. Nothing is removed from or added to a photo; MP4 and MOV only; needs ffmpeg."
+  },
+  {
+   "id": "bring-memory",
+   "area": "operations",
+   "name": "What ChatGPT or Claude knows brought over, on both lines (ADR-0451)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/memory-import.ts",
+    "src/tools/builtin/own-files.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/edit-files.test.ts"
+    ]
+   },
+   "gaps": "No answer of a real ChatGPT or Claude was pasted yet."
+  },
+ {
+   "id": "compare-documents",
+   "area": "operations",
+   "name": "What changed between two documents, on both lines (ADR-0436)",
+   "status": "partially-verified",
+   "paths": [
+    "src/shared/compare-text.ts",
+    "src/tools/builtin/compare.ts",
+    "src/public/compare.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/compare-documents.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only. Layout, pictures and scans without text are not compared."
+  },
+  {
+   "id": "flashcards",
+   "area": "operations",
+   "name": "Flashcards and a quiz marked by code, on both lines (ADR-0437)",
+   "status": "partially-verified",
+   "paths": [
+    "src/study/cards.ts",
+    "src/study/tools.ts",
+    "src/public/study.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/flashcards.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only; what a free model makes of a chapter was not measured."
+  },
+  {
+   "id": "rehearsal",
+   "area": "operations",
+   "name": "Shows every change and message first, then does exactly that list on \"go ahead\" (ADR-0438)",
+   "status": "partially-verified",
+   "paths": [
+    "src/brain/rehearsal.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/rehearsal.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only. What a command would do cannot be shown; scheduled runs and the public number do not rehearse."
+  },
+  {
+   "id": "folder-watch",
+   "area": "operations",
+   "name": "Does something when a file arrives in a folder he named (ADR-0431)",
+   "status": "partially-verified",
+   "paths": [
+    "src/scheduler/folder-watch.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/folder-trigger.test.ts"
+    ]
+   },
+   "gaps": "Scripted models only; not tried by hand on Windows. Not inside subfolders, and not on the public number."
   },
   {
    "id": "data-backup",

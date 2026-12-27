@@ -1,7 +1,7 @@
 // Which files a shell command shows (E-93, ADR-0373): those it names, those a wildcard stands for, and where it opens more that neither
 // the command nor its output names. The words are read as bash or PowerShell would take them, as far as that is cheap; nothing is run.
 // What cannot be known counts as shown: `private-files.ts` asks this to keep private files away from models that may train on them.
-// Not seen: what a program opens by itself (`npm test`, a script with paths of its own).
+// Not seen: what a program opens by itself (`npm test`, a script with paths of its own), and a command that `echo` or a variable hands to a shell.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -97,6 +97,12 @@ export function fitsPath(p: string, glob: string): boolean {
   return have.length >= first + tail.length && want.slice(0, first).every((w, i) => fitsName(have[i]!, w)) && tail.every((w, i) => fitsName(have[have.length - tail.length + i]!, w));
 }
 
+/** Who gets a here-document: the program in front of it, or the shell or language it is piped into ("cat <<E | bash"). */
+function givenTo(before: string, after: string): string {
+  const piped = programOf(/^[^|;&\n]*\|\s*([^\s|;&]+)/.exec(after)?.[1] ?? "");
+  return SHELLS.has(piped) || RUNS_CODE.has(piped) ? piped : programOf(before.split(/[;|&(\n]/).at(-1)!.trim().split(/\s+/)[0] ?? "");
+}
+
 /** The command in one line of words: each "$(...)" and here-document is taken out, to be read where it stands. */
 function flat(text: string, inner: Array<{ text: string; program: string }>): string {
   const bash = process.platform !== "win32";
@@ -106,11 +112,12 @@ function flat(text: string, inner: Array<{ text: string; program: string }>): st
     if (!bash) {
       const end = text.indexOf(`\n${m[1]}@`, start);
       if (end < 0) break;
-      text = `${text.slice(0, m.index)} ${take(text.slice(start, end), "python", DOCUMENT)} ${text.slice(end + 3)}`; // only what it quotes counts
+      const program = givenTo(text.slice(0, m.index), text.slice(end + 3));
+      text = `${text.slice(0, m.index)} ${take(text.slice(start, end), SHELLS.has(program) ? program : "python", DOCUMENT)} ${text.slice(end + 3)}`; // no shell gets it: only what it quotes counts
       continue;
     }
     const line = text.indexOf("\n", start), rest = line < 0 ? "" : text.slice(line), end = new RegExp(`\\n[ \\t]*${m[2]}[ \\t]*(?=\\n|$|\\))`).exec(rest);
-    const body = rest.slice(0, end?.index ?? rest.length), program = programOf(text.slice(0, m.index).split(/[;|&(\n]/).at(-1)!.trim().split(/\s+/)[0] ?? "");
+    const body = rest.slice(0, end?.index ?? rest.length), program = givenTo(text.slice(0, m.index), text.slice(start, line < 0 ? undefined : line));
     const isText = end && /^(?:cat|tee)$/.test(program) && (m[1] !== "" || !/\$\(|`/.test(body)); // what is written to a file is no command
     text = `${text.slice(0, m.index)} ${isText ? "" : take(body, program, DOCUMENT)} ${text.slice(start, line < 0 ? undefined : line)}${end ? rest.slice(end.index + end[0].length) : ""}`;
   }
@@ -163,6 +170,8 @@ export function filesOfCommand(command: string, from: readonly string[]): Comman
   const listed: Unseen[] = [], searched: Unseen[] = [], listedShapes: string[] = [];
   /** Files a program's text names: it may join them with a folder. */
   const inCode = new Map<string, boolean>();
+  /** What `flat` took out, for the whole command: a text that is read a second time, or that stands inside another, still knows its marks. */
+  const inner: Array<{ text: string; program: string }> = [];
   let fromList = false, left = MAX_WORDS, looks = MAX_LOOKS;
   const giveUp = () => { c.unseen.push({ folders: undefined, names: [] }); c.listsOnly = false; };
   const isFolder = (p: string) => { try { return looks-- > 0 && fs.statSync(p).isDirectory(); } catch { return false; } };
@@ -192,9 +201,9 @@ export function filesOfCommand(command: string, from: readonly string[]): Comman
 
   /** `found`: `find` or `xargs` runs it for each file, which is counted there. `string`: it stood in quotes in a program's text. */
   const read = (text: string, start: readonly string[] | undefined, depth: number, how: "" | "found" | "string" = ""): void => {
-    if (depth > MAX_DEPTH) return giveUp();
+    if (depth > MAX_DEPTH || left < 0) return giveUp();
     let at = start, last: readonly string[] | undefined, closed = false; // undefined: only the shell knows where it is
-    const shells: Array<readonly string[] | undefined> = [], pushed: Array<readonly string[] | undefined> = [], inner: Array<{ text: string; program: string }> = [];
+    const shells: Array<readonly string[] | undefined> = [], pushed: Array<readonly string[] | undefined> = [];
     const readInner = (word: string, here: readonly string[] | undefined) => { for (const m of word.matchAll(/\0(\d+)\0/g)) read(inner[Number(m[1])]!.text, here, depth + 1); };
     for (const segment of commandSegments(flat(text, inner))) {
       if (segment[0] === OPENS) { shells.push(at); continue; }
@@ -309,8 +318,9 @@ export function filesOfCommand(command: string, from: readonly string[]): Comman
       c.listsOnly = false;
     }
   };
-  read(command.slice(0, MAX_TEXT), [...from], 0);
-  if (command.length > MAX_TEXT) giveUp();
+  const typed = command.slice(0, MAX_TEXT), plainText = typed.replace(/[\0-\x07]/g, ""); // a mark that somebody typed would lead to a text it does not stand for
+  read(plainText, [...from], 0);
+  if (command.length > MAX_TEXT || plainText !== typed) giveUp();
   if (/\.line\b|-expandproperty\s+line\b/i.test(command)) c.unseen.push(...searched); // PowerShell: the lines `Select-String` found, without their files
   looks = MAX_LOOKS;
   const named = inCode.size || fromList ? [...c.paths].slice(0, MAX_LOOKS).filter(isFolder) : [], around = [...new Set([...c.folders, ...named])];

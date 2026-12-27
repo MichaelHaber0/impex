@@ -19,6 +19,13 @@ export function storedKeys(dataDir: string): Record<string, string> {
   }
 }
 
+/** Names that got their value from the store when this process started. */
+const FROM_STORE = new Set<string>();
+/** The provider keys he set in .env (or in Windows), not on the Models page. */
+export function setKeys(env: Record<string, string | undefined>): Record<string, string> {
+  return Object.fromEntries(KEY_NAMES.flatMap((name) => { const v = env[name]?.trim(); return v && !(env === process.env && FROM_STORE.has(name)) ? [[name, v]] : []; }));
+}
+
 /** Put the stored keys into `env` (call right after the .env file is loaded). Returns the names that were added.
  *  `root` is the IMPEX folder the data folder is relative to (default: the working folder). */
 export function loadStoredKeys(env: Record<string, string | undefined> = process.env, root = process.cwd()): string[] {
@@ -27,7 +34,7 @@ export function loadStoredKeys(env: Record<string, string | undefined> = process
   for (const [name, value] of Object.entries(storedKeys(dataDir))) {
     if (!env[name]?.trim()) {
       env[name] = value;
-      if (env === process.env) LOADED_FROM_FILES.add(name);
+      if (env === process.env) { LOADED_FROM_FILES.add(name); FROM_STORE.add(name); }
       added.push(name);
     }
   }
