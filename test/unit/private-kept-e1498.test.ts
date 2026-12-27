@@ -133,13 +133,13 @@ test("E-1498: a goal written from his mail works only on models that keep it pri
     await writes(w, from, step("w", "start_goal", { title: "Pay the clinic", objective: `Find the cheapest way to pay the clinic: ${WORDS}` }));
     const n = w.calls.length;
     w.script({ reply: `The 1,840 dollars can be paid in parts.\nGOAL: continue` });
-    await runGoalRound(w.app, w.app.goals.list()[0]!, { signal });
+    await runGoalRound(w.app, w.app.goals.list()[0]!, { signal, now: () => w.clock.t });
     assert.deepEqual(w.since(n), { asked: [isPrivate ? "groq" : "gemini"], leaked: !isPrivate });
     assert.equal(/in three parts/.test(String(w.calls[n]!.req.system) + JSON.stringify(w.calls[n]!.req.messages)), isPrivate, "his private note");
     // A goal that only now reads his mail: its report is kept on the goal, so the goal is private from here on.
     if (isPrivate) continue;
     w.script(step("a", "mail_read", {}), { reply: `Dana's mail says 1,840 dollars by Friday.\nGOAL: continue` });
-    await runGoalRound(w.app, w.app.goals.list()[0]!, { signal });
+    await runGoalRound(w.app, w.app.goals.list()[0]!, { signal, now: () => w.clock.t });
     assert.equal(w.app.goals.list()[0]!.private, true);
   }
 });

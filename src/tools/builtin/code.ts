@@ -7,11 +7,12 @@
 // anywhere else (so it asks). IMPEX's state and secrets (data/, .env, .git, node_modules of its own folder)
 // are never written by these tools at all.
 import { knownFolders, knownFoldersNote, type KnownFolders } from "../../shared/known-folders.ts";
-import { carriesOutsideText, commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
+import { carriesOutsideText, commandIsThirdParty, keepingScratch, thirdPartyPlace, writingScratch } from "./trust.ts";
 import { isGuardCode, isMoneyCode, isOwnProgram, isPermissionState, isSafetyCode, runGuarded, type ProtectedOptions } from "./protected.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { askExits, exitsNote } from "../../shared/exit-codes.ts";
 import { isPrivateFile } from "../../models/private-files.ts";
 import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool, ToolContext } from "../registry.ts";
@@ -592,7 +593,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     ownPart: (i) => ownPart(i.path),
     group: CODE_GROUP,
     input: editInput,
-    async run(i) {
+    async run(i, ctx) {
       const file = path.resolve(i.path);
       if (!fs.existsSync(file)) throw new NotAttempted(`${notThere(file).message} Use write_code to create it.`);
       const text = readText(file);
@@ -622,7 +623,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
           const theirIndent = /^\s*/.exec(newLines.find((l) => l.trim()) ?? "")![0];
           const fixed = newText ? newLines.map((l) => (l.startsWith(theirIndent) ? fileIndent + l.slice(theirIndent.length) : l)) : [];
           lines.splice(s, want.length, ...fixed);
-          write(file, lines.join(eol));
+          writingScratch(file, ctx, false, () => write(file, lines.join(eol)));
           return `Edited ${file} at line ${s + 1} (matched ignoring indentation).\n${lines.slice(Math.max(0, s - 1), s + Math.min(fixed.length, 10) + 1).map((l, k) => `${Math.max(1, s) + k}| ${l.slice(0, 200)}`).join("\n")}`;
         }
       }
@@ -638,7 +639,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       }
       guardWrite(file);
       const at = text.indexOf(oldText);
-      write(file, i.replace_all ? text.split(oldText).join(newText) : text.slice(0, at) + newText + text.slice(at + oldText.length));
+      writingScratch(file, ctx, false, () => write(file, i.replace_all ? text.split(oldText).join(newText) : text.slice(0, at) + newText + text.slice(at + oldText.length)));
       const line = text.slice(0, at).split("\n").length;
       const after = readChecked(file, "utf8").split(/\r?\n/);
       const span = newText ? newText.split(/\r?\n/).length : 0;
@@ -658,14 +659,16 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     ownPart: (i) => ownPart(i.path),
     group: CODE_GROUP,
     input: writeInput,
-    async run(i) {
+    async run(i, ctx) {
       const file = path.resolve(i.path);
       if (namesFolder(i.path)) throw new Error(`${i.path} names a folder: give the file a name too. Folders are made with the files in them.`);
       const exists = fs.existsSync(file);
       if (exists && !i.overwrite) throw new Error(`${file} already exists. Change it with edit_code, or pass overwrite: true to replace all of it.`);
       guardWrite(file);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      write(file, i.content, { exclusive: !i.overwrite });
+      writingScratch(file, ctx, true, () => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        write(file, i.content, { exclusive: !i.overwrite });
+      });
       return `${exists ? "Replaced" : "Created"} ${file} (${i.content.split("\n").length} lines).`;
     },
   };
@@ -720,13 +723,15 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     input: shellInput,
     async run(i, ctx) {
       // Safety code and permission state are never changed by a command (ADR-0281).
-      return runGuarded(i.command, i.cwd, guarded, async () => {
-        const r = await exec(i.command, { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 120) * 1000, ...(i.cwd ? { cwd: path.resolve(i.cwd) } : {}) });
-        const parts = [`exit code ${r.code}`];
-        if (r.stdout.trim()) parts.push(clip(plain(r.stdout).trim(), 7_000));
+      return runGuarded(i.command, i.cwd, guarded, () => keepingScratch(i.command, i.cwd, ctx, async () => {
+        const asked = askExits(i.command, platform === "win32");
+        const r = await exec(asked.script, { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 120) * 1000, ...(i.cwd ? { cwd: path.resolve(i.cwd) } : {}) });
+        const { stdout, exits } = asked.read(r.stdout);
+        const parts = [`exit code ${r.code}${exitsNote(r.code, exits)}`];
+        if (stdout.trim()) parts.push(clip(plain(stdout).trim(), 7_000));
         if (r.stderr.trim()) parts.push(`stderr:\n${clip(plain(r.stderr).trim(), 3_000)}`);
-        return { text: parts.join("\n"), failed: r.code !== 0 };
-      }, { tainted: ctx.tainted });
+        return { text: parts.join("\n"), failed: r.code !== 0, ...(exits ? { exits } : {}) };
+      }, { platform }), { tainted: ctx.tainted });
     },
   };
 

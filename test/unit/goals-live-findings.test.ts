@@ -197,6 +197,19 @@ test("E-1995: another piece of work, another conversation and a later day get a 
   assert.notEqual(await id("Invoicing comparison"), first, "a chat goes on for months; the same words the next day are new work");
 });
 
+test("E-1641: the next session of a goal is not told that new projects live in the shared folder, because IMPEX's own words name a workspace", async () => {
+  const line = /Your workspace folder, where "your workspace" and new projects live/;
+  for (const [objective, told] of [["Write two short lessons, lesson-01.md and lesson-02.md.", false], ["Write two short lessons from topics.md in your workspace.", true]] as const) {
+    const k = goalKit((ws) => [...lessons(ws), { reply: "Both are written.\nGOAL: continue" }, { reply: "Both are written.\nGOAL: continue" }], objective, { env: { IMPEX_PC_CONTROL: "on" }, pcExec: async () => ({ stdout: "ok", stderr: "", code: 0 }) });
+    await k.round();
+    const before = k.gemini.calls.length;
+    await k.round();
+    const next = k.gemini.calls[before]!;
+    assert.match(next.messages.map((m) => ("text" in m ? m.text : "")).join("\n"), /workspace w-[a-z0-9]{12}/, "IMPEX names the project");
+    assert.equal(line.test(next.system), told, objective);
+  }
+});
+
 // ---------------------------------------------------------------- E-1795: a call refused for a missing field
 
 test("E-1795: a call without a field it needs is put right by the complete one, and by nothing else", async () => {

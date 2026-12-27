@@ -7,7 +7,7 @@ import { CLAUDE_HELPERS, microToUsd, showUsd, type ClaudeHelper, type SpendRole 
 import type { Logger } from "../../shared/logger.ts";
 import type { UsageTracker } from "../usage.ts";
 import { createGate, type GateAlarm, type KeyCheck } from "./gate.ts";
-import { createKeyStore, isClaudeKey, isOrganizationId } from "./key.ts";
+import { createKeyStore, isClaudeKey, isOrganizationId, pasted } from "./key.ts";
 import type { KeyLock } from "./lock.ts";
 import { createLane, type LaneClosed, type LaneProblem, type PaidLane } from "./lane.ts";
 import { createSpend } from "./spend.ts";
@@ -203,11 +203,12 @@ export function createPaidClaude(o: PaidClaudeOptions): PaidClaude {
     },
 
     async enter(first, second) {
-      let [key, organization] = [first.trim(), second.trim()];
+      let [key, organization] = [pasted(first), pasted(second)];
       if (isOrganizationId(key) && isClaudeKey(organization)) [key, organization] = [organization, key]; // the boxes were swapped
       if (/^sk-ant-(?:oat|ort)/.test(key)) return failure("This is a personal sign-in to Claude, not an API key, and I must not use it. Make an API key in your organization at platform.claude.com/keys/api-keys.");
       if (/^sk-ant-admin/.test(key)) return failure("This is an admin key, which can change your organization. I only need an API key: platform.claude.com/keys/api-keys.");
-      if (!isClaudeKey(key)) return failure("That is not a Claude API key: one starts with sk-ant-api. You make it at platform.claude.com/keys/api-keys.");
+      if (/^sk-ant-.*(?:\.\.\.|…|\*\*)/.test(key)) return failure("This is only the short form of the key that the Console shows in its list. The whole key is shown once, when you make it: make a new one at platform.claude.com/keys/api-keys and copy it there.");
+      if (!isClaudeKey(key)) return failure("That is not a whole Claude API key: one starts with sk-ant- and is much longer. You make it at platform.claude.com/keys/api-keys.");
       if (!isOrganizationId(organization)) return failure("The Organization ID is missing or not whole. You find it at platform.claude.com/settings/organization; it looks like 12345678-1234-1234-1234-123456789012.");
       const said = await check(key, organization);
       if (typeof said === "string") return failure(said);

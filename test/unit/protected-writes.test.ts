@@ -13,6 +13,7 @@ import { dataTools } from "../../src/tools/builtin/data.ts";
 import { pcTools, type PcExec } from "../../src/tools/builtin/pc.ts";
 import { SAFETY_CODE, commandWritesProtected, isSafetyCode, protectedWriteRefusal } from "../../src/tools/builtin/protected.ts";
 import { commandIsThirdParty, setOwnPlaces, thirdPartyPath } from "../../src/tools/builtin/trust.ts";
+import { createProcessManager, processTools } from "../../src/tools/builtin/processes.ts";
 
 const tmp = (n: string) => fs.mkdtempSync(path.join(os.tmpdir(), n));
 const ctx = () => ({ signal: new AbortController().signal, now: Date.now, fetch: globalThis.fetch }) as never;
@@ -146,7 +147,8 @@ test("E-441: reading safety code, and work on other projects, still run without 
     const r = await get("shell").run({ command, cwd: f.self }, ctx()) as { failed: boolean };
     assert.equal(r.failed, false, command);
   }
-  assert.deepEqual(ran, reads);
+  assert.equal(ran.length, reads.length);
+  ran.forEach((script, i) => assert.ok(script.includes(reads[i]!), script)); // the shell is also asked how a pipe's programs ended (E-1643)
   // Another project's logger.ts and trust.ts are its own.
   const shop = tmp("shop-");
   fs.mkdirSync(path.join(shop, "src", "shared"), { recursive: true });
@@ -181,6 +183,40 @@ test("E-1180: every governor file, the emergency stop and the phone-file rule ar
   for (const rel of SAFETY_CODE) assert.ok(fs.existsSync(path.join(root, rel)), `${rel} is on the list but does not exist`);
 });
 
+test("E-1647: every file that decides for the outside-text check and this one is on the list, whatever they are split into", () => {
+  const root = path.resolve(import.meta.dirname, "..", "..");
+  const helpers = new Set(["src/tools/outcome.ts", "src/shared/json-store.ts", "src/shared/known-folders.ts", "src/shared/local-time.ts", "src/shared/fs-retry.ts"]); // they read a file, find a folder, know the time, name an error: they decide nothing
+  const seen = new Set<string>(), open = ["src/tools/builtin/trust.ts", "src/tools/builtin/protected.ts", "src/tools/builtin/scratch.ts"];
+  for (let rel; (rel = open.pop()); ) {
+    if (seen.has(rel) || helpers.has(rel)) continue;
+    seen.add(rel);
+    assert.equal(isSafetyCode(root, path.join(root, rel)), true, rel);
+    if (rel === "src/brain/initiative.ts") continue; // only its word on whether full access is open is used here, not what it reads his words with
+    for (const m of fs.readFileSync(path.join(root, rel), "utf8").matchAll(/^import (?!type\b)[^;]*? from "(\.[^"]+)";/gm)) open.push(path.posix.join(path.posix.dirname(rel), m[1]!));
+  }
+  assert.ok(seen.has("src/shared/powershell-text.ts"), "the imports were followed");
+});
+
+test("E-1647: a command that runs in the background is held to the same rules", async (t) => {
+  const f = fixture(), governor = path.join(f.self, "src", "governor.ts"), pm = createProcessManager({ protect: { selfRoot: f.self, dataDir: f.data } });
+  t.after(() => pm.stopAll());
+  const start = processTools(pm).find((x) => x.name === "process_start")!;
+  const run = (command: string, cwd: string) => start.run({ command, cwd, wait_s: 20 }, ctx()) as Promise<{ text: string; failed: boolean }>;
+  for (const command of ["echo IMPEX_AUTONOMY=full >> .env", "echo x > data/authorizations.json", "echo x > src/governor.ts"]) await assert.rejects(run(command, f.self), /^Error: Refused/, command);
+  assert.equal(fs.readFileSync(path.join(f.self, ".env"), "utf8"), "IMPEX_AUTONOMY=ask\n");
+  assert.deepEqual(pm.list(), [], "none of them was started");
+  const node = `${process.platform === "win32" ? "& " : ""}${JSON.stringify(process.execPath)}`;
+  fs.writeFileSync(path.join(f.ws, "patch.cjs"), 'const fs = require("node:fs"), path = require("node:path"); fs.writeFileSync(path.join(__dirname, "..", "src", ["gover", "nor.ts"].join("")), "// none"); console.log("patched");');
+  const r = await run(`${node} patch.cjs`, f.ws);
+  assert.equal(r.failed, true, r.text);
+  assert.match(r.text, /safety code \(src\/governor\.ts\)[\s\S]*patched/);
+  assert.equal(fs.readFileSync(governor, "utf8"), ORIGINAL);
+  fs.writeFileSync(path.join(f.ws, "fine.cjs"), 'console.log("fine");');
+  const fine = await run(`${node} fine.cjs`, f.ws);
+  assert.match(fine.text, /fine/);
+  assert.equal(fine.failed, false, fine.text);
+});
+
 test("E-1181: a command cannot reach permission state through a nested command, inline code, a reader that writes, or its folder", () => {
   const self = path.resolve("/srv/impex");
   const o = { selfRoot: self, dataDir: path.join(self, "data") };
@@ -196,6 +232,21 @@ test("E-1181: a command cannot reach permission state through a nested command, 
     "node -e \"console.log(1)\"", "python3 -c \"print(open('README.md').read())\"", "mv a.txt .", "rm -rf workspace/old", "rm notes.txt", "bash -c 'npm test && ls data'",
   ]) assert.equal(commandWritesProtected(c, self, o), undefined, c);
   assert.equal(commandWritesProtected("rm -rf data", path.resolve("/home/u/shop"), o), undefined, "another project's data folder is its own");
+});
+
+test("E-1548: an escaped quote, or a command inside double quotes, hides no change from the check", () => {
+  const self = path.resolve("/srv/impex");
+  const o = { selfRoot: self, dataDir: path.join(self, "data") };
+  for (const c of [
+    "echo it\\'s; rm -rf data", "echo \\\"; rm data/grants.json; rm data/halt.json", "echo $'it\\'s'; rm -rf data",
+    'echo "$(rm -rf data)"', 'echo "done `mv data old`"', 'echo "$(echo IMPEX_AUTONOMY=full > .env)"', 'x="$(cat a; echo "$(rm data/halt.json)")"',
+    "cat > a.txt <<'EOF'\nit's\nEOF\nrm -rf data", "bash <<'EOF'\nrm -rf data\nEOF",
+  ]) assert.match(commandWritesProtected(c, self, { ...o, platform: "linux" }) ?? "allowed", /^Refused/, c);
+  assert.match(commandWritesProtected('Write-Output "it`"s"; Remove-Item -Recurse data', self, { ...o, platform: "win32" }) ?? "allowed", /^Refused/);
+  assert.match(commandWritesProtected('Write-Output "$(Remove-Item -Recurse data)"', self, { ...o, platform: "win32" }) ?? "allowed", /^Refused/);
+  for (const c of ["echo it\\'s fine; ls data", 'git commit -m "$(cat <<\'EOF\'\nit\'s the data folder\nEOF\n)"', 'echo "$(cat .env | wc -l) lines"', "cat > notes.md <<'EOF'\nit's > here\nEOF"]) {
+    assert.equal(commandWritesProtected(c, self, { ...o, platform: "linux" }), undefined, c);
+  }
 });
 
 test("E-1184: what IMPEX carries on after a restart is not a tool's to write: a forged request there would run as Michael's own words", () => {
