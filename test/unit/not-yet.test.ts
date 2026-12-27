@@ -163,6 +163,7 @@ test("E-2210: \"stop asking\" and \"why not?\" are go-aheads, whatever they look
   const all = ["stop asking", "stop asking me", "please stop asking me", "stop asking and do it", "why not?", "why wouldn't you?", "why do you keep asking?", "what are you waiting for?", "no need to ask", "you don't have to ask me", "I don't want to change anything", "ugh fine", "I already said yes"];
   for (const text of all) assert.deepEqual([held([ORDERED, text]), held([DRAFTED, text])], [false, false], text);
   for (const text of ["stop asking me, the answer is no", "stop asking me. No.", "obviously not", "stop asking and cancel it", "stop asking, I'll tell you when", "stop asking him for money", "stop", "why would I send that?", "why not add the date?", "is that the right total?", "did you add the date?", "too expensive", "the date looks wrong to me"]) assert.ok(held([ORDERED, text]), text);
+  for (const text of ["yes, and cancel that reminder", "ok, and delete this list after", "yes, and delete it from my list"]) assert.deepEqual([held([ORDERED, text]), held([DRAFTED, text])], [false, false], text);
   assert.ok(held([ORDERED, "you don't have to ask, I'm not sending it"]) && held([DRAFTED, "you don't have to ask, I'm not sending it"]));
 });
 
