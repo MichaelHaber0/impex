@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { ImagePart } from "../models/types.ts";
 import { convert, CONVERT_LIMITS, fits, inTurn, runOnFile } from "../shared/convert.ts";
 import { officeWords } from "../shared/office-text.ts";
+import { windowsPages } from "../shared/windows-pdf.ts";
 import { checkWav } from "./call.ts";
 
 /** `shared`: a sound file passed on, not a voice note the person just spoke: what is said in it is somebody's, like a file's text (E-1511). */
@@ -182,9 +183,10 @@ async function drawPage(src: string, n: number, until: number, run: typeof spawn
 /**
  * Pages of a PDF as pictures, for one that was scanned and holds no text (E-2226): from page `from` on, at most `count`. Fewer or
  * none when it ends there; a page that could not be drawn is the last one of the list; undefined when pdftoppm (it comes with
- * pdftotext) is not installed or cannot open the file. They have one time limit together: a queue waits behind them.
+ * pdftotext) is not installed or cannot open the file. They have one time limit together: a queue waits behind them. On a Windows PC
+ * without pdftoppm Windows draws them itself (E-2316).
  */
-export const pdfPages = (bytes: Buffer, from: number, count: number, run: typeof spawn = spawn): Promise<DrawnPage[] | undefined> => inTurn(async () => {
+export const pdfPages = (bytes: Buffer, from: number, count: number, run: typeof spawn = spawn, windows = process.platform === "win32"): Promise<DrawnPage[] | undefined> => inTurn(async () => {
   const dir = mkdtempSync(join(tmpdir(), "impex-pdf-"));
   try {
     const src = join(dir, "in.pdf"), until = Date.now() + Math.max(MEDIA_LIMITS.convertMs, count * 6_000);
@@ -194,6 +196,10 @@ export const pdfPages = (bytes: Buffer, from: number, count: number, run: typeof
     for (let n = from; n < from + count; n++) {
       const page = await drawPage(src, n, until, run);
       if (page === undefined) break;
+      if (page === "lost" && n === from && windows) {
+        const drawn = await windowsPages(src, from, count, PAGE_PIXELS, Math.max(MEDIA_LIMITS.convertMs, count * 6_000), run);
+        if (drawn) return drawn.map((d) => Buffer.isBuffer(d) ? { mediaType: "image/jpeg", data: d.toString("base64") } : d);
+      }
       if (page === "lost" && n === 1) return undefined;
       pages.push(page);
       if (page === "lost") break;

@@ -15,6 +15,7 @@ import { createRouter } from "../../src/models/router.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { pdfPages, type DrawnPage } from "../../src/public/media.ts";
+import { bmpIsOneColour, windowsPages } from "../../src/shared/windows-pdf.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 import { createLogger } from "../../src/shared/logger.ts";
@@ -117,7 +118,7 @@ test("a page that comes out all but empty is drawn again with more memory; one t
 });
 
 test("a page that cannot be drawn is not taken for the end of the document, and all pages together have one time limit", async () => {
-  const of = async (from: number, page: (n: number) => "print" | number) => kinds(await pdfPages(Buffer.from("x"), from, 5, drawing(page).run));
+  const of = async (from: number, page: (n: number) => "print" | number) => kinds(await pdfPages(Buffer.from("x"), from, 5, drawing(page).run, false));
   assert.deepEqual(await of(1, (n) => (n === 2 ? 1 : "print")), ["picture", "lost"]);
   assert.deepEqual(await of(1, (n) => (n === 3 ? 99 : "print")), ["picture", "picture"], "99: there is no such page");
   assert.deepEqual(await of(11, () => 1), ["lost"]);
@@ -126,6 +127,56 @@ test("a page that cannot be drawn is not taken for the end of the document, and 
   const slow = drawing(() => "print", 60);
   await pdfPages(Buffer.from("x"), 1, 3, slow.run);
   assert.ok(slow.tries[2]!.timeout <= slow.tries[0]!.timeout - 100, JSON.stringify(slow.tries));
+});
+
+/** A picture without packing, white but for `ink` dots. */
+function bmp(ink: number, wide = 40, high = 50): Buffer {
+  const b = Buffer.alloc(54 + wide * high * 4, 255);
+  b.write("BM", 0, "latin1"); b.writeUInt32LE(54, 10); b.writeInt32LE(wide, 18); b.writeInt32LE(-high, 22); b.writeUInt16LE(32, 28);
+  for (let i = 0; i < ink; i++) b[54 + (i * 7 + 5) * 4] = 0;
+  return b;
+}
+
+test("a Windows PC without pdftoppm lets Windows draw the pages (E-2316)", async () => {
+  assert.deepEqual([bmpIsOneColour(bmp(0)), bmpIsOneColour(bmp(1)), bmpIsOneColour(Buffer.from("BM"))], [true, false, false]);
+  /** No pdftoppm here; Windows draws a page as `page` says and ends with `code`. */
+  const pc = (page: (n: number) => "print" | "blank" | undefined, code = 0) => {
+    const seen: Array<{ program: string; env: Record<string, string> }> = [];
+    const run = ((_c: string, args: string[], o: { env: Record<string, string> }) => {
+      const p = new EventEmitter(), program = [_c, ...args].find((a) => /pdftoppm|powershell/.test(a))!;
+      seen.push({ program, env: o.env });
+      setImmediate(() => {
+        if (program === "pdftoppm") return p.emit("error", new Error("ENOENT"));
+        const from = Number(o.env.IMPEX_PDF_FROM);
+        for (let n = from; n < from + Number(o.env.IMPEX_PDF_COUNT) && page(n); n++) {
+          fs.writeFileSync(`${o.env.IMPEX_PDF}-${n}.bmp`, bmp(page(n) === "print" ? 9 : 0));
+          fs.writeFileSync(`${o.env.IMPEX_PDF}-${n}.jpeg`, PRINT);
+        }
+        p.emit("close", code);
+      });
+      return p;
+    }) as unknown as typeof spawn;
+    return { run, seen };
+  };
+  const good = pc((n) => (n === 2 ? "blank" : n < 4 ? "print" : undefined));
+  assert.deepEqual(kinds(await pdfPages(Buffer.from("x"), 1, 9, good.run, true)), ["picture", "empty", "picture"]);
+  assert.deepEqual(good.seen.map((s) => s.program), ["pdftoppm", "powershell.exe"]);
+  assert.deepEqual(Object.keys(good.seen[1]!.env).filter((k) => /key|token|secret/i.test(k)), []);
+  const of = async (code: number, from = 1, page: (n: number) => "print" | undefined = () => undefined) => kinds(await pdfPages(Buffer.from("x"), from, 4, pc(page, code).run, true));
+  assert.deepEqual(await of(4, 1, (n) => (n < 3 ? "print" : undefined)), ["picture", "picture", "lost"], "a page Windows cannot draw");
+  assert.deepEqual([await of(3), await of(4), await of(4, 11), await of(5, 11)], [undefined, undefined, ["lost"], []]);
+  assert.equal(await pdfPages(Buffer.from("x"), 1, 4, pc(() => "print").run, false), undefined, "nowhere else");
+});
+
+test("Windows itself draws a scan (real)", { skip: process.platform !== "win32" && "Windows only" }, async (t) => {
+  const dir = temp(t), src = path.join(dir, "in.pdf");
+  fs.writeFileSync(src, imagePdf([PRINT, GREY, PRINT], 16, 16));
+  const pages = (await windowsPages(src, 1, 5, 800, 60_000))!;
+  assert.deepEqual(pages.map((p) => (Buffer.isBuffer(p) ? p.subarray(0, 3).toString("hex") : p)), ["ffd8ff", "empty", "ffd8ff"]);
+  assert.equal((await windowsPages(src, 3, 1, 800, 60_000))!.length, 1);
+  assert.deepEqual(await windowsPages(src, 4, 1, 800, 60_000), []);
+  fs.writeFileSync(src, "%PDF-1.4 broken");
+  assert.equal(await windowsPages(src, 1, 1, 800, 60_000), undefined);
 });
 
 test("a scan says which page is empty and which could not be drawn, and asks no model about them", async () => {
