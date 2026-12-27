@@ -357,6 +357,10 @@ if ($w) { $w.Left = 300; $w.Top = 0; $w.Width = 720; $w.Height = 700 }`);
     found.before = await now();
     await vaultDoes("show");
     found.beside = await now();
+    // "Now", many times over, and by a clock that runs a little ahead of the helper's: what it sees while it is asked always counts.
+    let missed = 0;
+    for (let i = 0; i < 600; i++) if (!(await hands.secret(Date.now() + (i % 2) * 20))) missed++;
+    found.missed = String(missed);
     found.front = (await hands.front()).title;
     await vaultDoes("cover");
     found.covered = await now();
@@ -367,7 +371,7 @@ if ($w) { $w.Left = 300; $w.Top = 0; $w.Width = 720; $w.Height = 700 }`);
     found.small = await now();
     await vaultDoes("gone");
     found.after = await now();
-    expect(JSON.stringify(found) === JSON.stringify({ before: "", beside: "powershell", front: "Hands check", covered: "", aMomentAgo: "powershell", halfCovered: "powershell", small: "", after: "" }), JSON.stringify(found));
+    expect(JSON.stringify(found) === JSON.stringify({ before: "", beside: "powershell", missed: "0", front: "Hands check", covered: "", aMomentAgo: "powershell", halfCovered: "powershell", small: "", after: "" }), JSON.stringify(found));
   }],
   ["with computer control off it only looks, and it does not claim to know what was before it looked", async () => {
     const said: HandsEvent[] = [], eyes = startHands({ eyesOnly: true, onEvent: (e) => said.push(e) });
@@ -478,7 +482,7 @@ if ($w) { $w.Left = 300; $w.Top = 0; $w.Width = 720; $w.Height = 700 }`);
     };
     const see = () => { const t = Date.now(); return hands.secret(t).then((s) => `${JSON.stringify(s)} after ${Date.now() - t} ms`, (e: unknown) => String(e)); };
     const said = { page: await see(), settings: await go("edge://settings/profiles"), before: await see(), passwords: await link(), after: await see(), back: await go("edge://settings/profiles"), then: await see() };
-    expect(/^"" /.test(said.page) && /^"" /.test(said.before) && !/^"" /.test(said.after) && /^"" /.test(said.then), JSON.stringify(said));
+    expect(/^"" /.test(said.page) && /^"" /.test(said.before) && /^"[^"]+" after /.test(said.after) && /^"" /.test(said.then), JSON.stringify(said));
     return JSON.stringify(said);
   }],
 ];
