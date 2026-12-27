@@ -1807,6 +1807,27 @@
     "E-2111"
    ],
    "gaps": "Seen on a Windows runner (scripts/check-pc-app.ts), not on a person's PC. Not checked: a model's answer in an installed copy. The file has no paid certificate, so Windows warns on the first start."
+  },
+  {
+   "id": "desktop-account",
+   "area": "operations",
+   "name": "Log in to an IMPEX account in the desktop app: settings and information are saved encrypted and come back on another computer (ADR-0424)",
+   "status": "partially-verified",
+   "paths": [
+    "src/account/index.ts",
+    "src/account/crypto.ts",
+    "src/account/saved.ts",
+    "src/account/service.ts",
+    "src/public/saved.ts"
+   ],
+   "checks": {
+    "units": [
+     "test/unit/account.test.ts",
+     "test/unit/account-two-computers.test.ts",
+     "test/unit/account-window.test.ts"
+    ]
+   },
+   "gaps": "Seen with the real service code on this computer and in a real browser, not yet on the live service or in the installed Windows app."
   }
  ]
 }

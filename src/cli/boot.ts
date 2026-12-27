@@ -398,6 +398,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { freePort?: nu
       const port = parts.http.port, token = a.config.secrets.apiToken ?? "";
       try { wirePet(a, { platform: process.platform, port, token, ...(who ? { headers: who.own } : {}), openChat: () => openWindow(port, token) }); } catch { /* never in the way of starting */ }
     }
+    // His IMPEX account saves by itself (ADR-0424). Only where there is a window to log in with: a server has none.
+    if (restartMode() !== "service") a.account.start();
     // One memory with the server (ADR-0037): merge now and every 15 minutes, when IMPEX_SYNC_HOST is set.
     const target = syncTarget();
     shareClaude(a, target); // one key and one count for the paid Claude models on both machines (ADR-0401)

@@ -3,6 +3,7 @@
 // SameSite=Strict) and /admin/ (operator bearer token). The account always comes from the session cookie.
 import { REMINDER_KIND, type ReminderPayload } from "./reminders.ts";
 import type { Job } from "./jobs.ts";
+import { savedBoxes } from "./saved.ts";
 import { STEP_KIND } from "./work.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
@@ -134,6 +135,7 @@ export function platformApi(o: PlatformOptions) {
     return () => { if (done) return; done = true; turns.running--; turns.waiting.shift()?.(); };
   }
   const provisioned = new Set<string>();
+  const saved = savedBoxes(accounts);
   const started = now();
   const latency: number[] = [];
   let requests = 0, errors = 0;
@@ -268,6 +270,14 @@ export function platformApi(o: PlatformOptions) {
     }
     if (req.method !== "POST") return false;
     const s = control.settings();
+    // The desktop app's login and what it keeps sealed here (ADR-0424). Its own proof (a bearer token), never the cookie.
+    if (path.startsWith("/api/saved/")) {
+      await saved.handle(req, res, path, {
+        now, source, network, signupsPaused: s.signupsPaused || s.maintenance, full: s.maintenance || resources().level === "reject",
+        suspended: (account) => control.isSuspended(account), onAccountDeleted: o.onAccountDeleted,
+      });
+      return true;
+    }
 
     // ---- Accounts ----
     // Codes are bound to the browser that asked (a __Host- cookie); emails are sent in the background and every answer

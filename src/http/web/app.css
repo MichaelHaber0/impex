@@ -535,6 +535,7 @@ details.trace summary:hover { color: var(--text); }
 :root[data-skin="glass"] .side .side-label { order: 5; }
 :root[data-skin="glass"] .side .side-foot { order: 9; }
 :root[data-skin="glass"] .nav-item:not([data-view="settings"]) { display: none !important; }
+:root[data-skin="glass"] #account-nav:not([hidden]) { display: flex !important; }
 :root[data-skin="glass"] .nav-item[data-view="settings"] { border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; padding-top: 12px; }
 :root[data-skin="glass"] .msgs, :root[data-skin="glass"] .page, :root[data-skin="glass"] .composer, :root[data-skin="glass"] .hello { width: min(760px, 100%); }
 
@@ -754,6 +755,18 @@ details.trace summary:hover { color: var(--text); }
 .login-card button { width: 100%; font: inherit; font-size: 16px; font-weight: 600; padding: 12px; border: 0; border-radius: 12px; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
 .login-card button:disabled { opacity: .6; }
 .login-card input[hidden] { display: none; }
+/* The IMPEX account of the desktop app (ADR-0424). */
+dialog.account { border: 0; padding: 16px; margin: auto; width: min(432px, 100vw); background: none; color: var(--text); max-width: 100vw; }
+dialog.account::backdrop { background: rgba(0, 0, 0, .5); backdrop-filter: blur(6px); }
+dialog.account .login-card { width: 100%; }
+dialog.account .login-note.bad { color: var(--bad); }
+.login-card button.bad { background: var(--bad); color: #fff; }
+.login-card button.second { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
+.account-code { font: 600 17px ui-monospace, Consolas, monospace; letter-spacing: .04em; padding: 12px; border: 1px dashed var(--line-2); border-radius: 12px; width: 100%; user-select: all; }
+.account-row { flex-wrap: wrap; } .account-row > .row { flex-basis: 100%; }
+.set .account-problem { color: var(--warn); }
+#account-nav span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#account-nav.warn { color: var(--warn); }
 .login-card .login-key-toggle { background: none; color: var(--muted, #888); font-size: 14px; font-weight: 500; padding: 6px; text-decoration: underline; }
 
 /* Pop-ups (ADR-0051) */

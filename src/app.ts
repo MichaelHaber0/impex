@@ -50,6 +50,8 @@ import { WorkflowStore } from "./workflows/workflowStore.ts";
 import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { readSessionArchive, sessionArchiveDir, writeSessionArchive } from "./sessionlog/archive.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
+import { createAccount, type Account } from "./account/index.ts";
+import { accountService } from "./account/service.ts";
 import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
 import { approvalQuestion, whatFor } from "./shared/approval.ts";
 import { createHalt, type Halt } from "./shared/halt.ts";
@@ -347,6 +349,8 @@ export interface App {
   browser: InternalBrowser;
   /** Hosted services IMPEX is connected to (data/connections.json). */
   connections: Connections;
+  /** The IMPEX account he can log in to from the window (ADR-0424). */
+  account: Account;
   connectionSetup: ConnectionSetup;
   /** Watch-only connections (ADR-0186): API tokens, feeds, a mailbox, a webhook; they can read, never change. */
   observer: Observer;
@@ -917,7 +921,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
-  const lists = createLists(path.join(config.dataDir, "lists.json"));
+  const lists = reloading(path.join(config.dataDir, "lists.json"), () => createLists(path.join(config.dataDir, "lists.json")));
   /** E-93: the conversation, or the task it runs in, already holds Michael's private business data, so private notes may be shown in it. */
   function sessionHoldsPrivate(id?: string): boolean {
     try { return taskHoldsPrivate() || Boolean(id && sessions.load(id)?.messages.some((m) => m.privateData === true)); } catch { return false; }
@@ -1479,6 +1483,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     remove(name) { return (name === "google" && connectionSetup.removeGoogle()) || hostedConnections.remove(name); },
   };
+  const account = createAccount({
+    dataDir: config.dataDir, settings, env: process.env, now, sealer: overrides.vaultSeal ?? windowsSealer(),
+    service: config.accountUrl ? accountService(config.accountUrl, overrides.fetch) : undefined,
+    onChanged: () => {
+      try { vault.reload(); } catch (e) { logger.warn("account_vault_reload_failed", { detail: e instanceof Error ? e.message : String(e) }); }
+      void connections.refresh().catch((e: unknown) => logger.warn("connections_refresh_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }));
+    },
+    log: (event, data) => logger.info(event, Object.fromEntries(Object.entries(data ?? {}).map(([k, v]) => [k, typeof v === "string" ? logger.redact(v).slice(0, 200) : v]))),
+  });
   // The vault may already be open ("remember this device"): use the Google connection's sign-in from the start, not the
   // .env one (whose OAuth client may be deleted). Before, this only happened after an unlock or a new sign-in.
   refreshGoogleTools();
@@ -1797,7 +1810,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     problem: () => !config.voice.calls ? "Live calls are switched off here (IMPEX_CALLS=off)."
       : !voice.canTranscribe() ? "I can't hear you on a call yet: speech-to-text isn't set up on this machine (a GROQ_API_KEY or a local Whisper server). Text works." : undefined,
   });
-  const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
+  const closers: Array<() => void> = [() => talk.close(), () => dive.close(), () => clearInterval(wordWatch), () => pcNews?.stop(), () => calls.close(), () => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => account.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => maintenanceJob.stop(), () => { processes.stopAll(); releaseOwn(protect.dataDir!); forgetDoor(); }];
   let closed = false;
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
@@ -1952,7 +1965,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     toldPrivate: (text) => privateWords.note(text),
     ...(customTools ? { customTools } : {}),
-    ledger, claude,
+    ledger, claude, account,
     modelOf: (provider) =>
       provider === "groq" ? (groqChain[0]?.id ?? config.groq.model) : provider === "custom" ? (custom[0]?.id ?? "") : (freeChosen.get(provider)?.[0] ?? ""),
     async discoverModels() {

@@ -9,7 +9,8 @@ import { LOADED_FROM_FILES } from "./env-file.ts";
 
 const FILE = "model-keys.json";
 
-function read(dataDir: string): Record<string, string> {
+/** The keys kept in this data folder, by their names. */
+export function storedKeys(dataDir: string): Record<string, string> {
   try {
     const data = JSON.parse(fs.readFileSync(path.join(dataDir, FILE), "utf8")) as Record<string, unknown>;
     return Object.fromEntries(Object.entries(data).filter((e): e is [string, string] => KEY_NAMES.includes(e[0]) && typeof e[1] === "string" && e[1].length > 0));
@@ -23,7 +24,7 @@ function read(dataDir: string): Record<string, string> {
 export function loadStoredKeys(env: Record<string, string | undefined> = process.env, root = process.cwd()): string[] {
   const dataDir = path.resolve(root, env.IMPEX_DATA_DIR?.trim() || "data");
   const added: string[] = [];
-  for (const [name, value] of Object.entries(read(dataDir))) {
+  for (const [name, value] of Object.entries(storedKeys(dataDir))) {
     if (!env[name]?.trim()) {
       env[name] = value;
       if (env === process.env) LOADED_FROM_FILES.add(name);
@@ -35,7 +36,11 @@ export function loadStoredKeys(env: Record<string, string | undefined> = process
 
 export function storeKey(dataDir: string, name: string, value: string): void {
   if (!KEY_NAMES.includes(name)) throw new Error(`Not a provider key: ${name}`);
-  const all = { ...read(dataDir), [name]: value };
+  storeKeys(dataDir, { ...storedKeys(dataDir), [name]: value });
+}
+
+/** All of them at once: a name that is not in `all` is gone afterwards. */
+export function storeKeys(dataDir: string, all: Record<string, string>): void {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, FILE);
   const tmp = `${file}.tmp`;
