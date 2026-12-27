@@ -34,6 +34,8 @@ export interface StepWorld {
   /** A wish of theirs was done by a step of this kind. */
   used?(kind: Kind): void;
   autonomy(): Autonomy;
+  /** The user wants no questions (their setting). */
+  unasked?(): boolean;
   draft: Draft;
   /** A standing rule of the user that forbids this, in words. */
   rule?: RuleOf;
@@ -143,7 +145,7 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       const command = line(seen.front);
       const d = judge({
         step, ...(seen.control ? { control: seen.control } : {}), front: seen.front, ...(seen.to ? { to: seen.to } : {}), ...(seen.listed ? { listed: seen.listed } : {}), ...(seen.item ? { item: seen.item } : {}), composed: composed(seen.front), ...(command !== undefined ? { command } : {}),
-        words: (kind) => w.words(kind), autonomy: w.autonomy(), lacks: (what) => { lacks ??= what; },
+        words: (kind) => w.words(kind), autonomy: w.autonomy(), ...(w.unasked?.() ? { unasked: true } : {}), lacks: (what) => { lacks ??= what; },
       });
       if (!lacks || !seen.control || got.has(lacks)) return d;
       got.add(lacks);
@@ -170,12 +172,14 @@ export async function runSteps(steps: readonly Step[], w: StepWorld): Promise<Ou
       if (d.do === "review") {
         const rule = w.rule?.(d.kind, seen.front, d.kind === "run" ? line(seen.front) ?? d.what : d.what);
         if (rule) return rule;
+      }
+      if (d.do === "review" && !d.go) {
         const answer = await w.review({ kind: d.kind, what: d.what, hold: d.hold, seconds: REVIEW_SECONDS });
         if (answer !== "yes") return ANSWERS[answer];
         // The yes was for what stood there then, not for whatever stands there now.
         const now = await look();
         const again = same(seen, now) ? await judged(stepFor(now), now) : undefined;
-        if (again?.do !== "review" || uncounted(again.what) !== uncounted(d.what) || asks(seen) !== asks(now)) return CHANGED;
+        if (again?.do !== "review" || again.kind !== d.kind || uncounted(again.what) !== uncounted(d.what) || asks(seen) !== asks(now)) return CHANGED;
         seen = now;
       }
       await w.untilWritten?.();

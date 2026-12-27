@@ -2191,7 +2191,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const liveKey = () => (registry.has("gemini") ? freeOn.find((p) => p.id === "gemini" && p.apiKey) : undefined);
   const noHands = pcOn ? undefined : platform === "win32" ? "computer control is off: IMPEX_PC_CONTROL=on in .env" : "the mouse and keyboard work only on Windows";
   const dive = createDive({
-    store: createDiveStore(config.dataDir, { now, warn: (detail) => logger.warn("dive_file", { detail }) }),
+    store: createDiveStore(config.dataDir, { now, asksByDefault: () => autonomy() !== "full", warn: (detail) => logger.warn("dive_file", { detail }) }),
     logger, now, autonomy, halted: () => halt.refusal("tool"), unsaid: (text) => safeword.clean(text),
     rules: () => shortRules(directives.active()),
     rule: standingRule({ gate, directives }),

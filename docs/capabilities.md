@@ -400,7 +400,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   bar over everything: talk or type, IMPEX sees the screen, moves the real mouse, types, answers in words on the screen and draws arrows, circles
   and notes. Two brains, chosen before the first use: Google's free live model (`gemini-4-live`; Google may keep what it gets), or the private way
   (router with private data, names of controls instead of pictures). Stop, Esc twice, or moving the mouse ends or pauses it; a send, a delete for
-  good, an install, a program or a permission is shown first; passwords, password managers and the last press of a payment are refused in code
+  good, an install, a program or a permission is shown first; without questions (ADR-0394, from the start at autonomy `full`) what was asked for is done at once
+  and the rest after 5 s, and only a payment waits for a press; passwords and password managers are refused in code
   (`policy.ts`, asked about every click and key right before it goes down); no picture goes out while passwords can be seen. Hands on Windows only, with `IMPEX_PC_CONTROL=on`. Checked with a pretend Google (`npm run check:window -- --only=Dive:`) and, on
   GitHub's Windows, with the real mouse and keyboard (`scripts/dive-hands-check.ts`); never with Google's real service, a real microphone or
   on the owner's PC (E-1800). Not on the texting lines: they have no screen.
