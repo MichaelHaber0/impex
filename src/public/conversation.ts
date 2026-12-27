@@ -41,7 +41,7 @@ import { researchTool } from "./research.ts";
 import type { AccountState } from "./account-state.ts";
 import { listsBear } from "./lists.ts";
 import { asksBack, claimsDeleted, CORRECTED, NOTHING_DELETED, outsideClaim, saysAllGone, saysForgotten, saysIDeleted, tookTheOrder, unbackedClaims, type Told } from "./claims.ts";
-import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, notTwice, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatIsUnsure, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
+import { added, asDocument, AT_ONCE, CALL_FIRST_MS, CALL_LOOKUP_MS, CALLS_KEPT, CLOSING_MS, CLOSING_TRIES, closingRequest, fullSentences, GO_ON, GO_ON_MS, GO_ONS, goesInCircles, inParts, inShort, LOOKUP_MS, LOOKUP_ROUNDS, LOOKUPS, LOOKUPS_AT_ONCE, NO_MORE_LOOKUPS, NOT_YET, notTwice, REPLY_CHARS, ROUNDS, shortened, TALK_CHARS, THE_REST, wantsLongText, whatIsUnsure, whatWasDone, withoutHandles, withoutToolNames, type Step } from "./closing.ts";
 import { clockLine, sayWhen, span, timezoneTool, worldClock } from "./clock.ts";
 import { hasOwnShortcut, notConnected, phoneLine, phoneTools, type Phones } from "./iphone.ts";
 import { modelTestTool, type ModelTest } from "./model-test.ts";
@@ -769,7 +769,7 @@ export class PlatformChat {
       if (images.length || fileTexts.length || plan?.outside) web.tainted = true;
       if (images.length || new Set(fileTexts.map((f) => f.name)).size < fileTexts.length) web.seen("a picture or a second file of the same name");
       for (const f of fileTexts) messages.push({ role: "user", text: web.wrapFile(f.name, f.text) });
-      if (bg?.earlier) { web.goOnFrom(bg.earlier); web.tainted = true; messages.push({ role: "user", text: web.wrap("the earlier steps of this job", bg.earlier) }); }
+      if (bg?.earlier) { web.goOnFrom(bg.earlier); web.tainted = true; for (const part of inParts(bg.earlier, 18_000)) messages.push({ role: "user", text: web.wrap("the earlier steps of this job", part) }); }
       const files = new TurnFiles(fileTexts), made: MadeShortcut[] = [];
       // Feedback (ADR-0172): rules over the user's own words, no model call. A clear wish is recorded here, before the model
       // is asked, so it counts even when the model is unavailable; a vague one only adds a sentence to this turn's prompt.

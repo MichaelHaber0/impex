@@ -1,6 +1,8 @@
 // "/goal <what>" on the public number (ADR-0448): the whole line in one process, a scripted model, Photon a stub. No phone, no network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { completionRequest } from "../../src/billing/model-broker.ts";
+import { inParts } from "../../src/public/closing.ts";
 import { afterTurn, type FullGoal, GOAL_LIMITS, goalTurn, newGoal, pointsOf, resultOnly } from "../../src/public/full-goal.ts";
 import { alice, bob, type S, type Script, setup, until } from "./public-line-helper.ts";
 
@@ -101,4 +103,20 @@ test("E-2421, live 2026-12-27: a report about its making does not get into the f
   for (const faults of [[], [{ item: "x", found: "y" }]]) assert.match(goalTurn(want, { ...g, faults }).prompt, /The file they want is made from your reply afterwards/);
   assert.match(goalTurn(want, { ...g, phase: "check", result: guide }).prompt, /that there is none yet is no fault/);
   assert.doesNotMatch(goalTurn("Write a guide for feeding my cats.", g).prompt, /file they want/);
+});
+
+test("E-2422, live 2026-12-27: long parts and a long result still make a request that the broker takes", async (t) => {
+  // No line like another: a text that repeats itself is taken for a model that goes in circles.
+  const words = ["hill", "park", "river", "track", "beach", "forest", "bridge", "school", "market", "harbor", "garden"];
+  const long = (n: number) => Array.from({ length: 400 }, (_, i) => `Entry ${i + 1}: ${words[i % 11]} to ${words[(i * 7 + 3) % 11]}, ${(i * 37) % 53 + 5} minutes, ${words[(i * i + 1) % 11]} ${i * 13}.`).join("\n").slice(0, n);
+  const sc = script((k, n) => (k === "plan" ? "1. one\n2. two\n3. three\n4. four\n5. five" : k === "part" ? long(9_000) : k === "make" ? long(13_000) : k === "better" ? `${long(13_000)}\nPacking list: shoes, bib.` : usual(k, n)));
+  const s = await setup(t, sc);
+  await s.pair(alice); await s.say(alice, `/goal ${GOAL}`);
+  await until(() => s.texts(alice).some((x) => x.startsWith("Goal reached: ")), "the result");
+  assert.equal(sc.count["better"], 1);
+  for (const r of s.asked) { const ok = completionRequest.shape.messages.safeParse(JSON.parse(JSON.stringify(r.messages))); assert.ok(ok.success, ok.error?.message); }
+  const better = s.asked.filter((r) => r.messages.some((m) => /Make it better/.test(m.text)))[0]!;
+  assert.ok(better.messages.filter((m) => /<web-data/.test(m.text)).length >= 2);
+  const text = `${"a line of words\n".repeat(3_000)}${"x".repeat(40_000)}`, parts = inParts(text, 18_000);
+  assert.equal(parts.join(""), text); assert.ok(parts.every((p) => p.length > 0 && p.length <= 18_000)); assert.deepEqual(inParts("", 10), []);
 });

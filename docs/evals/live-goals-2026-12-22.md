@@ -117,6 +117,18 @@ Run 7 counted the words of the whole file, and its final check took that over (E
 the final check refused "Use free models only", a line IMPEX itself had added to the goal, since no file can prove it: one more work session and check for nothing. Cured
 after the run (E-2151), so with that cure no goal has run live yet. One run each: that the words are now counted right may also be luck.
 
+## `/goal`, 2026-12-27 (ADR-0448)
+Cloud container, free models without a key, $0, one run each. Judged by reading what came out and adding the sums by script.
+
+| Goal | Where | Result |
+|-|-|-|
+| A school bake sale on 16 January 2027: plan, budget, flyer | own IMPEX, window's way in | **Done** in 42 min, 3 sessions, 2 checks, 155 answered calls. The first check found that the closing message gave other times than the plan; the next session put that right. 16 costs add up to the $93.25 it says, revenue $630.00, no date in the past. One slip passed both checks: "3 lb (3 x 12 oz bags)" is 2.25 lb |
+| Compare three free ways to learn Spanish, four week plan | made-up person on the public line | **Done** in about 10 min, first check. With sources; it says itself which two facts it could not look up |
+| One page cat guide as a PDF | the same | **Done** in about 10 min after one round of mending, 32 cans is right, but the file was called "What I did" and began with a report of the model (E-2421). Fixed; the same goal again: SECOND_RUN |
+
+On the owner's PC: the course goal of 2026-12-25 did not finish. Its work was done in 10 minutes (54 calls, all files there, quality not judged); then its check found no free model
+twice and the PC went off. No verdict, so a goal on the PC is still **not proven**. Not seen either: a `/goal` over a night, on a phone, or one that ends with "cannot be done" live.
+
 ## What stopped them
 Every one of these was IMPEX's own fault, not only a weak model's; each has a row in `docs/engineering/ISSUES.md` and a test that failed before the fix.
 
