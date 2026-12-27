@@ -17,15 +17,30 @@ const [prlimit, choom] = ["prlimit", "choom"].map((name) => existsSync(`/usr/bin
 // One program at a time, whether for a picture, a voice note or a PDF (E-1501): two would not fit beside the line in its 180 MB. As
 // many wait as messages are answered at once (12, ADR-0305): each holds its file anyway, and turning them away at four waiting left 7 of 25
 // scans unread (E-2244). More get "couldn't open".
-let chain: Promise<unknown> = Promise.resolve();
-let waiting = 0;
 const AT_ONCE = 12;
+/** Each file in the queue also holds one of the twelve places in which messages are answered. Once a file has taken this long, only `FEW` may be in it until
+ *  one is quick again: slow files must not keep everybody's texts waiting. */
+export const SLOW_FILE = { ms: 10_000 };
+const FEW = 5;
+let chain: Promise<unknown> = Promise.resolve();
+let waiting = 0, slow = false;
+/** Those whose turn has not come; calling one sends it away. */
+const line: (() => void)[] = [];
 export function inTurn<T>(work: () => Promise<T | undefined>): Promise<T | undefined> {
-  if (waiting >= AT_ONCE) return Promise.resolve(undefined);
+  if (waiting >= (slow ? FEW : AT_ONCE)) return Promise.resolve(undefined);
   waiting++;
-  const next = chain.then(work).finally(() => { waiting--; });
-  chain = next.catch(() => undefined);
-  return next;
+  return new Promise<T | undefined>((resolve, reject) => {
+    let gone = false;
+    const leave = () => { gone = true; waiting--; resolve(undefined); };
+    line.push(leave);
+    chain = chain.then(async () => {
+      if (gone) return;
+      line.splice(line.indexOf(leave), 1);
+      let quick = true;
+      const timer = setTimeout(() => { quick = false; slow = true; for (const l of line.splice(FEW - 1)) l(); }, SLOW_FILE.ms);
+      try { resolve(await work()); } catch (e) { reject(e as Error); } finally { clearTimeout(timer); waiting--; if (quick) slow = false; }
+    });
+  });
 }
 
 /**
