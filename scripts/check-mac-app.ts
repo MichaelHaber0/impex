@@ -173,6 +173,8 @@ try {
     is(!/"autonomy"/.test(fs.existsSync(path.join(app, "data", "settings.json")) ? fs.readFileSync(path.join(app, "data", "settings.json"), "utf8") : ""), "the window does not give itself full access");
     await sleep(6000);
     picture("2-window");
+    const browsers = execFileSync("/bin/ps", ["-axo", "command="], { encoding: "utf8" }).split("\n").filter((l) => l.includes("--user-data-dir=") && l.includes(app) && !l.includes("--type="));
+    is(browsers.length && browsers.every((l) => l.includes("--headless=new")), `its own browser opens no window: ${browsers.join(" | ")}`);
     open();
     await sleep(3000);
     is(all().filter((l) => l.startsWith(exe) && !l.includes("--type=")).length === 1, "opened again it brings the window forward");

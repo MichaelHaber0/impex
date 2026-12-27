@@ -20,6 +20,7 @@ Status: accepted (2026-12-27, owner: "add the impex app for mac"). Issues E-2400
   Security, "Open Anyway" once. The app is signed "ad hoc", which Apple chips need to run it at all.
 - The key of a saved login lies in a file only this user can read, not in the Keychain, which would ask again after every new download.
 - Dragging the app to the Trash leaves chats and settings in `~/Library/IMPEX`.
+- The browser tool needs Google Chrome, Chromium or Edge. It runs without a window there, and Google may ask it for a robot check.
 - Tested on GitHub's Macs (`scripts/check-mac-app.ts`), not on a person's Mac, and without a model.
 
 ## Rejected
