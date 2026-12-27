@@ -159,6 +159,13 @@ test("E-2210: a doubt or a question back is no go-ahead; an order that ends in \
   assert.ok(!held(["Email bob@example.com that he should let me check the price first"], undefined, ""));
 });
 
+test("E-2210: \"stop asking\" and \"why not?\" are go-aheads, whatever they look like (third look at PR 348)", () => {
+  const all = ["stop asking", "stop asking me", "please stop asking me", "stop asking and do it", "why not?", "why wouldn't you?", "why do you keep asking?", "what are you waiting for?", "no need to ask", "you don't have to ask me", "I don't want to change anything", "ugh fine", "I already said yes"];
+  for (const text of all) assert.deepEqual([held([ORDERED, text]), held([DRAFTED, text])], [false, false], text);
+  for (const text of ["stop asking me, the answer is no", "stop asking me. No.", "obviously not", "stop asking and cancel it", "stop asking, I'll tell you when", "stop asking him for money", "stop", "why would I send that?", "why not add the date?", "is that the right total?", "did you add the date?", "too expensive", "the date looks wrong to me"]) assert.ok(held([ORDERED, text]), text);
+  assert.ok(held([ORDERED, "you don't have to ask, I'm not sending it"]) && held([DRAFTED, "you don't have to ask, I'm not sending it"]));
+});
+
 test("E-2210: a refusing word at the head does not take back the mail he orders behind it", () => {
   for (const text of ["wait, actually send it to bob@example.com", "never mind, actually send it", "no wait, you can send it", "hold on, could you send it to bob@example.com right away?", "Cancel that. Can you email bob@example.com the invoice instead?", "not later, now. send it"]) assert.ok(!held([ORDERED, text]), text);
 });
