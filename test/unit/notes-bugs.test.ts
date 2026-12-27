@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -174,6 +175,22 @@ test("the server says what is wrong with a request instead of answering it (GitH
   const [full, head] = [await fetch(`${at}/app.js`), await fetch(`${at}/app.js`, { method: "HEAD" })];
   assert.equal(head.status, 200);
   assert.equal(head.headers.get("content-length"), String((await full.arrayBuffer()).byteLength));
+});
+
+test("after a request that was too large the next one on the same connection is answered at once", async (t) => {
+  const { app } = testApp({ gemini: [], groq: [] });
+  const srv = await startHttpServer(app, { token: TOKEN, port: 0 }), agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => { agent.destroy(); return srv.close(); });
+  const ask = (method: string, route: string, body = "") => new Promise<{ status: number; socket: unknown }>((done, fail) => {
+    const r = http.request({ port: srv.port, host: "127.0.0.1", agent, method, path: route, headers: { ...HEADERS, "content-length": Buffer.byteLength(body) } }, (res) => { const { socket } = res; res.resume().on("end", () => done({ status: res.statusCode!, socket })); });
+    r.on("error", fail).end(body);
+  });
+  for (const size of [5_000, 300_000]) {
+    const big = await ask("POST", "/v1/stop", JSON.stringify({ session: "a".repeat(size) })), t0 = Date.now(), next = await ask("GET", "/v1/sessions");
+    assert.deepEqual([big.status, next.status], [413, 200]);
+    if (size === 5_000) assert.equal(next.socket, big.socket);
+    assert.ok(Date.now() - t0 < 2_000, `${Date.now() - t0} ms`); // it hung for 5 s and was cut off (Windows, 2026-12-27)
+  }
 });
 
 test("GitHub 256: the pages arrive whole at an owner with another name too", async (t) => {
